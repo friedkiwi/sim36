@@ -476,6 +476,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     // task's stale saved IAR.
     const int target = findTaskById(0x0009, 0);
     const bool wasWaiting = target != 0 && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) != 0;
+    const int dispatchedBefore = currentTaskBlock_;
     const bool accepted = postPowerOnInternalCondition(call + " nupoic00", resumeFromMonitor);
     const bool woke = accepted && wasWaiting && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) == 0;
     if (postedGuestWork != nullptr) *postedGuestWork = woke;
@@ -487,7 +488,12 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     // idle console faulted at the old task's IAR, or reached a nonsense SVC
     // 2F).  Load the dispatched task's saved registers then.  Inside a
     // supervisor call the SVC exit reloads them, so nothing is done there.
-    if (woke && !resumeFromMonitor && !inSupervisorCall_ && msp_ != nullptr && msp_->stopped()) {
+    // When the router itself was the last task dispatched before the no-task
+    // exit, no switch took place and the live registers are already its own:
+    // reloading its request block there rewinds it, and a System Request
+    // from the console followed by STOP SYSTEM never completes.
+    if (woke && currentTaskBlock_ != dispatchedBefore && !resumeFromMonitor && !inSupervisorCall_ && msp_ != nullptr &&
+        msp_->stopped()) {
         restoreRegisters(currentRequestBlock_);
         trace_.csp("{}: task 0009 woken with the MSP stopped - loaded the dispatched task's registers from request block "
                    "{:06X}",
