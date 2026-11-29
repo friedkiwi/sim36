@@ -24,7 +24,9 @@ trace csp
 # --- SVC 2F through a direct PACT above 1 MB -------------------------------
 # Every untranslated PACT bit below 0x80 is an address bit.  Give the list at
 # 10:0D40 a distinct action from the low-storage list and prove it is selected.
-poke 100D40 61
+# The second byte gives the entry its minimum length of 5, so the refusal is
+# the register selector's and not the entry-length check's.
+poke 100D40 61 05
 set pxr1 80
 set xr1 0000
 set pxr2 10
@@ -32,7 +34,7 @@ set xr2 0D40
 set iar 1000
 step 1
 show cpu
-poke 100D40 00
+poke 100D40 00 00
 # --- SVC 2F, SA21-9436 3-125's own example --------------------------------
 set pxr1 80
 set xr1 0000
