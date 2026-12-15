@@ -109,8 +109,13 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
         fmt::print("execution: system is powered off; use 'ipl' to power it on again\n");
         return;
     }
-    m_.msp().start();
-    startExecution(&m_.nativeControlStorage(), "started");
+    // Stopped at nudspchA's no-task exit (a `stop` while parked, or a
+    // checkpoint taken there) the MSP holds no runnable registers: the
+    // driver re-enters the idle park and resumes only when host work
+    // dispatches a task, exactly as if it had never been stopped.
+    As36ControlStorageProcessor& csp = m_.nativeControlStorage();
+    if (!(m_.msp().stopped() && csp.idleEventWait())) m_.msp().start();
+    startExecution(&csp, "started");
 }
 
 // Start the guest execution thread.  Used by `ipl` and `start`.
@@ -280,7 +285,7 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
                 return;
             }
             if (liveIdle_.load() && livePending_.load() == 0) {
-                fmt::print("wait: guest is idle after {} instruction(s)\n", m_.msp().instructionsExecuted());
+                fmt::print("wait: guest is idle after {} instruction(s)\n", liveIdleInstructions_.load());
                 return;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -437,6 +442,7 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
         // doorbell when it queues work, and `wait idle` reads the flag set
         // here: it is what lets a command file say "when the machine has
         // settled" instead of guessing an instruction count.
+        liveIdleInstructions_.store(m_.msp().instructionsExecuted());
         liveIdle_.store(true);
         m_.waitForNativeEvent(waitMilliseconds);
         liveIdle_.store(false);

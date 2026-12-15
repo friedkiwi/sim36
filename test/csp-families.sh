@@ -8,7 +8,7 @@
 #   2. The vector suites' own command files, run through both emulators and
 #      compared line for line: the program-block, work-area, dispatcher,
 #      action-controller, resource, loader, print-buffer and system-queue-space
-#      suites.  SVC 2E reports the host clock and is excluded.
+#      suites.  SVC 2E reports the guest clock and is excluded.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 if [ -z "${SIM36_VOLUME:-}" ] || [ ! -f "${SIM36_VOLUME:-}" ]; then

@@ -119,7 +119,7 @@ check "32  the freed swap sectors reused    " 'swap area of 34 sector(s) at task
 # SVC 2E: the unit is sourced (SC21-7908-3, LY21-0590-04) and the two halves go
 # to XR1 and XR2 - nutitod c197deb4/c197debc.
 check "2E  the unit is 8.192 ms and cited   " 'timer unit(s) of 8.192 ms (SC21-7908-3, LY21-0590-04)'
-check "2E  the clock is named as policy     " "the CLOCK is the host's local time, which is emulator policy"
+check "2E  the clock is named as policy     " "the CLOCK is the guest clock, whose epoch starting at the host's local time is emulator policy"
 
 # SVC 0E put the work space on tb+43, which is where nucwsbsq would have queued
 # it and where nucm1000's action 4 looks for it.

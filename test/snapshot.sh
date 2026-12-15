@@ -1,7 +1,8 @@
 #!/bin/sh
 # The native checkpoint: save a constructed machine, mutate it, load the
 # checkpoint back and prove main storage, the architectural registers and the
-# execution counter are restored exactly.
+# execution counter are restored exactly; then prove a loaded checkpoint
+# resumes, and that `start` at the idle wait resumes through the idle park.
 set -u
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -52,6 +53,45 @@ if [ -n "$saved_count" ] && [ "$saved_count" = "$restored_count" ] &&
 else
     echo "not ok - execution counter was restored (saved=$saved_count restored=$restored_count)"; fail=$((fail + 1))
 fi
+
+# Resume after load.  An attended IPL on an overlay attach is checkpointed
+# part way, with the IPL's disk writes so far held only in memory, and the
+# checkpoint is loaded back and STARTED: the restored machine must finish
+# the IPL to the SIGN ON panel on the deterministic instruction stream.
+# Then `stop` and `start` at that idle wait must re-enter the idle park
+# rather than run stale registers, so the operator's answer reaches the
+# guest's own date check.  (A checkpoint cannot be taken at the panel
+# itself: its PUT-with-invite is outstanding.)
+mid="$TMP/mid-ipl.s36"
+cat >"$TMP/resume.sim" <<SIM
+do $ROOT/test/advanced36-nolisten.sim
+set machine ipl-type attend
+attach disk0 $SIM36_VOLUME overlay
+ipl pause
+step 60000
+snapshot save $mid
+snapshot load $mid
+start
+wait idle 120
+stop
+start
+console put 6 56 QSECOFR
+console put 16 56 010196
+console put 17 56 120000
+console send Enter
+wait idle 120
+stop
+quit
+SIM
+out=$("$SIM36" -c "$TMP/resume.sim" 2>&1)
+rcheck "mid-IPL checkpoint is saved" "snapshot: saved .*mid-ipl.s36 (constructed)"
+rcheck "mid-IPL checkpoint is restored" "snapshot: restored constructed machine at IAR .* after 60000 guest instruction"
+out=$(echo "$out" | sed -n '/snapshot: restored constructed machine/,$p')
+rcheck "the restored machine reaches the SIGN ON panel" "console: PUT 1,39 'SIGN ON"
+rcheck "resume follows the deterministic stream" "wait: guest is idle after 71796 instruction(s)"
+rcheck "start at the idle wait takes the operator's answer" "console: sent ENTER with 6,56='QSECOFR'"
+rcheck "the guest validates the date and repaints" "SYS-5519 Date or Time changed"
+rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 78784 instruction(s)"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

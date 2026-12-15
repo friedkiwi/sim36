@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "Machine/GuestClock.h"
+
 #include "Machine/MspRegisters.h"
 
 namespace sim36::monitor { class Tracer; }
@@ -68,7 +70,13 @@ public:
     static constexpr uint8_t kPactAddressBits = 0x7F;
 
     MspRegisters msp;
-    long long cycles = 0;   // virtual time in MSP instruction units
+    // Never advanced: no model counts MSP cycles.  It stays only because the
+    // checkpoint record and the panic dump carry it; the guest's time comes
+    // from `clock`.
+    long long cycles = 0;
+    // The one source of every time the guest reads: machine time, and the
+    // time of day as machine time plus the guest's epoch.
+    GuestClock clock;
 
     // Construct the guest-visible installed store and its host backing.  The
     // Advanced/36 keeps a wider address space than the 1 MB SSP reports as

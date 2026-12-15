@@ -1850,22 +1850,13 @@ bool As36ControlStorageProcessor::logTraceInformation(SvcRequest& req)
 
 // SA21-9436 3-123: the time of day in timer units, XR2 the low halfword
 // and XR1 the high.  One timer unit is 8.192 ms (SC21-7908-3, LY21-0590-04)
-// on a 24-hour clock; the clock itself is the host's local time.
+// on a 24-hour clock; the clock itself is the guest clock (machine time plus
+// the guest's epoch, which starts at the host's local time).
 bool As36ControlStorageProcessor::timeOfDay(SvcRequest& req)
 {
-    using namespace std::chrono;
-    auto now = system_clock::now();
-    std::time_t t = system_clock::to_time_t(now);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &t);
-#else
-    localtime_r(&t, &local);
-#endif
-    auto sinceSecond = duration_cast<milliseconds>(now.time_since_epoch()) % 1000;
-    int ms = static_cast<int>(sinceSecond.count());
-    if (ms < 0) ms += 1000;
-    double totalMs = ((local.tm_hour * 60.0 + local.tm_min) * 60.0 + local.tm_sec) * 1000.0 + ms;
+    machine::GuestClock::Civil local = m_.clock.timeOfDay();
+    int ms = local.millisecond;
+    double totalMs = ((local.hour * 60.0 + local.minute) * 60.0 + local.second) * 1000.0 + ms;
     long long units = static_cast<long long>(totalMs / kTimerUnitMilliseconds);
     if (units >= kTimerUnitsPerDay) units = kTimerUnitsPerDay - 1;
     int value = static_cast<int>(units);
@@ -1875,9 +1866,9 @@ bool As36ControlStorageProcessor::timeOfDay(SvcRequest& req)
     m_.writeHalf(rb + RequestBlock::kOffXr2Low, static_cast<uint16_t>(value));
 
     trace_.csp("SVC 2E: time of day {:02}:{:02}:{:02}.{:03} = {} timer unit(s) of 8.192 ms (SC21-7908-3, LY21-0590-04) -> "
-               "XR1 = {:04X}, XR2 = {:04X}. The unit and the 24-hour origin are sourced; the CLOCK is the host's local "
-               "time, which is emulator policy",
-               local.tm_hour, local.tm_min, local.tm_sec, ms, value, (value >> 16) & 0xFFFF, value & 0xFFFF);
+               "XR1 = {:04X}, XR2 = {:04X}. The unit and the 24-hour origin are sourced; the CLOCK is the guest clock, "
+               "whose epoch starting at the host's local time is emulator policy",
+               local.hour, local.minute, local.second, ms, value, (value >> 16) & 0xFFFF, value & 0xFFFF);
     return true;
 }
 

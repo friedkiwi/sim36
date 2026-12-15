@@ -23,8 +23,6 @@ namespace sim36::processors::controlstorage {
 
 namespace {
 
-// The host's local wall clock, broken down: the clock source for the
-// time-of-day transients is emulator policy, the same policy SVC 2E uses.
 // Case-insensitive comparison of two ASCII strings.
 bool sameIgnoringCase(const std::string& a, const char* b)
 {
@@ -34,18 +32,6 @@ bool sameIgnoringCase(const std::string& a, const char* b)
     for (std::size_t i = 0; i < n; i++)
         if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
     return true;
-}
-
-std::tm localNow()
-{
-    std::time_t t = std::time(nullptr);
-    std::tm out{};
-#if defined(_WIN32)
-    localtime_s(&out, &t);
-#else
-    localtime_r(&t, &out);
-#endif
-    return out;
 }
 
 }  // namespace
@@ -1506,19 +1492,19 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
         return false;
     }
 
-    std::tm now = localNow();
-    writeZonedTwoDigits(block + 2, now.tm_hour);
-    writeZonedTwoDigits(block + 4, now.tm_min);
-    writeZonedTwoDigits(block + 6, now.tm_sec);
+    machine::GuestClock::Civil now = m_.clock.timeOfDay();
+    writeZonedTwoDigits(block + 2, now.hour);
+    writeZonedTwoDigits(block + 4, now.minute);
+    writeZonedTwoDigits(block + 6, now.second);
 
-    writeZonedTwoDigits(block + 8, now.tm_mon + 1);
-    writeZonedTwoDigits(block + 10, now.tm_mday);
-    writeZonedTwoDigits(block + 12, (now.tm_year + 1900) % 100);
+    writeZonedTwoDigits(block + 8, now.month);
+    writeZonedTwoDigits(block + 10, now.day);
+    writeZonedTwoDigits(block + 12, now.year % 100);
 
     trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation 8 -> zoned {:02}:{:02}:{:02} "
-               "{:02}/{:02}/{:02} at +2..+13 (host local clock; emulator date-order policy MMDDYY); no task post, wait, or "
+               "{:02}/{:02}/{:02} at +2..+13 (guest clock; emulator date-order policy MMDDYY); no task post, wait, or "
                "scheduling side effect",
-               block, inline2, now.tm_hour, now.tm_min, now.tm_sec, now.tm_mon + 1, now.tm_mday, (now.tm_year + 1900) % 100);
+               block, inline2, now.hour, now.minute, now.second, now.month, now.day, now.year % 100);
     return true;
 }
 
@@ -1610,11 +1596,10 @@ bool As36ControlStorageProcessor::cancelCptcTimer(uint8_t inline2, int block, in
     return true;
 }
 
-// The host monotonic clock in nanoseconds.
-long long As36ControlStorageProcessor::timerNow()
-{
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+// Machine time in nanoseconds: native timers count in machine time, so a
+// guest date or time change does not move them and a checkpoint restores
+// them with their remaining interval.
+long long As36ControlStorageProcessor::timerNow() const { return m_.clock.machineNanoseconds(); }
 
 // One timer unit is exactly 8192 microseconds; a native timer never fires
 // before its requested unit.
@@ -1742,12 +1727,58 @@ void As36ControlStorageProcessor::writePackedTwoDigits(int address, int value)
     m_.writeByte(address, static_cast<uint8_t>((((value / 10) % 10) << 4) | (value % 10)));
 }
 
+// Transient 37 operation 04: the guest sets its date and time.  The block
+// carries packed hour, minute, second, year, month and day at +2..+7, the
+// layout operation 05 returns (observed: the attended IPL panel's confirmed
+// date and time arrive here).  As nutodp moves the persisted TOD offset and
+// never a counter, this moves the guest clock's epoch only; machine time and
+// every armed native timer are untouched.  A two-digit year below 40 is
+// taken as 20yy, otherwise 19yy (emulator policy).  A block whose digits do
+// not form a valid date and time is left unchanged and reported.
+bool As36ControlStorageProcessor::setTimeOfDayFromTransient(int block)
+{
+    auto packed = [this](int address, int& value) {
+        uint8_t b = m_.readByte(address);
+        int hi = b >> 4, lo = b & 0x0F;
+        if (hi > 9 || lo > 9) return false;
+        value = hi * 10 + lo;
+        return true;
+    };
+    int hour = 0, minute = 0, second = 0, year = 0, month = 0, day = 0;
+    bool digits = packed(block + 2, hour) && packed(block + 3, minute) && packed(block + 4, second) &&
+                  packed(block + 5, year) && packed(block + 6, month) && packed(block + 7, day);
+    static const int kDaysInMonth[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    machine::GuestClock::Civil when;
+    when.year = year < 40 ? 2000 + year : 1900 + year;
+    bool leap = (when.year % 4 == 0 && when.year % 100 != 0) || when.year % 400 == 0;
+    bool valid = digits && hour < 24 && minute < 60 && second < 60 && month >= 1 && month <= 12 && day >= 1 &&
+                 day <= (month == 2 && !leap ? 28 : kDaysInMonth[month - 1]);
+    if (!valid) {
+        trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation 04 with +2..+7 = {:02X} {:02X} {:02X} {:02X} {:02X} "
+                   "{:02X}, which is not a packed time and date; block UNCHANGED",
+                   block, m_.readByte(block + 2), m_.readByte(block + 3), m_.readByte(block + 4), m_.readByte(block + 5),
+                   m_.readByte(block + 6), m_.readByte(block + 7));
+        return false;
+    }
+    when.month = month;
+    when.day = day;
+    when.hour = hour;
+    when.minute = minute;
+    when.second = second;
+    m_.clock.setTimeOfDay(when);
+    m_.writeByte(block + 1, 0x00);
+    trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation 04 -> +1 = 00, guest clock set to {:02}:{:02}:{:02} "
+               "{:04}-{:02}-{:02} from packed +2..+7; the guest epoch moved, machine time and native timers did not",
+               block, hour, minute, second, when.year, month, day);
+    return true;
+}
+
 // Transient 37, the time-of-day transient, addressed through saved XR1.
 // Operation 05 places packed hour, minute, second, year, month and day at
-// request+2..+7 and returns status zero (host local clock, the same policy
-// as SVC 2E).  Operation 0A returns machine status: bit 02 is the manual
-// key state, the one native flag this emulator models; the +8 native query
-// result is left unchanged.
+// request+2..+7 and returns status zero (the guest clock, as SVC 2E);
+// operation 04 sets them.  Operation 0A returns machine status: bit 02 is
+// the manual key state, the one native flag this emulator models; the +8
+// native query result is left unchanged.
 bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
 {
     int block;
@@ -1762,19 +1793,21 @@ bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
     }
 
     if (operation == 0x05) {
-        std::tm now = localNow();
+        machine::GuestClock::Civil now = m_.clock.timeOfDay();
         m_.writeByte(block + 1, 0x00);
-        writePackedTwoDigits(block + 2, now.tm_hour);
-        writePackedTwoDigits(block + 3, now.tm_min);
-        writePackedTwoDigits(block + 4, now.tm_sec);
-        writePackedTwoDigits(block + 5, (now.tm_year + 1900) % 100);
-        writePackedTwoDigits(block + 6, now.tm_mon + 1);
-        writePackedTwoDigits(block + 7, now.tm_mday);
+        writePackedTwoDigits(block + 2, now.hour);
+        writePackedTwoDigits(block + 3, now.minute);
+        writePackedTwoDigits(block + 4, now.second);
+        writePackedTwoDigits(block + 5, now.year % 100);
+        writePackedTwoDigits(block + 6, now.month);
+        writePackedTwoDigits(block + 7, now.day);
         trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation 05 -> +1 = 00, packed {:02}:{:02}:{:02} "
-                   "{:02}-{:02}-{:02} at +2..+7 (host local clock; c178b2ec..c178b3c0)",
-                   block, now.tm_hour, now.tm_min, now.tm_sec, (now.tm_year + 1900) % 100, now.tm_mon + 1, now.tm_mday);
+                   "{:02}-{:02}-{:02} at +2..+7 (guest clock; c178b2ec..c178b3c0)",
+                   block, now.hour, now.minute, now.second, now.year % 100, now.month, now.day);
         return true;
     }
+
+    if (operation == 0x04) return setTimeOfDayFromTransient(block);
 
     if (operation != 0x0A) {
         trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation {:02X} is valid but nutodp operation body is not "
