@@ -90,6 +90,13 @@ public:
     // first (stage A), then performs the main storage IPL (stage B).
     void reset();
 
+    // The session every display was showing has ended (an IPL, or SSP
+    // powering the system off): each display station, the console's mirror
+    // included, is cleared with a Clear Unit, left keyboard-locked and has
+    // its stale input discarded.  Connections stay open.  Printers are not
+    // displays and are left alone.
+    void endDisplaySessions(const std::string& why);
+
     // Restore the volatile state a checkpoint carries into this freshly
     // constructed machine.  False with the reason when the record does not
     // fit this machine; nothing is restored piecemeal beyond that point.

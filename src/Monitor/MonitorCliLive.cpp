@@ -335,7 +335,18 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
             // SSP cannot remove power from the host. Its completed POWER OFF
             // path enters #CCPW's final hardware wait; the native CSP turns
             // that boundary into a clean stopped machine.
-            if (csp != nullptr && csp->detectSystemPowerOff()) break;
+            if (csp != nullptr && csp->detectSystemPowerOff()) {
+                // The system is gone: no display may keep showing (and
+                // accepting keys on) the last panel SSP wrote.  A twinax
+                // display on a powered-off system goes blank with its
+                // keyboard inhibited; Clear Unit is that state.  The TN5250
+                // connection itself stays open, because the listener (or
+                // the multiplexer) outlives the machine: `ipl` powers the
+                // system on again and presents the same client to the new
+                // IPL, exactly as a display that stayed switched on.
+                m_.endDisplaySessions("system powered off");
+                break;
+            }
             // The native-to-SSP scheduler is asynchronous, not an "only after
             // every guest task is idle" service.  Poll socket-side latches
             // only at the MSP's architected preemption points, on this guest

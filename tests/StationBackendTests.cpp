@@ -1,6 +1,9 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <cstdint>
 #include <string>
 #include <thread>
@@ -9,6 +12,8 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
+#include "Machine/Machine.h"
+#include "Storage/DiskBackend.h"
 #include "Host/Telnet5250Session.h"
 #include "Monitor/Tracer.h"
 
@@ -363,6 +368,82 @@ TEST_CASE("telnet session: a client that stops reading cannot block a writer for
     CHECK(std::chrono::steady_clock::now() - start <
           std::chrono::milliseconds(3 * host::Telnet5250Session::kSendTimeoutMilliseconds));
     session->waitForReader();
+}
+
+
+TEST_CASE("machine: the system powering off clears every display, keeps its connection and spares printers")
+{
+    namespace fs = std::filesystem;
+    monitor::Tracer trace;
+    // A blank volume: nothing here reads it, the machine only opens it.
+    const fs::path volume = fs::temp_directory_path() /
+                            ("sim36-poweroff-volume-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+    {
+        std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
+        std::ofstream out(volume, std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = volume.string();
+    cfg.volumeReadOnly = true;
+    configuration::StationConfig console, display, printerStation;
+    console.role = "console";
+    display.address = 1;
+    printerStation.address = 2;
+    printerStation.role = "printer";
+    printerStation.deviceCode = "PB";
+    cfg.stations = {console, display, printerStation};
+
+    machine::Machine::SessionBackends backends;
+    auto consoleBackend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, [] {});
+    consoleBackend->attachConsole();
+    backends["0.0"] = std::move(consoleBackend);
+    backends["0.1"] = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.1", &trace, [] {});
+    backends["0.2"] = std::make_unique<host::PrinterBackend>("127.0.0.1", 0, "printer 0.2", &trace, [] {});
+    auto* terminal = static_cast<WorkstationBackend*>(backends["0.1"].get());
+    auto* printer = static_cast<host::PrinterBackend*>(backends["0.2"].get());
+
+    {
+        machine::Machine m(cfg, &backends);
+
+        Pair p;
+        auto session = readySession(p, trace);
+        REQUIRE(terminal->adoptSession(session));
+        // SSP's last panel, keyboard unlocked by its read.
+        const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x02, 0x03, 0xC1,
+                                            0x04, 0x42, 0x00, 0x00};
+        REQUIRE(terminal->sendPut(panel.data(), 0, static_cast<int>(panel.size()), true));
+        auto* systemConsole = static_cast<WorkstationBackend*>(backends["0.0"].get());
+        REQUIRE(systemConsole->sendPut(panel.data(), 0, static_cast<int>(panel.size()), true));
+        REQUIRE(systemConsole->console()->copyScreenBytes()[1 * 80 + 2] == 0xC1);
+        Records r;
+        r.feed(p, 200);
+        r.records.clear();
+        REQUIRE(terminal->inputEnabled());
+
+        m.endDisplaySessions("system powered off");
+
+        // One record: Clear Unit alone, Output Only, so the keyboard stays
+        // locked on a blank screen instead of on SSP's last panel.
+        r.feed(p);
+        REQUIRE(r.records.size() == 1);
+        CHECK(r.records[0][9] == static_cast<uint8_t>(WorkstationOpcode::OutputOnly));
+        CHECK(std::vector<uint8_t>(r.records[0].begin() + 10, r.records[0].end()) == std::vector<uint8_t>{0x04, 0x40});
+        CHECK_FALSE(terminal->inputEnabled());
+        // The client is not hung up on: the next IPL presents it again.
+        CHECK(session->connected());
+        CHECK(terminal->attached());
+        // The console's own screen is blank too.
+        const std::vector<uint8_t> screen = systemConsole->console()->copyScreenBytes();
+        CHECK(std::all_of(screen.begin(), screen.end(), [](uint8_t b) { return b == 0x00; }));
+        // A printer is not a display.
+        CHECK(printer->recordsSent() == 0);
+
+        session->dispose();
+        session->waitForReader();
+    }
+    backends.clear();
+    fs::remove(volume);
 }
 
 #endif

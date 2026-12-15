@@ -285,11 +285,16 @@ std::vector<std::string> Machine::mediaLines() const
     return lines;
 }
 
+void Machine::endDisplaySessions(const std::string& why)
+{
+    for (auto& s : stations_)
+        if (!s->isPrinter()) s->backend().endSession(why);
+}
+
 void Machine::reset()
 {
     // An IPL ends whatever session the attached displays were showing.
-    for (auto& s : stations_)
-        if (!s->isPrinter()) s->backend().endSession("IPL");
+    endDisplaySessions("IPL");
     msp().reset();
     scheduler.clear();
     csp_->bringUpControlProcessor();
