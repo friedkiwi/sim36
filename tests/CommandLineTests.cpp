@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <string>
+#include <vector>
+
 #include "Monitor/CommandLine.h"
 #include "Monitor/ConfigurationRenderer.h"
 
@@ -106,8 +109,9 @@ TEST_CASE("lexer: Windows paths inside quotes")
 TEST_CASE("lexer: quoting written by save config reads back")
 {
     using sim36::monitor::ConfigurationRenderer;
-    for (const std::string value : {"C:\\Users\\op\\a b.img", "C:\\tapes\\", "/home/op/x y.img", "say \"hi\"",
-                                    "a;b", "it's", "\\\\server\\share"}) {
+    const std::vector<std::string> values{"C:\\Users\\op\\a b.img", "C:\\tapes\\", "/home/op/x y.img",
+                                          "say \"hi\"", "a;b", "it's", "\\\\server\\share"};
+    for (const std::string& value : values) {
         auto words = CommandLine::tokenize("attach disk0 " + ConfigurationRenderer::quoteArgument(value));
         REQUIRE(words.size() == 3);
         CHECK(words[2] == value);

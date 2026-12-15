@@ -38,14 +38,17 @@ void checkPlainMessage(const std::string& message)
 
 std::string refusal(const std::function<void()>& f)
 {
+    std::string message;
+    bool refused = false;
     try {
         f();
     } catch (const MonitorError& e) {
-        checkPlainMessage(e.what());
-        return e.what();
+        refused = true;
+        message = e.what();
     }
-    FAIL("expected a MonitorError");
-    return {};
+    CHECK_MESSAGE(refused, "expected a MonitorError");
+    checkPlainMessage(message);
+    return message;
 }
 
 // A machine over a 64-sector overlay volume, with no listeners.
