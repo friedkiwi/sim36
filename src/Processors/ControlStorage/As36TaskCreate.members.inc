@@ -179,7 +179,11 @@ private:
     bool transientIplControl(int requestBlock);
     bool transientStorageCleanup(int xr1, int xr2, int requestBlock);
     bool transientTimer(uint8_t inline2, int xr2, int taskBlock, int requestBlock);
+    bool transientTraceStatus(int xr2);
+    bool transientDeviceInquiry(uint8_t inline2, uint8_t inline3, int requestBlock);
     bool registerCptcTimer(int block, int taskBlock, int requestBlock);
+    bool timerDateOnly(int block, int requestBlock);
+    void writeTimerDate(int block, const machine::GuestClock::Civil& now);
     bool cancelCptcTimer(uint8_t inline2, int block, int taskBlock);
     bool transientTimeOfDay(int xr1);
     bool transientLoadControl(int xr2);

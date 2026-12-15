@@ -38,7 +38,7 @@ public:
     // Whether this emulator currently supplies the native body.
     static bool hasEmulatedBody(uint8_t id)
     {
-        return id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x37 || id == 0x3E;
+        return id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x0E || id == 0x37 || id == 0x3E || id == 0x3F;
     }
 
     bool schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr2, int taskBlock, int requestBlock) override;

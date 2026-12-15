@@ -1025,3 +1025,145 @@ TEST_CASE("a post to a task already on an intact ready list is not a machine che
     post.inline1 = 0x01;
     CHECK(m.csp.svc(post));
 }
+
+TEST_CASE("transient 0E answers the two #MSTR trace requests and refuses any other")
+{
+    BareCsp m;
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+
+    // Request A6: the caller tests +06 only.
+    m.state.writeByte(0x2000, 0xA6);
+    m.state.writeByte(0x2006, 0x5A);
+    m.state.writeByte(0x2007, 0x77);
+    CHECK(m.transient(0x0E));
+    CHECK(m.state.readByte(0x2006) == 0x00);
+    CHECK(m.state.readByte(0x2007) == 0x77);
+
+    // Request 66: exactly the bits the caller copies into its flags clear.
+    m.state.writeByte(0x2000, 0x66);
+    m.state.writeByte(0x200E, 0xFF);
+    m.state.writeByte(0x201C, 0xFF);
+    m.state.writeByte(0x2020, 0xFF);
+    m.state.writeByte(0x2021, 0xFF);
+    m.state.writeByte(0x200C, 0x06);
+    CHECK(m.transient(0x0E));
+    CHECK(m.state.readByte(0x200E) == 0xFD);
+    CHECK(m.state.readByte(0x201C) == 0x97);
+    CHECK(m.state.readByte(0x2020) == 0xFD);
+    CHECK(m.state.readByte(0x2021) == 0x7F);
+    CHECK(m.state.readByte(0x200C) == 0x06);
+
+    // Request 26, a neighbour of both, is not a modelled shape.
+    m.state.writeByte(0x2000, 0x26);
+    m.state.writeByte(0x2006, 0x5A);
+    CHECK_FALSE(m.transient(0x0E));
+    CHECK(m.csp.lastRefusal().find("request 26 00 is not a modelled shape") != std::string::npos);
+    CHECK(m.state.readByte(0x2006) == 0x5A);
+}
+
+TEST_CASE("transient 3F takes the no-native-device exit: WR4 = 0000, blocks unchanged")
+{
+    BareCsp m;
+    m.state.msp.wr[4] = 0x1234;
+    m.state.writeByte(0x2051, 0x00);
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = 0x2000;
+    CHECK(m.transient(0x3F));
+    CHECK(m.state.msp.wr[4] == 0x0000);
+    CHECK(m.state.readByte(0x2051) == 0x00);
+
+    m.state.msp.wr[4] = 0x1234;
+    CHECK_FALSE(m.transient(0x3F, 0x01, 0x00));
+    CHECK(m.csp.lastRefusal().find("transient 3F (nuoqi): inline 01 00 is not the modelled 00 00 shape") !=
+          std::string::npos);
+    CHECK(m.state.msp.wr[4] == 0x1234);
+}
+
+TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileged caller only")
+{
+    BareCsp m;
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    const uint8_t buffer[] = {0x08, 0x01, 0x01, 0x02, 0x05, 0x09, 0x04, 0x04, 0x02, 0x06, 0x01, 0x02, 0x01, 0x05};
+    for (int i = 0; i < 14; i++) m.state.writeByte(0x2000 + i, buffer[i]);
+    CHECK(m.transient(0x0A, 0x00));
+    for (int i = 0; i < 8; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
+    const auto now = m.state.clock.timeOfDay();
+    CHECK(m.state.readByte(0x2008) == 0xF0 + now.month / 10);
+    CHECK(m.state.readByte(0x2009) == 0xF0 + now.month % 10);
+    for (int i = 8; i < 14; i++) CHECK((m.state.readByte(0x2000 + i) & 0xF0) == 0xF0);
+
+    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is nuerr 23.
+    for (int i = 0; i < 14; i++) m.state.writeByte(0x2000 + i, buffer[i]);
+    m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
+    CHECK_FALSE(m.transient(0x0A, 0x00));
+    CHECK(m.csp.lastRefusal().find("unprivileged") != std::string::npos);
+    for (int i = 0; i < 14; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
+}
+
+TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel returns its remaining time")
+{
+    BareCsp m;
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    // #CPSC's 84 02 with five seconds.
+    m.state.writeByte(0x2000, 0x84);
+    m.state.writeByte(0x2001, 0x02);
+    m.state.writeByte(0x2007, 0x05);
+    CHECK(m.transient(0x0A, 0x20));
+    auto timers = m.csp.nativeTimerState();
+    REQUIRE(timers.size() == 1);
+    CHECK(timers[0].type == 4);
+    CHECK(timers[0].key == 0x02);
+    CHECK(timers[0].originalInterval == 5u * 15625u / 128u);
+
+    // A neighbouring control byte (type 1) is not modelled.
+    m.state.msp.xr2 = 0x2100;
+    m.state.writeByte(0x2100, 0x81);
+    m.state.writeByte(0x2101, 0x03);
+    m.state.writeByte(0x2107, 0x05);
+    CHECK_FALSE(m.transient(0x0A, 0x20));
+    CHECK(m.csp.lastRefusal().find("shape 81 03 interval 00000005 is outside the implemented subset") != std::string::npos);
+    CHECK(m.csp.nativeTimerState().size() == 1);
+
+    // #CPSC's cancel: control 08, the same key, inline 38.
+    m.state.msp.xr2 = 0x2200;
+    m.state.writeByte(0x2200, 0x08);
+    m.state.writeByte(0x2201, 0x02);
+    CHECK(m.transient(0x0A, 0x38));
+    CHECK(m.csp.nativeTimerState().empty());
+    CHECK(m.state.readByte(0x2202) == 0xF0);
+    CHECK(m.state.readByte(0x2205) == 0xF0);
+    CHECK((m.state.readByte(0x2207) == 0xF5 || m.state.readByte(0x2207) == 0xF4));
+
+    // The non-destructive form, inline 30, is still refused.
+    CHECK_FALSE(m.transient(0x0A, 0x30));
+    CHECK(m.csp.lastRefusal().find("inline 30 shape 08 02 is outside the implemented cancel subset") != std::string::npos);
+}
+
+TEST_CASE("a type-4 timer with control 40 waits the caller until its expiry posts 04")
+{
+    long long now = 1000000000LL;
+    BareCsp m;
+    m.state.clock = machine::GuestClock([&now] { return now; }, [] { return 0LL; });
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    // $FRE0's 44 01 with five seconds.
+    m.state.writeByte(0x2000, 0x44);
+    m.state.writeByte(0x2001, 0x01);
+    m.state.writeByte(0x2007, 0x05);
+    CHECK(m.transient(0x0A, 0x20));
+    CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffState) & 0x80) != 0);
+    CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) != 0);
+
+    int expired = 0;
+    now += 4000000000LL;
+    CHECK_FALSE(m.csp.serviceDueNativeTimers(expired));
+    CHECK(expired == 0);
+    now += 2000000000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 1);
+    CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) == 0);
+    CHECK(m.csp.nativeTimerState().empty());
+}
