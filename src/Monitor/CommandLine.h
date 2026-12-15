@@ -24,7 +24,13 @@ public:
     //  * Single and double quotes group words containing whitespace; a
     //    quoted empty argument yields an empty word, which configuration
     //    replay needs to distinguish from "no argument".
-    //  * Backslash escapes the next character.
+    //  * Backslash rules keep host paths intact on every OS:
+    //      - outside quotes, a backslash escapes only a backslash, a quote,
+    //        `;` or whitespace; before any other character it is literal, so
+    //        C:\Users\op\a.snap reaches the command unchanged;
+    //      - inside double quotes, it escapes only `\` and `"`;
+    //      - inside single quotes, nothing is special (use them for UNC
+    //        paths such as '\\server\share\a.img').
     static std::vector<std::string> tokenize(const std::string& line);
 };
 

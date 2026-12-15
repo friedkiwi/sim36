@@ -34,6 +34,9 @@ public:
 
     // Renders the grouped help listing to stdout.
     static void printHelp();
+    // The quoting and backslash rules of the command line, printed after the
+    // command list.
+    static void printLexerRules();
 
     // Tab-completion vocabulary for the word following `preceding` (the
     // tokens already on the line).  `words` are the keywords accepted in that
