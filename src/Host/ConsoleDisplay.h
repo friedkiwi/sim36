@@ -35,6 +35,8 @@
 #include <string>
 #include <vector>
 
+#include "Host/DataStream5250.h"
+
 namespace sim36::host {
 
 // One entry of the display's format table, built from a Start-of-Field
@@ -73,6 +75,8 @@ public:
         int row = 1, col = 1;
         int cursorRow = 1, cursorCol = 1;
         int firstInputField = 0;
+        bool icSet = false;
+        int icRow = 1, icCol = 1;
     };
 
     explicit ConsoleDisplay(int limit = 500, bool writeLog = true);
@@ -102,12 +106,23 @@ public:
     void restoreState(const RetainedState& state);
 
     // Decode one outbound 5250 record into operation lines, and keep the
-    // screen image and format table it builds.  Recognised: Clear Unit,
-    // Clear Format Table, Set Buffer Address, Insert Cursor, Start of Field,
-    // Repeat to Address, Roll, Write Error Code and EBCDIC text.  Anything
-    // else is skipped rather than guessed at.
+    // screen image and format table it builds.  The stream is read by the
+    // shared length-aware tokenizer (DataStream5250.h): Clear Unit (and
+    // Alternate), Clear Format Table, Write To Display with its CC1, Write
+    // Error Code, Roll, and the WTD orders SOH, SBA, IC, MC, SF, RA, EA, TD
+    // and data cells.  Write Structured Field payloads and the bytes after a
+    // read command are taken by their lengths and paint nothing.
     void apply(const uint8_t* data, int offset, int length);
     void apply(const std::vector<uint8_t>& data) { apply(data.data(), 0, static_cast<int>(data.size())); }
+
+    // A full-screen data stream that reproduces this display: ESC Clear
+    // Unit, then one Write To Display with SOH (when resequencing), SBA, SF
+    // orders carrying each field's FFW/FCW/attribute/length, every cell's
+    // byte (nulls stay nulls) and an Insert Cursor at the current cursor.
+    // CC2 unlocks the keyboard when keyboardUnlocked.  For a newly attached
+    // client or a Save Screen image.  The Write Error Code overlay is not
+    // part of the image.
+    std::vector<uint8_t> screenImage(bool keyboardUnlocked) const;
 
     // Place the cursor, as `console put` does before typing.
     void setCursor(int row, int col) { cursorRow_ = row; cursorCol_ = col; }
@@ -138,6 +153,12 @@ public:
 
 private:
     void clearScreen();
+    void clearUnit();
+    void advance();
+    void applyCc1(uint8_t cc1);
+    void homeCursor();
+    void roll(uint8_t direction, uint8_t top, uint8_t bottom);
+    void startField(const ds5250::Token& t);
     static int offset(int row, int col);
     void poke(int row, int col, uint8_t value) { screen_[static_cast<std::size_t>(offset(row, col))] = value; }
     void emit(const std::string& line);
@@ -148,6 +169,8 @@ private:
     int row_ = 1, col_ = 1;
     int cursorRow_ = 1, cursorCol_ = 1;
     int firstInputField_ = 0;     // SOH byte 3; zero disables resequencing
+    bool icSet_ = false;          // an IC address stands until Clear Unit / SOH
+    int icRow_ = 1, icCol_ = 1;
     std::vector<uint8_t> screen_;
     std::vector<uint8_t> operatorError_;
     std::vector<ConsoleField> fields_;

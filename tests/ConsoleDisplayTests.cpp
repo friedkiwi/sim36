@@ -4,6 +4,7 @@
 // must keep the document name right after the 12-byte SYSTEM field.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -74,7 +75,7 @@ TEST_CASE("console display: truncated modified fields are blank padded")
 {
     host::ConsoleDisplay display(0, false);
     const std::vector<uint8_t> format = {
-        0x04, 0x40,
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x00,
         // HISTORY null-fills the panel before defining its input fields.
         0x11, 0x10, 0x01, 0x02, 0x18, 0x50, 0x00,
         // HISTORY's selected-user field is written as SYSTEM followed by
@@ -123,7 +124,7 @@ TEST_CASE("console display: omitted null-filled input fields are returned as bla
 {
     host::ConsoleDisplay display(0, false);
     const std::vector<uint8_t> format = {
-        0x04, 0x40,
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x00,
         // CATALOG clears the screen with nulls, then defines a defaulted
         // selection field and a wholly empty output-file field.
         0x11, 0x08, 0x38, 0x1D, 0x48, 0x20, 0x30, 0x00, 0x05,
@@ -153,6 +154,10 @@ TEST_CASE("console display: DisplayWrite/36 CREATE honors SOH and FCW resequenci
     constexpr std::size_t formatLength = 167;
     std::vector<uint8_t> format;
     format.reserve(formatLength);
+    // SOH clears the format table, so it leads the fields it heads.  SOH
+    // starts the return at field 5.
+    const std::vector<uint8_t> soh = {0x01, 0x03, 0x00, 0x00, 0x05};
+    format.insert(format.end(), soh.begin(), soh.end());
     format.insert(format.end(), {0x11, 0x02, 0x2C, 0x1D, 0x68, 0x20, 0x22, 0x00, 0x0C});
     format.insert(format.end(), 12, 0x40);
     const std::vector<uint8_t> name = {0x11, 0x05, 0x1D, 0x1D, 0x48, 0x20, 0x30, 0x00, 0x0C};
@@ -175,8 +180,6 @@ TEST_CASE("console display: DisplayWrite/36 CREATE honors SOH and FCW resequenci
     const std::vector<uint8_t> field6 = {0x11, 0x09, 0x1D, 0x1D, 0x48, 0x20, 0x80, 0x01, 0x30, 0x00, 0x08};
     format.insert(format.end(), field6.begin(), field6.end());
     format.insert(format.end(), 8, 0x40);
-    const std::vector<uint8_t> soh = {0x01, 0x03, 0x00, 0x00, 0x05};
-    format.insert(format.end(), soh.begin(), soh.end());
     REQUIRE(format.size() == formatLength);
     display.apply(format.data(), 0, static_cast<int>(format.size()));
 
@@ -200,4 +203,291 @@ TEST_CASE("console display: DisplayWrite/36 CREATE honors SOH and FCW resequenci
     CHECK(slice(rec, 35, 12) == roundTrip("HELLO       "));
     const std::string subj = roundTrip("Hello, world document");
     CHECK(slice(rec, 47, subj.size()) == subj);
+}
+
+namespace {
+
+host::ConsoleDisplay decoded(const std::vector<uint8_t>& stream)
+{
+    host::ConsoleDisplay display(0, false);
+    display.apply(stream);
+    return display;
+}
+
+uint8_t cellAt(const host::ConsoleDisplay& display, int row, int col)
+{
+    return display.copyScreenBytes()[static_cast<std::size_t>((row - 1) * 80 + (col - 1))];
+}
+
+}  // namespace
+
+TEST_CASE("console display: a null or a non-order control byte takes a cell")
+{
+    // C1 null C2 attribute C3 x'06' C4: seven cells, none dropped.
+    host::ConsoleDisplay display = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01,
+                                            0xC1, 0x00, 0xC2, 0x22, 0xC3, 0x06, 0xC4});
+    const std::vector<uint8_t> want = {0xC1, 0x00, 0xC2, 0x22, 0xC3, 0x06, 0xC4};
+    const std::vector<uint8_t> screen = display.copyScreenBytes();
+    CHECK(std::vector<uint8_t>(screen.begin(), screen.begin() + 7) == want);
+
+    // Write Error Code text too: the null keeps B in the third position.
+    display.apply(std::vector<uint8_t>{0x04, 0x21, 0xC1, 0x00, 0xC2});
+    std::string text = display.renderText();
+    CHECK(text.substr(23 * 81, 3) == "A B");
+}
+
+TEST_CASE("console display: Clear Unit and Clear Unit Alternate leave nulls and home the cursor")
+{
+    host::ConsoleDisplay display = decoded({0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x02, 0xC1, 0x13, 0x05, 0x06});
+    CHECK(display.cursorRow() == 5);
+    CHECK(display.cursorCol() == 6);
+    display.apply(std::vector<uint8_t>{0x04, 0x40});
+    for (uint8_t b : display.copyScreenBytes()) REQUIRE(b == 0x00);
+    CHECK(display.cursorRow() == 1);
+    CHECK(display.cursorCol() == 1);
+
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x02, 0xC1, 0x13, 0x05, 0x06});
+    display.apply(std::vector<uint8_t>{0x04, 0x20, 0x00});
+    for (uint8_t b : display.copyScreenBytes()) REQUIRE(b == 0x00);
+    CHECK(display.cursorRow() == 1);
+
+    // An input field over the cleared cells still reads back as blanks.
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x08, 0x11, 0x03, 0x01, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x03});
+    CHECK(display.buildInput(0xF1) == std::vector<uint8_t>{0x03, 0x02, 0xF1, 0x40, 0x40, 0x40});
+}
+
+TEST_CASE("console display: WTD CC1 resets MDTs and nulls non-bypass fields")
+{
+    // Bypass field at 2,2 (len 2) and a non-bypass field at 3,2 (len 2), both
+    // holding data.
+    const std::vector<uint8_t> format = {
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x00,
+        0x11, 0x02, 0x01, 0x1D, 0x60, 0x00, 0x24, 0x00, 0x02, 0xC1, 0xC1,
+        0x11, 0x03, 0x01, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x02, 0xC2, 0xC2,
+    };
+    auto modified = [&]() {
+        host::ConsoleDisplay display = decoded(format);
+        for (host::ConsoleField& f : display.fields()) f.mdt = true;
+        return display;
+    };
+    auto mdtAt = [](const host::ConsoleDisplay& display, int row) {
+        for (const host::ConsoleField& f : display.fields())
+            if (f.row == row) return f.mdt;
+        return false;
+    };
+
+    host::ConsoleDisplay none = modified();
+    none.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x00});
+    CHECK(mdtAt(none, 2));
+    CHECK(mdtAt(none, 3));
+    CHECK(cellAt(none, 3, 2) == 0xC2);
+
+    host::ConsoleDisplay x40 = modified();
+    x40.apply(std::vector<uint8_t>{0x04, 0x11, 0x40, 0x00});
+    CHECK(mdtAt(x40, 2));
+    CHECK_FALSE(mdtAt(x40, 3));
+    CHECK(cellAt(x40, 3, 2) == 0xC2);
+
+    host::ConsoleDisplay x60 = modified();
+    x60.apply(std::vector<uint8_t>{0x04, 0x11, 0x60, 0x00});
+    CHECK_FALSE(mdtAt(x60, 2));
+    CHECK_FALSE(mdtAt(x60, 3));
+
+    host::ConsoleDisplay x80 = modified();
+    x80.apply(std::vector<uint8_t>{0x04, 0x11, 0x80, 0x00});
+    CHECK(cellAt(x80, 2, 2) == 0xC1);   // bypass keeps its data
+    CHECK(cellAt(x80, 3, 2) == 0x00);
+    CHECK(cellAt(x80, 3, 3) == 0x00);
+    CHECK(mdtAt(x80, 3));
+
+    host::ConsoleDisplay x80clean = decoded(format);   // MDT off: nothing nulled
+    x80clean.apply(std::vector<uint8_t>{0x04, 0x11, 0x80, 0x00});
+    CHECK(cellAt(x80clean, 3, 2) == 0xC2);
+
+    host::ConsoleDisplay xA0 = decoded(format);   // nulls regardless of MDT
+    xA0.apply(std::vector<uint8_t>{0x04, 0x11, 0xA0, 0x00});
+    CHECK(cellAt(xA0, 3, 2) == 0x00);
+    CHECK(cellAt(xA0, 2, 2) == 0xC1);
+
+    host::ConsoleDisplay xC0 = modified();
+    xC0.apply(std::vector<uint8_t>{0x04, 0x11, 0xC0, 0x00});
+    CHECK(cellAt(xC0, 3, 2) == 0x00);
+    CHECK_FALSE(mdtAt(xC0, 3));
+    CHECK(mdtAt(xC0, 2));
+
+    host::ConsoleDisplay xE0 = modified();
+    xE0.apply(std::vector<uint8_t>{0x04, 0x11, 0xE0, 0x00});
+    CHECK(cellAt(xE0, 3, 2) == 0x00);
+    CHECK(cellAt(xE0, 2, 2) == 0xC1);
+    CHECK_FALSE(mdtAt(xE0, 2));
+    CHECK_FALSE(mdtAt(xE0, 3));
+
+    // The nulled field is returned to the guest as blanks.
+    CHECK(xE0.buildInput(0xF1) == std::vector<uint8_t>{0x03, 0x02, 0xF1, 0xC1, 0xC1, 0x40, 0x40});
+}
+
+TEST_CASE("console display: Start of Header clears the format table")
+{
+    host::ConsoleDisplay display = decoded({0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x01, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x02});
+    REQUIRE(display.fields().size() == 1);
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00,
+                                       0x11, 0x05, 0x01, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x03});
+    REQUIRE(display.fields().size() == 1);
+    CHECK(display.fields()[0].row == 5);
+}
+
+TEST_CASE("console display: Roll validates its area and terminates")
+{
+    host::ConsoleDisplay display = decoded({0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xC1, 0x11, 0x02, 0x01, 0xC2});
+    const std::vector<uint8_t> before = display.copyScreenBytes();
+    // top > bottom, and a bottom off the screen: nothing moves.
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x05, 0x02});
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x1F, 0x00, 0xFF});
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x9F, 0xFF, 0xFF});
+    CHECK(display.copyScreenBytes() == before);
+
+    // A valid roll of rows 0-1 up one line.
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x01, 0x00, 0x01});
+    CHECK(cellAt(display, 1, 1) == 0xC2);
+    // And down one line.
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x00, 0x01});
+    CHECK(cellAt(display, 2, 1) == 0xC2);
+}
+
+TEST_CASE("console display: Write Structured Field payloads are not painted")
+{
+    // The text-assist invite suffix after an ordinary write.
+    host::ConsoleDisplay display = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xC1,
+                                            0x04, 0xF3, 0x00, 0x08, 0xD9, 0x32, 0x00, 0x80, 0x00, 0x00});
+    std::vector<uint8_t> screen = display.copyScreenBytes();
+    CHECK(screen[0] == 0xC1);
+    for (std::size_t i = 1; i < screen.size(); i++) REQUIRE(screen[i] == 0x00);
+
+    // Several structured fields, each split by its own length, then a WTD.
+    display.apply(std::vector<uint8_t>{0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00, 0x00, 0x04, 0xD9, 0x32,
+                                       0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x02, 0xC2});
+    screen = display.copyScreenBytes();
+    CHECK(screen[0] == 0xC1);
+    CHECK(screen[1] == 0xC2);
+    for (std::size_t i = 2; i < screen.size(); i++) REQUIRE(screen[i] == 0x00);
+
+    // A read command's control bytes are not cells either.
+    display.apply(std::vector<uint8_t>{0x04, 0x52, 0x00, 0x00});
+    CHECK(display.copyScreenBytes() == screen);
+}
+
+TEST_CASE("console display: a WTD without Insert Cursor homes the cursor")
+{
+    // Bypass field at 2,11 then a non-bypass field at 3,11: home is 3,11.
+    host::ConsoleDisplay display = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+                                            0x11, 0x02, 0x0A, 0x1D, 0x60, 0x00, 0x24, 0x00, 0x02,
+                                            0x11, 0x03, 0x0A, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x02});
+    CHECK(display.cursorRow() == 3);
+    CHECK(display.cursorCol() == 11);
+
+    // No non-bypass input field: row 1 column 1.
+    host::ConsoleDisplay protectedOnly = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x02, 0x0A, 0x1D, 0x20, 0x00, 0x02});
+    CHECK(protectedOnly.cursorRow() == 1);
+    CHECK(protectedOnly.cursorCol() == 1);
+
+    // An IC address stands for later writes without IC until Clear Unit.
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x08, 0x13, 0x07, 0x08});
+    display.setCursor(9, 9);
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x08, 0x11, 0x01, 0x01, 0xC1});
+    CHECK(display.cursorRow() == 7);
+    CHECK(display.cursorCol() == 8);
+
+    // The command-42 record carries the response's own cursor regardless.
+    const std::vector<uint8_t> expanded = display.expandModifiedInput({0x03, 0x0B, 0xF1});
+    REQUIRE(expanded.size() == 7);
+    CHECK(expanded[0] == 0x03);
+    CHECK(expanded[1] == 0x0B);
+}
+
+TEST_CASE("console display: Start of Field writes the ending attribute, not on a redefinition")
+{
+    // An output field at 1,1 of length 5: the ending attribute is at 1,7.
+    host::ConsoleDisplay display = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0x1D, 0x20, 0x00, 0x05});
+    CHECK(cellAt(display, 1, 1) == 0x20);
+    CHECK(cellAt(display, 1, 7) == 0x20);
+    CHECK(cellAt(display, 1, 2) == 0x00);
+
+    // Redefining the same field leaves what the guest wrote after it.
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x07, 0xC1,
+                                       0x11, 0x01, 0x01, 0x1D, 0x22, 0x00, 0x05});
+    CHECK(cellAt(display, 1, 7) == 0xC1);
+    CHECK(cellAt(display, 1, 1) == 0x22);
+}
+
+TEST_CASE("console display: an SBA to row 4 is not a command")
+{
+    // 11 04 11 is row 4 column 17; 13 04 11 an IC to it.
+    host::ConsoleDisplay display = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x04, 0x11, 0xC1, 0x13, 0x04, 0x11});
+    CHECK(cellAt(display, 4, 17) == 0xC1);
+    CHECK(display.cursorRow() == 4);
+    CHECK(display.cursorCol() == 17);
+    std::vector<uint8_t> screen = display.copyScreenBytes();
+    CHECK(std::count(screen.begin(), screen.end(), 0x00) == static_cast<long>(screen.size()) - 1);
+
+    // Repeat to Address to row 4 column x'40' is not a Clear Unit.
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x00, 0x11, 0x04, 0x3E, 0x02, 0x04, 0x40, 0xC2});
+    CHECK(cellAt(display, 4, 17) == 0xC1);
+    CHECK(cellAt(display, 4, 62) == 0xC2);
+    CHECK(cellAt(display, 4, 64) == 0xC2);
+    CHECK(cellAt(display, 4, 65) == 0x00);
+}
+
+TEST_CASE("console display: nulls in a redrawn field reach expandModifiedInput in place")
+{
+    host::ConsoleDisplay display = decoded({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+                                            0x11, 0x05, 0x09, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x04, 0xC1, 0x00, 0x00, 0xC2});
+    // The guest redraws the field's first two cells, a null among them.  A
+    // null that took no cell would land C2's neighbour one cell early.
+    display.apply(std::vector<uint8_t>{0x04, 0x11, 0x00, 0x08, 0x11, 0x05, 0x0A, 0xC3, 0x00});
+    CHECK(cellAt(display, 5, 10) == 0xC3);
+    CHECK(cellAt(display, 5, 11) == 0x00);
+    CHECK(cellAt(display, 5, 13) == 0xC2);
+    const std::vector<uint8_t> expanded = display.expandModifiedInput({0x05, 0x0A, 0xF1});
+    CHECK(expanded == std::vector<uint8_t>{0x05, 0x0A, 0xF1, 0xC3, 0x40, 0x40, 0xC2});
+}
+
+TEST_CASE("console display: screenImage reproduces the screen, fields and cursor")
+{
+    host::ConsoleDisplay display(0, false);
+    display.apply(std::vector<uint8_t>{
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+        0x01, 0x03, 0x00, 0x00, 0x02,                            // resequence: start at field 2
+        0x11, 0x01, 0x01, 0xC8, 0xC9, 0x00, 0x22, 0xC1,          // text, null, attribute
+        0x11, 0x02, 0x01, 0x02, 0x02, 0x05, 0x11,                // RA with an order byte as fill
+        0x11, 0x03, 0x05, 0x1D, 0x60, 0x00, 0x24, 0x00, 0x03, 0xC1, 0x00, 0xC2,   // bypass
+        0x11, 0x04, 0x05, 0x1D, 0x40, 0x00, 0x80, 0x01, 0x24, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+        0x11, 0x18, 0x4F, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x05,    // wraps onto row 1
+        0x13, 0x04, 0x06,
+    });
+    display.typeInto(4, 6, "AB");
+
+    const std::vector<uint8_t> image = display.screenImage(true);
+    REQUIRE(image.size() > 6);
+    CHECK(std::vector<uint8_t>(image.begin(), image.begin() + 6) ==
+          std::vector<uint8_t>{0x04, 0x40, 0x04, 0x11, 0x00, 0x08});
+    CHECK(display.screenImage(false)[5] == 0x00);
+
+    host::ConsoleDisplay copy = decoded(image);
+    CHECK(copy.copyScreenBytes() == display.copyScreenBytes());
+    CHECK(copy.cursorRow() == display.cursorRow());
+    CHECK(copy.cursorCol() == display.cursorCol());
+    REQUIRE(copy.fields().size() == display.fields().size());
+    const std::vector<host::ConsoleField> a = display.inputFields(), b = copy.inputFields();
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); i++) {
+        CHECK(a[i].row == b[i].row);
+        CHECK(a[i].col == b[i].col);
+        CHECK(a[i].length == b[i].length);
+        // The image carries a field's current MDT in its FFW.
+        CHECK((a[i].ffw & ~0x0800) == (b[i].ffw & ~0x0800));
+        CHECK(a[i].attribute == b[i].attribute);
+        CHECK(a[i].resequenceNext == b[i].resequenceNext);
+        CHECK(a[i].mdt == b[i].mdt);
+    }
+    CHECK(copy.buildInput(0xF1) == display.buildInput(0xF1));
 }
