@@ -170,8 +170,6 @@ private:
 
     // ---- the supervisor call path ----------------------------------------
     void stampRequest(int rb, const SvcRequest& req);
-    void saveRegisters(int rb);
-    void restoreRegisters(int rb);
     bool service(SvcRequest& req);
     void setCondition(SvcRequest& req, uint8_t bits);
 
@@ -277,6 +275,7 @@ private:
 #include "Processors/ControlStorage/As36TaskCreate.members.inc"
 #include "Processors/ControlStorage/As36WorkStation.members.inc"
 #include "Processors/ControlStorage/As36Checkpoint.members.inc"
+#include "Processors/ControlStorage/As36LiveOwner.members.inc"
 
     machine::MachineState& m_;
     const configuration::EmulatorConfig& cfg_;

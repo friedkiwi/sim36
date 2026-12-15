@@ -714,7 +714,9 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(s.aces.realEcmRecords);
     w.i32(s.currentTransientProgramBlock);
     w.ints(s.displacedTransientImages);
-    w.boolean(s.idleEventWait);
+    w.i32(s.liveOwnerState);
+    w.i32(s.liveOwnerRequestBlock);
+    w.boolean(s.hostDispatchPending);
     w.i32(static_cast<int32_t>(s.nativeTimers.size()));
     for (const auto& t : s.nativeTimers) {
         w.i32(t.taskBlock);
@@ -856,7 +858,9 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     c.aces.realEcmRecords = r.ints("ACE/ECM provenance");
     c.currentTransientProgramBlock = r.i32();
     c.displacedTransientImages = r.ints("displaced system-transient images");
-    c.idleEventWait = r.boolean();
+    c.liveOwnerState = boundedInt(r.i32(), 0, 2, "register owner state");
+    c.liveOwnerRequestBlock = r.i32();
+    c.hostDispatchPending = r.boolean();
     int timers = boundedInt(r.i32(), 0, 4096, "native timer count");
     for (int i = 0; i < timers; i++) {
         As36ControlStorageProcessor::CheckpointState::NativeTimer t;

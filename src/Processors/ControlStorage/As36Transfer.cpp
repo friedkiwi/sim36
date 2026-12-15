@@ -137,6 +137,9 @@ bool As36ControlStorageProcessor::enterTerminationContinuationExperiment()
     int rb = currentRequestBlock_;
     int table = directArea_.read(DirectArea::kTransferControlTable);
     if (!TaskBlock::isTaskBlock(m_, tb) || rb == 0 || table == 0) return false;
+    // The monitor enters it as a supervisor call would: the running task's
+    // registers are spilled first and the current block is loaded after.
+    if (!enterSupervisorContext("EXPERIMENT xferterm")) return false;
 
     SvcRequest req;
     req.r = 0x04;
@@ -149,8 +152,7 @@ bool As36ControlStorageProcessor::enterTerminationContinuationExperiment()
                "task {:04X}, request block {:04X}",
                table, entry, tb, rb);
     bool ok = transferControl(req, "EXPERIMENT xferterm slot 4", entry, 0);
-    restoreRegisters(currentRequestBlock_);
-    return ok;
+    return leaveSupervisorContext("EXPERIMENT xferterm") && ok;
 }
 
 // Shared by SVC 04 and SVC 10: validate the entry, find or build the
@@ -463,7 +465,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     // tb+65 and the program block through rb+41.  On the asynchronous arm
     // the attach has already done both into the NEW task block.
     m_.writeAddr24(taskBlock + TaskBlock::kOffRequestBlock, rb);
-    currentRequestBlock_ = rb;
+    repointSavedContext(currentTaskBlock_, rb, call);
     saveTaskWorkBase(taskBlock, call);
 
     // The new block gets its OWN ATR file, which is what makes the caller's
@@ -865,7 +867,7 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
     if (prev == 0) return terminateTaskRoot(req);
 
     freeChainedRequestBlock(req.taskBlock + TaskBlock::kOffRequestBlock, "SVC 11", "nuprbf, the exiting routine's own frame");
-    currentRequestBlock_ = prev;
+    repointSavedContext(currentTaskBlock_, prev, "SVC 11");
 
     // The caller's registers are RESTORED by repointing its own ATR file;
     // there is nothing to rebuild unless the block is not fully ready or
@@ -1042,16 +1044,14 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
             // The native frame has unwound and the exit finds an empty ready
             // queue: the ordinary external-event idle, exactly as after a
             // guest wait, not a refused SVC.
-            msp_->halt(fmt::format("SVC 11: task block {:04X} completed its native termination continuation and no task is "
-                                   "ready - nudspchA's no-task exit (c180e04c){}",
-                                   tb, undischargedActionsSuffix()));
-            idleEventWait_ = true;
+            parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} completed its native termination continuation and no "
+                                         "task is ready - nudspchA's no-task exit (c180e04c){}",
+                                         tb, undischargedActionsSuffix()));
             trace_.csp("SVC 11: task {:04X} completed its native nup1000 continuation; no runnable task remains, so nudspchA "
                        "takes its normal no-task exit and waits for external work",
                        tb);
             return posted;
         }
-        idleEventWait_ = false;
         return posted;
     }
 
@@ -1071,14 +1071,10 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         trace_.csp("SVC 11: task {:04X} returned through ACE {:04X}; ordinary child termination dispatches without "
                    "entering transfer slot 4 (#CTEI)",
                    tb, ace);
-        if (!dispatch("SVC 11 return-ACE termination")) {
-            msp_->halt(fmt::format("SVC 11: task block {:04X} returned through its ACE and no task is ready - "
-                                   "nudspchA's no-task exit (c180e04c){}",
-                                   tb, undischargedActionsSuffix()));
-            idleEventWait_ = true;
-        } else {
-            idleEventWait_ = false;
-        }
+        if (!dispatch("SVC 11 return-ACE termination"))
+            parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} returned through its ACE and no task is ready - "
+                                         "nudspchA's no-task exit (c180e04c){}",
+                                         tb, undischargedActionsSuffix()));
         return posted;
     }
 
@@ -1096,9 +1092,9 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         trace_.csp("SVC 11: nupterm final handoff decremented +52/+60 to {:02X}/{:02X} (c18a4fd0-c18a4ff0)",
                    m_.readByte(tb + TaskBlock::kOffTerminationDepth), m_.readByte(tb + TaskBlock::kOffTerminationPass));
 
-        currentTaskBlock_ = tb;
-        currentRequestBlock_ = terminatingRb;
-        restoreRegisters(terminatingRb);
+        // The terminating task's own frame becomes the context the
+        // continuation runs in: its register image is what slot 4 inherits.
+        enterSavedContext(tb, terminatingRb, "SVC 11 nupterm slot 4");
 
         SvcRequest continuation;
         continuation.r = 0x04;
@@ -1199,9 +1195,7 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
                     int rb = m_.readAddr24(task + TaskBlock::kOffRequestBlock);
                     bool entered = rb != 0 && table != 0;
                     if (entered) {
-                        currentTaskBlock_ = task;
-                        currentRequestBlock_ = rb;
-                        restoreRegisters(rb);
+                        entered = enterSavedContext(task, rb, call + " dependency slot 4");
                         SvcRequest continuation;
                         continuation.r = 0x04;
                         continuation.q = 0x01;
@@ -1237,17 +1231,20 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
     // Restore the original terminating task and request block after every
     // selected task has had its immediate continuation built.
     int terminatingRb = m_.readAddr24(terminatingTb + TaskBlock::kOffRequestBlock);
-    currentTaskBlock_ = terminatingTb;
-    if (terminatingRb != 0) {
-        currentRequestBlock_ = terminatingRb;
-        restoreRegisters(terminatingRb);
-    }
+    if (terminatingRb != 0)
+        enterSavedContext(terminatingTb, terminatingRb, call + " dependency scan end");
+    else
+        repointSavedContext(terminatingTb, currentRequestBlock_, call + " dependency scan end");
     return selected;
 }
 
 int As36ControlStorageProcessor::scanTerminationDependentsExperiment(int& immediate)
 {
-    return scanTerminationDependents(currentTaskBlock_, immediate, "EXPERIMENT nuptermscan");
+    immediate = 0;
+    if (!enterSupervisorContext("EXPERIMENT nuptermscan")) return 0;
+    int selected = scanTerminationDependents(currentTaskBlock_, immediate, "EXPERIMENT nuptermscan");
+    leaveSupervisorContext("EXPERIMENT nuptermscan");
+    return selected;
 }
 
 // SVC 05, Free Second Request Block: rb+3..5 is relinked to the freed
@@ -1839,9 +1836,8 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
         return false;
     }
 
-    currentTaskBlock_ = tb;
-    currentRequestBlock_ = rb;
-    restoreRegisters(rb);
+    // The abending task's live frame is the continuation's context.
+    enterSavedContext(tb, rb, "SVC 22 nuab slot 1D");
     SvcRequest continuation;
     continuation.r = 0x04;
     continuation.q = 0x01;

@@ -50,9 +50,6 @@
     // The pending redispatch request lives in the header (redispatch_).
     // Async children built by a transfer but not yet readied.
     std::vector<int> pendingAsyncChildren_;
-    // True when the MSP last stopped because every task is waiting and none
-    // is ready: idle for an external event, not faulted.
-    bool idleEventWait_ = false;
     // Console sign-on phase ordering: the phase-2 job task captured when an
     // asynchronous transfer enters the sign-on job entry member, and whether
     // it has been dispatched at least once.
@@ -104,8 +101,6 @@
     bool resumeSupervisorCall(int tb, int rb, const std::string& call);
     void readyPendingAsyncChildren(const std::string& call);
     bool waitAndDispatch(int tb, const std::string& call);
-    bool idleEventWait() const { return idleEventWait_; }
-    bool prepareResumeFromIdle(const std::string& call);
     void signalNewWork(const std::string& call);
     void enableDispatching(const std::string& call, const std::string& site);
 

@@ -62,7 +62,7 @@ void As36ControlStorageProcessor::stopForCorruptQueue(const std::string& what)
         return;
     }
     m_.reportCheck("machine check - corrupt guest queue", 0x1000, reason);
-    idleEventWait_ = false;
+    ownerCheckStopped_ = true;
     if (msp_ != nullptr) msp_->halt(reason);
 }
 
@@ -279,23 +279,19 @@ int As36ControlStorageProcessor::firstReadyTaskOtherThan(int skip)
 // and, if the winner is not the task already running, switch to it.  The
 // switch is three fields: the current task block, its request block from
 // tb+65..67, and header 37.  The register save area is the request block
-// and a task switch moves it: inside a supervisor call the entry spill and
-// closing reload are the two halves; outside one, a preemptive switch
-// spills the outgoing task's live registers itself and loads the incoming
-// block's.  Then tb+4 decides how to enter the task: bit 0x08 clear (or
-// 0x04 set) resumes the MSP; 0x08 with 0x02 is the error-control-storage
-// arm (not decoded); 0x08 alone re-issues the supervisor call.
+// and a task switch moves it through switchContext: the dispatcher runs
+// only inside a supervisor context (a call, or a host boundary that opened
+// one), so the incoming block stays Saved and the context's close loads it.
+// Then tb+4 decides how to enter the task: bit 0x08 clear (or 0x04 set)
+// resumes the MSP; 0x08 with 0x02 is the error-control-storage arm (not
+// decoded); 0x08 alone re-issues the supervisor call.
 bool As36ControlStorageProcessor::dispatch(const std::string& call)
 {
     redispatch_ = false;
+    hostDispatchPending_ = false;
 
     int next = selectNextTask(call);
     if (next == 0) return false;
-    // A task is about to run, so the machine is no longer at nudspchA's
-    // no-task exit.  Every dispatch path resets this, not only the wait
-    // tails: a later stop of the MSP for another reason must be reported
-    // as that reason rather than mistaken for the external-event idle.
-    idleEventWait_ = false;
 
     if (next == phase2SvatJobTask_) phase2SvatDispatched_ = true;
 
@@ -306,9 +302,15 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
     // work-base load must read ITS OWN scratch area.
     m_.writeAddr24(GuestLowStorage::queueHeader(kTaskWorkBaseQueue), m_.readAddr24(next + TaskBlock::kOffWorkBase));
 
-    if (next == currentTaskBlock_) return true;
+    // The task already current keeps the processor.  At the park, or after
+    // a no-task exit inside this context, nothing is live: the same task
+    // is entered again from its own block.
+    const bool parked = liveOwner_.state == LiveOwnerState::Idle || parkPending_;
+    if (next == currentTaskBlock_ && !parked) return true;
 
-    int rb = m_.readAddr24(next + TaskBlock::kOffRequestBlock);
+    // Re-entered after the park, the task resumes from the block it parked
+    // in; otherwise from the one its task block names.
+    int rb = next == currentTaskBlock_ ? currentRequestBlock_ : m_.readAddr24(next + TaskBlock::kOffRequestBlock);
     if (rb == 0) {
         trace_.csp("{}: task block {:04X} has no request block at tb+65..67, so nudspchA has no register save area to "
                    "dispatch through (c180dde0)",
@@ -318,16 +320,12 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
 
     int from = currentTaskBlock_;
 
-    bool switchLiveRegisters = !inSupervisorCall_ && msp_ != nullptr && !msp_->stopped();
-    if (switchLiveRegisters) {
-        saveRegisters(currentRequestBlock_);
-        trace_.csp("{}: preemptive switch {:04X} -> {:04X} with the MSP running - spilled the outgoing task's registers "
-                   "to request block {:04X} (nusvc's entry spill, c18e36b8) before repointing the ATR file",
-                   call, from, next, currentRequestBlock_);
+    if (!switchContext(next, rb, call)) return false;
+    if (next == from) {
+        trace_.csp("{}: task block {:04X} is entered again from request block {:04X} after the no-task exit", call, next,
+                   rb);
+        return true;
     }
-
-    currentTaskBlock_ = next;
-    currentRequestBlock_ = rb;
 
     // SA21-9436 1-29's "A5 PATR, fast task switch for ATRs": the incoming
     // task's registers are REPOINTED, never rebuilt.
@@ -335,7 +333,9 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
 
     // The incoming task may have been suspended inside a system transient
     // that another task has since overwritten; it must resume in its own
-    // module, not in whatever now occupies the area.
+    // module, not in whatever now occupies the area.  Its registers are
+    // still in its block (Saved): they are loaded only when the boundary
+    // that called the dispatcher closes, after this.
     if (!reacquireSystemTransient(rb, call, fmt::format("dispatched task {:04X}'s", next))) {
         if (msp_ != nullptr)
             msp_->halt(fmt::format("{}: task block {:04X} cannot resume - its system transient program block {:04X} could "
@@ -343,8 +343,6 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
                                    call, next, m_.readAddr24(rb + RequestBlock::kOffProgramBlock)));
         return false;
     }
-
-    if (switchLiveRegisters) restoreRegisters(rb);
 
     uint8_t state = m_.readByte(next + TaskBlock::kOffState);
     trace_.csp("{}: dispatch {:04X} -> {:04X} (rb {:04X}, priority {:02X}, tb+4 {:02X})", call, from, next, rb,
@@ -430,16 +428,12 @@ bool As36ControlStorageProcessor::waitAndDispatch(int tb, const std::string& cal
     // looks for work.
     completePendingPrinterOutput(call);
     readyPendingAsyncChildren(call);
-    if (dispatch(call)) {
-        idleEventWait_ = false;
-        return true;
-    }
+    if (dispatch(call)) return true;
 
     traceActionControllerAtNoTaskExit(call);
-    msp_->halt(fmt::format("{}: task block {:04X} waits on TB_STAT2 {:02X} and no task is ready - nudspchA's no-task exit "
-                           "(c180e04c){}",
-                           call, tb, m_.readByte(tb + TaskBlock::kOffStat2), undischargedActionsSuffix()));
-    idleEventWait_ = true;
+    parkAtNoTaskExit(fmt::format("{}: task block {:04X} waits on TB_STAT2 {:02X} and no task is ready - nudspchA's "
+                                 "no-task exit (c180e04c){}",
+                                 call, tb, m_.readByte(tb + TaskBlock::kOffStat2), undischargedActionsSuffix()));
     return true;
 }
 
@@ -461,7 +455,9 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
     // not ported.
     int tb = currentTaskBlock_, rb = currentRequestBlock_;
 
-    saveRegisters(rb);
+    // Level 5 enters the control processor as a supervisor call does: the
+    // faulting task's registers are spilled to its block first.
+    if (!enterSupervisorContext("LEVEL 5")) return false;
 
     trace_.csp("LEVEL 5: main-storage-program storage-protection violation - logical {:04X} ({}); task block {:04X}, "
                "request block {:04X}, IAR {:04X}, PMR {:02X}, PACT dir/xr1/xr2/iar {:02X}/{:02X}/{:02X}/{:02X} "
@@ -477,6 +473,7 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
         trace_.csp("LEVEL 5: the dispatched block {:04X} is not a task block (no TB eyecatcher), so there is no owner to "
                    "abnormally terminate - the machine stops",
                    tb);
+        abandonSupervisorContext("LEVEL 5");
         return false;
     }
 
@@ -507,11 +504,11 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
                    "(c180e04c); the machine stops{}",
                    tb, undischargedActionsSuffix());
         traceActionControllerAtNoTaskExit("LEVEL 5");
+        abandonSupervisorContext("LEVEL 5");
         return false;
     }
 
-    restoreRegisters(currentRequestBlock_);
-    return true;
+    return leaveSupervisorContext("LEVEL 5");
 }
 
 // Every enqueue of work reaching the emulator ends the guest dispatch loop
@@ -522,36 +519,21 @@ void As36ControlStorageProcessor::signalNewWork(const std::string& call)
     redispatch_ = true;
 }
 
-// The host event pump restarts a stopped MSP after it has delivered work.
-// At nudspchA's no-task exit that is meaningful only once a task has been
-// dispatched.  A post can be accepted without one (a target that is not in
-// an event wait keeps the element on its queue for its next SVC 02), and
-// resuming then runs whatever registers were last loaded: a level-5 check at
-// IAR 0000.  Dispatch a task the work readied, or report that the machine
-// stays idle.  Every dispatch clears idleEventWait_, so a delivery that
-// already dispatched resumes as before.
-bool As36ControlStorageProcessor::prepareResumeFromIdle(const std::string& call)
-{
-    if (msp_ == nullptr || !msp_->stopped() || !idleEventWait_) return true;
-    if (dispatch(call) && !idleEventWait_) {
-        restoreRegisters(currentRequestBlock_);
-        trace_.csp("{}: host work readied a task without dispatching it; dispatched now, registers loaded from request "
-                   "block {:06X}",
-                   call, currentRequestBlock_);
-        return true;
-    }
-    trace_.csp("{}: host work dispatched no task; the MSP stays at nudspchA's no-task exit rather than resuming stale "
-               "registers",
-               call);
-    return false;
-}
-
 // The preemption point SA21-9436 3-67 names: after every serviced call, a
 // task readied by a post reaches the processor as soon as its priority
 // entitles it to.  Nothing happens unless a wait or a post asked.
 void As36ControlStorageProcessor::dispatchIfRequested(const std::string& call)
 {
     if (!redispatch_) return;
+    // Only a supervisor context dispatches on the spot.  A post from the
+    // host (a device completion, a timer, a monitor command) readies its
+    // task and leaves the switch to the driver's next boundary: the task
+    // running now keeps its live registers until then.
+    if (liveOwner_.state != LiveOwnerState::Saved) {
+        if (!hostDispatchPending_) trace_.csp("{}: dispatch deferred to the next host boundary", call);
+        hostDispatchPending_ = true;
+        return;
+    }
     if (dispatchDepth_ >= kDispatchDepthLimit) {
         redispatch_ = false;
         return;

@@ -142,6 +142,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/As36ControlStorageProcessor.cpp
     src/Processors/ControlStorage/As36Checkpoint.cpp
     src/Processors/ControlStorage/As36Dispatch.cpp
+    src/Processors/ControlStorage/As36LiveOwner.cpp
     src/Processors/ControlStorage/As36Storage.cpp
     src/Processors/ControlStorage/As36TaskCreate.cpp
     src/Processors/ControlStorage/As36Transfer.cpp
@@ -205,6 +206,7 @@ add_executable(sim36_tests
     tests/PrinterTests.cpp
     tests/StationBackendTests.cpp
     tests/TapeTests.cpp
+    tests/LiveOwnerTests.cpp
     tests/VtocTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
@@ -232,8 +234,12 @@ set_tests_properties(version PROPERTIES
 # src/Host only; the second test proves the gate still catches a violation.
 add_test(NAME host_boundary COMMAND sh ${CMAKE_SOURCE_DIR}/test/host-boundary.sh)
 add_test(NAME host_boundary_self_test COMMAND sh ${CMAKE_SOURCE_DIR}/test/host-boundary.sh --self-test)
+# Registers move between the MSP and a request block only in the owner code
+# (As36LiveOwner.cpp); the second test proves the gate still catches a call.
+add_test(NAME register_ownership COMMAND sh ${CMAKE_SOURCE_DIR}/test/register-ownership.sh)
+add_test(NAME register_ownership_self_test COMMAND sh ${CMAKE_SOURCE_DIR}/test/register-ownership.sh --self-test)
 set(SIM36_SELF_CONTAINED_GATES empty_command_file parse_check config_transcripts version host_boundary
-    host_boundary_self_test)
+    host_boundary_self_test register_ownership register_ownership_self_test)
 if(Python3_Interpreter_FOUND)
     add_test(NAME tape_folder_tool
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tape_folder.py)
