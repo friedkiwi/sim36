@@ -105,6 +105,8 @@ add_library(sim36core STATIC
     src/Devices/VirtualFixedDisk.cpp
     src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
+    src/Host/HostClock.cpp
+    src/Host/HostFile.cpp
     src/Host/PrinterPdf.cpp
     src/Host/Sockets.cpp
     src/Host/StationBackend.cpp
@@ -223,7 +225,12 @@ set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_F
 add_test(NAME version COMMAND sim36 --version)
 set_tests_properties(version PROPERTIES
     PASS_REGULAR_EXPRESSION "^SIM/36 ${PROJECT_VERSION}[\r\n]*$")
-set(SIM36_SELF_CONTAINED_GATES empty_command_file parse_check config_transcripts version)
+# Operating-system specifics (platform #ifdefs, OS headers, OS calls) live in
+# src/Host only; the second test proves the gate still catches a violation.
+add_test(NAME host_boundary COMMAND sh ${CMAKE_SOURCE_DIR}/test/host-boundary.sh)
+add_test(NAME host_boundary_self_test COMMAND sh ${CMAKE_SOURCE_DIR}/test/host-boundary.sh --self-test)
+set(SIM36_SELF_CONTAINED_GATES empty_command_file parse_check config_transcripts version host_boundary
+    host_boundary_self_test)
 if(Python3_Interpreter_FOUND)
     add_test(NAME tape_folder_tool
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tape_folder.py)

@@ -1,0 +1,6 @@
+# Files outside src/Host that test/host-boundary.sh lets keep a platform
+# conditional, an operating-system header or a direct OS call.  One path per
+# line, relative to the checkout (e.g. src/Monitor/Example.cpp), each with a
+# comment saying why it cannot sit behind a src/Host class.
+#
+# Empty: every host specific currently lives in src/Host.

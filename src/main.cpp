@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Host/HostFile.h"
 #include "Storage/FileNotFoundError.h"
 #include "Monitor/SimulatorSession.h"
 
@@ -64,11 +65,7 @@ int main(int argc, char** argv)
     // when the next prompt flushes the buffer.  Line buffering is a POSIX
     // property only; the Windows runtime treats it as full buffering, so
     // that build writes unbuffered.
-#ifdef _WIN32
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
-#else
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
-#endif
+    sim36::host::HostFile::lineBufferStandardOutput();
     std::string cfgPath = defaultStartupFile();
     std::string script;
     std::string trace;

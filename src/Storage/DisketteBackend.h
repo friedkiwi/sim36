@@ -177,7 +177,7 @@ public:
     const DisketteGeometry& geometry() const { return geometry_; }
 
     // Open an image, lock it (exclusive when writable, shared when
-    // read-only; see ImageFileLock) and derive its geometry.  Returns null with a reason
+    // read-only; see host::HostFile::lock) and derive its geometry.  Returns null with a reason
     // rather than throwing, because "that is not a System/36 diskette" is an
     // answer the operator should see, not an emulator failure.
     static std::unique_ptr<DisketteBackend> open(const std::string& path, bool readOnly, std::string& reason);

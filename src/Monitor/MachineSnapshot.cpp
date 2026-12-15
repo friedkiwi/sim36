@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <zlib.h>
 
+#include "Host/HostFile.h"
 #include "Machine/Machine.h"
 #include "Storage/DiskBackend.h"
 
@@ -444,7 +445,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             if (machine != nullptr) writeRuntime(w, *machine);
             w.close();
         }
-        fs::rename(temp, full);
+        host::HostFile::replace(temp, full);
     } catch (...) {
         std::error_code ec;
         fs::remove(temp, ec);
@@ -500,7 +501,7 @@ std::vector<uint8_t> MachineSnapshot::writeDiagnosticRuntime(machine::Machine& m
     // The diagnostic record is the plain (uncompressed) BinaryWriter stream:
     // write it through the same encoder into a temporary file and read it
     // back, so that one encoder serves both paths.
-    std::string temp = (fs::temp_directory_path() / ("sim36-runtime-" + randomHex(16))).string();
+    std::string temp = (host::HostFile::temporaryDirectory() / ("sim36-runtime-" + randomHex(16))).string();
     // The temporary file goes whether the encoder finishes or throws.
     struct RemoveOnExit {
         const std::string& path;

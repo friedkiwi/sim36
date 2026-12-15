@@ -84,10 +84,31 @@ public:
     static constexpr int kMicTapeMark = 0x0025;
     static constexpr int kMicWriteProtected = 0x000A;
     // A block that cannot be read back (a SIMH record carrying the error
-    // flag, or a host I/O failure under the medium).  INFERRED: the
-    // per-condition data-check MIC is unrecovered, so the generic error MIC
-    // stands in; the completion nibble (4, error) keeps it distinct from a
-    // tape mark (5).
+    // flag, a write the medium refuses, or a host I/O failure under the
+    // medium).  What is known and what is not:
+    //
+    //   KNOWN: the completion nibble is 4 (error), which keeps a data check
+    //   apart from a tape mark (5).  0x000A is NOT a recovered data-check
+    //   code: it is the same generic stand-in this file posts for an invalid
+    //   command and for write protect, and nothing in the decoded driver or
+    //   in a guest trace ties it to a data check.
+    //
+    //   KNOWN: the one tail recovered from the driver (command 16's search
+    //   miss, below) is a pair - iob+0x1C = 0x7462, iob+0x1E = 0x1B36 - and
+    //   it reads as an SSP message and its reference code: SYS-7462
+    //   (invalid command or tape format) with SRC xx36 (logical end of data
+    //   before the requested data), per the A/36 System Messages-SSP
+    //   Addendum, SC21-8291.  The same manual lists the drive's data checks
+    //   as SYS-7454 (on read) and SYS-7453 (on write), and SYS-7450 for a
+    //   permanent equipment check, each shown with an SRC.
+    //
+    //   NOT KNOWN: the SRC halfword for a data check - neither its low byte
+    //   (the SRC suffix) nor its high byte (the driver's internal condition)
+    //   is documented or recovered - and how SSP's tape code turns the tail
+    //   into the message it displays.  Posting 0x7453/0x7454 at iob+0x1C
+    //   with an invented SRC would fabricate guest state, so the tail stays
+    //   as it is: iob+0x1E = 0x000A and iob+0x1C unwritten.  The unit tests
+    //   pin exactly that.
     static constexpr int kMicDataCheck = 0x000A;
 
     static const char* commandName(int command);

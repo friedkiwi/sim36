@@ -16,38 +16,18 @@ enum class VolumeMode {
     Overlay,     // writes are accepted and held in memory, never committed
 };
 
-// An operating-system lock on an open image file, held for as long as the
-// file stays open.  Two emulators writing one image silently corrupt each
-// other, so a writable attach takes the lock EXCLUSIVE and every read-only
-// or overlay attach takes it SHARED: any number of readers, or one writer.
-//
-// The lock lives on the image file itself, not on a sidecar file, so it
-// follows the file however its path is spelled and the operating system
-// drops it on every exit - a crash or Ctrl-C included.  POSIX hosts use an
-// open-file-description lock where the host has one (Linux) and flock()
-// elsewhere; both conflict between two opens in one process as well.
-// Windows uses LockFileEx on one byte far past the end of the file, so the
-// lock is advisory there too and never blocks a plain read of the image.
-class ImageFileLock {
-public:
-    enum class Result {
-        Locked,        // held until unlock() or the file is closed
-        Held,          // another open of the file holds a conflicting lock
-        Unsupported,   // the file system offers no locks; nothing is held
-    };
-    static Result lock(std::FILE* f, bool exclusive, std::string& why);
-    static void unlock(std::FILE* f);
-    // Flush the C buffer and ask the host to put the file's data on stable
-    // storage.  False when either step failed.
-    static bool sync(std::FILE* f);
-};
+// Every attached image holds an operating-system lock (host::HostFile::lock)
+// for as long as the file stays open.  Two emulators writing one image
+// silently corrupt each other, so a writable attach takes the lock EXCLUSIVE
+// and every read-only or overlay attach takes it SHARED: any number of
+// readers, or one writer.
 
 class DiskBackend {
 public:
     static constexpr int kSectorBytes = 256;
     static constexpr int kSectorsPerBlock = 10;
 
-    // Opens the image and locks it (see ImageFileLock).  Throws
+    // Opens the image and locks it (see host::HostFile::lock).  Throws
     // std::runtime_error when the file cannot be opened, is not a whole
     // number of sectors, or another attach holds a conflicting lock.
     DiskBackend(const std::string& path, VolumeMode mode);

@@ -17,10 +17,8 @@
 #include <mz_zip.h>
 #include <mz_zip_rw.h>
 
-#ifndef _WIN32
-#include <sys/stat.h>
-#endif
-
+#include "Host/HostClock.h"
+#include "Host/HostFile.h"
 #include "Machine/Machine.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/MachineSnapshot.h"
@@ -42,13 +40,7 @@ const char* boolText(bool v) { return v ? "True" : "False"; }
 
 std::string utcNow(const char* format)
 {
-    std::time_t t = std::time(nullptr);
-    std::tm tm{};
-#ifdef _WIN32
-    gmtime_s(&tm, &t);
-#else
-    gmtime_r(&t, &tm);
-#endif
+    std::tm tm = host::HostClock::utc(std::time(nullptr));
     char buf[64];
     std::strftime(buf, sizeof buf, format, &tm);
     return buf;
@@ -60,13 +52,7 @@ std::string utcNowRoundTrip()
     auto now = std::chrono::system_clock::now();
     auto secs = std::chrono::time_point_cast<std::chrono::seconds>(now);
     auto ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(now - secs).count() / 100;
-    std::time_t t = std::chrono::system_clock::to_time_t(secs);
-    std::tm tm{};
-#ifdef _WIN32
-    gmtime_s(&tm, &t);
-#else
-    gmtime_r(&t, &tm);
-#endif
+    std::tm tm = host::HostClock::utc(std::chrono::system_clock::to_time_t(secs));
     char buf[64];
     std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &tm);
     return fmt::format("{}.{:07}Z", buf, ticks);
@@ -515,7 +501,7 @@ std::string PanicDump::create(const std::string& description, const std::string&
                               const configuration::EmulatorConfig& config, machine::Machine* machine,
                               uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends)
 {
-    std::string path = (fs::temp_directory_path() /
+    std::string path = (host::HostFile::temporaryDirectory() /
                         fmt::format("sim36-panic-{}-{}.zip", utcNow("%Y%m%d-%H%M%S"), randomHex(8)))
                            .string();
     try {
@@ -525,12 +511,9 @@ std::string PanicDump::create(const std::string& description, const std::string&
             std::FILE* touch = std::fopen(path.c_str(), "wb");
             if (touch == nullptr) throw std::runtime_error("cannot create the panic dump " + path);
             std::fclose(touch);
-#ifndef _WIN32
-            if (::chmod(path.c_str(), 0600) != 0)
-                throw std::runtime_error("cannot make panic dump owner-only; chmod errno " + std::to_string(errno));
-#else
-            // Windows: the temporary directory is per user; no mode bits.
-#endif
+            // On Windows the temporary directory is per user; no mode bits.
+            if (const int error = host::HostFile::restrictToOwner(path); error != 0)
+                throw std::runtime_error("cannot make panic dump owner-only; chmod errno " + std::to_string(error));
             Archive archive(path);
             std::vector<std::string> errors;
             archive.text("README.txt",

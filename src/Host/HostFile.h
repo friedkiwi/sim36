@@ -1,0 +1,67 @@
+// The host file-system calls that differ between operating systems: locks,
+// durable flushes, 64-bit seeks, owner-only permissions, the temporary
+// directory and the rename that replaces a file whole.  Everything above
+// this layer works on std::FILE and std::filesystem and never names a
+// platform.
+#pragma once
+
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <system_error>
+
+namespace sim36::host {
+
+class HostFile {
+public:
+    // An advisory lock on an open image file.  The lock lives on the file
+    // itself, not on a sidecar file, so it follows the file however its path
+    // is spelled and the operating system drops it on every exit - a crash
+    // or Ctrl-C included.  POSIX hosts use an open-file-description lock
+    // where the host has one (Linux) and flock() elsewhere; both conflict
+    // between two opens in one process as well.  Windows uses LockFileEx on
+    // one byte far past the end of the file, so the lock is advisory there
+    // too and never blocks a plain read of the file.
+    enum class LockResult {
+        Locked,        // held until unlock() or the file is closed
+        Held,          // another open of the file holds a conflicting lock
+        Unsupported,   // the file system offers no locks; nothing is held
+    };
+    static LockResult lock(std::FILE* f, bool exclusive, std::string& why);
+    static void unlock(std::FILE* f);
+
+    // Flush the C buffer and ask the host to put the file's data on stable
+    // storage (F_FULLFSYNC on macOS, fsync elsewhere on POSIX, _commit on
+    // Windows).  False when either step failed.
+    static bool sync(std::FILE* f);
+
+    // The file's length in bytes, leaving the position at the start; -1
+    // when the host cannot seek it.  Works past 2 GiB on every host.
+    static long long length(std::FILE* f);
+    // Seek to an absolute 64-bit offset.  False on failure.
+    static bool seek(std::FILE* f, long long offset);
+
+    // Make an existing file readable and writable by its owner only.  0 on
+    // success, else the host's errno.  A no-op on Windows, whose temporary
+    // directory is already per user and which has no mode bits.
+    static int restrictToOwner(const std::string& path);
+
+    // The host's directory for temporary files.  Throws
+    // std::filesystem::filesystem_error when the host names none.
+    static std::filesystem::path temporaryDirectory();
+
+    // Rename `temporary` over `target` in one step, so a reader sees either
+    // the old file or the new one, never a mixture.  The first form reports
+    // failure through `ec`; the second throws filesystem_error.
+    static void replace(const std::filesystem::path& temporary, const std::filesystem::path& target,
+                        std::error_code& ec);
+    static void replace(const std::filesystem::path& temporary, const std::filesystem::path& target);
+
+    // Make standard output flush at every newline, so a driver reading this
+    // process through a pipe sees each monitor line as it is written.  The
+    // Windows runtime treats line buffering as full buffering, so there the
+    // stream is made unbuffered instead.
+    static void lineBufferStandardOutput();
+};
+
+}  // namespace sim36::host

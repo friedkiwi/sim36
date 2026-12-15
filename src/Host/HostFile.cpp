@@ -1,0 +1,185 @@
+#include "Host/HostFile.h"
+
+#include <cerrno>
+#include <cstring>
+
+#include <fmt/format.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+namespace sim36::host {
+
+namespace {
+
+#ifdef _WIN32
+// The lock byte sits at 2^62, beyond any image a disk or diskette can be.
+constexpr DWORD kWindowsLockOffsetHigh = 0x40000000;
+#endif
+
+}  // namespace
+
+HostFile::LockResult HostFile::lock(std::FILE* f, bool exclusive, std::string& why)
+{
+#ifdef _WIN32
+    HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f)));
+    if (h == INVALID_HANDLE_VALUE) {
+        why = "the file has no operating-system handle";
+        return LockResult::Unsupported;
+    }
+    // Windows byte-range locks are mandatory: a lock over the data would
+    // stop this process's own snapshot copy from reading the image.  One
+    // byte far past any image's end is locked instead, which makes the lock
+    // advisory - it conflicts only with another attach taking it.
+    OVERLAPPED at{};
+    at.OffsetHigh = kWindowsLockOffsetHigh;
+    const DWORD flags = LOCKFILE_FAIL_IMMEDIATELY | (exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0);
+    if (LockFileEx(h, flags, 0, 1, 0, &at)) return LockResult::Locked;
+    const DWORD error = GetLastError();
+    if (error == ERROR_LOCK_VIOLATION || error == ERROR_SHARING_VIOLATION || error == ERROR_IO_PENDING) {
+        why = "another open of the file holds a conflicting lock";
+        return LockResult::Held;
+    }
+    why = fmt::format("LockFileEx failed with error {}", error);
+    return LockResult::Unsupported;
+#else
+    const int fd = fileno(f);
+#if defined(F_OFD_SETLK)
+    // An open-file-description lock: whole file, owned by this open rather
+    // than by the process, so a second attach in the same process conflicts
+    // as well.  Unlike flock() it also works on NFS.
+    struct flock range {};
+    range.l_type = static_cast<short>(exclusive ? F_WRLCK : F_RDLCK);
+    range.l_whence = SEEK_SET;
+    range.l_start = 0;
+    range.l_len = 0;
+    if (::fcntl(fd, F_OFD_SETLK, &range) == 0) return LockResult::Locked;
+#else
+    // flock() rather than fcntl(F_SETLK): POSIX record locks belong to the
+    // process (and AIX/PASE has nothing else), so two attaches in one
+    // process would not see each other.
+    if (::flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0) return LockResult::Locked;
+#endif
+    const int error = errno;
+    if (error == EAGAIN || error == EACCES || error == EWOULDBLOCK) {
+        why = "another open of the file holds a conflicting lock";
+        return LockResult::Held;
+    }
+    why = std::strerror(error);
+    return LockResult::Unsupported;
+#endif
+}
+
+void HostFile::unlock(std::FILE* f)
+{
+#ifdef _WIN32
+    HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f)));
+    if (h == INVALID_HANDLE_VALUE) return;
+    OVERLAPPED at{};
+    at.OffsetHigh = kWindowsLockOffsetHigh;
+    UnlockFileEx(h, 0, 1, 0, &at);
+#else
+    const int fd = fileno(f);
+#if defined(F_OFD_SETLK)
+    struct flock range {};
+    range.l_type = F_UNLCK;
+    range.l_whence = SEEK_SET;
+    range.l_start = 0;
+    range.l_len = 0;
+    ::fcntl(fd, F_OFD_SETLK, &range);
+#else
+    ::flock(fd, LOCK_UN);
+#endif
+#endif
+}
+
+bool HostFile::sync(std::FILE* f)
+{
+    if (std::fflush(f) != 0) return false;
+#ifdef _WIN32
+    return _commit(_fileno(f)) == 0;
+#else
+#if defined(F_FULLFSYNC)
+    // macOS: fsync() stops at the drive's cache; F_FULLFSYNC goes through it.
+    if (::fcntl(fileno(f), F_FULLFSYNC) == 0) return true;
+#endif
+    return ::fsync(fileno(f)) == 0;
+#endif
+}
+
+long long HostFile::length(std::FILE* f)
+{
+#ifdef _WIN32
+    if (_fseeki64(f, 0, SEEK_END) != 0) return -1;
+    long long n = _ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+#else
+    if (fseeko(f, 0, SEEK_END) != 0) return -1;
+    long long n = static_cast<long long>(ftello(f));
+    fseeko(f, 0, SEEK_SET);
+#endif
+    return n;
+}
+
+bool HostFile::seek(std::FILE* f, long long offset)
+{
+#ifdef _WIN32
+    return _fseeki64(f, offset, SEEK_SET) == 0;
+#else
+    return fseeko(f, static_cast<off_t>(offset), SEEK_SET) == 0;
+#endif
+}
+
+int HostFile::restrictToOwner(const std::string& path)
+{
+#ifdef _WIN32
+    (void)path;
+    return 0;
+#else
+    return ::chmod(path.c_str(), 0600) == 0 ? 0 : errno;
+#endif
+}
+
+std::filesystem::path HostFile::temporaryDirectory()
+{
+    return std::filesystem::temp_directory_path();
+}
+
+void HostFile::replace(const std::filesystem::path& temporary, const std::filesystem::path& target,
+                       std::error_code& ec)
+{
+    // std::filesystem::rename replaces an existing target in one step on
+    // every host: rename(2) on POSIX, MoveFileEx with
+    // MOVEFILE_REPLACE_EXISTING on Windows.
+    std::filesystem::rename(temporary, target, ec);
+}
+
+void HostFile::replace(const std::filesystem::path& temporary, const std::filesystem::path& target)
+{
+    std::filesystem::rename(temporary, target);
+}
+
+void HostFile::lineBufferStandardOutput()
+{
+#ifdef _WIN32
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
+}
+
+}  // namespace sim36::host

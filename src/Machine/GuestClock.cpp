@@ -3,6 +3,8 @@
 #include <chrono>
 #include <ctime>
 
+#include "Host/HostClock.h"
+
 namespace sim36::machine {
 
 namespace {
@@ -62,12 +64,7 @@ long long GuestClock::hostLocalNanoseconds()
         sub += kNanosecondsPerSecond;
         t -= 1;
     }
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &t);
-#else
-    localtime_r(&t, &local);
-#endif
+    const std::tm local = host::HostClock::local(t);
     Civil c;
     c.year = local.tm_year + 1900;
     c.month = local.tm_mon + 1;

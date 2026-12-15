@@ -16,6 +16,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
 #include "Host/Console.h"
+#include "Host/HostFile.h"
 #include "Host/PrinterPdf.h"
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
@@ -1110,7 +1111,7 @@ void SimulatorSession::saveConfig(const Args& a)
         out << replay;
     }
     std::error_code ec;
-    std::filesystem::rename(temporary, path, ec);
+    host::HostFile::replace(temporary, path, ec);
     if (ec) {
         std::filesystem::remove(temporary);
         throw MonitorError("cannot replace " + path + ": " + ec.message());
