@@ -11,6 +11,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
 #include "Devices/DeviceCodes.h"
+#include "Host/PrinterPdf.h"
 #include "Storage/FileNotFoundError.h"
 #include "Monitor/CommandRegistry.h"
 
@@ -437,6 +438,15 @@ void EmulatorConfig::validate(const std::string& path)
                                 s.printerOutput == "pdfout";
         if (s.isPrinter() && pathOutput && s.printerOutputPath.empty())
             throw ConfigError(path, 0, "station " + s.id() + " " + s.printerOutput + " output needs a path");
+        if (s.isPrinter() && s.printerOutput == "pdfout") {
+            // Every PDF needs the bundled font; a missing one would fail
+            // the first job, long after the configuration looked fine.
+            std::string searched;
+            if (host::findPrinterFont(searched).empty())
+                throw ConfigError(path, 0, "station " + s.id() +
+                    " pdfout output needs the bundled font fonts/IBMPlexMono-Regular.ttf, which is not installed "
+                    "(looked in " + searched + ")");
+        }
         if (s.isPrinter() && !pathOutput && !s.printerOutputPath.empty())
             throw ConfigError(path, 0, "station " + s.id() + " has an output path but does not use a file output");
         if (s.isPrinter() && s.printerOutput != "tn5250" && s.listenPort != 0)

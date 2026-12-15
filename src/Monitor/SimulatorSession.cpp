@@ -16,6 +16,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
 #include "Host/Console.h"
+#include "Host/PrinterPdf.h"
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
@@ -622,6 +623,12 @@ void SimulatorSession::setStation(const Args& a)
     else if (key == "output") {
         if (!s.isPrinter()) throw MonitorError("station " + s.id() + " is not a printer");
         const std::string mode = normal(a[4]);
+        if (mode == "pdfout") {
+            std::string searched;
+            if (host::findPrinterFont(searched).empty())
+                throw MonitorError("pdfout output needs the bundled font fonts/IBMPlexMono-Regular.ttf, which is not "
+                                   "installed (looked in " + searched + ")");
+        }
         if (mode == "file" || mode == "txtout" || mode == "pdfout") {
             need(a, 6, "set station <port.address> output <file|txtout|pdfout> <path>");
             s.printerOutputPath = resolvePath(a[5]);
