@@ -1,62 +1,82 @@
 #include "Processors/ControlStorage/TransientArea.h"
 
+#include <utility>
+
+#include <fmt/format.h>
+
 namespace sim36::processors::controlstorage {
 
-void TransientArea::schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr2, int taskBlock, int requestBlock)
+bool TransientArea::schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr2, int taskBlock, int requestBlock)
 {
-    if (id > kMaxId) {
-        trace_.csp("transient {:02X}: error 55 (out of range)", id);
-        return;
-    }
+    failure_.clear();
+    // Identifiers above 40 are error 55.  The error itself is not modelled,
+    // so the call cannot be reported as serviced.
+    if (id > kMaxId)
+        return fail(fmt::format("transient {:02X}: above {:02X}, which is error 55; the error is not modelled", id, kMaxId));
     Request r{id, p2, p3, xr1, xr2, taskBlock, requestBlock};
     if (busy_) {
         queue_.push_back(r);
         trace_.csp("transient {:02X} queued (depth {})", id, queue_.size());
-        return;
+        return true;
     }
-    run(r);
+    return run(r);
 }
 
-void TransientArea::run(const Request& r)
+bool TransientArea::fail(std::string reason)
+{
+    failure_ = std::move(reason);
+    return false;
+}
+
+bool TransientArea::run(const Request& r)
 {
     busy_ = true;
-    if (isErrorStub(r.id))
-        trace_.csp("transient {:02X}: not implemented on this model", r.id);
-    else {
-        trace_.csp("transient {:02X} ({})", r.id, name(r.id));
-        // SA21-9436 3-142: "control is passed to the transient... Control is
-        // returned to the caller after the transient has executed
-        // completely".  Tracing the identifier and returning is NOT that: the
-        // caller reads its own parameter block back unchanged and uses
-        // whatever was already in it, which is how MSIPL phase 2 once asked
-        // the disk for sector 12 649 471 - the three bytes it read as a
-        // sector were the area identifier it had just passed in.
-        if (!host_.runTransient(r.id, r.p2, r.p3, r.xr1, r.xr2, r.taskBlock, r.requestBlock))
-            trace_.csp("transient {:02X} ({}): no body here - the caller's blocks at "
-                       "XR1 = {:06X}, XR2 = {:06X} are UNCHANGED and it will read them back",
-                       r.id, name(r.id), r.xr1, r.xr2);
+    if (isErrorStub(r.id)) {
+        busy_ = false;
+        return fail(fmt::format("transient {:02X}: its table entry is the error stub on this model; the error the stub "
+                                "raises is not modelled",
+                                r.id));
+    }
+    trace_.csp("transient {:02X} ({})", r.id, name(r.id));
+    // SA21-9436 3-142: "control is passed to the transient... Control is
+    // returned to the caller after the transient has executed completely".
+    // Tracing the identifier and returning is NOT that: the caller reads its
+    // own parameter block back unchanged and uses whatever was already in it,
+    // which is how MSIPL phase 2 once asked the disk for sector 12 649 471 -
+    // the three bytes it read as a sector were the area identifier it had
+    // just passed in.  So a transient with no body, or whose body refused,
+    // stops the machine instead.
+    if (!host_.runTransient(r.id, r.p2, r.p3, r.xr1, r.xr2, r.taskBlock, r.requestBlock)) {
+        busy_ = false;
+        if (!hasEmulatedBody(r.id))
+            return fail(fmt::format("transient {:02X} ({}): no body here, inline {:02X} {:02X} - the caller's blocks at "
+                                    "XR1 = {:06X}, XR2 = {:06X} would be read back UNCHANGED",
+                                    r.id, name(r.id), r.p2, r.p3, r.xr1, r.xr2));
+        return fail(fmt::format("transient {:02X} ({}): the body did not complete the request (inline {:02X} {:02X}, "
+                                "XR1 = {:06X}, XR2 = {:06X})",
+                                r.id, name(r.id), r.p2, r.p3, r.xr1, r.xr2));
     }
     // Control returns to the caller only after the transient has executed
     // completely (SA21-9436 3-142), so the area frees here for now.  A
     // transient that genuinely blocks would leave the area busy and call
     // setNotBusy later.
-    setNotBusy();
+    return setNotBusy();
 }
 
-void TransientArea::setNotBusy()
+bool TransientArea::setNotBusy()
 {
     busy_ = false;
-    if (!queue_.empty()) {
-        Request r = queue_.front();
-        queue_.pop_front();
-        run(r);
-    }
+    if (queue_.empty()) return true;
+    Request r = queue_.front();
+    queue_.pop_front();
+    return run(r);
 }
 
 void TransientArea::reset()
 {
     busy_ = false;
     queue_.clear();
+    failure_.clear();
 }
 
 std::string TransientArea::name(uint8_t id)

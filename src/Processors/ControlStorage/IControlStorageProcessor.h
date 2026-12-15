@@ -44,11 +44,16 @@ public:
     virtual bool busy() const = 0;
     virtual int queueDepth() const = 0;
     // SVC 50.  If the area is not busy the transient runs; if it is, the
-    // request is queued.
-    virtual void schedule(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2,
+    // request is queued.  False when a transient that ran did not complete:
+    // there is no body for it, its table entry is the error stub, or its body
+    // refused the request.  The machine must stop then, because the caller
+    // would read its own parameter block back as if the transient had
+    // answered (SA21-9436 3-142).
+    virtual bool schedule(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2,
                           int taskBlock, int requestBlock) = 0;
-    // SVC 18, Set Transient Area Not Busy.
-    virtual void setNotBusy() = 0;
+    // SVC 18, Set Transient Area Not Busy.  Runs the next queued request, if
+    // any, and answers as schedule does for it.
+    virtual bool setNotBusy() = 0;
 };
 
 class IControlStorageProcessor {
@@ -83,6 +88,10 @@ public:
     // Why the last svc() returned false, or empty.  A refused call stops the
     // machine, and the R-byte alone is not the reason.
     virtual std::string lastRefusal() const = 0;
+    // Whether servicing this SVC records SvcRequest::sourceMember outside the
+    // trace.  Resolving the member is costly, so the MSP resolves it for
+    // every SVC only while tracing and otherwise only where this says so.
+    virtual bool recordsSourceMember(uint8_t /*rByte*/) const { return false; }
 
     // The MSP raised a storage-protection violation, a level 5 interrupt to
     // the control processor.  True if a task was dispatched and the MSP

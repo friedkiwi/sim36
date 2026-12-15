@@ -110,6 +110,10 @@ public:
     bool isImplemented(uint8_t rByte) const override;
     bool svc(SvcRequest& req) override;
     std::string lastRefusal() const override { return lastRefusal_; }
+    // SVC 0B keeps the issuing member in the action controller's coverage,
+    // which the `actions` command and stop reasons print.  Every other use
+    // of the member is a trace line.
+    bool recordsSourceMember(uint8_t rByte) const override { return rByte == 0x0B; }
     bool raiseStorageProtection(uint16_t logical, bool forWrite) override;
     bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override;
     bool extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
@@ -180,6 +184,13 @@ private:
     bool dequeueBlock(int headerField, int block, int chainField);
     bool chainStepValid(int at, int steps, int headerField);
     static constexpr int kChainWalkLimit = 100000;
+    // What the last chainStepValid failure found, so a caller can tell a
+    // corrupt chain from an ordinary "already queued" / "not queued" answer.
+    std::string chainCorruption_;
+    // A machine check raised inside a supervisor call that the call itself
+    // cannot return: svc() refuses the call with it.
+    std::string pendingMachineCheck_;
+    void stopForCorruptQueue(const std::string& what);
 
     // ---- SVC 06 and 07 --------------------------------------------------
     bool assign(SvcRequest& req);

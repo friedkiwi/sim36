@@ -17,7 +17,7 @@ namespace {
 
 class RefusingCsp : public controlstorage::IControlStorageProcessor {
 public:
-    explicit RefusingCsp(machine::MachineState& m, monitor::Tracer& t) : msp_(m, *this, t) {}
+    explicit RefusingCsp(machine::MachineState& m, monitor::Tracer& t) : m_(m), msp_(m, *this, t) {}
     std::string modelName() const override { return "test"; }
     MainStorageProcessor& mainStorage() override { return msp_; }
     void bringUpControlProcessor() override {}
@@ -25,7 +25,12 @@ public:
     void controlStorageTerminate() override {}
     controlstorage::DispatchClass classify(uint8_t) const override { return controlstorage::DispatchClass::Immediate; }
     bool isImplemented(uint8_t) const override { return false; }
-    bool svc(controlstorage::SvcRequest& req) override { lastR = req.r; return false; }
+    bool svc(controlstorage::SvcRequest& req) override
+    {
+        lastR = req.r;
+        touch();
+        return acceptSvc;
+    }
     std::string lastRefusal() const override { return "refused by the test"; }
     bool raiseStorageProtection(uint16_t, bool) override { return false; }
     bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override
@@ -40,9 +45,18 @@ public:
         lastXferQ = q;
         lastXferR = r;
         lastXferIar = sourceIar;
+        touch();
         return acceptXfer;
     }
     controlstorage::ITransientArea& transients() override { return transients_; }
+    // A service that reads outside main storage, as a handler following a
+    // bad guest pointer would.
+    void touch()
+    {
+        if (faultDuringService) (void)m_.readByte(0x100000);
+    }
+        bool acceptSvc = false;
+    bool faultDuringService = false;
     int lastR = -1;
     bool invalidOpcodeCheck = true;
     uint16_t lastInvalidResume = 0;
@@ -55,9 +69,10 @@ private:
     public:
         bool busy() const override { return false; }
         int queueDepth() const override { return 0; }
-        void schedule(uint8_t, uint8_t, uint8_t, int, int, int, int) override {}
-        void setNotBusy() override {}
+        bool schedule(uint8_t, uint8_t, uint8_t, int, int, int, int) override { return true; }
+        bool setNotBusy() override { return true; }
     } transients_;
+    machine::MachineState& m_;
     MainStorageProcessor msp_;
 };
 
@@ -277,4 +292,169 @@ TEST_CASE("msp: a protected page is a level 5 interrupt, and an unmapped survivo
     // The bytes before the fault were written, the rest were not.
     CHECK(m.readByte(0x8000 + 0x7FE) == 0);
     CHECK(m.readByte(0x8000 + 0x7FF) == 0);
+}
+
+namespace {
+
+// Writes a zoned field whose rightmost byte is at `right`: digits F-zoned,
+// the sign in the rightmost zone (D minus, F plus).
+void putZoned(machine::MachineState& m, int right, const std::string& digits, bool negative)
+{
+    const int len = static_cast<int>(digits.size());
+    for (int i = 0; i < len; ++i) {
+        const uint8_t digit = static_cast<uint8_t>(digits[static_cast<std::size_t>(len - 1 - i)] - '0');
+        const uint8_t zone = i == 0 && negative ? 0xD0 : 0xF0;
+        m.writeByte(right - i, static_cast<uint8_t>(zone | digit));
+    }
+}
+
+// The digits of a zoned field, and its sign zone.
+std::string zonedDigits(machine::MachineState& m, int right, int len, uint8_t& signZone)
+{
+    std::string s;
+    for (int i = len - 1; i >= 0; --i) s += static_cast<char>('0' + (m.readByte(right - i) & 0x0F));
+    signZone = static_cast<uint8_t>(m.readByte(right) & 0xF0);
+    return s;
+}
+
+struct DecimalCase {
+    uint8_t opcode;   // 06 AZ, 07 SZ
+    std::string op1;  // 31 digits
+    bool neg1;
+    std::string op2;  // 16 digits
+    bool neg2;
+    std::string result;
+    uint8_t zone;
+    uint8_t psr;      // the status bits AZ/SZ own: high, low, equal, decimal overflow
+};
+
+// AZ/SZ with L1 = 31 and L2 = 16, the largest the Q-byte encodes
+// (SA21-9436 3-64): Q = FF.  Operand 1 ends at 201E, operand 2 at 210F.
+void runDecimal(const DecimalCase& c)
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    MainStorageProcessor& msp = csp.mainStorage();
+    const uint8_t code[] = {c.opcode, 0xFF, 0x20, 0x1E, 0x21, 0x0F};
+    m.write(0x1000, code, sizeof code);
+    putZoned(m, 0x201E, c.op1, c.neg1);
+    putZoned(m, 0x210F, c.op2, c.neg2);
+    m.msp.iar = 0x1000;
+    m.msp.loadPsr(0x00);
+    REQUIRE(msp.step());
+    uint8_t zone = 0;
+    CHECK(zonedDigits(m, 0x201E, 31, zone) == c.result);
+    CHECK(zone == c.zone);
+    CHECK((m.msp.psr() & 0x0F) == c.psr);
+    CHECK(m.msp.arr == 0x201E);
+    // Operand 2 is unchanged.
+    uint8_t zone2 = 0;
+    CHECK(zonedDigits(m, 0x210F, 16, zone2) == c.op2);
+}
+
+}  // namespace
+
+TEST_CASE("msp: AZ and SZ are exact over 31-digit operands")
+{
+    const std::string a = "1234567890123456789012345678901";
+    const std::string b = "9876543210987654";
+    const std::string bPadded = std::string(15, '0') + b;
+    const std::string nines(31, '9');
+    const std::string zeros(31, '0');
+    const std::string one = std::string(15, '0') + "1";
+
+    SUBCASE("31-digit sum, positive")
+    {
+        runDecimal({0x06, a, false, b, false, "1234567890123466665555556666555", 0xF0, 0x04});
+    }
+    SUBCASE("31-digit difference of unlike signs is a larger negative")
+    {
+        runDecimal({0x07, a, true, b, false, "1234567890123466665555556666555", 0xD0, 0x02});
+    }
+    SUBCASE("unlike signs take the sign of the larger magnitude")
+    {
+        runDecimal({0x06, std::string(30, '0') + "5", false, b, true, std::string(15, '0') + "9876543210987649", 0xD0,
+                    0x02});
+    }
+    SUBCASE("a carry out of the 31st digit is decimal overflow; the status follows the complete result")
+    {
+        runDecimal({0x06, nines, false, one, false, zeros, 0xF0, 0x08 | 0x04});
+    }
+    SUBCASE("negative overflow keeps the minus sign of the complete result")
+    {
+        runDecimal({0x06, nines, true, one, true, zeros, 0xD0, 0x08 | 0x02});
+    }
+    SUBCASE("a zero result is positive and Equal, even from two minus operands")
+    {
+        runDecimal({0x07, bPadded, true, b, true, zeros, 0xF0, 0x01});
+    }
+    SUBCASE("minus zero plus minus zero is plus zero")
+    {
+        runDecimal({0x06, zeros, true, std::string(16, '0'), true, zeros, 0xF0, 0x01});
+    }
+}
+
+TEST_CASE("msp: a storage fault inside an SVC or XFER stops the processor and names the call")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    MainStorageProcessor& msp = csp.mainStorage();
+
+    SUBCASE("SVC")
+    {
+        csp.acceptSvc = true;
+        csp.faultDuringService = true;
+        const uint8_t bytes[] = {0xF4, 0x00, 0x0F, 0x31, 0x35, 0x00};
+        m.write(0x1000, bytes, sizeof bytes);
+        m.msp.iar = 0x1000;
+        CHECK_FALSE(msp.step());
+        CHECK(msp.stopped());
+        CHECK(msp.stopReason().find("SVC 0F at 1000: the test control storage processor faulted while servicing it: "
+                                    "guest access 100000+1 outside") == 0);
+        CHECK_FALSE(m.faulted());
+    }
+    SUBCASE("XFER")
+    {
+        csp.faultDuringService = true;
+        const uint8_t bytes[] = {0xF5, 0x01, 0x02};
+        m.write(0x1000, bytes, sizeof bytes);
+        m.msp.iar = 0x1000;
+        CHECK_FALSE(msp.step());
+        CHECK(msp.stopped());
+        CHECK(msp.stopReason().find("XFER 01,02 at 1000: the test control storage processor faulted while servicing "
+                                    "it") == 0);
+    }
+    SUBCASE("a clean service continues")
+    {
+        csp.acceptSvc = true;
+        const uint8_t bytes[] = {0xF4, 0x00, 0x0F, 0x31, 0x35, 0x00};
+        m.write(0x1000, bytes, sizeof bytes);
+        m.msp.iar = 0x1000;
+        CHECK(msp.step());
+        CHECK_FALSE(msp.stopped());
+    }
+}
+
+TEST_CASE("msp: decode keeps every encoded byte and the operation without allocating")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    const uint8_t bytes[] = {0xF4, 0x00, 0x50, 0x0A, 0x40, 0x00, 0x06, 0xFF, 0x20, 0x1E, 0x21, 0x0F};
+    m.write(0x1000, bytes, sizeof bytes);
+    Instruction svc = csp.mainStorage().decode(0x1000);
+    CHECK(svc.operation == Operation::SVC);
+    CHECK(svc.rawLength() == 6);
+    CHECK(svc.raw[2] == 0x50);
+    CHECK(svc.raw[5] == 0x00);
+    Instruction az = csp.mainStorage().decode(0x1006);
+    CHECK(az.operation == Operation::AZ);
+    CHECK(std::string(az.mnemonic) == "AZ");
+    for (int op = 0; op < 256; ++op) {
+        const Operation o = InstructionSet::operation(static_cast<uint8_t>(op));
+        CHECK((InstructionSet::mnemonic(static_cast<uint8_t>(op)) == nullptr) == (o == Operation::Invalid));
+        CHECK(InstructionSet::length(static_cast<uint8_t>(op), 0x50) <= InstructionSet::kMaxLength);
+    }
 }

@@ -36,9 +36,34 @@ namespace sim36::processors::controlstorage {
 // tb+35, with the caller's flags byte (readyQueueInsert is in the M4 core).
 // Remove is the same call with flags 0x60, system request plus dequeue:
 // the whole of "stop running this task".
+//
+// A task that is not on the list is an ordinary answer (there is nothing to
+// remove); a list whose chain cannot be walked is not.
 void As36ControlStorageProcessor::readyQueueRemove(int tb)
 {
-    queueOperation(GuestLowStorage::queueHeader(kTaskReadyQueue), tb, TaskBlock::kChainLastQueue40, 0x60);
+    chainCorruption_.clear();
+    if (queueOperation(GuestLowStorage::queueHeader(kTaskReadyQueue), tb, TaskBlock::kChainLastQueue40, 0x60)) return;
+    if (!chainCorruption_.empty())
+        stopForCorruptQueue(fmt::format("removing task block {:04X} from the ready list (queue 40)", tb));
+}
+
+// The ready list is the dispatcher's only record of runnable work, so a
+// chain that runs out of storage or never ends cannot be stepped around: the
+// task would be lost or dispatched from garbage.  The control processor
+// treats it as a machine check and stops.  Inside a supervisor call the call
+// is refused with the reason, so the stop names it; outside one (a timer or
+// device post) the main storage processor is halted directly, and it is not
+// an idle stop that a later event may resume.
+void As36ControlStorageProcessor::stopForCorruptQueue(const std::string& what)
+{
+    const std::string reason = fmt::format("machine check: {}: {}", what, chainCorruption_);
+    if (inSupervisorCall_) {
+        if (pendingMachineCheck_.empty()) pendingMachineCheck_ = reason;
+        return;
+    }
+    m_.reportCheck("machine check - corrupt guest queue", 0x1000, reason);
+    idleEventWait_ = false;
+    if (msp_ != nullptr) msp_->halt(reason);
 }
 
 // =============================================================================
@@ -125,7 +150,12 @@ void As36ControlStorageProcessor::readyTask(int tb, const std::string& call)
     int rb = m_.readAddr24(tb + TaskBlock::kOffRequestBlock);
     if (rb != 0) m_.writeByte(rb + kRbTransientMark, 0xFF);
 
+    // A task already on the list is an ordinary answer (a post to the
+    // running task); a corrupt chain is a machine check.
+    chainCorruption_.clear();
     readyQueueInsert(tb, kReadyFlagsPriority);
+    if (!chainCorruption_.empty())
+        stopForCorruptQueue(fmt::format("{}: readying task block {:04X} on the ready list (queue 40)", call, tb));
     redispatch_ = true;
 
     trace_.csp("{}: nupotb readies task block {:04X} - tb+4 {:02X} -> {:02X}, rb+47 = FF, queued on the ready list "

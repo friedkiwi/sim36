@@ -14,8 +14,8 @@
 namespace sim36::processors::controlstorage {
 
 // What the area calls back on the control processor: supply the native body
-// of a transient.  False when there is no body here, in which case the
-// caller's blocks are left unchanged and the trace says so.
+// of a transient.  False when there is no body here or the body refused the
+// request; either way the transient did not complete.
 class TransientHost {
 public:
     virtual ~TransientHost() = default;
@@ -38,11 +38,14 @@ public:
     // Whether this emulator currently supplies the native body.
     static bool hasEmulatedBody(uint8_t id)
     {
-        return id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x37 || id == 0x3E;
+        return id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x0E || id == 0x37 || id == 0x3E || id == 0x3F;
     }
 
-    void schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr2, int taskBlock, int requestBlock) override;
-    void setNotBusy() override;
+    bool schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr2, int taskBlock, int requestBlock) override;
+    bool setNotBusy() override;
+
+    // Why the last schedule or setNotBusy returned false.
+    const std::string& lastFailure() const { return failure_; }
 
     // Discard native transient execution state before importing a stopped
     // main-storage image.  The queued requests are host objects, not part of
@@ -59,12 +62,14 @@ private:
         int xr1, xr2, taskBlock, requestBlock;
     };
 
-    void run(const Request& r);
+    bool run(const Request& r);
+    bool fail(std::string reason);
 
     monitor::Tracer& trace_;
     TransientHost& host_;
     std::deque<Request> queue_;
     bool busy_ = false;
+    std::string failure_;
 };
 
 }  // namespace sim36::processors::controlstorage

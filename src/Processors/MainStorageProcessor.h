@@ -10,6 +10,7 @@
 // control processor) is decided once at the end of the step.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -102,6 +103,7 @@ private:
     bool memberMatchesTraceFilter();
     void stop(const std::string& why);
     void stopAddressing();
+    bool stopOnServiceFault(const std::string& call, bool serviced);
     bool recoverProtection();
     std::string protectionStop() const;
     bool finishAbort();
@@ -124,9 +126,21 @@ private:
     void addLogical(uint8_t q, bool subtract);
     void subtractLogicalImmediate(uint8_t q);
     void testBits(uint8_t mask, bool testOn);
-    long long readZoned(bool first, int len, bool& negative);
-    bool writeZoned(int len, long long value);
-    void setDecimalResult(long long result, bool overflow);
+    // A zoned field as an exact decimal magnitude, least significant digit
+    // first.  L1 is at most 31 bytes (SA21-9436 3-64), a digit nibble may be
+    // A-F, and a sum carries one more digit, so 34 positions hold any value
+    // the operation can produce without the overflow a fixed-width integer
+    // would have.
+    static constexpr int kZonedDigits = 34;
+    struct ZonedValue {
+        std::array<uint8_t, kZonedDigits> digits{};
+        bool negative = false;
+        bool isZero() const;
+    };
+    ZonedValue readZoned(bool first, int len);
+    bool writeZoned(int len, const ZonedValue& value);
+    // sign: -1, 0 or +1.
+    void setDecimalResult(int sign, bool overflow);
     static void decimalLengths(uint8_t q, int& l1, int& l2);
     void zeroAndAddZoned(uint8_t q);
     void addZoned(uint8_t q, bool subtract);

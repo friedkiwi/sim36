@@ -1310,6 +1310,8 @@ bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inli
         case 0x05: return transientIplControl(requestBlock);
         case 0x09: return transientStorageCleanup(xr1, xr2, requestBlock);
         case 0x0A: return transientTimer(inline2, xr2, taskBlock, requestBlock);
+        case 0x0E: return transientTraceStatus(xr2);
+        case 0x3F: return transientDeviceInquiry(inline2, inline3, requestBlock);
         case 0x37: return transientTimeOfDay(xr1);
         case 0x3E: return transientTransferM36(inline2, inline3, xr1, requestBlock);
         default: return false;
@@ -1326,13 +1328,11 @@ bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inli
 // answer.
 bool As36ControlStorageProcessor::transientTransferM36(uint8_t function, uint8_t subFunction, int xr1, int requestBlock)
 {
-    if (requestBlock == 0) return false;
-    if (function != 0x01 && function != 0x02) {
-        trace_.csp("transient 3E: function {:02X} is neither 01 (nuRtvTfrM36) nor 02 (nuEndTfrM36); native nucx calls "
-                   "nuerio 79",
-                   function);
-        return true;
-    }
+    if (requestBlock == 0) return refuse("transient 3E: no request block to answer through");
+    if (function != 0x01 && function != 0x02)
+        return refuse("transient 3E: function {:02X} is neither 01 (nuRtvTfrM36) nor 02 (nuEndTfrM36); native nucx calls "
+                      "nuerio 79, which is not modelled",
+                      function);
 
     int unit = RequestBlock::readWr(m_, requestBlock, 4) & 0xFF;
     int tub = resolveConfiguredTubByUnit(unit);
@@ -1359,7 +1359,7 @@ bool As36ControlStorageProcessor::transientTransferM36(uint8_t function, uint8_t
 
     if (function == 0x01 && subFunction == 0x02) {
         int destination;
-        if (!resolveThreeByteAddress(xr1, destination)) return true;
+        if (!resolveThreeByteAddress(xr1, destination)) return false;
         std::vector<uint8_t> payload = buildTfrm36GuestPayload(unit, autoSignOn);
         m_.write(destination, payload.data(), static_cast<int>(payload.size()));
         trace_.csp("transient 3E: nuRtvTfrM36 station {:02X}, TU {:06X}, subfunction 02 copied the verified 80-byte plist+60 "
@@ -1461,6 +1461,73 @@ bool As36ControlStorageProcessor::transientStorageCleanup(int xr1, int xr2, int 
     return true;
 }
 
+// Transient 0E (nutr1svc), reached through saved XR2.  SSP calls it twice
+// during IPL, both from #MSTR with the same zeroed block whose byte +0 holds
+// request flags and +1 is zero:
+//
+//   A6 (#MSTR+0085): afterwards the caller compares +06 with 00 and skips
+//      its trace set-up when it is equal.
+//   66 (#MSTR+03A1, with +0C/+10/+12/+14 filled in by the caller):
+//      afterwards the caller copies +0E bit 02, +1C bits 60 and 08, +20 bit
+//      02 and +21 bit 80 into the system flags at 08B9/08BA.
+//
+// The native routine fills the block from its own trace control area; that
+// area is not modelled, because this emulator has no trace facility for SSP
+// to drive.  Emulator policy, grounded in the caller's tests: answer "no
+// trace active" by clearing exactly the bits each request reads back.  Any
+// other request shape is refused.
+bool As36ControlStorageProcessor::transientTraceStatus(int xr2)
+{
+    int block;
+    if (!resolveThreeByteAddress(xr2, block)) return false;
+    const uint8_t request = m_.readByte(block);
+    const uint8_t modifier = m_.readByte(block + 1);
+    auto clearBits = [this, block](int offset, uint8_t bits) {
+        m_.writeByte(block + offset, static_cast<uint8_t>(m_.readByte(block + offset) & ~bits));
+    };
+    if (modifier == 0x00 && request == 0xA6) {
+        m_.writeByte(block + 6, 0x00);
+        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request A6 -> +06 = 00 (no trace active; emulator policy, "
+                   "the caller tests only +06)",
+                   block);
+        return true;
+    }
+    if (modifier == 0x00 && request == 0x66) {
+        clearBits(0x0E, 0x02);
+        clearBits(0x1C, 0x60 | 0x08);
+        clearBits(0x20, 0x02);
+        clearBits(0x21, 0x80);
+        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request 66 -> +0E bit 02, +1C bits 68, +20 bit 02 and +21 "
+                   "bit 80 clear (no trace active; emulator policy, the bits the caller reads back)",
+                   block);
+        return true;
+    }
+    return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X} is not a modelled shape (A6 00 or "
+                  "66 00); block UNCHANGED",
+                  block, request, modifier);
+}
+
+// Transient 3F (nuoqi) answers in the caller's WR4 (request block +32).
+// Its entry (c180e5f8..e640) takes the unit byte at XR2+12 and looks the
+// device up in the native work-station map (NuWsMap::findWs); when there is
+// no native device it stores 0000 in WR4 and returns without touching
+// either block (c180e784).  Only its found-device arms build a native
+// object, store its identifier at XR1+51 and can return FFFE.  This
+// emulator keeps no such native device object, so it takes the not-found
+// exit.  SSP calls it from #CAPT+04CF with inline 00 00 when XR1+51 is
+// zero, then tests WR4 for 0000 (carry on), FFFE or anything else (two
+// messages).  Any other inline shape is refused.
+bool As36ControlStorageProcessor::transientDeviceInquiry(uint8_t inline2, uint8_t inline3, int requestBlock)
+{
+    if (inline2 != 0x00 || inline3 != 0x00)
+        return refuse("transient 3F (nuoqi): inline {:02X} {:02X} is not the modelled 00 00 shape; WR4 UNCHANGED", inline2,
+                      inline3);
+    RequestBlock::writeWr(m_, requestBlock, 4, 0x0000);
+    trace_.csp("transient 3F (nuoqi): no native device object for the unit at XR2+12 -> WR4 = 0000, blocks unchanged "
+               "(the findWs-miss exit)");
+    return true;
+}
+
 // Transient 0A, the timer transient.  The timer request block is reached
 // through saved XR2; only the high nibble of inline 2 selects the
 // operation.  Operation 40 with representation 8 writes zoned time and
@@ -1471,24 +1538,24 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
     uint8_t operation = static_cast<uint8_t>(inline2 & 0xF0);
 
     int block;
-    if (!resolveThreeByteAddress(xr2, block)) return true;
+    if (!resolveThreeByteAddress(xr2, block)) return false;
+
+    if (operation == 0x00) return timerDateOnly(block, requestBlock);
 
     if (operation == 0x20) return registerCptcTimer(block, taskBlock, requestBlock);
 
     if (operation == 0x30) return cancelCptcTimer(inline2, block, taskBlock);
 
     if (operation != 0x40) {
-        trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is not implemented; block UNCHANGED",
-                   block, operation, inline2);
-        return false;
+        return refuse("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is not implemented; block UNCHANGED",
+                      block, operation, inline2);
     }
 
     uint8_t representation = static_cast<uint8_t>(m_.readByte(block) & 0x0F);
     if (representation != 0x08) {
-        trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} is not implemented; block "
-                   "UNCHANGED",
-                   block, inline2, representation);
-        return false;
+        return refuse("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} is not implemented; block "
+                      "UNCHANGED",
+                      block, inline2, representation);
     }
 
     machine::GuestClock::Civil now = m_.clock.timeOfDay();
@@ -1496,14 +1563,41 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
     writeZonedTwoDigits(block + 4, now.minute);
     writeZonedTwoDigits(block + 6, now.second);
 
-    writeZonedTwoDigits(block + 8, now.month);
-    writeZonedTwoDigits(block + 10, now.day);
-    writeZonedTwoDigits(block + 12, now.year % 100);
+    writeTimerDate(block, now);
 
     trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation 8 -> zoned {:02}:{:02}:{:02} "
                "{:02}/{:02}/{:02} at +2..+13 (guest clock; emulator date-order policy MMDDYY); no task post, wait, or "
                "scheduling side effect",
                block, inline2, now.hour, now.minute, now.second, now.month, now.day, now.year % 100);
+    return true;
+}
+
+// Before it dispatches on the operation, nutix writes the current date as
+// three two-digit zoned fields at TRB+8, +10 and +12 (nutipdtzd, three
+// calls at c197d6c0..d6f8, in the order the native date format selects;
+// MMDDYY here, emulator policy as for operation 40).
+void As36ControlStorageProcessor::writeTimerDate(int block, const machine::GuestClock::Civil& now)
+{
+    writeZonedTwoDigits(block + 8, now.month);
+    writeZonedTwoDigits(block + 10, now.day);
+    writeZonedTwoDigits(block + 12, now.year % 100);
+}
+
+// Operation 00 (c197d744): nothing beyond that pre-dispatch date, for a
+// privileged caller; an unprivileged one is nuerr 23, which is not
+// modelled.  MSIPL issues it with its 08 01 date/time buffer and #CPON with
+// its own TRB; neither reads the block back.
+bool As36ControlStorageProcessor::timerDateOnly(int block, int requestBlock)
+{
+    if (!RequestBlock::isPrivileged(m_, requestBlock))
+        return refuse("transient 0A (nutix): operation 00 TRB {:06X} from an unprivileged request block {:06X} is nuerr 23, "
+                      "which is not modelled; block UNCHANGED",
+                      block, requestBlock);
+    machine::GuestClock::Civil now = m_.clock.timeOfDay();
+    writeTimerDate(block, now);
+    trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation 00 -> zoned date {:02}/{:02}/{:02} at +8..+13 (the "
+               "pre-dispatch date; emulator date-order policy MMDDYY); nothing else",
+               block, now.month, now.day, now.year % 100);
     return true;
 }
 
@@ -1520,11 +1614,23 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
                         (static_cast<uint32_t>(m_.readByte(block + 5)) << 16) |
                         (static_cast<uint32_t>(m_.readByte(block + 6)) << 8) | m_.readByte(block + 7);
 
-    if (control != 0x82 || key != 0x01 || interval == 0) {
-        trace_.csp("transient 0A (nutix): operation 20 TRB {:06X} shape {:02X} {:02X} interval {:08X} is outside the "
-                   "implemented CPTC subset; block unchanged",
-                   block, control, key, interval);
-        return false;
+    // The registration shapes modelled.  82 01 is #CPTC's type-2
+    // machine-date timer, its interval in timer units.  84 nn and 44 nn are
+    // type 4, whose +4..+7 nutirtt reads as whole SECONDS and converts with
+    // nutistt (x 15625 / 128, c197e4cc and c197e544): #CCJS 84 03 (ten
+    // seconds) and #CPSC 84 02 (five) take the control-80 arm below, $FRE0
+    // 44 01 (five) the control-40 wait.  Every other control byte, and a
+    // zero interval, is refused.
+    const bool typeTwo = control == 0x82 && key == 0x01;
+    const bool typeFour = control == 0x84 || control == 0x44;
+    if ((!typeTwo && !typeFour) || interval == 0) {
+        return refuse("transient 0A (nutix): operation 20 TRB {:06X} shape {:02X} {:02X} interval {:08X} is outside the "
+                      "implemented subset (82 01, 84 nn or 44 nn with a non-zero interval); block unchanged",
+                      block, control, key, interval);
+    }
+    if (typeFour) {
+        const unsigned long long units = (static_cast<unsigned long long>(interval) * 15625ULL) / 128ULL;
+        interval = units >= UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(std::max(1ULL, units));
     }
 
     std::string identity = fmt::format("{:06X}:{:02X}", taskBlock, key);
@@ -1542,14 +1648,30 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
     registration.expirationCount = 0;
     nutixTimers_[identity] = registration;
 
-    trace_.csp("transient 0A (nutix): operation 20 registered CPTC timer TRB {:06X}, TB {:06X}, key {:02X}, interval {} "
+    trace_.csp("transient 0A (nutix): operation 20 registered {} TRB {:06X}, TB {:06X}, key {:02X}, interval {} "
                "unit(s) (8.192 ms), {}",
-               block, taskBlock, key, interval, replaced ? "replaced prior registration" : "new registration");
+               typeTwo ? "CPTC timer" : "type-4 timeout", block, taskBlock, key, interval,
+               replaced ? "replaced prior registration" : "new registration");
 
     if ((control & 0x80) != 0 && TaskBlock::isTaskBlock(m_, taskBlock)) {
         trace_.csp("transient 0A (nutix): TRB {:06X} control {:02X} -> immediate nupotcb(TB {:06X}, 08) (c197d998..c197d9B0)",
                    block, control, taskBlock);
         postTaskConditionsFromTransient(taskBlock, 0x08, "transient 0A nutix immediate timer post");
+    } else if ((control & 0x40) != 0 && TaskBlock::isTaskBlock(m_, taskBlock)) {
+        // nutiwait (c197dbe4): TB_STAT2 bit 08 off, then nuwasvtb with wait
+        // code 04 while tb+6 is held at zero and restored afterwards.  The
+        // expiry's nupotcb(TB, 04) is what ends this wait.
+        const uint8_t deferred = m_.readByte(taskBlock + TaskBlock::kOffDeferredWait);
+        m_.writeByte(taskBlock + TaskBlock::kOffDeferredWait, 0);
+        m_.writeByte(taskBlock + TaskBlock::kOffStat2,
+                     static_cast<uint8_t>(m_.readByte(taskBlock + TaskBlock::kOffStat2) & ~0x08));
+        trace_.csp("transient 0A (nutix): TRB {:06X} control {:02X} -> nutiwait: task block {:06X} waits on 04 until the "
+                   "timer expires",
+                   block, control, taskBlock);
+        enableDispatching("transient 0A", "nutiwait c197dbe4, via nuwasvtb");
+        taskWaitReturn(taskBlock, 0x04, 0x50, 0x00, "transient 0A nutiwait");
+        m_.writeByte(taskBlock + TaskBlock::kOffDeferredWait, deferred);
+        return waitAndDispatch(taskBlock, "transient 0A nutiwait");
     } else {
         trace_.csp("transient 0A (nutix): TRB {:06X} no immediate post; type-2 expiry remains unimplemented (no task wake "
                    "fabricated)",
@@ -1567,11 +1689,13 @@ bool As36ControlStorageProcessor::cancelCptcTimer(uint8_t inline2, int block, in
     uint8_t control = m_.readByte(block);
     uint8_t key = m_.readByte(block + 1);
 
-    if (inline2 != 0x38 || control != 0x08 || key != 0x01) {
-        trace_.csp("transient 0A (nutix): operation 30 TRB {:06X} inline {:02X} shape {:02X} {:02X} is outside the implemented "
-                   "CPTC cancel subset; block unchanged",
-                   block, inline2, control, key);
-        return false;
+    // The destructive cancel (c197da18..daf4) matches on the owning task
+    // and the TRB key, whatever the key is: #CPTC cancels key 01 and #CPSC
+    // key 02.  Only the type-8 result form is modelled.
+    if (inline2 != 0x38 || control != 0x08) {
+        return refuse("transient 0A (nutix): operation 30 TRB {:06X} inline {:02X} shape {:02X} {:02X} is outside the implemented "
+                      "cancel subset (inline 38, control 08); block unchanged",
+                      block, inline2, control, key);
     }
 
     std::string identity = fmt::format("{:06X}:{:02X}", taskBlock, key);
@@ -1588,7 +1712,7 @@ bool As36ControlStorageProcessor::cancelCptcTimer(uint8_t inline2, int block, in
     writeZonedTwoDigits(block + 4, static_cast<int>((seconds / 60U) % 60U));
     writeZonedTwoDigits(block + 6, static_cast<int>(seconds % 60U));
 
-    trace_.csp("transient 0A (nutix): operation 38 cancelled CPTC timer TRB {:06X}, TB {:06X}, key {:02X}: {}, remaining {} "
+    trace_.csp("transient 0A (nutix): operation 38 cancelled timer TRB {:06X}, TB {:06X}, key {:02X}: {}, remaining {} "
                "unit(s) -> zoned {:02}:{:02}:{:02} at +2..+7; no guest task post or workstation event",
                block, taskBlock, key, found ? "matching registration removed" : "no matching registration", remaining,
                seconds / 3600U, (seconds / 60U) % 60U, seconds % 60U);
@@ -1664,8 +1788,10 @@ std::vector<As36ControlStorageProcessor::NativeTimerInfo> As36ControlStorageProc
         info.remainingUnits = timerRemainingIntervalAt(*timer, now);
         info.millisecondsUntilDue = milliseconds;
         info.expirationCount = timer->expirationCount;
-        info.expiryDisposition = type == 2 ? "nutimih: advance machine date timer and re-arm for one day; no guest post"
-                                           : "unimplemented timer subtype";
+        info.expiryDisposition = type == 2   ? "nutimih: advance machine date timer and re-arm for one day; no guest post"
+                                 : type == 4 && (timer->control & 0x40) != 0 ? "one shot: nupotcb(TB, 04) ends nutiwait"
+                                 : type == 4 ? "one shot: nupostac on the request's ACE (not modelled)"
+                                             : "unimplemented timer subtype";
         result.push_back(info);
     }
     return result;
@@ -1705,10 +1831,26 @@ bool As36ControlStorageProcessor::serviceDueNativeTimers(int& expired)
 
         int trb = timer.trb;
         uint8_t control = timer.control;
+        if (type == 4 && (control & 0x40) != 0) {
+            // A guest request's timer entry has subtype 0 (entry+3 is
+            // stored as zero at c197d89c), so nutislih's type-0 arm runs:
+            // control 40 is nupotcb(TB, 04), which ends nutiwait.
+            trace_.csp("native timer expiry: TRB {:06X}, control {:02X} -> nupotcb(TB {:06X}, 04), one shot", trb, control,
+                       timer.taskBlock);
+            int tb = timer.taskBlock;
+            nutixTimers_.erase(next);
+            if (postTaskConditionsFromTransient(tb, 0x04, "native timer expiry")) guestTaskReadied = true;
+            continue;
+        }
         nutixTimers_.erase(next);
-        trace_.csp("native timer expiry: TRB {:06X}, control {:02X}/type {:X} has no implemented nutislih disposition; entry "
-                   "removed without inventing a guest post",
-                   trb, control, type);
+        if (type == 4)
+            trace_.csp("native timer expiry: TRB {:06X}, control {:02X} -> nupostac(ACE, 0, 29) on the request's action "
+                       "control element, which is not modelled; entry removed, one shot",
+                       trb, control);
+        else
+            trace_.csp("native timer expiry: TRB {:06X}, control {:02X}/type {:X} has no implemented nutislih disposition; "
+                       "entry removed without inventing a guest post",
+                       trb, control, type);
     }
     return guestTaskReadied;
 }
@@ -1753,11 +1895,10 @@ bool As36ControlStorageProcessor::setTimeOfDayFromTransient(int block)
     bool valid = digits && hour < 24 && minute < 60 && second < 60 && month >= 1 && month <= 12 && day >= 1 &&
                  day <= (month == 2 && !leap ? 28 : kDaysInMonth[month - 1]);
     if (!valid) {
-        trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation 04 with +2..+7 = {:02X} {:02X} {:02X} {:02X} {:02X} "
-                   "{:02X}, which is not a packed time and date; block UNCHANGED",
-                   block, m_.readByte(block + 2), m_.readByte(block + 3), m_.readByte(block + 4), m_.readByte(block + 5),
-                   m_.readByte(block + 6), m_.readByte(block + 7));
-        return false;
+        return refuse("transient 37 (nutod): XR1 block {:06X}, operation 04 with +2..+7 = {:02X} {:02X} {:02X} {:02X} "
+                      "{:02X} {:02X}, which is not a packed time and date; block UNCHANGED",
+                      block, m_.readByte(block + 2), m_.readByte(block + 3), m_.readByte(block + 4),
+                      m_.readByte(block + 5), m_.readByte(block + 6), m_.readByte(block + 7));
     }
     when.month = month;
     when.day = day;
@@ -1781,7 +1922,7 @@ bool As36ControlStorageProcessor::setTimeOfDayFromTransient(int block)
 bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
 {
     int block;
-    if (!resolveThreeByteAddress(xr1, block)) return true;
+    if (!resolveThreeByteAddress(xr1, block)) return false;
 
     uint8_t operation = m_.readByte(block);
     if (operation < 1 || operation > 11) {
@@ -1809,10 +1950,9 @@ bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
     if (operation == 0x04) return setTimeOfDayFromTransient(block);
 
     if (operation != 0x0A) {
-        trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation {:02X} is valid but nutodp operation body is not "
-                   "implemented; block UNCHANGED",
-                   block, operation);
-        return false;
+        return refuse("transient 37 (nutod): XR1 block {:06X}, operation {:02X} is valid but nutodp operation body is not "
+                      "implemented; block UNCHANGED",
+                      block, operation);
     }
 
     bool manual = sameIgnoringCase(cfg_.iplType, "attend");
@@ -1833,7 +1973,7 @@ bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
 bool As36ControlStorageProcessor::transientLoadControl(int xr2)
 {
     int block;
-    if (!resolveThreeByteAddress(xr2, block)) return true;
+    if (!resolveThreeByteAddress(xr2, block)) return false;
 
     uint8_t control = m_.readByte(block + 0);
 
@@ -1955,9 +2095,8 @@ bool As36ControlStorageProcessor::resolveThreeByteAddress(int value, int& real)
     if (m_.resolve(static_cast<uint16_t>(value), machine::MspRegisters::kPactTranslate, machine::MachineState::kAtrTaskGroup0,
                    false, real, &fault))
         return true;
-    trace_.csp("transient 03 (nulc): {:06X} is translated and does not resolve - {}", value, fault.message());
     real = 0;
-    return false;
+    return refuse("transient parameter address {:06X} is translated and does not resolve - {}", value, fault.message());
 }
 
 }  // namespace sim36::processors::controlstorage

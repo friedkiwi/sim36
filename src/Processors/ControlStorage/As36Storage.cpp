@@ -1664,7 +1664,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         int jcb = m_.readAddr24(req.taskBlock + JobControlBlock::kTaskBlockPointer);
         if (jcb == 0) {
             trace_.csp("SVC 51: type {:02X} takes the address from JCBWSWA, but task block {:04X} has no JCB at +21 - nuerr "
-                       "code 106 (c18922a0). s36refemu builds no job control block because nothing has initiated a job yet",
+                       "code 106 (c18922a0). No job control block exists because no job has been initiated on this task yet",
                        type, req.taskBlock);
             return false;
         }

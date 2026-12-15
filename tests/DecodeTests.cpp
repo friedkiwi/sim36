@@ -44,8 +44,8 @@ private:
     public:
         bool busy() const override { return false; }
         int queueDepth() const override { return 0; }
-        void schedule(uint8_t, uint8_t, uint8_t, int, int, int, int) override {}
-        void setNotBusy() override {}
+        bool schedule(uint8_t, uint8_t, uint8_t, int, int, int, int) override { return true; }
+        bool setNotBusy() override { return true; }
     } transients_;
     MainStorageProcessor msp_;
 };
@@ -144,7 +144,7 @@ TEST_CASE("decode: a hand-assembled stream decodes instruction by instruction")
         Instruction insn = csp.mainStorage().decode(pc);
         CHECK(insn.address == pc);
         CHECK(insn.length == static_cast<int>(w.bytes.size()));
-        CHECK(insn.raw == w.bytes);
+        CHECK(std::vector<uint8_t>(insn.raw.begin(), insn.raw.begin() + insn.rawLength()) == w.bytes);
         CHECK(insn.toString() == w.text);
         pc += insn.length;
     }

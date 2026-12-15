@@ -186,6 +186,28 @@ void MainStorageProcessor::stopAddressing()
     stop(message);
 }
 
+// A reference the control processor made outside main storage while it
+// serviced an SVC or XFER.  The access returned zero or was dropped, so the
+// service ran on values the machine never held; the step that recorded it
+// is gone by the next instruction, which clears the record.  That is a
+// machine check, not a guest program check: stop and name the call.
+bool MainStorageProcessor::stopOnServiceFault(const std::string& call, bool serviced)
+{
+    if (!m_.faulted()) return false;
+    const std::string message = m_.faultMessage();
+    m_.clearFault();
+    std::string refusal;
+    if (!serviced) {
+        const std::string why = csp_.lastRefusal();
+        refusal = why.empty() ? std::string("; the call was also refused") : "; the call was also refused:\n  " + why;
+    }
+    m_.reportCheck("machine check - storage fault in the control storage processor", 0x1000,
+                   fmt::format("{} ({}): {}{}", call, csp_.modelName(), message, refusal));
+    stop(fmt::format("{}: the {} control storage processor faulted while servicing it: {}{}", call, csp_.modelName(),
+                     message, refusal));
+    return true;
+}
+
 std::string MainStorageProcessor::protectionStop() const
 {
     return fmt::format(
@@ -240,14 +262,14 @@ Instruction MainStorageProcessor::decode(int address)
     if (w1 > 0) { insn.operand1 = readWidth(p, w1); p += w1; }
     if (w2 > 0) { insn.operand2 = readWidth(p, w2); p += w2; }
 
-    insn.raw.resize(static_cast<std::size_t>(len));
     for (int i = 0; i < len; ++i) insn.raw[static_cast<std::size_t>(i)] = m_.readByte(address + i);
 
     insn.address = address;
     insn.opcode = opcode;
     insn.q = q;
     insn.length = len;
-    insn.mnemonic = InstructionSet::mnemonic(opcode);
+    insn.operation = InstructionSet::operation(opcode);
+    insn.mnemonic = InstructionSet::name(insn.operation);
     return insn;
 }
 
@@ -349,7 +371,9 @@ bool MainStorageProcessor::step()
         return false;
     }
 
-    trace_.msp(iar, "{}", insn.toString());
+    // Rendering the instruction is the costliest part of a step, so it is
+    // done only when the line will be written.
+    if (trace_.on(monitor::TraceMsp)) trace_.msp(iar, "{}", insn.toString());
     if (trace_.isnOn() && memberMatchesTraceFilter()) {
         // Emitted BEFORE execution so every instruction is logged; the
         // registers are the state ENTERING the instruction.
@@ -367,13 +391,13 @@ bool MainStorageProcessor::step()
     if (insn.operand1) op1Logical_ = logical(m1, *insn.operand1, op1Pact_);
     if (insn.operand2) op2Logical_ = logical(m2, *insn.operand2, op2Pact_);
     int a1 = 0, a2 = 0;
-    const std::string mn = insn.mnemonic;
+    const Operation op = insn.operation;
     // Control-flow instructions (BC, JC, SVC, XFER, LPMR) and LA do not use a
     // resolved storage address: a branch target, inline parameters, an
     // immediate PMR value or a computed address.  Resolving them through
     // the ATRs is wrong and FAULTS when ARR + the displacement lands in a
     // protected page.
-    if ((insn.opcode & 0xF0) == 0xF0 || mn == "BC" || mn == "LA") {
+    if ((insn.opcode & 0xF0) == 0xF0 || op == Operation::BC || op == Operation::LA) {
         a1 = insn.operand1 ? logicalOperand(m1, *insn.operand1) : 0;
         a2 = insn.operand2 ? logicalOperand(m2, *insn.operand2) : 0;
     } else {
@@ -383,53 +407,55 @@ bool MainStorageProcessor::step()
     (void)a1;
     (void)a2;
 
-    if (mn == "SVC") return executeSvc(insn, next);
-    else if (mn == "MVC") moveCharacters(insn.q);
-    else if (mn == "MVI") writeOperand(true, 0, insn.q);
-    else if (mn == "CLC") compareCharacters(insn.q);
-    else if (mn == "CLI") compareImmediate(insn.q);
-    else if (mn == "ALC") addLogical(insn.q, false);
-    else if (mn == "SLC") addLogical(insn.q, true);
-    else if (mn == "SLI") subtractLogicalImmediate(insn.q);
-    else if (mn == "TBN") { testBits(insn.q, true); atPreemptionPoint_ = true; }
-    else if (mn == "TBF") { testBits(insn.q, false); atPreemptionPoint_ = true; }
-    else if (mn == "SBN") { uint8_t v = readOperand(true, 0); writeOperand(true, 0, static_cast<uint8_t>(v | insn.q)); }
-    else if (mn == "SBF") { uint8_t v = readOperand(true, 0); writeOperand(true, 0, static_cast<uint8_t>(v & ~insn.q)); }
-    else if (mn == "MVX") moveHex(insn.q);
-    else if (mn == "ZAZ") zeroAndAddZoned(insn.q);
-    else if (mn == "AZ") addZoned(insn.q, false);
-    else if (mn == "SZ") addZoned(insn.q, true);
-    else if (mn == "SRC") shiftRightCharacter(insn.q);
-    else if (mn == "ED") edit(insn.q);
-    else if (mn == "ITC") insertAndTestCharacters(insn.q);
-    else if (mn == "XFER") return transfer(insn);
-    else if (mn == "LPMR") return loadProgramModeRegister(insn, next);
-    else if (mn == "L") loadRegister(insn.q);
-    else if (mn == "ST") storeRegister(insn.q);
-    else if (mn == "A") addToRegister(insn.q, false);
-    else if (mn == "S") addToRegister(insn.q, true);
-    else if (mn == "LA") {
-        // LA follows SA21-9436 3-31 literally: the direct form catenates PDIR
-        // to the two immediate bytes, the indexed forms catenate PXR1/PXR2 to
-        // the 16-bit sum, and neither resolves through the ATRs.
-        OperandMode lam = insn.operand2 ? m2 : m1;
-        int lav = insn.operand2 ? *insn.operand2 : *insn.operand1;
-        uint8_t lapact;
-        uint16_t lalog = logical(lam, lav, lapact);
-        loadAddress(insn.q, (lapact << 16) | lalog);
-        atPreemptionPoint_ = true;
-    }
-    else if (mn == "BC") {
-        // BC stays logical: its operand is a branch target and PIAR
-        // translates it on the next fetch.
-        return branchOnCondition(insn, next, insn.operand2 ? logicalOperand(m2, *insn.operand2)
-                                                           : logicalOperand(m1, *insn.operand1));
-    }
-    else if (mn == "JC") return jumpOnCondition(insn, next);
-    else {
-        trace_.msp(iar, "{}: execution not implemented", mn);
-        stop(fmt::format("{} not implemented at {:04X}", mn, iar));
-        return false;
+    switch (op) {
+        case Operation::SVC: return executeSvc(insn, next);
+        case Operation::MVC: moveCharacters(insn.q); break;
+        case Operation::MVI: writeOperand(true, 0, insn.q); break;
+        case Operation::CLC: compareCharacters(insn.q); break;
+        case Operation::CLI: compareImmediate(insn.q); break;
+        case Operation::ALC: addLogical(insn.q, false); break;
+        case Operation::SLC: addLogical(insn.q, true); break;
+        case Operation::SLI: subtractLogicalImmediate(insn.q); break;
+        case Operation::TBN: testBits(insn.q, true); atPreemptionPoint_ = true; break;
+        case Operation::TBF: testBits(insn.q, false); atPreemptionPoint_ = true; break;
+        case Operation::SBN: { uint8_t v = readOperand(true, 0); writeOperand(true, 0, static_cast<uint8_t>(v | insn.q)); break; }
+        case Operation::SBF: { uint8_t v = readOperand(true, 0); writeOperand(true, 0, static_cast<uint8_t>(v & ~insn.q)); break; }
+        case Operation::MVX: moveHex(insn.q); break;
+        case Operation::ZAZ: zeroAndAddZoned(insn.q); break;
+        case Operation::AZ: addZoned(insn.q, false); break;
+        case Operation::SZ: addZoned(insn.q, true); break;
+        case Operation::SRC: shiftRightCharacter(insn.q); break;
+        case Operation::ED: edit(insn.q); break;
+        case Operation::ITC: insertAndTestCharacters(insn.q); break;
+        case Operation::XFER: return transfer(insn);
+        case Operation::LPMR: return loadProgramModeRegister(insn, next);
+        case Operation::L: loadRegister(insn.q); break;
+        case Operation::ST: storeRegister(insn.q); break;
+        case Operation::A: addToRegister(insn.q, false); break;
+        case Operation::S: addToRegister(insn.q, true); break;
+        case Operation::LA: {
+            // LA follows SA21-9436 3-31 literally: the direct form catenates PDIR
+            // to the two immediate bytes, the indexed forms catenate PXR1/PXR2 to
+            // the 16-bit sum, and neither resolves through the ATRs.
+            OperandMode lam = insn.operand2 ? m2 : m1;
+            int lav = insn.operand2 ? *insn.operand2 : *insn.operand1;
+            uint8_t lapact;
+            uint16_t lalog = logical(lam, lav, lapact);
+            loadAddress(insn.q, (lapact << 16) | lalog);
+            atPreemptionPoint_ = true;
+            break;
+        }
+        case Operation::BC:
+            // BC stays logical: its operand is a branch target and PIAR
+            // translates it on the next fetch.
+            return branchOnCondition(insn, next, insn.operand2 ? logicalOperand(m2, *insn.operand2)
+                                                               : logicalOperand(m1, *insn.operand1));
+        case Operation::JC: return jumpOnCondition(insn, next);
+        case Operation::Invalid:
+        default:
+            trace_.msp(iar, "{}: execution not implemented", insn.mnemonic);
+            stop(fmt::format("{} not implemented at {:04X}", insn.mnemonic, iar));
+            return false;
     }
 
     if (abort_ != Abort::None) return finishAbort();
@@ -441,7 +467,7 @@ bool MainStorageProcessor::step()
         m_.msp.iar = static_cast<uint16_t>(next);
     } else if (trace_.flowOn()) {
         const std::string mem = memberResolver ? memberResolver() : std::string();
-        trace_.flow("{:04X} -> {:04X}  {:<4}{}", iar, m_.msp.iar, mn, mem.empty() ? "" : "  " + mem);
+        trace_.flow("{:04X} -> {:04X}  {:<4}{}", iar, m_.msp.iar, insn.mnemonic, mem.empty() ? "" : "  " + mem);
     }
     ++instructions_;
     return true;
@@ -455,21 +481,24 @@ bool MainStorageProcessor::memberMatchesTraceFilter()
 
 bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
 {
-    const uint8_t r = insn.raw.size() > 2 ? insn.raw[2] : 0;
+    const uint8_t r = insn.rawLength() > 2 ? insn.raw[2] : 0;
     controlstorage::SvcRequest req;
     req.r = r;
     req.q = insn.q;
-    req.inline1 = insn.raw.size() > 3 ? insn.raw[3] : 0;
-    req.inline2 = insn.raw.size() > 4 ? insn.raw[4] : 0;
-    req.inline3 = insn.raw.size() > 5 ? insn.raw[5] : 0;
+    req.inline1 = insn.rawLength() > 3 ? insn.raw[3] : 0;
+    req.inline2 = insn.rawLength() > 4 ? insn.raw[4] : 0;
+    req.inline3 = insn.rawLength() > 5 ? insn.raw[5] : 0;
     req.dispatch = csp_.classify(r);
     req.sourceIar = static_cast<uint16_t>(insn.address);
-    req.sourceMember = memberResolver ? memberResolver() : std::string();
+    if (memberResolver && (trace_.flags.load(std::memory_order_relaxed) != monitor::TraceNone || csp_.recordsSourceMember(r)))
+        req.sourceMember = memberResolver();
     // Control returns immediately after the last byte of the instruction.
     m_.msp.iar = static_cast<uint16_t>(next);
     const bool serviced = csp_.svc(req);
     ++instructions_;
     atPreemptionPoint_ = true;      // SVC is an architectural preemption point
+
+    if (stopOnServiceFault(fmt::format("SVC {:02X} at {:04X}", r, insn.address), serviced)) return false;
 
     // A call the control processor could not service must STOP the machine;
     // continuing runs phase 1 on state the supervisor never produced.  The
@@ -623,32 +652,50 @@ void MainStorageProcessor::testBits(uint8_t mask, bool testOn)
 // sign zone is F for plus and D for minus (SA21-9436 3-13, 3-56, 3-65), and
 // ZAZ, AZ and SZ also disturb the ARR.
 
-long long MainStorageProcessor::readZoned(bool first, int len, bool& negative)
+bool MainStorageProcessor::ZonedValue::isZero() const
 {
-    long long v = 0;
-    for (int i = len - 1; i >= 0; --i) v = v * 10 + (readOperand(first, -i) & 0x0F);
-    negative = (readOperand(first, 0) & 0xF0) == kZoneMinus;
-    return negative ? -v : v;
+    for (uint8_t d : digits)
+        if (d != 0) return false;
+    return true;
 }
 
-bool MainStorageProcessor::writeZoned(int len, long long value)
+// The digit nibbles are taken at face value, so an A-F nibble weighs 10-15
+// in its position; the carry normalises the magnitude to decimal digits.
+MainStorageProcessor::ZonedValue MainStorageProcessor::readZoned(bool first, int len)
 {
-    const bool negative = value < 0;
-    long long v = negative ? -value : value;
-    for (int i = 0; i < len; ++i) {
-        const int digit = static_cast<int>(v % 10);
-        v /= 10;
-        const uint8_t zone = i == 0 ? (negative ? kZoneMinus : kZonePlus) : static_cast<uint8_t>(0xF0);
-        writeOperand(true, -i, static_cast<uint8_t>(zone | digit));
+    // The Q-byte limits L1 to 31 and L2 to 16 (SA21-9436 3-64).
+    len = std::min(len, kZonedDigits - 3);
+    std::array<uint8_t, kZonedDigits> nibble{};
+    for (int i = len - 1; i >= 0; --i) nibble[static_cast<std::size_t>(i)] = readOperand(first, -i) & 0x0F;
+    ZonedValue v;
+    int carry = 0;
+    for (std::size_t i = 0; i < v.digits.size(); ++i) {
+        const int t = nibble[i] + carry;
+        v.digits[i] = static_cast<uint8_t>(t % 10);
+        carry = t / 10;
     }
-    return v != 0;                                    // decimal overflow
+    v.negative = (readOperand(first, 0) & 0xF0) == kZoneMinus && !v.isZero();
+    return v;
 }
 
-void MainStorageProcessor::setDecimalResult(long long result, bool overflow)
+// Writes the low `len` digits with the sign in the rightmost zone and
+// answers whether any significant digit did not fit: decimal overflow.
+bool MainStorageProcessor::writeZoned(int len, const ZonedValue& value)
+{
+    for (int i = 0; i < len; ++i) {
+        const uint8_t zone = i == 0 ? (value.negative ? kZoneMinus : kZonePlus) : static_cast<uint8_t>(0xF0);
+        writeOperand(true, -i, static_cast<uint8_t>(zone | value.digits[static_cast<std::size_t>(i)]));
+    }
+    for (std::size_t i = static_cast<std::size_t>(len); i < value.digits.size(); ++i)
+        if (value.digits[i] != 0) return true;
+    return false;
+}
+
+void MainStorageProcessor::setDecimalResult(int sign, bool overflow)
 {
     uint8_t p = static_cast<uint8_t>(m_.msp.psr() & ~(kPsrHigh | kPsrLow | kPsrEqual | kPsrDecimalOverflow));
-    if (result > 0) p |= kPsrHigh;
-    else if (result < 0) p |= kPsrLow;
+    if (sign > 0) p |= kPsrHigh;
+    else if (sign < 0) p |= kPsrLow;
     else p |= kPsrEqual;
     if (overflow) p |= kPsrDecimalOverflow;
     m_.msp.loadPsr(p);
@@ -688,18 +735,49 @@ void MainStorageProcessor::zeroAndAddZoned(uint8_t q)
     setDecimalResult(!nonZero ? 0 : (negative ? -1 : 1), false);
 }
 
+// AZ and SZ, digit by digit.  Like signs add magnitudes; unlike signs
+// subtract the smaller magnitude from the larger and take the larger's sign.
+// A zero result is positive.  Digits beyond L1 are lost and set decimal
+// overflow; the status byte reflects the sign of the complete result
+// (SA21-9436 3-13, 3-56).
 void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
 {
     int dlen, slen;
     decimalLengths(q, dlen, slen);
-    bool dn, sn;
-    const long long a = readZoned(true, dlen, dn);
-    const long long b = readZoned(false, slen, sn);
-    const long long r = subtract ? a - b : a + b;
+    const ZonedValue a = readZoned(true, dlen);
+    ZonedValue b = readZoned(false, slen);
+    if (subtract && !b.isZero()) b.negative = !b.negative;
+
+    ZonedValue r;
+    if (a.negative == b.negative) {
+        int carry = 0;
+        for (std::size_t i = 0; i < r.digits.size(); ++i) {
+            const int t = a.digits[i] + b.digits[i] + carry;
+            r.digits[i] = static_cast<uint8_t>(t % 10);
+            carry = t / 10;
+        }
+        r.negative = a.negative;
+    } else {
+        int cmp = 0;
+        for (std::size_t i = r.digits.size(); i-- > 0 && cmp == 0;)
+            cmp = a.digits[i] < b.digits[i] ? -1 : a.digits[i] > b.digits[i] ? 1 : 0;
+        const ZonedValue& large = cmp >= 0 ? a : b;
+        const ZonedValue& small = cmp >= 0 ? b : a;
+        int borrow = 0;
+        for (std::size_t i = 0; i < r.digits.size(); ++i) {
+            int t = large.digits[i] - small.digits[i] - borrow;
+            borrow = t < 0 ? 1 : 0;
+            if (t < 0) t += 10;
+            r.digits[i] = static_cast<uint8_t>(t);
+        }
+        r.negative = large.negative;
+    }
+    if (r.isZero()) r.negative = false;
+
     const bool ovf = writeZoned(dlen, r);
     if (abort_ != Abort::None) return;
     m_.msp.arr = op1Logical_;
-    setDecimalResult(r, ovf);
+    setDecimalResult(r.isZero() ? 0 : (r.negative ? -1 : 1), ovf);
 }
 
 // Shift Right Character: high four bits of Q are bits-to-shift minus 1, low
@@ -746,11 +824,15 @@ void MainStorageProcessor::edit(uint8_t q)
     if (abort_ != Abort::None) return;
     uint8_t p = static_cast<uint8_t>(m_.msp.psr() & ~(kPsrHigh | kPsrLow | kPsrEqual));
     if (taken == 0) { m_.msp.loadPsr(p); return; }
-    bool neg;
-    const long long v2 = readZoned(false, taken, neg);
+    // Operand 2 may be up to 256 digits, so only its sign and whether any
+    // digit nibble is non-zero are taken; that is all the status byte needs.
+    bool nonZero = false;
+    for (int i = taken - 1; i >= 0; --i)
+        if ((readOperand(false, -i) & 0x0F) != 0) nonZero = true;
+    const bool negative = (readOperand(false, 0) & 0xF0) == kZoneMinus;
     if (abort_ != Abort::None) return;
-    if (v2 == 0) p |= kPsrEqual;
-    else if (v2 < 0) p |= kPsrLow;
+    if (!nonZero) p |= kPsrEqual;
+    else if (negative) p |= kPsrLow;
     else p |= kPsrHigh;
     m_.msp.loadPsr(p);
 }
@@ -786,7 +868,9 @@ bool MainStorageProcessor::transfer(const Instruction& insn)
     m_.msp.iar = static_cast<uint16_t>((insn.address + insn.length) & 0xFFFF);
     ++instructions_;
     atPreemptionPoint_ = true;
-    if (csp_.extendedControlStore(insn.q, r, static_cast<uint16_t>(insn.address))) return true;
+    const bool serviced = csp_.extendedControlStore(insn.q, r, static_cast<uint16_t>(insn.address));
+    if (stopOnServiceFault(fmt::format("XFER {:02X},{:02X} at {:04X}", insn.q, r, insn.address), serviced)) return false;
+    if (serviced) return true;
     const std::string why = csp_.lastRefusal();
     const std::string tail = why.empty() ? std::string(" - the control storage processor gave no reason")
                                          : ":\n  " + why;

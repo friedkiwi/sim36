@@ -452,7 +452,7 @@ void MonitorCli::disassemble(const std::vector<std::string>& a)
         if (m_.state.faulted())
             throw MonitorError(m_.state.faultMessage());
         std::string hex;
-        for (uint8_t b : insn.raw) hex += fmt::format("{:02x}", b);
+        for (std::size_t k = 0; k < insn.rawLength(); ++k) hex += fmt::format("{:02x}", insn.raw[k]);
         fmt::print("{:04x}  {:<14} {}\n", addr, hex, insn.toString());
         addr += insn.length;
     }
