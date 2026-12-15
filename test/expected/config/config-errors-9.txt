@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> save config stdout extra
+<test>/config-errors-9.sim:1: save config stdout|<file> [--force]
+exit=2

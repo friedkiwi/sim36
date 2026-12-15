@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set station 0.9 role display
+<test>/config-errors-2.sim:1: station needs port.address, with port 0-7 and address 0-6
+exit=2

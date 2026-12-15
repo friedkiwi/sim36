@@ -19,14 +19,15 @@ namespace {
 
 void usage()
 {
-    fmt::print("sim36 [-c startup-file] [-s script] [-t classes]\n"
+    fmt::print("sim36 [-c startup-file] [-s script] [-t classes] [--version]\n"
                "\n"
                "  -c, --config FILE   startup command file (default etc/sim36.sim)\n"
                "  -s, --script FILE   run monitor commands from FILE and exit\n"
                "  -t, --trace LIST    msp,svc,csp,disk,ws,ace,sched,src,flow,isn,output,\n"
                "                      assist [basic|fortran],all[,defer]\n"
                "      --check FILE... report unknown commands in each FILE (and the files it\n"
-               "                      includes with 'do') without executing anything\n");
+               "                      includes with 'do') without executing anything\n"
+               "      --version       print the SIM/36 version and exit\n");
 }
 
 // A startup file whose first meaningful line begins with '[' is a legacy INI
@@ -81,11 +82,16 @@ int main(int argc, char** argv)
             ("t,trace", "initial trace classes", cxxopts::value<std::string>())
             ("check", "check that command files parse, without executing them")
             ("files", "files", cxxopts::value<std::vector<std::string>>())
+            ("version", "print the version and exit")
             ("h,help", "show this help");
         options.parse_positional({"files"});
         cxxopts::ParseResult result = options.parse(argc, argv);
         if (result.count("help") != 0) {
             usage();
+            return 0;
+        }
+        if (result.count("version") != 0) {
+            fmt::print("SIM/36 {}\n", SIM36_VERSION);
             return 0;
         }
         if (!result.unmatched().empty() ||

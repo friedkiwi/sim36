@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> show cpu
+<test>/config-errors-6.sim:1: 'show cpu' requires a constructed machine; use 'ipl' or 'ipl pause' first
+exit=2

@@ -1,4 +1,4 @@
-# Parity: the multiplexer on a private endpoint, with stations declared.
+# Transcript: the multiplexer on a private endpoint, with stations declared.
 set terminal multiplex listen 127.0.0.1:2599
 set station 0.0 role console
 set station 0.1 role display
@@ -11,6 +11,13 @@ show terminal
 set terminal multiplex listen 127.0.0.1:2598
 show config
 save config stdout
+# The built-in stations 0.2-0.6 keep their default 230x listeners; turn them
+# off so that dropping the multiplexer binds nothing outside this file's range.
+set station 0.2 listen off
+set station 0.3 listen off
+set station 0.4 listen off
+set station 0.5 listen off
+set station 0.6 listen off
 set terminal multiplex off
 show terminal
 quit

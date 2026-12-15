@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set machine model 9999
+<test>/config-errors-11.sim:1: unknown model '9999'
+exit=2

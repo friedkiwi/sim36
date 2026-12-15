@@ -1,0 +1,166 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> # Transcript: the per-station listener topology on a private port range.
+sim36> set terminal multiplex listen 127.0.0.1:2499
+station multiplexer: now listening on 127.0.0.1:2499
+sim36> # The built-in stations 0.2-0.6 start with default 230x listeners; turn them
+sim36> # off first so that leaving the multiplexer binds only this file's ports.
+sim36> set station 0.2 listen off
+sim36> set station 0.3 listen off
+sim36> set station 0.4 listen off
+sim36> set station 0.5 listen off
+sim36> set station 0.6 listen off
+sim36> set terminal multiplex off
+terminal multiplex off; connected terminals disconnected
+sim36> set machine model advanced36
+sim36> set machine task-work-area-sectors 60
+sim36> set machine host-model 150
+sim36> set machine host-processor-feature 2270
+sim36> set machine host-processor-model 440
+sim36> set machine ipl-type unattend
+sim36> set machine ipl-source disk
+sim36> set machine listener-auto-signon on
+sim36> set machine signon-use-router on
+sim36> set machine signon-statement off
+sim36> set machine signon-request off
+sim36> set machine signon-router-key 14
+sim36> set machine ws-interactive off
+sim36> set station 0.0 role console
+sim36> set station 0.0 device-code 11
+sim36> set station 0.0 signon-at-ipl on
+sim36> set station 0.2 role display
+sim36> set station 0.2 device-code 11
+sim36> set station 0.2 listen 127.0.0.1:2492
+sim36> set station 0.1 role display
+sim36> set station 0.1 listen 127.0.0.1:2491
+sim36> set station 1.0 role printer
+sim36> set station 1.0 device-code PB
+sim36> set station 1.0 listen 127.0.0.1:2497
+sim36> set diskette0 writable
+sim36> set tape0 readonly
+sim36> show config
+configuration editable
+machine:
+  model                  advanced36
+  memory                 8192K [model maximum]
+  task work area         60 sectors
+  IPL type               unattend
+  IPL source             disk
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+terminal:
+  multiplex              off
+  multiplex listen       127.0.0.1:2499
+  auto-signon            on
+stations:
+  0.0 role=console device-code=11
+  0.1 role=display device-code=11 listen=127.0.0.1:2491
+  0.2 role=display device-code=11 listen=127.0.0.1:2492
+  0.3 role=display device-code=11
+  0.4 role=display device-code=11
+  0.5 role=display device-code=11
+  0.6 role=display device-code=11
+  1.0 role=printer device-code=PB output=tn5250 listen=127.0.0.1:2497
+sim36> save config stdout
+set machine model advanced36
+set machine csp-type advanced36
+set machine task-work-area-sectors 60
+set machine host-model 150
+set machine host-processor-feature 2270
+set machine host-processor-model 440
+set machine ipl-type unattend
+set machine ipl-source disk
+set machine listener-auto-signon on
+set machine signon-use-router on
+set machine signon-statement off
+set machine signon-request off
+set machine signon-router-key 14
+set machine ws-interactive off
+set terminal multiplex listen 127.0.0.1:2499
+set terminal multiplex off
+set disk0 writable
+set diskette0 writable
+set tape0 readonly
+set station 0.0 role console
+set station 0.0 device-code 11
+set station 0.0 signon-at-ipl on
+set station 0.1 role display
+set station 0.1 device-code 11
+set station 0.1 signon-at-ipl off
+set station 0.1 listen 127.0.0.1:2491
+set station 0.2 role display
+set station 0.2 device-code 11
+set station 0.2 signon-at-ipl off
+set station 0.2 listen 127.0.0.1:2492
+set station 0.3 role display
+set station 0.3 device-code 11
+set station 0.3 signon-at-ipl off
+set station 0.4 role display
+set station 0.4 device-code 11
+set station 0.4 signon-at-ipl off
+set station 0.5 role display
+set station 0.5 device-code 11
+set station 0.5 signon-at-ipl off
+set station 0.6 role display
+set station 0.6 device-code 11
+set station 0.6 signon-at-ipl off
+set station 1.0 role printer
+set station 1.0 signon-at-ipl off
+set station 1.0 output tn5250
+set station 1.0 listen 127.0.0.1:2497
+sim36> get terminal
+terminal multiplex off
+terminal multiplex listen 127.0.0.1:2499
+terminal 0.0 console operator
+terminal 0.1 display listen 127.0.0.1:2491
+terminal 0.2 display listen 127.0.0.1:2492
+terminal 0.3 display listen off
+terminal 0.4 display listen off
+terminal 0.5 display listen off
+terminal 0.6 display listen off
+terminal 1.0 printer listen 127.0.0.1:2497
+sim36> show terminal
+machine configurable (not constructed)
+terminal transport per-station listeners
+  0.0 console operator console         attached
+  0.1 display 127.0.0.1:2491           listening
+  0.2 display 127.0.0.1:2492           listening
+  0.3 display off                      inactive
+  0.4 display off                      inactive
+  0.5 display off                      inactive
+  0.6 display off                      inactive
+  1.0 printer 127.0.0.1:2497           listening
+sim36> stations
+  0.0  device 11  127.0.0.1:0          attached  (console)
+  0.1  device 11  127.0.0.1:2491       idle
+  0.2  device 11  127.0.0.1:2492       idle
+  0.3  device 11  (no listener)        idle
+  0.4  device 11  (no listener)        idle
+  0.5  device 11  (no listener)        idle
+  0.6  device 11  (no listener)        idle
+  1.0  device PB  127.0.0.1:2497       idle
+sim36> remove station 0.2
+sim36> show terminal
+machine configurable (not constructed)
+terminal transport per-station listeners
+  0.0 console operator console         attached
+  0.1 display 127.0.0.1:2491           listening
+  0.3 display off                      inactive
+  0.4 display off                      inactive
+  0.5 display off                      inactive
+  0.6 display off                      inactive
+  1.0 printer 127.0.0.1:2497           listening
+sim36> set station 0.1 listen off
+sim36> show terminal
+machine configurable (not constructed)
+terminal transport per-station listeners
+  0.0 console operator console         attached
+  0.1 display off                      inactive
+  0.3 display off                      inactive
+  0.4 display off                      inactive
+  0.5 display off                      inactive
+  0.6 display off                      inactive
+  1.0 printer 127.0.0.1:2497           listening
+sim36> quit
+exit=0

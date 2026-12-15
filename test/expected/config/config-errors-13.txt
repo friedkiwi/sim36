@@ -1,0 +1,8 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set station 0.0 role console
+sim36> set station 0.1 role printer
+sim36> set station 0.1 device-code 11
+sim36> set disk0 overlay
+sim36> attach disk0 transcript-base.sim ro
+volume transcript-base.sim: 1 sectors, 0 system and 0 user VTOC entries
+exit=0

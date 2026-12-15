@@ -25,6 +25,28 @@ Both forms use an existing `VCPKG_ROOT` when one is set.  Otherwise CMake
 fetches and bootstraps the vcpkg version pinned by `vcpkg.json` inside the
 chosen build directory.
 
+`sim36 --version` prints the version, which comes from `vcpkg.json` alone.
+
+The presets turn compiler warnings into errors; a plain `cmake ..` does not
+unless `-DSIM36_WARNINGS_AS_ERRORS=ON` is given.  The `linux-sanitize` preset
+builds with AddressSanitizer and UndefinedBehaviorSanitizer (clang or g++).
+Python 3 is needed only to run the Python-driven tests; the emulator builds
+without it, and those tests are then not registered.
+
+The tests are labelled, so one tier can be run on its own:
+
+```sh
+ctest --preset linux -L unit     # the doctest suite
+ctest --preset linux -L gate     # self-contained gates: no licensed media
+ctest --preset linux -L volume   # needs SIM36_VOLUME=<volume image>; skipped without it
+ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume
+```
+
+The configuration gate compares `sim36 -s` transcripts against
+`test/expected/config/`; after a deliberate change to a message, regenerate
+them with `SIM36=build/linux/sim36 sh test/config-transcripts.sh --update`
+and review the diff.
+
 The traditional flow writes `build/sim36`.  With presets, the binary is
 `build/<preset>/sim36` (`build\windows-static\Release\sim36.exe` on Windows).
 The packaged archives on the releases page contain the same binary with

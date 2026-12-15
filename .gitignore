@@ -1,7 +1,8 @@
 build/
 /vcpkg_installed/
 *.swp
-test/__pycache__/
+__pycache__/
+.claude/
 var/
 images/*
 !images/README.md

@@ -20,8 +20,9 @@ to a Github issue, together with the SIM36 output until that point/
 
 ## Documentation
 
-`RUNNING.md` covers building, providing a volume, IPL and connecting a
-5250 client.
+`RUNNING.md` covers building, testing, providing a volume, IPL and
+connecting a 5250 client.  `CHANGELOG.md` lists the changes in each release;
+pull requests add a fragment under `changelog.d/` (see its `README.md`).
 
 ## Licence
 

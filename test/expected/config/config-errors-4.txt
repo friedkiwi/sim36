@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set machine host-processor-feature definitely-not-hex
+<test>/config-errors-4.sim:1: 'definitely-not-hex' is not a hexadecimal number
+exit=2

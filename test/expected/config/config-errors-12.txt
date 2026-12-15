@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set terminal multiplex listen nonsense
+<test>/config-errors-12.sim:1: set terminal multiplex listen needs host:port
+exit=2

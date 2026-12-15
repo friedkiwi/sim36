@@ -1,4 +1,4 @@
-# Parity: the built-in definition, inspected and replayed without a volume.
+# Transcript: the built-in definition, inspected and replayed without a volume.
 show config
 save config stdout
 get terminal
