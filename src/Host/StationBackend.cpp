@@ -1,5 +1,6 @@
 #include "Host/StationBackend.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <stdexcept>
@@ -980,75 +981,162 @@ const char* scsFormatControlName(uint8_t operation)
     }
 }
 
+// The SCS (SNA Character String) subset a System/36 printer stream carries,
+// rendered onto a column-addressed line buffer the way a line printer puts
+// it on paper.  Control codes and their meaning follow IBM's SCS reference
+// (GA27-3870, "SNA Character String" chapter, and the 5219/5225 printer
+// SCS function descriptions):
+//
+//   CR   0D  carriage return: print position to column 1, SAME line
+//   NL   15  new line: column 1 of the next line
+//   LF   25  line feed: next line, column unchanged
+//   BS   16  backspace: one column left
+//   HT   05  horizontal tab: next tab stop
+//   FF   0C  form feed: line 1 of a new page
+//   SO/SI 0E/0F  enter/leave double-byte (ideographic) mode
+//   34 C0 n  AHPP absolute horizontal print position: column n
+//   34 C8 n  RHPP relative horizontal print position: n columns right
+//   34 C4 n  AVPP absolute vertical print position: line n; a line above
+//            the current one is on the next page, so the page is ejected
+//   34 4C n  RVPP relative vertical print position: n lines down
+//   2B xx LL ...  format controls (set horizontal/vertical format and the
+//            like): they change no print position and never break a line
+//
+// Text is only "printed" when the paper moves past a line, so a carriage
+// return followed by more characters overprints.  The buffer can hold one
+// character per column; where an impact printer would strike both, a
+// non-blank character replaces a blank, and of two non-blank characters
+// the later wins EXCEPT that an underscore never replaces a non-blank
+// character: overstriking with underscores is how SCS streams underline,
+// and the text is the more useful half of that pair.
+//
+// Tab stops: this renderer does not track the stream's tab settings; HT
+// moves to the next multiple of eight columns, the default stops.
+//
+// Every other byte below 40 is a control this renderer does not interpret.
+// It moves nothing and does not end the line; the console lister names it.
+//
+// The console lister (diagnostics true) prints only lines with text and
+// names each format control as it meets it; the job files (diagnostics
+// false) keep every blank line the paper moved past.
+// No printer carriage is this wide; a stream that positions past it (RHPP
+// repeated, say) must not grow the line buffer without bound.
+constexpr int kWidestCarriage = 1024;
+
 std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int length,
-                                            std::string& line, bool& ideographic,
-                                            std::vector<uint8_t>& pending, bool finishStream,
+                                            PrinterBackend::ScsRenderState& state, bool finishStream,
                                             bool diagnostics = true)
 {
     std::vector<uint8_t> bytes;
-    bytes.reserve(pending.size() + static_cast<std::size_t>(length));
-    bytes.insert(bytes.end(), pending.begin(), pending.end());
+    bytes.reserve(state.pending.size() + static_cast<std::size_t>(length));
+    bytes.insert(bytes.end(), state.pending.begin(), state.pending.end());
     if (length > 0) bytes.insert(bytes.end(), data + offset, data + offset + length);
-    pending.clear();
+    state.pending.clear();
 
     std::vector<std::string> lines;
-    int pageRow = 0;
-    auto finishLine = [&] {
-        lines.push_back(line);
-        line.clear();
-        ++pageRow;
+    auto hasText = [&] {
+        for (const std::string& cell : state.cells)
+            if (!cell.empty() && cell != " ") return true;
+        return false;
     };
-    auto finishText = [&] {
-        if (!line.empty()) finishLine();
+    auto lineText = [&] {
+        std::string text;
+        for (const std::string& cell : state.cells) text += cell.empty() ? std::string(" ") : cell;
+        while (!text.empty() && text.back() == ' ') text.pop_back();
+        return text;
     };
-    auto control = [&](const std::string& text) {
-        finishText();
+    // The paper moves up one line: what is in the buffer is printed.
+    auto advanceLine = [&] {
+        if (!diagnostics || hasText()) lines.push_back(lineText());
+        state.cells.clear();
+        ++state.line;
+    };
+    auto newPage = [&] {
+        if (hasText()) lines.push_back(lineText());
+        state.cells.clear();
+        lines.push_back("\f");
+        state.line = 1;
+        state.column = 0;
+    };
+    auto print = [&](const std::string& glyph) {
+        if (state.column >= kWidestCarriage) return;
+        const std::size_t at = static_cast<std::size_t>(state.column);
+        if (state.cells.size() <= at) state.cells.resize(at + 1);
+        std::string& cell = state.cells[at];
+        const bool cellBlank = cell.empty() || cell == " ";
+        if (cellBlank || (glyph != " " && glyph != "_")) cell = glyph;
+        ++state.column;
+    };
+    auto diagnostic = [&](const std::string& text) {
         if (diagnostics) lines.push_back(text);
     };
     auto retain = [&](std::size_t at) {
-        pending.assign(bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.end());
+        state.pending.assign(bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.end());
     };
 
     for (std::size_t at = 0; at < bytes.size(); ++at) {
         const uint8_t byte = bytes[at];
         switch (byte) {
-            case 0x0C: // form feed
-                finishText();
-                lines.push_back("\f");
-                pageRow = 0;
+            case 0x0C: // FF form feed
+                newPage();
                 break;
-            case 0x0D: // carriage return
-                // A carriage return moves to the left margin; it does not
-                // advance the paper.  SSP commonly puts one on each side of
-                // a vertical-position command, so an empty CR is not a blank
-                // printed line.
-                finishText();
+            case 0x0D: // CR carriage return: column 1, the paper does not move
+                state.column = 0;
                 break;
-            case 0x0E: // shift out: ideographic two-byte characters follow
-                ideographic = true;
+            case 0x15: // NL new line
+                advanceLine();
+                state.column = 0;
                 break;
-            case 0x0F: // shift in
-                ideographic = false;
+            case 0x25: // LF line feed: the column is kept
+                advanceLine();
                 break;
-            case 0x34: { // SCS presentation position
+            case 0x16: // BS backspace
+                if (state.column > 0) --state.column;
+                break;
+            case 0x05: // HT horizontal tab, default stops every 8 columns
+                state.column = std::min((state.column / 8 + 1) * 8, kWidestCarriage);
+                break;
+            case 0x0E: // SO: ideographic two-byte characters follow
+                state.ideographic = true;
+                break;
+            case 0x0F: // SI
+                state.ideographic = false;
+                break;
+            case 0x34: { // SCS presentation position: 34 operation value
                 if (at + 2 >= bytes.size()) {
                     retain(at);
                     at = bytes.size();
                     break;
                 }
                 const uint8_t operation = bytes[++at];
-                const uint8_t argument = bytes[++at];
-                if (operation == 0xC8) // relative horizontal position
-                    line.append(argument, ' ');
-                else if (operation == 0xC4) { // absolute vertical position
-                    finishText();
-                    if (!diagnostics) {
-                        const int targetRow = argument > 0 ? argument - 1 : 0;
-                        while (pageRow < targetRow) finishLine();
+                const int argument = bytes[++at];
+                switch (operation) {
+                    case 0xC0: // AHPP
+                        state.column = argument > 0 ? argument - 1 : 0;
+                        break;
+                    case 0xC8: // RHPP
+                        state.column = std::min(state.column + argument, kWidestCarriage);
+                        break;
+                    case 0xC4: { // AVPP
+                        const int target = argument > 0 ? argument : 1;
+                        if (target < state.line) {
+                            // A line above the current one is reached on the
+                            // next form.  AVPP to the current line is no
+                            // movement at all.
+                            const int column = state.column;
+                            newPage();
+                            state.column = column;
+                        }
+                        while (state.line < target) advanceLine();
+                        break;
                     }
+                    case 0x4C: // RVPP
+                        for (int n = 0; n < argument; ++n) advanceLine();
+                        break;
+                    default:
+                        diagnostic(fmt::format("[presentation position {:02X}: {:02X}]", operation, argument));
+                        break;
                 }
-                else
-                    control(fmt::format("[presentation position {:02X}: {:02X}]", operation, argument));
                 break;
             }
             case 0x2B: { // SCS format control: operation, length, parameters
@@ -1060,7 +1148,7 @@ std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int
                 const uint8_t operation = bytes[at + 1];
                 const int fieldLength = bytes[at + 2]; // includes this length byte
                 if (fieldLength < 1) {
-                    control(fmt::format("[invalid format control {:02X}]", operation));
+                    diagnostic(fmt::format("[invalid format control {:02X}]", operation));
                     at += 2;
                     break;
                 }
@@ -1069,23 +1157,25 @@ std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int
                     at = bytes.size();
                     break;
                 }
-                const char* name = scsFormatControlName(operation);
-                std::string rendered = name != nullptr
-                    ? fmt::format("[{}", name)
-                    : fmt::format("[format control {:02X}", operation);
-                for (std::size_t parameter = at + 3;
-                     parameter <= at + 1 + static_cast<std::size_t>(fieldLength); ++parameter)
-                    rendered += fmt::format("{}{:02X}", parameter == at + 3 ? ": " : " ", bytes[parameter]);
-                rendered += ']';
-                control(rendered);
+                if (diagnostics) {
+                    const char* name = scsFormatControlName(operation);
+                    std::string rendered = name != nullptr
+                        ? fmt::format("[{}", name)
+                        : fmt::format("[format control {:02X}", operation);
+                    for (std::size_t parameter = at + 3;
+                         parameter <= at + 1 + static_cast<std::size_t>(fieldLength); ++parameter)
+                        rendered += fmt::format("{}{:02X}", parameter == at + 3 ? ": " : " ", bytes[parameter]);
+                    rendered += ']';
+                    lines.push_back(rendered);
+                }
                 at += 1 + static_cast<std::size_t>(fieldLength);
                 break;
             }
             case 0xFF: // SVC 26's replacement for an invalid print byte
-                line.push_back('?');
+                print("?");
                 break;
             default:
-                if (ideographic) {
+                if (state.ideographic) {
                     // The console has no System/36 ideographic font.  A pair
                     // split across Output Data records remains pending.
                     if (at + 1 >= bytes.size()) {
@@ -1094,34 +1184,33 @@ std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int
                         break;
                     }
                     ++at;
-                    line.push_back('?');
+                    print("?");
                 } else if (byte < 0x40) {
-                    control(fmt::format("[control {:02X}]", byte));
+                    diagnostic(fmt::format("[control {:02X}]", byte));
                 } else {
-                    line += storage::Ebcdic::toAscii(&byte, 1);
+                    print(storage::Ebcdic::toAscii(&byte, 1));
                 }
                 break;
         }
     }
 
     if (finishStream) {
-        if (!pending.empty()) {
-            control(fmt::format("[truncated control {:02X}]", pending.front()));
-            pending.clear();
+        if (!state.pending.empty()) {
+            diagnostic(fmt::format("[truncated control {:02X}]", state.pending.front()));
+            state.pending.clear();
         }
-        finishText();
+        if (hasText()) lines.push_back(lineText());
+        state.cells.clear();
+        state.column = 0;
     }
     return lines;
 }
 
-std::string renderTextBytes(const std::vector<uint8_t>& bytes)
+std::string renderTextBytes(const uint8_t* data, int length)
 {
-    std::string line;
-    bool ideographic = false;
-    std::vector<uint8_t> pending;
+    PrinterBackend::ScsRenderState state;
     std::string text;
-    for (const std::string& rendered : renderConsoleBytes(bytes.data(), 0, static_cast<int>(bytes.size()),
-                                                          line, ideographic, pending, true, false)) {
+    for (const std::string& rendered : renderConsoleBytes(data, 0, length, state, true, false)) {
         if (rendered == "\f") text += "\f\n";
         else {
             text += rendered;
@@ -1189,8 +1278,7 @@ std::vector<uint8_t> PrinterBackend::startupResponse(const std::string& code, co
 bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
 {
     if (output_ == "console") {
-        for (const std::string& line : renderConsoleBytes(data, offset, length, consoleLine_,
-                                                          consoleIdeographic_, consolePending_, false))
+        for (const std::string& line : renderConsoleBytes(data, offset, length, console_, false))
             fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
         recordsSent_++;
         bytesSent_ += length;
@@ -1220,19 +1308,97 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
         bytesSent_ += length;
         return true;
     }
-    std::vector<uint8_t> record = printRecord(data, offset, length, static_cast<uint8_t>(kFlagFirstOfChain | kFlagLastOfChain));
-    return sendRecord(record, length, fmt::format("print record, {} byte(s) of data stream", length));
+    const std::vector<std::vector<uint8_t>> records = printRecords(data, offset, length);
+    if (records.size() > 1)
+        trace_->ws("{}: {}-byte data stream exceeds one print record's 16-bit length, sent as a chain of {} records "
+                   "(RFC 2877 section 10 first/last of chain flags)",
+                   label(), length, records.size());
+    for (const std::vector<uint8_t>& record : records) {
+        const int payload = static_cast<int>(record.size()) - kPrintRecordHeaderBytes;
+        if (!sendRecord(record, payload, fmt::format("print record, {} byte(s) of data stream", payload))) return false;
+    }
+    return true;
+}
+
+// One Output Data command is one data stream, so it is normally one record,
+// first and last of chain.  The record length is a 16-bit field that counts
+// the header, so a stream longer than kMaxPrintDataPerRecord is split, and
+// the chain flags say which record begins and which ends it.
+std::vector<std::vector<uint8_t>> PrinterBackend::printRecords(const uint8_t* data, int offset, int length)
+{
+    std::vector<std::vector<uint8_t>> records;
+    int done = 0;
+    do {
+        const int part = std::min(length - done, kMaxPrintDataPerRecord);
+        uint8_t flags = 0;
+        if (done == 0) flags |= kFlagFirstOfChain;
+        if (done + part == length) flags |= kFlagLastOfChain;
+        records.push_back(printRecord(data, offset + done, part, flags));
+        done += part;
+    } while (done < length);
+    return records;
 }
 
 std::vector<std::string> PrinterBackend::renderConsoleDataStream(const uint8_t* data, int offset, int length)
 {
-    std::string line;
-    bool ideographic = false;
-    std::vector<uint8_t> pending;
-    std::vector<std::string> rendered = renderConsoleBytes(data, offset, length, line, ideographic, pending, true);
+    ScsRenderState state;
+    std::vector<std::string> rendered = renderConsoleBytes(data, offset, length, state, true);
     for (std::string& item : rendered)
         if (item == "\f") item = "[page break]";
     return rendered;
+}
+
+std::string PrinterBackend::renderTextDataStream(const uint8_t* data, int offset, int length)
+{
+    return renderTextBytes(data + offset, length);
+}
+
+// A job that could not be published must neither vanish nor jam the
+// printer: the raw data stream is kept beside the output, named after the
+// job number it would have had, and the buffer is emptied so the next job
+// is a job of its own.
+void PrinterBackend::preserveFailedJob(const std::string& reason, const std::string& preferredName)
+{
+    namespace fs = std::filesystem;
+    auto firstFree = [](const fs::path& directory, const std::string& stem) {
+        for (unsigned int n = 1; n <= 9999; ++n) {
+            const fs::path candidate = directory / fmt::format("{}{:04}.failed", stem, n);
+            std::error_code error;
+            if (!fs::exists(candidate, error) && !error) return candidate;
+        }
+        return fs::path();
+    };
+    // Beside the output first, under the number the job would have had;
+    // when the directory itself is the problem, beside the directory.
+    fs::path directory = fs::path(outputPath_);
+    if (!directory.has_filename()) directory = directory.parent_path();
+    std::vector<fs::path> candidates;
+    if (!preferredName.empty()) candidates.push_back(directory / preferredName);
+    candidates.push_back(firstFree(directory, "job-failed-"));
+    candidates.push_back(firstFree(directory.parent_path(), directory.filename().string() + ".job-failed-"));
+
+    std::string saved;
+    for (const fs::path& candidate : candidates) {
+        std::error_code error;
+        if (candidate.empty() || fs::exists(candidate, error) || error) continue;
+        std::ofstream out(candidate, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(jobBytes_.data()), static_cast<std::streamsize>(jobBytes_.size()));
+        out.close();
+        if (out) {
+            saved = candidate.string();
+            break;
+        }
+        fs::remove(candidate, error);
+    }
+    if (!saved.empty())
+        trace_->ws("{}: PRINTER JOB FAILED ({}): its {} raw byte(s) of data stream are saved as {}; the printer goes "
+                   "on with the next job",
+                   label(), reason, jobBytes_.size(), saved);
+    else
+        trace_->ws("{}: PRINTER JOB FAILED ({}) and its {} raw byte(s) could not be saved anywhere - the job is LOST; "
+                   "the printer goes on with the next job",
+                   label(), reason, jobBytes_.size());
+    jobBytes_.clear();
 }
 
 bool PrinterBackend::finishDirectoryJob()
@@ -1243,13 +1409,14 @@ bool PrinterBackend::finishDirectoryJob()
     fs::create_directories(outputPath_, error);
     if (error) {
         recordsDropped_++;
-        trace_->ws("{}: cannot create printer output directory {}: {}", label(), outputPath_, error.message());
+        preserveFailedJob(fmt::format("cannot create printer output directory {}: {}", outputPath_, error.message()), "");
         return false;
     }
 
     fs::path finalPath;
     fs::path temporaryPath;
     fs::path reservationPath;
+    std::string failedName;
     for (unsigned int sequence = 1; sequence != 0; ++sequence) {
         finalPath = fs::path(outputPath_) /
                     fmt::format("job-{:06}.{}", sequence, output_ == "pdfout" ? "pdf" : "txt");
@@ -1257,6 +1424,7 @@ bool PrinterBackend::finishDirectoryJob()
         temporaryPath += ".part";
         reservationPath = finalPath;
         reservationPath += ".lock";
+        failedName = fmt::format("job-{:06}.failed", sequence);
         if (fs::exists(finalPath, error) || fs::exists(temporaryPath, error)) {
             if (!error) continue;
         } else if (!error && fs::create_directory(reservationPath, error)) {
@@ -1266,43 +1434,41 @@ bool PrinterBackend::finishDirectoryJob()
         }
         if (error) {
             recordsDropped_++;
-            trace_->ws("{}: cannot inspect printer output directory {}: {}", label(), outputPath_, error.message());
+            preserveFailedJob(fmt::format("cannot inspect printer output directory {}: {}", outputPath_,
+                                          error.message()),
+                              "");
             return false;
         }
     }
-    auto abandonReservation = [&] {
+    auto fail = [&](const std::string& reason) {
+        recordsDropped_++;
         std::error_code ignored;
         fs::remove(temporaryPath, ignored);
+        preserveFailedJob(reason, failedName);
         fs::remove(reservationPath, ignored);
+        return false;
     };
 
-    const std::string text = renderTextBytes(jobBytes_);
+    const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
     if (output_ == "pdfout") {
         std::string pdfError;
-        if (!writePrinterPdf(temporaryPath.string(), text, paper_, pdfError)) {
-            recordsDropped_++;
-            trace_->ws("{}: write to printer output file {} failed: {}", label(), temporaryPath.string(), pdfError);
-            abandonReservation();
-            return false;
-        }
+        int truncatedLines = 0;
+        if (!writePrinterPdf(temporaryPath.string(), text, paper_, pdfError, truncatedLines))
+            return fail(fmt::format("write to printer output file {} failed: {}", temporaryPath.string(), pdfError));
+        if (truncatedLines > 0)
+            trace_->ws("{}: {} line(s) of {} are wider than the {}-column form; the text past column {} is not "
+                       "printed, as on a {}-column printer",
+                       label(), truncatedLines, finalPath.string(), kPrinterPdfColumns, kPrinterPdfColumns,
+                       kPrinterPdfColumns);
     } else {
         std::ofstream out(temporaryPath, std::ios::binary | std::ios::trunc);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
         out.close();
-        if (!out) {
-            recordsDropped_++;
-            trace_->ws("{}: write to printer output file {} failed", label(), temporaryPath.string());
-            abandonReservation();
-            return false;
-        }
+        if (!out) return fail(fmt::format("write to printer output file {} failed", temporaryPath.string()));
     }
     fs::rename(temporaryPath, finalPath, error);
-    if (error) {
-        recordsDropped_++;
-        trace_->ws("{}: cannot publish printer output file {}: {}", label(), finalPath.string(), error.message());
-        abandonReservation();
-        return false;
-    }
+    if (error)
+        return fail(fmt::format("cannot publish printer output file {}: {}", finalPath.string(), error.message()));
     fs::remove(reservationPath, error);
     if (error)
         trace_->ws("{}: cannot remove completed printer job reservation {}: {}",
@@ -1315,10 +1481,9 @@ bool PrinterBackend::finishDirectoryJob()
 bool PrinterBackend::endJob()
 {
     if (output_ == "console") {
-        for (const std::string& line : renderConsoleBytes(nullptr, 0, 0, consoleLine_,
-                                                          consoleIdeographic_, consolePending_, true))
+        for (const std::string& line : renderConsoleBytes(nullptr, 0, 0, console_, true))
             fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
-        consoleIdeographic_ = false;
+        console_.ideographic = false;
         fmt::print("{}: [end of job]\n", label());
         jobsEnded_++;
         return true;
@@ -1347,6 +1512,8 @@ bool PrinterBackend::endJob()
 // 000000000000 then the print data.
 std::vector<uint8_t> PrinterBackend::printRecord(const uint8_t* data, int offset, int length, uint8_t flags)
 {
+    // printRecords never asks for more than one record can say in 16 bits.
+    if (length > kMaxPrintDataPerRecord) throw std::length_error("print record data exceeds the 16-bit record length");
     std::vector<uint8_t> r(static_cast<std::size_t>(kPrintRecordHeaderBytes + length), 0);
     int total = static_cast<int>(r.size());
     r[0] = static_cast<uint8_t>(total >> 8);

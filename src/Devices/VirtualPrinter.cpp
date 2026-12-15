@@ -36,7 +36,9 @@ bool VirtualPrinter::outputData(const uint8_t* dataStream, int offset, int lengt
 
 bool VirtualPrinter::endJob()
 {
-    trace_.ws("printer {}: end of job (operator, not guest - no recovered System/36 event means end of spool file)", id());
+    trace_.ws("printer {}: end of job - job boundaries follow the guest's Clear Printer (command 40); the monitor's "
+              "prtend ends one by hand",
+              id());
     return backend_->endJob();
 }
 

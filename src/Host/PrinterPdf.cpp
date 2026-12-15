@@ -120,17 +120,13 @@ std::filesystem::path executableDirectory()
     return {};
 }
 
-std::filesystem::path fontPath()
+std::size_t utf8Length(unsigned char lead)
 {
-    const std::array<std::filesystem::path, 4> candidates = {
-        executableDirectory() / "fonts" / "IBMPlexMono-Regular.ttf",
-        std::filesystem::path("fonts") / "IBMPlexMono-Regular.ttf",
-        std::filesystem::path("assets") / "fonts" / "IBMPlexMono-Regular.ttf",
-        std::filesystem::path("..") / "assets" / "fonts" / "IBMPlexMono-Regular.ttf"
-    };
-    for (const auto& candidate : candidates)
-        if (std::filesystem::exists(candidate)) return candidate;
-    return candidates.front();
+    if (lead < 0x80) return 1;
+    if ((lead & 0xE0) == 0xC0) return 2;
+    if ((lead & 0xF0) == 0xE0) return 3;
+    if ((lead & 0xF8) == 0xF0) return 4;
+    return 1; // a stray continuation or invalid byte is one column
 }
 
 void centeredText(HPDF_Page page, HPDF_Font font, const std::string& text,
@@ -211,18 +207,70 @@ void drawForm(HPDF_Page page, HPDF_Font formFont, const Palette& colors)
 
 }  // namespace
 
+std::string printerColumns(const std::string& line, int columns, bool& truncated)
+{
+    truncated = false;
+    std::size_t at = 0;
+    for (int column = 0; at < line.size(); ++column) {
+        if (column == columns) {
+            truncated = true;
+            return line.substr(0, at);
+        }
+        std::size_t length = utf8Length(static_cast<unsigned char>(line[at]));
+        for (std::size_t n = 1; n < length; ++n)
+            if (at + n >= line.size() || (static_cast<unsigned char>(line[at + n]) & 0xC0) != 0x80) {
+                length = n;
+                break;
+            }
+        at += length;
+    }
+    return line;
+}
+
+std::string findPrinterFont(std::string& searched)
+{
+    namespace fs = std::filesystem;
+    const fs::path name = fs::path("fonts") / "IBMPlexMono-Regular.ttf";
+    const fs::path exe = executableDirectory();
+    std::vector<fs::path> candidates;
+    if (!exe.empty()) {
+        candidates.push_back(exe / name);
+        candidates.push_back(exe.parent_path() / name);
+    }
+    candidates.push_back(name);
+    candidates.push_back(fs::path("assets") / name);
+    candidates.push_back(fs::path("..") / "assets" / name);
+    searched.clear();
+    for (const auto& candidate : candidates) {
+        std::error_code ignored;
+        if (fs::is_regular_file(candidate, ignored)) return candidate.string();
+        if (!searched.empty()) searched += ", ";
+        searched += candidate.string();
+    }
+    return {};
+}
+
 bool writePrinterPdf(const std::string& path, const std::string& text,
                      const std::string& paper, std::string& error)
 {
+    int truncatedLines = 0;
+    return writePrinterPdf(path, text, paper, error, truncatedLines);
+}
+
+bool writePrinterPdf(const std::string& path, const std::string& text,
+                     const std::string& paper, std::string& error, int& truncatedLines)
+{
+    truncatedLines = 0;
     PdfError pdfError;
     HPDF_Doc document = HPDF_New(errorHandler, &pdfError);
     if (document == nullptr) {
         error = "cannot allocate PDF document";
         return false;
     }
-    const std::filesystem::path font = fontPath();
-    if (!std::filesystem::exists(font)) {
-        error = "cannot find bundled font " + font.string();
+    std::string searched;
+    const std::filesystem::path font = findPrinterFont(searched);
+    if (font.empty()) {
+        error = "cannot find the bundled font IBMPlexMono-Regular.ttf (looked in " + searched + ")";
         HPDF_Free(document);
         return false;
     }
@@ -248,7 +296,9 @@ bool writePrinterPdf(const std::string& path, const std::string& text,
         HPDF_Page_BeginText(page);
         HPDF_Page_SetFontAndSize(page, pdfFont, 10);
         for (std::size_t row = 0; row < lines.size() && row < 66; ++row) {
-            std::string line = lines[row].substr(0, 132);
+            bool truncated = false;
+            std::string line = printerColumns(lines[row], kPrinterPdfColumns, truncated);
+            if (truncated) ++truncatedLines;
             HPDF_Page_TextOut(page, 43, 780.0F - static_cast<float>(row) * 12.0F, line.c_str());
         }
         HPDF_Page_EndText(page);

@@ -91,15 +91,17 @@ check "SVC 42 reaches the device through the control processor" "$TMP/idle.out" 
       "SVC 42 (Delayed) iob 030000 -> completed"
 check "the request is routed by unit address to the printer" "$TMP/idle.out" \
       "unit=04 (port 0 address 4)"
-check "the data stream reaches the PRINTER backend, not the display one" "$TMP/idle.out" \
-      "put: 3 bytes from guest 030100 to printer 0.4"
-check "with nothing attached it is accounted as dropped, not lost" "$TMP/idle.out" \
-      "print record, 3 byte(s) of data stream dropped, no session attached"
+# With no client the printer is switched off: the guest is told so (device not
+# attached, completion 41) instead of being told a page printed that went
+# nowhere, so SSP keeps its spool file.
+check "with nothing attached the printer answers NOT READY" "$TMP/idle.out" \
+      "Output Data on printer 0.4: PRINTER NOT READY - no TN5250 printer client is in session"
+check "and the guest sees device not attached, completion 41" "$TMP/idle.out" \
+      "+13=28 +17/18=02 03, completion 41; the guest keeps its spool file"
 
-# End of job is the operator's, and the trace says so rather than implying a
-# guest event that has not been recovered.
-check "end of job says it is operator policy" "$TMP/idle.out" \
-      "no recovered System/36 event means end of spool file"
+# Job boundaries follow the guest's Clear Printer; prtend is the manual one.
+check "end of job names the guest's Clear Printer" "$TMP/idle.out" \
+      "job boundaries follow the guest's Clear Printer (command 40)"
 
 # ---------------------------------------------------------------------------
 # 2. The configuration refuses what it cannot honestly express.

@@ -380,13 +380,32 @@ public:
     // and the object name at +28 are substituted.
     static std::vector<uint8_t> startupResponse(const std::string& code, const std::string& systemName,
                                                 const std::string& objectName);
+    // The renderer's carriage: a column-addressed line buffer and the
+    // paper's position.  It persists across Output Data records because a
+    // record can end in the middle of a line or of a control sequence.
+    struct ScsRenderState {
+        std::vector<std::string> cells;   // one UTF-8 character per column; "" never printed
+        int column = 0;                   // 0-based print position on the line
+        int line = 1;                     // 1-based line on the current page
+        bool ideographic = false;         // between SO and SI
+        std::vector<uint8_t> pending;     // an incomplete control or DBCS pair
+    };
     // Render the SCS subset emitted by SVC 26 for the human-readable console
     // lister.  Network and file printers continue to receive the byte stream
     // verbatim.
     static std::vector<std::string> renderConsoleDataStream(const uint8_t* data, int offset, int length);
+    // The same rendering as the txtout/pdfout job files: one line per
+    // printed line, a form feed line at each new page, no diagnostics.
+    static std::string renderTextDataStream(const uint8_t* data, int offset, int length);
     // One print record (RFC 2877 section 10 figure 4), first and last of
     // chain because one Output Data command is one complete data stream.
+    // A stream too long for one record's 16-bit length is sent as a chain.
     bool sendDataStream(const uint8_t* data, int offset, int length);
+    // The most print data one record can carry: its length field is 16
+    // bits and counts the header too.
+    static constexpr int kMaxPrintDataPerRecord = 0xFFFF - kPrintRecordHeaderBytes;
+    // The chain of print records sendDataStream puts on the wire.
+    static std::vector<std::vector<uint8_t>> printRecords(const uint8_t* data, int offset, int length);
     // RFC 2877 section 10.3's null print record, "the last print command
     // the server sends to the client for a print job".  Nothing on the
     // guest path calls this; the monitor drives it, as policy.
@@ -408,11 +427,12 @@ private:
     std::ofstream outputFile_;
     std::vector<uint8_t> jobBytes_;
     bool finishDirectoryJob();
+    // A job that could not be written is kept, raw, as job-N.failed beside
+    // the output, and the buffer is emptied so the next job starts clean.
+    void preserveFailedJob(const std::string& reason, const std::string& preferredName);
     // Console output is a stream: guest Output Data records can end in the
     // middle of either a word or an SCS control sequence.
-    std::string consoleLine_;
-    bool consoleIdeographic_ = false;
-    std::vector<uint8_t> consolePending_;
+    ScsRenderState console_;
 
     std::atomic<long long> startupResponsesSent_{0}, printCompletesReceived_{0}, jobsEnded_{0};
 };

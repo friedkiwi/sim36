@@ -314,6 +314,7 @@ private:
     bool resolveBuffer(int bufferField, int& addr);
     void writeDeviceNotAttached(int iob);
     void writeDisplayPoweredOff(int iob);
+    void printerNotReady(int iob, WorkStationSlot& slot, const char* what);
     void completeScreenSave(int iob, PendingScreenSave& pending);
     static std::string hexPreview(const std::vector<uint8_t>& d, int len, int max);
     static std::string ebcdicPreview(const std::vector<uint8_t>& d, int len, int max);

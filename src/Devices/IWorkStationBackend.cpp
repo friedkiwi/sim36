@@ -44,6 +44,7 @@ bool VirtualWorkstationBackend::inputReadable() const
 
 std::string VirtualPrinterBackend::name() const { return p_.id(); }
 bool VirtualPrinterBackend::attached() const { return p_.attached(); }
+bool VirtualPrinterBackend::ready() const { return p_.ready(); }
 bool VirtualPrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
 {
     return p_.outputData(data, offset, length);

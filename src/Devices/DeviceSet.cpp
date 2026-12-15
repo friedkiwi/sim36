@@ -1129,11 +1129,35 @@ bool DeviceSet::clear(int iob, WorkStationSlot& slot)
         return false;
     }
 
+    if (!slot.printer()->ready()) {
+        printerNotReady(iob, slot, "Clear Printer");
+        return true;
+    }
     bool ok = slot.printer()->endJob();
     trace_.ws("  Clear Printer -> {} end of job: {}", slot.backendName(),
-              ok ? "null print record sent" : "not sent - no session attached");
+              ok ? "job ended" : "the host could not end the job");
     IoBlock::complete(m_, iob, ok ? 0 : 4);
     return ok;
+}
+
+// A printer with nowhere to print - a TN5250 printer slot whose client is
+// not connected, or not yet in 5250 mode - is a twinax printer that is
+// switched off, and the guest is told so instead of being told its output
+// was printed.  The status is the controller's own answer to a command for
+// a device that is not attached: the same unit-block record wscmd gives a
+// powered-off display (+13 = 28, program status 02/03 at +17..18, class
+// back to C0, ECM completion 41; see writeDeviceNotAttached).  The
+// printer's spool writer takes an error completion as a printer that needs
+// the operator, so the spool file stays on the queue rather than being
+// consumed by a printer nobody is watching.  Local outputs (console, file,
+// txtout, pdfout) need no client and are always ready.
+void DeviceSet::printerNotReady(int iob, WorkStationSlot& slot, const char* what)
+{
+    trace_.ws("  {} on printer {}: PRINTER NOT READY - {}, so nothing would print. Answered as device not attached: "
+              "+13=28 +17/18=02 03, completion 41; the guest keeps its spool file",
+              what, slot.backendName(),
+              slot.printer()->ready() ? "the printer's host output failed" : "no TN5250 printer client is in session");
+    writeDeviceNotAttached(iob);
 }
 
 // Command C3, action code 14: the exact inverse of the invite on the one
@@ -1422,6 +1446,10 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
     SavedScreenRecord saved;
     bool putCarriesSavedScreen = !slot.isPrinter && !withInvite &&
                                   decodeSavedScreenRecord(data.data(), 0, length, saved);
+    if (slot.isPrinter && !slot.printer()->ready()) {
+        printerNotReady(iob, slot, "Output Data");
+        return true;
+    }
     if (slot.isPrinter) {
         sent = slot.printer()->sendDataStream(data.data(), 0, length);
     } else if (putCarriesSavedScreen) {
@@ -1437,6 +1465,12 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
     trace_.ws("  {}: {} bytes from guest {:06X} to {} {}", withInvite ? "put with invite" : "put", length, src,
               slot.isPrinter ? "printer" : "station", slot.backendName());
 
+    if (!sent && slot.isPrinter) {
+        // The client went away between the readiness check and the write,
+        // or a local output failed: either way the page did not print.
+        printerNotReady(iob, slot, "Output Data");
+        return true;
+    }
     if (!sent)
         trace_.ws("  device operation was not accepted by backend; guest completion is still immediate in this increment");
 
