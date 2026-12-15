@@ -145,3 +145,42 @@ TEST_CASE("workstation: DP invite establishes Read MDT and control keys bypass f
     REQUIRE(terminal.tryTakeUnsolicitedRequest(flags));
     CHECK(flags == host::WorkstationRecordFlags::SystemRequest);
 }
+
+TEST_CASE("workstation: read-mode selection reads commands by their lengths")
+{
+    monitor::Tracer trace;
+    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace, false);
+
+    auto put = [&](const std::vector<uint8_t>& stream) {
+        REQUIRE(station.outputData(stream.data(), 0, static_cast<int>(stream.size())));
+    };
+    const std::vector<uint8_t> defineText = {0x04, 0x40, 0x04, 0xF3, 0x00, 0x08, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00};
+    put(defineText);
+    REQUIRE(station.inviteReadMode() == devices::PutWithInviteReadMode::StructuredField21);
+
+    // None of these holds a Write To Display, though each holds the bytes
+    // 04 11: a Roll's operands (11 04 11), a Write Error Code's IC to row 4
+    // column 17 (13 04 11), and a Read MDT's control bytes.
+    put({0x04, 0x23, 0x11, 0x04, 0x11});
+    CHECK(station.inviteReadMode() == devices::PutWithInviteReadMode::StructuredField21);
+    put({0x04, 0x21, 0x13, 0x04, 0x11, 0xC1});
+    CHECK(station.inviteReadMode() == devices::PutWithInviteReadMode::StructuredField21);
+    put({0x04, 0x52, 0x04, 0x11});
+    CHECK(station.inviteReadMode() == devices::PutWithInviteReadMode::StructuredField21);
+
+    // A real WTD whose SBA addresses row 4 column 17 is DP mode, once.
+    put({0x04, 0x11, 0x00, 0x00, 0x11, 0x04, 0x11, 0xC1});
+    CHECK(station.inviteReadMode() == devices::PutWithInviteReadMode::ReadInputFields20);
+
+    // An SBA whose row is 4 and column x'F3' is not a WSF, so the D934 after
+    // it is display data.
+    put({0x04, 0x11, 0x00, 0x00, 0x11, 0x04, 0xF3, 0x00, 0x08, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00});
+    CHECK(station.inviteReadMode() == devices::PutWithInviteReadMode::ReadInputFields20);
+
+    // A D934 in the second of several structured fields counts.
+    put({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00, 0x00, 0x04, 0xD9, 0x34});
+    CHECK(station.inviteReadMode() == devices::PutWithInviteReadMode::StructuredField21);
+}
