@@ -1,0 +1,24 @@
+// Not compiled (hence .txt): the host-boundary gate's self-test input.  Every line the
+// gate must report is listed in test/host-boundary-fixture/expected.txt.
+#include <cstdio>
+#include <filesystem>
+#include <unistd.h>
+#  include <sys/stat.h>
+#include <Windows.h>
+
+#ifdef _WIN32
+#endif
+#if defined(__APPLE__) && 1
+#endif
+#if SOME_FEATURE
+#endif
+
+// Prose may name fsync(), fcntl() and rename() without tripping the gate.
+void flush(std::FILE* f)
+{
+    ::fsync(fileno(f));
+    std::filesystem::rename("a", "b");
+    std::rename("a", "b");
+    holder.rename("a");          // a member call
+    Sockets::accept(listener);   // another class's function
+}

@@ -1,0 +1,7 @@
+// Not compiled (hence .txt): src/Host may use the host directly.
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+int sync(int fd) { return ::fsync(fd); }
