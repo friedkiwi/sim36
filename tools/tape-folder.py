@@ -23,6 +23,7 @@ WORK_VERSION = 1
 MANIFEST = "manifest.json"
 WORK_MANIFEST = "tape.json"
 MAX_BLOCK = 0x7FFF
+MAX_COUNT = 0x7FFFFFFF
 LABEL_LENGTH = 80
 EBCDIC_SPACE = 0x40
 KNOWN_LABELS = {"VOL1", "HDR1", "HDR2", "EOF1", "EOF2", "EOV1", "EOV2"}
@@ -67,6 +68,10 @@ def safe_relative(value, where):
         fail("%s must be a non-empty relative path" % where)
     if "\\" in value:
         fail("%s uses a backslash; paths must use portable '/' separators" % where)
+    if ":" in value:
+        # On Windows a colon names a drive ("C:x.dat") or an alternate data
+        # stream ("x.dat:s"): either escapes the folder or hides data.
+        fail("%s uses a ':'; it is not a safe relative path: %r" % (where, value))
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
         fail("%s is not a safe relative path: %r" % (where, value))
@@ -208,8 +213,13 @@ def render_s36_library_labels(data_set_id, block_length, record_length,
     return headers, [bytes(record) for record in trailers]
 
 
-def block_lengths(entry, where):
-    count = integer(entry.get("blockCount"), where + ".blockCount", 0)
+def block_lengths(entry, where, available=None):
+    count = integer(entry.get("blockCount"), where + ".blockCount", 0, MAX_COUNT)
+    # Every block holds at least one byte: a count the blob cannot hold is
+    # refused before anything is allocated for it.
+    if available is not None and count > available:
+        fail("%s.blockCount is %d but the blob holds only %d byte(s)" %
+             (where, count, available))
     if "blockLengths" in entry:
         values = entry["blockLengths"]
         if not isinstance(values, list):
@@ -234,6 +244,15 @@ def validate_volume(value):
     if "labeled" in value and not isinstance(value["labeled"], bool):
         fail("volume.labeled must be a boolean")
     return value
+
+
+def validate_closed(entry, where, last):
+    closed = entry.get("closed", True)
+    if not isinstance(closed, bool):
+        fail(where + ".closed must be a boolean")
+    if not closed and not last:
+        fail(where + " is marked open (closed: false) but is not the last file")
+    return closed
 
 
 def validate_metadata(entry, where):
@@ -285,13 +304,14 @@ def load_tape(folder, reject_orphans=False, include_data=False):
             fail("%s.blob duplicates %s" % (where, relative))
         used.add(relative.as_posix())
         validate_metadata(entry, where)
+        validate_closed(entry, where, index == len(entries))
         reject_symlink_path(folder, relative, where + ".blob")
         path = folder.joinpath(*relative.parts)
         if not path.is_file():
             fail("%s.blob is missing: %s" % (where, relative))
-        lengths = block_lengths(entry, where)
-        expected = sum(lengths)
         actual = path.stat().st_size
+        lengths = block_lengths(entry, where, actual)
+        expected = sum(lengths)
         if actual != expected:
             fail("%s: blob size is %d bytes, manifest declares %d" %
                  (relative, actual, expected))
@@ -355,6 +375,8 @@ def canonical_entry(sequence, blocks, metadata=None, blob=None):
     if labels:
         entry["labels"] = labels
         entry["kind"] = "label"
+    if not metadata.get("closed", True):
+        entry["closed"] = False
     return entry
 
 
@@ -478,11 +500,14 @@ def command_unpack(args):
                 blocks.append({"path": relative, "length": len(data),
                                "sha256": sha256(data)})
             entry = item["entry"]
-            work_files.append({"sequence": sequence,
+            work_file_entry = {"sequence": sequence,
                                "kind": entry.get("kind", "data"),
                                "recordFormat": entry.get("recordFormat", "U"),
                                "recordLength": entry.get("recordLength", 0),
-                               "blocks": blocks})
+                               "blocks": blocks}
+            if not entry.get("closed", True):
+                work_file_entry["closed"] = False
+            work_files.append(work_file_entry)
         work = {"format": WORK_FORMAT, "formatVersion": WORK_VERSION,
                 "volume": root["volume"], "files": work_files}
         write_json(folder / WORK_MANIFEST, work)
@@ -514,6 +539,7 @@ def load_work(folder):
         if not isinstance(values, list):
             fail(where + ".blocks must be an array")
         validate_metadata(entry, where)
+        closed = validate_closed(entry, where, sequence == len(root["files"]))
         blocks = []
         for number, block in enumerate(values, 1):
             bwhere = "%s.blocks[%d]" % (where, number - 1)
@@ -539,7 +565,8 @@ def load_work(folder):
         metadata = {"kind": entry.get("kind", "data"),
                     "recordFormat": entry.get("recordFormat", "U"),
                     "recordLength": integer(entry.get("recordLength", 0),
-                                            where + ".recordLength", 0, MAX_BLOCK)}
+                                            where + ".recordLength", 0, MAX_BLOCK),
+                    "closed": closed}
         files.append({"blocks": blocks, "metadata": metadata})
     return root, volume, files
 
@@ -600,6 +627,9 @@ def command_import_text(args):
               for index in range(0, len(records), args.records_per_block)]
     if any(len(block) > MAX_BLOCK for block in blocks):
         fail("records-per-block produces a block larger than %d bytes" % MAX_BLOCK)
+    if files:
+        # The new file follows a tape mark, which closes any open last file.
+        files[-1]["metadata"]["closed"] = True
     files.append({"blocks": blocks,
                   "metadata": {"kind": "data", "recordFormat": "F",
                                "recordLength": args.record_length}})
