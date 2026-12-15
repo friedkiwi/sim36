@@ -38,6 +38,8 @@ public:
         std::vector<int> ptt;
         int moduleStorageNext = 0;
         int currentTransientProgramBlock = 0;
+        // Per displaced block: pb, sector, sectors, byte count, bytes.
+        std::vector<int> displacedTransientImages;
         std::vector<int> moduleStoragePairs, workSpaceStoragePairs, workSpaceStoragePages;
         std::vector<int> moduleStorageSizePairs;
         std::vector<int> moduleStorageFree;

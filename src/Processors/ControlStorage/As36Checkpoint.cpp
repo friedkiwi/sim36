@@ -67,6 +67,13 @@ bool As36ControlStorageProcessor::captureCheckpoint(CheckpointState& out, std::s
     s.ptt = ptt_.captureCheckpoint();
     s.moduleStorageNext = moduleStorageNext_;
     s.currentTransientProgramBlock = currentTransientProgramBlock_;
+    for (const auto& p : displacedTransientImages_) {
+        s.displacedTransientImages.push_back(p.first);
+        s.displacedTransientImages.push_back(p.second.sector);
+        s.displacedTransientImages.push_back(p.second.sectors);
+        s.displacedTransientImages.push_back(static_cast<int>(p.second.bytes.size()));
+        for (uint8_t b : p.second.bytes) s.displacedTransientImages.push_back(b);
+    }
     s.moduleStoragePairs = capturePairs(moduleStorage_);
     s.workSpaceStoragePairs = capturePairs(workSpaceStorage_);
     s.workSpaceStoragePages = capturePageMaps(workSpaceStoragePages_);
@@ -221,6 +228,21 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
     }
     moduleStorageNext_ = s.moduleStorageNext;
     currentTransientProgramBlock_ = s.currentTransientProgramBlock;
+    displacedTransientImages_.clear();
+    for (std::size_t i = 0; i < s.displacedTransientImages.size();) {
+        const auto& v = s.displacedTransientImages;
+        if (i + 4 > v.size() || v[i + 3] < 0 || i + 4 + static_cast<std::size_t>(v[i + 3]) > v.size()) {
+            failure = "truncated displaced system-transient image checkpoint";
+            return false;
+        }
+        DisplacedTransientImage& image = displacedTransientImages_[v[i]];
+        image.sector = v[i + 1];
+        image.sectors = v[i + 2];
+        int count = v[i + 3];
+        i += 4;
+        for (int j = 0; j < count; j++) image.bytes.push_back(static_cast<uint8_t>(v[i + static_cast<std::size_t>(j)]));
+        i += static_cast<std::size_t>(count);
+    }
     if (!restorePairs(moduleStorage_, s.moduleStoragePairs, "module storage", failure)) return false;
     if (!restorePairs(workSpaceStorage_, s.workSpaceStoragePairs, "workspace storage", failure)) return false;
     if (!restorePageMaps(workSpaceStoragePages_, s.workSpaceStoragePages, "workspace page storage", failure)) return false;
@@ -291,6 +313,7 @@ bool As36ControlStorageProcessor::restoreCheckpointMemory(const std::vector<uint
     pendingAsyncChildren_.clear();
     devices_.resetPendingIo();
     moduleStorage_.clear();
+    displacedTransientImages_.clear();
     memberByProgramBlock_.clear();
     workSpaceStorage_.clear();
     workSpaceStoragePages_.clear();

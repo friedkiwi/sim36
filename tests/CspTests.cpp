@@ -22,6 +22,7 @@
 #include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/NuPtt.h"
+#include "Processors/ControlStorage/ProgramBlock.h"
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Processors/ControlStorage/TaskWorkArea.h"
 #include "Storage/DiskBackend.h"
@@ -1166,4 +1167,141 @@ TEST_CASE("a type-4 timer with control 40 waits the caller until its expiry post
     CHECK(expired == 1);
     CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) == 0);
     CHECK(m.csp.nativeTimerState().empty());
+}
+
+namespace {
+
+// Two synthetic load members on a scratch volume, each one sector, both
+// loaded at page 2 (real 1000) and both needing the system transient area.
+// Neither is SSP code: the header names them TRNA/TRNB and the body is a
+// fill pattern.
+struct TransientPairVolume {
+    std::filesystem::path path;
+
+    static std::vector<uint8_t> member(const char* name, uint8_t fill)
+    {
+        std::vector<uint8_t> sector(storage::DiskBackend::kSectorBytes, fill);
+        std::vector<uint8_t> text = storage::Ebcdic::fromAscii(name, storage::Ebcdic::CodePage::Cp037);
+        std::copy(text.begin(), text.end(), sector.begin() + LoadMemberHeader::kOffName);
+        sector[LoadMemberHeader::kOffMode] = 0x00;          // runs untranslated, in place
+        sector[LoadMemberHeader::kOffFlags] = 0x00;
+        sector[LoadMemberHeader::kOffRequestBlockUnits] = 0x00;
+        sector[LoadMemberHeader::kOffLoadPage] = 0x02;      // real 1000
+        sector[LoadMemberHeader::kOffSectors] = 0x01;
+        return sector;
+    }
+
+    TransientPairVolume()
+    {
+        path = std::filesystem::temp_directory_path() /
+               ("sim36-transient-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+        std::vector<uint8_t> bytes(8 * storage::DiskBackend::kSectorBytes, 0);
+        std::vector<uint8_t> a = member("TRNA ", 0xAA);
+        std::vector<uint8_t> b = member("TRNB ", 0xBB);
+        std::copy(a.begin(), a.end(), bytes.begin() + 2 * storage::DiskBackend::kSectorBytes);   // sector 3, 1-based
+        std::copy(b.begin(), b.end(), bytes.begin() + 4 * storage::DiskBackend::kSectorBytes);   // sector 5, 1-based
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+
+    ~TransientPairVolume() { std::filesystem::remove(path); }
+};
+
+}  // namespace
+
+// A task suspended inside a system transient (real 1000) whose module was
+// overwritten by another task's transient load must resume in its OWN
+// module, with the working storage it had stored inside that module's
+// image.  Without the reload it executes the other module's bytes at its
+// own instruction address: on SSP 7.5 that sent a priority-C4 job task
+// through DD1OP's SVC 10 into #WDOP with nonsense registers, where it walked
+// a chain that never ends and starved every lower-priority task.
+TEST_CASE("a task dispatched back into a displaced system transient resumes in its own image")
+{
+    constexpr int taskA = 0x3000, rbA = 0x3100, pbA = 0x3200;   // suspended in TRNA, priority C4
+    constexpr int taskB = 0x3400, rbB = 0x3500, pbB = 0x3600;   // suspended in TRNB, priority 85
+    const int readyHeader = GuestLowStorage::queueHeader(40);
+
+    TransientPairVolume volume;
+    configuration::EmulatorConfig config;
+    machine::MachineState state(128 * 1024);
+    monitor::Tracer trace;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
+    devices::DeviceSet devices(state, disk, trace);
+    As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+
+    std::vector<uint8_t> memory(static_cast<std::size_t>(state.backingBytes()), 0);
+    std::string failure;
+    REQUIRE(csp.restoreCheckpointMemory(memory, taskB, rbB, failure));
+
+    auto taskBlock = [&](int tb, int rb, uint8_t priority) {
+        state.writeHalf(tb, GuestLowStorage::kEyeTaskBlock);
+        state.writeByte(tb + TaskBlock::kOffPriority, priority);
+        state.writeAddr24(tb + TaskBlock::kOffRequestBlock, rb);
+        state.writeHalf(rb, GuestLowStorage::kEyeRequestBlock);
+        state.writeByte(rb + RequestBlock::kOffLengthUnits, 8);
+    };
+    taskBlock(taskA, rbA, 0xC4);
+    taskBlock(taskB, rbB, 0x85);
+    ProgramBlock::build(state, pbA, 3, 1, 0x02);
+    ProgramBlock::build(state, pbB, 5, 1, 0x02);
+    state.writeAddr24(rbA + RequestBlock::kOffProgramBlock, pbA);
+    state.writeAddr24(rbB + RequestBlock::kOffProgramBlock, pbB);
+    // A was suspended at 1040 inside TRNA, waiting on condition 01.  B runs
+    // and is alone on the ready list.
+    state.writeHalf(rbA + RequestBlock::kOffIar, 0x1040);
+    state.writeByte(taskA + TaskBlock::kOffState, 0x80);
+    state.writeByte(taskA + TaskBlock::kOffStat2, 0x01);
+    state.writeAddr24(readyHeader, taskB);
+    state.msp.setPmr(static_cast<uint8_t>(state.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
+
+    auto postA = [&] {
+        state.msp.pactXr1 = 0x00;
+        state.msp.xr1 = static_cast<uint16_t>(taskA);
+        SvcRequest post;
+        post.r = 0x1D;
+        post.inline1 = 0x01;
+        REQUIRE(csp.svc(post));
+    };
+    const std::vector<uint8_t> a = TransientPairVolume::member("TRNA ", 0xAA);
+    const std::vector<uint8_t> b = TransientPairVolume::member("TRNB ", 0xBB);
+
+    // B posts A; A outranks B and takes the processor in TRNA.
+    postA();
+    REQUIRE(csp.currentTaskBlock() == taskA);
+    CHECK(state.msp.iar == 0x1040);
+    CHECK(state.readByte(0x1040) == 0xAA);
+
+    // A keeps working storage inside its own image, then waits.  B is
+    // dispatched and its TRNB displaces TRNA from the area.
+    state.writeByte(0x1080, 0x5A);
+    state.msp.iar = 0x1050;
+    SvcRequest wait;
+    wait.r = 0x1E;
+    wait.inline1 = 0x01;
+    REQUIRE(csp.svc(wait));
+    REQUIRE(csp.currentTaskBlock() == taskB);
+    std::vector<uint8_t> resident(b.size());
+    state.read(0x1000, resident.data(), static_cast<int>(resident.size()));
+    CHECK(resident == b);
+    CHECK(ProgramBlock::pagesReady(state, pbA) == 0);
+
+    // The displaced image is machine state: it survives a checkpoint.
+    As36ControlStorageProcessor::CheckpointState saved;
+    REQUIRE(csp.captureCheckpoint(saved, failure));
+    CHECK_FALSE(saved.displacedTransientImages.empty());
+    REQUIRE(csp.restoreCheckpoint(saved, failure));
+
+    // B posts A again: A resumes after its wait, in TRNA, with its own
+    // stored byte - not in TRNB, and not in a fresh disk copy of TRNA.
+    postA();
+    REQUIRE(csp.currentTaskBlock() == taskA);
+    CHECK(state.msp.iar == 0x1050);
+    CHECK(state.readByte(0x1050) == 0xAA);
+    CHECK(state.readByte(0x1080) == 0x5A);
+    std::vector<uint8_t> expected = a;
+    expected[0x80] = 0x5A;
+    state.read(0x1000, resident.data(), static_cast<int>(resident.size()));
+    CHECK(resident == expected);
+    CHECK(ProgramBlock::pagesReady(state, pbA) == ProgramBlock::pageCount(state, pbA));
 }

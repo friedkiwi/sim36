@@ -302,6 +302,17 @@ private:
     int dispatchDepth_ = 0;
     static constexpr int kDispatchDepthLimit = 16;
     int currentTransientProgramBlock_ = 0;
+    // The image a system transient had in the area when another load
+    // displaced it, keyed by its program block: what the area would still
+    // hold for it had the displacing load not happened.  A reacquire puts
+    // this back rather than the disk copy, because SSP transients keep
+    // working storage inside their own image.
+    struct DisplacedTransientImage {
+        int sector = 0;
+        int sectors = 0;
+        std::vector<uint8_t> bytes;
+    };
+    std::map<int, DisplacedTransientImage> displacedTransientImages_;
 
     // Retained device ACEs, keyed by IOB: a request the device could not
     // complete synchronously keeps its element until the response arrives.

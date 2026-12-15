@@ -713,6 +713,7 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(s.aces.allocated);
     w.ints(s.aces.realEcmRecords);
     w.i32(s.currentTransientProgramBlock);
+    w.ints(s.displacedTransientImages);
     w.boolean(s.idleEventWait);
     w.i32(static_cast<int32_t>(s.nativeTimers.size()));
     for (const auto& t : s.nativeTimers) {
@@ -854,6 +855,7 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     c.aces.allocated = r.ints("allocated ACEs");
     c.aces.realEcmRecords = r.ints("ACE/ECM provenance");
     c.currentTransientProgramBlock = r.i32();
+    c.displacedTransientImages = r.ints("displaced system-transient images");
     c.idleEventWait = r.boolean();
     int timers = boundedInt(r.i32(), 0, 4096, "native timer count");
     for (int i = 0; i < timers; i++) {
