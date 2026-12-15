@@ -905,7 +905,7 @@ void MonitorCli::saveMain(const std::vector<std::string>& a)
         return;
     }
     std::ofstream out(a[1], std::ios::binary | std::ios::trunc);
-    if (!out) throw MonitorError(fmt::format("Could not find a part of the path \"{}\".", a[1]));
+    if (!out) throw MonitorError(fmt::format("savemain: cannot create \"{}\"", a[1]));
     out.write(reinterpret_cast<const char*>(m_.state.raw()), m_.state.backingBytes());
     fmt::print("savemain: wrote {} byte(s) of guest main storage to {}\n", m_.state.backingBytes(), a[1]);
 }
