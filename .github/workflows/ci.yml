@@ -36,8 +36,9 @@ env:
 jobs:
   linux-gcc10:
     runs-on: ubuntu-22.04
-    # Build ~10 min from a cold vcpkg cache, gates ~5 min with the volume.
-    timeout-minutes: 45
+    # Build ~10 min from a cold vcpkg cache and the volume gates ~5 min; on
+    # main, startrek_acceptance may take up to its own 2500 s ctest timeout.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Install g++ 10 and ninja
