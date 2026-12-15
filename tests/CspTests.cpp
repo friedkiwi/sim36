@@ -1257,7 +1257,7 @@ TEST_CASE("a task dispatched back into a displaced system transient resumes in i
 
     auto postA = [&] {
         state.msp.pactXr1 = 0x00;
-        state.msp.xr1 = taskA;
+        state.msp.xr1 = static_cast<uint16_t>(taskA);
         SvcRequest post;
         post.r = 0x1D;
         post.inline1 = 0x01;
