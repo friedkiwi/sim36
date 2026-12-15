@@ -1,0 +1,368 @@
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "Configuration/EmulatorConfig.h"
+#include "Devices/VirtualWorkstation.h"
+#include "Host/StationBackend.h"
+#include "Host/Telnet5250Session.h"
+#include "Monitor/Tracer.h"
+
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif
+
+using namespace sim36;
+using host::WorkstationBackend;
+using host::WorkstationOpcode;
+using host::WorkstationRecord;
+using host::WorkstationRecordFlags;
+
+namespace {
+
+WorkstationRecord keystroke(uint8_t row, uint8_t col, uint8_t aid)
+{
+    return WorkstationRecord(WorkstationOpcode::PutGet, WorkstationRecordFlags::None, {row, col, aid});
+}
+
+}  // namespace
+
+TEST_CASE("station backend: inbound records are classified by opcode and flags")
+{
+    using C = WorkstationBackend::InboundClass;
+    // A tn5250 negative response: No-op, ERR, four bytes of sense.
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation,
+                                                         WorkstationRecordFlags::DataStreamOutputError,
+                                                         {0x10, 0x05, 0x01, 0x25})) == C::NegativeResponse);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::CancelInvite, WorkstationRecordFlags::None, {})) ==
+          C::Acknowledgement);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::None, {})) ==
+          C::Acknowledgement);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::TestRequest,
+                                                         {})) == C::TestRequest);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation,
+                                                         WorkstationRecordFlags::HelpInErrorState, {0x00, 0x05})) ==
+          C::HelpInError);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::Attention,
+                                                         {})) == C::Control);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation,
+                                                         WorkstationRecordFlags::SystemRequest, {})) == C::Control);
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None,
+                                                         {0x04, 0x12})) == C::SaveResponse);
+    CHECK(WorkstationBackend::classify(keystroke(1, 2, 0xF1)) == C::Input);
+    // Print / Record Backspace arrive as No-op with cursor + AID.
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::None,
+                                                         {0x01, 0x01, 0xF6})) == C::Input);
+    // Data on an opcode that is not an input opcode is not input either.
+    CHECK(WorkstationBackend::classify(WorkstationRecord(WorkstationOpcode::CancelInvite, WorkstationRecordFlags::None,
+                                                         {0x01, 0x01, 0xF1})) == C::Ignored);
+}
+
+TEST_CASE("station backend: non-input records never evict a pending keystroke")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.injectInput(keystroke(0x05, 0x07, 0xF3));
+    REQUIRE(terminal.pendingInput() == 1);
+
+    terminal.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::DataStreamOutputError,
+                                           {0x10, 0x05, 0x01, 0x25}));
+    terminal.injectInput(WorkstationRecord(WorkstationOpcode::CancelInvite, WorkstationRecordFlags::None, {}));
+    terminal.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::TestRequest, {}));
+    terminal.injectInput(
+        WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::HelpInErrorState, {0x00, 0x05}));
+    CHECK(terminal.pendingInput() == 1);
+    CHECK(terminal.pendingSaveScreens() == 0);
+    host::WorkstationRecordFlags flags;
+    CHECK_FALSE(terminal.tryTakeUnsolicitedRequest(flags));
+
+    uint16_t cursor = 0;
+    uint8_t aid = 0;
+    REQUIRE(terminal.tryTakeInputStatus(cursor, aid));
+    CHECK(cursor == 0x0507);
+    CHECK(aid == 0xF3);
+
+    // Once its AID has been reported, the keystroke is still the one the
+    // read will take.
+    terminal.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::TestRequest, {}));
+    terminal.injectInput(WorkstationRecord(WorkstationOpcode::CancelInvite, WorkstationRecordFlags::None, {}));
+    std::vector<uint8_t> stream;
+    REQUIRE(terminal.tryTakeInput(stream));
+    CHECK(stream == std::vector<uint8_t>{0x05, 0x07, 0xF3});
+}
+
+TEST_CASE("station backend: console Save Screen is answered without a client")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace, false);
+
+    // C1 C2 at 2,3; an input field at 4,6.
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x03, 0xC1, 0xC2,
+                                        0x11, 0x04, 0x05, 0x1D, 0x48, 0x00, 0x20, 0x00, 0x01, 0xE7};
+    REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
+    REQUIRE_FALSE(terminal.consoleClientAttached());
+    REQUIRE(station.beginSaveScreen());
+    REQUIRE(terminal.pendingSaveScreens() == 1);
+    std::vector<uint8_t> body;
+    REQUIRE(station.tryTakeSaveScreen(body));
+    REQUIRE(body.size() > 8);
+    // ESC 12 (Restore Screen), then Clear Unit and Write To Display.
+    CHECK(body[0] == 0x04);
+    CHECK(body[1] == 0x12);
+    CHECK(body[2] == 0x04);
+    CHECK(body[3] == 0x40);
+    CHECK(body[4] == 0x04);
+    CHECK(body[5] == 0x11);
+
+    // Restoring that image onto a cleared console reproduces the panel.
+    const std::vector<uint8_t> blank = {0x04, 0x40};
+    REQUIRE(terminal.sendDataStream(blank.data(), 0, 2));
+    REQUIRE(terminal.console()->fields().empty());
+    REQUIRE(terminal.sendRestoreScreen(body.data(), 0, static_cast<int>(body.size())));
+    REQUIRE(terminal.console()->fields().size() == 1);
+    CHECK(terminal.console()->fields()[0].row == 4);
+    CHECK(terminal.console()->fields()[0].col == 6);
+    // renderText ends each 80-column row with a newline.
+    const std::string text = terminal.console()->renderText();
+    CHECK(text.substr(81 + 2, 2) == "AB");
+    CHECK(text.substr(3 * 81 + 5, 1) == "X");
+}
+
+#ifndef _WIN32
+
+namespace {
+
+constexpr uint8_t IAC = 255, SB = 250, SE = 240, WILL = 251, DO = 253, EOR_CMD = 239;
+constexpr uint8_t OPT_BINARY = 0, OPT_TTYPE = 24, OPT_EOR = 25;
+
+struct Pair {
+    int server = -1, client = -1;
+    Pair()
+    {
+        int fds[2];
+        REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+        server = fds[0];
+        client = fds[1];
+        timeval tv{0, 200 * 1000};
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    }
+    ~Pair()
+    {
+        if (client >= 0) ::close(client);
+    }
+    void write(const std::vector<uint8_t>& b) const { REQUIRE(::send(client, b.data(), b.size(), 0) == static_cast<ssize_t>(b.size())); }
+};
+
+// Answer the server's opening exactly as a 5250 client does.
+void negotiate(const Pair& p)
+{
+    std::vector<uint8_t> b = {IAC, WILL, OPT_TTYPE, IAC, SB, OPT_TTYPE, 0};
+    for (char c : std::string("IBM-3179-2")) b.push_back(static_cast<uint8_t>(c));
+    b.insert(b.end(), {IAC, SE, IAC, WILL, OPT_EOR, IAC, DO, OPT_EOR, IAC, WILL, OPT_BINARY, IAC, DO, OPT_BINARY});
+    p.write(b);
+}
+
+template <typename Pred>
+bool waitFor(Pred pred, int ms = 3000)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (std::chrono::steady_clock::now() < end) {
+        if (pred()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return pred();
+}
+
+// Every logical record the server wrote, header included, with Telnet
+// commands removed and IAC IAC undoubled.
+struct Records {
+    std::vector<std::vector<uint8_t>> records;
+    std::vector<uint8_t> current;
+    int state = 0;   // 0 data, 1 IAC, 2 verb, 3 SB, 4 SB IAC
+
+    void feed(const Pair& p, int ms = 500)
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        uint8_t buf[4096];
+        while (std::chrono::steady_clock::now() < end) {
+            ssize_t n = ::recv(p.client, buf, sizeof buf, 0);
+            if (n <= 0) continue;
+            for (ssize_t i = 0; i < n; i++) step(buf[i]);
+        }
+    }
+    void step(uint8_t c)
+    {
+        switch (state) {
+            case 0: if (c == IAC) state = 1; else current.push_back(c); break;
+            case 1:
+                if (c == IAC) { current.push_back(c); state = 0; }
+                else if (c == EOR_CMD) { records.push_back(current); current.clear(); state = 0; }
+                else if (c == SB) state = 3;
+                else if (c >= WILL) state = 2;
+                else state = 0;
+                break;
+            case 2: state = 0; break;
+            case 3: if (c == IAC) state = 4; break;
+            case 4: state = c == SE ? 0 : 3; break;
+        }
+    }
+};
+
+std::shared_ptr<host::Telnet5250Session> readySession(const Pair& p, monitor::Tracer& trace)
+{
+    auto session = std::make_shared<host::Telnet5250Session>(
+        p.server, "test peer", "test session", host::StationKind::Display, &trace, [](const WorkstationRecord&) {},
+        [] {}, [](const std::string&, host::StationKind) {});
+    session->start();
+    negotiate(p);
+    REQUIRE(waitFor([&] { return session->ready(); }));
+    return session;
+}
+
+std::vector<uint8_t> clientRecord(WorkstationOpcode opcode, const std::vector<uint8_t>& data)
+{
+    const int length = 10 + static_cast<int>(data.size());
+    std::vector<uint8_t> b = {static_cast<uint8_t>(length >> 8), static_cast<uint8_t>(length), 0x12, 0xA0, 0, 0, 4, 0, 0,
+                              static_cast<uint8_t>(opcode)};
+    b.insert(b.end(), data.begin(), data.end());
+    b.push_back(IAC);
+    b.push_back(EOR_CMD);
+    return b;
+}
+
+}  // namespace
+
+TEST_CASE("station backend: a client attaching to the console receives one image of the current screen")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    // A panel written with a Read Input Fields outstanding.
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x02, 0x03, 0xC1, 0xC2, 0x11, 0x04, 0x05,
+                                        0x1D, 0x48, 0x00, 0x20, 0x00, 0x01, 0x04, 0x42, 0x00, 0x00};
+    REQUIRE(terminal.sendPut(panel.data(), 0, static_cast<int>(panel.size()), true));
+    // Many earlier records; none of them is replayed.
+    for (int i = 0; i < 10; i++) REQUIRE(terminal.sendDataStream(panel.data(), 0, 6));
+    REQUIRE(terminal.sendPut(panel.data(), 0, static_cast<int>(panel.size()), true));
+
+    Pair p;
+    auto session = readySession(p, trace);
+    Records r;
+    r.feed(p, 100);
+    r.records.clear();
+    REQUIRE(terminal.adoptSession(session));
+    r.feed(p);
+    REQUIRE(r.records.size() == 1);
+    const std::vector<uint8_t>& rec = r.records[0];
+    REQUIRE(rec.size() > 16);
+    CHECK(rec[9] == static_cast<uint8_t>(WorkstationOpcode::PutGet));
+    // Clear Unit, WTD with the keyboard unlocked, ... and the read command.
+    CHECK(rec[10] == 0x04);
+    CHECK(rec[11] == 0x40);
+    CHECK(rec[12] == 0x04);
+    CHECK(rec[13] == 0x11);
+    CHECK(rec[15] == 0x08);
+    CHECK(std::vector<uint8_t>(rec.end() - 4, rec.end()) == std::vector<uint8_t>{0x04, 0x42, 0x00, 0x00});
+
+    // Live output after the image is mirrored as it happens.
+    const std::vector<uint8_t> more = {0x11, 0x05, 0x01, 0xC3};
+    REQUIRE(terminal.sendDataStream(more.data(), 0, static_cast<int>(more.size())));
+    r.feed(p);
+    REQUIRE(r.records.size() == 2);
+    session->dispose();
+    session->waitForReader();
+}
+
+TEST_CASE("station backend: an ended session clears the display and discards stale keystrokes")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x02, 0x03, 0xC1};
+    REQUIRE(terminal.sendPut(panel.data(), 0, static_cast<int>(panel.size()), true));
+
+    Pair p;
+    auto session = readySession(p, trace);
+    REQUIRE(terminal.adoptSession(session));
+    Records r;
+    r.feed(p, 200);
+    r.records.clear();
+
+    terminal.injectInput(keystroke(1, 1, 0xF1));
+    terminal.endSession("test");
+    CHECK(terminal.pendingInput() == 0);
+    CHECK_FALSE(terminal.inputEnabled());
+    r.feed(p);
+    REQUIRE(r.records.size() == 1);
+    CHECK(std::vector<uint8_t>(r.records[0].begin() + 10, r.records[0].end()) == std::vector<uint8_t>{0x04, 0x40});
+
+    // A key typed on the stale screen is not input for the next session.
+    p.write(clientRecord(WorkstationOpcode::PutGet, {0x01, 0x01, 0xF1}));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(terminal.pendingInput() == 0);
+
+    // Once the next session writes, the client's keys are input again.
+    REQUIRE(terminal.sendPut(panel.data(), 0, static_cast<int>(panel.size()), true));
+    p.write(clientRecord(WorkstationOpcode::PutGet, {0x01, 0x01, 0xF1}));
+    CHECK(waitFor([&] { return terminal.pendingInput() == 1; }));
+    session->dispose();
+    session->waitForReader();
+}
+
+TEST_CASE("telnet session: a client that never negotiates is dropped")
+{
+    monitor::Tracer trace;
+    const int saved = host::Telnet5250Session::negotiationTimeoutMilliseconds();
+    host::Telnet5250Session::setNegotiationTimeoutMilliseconds(300);
+    Pair p;
+    auto session = std::make_shared<host::Telnet5250Session>(
+        p.server, "test peer", "test session", host::StationKind::Display, &trace, [](const WorkstationRecord&) {},
+        [] {}, [](const std::string&, host::StationKind) {});
+    session->start();
+    host::Telnet5250Session::setNegotiationTimeoutMilliseconds(saved);
+    CHECK(waitFor([&] { return !session->connected(); }, 3000));
+    session->waitForReader();
+}
+
+TEST_CASE("telnet session: an unterminated oversized record closes the session")
+{
+    monitor::Tracer trace;
+    Pair p;
+    auto session = readySession(p, trace);
+    std::vector<uint8_t> flood(static_cast<std::size_t>(host::Telnet5250Session::kMaxRecordBytes) + 100, 0x40);
+    // The reader closes mid-flood, so a short write is expected.
+    (void)::send(p.client, flood.data(), flood.size(), MSG_NOSIGNAL);
+    CHECK(waitFor([&] { return !session->connected(); }));
+    session->waitForReader();
+}
+
+TEST_CASE("telnet session: a client that stops reading cannot block a writer forever")
+{
+    monitor::Tracer trace;
+    Pair p;
+    auto session = readySession(p, trace);
+    std::vector<uint8_t> screen(4000, 0x40);
+    const auto start = std::chrono::steady_clock::now();
+    bool failed = false;
+    // The client never reads: the socket buffers fill and a write must give
+    // up within the send timeout rather than block.
+    for (int i = 0; i < 10000 && !failed; i++)
+        failed = !session->send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, screen.data(), 0,
+                                static_cast<int>(screen.size()));
+    CHECK(failed);
+    CHECK_FALSE(session->connected());
+    CHECK(std::chrono::steady_clock::now() - start <
+          std::chrono::milliseconds(3 * host::Telnet5250Session::kSendTimeoutMilliseconds));
+    session->waitForReader();
+}
+
+#endif

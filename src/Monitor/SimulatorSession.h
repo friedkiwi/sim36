@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -117,9 +118,17 @@ private:
     bool machineConstructed() const { return machine_ != nullptr; }
     std::vector<std::string> resolveRuntimePaths(const Args& a) const;
     bool inputRedirected() const;
+    // A listener that cannot bind is an error in a command file or piped
+    // input, and a warning at the interactive prompt.
+    bool bindFailureIsFatal() const;
 
     configuration::EmulatorConfig definition_;
     std::unique_ptr<machine::Machine> machine_;
+    // The machine the listeners' doorbell rings; set and cleared under the
+    // gate the doorbell takes, so a socket thread never reaches a machine
+    // that is being destroyed.
+    std::mutex signalGate_;
+    machine::Machine* signalTarget_ = nullptr;
     std::unique_ptr<MonitorCli> monitor_;
     bool quitRequested_ = false;
     std::vector<std::filesystem::path> sourceDirectories_;

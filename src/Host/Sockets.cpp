@@ -1,5 +1,6 @@
 #include "Host/Sockets.h"
 
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
@@ -17,7 +18,7 @@
 #include <cerrno>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -35,10 +36,9 @@ using NativeSocket = int;
 NativeSocket native(SocketHandle s) { return s; }
 #endif
 
-std::string lastError()
+std::string errorText(int code)
 {
 #ifdef _WIN32
-    int code = WSAGetLastError();
     char* text = nullptr;
     DWORD n = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
                              FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(code),
@@ -48,9 +48,37 @@ std::string lastError()
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
     return s;
 #else
-    return std::strerror(errno);
+    return std::strerror(code);
 #endif
 }
+
+int lastErrorCode()
+{
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+std::string lastError() { return errorText(lastErrorCode()); }
+
+// A bind refused because the port is taken or forbidden.  On Windows the
+// usual cause of an "access denied" bind is not another program but a port
+// range the system has reserved (Hyper-V, WSL and Docker reserve blocks of
+// ports dynamically), which no listener can see without asking.
+std::string bindError(int code)
+{
+    std::string text = errorText(code);
+#ifdef _WIN32
+    if (code == WSAEACCES || code == WSAEADDRINUSE)
+        text += " (the port may be in a range Windows has reserved; list the reserved ranges with "
+                "`netsh int ipv4 show excludedportrange protocol=tcp` and choose a port outside them)";
+#endif
+    return text;
+}
+
+int startupResult = 0;
 
 std::string peerText(const sockaddr_in& addr)
 {
@@ -61,20 +89,28 @@ std::string peerText(const sockaddr_in& addr)
 
 }  // namespace
 
-void Sockets::initialize()
+bool Sockets::initialize(std::string& error)
 {
 #ifdef _WIN32
     static std::once_flag once;
     std::call_once(once, []() {
         WSADATA data;
-        WSAStartup(MAKEWORD(2, 2), &data);
+        startupResult = WSAStartup(MAKEWORD(2, 2), &data);
     });
+    if (startupResult != 0) {
+        error = "WSAStartup failed: " + errorText(startupResult);
+        return false;
+    }
+#else
+    (void)startupResult;
+    (void)error;
 #endif
+    return true;
 }
 
 SocketHandle Sockets::listenOn(const std::string& host, int port, std::string& error)
 {
-    initialize();
+    if (!initialize(error)) return kInvalidSocket;
     sockaddr_in addr;
     std::memset(&addr, 0, sizeof addr);
     addr.sin_family = AF_INET;
@@ -88,12 +124,26 @@ SocketHandle Sockets::listenOn(const std::string& host, int port, std::string& e
         error = lastError();
         return kInvalidSocket;
     }
-    // SO_REUSEADDR lets a bind reclaim a port in TIME_WAIT left by a
-    // previous emulator that exited a moment ago; it does not permit two live
-    // listeners on one port, so a genuine conflict still surfaces.
     int one = 1;
+#ifdef _WIN32
+    // Winsock's SO_REUSEADDR lets a second socket bind a port that a live
+    // listener already owns, so two emulators would silently share one port.
+    // SO_EXCLUSIVEADDRUSE is the Windows way to make that a bind error; a
+    // port in TIME_WAIT is reusable there without any option.
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof one);
+#else
+    // SO_REUSEADDR lets a bind reclaim a port in TIME_WAIT left by a
+    // previous emulator that exited a moment ago; on POSIX systems it does
+    // not permit two live listeners on one port, so a genuine conflict still
+    // surfaces.
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one);
-    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || listen(s, 16) != 0) {
+#endif
+    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+        error = bindError(lastErrorCode());
+        close(static_cast<SocketHandle>(s));
+        return kInvalidSocket;
+    }
+    if (listen(s, 16) != 0) {
         error = lastError();
         close(static_cast<SocketHandle>(s));
         return kInvalidSocket;
@@ -104,22 +154,24 @@ SocketHandle Sockets::listenOn(const std::string& host, int port, std::string& e
 bool Sockets::waitReadable(SocketHandle s, int milliseconds)
 {
     if (s == kInvalidSocket) return false;
-    fd_set readable;
-    FD_ZERO(&readable);
-    FD_SET(native(s), &readable);
-    fd_set failed;
-    FD_ZERO(&failed);
-    FD_SET(native(s), &failed);
-    timeval tv;
-    tv.tv_sec = milliseconds / 1000;
-    tv.tv_usec = (milliseconds % 1000) * 1000;
+    // poll, not select: select's fd_set is a fixed-size bitmap and FD_SET on
+    // a descriptor at or above FD_SETSIZE writes outside it.
 #ifdef _WIN32
-    int n = select(0, &readable, nullptr, &failed, &tv);
+    WSAPOLLFD p;
+    p.fd = native(s);
+    p.events = POLLRDNORM;
+    p.revents = 0;
+    int n = WSAPoll(&p, 1, milliseconds);
 #else
-    int n = select(native(s) + 1, &readable, nullptr, &failed, &tv);
+    pollfd p;
+    p.fd = native(s);
+    p.events = POLLIN;
+    p.revents = 0;
+    int n = ::poll(&p, 1, milliseconds);
+    if (n < 0 && errno == EINTR) return false;
 #endif
     if (n < 0) return true;   // let the caller's recv/accept report the error
-    return n > 0;
+    return n > 0;            // readable, hung up or in error: the caller's call reports which
 }
 
 SocketHandle Sockets::accept(SocketHandle listener, std::string& peer)
@@ -154,17 +206,32 @@ int Sockets::recv(SocketHandle s, uint8_t* buffer, int length)
 #endif
 }
 
-bool Sockets::sendAll(SocketHandle s, const uint8_t* buffer, int length)
+bool Sockets::sendAll(SocketHandle s, const uint8_t* buffer, int length, int timeoutMilliseconds, bool* timedOut)
 {
+    if (timedOut != nullptr) *timedOut = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMilliseconds);
     int sent = 0;
     while (sent < length) {
+        // Each send blocks for at most the socket's SO_SNDTIMEO (set by
+        // setSendTimeout); the deadline bounds a client that drains a few
+        // bytes at a time just often enough to defeat the per-call limit.
+        if (timeoutMilliseconds > 0 && std::chrono::steady_clock::now() >= deadline) {
+            if (timedOut != nullptr) *timedOut = true;
+            return false;
+        }
 #ifdef _WIN32
         int n = ::send(native(s), reinterpret_cast<const char*>(buffer + sent), length - sent, 0);
-        if (n == SOCKET_ERROR) return false;
+        if (n == SOCKET_ERROR) {
+            if (WSAGetLastError() == WSAETIMEDOUT && timedOut != nullptr) *timedOut = true;
+            return false;
+        }
 #else
         ssize_t n = ::send(s, buffer + sent, static_cast<size_t>(length - sent), MSG_NOSIGNAL);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) return false;
+        if (n < 0) {
+            if ((errno == EAGAIN || errno == EWOULDBLOCK) && timedOut != nullptr) *timedOut = true;
+            return false;
+        }
 #endif
         sent += static_cast<int>(n);
     }
@@ -175,6 +242,25 @@ void Sockets::setNoDelay(SocketHandle s)
 {
     int one = 1;
     setsockopt(native(s), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+}
+
+void Sockets::setKeepAlive(SocketHandle s)
+{
+    int one = 1;
+    setsockopt(native(s), SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&one), sizeof one);
+}
+
+void Sockets::setSendTimeout(SocketHandle s, int milliseconds)
+{
+#ifdef _WIN32
+    DWORD ms = static_cast<DWORD>(milliseconds);
+    setsockopt(native(s), SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ms), sizeof ms);
+#else
+    timeval tv;
+    tv.tv_sec = milliseconds / 1000;
+    tv.tv_usec = (milliseconds % 1000) * 1000;
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+#endif
 }
 
 void Sockets::shutdown(SocketHandle s)

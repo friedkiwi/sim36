@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 
 #include <fmt/format.h>
 
@@ -118,6 +119,8 @@ std::string WorkstationRecord::toString() const
     return fmt::format("{} flags={} {} byte(s)", opcodeName(opcode), flagsName(flags), data.size());
 }
 
+std::atomic<int> Telnet5250Session::negotiationTimeoutMs_{Telnet5250Session::kDefaultNegotiationTimeoutMilliseconds};
+
 Telnet5250Session::Telnet5250Session(SocketHandle client, std::string peer, std::string label, StationKind kind,
                                      monitor::Tracer* trace, DeliverFn deliver, ReadyFn ready, MismatchFn mismatch)
     : client_(client), peer_(std::move(peer)), trace_(trace), kind_(kind), label_(std::move(label)),
@@ -125,6 +128,10 @@ Telnet5250Session::Telnet5250Session(SocketHandle client, std::string peer, std:
 {
     // A screen is one short record; do not wait for a second.
     Sockets::setNoDelay(client_);
+    // A client whose host vanished is noticed even while nothing is written,
+    // and one that stops reading cannot block a writer forever.
+    Sockets::setKeepAlive(client_);
+    Sockets::setSendTimeout(client_, kSendTimeoutMilliseconds);
 }
 
 Telnet5250Session::~Telnet5250Session()
@@ -204,6 +211,7 @@ void Telnet5250Session::start()
     }
     // The reader keeps the session alive for as long as it runs, so no
     // callback ever runs on a destroyed session.
+    sessionNegotiationTimeoutMs_ = negotiationTimeoutMs_.load();
     std::shared_ptr<Telnet5250Session> self = shared_from_this();
     reader_ = std::thread([self]() { self->readLoop(); });
 }
@@ -265,10 +273,17 @@ void Telnet5250Session::appendEscaped(std::vector<uint8_t>& into, const uint8_t*
 
 bool Telnet5250Session::writeRaw(const uint8_t* b, int len)
 {
-    std::lock_guard<std::mutex> lock(sendGate_);
-    if (closed_) return false;
-    if (Sockets::sendAll(client_, b, len)) return true;
-    close("write failed");
+    bool timedOut = false;
+    {
+        std::lock_guard<std::mutex> lock(sendGate_);
+        if (closed_) return false;
+        if (Sockets::sendAll(client_, b, len, kSendTimeoutMilliseconds, &timedOut)) return true;
+    }
+    // Closed outside the send gate: close runs the owner's callback, which
+    // must not wait on a writer that is itself waiting for this gate.
+    close(timedOut ? fmt::format("write timed out after {} ms - the client stopped reading; session closed",
+                                 kSendTimeoutMilliseconds)
+                   : std::string("write failed"));
     return false;
 }
 
@@ -287,8 +302,16 @@ void Telnet5250Session::readLoop()
     std::vector<uint8_t> subnegotiation;
     ReadState state = ReadState::Data;
     uint8_t verb = 0;
+    const int negotiationTimeout = sessionNegotiationTimeoutMs_;
+    const auto negotiationDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(negotiationTimeout);
+    std::string why = "client closed the connection";
 
     while (!closed_) {
+        if (!readySignalled_ && std::chrono::steady_clock::now() >= negotiationDeadline) {
+            why = fmt::format("Telnet negotiation did not reach 5250 mode within {} ms - session dropped",
+                              negotiationTimeout);
+            break;
+        }
         // A bounded wait, so a close from another thread is noticed without
         // relying on the socket library to wake a blocked read.
         if (!Sockets::waitReadable(client_, 250)) continue;
@@ -301,17 +324,20 @@ void Telnet5250Session::readLoop()
         // keyboard, an Attn, a stray byte - is still visible.
         trace_->ws("{}: socket read {} byte(s): {}", label(), got, hexDash(buffer, std::min(got, 96)));
 
-        for (int i = 0; i < got; i++) {
+        bool overflow = false;
+        for (int i = 0; i < got && !overflow; i++) {
             uint8_t c = buffer[i];
             switch (state) {
                 case ReadState::Data:
                     if (c == kInterpretAsCommand) state = ReadState::HaveIac;
+                    else if (static_cast<int>(record.size()) >= kMaxRecordBytes) overflow = true;
                     else record.push_back(c);
                     break;
 
                 case ReadState::HaveIac:
                     if (c == kInterpretAsCommand) {
-                        record.push_back(c);
+                        if (static_cast<int>(record.size()) >= kMaxRecordBytes) overflow = true;
+                        else record.push_back(c);
                         state = ReadState::Data;
                     } else if (c == kWill || c == kWont || c == kDo || c == kDont) {
                         verb = c;
@@ -339,12 +365,14 @@ void Telnet5250Session::readLoop()
 
                 case ReadState::InSubnegotiation:
                     if (c == kInterpretAsCommand) state = ReadState::SubnegotiationIac;
+                    else if (static_cast<int>(subnegotiation.size()) >= kMaxSubnegotiationBytes) overflow = true;
                     else subnegotiation.push_back(c);
                     break;
 
                 case ReadState::SubnegotiationIac:
                     if (c == kInterpretAsCommand) {
-                        subnegotiation.push_back(c);
+                        if (static_cast<int>(subnegotiation.size()) >= kMaxSubnegotiationBytes) overflow = true;
+                        else subnegotiation.push_back(c);
                         state = ReadState::InSubnegotiation;
                     } else if (c == kSubnegotiationEnd) {
                         handleSubnegotiation(subnegotiation);
@@ -356,9 +384,15 @@ void Telnet5250Session::readLoop()
                     break;
             }
         }
+        if (overflow) {
+            why = fmt::format("client sent a record longer than {} bytes or a sub-negotiation longer than {} bytes "
+                              "without ending it - session closed",
+                              kMaxRecordBytes, kMaxSubnegotiationBytes);
+            break;
+        }
     }
 
-    close("client closed the connection");
+    close(why);
 }
 
 void Telnet5250Session::deliver(const std::vector<uint8_t>& record)

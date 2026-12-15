@@ -378,11 +378,22 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
                 // instructions outrun an already-accepted socket's Telnet
                 // negotiation on another host thread.  No guest clock or
                 // state changes during this yield; it merely allows the
-                // native device to finish becoming present.
-                bool negotiating = false;
-                for (auto& s : m_.stations())
-                    if (s->attached() && !s->ready()) { negotiating = true; break; }
-                if (negotiating) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                // native device to finish becoming present.  The yield is
+                // bounded: at most one per kNegotiationYieldInterval of wall
+                // time, so a client that never finishes negotiating cannot
+                // turn every preemption point into a millisecond sleep (and
+                // the session drops such a client after its negotiation
+                // timeout anyway).
+                static constexpr auto kNegotiationYieldInterval = std::chrono::milliseconds(5);
+                static std::chrono::steady_clock::time_point lastNegotiationYield{};
+                const auto now = std::chrono::steady_clock::now();
+                if (now - lastNegotiationYield >= kNegotiationYieldInterval) {
+                    lastNegotiationYield = now;
+                    bool negotiating = false;
+                    for (auto& s : m_.stations())
+                        if (s->attached() && !s->ready()) { negotiating = true; break; }
+                    if (negotiating) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
             }
         }
         if (liveStopRequested_.load()) break;

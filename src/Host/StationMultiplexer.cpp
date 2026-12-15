@@ -486,22 +486,39 @@ void StationMultiplexer::acceptLoop()
             return;
         }
 
-        sessionsAccepted_++;
-        // Every connection gets its own conversation object.  Unlike a
-        // station endpoint the multiplexer serves an unbounded number of them
-        // at once: a client sitting on the menu owns no station.
+        // Every connection gets its own conversation object: a client
+        // sitting on the menu owns no station.  Their number is capped so a
+        // flood of connections cannot exhaust threads or descriptors; a
+        // client that never negotiates is dropped by the session's own
+        // negotiation timeout, which frees its place.
         auto conversation = std::make_shared<Conversation>(*this, client, peer);
+        bool refused = false;
         {
             std::lock_guard<std::mutex> lock(conversationGate_);
             // Conversations whose client has been placed and has since hung
             // up are released here.
+            int onMenu = 0;
             for (auto it = conversations_.begin(); it != conversations_.end();) {
                 auto s = it->second->session();
-                if (it->second->handedOver() && (s == nullptr || !s->connected())) it = conversations_.erase(it);
-                else ++it;
+                if (it->second->handedOver() && (s == nullptr || !s->connected())) {
+                    it = conversations_.erase(it);
+                    continue;
+                }
+                if (!it->second->handedOver()) onMenu++;
+                ++it;
             }
-            conversations_[conversation.get()] = conversation;
+            if (onMenu >= kMaxMenuConversations) refused = true;
+            else conversations_[conversation.get()] = conversation;
         }
+        if (refused) {
+            sessionsRefused_++;
+            trace_->ws("multiplexer: client {} refused - {} clients are already on the selector menu", peer,
+                       kMaxMenuConversations);
+            conversation.reset();
+            Sockets::close(client);
+            continue;
+        }
+        sessionsAccepted_++;
         conversation->start();
     }
 }

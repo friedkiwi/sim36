@@ -429,13 +429,10 @@ TEST_CASE("workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1
     constexpr int data = 0x2000;
     constexpr int iob = 0x3000;
     constexpr int requestBlock = 0x3800;
-    constexpr int supplied = 300;
-    const std::vector<uint8_t> terminalBody = {
-        0x04, 0x12, 0x09, 0x00, 0xD5, 0xD5, 0x00, 0x00, 0x00, 0xD5,
-    };
-
-    // Pair an opaque terminal image with the locally decoded panel that
-    // produced it, then replace the live panel before requesting restore.
+    // Pair the console's own Save Screen image with the locally decoded
+    // panel that produced it, then replace the live panel before requesting
+    // restore.  The console answers Save Screen itself; a response a client
+    // volunteers is not solicited and is dropped.
     const std::vector<uint8_t> originalPanel = {
         0x04, 0x40, 0x04, 0x11, 0x00, 0x00,
         0x11, 0x04, 0x05, 0x1D, 0x48, 0x00, 0x20, 0x00, 0x01, 0xE7,
@@ -443,10 +440,16 @@ TEST_CASE("workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1
     REQUIRE(station.outputData(originalPanel.data(), 0, static_cast<int>(originalPanel.size())));
     REQUIRE(station.beginSaveScreen());
     terminal.injectInput(host::WorkstationRecord(host::WorkstationOpcode::SaveScreen, host::WorkstationRecordFlags::None,
-                                                 terminalBody));
-    std::vector<uint8_t> savedResponse;
-    REQUIRE(station.tryTakeSaveScreen(savedResponse));
-    CHECK(savedResponse == terminalBody);
+                                                 {0x04, 0x12, 0x09, 0x00, 0xD5, 0xD5, 0x00, 0x00, 0x00, 0xD5}));
+    CHECK(terminal.pendingSaveScreens() == 1);
+    std::vector<uint8_t> terminalBody;
+    REQUIRE(station.tryTakeSaveScreen(terminalBody));
+    REQUIRE(terminalBody.size() > 4);
+    CHECK(terminalBody[0] == 0x04);
+    CHECK(terminalBody[1] == 0x12);
+    CHECK(terminal.pendingSaveScreens() == 0);
+    const int allocation = (static_cast<int>(terminalBody.size()) - 2 + 0x119) & 0xFF00;
+    const int supplied = allocation;
     const std::vector<uint8_t> replacementPanel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00};
     REQUIRE(station.outputData(replacementPanel.data(), 0, static_cast<int>(replacementPanel.size())));
     CHECK(station.deviceDisplay().fields().empty());
@@ -457,14 +460,14 @@ TEST_CASE("workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1
     state.writeByte(iob + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdPut);
     state.writeByte(iob + devices::WorkStationIob::kOffUnitAddress, 0x01);
     state.writeAddr24(iob + devices::WorkStationIob::kOffDataBuffer, data);
-    state.writeHalf(iob + devices::WorkStationIob::kOffLength, supplied);
+    state.writeHalf(iob + devices::WorkStationIob::kOffLength, static_cast<uint16_t>(supplied));
     state.writeAddr24(iob + devices::WorkStationIob::kOffUnitBlock, tub);
 
     // This is the exact envelope shape found in the CNFIGSSP panic: the
     // command-27 length can exceed the saved record's allocation, and the
     // terminal-owned 0412 body begins after SSP's 22-byte prefix.
     state.writeHalf(data + 0, 0x0412);
-    state.writeHalf(data + 2, 0x0100);
+    state.writeHalf(data + 2, static_cast<uint16_t>(allocation));
     state.writeByte(data + 18, 0x00);
     state.writeHalf(data + 20, static_cast<uint16_t>(terminalBody.size() - 2));
     for (std::size_t n = 0; n < terminalBody.size(); ++n)
