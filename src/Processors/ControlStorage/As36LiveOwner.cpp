@@ -16,6 +16,8 @@
 // dispatcher, and the next boundary honours the request.
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 
+#include <array>
+
 #include <fmt/format.h>
 
 #include "Processors/ControlStorage/GuestLowStorage.h"
@@ -286,6 +288,39 @@ bool As36ControlStorageProcessor::prepareResumeFromIdle(const std::string& call)
                "that belong to no task",
                call);
     return false;
+}
+
+// A supervisor call from the monitor.  Over a running owner the ordinary
+// entry spill carries the arguments the monitor put in the MSP into the
+// current block and the closing reload brings the results back.  At the
+// idle park nothing is live to spill: the parked task's block is current,
+// and its save area holds that task's registers for when it is dispatched
+// again.  The arguments travel through that save area only for the length
+// of the call; the parked task's image is put back afterwards.
+bool As36ControlStorageProcessor::monitorSupervisorCall(SvcRequest& req)
+{
+    const int rb = currentRequestBlock_;
+    if (liveOwner_.state != LiveOwnerState::Idle || rb == 0) return svc(req);
+    constexpr int kFirst = RequestBlock::kOffPdir;
+    constexpr int kEnd = RequestBlock::kOffWr4 + 8;
+    std::array<uint8_t, kEnd - kFirst> parked{};
+    for (int i = 0; i < kEnd - kFirst; i++) parked[i] = m_.readByte(rb + kFirst + i);
+    saveRegisters(rb);
+    trace_.csp("SVC {:02X} from the monitor at the idle park: its arguments travel through rb {:06X}, whose save area "
+               "is the parked task's and is put back when the call returns",
+               req.r, rb);
+    monitorCallAtPark_ = true;
+    const bool ok = svc(req);
+    monitorCallAtPark_ = false;
+    if (liveOwner_.state != LiveOwnerState::Idle || currentRequestBlock_ != rb) {
+        // The call dispatched: the context it left is the dispatcher's.
+        trace_.csp("SVC {:02X} from the monitor at the idle park left register owner {}, current rb {:06X}", req.r,
+                   describeLiveOwner(), currentRequestBlock_);
+        return ok;
+    }
+    restoreRegisters(rb);
+    for (int i = 0; i < kEnd - kFirst; i++) m_.writeByte(rb + kFirst + i, parked[i]);
+    return ok;
 }
 
 }  // namespace sim36::processors::controlstorage

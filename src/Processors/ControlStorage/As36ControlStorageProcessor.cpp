@@ -546,7 +546,10 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     // arguments out of it and write their results back to it, so the live
     // MSP registers have to be there before a handler runs and have to come
     // back afterwards.  Only the running owner issues a call.
-    if (liveOwner_.state != LiveOwnerState::Running) {
+    // The monitor's call at the idle park is the one exception: it has put
+    // its arguments in the parked task's block (monitorSupervisorCall).
+    if (liveOwner_.state != LiveOwnerState::Running &&
+        !(liveOwner_.state == LiveOwnerState::Idle && monitorCallAtPark_)) {
         ownershipCheck(fmt::format("SVC {:02X} issued while no task's registers are live", req.r), "the SVC entry");
         return refuse("SVC {:02X}: machine check - the MSP issued a supervisor call with register owner {}", req.r,
                       describeLiveOwner());

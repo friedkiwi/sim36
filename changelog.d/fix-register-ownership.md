@@ -2,6 +2,7 @@
 
 - A post from a device, a timer or a monitor command no longer reloads the current task's registers from its request block. Five post functions (device present, work station present, router element, native SSP call, job-task wake) did so unconditionally. When the target was not dispatched, a task that was still running was rewound to its last supervisor call and repeated work it had already done.
 - A dispatch while the machine is stopped for a reason other than the idle wait (for example `stop`, or a monitor command issued while stopped) now saves the outgoing task's registers before it switches. Before, it switched without saving them, and that task later resumed from stale registers.
+- A monitor command that issues a supervisor call while the machine is parked at its idle wait (`wswrite`, `wsread`, the media commands) no longer overwrites the parked task's saved registers with the monitor's arguments. The arguments pass through the parked task's request block only for the length of the call, and its saved registers are put back afterwards.
 - `step` on a machine parked at its idle wait no longer runs registers that belong to no task. Like `start`, it resumes only when host work dispatches a task.
 
 ### Changes

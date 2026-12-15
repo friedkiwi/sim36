@@ -284,6 +284,42 @@ TEST_CASE("a supervisor call with no task's registers live is refused as a machi
     CHECK(m.csp.lastRefusal().find("machine check") != std::string::npos);
 }
 
+TEST_CASE("a monitor supervisor call at the idle park leaves the parked task's save area as it found it")
+{
+    TwoTaskCsp m;
+    LiveOwnerTestAccess::park(m.csp, "no task ready");
+    // A's save area, where it resumes when it is dispatched again.
+    m.state.writeHalf(TwoTaskCsp::kRbA + RequestBlock::kOffIar, TwoTaskCsp::kIarA);
+    m.state.writeHalf(TwoTaskCsp::kRbA + RequestBlock::kOffXr1Low, TwoTaskCsp::kXr1A);
+    m.state.writeByte(TwoTaskCsp::kRbA + RequestBlock::kOffRByte, 0x00);
+    // The monitor's argument, in the MSP; SVC 09 answers XR1 = 0.
+    m.state.msp.iar = 0x7777;
+    m.state.msp.xr1 = 0x5555;
+    SvcRequest call;
+    call.r = 0x09;
+    CHECK(m.csp.monitorSupervisorCall(call));
+    // The answer reached the MSP, which belongs to no task ...
+    CHECK(m.state.msp.xr1 == 0);
+    // ... and A's image, its stamped call included, is untouched.
+    CHECK(m.state.readHalf(TwoTaskCsp::kRbA + RequestBlock::kOffIar) == TwoTaskCsp::kIarA);
+    CHECK(m.state.readHalf(TwoTaskCsp::kRbA + RequestBlock::kOffXr1Low) == TwoTaskCsp::kXr1A);
+    CHECK(m.state.readByte(TwoTaskCsp::kRbA + RequestBlock::kOffRByte) == 0x00);
+    CHECK(m.csp.idleEventWait());
+    CHECK(m.state.copyCheckHistory().empty());
+}
+
+TEST_CASE("a monitor supervisor call over a running task is an ordinary call")
+{
+    TwoTaskCsp m;
+    SvcRequest call;
+    call.r = 0x09;
+    CHECK(m.csp.monitorSupervisorCall(call));
+    CHECK(m.state.msp.xr1 == 0);
+    CHECK(m.state.msp.iar == TwoTaskCsp::kIarA);
+    CHECK(m.owner().state == Owner::Running);
+    CHECK(m.owner().requestBlock == TwoTaskCsp::kRbA);
+}
+
 TEST_CASE("the register owner and a pending host dispatch survive a checkpoint")
 {
     TwoTaskCsp m;

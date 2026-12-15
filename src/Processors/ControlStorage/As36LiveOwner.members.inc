@@ -37,6 +37,15 @@ public:
     // at the park it behaves as prepareResumeFromIdle.
     bool prepareResumeFromIdle(const std::string& call);
     bool dispatchAtHostBoundary(const std::string& call);
+    // A supervisor call the monitor issues on the current task's behalf
+    // (`wswrite`, `wsread`, the media commands), with its arguments in the
+    // live MSP registers.  Over a running owner it is an ordinary call.  At
+    // the idle park no task's registers are live: the arguments travel
+    // through the parked task's request block for the length of the call
+    // and its save area is put back afterwards, so the call leaves the
+    // parked task as it found it.  The results are loaded into the MSP in
+    // both cases.
+    bool monitorSupervisorCall(SvcRequest& req);
 
 private:
     LiveOwner liveOwner_;
@@ -48,6 +57,8 @@ private:
     // An ownership or queue machine check stopped the machine outside a
     // supervisor call: not an idle park a later event may resume.
     bool ownerCheckStopped_ = false;
+    // monitorSupervisorCall is running a call at the idle park.
+    bool monitorCallAtPark_ = false;
 
     void saveRegisters(int rb);
     void restoreRegisters(int rb);
