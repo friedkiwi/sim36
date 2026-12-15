@@ -342,67 +342,6 @@ void StationBackend::dispose()
 
 namespace {
 
-// One 5250 Write To Display stream that reproduces the console decoder's
-// current screen: Clear Unit, WTD, an SOH when the format table resequences
-// its input fields, the screen's characters, one Start of Field per entry of
-// the format table, and the cursor.
-//
-// The console display is expected to gain this as a member
-// (ConsoleDisplay::screenImage); this local builder stands in for it and
-// uses only the display's public state.
-std::vector<uint8_t> consoleScreenImage(const ConsoleDisplay& display, bool keyboardUnlocked)
-{
-    const ConsoleDisplay::RetainedState state = display.captureState();
-    std::vector<uint8_t> b = {0x04, 0x40, 0x04, 0x11, 0x00, static_cast<uint8_t>(keyboardUnlocked ? 0x08 : 0x00)};
-    if (state.firstInputField != 0) {
-        b.insert(b.end(), {0x01, 0x03, 0x00, 0x00, static_cast<uint8_t>(state.firstInputField)});
-    }
-    // Characters only.  A cell below x'40' is an attribute (re-created by
-    // the field's own Start of Field below) or a null, which Clear Unit has
-    // already left there; both are skipped with a Set Buffer Address before
-    // the next character, so no receiver has to agree on whether a skipped
-    // byte occupies a position.
-    for (int row = 1; row <= ConsoleDisplay::kRows; row++) {
-        bool addressed = false;
-        for (int col = 1; col <= ConsoleDisplay::kCols; col++) {
-            const uint8_t c = state.screen[static_cast<std::size_t>((row - 1) * ConsoleDisplay::kCols + (col - 1))];
-            if (c < 0x40) {
-                addressed = false;
-                continue;
-            }
-            if (!addressed) {
-                b.insert(b.end(), {0x11, static_cast<uint8_t>(row), static_cast<uint8_t>(col)});
-                addressed = true;
-            }
-            b.push_back(c);
-        }
-    }
-    for (const ConsoleField& f : state.fields) {
-        // An SF's attribute byte is x'20'-x'3F'; anything else was a
-        // truncated order the decoder kept, and no client would accept it.
-        if ((f.attribute & 0xE0) != 0x20) continue;
-        int attrRow = f.row, attrCol = f.col - 1;
-        if (attrCol < 1) {
-            attrCol = ConsoleDisplay::kCols;
-            attrRow = attrRow > 1 ? attrRow - 1 : ConsoleDisplay::kRows;
-        }
-        b.insert(b.end(), {0x11, static_cast<uint8_t>(attrRow), static_cast<uint8_t>(attrCol), 0x1D});
-        if (f.ffw >= 0) {
-            b.push_back(static_cast<uint8_t>((f.ffw >> 8) & 0xFF));
-            b.push_back(static_cast<uint8_t>(f.ffw & 0xFF));
-        }
-        if (f.resequenceNext >= 0) {
-            b.push_back(0x80);
-            b.push_back(static_cast<uint8_t>(f.resequenceNext));
-        }
-        b.push_back(f.attribute);
-        b.push_back(static_cast<uint8_t>((f.length >> 8) & 0xFF));
-        b.push_back(static_cast<uint8_t>(f.length & 0xFF));
-    }
-    b.insert(b.end(), {0x13, static_cast<uint8_t>(state.cursorRow), static_cast<uint8_t>(state.cursorCol)});
-    return b;
-}
-
 // The read command (ESC 42 Read Input Fields, ESC 52 Read MDT Fields, ESC 62
 // Read MDT Alternate, ESC F3 Write Structured Field) a Put/Get stream ends
 // with, or empty.  A 5250 client transmits fields only while a read command
@@ -490,7 +429,7 @@ void WorkstationBackend::endSession(const std::string& why)
 // content, so it follows the image as its own command.
 std::vector<uint8_t> WorkstationBackend::consoleImageLocked(bool keyboardUnlocked) const
 {
-    std::vector<uint8_t> image = consoleScreenImage(*console_, keyboardUnlocked);
+    std::vector<uint8_t> image = console_->screenImage(keyboardUnlocked);
     const std::vector<uint8_t> error = console_->captureState().operatorError;
     if (!error.empty()) {
         image.push_back(0x04);
