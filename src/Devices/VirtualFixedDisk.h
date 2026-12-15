@@ -28,6 +28,11 @@ public:
     static constexpr int kCommandWrite = 0xA2;
     static constexpr int kCommandScan = 0xA3;
 
+    // Completion low nibble for a sector the host could not read or write:
+    // 41, permanent I/O error.  Refused requests (bad sector, bad buffer,
+    // read-only volume) keep their 44.
+    static constexpr int kCompletionPermanentError = 1;
+
     VirtualFixedDisk(machine::MachineState& m, storage::DiskBackend& volume, monitor::Tracer& trace)
         : m_(m), volume_(volume), trace_(trace) {}
 
@@ -48,6 +53,7 @@ public:
 private:
     using Extents = std::vector<std::pair<int, int>>;
     void advanceWorkSector(int iob, int sector, int sectors);
+    void dataCheck(int iob, int sector, const char* operation);
     bool scan(int iob, int sector, int sectors, int relation, int bufferField);
     bool write(int iob, int sector, int sectors, int modifier, int bufferField);
     bool resolveBufferExtents(int bufferField, int length, Extents& extents);
