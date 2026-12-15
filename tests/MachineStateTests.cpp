@@ -480,10 +480,10 @@ TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine a
     }
 
     sim36::monitor::SimulatorSession session;
-    session.execute("snapshot load " + good.string());
+    session.execute("snapshot load " + good.generic_string());   // the command line reads a backslash as an escape
     const std::string volume = session.definition().volumePath;
     CHECK(volume != scratch.volume.string());   // the checkpoint's own media copy
-    CHECK_THROWS_AS(session.execute("snapshot load " + bad.string()), sim36::monitor::MonitorError);
+    CHECK_THROWS_AS(session.execute("snapshot load " + bad.generic_string()), sim36::monitor::MonitorError);
     // Same machine, same media: the failed load released nothing.
     CHECK(session.definition().volumePath == volume);
     CHECK(std::filesystem::exists(volume));
