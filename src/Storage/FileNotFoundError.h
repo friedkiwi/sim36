@@ -1,7 +1,8 @@
-// A host file that should exist does not.  what() carries the reference
-// runtime's wording, `Could not find file "<path>"`, which is what a command
-// file reports; the entry point reports `not found: <path>` when the file was
-// the startup file or script itself.
+// A host file that should exist does not.  what() reads
+// `file "<path>" does not exist`, or, when the file's folder is missing too,
+// `folder "<folder>" does not exist (for "<path>")`.  A command file reports
+// it as is; the entry point reports `not found: <path>` when the file was the
+// startup file or script itself.
 #pragma once
 
 #include <filesystem>
@@ -12,12 +13,10 @@ namespace sim36::storage {
 
 class FileNotFoundError : public std::runtime_error {
 public:
-    // `directoryMissing` selects the wording for a path whose parent
-    // directory does not exist either, as the reference runtime reported it.
+    // `directoryMissing` selects the wording for a path whose parent folder
+    // does not exist either.
     explicit FileNotFoundError(const std::string& path, bool directoryMissing = false)
-        : std::runtime_error(directoryMissing ? "Could not find a part of the path \"" + path + "\"."
-                                              : "Could not find file \"" + path + "\""),
-          path_(path) {}
+        : std::runtime_error(message(path, directoryMissing)), path_(path) {}
     const std::string& path() const { return path_; }
 
     // Builds the error for `path` (made absolute), choosing the wording by
@@ -25,6 +24,13 @@ public:
     static FileNotFoundError forPath(const std::string& path);
 
 private:
+    static std::string message(const std::string& path, bool directoryMissing)
+    {
+        if (!directoryMissing) return "file \"" + path + "\" does not exist";
+        const std::string folder = std::filesystem::path(path).parent_path().string();
+        return "folder \"" + folder + "\" does not exist (for \"" + path + "\")";
+    }
+
     std::string path_;
 };
 

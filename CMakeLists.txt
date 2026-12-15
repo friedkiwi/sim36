@@ -198,6 +198,7 @@ add_executable(sim36_tests
     tests/DeviceSetTests.cpp
     tests/EbcdicTests.cpp
     tests/FixedDiskTests.cpp
+    tests/FileNotFoundErrorTests.cpp
     tests/MachineStateTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp

@@ -1102,7 +1102,7 @@ void SimulatorSession::saveConfig(const Args& a)
     std::filesystem::path directory = std::filesystem::path(path).parent_path();
     if (directory.empty()) directory = std::filesystem::current_path();
     if (!std::filesystem::is_directory(directory))
-        throw MonitorError("Could not find a part of the path \"" + directory.string() + "\".");
+        throw MonitorError("folder \"" + directory.string() + "\" does not exist (for \"" + path + "\")");
     std::filesystem::path temporary = directory /
         ("." + std::filesystem::path(path).filename().string() + "." + randomHex32() + ".tmp");
     {
