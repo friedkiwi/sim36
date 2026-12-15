@@ -62,6 +62,13 @@ private:
 
     void saveRegisters(int rb);
     void restoreRegisters(int rb);
+    // A request block's register save area and stamped call, rb+7..39, as
+    // bytes: a copy taken and put back around work that must leave a
+    // parked task's image as it was.
+    static constexpr int kSaveAreaFirst = 7, kSaveAreaEnd = 40;
+    using SaveAreaImage = std::array<uint8_t, kSaveAreaEnd - kSaveAreaFirst>;
+    SaveAreaImage saveAreaImage(int rb) const;
+    void putSaveAreaImage(int rb, const SaveAreaImage& image);
     // The machine check an ownership violation raises.  False always.
     bool ownershipCheck(const std::string& what, const std::string& site);
     // Spill the running owner's registers and hold them in its block

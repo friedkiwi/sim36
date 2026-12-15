@@ -19,6 +19,7 @@
 // refused by name, and the refusal stops the machine with the reason.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
