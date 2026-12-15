@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Storage/Ebcdic.h"
 #include "Storage/FileNotFoundError.h"
@@ -20,38 +21,14 @@ using storage::Vtoc;
 
 namespace {
 
-// Convert.ToInt32(s, 16): optional 0x prefix, hex digits only.
-int parseHex32(const std::string& s)
+// readSector fails for a sector past the end, or for a host read error
+// inside the volume.
+std::string unreadableSector(long long sector, long long sectors)
 {
-    std::string h = s;
-    if (h.size() >= 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h = h.substr(2);
-    if (h.empty()) throw MonitorError("Could not find any recognizable digits.");
-    for (char c : h)
-        if (!std::isxdigit(static_cast<unsigned char>(c)))
-            throw MonitorError("Could not find any recognizable digits.");
-    if (h.size() > 8) throw MonitorError("Value was either too large or too small for an Int32.");
-    unsigned long v = std::strtoul(h.c_str(), nullptr, 16);
-    if (v > 0x7FFFFFFFUL) throw MonitorError("Value was either too large or too small for an Int32.");
-    return static_cast<int>(v);
-}
-
-long long parseDecimal(const std::string& s)
-{
-    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
-    std::size_t i = (s[0] == '+' || s[0] == '-') ? 1 : 0;
-    if (i == s.size()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
-    for (std::size_t k = i; k < s.size(); ++k)
-        if (!std::isdigit(static_cast<unsigned char>(s[k])))
-            throw MonitorError(fmt::format("'{}' is not a decimal number", s));
-    return std::strtoll(s.c_str(), nullptr, 10);
-}
-
-int parseInt(const std::string& s)
-{
-    long long v = parseDecimal(s);
-    if (v > 2147483647LL || v < -2147483648LL)
-        throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", s));
-    return static_cast<int>(v);
+    if (sectors <= 0) return fmt::format("sector {} is outside the volume: no volume is attached", sector);
+    if (sector >= sectors)
+        return fmt::format("sector {} is outside the volume: sectors run from 0 to {}", sector, sectors - 1);
+    return fmt::format("sector {} could not be read from the volume image", sector);
 }
 
 const char* boolText(bool v) { return v ? "True" : "False"; }
@@ -245,7 +222,7 @@ void MonitorCli::showLibrary(const std::vector<std::string>& a)
         fmt::print("{} is a {}\n", lib->name, storage::vtocEntryTypeName(lib->type));
         return;
     }
-    const int count = a.size() > 2 ? parseInt(a[2]) : 20;
+    const int count = a.size() > 2 ? intArgument(a[2], "member count", 0) : 20;
     auto members = storage::LibraryDirectory::read(m_.diskBackend(), *lib, 64);
     fmt::print("{}: extent {}, {} sectors, {} members found in the first 64 directory sectors\n",
                lib->name, lib->extentSector, lib->allocatedSectors, members.size());
@@ -260,12 +237,12 @@ void MonitorCli::showLibrary(const std::vector<std::string>& a)
 void MonitorCli::dumpSector(const std::vector<std::string>& a)
 {
     if (a.size() < 2) { fmt::print("sector <n> [count]\n"); return; }
-    const long long s = parseDecimal(a[1]);
-    const int n = a.size() > 2 ? parseInt(a[2]) : 1;
+    const long long s = parseDecimalArgument(a[1], "sector", 0);
+    const int n = a.size() > 2 ? intArgument(a[2], "sector count", 0) : 1;
     for (long long i = 0; i < n; ++i) {
         uint8_t b[DiskBackend::kSectorBytes];
         if (!m_.diskBackend().readSector(s + i, b))
-            throw MonitorError(fmt::format("outside the volume\nParameter name: sector\nActual value was {}.", s + i));
+            throw MonitorError(unreadableSector(s + i, m_.diskBackend().sectorCount()));
         fmt::print("-- sector {} --\n", s + i);
         fmt::print("{}", hexDump(b, DiskBackend::kSectorBytes, 0));
     }
@@ -277,8 +254,8 @@ void MonitorCli::dump(const std::vector<std::string>& a)
     int addr;
     if (equalsIgnoreCase(a[1], "xr1")) addr = m_.state.msp.xr1;
     else if (equalsIgnoreCase(a[1], "xr2")) addr = m_.state.msp.xr2;
-    else addr = parseHex32(a[1]);
-    const int len = a.size() > 2 ? parseHex32(a[2]) : 64;
+    else addr = hexArgument(a[1], "dump address");
+    const int len = a.size() > 2 ? hexArgument(a[2], "dump length") : 64;
     if (len < 0 || !m_.state.inRange(addr, len))
         throw MonitorError(fmt::format("guest access {:06X}+{} outside {:06X} bytes of main storage",
                                        addr, len, m_.state.backingBytes()));
@@ -290,24 +267,36 @@ void MonitorCli::dump(const std::vector<std::string>& a)
 void MonitorCli::setRegister(const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("set <reg> <hex>\n"); return; }
-    const int parsed = parseHex32(a[2]);
-    if (parsed < 0 || parsed > 0xFFFF) throw MonitorError("Value was either too large or too small for a UInt16.");
-    const uint16_t v = static_cast<uint16_t>(parsed);
     machine::MspRegisters& r = m_.state.msp;
     const std::string reg = toLower(a[1]);
+    // The PSR and the PACT prefixes are one byte; the rest are halfwords.
+    const bool byteWide = reg == "psr" || reg == "pxr1" || reg == "pxr2" || reg == "pdir" || reg == "piar";
+    const bool known = byteWide || reg == "iar" || reg == "xr1" || reg == "xr2" || reg == "arr" || reg == "wr4" ||
+                       reg == "wr5" || reg == "wr6" || reg == "wr7";
+    if (!known) { fmt::print("unknown register\n"); return; }
+    const uint16_t v = static_cast<uint16_t>(hexArgument(a[2], reg + " value", byteWide ? 0xFF : 0xFFFF));
     if (reg == "iar") r.iar = v;
     else if (reg == "xr1") r.xr1 = v;
     else if (reg == "xr2") r.xr2 = v;
     else if (reg == "arr") r.arr = v;
-    else if (reg == "psr") r.loadPsr(static_cast<uint8_t>(v));
+    else if (reg == "psr") {
+        // The hardware keeps exactly one of the high, low and equal bits
+        // (5, 6, 7) on, so a load that names none or several of them is
+        // normalised.  Say so rather than echo a value the PSR does not hold.
+        const auto wanted = static_cast<uint8_t>(v);
+        r.loadPsr(wanted);
+        if (const char* rule = machine::MspRegisters::psrLoadRule(wanted)) {
+            fmt::print("{} = {:04X} ({:02X} loaded as {:02X}: {})\n", a[1], r.psr(), wanted, r.psr(), rule);
+            return;
+        }
+    }
     // The PACT prefixes are the top third of an index register and the mode
     // selector for the path it addresses through.
     else if (reg == "pxr1") r.pactXr1 = static_cast<uint8_t>(v);
     else if (reg == "pxr2") r.pactXr2 = static_cast<uint8_t>(v);
     else if (reg == "pdir") r.pactDir = static_cast<uint8_t>(v);
     else if (reg == "piar") r.pactIar = static_cast<uint8_t>(v);
-    else if (reg == "wr4" || reg == "wr5" || reg == "wr6" || reg == "wr7") r.wr[reg[2] - '0'] = v;
-    else { fmt::print("unknown register\n"); return; }
+    else r.wr[reg[2] - '0'] = v;
     fmt::print("{} = {:04X}\n", a[1], v);
 }
 
@@ -385,7 +374,7 @@ void MonitorCli::boot()
     if (sysWork == nullptr) { fmt::print("no #SYSWORK in the system VTOC\n"); return; }
     uint8_t rec[DiskBackend::kSectorBytes];
     if (!m_.diskBackend().readSector(sysWork->extentSector, rec))
-        throw MonitorError(fmt::format("outside the volume\nParameter name: sector\nActual value was {}.", sysWork->extentSector));
+        throw MonitorError(unreadableSector(sysWork->extentSector, m_.diskBackend().sectorCount()));
     fmt::print("boot record at sector {}:\n", sysWork->extentSector);
     fmt::print("{}", hexDump(rec, 128, 0));
     const storage::VtocEntry* lib = m_.find("LIBRARY");
@@ -433,7 +422,7 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
     std::ifstream in(a[1], std::ios::binary);
     if (!in) throw storage::FileNotFoundError::forPath(a[1]);
     std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const int at = parseHex32(a[2]);
+    const int at = hexArgument(a[2], "load address");
     const int n = std::min(static_cast<int>(b.size()), m_.state.backingBytes() - at);
     if (n < 0 || !m_.state.inRange(at, n))
         throw MonitorError(fmt::format("guest access {:06X}+{} outside {:06X} bytes of main storage",
@@ -445,8 +434,8 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
 
 void MonitorCli::disassemble(const std::vector<std::string>& a)
 {
-    int addr = a.size() > 1 ? parseHex32(a[1]) : m_.state.msp.iar;
-    const int count = a.size() > 2 ? parseInt(a[2]) : 16;
+    int addr = a.size() > 1 ? hexArgument(a[1], "disassembly address") : m_.state.msp.iar;
+    const int count = a.size() > 2 ? intArgument(a[2], "instruction count", 0) : 16;
     for (int i = 0; i < count; ++i) {
         const processors::Instruction insn = m_.msp().decode(addr);
         if (m_.state.faulted())
@@ -467,14 +456,11 @@ void MonitorCli::step(const std::vector<std::string>& a)
     if (a.size() > 2) throw MonitorError("usage: step [instructions]");
     long long n = 1;
     if (a.size() > 1) {
+        // Decimal, or hexadecimal with a 0x prefix.
+        constexpr long long kMaxStep = 0x7FFFFFFFFFFFFFFFLL;
         const std::string& s = a[1];
-        const bool hex = s.size() >= 2 && s[0] == '0' && s[1] == 'x';
-        std::string digits = hex ? s.substr(2) : s;
-        if (digits.empty()) throw MonitorError("Could not find any recognizable digits.");
-        for (char c : digits)
-            if (!(hex ? std::isxdigit(static_cast<unsigned char>(c)) : std::isdigit(static_cast<unsigned char>(c)) || c == '-'))
-                throw MonitorError("Could not find any recognizable digits.");
-        n = std::strtoll(digits.c_str(), nullptr, hex ? 16 : 10);
+        const bool hex = s.size() >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+        n = hex ? parseHexArgument(s, "step count", kMaxStep) : parseDecimalArgument(s, "step count", 1, kMaxStep);
     }
     if (n < 1) throw MonitorError("step count must be positive");
     // A fault or refused SVC deliberately sets the processor stop latch;
@@ -524,7 +510,7 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
     }
     if (sub == "clear") {
         if (a.size() > 2) {
-            const int at = parseHex32(a[2]);
+            const int at = hexArgument(a[2], "breakpoint address", 0xFFFF);
             fmt::print("{}\n", m_.msp().clearBreakpoint(static_cast<uint16_t>(at))
                                    ? fmt::format("cleared breakpoint at {:04X}", at)
                                    : fmt::format("no breakpoint at {:04X}", at));
@@ -534,8 +520,8 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
         }
         return;
     }
-    const int addr = parseHex32(a[1]);
-    if (addr < 0 || addr > 0xFFFF) {
+    const int addr = hexArgument(a[1], "breakpoint address");
+    if (addr > 0xFFFF) {
         fmt::print("break: address must be a 16-bit guest IAR (0000-FFFF)\n");
         return;
     }
@@ -562,8 +548,8 @@ void MonitorCli::watch(const std::vector<std::string>& a)
         return;
     }
     if (a.size() < 2) { fmt::print("watch <addr> [len] | off\n"); return; }
-    const int at = parseHex32(a[1]);
-    const int len = a.size() > 2 ? parseHex32(a[2]) : 1;
+    const int at = hexArgument(a[1], "watch address");
+    const int len = a.size() > 2 ? hexArgument(a[2], "watch length") : 1;
     m_.state.addWatch(at, at + len - 1);
     installWatchReporter();
     fmt::print("watching {:04X}..{:04X} ({} watchpoint(s))\n", at, at + len - 1, m_.state.watchCount());
@@ -603,7 +589,7 @@ bool MonitorCli::parseHexBytes(const std::vector<std::string>& a, std::size_t fr
     for (std::size_t i = 0; i < text.size(); i += 2) {
         for (int k = 0; k < 2; ++k)
             if (!std::isxdigit(static_cast<unsigned char>(text[i + k])))
-                throw MonitorError("Could not find any recognizable digits.");
+                throw MonitorError(fmt::format("byte '{}' is not a hexadecimal number from 00 to FF", text.substr(i, 2)));
         out.push_back(static_cast<uint8_t>(std::strtoul(text.substr(i, 2).c_str(), nullptr, 16)));
     }
     return true;
@@ -612,7 +598,7 @@ bool MonitorCli::parseHexBytes(const std::vector<std::string>& a, std::size_t fr
 void MonitorCli::poke(const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("poke <hexaddr> <hexbyte...>\n"); return; }
-    const int at = parseHex32(a[1]);
+    const int at = hexArgument(a[1], "poke address");
     std::vector<uint8_t> b;
     if (!parseHexBytes(a, 2, b)) return;
     for (std::size_t i = 0; i < b.size(); ++i) {
@@ -641,18 +627,18 @@ void MonitorCli::patch(const std::vector<std::string>& a)
                    "patch <iar> xr1|xr2 <val> | patch list|off\n");
         return;
     }
-    const int iar = parseHex32(a[1]);
+    const int iar = hexArgument(a[1], "patch IAR", 0xFFFF);
     const std::string kind = toLower(a[2]);
     processors::MainStorageProcessor::IarPatch pp;
-    auto arg = [&](std::size_t i) {
-        if (i >= a.size()) throw MonitorError("Index was outside the bounds of the array.");
-        return parseHex32(a[i]);
+    auto arg = [&](std::size_t i, const char* what) {
+        if (i >= a.size()) throw MonitorError(fmt::format("patch {}: missing {}", kind, what));
+        return hexArgument(a[i], fmt::format("patch {}", what));
     };
-    if (kind == "mem") { pp.kind = 0; pp.a = arg(3); pp.v = arg(4); }
-    else if (kind == "mem16") { pp.kind = 1; pp.a = arg(3); pp.v = arg(4); }
-    else if (kind == "wr") { pp.kind = 2; pp.a = arg(3); pp.v = arg(4); }
-    else if (kind == "xr1") { pp.kind = 3; pp.v = arg(3); }
-    else if (kind == "xr2") { pp.kind = 4; pp.v = arg(3); }
+    if (kind == "mem") { pp.kind = 0; pp.a = arg(3, "address"); pp.v = arg(4, "value"); }
+    else if (kind == "mem16") { pp.kind = 1; pp.a = arg(3, "address"); pp.v = arg(4, "value"); }
+    else if (kind == "wr") { pp.kind = 2; pp.a = arg(3, "register"); pp.v = arg(4, "value"); }
+    else if (kind == "xr1") { pp.kind = 3; pp.v = arg(3, "value"); }
+    else if (kind == "xr2") { pp.kind = 4; pp.v = arg(3, "value"); }
     else { fmt::print("unknown patch kind '{}'\n", kind); return; }
     m_.msp().addPatch(static_cast<uint16_t>(iar), pp);
     fmt::print("patch armed at IAR {:04X} ({})\n", iar, kind);
@@ -701,9 +687,9 @@ void MonitorCli::addressMap(const std::vector<std::string>& a)
     for (std::size_t i = 2; i < a.size(); ++i) {
         if (equalsIgnoreCase(a[i], "read")) forWrite = false;
         else if (equalsIgnoreCase(a[i], "write")) forWrite = true;
-        else displacement = parseHex32(a[i]);
+        else displacement = hexArgument(a[i], "addrmap displacement");
     }
-    if (displacement < 0 || displacement > 0xFFFF) {
+    if (displacement > 0xFFFF) {
         fmt::print("addrmap: displacement must be 0000-FFFF\n");
         return;
     }

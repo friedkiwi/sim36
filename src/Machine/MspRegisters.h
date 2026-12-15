@@ -25,6 +25,12 @@ public:
     // off forces 5 on; bit 6 on with 7 off forces 5 off.
     void loadPsr(uint8_t value);
 
+    // The value loadPsr would make of `value`, and which of the rules above
+    // changed it (nullptr when `value` loads as it is).  `set psr` reports
+    // the rule rather than silently echo a value the PSR does not hold.
+    static uint8_t normalisedPsr(uint8_t value);
+    static const char* psrLoadRule(uint8_t value);
+
     // Load the PSR from the control processor's WMPR instruction: only WMPR
     // bits 5 and 7 participate.
     void loadPsrFromWmpr(uint8_t wmpr);

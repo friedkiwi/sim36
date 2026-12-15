@@ -16,6 +16,7 @@
 #include "Devices/VirtualFixedDisk.h"
 #include "Devices/WorkStationIob.h"
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
@@ -41,22 +42,7 @@ using storage::Ebcdic;
 
 namespace {
 
-// Convert.ToInt32(s, 16): optional 0x prefix, hex digits only.
-int hex32(const std::string& s)
-{
-    std::string h = s;
-    if (h.size() >= 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h = h.substr(2);
-    if (h.empty()) throw MonitorError("Could not find any recognizable digits.");
-    for (char c : h)
-        if (!std::isxdigit(static_cast<unsigned char>(c)))
-            throw MonitorError("Could not find any recognizable digits.");
-    if (h.size() > 8) throw MonitorError("Value was either too large or too small for an Int32.");
-    unsigned long v = std::strtoul(h.c_str(), nullptr, 16);
-    if (v > 0x7FFFFFFFUL) throw MonitorError("Value was either too large or too small for an Int32.");
-    return static_cast<int>(v);
-}
-
-// byte.Parse(s, NumberStyles.HexNumber): hex digits only, no prefix.
+// A hexadecimal byte: one or two hex digits, no prefix.
 bool tryHexByte(const std::string& s, uint8_t& out)
 {
     if (s.empty() || s.size() > 2) return false;
@@ -655,7 +641,7 @@ void MonitorCli::workstationFormat(const std::vector<std::string>& a)
 
     const int sector = a.size() > 2 ? decimal(a[2]) : 80800;
     const int count = a.size() > 3 ? decimal(a[3]) : 4;
-    const int bodyOff = a.size() > 4 ? hex32(a[4]) : 0xC0;
+    const int bodyOff = a.size() > 4 ? hexArgument(a[4], "body offset") : 0xC0;
     // Optional trailing token `fields` opts in to a best-effort input-field
     // reconstruction from the compiled field-control table.  It is OFF by
     // default because a faithful field render needs the $SFGR-time field
@@ -759,8 +745,8 @@ void MonitorCli::wsPresent(const std::vector<std::string>& a)
 {
     if (a.size() < 2) { fmt::print("wspresent <task-addr> [unit-block-addr]\n"); return; }
     auto& csp = m_.nativeControlStorage();
-    const int tb = hex32(a[1]);
-    const int ublk = a.size() > 2 ? hex32(a[2]) : 0;
+    const int tb = hexArgument(a[1], "task block address");
+    const int ublk = a.size() > 2 ? hexArgument(a[2], "unit block address") : 0;
     const bool ok = csp.postDevicePresent(tb, ublk, "wspresent");
     fmt::print("{}\n", ok ? "posted; run/step to see if it wakes" : "post failed");
 }
@@ -1002,9 +988,9 @@ void MonitorCli::wsPost(const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("wspost <task-block-hex> <event-type-hex> [unit-block-hex]\n"); return; }
     auto& csp = m_.nativeControlStorage();
-    const int tb = hex32(a[1]);
-    const auto ev = static_cast<uint16_t>(hex32(a[2]));
-    const int ublk = a.size() > 3 ? hex32(a[3]) : 0;
+    const int tb = hexArgument(a[1], "task block address");
+    const auto ev = static_cast<uint16_t>(hexArgument(a[2], "event type", 0xFFFF));
+    const int ublk = a.size() > 3 ? hexArgument(a[3], "unit block address") : 0;
     const bool ok = csp.postTypedEventToTask(tb, ev, ublk, "wspost");
     fmt::print("{}\n", ok ? "posted; run/step to see" : "post failed");
 }
@@ -1013,7 +999,7 @@ void MonitorCli::wsPresentWs(const std::vector<std::string>& a)
 {
     if (a.size() < 2) { fmt::print("wspresentws <unit-block-addr>\n"); return; }
     auto& csp = m_.nativeControlStorage();
-    const int ublk = hex32(a[1]);
+    const int ublk = hexArgument(a[1], "unit block address");
     const bool ok = csp.postWorkStationPresent(ublk, "wspresentws");
     fmt::print("{}\n", ok ? "posted work-station-present to #CPTC; run/step to see" : "post failed");
 }
@@ -1025,9 +1011,9 @@ void MonitorCli::postRk(const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("postrk <task-id-hex> <routing-key-hex> [unit-block-hex]\n"); return; }
     auto& csp = m_.nativeControlStorage();
-    const int tid = hex32(a[1]);
-    const int key = hex32(a[2]);
-    const int ublk = a.size() > 3 ? hex32(a[3]) : 0;
+    const int tid = hexArgument(a[1], "task id");
+    const int key = hexArgument(a[2], "routing key");
+    const int ublk = a.size() > 3 ? hexArgument(a[3], "unit block address") : 0;
     const bool ok = csp.postRouterElement(tid, key, ublk, "postrk");
     fmt::print("{}\n", ok ? "posted router element; run/step to see routing" : "post failed");
 }
@@ -1041,11 +1027,11 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
     if (a.size() > 1 && (equalsIgnoreCase(a[1], "syslog") || equalsIgnoreCase(a[1], "console"))) {
         // Defaults are one grounded call site, not a work-station guess:
         // message 8607, line-CB +410/+408 state 00/03, and tags 8B/40.
-        const auto messageId = static_cast<uint16_t>(a.size() > 2 ? hex32(a[2]) : 0x8607);
-        const auto line410 = static_cast<uint8_t>(a.size() > 3 ? hex32(a[3]) : 0);
-        const auto line408 = static_cast<uint8_t>(a.size() > 4 ? hex32(a[4]) : 3);
-        const auto tag0 = static_cast<uint8_t>(a.size() > 5 ? hex32(a[5]) : 0x8B);
-        const auto tag1 = static_cast<uint8_t>(a.size() > 6 ? hex32(a[6]) : 0x40);
+        const auto messageId = static_cast<uint16_t>(a.size() > 2 ? hexArgument(a[2], "message id", 0xFFFF) : 0x8607);
+        const auto line410 = static_cast<uint8_t>(a.size() > 3 ? hexArgument(a[3], "line 410", 0xFF) : 0);
+        const auto line408 = static_cast<uint8_t>(a.size() > 4 ? hexArgument(a[4], "line 408", 0xFF) : 3);
+        const auto tag0 = static_cast<uint8_t>(a.size() > 5 ? hexArgument(a[5], "tag 0", 0xFF) : 0x8B);
+        const auto tag1 = static_cast<uint8_t>(a.size() > 6 ? hexArgument(a[6], "tag 1", 0xFF) : 0x40);
         int request = 0, consoleCf = 0;
         const bool consoleOk = csp.postNativeS36ConsoleCall(messageId, line410, line408, tag0, tag1, "callssp syslog",
                                                             request, consoleCf);
@@ -1057,7 +1043,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
         return;
     }
     const std::string program = a.size() > 1 ? upper(a[1]) : "#CLSG";
-    const int requestAddress = a.size() > 2 ? hex32(a[2]) : 0;
+    const int requestAddress = a.size() > 2 ? hexArgument(a[2], "request address") : 0;
     int cf = 0;
     const bool ok = csp.postNativeSspCall(program, requestAddress, "callssp", cf);
     if (ok) fmt::print("posted native SSP call '{}' as CF {:06X}; run/step to trace #MSSC -> #CPSC\n", program, cf);
@@ -1067,7 +1053,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
 void MonitorCli::signOnStatement(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    const int tub = a.size() > 1 ? hex32(a[1]) : 0;
+    const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleSignOnStatement(tub, "signonstmt");
     fmt::print("{}\n", ok ? "posted sign-on statement; run to see #CPSC -> #CPSI -> #CPRT" : "post failed");
 }
@@ -1075,7 +1061,7 @@ void MonitorCli::signOnStatement(const std::vector<std::string>& a)
 void MonitorCli::signOnCommand(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    const int tub = a.size() > 1 ? hex32(a[1]) : 0;
+    const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleCommandStatement(tub, "signoncmd");
     fmt::print("{}\n", ok ? "posted console-command statement (code 0x1B); run to see #CPSC -> #CPSI -> #CCJS (the 0x1504 arm segment)"
                           : "post failed");
@@ -1084,7 +1070,7 @@ void MonitorCli::signOnCommand(const std::vector<std::string>& a)
 void MonitorCli::signOnRequest(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    const int tub = a.size() > 1 ? hex32(a[1]) : 0;
+    const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleSignOnRequest(tub, "signonreq");
     fmt::print("{}\n", ok ? "COUNTERFACTUAL short-route state stamped; signonstmt then run to see #CPRT -> #CPTS" : "stamp failed");
 }
@@ -1092,7 +1078,7 @@ void MonitorCli::signOnRequest(const std::vector<std::string>& a)
 void MonitorCli::wsAttach(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    const int tub = a.size() > 1 ? hex32(a[1]) : 0;
+    const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleDeviceAttach(tub, "wsattach");
     fmt::print("{}\n", ok ? "modelled console device attach (TUB+0x79 bit 0x20); run to see #SVAT -> #ICDB"
                           : "attach model failed - no published console TUB");
@@ -1106,10 +1092,10 @@ void MonitorCli::msscMsg(const std::vector<std::string>& a)
         fmt::print("usage: msscmsg <taskblock-hex> <type-hex> [p1-hex] [p2-hex]  (#MSSC types: 14/15/18/19/1A/101; get the task from `whereis`)\n");
         return;
     }
-    const int tb = hex32(a[1]);
-    const int type = hex32(a[2]);
-    const int p1 = a.size() > 3 ? hex32(a[3]) : 0;
-    const int p2 = a.size() > 4 ? hex32(a[4]) : 0;
+    const int tb = hexArgument(a[1], "task block address");
+    const int type = hexArgument(a[2], "message type");
+    const int p1 = a.size() > 3 ? hexArgument(a[3], "parameter 1") : 0;
+    const int p2 = a.size() > 4 ? hexArgument(a[4], "parameter 2") : 0;
     const bool ok = csp.postConsoleMessage(tb, type, p1, p2, "msscmsg");
     if (ok)
         fmt::print("injected console message type {:X} (p1 {:X}, p2 {:X}) to task {:04X}; run to see #MSSC dispatch\n", type, p1, p2, tb);
@@ -1120,7 +1106,7 @@ void MonitorCli::msscMsg(const std::vector<std::string>& a)
 void MonitorCli::conDbElem(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    const int tub = a.size() > 1 ? hex32(a[1]) : 0;
+    const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleDbElement(tub, "condbelem");
     fmt::print("{}\n", ok ? "EXPERIMENTAL: appended a synthetic console-DB element to queue 50; run to see #ICDB@0x1047 find it"
                           : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle)");
@@ -1136,21 +1122,21 @@ void MonitorCli::signonExp(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const std::string sub = a.size() > 1 ? toLower(a[1]) : "on";
     if (sub == "jcb") {
-        const int tub = a.size() > 2 ? hex32(a[2]) : 0;
+        const int tub = a.size() > 2 ? hexArgument(a[2], "terminal unit block address") : 0;
         const bool ok = csp.synthesizeJcb(tub, "signonexp jcb");
         fmt::print("{}\n", ok ? "EXPERIMENTAL - synthesized #CPON-style JCB and linked it at the console TUB (UNFAITHFUL; run `signonexp on` then start/run to drive #CLSS -> class-init chain)"
                               : "JCB synthesis failed - no published console TUB, or heap exhausted (see trace)");
         return;
     }
     if (sub == "wake") {
-        const int tid = a.size() > 2 ? hex32(a[2]) : 0x0003;
+        const int tid = a.size() > 2 ? hexArgument(a[2], "task id") : 0x0003;
         const bool okw = csp.wakeJobTaskSelfEvent(tid, "signonexp wake");
         fmt::print("{}\n", okw ? "EXPERIMENTAL - woke job task on its own saved-XR1 event; run to see the #CI* console-init chain advance (UNFAITHFUL poster; no $SFGR - re-parks)"
                                : "job-task wake not posted - task not in an event wait, or not found (see trace)");
         return;
     }
     if (sub == "oc") {
-        const int key = a.size() > 2 ? hex32(a[2]) : 0x0002;
+        const int key = a.size() > 2 ? hexArgument(a[2], "routing key") : 0x0002;
         const int oc = csp.installMessageSessionOc(key, "signonexp oc");
         if (oc != 0)
             fmt::print("EXPERIMENTAL - installed OC block at {:06X} keyed {:04X} on QH53 (#CPSC SVC 1B will FIND it; FOUND branch tears down w/o $SFGR)\n", oc, key);
@@ -1171,7 +1157,7 @@ void MonitorCli::signonExp(const std::vector<std::string>& a)
             fmt::print("usage: signonexp cptc2b <task-block-hex> [station-id]\n");
             return;
         }
-        const int tb2 = hex32(a[2]);
+        const int tb2 = hexArgument(a[2], "task block address");
         const std::string stationId = a.size() > 3 ? a[3] : "console";
         VirtualWorkstation* station = findStation(stationId);
         if (station == nullptr) return;
@@ -1262,7 +1248,7 @@ void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string
         fmt::print("record type must be message-session or physical\n");
         return;
     }
-    const int key = message && a.size() > 4 ? hex32(a[4]) : message ? 0x0002 : 0;
+    const int key = message && a.size() > 4 ? hexArgument(a[4], "routing key") : message ? 0x0002 : 0;
     if (key < 0 || key > 0xFFFF) throw MonitorError("key must fit in 16 bits (Parameter 'key')");
 
     constexpr int tableSector = 8234;
@@ -1481,7 +1467,7 @@ void MonitorCli::cptcState(const std::vector<std::string>& a)
         return;
     }
     auto& st = m_.state;
-    const int want = hex32(a[1]);
+    const int want = hexArgument(a[1], "task id or address");
     std::vector<int> matches;
     int at = st.readAddr24(GuestLowStorage::queueHeader(39));
     for (int guard = 0; at != 0 && guard++ < 4096 && std::find(matches.begin(), matches.end(), at) == matches.end();) {

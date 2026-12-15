@@ -10,6 +10,7 @@
 #include "Devices/IoBlock.h"
 #include "Devices/UnitBlock.h"
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/ControlStorage/ActionControlElementQueue.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
@@ -35,36 +36,6 @@ const char* dispatchClassName(processors::controlstorage::DispatchClass c)
     return "?";
 }
 
-// Convert.ToInt32(s, 16) / Convert.ToByte(s, 16) as the reference parses
-// hex arguments: optional 0x prefix, hex digits only.
-int parseHexArg(const std::string& s, int maxDigits)
-{
-    std::string h = s;
-    if (h.size() >= 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h = h.substr(2);
-    if (h.empty()) throw MonitorError("Could not find any recognizable digits.");
-    for (char c : h)
-        if (!std::isxdigit(static_cast<unsigned char>(c))) throw MonitorError("Could not find any recognizable digits.");
-    if (static_cast<int>(h.size()) > maxDigits)
-        throw MonitorError(maxDigits == 2 ? "Value was either too large or too small for an unsigned byte."
-                                          : "Value was either too large or too small for an Int32.");
-    unsigned long v = std::strtoul(h.c_str(), nullptr, 16);
-    if (maxDigits == 8 && v > 0x7FFFFFFFUL) throw MonitorError("Value was either too large or too small for an Int32.");
-    return static_cast<int>(v);
-}
-
-int parseInt(const std::string& s)
-{
-    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
-    std::size_t i = 0;
-    if (s[0] == '-' || s[0] == '+') i = 1;
-    if (i >= s.size()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
-    for (std::size_t k = i; k < s.size(); k++)
-        if (!std::isdigit(static_cast<unsigned char>(s[k]))) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
-    long long v = std::strtoll(s.c_str(), nullptr, 10);
-    if (v > 0x7FFFFFFFLL || v < -0x80000000LL) throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", s));
-    return static_cast<int>(v);
-}
-
 struct Score {
     int pass = 0, fail = 0;
 };
@@ -85,8 +56,9 @@ void MonitorCli::diskRead(const std::vector<std::string>& a)
 {
     constexpr int kDiskReadBuffer = 0x20000;
     if (a.size() < 2) { fmt::print("diskread <sector> [count]\n"); return; }
-    int sector = parseInt(a[1]);
-    int count = a.size() > 2 ? parseInt(a[2]) : 1;
+    // The IOB holds 24-bit fields: a 1-based sector and a count less one.
+    int sector = intArgument(a[1], "sector", 0, 0xFFFFFE);
+    int count = a.size() > 2 ? intArgument(a[2], "sector count", 1, 0x1000000) : 1;
 
     constexpr int iob = 0x0600;
     auto& st = m_.state;
@@ -152,7 +124,7 @@ void MonitorCli::showAce(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     if (a.size() > 2 && equalsIgnoreCase(a[1], "queue")) {
-        int h = parseHexArg(a[2], 2);
+        int h = hexArgument(a[2], "queue header", 0xFF);
         std::vector<int> els = csp.aces().elements(static_cast<uint8_t>(h));
         fmt::print("queue header {:02X} at guest {:04X}: {} element(s)\n", h, ActionControlElementQueue::headerAddress(h),
                    els.size());
@@ -160,13 +132,13 @@ void MonitorCli::showAce(const std::vector<std::string>& a)
         return;
     }
     if (a.size() < 2) { fmt::print("ace <hexaddr> | ace queue <hex header>\n"); return; }
-    csp.aces().dump(stdout, parseHexArg(a[1], 8));
+    csp.aces().dump(stdout, hexArgument(a[1], "ACE address"));
 }
 
 void MonitorCli::showIob(const std::vector<std::string>& a)
 {
     if (a.size() < 2) { fmt::print("iob <hexaddr>\n"); return; }
-    fmt::print("{}", devices::IoBlock::dump(m_.state, parseHexArg(a[1], 8)));
+    fmt::print("{}", devices::IoBlock::dump(m_.state, hexArgument(a[1], "IOB address")));
 }
 
 // Read-only terminal-unit-block diagnostic.  The address is a guest address

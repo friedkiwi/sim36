@@ -2,7 +2,7 @@
 
 namespace sim36::machine {
 
-void MspRegisters::loadPsr(uint8_t value)
+uint8_t MspRegisters::normalisedPsr(uint8_t value)
 {
     uint8_t v = value;
     if ((v & 0x01) != 0)            // bit 7 on -> 5 and 6 forced off
@@ -11,8 +11,18 @@ void MspRegisters::loadPsr(uint8_t value)
         v |= 0x04;
     else                            // bit 6 on, 7 off -> bit 5 off
         v &= 0xFB;
-    psr_ = v;
+    return v;
 }
+
+const char* MspRegisters::psrLoadRule(uint8_t value)
+{
+    if (normalisedPsr(value) == value) return nullptr;
+    if ((value & 0x01) != 0) return "bit 7 (equal) on forces bits 5 (high) and 6 (low) off";
+    if ((value & 0x02) == 0) return "bits 6 (low) and 7 (equal) off force bit 5 (high) on";
+    return "bit 6 (low) on with bit 7 off forces bit 5 (high) off";
+}
+
+void MspRegisters::loadPsr(uint8_t value) { psr_ = normalisedPsr(value); }
 
 void MspRegisters::loadPsrFromWmpr(uint8_t wmpr)
 {

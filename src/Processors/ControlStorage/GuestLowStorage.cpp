@@ -219,8 +219,9 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // Only three bytes of the end are stored.  Refuse silent wrap at the
     // representable boundary; ordinary images are much smaller than this.
     if (volumeSectors < 0 || volumeSectors >= 0xFFFFFF) {
-        error = fmt::format("fixed-disk exclusive end must fit in 24 bits\nParameter name: volumeSectors\n"
-                            "Actual value was {}.", volumeSectors);
+        error = fmt::format("a fixed-disk volume of {} sectors is too large: low storage holds its exclusive end in "
+                            "24 bits, so the volume must have 0 to {} sectors",
+                            volumeSectors, 0xFFFFFE);
         return false;
     }
     int fixedDiskExclusiveEnd = volumeSectors + 1;

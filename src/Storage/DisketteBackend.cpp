@@ -299,7 +299,8 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
     }
     int size = geometry_.trackSectorBytes(cylinder, head);
     if (count > size) {
-        why = "a record cannot be longer than the sector that holds it\nParameter name: count";
+        why = fmt::format("record length {} is longer than the {}-byte sector that holds it (cylinder {}, head {})",
+                          count, size, cylinder, head);
         return false;
     }
     std::vector<uint8_t> sector;

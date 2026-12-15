@@ -322,6 +322,20 @@ void CommandRegistry::printHelp()
         }
         fmt::print("\n");
     }
+    printLexerRules();
+}
+
+void CommandRegistry::printLexerRules()
+{
+    fmt::print(
+        "command line:\n"
+        "  # at the start of a line, or ; anywhere outside quotes, starts a comment.\n"
+        "  'single' or \"double\" quotes group words with spaces; '' is an empty argument.\n"
+        "  Outside quotes a backslash escapes only \\ ' \" ; or a space; before any\n"
+        "  other character it is kept, so C:\\Users\\op\\a.snap needs no quoting.\n"
+        "  Inside double quotes a backslash escapes only \\ and \"; inside single\n"
+        "  quotes nothing is special: quote UNC paths as '\\\\server\\share\\a.img'.\n"
+        "\n");
 }
 
 bool CommandRegistry::isHostControl(const std::vector<std::string>& a)

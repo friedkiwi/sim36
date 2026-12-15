@@ -121,6 +121,7 @@ add_library(sim36core STATIC
     src/Monitor/PanicDump.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
+    src/Monitor/NumberArgument.cpp
     src/Monitor/WorkStationCommands.cpp
     src/Monitor/MonitorCliLive.cpp
     src/Monitor/SelfTest.cpp
@@ -198,6 +199,7 @@ add_executable(sim36_tests
     tests/EbcdicTests.cpp
     tests/FixedDiskTests.cpp
     tests/MachineStateTests.cpp
+    tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
     tests/StationBackendTests.cpp
