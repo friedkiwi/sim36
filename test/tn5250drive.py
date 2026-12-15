@@ -902,13 +902,21 @@ class Session(object):
         return bytes(out)
 
     def _restore_screen(self, body):
-        """Apply the opaque image previously returned by this terminal."""
+        """Apply a Restore Screen record.
+
+        An image this terminal returned is restored from the retained model.
+        An image the host produced itself (the system console answers Save
+        Screen from its own display, so its mirror client is never asked) is
+        an ordinary data stream after the leading ESC 12, and is applied as
+        lib5250 applies any restore body.
+        """
         if self._saved_screen is not None:
             self.screen = copy.deepcopy(self._saved_screen)
             self.trace.append("[%s] restored saved terminal screen" % self.name)
         else:
-            self.trace.append("[%s] Restore Screen arrived without a saved image"
-                              % self.name)
+            Parser(self.screen, self.trace).apply(body[2:])
+            self.trace.append("[%s] applied a host-built Restore Screen image (%d bytes)"
+                              % (self.name, len(body)))
 
     def _record(self, record):
         if not record:
