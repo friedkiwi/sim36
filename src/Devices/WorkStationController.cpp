@@ -71,6 +71,13 @@ void WorkStationSlot::activateAtIpl(bool acquiredHri)
     transferRendererBound_ = false;
 }
 
+bool WorkStationSlot::acquirePrinterHri()
+{
+    if (!isPrinter || nativeActive_ || configured_) return false;
+    nativeActive_ = true;
+    return true;
+}
+
 void WorkStationSlot::restoreNativeState(bool nativeActive, bool configured, bool internalRenderer, bool transferRenderer)
 {
     nativeActive_ = nativeActive;

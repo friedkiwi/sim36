@@ -129,6 +129,14 @@ void DeviceSet::activateIplWorkStations()
     }
 }
 
+void DeviceSet::acquireAttachedPrinters()
+{
+    for (WorkStationSlot* slot : workStations_.slots())
+        if (slot->isPrinter && slot->backendAttached() && slot->acquirePrinterHri())
+            trace_.ws("  printer {}.{} (unit {:02X}) came into session after the IPL station walk; present for rdcnf",
+                      slot->port, slot->address, slot->unitAddress());
+}
+
 DeviceSet::PendingCheckpoint DeviceSet::capturePendingCheckpoint() const
 {
     PendingCheckpoint s;
@@ -1572,6 +1580,7 @@ bool DeviceSet::readCurrentConfiguration(int iob)
 
     trace_.ws("  Read Current Configuration into {:06X}, {} byte(s) = room for {} record(s)", bufferField, length, capacity);
     std::vector<uint8_t> output(static_cast<std::size_t>(outputLength), 0);
+    acquireAttachedPrinters();
     int written = workStations_.readCurrentConfiguration(output, length, autoConfigEnabled);
     writeCaptured(destination, 0, output.data(), 0, written);
     trace_.ws("  {} byte(s) written, list terminated with FF", written);

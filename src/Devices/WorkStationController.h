@@ -115,6 +115,12 @@ public:
     // without manufacturing a native active object, which is command 81's
     // job alone.
     void activateAtIpl(bool acquiredHri);
+    // A printer that came into session after the IPL walked the station
+    // list but before anything configured it: its native active object now
+    // exists, exactly as if it had been present at the walk.  False, and
+    // nothing changed, for a display, an already-active slot or a slot SSP
+    // has configured.
+    bool acquirePrinterHri();
     void restoreNativeState(bool nativeActive, bool configured, bool internalRenderer, bool transferRenderer);
     std::string toString() const;
 

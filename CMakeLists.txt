@@ -255,7 +255,7 @@ set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient
     relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex
     station_power_cycle machine_lifecycle multi_session_signon ipl_main_session ipl_unattended_main_session
     ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer history_regression
-    catalog_regression cnfigssp_print_regression compress_condense_regression)
+    catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression compress_condense_regression)
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
 else()
@@ -278,7 +278,7 @@ if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_STATION_PORT_GATES printer_seam station_multiplex station_power_cycle machine_lifecycle
         multi_session_signon ipl_main_session ipl_unattended_main_session ipl_printer_rebuild
         list_all_regression history_regression catalog_regression cnfigssp_print_regression
-        compress_condense_regression)
+        cnfigssp_tn5250_printer_regression compress_condense_regression)
 endif()
 set_tests_properties(${SIM36_STATION_PORT_GATES} PROPERTIES RESOURCE_LOCK sim36_station_ports)
 if(Python3_Interpreter_FOUND)
