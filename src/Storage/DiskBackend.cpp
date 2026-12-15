@@ -177,8 +177,9 @@ DiskBackend::DiskBackend(const std::string& path, VolumeMode mode)
             if (exclusive)
                 throw std::runtime_error(fmt::format(
                     "{} is already attached by another emulator ({}). Two emulators writing one image "
-                    "corrupt each other's runs. Use a private copy, or attach it `overlay` to accept "
-                    "writes in memory without touching the file.", path, why));
+                    "corrupt each other's runs. Use a private copy; if the other emulator only reads it, "
+                    "attach this one `overlay` to keep its writes in memory without touching the file.",
+                    path, why));
             throw std::runtime_error(fmt::format(
                 "{} is attached read-write by another emulator ({}). Detach it there, or use a "
                 "private copy.", path, why));
