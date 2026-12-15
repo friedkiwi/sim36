@@ -557,6 +557,32 @@ TEST_CASE("a SIMH record with the error flag reaches the guest as a data check o
     CHECK(at.beginningOfTape);
 }
 
+// The data-check tail is not recovered (see NuTaIob::kMicDataCheck): pin the
+// literal halfwords the guest sees today, so a change to them is deliberate.
+TEST_CASE("a tape data check posts completion 44, MIC 000A at iob+1E and leaves iob+1C alone")
+{
+    TapFile file;
+    std::vector<uint8_t> image;
+    simhRecord(image, {0x11, 0x22}, true, 0x80000000U);
+    le32(image, 0);
+    file.write(image);
+    std::string reason;
+    auto medium = storage::SimhTapeBackend::open(file.path.string(), true, reason);
+    REQUIRE_MESSAGE(medium != nullptr, reason);
+
+    TapeDrive flagged;
+    flagged.tape.load(std::move(medium));
+    CHECK(flagged.issue(devices::NuTaIob::kCommandReadData, 0, 0x100) == 0x44);
+    CHECK(flagged.mic() == 0x000A);
+    CHECK(flagged.state.readHalf(TapeDrive::kIob + devices::NuTaIob::kOffMicSource) == 0x0000);
+
+    TapeDrive host;
+    host.tape.load(std::make_unique<FailingTape>());
+    CHECK(host.issue(devices::NuTaIob::kCommandReadData, 0, 0x100) == 0x44);
+    CHECK(host.mic() == 0x000A);
+    CHECK(host.state.readHalf(TapeDrive::kIob + devices::NuTaIob::kOffMicSource) == 0x0000);
+}
+
 TEST_CASE("AWSTAPE images are chosen by name, written and read")
 {
     TapFile file(".aws");
