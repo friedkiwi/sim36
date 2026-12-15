@@ -104,6 +104,7 @@ private:
     int buildProgramBlock(int sector, int sectors, uint8_t attribute, const std::string& call);
     bool makeProgramBlockReady(int pb, const std::string& call);
     void invalidateSystemTransientOwner(const std::string& call);
+    bool reacquireSystemTransient(int rb, const std::string& call, const std::string& why);
     void invalidateSystemTransientForWrite(int at, int bytes, const std::string& call);
     bool alreadyResident(int at, const std::vector<uint8_t>& image);
     int requestBlockUnits(int pb, int callerRb);

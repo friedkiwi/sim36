@@ -333,6 +333,17 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
     // task's registers are REPOINTED, never rebuilt.
     selectTranslationFile(rb, call);
 
+    // The incoming task may have been suspended inside a system transient
+    // that another task has since overwritten; it must resume in its own
+    // module, not in whatever now occupies the area.
+    if (!reacquireSystemTransient(rb, call, fmt::format("dispatched task {:04X}'s", next))) {
+        if (msp_ != nullptr)
+            msp_->halt(fmt::format("{}: task block {:04X} cannot resume - its system transient program block {:04X} could "
+                                   "not be reloaded into the transient area",
+                                   call, next, m_.readAddr24(rb + RequestBlock::kOffProgramBlock)));
+        return false;
+    }
+
     if (switchLiveRegisters) restoreRegisters(rb);
 
     uint8_t state = m_.readByte(next + TaskBlock::kOffState);

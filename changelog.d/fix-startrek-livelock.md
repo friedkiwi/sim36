@@ -1,0 +1,2 @@
+### Fixes
+- A task that was suspended inside a system transient (a module run in place at real address 1000) and was then dispatched again, after another task had loaded a different transient over it, resumed in the other module's code. Under host load this intermittently sent a high-priority job task through the wrong module into an endless chain walk, so a workstation program such as STARTREK stopped responding to input. The suspended task's own module is now reloaded into the transient area before it resumes, as already happened when a caller is returned to.

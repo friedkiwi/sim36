@@ -873,13 +873,7 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
     selectTranslationFile(prev, "SVC 11");
 
     int pb = m_.readAddr24(prev + RequestBlock::kOffProgramBlock);
-    if (pb != 0 && (ProgramBlock::attribute(m_, pb) & kAttributeNeedsTransientArea) != 0 &&
-        currentTransientProgramBlock_ != pb) {
-        trace_.csp("SVC 11: caller PB {:04X} needs the system transient but current owner is {:04X}; reacquiring before "
-                   "resume",
-                   pb, currentTransientProgramBlock_);
-        if (!makeProgramBlockReady(pb, "SVC 11 transient reacquire")) return false;
-    }
+    if (!reacquireSystemTransient(prev, "SVC 11", "caller")) return false;
     uint8_t stale = m_.readByte(prev + RequestBlock::kOffAtrStale);
     bool ready = pb != 0 && ProgramBlock::pageCount(m_, pb) == ProgramBlock::pagesReady(m_, pb);
     if (pb != 0) {
@@ -1550,6 +1544,25 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
     trace_.csp("{}: header {} -> load page {} (guest {:04X}), {} page(s)", call, hdr.toString(), hdr.loadPage, at,
                ProgramBlock::pageCount(m_, pb));
     return true;
+}
+
+// A request block about to run again - a caller returned to, or a task
+// dispatched - whose program lives in the system transient area must find
+// its own module there.  Another task may have loaded a different transient
+// over it while this one was suspended; the displaced owner's pages-ready
+// count was cleared for exactly this reason.  Resuming without the reload
+// executes the other module's bytes at this task's instruction address.
+// The module is read back from disk, so anything it had stored inside its
+// own image is not preserved: the same policy the transfer path applies.
+bool As36ControlStorageProcessor::reacquireSystemTransient(int rb, const std::string& call, const std::string& why)
+{
+    int pb = rb == 0 ? 0 : m_.readAddr24(rb + RequestBlock::kOffProgramBlock);
+    if (pb == 0 || (ProgramBlock::attribute(m_, pb) & kAttributeNeedsTransientArea) == 0 ||
+        currentTransientProgramBlock_ == pb)
+        return true;
+    trace_.csp("{}: {} PB {:04X} needs the system transient but current owner is {:04X}; reacquiring before resume",
+               call, why, pb, currentTransientProgramBlock_);
+    return makeProgramBlockReady(pb, call + " transient reacquire");
 }
 
 // Invalidate the block displaced from real system-transient storage.  It
