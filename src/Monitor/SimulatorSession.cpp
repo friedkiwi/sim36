@@ -21,6 +21,7 @@
 #include "Monitor/ConfigurationRenderer.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/FileNotFoundError.h"
+#include "Storage/TapeBackendFactory.h"
 #include "Storage/Vtoc.h"
 
 namespace sim36::monitor {
@@ -988,9 +989,17 @@ void SimulatorSession::media(const Args& a)
     if (target == "tape0") {
         if (!definition_.tape) definition_.tape = std::make_unique<TapeConfig>();
         if (attach) {
-            need(a, 3, "attach tape0 <path> [ro|rw]");
+            need(a, 3, "attach tape0 <path> [ro|rw|new]");
             std::string path = resolvePath(a[2]);
-            if (a.size() > 3) definition_.tape->readOnly = parseMode(a[3]);
+            if (a.size() > 3 && eq(a[3], "new")) {
+                // `new` asks for a blank writable tape when the path does
+                // not exist yet; without it a missing path is refused.
+                std::string why;
+                if (!storage::openTapeBackend(path, false, why, true)) throw MonitorError(why);
+                definition_.tape->readOnly = false;
+            } else if (a.size() > 3) {
+                definition_.tape->readOnly = parseMode(a[3]);
+            }
             definition_.tape->path = path;
             if (machine_) {
                 if (definition_.tape->readOnly) monitor_->executeTokens({"tape", "load", path, "ro"});

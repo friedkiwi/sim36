@@ -373,6 +373,9 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         for (auto& p : machine->printers())
             if (p->attached())
                 throw std::runtime_error("snapshot save cannot capture a live TN5250 printer transport; detach it first");
+        // The archive copies the tape medium from disk: what the guest wrote
+        // must be there first.
+        machine->devices().tape.sync();
     }
 
     fs::path full = fs::absolute(path);

@@ -80,6 +80,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         std::string why;
         auto t = storage::openTapeBackend(cfg.tape->path, cfg.tape->readOnly, why);
         if (!t) throw configuration::ConfigError(cfg.tape->path, 0, "cannot be used as a tape: " + why);
+        if (!t->mountNote().empty()) fmt::print("tape0: {}\n", t->mountNote());
         devices_->tape.load(std::move(t));
     }
 

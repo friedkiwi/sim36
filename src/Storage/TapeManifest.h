@@ -47,6 +47,10 @@ struct TapeFileEntry {
     std::string recordFormat = "U";  // F/V/U, informational
     int recordLength = 0;            // informational
     nlohmann::ordered_json labels = nlohmann::ordered_json::object();
+    // A tape mark follows this file's last block.  Only the last file of a
+    // tape may be open (written with no closing mark); the manifest records
+    // that as "closed": false so the tape round-trips exactly.
+    bool closed = true;
 
     // The byte length of every block in this file, in order.
     std::vector<int> resolveBlockLengths() const;

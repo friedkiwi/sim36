@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,14 @@
 namespace sim36::storage {
 
 class TapeManifest;
+
+// A host I/O failure under a tape operation: the medium could not be read
+// or written.  The device model answers the guest with a device error
+// rather than letting it stop the run.
+class TapeIoError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // The result of one tape operation: the drive's answer, at the level a
 // SCSI tape target answers it.  Intentionally not the System/36 IOB
@@ -95,6 +104,9 @@ public:
     // The VOL1 volume serial, or empty when the cartridge carries no
     // standard volume label.
     virtual std::string volumeId() const = 0;
+    // Why a volume asked for writable was mounted read-only (the host
+    // refused writes), or empty.
+    virtual std::string mountNote() const { return std::string(); }
 
     // SCSI LOAD: spin up the present cartridge and position it at load point.
     virtual void load() = 0;
@@ -129,6 +141,9 @@ public:
     virtual TapeResult spaceFiles(int count, int& spaced) = 0;
     // SCSI READ POSITION: the current head position.
     virtual TapePosition readPosition() const = 0;
+    // Persist every write made so far to the host medium.  Throws
+    // TapeIoError when the host refuses.
+    virtual void sync() = 0;
 };
 
 // Reconstruct an exact saved position using only portable tape primitives.

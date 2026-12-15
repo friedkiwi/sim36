@@ -1,6 +1,7 @@
 #include "Devices/VirtualTape.h"
 
 #include <algorithm>
+#include <system_error>
 
 #include <fmt/format.h>
 
@@ -52,6 +53,11 @@ bool VirtualTape::unload()
     return true;
 }
 
+void VirtualTape::sync()
+{
+    if (medium_) medium_->sync();
+}
+
 bool VirtualTape::execute(int iob, uint8_t qByte)
 {
     int command = m_.readByte(iob + NuTaIob::kOffCommand);
@@ -90,6 +96,17 @@ bool VirtualTape::execute(int iob, uint8_t qByte)
         return false;
     }
 
+    try {
+        return dispatch(iob, command, modifier, length, bufferField);
+    } catch (const storage::TapeIoError& e) {
+        return hostFault(iob, e.what());
+    } catch (const std::system_error& e) {
+        return hostFault(iob, e.what());
+    }
+}
+
+bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int bufferField)
+{
     switch (command) {
         case NuTaIob::kCommandActivate: return activate(iob, modifier);
         case NuTaIob::kCommandSetSession: return setSession(iob, modifier);
@@ -212,6 +229,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
             TapeResult r = medium_->readBlock(block);
             if (r == TapeResult::TapeMark) break;
             if (r == TapeResult::NotReady) return notReady(iob);
+            if (r == TapeResult::RecordError) return dataCheck(iob, "command 13/00 reload");
             if (r != TapeResult::Ok || block.empty()) {
                 trace_.diskIo("  command 13/00 reload stopped after {} byte(s): {} / {} byte block",
                               total, storage::tapeResultName(r), block.size());
@@ -263,6 +281,8 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
     reloadDataRead_ = false;
     std::vector<uint8_t> label;
     TapeResult r = medium_->readBlock(label);
+    if (r == TapeResult::NotReady) return notReady(iob);
+    if (r == TapeResult::RecordError) return dataCheck(iob, "command 13 VOL1");
     if (r != TapeResult::Ok || label.size() != 80 || label[0] != 0xE5 || label[1] != 0xD6 || label[2] != 0xD3 ||
         label[3] != 0xF1) {
         trace_.diskIo("  command 13 did not find an 80-byte EBCDIC VOL1 at load point ({})", storage::tapeResultName(r));
@@ -392,6 +412,10 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
             TapeResult r = medium_->readBlock(label);
             if (r == TapeResult::TapeMark) break;
             if (r == TapeResult::NotReady) return notReady(iob);
+            if (r == TapeResult::RecordError) {
+                activeHeaderLabels_.clear();
+                return dataCheck(iob, "read-side command 19 header label");
+            }
             if (r != TapeResult::Ok || label.size() != 80 || remaining >= 3 ||
                 !std::equal(std::begin(remainingIds[remaining]), std::end(remainingIds[remaining]), label.begin())) {
                 trace_.diskIo("  read-side command 19 found an invalid header label {}: {} / {} byte(s)",
@@ -582,6 +606,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
             continue;
         }
         if (r == TapeResult::NotReady) return notReady(iob);
+        if (r == TapeResult::RecordError) return dataCheck(iob, "command 16 label search");
 
         trace_.diskIo("  command 16 did not find the requested HDR1 identifier: {} after {} record(s); {}",
                       storage::tapeResultName(r), records, medium_->readPosition().toString());
@@ -626,6 +651,7 @@ bool VirtualTape::finishReadDataSet(int iob, int completion)
         std::vector<uint8_t> actual;
         TapeResult r = medium_->readBlock(actual);
         if (r == TapeResult::NotReady) return notReady(iob);
+        if (r == TapeResult::RecordError) return dataCheck(iob, "command 22 trailer label");
         bool matches = r == TapeResult::Ok && actual.size() == 80;
         if (matches)
             matches = std::equal(actual.begin(), actual.begin() + 4, expected.begin() + record * 80);
@@ -683,6 +709,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
 
     if (r == TapeResult::TapeMark && command == NuTaIob::kCommandReadDataAlt)
         return finishReadDataSet(iob);
+    if (r == TapeResult::RecordError) return dataCheck(iob, "read data");
 
     if (r != TapeResult::Ok) {
         // A tape mark or end of data: a normal condition the guest MUST be
@@ -766,12 +793,26 @@ bool VirtualTape::write(int iob, int command, int length, int bufferField)
     const int src = extents.empty() ? 0 : extents.front().first;
     TapeResult r = medium_->writeBlock(data.data(), 0, length);
 
-    if (r == TapeResult::NotReady) return notReady(iob);
-    if (r == TapeResult::WriteProtected) {
-        trace_.diskIo("  REFUSED - {} is write-protected. completion {:02X} (INFERRED MIC). docs/s36/tape-svc-integration.md",
-                      medium_->path(), Ecm::kComplete | NuTaIob::kCompletionError);
-        postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicWriteProtected);
-        return false;
+    switch (r) {
+        case TapeResult::Ok: break;
+        case TapeResult::NotReady: return notReady(iob);
+        case TapeResult::WriteProtected:
+            trace_.diskIo("  REFUSED - {} is write-protected. completion {:02X} (INFERRED MIC). docs/s36/tape-svc-integration.md",
+                          medium_->path(), Ecm::kComplete | NuTaIob::kCompletionError);
+            postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicWriteProtected);
+            return false;
+        case TapeResult::InvalidArgument:
+            trace_.diskIo("  REFUSED - the {}-byte block cannot be written to {}", length, medium_->path());
+            postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
+            return false;
+        case TapeResult::TapeMark:
+        case TapeResult::EndOfData:
+        case TapeResult::BeginningOfTape:
+        case TapeResult::RecordError:
+            trace_.diskIo("  write to {} answered {} - completion {:02X}", medium_->path(), storage::tapeResultName(r),
+                          Ecm::kComplete | NuTaIob::kCompletionError);
+            postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicDataCheck);
+            return false;
     }
 
     writesIssued_++;
@@ -818,6 +859,30 @@ bool VirtualTape::notReady(int iob)
     m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
     IoBlock::complete(m_, iob, NuTaIob::kCompletionError);
     trace_.diskIo("  drive reports not ready (the backend spun down mid-request)");
+    return true;
+}
+
+bool VirtualTape::dataCheck(int iob, const char* where)
+{
+    // The head goes back onto the bad block, so a retry or a skip is the
+    // guest's decision, as it is on a drive that reports a data check.
+    int spaced = 0;
+    TapeResult back = medium_->spaceRecords(-1, spaced);
+    trace_.diskIo("  {}: the block at {} carries the recorded-data error flag - data check, completion {:02X}, MIC {:04X} "
+                  "(INFERRED); head returned to the block ({} after {} record(s))",
+                  where, medium_->readPosition().toString(), Ecm::kComplete | NuTaIob::kCompletionError,
+                  NuTaIob::kMicDataCheck, storage::tapeResultName(back), spaced);
+    postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicDataCheck);
+    return true;
+}
+
+bool VirtualTape::hostFault(int iob, const std::string& what)
+{
+    m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
+    postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicDataCheck);
+    trace_.diskIo("  HOST I/O ERROR on {}: {} - completion {:02X}, MIC {:04X}; the drive answers a device error",
+                  medium_ ? medium_->path() : std::string("(no cartridge)"), what,
+                  Ecm::kComplete | NuTaIob::kCompletionError, NuTaIob::kMicDataCheck);
     return true;
 }
 

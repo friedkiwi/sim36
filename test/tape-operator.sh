@@ -35,7 +35,10 @@ echo "-- tape init / load / vtoc / files / unload --"
 cat > "$TMP/ops.sim" <<EOF
 ipl pause
 tape
-tape load $TMP/created.tap
+tape load $TMP/mistyped.tap
+tape load $TMP/created.tap new
+tape unload
+tape load $TMP/created.aws new
 tape unload
 tape init $TMP/tp.tap TAP07 ACME
 tape load $TMP/tp.tap
@@ -53,7 +56,11 @@ EOF
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ops.sim" 2>&1)
 
 check "an empty drive reports itself empty     " "tape drive: EMPTY"
-check "a missing writable path creates a TAP    " "mounted $TMP/created.tap, volume (unlabeled)"
+check "a missing path is refused, not created    " "REFUSED $TMP/mistyped.tap: $TMP/mistyped.tap does not exist"
+check "  ... and \`new\` creates a blank TAP      " "mounted $TMP/created.tap, volume (unlabeled)"
+check "  ... or a blank AWSTAPE by its name     " "mounted $TMP/created.aws, volume (unlabeled)"
+[ ! -e "$TMP/mistyped.tap" ] && ok "the mistyped path was not created        " \
+                              || bad "the mistyped path was not created        " "(created)"
 check "init writes a fresh labeled SIMH tape    " "initialised tape $TMP/tp.tap: volume TAP07, owner ACME"
 check "load mounts it and names the volume      " "mounted $TMP/tp.tap, volume TAP07"
 check "status shows the mounted medium          " "tape drive: $TMP/tp.tap"
@@ -146,9 +153,15 @@ check "  ... with a folder manifest            " "volume      FOLD01"
 [ -f "$TMP/folder/manifest.json" ] && ok "folder compatibility writes a manifest   " \
                                       || bad "folder compatibility writes a manifest   " "(absent)"
 
-{ cat "$TMP/default-machine.sim"; printf 'attach tape0 %s/new-at-startup.tap rw\n' "$TMP"; } > "$TMP/new.sim"
+{ cat "$TMP/default-machine.sim"; printf 'attach tape0 %s/mistyped-at-startup.tap rw\n' "$TMP"; } > "$TMP/mistyped.sim"
+out=$("$SIM36" -c "$TMP/mistyped.sim" -s "$TMP/mounted.sim" 2>&1 || true)
+check "a missing writable attach is refused    " "cannot be used as a tape"
+[ ! -e "$TMP/mistyped-at-startup.tap" ] && ok "  ... and creates nothing                 " \
+                                         || bad "  ... and creates nothing                 " "(created)"
+
+{ cat "$TMP/default-machine.sim"; printf 'attach tape0 %s/new-at-startup.tap new\n' "$TMP"; } > "$TMP/new.sim"
 out=$("$SIM36" -c "$TMP/new.sim" -s "$TMP/mounted.sim" 2>&1)
-check "a missing writable attach creates TAP   " "tape drive: $TMP/new-at-startup.tap"
+check "attach ... new creates a blank TAP       " "tape drive: $TMP/new-at-startup.tap"
 [ -f "$TMP/new-at-startup.tap" ] && ok "startup attach created the TAP file       " \
                                       || bad "startup attach created the TAP file       " "(absent)"
 

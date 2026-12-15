@@ -13,6 +13,10 @@ using nlohmann::ordered_json;
 
 namespace {
 
+// The largest count or length a manifest may carry: everything is held as
+// int once read.
+constexpr long long kMaxManifestInt = 0x7FFFFFFF;
+
 // The manifest's own serialisation: two-space indentation, `"key": value`,
 // arrays of scalars on one line, arrays of objects broken out one per line,
 // empty objects and arrays as `{}` and `[]`, and a trailing newline.  This
@@ -198,6 +202,7 @@ ordered_json TapeFileEntry::toJson() const
     d["recordFormat"] = recordFormat;
     d["recordLength"] = recordLength;
     if (!labels.empty()) d["labels"] = labels;
+    if (!closed) d["closed"] = false;
     return d;
 }
 
@@ -211,6 +216,7 @@ TapeFileEntry TapeFileEntry::fromJson(const ordered_json& o)
     f.blockCount = static_cast<int>(integer(o, "blockCount", 0));
     f.recordFormat = str(o, "recordFormat", "U");
     f.recordLength = static_cast<int>(integer(o, "recordLength", 0));
+    f.closed = boolean(o, "closed", true);
 
     auto bl = o.find("blockLengths");
     if (bl != o.end() && bl->is_array()) {
@@ -277,25 +283,38 @@ std::unique_ptr<TapeManifest> TapeManifest::read(const std::string& text, std::s
         if (files == root.end() || !files->is_array()) throw std::runtime_error("files must be a JSON array");
         for (const auto& f : *files) {
             if (!f.is_object()) throw std::runtime_error("each file must be a JSON object");
-            if (!f.contains("sequence") || (!f["sequence"].is_number_integer() && !f["sequence"].is_number_unsigned()))
-                throw std::runtime_error("each file must declare an integer sequence");
+            // Every count and length is range-checked here, before
+            // fromJson() narrows it to int: an out-of-range value is a
+            // malformed manifest, not a wrapped count.
+            auto checkInt = [](const ordered_json& v, const char* what) {
+                if (v.is_number_unsigned()) {
+                    if (v.get<unsigned long long>() > static_cast<unsigned long long>(kMaxManifestInt))
+                        throw std::runtime_error(std::string(what) + " is out of range");
+                    return;
+                }
+                if (!v.is_number_integer()) throw std::runtime_error(std::string(what) + " must be an integer");
+                const long long n = v.get<long long>();
+                if (n < 0) throw std::runtime_error(std::string(what) + " cannot be negative");
+                if (n > kMaxManifestInt) throw std::runtime_error(std::string(what) + " is out of range");
+            };
+            if (!f.contains("sequence")) throw std::runtime_error("each file must declare an integer sequence");
+            checkInt(f["sequence"], "sequence");
             if (!f.contains("blob") || !f["blob"].is_string())
                 throw std::runtime_error("each file must declare a string blob path");
             bool variable = f.contains("blockLengths");
             bool fixed = f.contains("blockLength");
             if (variable == fixed) throw std::runtime_error("each file must declare exactly one block length form");
-            if (!f.contains("blockCount") || (!f["blockCount"].is_number_integer() && !f["blockCount"].is_number_unsigned()))
-                throw std::runtime_error("each file must declare an integer blockCount");
-            if (f["blockCount"].get<long long>() < 0) throw std::runtime_error("blockCount cannot be negative");
-            if (fixed && !f["blockLength"].is_number_integer() && !f["blockLength"].is_number_unsigned())
-                throw std::runtime_error("blockLength must be an integer");
+            if (!f.contains("blockCount")) throw std::runtime_error("each file must declare an integer blockCount");
+            checkInt(f["blockCount"], "blockCount");
+            if (fixed) checkInt(f["blockLength"], "blockLength");
             if (variable && (!f["blockLengths"].is_array() ||
                              f["blockCount"].get<long long>() != static_cast<long long>(f["blockLengths"].size())))
                 throw std::runtime_error("blockCount does not match blockLengths");
             if (variable)
-                for (const auto& length : f["blockLengths"])
-                    if (!length.is_number_integer() && !length.is_number_unsigned())
-                        throw std::runtime_error("every blockLengths entry must be an integer");
+                for (const auto& length : f["blockLengths"]) checkInt(length, "every blockLengths entry");
+            if (f.contains("recordLength")) checkInt(f["recordLength"], "recordLength");
+            if (f.contains("closed") && !f["closed"].is_boolean())
+                throw std::runtime_error("closed must be a boolean");
             m->files.push_back(TapeFileEntry::fromJson(f));
         }
         return m;

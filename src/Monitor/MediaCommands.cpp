@@ -238,12 +238,20 @@ void MonitorCli::tape(const std::vector<std::string>& a)
 
     if (what == "load") {
         if (a.size() < 3) {
-            fmt::print("tape load <path> [ro]\n");
+            fmt::print("tape load <path> [ro|new]\n");
             return;
         }
-        bool ro = a.size() > 3 && isReadOnlyFlag(a[3]);
+        // `new` creates a blank tape when the path does not exist yet (in the
+        // form its name gives: AWSTAPE for .aws, SIMH otherwise).  Without
+        // it a missing path is refused, so a mistyped name cannot silently
+        // become an empty tape.
+        bool ro = false, create = false;
+        for (std::size_t i = 3; i < a.size(); i++) {
+            if (isReadOnlyFlag(a[i])) ro = true;
+            else if (toLower(a[i]) == "new" || toLower(a[i]) == "create") create = true;
+        }
         std::string why;
-        auto back = storage::openTapeBackend(a[2], ro, why);
+        auto back = storage::openTapeBackend(a[2], ro, why, create);
         if (!back) {
             // Refused, with the reason, rather than mounted blind: the same
             // answer `diskette insert` gives a bad container.
@@ -252,9 +260,12 @@ void MonitorCli::tape(const std::vector<std::string>& a)
         }
         std::string path = back->path();
         std::string volumeId = back->volumeId();
+        std::string note = back->mountNote();
+        bool readOnly = back->readOnly();
         drive.load(std::move(back));
-        fmt::print("mounted {}{}, volume {}\n", path, ro ? " (read-only)" : "",
+        fmt::print("mounted {}{}, volume {}\n", path, readOnly ? " (read-only)" : "",
                    volumeId.empty() ? std::string("(unlabeled)") : volumeId);
+        if (!note.empty()) fmt::print("note: {}\n", note);
         return;
     }
     if (what == "unload") {

@@ -56,7 +56,7 @@ struct CspIplTape {
         path = std::filesystem::temp_directory_path() /
                ("sim36-csp-ipl-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".tap");
         std::string reason;
-        auto tape = storage::SimhTapeBackend::open(path.string(), false, reason);
+        auto tape = storage::SimhTapeBackend::open(path.string(), false, reason, true);
         REQUIRE_MESSAGE(tape != nullptr, reason);
         tape->load();
         auto label = [](const std::string& id, const std::string& name) {

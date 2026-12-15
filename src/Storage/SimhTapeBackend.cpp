@@ -1,21 +1,11 @@
 #include "Storage/SimhTapeBackend.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
-#include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <limits>
-#include <stdexcept>
 #include <system_error>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 #include <fmt/format.h>
 
@@ -27,69 +17,66 @@ namespace fs = std::filesystem;
 
 namespace {
 
-bool readWord(std::istream& in, std::uint32_t& value)
+std::uint32_t le32(const unsigned char* b)
 {
-    unsigned char b[4];
-    in.read(reinterpret_cast<char*>(b), 4);
-    if (in.gcount() != 4) return false;
-    value = static_cast<std::uint32_t>(b[0]) | (static_cast<std::uint32_t>(b[1]) << 8) |
-            (static_cast<std::uint32_t>(b[2]) << 16) | (static_cast<std::uint32_t>(b[3]) << 24);
-    return true;
+    return static_cast<std::uint32_t>(b[0]) | (static_cast<std::uint32_t>(b[1]) << 8) |
+           (static_cast<std::uint32_t>(b[2]) << 16) | (static_cast<std::uint32_t>(b[3]) << 24);
 }
 
-void writeWord(std::ostream& out, std::uint32_t value)
+void putLe32(std::vector<uint8_t>& out, std::uint32_t value)
 {
-    const unsigned char b[4] = {static_cast<unsigned char>(value), static_cast<unsigned char>(value >> 8),
-                                static_cast<unsigned char>(value >> 16), static_cast<unsigned char>(value >> 24)};
-    out.write(reinterpret_cast<const char*>(b), 4);
+    out.push_back(static_cast<uint8_t>(value));
+    out.push_back(static_cast<uint8_t>(value >> 8));
+    out.push_back(static_cast<uint8_t>(value >> 16));
+    out.push_back(static_cast<uint8_t>(value >> 24));
 }
 
-void replaceFile(const fs::path& source, const fs::path& destination)
+void putAwsHeader(std::vector<uint8_t>& out, std::uint32_t length, std::uint32_t previous, std::uint8_t flags)
 {
-#ifdef _WIN32
-    if (MoveFileExW(source.c_str(), destination.c_str(),
-                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0)
-        return;
-    throw std::runtime_error(
-        std::error_code(static_cast<int>(GetLastError()), std::system_category()).message());
-#else
-    if (std::rename(source.c_str(), destination.c_str()) != 0) throw std::runtime_error(std::strerror(errno));
-#endif
+    out.push_back(static_cast<uint8_t>(length));
+    out.push_back(static_cast<uint8_t>(length >> 8));
+    out.push_back(static_cast<uint8_t>(previous));
+    out.push_back(static_cast<uint8_t>(previous >> 8));
+    out.push_back(flags);
+    out.push_back(0);
 }
+
+bool readAt(std::istream& in, std::uint64_t offset, unsigned char* into, std::size_t length)
+{
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(offset));
+    in.read(reinterpret_cast<char*>(into), static_cast<std::streamsize>(length));
+    return static_cast<std::size_t>(in.gcount()) == length;
+}
+
+std::string hostError() { return std::strerror(errno); }
 
 }  // namespace
 
-SimhTapeBackend::Item SimhTapeBackend::Item::tapeMark()
+bool SimhTapeBackend::isAwsPath(const std::string& path)
 {
-    Item item;
-    item.mark = true;
-    return item;
+    std::string ext = fs::path(path).extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".aws";
 }
 
-SimhTapeBackend::Item SimhTapeBackend::Item::source(std::uint64_t offset, std::uint32_t length, bool recordError)
+const char* SimhTapeBackend::framingName(Framing f)
 {
-    Item item;
-    item.offset = offset;
-    item.length = length;
-    item.recordError = recordError;
-    return item;
+    switch (f) {
+        case Framing::Simh: return "SIMH";
+        case Framing::SimhUnpadded: return "SIMH, unpadded";
+        case Framing::Aws: return "AWSTAPE";
+    }
+    return "?";
 }
 
-SimhTapeBackend::Item SimhTapeBackend::Item::memory(std::vector<uint8_t> bytes)
-{
-    Item item;
-    item.inMemory = true;
-    item.length = static_cast<std::uint32_t>(bytes.size());
-    item.bytes = std::move(bytes);
-    return item;
-}
-
-std::unique_ptr<SimhTapeBackend> SimhTapeBackend::open(const std::string& path, bool readOnly, std::string& reason)
+std::unique_ptr<SimhTapeBackend> SimhTapeBackend::open(const std::string& path, bool readOnly, std::string& reason,
+                                                       bool create)
 {
     reason.clear();
     std::error_code ec;
     if (fs::is_directory(path, ec)) {
-        reason = path + " is a directory, not a SIMH tape file";
+        reason = path + " is a directory, not a tape image file";
         return nullptr;
     }
     if (!fs::exists(path, ec)) {
@@ -97,9 +84,13 @@ std::unique_ptr<SimhTapeBackend> SimhTapeBackend::open(const std::string& path, 
             reason = path + " does not exist";
             return nullptr;
         }
-        std::ofstream create(path, std::ios::binary | std::ios::app);
         if (!create) {
-            reason = std::strerror(errno);
+            reason = path + " does not exist; a blank tape is created only when asked for (`tape load <path> new`)";
+            return nullptr;
+        }
+        std::ofstream blank(path, std::ios::binary | std::ios::app);
+        if (!blank) {
+            reason = path + ": " + hostError();
             return nullptr;
         }
     }
@@ -108,103 +99,233 @@ std::unique_ptr<SimhTapeBackend> SimhTapeBackend::open(const std::string& path, 
         return nullptr;
     }
 
+    std::string note;
+    if (!readOnly) {
+        // Probe the host: a file the host will not let us write is a
+        // write-protected cartridge, and the guest must see it as one
+        // rather than have its writes fail half-way.
+        std::fstream probe(path, std::ios::binary | std::ios::in | std::ios::out);
+        if (!probe) {
+            note = fmt::format("{} is not writable by the host ({}); mounted read-only (write-protected)", path,
+                               hostError());
+            readOnly = true;
+        }
+    }
+
     auto tape = std::unique_ptr<SimhTapeBackend>(new SimhTapeBackend(path, readOnly));
+    tape->mountNote_ = note;
+    tape->framing_ = isAwsPath(path) ? Framing::Aws : Framing::Simh;
+    try {
+        tape->openStream();
+    } catch (const std::exception& e) {
+        reason = e.what();
+        return nullptr;
+    }
     if (!tape->index(reason)) return nullptr;
     tape->discoverVolumeId();
     return tape;
 }
 
+void SimhTapeBackend::openStream()
+{
+    file_.close();
+    file_.clear();
+    std::ios::openmode mode = std::ios::binary | std::ios::in;
+    if (!readOnly_) mode |= std::ios::out;
+    file_.open(path_, mode);
+    if (!file_) throw TapeIoError(path_ + ": " + hostError());
+}
+
 bool SimhTapeBackend::index(std::string& reason)
 {
-    items_.clear();
-    std::ifstream in(path_, std::ios::binary);
-    if (!in) {
-        reason = std::strerror(errno);
-        return false;
-    }
     std::error_code ec;
-    const std::uintmax_t size = fs::file_size(path_, ec);
+    fileSize_ = fs::file_size(path_, ec);
     if (ec) {
-        reason = ec.message();
+        reason = path_ + ": " + ec.message();
         return false;
     }
+    if (framing_ == Framing::Aws) return indexAws(reason);
+    if (indexSimh(true, reason)) {
+        framing_ = Framing::Simh;
+        return true;
+    }
+    // Some writers leave the odd-length pad byte out.  Walk again without
+    // it; when that fails too, the padded walk's complaint is the one shown.
+    std::string unpaddedReason;
+    if (indexSimh(false, unpaddedReason)) {
+        framing_ = Framing::SimhUnpadded;
+        reason.clear();
+        return true;
+    }
+    return false;
+}
 
+bool SimhTapeBackend::indexSimh(bool padded, std::string& reason)
+{
+    items_.clear();
+    cursor_ = 0;
+    const std::uint64_t size = fileSize_;
     std::uint64_t pos = 0;
     while (pos < size) {
-        if (size - pos < 4) {
+        unsigned char word[4];
+        if (size - pos < 4 || !readAt(file_, pos, word, 4)) {
             reason = fmt::format("truncated SIMH record marker at byte {}", pos);
             return false;
         }
-        std::uint32_t marker = 0;
-        if (!readWord(in, marker)) {
-            reason = fmt::format("cannot read SIMH record marker at byte {}", pos);
-            return false;
-        }
-        pos += 4;
+        const std::uint32_t marker = le32(word);
         if (marker == kTapeMark) {
-            items_.push_back(Item::tapeMark());
+            Item mark;
+            mark.mark = true;
+            mark.start = pos;
+            items_.push_back(mark);
+            pos += 4;
             continue;
         }
-        if (marker == kEndOfMedium) {
-            if (pos != size) {
-                reason = fmt::format("data follows the SIMH end-of-medium marker at byte {}", pos - 4);
-                return false;
-            }
-            break;
+        // End of medium: the logical end of the tape.  Whatever follows is
+        // not on the tape, and the next write replaces it.
+        if (marker == kEndOfMedium) break;
+        if (marker == kEraseGap) {
+            pos += 4;
+            continue;
         }
-        if (marker == kEraseGap) continue;
+        if (marker == kForwardHalfGap) {
+            // A half gap is half a marker long: the next marker begins two
+            // bytes on.
+            pos += 2;
+            continue;
+        }
 
         const std::uint32_t flags = marker & ~kLengthMask;
         if (flags != 0 && flags != kErrorFlag) {
-            reason = fmt::format("unsupported SIMH record flags 0x{:08X} at byte {}", flags, pos - 4);
+            reason = fmt::format("unsupported SIMH record flags 0x{:08X} at byte {}", flags, pos);
             return false;
         }
         const std::uint32_t length = marker & kLengthMask;
-        const std::uint64_t padded = static_cast<std::uint64_t>(length) + (length & 1U);
-        if (length == 0 || padded + 4 > size - pos) {
-            reason = fmt::format("truncated SIMH record of {} byte(s) at byte {}", length, pos - 4);
+        const std::uint64_t pad = padded ? (length & 1U) : 0;
+        if (length == 0 || 4 + static_cast<std::uint64_t>(length) + pad + 4 > size - pos) {
+            reason = fmt::format("truncated SIMH record of {} byte(s) at byte {}", length, pos);
             return false;
         }
-        const std::uint64_t dataOffset = pos;
-        in.seekg(static_cast<std::streamoff>(padded), std::ios::cur);
-        pos += padded;
-        std::uint32_t trailer = 0;
-        if (!readWord(in, trailer)) {
-            reason = fmt::format("missing SIMH record trailer at byte {}", pos);
+        const std::uint64_t trailerAt = pos + 4 + length + pad;
+        if (!readAt(file_, trailerAt, word, 4)) {
+            reason = fmt::format("missing SIMH record trailer at byte {}", trailerAt);
             return false;
         }
-        pos += 4;
+        const std::uint32_t trailer = le32(word);
         if (trailer != marker) {
-            reason = fmt::format("SIMH record marker mismatch at byte {}: 0x{:08X} != 0x{:08X}", pos - 4,
-                                 marker, trailer);
+            reason = fmt::format("SIMH record marker mismatch at byte {}: 0x{:08X} != 0x{:08X}", trailerAt, marker,
+                                 trailer);
             return false;
         }
-        items_.push_back(Item::source(dataOffset, length, flags == kErrorFlag));
+        Item item;
+        item.start = pos;
+        item.dataOffset = pos + 4;
+        item.length = length;
+        item.recordError = flags == kErrorFlag;
+        items_.push_back(item);
+        pos = trailerAt + 4;
     }
-    dirty_ = false;
-    cursor_ = 0;
+    dataEnd_ = std::min(pos, size);
     return true;
 }
 
-bool SimhTapeBackend::readItem(const Item& item, std::vector<uint8_t>& data, std::string& reason) const
+bool SimhTapeBackend::indexAws(std::string& reason)
 {
-    if (item.inMemory) {
-        data = item.bytes;
-        return true;
+    items_.clear();
+    cursor_ = 0;
+    const std::uint64_t size = fileSize_;
+    std::uint64_t pos = 0;
+    bool open = false;
+    Item record;
+    while (pos < size) {
+        unsigned char h[kAwsHeader];
+        if (size - pos < static_cast<std::uint64_t>(kAwsHeader) || !readAt(file_, pos, h, kAwsHeader)) {
+            reason = fmt::format("{} stray byte(s) after the last AWSTAPE chunk at byte {}", size - pos, pos);
+            return false;
+        }
+        const std::uint32_t length = static_cast<std::uint32_t>(h[0]) | (static_cast<std::uint32_t>(h[1]) << 8);
+        const std::uint8_t flags = h[4];
+        if ((flags & ~(kAwsNewRecord | kAwsTapeMark | kAwsEndOfRecord)) != 0 || h[5] != 0) {
+            reason = fmt::format("undecoded AWSTAPE chunk flags {:02X}{:02X} at byte {}", flags, h[5], pos);
+            return false;
+        }
+        const std::uint64_t next = pos + kAwsHeader + length;
+        if (next > size) {
+            reason = fmt::format("the {}-byte AWSTAPE chunk at byte {} runs past the end of the file", length, pos);
+            return false;
+        }
+        if ((flags & kAwsTapeMark) != 0) {
+            if (open) {
+                reason = fmt::format("an AWSTAPE tape mark at byte {} cuts the record begun at byte {}", pos,
+                                     record.start);
+                return false;
+            }
+            if (length != 0) {
+                reason = fmt::format("an AWSTAPE tape mark at byte {} carries {} byte(s)", pos, length);
+                return false;
+            }
+            Item mark;
+            mark.mark = true;
+            mark.start = pos;
+            items_.push_back(mark);
+        } else {
+            const bool begins = (flags & kAwsNewRecord) != 0;
+            if (begins == open) {
+                reason = begins ? fmt::format("an AWSTAPE chunk at byte {} begins a record while the one at byte {} "
+                                              "is open",
+                                              pos, record.start)
+                                : fmt::format("an AWSTAPE chunk at byte {} continues a record none began", pos);
+                return false;
+            }
+            if (begins) {
+                record = Item();
+                record.start = pos;
+                record.dataOffset = pos + kAwsHeader;
+                open = true;
+            }
+            record.length += length;
+            record.lastChunk = length;
+            if ((flags & kAwsEndOfRecord) != 0) {
+                if (record.length == 0) {
+                    reason = fmt::format("an empty AWSTAPE record at byte {}", record.start);
+                    return false;
+                }
+                items_.push_back(record);
+                open = false;
+            }
+        }
+        pos = next;
     }
-    data.resize(item.length);
-    std::ifstream in(path_, std::ios::binary);
-    if (!in) {
-        reason = std::strerror(errno);
+    if (open) {
+        reason = fmt::format("the AWSTAPE record begun at byte {} is never closed", record.start);
         return false;
     }
-    in.seekg(static_cast<std::streamoff>(item.offset));
-    in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (static_cast<std::size_t>(in.gcount()) != data.size()) {
-        reason = "the SIMH tape changed or was truncated while mounted";
-        return false;
-    }
+    dataEnd_ = pos;
     return true;
+}
+
+bool SimhTapeBackend::readItem(const Item& item, std::vector<uint8_t>& data, std::string& reason)
+{
+    data.assign(item.length, 0);
+    if (framing_ != Framing::Aws) {
+        if (readAt(file_, item.dataOffset, data.data(), data.size())) return true;
+        reason = path_ + ": the tape changed or was truncated while mounted";
+        return false;
+    }
+    std::uint64_t at = item.start;
+    std::size_t got = 0;
+    while (got < data.size()) {
+        unsigned char h[kAwsHeader];
+        if (!readAt(file_, at, h, kAwsHeader)) break;
+        const std::size_t length = static_cast<std::size_t>(h[0]) | (static_cast<std::size_t>(h[1]) << 8);
+        const std::size_t take = std::min(length, data.size() - got);
+        if (!readAt(file_, at + kAwsHeader, data.data() + got, take)) break;
+        got += take;
+        at += kAwsHeader + length;
+    }
+    if (got == data.size()) return true;
+    reason = path_ + ": the tape changed or was truncated while mounted";
+    return false;
 }
 
 void SimhTapeBackend::discoverVolumeId()
@@ -227,21 +348,35 @@ void SimhTapeBackend::load()
 
 void SimhTapeBackend::unload()
 {
-    if (loaded_ && dirty_) flush();
+    if (loaded_) sync();
     loaded_ = false;
 }
 
 void SimhTapeBackend::rewind() { cursor_ = 0; }
+
+void SimhTapeBackend::sync()
+{
+    if (readOnly_ || !file_.is_open()) return;
+    file_.flush();
+    if (!file_) {
+        file_.clear();
+        throw TapeIoError(path_ + ": " + hostError());
+    }
+}
 
 TapeResult SimhTapeBackend::readBlock(std::vector<uint8_t>& data)
 {
     data.clear();
     if (!loaded_) return TapeResult::NotReady;
     if (cursor_ >= items_.size()) return TapeResult::EndOfData;
-    const Item& item = items_[cursor_++];
+    const Item item = items_[cursor_++];
     if (item.mark) return TapeResult::TapeMark;
     std::string reason;
-    if (!readItem(item, data, reason)) throw std::runtime_error(reason);
+    if (!readItem(item, data, reason)) {
+        --cursor_;
+        data.clear();
+        throw TapeIoError(reason);
+    }
     return item.recordError ? TapeResult::RecordError : TapeResult::Ok;
 }
 
@@ -251,10 +386,7 @@ TapeResult SimhTapeBackend::writeBlock(const uint8_t* data, int offset, int leng
     if (readOnly_) return TapeResult::WriteProtected;
     if (data == nullptr || offset < 0 || length < 1 || static_cast<std::uint32_t>(length) > kLengthMask)
         return TapeResult::InvalidArgument;
-    truncateForward();
-    items_.push_back(Item::memory(std::vector<uint8_t>(data + offset, data + offset + length)));
-    cursor_ = items_.size();
-    dirty_ = true;
+    appendAtHead(data + offset, static_cast<std::uint32_t>(length));
     return TapeResult::Ok;
 }
 
@@ -262,16 +394,77 @@ TapeResult SimhTapeBackend::writeTapeMark()
 {
     if (!loaded_) return TapeResult::NotReady;
     if (readOnly_) return TapeResult::WriteProtected;
-    truncateForward();
-    items_.push_back(Item::tapeMark());
-    cursor_ = items_.size();
-    dirty_ = true;
+    appendAtHead(nullptr, 0);
     return TapeResult::Ok;
 }
 
-void SimhTapeBackend::truncateForward()
+void SimhTapeBackend::appendAtHead(const uint8_t* data, std::uint32_t length)
 {
-    if (cursor_ < items_.size()) items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(cursor_), items_.end());
+    const std::uint64_t pos = cursor_ < items_.size() ? items_[cursor_].start : dataEnd_;
+    const bool atLoadPoint = cursor_ == 0;
+
+    Item item;
+    item.start = pos;
+    item.mark = data == nullptr;
+    item.length = length;
+    std::vector<uint8_t> bytes;
+    if (framing_ == Framing::Aws) {
+        std::uint32_t previous = cursor_ > 0 ? items_[cursor_ - 1].lastChunk : 0;
+        if (item.mark) {
+            putAwsHeader(bytes, 0, previous, kAwsTapeMark);
+        } else {
+            item.dataOffset = pos + kAwsHeader;
+            for (std::uint32_t done = 0; done < length;) {
+                const std::uint32_t chunk = std::min(kAwsChunk, length - done);
+                const std::uint8_t flags = static_cast<std::uint8_t>((done == 0 ? kAwsNewRecord : 0) |
+                                                                     (done + chunk == length ? kAwsEndOfRecord : 0));
+                putAwsHeader(bytes, chunk, previous, flags);
+                bytes.insert(bytes.end(), data + done, data + done + chunk);
+                previous = chunk;
+                item.lastChunk = chunk;
+                done += chunk;
+            }
+        }
+    } else if (item.mark) {
+        putLe32(bytes, kTapeMark);
+    } else {
+        item.dataOffset = pos + 4;
+        putLe32(bytes, length);
+        bytes.insert(bytes.end(), data, data + length);
+        if (framing_ == Framing::Simh && (length & 1U) != 0) bytes.push_back(0);
+        putLe32(bytes, length);
+    }
+
+    // Tape semantics: a write erases everything ahead of the head.  The
+    // records ahead leave the index first, so a failure below cannot leave
+    // the index naming bytes that are no longer on the file.
+    items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(cursor_), items_.end());
+    dataEnd_ = pos;
+    std::error_code ec;
+    if (fileSize_ > pos) {
+        file_.close();
+        fs::resize_file(path_, pos, ec);
+        if (!ec) fileSize_ = pos;
+        openStream();
+        if (ec) throw TapeIoError(path_ + ": cannot truncate the tape: " + ec.message());
+    }
+    file_.clear();
+    file_.seekp(static_cast<std::streamoff>(pos));
+    file_.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    file_.flush();
+    if (!file_) {
+        const std::string why = hostError();
+        file_.close();
+        fs::resize_file(path_, pos, ec);
+        fileSize_ = fs::file_size(path_, ec);
+        if (ec) fileSize_ = pos;
+        openStream();
+        throw TapeIoError(path_ + ": cannot write the tape: " + why);
+    }
+    items_.push_back(item);
+    cursor_ = items_.size();
+    dataEnd_ = fileSize_ = pos + bytes.size();
+    if (atLoadPoint) discoverVolumeId();
 }
 
 TapeResult SimhTapeBackend::spaceRecords(int count, int& spaced)
@@ -346,47 +539,6 @@ TapePosition SimhTapeBackend::readPosition() const
     result.endOfData = cursor_ >= items_.size();
     result.atTapeMark = cursor_ < items_.size() && items_[cursor_].mark;
     return result;
-}
-
-void SimhTapeBackend::flush()
-{
-    if (readOnly_) throw std::runtime_error("the tape is read-only");
-    fs::path temp = fs::path(path_).string() + ".sim36-tmp";
-    for (unsigned suffix = 0; fs::exists(temp); ++suffix)
-        temp = fs::path(path_).string() + fmt::format(".sim36-tmp-{}", suffix);
-
-    try {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        if (!out) throw std::runtime_error(std::strerror(errno));
-        for (const Item& item : items_) {
-            if (item.mark) {
-                writeWord(out, kTapeMark);
-                continue;
-            }
-            std::vector<uint8_t> data;
-            std::string reason;
-            if (!readItem(item, data, reason)) throw std::runtime_error(reason);
-            const std::uint32_t marker = item.length | (item.recordError ? kErrorFlag : 0U);
-            writeWord(out, marker);
-            out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-            if (data.size() & 1U) out.put('\0');
-            writeWord(out, marker);
-        }
-        out.flush();
-        if (!out) throw std::runtime_error(std::strerror(errno));
-        out.close();
-        replaceFile(temp, path_);
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        throw;
-    }
-
-    const std::size_t savedCursor = cursor_;
-    std::string reason;
-    if (!index(reason)) throw std::runtime_error("written SIMH tape did not validate: " + reason);
-    cursor_ = std::min(savedCursor, items_.size());
-    discoverVolumeId();
 }
 
 }  // namespace sim36::storage
