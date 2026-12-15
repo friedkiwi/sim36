@@ -395,6 +395,9 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
                     resumeAfterHostWork("host event at preemption point");
                     continue;
                 }
+                // A post whose delivery helper reported no guest work still
+                // readied its task: its switch is taken here.
+                if (csp->hostDispatchPending()) csp->dispatchAtHostBoundary("host event at preemption point");
                 // Do not let a few tens of thousands of interpreted
                 // instructions outrun an already-accepted socket's Telnet
                 // negotiation on another host thread.  No guest clock or
