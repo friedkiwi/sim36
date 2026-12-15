@@ -1911,8 +1911,8 @@ bool As36ControlStorageProcessor::mainStorageRelocatingLoader(SvcRequest& req)
                    req.q);
     }
     if ((req.q & kLoaderQNotRefreshable) != 0) {
-        trace_.csp("SVC 52: Q bit 6 asks that the reusable program not be refreshable. s36refemu has no reusable-program "
-                   "ownership model, so the request is recorded and the load proceeds");
+        trace_.csp("SVC 52: Q bit 6 asks that the reusable program not be refreshable. Reusable-program ownership is not "
+                   "modelled, so the request is recorded and the load proceeds");
     }
 
     if ((type & kLoaderMemoryResidentOverlay) != 0) {
