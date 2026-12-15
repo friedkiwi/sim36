@@ -54,14 +54,14 @@ int parseHexArg(const std::string& s, int maxDigits)
 
 int parseInt(const std::string& s)
 {
-    if (s.empty()) throw MonitorError("Input string was not in a correct format.");
+    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     std::size_t i = 0;
     if (s[0] == '-' || s[0] == '+') i = 1;
-    if (i >= s.size()) throw MonitorError("Input string was not in a correct format.");
+    if (i >= s.size()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     for (std::size_t k = i; k < s.size(); k++)
-        if (!std::isdigit(static_cast<unsigned char>(s[k]))) throw MonitorError("Input string was not in a correct format.");
+        if (!std::isdigit(static_cast<unsigned char>(s[k]))) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     long long v = std::strtoll(s.c_str(), nullptr, 10);
-    if (v > 0x7FFFFFFFLL || v < -0x80000000LL) throw MonitorError("Value was either too large or too small for an Int32.");
+    if (v > 0x7FFFFFFFLL || v < -0x80000000LL) throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", s));
     return static_cast<int>(v);
 }
 

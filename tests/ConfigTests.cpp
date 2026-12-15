@@ -150,6 +150,112 @@ TEST_CASE("config: obsolete load_source aliases IPL source and cannot conflict")
     fs::remove(path);
 }
 
+namespace {
+
+// A legacy INI definition in a temporary file, removed on scope exit.
+struct IniFile {
+    std::filesystem::path path;
+    explicit IniFile(const void* tag)
+    {
+        path = std::filesystem::temp_directory_path() /
+               ("sim36-ini-" + std::to_string(reinterpret_cast<std::uintptr_t>(tag)) + ".conf");
+    }
+    ~IniFile() { std::filesystem::remove(path); }
+    // A valid machine with `machine` added to [machine] and `extra` appended.
+    EmulatorConfig load(const std::string& machine, const std::string& extra = "")
+    {
+        {
+            std::ofstream out(path);
+            out << "[machine]\nvolume = x.img\n" << machine
+                << "[station 0.0]\nrole = console\ndevice_code = 11\n" << extra;
+        }
+        return EmulatorConfig::load(path.string());
+    }
+};
+
+}  // namespace
+
+TEST_CASE("config ini: ports are range-checked instead of narrowing at the socket")
+{
+    int tag = 0;
+    IniFile ini(&tag);
+    EmulatorConfig ok = ini.load("station_multiplex_listen = 127.0.0.1:2300\n",
+                                 "[station 0.2]\nrole = display\nlisten = 127.0.0.1:65535\n");
+    CHECK(ok.multiplexPort == 2300);
+    CHECK(ok.findStation(0, 2)->listenPort == 65535);
+
+    CHECK_THROWS_WITH_AS(ini.load("station_multiplex_listen = 127.0.0.1:70000\n"),
+        doctest::Contains("station_multiplex_listen port = '70000' is not a decimal number from 1 to 65535"),
+        ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 0.2]\nrole = display\nlisten = 127.0.0.1:0\n"),
+        doctest::Contains("listen port = '0' is not a decimal number from 1 to 65535"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 0.2]\nrole = display\nlisten = 127.0.0.1:-1\n"),
+        doctest::Contains("listen port = '-1'"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 0.2]\nrole = display\nlisten = 127.0.0.1:23x\n"),
+        doctest::Contains("listen port = '23x'"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 0.2]\nrole = display\nlisten = 2302\n"),
+        doctest::Contains("listen = '2302' needs host:port"), ConfigError);
+}
+
+TEST_CASE("config ini: numbers name the key and the value they refuse")
+{
+    int tag = 0;
+    IniFile ini(&tag);
+    EmulatorConfig ok = ini.load("task_work_area_sectors = 61\nhost_processor_feature = 2270\n");
+    CHECK(ok.taskWorkAreaSectors == 61);
+    CHECK(ok.hostProcessorFeature == 0x2270);
+
+    CHECK_THROWS_WITH_AS(ini.load("task_work_area_sectors = lots\n"),
+        doctest::Contains("task_work_area_sectors = 'lots' is not a decimal number from 0 to 65535"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("task_work_area_sectors = 65536\n"),
+        doctest::Contains("task_work_area_sectors = '65536'"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("host_processor_feature = 12345\n"),
+        doctest::Contains("host_processor_feature = '12345' is not a hexadecimal number from 0 to FFFF"),
+        ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 0.x]\nrole = display\n"),
+        doctest::Contains("[station 0.x] address = 'x' is not a decimal number"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 9.1]\nrole = display\n"),
+        doctest::Contains("port must be 0-7"), ConfigError);
+}
+
+TEST_CASE("config ini: a boolean typo is refused rather than read as no")
+{
+    int tag = 0;
+    IniFile ini(&tag);
+    CHECK(ini.load("volume_readonly = yes\n").volumeReadOnly);
+    CHECK(ini.load("volume_readonly = ON\n").volumeReadOnly);
+    CHECK_FALSE(ini.load("volume_readonly = off\n").volumeReadOnly);
+    CHECK_FALSE(ini.load("volume_readonly = 0\n").volumeReadOnly);
+    CHECK_THROWS_WITH_AS(ini.load("volume_readonly = ture\n"),
+        doctest::Contains("volume_readonly = 'ture' is not a boolean"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("", "[station 0.1]\nrole = display\nsignon_at_ipl = maybe\n"),
+        doctest::Contains("signon_at_ipl = 'maybe' is not a boolean"), ConfigError);
+}
+
+TEST_CASE("config ini: the sign-on router key is hexadecimal and fits its 24-bit field")
+{
+    int tag = 0;
+    IniFile ini(&tag);
+    CHECK(ini.load("signon_router_key = 14\n").consoleSignOnRouterKey == 0x14);
+    CHECK(ini.load("signon_router_key = 0xFFFFFF\n").consoleSignOnRouterKey == 0xFFFFFF);
+    CHECK_THROWS_WITH_AS(ini.load("signon_router_key = 1000000\n"),
+        doctest::Contains("signon_router_key = '1000000' is not a hexadecimal number from 0 to FFFFFF"),
+        ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("signon_router_key = 14z\n"),
+        doctest::Contains("signon_router_key = '14z'"), ConfigError);
+    CHECK_THROWS_WITH_AS(ini.load("signon_router_key = \n"),
+        doctest::Contains("signon_router_key = ''"), ConfigError);
+}
+
+TEST_CASE("monitor: malformed numbers name the value instead of a runtime message")
+{
+    sim36::monitor::SimulatorSession session;
+    CHECK_THROWS_WITH(session.execute("set machine task-work-area lots"), "'lots' is not a decimal number");
+    CHECK_THROWS_WITH(session.execute("set machine signon-router-key zz"), "'zz' is not a hexadecimal number");
+    CHECK_THROWS_WITH(session.execute("set machine task-work-area 99999999999"),
+                      "'99999999999' is outside the 32-bit integer range");
+}
+
 TEST_CASE("config: the printer role implies the single PB virtual printer personality")
 {
     EmulatorConfig c;
@@ -432,7 +538,7 @@ TEST_CASE("renderer: human output contains only active operator-facing configura
     CHECK(replay.find("set station 0.0 signon-at-ipl on\n") != std::string::npos);
 }
 
-TEST_CASE("trace flags: parse and render as the reference's enum did")
+TEST_CASE("trace flags: parse and render as comma-separated class names")
 {
     using namespace sim36::monitor;
     CHECK(traceFlagsToString(0) == "None");

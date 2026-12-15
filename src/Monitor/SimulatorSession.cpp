@@ -49,7 +49,7 @@ std::string normal(const std::string& value)
     return s;
 }
 
-// int.Parse: optional sign and decimal digits over the whole string.
+// A decimal integer: optional sign and decimal digits over the whole string.
 int parseInt(const std::string& value)
 {
     std::string s = value;
@@ -57,11 +57,11 @@ int parseInt(const std::string& value)
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
     std::size_t i = 0;
     if (!s.empty() && (s[0] == '+' || s[0] == '-')) i = 1;
-    if (i == s.size()) throw MonitorError("Input string was not in a correct format.");
+    if (i == s.size()) throw MonitorError(fmt::format("'{}' is not a decimal number", value));
     for (std::size_t k = i; k < s.size(); ++k)
         if (!std::isdigit(static_cast<unsigned char>(s[k])))
-            throw MonitorError("Input string was not in a correct format.");
-    // Overflow past Int32 is a distinct message in the reference runtime.
+            throw MonitorError(fmt::format("'{}' is not a decimal number", value));
+    // Overflow past 32 bits is refused with its own message.
     long long n = 0;
     for (std::size_t k = i; k < s.size(); ++k) {
         n = n * 10 + (s[k] - '0');
@@ -69,7 +69,7 @@ int parseInt(const std::string& value)
     }
     if (s[0] == '-') n = -n;
     if (n > 2147483647LL || n < -2147483648LL)
-        throw MonitorError("Value was either too large or too small for an Int32.");
+        throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", value));
     return static_cast<int>(n);
 }
 
@@ -77,13 +77,13 @@ int parseHex(const std::string& value)
 {
     std::string s = value;
     if (s.size() >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s = s.substr(2);
-    if (s.empty()) throw MonitorError("Input string was not in a correct format.");
+    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a hexadecimal number", value));
     for (char c : s)
         if (!std::isxdigit(static_cast<unsigned char>(c)))
-            throw MonitorError("Input string was not in a correct format.");
-    if (s.size() > 8) throw MonitorError("Value was either too large or too small for an Int32.");
+            throw MonitorError(fmt::format("'{}' is not a hexadecimal number", value));
+    if (s.size() > 8) throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", value));
     unsigned long v = std::strtoul(s.c_str(), nullptr, 16);
-    if (v > 0x7FFFFFFFUL) throw MonitorError("Value was either too large or too small for an Int32.");
+    if (v > 0x7FFFFFFFUL) throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", value));
     return static_cast<int>(v);
 }
 

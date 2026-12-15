@@ -37,12 +37,12 @@ int parseHex32(const std::string& s)
 
 long long parseDecimal(const std::string& s)
 {
-    if (s.empty()) throw MonitorError("Input string was not in a correct format.");
+    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     std::size_t i = (s[0] == '+' || s[0] == '-') ? 1 : 0;
-    if (i == s.size()) throw MonitorError("Input string was not in a correct format.");
+    if (i == s.size()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     for (std::size_t k = i; k < s.size(); ++k)
         if (!std::isdigit(static_cast<unsigned char>(s[k])))
-            throw MonitorError("Input string was not in a correct format.");
+            throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     return std::strtoll(s.c_str(), nullptr, 10);
 }
 
@@ -50,7 +50,7 @@ int parseInt(const std::string& s)
 {
     long long v = parseDecimal(s);
     if (v > 2147483647LL || v < -2147483648LL)
-        throw MonitorError("Value was either too large or too small for an Int32.");
+        throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", s));
     return static_cast<int>(v);
 }
 

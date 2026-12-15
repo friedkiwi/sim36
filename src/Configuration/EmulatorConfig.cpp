@@ -29,27 +29,53 @@ std::string trim(const std::string& s)
     return s.substr(b, e - b);
 }
 
-bool parseBool(const std::string& v)
+// A boolean value.  Anything else is refused rather than read as "no": a
+// typo such as `volume_readonly = ture` must not silently select the
+// opposite of what was meant.
+bool parseBool(const std::string& v, const std::string& key, const std::string& path, int line)
 {
     const std::string s = monitor::toLower(v);
-    return s == "yes" || s == "true" || s == "1" || s == "on";
+    if (s == "yes" || s == "true" || s == "1" || s == "on") return true;
+    if (s == "no" || s == "false" || s == "0" || s == "off") return false;
+    throw ConfigError(path, line, fmt::format(
+        "{} = '{}' is not a boolean; use yes or no (on/off, true/false and 1/0 are accepted too)", key, v));
 }
 
-// int.Parse semantics: optional sign, decimal digits, whole string.
-bool parseInt32(const std::string& v, int& out)
+// A non-negative number inside [min, max], written in decimal (base 10) or in
+// hexadecimal (base 16, with an optional 0x prefix).  Every digit must be
+// one: no sign, no trailing text, and nothing that narrows silently later -
+// a port of 70000 used to reach the socket layer and wrap to 4464.
+unsigned long parseUnsigned(const std::string& value, unsigned long min, unsigned long max, const std::string& key,
+                            int base, const std::string& path, int line)
 {
-    const std::string s = trim(v);
-    if (s.empty()) return false;
-    std::size_t i = 0;
-    if (s[0] == '+' || s[0] == '-') i = 1;
-    if (i == s.size()) return false;
-    for (std::size_t k = i; k < s.size(); ++k)
-        if (!std::isdigit(static_cast<unsigned char>(s[k]))) return false;
-    errno = 0;
-    long long n = std::strtoll(s.c_str(), nullptr, 10);
-    if (errno == ERANGE || n > 2147483647LL || n < -2147483648LL) return false;
-    out = static_cast<int>(n);
-    return true;
+    std::string digits = trim(value);
+    if (base == 16 && digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X'))
+        digits = digits.substr(2);
+    bool ok = !digits.empty() && digits.size() <= 10;
+    for (char ch : digits)
+        if (base == 16 ? !std::isxdigit(static_cast<unsigned char>(ch)) : !std::isdigit(static_cast<unsigned char>(ch)))
+            ok = false;
+    const unsigned long long n = ok ? std::strtoull(digits.c_str(), nullptr, base) : 0;
+    if (!ok || n < min || n > max) {
+        if (base == 16)
+            throw ConfigError(path, line, fmt::format(
+                "{} = '{}' is not a hexadecimal number from {:X} to {:X}", key, value, min, max));
+        throw ConfigError(path, line, fmt::format(
+            "{} = '{}' is not a decimal number from {} to {}", key, value, min, max));
+    }
+    return static_cast<unsigned long>(n);
+}
+
+// host:port, with the port a TCP port number.  The host is the text before
+// the last colon, so an IPv6 literal such as ::1:2300 keeps its own colons.
+void parseEndpoint(const std::string& v, const std::string& key, std::string& host, int& port,
+                   const std::string& path, int line)
+{
+    std::size_t colon = v.rfind(':');
+    if (colon == std::string::npos || colon < 1)
+        throw ConfigError(path, line, fmt::format("{} = '{}' needs host:port", key, v));
+    host = v.substr(0, colon);
+    port = static_cast<int>(parseUnsigned(v.substr(colon + 1), 1, 65535, key + " port", 10, path, line));
 }
 
 // Trailing '#' or ';' comments, but only when preceded by whitespace so a
@@ -60,17 +86,6 @@ std::string stripComment(const std::string& v)
         if ((v[i] == '#' || v[i] == ';') && std::isspace(static_cast<unsigned char>(v[i - 1])))
             return v.substr(0, i);
     return v;
-}
-
-void parseListen(StationConfig& s, const std::string& v, const std::string& path, int line)
-{
-    std::size_t colon = v.rfind(':');
-    if (colon == std::string::npos) throw ConfigError(path, line, "listen needs host:port");
-    s.listenHost = v.substr(0, colon);
-    int port = 0;
-    if (!parseInt32(v.substr(colon + 1), port))
-        throw ConfigError(path, line, "Input string was not in a correct format.");
-    s.listenPort = port;
 }
 
 }  // namespace
@@ -205,8 +220,11 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 if (dot == std::string::npos || spec.find('.', dot + 1) != std::string::npos)
                     throw ConfigError(path, lineNo, "station needs port.address");
                 StationConfig s;
-                if (!parseInt32(spec.substr(0, dot), s.port) || !parseInt32(spec.substr(dot + 1), s.address))
-                    throw ConfigError(path, lineNo, "Input string was not in a correct format.");
+                // Range-checked below with the reason for each bound.
+                s.port = static_cast<int>(parseUnsigned(spec.substr(0, dot), 0, 65535,
+                                                        "[" + section + "] port", 10, path, lineNo));
+                s.address = static_cast<int>(parseUnsigned(spec.substr(dot + 1), 0, 65535,
+                                                           "[" + section + "] address", 10, path, lineNo));
                 if (s.address < 0 || s.address > 6)
                     throw ConfigError(path, lineNo,
                         "address must be 0-6; the wire address is three bits with 111 reserved");
@@ -233,47 +251,37 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
         std::string k = monitor::toLower(trim(line.substr(0, eq)));
         std::string v = trim(stripComment(line.substr(eq + 1)));
 
-        auto intValue = [&](const std::string& s) {
-            int n = 0;
-            if (!parseInt32(s, n)) throw ConfigError(path, lineNo, "Input string was not in a correct format.");
-            return n;
-        };
+        auto boolValue = [&]() { return parseBool(v, k, path, lineNo); };
 
         if (section == "machine") {
             if (k == "volume") c.volumePath = v;
-            else if (k == "volume_readonly") c.volumeReadOnly = parseBool(v);
-            else if (k == "volume_overlay") c.volumeOverlay = parseBool(v);
+            else if (k == "volume_readonly") c.volumeReadOnly = boolValue();
+            else if (k == "volume_overlay") c.volumeOverlay = boolValue();
             else if (k == "diskette") c.diskettePath = v;
-            else if (k == "diskette_readonly") c.disketteReadOnly = parseBool(v);
+            else if (k == "diskette_readonly") c.disketteReadOnly = boolValue();
             else if (k == "diskette_media" || k == "diskette_format" || k == "diskette_geometry")
                 throw ConfigError(path, lineNo, fmt::format(
                     "'{}' does not exist and will not: a System/36 diskette declares "
                     "its own geometry in VOL1, so the media size, the sector size, the "
                     "sectors per track and the cylinder count are all read off the "
-                    "image. Point `diskette` at a flat image and it works. "
-                    "docs/file-formats/s36-diskette.md", k));
-            else if (k == "task_work_area_sectors") c.taskWorkAreaSectors = intValue(v);
+                    "image. Point `diskette` at a flat image and it works.", k));
+            // Direct area word 1124 is sixteen bits wide.
+            else if (k == "task_work_area_sectors")
+                c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 10, path, lineNo));
             else if (k == "host_model") c.hostModel = v;
             else if (k == "host_processor_model") c.hostProcessorModel = v;
             else if (k == "host_processor_feature") {
-                // HEX, because the field is packed BCD: the guest sees the
-                // digits, so 2270 must land as 22 70.
-                bool ok = !v.empty() && v.size() <= 8;
-                for (char ch : v) if (!std::isxdigit(static_cast<unsigned char>(ch))) ok = false;
-                long hv = ok ? std::strtol(v.c_str(), nullptr, 16) : -1;
-                if (!ok || hv < 0 || hv > 0xFFFF)
-                    throw ConfigError(path, lineNo, fmt::format(
-                        "'{}' is not four hex digits; host_processor_feature is "
-                        "written as packed BCD into guest 08E6/08E7 "
-                        "(docs/s36/csp-written-low-storage.md)", v));
-                c.hostProcessorFeature = static_cast<int>(hv);
+                // HEX, because the field is packed BCD written into guest
+                // 08E6/08E7: the guest sees the digits, so 2270 must land as
+                // 22 70.
+                c.hostProcessorFeature = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 16, path, lineNo));
             } else if (k == "host_machine_type")
                 throw ConfigError(path, lineNo,
                     "'host_machine_type' has been replaced. It wrote a guessed 9402 "
                     "into guest 08E6/08E7; a DUMP MAIN on real hardware reads 2270 "
                     "there, and 08E2/0A88 turned out to be EBCDIC text rather than "
                     "binary. Use host_model, host_processor_feature and "
-                    "host_processor_model. docs/s36/csp-written-low-storage.md");
+                    "host_processor_model.");
             else if (k == "ipl_type") {
                 std::string type;
                 if (!IplSourceTable::tryNormalizeType(v, type))
@@ -296,7 +304,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                         "obsolete load_source conflicts with ipl_source; remove load_source");
                 c.iplSourceName = v;
                 sawLegacyLoadSource = true;
-            } else if (k == "listener_auto_signon") c.listenerAutoSignOn = parseBool(v);
+            } else if (k == "listener_auto_signon") c.listenerAutoSignOn = boolValue();
             else if (k == "security")
                 throw ConfigError(path, lineNo,
                     "'security' has been removed. It never reached guest storage: SSP "
@@ -304,23 +312,18 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                     "sign-on mode byte 0x08AB is #MSNIP/#MSCPR lifecycle state set from "
                     "the volume config. All it selected was the monitor listener's own "
                     "TFRM36 AUTOSIGNON default, now 'listener_auto_signon' - note the "
-                    "inverted sense: old 'security = on' is 'listener_auto_signon = off'. "
-                    "docs/s36/listener-auto-signon-knob.md");
-            else if (k == "signon_use_router") c.consoleSignOnUseRouter = parseBool(v);
-            else if (k == "signon_statement") c.consoleSignOnStatement = parseBool(v);
-            else if (k == "signon_request") c.consoleSignOnRequest = parseBool(v);
-            else if (k == "ws_interactive") c.wsInteractive = parseBool(v);
-            else if (k == "station_multiplex") c.stationMultiplex = parseBool(v);
-            else if (k == "station_multiplex_listen") {
-                std::size_t colon = v.rfind(':');
-                if (colon == std::string::npos || colon < 1)
-                    throw ConfigError(path, lineNo, "station_multiplex_listen needs host:port");
-                c.multiplexHost = v.substr(0, colon);
-                c.multiplexPort = intValue(v.substr(colon + 1));
-            } else if (k == "signon_router_key") {
-                std::string h = (v.size() >= 2 && v[0] == '0' && v[1] == 'x') ? v.substr(2) : v;
-                c.consoleSignOnRouterKey = static_cast<int>(std::strtol(h.c_str(), nullptr, 16));
-            } else if (k == "model") {
+                    "inverted sense: old 'security = on' is 'listener_auto_signon = off'.");
+            else if (k == "signon_use_router") c.consoleSignOnUseRouter = boolValue();
+            else if (k == "signon_statement") c.consoleSignOnStatement = boolValue();
+            else if (k == "signon_request") c.consoleSignOnRequest = boolValue();
+            else if (k == "ws_interactive") c.wsInteractive = boolValue();
+            else if (k == "station_multiplex") c.stationMultiplex = boolValue();
+            else if (k == "station_multiplex_listen")
+                parseEndpoint(v, k, c.multiplexHost, c.multiplexPort, path, lineNo);
+            // The routing key lands in a three-byte ACE field (writeAddr24).
+            else if (k == "signon_router_key")
+                c.consoleSignOnRouterKey = static_cast<int>(parseUnsigned(v, 0, 0xFFFFFF, k, 16, path, lineNo));
+            else if (k == "model") {
                 if (!ModelTable::isKnown(v)) {
                     std::string names;
                     for (const std::string& m : ModelTable::known()) {
@@ -349,11 +352,10 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             else throw ConfigError(path, lineNo, "unknown machine key '" + k + "'");
         } else if (tape != nullptr) {
             if (k == "folder" || k == "path") tape->path = v;
-            else if (k == "readonly") tape->readOnly = parseBool(v);
+            else if (k == "readonly") tape->readOnly = boolValue();
             else throw ConfigError(path, lineNo, fmt::format(
                 "unknown tape key '{}'; a [tape] section takes 'path' (or legacy 'folder') "
-                "for media to mount at power-on and 'readonly' (yes|no). "
-                "docs/s36/tape-operator.md", k));
+                "for media to mount at power-on and 'readonly' (yes|no). See RUNNING.md", k));
         } else if (station != nullptr) {
             if (k == "role") {
                 bool known = false;
@@ -367,8 +369,8 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                         "5250 client this endpoint will serve", v, "console, display, printer"));
                 station->role = v;
             } else if (k == "device_code") { station->deviceCode = v; station->deviceCodeGiven = true; }
-            else if (k == "signon_at_ipl") station->signOnAtIpl = parseBool(v);
-            else if (k == "listen") parseListen(*station, v, path, lineNo);
+            else if (k == "signon_at_ipl") station->signOnAtIpl = boolValue();
+            else if (k == "listen") parseEndpoint(v, k, station->listenHost, station->listenPort, path, lineNo);
             else if (k == "output") station->printerOutput = monitor::toLower(v);
             else if (k == "output_file") station->printerOutputPath = v;
             else if (k == "paper") station->printerPaper = monitor::toLower(v);
