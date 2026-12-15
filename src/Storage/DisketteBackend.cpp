@@ -6,10 +6,13 @@
 
 #include <fmt/format.h>
 
+#include "Host/HostFile.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
 
 namespace sim36::storage {
+
+using host::HostFile;
 
 namespace {
 
@@ -182,14 +185,14 @@ DisketteBackend::~DisketteBackend()
 {
     if (file_ == nullptr) return;
     sync();
-    if (locked_) ImageFileLock::unlock(file_);
+    if (locked_) HostFile::unlock(file_);
     std::fclose(file_);
 }
 
 bool DisketteBackend::sync()
 {
     if (!dirty_ || file_ == nullptr) return true;
-    if (!ImageFileLock::sync(file_)) return false;
+    if (!HostFile::sync(file_)) return false;
     dirty_ = false;
     return true;
 }
@@ -204,8 +207,8 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
     // The same lock a fixed-disk image takes: exclusive when the drive may
     // write the medium, shared when it only reads it.
     std::string why;
-    const ImageFileLock::Result lock = ImageFileLock::lock(f, !readOnly, why);
-    if (lock == ImageFileLock::Result::Held) {
+    const HostFile::LockResult lock = HostFile::lock(f, !readOnly, why);
+    if (lock == HostFile::LockResult::Held) {
         reason = readOnly ? fmt::format("it is inserted read-write in another drive or emulator ({})", why)
                           : fmt::format("it is already inserted in this drive (eject it first) or in another emulator ({}). Two writers "
                                         "corrupt the medium; insert it read-only or use a private copy", why);
@@ -235,13 +238,13 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
 
     DisketteGeometry g;
     if (!DisketteGeometry::tryProbe(head, length, g, reason)) {
-        if (lock == ImageFileLock::Result::Locked) ImageFileLock::unlock(f);
+        if (lock == HostFile::LockResult::Locked) HostFile::unlock(f);
         std::fclose(f);
         return nullptr;
     }
     reason.clear();
     std::unique_ptr<DisketteBackend> medium(new DisketteBackend(path, readOnly, f, g));
-    medium->locked_ = lock == ImageFileLock::Result::Locked;
+    medium->locked_ = lock == HostFile::LockResult::Locked;
     return medium;
 }
 

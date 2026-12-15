@@ -12,6 +12,8 @@
 
 #include <fmt/format.h>
 
+#include "Host/HostFile.h"
+
 namespace sim36::storage {
 
 namespace fs = std::filesystem;
@@ -631,7 +633,7 @@ void FolderTapeBackend::flush()
         if (!writeWholeFile(temp, text.data(), text.size(), reason))
             throw TapeIoError("cannot write " + temp.string() + ": " + reason);
         std::error_code ec;
-        fs::rename(temp, root / kManifestName, ec);
+        host::HostFile::replace(temp, root / kManifestName, ec);
         if (ec) throw TapeIoError("cannot replace " + (root / kManifestName).string() + ": " + ec.message());
     } catch (...) {
         std::error_code ignored;

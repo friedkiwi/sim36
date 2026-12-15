@@ -18,6 +18,7 @@
 #include "Devices/DeviceSet.h"
 #include "Devices/VirtualDiskette.h"
 #include "Devices/VirtualTape.h"
+#include "Host/HostFile.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
@@ -72,7 +73,7 @@ std::string temporaryFolder(const char* prefix)
     std::mt19937_64 gen(rd());
     std::string name = prefix;
     for (int i = 0; i < 32; i++) name += "0123456789abcdef"[gen() & 15];
-    return (std::filesystem::temp_directory_path() / name).string();
+    return (host::HostFile::temporaryDirectory() / name).string();
 }
 
 void removeTree(const std::string& dir)
