@@ -1,26 +1,49 @@
-# SIMH tapes and the legacy folder format
+# SIMH and AWSTAPE tapes and the legacy folder format
 
-SIM/36 uses the SIMH `.tap` format for ordinary tape media. A TAP is mounted
-directly and supports reads, writes, tape marks, forward and reverse spacing,
-overwrite-at-head semantics, unload-time persistence, and saved-position
-restore; no conversion step is required. The four-byte SIMH record markers
-and trailers are little-endian, odd records carry one padding byte, and a
-zero marker is a tape mark.
+SIM/36 uses the SIMH `.tap` format for ordinary tape media, and also reads and
+writes AWSTAPE `.aws` images. Either is mounted directly and supports reads,
+writes, tape marks, forward and reverse spacing, overwrite-at-head semantics
+and saved-position restore; no conversion step is required.
 
-`attach tape0` and `tape load` select the backend from the host object, not
-the suffix: a directory selects the legacy folder backend and any regular
-file selects SIMH. A blank file is a valid empty TAP. A missing writable path
-is created as an empty TAP, while a missing read-only path is refused.
+A directory selects the legacy folder backend.  A regular file is a
+single-file image whose name decides the framing:
+
+- **SIMH** (any name but `.aws`): four-byte little-endian record markers and
+  trailers, one padding byte after an odd-length record, and a zero marker
+  for a tape mark.  Images written without the padding byte are recognised
+  and written back the same way.  `FFFFFFFF` (end of medium) is the logical
+  end of the tape: anything after it is ignored and the next write replaces
+  it.  Erase gaps (`FFFFFFFE`) and half gaps (`FFFEFFFF`) are skipped.  A
+  record carrying the SIMH error flag (`80000000`) is read by the guest as a
+  data check, with the tape left on the bad block.
+- **AWSTAPE** (`.aws`, any case): every record is one or more chunks, each
+  behind a six-byte header (u16 LE chunk length, u16 LE previous chunk
+  length, flag byte 1, flag byte 2).  Flag `80` opens a record, `20` closes it
+  and `40` is a tape mark.  There is no padding and no trailer; the end of the
+  file is the end of data.
+
+Writes to an image go straight to the file: the image is truncated at the
+head and the new record appended, so stopping the emulator, or a host crash,
+loses at most the block being written.  A blank file is a valid empty tape.
+
+A missing path is refused unless a new tape is asked for, so a mistyped name
+cannot silently become an empty tape.  `new` creates a blank image in the
+form its name gives; `tape init` writes a fresh labeled volume, creating the
+file when it is missing.  A file (or folder) the host will not let SIM/36
+write is mounted read-only, with a note saying so, and the guest sees a
+write-protected cartridge.
 
 ```text
 attach tape0 /media/save.tap rw
+attach tape0 /media/scratch.aws new
 tape load /media/restore.tap ro
+tape load /media/blank.tap new
 tape init /media/new.tap TEST01 SIM36
 ```
 
-`tape init` defaults to SIMH for a missing file. To deliberately create a
-legacy folder tape, create the directory first and pass that directory to
-`tape init`.
+`tape init` defaults to a single-file image for a missing path. To
+deliberately create a legacy folder tape, create the directory first and pass
+that directory to `tape init`.
 
 Standard System/36 IPL tapes can be attached directly. For a cold reload onto
 an empty disk, `ipl-source tape` makes the control processor require the first
@@ -66,7 +89,11 @@ example-tape/
 A *tape file* is the run of blocks between two physical tape marks.  Every
 entry in the manifest ends with one implicit tape mark.  Therefore an entry
 with zero blocks represents a tape mark immediately after the preceding mark,
-and two such entries represent consecutive marks.  A standard-labeled dataset
+and two such entries represent consecutive marks.  The one exception is a
+last tape file written without a closing mark: its entry carries
+`"closed": false`, so the tape reads back exactly as written (blocks, then end
+of data, with no mark).  Only the last entry may be open; `closed` is omitted
+when it is true.  A standard-labeled dataset
 normally occupies three tape files: header labels, data, and trailer labels.
 The blank-volume initializer emits a VOL1 label file followed by an empty tape
 file, giving the two consecutive tape marks required for a labeled empty tape.
@@ -97,16 +124,29 @@ tools/tape-folder.py labels /tmp/tape
 
 The inspection commands are read-only: they do not rewrite the manifest,
 blobs, or modification times.  `verify` checks the format/version, exact
-sequence order, portable relative blob paths, missing and duplicate blobs,
-bounded positive block lengths, blob byte counts, VOL1/volume agreement, and
+sequence order, portable relative blob paths (no `..`, no `:`, no symbolic
+link in any component), missing and duplicate blobs, bounded positive block
+lengths, block counts no larger than the blob, blob byte counts, VOL1/volume agreement, and
 decoded label groups.  Orphan `.dat` files produce a warning; use
 `--reject-orphans` to make them an error.
 
 The simulator repeats the safety-critical checks when mounting: exact format
-version, contiguous sequences, traversal-free non-symlink blob paths, bounded
-integer block lengths, exact blob sizes, and label mirrors matching the actual
-EBCDIC bytes.  Malformed media is rejected at `tape load`, before guest I/O can
-reach a truncated block.
+version, contiguous sequences, traversal-free blob paths with no `:` and no
+symbolic link in any component, integer counts and lengths that fit an `int`,
+block counts no larger than the blob, bounded block lengths, exact blob sizes,
+an open (`"closed": false`) entry only at the end, and label mirrors matching
+the actual EBCDIC bytes.  Malformed media is rejected at `tape load`, before
+guest I/O can reach a truncated block.
+
+When the simulator writes a folder tape (at unload, at teardown, and before
+a snapshot archives it) it never deletes anything the manifest does not name.
+A tape file whose blocks are an existing blob, unchanged, keeps that blob;
+every other file is written to a blob name the current manifest does not use,
+the new manifest is written under a temporary name and renamed over
+`manifest.json`, and only then are the blobs the old manifest alone named
+deleted.  A crash at any point leaves either the old tape or the new one, at
+worst with a stray blob that `verify` reports as an orphan.  Rewritten blobs
+may therefore carry names such as `0002-1.dat`.
 
 Unpack, edit, and repack:
 
