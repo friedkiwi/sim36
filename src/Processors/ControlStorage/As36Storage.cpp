@@ -1243,6 +1243,7 @@ void As36ControlStorageProcessor::returnModuleStorage(int at, int bytes)
 void As36ControlStorageProcessor::releaseBlockStorage(int block, const std::string& call)
 {
     workSpaces_.erase(block);
+    displacedTransientImages_.erase(block);
 
     if (currentTransientProgramBlock_ == block) {
         currentTransientProgramBlock_ = 0;

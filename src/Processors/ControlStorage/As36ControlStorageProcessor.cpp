@@ -91,6 +91,7 @@ void As36ControlStorageProcessor::bringUpControlProcessor()
     nutixTimers_.clear();
     nativeTransferContinuations_.clear();
     currentTransientProgramBlock_ = 0;
+    displacedTransientImages_.clear();
     devices_.resetPendingIo();
     trace_.csp("control processor bring-up: native, no microcode to load");
 

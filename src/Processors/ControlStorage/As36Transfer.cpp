@@ -1454,7 +1454,7 @@ int As36ControlStorageProcessor::buildProgramBlock(int sector, int sectors, uint
 // Read the module, then stamp the module's own header into the block.  A
 // machine with a real disk reads into the storage the module is addressed
 // at, or into the module's own storage when it is not addressed in place.
-bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::string& call)
+bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::string& call, bool resumeDisplaced)
 {
     int sector = ProgramBlock::sector(m_, pb);
     int sectors = ProgramBlock::sectors(m_, pb);
@@ -1535,10 +1535,26 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
                    call, pb, at);
     } else {
         if (inPlace) invalidateSystemTransientOwner(call + " transient replacement");
-        m_.write(at, image.data(), static_cast<int>(image.size()));
-        if (inPlace) currentTransientProgramBlock_ = pb;
-        trace_.csp("{}: read {} sector(s) from 0-based {} to {:05X}{}", call, sectors, first, at,
-                   inPlace ? " (addressed in place)" : " - the module's own storage");
+        // A frame suspended inside a displaced block resumes in the image
+        // it left: the module's own stores into it survive the other
+        // module's stay.  A fresh transfer gets the disk copy, as it would
+        // once the area had passed to another transient.
+        auto saved = inPlace && resumeDisplaced ? displacedTransientImages_.find(pb) : displacedTransientImages_.end();
+        if (saved != displacedTransientImages_.end() && saved->second.sector == sector &&
+            saved->second.sectors == sectors && !saved->second.bytes.empty() &&
+            at + static_cast<int>(saved->second.bytes.size()) <= m_.backingBytes()) {
+            m_.write(at, saved->second.bytes.data(), static_cast<int>(saved->second.bytes.size()));
+            trace_.csp("{}: restored PB {:04X}'s displaced image, {} byte(s), to {:05X} (addressed in place)", call, pb,
+                       saved->second.bytes.size(), at);
+        } else {
+            m_.write(at, image.data(), static_cast<int>(image.size()));
+            trace_.csp("{}: read {} sector(s) from 0-based {} to {:05X}{}", call, sectors, first, at,
+                       inPlace ? " (addressed in place)" : " - the module's own storage");
+        }
+        if (inPlace) {
+            displacedTransientImages_.erase(pb);
+            currentTransientProgramBlock_ = pb;
+        }
     }
 
     trace_.csp("{}: header {} -> load page {} (guest {:04X}), {} page(s)", call, hdr.toString(), hdr.loadPage, at,
@@ -1552,8 +1568,8 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
 // over it while this one was suspended; the displaced owner's pages-ready
 // count was cleared for exactly this reason.  Resuming without the reload
 // executes the other module's bytes at this task's instruction address.
-// The module is read back from disk, so anything it had stored inside its
-// own image is not preserved: the same policy the transfer path applies.
+// The module comes back as it was displaced, including what it had stored
+// inside its own image (see invalidateSystemTransientOwner).
 bool As36ControlStorageProcessor::reacquireSystemTransient(int rb, const std::string& call, const std::string& why)
 {
     int pb = rb == 0 ? 0 : m_.readAddr24(rb + RequestBlock::kOffProgramBlock);
@@ -1562,7 +1578,7 @@ bool As36ControlStorageProcessor::reacquireSystemTransient(int rb, const std::st
         return true;
     trace_.csp("{}: {} PB {:04X} needs the system transient but current owner is {:04X}; reacquiring before resume",
                call, why, pb, currentTransientProgramBlock_);
-    return makeProgramBlockReady(pb, call + " transient reacquire");
+    return makeProgramBlockReady(pb, call + " transient reacquire", true);
 }
 
 // Invalidate the block displaced from real system-transient storage.  It
@@ -1572,6 +1588,16 @@ void As36ControlStorageProcessor::invalidateSystemTransientOwner(const std::stri
     int old = currentTransientProgramBlock_;
     if (old == 0) return;
     if (m_.readHalf(old) == GuestLowStorage::kEyeProgramBlock) {
+        // Keep what the outgoing owner left in the area, so a task still
+        // suspended inside it resumes with its own working storage.
+        int at = ProgramBlock::moduleAddress(m_, old);
+        int bytes = ProgramBlock::pageCount(m_, old) << ProgramBlock::kLoadPageShift;
+        if (at > 0 && bytes > 0 && at + bytes <= m_.backingBytes()) {
+            DisplacedTransientImage& saved = displacedTransientImages_[old];
+            saved.sector = ProgramBlock::sector(m_, old);
+            saved.sectors = ProgramBlock::sectors(m_, old);
+            saved.bytes.assign(m_.raw() + at, m_.raw() + at + bytes);
+        }
         m_.writeHalf(old + ProgramBlock::kOffPagesReady, 0);
         m_.writeAddr24(old + ProgramBlock::kOffOwningTask, 0xFF0000);
         m_.writeByte(old + ProgramBlock::kOffFlags57, static_cast<uint8_t>(m_.readByte(old + ProgramBlock::kOffFlags57) & ~0x40));
