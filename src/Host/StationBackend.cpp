@@ -345,8 +345,7 @@ namespace {
 // One 5250 Write To Display stream that reproduces the console decoder's
 // current screen: Clear Unit, WTD, an SOH when the format table resequences
 // its input fields, the screen's characters, one Start of Field per entry of
-// the format table, the cursor, and the operator error line if one is
-// showing.
+// the format table, and the cursor.
 //
 // The console display is expected to gain this as a member
 // (ConsoleDisplay::screenImage); this local builder stands in for it and
@@ -401,11 +400,6 @@ std::vector<uint8_t> consoleScreenImage(const ConsoleDisplay& display, bool keyb
         b.push_back(static_cast<uint8_t>(f.length & 0xFF));
     }
     b.insert(b.end(), {0x13, static_cast<uint8_t>(state.cursorRow), static_cast<uint8_t>(state.cursorCol)});
-    if (!state.operatorError.empty()) {
-        b.push_back(0x04);
-        b.push_back(0x21);
-        b.insert(b.end(), state.operatorError.begin(), state.operatorError.end());
-    }
     return b;
 }
 
@@ -491,9 +485,19 @@ void WorkstationBackend::endSession(const std::string& why)
     trace_->ws("{}: session ended ({}) - display cleared, keyboard locked, stale input discarded", label(), why);
 }
 
+// The console's screen image, plus the operator error line as a Write Error
+// Code when one is showing: the error overlay is terminal state, not screen
+// content, so it follows the image as its own command.
 std::vector<uint8_t> WorkstationBackend::consoleImageLocked(bool keyboardUnlocked) const
 {
-    return consoleScreenImage(*console_, keyboardUnlocked);
+    std::vector<uint8_t> image = consoleScreenImage(*console_, keyboardUnlocked);
+    const std::vector<uint8_t> error = console_->captureState().operatorError;
+    if (!error.empty()) {
+        image.push_back(0x04);
+        image.push_back(0x21);
+        image.insert(image.end(), error.begin(), error.end());
+    }
+    return image;
 }
 
 void WorkstationBackend::sessionAdopted()
