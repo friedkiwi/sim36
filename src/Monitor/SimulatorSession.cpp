@@ -292,7 +292,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         throw MonitorError(
             "'security' has been removed: it never reached guest storage. Use "
             "'listener-auto-signon [on|off]' (inverted sense: old 'security on' is "
-            "'listener-auto-signon off'). docs/s36/listener-auto-signon-knob.md");
+            "'listener-auto-signon off').");
     if (command == nullptr) throw MonitorError("unknown command '" + a[0] + "' - try help");
 
     if (verb == "quit") { quitRequested_ = true; return; }
@@ -557,8 +557,7 @@ void SimulatorSession::setMachine(const Args& a)
         throw MonitorError(
             "'set machine security' has been removed: it never reached guest storage. "
             "Use 'set machine listener-auto-signon on|off' (inverted sense: old "
-            "'security on' is 'listener-auto-signon off'). "
-            "docs/s36/listener-auto-signon-knob.md");
+            "'security on' is 'listener-auto-signon off').");
     else if (key == "signon-use-router") definition_.consoleSignOnUseRouter = parseBool(a[3]);
     else if (key == "signon-statement") definition_.consoleSignOnStatement = parseBool(a[3]);
     else if (key == "signon-request") definition_.consoleSignOnRequest = parseBool(a[3]);

@@ -297,7 +297,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     if (actual < declared) {
         trace_.diskIo("  the IOB asks for {}-byte records but cylinder {} head {} of this volume is recorded {} bytes per "
                       "sector, which cannot hold one. The volume declares its own geometry (VOL1+75) and this model "
-                      "believes the volume. docs/file-formats/s36-diskette.md",
+                      "believes the volume.",
                       declared, c, h, actual);
         IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
         return true;
@@ -337,8 +337,8 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     const int addr = extents.empty() ? 0 : extents.front().first;
 
     if (writing && medium_->readOnly()) {
-        trace_.diskIo("  REFUSED - {} is read-only. Set `diskette_readonly = no`, or insert a copy: the media corpus under "
-                      "docs/s36/media is not regenerable and nothing in this project writes it",
+        trace_.diskIo("  REFUSED - {} is read-only. Set `diskette_readonly = no`, or insert a writable copy of "
+                      "the image",
                       medium_->path());
         IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
         return false;

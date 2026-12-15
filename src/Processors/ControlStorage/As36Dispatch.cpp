@@ -72,7 +72,7 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
         m_.writeByte(tb + TaskBlock::kOffDeferredWait, 0);
         if (deferred == 0xFF) {
             trace_.csp("{}: task block {:04X} carries tb+6 = FF, which nuwartn turns into NuEmul::nupterm(tb, rb) at "
-                       "c18b4dc0 - task termination is not modelled (docs/s36/task-dispatcher.md)",
+                       "c18b4dc0 - task termination is not modelled",
                        call, tb);
         } else {
             m_.writeByte(tb + TaskBlock::kOffStat2, static_cast<uint8_t>(stat2 | deferred));
@@ -201,8 +201,7 @@ int As36ControlStorageProcessor::phaseOrderJobTaskSelection(int head, const std:
         bool activationQueued = queueOperation(GuestLowStorage::queueHeader(GuestLowStorage::kWorkStationActivationQueue),
                                                jcb, 0x11, 0x40);
         trace_.csp("{}: phase-ordering - #CPON linked the console TUB job pointer {:06X}; re-applied #SVAT's 0x10EB copy "
-                   "into job task {:04X} tb+0x15..0x17 and its 1366 QH112 enqueue ({}) "
-                   "(docs/s36/msipl-wake-ordering.md)",
+                   "into job task {:04X} tb+0x15..0x17 and its 1366 QH112 enqueue ({})",
                    call, jcb, jt, activationQueued ? "queued" : "already queued/refused");
         phase2SvatJobTask_ = 0;
         phase2SvatDispatched_ = false;
@@ -215,7 +214,7 @@ int As36ControlStorageProcessor::phaseOrderJobTaskSelection(int head, const std:
     int other = firstReadyTaskOtherThan(jt);
     if (other == 0) return head;
     trace_.csp("{}: phase-ordering - holding phase-2 job task {:04X} (#SVAT copied a null console TUB job pointer) until "
-               "phase-1 #CPON links it; dispatching {:04X} instead (docs/s36/msipl-wake-ordering.md)",
+               "phase-1 #CPON links it; dispatching {:04X} instead",
                call, jt, other);
     return other;
 }
@@ -313,7 +312,7 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
     if ((state & kTbStateInSvc) != 0 && (state & kTbStateSvcComplete) == 0) {
         if ((state & kTbStateEcs) != 0) {
             trace_.csp("{}: task block {:04X} has tb+4 bit 02, which sends nudspchA to NuEmul::nuecs (c180de70) rather "
-                       "than to nudspchtb; nuecs is not decoded (docs/s36/task-dispatcher.md)",
+                       "than to nudspchtb; nuecs is not decoded",
                        call, next);
             return false;
         }
@@ -1014,7 +1013,7 @@ bool As36ControlStorageProcessor::completeToTask(int ace, uint8_t indicators, co
 
     if ((m_.readByte(ace + ActionControlElement::kOffFlags) & kAccountedElement) != 0) {
         trace_.csp("{}: element {:04X} has ace+28 bit 7 set; nupo0024 then adjusts tb+130 / tb+150 and may call nufree or "
-                   "nupterm, none of which is established (docs/s36/ace-format.md)",
+                   "nupterm, none of which is established",
                    call, ace);
         return false;
     }
@@ -1133,8 +1132,8 @@ bool As36ControlStorageProcessor::eventWait(SvcRequest& req)
 // equal; otherwise the type must be even and the two LOW BYTES must share a
 // bit (c18b5e98 computes that AND and c18b5eac branches on it).  The
 // reference transcribed the last arm as "WR6's low byte non-zero" and
-// called the AND dead; the later verified reading in
-// docs/s36/console-acquire-and-wake-2026-09-08.md is the one SSP's spool
+// called the AND dead; the later verified reading
+// is the one SSP's spool
 // writer depends on: its type-0020 polls must not consume the type-0010
 // general-post element it later waits for by key.
 bool As36ControlStorageProcessor::waitEventTypeMatches(uint16_t wr6, uint16_t type)
@@ -1521,8 +1520,7 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
         case kR3WorkStationDeviceStatusMask:
             trace_.csp("SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D (work-station device status, #CPTS instruction for "
                        "instruction); the A/36 SLIC would take executeRequest's default arm and ABEND the task via "
-                       "nuerio/nuerr/nuab. EMULATOR DECISION beyond SLIC: dispatched as 2D "
-                       "(docs/s36/svc0b-mask-29-is-r3-device-status-2026-09-10.md)");
+                       "nuerio/nuerr/nuab. EMULATOR DECISION beyond SLIC: dispatched as 2D");
             [[fallthrough]];
         case 0x2D:
             // The work-station device-status scan: a latch and a descriptor
@@ -1531,7 +1529,7 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
             trace_.csp("SVC 0B: mask 2D schedules NuActiveCtl::wsdvcsr via nuset/NuSetAction (c18ab474); SVC returns "
                        "asynchronously. Native wsdvcsr ensures the NuActiveCtl+0xB8 return-WSCF object and stores a "
                        "32-byte scan descriptor at NuActiveCtl+0x158; its wsentry consumer/callback is not implemented. No "
-                       "guest ACE or session is fabricated (docs/s36/action-2d-wsentry-contract-2026-09-07.md)");
+                       "guest ACE or session is fabricated");
             wsEntryScanSurvey("SVC 0B mask 2D", [this](const std::string& m) { trace_.csp("{}", m); });
             c.discharged++;
             return;
@@ -1729,7 +1727,7 @@ void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
 {
     uint8_t lockByte = m_.readByte(kWsControllerLockByte);
     bool locked = (lockByte & kWsControllerLockBit) != 0;
-    sink(fmt::format("{}: wsentry scan survey (docs/s36/action-2d-wsentry-contract-2026-09-07.md)", call));
+    sink(fmt::format("{}: wsentry scan survey", call));
     sink(fmt::format("  wsquelck lock guest {:04X} = {:02X}: {}", kWsControllerLockByte, lockByte,
                      locked ? "HELD -> wsentry sets NuActiveCtl+0x138 = 1 and defers to action 17/19"
                             : "free -> wsentry takes it and scans"));
@@ -1839,7 +1837,7 @@ bool As36ControlStorageProcessor::logTraceInformation(SvcRequest& req)
     }
 
     trace_.csp("SVC 1A: function {:02X} IS enabled, so nulogsv4 would write {} byte(s) from XR2 = {:06X} into the resident "
-               "trace buffer, whose address and entry format are not established (docs/s36/svc-task-event-queue.md)",
+               "trace buffer, whose address and entry format are not established",
                req.inline1, length, RequestBlock::readXr2Field(m_, req.requestBlock));
     return false;
 }
@@ -1915,7 +1913,7 @@ bool As36ControlStorageProcessor::specificResourceDequeue(SvcRequest& req)
     if (last == 0) {
         trace_.csp("SVC 20: JCB {:06X} holds no allocation queue element for resource queue {:06X}. nursdeqsp calls "
                    "NuEmul::nuersvc(90, 0) here (c18928f8) - the supervisor call error path, which this emulator does not "
-                   "model (docs/s36/svc-resource-allocation.md)",
+                   "model",
                    jcb, resq);
         return false;
     }
@@ -2031,8 +2029,7 @@ bool As36ControlStorageProcessor::resourceEnqueueDequeue(SvcRequest& req)
         if (eye == 0xD7E4 || eye == 0xC4C1) {
             trace_.csp("SVC 21: inline parameter 1 = {:02X} has the device bit (0x04) and the halfword at XR2 {:06X} is "
                        "{:04X} (\"{}\"): nursenqc {} - the Advanced/36's host device manager (NuWsMap::findWs / "
-                       "NuFSMEventDevAlloc*), not a System/36 control block "
-                       "(docs/s36/svc-resource-allocation.md#the-device-arm)",
+                       "NuFSMEventDevAlloc*), not a System/36 control block",
                        inline1, resq, eye, eye == 0xD7E4 ? "PU" : "DA",
                        eye == 0xD7E4 ? std::string("c18929c0 calls NuWsMap::findWs")
                                      : fmt::format("c18929e4 switches on DA type {:02X}", m_.readByte(resq + 2)));

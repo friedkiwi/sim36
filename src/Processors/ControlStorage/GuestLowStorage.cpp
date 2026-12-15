@@ -255,8 +255,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     trace.csp("low storage: the 0x2000/0x4000 region sentinels, ace+5 and the "
               "error recovery blocks are NOT built - csipl's writes for them are "
               "mapped but their contents are only partly read. Queue header 46's "
-              "\"QH\" blocks are the task work area queue and are built on first "
-              "use (docs/s36/csipl-low-storage.md)");
+              "\"QH\" blocks are the task work area queue and are built on first use");
     return true;
 }
 

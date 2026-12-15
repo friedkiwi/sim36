@@ -67,13 +67,13 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     if (command == kCommandRead && m_.readAddr24(iob + IoBlock::kOffDiskSector) == 0) {
         trace_.diskIo("  read with 1-based disk sector 0 - an already-resident work-space "
                       "page (single-level store): completes with no transfer, buffer "
-                      "left intact. docs/s36/svc40-fixed-disk-ios.md");
+                      "left intact.");
         IoBlock::complete(m_, iob, 0);
         return true;
     }
 
     if (command != kCommandRead && command != kCommandWrite && command != kCommandScan) {
-        trace_.diskIo("  command {:02X} (unknown) is not implemented. docs/s36/device-io.md", command);
+        trace_.diskIo("  command {:02X} (unknown) is not implemented.", command);
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -163,7 +163,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
 
     if (relation >= IoBlock::kScanId) {
         trace_.diskIo("  scan relation {:02X} is not implemented - 00 equal, 01 low "
-                      "or equal and 02 high or equal are. docs/s36/device-io.md", relation);
+                      "or equal and 02 high or equal are.", relation);
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -196,8 +196,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     for (uint8_t b : argument) {
         if (b == 0xFF) {
             trace_.diskIo("  ASSUMED: the search argument contains an FF byte, which the "
-                          "62EH attachment treats as a MASK. This comparison is plain. "
-                          "docs/s36/device-io.md");
+                          "62EH attachment treats as a MASK. This comparison is plain.");
             break;
         }
     }

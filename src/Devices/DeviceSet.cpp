@@ -809,8 +809,7 @@ bool DeviceSet::declineUnmodelled(int iob, uint8_t r, const char* what)
     m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
     IoBlock::complete(m_, iob, kDeviceNotAvailable);
     trace_.diskIo("SVC {:02X} iob={:06X} cmd={:02X}/{:02X}: {} is declared by the UDT but NOT MODELLED - answered "
-                  "unavailable (iob+{} = {:02X}) rather than refused, so the guest decides. Request {} of its kind. "
-                  "docs/s36/device-io.md",
+                  "unavailable (iob+{} = {:02X}) rather than refused, so the guest decides. Request {} of its kind.",
                   r, iob, command, modifier, what, kOffDeviceStatus, kNotInThisConfiguration, unmodelledRequests_);
     return true;
 }
@@ -831,7 +830,7 @@ bool DeviceSet::declineNoDataStorageController(int iob)
     IoBlock::complete(m_, iob, kDeviceNotAvailable);
     trace_.diskIo("SVC 48 iob={:06X} cmd={:02X}/{:02X}: DSC I/O - the A/36 has no data storage controller. nusvc's own "
                   "R=48 arm (c18e3d74) writes device status {:02X} = not-in-this-configuration and completes with no "
-                  "device call; this matches it byte for byte. Request {} of its kind. docs/s36/svc-reference.md (R=48)",
+                  "device call; this matches it byte for byte. Request {} of its kind.",
                   iob, command, modifier, kNotInThisConfiguration, dataStorageControllerRequests_);
     return true;
 }
@@ -964,7 +963,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
         trace_.ws("  command {:02X} ({}) REFUSED: it is not one of NuActiveCtl::wscmd's decoded commands ({}). wscmd sends an "
                   "unknown byte to NuEmul::vlogNote (c18bea24) and calls no device method. Note that SA21-9436 chapter 11's "
                   "`21` Output Data and `41` Get Printer Status are NOT in the decoded set - the operations are there as `27` "
-                  "and `47` - and nothing here maps one onto the other. docs/s36/workstation-ioch.md",
+                  "and `47` - and nothing here maps one onto the other.",
                   cmd, WorkStationIob::commandName(cmd), WorkStationActions::knownCommands());
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -1010,8 +1009,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
             // inventing an answer would look like a device that did
             // something it did not.
             trace_.ws("  action {} is decoded but not implemented: no backend operation corresponds to it here, and a "
-                      "synthesised answer would look like a device that did something it did not. "
-                      "docs/s36/workstation-ioch.md",
+                      "synthesised answer would look like a device that did something it did not.",
                       wsActionName(arm.action));
             IoBlock::complete(m_, iob, 4);
             return false;
@@ -1404,8 +1402,7 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
 
     if (length == 0) {
         trace_.ws("  Output Data with length 0 at +0x10 - refusing rather than sending nothing. +0x10 as the data stream length "
-                  "is INFERRED from rdcnf and cnfws, which are the only two commands whose buffer handling is decoded. "
-                  "docs/s36/workstation-ioch.md");
+                  "is INFERRED from rdcnf and cnfws, which are the only two commands whose buffer handling is decoded.");
         IoBlock::complete(m_, iob, 4);
         return false;
     }

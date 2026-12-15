@@ -193,7 +193,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
             // not know.  This model cannot: a slot with no backend is a
             // station with nothing behind it, and inventing one would report
             // a terminal the configuration never declared.
-            trace_.ws("  record {}: unit {:02X} (port {} address {}) is not configured in etc/s36refemu.conf - cnfws would "
+            trace_.ws("  record {}: unit {:02X} (port {} address {}) is not declared in the machine definition - cnfws would "
                       "call NuMach::createNuWs here, which needs a backend this emulator has no way to conjure",
                       i, unit, portOf(unit), addressOf(unit));
             continue;

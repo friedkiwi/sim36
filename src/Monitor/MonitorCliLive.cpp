@@ -308,8 +308,7 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
 bool MonitorCli::refuseWhileRunning(const char* verb)
 {
     if (!liveRunning_.load()) return false;
-    fmt::print("'{}' is not available while the machine is running; 'stop' first "
-               "(docs/s36/live-monitor-design-2026-09-08.md)\n", verb);
+    fmt::print("'{}' is not available while the machine is running; 'stop' first\n", verb);
     return true;
 }
 

@@ -454,8 +454,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     for (int n = 4; n <= 7; n++) RequestBlock::writeWr(m_, rb, n, m_.msp.wr[n]);
     trace_.csp("{}: the callee inherits XR1 {:02X}{:04X}, XR2 {:02X}{:04X}, and WR4..WR7 {:04X}/{:04X}/{:04X}/{:04X} "
                "(nucm1000 c1891494/c18914f8; its 2 KB relocation at c1891470 is passed verbatim - faithful where caller "
-               "and callee address the same storage the same way, which is every reached transfer; see "
-               "docs/s36/nucmap-work-base-fix.md)",
+               "and callee address the same storage the same way, which is every reached transfer)",
                call, m_.msp.pactXr1, m_.msp.xr1, m_.msp.pactXr2, m_.msp.xr2, m_.msp.wr[4], m_.msp.wr[5], m_.msp.wr[6],
                m_.msp.wr[7]);
 
@@ -1915,8 +1914,7 @@ bool As36ControlStorageProcessor::mainStorageRelocatingLoader(SvcRequest& req)
         // state and not a guest control block; no pool can be sourced.
         trace_.csp("SVC 52: request type {:02X} bit 10 is 'load a memory resident overlay by relative address'. nuLdr "
                    "resolves the address and calls nupmro/nupstma (c1894194, c18941b4) - the overlay POOL, which lives in "
-                   "SLIC's own object and not in guest storage. No pool can be sourced "
-                   "(docs/s36/svc-relocating-loader.md)",
+                   "SLIC's own object and not in guest storage. No pool can be sourced",
                    type);
         return false;
     }

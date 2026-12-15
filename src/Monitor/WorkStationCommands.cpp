@@ -1123,7 +1123,7 @@ void MonitorCli::conDbElem(const std::vector<std::string>& a)
     const int tub = a.size() > 1 ? hex32(a[1]) : 0;
     const bool ok = csp.postConsoleDbElement(tub, "condbelem");
     fmt::print("{}\n", ok ? "EXPERIMENTAL: appended a synthetic console-DB element to queue 50; run to see #ICDB@0x1047 find it"
-                          : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle; docs/s36/console-db-grounding.md)");
+                          : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle)");
 }
 
 // The reference's sign-on remainder experiments.  The switches that map,

@@ -373,7 +373,7 @@ bool As36ControlStorageProcessor::attachTaskFailed(SvcRequest& req, int failure,
     setCondition(req, kPsrLow);
     trace_.csp("SVC 31: no swap area - PSR Low. NOTE: SA21-9436 3-126 says this condition is HIGH; nuatask sets psr &= ~0x05 "
                "| 0x02 at c18bb5e8, which is the same Low that SVC 2C's documented failure sets. The code is followed, the "
-               "manual is recorded (docs/s36/svc-program-block-lifecycle.md)");
+               "manual is recorded");
     return true;
 }
 
@@ -509,7 +509,7 @@ bool As36ControlStorageProcessor::getPage(SvcRequest& req)
         // the region fields would be read out of low storage.  Refusing
         // names the missing block instead of answering out of it.
         trace_.csp("SVC 12: task block {:04X} has JCB {:06X} and request block {:04X} has program block {:06X}; both are "
-                   "needed and the region fields live in the JCB (docs/s36/guest-structures.md)",
+                   "needed and the region fields live in the JCB",
                    req.taskBlock, jcb, req.requestBlock, pb);
         return false;
     }
@@ -1026,7 +1026,7 @@ bool As36ControlStorageProcessor::smfc(SvcRequest& req)
 
     trace_.csp("SVC 36 SMFC: {} error reported on the communications line, IOB XR1 = {:06X}. NuSmf::commSmfcSvc returns at "
                "c18ad9f4 when the device has no SMF record, and nothing has started the system measurement facility on this "
-               "machine, so there is nothing to collect into (docs/s36/svc-smfc.md)",
+               "machine, so there is nothing to collect into",
                receive ? "RECEIVE" : "TRANSMIT", iob);
     return true;
 }
@@ -1288,7 +1288,7 @@ bool As36ControlStorageProcessor::refuseDirectIdeographic(int iob, bool spooled)
     if (spooled) return true;
     trace_.csp("SVC 26: IOB {:04X} carries ideographic 2-byte data with the output direct (not spooled). nuptckpt (c18df834) "
                "would replace bytes with hex 40 from $IOBPCTL bit 01, the printer ideographic capability, whose semantics "
-               "this corpus does not place (docs/s36/svc-prepare-print-buffer.md)",
+               "this corpus does not place",
                iob);
     return false;
 }
@@ -1433,8 +1433,7 @@ bool As36ControlStorageProcessor::transientIplControl(int requestBlock)
     msp_->halt(fmt::format("transient 05: the guest asked for a PSEUDO IPL (SVC 50 inline 05, request word {:04X}; {}). "
                            "NuEmul::nuips does copyInstallData + flushS36ToDasd and restarts, so control does not return "
                            "here - `$IPS Psuedo IPL` on the microcode volumes. The IPL source is now '{}' and the machine "
-                           "is stopped at the point the restart would happen; `ipl` to take it. "
-                           "docs/s36/msrel-program-check-2026-09-10.md",
+                           "is stopped at the point the restart would happen; `ipl` to take it.",
                            request, arm, iplSourceName));
     trace_.csp("transient 05 (IPL control, c18d548c): PSEUDO IPL requested, request word {:04X} - {}. IPL source is now '{}'",
                request, arm, iplSourceName);
@@ -1909,8 +1908,7 @@ void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
         m_.writeAddr24(entry + 2, kNulcNotFound);
         trace_.csp("transient 03 (nulc): area {:04X} is a keyboard translate table (FBxx, this machine's is {:04X} from guest "
                    "097F = {:02X}) -> sector 592, but the table INDEX comes from a computed jump through TOC[0x358], a runtime "
-                   "pointer. Answering not-found; DIVERGES from the machine, which would answer. "
-                   "docs/s36/svc-transient-scheduler.md",
+                   "pointer. Answering not-found; DIVERGES from the machine, which would answer.",
                    key, kKeyboardTableFirst + m_.readByte(kKeyboardTableSelector), m_.readByte(kKeyboardTableSelector));
         return;
     }
