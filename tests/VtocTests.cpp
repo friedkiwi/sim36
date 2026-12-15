@@ -112,11 +112,10 @@ TEST_CASE("disk backend: overlay holds writes in memory and read-only refuses th
     }
     {
         DiskBackend disk(v.path.string(), VolumeMode::ReadWrite);
-        CHECK(std::filesystem::exists(v.path.string() + ".lock"));
+        CHECK_FALSE(std::filesystem::exists(v.path.string() + ".lock"));   // the lock is on the image itself
         CHECK_THROWS(DiskBackend(v.path.string(), VolumeMode::ReadWrite));
         CHECK(disk.writeSector(100, sector));
     }
-    CHECK_FALSE(std::filesystem::exists(v.path.string() + ".lock"));
     DiskBackend disk(v.path.string(), VolumeMode::ReadOnly);
     uint8_t back[DiskBackend::kSectorBytes];
     REQUIRE(disk.readSector(100, back));
