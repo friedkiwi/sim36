@@ -77,8 +77,7 @@ bool VirtualTape::execute(int iob, uint8_t qByte)
         // exact tape MIC for not-ready is INFERRED, so none is written.
         m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
         IoBlock::complete(m_, iob, NuTaIob::kCompletionError);
-        trace_.diskIo("  no cartridge loaded - iob+{} (0x0C) = {:02X}, completion {:02X}. `tapesvc`/an operator mounts one. "
-                      "docs/s36/tape-svc-integration.md",
+        trace_.diskIo("  no cartridge loaded - iob+{} (0x0C) = {:02X}, completion {:02X}. `tapesvc`/an operator mounts one.",
                       kOffDeviceStatus, kNotInThisConfiguration, Ecm::kComplete | NuTaIob::kCompletionError);
         return true;
     }
@@ -90,7 +89,7 @@ bool VirtualTape::execute(int iob, uint8_t qByte)
     // command.
     if (command < NuTaIob::kCommandMin || command > NuTaIob::kCommandMax) {
         trace_.diskIo("  command {:02X} is outside NuTapeIobCheck's accepted range {:02X}..{:02X} - refused (the A/36 "
-                      "returns its error code 9 here). docs/s36/tape-svc-integration.md",
+                      "returns its error code 9 here).",
                       command, NuTaIob::kCommandMin, NuTaIob::kCommandMax);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
@@ -128,7 +127,7 @@ bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int b
             unmappedCommands_++;
             trace_.diskIo("  command {:02X} is a valid tape IOB command but its operation is NOT MAPPED in this model - "
                           "its NuTapeIo arm has not yet been established. Refused rather than guessed. "
-                          "Request {} of its kind. docs/s36/tape-svc-integration.md",
+                          "Request {} of its kind.",
                           command, unmappedCommands_);
             postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
             return false;
@@ -718,7 +717,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
         // and MIC for each is INFERRED, so a single non-success class stands
         // in and says so.
         trace_.diskIo("  read stopped on {} - completion {:02X}, MIC {:04X} (INFERRED class; the per-condition tape code is "
-                      "unconfirmed). docs/s36/tape-svc-integration.md",
+                      "unconfirmed).",
                       storage::tapeResultName(r), Ecm::kComplete | NuTaIob::kCompletionEndOfFile, NuTaIob::kMicTapeMark);
         postError(iob, NuTaIob::kCompletionEndOfFile, NuTaIob::kMicTapeMark);
         return true;
@@ -731,7 +730,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
         int spaced = 0;
         TapeResult back = medium_->spaceRecords(-1, spaced);
         trace_.diskIo("  {}-byte tape block exceeds the {}-byte guest buffer; no bytes transferred, rollback {} after {} "
-                      "record(s). docs/s36/tape-svc-integration.md",
+                      "record(s).",
                       block.size(), length, storage::tapeResultName(back), spaced);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
@@ -797,7 +796,7 @@ bool VirtualTape::write(int iob, int command, int length, int bufferField)
         case TapeResult::Ok: break;
         case TapeResult::NotReady: return notReady(iob);
         case TapeResult::WriteProtected:
-            trace_.diskIo("  REFUSED - {} is write-protected. completion {:02X} (INFERRED MIC). docs/s36/tape-svc-integration.md",
+            trace_.diskIo("  REFUSED - {} is write-protected. completion {:02X} (INFERRED MIC).",
                           medium_->path(), Ecm::kComplete | NuTaIob::kCompletionError);
             postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicWriteProtected);
             return false;
@@ -831,7 +830,7 @@ bool VirtualTape::control(int iob, int modifier)
     controlOps_++;
     if (modifier != NuTaIob::kControlModifier) {
         trace_.diskIo("  control command 10 with modifier {:02X}: NuTapeIos requires modifier 10 (both bytes 0x10) and sends "
-                      "anything else to its error arm - refused. docs/s36/tape-svc-integration.md",
+                      "anything else to its error arm - refused.",
                       modifier);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
@@ -848,7 +847,7 @@ bool VirtualTape::control(int iob, int modifier)
 bool VirtualTape::validLength(int iob, int length)
 {
     if (length >= 1 && length <= NuTaIob::kMaxBlockLength) return true;
-    trace_.diskIo("  block length {} at iob+0x10 is not 1..{} - NuTapeIobCheck rejects this. docs/s36/tape-svc-integration.md",
+    trace_.diskIo("  block length {} at iob+0x10 is not 1..{} - NuTapeIobCheck rejects this.",
                   length, NuTaIob::kMaxBlockLength);
     postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
     return false;

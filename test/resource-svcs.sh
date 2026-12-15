@@ -13,12 +13,11 @@
 # the share-level arithmetic comes from SA21-9436 3-107's own table, and the
 # queue header address 0C03 is the manual's own worked example on 3-108.
 #
-# docs/s36/svc-resource-allocation.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-resource-vectors.py "$TMP/blocks.bin" "$TMP/code.bin"
+"${PYTHON:-python3}" test/build-resource-vectors.py "$TMP/blocks.bin" "$TMP/code.bin"
 
 
 cat > "$TMP/one.sim" <<EOF

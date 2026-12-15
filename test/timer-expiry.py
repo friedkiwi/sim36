@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim36env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VOLUME = sim36env.volume()
 
 with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
     trb = os.path.join(tmp, "trb.bin")
@@ -42,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
         process.stdin.write(command + "\n")
         process.stdin.flush()
 
-    send("attach disk0 " + os.path.join(ROOT, "var", "as36.img") + " ro")
+    send("attach disk0 " + VOLUME + " ro")
     send("ipl pause")
     send("loadfile " + trb + " 0C00")
     send("loadfile " + code + " 1000")

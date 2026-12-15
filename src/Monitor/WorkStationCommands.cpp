@@ -69,21 +69,21 @@ bool tryHexByte(const std::string& s, uint8_t& out)
 uint8_t hexByte(const std::string& s)
 {
     uint8_t v;
-    if (!tryHexByte(s, v)) throw MonitorError("Input string was not in a correct format.");
+    if (!tryHexByte(s, v)) throw MonitorError(fmt::format("'{}' is not a hexadecimal byte", s));
     return v;
 }
 
 int decimal(const std::string& s)
 {
-    if (s.empty()) throw MonitorError("Input string was not in a correct format.");
+    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     std::size_t i = (s[0] == '+' || s[0] == '-') ? 1 : 0;
-    if (i == s.size()) throw MonitorError("Input string was not in a correct format.");
+    if (i == s.size()) throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     for (std::size_t k = i; k < s.size(); ++k)
         if (!std::isdigit(static_cast<unsigned char>(s[k])))
-            throw MonitorError("Input string was not in a correct format.");
+            throw MonitorError(fmt::format("'{}' is not a decimal number", s));
     long long v = std::strtoll(s.c_str(), nullptr, 10);
     if (v > 2147483647LL || v < -2147483648LL)
-        throw MonitorError("Value was either too large or too small for an Int32.");
+        throw MonitorError(fmt::format("'{}' is outside the 32-bit integer range", s));
     return static_cast<int>(v);
 }
 
@@ -1123,7 +1123,7 @@ void MonitorCli::conDbElem(const std::vector<std::string>& a)
     const int tub = a.size() > 1 ? hex32(a[1]) : 0;
     const bool ok = csp.postConsoleDbElement(tub, "condbelem");
     fmt::print("{}\n", ok ? "EXPERIMENTAL: appended a synthetic console-DB element to queue 50; run to see #ICDB@0x1047 find it"
-                          : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle; docs/s36/console-db-grounding.md)");
+                          : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle)");
 }
 
 // The reference's sign-on remainder experiments.  The switches that map,

@@ -7,7 +7,7 @@
 # refuses everything outside them.
 #
 # > `wsioch` is not evidence. It is the model's only caller and it is ours, so
-# > agreement between them is a tautology - see docs/s36/device-io.md. What this
+# > agreement between them is a tautology. What this
 # > suite is for is regression: the tables were read once, out of SLIC, and a
 # > later edit that quietly changed one of them has to fail something.
 #

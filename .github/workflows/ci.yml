@@ -4,28 +4,57 @@ on:
   push:
     branches: [ main ]
     tags: [ 'cp-*', 'v*' ]
+    # Tag pushes ignore path filters, so a release tag always builds.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'changelog.d/**'
+      - 'LICENSE'
   pull_request:
+    # Documentation-only changes skip the builds.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'changelog.d/**'
+      - 'LICENSE'
+
+# Read-only by default; the release job asks for what it needs.
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the run in progress; pushes to
+# main and tags always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  # vcpkg's binary cache is a plain directory that actions/cache carries
+  # between runs: restored on every run, saved only from main.
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
 
 jobs:
   linux-gcc10:
     runs-on: ubuntu-22.04
+    # Build ~10 min from a cold vcpkg cache and the volume gates ~5 min; on
+    # main, startrek_acceptance may take up to its own 2500 s ctest timeout.
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Install g++ 10 and ninja
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-10 ninja-build
-      - name: Export GitHub Actions cache environment for vcpkg
-        uses: actions/github-script@v7
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-gcc10-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-gcc10-x64-linux-
       - name: Bootstrap vcpkg at the manifest baseline
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
           git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
           git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
@@ -35,11 +64,17 @@ jobs:
         env:
           CXX: g++-10
           CC: gcc-10
+      - name: Save the vcpkg binary cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build
         run: cmake --build --preset linux
       - name: Checkout private AS/36 test media
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: friedkiwi/as36_media_repo
           token: ${{ secrets.AS36_MEDIA_PAT }}
@@ -53,7 +88,7 @@ jobs:
           echo "SIM36_VOLUME=$RUNNER_TEMP/as36_cicd.img" >> "$GITHUB_ENV"
       - name: Checkout pinned FUNLIB input
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: jgeorge44/FUNLIB
           ref: 1d0d2ea221cdb7b22d611d8cef474ebd518fb70f
@@ -64,7 +99,9 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: echo "FUNLIB_DIR=$GITHUB_WORKSPACE/.ci-funlib" >> "$GITHUB_ENV"
       - name: Test
-        run: ctest --preset linux
+        # A wedged gate must not hold the runner: 120 s per test, except
+        # STARTREK (2500 s) and station_multiplex (300 s), which set their own.
+        run: ctest --preset linux --timeout 120
       - name: Remove non-vendored FUNLIB input
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
@@ -79,15 +116,58 @@ jobs:
         run: |
           cmake --install build/linux --prefix "$RUNNER_TEMP/sim36-linux-x64"
           tar -C "$RUNNER_TEMP" -czf sim36-linux-x64.tar.gz sim36-linux-x64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: sim36-linux-x64
           path: sim36-linux-x64.tar.gz
 
+  linux-sanitizers:
+    # AddressSanitizer and UndefinedBehaviorSanitizer over the unit tests and
+    # the self-contained gates (no licensed media on this job).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install clang and ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-clang-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-clang-x64-linux-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake --preset linux-sanitize
+        env:
+          CXX: clang++
+          CC: clang
+      - name: Save the vcpkg binary cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build
+        run: cmake --build --preset linux-sanitize
+      - name: Unit tests and self-contained gates
+        run: ctest --preset linux-sanitize -L 'unit|gate' --timeout 300
+
   windows-msvc142-static:
     runs-on: windows-2022
+    # The v142 toolset install alone takes ~10 min.
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Install the v142 toolset (Visual Studio 2019 compiler)
         shell: pwsh
         run: |
@@ -95,15 +175,17 @@ jobs:
           $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
           $p = Start-Process -FilePath $installer -ArgumentList @('modify', '--installPath', "`"$vs`"", '--add', 'Microsoft.VisualStudio.Component.VC.14.29.16.11.x86.x64', '--quiet', '--norestart', '--nocache') -Wait -PassThru
           if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs_installer exited $($p.ExitCode)" }
-      - name: Export GitHub Actions cache environment for vcpkg
-        uses: actions/github-script@v7
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-windows-v142-x64-windows-static-v142-${{ hashFiles('vcpkg.json', 'triplets/**') }}
+          restore-keys: vcpkg-windows-v142-x64-windows-static-v142-
       - name: Bootstrap vcpkg at the manifest baseline
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\.vcpkg-bincache" | Out-Null
           git clone https://github.com/microsoft/vcpkg.git "$env:RUNNER_TEMP\vcpkg"
           $baseline = (Get-Content vcpkg.json | ConvertFrom-Json).'builtin-baseline'
           git -C "$env:RUNNER_TEMP\vcpkg" checkout $baseline
@@ -111,11 +193,17 @@ jobs:
           "VCPKG_ROOT=$env:RUNNER_TEMP\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Configure
         run: cmake --preset windows-static
+      - name: Save the vcpkg binary cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build
         run: cmake --build --preset windows-static
       - name: Checkout private AS/36 test media
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: friedkiwi/as36_media_repo
           token: ${{ secrets.AS36_MEDIA_PAT }}
@@ -144,8 +232,9 @@ jobs:
       - name: Test
         # Keep a wedged platform-specific test from consuming the runner for
         # hours.  The longest non-STARTREK gate is about one minute on Linux;
-        # STARTREK has its own explicit 2500-second CTest timeout.
-        run: ctest --preset windows-static --timeout 120 --stop-on-failure
+        # STARTREK has its own explicit 2500-second CTest timeout.  Every test
+        # runs, so one failure does not hide the others.
+        run: ctest --preset windows-static --timeout 120
       - name: Remove AS/36 test volume
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
@@ -170,18 +259,19 @@ jobs:
         run: |
           cmake --install build/windows-static --config Release --prefix "$env:RUNNER_TEMP\sim36-windows-x64"
           Compress-Archive -Path "$env:RUNNER_TEMP\sim36-windows-x64\*" -DestinationPath sim36-windows-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: sim36-windows-x64
           path: sim36-windows-x64.zip
 
   macos:
-    # Unit tests only: the private AS/36 media is not checked out here, so the
-    # volume gates skip (exit 77).  The preset leaves VCPKG_TARGET_TRIPLET
-    # unset; vcpkg picks arm64-osx on this arm64 image.
+    # Unit tests and self-contained gates: the private AS/36 media is not
+    # checked out here, so the volume gates skip (exit 77).  The preset leaves
+    # VCPKG_TARGET_TRIPLET unset; vcpkg picks arm64-osx on this arm64 image.
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Install ninja
         run: command -v ninja >/dev/null || brew install ninja
       - name: Show toolchain
@@ -191,20 +281,28 @@ jobs:
           c++ --version
           cmake --version
           ninja --version
-      - name: Export GitHub Actions cache environment for vcpkg
-        uses: actions/github-script@v7
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-macos-15-arm64-osx-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-macos-15-arm64-osx-
       - name: Bootstrap vcpkg at the manifest baseline
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
           git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
           git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
       - name: Configure
         run: cmake --preset macos
+      - name: Save the vcpkg binary cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build
         run: cmake --build --preset macos
       - name: Test
@@ -215,31 +313,49 @@ jobs:
         run: |
           cmake --install build/macos --prefix "$RUNNER_TEMP/sim36-macos-arm64"
           tar -C "$RUNNER_TEMP" -czf sim36-macos-arm64.tar.gz sim36-macos-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: sim36-macos-arm64
           path: sim36-macos-arm64.tar.gz
 
   release:
-    # A v* tag publishes the two packaged builds as a GitHub release.
+    # A v* tag publishes the three packaged builds as a GitHub release, with
+    # the tag's CHANGELOG.md section as the notes when there is one.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux-gcc10, windows-msvc142-static]
+    needs: [linux-gcc10, linux-sanitizers, windows-msvc142-static, macos]
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: sim36-linux-x64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: sim36-windows-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: sim36-macos-arm64
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version="${GITHUB_REF_NAME#v}"
+          {
+            echo "SIM/36 ${GITHUB_REF_NAME}: static builds for Linux x64 (g++ 10), Windows x64 (MSVC v142, Windows 7 and later) and macOS arm64. See README.md and RUNNING.md inside each archive; THIRD_PARTY_NOTICES lists the statically linked libraries."
+            if [ -f CHANGELOG.md ]; then
+              awk -v v="$version" '
+                /^## / { if (found) exit; if (index($0, "## " v) == 1) { found = 1; next } }
+                found { print }' CHANGELOG.md
+            fi
+          } > "$RUNNER_TEMP/notes.md"
           gh release create "${GITHUB_REF_NAME}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "SIM/36 ${GITHUB_REF_NAME}" \
-            --notes "SIM/36 ${GITHUB_REF_NAME}: static builds for Linux x64 (g++ 10) and Windows x64 (MSVC v142, Windows 7 and later). See README.md and RUNNING.md inside each archive; THIRD_PARTY_NOTICES lists the statically linked libraries." \
-            sim36-linux-x64.tar.gz sim36-windows-x64.zip
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            sim36-linux-x64.tar.gz sim36-windows-x64.zip sim36-macos-arm64.tar.gz

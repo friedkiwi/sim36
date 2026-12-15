@@ -1,12 +1,12 @@
 #!/bin/sh
 # A client hanging up is a display switched off; the next client is the
-# display switched on.  docs/s36/station-power-cycle-2026-09-11.md
+# display switched on.
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$here"
 . test/probe-common.sh
-out=$(cd "$here" && python3 test/station-power-cycle.py 2>&1)
+out=$(cd "$here" && "${PYTHON:-python3}" test/station-power-cycle.py 2>&1)
 
 pass=0
 fail=0

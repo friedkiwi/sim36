@@ -1,5 +1,5 @@
 ; Everything below `ipl` runs WHILE the guest execution thread
-; is executing.  docs/s36/live-monitor-design-2026-09-08.md
+; is executing.
 ;
 ; ipl-type attend paints the console SIGN ON panel, which is the case that
 ; needs an operator: the machine is parked waiting on a console read, and the

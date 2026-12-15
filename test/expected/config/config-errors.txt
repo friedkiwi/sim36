@@ -1,0 +1,6 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> # Transcript: definition errors are reported with a fixed text, and the file
+sim36> # stops at the first one.
+sim36> set machine ipl-type mystery
+<test>/config-errors.sim:3: IPL type must be attend/attended or unattend/unattended
+exit=2

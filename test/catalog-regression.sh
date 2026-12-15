@@ -15,4 +15,4 @@ S36_LIST_REJECT='SYS-4109' \
 S36_LIST_SETTLE=0.2 \
 S36_LIST_CATALOG_FORM=1 \
 S36_LIST_CATALOG_PAGE_TARGET='#TUITN' \
-python3 test/list-all-regression.py
+"${PYTHON:-python3}" test/list-all-regression.py

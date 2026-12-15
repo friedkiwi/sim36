@@ -11,7 +11,6 @@ IPL task block and overwriting it detaches the request block from the task.
   0E00  request block "RB"   the IPL task's
   1000  the program
 
-docs/s36/svc-program-block-lifecycle.md
 """
 import sys
 

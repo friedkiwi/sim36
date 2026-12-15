@@ -6,13 +6,11 @@
 # the scan does, and from the control codes the SLIC routines emit.  Every
 # assertion is on guest storage the guest can read back, not on a trace line
 # this emulator chose to print.
-#
-# docs/s36/svc-prepare-print-buffer.md, docs/s36/svc-smfc.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-print-vectors.py \
+"${PYTHON:-python3}" test/build-print-vectors.py \
         "$TMP/blocks.bin" "$TMP/buffers.bin" "$TMP/program.bin"
 
 cat > "$TMP/run.sim" <<EOF

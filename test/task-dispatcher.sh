@@ -10,12 +10,11 @@
 # the instruction after A's supervisor call - and the halt at the end, where
 # every task is waiting and nudspchA has nothing to select.
 #
-# docs/s36/task-dispatcher.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-dispatcher-vectors.py "$TMP/blocks.bin" "$TMP/code.bin"
+"${PYTHON:-python3}" test/build-dispatcher-vectors.py "$TMP/blocks.bin" "$TMP/code.bin"
 
 
 cat > "$TMP/run.sim" <<EOF

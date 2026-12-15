@@ -7,7 +7,8 @@
       "hidden": true,
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "SIM36_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {
@@ -15,6 +16,14 @@
       "inherits": "base",
       "generator": "Ninja",
       "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-linux" }
+    },
+    {
+      "name": "linux-sanitize",
+      "inherits": "linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SIM36_SANITIZE": "address,undefined"
+      }
     },
     {
       "name": "linux-make",
@@ -46,6 +55,7 @@
   ],
   "buildPresets": [
     { "name": "linux", "configurePreset": "linux" },
+    { "name": "linux-sanitize", "configurePreset": "linux-sanitize" },
     { "name": "linux-make", "configurePreset": "linux-make" },
     { "name": "macos", "configurePreset": "macos" },
     { "name": "macos-make", "configurePreset": "macos-make" },
@@ -53,6 +63,15 @@
   ],
   "testPresets": [
     { "name": "linux", "configurePreset": "linux", "output": { "outputOnFailure": true } },
+    {
+      "name": "linux-sanitize",
+      "configurePreset": "linux-sanitize",
+      "output": { "outputOnFailure": true },
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1",
+        "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+      }
+    },
     { "name": "linux-make", "configurePreset": "linux-make", "output": { "outputOnFailure": true } },
     { "name": "macos", "configurePreset": "macos", "output": { "outputOnFailure": true } },
     { "name": "macos-make", "configurePreset": "macos-make", "output": { "outputOnFailure": true } },

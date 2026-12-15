@@ -664,8 +664,7 @@ bool As36ControlStorageProcessor::synthesizeJcb(int tubAddress, const std::strin
 
     trace_.csp("{}: EXPERIMENTAL - synthesized #CPON-style JCB at guest {:06X} (256B, zero-formatted, fields copied from "
                "console TUB {:06X}); JCB+0x35=0x{:02X} (bit 0x20 #CPON, bit 0x40 #CLSS map gate EXPERIMENTAL), JCB+0x36=0x88 "
-               "(#CI* settled, EXPERIMENTAL); linked at TUB+0x63..0x65. UNFAITHFUL - #CPON was never dispatched "
-               "(docs/s36/job-initiator.md).",
+               "(#CI* settled, EXPERIMENTAL); linked at TUB+0x63..0x65. UNFAITHFUL - #CPON was never dispatched.",
                call, jcb, tub, m_.readByte(jcb + 0x35));
 
     experimentLinkJcbIntoTasks(jcb, call);
@@ -742,8 +741,7 @@ bool As36ControlStorageProcessor::postConsoleDeviceAttach(int tubAddress, const 
     }
     m_.writeByte(tub + kAttachStatusByte, static_cast<uint8_t>(v | kAttachComplete));
     trace_.csp("{}: COUNTERFACTUAL console TUB {:06X} status +0x79 |= 0x20; normal successful #WDDA clears this bit and "
-               "skips its 0x200B setter. This probe selects #SVAT's alternate #ICDB arm only. "
-               "docs/s36/qh112-legitimate-producers.md",
+               "skips its 0x200B setter. This probe selects #SVAT's alternate #ICDB arm only.",
                call, tub);
     return true;
 }
@@ -836,8 +834,7 @@ bool As36ControlStorageProcessor::postConsoleDbElement(int tubAddress, const std
 
     if (x != 0 && spliceField == 0) {
         trace_.csp("{}: the console TUB {:06X} forward link X={:06X} is not a live queue-50 node - cannot thread the TUB "
-                   "acyclically; unmodeled topology. Element {:06X} (SB {:06X}, area {:06X}) built but not spliced. "
-                   "docs/s36/console-db-grounding.md",
+                   "acyclically; unmodeled topology. Element {:06X} (SB {:06X}, area {:06X}) built but not spliced.",
                    call, tub, x, e, sb, area);
         return false;
     }
@@ -856,21 +853,20 @@ bool As36ControlStorageProcessor::postConsoleDbElement(int tubAddress, const std
 
     trace_.csp("{}: console-DB element {:06X} spliced before the console TUB {:06X} on queue 50 (... element -> TUB -> {:06X} "
                "...) - +0=E3, +0x4B..4D={:06X} (TUB key/chain), +0x3C={:06X} (SB), +0x13 area={:06X}. #ICDB@0x1047 SVC 1B "
-               "finds it as the TUB's predecessor. docs/s36/console-db-grounding.md",
+               "finds it as the TUB's predecessor.",
                call, e, tub, x, tub, sb, area);
 
     int consoleHead = m_.readAddr24(headField);
     if (consoleHead != 0 && m_.readAddr24(consoleHead + kConsoleActiveSessionField) == tub)
         trace_.csp("{}: NOTE - queue-50 head {:06X} names the console TUB {:06X} through +0x91 (expected: the timing model "
                    "keeps the active-session pointer aliasing the TUB so #SVAT/#ICDB resolve it; MSIPL's phase-3 walk "
-                   "already ran, so no element<->TUB cycle forms). docs/s36/icdb-build-model.md",
+                   "already ran, so no element<->TUB cycle forms).",
                    call, consoleHead, tub);
 
     m_.writeByte(tub + 0x79, static_cast<uint8_t>(m_.readByte(tub + 0x79) | 0x20));
     m_.writeByte(0x08B7, static_cast<uint8_t>(m_.readByte(0x08B7) | 0x04));
     trace_.csp("{}: console-command-env arm stand-in - set [0x08B7] |= 0x04 (the #CIML 0x101D gate; makes #CIML run #CI* so "
-               "JCB+0x35.40 sets and #CLSS passes) and TUB {:06X}+0x79 |= 0x20 (device-attach gate). "
-               "docs/s36/ciml-gate-is-08b7-04.md",
+               "JCB+0x35.40 sets and #CLSS passes) and TUB {:06X}+0x79 |= 0x20 (device-attach gate).",
                call, tub);
     return true;
 }

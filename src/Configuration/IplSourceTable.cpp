@@ -90,7 +90,7 @@ int IplSourceTable::encode(const std::string& source, const std::string& iplType
             }
             throw ConfigError("ipl_source", 0, fmt::format(
                 "unknown ipl_source '{}'; known are {}, or a raw 0xNN byte. "
-                "See docs/s36/ipl-source.md", s, known));
+                "See RUNNING.md", s, known));
         }
     }
     std::string type;

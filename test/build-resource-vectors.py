@@ -17,7 +17,6 @@ extra tasks with somewhere to resume.
   1100  program B
   1200  program C
 
-docs/s36/svc-resource-allocation.md
 """
 import sys
 

@@ -5,12 +5,11 @@
 # operator can create, mount, inspect and dismount a tape, and that a tape
 # attached in the machine definition is in the drive at power-on.
 #
-# It drives the real command surface, not a diagnostic.  The reference's
-# version of this gate predates the monitor command language (it appends a
-# `[tape]` section to a `.conf` file, and its `tape` commands run before the
-# machine is constructed, which the reference refuses today); the definition
-# half is expressed here with `attach tape0`, which is what the reference's
-# session accepts, and every script constructs the machine with `ipl pause`
+# It drives the real command surface, not a diagnostic.  An earlier version of
+# this gate predates the monitor command language (it appended a `[tape]`
+# section to a `.conf` file, and ran `tape` commands before the machine was
+# constructed, which is refused); the definition half is expressed here with
+# `attach tape0`, and every script constructs the machine with `ipl pause`
 # first.  The "unknown tape key" check has no counterpart in the command
 # language and is not carried over.
 set -u

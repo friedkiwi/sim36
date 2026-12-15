@@ -1,5 +1,5 @@
-# The default machine for the host-layer tests: the reference's shipped
-# definition, with the volume supplied at run time.
+# The default machine for the host-layer tests: the built-in seven-station
+# definition with explicit listeners, the volume supplied at run time.
 # Attached `overlay`: writes are accepted into memory and never reach the file.
 attach disk0 @VOLUME@ overlay
 set station 0.0 role console

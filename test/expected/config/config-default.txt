@@ -1,0 +1,193 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> # Transcript: the built-in definition, inspected and replayed without a volume.
+sim36> show config
+configuration editable
+machine:
+  model                  advanced36
+  memory                 8192K [model maximum]
+  task work area         60 sectors
+  IPL type               unattend
+  IPL source             disk
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+terminal:
+  multiplex              on
+  multiplex listen       127.0.0.1:2390
+  auto-signon            off
+stations:
+  0.0 role=console device-code=11
+  0.1 role=printer device-code=PB output=console
+  0.2 role=display device-code=11
+  0.3 role=display device-code=11
+  0.4 role=display device-code=11
+  0.5 role=display device-code=11
+  0.6 role=display device-code=11
+sim36> save config stdout
+set machine model advanced36
+set machine csp-type advanced36
+set machine task-work-area-sectors 60
+set machine host-model 150
+set machine host-processor-feature 2270
+set machine host-processor-model 440
+set machine ipl-type unattend
+set machine ipl-source disk
+set machine listener-auto-signon off
+set machine signon-use-router on
+set machine signon-statement off
+set machine signon-request off
+set machine signon-router-key 14
+set machine ws-interactive off
+set terminal multiplex listen 127.0.0.1:2390
+set terminal multiplex on
+set disk0 writable
+set diskette0 writable
+set station 0.0 role console
+set station 0.0 device-code 11
+set station 0.0 signon-at-ipl off
+set station 0.1 role printer
+set station 0.1 signon-at-ipl off
+set station 0.1 output console
+set station 0.2 role display
+set station 0.2 device-code 11
+set station 0.2 signon-at-ipl off
+set station 0.2 listen 127.0.0.1:2302
+set station 0.3 role display
+set station 0.3 device-code 11
+set station 0.3 signon-at-ipl off
+set station 0.3 listen 127.0.0.1:2303
+set station 0.4 role display
+set station 0.4 device-code 11
+set station 0.4 signon-at-ipl off
+set station 0.4 listen 127.0.0.1:2304
+set station 0.5 role display
+set station 0.5 device-code 11
+set station 0.5 signon-at-ipl off
+set station 0.5 listen 127.0.0.1:2305
+set station 0.6 role display
+set station 0.6 device-code 11
+set station 0.6 signon-at-ipl off
+set station 0.6 listen 127.0.0.1:2306
+sim36> get terminal
+terminal multiplex on
+terminal multiplex listen 127.0.0.1:2390
+terminal 0.0 console operator
+terminal 0.1 printer output console
+terminal 0.2 display listen 127.0.0.1:2302 (inactive while multiplex is on)
+terminal 0.3 display listen 127.0.0.1:2303 (inactive while multiplex is on)
+terminal 0.4 display listen 127.0.0.1:2304 (inactive while multiplex is on)
+terminal 0.5 display listen 127.0.0.1:2305 (inactive while multiplex is on)
+terminal 0.6 display listen 127.0.0.1:2306 (inactive while multiplex is on)
+sim36> show terminal
+machine configurable (not constructed)
+terminal transport multiplex 127.0.0.1:2390
+  0.0 console operator console         attached
+  0.1 printer console output           attached
+  0.2 display 127.0.0.1:2390           available
+  0.3 display 127.0.0.1:2390           available
+  0.4 display 127.0.0.1:2390           available
+  0.5 display 127.0.0.1:2390           available
+  0.6 display 127.0.0.1:2390           available
+sim36> show status
+machine configurable (not constructed)
+sim36> stations
+  station multiplexer on 127.0.0.1:2390: one listener serves every display station
+  0.0  device 11  127.0.0.1:0          attached  (console)
+  0.1  device PB  console output       attached
+  0.2  device 11  mux 127.0.0.1:2390   idle
+  0.3  device 11  mux 127.0.0.1:2390   idle
+  0.4  device 11  mux 127.0.0.1:2390   idle
+  0.5  device 11  mux 127.0.0.1:2390   idle
+  0.6  device 11  mux 127.0.0.1:2390   idle
+sim36> trace msp,svc
+trace = Msp, Svc (applies at next IPL)
+sim36> trace
+trace is Msp, Svc
+sim36> trace all,defer
+trace = All, Defer (applies at next IPL)
+sim36> trace off
+trace = None (applies at next IPL)
+sim36> listener-auto-signon
+listener-auto-signon off
+sim36> listener-auto-signon on
+listener-auto-signon on; applies at next IPL
+sim36> set machine ipl-type attended
+sim36> set machine signon-router-key 0x17
+sim36> set machine host-processor-feature 1234
+sim36> set machine model 5363
+sim36> set machine csp-type advanced36
+sim36> show config
+configuration editable
+machine:
+  model                  5363
+  csp type               advanced36 (virtual)
+  memory                 1024K [model maximum]
+  task work area         60 sectors
+  IPL type               attend
+  IPL source             disk
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+terminal:
+  multiplex              on
+  multiplex listen       127.0.0.1:2390
+  auto-signon            on
+stations:
+  0.0 role=console device-code=11
+  0.1 role=printer device-code=PB output=console
+  0.2 role=display device-code=11
+  0.3 role=display device-code=11
+  0.4 role=display device-code=11
+  0.5 role=display device-code=11
+  0.6 role=display device-code=11
+sim36> save config stdout
+set machine model 5363
+set machine csp-type advanced36
+set machine task-work-area-sectors 60
+set machine host-model 150
+set machine host-processor-feature 1234
+set machine host-processor-model 440
+set machine ipl-type attend
+set machine ipl-source disk
+set machine listener-auto-signon on
+set machine signon-use-router on
+set machine signon-statement off
+set machine signon-request off
+set machine signon-router-key 17
+set machine ws-interactive off
+set terminal multiplex listen 127.0.0.1:2390
+set terminal multiplex on
+set disk0 writable
+set diskette0 writable
+set station 0.0 role console
+set station 0.0 device-code 11
+set station 0.0 signon-at-ipl off
+set station 0.1 role printer
+set station 0.1 signon-at-ipl off
+set station 0.1 output console
+set station 0.2 role display
+set station 0.2 device-code 11
+set station 0.2 signon-at-ipl off
+set station 0.2 listen 127.0.0.1:2302
+set station 0.3 role display
+set station 0.3 device-code 11
+set station 0.3 signon-at-ipl off
+set station 0.3 listen 127.0.0.1:2303
+set station 0.4 role display
+set station 0.4 device-code 11
+set station 0.4 signon-at-ipl off
+set station 0.4 listen 127.0.0.1:2304
+set station 0.5 role display
+set station 0.5 device-code 11
+set station 0.5 signon-at-ipl off
+set station 0.5 listen 127.0.0.1:2305
+set station 0.6 role display
+set station 0.6 device-code 11
+set station 0.6 signon-at-ipl off
+set station 0.6 listen 127.0.0.1:2306
+sim36> reset
+reset complete; machine stopped and configuration editable
+sim36> quit
+exit=0

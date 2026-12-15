@@ -16,7 +16,7 @@ trace csp
 # The IPL task's TB_STAT is 00 at `ipl pause`, so the root SVC 11 must take
 # the skip: no store into tb+32, no nupotb.  The former model stored the low
 # byte of the request-block address here, which planted a status bit the
-# guest's #CTEI reads as "end of job" (docs/s36/basic-job-initiation-nupterm-status-2026-09-10.md).
+# guest's #CTEI reads as "end of job".
 poke 1000 F4 00 11
 set iar 1000
 step 1

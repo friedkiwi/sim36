@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> power on
+<test>/refused/power-removed.sim:1: unknown command 'power'; use 'reset' to release a constructed machine and 'ipl' to construct one
+exit=2

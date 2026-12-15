@@ -256,14 +256,14 @@ MonitorCli::~MonitorCli()
 
 namespace {
 
-// double.Parse with the invariant culture: a plain decimal, optional sign,
-// fraction and exponent.
+// A plain decimal number of seconds: optional sign, fraction and exponent,
+// independent of the host locale.
 double parseSeconds(const std::string& s)
 {
-    if (s.empty()) throw MonitorError("Input string was not in a correct format.");
+    if (s.empty()) throw MonitorError(fmt::format("'{}' is not a number of seconds", s));
     char* end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
-    if (end == s.c_str() || *end != '\0') throw MonitorError("Input string was not in a correct format.");
+    if (end == s.c_str() || *end != '\0') throw MonitorError(fmt::format("'{}' is not a number of seconds", s));
     return v;
 }
 
@@ -308,8 +308,7 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
 bool MonitorCli::refuseWhileRunning(const char* verb)
 {
     if (!liveRunning_.load()) return false;
-    fmt::print("'{}' is not available while the machine is running; 'stop' first "
-               "(docs/s36/live-monitor-design-2026-09-08.md)\n", verb);
+    fmt::print("'{}' is not available while the machine is running; 'stop' first\n", verb);
     return true;
 }
 

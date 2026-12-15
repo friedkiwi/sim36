@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set machine task-work-area definitely-not-a-number
+<test>/config-errors-3.sim:1: 'definitely-not-a-number' is not a decimal number
+exit=2

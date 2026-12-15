@@ -7,7 +7,7 @@ per mask that NuSetAction::executeRequest (c18ab2f0) switches on, plus the two
 that are not in that switch (0x79, inline in nusvc; 0x29, SSP R3's device-status
 equate), plus one the switch defaults on (0x33).  The program ends in SVC 1E so
 the only task waits and nudspchA takes its no-task exit, which is where the
-model reports the posts it could not run.  docs/s36/svc-task-event-queue.md §0B
+model reports the posts it could not run.
 """
 import sys
 

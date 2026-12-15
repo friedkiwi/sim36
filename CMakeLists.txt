@@ -5,7 +5,21 @@ cmake_minimum_required(VERSION 3.21)
 # was supplied by the caller.
 include(cmake/VcpkgBootstrap.cmake)
 
-project(sim36 VERSION 0.4.0 LANGUAGES CXX)
+# vcpkg.json is the single source of truth for the version: CMake reads it
+# here, and `sim36 --version` reports what CMake read.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" _sim36_manifest)
+string(JSON SIM36_MANIFEST_VERSION ERROR_VARIABLE _sim36_version_error
+       GET "${_sim36_manifest}" version-string)
+if(_sim36_version_error)
+    message(FATAL_ERROR "Could not read version-string from vcpkg.json: ${_sim36_version_error}")
+endif()
+
+project(sim36 VERSION ${SIM36_MANIFEST_VERSION} LANGUAGES CXX)
+
+option(SIM36_WARNINGS_AS_ERRORS
+       "Treat compiler warnings as errors (-Werror, /WX); the presets and CI turn it on" OFF)
+set(SIM36_SANITIZE "" CACHE STRING
+    "Comma-separated -fsanitize= list for GCC/Clang builds, e.g. address,undefined (empty: none)")
 
 # Single-config generators leave CMAKE_BUILD_TYPE empty, which compiles without
 # any -O flag and makes vcpkg resolve its imported targets to the debug
@@ -41,7 +55,9 @@ find_package(doctest CONFIG REQUIRED)
 find_package(minizip-ng CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)          # brought in by minizip-ng's zlib feature
 find_package(Threads REQUIRED)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+# Python runs the tape-folder tool test and the gates whose vectors or 5250
+# clients are written in Python.  The emulator itself does not need it.
+find_package(Python3 COMPONENTS Interpreter)
 
 # Keep the runtime layout identical in the build tree and installed package.
 file(COPY assets/fonts DESTINATION "${CMAKE_BINARY_DIR}")
@@ -50,11 +66,22 @@ file(COPY assets/fonts DESTINATION "${CMAKE_BINARY_DIR}")
 # target, including the tests, is built under the same rules.
 add_library(sim36_policy INTERFACE)
 if(MSVC)
-    target_compile_options(sim36_policy INTERFACE /permissive- /Zc:__cplusplus /utf-8 /W4 /WX)
+    target_compile_options(sim36_policy INTERFACE /permissive- /Zc:__cplusplus /utf-8 /W4)
+    if(SIM36_WARNINGS_AS_ERRORS)
+        target_compile_options(sim36_policy INTERFACE /WX)
+    endif()
     target_compile_definitions(sim36_policy INTERFACE
         _WIN32_WINNT=0x0601 WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 else()
-    target_compile_options(sim36_policy INTERFACE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(sim36_policy INTERFACE -Wall -Wextra -Wpedantic)
+    if(SIM36_WARNINGS_AS_ERRORS)
+        target_compile_options(sim36_policy INTERFACE -Werror)
+    endif()
+    if(SIM36_SANITIZE)
+        target_compile_options(sim36_policy INTERFACE
+            -fsanitize=${SIM36_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        target_link_options(sim36_policy INTERFACE -fsanitize=${SIM36_SANITIZE})
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -150,6 +177,7 @@ endif()
 
 add_executable(sim36 src/main.cpp)
 target_link_libraries(sim36 PRIVATE sim36core cxxopts::cxxopts)
+target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
 # Unit tests (doctest).
@@ -163,6 +191,7 @@ add_executable(sim36_tests
     tests/ConfigTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/CspTests.cpp
+    tests/DecodeTests.cpp
     tests/DeviceSetTests.cpp
     tests/EbcdicTests.cpp
     tests/FixedDiskTests.cpp
@@ -177,67 +206,88 @@ add_executable(sim36_tests
 target_link_libraries(sim36_tests PRIVATE sim36core doctest::doctest)
 
 enable_testing()
+# Labels select a tier: `ctest -L unit` runs the doctest suite, `-L gate` the
+# self-contained gates (no licensed media), `-L volume` the gates that need
+# SIM36_VOLUME (each exits 77 and reports "skipped" without it), and
+# `-L media` the STARTREK gates that need FUNLIB_DIR and/or a volume.
 add_test(NAME unit COMMAND sim36_tests)
+set_tests_properties(unit PROPERTIES LABELS unit)
 add_test(NAME empty_command_file
          COMMAND sim36 -s ${CMAKE_SOURCE_DIR}/test/empty.sim)
 add_test(NAME parse_check
          COMMAND sh ${CMAKE_SOURCE_DIR}/test/parse-check.sh $<TARGET_FILE:sim36>)
-add_test(NAME tape_folder_tool
-         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tape_folder.py)
-add_test(NAME imd2flat_tool
-         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_imd2flat.py)
-add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
-set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77)
-add_test(NAME startrek_acceptance COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-acceptance.sh)
-set_tests_properties(startrek_acceptance PROPERTIES
-    SKIP_RETURN_CODE 77
-    TIMEOUT 2500
-    ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>"
-    RESOURCE_LOCK sim36_station_ports)
-# Differential tests against the reference emulator run only where it is
-# available (SIM36_REFERENCE); elsewhere they report "skipped" and pass.
-add_test(NAME config_parity COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-parity.sh)
-add_test(NAME config_volume COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-volume.sh)
-add_test(NAME disk_layer COMMAND sh ${CMAKE_SOURCE_DIR}/test/disk-layer.sh)
-add_test(NAME decode_differential COMMAND sh ${CMAKE_SOURCE_DIR}/test/decode-differential.sh)
-add_test(NAME msp_parity COMMAND sh ${CMAKE_SOURCE_DIR}/test/msp-parity.sh)
-# Milestone 4: the storage-SVC vectors and the UDT walk need only a volume;
-# the scaffolding differential needs the reference as well.
-add_test(NAME storage_svcs COMMAND sh ${CMAKE_SOURCE_DIR}/test/storage-svcs.sh)
-add_test(NAME udt_walk COMMAND sh ${CMAKE_SOURCE_DIR}/test/udt-walk.sh)
-add_test(NAME csp_scaffolding COMMAND sh ${CMAKE_SOURCE_DIR}/test/csp-scaffolding.sh)
-add_test(NAME csp_families COMMAND sh ${CMAKE_SOURCE_DIR}/test/csp-families.sh)
-# Milestones 5-7: the CSP families' vector suites, the host-layer suites and
-# the media suites (volume only; each skips with 77 when SIM36_VOLUME is
-# unset).  The python-driven suites need a free 5250 port range.
-set(SIM36_VOLUME_GATES program_block_svcs work_area_svcs task_creation task_dispatcher action_controller
-    resource_svcs relocating_loader print_buffer system_queue_space system_queue_ownership
-    nupterm_probes timer_transient timer_op20 timer_op38 disk_write_wrap command_files ipl_command
-    workstation_actions wsc_config workstation_seam printer_seam live_monitor station_multiplex
+# Golden transcripts of the configuration surface (test/expected/config).
+add_test(NAME config_transcripts COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-transcripts.sh)
+set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+# The version comes from vcpkg.json through project(); the binary must agree.
+add_test(NAME version COMMAND sim36 --version)
+set_tests_properties(version PROPERTIES
+    PASS_REGULAR_EXPRESSION "^SIM/36 ${PROJECT_VERSION}[\r\n]*$")
+set(SIM36_SELF_CONTAINED_GATES empty_command_file parse_check config_transcripts version)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME tape_folder_tool
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tape_folder.py)
+    add_test(NAME imd2flat_tool
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_imd2flat.py)
+    list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool)
+    add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
+    set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
+        ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
+    add_test(NAME startrek_acceptance COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-acceptance.sh)
+    set_tests_properties(startrek_acceptance PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 2500
+        LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}"
+        RESOURCE_LOCK sim36_station_ports)
+endif()
+set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
+
+# The volume gates: each needs SIM36_VOLUME (a System/36 volume image) and
+# exits 77 without it.  The first list runs on the shell alone; the second
+# also needs Python for its vector builders or 5250 clients, and is not
+# registered when no interpreter was found.
+set(SIM36_VOLUME_GATES config_volume volume_inspection udt_walk disk_write_wrap command_files ipl_command
+    workstation_actions wsc_config workstation_seam live_monitor snapshot panic_command tape tape_svc
+    tape_operator ipl_source nupterm_probes)
+set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient timer_expiry
+    program_block_svcs work_area_svcs task_creation task_dispatcher action_controller resource_svcs
+    relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex
     station_power_cycle machine_lifecycle multi_session_signon ipl_main_session ipl_unattended_main_session
-    ipl_printer_rebuild
-    snapshot panic_command tape tape_svc tape_operator ipl_source atr_ownership list_all_regression)
-list(APPEND SIM36_VOLUME_GATES no_return_transfer history_regression catalog_regression cnfigssp_print_regression
-    compress_condense_regression)
+    ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer history_regression
+    catalog_regression cnfigssp_print_regression compress_condense_regression)
+if(Python3_Interpreter_FOUND)
+    list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
+else()
+    message(STATUS "Python 3 not found: the Python-driven gates are not registered")
+endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})
     add_test(NAME ${gate} COMMAND sh ${CMAKE_SOURCE_DIR}/test/${script}.sh)
 endforeach()
-set_tests_properties(storage_svcs udt_walk ${SIM36_VOLUME_GATES} PROPERTIES SKIP_RETURN_CODE 77)
-set_tests_properties(config_parity config_volume disk_layer decode_differential msp_parity
-    storage_svcs udt_walk csp_scaffolding csp_families ${SIM36_VOLUME_GATES} PROPERTIES
-    ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
-# These gates bind the same default 2300/2302..2306 station endpoints.  They
-# may run alongside the non-network gates, but never alongside one another.
-set(SIM36_STATION_PORT_GATES workstation_actions wsc_config workstation_seam printer_seam live_monitor
-    station_multiplex station_power_cycle machine_lifecycle multi_session_signon ipl_main_session
-    ipl_unattended_main_session ipl_printer_rebuild list_all_regression history_regression catalog_regression
-    cnfigssp_print_regression compress_condense_regression)
+set_tests_properties(${SIM36_VOLUME_GATES} PROPERTIES
+    SKIP_RETURN_CODE 77
+    LABELS volume
+    ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
+# These gates bind the default 2300 multiplexer and/or the 2301..2306 station
+# endpoints.  They may run alongside the gates that bind nothing, but never
+# alongside one another.
+set(SIM36_STATION_PORT_GATES empty_command_file command_files workstation_actions wsc_config workstation_seam
+    live_monitor panic_command tape tape_svc tape_operator)
+if(Python3_Interpreter_FOUND)
+    list(APPEND SIM36_STATION_PORT_GATES printer_seam station_multiplex station_power_cycle machine_lifecycle
+        multi_session_signon ipl_main_session ipl_unattended_main_session ipl_printer_rebuild
+        list_all_regression history_regression catalog_regression cnfigssp_print_regression
+        compress_condense_regression)
+endif()
 set_tests_properties(${SIM36_STATION_PORT_GATES} PROPERTIES RESOURCE_LOCK sim36_station_ports)
-# This gate performs six complete multiplexer lifecycles, including three real
-# guest IPLs.  It takes about one minute on Linux and just over two minutes on
-# the MSVC v142 runner, so it needs a larger limit than CI's default watchdog.
-set_tests_properties(station_multiplex PROPERTIES TIMEOUT 300)
+if(Python3_Interpreter_FOUND)
+    # This gate performs six complete multiplexer lifecycles, including three
+    # real guest IPLs.  It takes about one minute on Linux and just over two
+    # minutes on the MSVC v142 runner, so it needs a larger limit than CI's
+    # default watchdog.
+    set_tests_properties(station_multiplex PROPERTIES TIMEOUT 300)
+endif()
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the

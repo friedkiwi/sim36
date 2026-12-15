@@ -2,7 +2,6 @@
 # Focused guest-instruction test for transient 0A, operation 40,
 # representation 8. The result is time-dependent, so the assertions validate
 # zoned-decimal shape and calendar ranges rather than racing the wall clock.
-# docs/s36/hfpu-post-cpon-timer-route-2026-09-06.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -10,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 # TRB at 0C00: representation byte 08, byte +1 and result area seeded with A5
 # so the test proves the exact write surface (+2..+13) and preservation of +0/+1.
-python3 - "$TMP/trb.bin" "$TMP/code.bin" <<'PY'
+"${PYTHON:-python3}" - "$TMP/trb.bin" "$TMP/code.bin" <<'PY'
 import sys
 open(sys.argv[1], 'wb').write(bytes([0x08, 0xA5] + [0xA5] * 12 + [0x5A, 0x5A]))
 # SVC q=00, 50, transient 0A, inline operation 40 00
@@ -48,7 +47,7 @@ check "host scheduler receives no event        " 'now = 0, 0 pending'
 check "same IPL task remains current            " '* 0F00  0009'
 
 line=$(echo "$out" | grep -E '^000c00  ' | tail -1)
-python3 - "$line" <<'PY'
+"${PYTHON:-python3}" - "$line" <<'PY'
 import re, sys
 line = sys.argv[1]
 m = re.match(r'^000c00\s+((?:[0-9a-f]{2}\s+){15}[0-9a-f]{2})(?:\s|$)', line)

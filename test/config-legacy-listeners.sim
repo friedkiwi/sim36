@@ -1,5 +1,12 @@
-# Parity: the per-station listener topology on a private port range.
+# Transcript: the per-station listener topology on a private port range.
 set terminal multiplex listen 127.0.0.1:2499
+# The built-in stations 0.2-0.6 start with default 230x listeners; turn them
+# off first so that leaving the multiplexer binds only this file's ports.
+set station 0.2 listen off
+set station 0.3 listen off
+set station 0.4 listen off
+set station 0.5 listen off
+set station 0.6 listen off
 set terminal multiplex off
 set machine model advanced36
 set machine task-work-area-sectors 60

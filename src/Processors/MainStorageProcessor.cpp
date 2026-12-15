@@ -191,8 +191,8 @@ std::string MainStorageProcessor::protectionStop() const
     return fmt::format(
         "{}; PMR {:02X}, PACT iar {:02X}. This is a level 5 interrupt to the control "
         "processor (SA21-9436 1-30); it abnormally terminated the offending task, but "
-        "no other task was ready to dispatch, so the machine cannot continue. "
-        "docs/s36/storage-protection.md", protectionFault_.message(), m_.msp.pmr(), m_.msp.pactIar);
+        "no other task was ready to dispatch, so the machine cannot continue.",
+        protectionFault_.message(), m_.msp.pmr(), m_.msp.pactIar);
 }
 
 // Deliver a storage-protection violation to the control processor as the

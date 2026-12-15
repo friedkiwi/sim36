@@ -4,10 +4,8 @@ real tn5250 client on another station.
 
 WHY THIS EXISTS. Sign-on currently only progresses if W7's invited Put/Get is
 answered within a fraction of a second of arriving; a human pressing Enter takes
-seconds and misses it. That is an emulator defect, not a property of the machine
-- see docs/s36/terminal-response-must-be-instant-2026-09-07.md and
-docs/s36/ordering-sensitivity-is-an-ipl-stall-2026-09-07.md, which trace it to
-the machine stalling during IPL so that the keystroke stands in for an
+seconds and misses it. That is an emulator defect, not a property of the machine,
+traced to the machine stalling during IPL so that the keystroke stands in for an
 IPL-completion event we never generate.
 
 This is therefore SCAFFOLDING around a known defect, not a feature. When the

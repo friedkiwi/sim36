@@ -4,7 +4,7 @@
 Two machines are exercised, because the multiplexer must derive everything it
 shows from the machine it is attached to rather than from a constant:
 
-  phase 1  the reference seven-station controller (0.0-0.6), IPLed in the
+  phase 1  the default seven-station controller (0.0-0.6), IPLed in the
            background, so `Machine status: running` and the media overview are
            the live machine's.  A client connects, is painted the menu, types
            0.1 and lands there; a second client supplies the RFC 2877
@@ -21,9 +21,11 @@ shows from the machine it is attached to rather than from a constant:
 
 Every byte the client sends here is a real terminal response to a real
 invitation on the wire.  No monitor command injects input, and nothing in this
-file touches guest storage.  docs/s36/station-multiplexer-design-2026-09-08.md
+file touches guest storage.
 """
+import atexit
 import importlib.util
+import signal
 import os
 import subprocess
 import sys
@@ -44,10 +46,31 @@ VOLUME = sim36env.volume()
 out = []
 
 
+# Every emulator this script starts is killed when the script ends, however it
+# ends: an assertion, a timeout, Ctrl-C or ctest's SIGTERM must not leave a
+# sim36 holding its ports for the next gate.
+_spawned = []
+
+
+def _reap():
+    for p in _spawned:
+        if p.poll() is None:
+            p.kill()
+            try:
+                p.wait(timeout=10)
+            except Exception:
+                pass
+
+
+atexit.register(_reap)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
+
 def emulator():
     proc = subprocess.Popen([sim36env.exe()],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, bufsize=1)
+    _spawned.append(proc)
     lines = []
 
     def reader():

@@ -17,12 +17,12 @@
 #     the undischarged posts, mask / routine / count / last IAR;
 #   - the `actions` monitor command prints the same coverage.
 #
-# docs/s36/svc-task-event-queue.md §0B, docs/s36/svc-audit/queueing.md
+#
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-end=$(python3 test/build-action-vectors.py "$TMP/code.bin")
+end=$("${PYTHON:-python3}" test/build-action-vectors.py "$TMP/code.bin")
 
 
 cat > "$TMP/run.sim" <<EOF

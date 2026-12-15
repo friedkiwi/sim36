@@ -22,4 +22,4 @@ S36_LIST_EXPECT_PRINTER_TEXT='S/36 CONFIGURATION' \
 S36_LIST_SETTLE=1 \
 S36_LIST_TIMEOUT=240 \
 S36_LIST_DRAIN_TIMEOUT=120 \
-python3 test/list-all-regression.py
+"${PYTHON:-python3}" test/list-all-regression.py

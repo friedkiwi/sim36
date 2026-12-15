@@ -1,0 +1,4 @@
+# Startup file for the configuration transcript gate (test/config-transcripts.sh).
+# The multiplexer moves to a private port, so a transcript run binds 2390 and
+# nothing else: it never collides with the gates that use the 2300 range.
+set terminal multiplex listen 127.0.0.1:2390

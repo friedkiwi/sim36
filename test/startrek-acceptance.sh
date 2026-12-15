@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-python3 tools/build-startrek-tape.py "$work/install-tape" \
+"${PYTHON:-python3}" tools/build-startrek-tape.py "$work/install-tape" \
     --funlib-dir "$FUNLIB_DIR"
 
 # Each run gets distinct library names even if several runners share a host.
@@ -38,7 +38,7 @@ export S36_PORT_BASE="${S36_PORT_BASE:-26300}"
 runner="${SIM36:-$PWD/build/linux-make/sim36}"
 export SIM36="$runner"
 if command -v timeout >/dev/null 2>&1; then
-    timeout 40m python3 test/startrek-acceptance.py
+    timeout 40m "${PYTHON:-python3}" test/startrek-acceptance.py
 else
-    python3 test/startrek-acceptance.py
+    "${PYTHON:-python3}" test/startrek-acceptance.py
 fi

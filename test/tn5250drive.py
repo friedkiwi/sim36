@@ -40,8 +40,7 @@ by the read command the guest actually issued, not by a guess.
 
 TIMING
 ------
-There is a known emulator defect - docs/s36/ordering-sensitivity-is-an-ipl-stall
--2026-09-07.md - that makes the W7 "IPL is in progress" Put/Get need an answer
+There is a known emulator defect that makes the W7 "IPL is in progress" Put/Get need an answer
 within a fraction of a second.  ``arm_auto_answer()`` answers from the reader
 thread, in the same call that parses the record, so the reply leaves before the
 window closes.  That is scaffolding around the defect, not a feature.

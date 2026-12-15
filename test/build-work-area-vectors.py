@@ -18,7 +18,6 @@ The extent the first header describes deliberately starts at ONE-BASED sector 27
 through SVC 51 lands on bytes this suite did not write and can be checked
 against the volume.
 
-docs/s36/storage-and-concurrency.md
 """
 import sys
 

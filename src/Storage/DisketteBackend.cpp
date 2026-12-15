@@ -111,7 +111,7 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
     if (labelSectorBytes == 0) {
         reason = fmt::format("no EBCDIC VOL1 (E5 D6 D3 F1) at label sector {} - neither at 6 x 128 ({:06X}) nor at 6 x 256 "
                              "({:06X}). This is not System/36 diskette media; the PC-DOS diskettes in the media corpus "
-                             "identify themselves exactly this way. docs/file-formats/s36-diskette.md",
+                             "identify themselves exactly this way.",
                              kVolumeLabelSector, 6 * 128, 6 * 256);
         return false;
     }
