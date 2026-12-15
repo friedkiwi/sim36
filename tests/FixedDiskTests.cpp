@@ -349,8 +349,11 @@ TEST_CASE("disk backend: an image that is not a whole number of sectors is refus
                          doctest::Contains("not a whole number of 256-byte sectors"), std::runtime_error);
     // Refusing it released the lock.
     std::filesystem::resize_file(path, 20 * DiskBackend::kSectorBytes);
-    DiskBackend d(path.string(), storage::VolumeMode::ReadWrite);
-    CHECK(d.sectorCount() == 20);
+    {
+        // Detached before the file is removed: Windows will not remove an open file.
+        DiskBackend d(path.string(), storage::VolumeMode::ReadWrite);
+        CHECK(d.sectorCount() == 20);
+    }
     std::filesystem::remove(path);
 }
 
