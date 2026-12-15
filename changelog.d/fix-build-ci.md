@@ -23,8 +23,8 @@
 
 ### Testing
 - The configuration surface is checked against golden transcripts
-  (`test/config-transcripts.sh`) instead of the retired reference emulator; the
-  other reference differentials became volume gates (`config_volume`,
+  (`test/config-transcripts.sh`) instead of an external differential run; the
+  other differential gates became volume gates (`config_volume`,
   `volume_inspection`), a decoder unit test, or were retired where existing
   gates cover them.
 - ctest labels `unit`, `gate`, `volume` and `media` select a tier (`ctest -L gate`).
