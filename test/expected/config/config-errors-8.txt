@@ -2,6 +2,6 @@ terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
 sim36> set station 0.0 role console
 sim36> set station 1.0 role printer
 sim36> set station 1.0 listen 127.0.0.1:2497
-sim36> attach disk0 transcript-base.sim ro
-volume transcript-base.sim: 1 sectors, 0 system and 0 user VTOC entries
+sim36> attach disk0 blank-sector.img ro
+volume blank-sector.img: 1 sectors, 0 system and 0 user VTOC entries
 exit=0
