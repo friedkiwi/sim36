@@ -61,8 +61,8 @@ public:
     // printer output data stream commands the IOB contains an address of a
     // data stream in main or control storage" (SA21-9436 5-50).
     bool outputData(const uint8_t* dataStream, int offset, int length);
-    // Operator-driven end of job: no recovered guest event means end of
-    // spool file.
+    // End of job: the guest's Clear Printer (command 40) ends each spool
+    // file, and the monitor's prtend can end one by hand.
     bool endJob();
     void detach();
     void restoreCheckpoint(int pub, long long outputStreams, long long outputBytes, const std::vector<uint8_t>* lastOutput);

@@ -48,9 +48,8 @@ public:
 };
 
 // The printer's side of the seam.  Hand a data stream over verbatim, and
-// tell the printer a job is finished: no guest event drives the latter (the
-// routine that maps the IOB command to an action code is not decoded for
-// it), so the operator drives it.
+// tell the printer a job is finished: the guest's Clear Printer (command
+// 40) drives the latter, and the monitor's prtend can too.
 class IPrinterBackend {
 public:
     virtual ~IPrinterBackend() = default;
@@ -61,6 +60,10 @@ public:
     // Is a printer client bound to this slot right now?  A slot with no
     // session is idle, not absent.
     virtual bool attached() const = 0;
+    // Can output be printed right now?  False for a network printer with no
+    // client in 5250 mode - the printer is switched off - and always true
+    // for a local output (console, file, txtout, pdfout).
+    virtual bool ready() const = 0;
     // False when there was nowhere to put it.
     virtual bool sendDataStream(const uint8_t* data, int offset, int length) = 0;
     virtual bool endJob() = 0;
@@ -104,6 +107,7 @@ public:
 
     std::string name() const override;
     bool attached() const override;
+    bool ready() const override;
     bool sendDataStream(const uint8_t* data, int offset, int length) override;
     bool endJob() override;
 

@@ -98,8 +98,8 @@ check "put sends the data stream to the station" \
       "put: 8 bytes from guest 020700 to station 0.0"
 check "put with invite sends it and conditions the station" \
       "put with invite: 8 bytes from guest 020700 to station 0.0"
-check "clear on a printer is end of job (RFC 2877 10.3)" \
-      "Clear Printer -> 0.4 end of job"
+check "clear on a printer with no client answers printer not ready" \
+      "Clear Printer on printer 0.4: PRINTER NOT READY"
 check "clear on a DISPLAY is refused, not faked" \
       "Nudev5250::clear is a screen operation and IWorkStationBackend has no equivalent"
 check "cancel invite stops the station reporting input" \
