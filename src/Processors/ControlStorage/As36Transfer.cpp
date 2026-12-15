@@ -1521,9 +1521,16 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
     // member image initializes only its fetched sectors; clear the complete
     // private core first so both the unused part of its last fetched page and
     // every added page have deterministic blank storage.
-    if (privateCore)
-        std::fill_n(m_.raw() + at, ProgramBlock::pageCount(m_, pb) << machine::MachineState::kPageShift,
-                    static_cast<uint8_t>(0));
+    if (privateCore) {
+        // pb+page-count is a guest halfword: bound the whole private core,
+        // not just the image, before clearing it.
+        const int coreBytes = ProgramBlock::pageCount(m_, pb) << machine::MachineState::kPageShift;
+        if (!m_.inRange(at, coreBytes))
+            return refuse("{}: PB {:04X} private core of {} page(s) at guest {:06X} runs past the end of main storage "
+                          "({:06X} bytes)",
+                          call, pb, ProgramBlock::pageCount(m_, pb), at, m_.backingBytes());
+        std::fill_n(m_.raw() + at, static_cast<std::size_t>(coreBytes), static_cast<uint8_t>(0));
+    }
 
     // The contents manager is an IDENTITY cache: the same block still
     // owning the system transient storage restores pb+20 from pb+18 without
