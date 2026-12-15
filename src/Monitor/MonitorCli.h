@@ -184,6 +184,9 @@ private:
     std::atomic<int> livePending_{0};
     std::atomic<bool> liveStopRequested_{false};
     std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait
+    // The MSP's instruction count, published by the guest thread just before
+    // it parks, for `wait idle` on the monitor thread.
+    std::atomic<long long> liveIdleInstructions_{0};
     std::atomic<bool> liveRunning_{false};   // a guest thread exists and owns the machine
     std::thread liveThread_;
     std::thread::id liveThreadId_;
