@@ -178,6 +178,34 @@ TEST_CASE("a post at the idle park dispatches its target and loads its registers
     CHECK(m.state.readHalf(TwoTaskCsp::kRbA + RequestBlock::kOffIar) == 0);
 }
 
+TEST_CASE("a task woken at the park after it was the last to run re-enters from its own block")
+{
+    TwoTaskCsp m;
+    // A waits (SVC 00) with nothing else ready: the call parks the machine
+    // and loads nothing at its close.
+    m.state.writeAddr24(GuestLowStorage::queueHeader(40), 0);
+    LiveOwnerTestAccess::readyQueueInsert(m.csp, TwoTaskCsp::kTaskA);
+    SvcRequest wait;
+    wait.r = 0x00;
+    wait.inline2 = 0x01;
+    REQUIRE(m.csp.svc(wait));
+    REQUIRE(m.csp.idleEventWait());
+    CHECK(m.csp.mainStorage().stopped());
+    CHECK(m.state.readHalf(TwoTaskCsp::kRbA + RequestBlock::kOffIar) == TwoTaskCsp::kIarA);
+
+    // The router-wake shape: the waiter is posted while parked and is the
+    // task that was current.  Its registers come from its own block, where
+    // its wait left them, not from a reload over live state.
+    m.state.msp.iar = 0x7777;
+    LiveOwnerTestAccess::post(m.csp, TwoTaskCsp::kTaskA, 0x20);
+    CHECK(m.csp.prepareResumeFromIdle("test same-task resume"));
+    CHECK(m.csp.currentTaskBlock() == TwoTaskCsp::kTaskA);
+    CHECK(m.state.msp.iar == TwoTaskCsp::kIarA);
+    CHECK(m.state.msp.xr1 == TwoTaskCsp::kXr1A);
+    CHECK(m.owner().state == Owner::Running);
+    CHECK(m.owner().requestBlock == TwoTaskCsp::kRbA);
+}
+
 TEST_CASE("an idle resume with nothing ready stays parked and loads nothing")
 {
     TwoTaskCsp m;
