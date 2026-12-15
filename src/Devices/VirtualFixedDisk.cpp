@@ -95,23 +95,32 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     if (command == kCommandWrite) return write(iob, sector, sectors, modifier, bufferField);
     if (command == kCommandScan) return scan(iob, sector, sectors, modifier, bufferField);
 
-    std::vector<uint8_t> buffer(static_cast<std::size_t>(sectors) * DiskBackend::kSectorBytes);
-    for (int i = 0; i < sectors; ++i)
-        volume_.readSector(sector + i, buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes);
+    // Where it lands: bit 0x800000 means the low 16 bits are a
+    // task-translated address, resolved through task group 0.  The buffer is
+    // checked before the volume is touched, so a refused request costs no
+    // host I/O.
+    const int bytes = sectors * DiskBackend::kSectorBytes;
+    Extents dest;
+    if (!resolveBufferExtents(bufferField, bytes, dest) || !extentsInStorage(dest, bufferField)) {
+        IoBlock::complete(m_, iob, 4);
+        return false;
+    }
+
+    std::vector<uint8_t> buffer(static_cast<std::size_t>(bytes), 0);
+    for (int i = 0; i < sectors; ++i) {
+        if (!volume_.readSector(sector + i, buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes)) {
+            // Nothing reaches guest storage: a partial transfer would hand
+            // the guest bytes the medium never produced.
+            dataCheck(iob, sector + i, "read");
+            return false;
+        }
+    }
 
     lastRead_ = buffer;
     lastReadSector_ = sector;
     ++readsIssued_;
     sectorsRead_ += sectors;
 
-    // Where it lands: bit 0x800000 means the low 16 bits are a
-    // task-translated address, resolved through task group 0.
-    Extents dest;
-    if (!resolveBufferExtents(bufferField, static_cast<int>(buffer.size()), dest) ||
-        !extentsInStorage(dest, bufferField)) {
-        IoBlock::complete(m_, iob, 4);
-        return false;
-    }
     writeExtents(dest, buffer);
 
     trace_.diskIo("  read {} sector(s) from {} to guest {:06X}", sectors, sector, dest[0].first);
@@ -119,6 +128,17 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     advanceWorkSector(iob, sector, sectors);
     IoBlock::complete(m_, iob, 0);
     return true;
+}
+
+// The host could not read or write a sector the request was entitled to.
+// The guest sees completion 41, the permanent I/O error every System/36
+// device IOB reports (the diskette posts the same code for a host failure):
+// never success, and never a fabricated sector.
+void VirtualFixedDisk::dataCheck(int iob, int sector, const char* operation)
+{
+    trace_.diskIo("  {} of sector {} failed on the host ({}) - completion {:02X}, permanent error", operation,
+                  sector, volume_.path(), 0x40 | kCompletionPermanentError);
+    IoBlock::complete(m_, iob, kCompletionPermanentError);
 }
 
 // Leave +23..25 naming the LAST sector transferred, 1-based, not the one
@@ -185,9 +205,13 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     trace_.diskIo("  scan {} ({}) over {} sector(s) from {}: {}-byte keys at +{}, step {}, last +{}",
                   relation, relationName(relation), sectors, sector, keyLength, firstKey, step, lastKey);
 
-    uint8_t image[DiskBackend::kSectorBytes];
+    uint8_t image[DiskBackend::kSectorBytes] = {};
     for (int s = 0; s < sectors; ++s) {
-        volume_.readSector(sector + s, image);
+        if (!volume_.readSector(sector + s, image)) {
+            // The buffer keeps the search argument; no sector is invented.
+            dataCheck(iob, sector + s, "scan");
+            return false;
+        }
         ++sectorsRead_;
         for (int p = firstKey; p <= lastKey && p + keyLength <= DiskBackend::kSectorBytes; p += step) {
             const int cmp = compare(image, p, argument);
@@ -286,8 +310,15 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
         return false;
     }
 
-    for (int i = 0; i < sectors; ++i)
-        volume_.writeSector(sector + i, buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes);
+    for (int i = 0; i < sectors; ++i) {
+        if (!volume_.writeSector(sector + i, buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes)) {
+            // Sectors before this one may already be on the volume: the
+            // work sector names the last one that was.
+            if (i > 0) advanceWorkSector(iob, sector, i);
+            dataCheck(iob, sector + i, "write");
+            return false;
+        }
+    }
 
     ++writesIssued_;
     sectorsWritten_ += sectors;

@@ -2,8 +2,16 @@
 // completions, A1 reads into real and translated buffers, A2 writes, A3 scans.
 #include <doctest/doctest.h>
 
+#include <csignal>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <stdexcept>
+#include <string>
+
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 #include "Devices/IoBlock.h"
 #include "Devices/VirtualFixedDisk.h"
@@ -11,6 +19,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Storage/DiskBackend.h"
+#include "Storage/DisketteBackend.h"
 #include "Storage/ByteOrder.h"
 #include "Storage/Ebcdic.h"
 #include "Storage/Library.h"
@@ -196,6 +205,189 @@ TEST_CASE("fixed disk: A3 scan finds a key and reports equal versus satisfied")
     REQUIRE(scanFor(0xF0, IoBlock::kScanEqual));                // no hit is code 2, not an error
     CHECK(m.readByte(iob + Ecm::kOffCompletion) == 0x42);
     CHECK_FALSE(scanFor(0xC8, IoBlock::kScanId));
+}
+
+TEST_CASE("fixed disk: a sector the host cannot read is a permanent error and never reaches the guest")
+{
+    Volume v(100);
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    DiskBackend d(v.path.string(), storage::VolumeMode::ReadOnly);
+    VirtualFixedDisk disk(m, d, t);
+    // The image shrinks under the attach: sectors 50.. are still inside the
+    // volume the guest was told about, but the host has nothing to read.
+    std::filesystem::resize_file(v.path, 50 * DiskBackend::kSectorBytes);
+    const int iob = 0x600;
+
+    for (int i = 0; i < 512; ++i) m.writeByte(0x2000 + i, 0xEE);
+    buildIob(m, iob, VirtualFixedDisk::kCommandRead, 0, 49, 2, 0x2000);
+    CHECK_FALSE(disk.execute(iob, 0));
+    CHECK(m.readByte(iob + Ecm::kOffCompletion) == (0x40 | VirtualFixedDisk::kCompletionPermanentError));
+    CHECK(m.readByte(iob + Ecm::kOffCompletion) == 0x41);
+    CHECK(m.readByte(0x2000) == 0xEE);   // not even the sector that did read
+    CHECK(m.readByte(0x2100) == 0xEE);
+    CHECK(disk.sectorsRead() == 0);
+
+    // The buffer is validated before the volume is read: a bad buffer is
+    // the refusal (44), not the data check the unreadable sector would be.
+    buildIob(m, iob, VirtualFixedDisk::kCommandRead, 0, 60, 1, 0x7FFF00);
+    CHECK_FALSE(disk.execute(iob, 0));
+    CHECK(m.readByte(iob + Ecm::kOffCompletion) == 0x44);
+
+    // Scan: the unreadable sector stops the scan with the same error; the
+    // buffer keeps its argument and no stale or uninitialised image lands.
+    buildIob(m, iob, VirtualFixedDisk::kCommandScan, IoBlock::kScanHighOrEqual, 49, 3, 0x2000);
+    m.writeByte(iob + IoBlock::kOffScanFirstKey, 0);
+    m.writeByte(iob + IoBlock::kOffScanKeyLength, 0);
+    m.writeByte(iob + IoBlock::kOffScanLastKey, 0);
+    m.writeByte(iob + IoBlock::kOffScanKeyGap, 0);
+    m.writeByte(0x2000, 0xFF);   // above every byte of sector 49, so sector 50 is reached
+    for (int i = 1; i < 256; ++i) m.writeByte(0x2000 + i, 0xEE);
+    CHECK_FALSE(disk.execute(iob, 0));
+    CHECK(m.readByte(iob + Ecm::kOffCompletion) == 0x41);
+    CHECK(m.readByte(0x2000) == 0xFF);
+    CHECK(m.readByte(0x2001) == 0xEE);
+}
+
+#ifndef _WIN32
+TEST_CASE("fixed disk: a sector the host cannot write is a permanent error, not completion 0")
+{
+    Volume v(100);
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    const int iob = 0x600;
+    DiskBackend d(v.path.string(), storage::VolumeMode::ReadWrite);
+    VirtualFixedDisk disk(m, d, t);
+    for (int i = 0; i < 512; ++i) m.writeByte(0x2000 + i, 0xAA);
+
+    // A file-size limit below the target makes the host write fail with
+    // EFBIG, the way a full or failing disk would.
+    rlimit saved{};
+    REQUIRE(getrlimit(RLIMIT_FSIZE, &saved) == 0);
+    auto* previous = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit small = saved;
+    small.rlim_cur = 20 * DiskBackend::kSectorBytes + 1;
+    REQUIRE(setrlimit(RLIMIT_FSIZE, &small) == 0);
+    buildIob(m, iob, VirtualFixedDisk::kCommandWrite, 0, 19, 2, 0x2000);   // sector 19 fits, 20 does not
+    const bool accepted = disk.execute(iob, 0);
+    setrlimit(RLIMIT_FSIZE, &saved);
+    std::signal(SIGXFSZ, previous);
+
+    CHECK_FALSE(accepted);
+    CHECK(m.readByte(iob + Ecm::kOffCompletion) == 0x41);
+    CHECK(m.readAddr24(iob + IoBlock::kOffDiskSectorWork) == 20);   // 1-based: sector 19 was written
+    CHECK(disk.sectorsWritten() == 0);
+    CHECK(d.sync());
+}
+#endif
+
+namespace {
+
+// Separate path per test so concurrent test binaries never share a lock.
+std::filesystem::path scratchImage(const char* tag, std::size_t bytes)
+{
+    auto path = std::filesystem::temp_directory_path() /
+                (std::string("sim36-lock-") + tag + "-" + std::to_string(std::random_device{}()) + ".img");
+    std::ofstream out(path, std::ios::binary);
+    std::vector<char> zero(bytes, 0);
+    out.write(zero.data(), static_cast<std::streamsize>(zero.size()));
+    return path;
+}
+
+// A one-sided 3740 "Diskette 1": a 26 x 128 label track carrying VOL1 in
+// label sector 7 with a blank (128-byte) physical record length code, and
+// one 26 x 128 data cylinder.
+std::filesystem::path scratchDiskette(const char* tag)
+{
+    auto path = scratchImage(tag, 0);
+    std::vector<uint8_t> img(2 * 26 * 128, 0x40);
+    uint8_t* vol1 = img.data() + 6 * 128;
+    vol1[0] = 0xE5; vol1[1] = 0xD6; vol1[2] = 0xD3; vol1[3] = 0xF1;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(img.data()), static_cast<std::streamsize>(img.size()));
+    return path;
+}
+
+}  // namespace
+
+TEST_CASE("disk backend: one writer or any number of readers, locked on the image itself")
+{
+    using storage::VolumeMode;
+    const auto path = scratchImage("fixed", 20 * DiskBackend::kSectorBytes);
+    const std::string p = path.string();
+    // A sidecar left by an older build, or by a crash, blocks nothing.
+    { std::ofstream stale(p + ".lock"); stale << "99999\n"; }
+    {
+        DiskBackend writer(p, VolumeMode::ReadWrite);
+        CHECK_THROWS_WITH_AS(DiskBackend(p, VolumeMode::ReadWrite),
+                             doctest::Contains("already attached by another emulator"), std::runtime_error);
+        CHECK_THROWS_AS(DiskBackend(p, VolumeMode::ReadOnly), std::runtime_error);
+        CHECK_THROWS_AS(DiskBackend(p, VolumeMode::Overlay), std::runtime_error);
+        // The lock follows the file, not how its path is spelled.
+        const std::string other = (path.parent_path() / "." / path.filename()).string();
+        CHECK_THROWS_AS(DiskBackend(other, VolumeMode::ReadWrite), std::runtime_error);
+        uint8_t sector[DiskBackend::kSectorBytes] = {};
+        CHECK(writer.writeSector(3, sector));
+        CHECK(writer.sync());
+    }
+    {
+        DiskBackend a(p, VolumeMode::ReadOnly);
+        DiskBackend b(p, VolumeMode::Overlay);
+        CHECK_THROWS_WITH_AS(DiskBackend(p, VolumeMode::ReadWrite),
+                             doctest::Contains("already attached by another emulator"), std::runtime_error);
+    }
+    // Released on detach.
+    CHECK_NOTHROW(DiskBackend(p, VolumeMode::ReadWrite));
+    std::filesystem::remove(p + ".lock");
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("disk backend: an image that is not a whole number of sectors is refused")
+{
+    const auto path = scratchImage("partial", 20 * DiskBackend::kSectorBytes + 100);
+    CHECK_THROWS_WITH_AS(DiskBackend(path.string(), storage::VolumeMode::ReadOnly),
+                         doctest::Contains("not a whole number of 256-byte sectors"), std::runtime_error);
+    // Refusing it released the lock.
+    std::filesystem::resize_file(path, 20 * DiskBackend::kSectorBytes);
+    {
+        // Detached before the file is removed: Windows will not remove an open file.
+        DiskBackend d(path.string(), storage::VolumeMode::ReadWrite);
+        CHECK(d.sectorCount() == 20);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("diskette backend: a writable medium is locked exclusive, a read-only one shared")
+{
+    using storage::DisketteBackend;
+    const auto path = scratchDiskette("diskette");
+    const std::string p = path.string();
+    std::string why;
+    {
+        auto writer = DisketteBackend::open(p, false, why);
+        REQUIRE_MESSAGE(writer, why);
+        CHECK_FALSE(DisketteBackend::open(p, false, why));
+        CHECK(why.find("already inserted") != std::string::npos);
+        CHECK_FALSE(DisketteBackend::open(p, true, why));
+        CHECK_THROWS_AS(DiskBackend(p, storage::VolumeMode::ReadOnly), std::runtime_error);
+        const uint8_t record[128] = {0x5A};
+        REQUIRE(writer->writeRecord(1, 0, 1, record, 128, why));
+        CHECK(writer->sync());
+    }
+    {
+        auto a = DisketteBackend::open(p, true, why);
+        REQUIRE_MESSAGE(a, why);
+        auto b = DisketteBackend::open(p, true, why);
+        REQUIRE_MESSAGE(b, why);
+        CHECK_FALSE(DisketteBackend::open(p, false, why));
+        std::vector<uint8_t> back;
+        REQUIRE(a->readRecord(1, 0, 1, back));
+        CHECK(back[0] == 0x5A);
+    }
+    auto again = DisketteBackend::open(p, false, why);
+    CHECK(again);
+    again.reset();
+    std::filesystem::remove(path);
 }
 
 TEST_CASE("library directory: entries are relative to the extent and stop past the directory")

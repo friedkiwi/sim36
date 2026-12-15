@@ -6,6 +6,7 @@
 
 #include <fmt/format.h>
 
+#include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
 
 namespace sim36::storage {
@@ -179,7 +180,18 @@ std::string DisketteGeometry::toString() const
 
 DisketteBackend::~DisketteBackend()
 {
-    if (file_ != nullptr) std::fclose(file_);
+    if (file_ == nullptr) return;
+    sync();
+    if (locked_) ImageFileLock::unlock(file_);
+    std::fclose(file_);
+}
+
+bool DisketteBackend::sync()
+{
+    if (!dirty_ || file_ == nullptr) return true;
+    if (!ImageFileLock::sync(file_)) return false;
+    dirty_ = false;
+    return true;
 }
 
 std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, bool readOnly, std::string& reason)
@@ -187,6 +199,17 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
     std::FILE* f = std::fopen(path.c_str(), readOnly ? "rb" : "r+b");
     if (f == nullptr) {
         reason = std::strerror(errno);
+        return nullptr;
+    }
+    // The same lock a fixed-disk image takes: exclusive when the drive may
+    // write the medium, shared when it only reads it.
+    std::string why;
+    const ImageFileLock::Result lock = ImageFileLock::lock(f, !readOnly, why);
+    if (lock == ImageFileLock::Result::Held) {
+        reason = readOnly ? fmt::format("it is inserted read-write in another drive or emulator ({})", why)
+                          : fmt::format("it is already inserted in this drive (eject it first) or in another emulator ({}). Two writers "
+                                        "corrupt the medium; insert it read-only or use a private copy", why);
+        std::fclose(f);
         return nullptr;
     }
     if (std::fseek(f, 0, SEEK_END) != 0) {
@@ -212,11 +235,14 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
 
     DisketteGeometry g;
     if (!DisketteGeometry::tryProbe(head, length, g, reason)) {
+        if (lock == ImageFileLock::Result::Locked) ImageFileLock::unlock(f);
         std::fclose(f);
         return nullptr;
     }
     reason.clear();
-    return std::unique_ptr<DisketteBackend>(new DisketteBackend(path, readOnly, f, g));
+    std::unique_ptr<DisketteBackend> medium(new DisketteBackend(path, readOnly, f, g));
+    medium->locked_ = lock == ImageFileLock::Result::Locked;
+    return medium;
 }
 
 bool DisketteBackend::findDataSet(const std::string& name, DataSet& out)
@@ -288,7 +314,11 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
         why = std::strerror(errno);
         return false;
     }
-    std::fflush(file_);
+    dirty_ = true;
+    if (std::fflush(file_) != 0) {
+        why = std::strerror(errno);
+        return false;
+    }
     why.clear();
     return true;
 }

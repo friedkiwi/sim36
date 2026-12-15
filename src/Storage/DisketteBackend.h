@@ -176,7 +176,8 @@ public:
     bool readOnly() const { return readOnly_; }
     const DisketteGeometry& geometry() const { return geometry_; }
 
-    // Open an image and derive its geometry.  Returns null with a reason
+    // Open an image, lock it (exclusive when writable, shared when
+    // read-only; see ImageFileLock) and derive its geometry.  Returns null with a reason
     // rather than throwing, because "that is not a System/36 diskette" is an
     // answer the operator should see, not an emulator failure.
     static std::unique_ptr<DisketteBackend> open(const std::string& path, bool readOnly, std::string& reason);
@@ -215,6 +216,10 @@ public:
     // followed by 57101, so the head digit carries).
     bool next(int& cylinder, int& head, int& record) const;
 
+    // Put every record written so far on stable storage; also done when the
+    // medium is ejected.  True when there was nothing to do.
+    bool sync();
+
 private:
     DisketteBackend(const std::string& path, bool readOnly, std::FILE* f, const DisketteGeometry& g)
         : path_(path), readOnly_(readOnly), file_(f), geometry_(g) {}
@@ -223,6 +228,8 @@ private:
     bool readOnly_;
     std::FILE* file_;
     DisketteGeometry geometry_;
+    bool locked_ = false;
+    bool dirty_ = false;
 };
 
 }  // namespace sim36::storage
