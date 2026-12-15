@@ -460,7 +460,7 @@ TEST_CASE("workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1
     state.writeByte(iob + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdPut);
     state.writeByte(iob + devices::WorkStationIob::kOffUnitAddress, 0x01);
     state.writeAddr24(iob + devices::WorkStationIob::kOffDataBuffer, data);
-    state.writeHalf(iob + devices::WorkStationIob::kOffLength, supplied);
+    state.writeHalf(iob + devices::WorkStationIob::kOffLength, static_cast<uint16_t>(supplied));
     state.writeAddr24(iob + devices::WorkStationIob::kOffUnitBlock, tub);
 
     // This is the exact envelope shape found in the CNFIGSSP panic: the
