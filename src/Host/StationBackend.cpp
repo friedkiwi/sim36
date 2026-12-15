@@ -93,6 +93,10 @@ void StationBackend::raiseAttention()
 
 void StationBackend::signalMachine()
 {
+    // Called under the binding lock, so bindMachine cannot return - and the
+    // machine behind the old doorbell cannot be destroyed - while a reader
+    // thread is still ringing it.
+    std::lock_guard<std::mutex> lock(bindingGate_);
     if (signalMachine_) signalMachine_();
 }
 
@@ -110,16 +114,24 @@ void StationBackend::rebind(const std::string& host, int port, monitor::Tracer* 
     stopListener();
     host_ = host;
     port_ = port;
-    trace_ = trace;
-    signalMachine_ = std::move(signalMachine);
+    bindMachine(trace, std::move(signalMachine));
     stopping_ = false;
     listen();
 }
 
+// Reader and accept threads trace and ring the doorbell at any moment.  Both
+// are re-pointed under their locks, which also wait for a call already in
+// flight, so once this returns nothing reaches the previous machine's tracer
+// or doorbell and that machine may be destroyed.  An attached session
+// traces through its own pointer, which moves with this one.
 void StationBackend::bindMachine(monitor::Tracer* trace, std::function<void()> signalMachine)
 {
-    trace_ = trace;
-    signalMachine_ = std::move(signalMachine);
+    trace_.set(trace);
+    {
+        std::lock_guard<std::mutex> lock(bindingGate_);
+        signalMachine_ = std::move(signalMachine);
+    }
+    if (auto s = session()) s->setTracer(trace);
 }
 
 void StationBackend::resetForMachine() { resetAttention(attached()); }
@@ -165,18 +177,25 @@ void StationBackend::acceptLoop()
             return;
         }
 
-        if (attached()) {
-            // One session per endpoint: this configuration is one listener
-            // per station address, so a second client has nowhere to go.
-            sessionsRefused_++;
-            trace_->ws("{}: second client refused, session already attached", label_);
-            Sockets::close(client);
-            continue;
+        if (auto current = session(); current != nullptr && current->connected()) {
+            if (current->ready()) {
+                // One session per endpoint: this configuration is one
+                // listener per station address, so a second client has
+                // nowhere to go while the first is in 5250 mode.
+                sessionsRefused_++;
+                trace_->ws("{}: second client refused, session already attached", label_);
+                Sockets::close(client);
+                continue;
+            }
+            // The current client never reached 5250 mode, so it was never
+            // present to the guest: a stalled or abandoned negotiation must
+            // not lock the station against a client that will finish.
+            trace_->ws("{}: client from {} replaces a session that never completed Telnet negotiation", label_, peer);
         }
 
         sessionsAccepted_++;
         auto session = std::make_shared<Telnet5250Session>(
-            client, peer, label_, kind_, trace_, [this](const WorkstationRecord& r) { onRecord(r); },
+            client, peer, label_, kind_, trace_.get(), [this](const WorkstationRecord& r) { onRecord(r); },
             [this]() { sessionReady(); },
             [this](const std::string& type, StationKind announced) { onKindMismatch(type, announced); });
         std::weak_ptr<Telnet5250Session> weak = session;
@@ -321,6 +340,93 @@ void StationBackend::dispose()
 
 // ---- WorkstationBackend -------------------------------------------------------------
 
+namespace {
+
+// One 5250 Write To Display stream that reproduces the console decoder's
+// current screen: Clear Unit, WTD, an SOH when the format table resequences
+// its input fields, the screen's characters, one Start of Field per entry of
+// the format table, the cursor, and the operator error line if one is
+// showing.
+//
+// The console display is expected to gain this as a member
+// (ConsoleDisplay::screenImage); this local builder stands in for it and
+// uses only the display's public state.
+std::vector<uint8_t> consoleScreenImage(const ConsoleDisplay& display, bool keyboardUnlocked)
+{
+    const ConsoleDisplay::RetainedState state = display.captureState();
+    std::vector<uint8_t> b = {0x04, 0x40, 0x04, 0x11, 0x00, static_cast<uint8_t>(keyboardUnlocked ? 0x08 : 0x00)};
+    if (state.firstInputField != 0) {
+        b.insert(b.end(), {0x01, 0x03, 0x00, 0x00, static_cast<uint8_t>(state.firstInputField)});
+    }
+    // Characters only.  A cell below x'40' is an attribute (re-created by
+    // the field's own Start of Field below) or a null, which Clear Unit has
+    // already left there; both are skipped with a Set Buffer Address before
+    // the next character, so no receiver has to agree on whether a skipped
+    // byte occupies a position.
+    for (int row = 1; row <= ConsoleDisplay::kRows; row++) {
+        bool addressed = false;
+        for (int col = 1; col <= ConsoleDisplay::kCols; col++) {
+            const uint8_t c = state.screen[static_cast<std::size_t>((row - 1) * ConsoleDisplay::kCols + (col - 1))];
+            if (c < 0x40) {
+                addressed = false;
+                continue;
+            }
+            if (!addressed) {
+                b.insert(b.end(), {0x11, static_cast<uint8_t>(row), static_cast<uint8_t>(col)});
+                addressed = true;
+            }
+            b.push_back(c);
+        }
+    }
+    for (const ConsoleField& f : state.fields) {
+        // An SF's attribute byte is x'20'-x'3F'; anything else was a
+        // truncated order the decoder kept, and no client would accept it.
+        if ((f.attribute & 0xE0) != 0x20) continue;
+        int attrRow = f.row, attrCol = f.col - 1;
+        if (attrCol < 1) {
+            attrCol = ConsoleDisplay::kCols;
+            attrRow = attrRow > 1 ? attrRow - 1 : ConsoleDisplay::kRows;
+        }
+        b.insert(b.end(), {0x11, static_cast<uint8_t>(attrRow), static_cast<uint8_t>(attrCol), 0x1D});
+        if (f.ffw >= 0) {
+            b.push_back(static_cast<uint8_t>((f.ffw >> 8) & 0xFF));
+            b.push_back(static_cast<uint8_t>(f.ffw & 0xFF));
+        }
+        if (f.resequenceNext >= 0) {
+            b.push_back(0x80);
+            b.push_back(static_cast<uint8_t>(f.resequenceNext));
+        }
+        b.push_back(f.attribute);
+        b.push_back(static_cast<uint8_t>((f.length >> 8) & 0xFF));
+        b.push_back(static_cast<uint8_t>(f.length & 0xFF));
+    }
+    b.insert(b.end(), {0x13, static_cast<uint8_t>(state.cursorRow), static_cast<uint8_t>(state.cursorCol)});
+    if (!state.operatorError.empty()) {
+        b.push_back(0x04);
+        b.push_back(0x21);
+        b.insert(b.end(), state.operatorError.begin(), state.operatorError.end());
+    }
+    return b;
+}
+
+// The read command (ESC 42 Read Input Fields, ESC 52 Read MDT Fields, ESC 62
+// Read MDT Alternate, ESC F3 Write Structured Field) a Put/Get stream ends
+// with, or empty.  A 5250 client transmits fields only while a read command
+// is outstanding, so a client that attaches mid-read needs it repeated.
+std::vector<uint8_t> trailingReadCommand(const uint8_t* data, int offset, int length)
+{
+    for (int i = offset + length - 4; i >= offset; i--) {
+        if (data[i] != 0x04) continue;
+        const uint8_t cmd = data[i + 1];
+        if (cmd == 0x42 || cmd == 0x52 || cmd == 0x62)
+            return std::vector<uint8_t>(data + i, data + i + 4);
+        if (cmd == 0xF3) return std::vector<uint8_t>(data + i, data + offset + length);
+    }
+    return {};
+}
+
+}  // namespace
+
 WorkstationBackend::~WorkstationBackend()
 {
     // Close the session and wait for its reader before the queues and the
@@ -334,7 +440,8 @@ void WorkstationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>&
 {
     // A mirror client leaving the intrinsic console does not power the
     // console off: the console is present from power-on and the IPL cannot
-    // complete without it.
+    // complete without it.  Nothing the guest waits on depends on the
+    // mirror either: Save Screen is answered from the console's own state.
     if (isConsoleAttachment()) return;
     StationBackend::onSessionGone(session);
 }
@@ -349,6 +456,46 @@ void WorkstationBackend::clearForPowerOff()
     inputEnabled_ = false;
 }
 
+void WorkstationBackend::endSession(const std::string& why)
+{
+    // What a display does when the system it was talking to goes away: the
+    // screen is cleared and the keyboard stays locked (Clear Unit sets the
+    // X SYSTEM inhibit) until a new session writes to it.  Anything already
+    // typed on the old screen is discarded, and so is anything typed before
+    // the next session paints, because it answers a panel that no longer
+    // exists.
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        inbound_.clear();
+        unsolicitedRequest_ = WorkstationRecordFlags::None;
+        headStatusTaken_ = false;
+        staleScreen_ = true;
+    }
+    inputEnabled_ = false;
+    const uint8_t clear[] = {0x04, 0x40};
+    if (isConsoleAttachment()) {
+        std::lock_guard<std::mutex> lock(consoleGate_);
+        lastReadCommand_.clear();
+        const bool log = console_->writeLog();
+        console_->setWriteLog(false);
+        console_->apply(clear, 0, 2);
+        console_->setWriteLog(log);
+        auto s = session();
+        if (s != nullptr && s->connected() && s->ready())
+            s->send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, clear, 0, 2);
+    } else {
+        auto s = session();
+        if (s != nullptr && s->connected() && s->ready())
+            s->send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, clear, 0, 2);
+    }
+    trace_->ws("{}: session ended ({}) - display cleared, keyboard locked, stale input discarded", label(), why);
+}
+
+std::vector<uint8_t> WorkstationBackend::consoleImageLocked(bool keyboardUnlocked) const
+{
+    return consoleScreenImage(*console_, keyboardUnlocked);
+}
+
 void WorkstationBackend::sessionAdopted()
 {
     // The console was already present before the client arrived.  A second
@@ -359,24 +506,24 @@ void WorkstationBackend::sessionAdopted()
 
 bool WorkstationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
 {
+    if (!isConsoleAttachment()) return StationBackend::adoptSession(session);
+
+    // The selector panel replaced the client's display.  One image of the
+    // console as it stands now repaints it, unlocked only when the guest
+    // has a read outstanding, followed by that read command so the client
+    // knows how to answer.  The session is installed and the image written
+    // under the lock the guest's own console output takes, so no live
+    // record can reach the client before the image or be missing from it.
+    std::lock_guard<std::mutex> lock(consoleGate_);
     if (!StationBackend::adoptSession(session)) return false;
-    if (!isConsoleAttachment()) return true;
-
     console_->setWriteLog(false);
-
-    // The selector panel replaced the client's display.  Replaying the
-    // bounded, exact outbound history reconstructs the guest console as it
-    // stands now; subsequent output is mirrored live.  Only operations that
-    // contribute display state are repainted: a replayed Save/Read request
-    // would solicit a second response for an operation the guest issued
-    // before this client joined.
-    for (const DiagnosticRecord& r : captureDiagnosticHistory()) {
-        if (r.direction != "out") continue;
-        if (r.opcode != WorkstationOpcode::OutputOnly && r.opcode != WorkstationOpcode::PutGet &&
-            r.opcode != WorkstationOpcode::RestoreScreen)
-            continue;
-        session->send(r.opcode, r.flags, r.data.data(), 0, static_cast<int>(r.data.size()));
-    }
+    const bool reading = inputEnabled_;
+    std::vector<uint8_t> image = consoleImageLocked(reading);
+    if (reading) image.insert(image.end(), lastReadCommand_.begin(), lastReadCommand_.end());
+    const WorkstationOpcode opcode = reading ? WorkstationOpcode::PutGet : WorkstationOpcode::OutputOnly;
+    session->send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
+    trace_->ws("{}: console image sent to the attaching client ({} byte(s), keyboard {})", label(), image.size(),
+               reading ? "unlocked" : "locked");
     return true;
 }
 
@@ -443,6 +590,12 @@ void WorkstationBackend::resetForMachine()
         historySequence_ = 0;
         headStatusTaken_ = false;
         inputEnabled_ = false;
+        // Whatever the client still shows belongs to the previous machine.
+        staleScreen_ = true;
+    }
+    {
+        std::lock_guard<std::mutex> lock(consoleGate_);
+        lastReadCommand_.clear();
     }
     // The built-in 0.0 console is an always-present controller device, not a
     // newly attached TN5250 session.  Its native configure path already
@@ -452,60 +605,157 @@ void WorkstationBackend::resetForMachine()
     else StationBackend::resetForMachine();
 }
 
-void WorkstationBackend::enqueue(const WorkstationRecord& r)
+const char* WorkstationBackend::classificationName(InboundClass c)
 {
-    bool saveResponse = r.opcode == WorkstationOpcode::SaveScreen;
-    // Both a live socket record and the harness injection enter here.
-    // AID-bearing data is an input-ready status even when RFC ATN/SRQ is
-    // clear; flag-only ATTN/SYSREQ remains an unsolicited attention.
-    // Opcode 04 is the response to an outstanding Save Screen request: its
-    // body can be thousands of bytes long, but it is not cursor/AID input
-    // and must never raise input attention.
-    const uint8_t attentionKeys = flagsByte(WorkstationRecordFlags::Attention | WorkstationRecordFlags::SystemRequest);
-    const uint8_t unsolicited = static_cast<uint8_t>(flagsByte(r.flags) & attentionKeys);
-    const bool raisesAttention = !saveResponse && (unsolicited != 0 || r.data.size() >= 3);
+    switch (c) {
+        case InboundClass::Input: return "input";
+        case InboundClass::Control: return "control";
+        case InboundClass::SaveResponse: return "save-response";
+        case InboundClass::NegativeResponse: return "negative-response";
+        case InboundClass::TestRequest: return "test-request";
+        case InboundClass::HelpInError: return "help-in-error";
+        case InboundClass::Acknowledgement: return "acknowledgement";
+        case InboundClass::Ignored: return "ignored";
+    }
+    return "ignored";
+}
+
+// What one inbound record is, from its RFC 1205 opcode and flags, BEFORE it
+// may go near the one-slot input park.  The order matters:
+//   ERR   (flags 0x80) a negative response to the last output: four bytes
+//         of sense data, never keyboard input, whatever the opcode.
+//   ATN, SRQ          the Attn and System Request keys, out-of-band.
+//   TRQ   (flags 0x02) the Test Request key.  A local controller handles it
+//         itself and sends the system nothing (5494 Functions Reference
+//         SC30-3533, 16.2.4.2: "does not send information or AID codes to
+//         the AS/400 system"); SSP has no handler for it, so it is traced
+//         and goes no further.
+//   HLP   (flags 0x01) the Help key pressed in an operator-error state,
+//         carrying the two-byte error code (lib5250 session.c).  It answers
+//         an error this host never asked a help panel for; traced only.
+//   opcode 04         a Save Screen response.
+//   Put/Get or No-op with at least cursor(2)+AID(1): keyboard input.  Real
+//         clients send ordinary AIDs as Put/Get and Print/Record Backspace
+//         as No-op (lib5250 session.c), as does the monitor's `wsinput`.
+//   header-only Cancel Invite / No-op: acknowledgements, dropped.
+WorkstationBackend::InboundClass WorkstationBackend::classify(const WorkstationRecord& r)
+{
+    if (hasFlag(r.flags, WorkstationRecordFlags::DataStreamOutputError)) return InboundClass::NegativeResponse;
+    if (hasFlag(r.flags, WorkstationRecordFlags::Attention) || hasFlag(r.flags, WorkstationRecordFlags::SystemRequest))
+        return InboundClass::Control;
+    if (hasFlag(r.flags, WorkstationRecordFlags::TestRequest)) return InboundClass::TestRequest;
+    if (hasFlag(r.flags, WorkstationRecordFlags::HelpInErrorState)) return InboundClass::HelpInError;
+    if (r.opcode == WorkstationOpcode::SaveScreen) return InboundClass::SaveResponse;
+    if ((r.opcode == WorkstationOpcode::PutGet || r.opcode == WorkstationOpcode::NoOperation) && r.data.size() >= 3)
+        return InboundClass::Input;
+    if (r.data.empty() && (r.opcode == WorkstationOpcode::CancelInvite || r.opcode == WorkstationOpcode::NoOperation))
+        return InboundClass::Acknowledgement;
+    return InboundClass::Ignored;
+}
+
+void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
+{
+    const InboundClass kind = classify(r);
+    const int size = static_cast<int>(r.data.size());
     bool overran = false;
+    bool queued = false;
+    bool stale = false;
     {
         std::lock_guard<std::mutex> lock(gate_);
-        if (unsolicited != 0) {
+        recordsReceived_++;
+        bytesReceived_ += static_cast<long long>(r.data.size());
+        // A client still showing the previous session's screen answers a
+        // panel that no longer exists.  Monitor injection is not typed on
+        // any screen and is exempt.
+        stale = fromClient && staleScreen_ && (kind == InboundClass::Input || kind == InboundClass::Control);
+        if (stale) {
+            appendDiagnosticLocked("in", "discarded-stale", r.opcode, r.flags, r.data.data(), 0, size);
+        } else if (kind == InboundClass::Control) {
+            const uint8_t attentionKeys =
+                flagsByte(WorkstationRecordFlags::Attention | WorkstationRecordFlags::SystemRequest);
             overran = unsolicitedRequest_ != WorkstationRecordFlags::None;
-            unsolicitedRequest_ = static_cast<WorkstationRecordFlags>(unsolicited);
-            appendDiagnosticLocked("in", "accepted-control", r.opcode, r.flags, r.data.data(), 0,
-                                   static_cast<int>(r.data.size()));
-            recordsReceived_++;
-            bytesReceived_ += static_cast<long long>(r.data.size());
-        } else {
-            std::deque<WorkstationRecord>& queue = saveResponse ? saveResponses_ : inbound_;
-            int limit = saveResponse ? kSaveResponseLimit : kInboundLimit;
-            while (static_cast<int>(queue.size()) >= limit) {
-                queue.pop_front();
-                if (!saveResponse) headStatusTaken_ = false;
+            unsolicitedRequest_ = static_cast<WorkstationRecordFlags>(flagsByte(r.flags) & attentionKeys);
+            appendDiagnosticLocked("in", "accepted-control", r.opcode, r.flags, r.data.data(), 0, size);
+            queued = true;
+        } else if (kind == InboundClass::Input) {
+            // The park slot: last writer wins, but only among input records.
+            while (static_cast<int>(inbound_.size()) >= kInboundLimit) {
+                inbound_.pop_front();
+                headStatusTaken_ = false;
                 recordsDropped_++;
                 overran = true;
             }
-            queue.push_back(r);
-            appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0,
-                                   static_cast<int>(r.data.size()));
-            recordsReceived_++;
-            bytesReceived_ += static_cast<long long>(r.data.size());
+            inbound_.push_back(r);
+            appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
+            queued = true;
+        } else if (kind == InboundClass::SaveResponse && !isConsoleAttachment()) {
+            while (static_cast<int>(saveResponses_.size()) >= kSaveResponseLimit) {
+                saveResponses_.pop_front();
+                recordsDropped_++;
+                overran = true;
+            }
+            saveResponses_.push_back(r);
+            appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
+            queued = true;
+        } else {
+            appendDiagnosticLocked("in", classificationName(kind), r.opcode, r.flags, r.data.data(), 0, size);
         }
     }
-    if (overran && unsolicited != 0)
+    trace_->ws("{}: record in  {}", label(), r.toString());
+    if (stale) {
+        trace_->ws("{}: {} discarded - typed on a screen whose session has ended; nothing has been written since",
+                   label(), r.toString());
+        return;
+    }
+    switch (kind) {
+        case InboundClass::NegativeResponse: {
+            // RFC 1205 section 3 / 5250 negative response: four bytes of
+            // sense, class/type/code.  The output it rejects is already
+            // gone; the record is evidence, not input.
+            const std::string sense = size >= 4 ? hexDash(r.data.data(), 4) : hexDash(r.data.data(), size);
+            trace_->ws("{}: client NEGATIVE RESPONSE to the last output, sense {} - not input, not queued", label(),
+                       sense.empty() ? std::string("(none)") : sense);
+            return;
+        }
+        case InboundClass::TestRequest:
+            trace_->ws("{}: Test Request key - handled at the display, nothing is reported to the guest", label());
+            return;
+        case InboundClass::HelpInError:
+            trace_->ws("{}: Help pressed in an operator-error state (error code {}) - not input, not queued", label(),
+                       size > 0 ? hexDash(r.data.data(), std::min(size, 2)) : std::string("(none)"));
+            return;
+        case InboundClass::Acknowledgement:
+            trace_->ws("{}: {} acknowledgement dropped", label(), opcodeName(r.opcode));
+            return;
+        case InboundClass::Ignored:
+            trace_->ws("{}: {} is not input, a control or a Save Screen response - dropped", label(), r.toString());
+            return;
+        case InboundClass::SaveResponse:
+            if (!queued) {
+                trace_->ws("{}: unsolicited Save Screen response dropped - the console answers Save Screen from its own "
+                           "display state",
+                           label());
+                return;
+            }
+            break;
+        default:
+            break;
+    }
+    if (overran && kind == InboundClass::Control)
         trace_->ws("{}: unsolicited control slot overwritten by newer {}", label(), flagsName(r.flags));
-    else if (overran)
+    else if (overran && kind == InboundClass::Input)
         trace_->ws("{}: park slot overwritten - a newer response arrived before the guest read the previous one, which "
                    "A/36 also discards (the park is one AID byte plus one cursor halfword, last writer wins)",
                    label());
-    trace_->ws("{}: record in  {}", label(), r.toString());
     // Publish the queued record/control before raising its latch.  The guest
     // thread may poll immediately at a preemption point; exposing the latch
     // first lets it observe and discard an attention whose control is not yet
     // visible.  Save-Screen responses do not raise input attention but still
     // wake their pending native operation.
-    if (raisesAttention)
-        raiseAttention();
-    else
+    if (kind == InboundClass::SaveResponse)
         signalMachine();
+    else
+        raiseAttention();
 }
 
 bool WorkstationBackend::tryTakeUnsolicitedRequest(WorkstationRecordFlags& flags)
@@ -531,7 +781,7 @@ bool WorkstationBackend::injectConsoleInput(uint8_t aid)
 {
     if (!isConsoleAttachment()) return false;
     std::vector<uint8_t> body = console_->buildInput(aid);
-    onRecord(WorkstationRecord(WorkstationOpcode::PutGet, WorkstationRecordFlags::None, std::move(body)));
+    enqueue(WorkstationRecord(WorkstationOpcode::PutGet, WorkstationRecordFlags::None, std::move(body)), false);
     console_->clearPending();
     return true;
 }
@@ -552,7 +802,33 @@ bool WorkstationBackend::sendPut(const uint8_t* data, int offset, int length, bo
 bool WorkstationBackend::sendSaveScreen()
 {
     const uint8_t request[] = {0x04, 0x02};
-    return send(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, request, 0, 2);
+    if (!isConsoleAttachment()) return send(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, request, 0, 2);
+
+    // The console is the display, so the console answers: a terminal's Save
+    // Screen response is ESC 12 (Restore Screen) followed by a stream that
+    // repaints what it shows (lib5250 wtd.c), and the console decoder holds
+    // exactly that state.  A mirror client is never asked, so the save
+    // neither waits for one to be attached nor hangs when one leaves.
+    std::vector<uint8_t> body = {0x04, 0x12};
+    {
+        std::lock_guard<std::mutex> lock(consoleGate_);
+        std::vector<uint8_t> image = consoleImageLocked(false);
+        body.insert(body.end(), image.begin(), image.end());
+    }
+    send(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, request, 0, 2);
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        while (static_cast<int>(saveResponses_.size()) >= kSaveResponseLimit) {
+            saveResponses_.pop_front();
+            recordsDropped_++;
+        }
+        appendDiagnosticLocked("in", "console-save-image", WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None,
+                               body.data(), 0, static_cast<int>(body.size()));
+        saveResponses_.push_back(WorkstationRecord(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, body));
+    }
+    trace_->ws("{}: console Save Screen answered from the console display ({} byte(s))", label(), body.size());
+    signalMachine();
+    return true;
 }
 
 bool WorkstationBackend::sendRestoreScreen(const uint8_t* data, int offset, int length)
@@ -583,6 +859,14 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
     // below, which is the point: the console is present from power-on
     // because the IPL cannot complete without it.
     if (isConsoleAttachment()) {
+        noteOutput(opcode);
+        // Held across decode and mirror so a client attaching on another
+        // thread receives either an image that includes this record, or the
+        // image and then this record - never a mixture.
+        std::lock_guard<std::mutex> consoleLock(consoleGate_);
+        // A client that attaches while this read is outstanding needs the
+        // read command repeated after the image.
+        if (opcode == WorkstationOpcode::PutGet) lastReadCommand_ = trailingReadCommand(data, offset, length);
         auto consoleSession = session();
         bool connected = consoleSession != nullptr && consoleSession->connected();
         // TN5250 and stdio are alternative presentations.  Keep decoding the
@@ -590,8 +874,12 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         // operation twice while the console is on the multiplexer.
         console_->setWriteLog(!connected);
         console_->apply(data, offset, length);
-        inputEnabled_ = opcode == WorkstationOpcode::PutGet;
-        bool mirrored = connected && consoleSession->ready() && consoleSession->send(opcode, flags, data, offset, length);
+        // Save Screen writes nothing and is answered locally
+        // (sendSaveScreen); it is never put to the mirror client.
+        const bool saveRequest = opcode == WorkstationOpcode::SaveScreen;
+        if (!saveRequest) inputEnabled_ = opcode == WorkstationOpcode::PutGet;
+        bool mirrored = connected && !saveRequest && consoleSession->ready() &&
+                        consoleSession->send(opcode, flags, data, offset, length);
         recordsSent_++;
         bytesSent_ += length;
         {
@@ -601,6 +889,7 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         trace_->ws("{}: console record out {} flags={} {} byte(s)", label(), opcodeName(opcode), flagsName(flags), length);
         return true;
     }
+    noteOutput(opcode);
     auto s = session();
     if (s == nullptr || !s->connected()) {
         recordsDropped_++;
@@ -636,6 +925,17 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
     }
     trace_->ws("{}: record out {} flags={} {} byte(s)", label(), opcodeName(opcode), flagsName(flags), length);
     return true;
+}
+
+// The guest has written to the display: whatever the client types from now
+// on answers a current panel.
+void WorkstationBackend::noteOutput(WorkstationOpcode opcode)
+{
+    if (opcode == WorkstationOpcode::OutputOnly || opcode == WorkstationOpcode::PutGet ||
+        opcode == WorkstationOpcode::RestoreScreen || opcode == WorkstationOpcode::Invite) {
+        std::lock_guard<std::mutex> lock(gate_);
+        staleScreen_ = false;
+    }
 }
 
 bool WorkstationBackend::tryTakeInput(std::vector<uint8_t>& stream)
@@ -702,7 +1002,7 @@ bool WorkstationBackend::tryTakeSaveScreen(std::vector<uint8_t>& body)
     return true;
 }
 
-void WorkstationBackend::injectInput(const WorkstationRecord& record) { enqueue(record); }
+void WorkstationBackend::injectInput(const WorkstationRecord& record) { enqueue(record, false); }
 
 // ---- PrinterBackend --------------------------------------------------------------
 

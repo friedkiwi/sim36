@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "Host/ConsoleDisplay.h"
+#include "Host/GuardedTracer.h"
 #include "Host/Sockets.h"
 #include "Host/Telnet5250Session.h"
 #include "Monitor/Tracer.h"
@@ -143,7 +144,7 @@ protected:
     // counted drop, when there is nowhere to put it.
     bool sendRecord(const std::vector<uint8_t>& record, int payloadBytes, const std::string& what);
 
-    monitor::Tracer* trace_;
+    GuardedTracer trace_;
     std::atomic<long long> recordsSent_{0}, recordsDropped_{0}, bytesSent_{0}, recordsReceived_{0}, bytesReceived_{0};
 
 private:
@@ -157,6 +158,7 @@ private:
     std::string host_;
     int port_;
     std::string label_;
+    std::mutex bindingGate_;   // signalMachine_, and every call through it
     std::function<void()> signalMachine_;
     SocketHandle listener_ = kInvalidSocket;
     std::thread accept_;
@@ -215,6 +217,26 @@ public:
     // left parked can never be read by the guest, and the next client starts
     // with input disabled until the guest invites it.
     void clearForPowerOff();
+    // The session this display was serving has ended (the machine was reset,
+    // re-IPLed or torn down): clear the screen, leave the keyboard locked,
+    // discard queued input, and discard anything the client sends until the
+    // next session writes to the display.
+    void endSession(const std::string& why);
+
+    // How an inbound record is handled.  Only Input may occupy the input
+    // park, so nothing else can evict a keystroke.
+    enum class InboundClass {
+        Input,              // Put/Get or No-op carrying cursor + AID
+        Control,            // ATN / SRQ
+        SaveResponse,       // opcode 04
+        NegativeResponse,   // ERR flag: sense data for rejected output
+        TestRequest,        // TRQ flag
+        HelpInError,        // HLP flag
+        Acknowledgement,    // header-only Cancel Invite / No-op
+        Ignored
+    };
+    static InboundClass classify(const WorkstationRecord& r);
+    static const char* classificationName(InboundClass c);
 
     bool adoptSession(std::shared_ptr<Telnet5250Session> session) override;
     std::shared_ptr<Telnet5250Session> releaseSession() override;
@@ -271,10 +293,15 @@ public:
 protected:
     void onSessionGone(const std::shared_ptr<Telnet5250Session>& session) override;
     void sessionAdopted() override;
-    void onRecord(const WorkstationRecord& r) override { enqueue(r); }
+    void onRecord(const WorkstationRecord& r) override { enqueue(r, true); }
 
 private:
-    void enqueue(const WorkstationRecord& r);
+    // fromClient: the record came off a socket (as opposed to the monitor's
+    // injection), so it can have been typed on a stale screen.
+    void enqueue(const WorkstationRecord& r, bool fromClient);
+    void noteOutput(WorkstationOpcode opcode);
+    // consoleGate_ held.
+    std::vector<uint8_t> consoleImageLocked(bool keyboardUnlocked) const;
     void appendDiagnosticLocked(const char* direction, const char* disposition, WorkstationOpcode opcode,
                                 WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
     bool send(WorkstationOpcode opcode, WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
@@ -287,7 +314,16 @@ private:
     WorkstationRecordFlags unsolicitedRequest_ = WorkstationRecordFlags::None;
     bool headStatusTaken_ = false;
     long long historySequence_ = 0;
+    // Set when a session ends or a machine lifetime begins; cleared by the
+    // first output of the next one.  gate_ held.
+    bool staleScreen_ = false;
     std::atomic<bool> inputEnabled_{false};
+    // Console only, consoleGate_ held: the read command the last Put/Get
+    // ended with.
+    std::vector<uint8_t> lastReadCommand_;
+    // Serializes console decode + mirror with a client attaching to the
+    // console, and guards the decoder against the attaching thread.
+    mutable std::mutex consoleGate_;
     std::unique_ptr<ConsoleDisplay> console_;
 };
 
