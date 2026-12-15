@@ -144,7 +144,7 @@ TEST_CASE("decode: a hand-assembled stream decodes instruction by instruction")
         Instruction insn = csp.mainStorage().decode(pc);
         CHECK(insn.address == pc);
         CHECK(insn.length == static_cast<int>(w.bytes.size()));
-        CHECK(insn.raw == w.bytes);
+        CHECK(std::vector<uint8_t>(insn.raw.begin(), insn.raw.begin() + insn.rawLength()) == w.bytes);
         CHECK(insn.toString() == w.text);
         pc += insn.length;
     }

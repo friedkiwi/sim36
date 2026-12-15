@@ -11,10 +11,11 @@
 // parameters its R-byte takes.  28 machine operations.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace sim36::processors {
 
@@ -26,8 +27,26 @@ enum class OperandMode {
     None = 3,     // absent, or - when both modes are 3 - displacement from the ARR
 };
 
+// The machine operations, one per mnemonic.  The executor switches on this
+// rather than comparing mnemonic strings.
+enum class Operation : uint8_t {
+    Invalid,
+    // F-nibble control forms.
+    BC, JC, SVC, XFER, LPMR,
+    // Two-address forms.
+    ZAZ, AZ, SZ, MVX, ED, ITC, MVC, CLC, ALC, SLC,
+    // One-address forms.
+    ST, L, A, S, TBN, TBF, SBN, SBF, MVI, CLI, SRC, SLI,
+    // The ARR-relative form with no operand-1 mode.
+    LA,
+};
+
 class InstructionSet {
 public:
+    // The longest encoding: opcode, Q and two 2-byte operands, or an SVC with
+    // three inline parameters.
+    static constexpr int kMaxLength = 6;
+
     static constexpr uint8_t kSvcOpcode = 0xF4;
     // The second SVC op code: SSP 5.1 for the 5363/5364 is assembled with FC
     // where the 5360/5362 and 7.5 code has F4, and the Advanced/36 accepts
@@ -49,8 +68,12 @@ public:
     // Total length: opcode + Q-byte + operands.  Pass the R-byte for SVC;
     // without it every parameterised supervisor call desynchronises.
     static int length(uint8_t opcode, int rByte = -1);
+    // The operation an opcode encodes, or Operation::Invalid if unassigned.
+    static Operation operation(uint8_t opcode);
+    // The mnemonic of an operation, or nullptr for Operation::Invalid.
+    static const char* name(Operation op);
     // Mnemonic for an opcode, or nullptr if the encoding is unassigned.
-    static const char* mnemonic(uint8_t opcode);
+    static const char* mnemonic(uint8_t opcode) { return name(operation(opcode)); }
     static const char* family(uint8_t opcode);
 };
 
@@ -62,8 +85,13 @@ struct Instruction {
     std::optional<int> operand1;
     std::optional<int> operand2;
     int length = 0;
+    Operation operation = Operation::Invalid;
     const char* mnemonic = nullptr;
-    std::vector<uint8_t> raw;
+    // The encoded bytes; the first `length` are meaningful.  A fixed array,
+    // because the executor decodes every instruction and must not allocate.
+    std::array<uint8_t, InstructionSet::kMaxLength> raw{};
+
+    std::size_t rawLength() const { return static_cast<std::size_t>(length); }
 
     bool valid() const { return mnemonic != nullptr; }
     std::string operandText() const;

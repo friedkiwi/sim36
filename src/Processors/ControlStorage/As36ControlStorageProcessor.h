@@ -110,6 +110,10 @@ public:
     bool isImplemented(uint8_t rByte) const override;
     bool svc(SvcRequest& req) override;
     std::string lastRefusal() const override { return lastRefusal_; }
+    // SVC 0B keeps the issuing member in the action controller's coverage,
+    // which the `actions` command and stop reasons print.  Every other use
+    // of the member is a trace line.
+    bool recordsSourceMember(uint8_t rByte) const override { return rByte == 0x0B; }
     bool raiseStorageProtection(uint16_t logical, bool forWrite) override;
     bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override;
     bool extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
