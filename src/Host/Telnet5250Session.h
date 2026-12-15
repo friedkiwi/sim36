@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "Host/GuardedTracer.h"
 #include "Host/Sockets.h"
 #include "Monitor/Tracer.h"
 
@@ -115,6 +116,26 @@ public:
 
     // RFC 1205 section 3: six octets fixed plus four variable.
     static constexpr int kHeaderLength = 10;
+    // The record length field is sixteen bits and counts the whole logical
+    // record, so no conforming record is longer than this.  A client that
+    // sends more before IAC EOR is not speaking RFC 1205 and is closed
+    // rather than buffered without limit.
+    static constexpr int kMaxRecordBytes = 0xFFFF;
+    // No sub-negotiation this server asks for (TERMINAL-TYPE, NEW-ENVIRON)
+    // is anywhere near this long.
+    static constexpr int kMaxSubnegotiationBytes = 8192;
+    // A write that cannot be completed in this time means the client has
+    // stopped reading; the session is closed instead of blocking the
+    // emulator thread that is writing to it.
+    static constexpr int kSendTimeoutMilliseconds = 5000;
+    // A client that has not reached 5250 mode within this time is dropped,
+    // so a half-open connection cannot hold a station or keep the guest
+    // loop yielding to a negotiation that will never finish.
+    static constexpr int kDefaultNegotiationTimeoutMilliseconds = 30000;
+    // Tests shorten the negotiation timeout; applies to sessions started
+    // afterwards.
+    static void setNegotiationTimeoutMilliseconds(int ms) { negotiationTimeoutMs_ = ms; }
+    static int negotiationTimeoutMilliseconds() { return negotiationTimeoutMs_; }
 
     // `client` is an accepted, connected socket; `peer` its "address:port".
     // The session owns the socket from here on.
@@ -138,6 +159,9 @@ public:
     bool readySignalled() const { return readySignalled_; }
 
     bool connected() const { return !closed_; }
+    // Re-point this session's tracer; returns once no trace call through the
+    // previous one is still running, so the caller may then destroy it.
+    void setTracer(monitor::Tracer* trace) { trace_.set(trace); }
     const std::string& peer() const { return peer_; }
 
     // Re-point this session's callbacks at a different owner, without
@@ -203,7 +227,7 @@ private:
 
     SocketHandle client_;
     std::string peer_;
-    monitor::Tracer* trace_;
+    GuardedTracer trace_;
     StationKind kind_;
 
     mutable std::mutex stateGate_;   // label, callbacks, negotiated state
@@ -223,6 +247,8 @@ private:
     std::thread reader_;
     std::atomic<bool> closed_{false};
     std::atomic<bool> readySignalled_{false};
+    static std::atomic<int> negotiationTimeoutMs_;
+    int sessionNegotiationTimeoutMs_ = kDefaultNegotiationTimeoutMilliseconds;   // fixed at start()
 };
 
 }  // namespace sim36::host

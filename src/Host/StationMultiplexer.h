@@ -60,6 +60,8 @@ class StationMultiplexer {
 public:
     static constexpr int kDefaultPort = 2300;
     static constexpr const char* kDefaultHost = "127.0.0.1";
+    // Clients that may sit on the selector menu (not yet placed) at once.
+    static constexpr int kMaxMenuConversations = 32;
 
     // The host may be supplied later through setHost: the multiplexer starts
     // the moment `set terminal multiplex on` runs, with no machine yet.
@@ -75,6 +77,7 @@ public:
     bool listening() const { return listener_ != kInvalidSocket; }
     long long sessionsAccepted() const { return sessionsAccepted_; }
     long long sessionsHandedOver() const { return sessionsHandedOver_; }
+    long long sessionsRefused() const { return sessionsRefused_; }
 
     // Is this station free of a multiplexer-placed client?
     bool isFree(const std::string& stationId);
@@ -117,7 +120,7 @@ private:
     SocketHandle listener_ = kInvalidSocket;
     std::thread accept_;
     std::atomic<bool> stopping_{false};
-    std::atomic<long long> sessionsAccepted_{0}, sessionsHandedOver_{0};
+    std::atomic<long long> sessionsAccepted_{0}, sessionsHandedOver_{0}, sessionsRefused_{0};
 
     // Which station each client the multiplexer placed is sitting on, by
     // port.address.  THE MULTIPLEXER OUTLIVES THE MACHINE, so a placement is
