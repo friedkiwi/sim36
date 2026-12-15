@@ -69,8 +69,8 @@ private:
     public:
         bool busy() const override { return false; }
         int queueDepth() const override { return 0; }
-        void schedule(uint8_t, uint8_t, uint8_t, int, int, int, int) override {}
-        void setNotBusy() override {}
+        bool schedule(uint8_t, uint8_t, uint8_t, int, int, int, int) override { return true; }
+        bool setNotBusy() override { return true; }
     } transients_;
     machine::MachineState& m_;
     MainStorageProcessor msp_;

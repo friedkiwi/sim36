@@ -906,3 +906,122 @@ TEST_CASE("guest low storage accepts the 5363 system customize selector")
     CHECK(m.readByte(0x0850) == 0x8B);
     CHECK(m.readByte(0x08BD) == 0x8B);
 }
+
+namespace {
+
+// A bare Advanced/36 control processor over 128K of zeroed storage, with
+// one task block (TB eyecatcher) at 1000 whose request block is 1100.
+struct BareCsp {
+    static constexpr int kTask = 0x1000;
+    static constexpr int kRequest = 0x1100;
+    CspEmptyVolume volume;
+    configuration::EmulatorConfig config;
+    machine::MachineState state{128 * 1024};
+    monitor::Tracer trace;
+    storage::DiskBackend disk{volume.path.string(), storage::VolumeMode::ReadOnly};
+    devices::DeviceSet devices{state, disk, trace};
+    As36ControlStorageProcessor csp{state, config, devices, disk, trace};
+
+    explicit BareCsp(const std::vector<std::pair<int, uint8_t>>& bytes = {})
+    {
+        std::vector<uint8_t> memory(static_cast<std::size_t>(state.backingBytes()), 0);
+        auto taskBlock = [&](int tb) {
+            memory[static_cast<std::size_t>(tb)] = 0xE3;
+            memory[static_cast<std::size_t>(tb) + 1] = 0xC2;
+        };
+        taskBlock(kTask);
+        memory[kTask + TaskBlock::kOffRequestBlock + 1] = static_cast<uint8_t>(kRequest >> 8);
+        for (const auto& b : bytes) memory[static_cast<std::size_t>(b.first)] = b.second;
+        std::string failure;
+        REQUIRE(csp.restoreCheckpointMemory(memory, kTask, kRequest, failure));
+    }
+
+    bool transient(uint8_t id, uint8_t inline2 = 0, uint8_t inline3 = 0)
+    {
+        SvcRequest r;
+        r.r = 0x50;
+        r.inline1 = id;
+        r.inline2 = inline2;
+        r.inline3 = inline3;
+        return csp.svc(r);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("SVC 50 refuses a transient that has no body, is the error stub, or is out of range")
+{
+    BareCsp m;
+    CHECK_FALSE(m.transient(0x04));
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 04 (nurderp): no body here") == 0);
+    CHECK_FALSE(m.transient(0x1D));
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 1D: its table entry is the error stub") == 0);
+    CHECK_FALSE(m.transient(0x41));
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 41: above 40, which is error 55") == 0);
+    // A refused transient frees the area.
+    CHECK_FALSE(m.csp.transients().busy());
+}
+
+TEST_CASE("SVC 50 refuses when a transient body refuses, and names the inner reason")
+{
+    BareCsp m;
+    // Transient 37, operation 03: a valid nutod operation whose body is not
+    // modelled.  XR1 is the untranslated block at 2000.
+    m.state.writeByte(0x2000, 0x03);
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = 0x2000;
+    CHECK_FALSE(m.transient(0x37));
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 37 (nutod): the body did not complete") == 0);
+    CHECK(m.csp.lastRefusal().find("caused by: transient 37 (nutod): XR1 block 002000, operation 03 is valid but") !=
+          std::string::npos);
+
+    // Operation 05 is modelled: status 00 at +1 and the call completes.
+    m.state.writeByte(0x2000, 0x05);
+    m.state.writeByte(0x2001, 0xEE);
+    m.state.msp.xr1 = 0x2000;
+    CHECK(m.transient(0x37));
+    CHECK(m.state.readByte(0x2001) == 0x00);
+
+    // A translated XR1 whose page is invalid cannot be resolved.
+    m.state.atr[machine::MachineState::kAtrTaskGroup0 + 4] = machine::MachineState::kAtrInvalidMask;
+    m.state.msp.pactXr1 = 0x80;
+    m.state.msp.xr1 = 0x2000;
+    CHECK_FALSE(m.transient(0x37));
+    CHECK(m.csp.lastRefusal().find("transient parameter address 802000 is translated and does not resolve") !=
+          std::string::npos);
+}
+
+TEST_CASE("a corrupt ready list is a machine check, not a silent post")
+{
+    constexpr int target = 0x1200;
+    const int header = GuestLowStorage::queueHeader(40);
+    // The ready list's head points past the end of storage; the target task
+    // waits on condition 01 only, so posting 01 readies it.
+    BareCsp m({{target, 0xE3},
+               {target + 1, 0xC2},
+               {target + TaskBlock::kOffStat2, 0x01},
+               {header, 0x7F},
+               {header + 1, 0xFF},
+               {header + 2, 0xF0}});
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = target;
+    SvcRequest post;
+    post.r = 0x1D;
+    post.inline1 = 0x01;
+    CHECK_FALSE(m.csp.svc(post));
+    CHECK(m.csp.lastRefusal().find("machine check: SVC 1D: readying task block 1200 on the ready list (queue 40): "
+                                   "chain from") == 0);
+    CHECK(m.csp.lastRefusal().find("7FFFF0 is outside storage") != std::string::npos);
+}
+
+TEST_CASE("a post to a task already on an intact ready list is not a machine check")
+{
+    const int header = GuestLowStorage::queueHeader(40);
+    BareCsp m({{header + 1, 0x10}, {header + 2, 0x00}});   // the list holds task 1000 alone
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = BareCsp::kTask;
+    SvcRequest post;
+    post.r = 0x1D;
+    post.inline1 = 0x01;
+    CHECK(m.csp.svc(post));
+}

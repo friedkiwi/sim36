@@ -549,8 +549,14 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     stampRequest(currentRequestBlock_, req);
     bool wasInSvc = inSupervisorCall_;
     inSupervisorCall_ = true;
+    pendingMachineCheck_.clear();
     bool ok = service(req);
     inSupervisorCall_ = wasInSvc;
+    if (!pendingMachineCheck_.empty()) {
+        std::string check;
+        check.swap(pendingMachineCheck_);
+        ok = refuseText(check);
+    }
     // A last-resort record at the dispatcher boundary, so every refused SVC
     // is self-diagnosing even when a handler forgot to say why.
     if (!ok && lastRefusal_.empty()) {
@@ -725,13 +731,14 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
         case 0x51:   // Task Work Area Accesses
             return taskWorkAreaAccess(req);
 
-        case 0x50:   // Control Storage Transient Scheduler
-            transients_.schedule(req.inline1, req.inline2, req.inline3, RequestBlock::readXr1Field(m_, req.requestBlock),
-                                 RequestBlock::readXr2Field(m_, req.requestBlock), req.taskBlock, req.requestBlock);
+        case 0x50:   // Control Storage Transient Scheduler (SA21-9436 3-142)
+            if (!transients_.schedule(req.inline1, req.inline2, req.inline3, RequestBlock::readXr1Field(m_, req.requestBlock),
+                                      RequestBlock::readXr2Field(m_, req.requestBlock), req.taskBlock, req.requestBlock))
+                return refuse("SVC 50: {}", transients_.lastFailure());
             return true;
 
         case 0x18:   // Set Transient Area Not Busy
-            transients_.setNotBusy();
+            if (!transients_.setNotBusy()) return refuse("SVC 18: the queued {}", transients_.lastFailure());
             return true;
 
         case 0x4C: {   // Action Control Element Build and Queue
@@ -1034,10 +1041,11 @@ bool As36ControlStorageProcessor::dequeueBlock(int headerField, int block, int c
 bool As36ControlStorageProcessor::chainStepValid(int at, int steps, int headerField)
 {
     if (steps < kChainWalkLimit && at >= 0 && at + 3 <= m_.backingBytes()) return true;
-    trace_.csp("SVC 0E: chain from {:04X} is corrupt - {} at step {}", headerField,
-               steps >= kChainWalkLimit ? std::string("no end after 100000 elements")
-                                        : fmt::format("{:06X} is outside storage", at),
-               steps);
+    chainCorruption_ = fmt::format("chain from {:04X} is corrupt - {} at step {}", headerField,
+                                   steps >= kChainWalkLimit ? std::string("no end after 100000 elements")
+                                                            : fmt::format("{:06X} is outside storage", at),
+                                   steps);
+    trace_.csp("SVC 0E: {}", chainCorruption_);
     return false;
 }
 

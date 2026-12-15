@@ -1326,13 +1326,11 @@ bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inli
 // answer.
 bool As36ControlStorageProcessor::transientTransferM36(uint8_t function, uint8_t subFunction, int xr1, int requestBlock)
 {
-    if (requestBlock == 0) return false;
-    if (function != 0x01 && function != 0x02) {
-        trace_.csp("transient 3E: function {:02X} is neither 01 (nuRtvTfrM36) nor 02 (nuEndTfrM36); native nucx calls "
-                   "nuerio 79",
-                   function);
-        return true;
-    }
+    if (requestBlock == 0) return refuse("transient 3E: no request block to answer through");
+    if (function != 0x01 && function != 0x02)
+        return refuse("transient 3E: function {:02X} is neither 01 (nuRtvTfrM36) nor 02 (nuEndTfrM36); native nucx calls "
+                      "nuerio 79, which is not modelled",
+                      function);
 
     int unit = RequestBlock::readWr(m_, requestBlock, 4) & 0xFF;
     int tub = resolveConfiguredTubByUnit(unit);
@@ -1359,7 +1357,7 @@ bool As36ControlStorageProcessor::transientTransferM36(uint8_t function, uint8_t
 
     if (function == 0x01 && subFunction == 0x02) {
         int destination;
-        if (!resolveThreeByteAddress(xr1, destination)) return true;
+        if (!resolveThreeByteAddress(xr1, destination)) return false;
         std::vector<uint8_t> payload = buildTfrm36GuestPayload(unit, autoSignOn);
         m_.write(destination, payload.data(), static_cast<int>(payload.size()));
         trace_.csp("transient 3E: nuRtvTfrM36 station {:02X}, TU {:06X}, subfunction 02 copied the verified 80-byte plist+60 "
@@ -1471,24 +1469,22 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
     uint8_t operation = static_cast<uint8_t>(inline2 & 0xF0);
 
     int block;
-    if (!resolveThreeByteAddress(xr2, block)) return true;
+    if (!resolveThreeByteAddress(xr2, block)) return false;
 
     if (operation == 0x20) return registerCptcTimer(block, taskBlock, requestBlock);
 
     if (operation == 0x30) return cancelCptcTimer(inline2, block, taskBlock);
 
     if (operation != 0x40) {
-        trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is not implemented; block UNCHANGED",
-                   block, operation, inline2);
-        return false;
+        return refuse("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is not implemented; block UNCHANGED",
+                      block, operation, inline2);
     }
 
     uint8_t representation = static_cast<uint8_t>(m_.readByte(block) & 0x0F);
     if (representation != 0x08) {
-        trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} is not implemented; block "
-                   "UNCHANGED",
-                   block, inline2, representation);
-        return false;
+        return refuse("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} is not implemented; block "
+                      "UNCHANGED",
+                      block, inline2, representation);
     }
 
     machine::GuestClock::Civil now = m_.clock.timeOfDay();
@@ -1521,10 +1517,9 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
                         (static_cast<uint32_t>(m_.readByte(block + 6)) << 8) | m_.readByte(block + 7);
 
     if (control != 0x82 || key != 0x01 || interval == 0) {
-        trace_.csp("transient 0A (nutix): operation 20 TRB {:06X} shape {:02X} {:02X} interval {:08X} is outside the "
-                   "implemented CPTC subset; block unchanged",
-                   block, control, key, interval);
-        return false;
+        return refuse("transient 0A (nutix): operation 20 TRB {:06X} shape {:02X} {:02X} interval {:08X} is outside the "
+                      "implemented CPTC subset; block unchanged",
+                      block, control, key, interval);
     }
 
     std::string identity = fmt::format("{:06X}:{:02X}", taskBlock, key);
@@ -1568,10 +1563,9 @@ bool As36ControlStorageProcessor::cancelCptcTimer(uint8_t inline2, int block, in
     uint8_t key = m_.readByte(block + 1);
 
     if (inline2 != 0x38 || control != 0x08 || key != 0x01) {
-        trace_.csp("transient 0A (nutix): operation 30 TRB {:06X} inline {:02X} shape {:02X} {:02X} is outside the implemented "
-                   "CPTC cancel subset; block unchanged",
-                   block, inline2, control, key);
-        return false;
+        return refuse("transient 0A (nutix): operation 30 TRB {:06X} inline {:02X} shape {:02X} {:02X} is outside the implemented "
+                      "CPTC cancel subset; block unchanged",
+                      block, inline2, control, key);
     }
 
     std::string identity = fmt::format("{:06X}:{:02X}", taskBlock, key);
@@ -1781,7 +1775,7 @@ bool As36ControlStorageProcessor::setTimeOfDayFromTransient(int block)
 bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
 {
     int block;
-    if (!resolveThreeByteAddress(xr1, block)) return true;
+    if (!resolveThreeByteAddress(xr1, block)) return false;
 
     uint8_t operation = m_.readByte(block);
     if (operation < 1 || operation > 11) {
@@ -1809,10 +1803,9 @@ bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
     if (operation == 0x04) return setTimeOfDayFromTransient(block);
 
     if (operation != 0x0A) {
-        trace_.csp("transient 37 (nutod): XR1 block {:06X}, operation {:02X} is valid but nutodp operation body is not "
-                   "implemented; block UNCHANGED",
-                   block, operation);
-        return false;
+        return refuse("transient 37 (nutod): XR1 block {:06X}, operation {:02X} is valid but nutodp operation body is not "
+                      "implemented; block UNCHANGED",
+                      block, operation);
     }
 
     bool manual = sameIgnoringCase(cfg_.iplType, "attend");
@@ -1833,7 +1826,7 @@ bool As36ControlStorageProcessor::transientTimeOfDay(int xr1)
 bool As36ControlStorageProcessor::transientLoadControl(int xr2)
 {
     int block;
-    if (!resolveThreeByteAddress(xr2, block)) return true;
+    if (!resolveThreeByteAddress(xr2, block)) return false;
 
     uint8_t control = m_.readByte(block + 0);
 
@@ -1955,9 +1948,8 @@ bool As36ControlStorageProcessor::resolveThreeByteAddress(int value, int& real)
     if (m_.resolve(static_cast<uint16_t>(value), machine::MspRegisters::kPactTranslate, machine::MachineState::kAtrTaskGroup0,
                    false, real, &fault))
         return true;
-    trace_.csp("transient 03 (nulc): {:06X} is translated and does not resolve - {}", value, fault.message());
     real = 0;
-    return false;
+    return refuse("transient parameter address {:06X} is translated and does not resolve - {}", value, fault.message());
 }
 
 }  // namespace sim36::processors::controlstorage

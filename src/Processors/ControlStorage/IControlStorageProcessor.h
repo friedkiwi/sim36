@@ -44,11 +44,16 @@ public:
     virtual bool busy() const = 0;
     virtual int queueDepth() const = 0;
     // SVC 50.  If the area is not busy the transient runs; if it is, the
-    // request is queued.
-    virtual void schedule(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2,
+    // request is queued.  False when a transient that ran did not complete:
+    // there is no body for it, its table entry is the error stub, or its body
+    // refused the request.  The machine must stop then, because the caller
+    // would read its own parameter block back as if the transient had
+    // answered (SA21-9436 3-142).
+    virtual bool schedule(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2,
                           int taskBlock, int requestBlock) = 0;
-    // SVC 18, Set Transient Area Not Busy.
-    virtual void setNotBusy() = 0;
+    // SVC 18, Set Transient Area Not Busy.  Runs the next queued request, if
+    // any, and answers as schedule does for it.
+    virtual bool setNotBusy() = 0;
 };
 
 class IControlStorageProcessor {

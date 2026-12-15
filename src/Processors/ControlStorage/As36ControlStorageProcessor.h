@@ -184,6 +184,13 @@ private:
     bool dequeueBlock(int headerField, int block, int chainField);
     bool chainStepValid(int at, int steps, int headerField);
     static constexpr int kChainWalkLimit = 100000;
+    // What the last chainStepValid failure found, so a caller can tell a
+    // corrupt chain from an ordinary "already queued" / "not queued" answer.
+    std::string chainCorruption_;
+    // A machine check raised inside a supervisor call that the call itself
+    // cannot return: svc() refuses the call with it.
+    std::string pendingMachineCheck_;
+    void stopForCorruptQueue(const std::string& what);
 
     // ---- SVC 06 and 07 --------------------------------------------------
     bool assign(SvcRequest& req);
