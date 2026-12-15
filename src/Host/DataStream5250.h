@@ -174,7 +174,7 @@ private:
             count = 1;   // x'00' or x'80'
             break;
         case kRoll:
-            count = 3;   // direction/lines, top, bottom
+            count = 3;   // direction/lines, top line, bottom line (1-based, SC30-3533 15.25)
             break;
         case kSavePartialScreen:
             count = 5;

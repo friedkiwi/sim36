@@ -333,29 +333,31 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
 
 void ConsoleDisplay::roll(uint8_t direction, uint8_t topByte, uint8_t bottomByte)
 {
-    int top = topByte, bottom = bottomByte;
-    int lines = direction & 0x1F;
-    if ((direction & 0x80) == 0) lines = -lines;
-    // Rows are screen line indexes; an area outside the screen or with its
-    // top below its bottom names nothing to roll.
-    if (top > bottom || bottom >= kRows) {
-        emit(fmt::format("ROLL top={} bottom={} lines={} ignored", top, bottom, lines));
+    // ROLL (ESC 23), 5494 Functions Reference SC30-3533 section 15.25: byte
+    // 1 bit 0 is the direction (0 up, 1 down) and bits 3-7 the line count;
+    // bytes 2 and 3 are the LINE NUMBERS of the top and bottom lines of the
+    // area, so they count from 1.  Its parameter errors are a top line of
+    // zero, a bottom line past the last display line, a top line not above
+    // the bottom one, and a count larger than bottom minus top; a display
+    // rejects those and changes nothing.  A count of zero changes nothing.
+    // Vacated lines are not cleared and the format table and cursor are
+    // untouched.
+    const int top = topByte, bottom = bottomByte;
+    const int count = direction & 0x1F;
+    const int lines = (direction & 0x80) == 0 ? -count : count;
+    if (top == 0 || bottom > kRows || top >= bottom || count > bottom - top) {
+        emit(fmt::format("ROLL top={} bottom={} lines={} rejected (parameter error)", top, bottom, lines));
         return;
     }
+    const int first = top - 1, last = bottom - 1;   // screen row indexes
     if (lines < 0) {   // up
-        for (int row = top; row <= bottom; row++) {
-            int target = row + lines;
-            if (target >= top)
-                std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
-                          screen_.begin() + target * kCols);
-        }
+        for (int row = first - lines; row <= last; row++)
+            std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
+                      screen_.begin() + (row + lines) * kCols);
     } else if (lines > 0) {   // down
-        for (int row = bottom; row >= top; row--) {
-            int target = row + lines;
-            if (target <= bottom)
-                std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
-                          screen_.begin() + target * kCols);
-        }
+        for (int row = last - lines; row >= first; row--)
+            std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
+                      screen_.begin() + (row + lines) * kCols);
     }
     emit(fmt::format("ROLL top={} bottom={} lines={}", top, bottom, lines));
 }

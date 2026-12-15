@@ -340,18 +340,50 @@ TEST_CASE("console display: Roll validates its area and terminates")
 {
     host::ConsoleDisplay display = decoded({0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xC1, 0x11, 0x02, 0x01, 0xC2});
     const std::vector<uint8_t> before = display.copyScreenBytes();
-    // top > bottom, and a bottom off the screen: nothing moves.
+    // SC30-3533 15.25's parameter errors change nothing: top > bottom, a
+    // bottom off the screen, both, and a count above bottom minus top.
     display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x05, 0x02});
     display.apply(std::vector<uint8_t>{0x04, 0x23, 0x1F, 0x00, 0xFF});
     display.apply(std::vector<uint8_t>{0x04, 0x23, 0x9F, 0xFF, 0xFF});
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x02, 0x01, 0x02});
     CHECK(display.copyScreenBytes() == before);
 
-    // A valid roll of rows 0-1 up one line.
-    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x01, 0x00, 0x01});
+    // A valid roll of lines 1-2 up one line.
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x01, 0x01, 0x02});
     CHECK(cellAt(display, 1, 1) == 0xC2);
     // And down one line.
-    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x00, 0x01});
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x01, 0x02});
     CHECK(cellAt(display, 2, 1) == 0xC2);
+}
+
+TEST_CASE("console display: Roll's top and bottom operands are 1-based line numbers")
+{
+    // SC30-3533 section 15.25: bytes 2 and 3 are the line numbers of the top
+    // and bottom lines of the area, a top line of zero is a parameter error
+    // and the bottom line may be the last display line.
+    host::ConsoleDisplay display = decoded({0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xC1, 0x11, 0x02, 0x01, 0xC2,
+                                            0x11, 0x03, 0x01, 0xC3, 0x11, 0x17, 0x01, 0xD7, 0x11, 0x18, 0x01, 0xD8});
+    const std::vector<uint8_t> before = display.copyScreenBytes();
+
+    // Top line 0 is rejected, not read as the first row.
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x01, 0x00, 0x03});
+    CHECK(display.copyScreenBytes() == before);
+
+    // Lines 2..3 up one: line 3 moves to line 2, line 1 is outside the area,
+    // and the vacated line 3 keeps its old contents (it is not cleared).
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x01, 0x02, 0x03});
+    CHECK(cellAt(display, 1, 1) == 0xC1);
+    CHECK(cellAt(display, 2, 1) == 0xC3);
+    CHECK(cellAt(display, 3, 1) == 0xC3);
+
+    // Bottom line 24 is the last display line and is inside the area.
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x17, 0x18});
+    CHECK(cellAt(display, 23, 1) == 0xD7);
+    CHECK(cellAt(display, 24, 1) == 0xD7);
+    // Bottom line 25 is past it: rejected.
+    const std::vector<uint8_t> settled = display.copyScreenBytes();
+    display.apply(std::vector<uint8_t>{0x04, 0x23, 0x81, 0x17, 0x19});
+    CHECK(display.copyScreenBytes() == settled);
 }
 
 TEST_CASE("console display: Write Structured Field payloads are not painted")

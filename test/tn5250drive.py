@@ -477,15 +477,20 @@ class Parser(object):
                     lines = direction & 0x1f
                     if not direction & 0x80:
                         lines = -lines
-                    if lines:
-                        # lib5250 dbuffer.c:869..903 uses zero-based row
-                        # indices and deliberately leaves the exposed rows for
-                        # the following WTD to fill.
-                        rows = range(top, bottom + 1) if lines < 0 \
-                            else range(bottom, top - 1, -1)
+                    # 5494 Functions Reference SC30-3533 section 15.25: top
+                    # and bottom are LINE NUMBERS (1-based); a top of zero,
+                    # a bottom past the last line, top >= bottom or a count
+                    # above bottom - top is a parameter error and changes
+                    # nothing.  (lib5250's dbuffer.c reads them as 0-based
+                    # row indexes, one line off.)  Vacated lines are left
+                    # for the following WTD to fill.
+                    if lines and 0 < top < bottom <= ROWS and abs(lines) <= bottom - top:
+                        first, last = top - 1, bottom - 1
+                        rows = range(first, last + 1) if lines < 0 \
+                            else range(last, first - 1, -1)
                         for row in rows:
                             target = row + lines
-                            if top <= target <= bottom and 0 <= row < ROWS:
+                            if first <= target <= last:
                                 src = row * COLS
                                 dst = target * COLS
                                 s.buf[dst:dst + COLS] = s.buf[src:src + COLS]
