@@ -92,6 +92,12 @@ TEST_CASE("SCS: BS and HT")
     CHECK(text({0xC1, 0xC2, 0x05, 0xC3}) == "AB      C\n");
     CHECK(text({0xC1, 0x16, 0xC2}) == "B\n");
     CHECK(text({0xC1, 0xC2, 0x16, 0x6D}) == "AB\n");
+    // Positioning far past any carriage neither grows the line without
+    // bound nor prints there.
+    std::vector<uint8_t> far;
+    for (int n = 0; n < 2000; ++n) far.insert(far.end(), {0x34, 0xC8, 0xFF});
+    far.push_back(0xC1);
+    CHECK(text(far).empty());
 }
 
 TEST_CASE("SCS: unknown controls and format controls do not break the line")

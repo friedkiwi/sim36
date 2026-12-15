@@ -1019,6 +1019,10 @@ const char* scsFormatControlName(uint8_t operation)
 // The console lister (diagnostics true) prints only lines with text and
 // names each format control as it meets it; the job files (diagnostics
 // false) keep every blank line the paper moved past.
+// No printer carriage is this wide; a stream that positions past it (RHPP
+// repeated, say) must not grow the line buffer without bound.
+constexpr int kWidestCarriage = 1024;
+
 std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int length,
                                             PrinterBackend::ScsRenderState& state, bool finishStream,
                                             bool diagnostics = true)
@@ -1055,6 +1059,7 @@ std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int
         state.column = 0;
     };
     auto print = [&](const std::string& glyph) {
+        if (state.column >= kWidestCarriage) return;
         const std::size_t at = static_cast<std::size_t>(state.column);
         if (state.cells.size() <= at) state.cells.resize(at + 1);
         std::string& cell = state.cells[at];
@@ -1089,7 +1094,7 @@ std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int
                 if (state.column > 0) --state.column;
                 break;
             case 0x05: // HT horizontal tab, default stops every 8 columns
-                state.column = (state.column / 8 + 1) * 8;
+                state.column = std::min((state.column / 8 + 1) * 8, kWidestCarriage);
                 break;
             case 0x0E: // SO: ideographic two-byte characters follow
                 state.ideographic = true;
@@ -1110,7 +1115,7 @@ std::vector<std::string> renderConsoleBytes(const uint8_t* data, int offset, int
                         state.column = argument > 0 ? argument - 1 : 0;
                         break;
                     case 0xC8: // RHPP
-                        state.column += argument;
+                        state.column = std::min(state.column + argument, kWidestCarriage);
                         break;
                     case 0xC4: { // AVPP
                         const int target = argument > 0 ? argument : 1;
