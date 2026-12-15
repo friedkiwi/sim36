@@ -1,4 +1,4 @@
 terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
-sim36> attach disk0 /nonexistent.img overlay
-<test>/config-errors-5.sim:1: Could not find file "/nonexistent.img"
+sim36> attach disk0 no-such-volume.img overlay
+<test>/config-errors-5.sim:1: Could not find file "<test>/no-such-volume.img"
 exit=2

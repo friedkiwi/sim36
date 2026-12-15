@@ -1,1 +1,1 @@
-attach disk0 /nonexistent.img overlay
+attach disk0 no-such-volume.img overlay
