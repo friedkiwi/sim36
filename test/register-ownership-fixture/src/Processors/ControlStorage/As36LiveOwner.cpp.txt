@@ -1,0 +1,6 @@
+// The owner code may move registers: nothing here is reported.
+void As36ControlStorageProcessor::switchContext()
+{
+    saveRegisters(currentRequestBlock_);
+    restoreRegisters(rb);
+}

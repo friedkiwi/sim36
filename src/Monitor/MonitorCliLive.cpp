@@ -324,12 +324,20 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
     const clock::time_point deadline = hasDeadline ? clock::now() + std::chrono::seconds(pollSeconds) : clock::time_point::max();
     // Host work restarts the MSP only when a task is dispatched to run on it;
     // a stopped MSP at the no-task exit holds no runnable register state.
+    // prepareResumeFromIdle is also the boundary at which a dispatch that a
+    // post asked for while a task was running switches context.
     auto resumeAfterHostWork = [&](const char* why) {
         if (!csp->prepareResumeFromIdle(why)) return false;
         m_.msp().start();
         return true;
     };
     while (total < cap) {
+        // A monitor command (a post, a wake) may have readied a task while
+        // the machine was stopped: switch to it before the guest runs again.
+        if (csp != nullptr && csp->hostDispatchPending()) {
+            const bool parked = m_.msp().stopped() && csp->idleEventWait();
+            if (csp->dispatchAtHostBoundary("monitor resume") && parked) m_.msp().start();
+        }
         while (total < cap && m_.msp().step()) {
             total++;
             // SSP cannot remove power from the host. Its completed POWER OFF
@@ -364,6 +372,9 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
                 // than reordering that chain against itself.
                 if (livePending_.load() != 0) pumpLiveWork();
                 if (liveStopRequested_.load()) break;
+                // The preemption point is where a post made by host work
+                // (here or from a live monitor command) gets its switch.
+                if (csp->hostDispatchPending()) csp->dispatchAtHostBoundary("host work at preemption point");
                 armPendingMemberBreaks();
                 recordWorkstationNativeState("preemption");
                 const bool inputStatusWork = deliverPendingInputStatuses(*csp);
@@ -384,6 +395,9 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
                     resumeAfterHostWork("host event at preemption point");
                     continue;
                 }
+                // A post whose delivery helper reported no guest work still
+                // readied its task: its switch is taken here.
+                if (csp->hostDispatchPending()) csp->dispatchAtHostBoundary("host event at preemption point");
                 // Do not let a few tens of thousands of interpreted
                 // instructions outrun an already-accepted socket's Telnet
                 // negotiation on another host thread.  No guest clock or
@@ -448,6 +462,8 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
             if (!wsContractTraceStation_.empty()) wsContractSnapshot(wsContractTraceStation_, "attention-delivered");
             if (resumeAfterHostWork("work-station attention")) continue;
         }
+        // Any other host work that readied a task while parked.
+        if (csp->hostDispatchPending() && resumeAfterHostWork("host work at the idle park")) continue;
         if (pollSeconds == 0 || (hasDeadline && clock::now() >= deadline)) break;
         int waitMilliseconds = -1;
         if (pollSeconds > 0) {
@@ -510,12 +526,12 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 requestTub, function, true, true, "station " + s.id() + " " + name, false, &postedGuestWork);
             fmt::print("station {}: {} key -> TU {:06X} function {:02X} ({})\n", s.id(), name, requestTub,
                        function, delivered ? "delivered" : "not delivered");
-            // completeToTask performs an immediate priority dispatch when
-            // task 0009 was waiting.  When it was already running, nupoic00
-            // merely queues the condition for its next wait and must not
-            // force a redispatch from its stale saved IAR.  Only a machine
-            // whose no-task exit left the MSP stopped needs the outer event
-            // pump to clear that host stop latch.
+            // completeToTask readies task 0009 when it was waiting, and its
+            // dispatch follows at the next host boundary.  When it was
+            // already running, nupoic00 merely queues the condition for its
+            // next wait.  Only a machine whose no-task exit left the MSP
+            // stopped needs the outer event pump to clear that host stop
+            // latch.
             any = (postedGuestWork && machineWasStopped) || any;
             continue;
         }

@@ -497,6 +497,7 @@ void As36ControlStorageProcessor::postInitialTask()
 
     currentTaskBlock_ = GuestLowStorage::kTaskBlock;
     currentRequestBlock_ = kRequestBlock;
+    hostDispatchPending_ = false;
 
     // The IPL builds the initial block's ATR file the same way every other
     // request block gets one, so the block is not a special case: it owns a
@@ -513,6 +514,7 @@ void As36ControlStorageProcessor::postInitialTask()
     uint16_t entry = m_.readHalf(kRequestBlock + RequestBlock::kOffIar);
     m_.msp.iar = entry;
     m_.msp.pactIar = m_.readByte(kRequestBlock + RequestBlock::kOffPiar);
+    setLiveOwner(LiveOwnerState::Running, kRequestBlock);
     msp_->start();
 
     trace_.csp("task block {:03X} posted: rb at {:03X}, entry from rb+{} = {:04X}; MSP running",
@@ -543,8 +545,17 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     // THE REQUEST BLOCK IS THE REGISTER SAVE AREA.  Handlers read their
     // arguments out of it and write their results back to it, so the live
     // MSP registers have to be there before a handler runs and have to come
-    // back afterwards.
-    saveRegisters(currentRequestBlock_);
+    // back afterwards.  Only the running owner issues a call.
+    // The monitor's call at the idle park is the one exception: it has put
+    // its arguments in the parked task's block (monitorSupervisorCall).
+    if (liveOwner_.state != LiveOwnerState::Running &&
+        !(liveOwner_.state == LiveOwnerState::Idle && monitorCallAtPark_)) {
+        ownershipCheck(fmt::format("SVC {:02X} issued while no task's registers are live", req.r), "the SVC entry");
+        return refuse("SVC {:02X}: machine check - the MSP issued a supervisor call with register owner {}", req.r,
+                      describeLiveOwner());
+    }
+    if (!enterSupervisorContext(fmt::format("SVC {:02X} entry", req.r)))
+        return refuse("SVC {:02X}: machine check - register ownership at the entry spill", req.r);
     // ... and the CALL itself, which is stamped into the same block: rb+22
     // the R-byte, rb+21 the Q-byte, rb+16..18 the inline parameters.
     stampRequest(currentRequestBlock_, req);
@@ -581,9 +592,20 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     drainActionScheduler(fmt::format("SVC {:02X}", req.r));
     dispatchIfRequested(fmt::format("SVC {:02X}", req.r));
     inSupervisorCall_ = wasInSvc;
+    if (!pendingMachineCheck_.empty()) {
+        std::string check;
+        check.swap(pendingMachineCheck_);
+        ok = refuseText(check);
+    }
     // A transfer switches request blocks mid-call, so the reload has to use
-    // whatever is current NOW, not what was current on entry.
-    restoreRegisters(currentRequestBlock_);
+    // whatever is current NOW, not what was current on entry.  A call that
+    // took the no-task exit loads nothing: the machine is parked.
+    if (!leaveSupervisorContext(fmt::format("SVC {:02X} exit", req.r))) {
+        std::string check;
+        check.swap(pendingMachineCheck_);
+        ok = refuseText(check.empty() ? fmt::format("SVC {:02X}: machine check - register ownership at the exit", req.r)
+                                      : check);
+    }
     return ok;
 }
 
@@ -598,51 +620,6 @@ void As36ControlStorageProcessor::stampRequest(int rb, const SvcRequest& req)
     m_.writeByte(rb + RequestBlock::kOffInline3, req.inline3);
 }
 
-// Spill the MSP's registers into the request block: a prefix byte and a
-// low halfword per index register, because an index register is 24 bits
-// and its top byte is the PACT prefix for that addressing path.  WR4..WR7
-// are part of the save area too: a call that returns a work register
-// writes the block, and the guest must not read the stale live register.
-void As36ControlStorageProcessor::saveRegisters(int rb)
-{
-    if (rb == 0) return;
-    m_.writeByte(rb + RequestBlock::kOffPdir, m_.msp.pactDir);
-    m_.writeByte(rb + RequestBlock::kOffXr1High, m_.msp.pactXr1);
-    m_.writeHalf(rb + RequestBlock::kOffXr1Low, m_.msp.xr1);
-    m_.writeByte(rb + RequestBlock::kOffXr2High, m_.msp.pactXr2);
-    m_.writeHalf(rb + RequestBlock::kOffXr2Low, m_.msp.xr2);
-    m_.writeByte(rb + RequestBlock::kOffPiar, m_.msp.pactIar);
-    m_.writeByte(rb + RequestBlock::kOffPsr, m_.msp.psr());
-    m_.writeHalf(rb + RequestBlock::kOffIar, m_.msp.iar);
-    m_.writeHalf(rb + RequestBlock::kOffArr, m_.msp.arr);
-    for (int n = 4; n <= 7; n++) RequestBlock::writeWr(m_, rb, n, m_.msp.wr[n]);
-    // rb+19 bit 0 is the task's privilege byte, the one nusvc tests against
-    // its per-R-byte table and nudyprv (SVC 0A) clears.  It is the saved
-    // image of PMR bit 7: an SSP program drops privilege with LPMR, asks
-    // for it back with SVC 0A and then issues a privileged LPMR, so the bit
-    // has to travel through the request block in both directions.
-    m_.writeByte(rb + RequestBlock::kOffPrivilege,
-                 static_cast<uint8_t>((m_.readByte(rb + RequestBlock::kOffPrivilege) & ~machine::MspRegisters::kPmrNotPrivileged) |
-                                      (m_.msp.pmr() & machine::MspRegisters::kPmrNotPrivileged)));
-}
-
-void As36ControlStorageProcessor::restoreRegisters(int rb)
-{
-    if (rb == 0) return;
-    m_.msp.pactDir = m_.readByte(rb + RequestBlock::kOffPdir);
-    m_.msp.pactXr1 = m_.readByte(rb + RequestBlock::kOffXr1High);
-    m_.msp.xr1 = m_.readHalf(rb + RequestBlock::kOffXr1Low);
-    m_.msp.pactXr2 = m_.readByte(rb + RequestBlock::kOffXr2High);
-    m_.msp.xr2 = m_.readHalf(rb + RequestBlock::kOffXr2Low);
-    m_.msp.pactIar = m_.readByte(rb + RequestBlock::kOffPiar);
-    m_.msp.loadPsr(m_.readByte(rb + RequestBlock::kOffPsr));
-    m_.msp.iar = m_.readHalf(rb + RequestBlock::kOffIar);
-    m_.msp.arr = m_.readHalf(rb + RequestBlock::kOffArr);
-    for (int n = 4; n <= 7; n++) m_.msp.wr[n] = RequestBlock::readWr(m_, rb, n);
-    m_.msp.setPmr(static_cast<uint8_t>((m_.msp.pmr() & ~machine::MspRegisters::kPmrNotPrivileged) |
-                                       (m_.readByte(rb + RequestBlock::kOffPrivilege) & machine::MspRegisters::kPmrNotPrivileged)));
-}
-
 // NuEmul::nudspchA c180def0..c180df30 distinguishes a genuine invalid-opcode
 // check from an interpreter burst exit with request-block byte +0x30 bit 0.
 // BASIC deliberately executes unassigned 00 encodings as burst boundaries;
@@ -654,7 +631,7 @@ bool As36ControlStorageProcessor::consumeInvalidOpcodeCheck(uint16_t resumeIar)
     // the complete register image before returning.  Publishing only the
     // live IAR lets the next native dispatch restore a stale continuation.
     m_.msp.iar = resumeIar;
-    saveRegisters(currentRequestBlock_);
+    if (!publishRegisters("the invalid-opcode escape")) return true;
     const int at = currentRequestBlock_ + RequestBlock::kOffTransferFlags;
     const uint8_t flags = m_.readByte(at);
     if ((flags & 0x01) == 0) return false;
@@ -672,7 +649,9 @@ bool As36ControlStorageProcessor::consumeInvalidOpcodeCheck(uint16_t resumeIar)
 bool As36ControlStorageProcessor::extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar)
 {
     lastRefusal_.clear();
-    saveRegisters(currentRequestBlock_);
+    if (!enterSupervisorContext("XFER entry"))
+        return refuse("XFER {:02X},{:02X} at {:04X}: machine check - register ownership at the entry spill", q, r,
+                      sourceIar);
     if (currentRequestBlock_ != 0) {
         m_.writeByte(currentRequestBlock_ + RequestBlock::kOffOpcode, 0xF5);
         m_.writeByte(currentRequestBlock_ + RequestBlock::kOffQByte, q);
@@ -685,15 +664,19 @@ bool As36ControlStorageProcessor::extendedControlStore(uint8_t q, uint8_t r, uin
         result = basicAssist_.execute(context);
     else if (q == 0x01)
         result = fortranAssist_.execute(context);
-    else
+    else {
+        abandonSupervisorContext("XFER refusal");
         return refuse("XFER {:02X},{:02X} at {:04X}: invalid extended-control-storage function", q, r, sourceIar);
+    }
 
-    if (!result.completed()) return refuseText(result.detail);
+    if (!result.completed()) {
+        abandonSupervisorContext("XFER refusal");
+        return refuseText(result.detail);
+    }
     // Like SVC, the assist returns results through the saved request block.
     // It may eventually switch request frames, so restore from the current
     // one rather than retaining the entry value.
-    restoreRegisters(currentRequestBlock_);
-    return true;
+    return leaveSupervisorContext("XFER exit");
 }
 
 bool As36ControlStorageProcessor::service(SvcRequest& req)

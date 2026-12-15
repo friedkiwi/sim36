@@ -86,7 +86,9 @@ bool As36ControlStorageProcessor::captureCheckpoint(CheckpointState& out, std::s
         s.loadedMemberNames.push_back(p.second.name);
     }
     s.aces = aces_.captureCheckpoint();
-    s.idleEventWait = idleEventWait_;
+    s.liveOwnerState = static_cast<int>(liveOwner_.state);
+    s.liveOwnerRequestBlock = liveOwner_.requestBlock;
+    s.hostDispatchPending = hostDispatchPending_;
     for (const auto& t : nutixTimers_) {
         CheckpointState::NativeTimer n;
         n.taskBlock = t.second.taskBlock;
@@ -278,7 +280,13 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
             return false;
         }
     }
-    idleEventWait_ = s.idleEventWait;
+    if (s.liveOwnerState < static_cast<int>(LiveOwnerState::Idle) ||
+        s.liveOwnerState > static_cast<int>(LiveOwnerState::Saved)) {
+        failure = fmt::format("invalid register owner state {}", s.liveOwnerState);
+        return false;
+    }
+    setLiveOwner(static_cast<LiveOwnerState>(s.liveOwnerState), s.liveOwnerRequestBlock);
+    hostDispatchPending_ = s.hostDispatchPending;
     nutixTimers_.clear();
     for (const auto& n : s.nativeTimers) {
         NutixTimerRegistration t;
@@ -325,6 +333,10 @@ bool As36ControlStorageProcessor::restoreCheckpointMemory(const std::vector<uint
     std::memcpy(m_.raw(), main.data(), std::min(main.size(), static_cast<std::size_t>(m_.backingBytes())));
     currentTaskBlock_ = currentTask;
     currentRequestBlock_ = currentRequest;
+    // The checkpoint's owner is running until its native record says
+    // otherwise.
+    setLiveOwner(LiveOwnerState::Running, currentRequest);
+    hostDispatchPending_ = false;
     msp_->start();
     trace_.csp("checkpoint restore: copied volatile main storage without DUMP MAIN reconstruction; native owner TB "
                "{:06X}/RB {:06X}",

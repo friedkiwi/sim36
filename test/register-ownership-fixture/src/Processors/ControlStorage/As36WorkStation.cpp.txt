@@ -1,0 +1,14 @@
+// A post that reloads the current block itself: restoreRegisters(rb) in a
+// comment is prose, not a call.
+bool As36ControlStorageProcessor::postSomething()
+{
+    bool ok = completeToTask(ace, 0, call);
+    if (ok) {
+        restoreRegisters(currentRequestBlock_);
+        enableDispatching(call, "resume");
+    }
+    /* saveRegisters(rb); in a block comment */
+    if (ok && x) saveRegisters (currentRequestBlock_);   // two on one line count once
+    restoreSavedRegisters(rb);
+    return ok;
+}

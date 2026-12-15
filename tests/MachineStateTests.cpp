@@ -372,7 +372,7 @@ TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and rest
     CHECK(read == written);
 }
 
-TEST_CASE("snapshot: native timers, the idle latch, the transient block and the clock round-trip")
+TEST_CASE("snapshot: native timers, the register owner, the transient block and the clock round-trip")
 {
     using sim36::monitor::MachineSnapshot;
     SnapshotScratch scratch;
@@ -384,7 +384,7 @@ TEST_CASE("snapshot: native timers, the idle latch, the transient block and the 
 
     // Give the record what a machine at its idle wait with a CPTC timer
     // armed carries: a day-long type-2 timer registered at the saved
-    // machine time, a transient program block and the idle latch.
+    // machine time, a transient program block and the idle register owner.
     constexpr uint32_t kDay = 0x00A0EEBB;
     const long long savedMachine = loaded.runtime->clock.machineNanoseconds;
     sim36::processors::controlstorage::As36ControlStorageProcessor::CheckpointState::NativeTimer timer;
@@ -398,7 +398,9 @@ TEST_CASE("snapshot: native timers, the idle latch, the transient block and the 
     timer.dueTimestamp = savedMachine + static_cast<long long>(kDay) * 8192000LL;
     timer.expirationCount = 3;
     loaded.runtime->csp.nativeTimers.push_back(timer);
-    loaded.runtime->csp.idleEventWait = true;
+    loaded.runtime->csp.liveOwnerState = 0;   // idle
+    loaded.runtime->csp.liveOwnerRequestBlock = 0;
+    loaded.runtime->csp.hostDispatchPending = true;
     loaded.runtime->csp.currentTransientProgramBlock = 0x1234;
     loaded.runtime->clock.epochNanoseconds = GuestClock::fromCivil({1996, 1, 1, 12, 0, 0, 0}) - savedMachine;
 
@@ -412,7 +414,8 @@ TEST_CASE("snapshot: native timers, the idle latch, the transient block and the 
     MachineSnapshot::save(again.string(), loaded.config, &second, 0);
     MachineSnapshot::Loaded reloaded = MachineSnapshot::load(again.string());
     REQUIRE(reloaded.runtime != nullptr);
-    CHECK(reloaded.runtime->csp.idleEventWait);
+    CHECK(reloaded.runtime->csp.liveOwnerState == 0);
+    CHECK(reloaded.runtime->csp.hostDispatchPending);
     CHECK(reloaded.runtime->csp.currentTransientProgramBlock == 0x1234);
     REQUIRE(reloaded.runtime->csp.nativeTimers.size() == 1);
     CHECK(reloaded.runtime->csp.nativeTimers[0].dueTimestamp == timer.dueTimestamp);
@@ -424,6 +427,8 @@ TEST_CASE("snapshot: native timers, the idle latch, the transient block and the 
     REQUIRE_MESSAGE(third.restoreCheckpoint(*reloaded.runtime, failure), failure);
     auto timers = third.nativeControlStorage().nativeTimerState();
     REQUIRE(timers.size() == 1);
+    CHECK(third.nativeControlStorage().idleEventWait());
+    CHECK(third.nativeControlStorage().hostDispatchPending());
     // The timer kept its remaining interval: a day less the moments this
     // test took, not the zero a host-clock timestamp from another epoch
     // would give.
@@ -436,10 +441,11 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
 {
     using sim36::monitor::MachineSnapshot;
     SnapshotScratch scratch;
-    // The header of a version-23 checkpoint: magic, then the version.
+    // The header of a version-25 checkpoint (the last to carry the idle
+    // latch rather than the register owner): magic, then the version.
     gzFile f = gzopen(scratch.checkpoint.string().c_str(), "wb");
     REQUIRE(f != nullptr);
-    const unsigned char header[12] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0, 23, 0, 0, 0};
+    const unsigned char header[12] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0, 25, 0, 0, 0};
     REQUIRE(gzwrite(f, header, sizeof header) == static_cast<int>(sizeof header));
     gzclose(f);
     std::string message;
@@ -448,7 +454,7 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
     } catch (const std::runtime_error& e) {
         message = e.what();
     }
-    CHECK(message == "unsupported checkpoint version 23: this build reads version " +
+    CHECK(message == "unsupported checkpoint version 25: this build reads version " +
                          std::to_string(MachineSnapshot::kVersion) + " only, and checkpoints do not migrate");
 }
 

@@ -1,0 +1,4 @@
+void MonitorCli::experiment()
+{
+    csp.restoreRegisters(csp.currentRequestBlock());
+}

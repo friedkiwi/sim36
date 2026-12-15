@@ -465,7 +465,9 @@ void MonitorCli::step(const std::vector<std::string>& a)
     if (n < 1) throw MonitorError("step count must be positive");
     // A fault or refused SVC deliberately sets the processor stop latch;
     // stepping is the bounded way to continue after inspecting that state.
-    m_.msp().start();
+    // Parked at the no-task exit the MSP holds no task's registers: only
+    // host work the driver dispatches resumes it, as for `start`.
+    if (!(m_.msp().stopped() && m_.nativeControlStorage().idleEventWait())) m_.msp().start();
     const long long total = driveMachine(n);
     if (m_.msp().stopped())
         fmt::print("stopped after {} instruction(s): {}\n", total,

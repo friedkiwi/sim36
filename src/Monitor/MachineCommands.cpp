@@ -110,7 +110,7 @@ int MonitorCli::issueDeviceSvc(uint8_t r, int iob)
     req.r = r;
     req.q = 0;
     req.dispatch = m_.controlStorage().classify(r);
-    bool ok = m_.controlStorage().svc(req);
+    bool ok = csp.monitorSupervisorCall(req);
     fmt::print("SVC {:02X} ({}) iob {:06X} -> {}\n", r, dispatchClassName(req.dispatch), iob, ok ? "completed" : "rejected");
 
     st.msp.pactXr1 = livePrefix;

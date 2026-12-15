@@ -46,9 +46,14 @@ public:
         std::vector<int> loadedMemberData;
         std::vector<std::string> loadedMemberNames;
         ActionControlElementQueue::CheckpointState aces;
-        // The MSP stopped at nudspchA's no-task exit: a restored machine
-        // resumes through the idle park, not from stale registers.
-        bool idleEventWait = false;
+        // Who owns the MSP's registers (LiveOwnerState: 0 idle, 1 running,
+        // 2 saved) and the owner's request block.  Idle is nudspchA's
+        // no-task park: a restored machine resumes through it, not from
+        // registers that belong to no task.  A dispatch a host post asked
+        // for and the driver has not yet honoured is carried with it.
+        int liveOwnerState = 1;
+        int liveOwnerRequestBlock = 0;
+        bool hostDispatchPending = false;
         // Native (transient 0A) timer registrations; the timestamps are
         // machine time, which the checkpoint also carries, so a restored
         // timer keeps its remaining interval.

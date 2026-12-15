@@ -200,8 +200,7 @@ int As36ControlStorageProcessor::attachNewTask(int pb, int callerTb, int callerR
     // top of its own loop and selects from the ready list, which this task
     // is deliberately not on.
     requestBlockBeforeAttach_ = currentRequestBlock_;
-    currentTaskBlock_ = tb;
-    currentRequestBlock_ = rb;
+    repointSavedContext(tb, rb, call);
 
     trace_.csp("{}: nuptask - task {:04X} id {:04X} (requested WR5 {:04X}), priority {:02X}, request block {:04X} ({} "
                "unit(s)); tb+4..5 = {:04X}, so it is WAITING on TB_STAT2 bit 40 until nucready posts it (c1897758). Queued "

@@ -132,8 +132,8 @@ bool As36ControlStorageProcessor::deactivateWorkStationUnit(int unit) { return d
 // mask, park the element on the owner's complete queue and post the owner if
 // it waits.  An owner that is running keeps the element on its complete
 // queue for its own release or wait code; the element is never released by
-// the controller.  Registers are reloaded only when the MSP is PARKED: at a
-// preemption point a task is executing and the reload would rewind it.
+// the controller.  No register moves here: a waiter the post readies is
+// dispatched, and its registers loaded, at the host driver's next boundary.
 bool As36ControlStorageProcessor::postRetainedWorkStationCompletion(
     int iob, const devices::DeviceSet::DeferredWorkStationInput* deferred, const std::string& call)
 {
@@ -173,10 +173,11 @@ bool As36ControlStorageProcessor::postRetainedWorkStationCompletion(
                        "stays on its complete queue for the task's own release/wait code (nupo0024 nuqstd, nupotkck "
                        "c18b5d50)",
                        target);
-        if (posted && msp_ != nullptr && msp_->stopped()) {
-            restoreRegisters(currentRequestBlock_);
+        // A stopped machine crosses back into the dispatcher to deliver the
+        // completion; the interrupted program may have left task switching
+        // disabled in the PMR.
+        if (posted && msp_ != nullptr && msp_->stopped())
             enableDispatching("work-station device response", "retained SVC-43 completion");
-        }
         return posted;
     }
 
@@ -449,9 +450,11 @@ bool As36ControlStorageProcessor::postPowerOnInternalCondition(const std::string
     // posts nupoic00; model that boundary before completeToTask tries to run
     // the newly readied, higher-priority command router.
     enableDispatching(call, "power-on internal-condition interrupt");
-    bool ok = completeToTask(ace, 0, call);
-    if (ok && resumeFromMonitor) restoreRegisters(currentRequestBlock_);
-    return ok;
+    // From the monitor as from the host pump, the post only readies the
+    // router; the dispatch and its register load happen at the boundary
+    // before the guest runs again.
+    (void)resumeFromMonitor;
+    return completeToTask(ace, 0, call);
 }
 
 bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, uint8_t function, bool storeByte,
@@ -476,28 +479,33 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     // task's stale saved IAR.
     const int target = findTaskById(0x0009, 0);
     const bool wasWaiting = target != 0 && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) != 0;
-    const int dispatchedBefore = currentTaskBlock_;
+    // The router parked as the last task to run: its wait's image is the
+    // one it resumes with (below).
+    const bool routerParked = !resumeFromMonitor && wasWaiting && target == currentTaskBlock_ &&
+                              liveOwner_.state == LiveOwnerState::Idle && currentRequestBlock_ != 0;
+    const int parkedRb = currentRequestBlock_;
+    const SaveAreaImage parkedImage = routerParked ? saveAreaImage(parkedRb) : SaveAreaImage{};
     const bool accepted = postPowerOnInternalCondition(call + " nupoic00", resumeFromMonitor);
     const bool woke = accepted && wasWaiting && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) == 0;
     if (postedGuestWork != nullptr) *postedGuestWork = woke;
-    // Waking task 0009 dispatches it at once.  With the MSP running the
-    // dispatcher swaps the live registers itself; with the MSP stopped at the
-    // no-task exit it only repoints the ATR file, and the processor would
-    // resume the newly dispatched router on the previous task's IAR and index
-    // registers under the router's translation (a System Request from an
-    // idle console faulted at the old task's IAR, or reached a nonsense SVC
-    // 2F).  Load the dispatched task's saved registers then.  Inside a
-    // supervisor call the SVC exit reloads them, so nothing is done there.
-    // When the router itself was the last task dispatched before the no-task
-    // exit, no switch took place and the live registers are already its own:
-    // reloading its request block there rewinds it, and a System Request
-    // from the console followed by STOP SYSTEM never completes.
-    if (woke && currentTaskBlock_ != dispatchedBefore && !resumeFromMonitor && !inSupervisorCall_ && msp_ != nullptr &&
-        msp_->stopped()) {
-        restoreRegisters(currentRequestBlock_);
-        trace_.csp("{}: task 0009 woken with the MSP stopped - loaded the dispatched task's registers from request block "
-                   "{:06X}",
-                   call, currentRequestBlock_);
+    // Waking task 0009 readies it; the switch to it, and the load of its
+    // registers, happen at the host boundary that follows (the idle park's
+    // resume when the console was idle, the preemption point otherwise).
+    //
+    // When the router was itself the last task to run before the no-task
+    // exit, it resumes with the registers its wait left, NOT with the XR1 /
+    // XR2 / WR6 the post's nuevt returned (condition 000014).  This keeps
+    // the behaviour of 01ac4e4, where the live registers were kept for this
+    // case: given condition 000014 here, the router opens a SUB CONSOLE
+    // session on the system console and a following STOP SYSTEM never
+    // completes (compress_condense_regression).  Why the router needs its
+    // wait's own image here is not decoded; a router woken after another
+    // task ran does receive the condition.
+    if (routerParked && woke) {
+        putSaveAreaImage(parkedRb, parkedImage);
+        trace_.csp("{}: task 0009 was the last task to run before the no-task exit; it resumes from request block "
+                   "{:06X} with the registers its wait left, not the condition nuevt returned",
+                   call, parkedRb);
     }
     return accepted;
 }
@@ -556,13 +564,10 @@ bool As36ControlStorageProcessor::postDevicePresent(int taskBlock, int unitBlock
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsMultipleWait));
     trace_.csp("{}: device-present ACE {:04X} -> task {:04X} (unit block {:06X})", call, ace, taskBlock, unitBlock);
     bool ok = completeToTask(ace, 0, call);
-    if (ok) {
-        // A real post is followed by the supervisor call's close, which
-        // reloads the now-dispatched task's registers; invoked from the
-        // monitor there is no such close.
-        restoreRegisters(currentRequestBlock_);
-        enableDispatching(call, "device-present resume");
-    }
+    // Inside a supervisor call the call's close loads the dispatched task's
+    // registers; from the host or the monitor the driver's next boundary
+    // does.  The post itself moves no register.
+    if (ok) enableDispatching(call, "device-present resume");
     return ok;
 }
 
@@ -594,10 +599,7 @@ bool As36ControlStorageProcessor::postWorkStationPresent(int unitBlock, const st
                tb, kWorkStationPresentEvent, unitBlock);
 
     bool ok = completeToTask(ace, 0, call);
-    if (ok) {
-        restoreRegisters(currentRequestBlock_);
-        enableDispatching(call, "work-station-present resume");
-    }
+    if (ok) enableDispatching(call, "work-station-present resume");
     return ok;
 }
 
@@ -894,10 +896,7 @@ bool As36ControlStorageProcessor::postRouterElement(int taskId, int routingKey, 
     trace_.csp("{}: router element ACE {:04X} -> task {:04X}, routing key {:06X}, unit {:06X}", call, ace, tb, routingKey,
                unitBlock);
     bool ok = completeToTask(ace, 0, call);
-    if (ok) {
-        restoreRegisters(currentRequestBlock_);
-        enableDispatching(call, "router element resume");
-    }
+    if (ok) enableDispatching(call, "router element resume");
     return ok;
 }
 
@@ -959,10 +958,7 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
                "0000, flags C8",
                call, cf, name, requestBlock & 0xFFFFFF, ace, tb, cf);
     bool ok = completeToTask(ace, 0, call, true);
-    if (ok) {
-        restoreRegisters(currentRequestBlock_);
-        enableDispatching(call, "native SSP call resume");
-    }
+    if (ok) enableDispatching(call, "native SSP call resume");
     return ok;
 }
 
@@ -1026,10 +1022,7 @@ bool As36ControlStorageProcessor::wakeJobTaskSelfEvent(int taskId, const std::st
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, key);
     bool ok = completeToTask(ace, 0, call);
-    if (ok) {
-        restoreRegisters(currentRequestBlock_);
-        enableDispatching(call, "job-task wake resume");
-    }
+    if (ok) enableDispatching(call, "job-task wake resume");
     return ok;
 }
 
@@ -1054,15 +1047,12 @@ bool As36ControlStorageProcessor::postTypedEventToTask(int taskBlock, uint16_t e
                unitBlock);
     bool ok = completeToTask(ace, 0, call);
     if (ok) {
-        // Load the dispatched task's registers only when the MSP is parked.
-        // The host pump also delivers keystroke status at preemption points,
-        // with a task executing; completeToTask accepts the element even when
-        // the router is not in an event wait (it stays queued for the next
-        // SVC 02), and nothing is dispatched.  An unconditional reload then
-        // rewound the running task to its last request block - a level-5
-        // check at IAR 0000 under fast paging.  With the MSP running, a real
-        // dispatch has already swapped the live registers itself.
-        if (!inSupervisorCall_ && msp_ != nullptr && msp_->stopped()) restoreRegisters(currentRequestBlock_);
+        // No register moves here.  The host pump also delivers keystroke
+        // status at preemption points, with a task executing; completeToTask
+        // accepts the element even when the router is not in an event wait
+        // (it stays queued for the next SVC 02), and a reload then rewound
+        // the running task to its last request block.  A task the post
+        // readies is switched to at the next host boundary.
         enableDispatching(call, "typed-event resume");
     }
     return ok;

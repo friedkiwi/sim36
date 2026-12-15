@@ -25,7 +25,9 @@ public:
     // mode; the terminal multiplex setting; the idle-wait latch, the transient program block, the native
     // timers and the guest clock.
     // 25: the images of system transients displaced from the transient area.
-    static constexpr int kVersion = 25;
+    // 26: the register owner and a dispatch pending at a host boundary, in
+    //     place of the idle-wait latch.
+    static constexpr int kVersion = 26;
 
     struct StationState {
         std::string id;
