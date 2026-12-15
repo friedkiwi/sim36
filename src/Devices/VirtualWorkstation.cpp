@@ -4,6 +4,7 @@
 
 #include <fmt/format.h>
 
+#include "Host/DataStream5250.h"
 #include "Monitor/CommandRegistry.h"
 
 namespace sim36::devices {
@@ -189,34 +190,31 @@ bool VirtualWorkstation::looksLike5250DataStream(const uint8_t* data, int offset
            (data[offset + 1] == 0x40 || data[offset + 1] == 0x11 || data[offset + 1] == 0xF3);
 }
 
+// Both questions are asked of the shared 5250 tokenizer, which takes every
+// command and order by its own length: an SBA to row 4 (`11 04 11`), an IC
+// (`13 04 11`), a Roll's operands or a structured field's payload can never
+// be mistaken for an ESC command.
 bool VirtualWorkstation::containsTextAssistFormat(const uint8_t* data, int offset, int length)
 {
-    const int end = offset + length;
-    for (int i = offset; i + 1 < end; i++) {
-        if (data[i] != 0x04 || data[i + 1] != 0xF3) continue;
-        // WSF consists of consecutive LL/C/T fields. Respect LL rather than
-        // byte-scanning the table/text payload for a coincidental D934.
-        for (int p = i + 2; p + 4 <= end;) {
-            const int fieldLength = (data[p] << 8) | data[p + 1];
-            if (fieldLength < 4 || p + fieldLength > end) break;
-            if (data[p + 2] == 0xD9 && data[p + 3] == 0x34) return true;
-            p += fieldLength;
-        }
-        return false;
+    host::ds5250::Tokenizer tokens(data, offset, offset + length);
+    host::ds5250::Token t;
+    while (tokens.next(t)) {
+        if (t.kind != host::ds5250::Kind::Command || t.code != host::ds5250::kWriteStructuredField) continue;
+        // WSF consists of consecutive LL/C/T fields; only a field's own
+        // class/type bytes say D934, never a coincidence in its data.
+        for (const auto& field : t.structuredFields)
+            if (field.second - field.first >= 4 && data[field.first + 2] == 0xD9 && data[field.first + 3] == 0x34)
+                return true;
     }
     return false;
 }
 
 bool VirtualWorkstation::containsWriteToDisplay(const uint8_t* data, int offset, int length)
 {
-    const int end = offset + length;
-    for (int i = offset; i + 1 < end; i++) {
-        if (data[i] != 0x04) continue;
-        if (data[i + 1] == 0x11) return true;
-        // Everything after WSF is length-delimited structured-field data,
-        // not another top-level command to byte-scan.
-        if (data[i + 1] == 0xF3) return false;
-    }
+    host::ds5250::Tokenizer tokens(data, offset, offset + length);
+    host::ds5250::Token t;
+    while (tokens.next(t))
+        if (t.kind == host::ds5250::Kind::Command && t.code == host::ds5250::kWriteToDisplay) return true;
     return false;
 }
 

@@ -35,6 +35,9 @@ ConsoleDisplay::RetainedState ConsoleDisplay::captureState() const
     state.cursorRow = cursorRow_;
     state.cursorCol = cursorCol_;
     state.firstInputField = firstInputField_;
+    state.icSet = icSet_;
+    state.icRow = icRow_;
+    state.icCol = icCol_;
     return state;
 }
 
@@ -48,6 +51,9 @@ void ConsoleDisplay::restoreState(const RetainedState& state)
     cursorRow_ = state.cursorRow;
     cursorCol_ = state.cursorCol;
     firstInputField_ = state.firstInputField;
+    icSet_ = state.icSet;
+    icRow_ = state.icRow;
+    icCol_ = state.icCol;
 }
 
 std::string ConsoleDisplay::renderText() const
@@ -65,7 +71,9 @@ std::string ConsoleDisplay::renderText() const
 
 void ConsoleDisplay::clearScreen()
 {
-    std::fill(screen_.begin(), screen_.end(), 0x40);
+    // Clear Unit leaves every cell null, not blank (SA21-9247-06 2-9, 2-10).
+    // screenContent still returns a null cell of an input field as a blank.
+    std::fill(screen_.begin(), screen_.end(), 0x00);
     operatorError_.clear();
     firstInputField_ = 0;
 }
@@ -84,11 +92,81 @@ void ConsoleDisplay::emit(const std::string& line)
     if (writeLog_) fmt::print("console: {}\n", line);
 }
 
+void ConsoleDisplay::advance()
+{
+    if (++col_ > kCols) {
+        col_ = 1;
+        if (++row_ > kRows) row_ = 1;
+    }
+}
+
+void ConsoleDisplay::clearUnit()
+{
+    clearScreen();
+    fields_.clear();
+    row_ = col_ = 1;
+    // SA21-9247-06 2-9: Clear Unit puts the cursor at row 1 column 1 and
+    // forgets any earlier Insert Cursor address.
+    cursorRow_ = cursorCol_ = 1;
+    icSet_ = false;
+}
+
+// WTD control character byte 1 (SA21-9247 WTD CC1): bits 0-2 select which
+// MDT bits are reset and which input fields are nulled before the orders
+// are processed.
+void ConsoleDisplay::applyCc1(uint8_t cc1)
+{
+    bool resetNonBypassMdt = false, resetAllMdt = false, nullNonBypassMdt = false, nullNonBypass = false;
+    switch (cc1 & 0xE0) {
+    case 0x40: resetNonBypassMdt = true; break;
+    case 0x60: resetAllMdt = true; break;
+    case 0x80: nullNonBypassMdt = true; break;
+    case 0xA0: resetNonBypassMdt = true; nullNonBypass = true; break;
+    case 0xC0: resetNonBypassMdt = true; nullNonBypassMdt = true; break;
+    case 0xE0: resetAllMdt = true; nullNonBypass = true; break;
+    default: break;
+    }
+    for (ConsoleField& f : fields_) {
+        if (!f.isInput()) continue;
+        if (!f.bypass() && (nullNonBypass || (nullNonBypassMdt && f.mdt))) {
+            int start = offset(f.row, f.col);
+            for (int n = 0; n < f.length; n++)
+                screen_[static_cast<std::size_t>((start + n) % static_cast<int>(screen_.size()))] = 0x00;
+            f.pending.clear();
+            f.hasPending = false;
+        }
+        if (resetAllMdt || (resetNonBypassMdt && !f.bypass())) f.mdt = false;
+    }
+}
+
+// Where the cursor goes when a Write To Display carries no Insert Cursor:
+// the address of the last IC since the unit was cleared, else the first
+// position of the first non-bypass input field, else row 1 column 1
+// (SA21-9247-06 2-40).
+void ConsoleDisplay::homeCursor()
+{
+    if (icSet_) {
+        cursorRow_ = icRow_;
+        cursorCol_ = icCol_;
+        return;
+    }
+    for (const ConsoleField& f : inputFields()) {
+        if (f.bypass()) continue;
+        int p = offset(f.row, f.col);
+        cursorRow_ = p / kCols + 1;
+        cursorCol_ = p % kCols + 1;
+        return;
+    }
+    cursorRow_ = cursorCol_ = 1;
+}
+
 void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
 {
-    int end = offset0 + length, i = offset0;
     std::string text;
     int textRow = row_, textCol = col_;
+    bool sawWtd = false, wtdPlacedCursor = false;
+    bool inError = false;
+    std::vector<uint8_t> message;
 
     auto flush = [&]() {
         if (text.empty()) return;
@@ -98,180 +176,25 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
         if (!blank) emit(fmt::format("PUT {},{} '{}'", textRow, textCol, text));
         text.clear();
     };
-
-    while (i < end) {
-        uint8_t b = data[i];
-        if (b == 0x04 && i + 1 < end) {   // ESC + command
-            uint8_t cmd = data[i + 1];
-            i += 2;
-            if (cmd == 0x40 || cmd == 0x4F) {
-                flush();
-                emit("CLEAR");
-                clearScreen();
-                fields_.clear();
-                row_ = col_ = 1;
-            } else if (cmd == 0x50) {   // Clear Format Table
-                flush();
-                fields_.clear();
-                firstInputField_ = 0;
-            } else if (cmd == 0x11 && i + 1 < end) {
-                uint8_t cc2 = data[i + 1];
-                i += 2;
-                // CC2 unlock clears X-system/inhibit, restoring the message
-                // line saved by Write Error Code.
-                if ((cc2 & 0x08) != 0) operatorError_.clear();
-            } else if (cmd == 0x21 || cmd == 0x22) {
-                flush();
-                if (cmd == 0x22 && i + 1 < end) i += 2;
-                std::vector<uint8_t> message;
-                while (i < end && data[i] != 0x04) {
-                    // Under Write Error Code, IC changes the visible cursor
-                    // only; it is not part of the message text.
-                    if (data[i] == 0x13 && i + 2 < end) {
-                        cursorRow_ = data[i + 1];
-                        cursorCol_ = data[i + 2];
-                        i += 3;
-                    } else {
-                        if (data[i] >= 0x40) message.push_back(data[i]);
-                        i++;
-                    }
-                }
-                // A terminal saves the message row and overlays it until
-                // X-II is cleared.  It is not field data and must never enter
-                // buildInput or expandModifiedInput.
-                operatorError_ = message;
-                emit(fmt::format("ERROR '{}'", storage::Ebcdic::toAscii(operatorError_.data(), operatorError_.size())));
-            } else if (cmd == 0x23 && i + 2 < end) {   // Roll
-                int direction = data[i++];
-                int top = data[i++], bottom = data[i++];
-                int lines = direction & 0x1F;
-                if ((direction & 0x80) == 0) lines = -lines;
-                if (lines != 0) {
-                    int row = lines < 0 ? top : bottom;
-                    int limit = lines < 0 ? bottom + 1 : top - 1;
-                    int step = lines < 0 ? 1 : -1;
-                    for (; row != limit; row += step) {
-                        int target = row + lines;
-                        if (row >= 0 && row < kRows && target >= top && target <= bottom && target >= 0 && target < kRows)
-                            std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
-                                      screen_.begin() + target * kCols);
-                    }
-                }
-                emit(fmt::format("ROLL top={} bottom={} lines={}", top, bottom, lines));
-            }
-            continue;
-        }
-        if (b == 0x11 && i + 2 < end) {   // Set Buffer Address
-            flush();
-            row_ = data[i + 1];
-            col_ = data[i + 2];
-            textRow = row_;
-            textCol = col_;
-            i += 3;
-            continue;
-        }
-        if (b == 0x13 && i + 2 < end) {   // Insert Cursor
-            // IC carries the address it places the cursor at; it does not
-            // move the buffer address.
-            cursorRow_ = data[i + 1];
-            cursorCol_ = data[i + 2];
-            i += 3;
-            continue;
-        }
-        if (b == 0x01 && i + 1 < end) {   // Start of Header
-            int n = data[i + 1];
-            // Header byte 3 is the one-based number of the first input field
-            // to return.  Zero disables resequencing.  The field's x'80nn'
-            // FCW then selects its successor; absent FCWs imply the next
-            // field in normal screen order.
-            if (n >= 3 && i + 4 < end) firstInputField_ = data[i + 4];
-            i = std::min(end, i + 2 + n);
-            continue;
-        }
-        if (b == 0x1D && i + 1 < end) {   // Start of Field
-            flush();
-            i += 1;
-            // 5250 Start of Field: SF, optional Field Format Word (2),
-            // optional Field Control Words (2 each), attribute (1), field
-            // length (2).  The FFW is identified by bit 0x40 in its first
-            // byte and an FCW by bit 0x80 in its first byte.  This is the
-            // common encoding.  Resequencing FCWs are retained below because
-            // they determine the logical order of a later input record.
-            int ffw = -1;
-            int resequenceNext = -1;
-            if (i + 1 < end && (data[i] & 0x40) != 0) {
-                ffw = (data[i] << 8) | data[i + 1];   // FFW implies input-capable
-                i += 2;
-            }
-            while (i + 1 < end && (data[i] & 0x80) != 0) {
-                if (data[i] == 0x80) resequenceNext = data[i + 1];
-                i += 2;
-            }
-            int attrRow = row_, attrCol = col_;
-            uint8_t attr = 0;
-            if (i < end) {
-                attr = data[i];
-                poke(attrRow, attrCol, attr);
-                i += 1;
-                if (++col_ > kCols) {
-                    col_ = 1;
-                    if (++row_ > kRows) row_ = 1;
-                }
-            }
-            int len = 0;
-            if (i + 1 < end) {
-                len = (data[i] << 8) | data[i + 1];
-                i += 2;
-            }
-
-            // The two length bytes describe the field; they occupy no screen
-            // cell.  The field's content is whatever the guest writes next,
-            // starting at the cell after the attribute, so the buffer
-            // address must NOT be advanced past it here.
-            ConsoleField f;
-            f.row = attrRow;
-            f.col = attrCol + 1;
-            f.length = len;
-            f.ffw = ffw;
-            f.resequenceNext = resequenceNext;
-            f.attribute = attr;
-            f.mdt = ffw >= 0 && ((ffw >> 8) & 0x08) != 0;
-            fields_.erase(std::remove_if(fields_.begin(), fields_.end(),
-                                         [&](const ConsoleField& x) { return x.row == f.row && x.col == f.col; }),
-                          fields_.end());
-            fields_.push_back(f);
-            // A real controller writes the ending attribute after an input
-            // field, then restores its current write address to the first
-            // data cell.
-            if (f.isInput()) {
-                int endField = (offset(f.row, f.col) + f.length) % static_cast<int>(screen_.size());
-                screen_[static_cast<std::size_t>(endField)] = 0x20;
-            }
-            textRow = row_;
-            textCol = col_;
-            emit(fmt::format("FIELD {},{} length: {}{}", f.row, f.col, len,
-                             f.isInput() ? (f.bypass() ? " input bypass" : " input") : " protected"));
-            continue;
-        }
-        if (b == 0x02 && i + 3 < end) {   // Repeat to Address
-            flush();
-            int toRow = data[i + 1], toCol = data[i + 2];
-            uint8_t fill = data[i + 3];
-            int from = offset(row_, col_), to = offset(toRow, toCol);
-            for (int p = from;; p = (p + 1) % static_cast<int>(screen_.size())) {
-                screen_[static_cast<std::size_t>(p)] = fill;
-                if (p == to) break;
-            }
-            row_ = toRow;
-            col_ = toCol;
-            textRow = row_;
-            textCol = col_;
-            i += 4;
-            continue;
-        }
+    auto finishError = [&]() {
+        if (!inError) return;
+        inError = false;
+        // A terminal saves the message row and overlays it until X-II is
+        // cleared.  It is not field data and must never enter buildInput or
+        // expandModifiedInput.
+        operatorError_ = message;
+        emit(fmt::format("ERROR '{}'", storage::Ebcdic::toAscii(operatorError_.data(), operatorError_.size())));
+    };
+    // One cell at the current address.  Text runs are logged; a null or an
+    // attribute byte still takes its cell but ends the logged run.
+    auto putCell = [&](uint8_t b) {
         if (b < 0x40) {
-            i += 1;
-            continue;
+            flush();
+            poke(row_, col_, b);
+            advance();
+            textRow = row_;
+            textCol = col_;
+            return;
         }
         if (text.empty()) {
             textRow = row_;
@@ -279,13 +202,265 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
         }
         text += ebcdicChar(b);
         poke(row_, col_, b);
-        if (++col_ > kCols) {
-            col_ = 1;
-            if (++row_ > kRows) row_ = 1;
+        advance();
+    };
+
+    ds5250::Tokenizer tokens(data, offset0, offset0 + length);
+    ds5250::Token t;
+    while (tokens.next(t)) {
+        switch (t.kind) {
+        case ds5250::Kind::Command: {
+            flush();
+            finishError();
+            const uint8_t cmd = t.code;
+            if (cmd == ds5250::kClearUnit || cmd == 0x4F || cmd == ds5250::kClearUnitAlternate) {
+                emit("CLEAR");
+                clearUnit();
+            } else if (cmd == ds5250::kClearFormatTable) {
+                fields_.clear();
+                firstInputField_ = 0;
+            } else if (cmd == ds5250::kWriteToDisplay) {
+                sawWtd = true;
+                if (t.paramLength() >= 1) applyCc1(data[t.paramStart]);
+                // CC2 unlock clears X-system/inhibit, restoring the message
+                // line saved by Write Error Code.
+                if (t.paramLength() >= 2 && (data[t.paramStart + 1] & 0x08) != 0) operatorError_.clear();
+            } else if (cmd == ds5250::kWriteErrorCode || cmd == ds5250::kWriteErrorCodeWindow) {
+                inError = true;
+                message.clear();
+            } else if (cmd == ds5250::kRoll && t.paramLength() == 3) {
+                roll(data[t.paramStart], data[t.paramStart + 1], data[t.paramStart + 2]);
+            }
+            // A Write Structured Field is terminal-owned: its fields were
+            // taken by their lengths and paint nothing here.
+            break;
         }
-        i += 1;
+        case ds5250::Kind::ErrorText:
+            // Every byte of the message takes a position on the error line,
+            // a null or an attribute included.
+            message.push_back(t.code);
+            break;
+        case ds5250::Kind::InsertCursor:
+            // IC carries the address it places the cursor at; it does not
+            // move the buffer address.  Under Write Error Code it moves the
+            // visible cursor only and is not part of the message text.
+            cursorRow_ = t.row;
+            cursorCol_ = t.col;
+            if (!inError) {
+                icSet_ = true;
+                icRow_ = t.row;
+                icCol_ = t.col;
+                wtdPlacedCursor = true;
+            }
+            break;
+        case ds5250::Kind::MoveCursor:
+            cursorRow_ = t.row;
+            cursorCol_ = t.col;
+            wtdPlacedCursor = true;
+            break;
+        case ds5250::Kind::SetAddress:
+            flush();
+            row_ = t.row;
+            col_ = t.col;
+            textRow = row_;
+            textCol = col_;
+            break;
+        case ds5250::Kind::Header:
+            // Start of Header clears the format table before its bytes are
+            // read (SA21-9247 SOH).  Header byte 3 is the one-based number of
+            // the first input field to return.  Zero disables resequencing.
+            // The field's x'80nn' FCW then selects its successor; absent FCWs
+            // imply the next field in normal screen order.
+            flush();
+            fields_.clear();
+            icSet_ = false;
+            firstInputField_ = t.paramLength() >= 3 ? data[t.paramStart + 2] : 0;
+            break;
+        case ds5250::Kind::Field:
+            flush();
+            startField(t);
+            textRow = row_;
+            textCol = col_;
+            break;
+        case ds5250::Kind::Repeat: {
+            flush();
+            int from = offset(row_, col_), to = offset(t.row, t.col);
+            for (int p = from;; p = (p + 1) % static_cast<int>(screen_.size())) {
+                screen_[static_cast<std::size_t>(p)] = t.fill;
+                if (p == to) break;
+            }
+            // Like any write, the repeat leaves the address on the cell
+            // after the last one it wrote.
+            row_ = t.row;
+            col_ = t.col;
+            advance();
+            textRow = row_;
+            textCol = col_;
+            break;
+        }
+        case ds5250::Kind::Erase: {
+            flush();
+            bool all = false;
+            for (int p = t.paramStart; p < t.paramEnd; p++)
+                if (data[p] == 0xFF) all = true;
+            int from = offset(row_, col_), to = offset(t.row, t.col);
+            if (all && to >= from)
+                for (int p = from; p <= to; p++) screen_[static_cast<std::size_t>(p)] = 0x00;
+            int next = (to + 1) % static_cast<int>(screen_.size());
+            row_ = next / kCols + 1;
+            col_ = next % kCols + 1;
+            textRow = row_;
+            textCol = col_;
+            break;
+        }
+        case ds5250::Kind::Transparent:
+            for (int p = t.paramStart; p < t.paramEnd; p++) putCell(data[p]);
+            break;
+        case ds5250::Kind::Data:
+            putCell(t.code);
+            break;
+        case ds5250::Kind::Outside:
+        case ds5250::Kind::ExtendedAttribute:
+        case ds5250::Kind::DisplayStructuredField:
+        case ds5250::Kind::Truncated:
+            break;
+        }
     }
     flush();
+    finishError();
+    if (sawWtd && !wtdPlacedCursor) homeCursor();
+}
+
+void ConsoleDisplay::roll(uint8_t direction, uint8_t topByte, uint8_t bottomByte)
+{
+    int top = topByte, bottom = bottomByte;
+    int lines = direction & 0x1F;
+    if ((direction & 0x80) == 0) lines = -lines;
+    // Rows are screen line indexes; an area outside the screen or with its
+    // top below its bottom names nothing to roll.
+    if (top > bottom || bottom >= kRows) {
+        emit(fmt::format("ROLL top={} bottom={} lines={} ignored", top, bottom, lines));
+        return;
+    }
+    if (lines < 0) {   // up
+        for (int row = top; row <= bottom; row++) {
+            int target = row + lines;
+            if (target >= top)
+                std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
+                          screen_.begin() + target * kCols);
+        }
+    } else if (lines > 0) {   // down
+        for (int row = bottom; row >= top; row--) {
+            int target = row + lines;
+            if (target <= bottom)
+                std::copy(screen_.begin() + row * kCols, screen_.begin() + (row + 1) * kCols,
+                          screen_.begin() + target * kCols);
+        }
+    }
+    emit(fmt::format("ROLL top={} bottom={} lines={}", top, bottom, lines));
+}
+
+void ConsoleDisplay::startField(const ds5250::Token& t)
+{
+    // 5250 Start of Field: SF, optional Field Format Word (2), optional
+    // Field Control Words (2 each), attribute (1), field length (2).
+    // Resequencing FCWs are retained because they determine the logical
+    // order of a later input record.
+    int attrRow = row_, attrCol = col_;
+    poke(attrRow, attrCol, t.attribute);
+    advance();
+
+    // The two length bytes describe the field; they occupy no screen cell.
+    // The field's content is whatever the guest writes next, starting at the
+    // cell after the attribute, so the buffer address must NOT be advanced
+    // past it here.
+    ConsoleField f;
+    f.row = attrRow;
+    f.col = attrCol + 1;
+    f.length = t.fieldLength;
+    f.ffw = t.ffw;
+    f.resequenceNext = t.resequenceNext;
+    f.attribute = t.attribute;
+    f.mdt = t.ffw >= 0 && ((t.ffw >> 8) & 0x08) != 0;
+    auto same = [&](const ConsoleField& x) { return x.row == f.row && x.col == f.col; };
+    const bool redefines = std::any_of(fields_.begin(), fields_.end(), same);
+    fields_.erase(std::remove_if(fields_.begin(), fields_.end(), same), fields_.end());
+    fields_.push_back(f);
+    // The station writes the ending attribute x'20' in the cell after the
+    // field's last, for input and output fields alike, but not when the
+    // order redefines a field already defined at this address (SA21-9247
+    // SF).  Its write address stays on the first data cell.
+    if (!redefines) {
+        int endField = (offset(f.row, f.col) + f.length) % static_cast<int>(screen_.size());
+        screen_[static_cast<std::size_t>(endField)] = 0x20;
+    }
+    emit(fmt::format("FIELD {},{} length: {}{}", f.row, f.col, f.length,
+                     f.isInput() ? (f.bypass() ? " input bypass" : " input") : " protected"));
+}
+
+std::vector<uint8_t> ConsoleDisplay::screenImage(bool keyboardUnlocked) const
+{
+    std::vector<uint8_t> s = {ds5250::kEsc, ds5250::kClearUnit, ds5250::kEsc, ds5250::kWriteToDisplay, 0x00, 0x00};
+    if (firstInputField_ != 0) {
+        s.insert(s.end(), {ds5250::kStartOfHeader, 0x03, 0x00, 0x00, static_cast<uint8_t>(firstInputField_)});
+    }
+    const int span = kRows * kCols;
+    // Fields by the offset of their attribute cell.
+    std::vector<const ConsoleField*> byAttr(static_cast<std::size_t>(span), nullptr);
+    for (const ConsoleField& f : fields_) {
+        int attr = (offset(f.row, f.col) - 1 + span) % span;
+        byAttr[static_cast<std::size_t>(attr)] = &f;
+    }
+    auto sba = [&](int p) {
+        s.insert(s.end(), {ds5250::kSetBufferAddress, static_cast<uint8_t>(p / kCols + 1), static_cast<uint8_t>(p % kCols + 1)});
+    };
+    // A cell holding an order byte cannot be written as data; a Repeat to
+    // Address that ends on the current address writes exactly that cell.
+    auto cell = [&](int p, uint8_t b) {
+        if (ds5250::isOrder(b))
+            s.insert(s.end(), {ds5250::kRepeatToAddress, static_cast<uint8_t>(p / kCols + 1),
+                               static_cast<uint8_t>(p % kCols + 1), b});
+        else
+            s.push_back(b);
+    };
+    sba(0);
+    for (int p = 0; p < span; p++) {
+        const ConsoleField* f = byAttr[static_cast<std::size_t>(p)];
+        if (f == nullptr) {
+            cell(p, screen_[static_cast<std::size_t>(p)]);
+            continue;
+        }
+        s.push_back(ds5250::kStartOfField);
+        if (f->ffw >= 0) {
+            int ffw = (f->ffw & ~0x0800) | (f->mdt ? 0x0800 : 0);
+            s.push_back(static_cast<uint8_t>(ffw >> 8));
+            s.push_back(static_cast<uint8_t>(ffw & 0xFF));
+        }
+        if (f->resequenceNext >= 0) {
+            s.push_back(0x80);
+            s.push_back(static_cast<uint8_t>(f->resequenceNext));
+        }
+        s.push_back(f->attribute);
+        s.push_back(static_cast<uint8_t>(f->length >> 8));
+        s.push_back(static_cast<uint8_t>(f->length & 0xFF));
+    }
+    // Replay what was built and patch every cell it does not reproduce: an
+    // attribute cell overwritten after its SF, or an ending attribute that
+    // wrapped onto a cell already written.
+    ConsoleDisplay check(0, false);
+    check.apply(s);
+    for (int p = 0; p < span; p++) {
+        uint8_t want = screen_[static_cast<std::size_t>(p)];
+        if (check.screen_[static_cast<std::size_t>(p)] == want) continue;
+        sba(p);
+        s.insert(s.end(), {ds5250::kRepeatToAddress, static_cast<uint8_t>(p / kCols + 1),
+                           static_cast<uint8_t>(p % kCols + 1), want});
+    }
+    int row = std::min(std::max(cursorRow_, 1), kRows), col = std::min(std::max(cursorCol_, 1), kCols);
+    s.insert(s.end(), {ds5250::kInsertCursor, static_cast<uint8_t>(row), static_cast<uint8_t>(col)});
+    // CC2 x'08' unlocks the keyboard when the WTD completes.
+    if (keyboardUnlocked) s[5] = 0x08;
+    return s;
 }
 
 // One EBCDIC byte as a printable character, using the same code page table
