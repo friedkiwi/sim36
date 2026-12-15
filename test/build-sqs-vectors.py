@@ -9,7 +9,6 @@ directly, exactly as SA21-9436 3-79 and 3-80 describe the inputs.
   1000  F4 00 06   Assign, no Q bits: XR1 in is the length, XR1 out the address
   1003  F4 00 07   Free Assigned Areas: XR1 is the address, WR6 the length
 
-docs/s36/system-queue-space.md
 """
 import sys
 

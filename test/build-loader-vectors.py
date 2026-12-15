@@ -21,7 +21,6 @@ necessary since the load address and link address of the subroutine are
 identical".  Those are the only assertions in this suite that owe nothing to
 this project's own decode.
 
-docs/s36/svc-relocating-loader.md
 """
 import sys
 

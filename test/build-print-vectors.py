@@ -6,7 +6,7 @@ print buffer is at hex 006000 ... Program A moves the data to be printed to
 address hex 006006".  The field list is the manual's too - flag byte, buffer
 address, length, control byte, skip before and space after, forms length,
 printer unit block address, current line - and the SLIC routines place each of
-them (docs/s36/svc-prepare-print-buffer.md).
+them.
 
   4540  the print IOB, output SPOOLED
   4580  a second print IOB, output DIRECT to a printer, so the unit block is

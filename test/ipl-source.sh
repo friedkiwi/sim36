@@ -11,11 +11,10 @@ cd "$(dirname "$0")/.."
 
 # `trace` BEFORE `ipl pause`: the panel is latched during the control
 # processor's bring-up, which `ipl pause` performs, so tracing enabled
-# afterwards misses it.  (The reference's copy of this gate traces, resets and
-# then steps; since `reset` began releasing the construction latch, that
-# sequence stops at "'step' requires a constructed machine" and the reference
-# gate fails against the reference itself.  The sequence below is what the
-# gate meant.)
+# afterwards misses it.  (An earlier version of this gate traced, reset and
+# then stepped; since `reset` releases the construction latch, that sequence
+# stops at "'step' requires a constructed machine".  The sequence below is
+# what the gate meant.)
 printf 'trace svc,disk,csp\nipl pause\nstep 400000\nquit\n' > "$TMP/run.sim"
 
 # NOTE: patterns for device calls include "iob=" on purpose.  The direct-area

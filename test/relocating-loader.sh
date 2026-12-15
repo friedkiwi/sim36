@@ -11,7 +11,6 @@
 # real sector of the reference volume whose contents test/build-loader-vectors.py
 # takes from the image directly.
 #
-# docs/s36/svc-relocating-loader.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -22,7 +21,7 @@ cd "$(dirname "$0")/.."
 # shared scratch image, so this suite cannot perturb an IPL run.
 cp $SIM36_VOLUME "$TMP/vol.img"
 
-python3 test/build-loader-vectors.py \
+"${PYTHON:-python3}" test/build-loader-vectors.py \
         "$TMP/vectors.bin" "$TMP/program.bin" "$TMP/stage.bin" \
         $SIM36_VOLUME "$TMP/expected.sh"
 . "$TMP/expected.sh"

@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-no-return-transfer-vectors.py \
+"${PYTHON:-python3}" test/build-no-return-transfer-vectors.py \
     "$TMP/blocks.bin" "$TMP/code.bin" "$TMP/target.bin"
 
 cat > "$TMP/run.sim" <<EOF

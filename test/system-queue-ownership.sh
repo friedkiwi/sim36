@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
-python3 test/build-sqs-vectors.py "$TMP/sqs-ownership.bin"
+"${PYTHON:-python3}" test/build-sqs-vectors.py "$TMP/sqs-ownership.bin"
 out=$(run system-queue-ownership)
 bad=$(run system-queue-ownership-invalid)
 

@@ -5,13 +5,13 @@
 # checked is that the guest's request reaches the backend and that the backend
 # accounts honestly for what it could and could not do with it. Whether a
 # 5250 client renders the bytes is a separate question, answered by attaching
-# one - see docs/s36/workstation-backend.md.
+# one.
 #
 # The path exercised is the real one: an IOB in guest storage, XR1, SVC 43
 # through the control processor, VirtualWorkstation, WorkstationBackend.
 set -e
-# The reference's copy of this suite issues its first machine command before
-# any machine exists and is refused; `ipl pause` constructs it first here.
+# Machine commands are refused before a machine exists, so `ipl pause`
+# constructs it before the first one.
 
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
@@ -50,18 +50,17 @@ check "SVC 43 reaches the device through the control processor" \
 
 # ... and the backend is asked for the bytes, and says it had nowhere to put
 # them.  A station nobody has attached to is not a device error.
-# Reference drift: the suite's original check expected `108 byte(s) dropped,
-# no session attached`, but the console is an intrinsic attachment (it is
-# present without a socket), so the record is accepted and accounted, not
-# dropped.  The reference prints the accounting line below and fails its own
-# check; SIM/36 asserts the behaviour it actually shares with the reference.
+# The suite's original check expected `108 byte(s) dropped, no session
+# attached`, but the console is an intrinsic attachment (it is present without
+# a socket), so the record is accepted and accounted, not dropped.  SIM/36
+# prints the accounting line below, which is what is asserted.
 check "the data stream reaches the console backend and is accounted" \
       "out 1 record(s) 108 byte(s), 0 dropped; in 1 record(s) 3 byte(s)"
 
 # The inbound half delivers a record to the guest side unchanged.
 # The opcode and flags no longer cross the seam - they are RFC 1205 transport
 # and the backend derives them - so what the model receives is the data stream
-# alone. docs/s36/workstation-backend.md
+# alone.
 check "an injected record is delivered to the device model" \
       "3 byte(s) of input data stream"
 check "the queue drains once" \

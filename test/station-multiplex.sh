@@ -1,7 +1,6 @@
 #!/bin/sh
 # The station multiplexer: one port, a menu, a handover, and a
 # lifetime that is longer than the machine's.
-# docs/s36/station-multiplexer-design-2026-09-08.md
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -9,7 +8,7 @@ cd "$here"
 . test/probe-common.sh
 instantiate default-machine
 defaults=$(cd "$here" && printf 'save config stdout\nquit\n' | "$SIM36" -c "$TMP/default-machine.sim" 2>&1)
-if ! out=$(cd "$here" && python3 test/station-multiplex.py 2>&1); then
+if ! out=$(cd "$here" && "${PYTHON:-python3}" test/station-multiplex.py 2>&1); then
     printf '%s\n' "$out"
     exit 1
 fi

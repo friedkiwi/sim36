@@ -20,7 +20,6 @@
 # comes back to 1C26 with its own thirteen pages still mapped.
 # Part 2 forces the ownership check to fail and checks that it refuses.
 #
-# docs/s36/storage-protection.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -82,9 +81,9 @@ check "csipl gives the IPL block a file  " \
 # one, and fills it with its thirteen module pages.
 checkre "phase 2 owns a different file   " \
   'SVC 10: request block [0-9A-F]+ owns ATR file 0138' "$ipl"
-# Reference drift: the count was written as 13 when phase 2 carried thirteen
-# module pages; the reference now maps 30 into this file at the first build
-# and fails its own check.  Both emulators print the line below.
+# Pinned value: the count was 13 when phase 2 carried thirteen module pages;
+# the phase 2 build now maps 30 into this file, and SIM/36 prints the line
+# below for this volume.
 check "...and nucratr fills THAT file     " \
   'nucratr: 30 module ATR(s) from index 2 into ATR file 0138' "$ipl"
 
@@ -143,10 +142,10 @@ fi
 # frame.
 files=$(echo "$ipl" | grep -oE 'owns ATR file [0-9A-F]+' | sort -u | wc -l)
 grants=$(echo "$ipl" | grep -cE 'owns ATR file [0-9A-F]+')
-# Reference drift: the bound was 6 files when the check was written; the
-# reference now constructs 10 distinct files over this run (425 grants) and
-# fails its own check.  The relationship the check is about - many more grants
-# than files - holds on both emulators, so that is what is asserted.
+# The bound was 6 files when the check was written; this run now constructs
+# 10 distinct files (425 grants).  The relationship the check is about - many
+# more grants than files - is what is asserted, with SIM/36's pinned 10 as
+# the bound.
 if [ "$grants" -gt "$files" ] && [ "$files" -le 10 ]; then
   echo "  the free list is reused, not grown PASS  ($grants grants over $files files)"; pass=$((pass + 1))
 else
@@ -164,14 +163,13 @@ fi
 # It is pinned to `at 1C26` on purpose. A bare 'storage protection violation'
 # would also catch the level-5 the run now takes DOWNSTREAM, when the IPL task
 # walks an uninitialised all-FF pointer into a protected page and the control
-# processor abnormally terminates it (docs/s36/storage-protection.md). That is a
+# processor abnormally terminates it. That is a
 # different, correctly handled event, not the clobbered-ATR regression this
 # assertion guards.
 checkno "no clobbered-ATR fault at 1C26     " 'storage protection violation at 1C26' "$ipl"
-# Reference drift: the count was read from a `stopped after N` line that the
-# reference no longer prints (`step` reports `stepped N instruction(s)`), and
-# under `set -e` the empty grep aborted the reference's copy of this gate
-# before its last check.  Both phrasings are accepted here.
+# The count was once read from a `stopped after N` line; `step` now reports
+# `stepped N instruction(s)`, and an empty grep under `set -e` would abort the
+# gate before its last check.  Both phrasings are accepted here.
 reached=$(echo "$ipl" | grep -oE '(stopped after|stepped) [0-9]+' | grep -oE '[0-9]+' | tail -1 || true)
 if [ -n "$reached" ] && [ "$reached" -gt 10900 ]; then
   echo "  the IPL runs past the old 1C26 fault PASS"; pass=$((pass + 1))
@@ -187,7 +185,7 @@ fi
 # a file it does not own and the check has to fail closed: on the machine
 # `nucratr` would fill through a null pointer, so the only honest answer is to
 # build nothing and leave every register protected.
-python3 test/build-storage-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
+"${PYTHON:-python3}" test/build-storage-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
 printf '\377\377\377' > "$TMP/badhandle.bin"
 
 # 0x0E00 + 56 = 0x0E38, the handle field of the request block csipl built.

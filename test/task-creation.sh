@@ -10,18 +10,17 @@
 # asynchronous transfer, and that the new task runs its own module at its own
 # instruction address once something posts TB_STAT2 bit 0x40.
 #
-# docs/s36/svc-task-creation.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-task-creation-vectors.py \
+"${PYTHON:-python3}" test/build-task-creation-vectors.py \
     "$TMP/blocks.bin" "$TMP/code.bin" "$TMP/module.bin"
 
 
 # The guest addresses below are DISCOVERED, not pinned. nuptask allocates its
 # task block out of the system queue space, and that allocator is a binary buddy
-# (docs/s36/system-queue-space.md) whose placement is not this suite's subject -
+# whose placement is not this suite's subject -
 # pinning it here cost 27 assertions the moment the allocator became faithful,
 # with no change in task-creation behaviour at all. So: run once to find the
 # addresses, then assert every byte-level fact against them.
@@ -151,7 +150,7 @@ check "nuptask  it claims the program block" 'nuptask claims program block 0C40 
 # ADDI 8,3,3 ; STSDI 27,8,3). A new task's ROOT frame has no caller to walk back
 # to - Q bit 7 hands the requester back through the return ACE at tb+17..19, and
 # the zero is what routes the task's SVC 11 root exit to nupexit's prev==0 ->
-# nupterm arm (c18a4054). docs/s36/nupterm-async-exit.md
+# nupterm arm (c18a4054).
 check "rb  eyecatcher, 6 units, root prev 0 " "$rb1l  d9 c2 06 00 00 00"
 check "rb  the new TASK is relinked, not us" "SVC 10: transferred to 2000 - module at 2000, program block 0C40, task block $TASK1, request block $RB1"
 

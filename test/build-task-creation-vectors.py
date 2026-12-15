@@ -16,7 +16,7 @@ is the IPL task block, so the control blocks stop at 0x0EFF.
   2000  the target module - one instruction, so that a task really entering it
         is visible as an instruction address and not only as a trace line
 
-docs/s36/svc-task-creation.md, docs/s36/svc-transfer-control.md
+
 """
 import sys
 

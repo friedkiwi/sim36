@@ -1,7 +1,7 @@
 #!/bin/sh
 # The monitor stays usable while the machine runs: inspect, type into the
 # console panel the guest is waiting on, and answer it, with no instruction-count guess
-# anywhere.  docs/s36/live-monitor-design-2026-09-08.md
+# anywhere.
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -44,7 +44,7 @@ check "asynchronous IPL follows the clean deterministic stream" \
       "wait: guest is idle after 71796 instruction(s)"
 check "answering the panel follows the clean deterministic stream" \
       "wait: guest is idle after 78784 instruction(s)"
-check "and stops for the reference reason" \
+check "and stops for the pinned reason" \
       "nudspchA's no-task exit (c180e04c)"
 
 echo "$pass passed, $fail failed"

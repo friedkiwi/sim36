@@ -7,9 +7,8 @@ Three phases, one emulator each:
   2  station multiplexer:  the same through the menu
   3  signed-on session:    sign on to MAIN, hang up, reconnect -> SIGN ON
                            (the session was terminated, not resumed)
-docs/s36/station-power-cycle-2026-09-11.md
 """
-import importlib.util, os, subprocess, sys, threading, time
+import atexit, importlib.util, os, signal, subprocess, sys, threading, time
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,10 +25,31 @@ out = []
 def log(s=""): out.append(s)
 
 
+# Every emulator this script starts is killed when the script ends, however it
+# ends: an assertion, a timeout, Ctrl-C or ctest's SIGTERM must not leave a
+# sim36 holding its ports for the next gate.
+_spawned = []
+
+
+def _reap():
+    for p in _spawned:
+        if p.poll() is None:
+            p.kill()
+            try:
+                p.wait(timeout=10)
+            except Exception:
+                pass
+
+
+atexit.register(_reap)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
+
 def emulator():
     proc = subprocess.Popen([sim36env.exe()],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, bufsize=1)
+    _spawned.append(proc)
     lines = []
     def reader():
         for line in iter(proc.stdout.readline, ""):

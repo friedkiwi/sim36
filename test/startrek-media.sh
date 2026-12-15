@@ -12,13 +12,13 @@ fi
 tmp=$(mktemp -d)
 trap 'find "$tmp" -depth -type f -delete; find "$tmp" -depth -type d -empty -delete' EXIT
 
-python3 tools/build-startrek-tape.py "$tmp/first" --funlib-dir "$FUNLIB_DIR" >"$tmp/first.log"
-python3 tools/build-startrek-tape.py "$tmp/second" --funlib-dir "$FUNLIB_DIR" >"$tmp/second.log"
+"${PYTHON:-python3}" tools/build-startrek-tape.py "$tmp/first" --funlib-dir "$FUNLIB_DIR" >"$tmp/first.log"
+"${PYTHON:-python3}" tools/build-startrek-tape.py "$tmp/second" --funlib-dir "$FUNLIB_DIR" >"$tmp/second.log"
 diff -ru "$tmp/first" "$tmp/second"
 tools/tape-folder.py verify "$tmp/first" --reject-orphans
 tools/tape-folder.py extract "$tmp/first" "$tmp/extract" --file 3 >/dev/null
 
-python3 - "$FUNLIB_DIR" "$tmp/extract/0003/joined.bin" <<'PY'
+"${PYTHON:-python3}" - "$FUNLIB_DIR" "$tmp/extract/0003/joined.bin" <<'PY'
 from pathlib import Path
 import sys
 

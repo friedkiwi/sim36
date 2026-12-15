@@ -15,7 +15,7 @@ reads, and each is named with the routine that reads it.
   1200  program C
 
 Guest 0x0E00 is the IPL task's request block and 0x0F00 its task block, which is
-why the blocks stop at 0x0DFF.  docs/s36/task-dispatcher.md
+why the blocks stop at 0x0DFF.
 """
 import sys
 
@@ -37,7 +37,7 @@ def put16(addr, v):
 
 EYE_TB, EYE_RB = 0xE3C2, 0xD9C2
 
-# Task block offsets, decimal, from docs/s36/guest-structures.md.
+# Task block offsets, decimal.
 TB_ID, TB_STATE, TB_STAT2, TB_DEFER, TB_PRIO = 2, 4, 5, 6, 7
 TB_WMASK, TB_QLOCK, TB_FLOOR, TB_RB = 8, 14, 20, 65
 RB_PIAR, RB_PSR, RB_IAR, RB_XR1HI, RB_XR1LO = 13, 23, 24, 9, 26

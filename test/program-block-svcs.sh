@@ -8,12 +8,11 @@
 # is handed out again by the next ATASK, the swap area comes back to the task
 # work area, and MAP action 4 reproduces SA21-9436 3-125's own printed answer.
 #
-# docs/s36/svc-program-block-lifecycle.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-program-block-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
+"${PYTHON:-python3}" test/build-program-block-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
 
 cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
@@ -102,11 +101,10 @@ check "31  Q bit 3 reaches the flags byte   " 'nucbldsb flags 50 (Q bit 3, maxim
 
 # SA21-9436 3-127: "dequeues and frees the program block and deallocates any
 # associated swap area".  The 258 sectors go back, and so do the 64 bytes.
-# The reference's own copy of this check expects "cleared and deallocated";
-# the reference emits "not cleared" here because this synthetic swap area's
-# base identifier 00 has no QH block on queue header 46 to resolve through,
-# and the reference test fails that check itself.  The behaviour, not the
-# stale expectation, is the parity target recorded by this test.
+# An earlier version of this check expected "cleared and deallocated"; the
+# swap area is "not cleared" here because this synthetic swap area's base
+# identifier 00 has no QH block on queue header 46 to resolve through.  The
+# behaviour, not the stale expectation, is what this test pins.
 check "32  swap area is deallocated (not clearable: no QH for base 00)" 'swap area of 258 sector(s) at relative sector 34 not cleared and deallocated'
 check "32  the block is freed               " 'control block 00FFB0 dequeued and freed (64 bytes)'
 check "32  an ATASK block is on no queue    " 'is on no queue - nucwsbsq returns zero'

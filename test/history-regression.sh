@@ -18,4 +18,4 @@ S36_LIST_EXPECT_PRINTER_DRAIN='0.1' \
 S36_LIST_REJECT='SYS-0392|SYS-1887' \
 S36_LIST_SETTLE=30 \
 S36_LIST_TIMEOUT=360 \
-python3 test/list-all-regression.py
+"${PYTHON:-python3}" test/list-all-regression.py

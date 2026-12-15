@@ -11,7 +11,7 @@ set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-work-area-vectors.py "$TMP/anchor.bin" "$TMP/vectors.bin" "$TMP/program.bin"
+"${PYTHON:-python3}" test/build-work-area-vectors.py "$TMP/anchor.bin" "$TMP/vectors.bin" "$TMP/program.bin"
 
 cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim

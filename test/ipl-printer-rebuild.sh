@@ -23,7 +23,7 @@ if [ ! -x "$SIM36" ]; then
     echo "SKIP: no sim36 executable at $SIM36 (set SIM36)"
     exit 77
 fi
-out=$(python3 test/ipl-printer-rebuild.py)
+out=$("${PYTHON:-python3}" test/ipl-printer-rebuild.py)
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -F \
     "PASS: shipped PB-printer topology completed SSP 7.5 file rebuild and W3 reached SIGN ON"

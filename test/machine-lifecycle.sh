@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
 
-out=$(python3 test/machine-lifecycle.py 2>&1)
+out=$("${PYTHON:-python3}" test/machine-lifecycle.py 2>&1)
 pass=0 fail=0
 check() {
     if printf '%s\n' "$out" | grep -qF "$2"; then

@@ -96,9 +96,9 @@ for required in runtime/main-storage.bin runtime/runtime.bin \
     }
 done
 # The archive carries the whole host backing store, which for the Advanced/36
-# is the 16 MB dump-sized space, not the 1 MB SSP reports as installed.  (The
-# reference's copy of this gate still expects 1 MB and fails against the
-# reference itself; the value below is what the reference actually writes.)
+# is the 16 MB dump-sized space, not the 1 MB SSP reports as installed.  (An
+# earlier version of this check expected 1 MB; the value below is what SIM/36
+# writes: the whole 16 MB backing store.)
 [ "$(unzip -p "$live_dump" runtime/main-storage.bin | wc -c)" -eq 16777216 ] || {
     echo "panic dump did not contain the complete backing main storage" >&2
     exit 1

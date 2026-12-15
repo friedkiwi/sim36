@@ -10,7 +10,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
-python3 test/build-storage-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
+"${PYTHON:-python3}" test/build-storage-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
 
 # The volume is pinned READ-ONLY: these vectors only read, and one of them
 # asserts that a put to a read-only volume is refused.

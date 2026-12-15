@@ -5,13 +5,12 @@
 # same task/key, then cancel again. The first result must be zoned `000003` for
 # the immediate 488-unit cancellation; the miss must return zoned `000000`. Cancellation
 # must not post a task or manufacture a workstation event.
-# docs/s36/svc50-transient0a-nutix-contract-2026-09-06.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
 
-python3 - "$TMP/register.bin" "$TMP/cancel.bin" "$TMP/miss.bin" "$TMP/code.bin" <<'PY'
+"${PYTHON:-python3}" - "$TMP/register.bin" "$TMP/cancel.bin" "$TMP/miss.bin" "$TMP/code.bin" <<'PY'
 import sys
 open(sys.argv[1], 'wb').write(bytes.fromhex(
     '82 01 AA BB 00 00 01 E8 00 00 00 00 00 00'))

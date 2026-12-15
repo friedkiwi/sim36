@@ -335,7 +335,7 @@ def main():
             try:
                 # Enter through the shipped procedures.  Invoking TEXTDOC as a
                 # MAIN command bypasses OFCPROD/TEXT setup and is not equivalent
-                # to the operator route used on the reference machine.
+                # to the operator route through the Office menus.
                 for option, title in (("9", "OFFICE PRODUCTS"),
                                       ("1", "DISPLAYWRITE/36"),
                                       ("1", "WORK WITH DOCUMENTS")):
@@ -526,10 +526,9 @@ def main():
         w2.wait_for_text("MENU COMMAND", timeout=90)
         w2.wait_for_text("Display a user menu", timeout=10)
         w2.wait_for_change(timeout=10, since=generation)
-        # Reference drift: this check was written against a workspace pointer
-        # of 800040 (see the reference's session notes); the reference emulator
-        # itself now reports 800640 for the first MAIN read on this volume and
-        # fails its own check.  SIM/36 prints the same line as the reference.
+        # Pinned value: this check was first written against a workspace
+        # pointer of 800040; SIM/36 reports 800640 for the first MAIN read on
+        # this volume, and that is the line asserted.
         wait_monitor("workspace 800640 retains logical block displacement 0640;",
                      timeout=10, after=mark)
         if w2.screen.find("Main System/36 help menu"):

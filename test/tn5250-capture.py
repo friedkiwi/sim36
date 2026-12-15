@@ -221,8 +221,7 @@ def main():
                          'stations at once. An Advanced/36 runs W1 as the '
                          'machine\'s own background console and lends W7 to a '
                          'TFRM36 user, so a single-station capture is not the '
-                         'default shape - see '
-                         'docs/s36/w1-console-plus-w7-user-2026-09-07.md.')
+                         'default shape.')
     ap.add_argument('--script', default=None)
     ap.add_argument('--write', default='wswrite console demo')
     ap.add_argument('--exe', default=sim36env.exe())

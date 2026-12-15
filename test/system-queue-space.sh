@@ -11,12 +11,11 @@
 # `offset XOR size` (c1873c64). Work the arithmetic and the addresses below are
 # forced.
 #
-# docs/s36/system-queue-space.md
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
-python3 test/build-sqs-vectors.py "$TMP/program.bin"
+"${PYTHON:-python3}" test/build-sqs-vectors.py "$TMP/program.bin"
 
 cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim

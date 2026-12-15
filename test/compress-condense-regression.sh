@@ -18,7 +18,7 @@ run_maintenance_command() {
     S36_LIST_EXPECT_SCREEN="$command_name procedure is running" \
     S36_LIST_SETTLE=0.2 \
     S36_LIST_REJECT='CHECK [|storage protection' \
-    python3 test/list-all-regression.py
+    "${PYTHON:-python3}" test/list-all-regression.py
 }
 
 run_maintenance_command COMPRESS 25100
