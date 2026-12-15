@@ -445,6 +445,10 @@ void SimulatorSession::constructMachine()
     candidate->trace.flags.store(pendingTrace_);
     candidate->readVtocs();
     machine_ = std::move(candidate);
+    {
+        std::lock_guard<std::mutex> lock(signalGate_);
+        signalTarget_ = machine_.get();
+    }
     monitor_ = std::make_unique<MonitorCli>(*machine_);
     for (auto& kv : stationBackends_) kv.second->resetForMachine();
     // Put every client the multiplexer already placed into this new
@@ -460,10 +464,23 @@ void SimulatorSession::releaseMachine()
     if (!machine_) return;
     monitor_->stopExecutionForTeardown();
     pendingTrace_ = machine_->trace.flags.load();
+    // The session that ran on this machine has ended: attached displays are
+    // cleared and locked, and keys typed on them are not carried into the
+    // next machine.
+    for (auto& kv : stationBackends_)
+        if (auto* ws = dynamic_cast<host::WorkstationBackend*>(kv.second.get())) ws->endSession("machine released");
     if (multiplexer_) multiplexer_->reclaim();
+    // Unbind BEFORE the machine goes: a backend bound to the machine's
+    // tracer and doorbell would otherwise reach a destroyed machine from a
+    // socket thread.  bindMachine and the doorbell gate both wait for a call
+    // already in flight.
+    for (auto& kv : stationBackends_) kv.second->bindMachine(&listenerTrace_, [this] { signalConstructedMachine(); });
+    {
+        std::lock_guard<std::mutex> lock(signalGate_);
+        signalTarget_ = nullptr;
+    }
     monitor_.reset();
     machine_.reset();
-    for (auto& kv : stationBackends_) kv.second->bindMachine(&listenerTrace_, [this] { signalConstructedMachine(); });
 }
 
 void SimulatorSession::resetMachine(const Args& a)
@@ -753,6 +770,7 @@ void SimulatorSession::showTerminals()
 void SimulatorSession::reconcileListeners()
 {
     if (machineConstructed()) return;
+    std::string bindFailure;
     std::set<std::string> wanted;
     for (const StationConfig& s : definition_.stations) {
         wanted.insert(s.id());
@@ -793,7 +811,11 @@ void SimulatorSession::reconcileListeners()
             try {
                 fresh->listen();
             } catch (const std::runtime_error& e) {
-                fmt::print("warning: {}\n", e.what());
+                // Interactively the operator sees the warning and can move
+                // the listener; a script would run on without the station
+                // it configured, so there it is an error.
+                if (bindFailureIsFatal() && bindFailure.empty()) bindFailure = e.what();
+                else fmt::print("warning: {}\n", e.what());
             }
         }
         stationBackends_[s.id()] = std::move(fresh);
@@ -806,6 +828,7 @@ void SimulatorSession::reconcileListeners()
             fmt::print("warning: removed station {} has a connected client; it will be disconnected\n", id);
         stationBackends_.erase(id);
     }
+    if (!bindFailure.empty()) throw MonitorError(bindFailure);
 }
 
 void SimulatorSession::disposeStationBackends() { stationBackends_.clear(); }
@@ -814,8 +837,12 @@ void SimulatorSession::disposeStationBackends() { stationBackends_.clear(); }
 // parked driver loop.
 void SimulatorSession::signalConstructedMachine()
 {
-    if (machine_) machine_->signalNativeEvent();
+    // Rung from socket threads: machine_ itself is not safe to read there.
+    std::lock_guard<std::mutex> lock(signalGate_);
+    if (signalTarget_ != nullptr) signalTarget_->signalNativeEvent();
 }
+
+bool SimulatorSession::bindFailureIsFatal() const { return !sourceDirectories_.empty() || inputRedirected(); }
 
 // ---- IStationMultiplexerHost
 
@@ -901,6 +928,7 @@ void SimulatorSession::startMultiplexer()
     try {
         mux->listen();
     } catch (const std::runtime_error& e) {
+        if (bindFailureIsFatal()) throw MonitorError(e.what());
         fmt::print("warning: {}\n", e.what());
         return;
     }

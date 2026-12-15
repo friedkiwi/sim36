@@ -111,6 +111,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     // machine user gets machine-owned backends.  The guest-facing station
     // model above that seam is owned by this machine.
     auto signal = [this] { signalNativeEvent(); };
+    std::vector<host::PrinterBackend*> sessionPrinters;
     for (const auto& s : cfg.stations) {
         // The slot's type is fixed here, once, and it reaches both ends: the
         // six-byte configuration record `82` reports, and the listener that
@@ -127,7 +128,11 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
                                               s.printerOutput, s.printerOutputPath, s.printerPaper);
             }
             if (pb == nullptr) throw std::runtime_error("station " + s.id() + " listener type does not match printer role");
-            pb->bindMachine(&trace, signal);
+            // Bound to this machine only once construction can no longer
+            // fail (below): a throw after binding would leave a session-owned
+            // listener pointing at a machine that never finished existing.
+            if (sessionBackends != nullptr) sessionPrinters.push_back(pb);
+            else pb->bindMachine(&trace, signal);
             auto p = std::make_unique<devices::VirtualPrinter>(s, *pb, trace, sessionBackends == nullptr);
             devices_->addPrinter(*p);
             printers_.push_back(std::move(p));
@@ -157,6 +162,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             stations_.push_back(std::move(ws));
         }
     }
+    for (host::PrinterBackend* pb : sessionPrinters) pb->bindMachine(&trace, signal);
 }
 
 Machine::~Machine()
@@ -280,6 +286,9 @@ std::vector<std::string> Machine::mediaLines() const
 
 void Machine::reset()
 {
+    // An IPL ends whatever session the attached displays were showing.
+    for (auto& s : stations_)
+        if (!s->isPrinter()) s->backend().endSession("IPL");
     msp().reset();
     scheduler.clear();
     csp_->bringUpControlProcessor();
