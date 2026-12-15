@@ -1,6 +1,6 @@
 #!/bin/sh
 # SVC 2C, 2D, 2F and 51, exercised against values derived by hand from
-# SA21-9436 and from the reference's decoded routines - a handler that
+# SA21-9436 and from the decoded SLIC routines - a handler that
 # compiles proves nothing.
 #
 # The state is real guest storage (test/build-storage-vectors.py) and every

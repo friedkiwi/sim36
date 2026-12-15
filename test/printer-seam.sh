@@ -16,11 +16,11 @@
 # emulator was developed against, so agreement between them is not a tautology
 # the way `wsioch` and the model are.
 #
-# `lp5250d` itself is the interoperability check and is run by hand - see
-# docs/s36/printer-path.md - because it needs to be installed and it forks.
+# `lp5250d` itself is the interoperability check and is run by hand, because
+# it needs to be installed and it forks.
 set -e
-# The reference's copy of this suite issues its first machine command before
-# any machine exists and is refused; `ipl pause` constructs it first here.
+# Machine commands are refused before a machine exists, so `ipl pause`
+# constructs it before the first one.
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
 
@@ -217,12 +217,12 @@ feed_live_monitor() {
 feed_live_monitor | "$SIM36" -c "$TMP/printer.conf" -t ws > "$TMP/live.out" 2>&1 &
 emu=$!
 sleep 3
-# The reference's copy lets the client negotiate before any machine exists:
-# the pending trace is not yet applied, the printer has not been created and
-# so still announces the backend's default object name, and `boot` is refused.
-# The machine is constructed first here, before the client arrives.
+# A client that negotiates before any machine exists meets a printer that has
+# not been created yet (it announces the backend's default object name, the
+# pending trace is not applied, and `boot` is refused).  The machine is
+# constructed first here, before the client arrives.
 # Three records expected: the startup response, one print record, the null one.
-python3 "$TMP/client.py" 12394 3 > "$TMP/records" 2>"$TMP/client.err" || true
+"${PYTHON:-python3}" "$TMP/client.py" 12394 3 > "$TMP/records" 2>"$TMP/client.err" || true
 wait "$emu" 2>/dev/null || true
 
 # RFC 2877 section 9, figure 1 - IBM's own printed success response record, with
@@ -276,7 +276,7 @@ emu2=$!
 sleep 3
 # As above: construct the machine before the client arrives.
 # IBM-3180-2 is in RFC 1205 section 2's display list, and 12394 is the printer.
-python3 "$TMP/client.py" 12394 1 IBM-3180-2 > /dev/null 2>&1 || true
+"${PYTHON:-python3}" "$TMP/client.py" 12394 1 IBM-3180-2 > /dev/null 2>&1 || true
 wait "$emu2" 2>/dev/null || true
 
 check "a display client at a printer slot is REFUSED" "$TMP/mismatch.out" \
