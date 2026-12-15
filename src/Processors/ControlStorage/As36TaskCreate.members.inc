@@ -212,7 +212,7 @@ private:
         int taskBlock = 0, requestBlock = 0, trb = 0;
         uint8_t key = 0, control = 0;
         uint32_t interval = 0;
-        // Host monotonic clock, in nanoseconds since the clock's epoch.
+        // Machine time (MachineState::clock), in nanoseconds.
         long long registeredTimestamp = 0, dueTimestamp = 0;
         long long expirationCount = 0;
     };
@@ -220,7 +220,8 @@ private:
     // One calendar day in the machine timer's 8.192 ms units: exactly
     // 86400 seconds.
     static constexpr uint32_t kNutixMachineDayUnits = 0x00A0EEBB;
-    static long long timerNow();
+    long long timerNow() const;
+    bool setTimeOfDayFromTransient(int block);
     static long long timerUnitsToTicks(uint32_t units);
     static uint32_t timerRemainingIntervalAt(const NutixTimerRegistration& timer, long long now);
     uint32_t timerRemainingInterval(const NutixTimerRegistration& registration);
