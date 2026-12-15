@@ -83,6 +83,12 @@ public:
     static constexpr int kMicLength = 0x0025;
     static constexpr int kMicTapeMark = 0x0025;
     static constexpr int kMicWriteProtected = 0x000A;
+    // A block that cannot be read back (a SIMH record carrying the error
+    // flag, or a host I/O failure under the medium).  INFERRED: the
+    // per-condition data-check MIC is unrecovered, so the generic error MIC
+    // stands in; the completion nibble (4, error) keeps it distinct from a
+    // tape mark (5).
+    static constexpr int kMicDataCheck = 0x000A;
 
     static const char* commandName(int command);
 };
@@ -108,8 +114,13 @@ public:
     // Mount a tape backend and spin it up (SCSI LOAD).  Any cartridge
     // already in the drive is unloaded first.
     void load(std::unique_ptr<storage::ITapeBackend> medium);
-    // Dismount the cartridge, flushing any pending writes.
+    // Dismount the cartridge, flushing any pending writes.  Throws
+    // storage::TapeIoError, leaving the cartridge mounted, when the flush
+    // fails.
     bool unload();
+    // Persist every write made so far (before a snapshot archives the
+    // medium).  Throws storage::TapeIoError when the host refuses.
+    void sync();
 
     // The byte written into the guest structure for a device this
     // configuration does not provide, and where it goes: the same decline
@@ -137,6 +148,12 @@ private:
     bool control(int iob, int modifier);
     bool validLength(int iob, int length);
     bool notReady(int iob);
+    bool dispatch(int iob, int command, int modifier, int length, int bufferField);
+    // A block carried the recorded-data error flag: put the head back on
+    // it and answer a data check.
+    bool dataCheck(int iob, const char* where);
+    // The host failed under a tape operation: answer a device error.
+    bool hostFault(int iob, const std::string& what);
     void postError(int iob, int completion, int mic);
 
     machine::MachineState& m_;

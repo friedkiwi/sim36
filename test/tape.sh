@@ -39,9 +39,16 @@ FOLDER="$TMP/tape"
 # stays for inspection.
 [ -f "$FOLDER/manifest.json" ] && ok "manifest.json is written              " \
                               || bad "manifest.json is written              " "(missing)"
-[ -f "$FOLDER/0001.dat" ] && ok "the VOL1 label blob is written        " \
+# A flush writes a rewritten tape file to a blob name the old manifest did
+# not use (the swap is atomic), so the names are read from the manifest.
+blob() { grep -o '"blob": "[^"]*"' "$FOLDER/manifest.json" | sed -n "$1p" | sed 's/.*: "\(.*\)"/\1/'; }
+BLOB1=$(blob 1)
+BLOB2=$(blob 2)
+[ "$BLOB1" = "0001.dat" ] && ok "the untouched VOL1 blob keeps its name " \
+                         || bad "the untouched VOL1 blob keeps its name " "(got: $BLOB1)"
+[ -f "$FOLDER/$BLOB1" ] && ok "the VOL1 label blob is written        " \
                          || bad "the VOL1 label blob is written        " "(missing)"
-[ -f "$FOLDER/0002.dat" ] && ok "the written data blob is written      " \
+[ -n "$BLOB2" ] && [ -f "$FOLDER/$BLOB2" ] && ok "the written data blob is written      " \
                          || bad "the written data blob is written      " "(missing)"
 
 out=$(cat "$FOLDER/manifest.json")
@@ -51,7 +58,7 @@ check "the label group re-decodes after write " '"kind": "label"'
 check "variable block lengths are recorded    " '"blockLengths": [9, 19, 1]'
 
 # The data blob is exactly the concatenated blocks, no framing.
-got=$(cat "$FOLDER/0002.dat")
+got=$(cat "$FOLDER/$BLOB2")
 [ "$got" = "BLOCK-ONESECOND-BLOCK-longer3" ] \
   && ok "the data blob is the raw blocks        " \
   || bad "the data blob is the raw blocks        " "(got: $got)"

@@ -58,8 +58,9 @@ std::unique_ptr<TapeManifest> inspectTape(ITapeBackend& tape, std::string& reaso
     std::vector<int> lengths;
     std::vector<std::vector<uint8_t>> captured;
     bool capturing = true;
-    auto closeFile = [&] {
+    auto closeFile = [&](bool closed) {
         TapeFileEntry file;
+        file.closed = closed;
         file.sequence = static_cast<int>(catalog->files.size()) + 1;
         file.blob = "(container)";
         file.blockCount = static_cast<int>(lengths.size());
@@ -110,11 +111,11 @@ std::unique_ptr<TapeManifest> inspectTape(ITapeBackend& tape, std::string& reaso
                 continue;
             }
             if (result == TapeResult::TapeMark) {
-                closeFile();
+                closeFile(true);
                 continue;
             }
             if (result == TapeResult::EndOfData) {
-                if (!lengths.empty()) closeFile();
+                if (!lengths.empty()) closeFile(false);
                 inspected = true;
                 break;
             }

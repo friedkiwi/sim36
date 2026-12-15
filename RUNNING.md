@@ -63,13 +63,19 @@ Media commands:
 ```
 attach disk0 <image> [ro|rw|overlay]
 attach diskette0 <image> [ro|rw]      # flat diskette image
-attach tape0 <folder> [ro|rw]         # folder tape with its manifest
+attach tape0 <path> [ro|rw|new]       # .tap (SIMH), .aws (AWSTAPE) or a tape folder
 detach <device>
 diskette / dsktread / dsktwrite       # inspect or drive the diskette
 tape status|vtoc|files|...            # inspect or drive the tape
 ```
 
-Folder-tape layout, validation, unpack/repack, extraction, and fixed-record
+A missing tape path is refused unless `new` is given (`attach tape0 <path> new`,
+`tape load <path> new`), which creates a blank image in the form its name
+gives; `tape init <path> <volid>` writes a fresh labeled volume.  Media the
+host will not let SIM/36 write is mounted read-only, with a note.  Tape image
+writes go straight to the file.
+
+Tape formats, folder-tape layout, validation, unpack/repack, extraction, and fixed-record
 EBCDIC import are documented in `docs/tape-folder-format.md`.  The
 standard-library-only CLI is `tools/tape-folder.py`; its synthetic tests do not
 need an SSP volume.

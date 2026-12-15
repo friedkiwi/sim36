@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -43,19 +44,36 @@ bool writeWholeFile(const fs::path& p, const void* bytes, std::size_t length, st
     return true;
 }
 
+// A blob path is a relative, portable '/'-separated path inside the folder.
+// A ':' is refused in every component: on Windows it names a drive
+// ("C:x.dat") or an alternate data stream ("x.dat:s"), either of which
+// escapes the folder or hides data.
 bool safeBlobPath(const std::string& blob)
 {
-    if (blob.empty() || blob.find('\\') != std::string::npos) return false;
+    if (blob.empty() || blob.find('\\') != std::string::npos || blob.find(':') != std::string::npos) return false;
     fs::path p(blob);
-    if (p.is_absolute()) return false;
+    if (p.is_absolute() || p.has_root_name() || p.has_root_directory()) return false;
     for (const auto& part : p)
         if (part.empty() || part == "." || part == "..") return false;
     return true;
 }
 
+// No component of the blob path may be a symbolic link: a linked
+// directory part escapes the folder just as a linked file does.
+bool blobPathHasSymlink(const fs::path& folder, const std::string& blob)
+{
+    fs::path current = folder;
+    for (const auto& part : fs::path(blob)) {
+        current /= part;
+        std::error_code ec;
+        if (fs::is_symlink(current, ec)) return true;
+    }
+    return false;
+}
+
 bool validateTapeFolder(const fs::path& folder, const TapeManifest& manifest, std::string& reason)
 {
-    constexpr int kMaxBlockLength = 0x7FFF;
+    constexpr int kMaxBlockLength = FolderTapeBackend::kMaxBlockLength;
     std::set<std::string> blobs;
     for (std::size_t index = 0; index < manifest.files.size(); ++index) {
         const TapeFileEntry& f = manifest.files[index];
@@ -72,8 +90,30 @@ bool validateTapeFolder(const fs::path& folder, const TapeManifest& manifest, st
             reason = fmt::format("tape file {} reuses blob '{}'", f.sequence, f.blob);
             return false;
         }
+        if (!f.closed && index + 1 != manifest.files.size()) {
+            reason = fmt::format("tape file {} is marked open but is not the last file", f.sequence);
+            return false;
+        }
+        fs::path path = folder / fs::path(f.blob);
+        std::error_code ec;
+        if (blobPathHasSymlink(folder, f.blob) || !fs::is_regular_file(path, ec)) {
+            reason = fmt::format("tape file {} blob '{}' is missing or is not a regular file", f.sequence, f.blob);
+            return false;
+        }
+        std::uintmax_t actualBytes = fs::file_size(path, ec);
+        if (ec) {
+            reason = fmt::format("tape file {} blob '{}': {}", f.sequence, f.blob, ec.message());
+            return false;
+        }
+        // Every block holds at least one byte, so a count beyond the blob's
+        // size is false on its face; refuse it before allocating for it.
+        if (f.blockCount < 0 || static_cast<std::uintmax_t>(f.blockCount) > actualBytes) {
+            reason = fmt::format("tape file {} declares {} block(s) in a {}-byte blob", f.sequence, f.blockCount,
+                                 actualBytes);
+            return false;
+        }
         std::vector<int> lengths = f.resolveBlockLengths();
-        if (f.blockCount < 0 || static_cast<std::size_t>(f.blockCount) != lengths.size()) {
+        if (static_cast<std::size_t>(f.blockCount) != lengths.size()) {
             reason = fmt::format("tape file {} has inconsistent blockCount", f.sequence);
             return false;
         }
@@ -85,16 +125,9 @@ bool validateTapeFolder(const fs::path& folder, const TapeManifest& manifest, st
             }
             declaredBytes += length;
         }
-        fs::path path = folder / fs::path(f.blob);
-        std::error_code ec;
-        if (fs::is_symlink(path, ec) || !fs::is_regular_file(path, ec)) {
-            reason = fmt::format("tape file {} blob '{}' is missing or is not a regular file", f.sequence, f.blob);
-            return false;
-        }
-        std::uintmax_t actualBytes = fs::file_size(path, ec);
-        if (ec || actualBytes != static_cast<std::uintmax_t>(declaredBytes)) {
+        if (actualBytes != static_cast<std::uintmax_t>(declaredBytes)) {
             reason = fmt::format("tape file {} blob '{}' has {} byte(s), manifest declares {}", f.sequence, f.blob,
-                                 ec ? 0 : actualBytes, declaredBytes);
+                                 actualBytes, declaredBytes);
             return false;
         }
         if (!f.labels.empty()) {
@@ -180,11 +213,11 @@ std::vector<uint8_t> FolderTapeBackend::TapeItem::read(const std::string& folder
 
     std::vector<uint8_t> b(static_cast<std::size_t>(length));
     std::ifstream in(fs::path(folder) / blob, std::ios::binary);
-    if (!in) throw std::runtime_error("blob " + blob + " is shorter than the manifest declares");
+    if (!in) throw TapeIoError("cannot open blob " + blob + ": " + std::strerror(errno));
     in.seekg(offset, std::ios::beg);
     in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()));
     if (static_cast<std::size_t>(in.gcount()) != b.size())
-        throw std::runtime_error("blob " + blob + " is shorter than the manifest declares");
+        throw TapeIoError("blob " + blob + " is shorter than the manifest declares");
     return b;
 }
 
@@ -208,7 +241,51 @@ std::unique_ptr<FolderTapeBackend> FolderTapeBackend::open(const std::string& fo
     std::unique_ptr<TapeManifest> m = TapeManifest::read(text, reason);
     if (!m) return nullptr;
     if (!validateTapeFolder(folder, *m, reason)) return nullptr;
-    return std::unique_ptr<FolderTapeBackend>(new FolderTapeBackend(folder, readOnly, std::move(*m)));
+
+    std::string note;
+    if (!readOnly) {
+        // Probe the host: a folder the host will not let us write into is a
+        // write-protected cartridge, and the guest must see it as one
+        // rather than have its writes fail at unload.
+        fs::path probe;
+        for (unsigned n = 0;; ++n) {
+            probe = fs::path(folder) / fmt::format(".sim36-write-probe-{}", n);
+            if (!fs::exists(probe, ec)) break;
+        }
+        bool writable = false;
+        {
+            std::ofstream out(probe, std::ios::binary | std::ios::trunc);
+            writable = static_cast<bool>(out);
+            if (!writable) note = std::strerror(errno);
+        }
+        if (writable) {
+            fs::remove(probe, ec);
+        } else {
+            note = fmt::format("{} is not writable by the host ({}); mounted read-only (write-protected)", folder,
+                               note);
+            readOnly = true;
+        }
+    }
+    auto tape = std::unique_ptr<FolderTapeBackend>(new FolderTapeBackend(folder, readOnly, std::move(*m)));
+    tape->mountNote_ = note;
+    return tape;
+}
+
+FolderTapeBackend::~FolderTapeBackend()
+{
+    // Teardown (quit, reset, a snapshot load) must not lose what the guest
+    // wrote.  A destructor cannot throw, so a failure is reported instead.
+    if (!dirty_ || readOnly_) return;
+    try {
+        flush();
+    } catch (const std::exception& e) {
+        fmt::print(stderr, "tape {}: pending writes could not be saved: {}\n", folder_, e.what());
+    }
+}
+
+void FolderTapeBackend::sync()
+{
+    if (loaded_ && dirty_) flush();
 }
 
 bool FolderTapeBackend::init(const std::string& folder, const std::string& volumeId, const std::string& ownerId,
@@ -269,8 +346,9 @@ void FolderTapeBackend::load()
             items_.push_back(TapeItem::fromBlob(f.blob, offset, len));
             offset += len;
         }
-        // Exactly one tape mark closes every tape file.
-        items_.push_back(TapeItem::mark());
+        // Exactly one tape mark closes every tape file, except a last file
+        // that was written without one.
+        if (f.closed) items_.push_back(TapeItem::mark());
     }
     cursor_ = 0;
     loaded_ = true;
@@ -307,6 +385,7 @@ TapeResult FolderTapeBackend::writeBlock(const uint8_t* src, int offset, int len
 {
     if (!loaded_) return TapeResult::NotReady;
     if (readOnly_) return TapeResult::WriteProtected;
+    if (src == nullptr || offset < 0 || length < 1 || length > kMaxBlockLength) return TapeResult::InvalidArgument;
 
     truncateForward();
     items_.push_back(TapeItem::fromMemory(std::vector<uint8_t>(src + offset, src + offset + length)));
@@ -434,76 +513,139 @@ TapePosition FolderTapeBackend::readPosition() const
 
 void FolderTapeBackend::flush()
 {
-    if (readOnly_) throw std::runtime_error("the tape is read-only");
+    if (readOnly_) throw TapeIoError("the tape is read-only");
 
     // Group the flat item list back into tape files (runs of blocks between
-    // marks).  A run with no following mark still becomes a file.
-    std::vector<std::vector<const TapeItem*>> files;
-    std::vector<const TapeItem*> current;
+    // marks).  A run with no following mark is a file left open.
+    struct Group {
+        std::vector<const TapeItem*> blocks;
+        bool closed = true;
+    };
+    std::vector<Group> files;
+    Group current;
     bool open = false;
     for (const TapeItem& it : items_) {
         if (it.isMark) {
-            files.push_back(current);
-            current.clear();
+            files.push_back(std::move(current));
+            current = Group();
             open = false;
         } else {
-            current.push_back(&it);
+            current.blocks.push_back(&it);
             open = true;
         }
     }
-    if (open) files.push_back(current);
+    if (open) {
+        current.closed = false;
+        files.push_back(std::move(current));
+    }
+
+    // The blobs the current manifest names.  None is touched until the new
+    // manifest is in place, and nothing else in the folder is touched at all.
+    std::map<std::string, const TapeFileEntry*> oldBlobs;
+    for (const TapeFileEntry& f : manifest_.files) oldBlobs[f.blob] = &f;
+
+    const fs::path root(folder_);
+    std::set<std::string> taken;
+    std::vector<fs::path> written;
+    auto freshName = [&](int seq) {
+        for (int k = 0;; ++k) {
+            std::string name = k == 0 ? fmt::format("{:04}.dat", seq) : fmt::format("{:04}-{}.dat", seq, k);
+            std::error_code ec;
+            if (oldBlobs.count(name) == 0 && taken.count(name) == 0 && !fs::exists(root / name, ec) && !ec)
+                return name;
+        }
+    };
+    // A file whose blocks are exactly an existing blob, untouched, keeps it.
+    auto reusable = [&](const Group& g) -> const TapeFileEntry* {
+        if (g.blocks.empty() || g.blocks.front()->inMemory) return nullptr;
+        const std::string& blob = g.blocks.front()->blob;
+        auto it = oldBlobs.find(blob);
+        if (it == oldBlobs.end() || taken.count(blob) != 0 ||
+            static_cast<std::size_t>(it->second->blockCount) != g.blocks.size())
+            return nullptr;
+        long long offset = 0;
+        for (const TapeItem* item : g.blocks) {
+            if (item->inMemory || item->blob != blob || item->offset != offset) return nullptr;
+            offset += item->length;
+        }
+        return it->second;
+    };
 
     TapeManifest manifest;
     manifest.volume = manifest_.volume;
-
-    std::vector<fs::path> temps;
-    int seq = 0;
-    for (const auto& blocks : files) {
-        seq++;
-        std::string blob = fmt::format("{:04}.dat", seq);
-        // The temp suffix must NOT be ".dat" or the "*.dat" cleanup below
-        // would delete the very files being written.
-        fs::path temp = fs::path(folder_) / (blob + ".tmp");
-        temps.push_back(temp);
-
-        std::vector<int> lengths;
-        // Capture the block bytes only while they still look like a label
-        // group (a few 80-byte records): enough to re-decode the labels
-        // without ever holding a data file's blocks in memory.
-        std::vector<std::vector<uint8_t>> captured;
-        bool capturing = true;
-        {
-            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-            if (!out) throw std::runtime_error(std::strerror(errno));
-            for (const TapeItem* it : blocks) {
-                std::vector<uint8_t> bytes = it->read(folder_);
-                out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-                lengths.push_back(static_cast<int>(bytes.size()));
-                if (capturing && bytes.size() == static_cast<std::size_t>(kLabelLength) && captured.size() < 8)
-                    captured.push_back(bytes);
-                else
-                    capturing = false;
+    try {
+        int seq = 0;
+        for (const Group& g : files) {
+            seq++;
+            if (const TapeFileEntry* old = reusable(g)) {
+                TapeFileEntry f = *old;
+                f.sequence = seq;
+                f.closed = g.closed;
+                taken.insert(f.blob);
+                manifest.files.push_back(std::move(f));
+                continue;
             }
-            if (!out) throw std::runtime_error(std::strerror(errno));
+            const std::string blob = freshName(seq);
+            taken.insert(blob);
+            const fs::path path = root / blob;
+            written.push_back(path);
+
+            std::vector<int> lengths;
+            // Capture the block bytes only while they still look like a label
+            // group (a few 80-byte records): enough to re-decode the labels
+            // without ever holding a data file's blocks in memory.
+            std::vector<std::vector<uint8_t>> captured;
+            bool capturing = true;
+            {
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                if (!out) throw TapeIoError("cannot create " + path.string() + ": " + std::strerror(errno));
+                for (const TapeItem* it : g.blocks) {
+                    std::vector<uint8_t> bytes = it->read(folder_);
+                    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                    lengths.push_back(static_cast<int>(bytes.size()));
+                    if (capturing && bytes.size() == static_cast<std::size_t>(kLabelLength) && captured.size() < 8)
+                        captured.push_back(bytes);
+                    else
+                        capturing = false;
+                }
+                out.flush();
+                if (!out) throw TapeIoError("cannot write " + path.string() + ": " + std::strerror(errno));
+            }
+            TapeFileEntry f = buildFileEntry(seq, blob, lengths, capturing ? &captured : nullptr);
+            f.closed = g.closed;
+            manifest.files.push_back(std::move(f));
         }
-        manifest.files.push_back(buildFileEntry(seq, blob, lengths, capturing ? &captured : nullptr));
+
+        // The new manifest goes in under a temporary name and is renamed
+        // over the old one: the folder is always either the old tape or the
+        // new one, never a mixture.
+        fs::path temp;
+        for (unsigned n = 0;; ++n) {
+            temp = root / fmt::format("{}.tmp-{}", kManifestName, n);
+            std::error_code ec;
+            if (!fs::exists(temp, ec)) break;
+        }
+        written.push_back(temp);
+        std::string text = manifest.write();
+        std::string reason;
+        if (!writeWholeFile(temp, text.data(), text.size(), reason))
+            throw TapeIoError("cannot write " + temp.string() + ": " + reason);
+        std::error_code ec;
+        fs::rename(temp, root / kManifestName, ec);
+        if (ec) throw TapeIoError("cannot replace " + (root / kManifestName).string() + ": " + ec.message());
+    } catch (...) {
+        std::error_code ignored;
+        for (const fs::path& p : written) fs::remove(p, ignored);
+        throw;
     }
 
-    // Swap the new blobs in and drop every stale one.
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(folder_, ec))
-        if (entry.path().extension() == ".dat") fs::remove(entry.path(), ec);
-    for (const fs::path& temp : temps) {
-        std::string s = temp.string();
-        fs::path final = s.substr(0, s.size() - 4);
-        fs::rename(temp, final, ec);
-        if (ec) throw std::runtime_error(ec.message());
+    // Last, the blobs only the old manifest named.  A failure here leaves a
+    // stray file, never a broken tape.
+    for (const auto& kv : oldBlobs) {
+        if (taken.count(kv.first) != 0) continue;
+        std::error_code ignored;
+        fs::remove(root / kv.first, ignored);
     }
-
-    std::string text = manifest.write();
-    std::string reason;
-    if (!writeWholeFile(fs::path(folder_) / kManifestName, text.data(), text.size(), reason))
-        throw std::runtime_error(reason);
 
     // Re-point every item at the freshly written blobs and reload the index,
     // so the in-memory model matches disk again.

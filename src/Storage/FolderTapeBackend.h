@@ -46,11 +46,21 @@ public:
     static constexpr int kFormatVersion = 1;
     // Every standard tape label record is 80 bytes.
     static constexpr int kLabelLength = 80;
+    // The longest block a tape file may hold.
+    static constexpr int kMaxBlockLength = 0x7FFF;
 
     // Open a tape folder and index it.  Null with a reason (never throws for
     // a bad container), because "that is not a tape folder" is an answer the
     // operator should see, the same contract DisketteBackend::open holds.
+    // A writable open of a folder the host will not let us write into is
+    // mounted read-only and says why in mountNote().
     static std::unique_ptr<FolderTapeBackend> open(const std::string& folder, bool readOnly, std::string& reason);
+
+    // Pending writes are flushed at destruction; a failure there is
+    // reported on stderr, never thrown.
+    ~FolderTapeBackend() override;
+    FolderTapeBackend(const FolderTapeBackend&) = delete;
+    FolderTapeBackend& operator=(const FolderTapeBackend&) = delete;
 
     // Write a fresh, empty, standard-labeled tape folder: a VOL1 volume label
     // and nothing else, a newly initialised cartridge.  False with a reason
@@ -62,6 +72,7 @@ public:
     bool readOnly() const override { return readOnly_; }
     bool loaded() const override { return loaded_; }
     std::string volumeId() const override { return manifest_.volume.volumeId; }
+    std::string mountNote() const override { return mountNote_; }
 
     void load() override;
     void unload() override;
@@ -72,12 +83,19 @@ public:
     TapeResult spaceRecords(int count, int& spaced) override;
     TapeResult spaceFiles(int count, int& spaced) override;
     TapePosition readPosition() const override;
+    // Flush pending writes now (see flush()).
+    void sync() override;
 
     // Rewrite the folder from the current item list: one blob per tape file,
     // then the manifest.  Blocks are streamed, so the whole tape is never
-    // held in memory at once; new blobs are written under temporary names
-    // and swapped in, so a failure mid-write cannot leave a half-rewritten
-    // blob in place of a good one.  Throws std::runtime_error on a
+    // held in memory at once.  A tape file whose blocks are an existing
+    // blob unchanged keeps that blob; every other file is written to a blob
+    // name the current manifest does not use, the new manifest is written
+    // under a temporary name and renamed over manifest.json, and only then
+    // are the blobs the old manifest alone named deleted.  A crash at any
+    // point leaves either the old tape or the new one.  Nothing else in the
+    // folder is touched.  A last file written without a closing tape mark
+    // is recorded as open ("closed": false).  Throws TapeIoError on a
     // read-only tape or a host I/O failure.
     void flush();
 
@@ -111,6 +129,7 @@ private:
                                         const std::vector<std::vector<uint8_t>>* captured);
 
     std::string folder_;
+    std::string mountNote_;
     bool readOnly_;
     TapeManifest manifest_;
     std::vector<TapeItem> items_;
