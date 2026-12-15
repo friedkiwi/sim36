@@ -61,7 +61,9 @@ for file in "$here"/test/config-*.sim "$here"/test/refused/*.sim; do
     elif [ ! -f "$expected/$name.txt" ]; then
         echo "MISSING    $name (no $expected/$name.txt; run with --update)"
         status=1
-    elif diff -u "$expected/$name.txt" "$work/$name.txt" >"$work/diff.txt"; then
+    # A Windows checkout may carry CRLF line ends; compare text, not ends.
+    elif tr -d '\r' <"$expected/$name.txt" >"$work/$name.expected" &&
+         diff -u "$work/$name.expected" "$work/$name.txt" >"$work/diff.txt"; then
         echo "identical  $name"
     else
         echo "DIFFERS    $name"
