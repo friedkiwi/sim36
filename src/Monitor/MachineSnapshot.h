@@ -11,6 +11,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Machine/GuestClock.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 #include "Storage/TapeBackend.h"
 
@@ -20,7 +21,10 @@ namespace sim36::monitor {
 
 class MachineSnapshot {
 public:
-    static constexpr int kVersion = 23;   // 23: exact workstation TU ownership in pending I/O
+    // 24: overlay volumes saved with their guest writes and the overlay
+    // mode; the terminal multiplex setting; the idle-wait latch, the transient program block, the native
+    // timers and the guest clock.
+    static constexpr int kVersion = 24;
 
     struct StationState {
         std::string id;
@@ -54,6 +58,7 @@ public:
         std::string stopReason;
         long long instructions = 0;
         long long schedulerNow = 0;
+        machine::GuestClock::Checkpoint clock;
         int currentTaskBlock = 0, currentRequestBlock = 0;
         processors::controlstorage::As36ControlStorageProcessor::CheckpointState csp;
         devices::DeviceSet::PendingCheckpoint devices;
@@ -88,6 +93,7 @@ public:
 private:
     class Writer;
     class Reader;
+    static void writeVolume(Writer& w, const configuration::EmulatorConfig& definition, machine::Machine* machine);
     static void writeConfig(Writer& w, const configuration::EmulatorConfig& c);
     static configuration::EmulatorConfig readConfig(Reader& r);
     static void writeRuntime(Writer& w, machine::Machine& m);

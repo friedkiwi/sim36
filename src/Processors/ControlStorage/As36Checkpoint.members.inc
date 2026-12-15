@@ -44,6 +44,19 @@ public:
         std::vector<int> loadedMemberData;
         std::vector<std::string> loadedMemberNames;
         ActionControlElementQueue::CheckpointState aces;
+        // The MSP stopped at nudspchA's no-task exit: a restored machine
+        // resumes through the idle park, not from stale registers.
+        bool idleEventWait = false;
+        // Native (transient 0A) timer registrations; the timestamps are
+        // machine time, which the checkpoint also carries, so a restored
+        // timer keeps its remaining interval.
+        struct NativeTimer {
+            int taskBlock = 0, requestBlock = 0, trb = 0;
+            uint8_t key = 0, control = 0;
+            uint32_t interval = 0;
+            long long registeredTimestamp = 0, dueTimestamp = 0, expirationCount = 0;
+        };
+        std::vector<NativeTimer> nativeTimers;
     };
 
     // Capture the native state.  False with a reason when a checkpoint is

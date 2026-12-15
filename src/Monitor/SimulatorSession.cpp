@@ -1194,6 +1194,10 @@ void SimulatorSession::snapshot(const Args& a)
     if (a.size() != 3 || (!eq(a[1], "save") && !eq(a[1], "load"))) throw MonitorError("snapshot save|load <checkpoint>");
     std::string path = resolvePath(a[2]);
     if (eq(a[1], "save")) {
+        // The record is read from the monitor thread: the guest thread must
+        // not be changing it underneath.
+        if (monitor_ && monitor_->executionActive())
+            throw MonitorError("snapshot save requires a stopped machine; 'stop' first");
         try {
             MachineSnapshot::save(path, definition_, machine_.get(), pendingTrace_);
         } catch (const std::runtime_error& e) {
@@ -1209,6 +1213,26 @@ void SimulatorSession::snapshot(const Args& a)
         saved = MachineSnapshot::load(path);
     } catch (const std::runtime_error& e) {
         throw MonitorError(e.what());
+    }
+    // Restore into a trial machine first, with machine-owned station
+    // backends that open nothing: a record that does not fit is refused
+    // here, while the running machine, its listeners and its media are all
+    // still intact.  Only then is the current machine released and the
+    // checkpoint restored into the machine that replaces it.
+    if (saved.powered) {
+        std::string failure;
+        bool fits = false;
+        try {
+            machine::Machine trial(saved.config);
+            fits = trial.restoreCheckpoint(*saved.runtime, failure);
+        } catch (const std::exception& e) {
+            failure = e.what();
+        }
+        if (!fits) {
+            std::error_code ec;
+            std::filesystem::remove_all(saved.mediaDirectory, ec);
+            throw MonitorError("snapshot: " + failure + "; the current machine is unchanged");
+        }
     }
     if (machine_) releaseMachine();
     if (multiplexer_) stopMultiplexer();

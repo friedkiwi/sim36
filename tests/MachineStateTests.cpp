@@ -1,6 +1,19 @@
 #include <doctest/doctest.h>
 
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <zlib.h>
+
+#include "Machine/GuestClock.h"
+#include "Machine/Machine.h"
 #include "Machine/MachineState.h"
+#include "Monitor/SimulatorSession.h"
 #include "Machine/MspRegisters.h"
 #include "Machine/Scheduler.h"
 
@@ -199,4 +212,280 @@ TEST_CASE("scheduler: events run in time order, ties by insertion")
     s.at(1, "late", [&]() { order.push_back(9); });
     CHECK(s.peek().front().at == 7);   // never before now
     CHECK_FALSE(s.restoreClock(0));
+}
+
+TEST_CASE("guest clock: machine time follows the monotonic source from its base")
+{
+    long long mono = 5000;
+    long long local = GuestClock::fromCivil({2026, 12, 15, 10, 30, 0, 0});
+    GuestClock c([&] { return mono; }, [&] { return local; });
+    CHECK(c.machineNanoseconds() == 0);
+    mono += 2000000000LL;
+    CHECK(c.machineNanoseconds() == 2000000000LL);
+    // The epoch started at the host's local time.
+    GuestClock::Civil t = c.timeOfDay();
+    CHECK(t.year == 2026);
+    CHECK(t.month == 12);
+    CHECK(t.day == 15);
+    CHECK(t.hour == 10);
+    CHECK(t.minute == 30);
+    CHECK(t.second == 2);
+}
+
+TEST_CASE("guest clock: setting the time of day moves only the epoch")
+{
+    long long mono = 0;
+    GuestClock c([&] { return mono; }, [] { return GuestClock::fromCivil({2026, 12, 15, 23, 59, 59, 0}); });
+    mono = 7000000000LL;
+    const long long machineBefore = c.machineNanoseconds();
+    c.setTimeOfDay({1996, 1, 1, 12, 0, 0, 0});
+    CHECK(c.machineNanoseconds() == machineBefore);
+    GuestClock::Civil t = c.timeOfDay();
+    CHECK(t.year == 1996);
+    CHECK(t.month == 1);
+    CHECK(t.day == 1);
+    CHECK(t.hour == 12);
+    CHECK(t.second == 0);
+    // Time keeps running from the new epoch; the host's own clock is never
+    // consulted again.
+    mono += 86400LL * 1000000000LL + 1500000000LL;   // a day and 1.5 s
+    t = c.timeOfDay();
+    CHECK(t.day == 2);
+    CHECK(t.hour == 12);
+    CHECK(t.second == 1);
+    CHECK(t.millisecond == 500);
+}
+
+TEST_CASE("guest clock: a checkpoint resumes machine time and the epoch")
+{
+    long long mono = 100;
+    GuestClock a([&] { return mono; }, [] { return GuestClock::fromCivil({2026, 1, 1, 0, 0, 0, 0}); });
+    mono += 3000000000LL;
+    a.setTimeOfDay({2000, 2, 29, 8, 0, 0, 0});
+    GuestClock::Checkpoint saved = a.capture();
+    CHECK(saved.machineNanoseconds == 3000000000LL);
+
+    // A different host, later, with a different local time: the restored
+    // clock continues from the saved values, not from the host's.
+    long long mono2 = 999999;
+    GuestClock b([&] { return mono2; }, [] { return GuestClock::fromCivil({2030, 6, 1, 0, 0, 0, 0}); });
+    b.restore(saved);
+    CHECK(b.machineNanoseconds() == 3000000000LL);
+    CHECK(b.epochNanoseconds() == saved.epochNanoseconds);
+    mono2 += 60LL * 1000000000LL;
+    GuestClock::Civil t = b.timeOfDay();
+    CHECK(t.year == 2000);
+    CHECK(t.month == 2);
+    CHECK(t.day == 29);
+    CHECK(t.hour == 8);
+    CHECK(t.minute == 1);
+}
+
+TEST_CASE("guest clock: calendar arithmetic round-trips across eras")
+{
+    for (GuestClock::Civil c : {GuestClock::Civil{1970, 1, 1, 0, 0, 0, 0}, GuestClock::Civil{1969, 12, 31, 23, 59, 59, 999},
+                                GuestClock::Civil{2000, 2, 29, 12, 34, 56, 789}, GuestClock::Civil{2099, 12, 31, 23, 0, 0, 0},
+                                GuestClock::Civil{1900, 3, 1, 1, 2, 3, 4}}) {
+        GuestClock::Civil r = GuestClock::toCivil(GuestClock::fromCivil(c));
+        CHECK(r.year == c.year);
+        CHECK(r.month == c.month);
+        CHECK(r.day == c.day);
+        CHECK(r.hour == c.hour);
+        CHECK(r.minute == c.minute);
+        CHECK(r.second == c.second);
+        CHECK(r.millisecond == c.millisecond);
+    }
+    CHECK(GuestClock::fromCivil({1970, 1, 2, 0, 0, 0, 0}) == 86400LL * 1000000000LL);
+}
+
+namespace {
+
+// A scratch directory holding a blank volume of 64 sectors whose bytes
+// identify their sector, and the checkpoint written beside it.
+struct SnapshotScratch {
+    std::filesystem::path dir;
+    std::filesystem::path volume;
+    std::filesystem::path checkpoint;
+
+    SnapshotScratch()
+    {
+        dir = std::filesystem::temp_directory_path() /
+              ("sim36-snapshot-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        std::filesystem::create_directories(dir);
+        volume = dir / "volume.img";
+        checkpoint = dir / "machine.s36";
+        std::ofstream out(volume, std::ios::binary);
+        for (int sector = 0; sector < 64; sector++)
+            for (int i = 0; i < 256; i++) out.put(static_cast<char>(sector));
+    }
+    ~SnapshotScratch()
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    static std::vector<uint8_t> sector(const std::string& path, int n)
+    {
+        std::ifstream in(path, std::ios::binary);
+        in.seekg(static_cast<std::streamoff>(n) * 256);
+        std::vector<uint8_t> b(256);
+        in.read(reinterpret_cast<char*>(b.data()), 256);
+        return b;
+    }
+};
+
+sim36::configuration::EmulatorConfig overlayConfig(const SnapshotScratch& s)
+{
+    sim36::configuration::EmulatorConfig c;
+    c.volumePath = s.volume.string();
+    c.volumeOverlay = true;
+    c.volumeReadOnly = true;
+    c.stationMultiplex = false;   // a unit test binds no port
+    return c;
+}
+
+}  // namespace
+
+TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and restored as overlay")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    Machine m(config);
+    std::vector<uint8_t> written(256, 0xA5);
+    REQUIRE(m.diskBackend().writeSector(5, written.data()));
+    REQUIRE(m.diskBackend().writeSector(63, written.data()));
+
+    MachineSnapshot::save(scratch.checkpoint.string(), config, &m, 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    CHECK(loaded.config.volumeOverlay);
+    CHECK(SnapshotScratch::sector(loaded.config.volumePath, 5) == written);
+    CHECK(SnapshotScratch::sector(loaded.config.volumePath, 63) == written);
+    CHECK(SnapshotScratch::sector(loaded.config.volumePath, 4) == std::vector<uint8_t>(256, 4));
+    // The attached file itself was never written.
+    CHECK(SnapshotScratch::sector(scratch.volume.string(), 5) == std::vector<uint8_t>(256, 5));
+
+    Machine restored(loaded.config);
+    CHECK(restored.diskBackend().isOverlay());
+    std::vector<uint8_t> read;
+    REQUIRE(restored.diskBackend().readSector(5, read));
+    CHECK(read == written);
+}
+
+TEST_CASE("snapshot: native timers, the idle latch, the transient block and the clock round-trip")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    Machine first(config);
+    MachineSnapshot::save(scratch.checkpoint.string(), config, &first, 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    REQUIRE(loaded.runtime != nullptr);
+
+    // Give the record what a machine at its idle wait with a CPTC timer
+    // armed carries: a day-long type-2 timer registered at the saved
+    // machine time, a transient program block and the idle latch.
+    constexpr uint32_t kDay = 0x00A0EEBB;
+    const long long savedMachine = loaded.runtime->clock.machineNanoseconds;
+    sim36::processors::controlstorage::As36ControlStorageProcessor::CheckpointState::NativeTimer timer;
+    timer.taskBlock = 0x6C90;
+    timer.requestBlock = 0x6CB0;
+    timer.trb = 0x6DB1;
+    timer.key = 0x01;
+    timer.control = 0x82;
+    timer.interval = kDay;
+    timer.registeredTimestamp = savedMachine;
+    timer.dueTimestamp = savedMachine + static_cast<long long>(kDay) * 8192000LL;
+    timer.expirationCount = 3;
+    loaded.runtime->csp.nativeTimers.push_back(timer);
+    loaded.runtime->csp.idleEventWait = true;
+    loaded.runtime->csp.currentTransientProgramBlock = 0x1234;
+    loaded.runtime->clock.epochNanoseconds = GuestClock::fromCivil({1996, 1, 1, 12, 0, 0, 0}) - savedMachine;
+
+    std::string failure;
+    Machine second(loaded.config);
+    REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+
+    // Through the file once more, so the timer, the latch and the clock are
+    // proven to be in the record, not only in memory.
+    std::filesystem::path again = scratch.dir / "again.s36";
+    MachineSnapshot::save(again.string(), loaded.config, &second, 0);
+    MachineSnapshot::Loaded reloaded = MachineSnapshot::load(again.string());
+    REQUIRE(reloaded.runtime != nullptr);
+    CHECK(reloaded.runtime->csp.idleEventWait);
+    CHECK(reloaded.runtime->csp.currentTransientProgramBlock == 0x1234);
+    REQUIRE(reloaded.runtime->csp.nativeTimers.size() == 1);
+    CHECK(reloaded.runtime->csp.nativeTimers[0].dueTimestamp == timer.dueTimestamp);
+    CHECK(reloaded.runtime->csp.nativeTimers[0].expirationCount == 3);
+    CHECK(reloaded.runtime->clock.machineNanoseconds >= savedMachine);
+    CHECK(reloaded.runtime->clock.epochNanoseconds == loaded.runtime->clock.epochNanoseconds);
+
+    Machine third(reloaded.config);
+    REQUIRE_MESSAGE(third.restoreCheckpoint(*reloaded.runtime, failure), failure);
+    auto timers = third.nativeControlStorage().nativeTimerState();
+    REQUIRE(timers.size() == 1);
+    // The timer kept its remaining interval: a day less the moments this
+    // test took, not the zero a host-clock timestamp from another epoch
+    // would give.
+    CHECK(timers[0].remainingUnits <= kDay);
+    CHECK(timers[0].remainingUnits > kDay - 1000);
+    CHECK(third.state.clock.timeOfDay().year == 1996);
+}
+
+TEST_CASE("snapshot: an older checkpoint version is refused by name")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    // The header of a version-23 checkpoint: magic, then the version.
+    gzFile f = gzopen(scratch.checkpoint.string().c_str(), "wb");
+    REQUIRE(f != nullptr);
+    const unsigned char header[12] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0, 23, 0, 0, 0};
+    REQUIRE(gzwrite(f, header, sizeof header) == static_cast<int>(sizeof header));
+    gzclose(f);
+    std::string message;
+    try {
+        MachineSnapshot::load(scratch.checkpoint.string());
+    } catch (const std::runtime_error& e) {
+        message = e.what();
+    }
+    CHECK(message == "unsupported checkpoint version 23: this build reads version " +
+                         std::to_string(MachineSnapshot::kVersion) + " only, and checkpoints do not migrate");
+}
+
+TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine alone")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    sim36::configuration::StationConfig console;
+    console.role = "console";
+    config.stations.push_back(console);
+
+    // A good checkpoint of a console-only machine.
+    std::filesystem::path good = scratch.dir / "good.s36";
+    {
+        Machine m(config);
+        MachineSnapshot::save(good.string(), config, &m, 0);
+    }
+    // A bad one: its runtime record names a station its definition lacks,
+    // so the record does not fit the machine the definition builds.
+    std::filesystem::path bad = scratch.dir / "bad.s36";
+    {
+        auto wider = config;
+        sim36::configuration::StationConfig display;
+        display.address = 1;
+        wider.stations.push_back(display);
+        Machine m(wider);
+        MachineSnapshot::save(bad.string(), config, &m, 0);
+    }
+
+    sim36::monitor::SimulatorSession session;
+    session.execute("snapshot load " + good.string());
+    const std::string volume = session.definition().volumePath;
+    CHECK(volume != scratch.volume.string());   // the checkpoint's own media copy
+    CHECK_THROWS_AS(session.execute("snapshot load " + bad.string()), sim36::monitor::MonitorError);
+    // Same machine, same media: the failed load released nothing.
+    CHECK(session.definition().volumePath == volume);
+    CHECK(std::filesystem::exists(volume));
+    CHECK_NOTHROW(session.execute("show cpu"));
 }

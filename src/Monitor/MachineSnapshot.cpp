@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <random>
 #include <stdexcept>
 
@@ -11,6 +12,7 @@
 #include <zlib.h>
 
 #include "Machine/Machine.h"
+#include "Storage/DiskBackend.h"
 
 namespace sim36::monitor {
 
@@ -156,6 +158,40 @@ public:
         long long length = static_cast<long long>(fs::file_size(path));
         i64(length);
         copyFrom(f, length, path);
+        std::fclose(f);
+    }
+    // A fixed-disk image with the sectors an overlay attach holds in memory
+    // laid over the file's own, streamed: the checkpoint carries what the
+    // guest sees, not what the file on the host still says.
+    void overlaidFile(const std::string& path, const std::map<long long, std::vector<uint8_t>>& overlay)
+    {
+        constexpr long long kSector = storage::DiskBackend::kSectorBytes;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (f == nullptr) invalid("cannot read " + path);
+        long long length = static_cast<long long>(fs::file_size(path));
+        boolean(true);
+        i64(length);
+        std::vector<char> buf(kCopyBufferBytes);   // a whole number of sectors
+        long long at = 0;
+        auto next = overlay.begin();
+        while (at < length) {
+            std::size_t want = static_cast<std::size_t>(std::min<long long>(length - at, kCopyBufferBytes));
+            std::size_t n = std::fread(buf.data(), 1, want, f);
+            if (n != want) {
+                std::fclose(f);
+                invalid("short read of " + path);
+            }
+            const long long end = at + static_cast<long long>(n);
+            for (; next != overlay.end() && next->first * kSector < end; ++next) {
+                const long long offset = next->first * kSector - at;
+                if (offset < 0) continue;
+                const std::size_t count =
+                    std::min(next->second.size(), static_cast<std::size_t>(end - next->first * kSector));
+                std::memcpy(buf.data() + offset, next->second.data(), count);
+            }
+            raw(buf.data(), n);
+            at = end;
+        }
         std::fclose(f);
     }
     void directory(const std::string& path)
@@ -394,7 +430,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             w.boolean(machine != nullptr && machine->devices().tape.medium() != nullptr
                           ? machine->devices().tape.medium()->readOnly()
                           : definition.tape == nullptr ? false : definition.tape->readOnly);
-            w.file(definition.volumePath);
+            writeVolume(w, definition, machine);
             w.file(machine != nullptr && machine->devices().diskette.hasMedium()
                        ? machine->devices().diskette.medium()->path()
                        : definition.diskettePath);
@@ -424,7 +460,10 @@ MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
         r.raw(magic, sizeof magic, "header");
         if (std::memcmp(magic, kMagic, sizeof kMagic) != 0) invalid("not a SIM/36 checkpoint");
         int version = r.i32();
-        if (version != kVersion) invalid("unsupported checkpoint version " + std::to_string(version));
+        if (version != kVersion)
+            invalid(fmt::format("unsupported checkpoint version {}: this build reads version {} only, and checkpoints "
+                                "do not migrate",
+                                version, kVersion));
         Loaded answer;
         answer.config = readConfig(r);
         answer.powered = r.boolean();
@@ -459,6 +498,15 @@ std::vector<uint8_t> MachineSnapshot::writeDiagnosticRuntime(machine::Machine& m
     // write it through the same encoder into a temporary file and read it
     // back, so that one encoder serves both paths.
     std::string temp = (fs::temp_directory_path() / ("sim36-runtime-" + randomHex(16))).string();
+    // The temporary file goes whether the encoder finishes or throws.
+    struct RemoveOnExit {
+        const std::string& path;
+        ~RemoveOnExit()
+        {
+            std::error_code ec;
+            fs::remove(path, ec);
+        }
+    } removeOnExit{temp};
     std::vector<uint8_t> out;
     {
         Writer w(temp);
@@ -477,9 +525,19 @@ std::vector<uint8_t> MachineSnapshot::writeDiagnosticRuntime(machine::Machine& m
         }
         gzclose(f);
     }
-    std::error_code ec;
-    fs::remove(temp, ec);
     return out;
+}
+
+void MachineSnapshot::writeVolume(Writer& w, const EmulatorConfig& definition, machine::Machine* machine)
+{
+    // An overlay attach holds the guest's writes in memory; the saved image
+    // carries them, and the overlay mode (in the definition) is restored
+    // over it, so the file on the host is still never written.
+    if (machine != nullptr && machine->diskBackend().isOverlay()) {
+        w.overlaidFile(machine->diskBackend().path(), machine->diskBackend().overlay());
+        return;
+    }
+    w.file(definition.volumePath);
 }
 
 void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
@@ -498,7 +556,11 @@ void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
     w.boolean(c.consoleSignOnRequest);
     w.i32(c.consoleSignOnRouterKey);
     w.boolean(c.wsInteractive);
+    w.boolean(c.stationMultiplex);
+    w.string(c.multiplexHost);
+    w.i32(c.multiplexPort);
     w.boolean(c.volumeReadOnly);
+    w.boolean(c.volumeOverlay);
     w.boolean(c.disketteReadOnly);
     w.boolean(c.tape != nullptr);
     if (c.tape != nullptr) w.boolean(c.tape->readOnly);
@@ -535,7 +597,11 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     c.consoleSignOnRequest = r.boolean();
     c.consoleSignOnRouterKey = r.i32();
     c.wsInteractive = r.boolean();
+    c.stationMultiplex = r.boolean();
+    c.multiplexHost = r.string();
+    c.multiplexPort = boundedInt(r.i32(), 0, 65535, "multiplex port");
     c.volumeReadOnly = r.boolean();
+    c.volumeOverlay = r.boolean();
     c.disketteReadOnly = r.boolean();
     if (r.boolean()) {
         c.tape = std::make_unique<TapeConfig>();
@@ -590,6 +656,9 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.i64(m.msp().instructionsExecuted());
     w.boolean(m.msp().atPreemptionPoint());
     w.i64(m.scheduler.now());
+    machine::GuestClock::Checkpoint clock = st.clock.capture();
+    w.i64(clock.machineNanoseconds);
+    w.i64(clock.epochNanoseconds);
     auto& csp = m.nativeControlStorage();
     w.i32(csp.currentTaskBlock());
     w.i32(csp.currentRequestBlock());
@@ -639,6 +708,20 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(s.aces.free);
     w.ints(s.aces.allocated);
     w.ints(s.aces.realEcmRecords);
+    w.i32(s.currentTransientProgramBlock);
+    w.boolean(s.idleEventWait);
+    w.i32(static_cast<int32_t>(s.nativeTimers.size()));
+    for (const auto& t : s.nativeTimers) {
+        w.i32(t.taskBlock);
+        w.i32(t.requestBlock);
+        w.i32(t.trb);
+        w.u8(t.key);
+        w.u8(t.control);
+        w.i32(static_cast<int32_t>(t.interval));
+        w.i64(t.registeredTimestamp);
+        w.i64(t.dueTimestamp);
+        w.i64(t.expirationCount);
+    }
 
     devices::DeviceSet::PendingCheckpoint d = m.devices().capturePendingCheckpoint();
     w.ints(d.inputReadPairs);
@@ -717,6 +800,8 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     s.instructions = r.i64();
     s.atPreemptionPoint = r.boolean();
     s.schedulerNow = r.i64();
+    s.clock.machineNanoseconds = r.i64();
+    s.clock.epochNanoseconds = r.i64();
     s.currentTaskBlock = r.i32();
     s.currentRequestBlock = r.i32();
 
@@ -764,6 +849,22 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     c.aces.free = r.ints("free ACEs");
     c.aces.allocated = r.ints("allocated ACEs");
     c.aces.realEcmRecords = r.ints("ACE/ECM provenance");
+    c.currentTransientProgramBlock = r.i32();
+    c.idleEventWait = r.boolean();
+    int timers = boundedInt(r.i32(), 0, 4096, "native timer count");
+    for (int i = 0; i < timers; i++) {
+        As36ControlStorageProcessor::CheckpointState::NativeTimer t;
+        t.taskBlock = r.i32();
+        t.requestBlock = r.i32();
+        t.trb = r.i32();
+        t.key = r.u8();
+        t.control = r.u8();
+        t.interval = static_cast<uint32_t>(r.i32());
+        t.registeredTimestamp = r.i64();
+        t.dueTimestamp = r.i64();
+        t.expirationCount = r.i64();
+        c.nativeTimers.push_back(t);
+    }
 
     auto& d = s.devices;
     d.inputReadPairs = r.ints("pending input reads");

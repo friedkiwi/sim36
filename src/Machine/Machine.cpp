@@ -320,6 +320,10 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
     r.cmr = s.cmr;
     msp().restoreCheckpoint(s.stopped, s.stopReason, s.instructions, s.atPreemptionPoint);
     scheduler.restoreClock(s.schedulerNow);
+    // Machine time continues from the save, so the native timers the
+    // control storage restores below keep their remaining intervals, and
+    // the guest's time of day continues from its saved epoch.
+    state.clock.restore(s.clock);
     if (!csp_->restoreCheckpoint(s.csp, failure)) return false;
     if (!devices_->restorePendingCheckpoint(s.devices, failure)) return false;
 
