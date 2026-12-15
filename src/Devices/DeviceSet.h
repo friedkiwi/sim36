@@ -194,6 +194,12 @@ public:
     // block; with a physical controller the stations the host acquired are
     // present.  It creates no activation status and no response.
     void activateIplWorkStations();
+    // Read Current Configuration's view of the printers: a TN5250 printer
+    // whose client came into session after the IPL's station walk (an
+    // `ipl pause` followed by the client, or a client still negotiating when
+    // the walk ran) is present by the time SSP reads the configuration, and
+    // is reported like one that was present at the walk.
+    void acquireAttachedPrinters();
 
     PendingCheckpoint capturePendingCheckpoint() const;
     // False with the reason when the checkpoint is malformed; the pending

@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import sim36env  # noqa: E402
-from tn5250drive import Session  # noqa: E402
+from tn5250drive import PrinterClient, Session  # noqa: E402
 
 
 def main():
@@ -49,6 +49,7 @@ def main():
                 changed.wait(min(left, 0.25))
 
     sessions = {}
+    printer_client = None
     try:
         command("set machine ipl-type unattend")
         trace_spec = os.environ.get("S36_LIST_TRACE_SPEC", "")
@@ -62,8 +63,39 @@ def main():
             for station in range(1, 7):
                 command("set station 0.%d listen 127.0.0.1:%d" %
                         (station, port_base + station))
+        # A TN5250 printer client can be attached before the IPL, the way
+        # lp5250d is left running while the system is powered on.  The IPL's
+        # Read Current Configuration must then report it like any other
+        # printer that is present at IPL.  With S36_LIST_PRINTER_CLIENT_AT=
+        # paused the machine is IPLed paused, before instruction 1, and the
+        # client attaches then: after the IPL has walked the work-station
+        # list but before SSP reads the configuration.
+        printer_station = os.environ.get("S36_LIST_PRINTER_CLIENT", "")
+        paused = os.environ.get("S36_LIST_PRINTER_CLIENT_AT", "before-ipl") == "paused"
+
+        def attach_printer():
+            port = port_base + int(printer_station.split(".")[1])
+            client = PrinterClient(port, name="printer " + printer_station).connect(timeout=25)
+            # The startup response (RFC 2877 section 9) is sent the moment
+            # negotiation completes, so its arrival means the printer is in
+            # session.
+            deadline = time.time() + 25
+            while not client.records:
+                if time.time() >= deadline:
+                    raise TimeoutError("printer client on port %d got no startup response" % port)
+                time.sleep(0.05)
+            return client
+
+        if printer_station and not paused:
+            printer_client = attach_printer()
         mark = len(transcript)
-        command("ipl")
+        if printer_station and paused:
+            command("ipl pause")
+            wait_monitor("IPL paused before instruction 1", after=mark)
+            printer_client = attach_printer()
+            command("start")
+        else:
+            command("ipl")
         command("wait idle 90")
         wait_monitor("wait: guest is idle after", after=mark)
 
@@ -278,6 +310,8 @@ def main():
                         (session.screen.render(fields=True), text[-12000:]))
                 if expected_monitor in text:
                     break
+                if printer_client is not None and printer_client.print_data():
+                    break
                 time.sleep(0.05)
             else:
                 command("stations")
@@ -345,6 +379,12 @@ def main():
                     # the emulator's end-of-job (a Clear) is optional here.
                     text_ended = at >= 0 and ("printer " + printer_drain + ": [end of job]" in printed[at:] or
                                               "printer " + printer_drain + ": [page break]" in printed[at:])
+                    if printer_client is not None:
+                        # A network printer's output is on the client: the
+                        # report text, then SCS Form Feed (0C) closing it.
+                        data = printer_client.print_data()
+                        at = data.find(expected_text.encode("cp037"))
+                        text_ended = at >= 0 and b"\x0c" in data[at:]
                 if match is not None:
                     records, output_bytes, jobs = map(int, match.groups())
                     if records > 1 and output_bytes > 3 and jobs > 0 and text_ended:
@@ -464,6 +504,8 @@ def main():
     finally:
         for session in sessions.values():
             session.close()
+        if printer_client is not None:
+            printer_client.close()
         if proc.poll() is None:
             command("quit")
             try:

@@ -477,15 +477,20 @@ class Parser(object):
                     lines = direction & 0x1f
                     if not direction & 0x80:
                         lines = -lines
-                    if lines:
-                        # lib5250 dbuffer.c:869..903 uses zero-based row
-                        # indices and deliberately leaves the exposed rows for
-                        # the following WTD to fill.
-                        rows = range(top, bottom + 1) if lines < 0 \
-                            else range(bottom, top - 1, -1)
+                    # 5494 Functions Reference SC30-3533 section 15.25: top
+                    # and bottom are LINE NUMBERS (1-based); a top of zero,
+                    # a bottom past the last line, top >= bottom or a count
+                    # above bottom - top is a parameter error and changes
+                    # nothing.  (lib5250's dbuffer.c reads them as 0-based
+                    # row indexes, one line off.)  Vacated lines are left
+                    # for the following WTD to fill.
+                    if lines and 0 < top < bottom <= ROWS and abs(lines) <= bottom - top:
+                        first, last = top - 1, bottom - 1
+                        rows = range(first, last + 1) if lines < 0 \
+                            else range(last, first - 1, -1)
                         for row in rows:
                             target = row + lines
-                            if top <= target <= bottom and 0 <= row < ROWS:
+                            if first <= target <= last:
                                 src = row * COLS
                                 dst = target * COLS
                                 s.buf[dst:dst + COLS] = s.buf[src:src + COLS]
@@ -1148,6 +1153,131 @@ tn5250drive script commands (one per line; # starts a comment):
   fields                     print the derived field table
   sleep <seconds>
 """
+
+
+class PrinterClient(object):
+    """A negotiated RFC 2877 5250 printer session that records what it prints.
+
+    It agrees to RFC 1205 section 2's options, announces IBM-3812-1 both as
+    TERMINAL-TYPE and as NEW-ENVIRON VAR TERM (as tn5250's lp5250d does), and
+    keeps every logical record the server sends.  It answers nothing: the
+    emulator does not wait for RFC 2877 section 10.2 print-complete records.
+    """
+
+    def __init__(self, port, host="127.0.0.1", name=None, device_type="IBM-3812-1"):
+        self.port, self.host = port, host
+        self.name = name or ("printer%d" % port)
+        self.device_type = device_type
+        self.sock = None
+        self.records = []
+        self.lock = threading.Lock()
+        self.negotiated = threading.Event()
+        self._stop = False
+        self._reader = None
+
+    def connect(self, timeout=20.0):
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self.sock = socket.create_connection((self.host, self.port), 1.0)
+                break
+            except (ConnectionRefusedError, socket.timeout, OSError):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("%s: no listener on %s:%d" % (self.name, self.host, self.port))
+                time.sleep(0.1)
+        self.sock.settimeout(0.2)
+        self._reader = threading.Thread(target=self._run, daemon=True)
+        self._reader.start()
+        return self
+
+    def close(self):
+        self._stop = True
+        if self._reader:
+            self._reader.join(timeout=2)
+        try:
+            if self.sock:
+                self.sock.close()
+        except OSError:
+            pass
+
+    def _run(self):
+        buf, state, sub, verb = bytearray(), "data", bytearray(), 0
+        while not self._stop:
+            try:
+                chunk = self.sock.recv(8192)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if not chunk:
+                return
+            for c in chunk:
+                if state == "data":
+                    if c == IAC:
+                        state = "iac"
+                    else:
+                        buf.append(c)
+                elif state == "iac":
+                    if c == IAC:
+                        buf.append(c)
+                        state = "data"
+                    elif c in (WILL, WONT, DO, DONT):
+                        verb, state = c, "verb"
+                    elif c == SB:
+                        sub, state = bytearray(), "sub"
+                    elif c == EOR:
+                        with self.lock:
+                            self.records.append(bytes(buf))
+                        buf, state = bytearray(), "data"
+                    else:
+                        state = "data"
+                elif state == "verb":
+                    if verb == DO:
+                        ok = c in (OPT_NEWENV, OPT_TTYPE, OPT_BINARY, OPT_EOR)
+                        self.sock.sendall(bytes([IAC, WILL if ok else WONT, c]))
+                    elif verb == WILL:
+                        ok = c in (OPT_BINARY, OPT_EOR)
+                        self.sock.sendall(bytes([IAC, DO if ok else DONT, c]))
+                    state = "data"
+                elif state == "sub":
+                    if c == IAC:
+                        state = "subiac"
+                    else:
+                        sub.append(c)
+                elif state == "subiac":
+                    if c == IAC:
+                        sub.append(c)
+                        state = "sub"
+                    elif c == SE:
+                        term = self.device_type.encode("ascii")
+                        if len(sub) >= 2 and sub[0] == OPT_TTYPE and sub[1] == 1:
+                            self.sock.sendall(bytes([IAC, SB, OPT_TTYPE, 0]) + term + bytes([IAC, SE]))
+                            self.negotiated.set()
+                        elif len(sub) >= 2 and sub[0] == OPT_NEWENV and sub[1] == 1:
+                            self.sock.sendall(bytes([IAC, SB, OPT_NEWENV, 0, 0]) + b"TERM" + bytes([1]) + term +
+                                              bytes([IAC, SE]))
+                        state = "data"
+                    else:
+                        state = "sub"
+
+    def print_data(self):
+        """The print data of every RFC 2877 section 10 print record so far.
+
+        A print record's variable header starts at byte 6 and is record[6]
+        bytes long, so its data starts at 6 + record[6].  Only records whose
+        byte 9 is opcode 01 (Print) count; the section 9 startup response
+        carries 00 there and is skipped.
+        """
+        out = bytearray()
+        with self.lock:
+            records = list(self.records)
+        for r in records:
+            if len(r) >= 10 and r[2:4] == b"\x12\xa0" and r[9] == 0x01:
+                out += r[6 + r[6]:]
+        return bytes(out)
+
+    def printed_text(self):
+        return to_ascii(self.print_data())
 
 
 def run_script(lines, sessions=None, out=sys.stdout):

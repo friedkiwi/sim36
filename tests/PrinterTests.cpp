@@ -8,12 +8,18 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
 #include "Devices/VirtualPrinter.h"
 #include "Devices/WorkStationIob.h"
 #include "Host/PrinterPdf.h"
 #include "Host/StationBackend.h"
+#include "Host/Telnet5250Session.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Storage/DiskBackend.h"
 
@@ -283,3 +289,68 @@ TEST_CASE("printer: a directory output prints with no client attached")
     CHECK(slurp(output / "job-000001.txt") == "AB\n");
     fs::remove_all(output);
 }
+
+#ifndef _WIN32
+
+TEST_CASE("printer: a TN5250 client that arrives after the IPL station walk is in Read Current Configuration")
+{
+    PrinterVolume volume;
+    machine::MachineState state(64 * 1024);
+    monitor::Tracer trace;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
+    devices::DeviceSet devices(state, disk, trace);
+
+    auto* backend = new PrinterBackend("127.0.0.1", 0, "0.4", &trace, [] {});
+    configuration::StationConfig config;
+    config.address = 4;
+    config.role = "printer";
+    config.deviceCode = "PB";
+    devices::VirtualPrinter printer(config, *backend, trace);
+    devices.addPrinter(printer);
+
+    // The IPL walks the station list with no printer client in session.
+    devices.activateIplWorkStations();
+    devices::WorkStationSlot* slot = devices.workStations().find(0x04);
+    REQUIRE(slot != nullptr);
+    CHECK_FALSE(slot->nativeActive());
+
+    // Then the client connects, before SSP reads the configuration (an
+    // `ipl pause` followed by lp5250d, or a client still negotiating when
+    // the walk ran).
+    int fds[2];
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    auto session = std::make_shared<host::Telnet5250Session>(
+        fds[0], "test peer", "test printer", host::StationKind::Printer, &trace,
+        [](const host::WorkstationRecord&) {}, [] {}, [](const std::string&, host::StationKind) {});
+    session->start();
+    REQUIRE(backend->adoptSession(session));
+    REQUIRE(backend->attached());
+
+    // Command 82 (SVC 43) into a buffer with room for four records.
+    constexpr int iob = 0x3000, tub = 0x1000, buffer = 0x2000, requestBlock = 0x3800;
+    constexpr int length = 4 * devices::WorkStationSlot::kConfigurationRecordBytes + 1;
+    state.writeHalf(tub, devices::WorkStationIob::kUnitBlockEyecatcher);
+    state.writeByte(iob + devices::WorkStationIob::kOffClass, devices::WorkStationIob::kClassWorkStation);
+    state.writeByte(iob + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdReadCurrentConfiguration);
+    state.writeAddr24(iob + devices::WorkStationIob::kOffDataBuffer, buffer);
+    state.writeHalf(iob + devices::WorkStationIob::kOffLength, length);
+    state.writeAddr24(iob + devices::WorkStationIob::kOffUnitBlock, tub);
+    processors::controlstorage::RequestBlock::writeXr1(state, requestBlock, iob);
+    processors::controlstorage::SvcRequest request;
+    request.r = 0x43;
+    request.requestBlock = requestBlock;
+    REQUIRE(devices.deviceSvc(request));
+
+    // The printer's record, then the terminator.
+    CHECK(state.readByte(buffer + 0) == 0x04);
+    CHECK(state.readByte(buffer + devices::WorkStationSlot::kRecordDeviceClass) ==
+          devices::WorkStationSlot::kDeviceClassPrinter);
+    CHECK(state.readByte(buffer + devices::WorkStationSlot::kConfigurationRecordBytes) == 0xFF);
+    CHECK(slot->nativeActive());
+
+    session->dispose();
+    session->waitForReader();
+    ::close(fds[1]);
+}
+
+#endif
