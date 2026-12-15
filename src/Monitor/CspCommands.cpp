@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/MapParameterList.h"
@@ -35,18 +36,6 @@ using processors::controlstorage::TransientArea;
 
 namespace {
 
-int parseHex32(const std::string& s)
-{
-    std::string h = s;
-    if (h.size() >= 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h = h.substr(2);
-    if (h.empty()) throw MonitorError("Could not find any recognizable digits.");
-    for (char c : h)
-        if (!std::isxdigit(static_cast<unsigned char>(c))) throw MonitorError("Could not find any recognizable digits.");
-    if (h.size() > 8) throw MonitorError("Value was either too large or too small for an Int32.");
-    unsigned long v = std::strtoul(h.c_str(), nullptr, 16);
-    if (v > 0x7FFFFFFFUL) throw MonitorError("Value was either too large or too small for an Int32.");
-    return static_cast<int>(v);
-}
 
 bool memberNameMatches(const std::string& member, const std::string& wanted)
 {
@@ -137,10 +126,10 @@ void MonitorCli::whereIs(const std::vector<std::string>& a)
     int task = csp.currentTaskBlock();
     int iar = m_.state.msp.iar;
     if (a.size() == 2) {
-        iar = parseHex32(a[1]);
+        iar = hexArgument(a[1], "IAR", 0xFFFF);
     } else if (a.size() >= 3) {
-        task = parseHex32(a[1]);
-        iar = parseHex32(a[2]);
+        task = hexArgument(a[1], "task block address");
+        iar = hexArgument(a[2], "IAR", 0xFFFF);
     }
     std::string where = csp.describeActiveMember(task, iar);
     if (where.empty())
@@ -172,7 +161,7 @@ void MonitorCli::taskList(const std::vector<std::string>& a)
             taskDetail(current, current);
             return;
         }
-        int want = parseHex32(a[1]);
+        int want = hexArgument(a[1], "task id or address");
         int tb = 0;
         for (int t : tasks)
             if (t == want || m_.state.readHalf(t + TaskBlock::kOffTaskId) == want) {
@@ -260,7 +249,7 @@ void MonitorCli::mapState(const std::vector<std::string>& a)
     auto& st = m_.state;
     int current = csp.currentTaskBlock();
     int want = -1;
-    if (a.size() == 2 && !equalsIgnoreCase(a[1], "current")) want = parseHex32(a[1]);
+    if (a.size() == 2 && !equalsIgnoreCase(a[1], "current")) want = hexArgument(a[1], "task id or address");
 
     int tb = 0;
     std::set<int> seen;
@@ -343,7 +332,7 @@ void MonitorCli::systemQueueSpaceState(const std::vector<std::string>& a)
 
     bool all = a.size() == 2 && equalsIgnoreCase(a[1], "all");
     int address = -1;
-    if (a.size() == 2 && !all) address = parseHex32(a[1]);
+    if (a.size() == 2 && !all) address = hexArgument(a[1], "heap address");
     if (!all && address < 0) return;
 
     for (const auto& e : allocated) {
@@ -532,7 +521,7 @@ void MonitorCli::systemMeasurement(const std::vector<std::string>& a)
             fmt::print("usage: smf status [task-id-or-address-hex]\n");
             return;
         }
-        printSystemMeasurementStatus(a.size() == 3 ? parseHex32(a[2]) : -1);
+        printSystemMeasurementStatus(a.size() == 3 ? hexArgument(a[2], "task id or address") : -1);
         return;
     } else if (verb == "size1") {
         action = 1;
@@ -621,7 +610,7 @@ void MonitorCli::allocationChain(const std::vector<std::string>& a)
         return;
     }
     auto& st = m_.state;
-    int want = parseHex32(a[1]);
+    int want = hexArgument(a[1], "task id or address");
     int tb = 0;
     std::set<int> seenTasks;
     int at = st.readAddr24(GuestLowStorage::queueHeader(39));
@@ -700,8 +689,8 @@ void MonitorCli::breakMember(const std::vector<std::string>& a)
         return;
     }
     std::string memberName = a[memberArg];
-    int offset = parseHex32(a[offsetArg]);
-    if (offset < 0 || offset > 0xFFFF) {
+    int offset = hexArgument(a[offsetArg], "member offset");
+    if (offset > 0xFFFF) {
         fmt::print("breakm: offset must be 0000-FFFF\n");
         return;
     }
@@ -782,8 +771,7 @@ void MonitorCli::transferById(const std::vector<std::string>& a)
         fmt::print("xferid <hex-id>\n");
         return;
     }
-    int id = parseHex32(a[1]);
-    if (id < 0 || id > 0xFF) throw MonitorError("Value was either too large or too small for an unsigned byte.");
+    int id = hexArgument(a[1], "transfer id", 0xFF);
     auto& csp = m_.nativeControlStorage();
     if (csp.currentRequestBlock() == 0) {
         fmt::print("no current request block - `boot` the machine first\n");
