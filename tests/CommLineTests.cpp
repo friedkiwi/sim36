@@ -3,6 +3,7 @@
 // trace.  Every expected byte below is the field model's own (see
 // GuestLowStorage::commLineRecord), not a copy of any volume.
 #include <doctest/doctest.h>
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -29,17 +30,21 @@ using processors::controlstorage::GuestLowStorage;
 
 namespace {
 
+// A zeroed volume in the test's working directory (the build tree), not in
+// a shared temporary directory.
 struct BlankVolume {
     std::filesystem::path path;
 
     explicit BlankVolume(int sectors)
+        : path(std::filesystem::current_path() /
+               fmt::format("sim36-comm-{}.img", reinterpret_cast<std::uintptr_t>(this)))
     {
-        path = std::filesystem::temp_directory_path() /
-               ("sim36-comm-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(static_cast<std::size_t>(sectors) * storage::DiskBackend::kSectorBytes, 0);
-        std::ofstream out(path, std::ios::binary);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
+    BlankVolume(const BlankVolume&) = delete;
+    BlankVolume& operator=(const BlankVolume&) = delete;
     ~BlankVolume() { std::filesystem::remove(path); }
 };
 

@@ -881,6 +881,32 @@ std::string DeviceSet::describeCommunicationsIob(machine::MachineState& m, int i
                        kShown - 1, bytes);
 }
 
+// The SVC 44 block's data area, for the trace: a PL's at +25 (protocols 0
+// and 3, c183df58), an IS's buffer at +13 for its +16 length.
+void DeviceSet::traceCommunicationsData(int iob)
+{
+    const uint16_t eye = m_.readHalf(iob);
+    int field = 0;
+    int length = 0;
+    if (eye == kEyeLineOpen) {
+        field = m_.readAddr24(iob + 25);
+        length = 64;
+    } else if (eye == kEyeSdlcRequest) {
+        field = m_.readAddr24(iob + 13);
+        length = std::min<int>(m_.readHalf(iob + 16), 256);
+    }
+    if (field == 0 || length <= 0) return;
+    if (int data = 0; resolveBuffer(field, data)) {
+        std::string bytes;
+        for (int i = 0; i < length; i++) {
+            if (i != 0) bytes += (i % 16 == 0) ? " | " : " ";
+            bytes += fmt::format("{:02X}", m_.readByte(data + i));
+        }
+        trace_.diskIo("SVC 44   {} data {:06X} (real {:06X}), {} byte(s): {}", eye == kEyeLineOpen ? "PL" : "IS", field,
+                      data, length, bytes);
+    }
+}
+
 // SVC 44, Data Communications IOCH (SA21-9436 3-138): a delayed,
 // privileged device call whose IOB names a communications line.  The lines
 // themselves are configuration (the power-on UDT's 2609 records); the line
@@ -905,22 +931,8 @@ bool DeviceSet::declineCommunications(int iob, const processors::controlstorage:
     trace_.diskIo("SVC 44 iob={:06X} Q={:02X} from {} IAR {:04X}: {}", iob, req.q,
                   req.sourceMember.empty() ? std::string("(unresolved member)") : req.sourceMember, req.sourceIar,
                   describeCommunicationsIob(m_, iob));
-    // The block's data area as well: a PL's at +25 (protocols 0 and 3,
-    // c183df58), an IS's buffer at +13 for its +16 length.
+    traceCommunicationsData(iob);
     const uint16_t eye = m_.readHalf(iob);
-    int field = 0, length = 0;
-    if (eye == kEyeLineOpen) { field = m_.readAddr24(iob + 25); length = 64; }
-    if (eye == kEyeSdlcRequest) { field = m_.readAddr24(iob + 13); length = std::min<int>(m_.readHalf(iob + 16), 256); }
-    int data = 0;
-    if (field != 0 && length > 0 && resolveBuffer(field, data)) {
-        std::string bytes;
-        for (int i = 0; i < length; i++) {
-            if (i != 0) bytes += (i % 16 == 0) ? " | " : " ";
-            bytes += fmt::format("{:02X}", m_.readByte(data + i));
-        }
-        trace_.diskIo("SVC 44   {} data {:06X} (real {:06X}), {} byte(s): {}", eye == kEyeLineOpen ? "PL" : "IS", field,
-                      data, length, bytes);
-    }
 
     unmodelledRequests_++;
     const char* answer = nullptr;

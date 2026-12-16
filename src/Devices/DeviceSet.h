@@ -122,6 +122,7 @@ public:
     // the A/36 SLIC's (nusvc c18e3680 and the NuComm*IoAction classes it
     // builds); see describeCommunicationsIob().
     static std::string describeCommunicationsIob(machine::MachineState& m, int iob);
+    void traceCommunicationsData(int iob);
     // The SVC 44 blocks' eyecatchers and the result fields the decline
     // writes (svc44 contract: nusvc c18e419c, scheduleRequest c183d3a4).
     static constexpr uint16_t kEyeSdlcRequest = 0xC9E2;   // "IS"
