@@ -26,6 +26,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/SimulatorSession.h"
+#include "Monitor/Tracer.h"
 
 using namespace sim36;
 using devices::CommLinkEvent;
@@ -867,6 +868,46 @@ TEST_CASE("snusnu link: the network thread hands events to the emulator through 
     std::lock_guard<std::mutex> lock(logGate);
     CHECK_FALSE(logs.empty());
     for (const std::string& l : logs) CHECK(l.find(kToken) == std::string::npos);
+}
+
+TEST_CASE("snusnu link: the trace shows state and frames, never the credential")
+{
+    std::FILE* out = std::tmpfile();
+    REQUIRE(out != nullptr);
+    monitor::Tracer trace;
+    trace.to(out);
+    trace.flags = monitor::parseTraceFlags("snusnu-frames");
+    ScriptedServer server;
+    host::WebSocketTransport::Result refused;
+    refused.failure = host::WebSocketTransport::Failure::Rejected;
+    refused.httpStatus = 401;
+    refused.message = std::string("HTTP 401 for Authorization: Bearer ") + kToken;
+    server.connectResults.push_back(refused);
+    host::SnusnuLink link(scriptedSettings(server));
+    link.setLogSink([&trace](const std::string& l) { trace.snusnu("{}", l); });
+    link.setFrameSink([&trace](const std::string& l) { trace.snusnuFrame("{}", l); });
+    link.enable();
+    REQUIRE(waitEvent(link, CommLinkEventKind::PermanentError));
+    REQUIRE(server.waitFor([&] { return server.connects >= 2; }));
+    server.push(welcome());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    link.terminate();
+
+    std::fflush(out);
+    std::rewind(out);
+    std::string text;
+    char buffer[4096];
+    std::size_t n;
+    while ((n = std::fread(buffer, 1, sizeof buffer, out)) > 0) text.append(buffer, n);
+    std::fclose(out);
+    CHECK(text.find("snusnu line1 snusnu: ") != std::string::npos);
+    CHECK(text.find("snusnuf line1 snusnu: <- welcome, ") != std::string::npos);
+    CHECK(text.find("welcome: router") != std::string::npos);
+    CHECK(text.find("[redacted]") != std::string::npos);
+    CHECK(text.find(kToken) == std::string::npos);
+    CHECK(text.find("Bearer qa") == std::string::npos);
+    CHECK(host::snusnuEnvelopeName(std::string("\x52\x00", 2)) == "circuit_event");
+    CHECK(host::snusnuEnvelopeName(std::string()) == "envelope");
 }
 
 TEST_CASE("snusnu link: refusals are permanent errors; a bad configuration is not retried")

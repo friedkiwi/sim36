@@ -1,6 +1,7 @@
 #include "Host/SnusnuLink.h"
 
 #include <cctype>
+#include <iterator>
 #include <cstdlib>
 #include <fstream>
 #include <random>
@@ -126,6 +127,29 @@ bool readCredential(const std::string& source, std::string& token, std::string& 
     return true;
 }
 
+std::string snusnuEnvelopeName(const std::string& message)
+{
+    static const char* const kBodies[] = {
+        nullptr, "welcome", "publish_routes", "origin_routes", "origin_withdraw", "open_request", "incoming_open",
+        "open_decision", "open_result", "open_ready", "circuit_event", "circuit_credit", "circuit_close",
+        "circuit_reset", "identity_update", "managed_cp_bindings", "node_probe", "node_probe_result",
+        "registered_lus"};
+    // The oneof is the envelope's only content: its tag is the first varint.
+    uint64_t tag = 0;
+    int shift = 0;
+    for (std::size_t i = 0; i < message.size() && i < 10; i++) {
+        const auto b = static_cast<unsigned char>(message[i]);
+        tag |= static_cast<uint64_t>(b & 0x7F) << shift;
+        shift += 7;
+        if ((b & 0x80) == 0) {
+            const uint64_t field = tag >> 3;
+            if (field >= 1 && field < std::size(kBodies)) return kBodies[field];
+            return fmt::format("field {}", field);
+        }
+    }
+    return "envelope";
+}
+
 std::string redactSecret(std::string text, const std::string& secret)
 {
     if (secret.empty()) return text;
@@ -192,6 +216,24 @@ void SnusnuLink::setLogSink(std::function<void(const std::string&)> sink)
 {
     std::lock_guard<std::mutex> lock(gate_);
     logSink_ = std::move(sink);
+}
+
+void SnusnuLink::setFrameSink(std::function<void(const std::string&)> sink)
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    frameSink_ = std::move(sink);
+}
+
+void SnusnuLink::frame(bool outbound, const std::string& message)
+{
+    std::function<void(const std::string&)> sink;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        sink = frameSink_;
+    }
+    if (sink)
+        sink(fmt::format("{}: {} {}, {} byte(s)", settings_.name, outbound ? "->" : "<-", snusnuEnvelopeName(message),
+                         message.size()));
 }
 
 std::vector<std::string> SnusnuLink::recentLog() const
@@ -503,6 +545,7 @@ void SnusnuLink::runConnected(WebSocketTransport& socket, const std::string&)
         std::string message;
         const WebSocketTransport::Receive got = socket.receive(message, std::chrono::milliseconds(20));
         if (got == WebSocketTransport::Receive::Message) {
+            frame(false, message);
             protocol.onMessage(message, Clock::now());
         } else if (got == WebSocketTransport::Receive::Closed || got == WebSocketTransport::Receive::Error) {
             why = socket.lastError();
@@ -562,6 +605,7 @@ void SnusnuLink::pump(SnusnuProtocol& protocol, WebSocketTransport* socket, Cloc
     }
     if (socket != nullptr) {
         for (const std::string& m : protocol.takeOutbound()) {
+            frame(true, m);
             if (!socket->sendBinary(m)) {
                 log("send failed: " + socket->lastError());
                 break;

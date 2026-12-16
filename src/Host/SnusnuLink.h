@@ -69,6 +69,9 @@ SnusnuLinkSettings snusnuSettingsFor(const configuration::CommLineConfig& line, 
 std::string validateSnusnuUrl(const std::string& url);
 // Reads "env:NAME" or "file:PATH".  False and a message on failure.
 bool readCredential(const std::string& source, std::string& token, std::string& error);
+// The WsEnvelope body a serialized message carries ("circuit_event"), from
+// its first field number; "envelope" when it cannot be read.
+std::string snusnuEnvelopeName(const std::string& message);
 // Replaces every occurrence of `secret` in `text`.
 std::string redactSecret(std::string text, const std::string& secret);
 
@@ -93,6 +96,9 @@ public:
 
     // Called on the network thread for every log line (already scrubbed).
     void setLogSink(std::function<void(const std::string&)> sink);
+    // Called on the network thread for every WebSocket message, sent (->) or
+    // received (<-), by envelope type and size.  Never the payload.
+    void setFrameSink(std::function<void(const std::string&)> sink);
     // The most recent log lines, oldest first.
     std::vector<std::string> recentLog() const;
     // Router UUID, NETID and epoch from the current welcome, for `show`.
@@ -115,6 +121,7 @@ private:
     void waitFor(std::chrono::milliseconds delay);
     void pump(SnusnuProtocol& protocol, WebSocketTransport* socket, std::chrono::steady_clock::time_point now);
     void log(const std::string& line);
+    void frame(bool outbound, const std::string& message);
     void queueEvent(devices::CommLinkEventKind kind, const std::string& detail);
     void ring();
     void wake();
@@ -126,6 +133,7 @@ private:
     std::condition_variable wake_;
     std::function<void()> doorbell_;
     std::function<void(const std::string&)> logSink_;
+    std::function<void(const std::string&)> frameSink_;
     std::deque<Command> commands_;
     std::deque<devices::CommLinkEvent> events_;
     std::deque<std::string> recentLog_;
