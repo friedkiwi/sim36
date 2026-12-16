@@ -1186,6 +1186,48 @@ TEST_CASE("transient 0E answers the two #MSTR trace requests and refuses any oth
     CHECK(m.state.readByte(0x2006) == 0x5A);
 }
 
+TEST_CASE("transient 0E request 46 takes nutr1svc's not-available exit when 0A0F has no #SYSTRAC area")
+{
+    BareCsp m;
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    // 0A0F holds the trace control area address (R1 leaves 002011 there).
+    m.state.writeAddr24(0x0A0F, 0x003011);
+
+    // R1 #MSTR+030B's block: request 46, buffer fields at +0B..+15.
+    const uint8_t r1Block[] = {0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                               0x00, 0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x02, 0x00, 0x07, 0xDF};
+    m.state.write(0x2000, r1Block, static_cast<int>(sizeof r1Block));
+    m.state.writeByte(0x2006, 0x5A);
+    m.state.writeByte(0x200E, 0x22);
+    m.state.writeByte(0x2020, 0x02);
+
+    // An empty area: return code 01 at +06, status byte 00 at +0E, and
+    // nothing else in the block changes (+20 stays the caller's).
+    CHECK(m.transient(0x0E));
+    CHECK(m.state.readByte(0x2006) == 0x01);
+    CHECK(m.state.readByte(0x200E) == 0x00);
+    CHECK(m.state.readByte(0x2020) == 0x02);
+    CHECK(m.state.readByte(0x200C) == 0x06);
+    CHECK(m.state.readByte(0x2015) == 0xDF);
+
+    // The eye-catcher alone is not enough: +1A must be nonzero too.
+    const uint8_t systrac[] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3};
+    m.state.write(0x3011, systrac, 8);
+    m.state.writeByte(0x2006, 0x5A);
+    CHECK(m.transient(0x0E));
+    CHECK(m.state.readByte(0x2006) == 0x01);
+
+    // A complete area would start a native trace, which is not modelled.
+    m.state.writeByte(0x3011 + 0x1A, 0x01);
+    m.state.writeByte(0x2006, 0x5A);
+    m.state.writeByte(0x200E, 0x22);
+    CHECK_FALSE(m.transient(0x0E));
+    CHECK(m.csp.lastRefusal().find("request 46 00 with a #SYSTRAC trace control area at 003011") != std::string::npos);
+    CHECK(m.state.readByte(0x2006) == 0x5A);
+    CHECK(m.state.readByte(0x200E) == 0x22);
+}
+
 TEST_CASE("transient 3F takes the no-native-device exit: WR4 = 0000, blocks unchanged")
 {
     BareCsp m;
