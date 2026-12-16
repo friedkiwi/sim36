@@ -1250,10 +1250,10 @@ void As36ControlStorageProcessor::releaseBlockStorage(int block, const std::stri
         trace_.csp("{}: deleted current system-transient owner PB {:04X}; NuEmul+5E8 cleared", call, block);
     }
 
-    auto module = moduleStorage_.find(block);
-    if (module != moduleStorage_.end()) {
-        int at = module->second;
-        moduleStorage_.erase(module);
+    auto owner = moduleStorage_.find(block);
+    if (owner != moduleStorage_.end()) {
+        int at = owner->second;
+        moduleStorage_.erase(owner);
         int bytes = moduleStorageSize_[at];
         moduleStorageSize_.erase(at);
         returnModuleStorage(at, bytes);
@@ -1305,15 +1305,15 @@ std::vector<std::string> As36ControlStorageProcessor::moduleStorageDiagnostics()
                                    range.second, range.second >> machine::MachineState::kPageShift));
     std::vector<std::string> owners;
     std::set<int> ownedAt;
-    for (const auto& module : moduleStorage_) {
+    for (const auto& owned : moduleStorage_) {
         int bytes = 0;
-        auto size = moduleStorageSize_.find(module.second);
+        auto size = moduleStorageSize_.find(owned.second);
         if (size != moduleStorageSize_.end()) bytes = size->second;
-        auto member = memberByProgramBlock_.find(module.first);
+        auto member = memberByProgramBlock_.find(owned.first);
         std::string name = member != memberByProgramBlock_.end() ? member->second.name : "?";
-        owners.push_back(fmt::format("  live {:05X}..{:05X} PB {:04X} {} ({} byte(s))", module.second, module.second + bytes,
-                                     module.first, name, bytes));
-        ownedAt.insert(module.second);
+        owners.push_back(fmt::format("  live {:05X}..{:05X} PB {:04X} {} ({} byte(s))", owned.second, owned.second + bytes,
+                                     owned.first, name, bytes));
+        ownedAt.insert(owned.second);
     }
     for (const auto& workspace : workSpaceStorage_) {
         int bytes = 0;

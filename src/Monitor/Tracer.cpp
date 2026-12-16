@@ -1,5 +1,6 @@
 #include "Monitor/Tracer.h"
 
+#include <iterator>
 #include <stdexcept>
 
 #include "Monitor/CommandRegistry.h"
@@ -82,7 +83,7 @@ std::string traceFlagsToString(uint32_t flags)
     // Decompose from the largest value down, then print in ascending order.
     std::vector<const char*> matched;
     uint32_t remaining = flags;
-    const std::size_t count = sizeof kNames / sizeof kNames[0];
+    const std::size_t count = std::size(kNames);
     // kNames is not strictly sorted by value (All precedes Defer), so sort a
     // copy by value.
     std::vector<Named> sorted(kNames, kNames + count);

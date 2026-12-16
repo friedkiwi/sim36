@@ -49,7 +49,10 @@ status=0
 count=0
 for file in "$here"/test/config-*.sim "$here"/test/refused/*.sim; do
     name=$(basename "$file" .sim)
-    case "$file" in */refused/*) name=refused-$name ;; esac
+    case "$file" in
+        */refused/*) name=refused-$name ;;
+        *) ;;
+    esac
     dir=$(dirname "$file")
     (cd "$dir" && "$SIM36" -c "$here/test/transcript-base.sim" -s "$(basename "$file")" 2>&1; echo "exit=$?") \
         | tr -d '\r' | sed -f "$sedscript" >"$work/$name.txt"

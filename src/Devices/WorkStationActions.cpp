@@ -1,5 +1,7 @@
 #include "Devices/WorkStationActions.h"
 
+#include <iterator>
+
 #include <fmt/format.h>
 
 namespace sim36::devices {
@@ -89,7 +91,7 @@ const WsAction kByActionCode[] = {
     /* 23 */ WsAction::ReturnDeviceToSSP,
 };
 
-constexpr int kActionCodes = static_cast<int>(sizeof(kByActionCode) / sizeof(kByActionCode[0]));
+constexpr int kActionCodes = static_cast<int>(std::size(kByActionCode));
 
 }  // namespace
 

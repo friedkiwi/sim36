@@ -359,7 +359,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     // into a system-queue-space load area is not page aligned and cannot be
     // expressed as a load page.
     bool residentInPlace = (ProgramBlock::attribute(m_, pb) & kAttributeResident) != 0;
-    int module = residentInPlace ? m_.readAddr24(pb + ProgramBlock::kOffSector) : moduleBytes(pb);
+    int moduleAt = residentInPlace ? m_.readAddr24(pb + ProgramBlock::kOffSector) : moduleBytes(pb);
 
     bool asynchronous = (req.q & kAsynchronousBit) != 0;
     int taskBlock = req.taskBlock;
@@ -428,14 +428,14 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     // The PSR is not transferred: the new request block is zero-filled and
     // the callee starts with the field at zero.
 
-    int target = resolveEntryPoint(module, entryPoint);
+    int target = resolveEntryPoint(moduleAt, entryPoint);
 
     // The entry point table is not always consulted: a zero entry point
     // number, or a module header whose +10..11 table offset is zero, enters
     // the module at its own load address.
-    int tableOffset = m_.readHalf(module + kEntryPointTableOffset);
+    int tableOffset = m_.readHalf(moduleAt + kEntryPointTableOffset);
     if (entryPoint == 0 || tableOffset == 0) {
-        target = residentInPlace ? module : ProgramBlock::moduleAddress(m_, pb);
+        target = residentInPlace ? moduleAt : ProgramBlock::moduleAddress(m_, pb);
         trace_.csp("{}: entry point {} with table offset {:04X} - nup2000 skips the lookup and enters the module at its "
                    "load address {:04X} (c18a57c8, c18a57dc)",
                    call, entryPoint, tableOffset, target);
@@ -485,17 +485,17 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     // When the load-member header carries a non-zero MAP-list offset at
     // +12, the list embedded in the module is applied as part of every
     // transfer.
-    int transferMapOffset = m_.readHalf(module + 12);
+    int transferMapOffset = m_.readHalf(moduleAt + 12);
     if (transferMapOffset != 0) {
         SvcRequest transferMap;
         transferMap.r = 0x2F;
         transferMap.q = 0;
         transferMap.requestBlock = rb;
         transferMap.taskBlock = taskBlock;
-        if (!mapParameterListCore(transferMap, rb, pb, module + transferMapOffset, call + " transfer MAP"))
+        if (!mapParameterListCore(transferMap, rb, pb, moduleAt + transferMapOffset, call + " transfer MAP"))
             return refuse("{}: the callee's header MAP list at {:04X}+{:04X} was refused, so nup2000 cannot complete the "
                           "transfer (this is NOT a missing SVC variant - see the reason above)",
-                          call, module, transferMapOffset);
+                          call, moduleAt, transferMapOffset);
     } else if (inheritedMap) {
         // The final register rebuild is conditional on either the copy or
         // the header MAP having changed addressability.
@@ -553,7 +553,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
 
     trace_.csp("{}: transferred to {:04X} - module at {:04X}, program block {:04X}, task block {:04X}{}, request block "
                "{:04X} ({} units), prefix {:02X} ({}), returns to {:04X}",
-               call, target, module, pb, taskBlock, activeDesc, rb, units, prefix, prefix == 0 ? "real" : "translated",
+               call, target, moduleAt, pb, taskBlock, activeDesc, rb, units, prefix, prefix == 0 ? "real" : "translated",
                m_.readAddr24(rb + RequestBlock::kOffPrevious));
 
     // Read-only: record the terminal-unit-block builder's replacement/clone
