@@ -1105,6 +1105,66 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
     for (int i = 0; i < 14; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
 }
 
+TEST_CASE("transient 0A operation 40 formats the time of day by the TRB representation")
+{
+    // 2026-12-16 12:34:56.789: 45 296 789 ms is 5 529 393 (00545F31) timer
+    // units of 8.192 ms, which nutitts turns back into 45 296 (0000B0F0)
+    // whole seconds.
+    machine::GuestClock::Civil when;
+    when.year = 2026;
+    when.month = 12;
+    when.day = 16;
+    when.hour = 12;
+    when.minute = 34;
+    when.second = 56;
+    when.millisecond = 789;
+    const long long local = machine::GuestClock::fromCivil(when);
+    BareCsp m;
+    m.state.clock = machine::GuestClock([] { return 0LL; }, [local] { return local; });
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+
+    auto run = [&m](uint8_t control) {
+        m.state.writeByte(0x2000, control);
+        m.state.writeByte(0x2001, 0xA5);
+        for (int i = 2; i < 14; i++) m.state.writeByte(0x2000 + i, 0xE2);
+        m.state.writeByte(0x200E, 0x5A);
+        return m.transient(0x0A, 0x40);
+    };
+    auto bytes = [&m](int from, int count) {
+        std::vector<uint8_t> out;
+        for (int i = 0; i < count; i++) out.push_back(m.state.readByte(0x2000 + from + i));
+        return out;
+    };
+    const std::vector<uint8_t> date = {0xF1, 0xF2, 0xF1, 0xF6, 0xF2, 0xF6};
+
+    // Representation 2 (#MSRR on R5, CNFIGICF on 7.5): 0000 and the timer
+    // units as a binary fullword.
+    CHECK(run(0x02));
+    CHECK(bytes(0, 2) == std::vector<uint8_t>{0x02, 0xA5});
+    CHECK(bytes(2, 6) == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x54, 0x5F, 0x31});
+    CHECK(bytes(8, 6) == date);
+    CHECK(m.state.readByte(0x200E) == 0x5A);
+
+    // Representation 4: 0000 and whole seconds as a binary fullword.
+    CHECK(run(0x04));
+    CHECK(bytes(2, 6) == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x00, 0xB0, 0xF0});
+    CHECK(bytes(8, 6) == date);
+
+    // Representations 8 and 1 (the control bits above the nibble do not
+    // matter): zoned HHMMSS.
+    for (uint8_t control : {uint8_t{0x08}, uint8_t{0x01}, uint8_t{0x48}}) {
+        CHECK(run(control));
+        CHECK(bytes(2, 6) == std::vector<uint8_t>{0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6});
+        CHECK(bytes(8, 6) == date);
+    }
+
+    // Any other representation is nutittr's nuerr 18: refused, block unchanged.
+    CHECK_FALSE(run(0x03));
+    CHECK(m.csp.lastRefusal().find("representation 3 is nuerr 18") != std::string::npos);
+    CHECK(bytes(2, 12) == std::vector<uint8_t>(12, 0xE2));
+}
+
 TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel returns its remaining time")
 {
     BareCsp m;

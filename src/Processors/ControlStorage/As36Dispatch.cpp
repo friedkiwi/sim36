@@ -1877,10 +1877,7 @@ bool As36ControlStorageProcessor::timeOfDay(SvcRequest& req)
 {
     machine::GuestClock::Civil local = m_.clock.timeOfDay();
     int ms = local.millisecond;
-    double totalMs = ((local.hour * 60.0 + local.minute) * 60.0 + local.second) * 1000.0 + ms;
-    long long units = static_cast<long long>(totalMs / kTimerUnitMilliseconds);
-    if (units >= kTimerUnitsPerDay) units = kTimerUnitsPerDay - 1;
-    int value = static_cast<int>(units);
+    int value = static_cast<int>(timeOfDayTimerUnits(local));
 
     int rb = req.requestBlock;
     m_.writeHalf(rb + RequestBlock::kOffXr1Low, static_cast<uint16_t>(value >> 16));
