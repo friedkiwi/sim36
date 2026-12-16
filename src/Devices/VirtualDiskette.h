@@ -33,16 +33,27 @@ namespace sim36::devices {
 // of them, the VOL1 label and the two HDR1s after it).
 class DisketteIoBlock {
 public:
-    // Only five of these are confirmed (the command, the modifier, the data
-    // address, the autoloader slot and CHRNX) and those are the only five
-    // the model reads.  The rest are a best fit of the field shapes onto the
-    // System/34 layout: the +7 shift is exact from 0x1C upwards and loose
-    // between 0x10 and 0x1B.
+    // Five of these are confirmed by what the guest writes (the command, the
+    // modifier, the data address, the autoloader slot and CHRNX) and those
+    // are the only five the model reads.  The completion fields the device
+    // writes back (iob+10..12, 18, 1C..1F and 20) are the exact set
+    // NuDsktIoAction::nurdback stores.  The rest are a best fit of the field
+    // shapes onto the System/34 layout.
     static constexpr int kOffFlags = 0x07;
     static constexpr int kOffCommand = 0x0A;
     static constexpr int kOffCommandModifier = 0x0B;
     static constexpr int kOffDataBuffer = 0x0D;   // 3 bytes, rightmost at 0x0F
     static constexpr int kOffStatus0 = 0x10;      // 0x10..0x13
+    // The completion address of a CHRNX request: the cylinder, head and
+    // record AFTER the last one processed.  The device writes these three
+    // bytes; nothing reads them on the way in.  NuRdDskt::EatTheAction
+    // (ffffffffc171638c..ffffffffc17165ac) computes them and
+    // NuDsktIoAction::nurdback (ffffffffc186efe0) copies them to iob+10..12.
+    // #CSVJ, the diskette label reader behind TOLIBR, builds its next label
+    // read from iob+12 (`MVC 26(XR1),12(XR1)` after every SVC 41).
+    static constexpr int kOffNextCylinder = 0x10;
+    static constexpr int kOffNextHead = 0x11;
+    static constexpr int kOffNextRecord = 0x12;
     // Number of sectors - 1 for a SEQUENTIAL-SECTOR transfer: two bytes,
     // right-justified, at 0x11..0x12.  IPL phase 1 builds it beside the
     // address, and the value it writes (27 = 28 sectors from sequential
@@ -50,7 +61,13 @@ public:
     static constexpr int kOffSequentialSectorCount = 0x11;
     static constexpr int kOffAutoloaderSlot = 0x14;   // phase 1 writes it before D8
     static constexpr int kOffTaskBlock = 0x15;        // 3 bytes
-    static constexpr int kOffErrorRetryCount = 0x18;
+    // The sides of the medium, as the caller declares them: 00 two-sided,
+    // 80 one-sided.  NuRdDskt reads it (ffffffffc1715920, ffffffffc1716374)
+    // to choose the sectors-per-cylinder arithmetic of a CHRNX address and
+    // never writes it; nurdback copies it back unchanged.
+    static constexpr int kOffSides = 0x18;
+    static constexpr int kSidesTwo = 0x00;
+    static constexpr int kSidesOne = 0x80;
     // The next sequential sector to process, written by the DEVICE and read
     // by the caller: SA21-9243-4 8-11's "the SS of the last sector processed
     // +1".  The reload module's read loop copies 0x1C..0x1D into its request
@@ -60,6 +77,10 @@ public:
     // The sequential sector address the caller supplies, used when modifier
     // bit 2 is clear (no CHRNX at all).  Phase 1's recalibrate seek carries
     // FFFF here, which SA21-9243-4 8-12 names as the recalibrate address.
+    // After a CHRNX request the device overwrites it with the completion
+    // cylinder and head (cylinder in the high byte): SA21-9243-4 8-11's
+    // "final cylinder and head", and the halfword EatTheAction stores at
+    // ffffffffc17164c4 for nurdback to copy here.
     static constexpr int kOffSequentialSector = 0x1E;
     static constexpr int kOffResidualSectorCount = 0x20;
     // Reads 0000 in every observed IOB; role unknown, nothing reads it.
@@ -125,6 +146,21 @@ public:
     static constexpr int kEndOfTrack = 4;
     static constexpr int kUnsupportedControlRecord = 9;
 
+    // What a successful CHRNX request (D0..D7) leaves in the IOB, computed
+    // the way NuRdDskt::EatTheAction does it: the request's first record
+    // becomes a linear index (cylinder 0 is 26 records per side whatever N
+    // says; other cylinders 26 per side for N=0/1 and 8 for N=2/3), the
+    // record count X+1 is added, and the result is turned back into
+    // cylinder, head and record.  When the sides byte is neither 00 nor 80
+    // the driver takes its sequential-sector branch instead and posts the
+    // index + 1 at iob+1C, which `chr` false reports.
+    struct ChrnxCompletion {
+        bool chr = true;
+        int cylinder = 0, head = 0, record = 0;
+        int nextSequential = 0;
+    };
+    static ChrnxCompletion chrnxCompletion(int c, int h, int r, int n, int records, int sides);
+
     // Record length code N -> bytes, or 0 if N is not one.
     static int sectorBytesOf(int n);
     static const char* commandName(int command);
@@ -173,6 +209,7 @@ private:
     bool isRecalibrate(int iob, int command, int modifier);
     bool seek(int iob, int modifier);
     bool transfer(int iob, int command, int modifier, int bufferField, bool writing);
+    void writeBackChrnx(int iob, int c, int h, int r, int n, int records);
     bool select(int iob);
     bool ejectCommand(int iob);
     bool autoloader(int iob, int command);
