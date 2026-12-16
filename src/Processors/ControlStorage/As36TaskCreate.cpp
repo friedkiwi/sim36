@@ -1660,9 +1660,10 @@ bool As36ControlStorageProcessor::timerDateOnly(int block, int requestBlock)
 }
 
 // Operation 20 (c197d7a4..c197da10).  TRB+0's low nibble is the interval's
-// representation for nutirtt (c197e370..e3b4): 2 is +4..+7 in 8.192 ms
-// timer units, 4 is +4..+7 in whole seconds (x 15625 / 128, nutistt);
-// 1 and 8, zoned HHMMSS, are not modelled.  Its high bits choose what
+// representation for nutirtt (c197e340): 2 is +4..+7 in 8.192 ms timer
+// units, 4 is +4..+7 in whole seconds, and 8 and 1 are zoned HHMMSS at
+// +2..+7 (see timerZonedInterval); seconds become units through nutistt
+// (x 15625 / 128, truncated).  Its high bits choose what
 // happens now and at expiry:
 //   80  the request's action control element is kept on queue 29 for the
 //       expiry, and the requesting task is posted 08 at once
@@ -1676,6 +1677,28 @@ bool As36ControlStorageProcessor::timerDateOnly(int block, int requestBlock)
 // subtype-0 arm.  A repeated request for the same task and key replaces
 // the earlier one (nutifind, c197d814), dropping its kept element first
 // (nutipost, c197d860).
+// nutirtt's zoned arm (c197e3bc..e4b4) for representations 8 and 1: the
+// interval is HHMMSS at TRB+2..+7.  Only each digit's low nibble is used
+// (hours x 36000 + x 3600, minutes x 600 + x 60, seconds x 10 + x 1, with
+// no range check), and nutistt turns the seconds into timer units.
+// Representation 8 is relative.  Representation 1 is a time of day: it is
+// set against nutimgr(6), the time of day in units, and a time already
+// past moves on by a whole day (00A0EEBB units) until it is not, so the
+// interval runs to the next occurrence; a time equal to now is zero.
+uint32_t As36ControlStorageProcessor::timerZonedInterval(int block, bool timeOfDay)
+{
+    constexpr uint32_t kDayUnits = 0x00A0EEBB;
+    auto digit = [this, block](int offset) { return static_cast<unsigned long long>(m_.readByte(block + offset) & 0x0F); };
+    const unsigned long long seconds =
+        (digit(2) * 10 + digit(3)) * 3600 + (digit(4) * 10 + digit(5)) * 60 + digit(6) * 10 + digit(7);
+    const uint32_t units = static_cast<uint32_t>((seconds * 15625ULL) / 128ULL);
+    if (!timeOfDay) return units;
+    const uint32_t now = timeOfDayTimerUnits(m_.clock.timeOfDay());
+    uint32_t target = units;
+    while (target < now) target += kDayUnits;
+    return target - now;
+}
+
 bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, int requestBlock)
 {
     constexpr uint8_t kPostElement = 0x80, kWaitForExpiry = 0x40, kNoPost = 0x10;
@@ -1688,9 +1711,9 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
                         (static_cast<uint32_t>(m_.readByte(block + 5)) << 16) |
                         (static_cast<uint32_t>(m_.readByte(block + 6)) << 8) | m_.readByte(block + 7);
 
-    if ((representation != 2 && representation != 4) || interval == 0) {
+    if ((representation != 1 && representation != 2 && representation != 4 && representation != 8) || interval == 0) {
         return refuse("transient 0A (nutix): operation 20 TRB {:06X} shape {:02X} {:02X} interval {:08X} is outside the "
-                      "implemented subset (representation 2 or 4 with a non-zero interval); block unchanged",
+                      "implemented subset (representation 1, 2, 4 or 8 with a non-zero interval); block unchanged",
                       block, control, key, interval);
     }
     if ((control & (kPostElement | kWaitForExpiry | kNoPost)) == 0) {
@@ -1717,6 +1740,8 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
     if (representation == 4) {
         const unsigned long long units = (static_cast<unsigned long long>(interval) * 15625ULL) / 128ULL;
         interval = units >= UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(std::max(1ULL, units));
+    } else if (representation == 8 || representation == 1) {
+        interval = timerZonedInterval(block, representation == 1);
     }
 
     const bool postElement = (control & kPostElement) != 0 && TaskBlock::isTaskBlock(m_, taskBlock);
