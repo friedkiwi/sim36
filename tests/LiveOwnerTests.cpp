@@ -59,6 +59,8 @@ struct OwnerVolume {
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
+    OwnerVolume(const OwnerVolume&) = delete;
+    OwnerVolume& operator=(const OwnerVolume&) = delete;
     ~OwnerVolume() { std::filesystem::remove(path); }
 };
 

@@ -408,6 +408,9 @@ void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
     tape->rewind();
     struct RewindOnExit {
         storage::ITapeBackend* tape;
+        explicit RewindOnExit(storage::ITapeBackend* t) : tape(t) {}
+        RewindOnExit(const RewindOnExit&) = delete;
+        RewindOnExit& operator=(const RewindOnExit&) = delete;
         ~RewindOnExit() { tape->rewind(); }
     } rewindOnExit{tape};
     auto fail = [&](const std::string& reason) -> void {

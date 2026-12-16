@@ -47,6 +47,8 @@ struct Volume {
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(img.data()), static_cast<std::streamsize>(img.size()));
     }
+    Volume(const Volume&) = delete;
+    Volume& operator=(const Volume&) = delete;
     ~Volume() { std::filesystem::remove(path); }
 };
 

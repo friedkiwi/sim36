@@ -60,6 +60,8 @@ struct TapFile
     {
         std::filesystem::remove(path);
     }
+    TapFile(const TapFile&) = delete;
+    TapFile& operator=(const TapFile&) = delete;
     ~TapFile()
     {
         std::error_code ec;

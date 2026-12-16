@@ -200,6 +200,8 @@ struct PrinterVolume
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
+    PrinterVolume(const PrinterVolume&) = delete;
+    PrinterVolume& operator=(const PrinterVolume&) = delete;
     ~PrinterVolume() { std::filesystem::remove(path); }
 };
 

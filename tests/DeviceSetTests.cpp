@@ -30,6 +30,8 @@ struct EmptyVolume
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
 
+    EmptyVolume(const EmptyVolume&) = delete;
+    EmptyVolume& operator=(const EmptyVolume&) = delete;
     ~EmptyVolume() { std::filesystem::remove(path); }
 };
 

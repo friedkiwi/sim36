@@ -25,6 +25,8 @@ struct TempVolume {
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
     }
+    TempVolume(const TempVolume&) = delete;
+    TempVolume& operator=(const TempVolume&) = delete;
     ~TempVolume() { std::filesystem::remove(path); }
 };
 

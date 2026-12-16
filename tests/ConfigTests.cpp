@@ -34,6 +34,8 @@ struct EmptyVolume {
                   static_cast<std::streamsize>(image.size()));
     }
 
+    EmptyVolume(const EmptyVolume&) = delete;
+    EmptyVolume& operator=(const EmptyVolume&) = delete;
     ~EmptyVolume() { std::filesystem::remove(path); }
 };
 
@@ -160,6 +162,8 @@ struct IniFile {
         path = std::filesystem::temp_directory_path() /
                ("sim36-ini-" + std::to_string(reinterpret_cast<std::uintptr_t>(tag)) + ".conf");
     }
+    IniFile(const IniFile&) = delete;
+    IniFile& operator=(const IniFile&) = delete;
     ~IniFile() { std::filesystem::remove(path); }
     // A valid machine with `machine` added to [machine] and `extra` appended.
     EmulatorConfig load(const std::string& machine, const std::string& extra = "")

@@ -318,6 +318,8 @@ struct SnapshotScratch {
         for (int sector = 0; sector < 64; sector++)
             for (int i = 0; i < 256; i++) out.put(static_cast<char>(sector));
     }
+    SnapshotScratch(const SnapshotScratch&) = delete;
+    SnapshotScratch& operator=(const SnapshotScratch&) = delete;
     ~SnapshotScratch()
     {
         std::error_code ec;

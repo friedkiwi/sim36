@@ -46,6 +46,8 @@ struct CspEmptyVolume {
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
 
+    CspEmptyVolume(const CspEmptyVolume&) = delete;
+    CspEmptyVolume& operator=(const CspEmptyVolume&) = delete;
     ~CspEmptyVolume() { std::filesystem::remove(path); }
 };
 
@@ -1204,6 +1206,8 @@ struct TransientPairVolume {
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
 
+    TransientPairVolume(const TransientPairVolume&) = delete;
+    TransientPairVolume& operator=(const TransientPairVolume&) = delete;
     ~TransientPairVolume() { std::filesystem::remove(path); }
 };
 
