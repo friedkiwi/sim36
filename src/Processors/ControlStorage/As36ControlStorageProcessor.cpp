@@ -217,12 +217,13 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
                    kUdtSector, oldId, oldPersonality, emulatorTable ? "refreshed" : "synthesized",
                    rec[11], written, 2 * kUdtPersistedSectors, kUdtSector, kUdtMirrorSector,
                    written == 0 ? " (attachment is read-only)" : "");
-    } else if (!configuredLines.empty()) {
+    } else {
         // A table this emulator did not write is the volume's own hardware
-        // description and is otherwise walked as it stands.  Configured
-        // lines are the one part of it this machine defines, so they replace
-        // the table's communications records, as power-on would rebuild them
-        // from the machine's lines; every other record is kept.
+        // description and is otherwise walked as it stands.  The machine's
+        // lines are the one part of it this machine defines (line 1 unless
+        // configured otherwise, possibly none), so they replace the table's
+        // communications records, as power-on would rebuild them from the
+        // machine's lines; every other record is kept.
         std::vector<int> declared = GuestLowStorage::commLinesDeclared(rec);
         std::sort(declared.begin(), declared.end());
         if (declared != configuredLines) {

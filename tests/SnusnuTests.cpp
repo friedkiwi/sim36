@@ -964,7 +964,9 @@ TEST_CASE("snusnu: set line<n> configures a line and save config keeps the crede
     CHECK_THROWS(session.execute("set line9 snusnu wss://snusnu.example/router/v1/ws"));
     CHECK_THROWS(session.execute("set line1 snusnu ws://snusnu.example/router/v1/ws"));
     CHECK_THROWS(session.execute("set line1 snusnu-colour blue"));
-    CHECK(session.definition().commLines.empty());
+    // Only the default line, with nothing connected.
+    REQUIRE(session.definition().commLines.size() == 1);
+    CHECK_FALSE(session.definition().commLines[0].snusnu);
 
     // Any setting attaches the line, to the public concentrator by default.
     session.execute("set line3 snusnu-token env:SNUSNU_TOKEN");

@@ -646,6 +646,7 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
         c.tape->readOnly = r.boolean();
     }
     int lines = boundedInt(r.i32(), 0, configuration::CommLineConfig::kLastLine, "communications line count");
+    c.commLines.clear();
     for (int i = 0; i < lines; i++) {
         configuration::CommLineConfig l;
         l.line = boundedInt(r.i32(), configuration::CommLineConfig::kFirstLine,

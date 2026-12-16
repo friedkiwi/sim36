@@ -171,6 +171,13 @@ std::string CommLineConfig::describeToken() const
     return "(none)";
 }
 
+std::vector<CommLineConfig> CommLineConfig::defaults()
+{
+    CommLineConfig line;
+    line.line = kDefaultLine;
+    return {line};
+}
+
 CommLineConfig* EmulatorConfig::findCommLine(int line)
 {
     for (CommLineConfig& l : commLines)

@@ -398,8 +398,12 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     CHECK_FALSE(loaded.config.commLines[1].snusnu);
     CHECK(loaded.config.commLines[1].snusnuTokenSource.empty());
 
-    // And a machine without lines stays without them.
+    // The default line is there unless removed, and a machine without lines
+    // stays without them.
     auto plain = overlayConfig(scratch);
+    MachineSnapshot::save(scratch.checkpoint.string(), plain, nullptr, 0);
+    REQUIRE(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.size() == 1);
+    plain.removeCommLine(1);
     MachineSnapshot::save(scratch.checkpoint.string(), plain, nullptr, 0);
     CHECK(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.empty());
 }

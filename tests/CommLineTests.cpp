@@ -252,6 +252,7 @@ TEST_CASE("comm line: power-on persists the configured lines and refreshes its o
     // Next power-on with the line removed: the table is still recognised as
     // the emulator's and rebuilt without it.
     configuration::EmulatorConfig plain;
+    plain.removeCommLine(1);
     machine::MachineState again(1024 * 1024);
     {
         devices::DeviceSet devices(again, disk, trace);
@@ -269,6 +270,11 @@ TEST_CASE("comm line: power-on persists the configured lines and refreshes its o
 TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 {
     configuration::EmulatorConfig c;
+    // Line 1 is there by default.
+    REQUIRE(c.commLines.size() == 1);
+    CHECK(c.commLines[0].line == 1);
+    CHECK_FALSE(c.commLines[0].snusnu);
+    CHECK(c.removeCommLine(1));
     CHECK(c.commLines.empty());
     configuration::CommLineConfig l;
     l.line = 3;
@@ -302,8 +308,14 @@ TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 TEST_CASE("comm line: show devices and save config carry the lines")
 {
     configuration::EmulatorConfig c;
+    // The default line is shown and replayed.
+    CHECK(monitor::ConfigurationRenderer::renderDevices(c).find(
+              "line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 sdlc\n") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none") == std::string::npos);
+    c.removeCommLine(1);
     CHECK(monitor::ConfigurationRenderer::renderDevices(c).find("  (no lines)") != std::string::npos);
-    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line") == std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none\n") != std::string::npos);
 
     configuration::CommLineConfig l;
     l.line = 2;
@@ -311,7 +323,8 @@ TEST_CASE("comm line: show devices and save config carry the lines")
     const std::string devices = monitor::ConfigurationRenderer::renderDevices(c);
     CHECK(devices.find("line2                  sdlc  2609 CMN02 EIA-232/V.24  nothing connected") != std::string::npos);
     CHECK(monitor::ConfigurationRenderer::renderHuman(c, false).find(devices) != std::string::npos);
-    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line2 sdlc\n") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none\nset line2 sdlc\n") !=
+          std::string::npos);
 }
 
 TEST_CASE("comm line: the SVC 44 trace decodes PL and IS blocks")
