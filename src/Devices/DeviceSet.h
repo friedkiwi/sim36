@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -260,6 +261,15 @@ public:
     // (SVC 44 operation 01, a read block handed back).
     bool takeReleaseWithoutCompletion(int iob);
 
+    // NuActiveCtl::wsopend gives a display's output area back to the work
+    // station work space through NuEmul::nuxfreec (c18c59d0), and the
+    // allocator behind that space belongs to the control storage processor,
+    // which installs this.  Arguments: the storage block, the area's virtual
+    // address, its length and the caller's name for the trace.  Without it
+    // the area stays assigned.
+    using WorkSpaceFree = std::function<void(int storageBlock, int area, int length, const char* call)>;
+    void setWorkSpaceFree(WorkSpaceFree free) { workSpaceFree_ = std::move(free); }
+
     long long unmodelledRequests() const { return unmodelledRequests_; }
     long long dataStorageControllerRequests() const { return dataStorageControllerRequests_; }
 
@@ -309,6 +319,7 @@ private:
     void recordUnitBlock(int unitAddress, int unitBlock);
     bool request(int iob, uint8_t r, int cmd, int unitBlock);
     bool beginOutputRequest(int iob, bool withInvite, bool& phaseResult);
+    void releaseWorkSpaceArea(int iob);
     bool invite(int iob);
     bool clear(int iob, WorkStationSlot& slot);
     bool cancelInvite(int iob, WorkStationSlot& slot);
@@ -350,6 +361,7 @@ private:
     // re-enters the output path with class C1, which copies it to the unit
     // block and consumes it.
     SlotMap<int, InputResponseStatus> inputResponseStatus_;
+    WorkSpaceFree workSpaceFree_;
     // A response-side C1 SVC is a wait when the controller has no return
     // control field yet.  It owns the SVC-43 element until a response.
     SlotMap<int, PendingC1Completion> pendingC1Completions_;

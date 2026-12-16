@@ -68,6 +68,11 @@ public:
     // written at IPL; the printer pointer stays zero.
     static constexpr int kSystemConsoleUnitBlockPointer = 0x092A;
     static constexpr int kSystemPrinterUnitBlockPointer = 0x092D;
+    // Guest 0x0915..0x0917: the storage block of the work station work space,
+    // the one the display manager assigns output areas from.  The controller
+    // reads it as NuEmul+920 (the host pointer to 0x0800) +277..279, in
+    // NuActiveCtl::wsfchsba (c18c87d4) and NuEmul::nupdasgl (c18dbccc).
+    static constexpr int kWorkStationWorkSpacePointer = 0x0915;
 
     // 192 bytes, out of the system queue space.
     static constexpr int kSystemUnitBlockBytes = 192;

@@ -238,8 +238,9 @@ public:
     // specifies.
     int allocate(int bytes, bool fewestPages = false);
     // Give a range back, coalescing with its neighbours: "merged to one of
-    // the current free areas (if adjacent)".
-    void free(int at, int bytes);
+    // the current free areas (if adjacent)".  False, with nothing changed,
+    // when any part of the range is outside the space or already free.
+    bool free(int at, int bytes);
     int available() const;
     int capacity() const { return capacity_; }
 

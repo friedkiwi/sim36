@@ -77,7 +77,12 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
         return postNativeSspCall(program, parameterBlock, "communications line open", cf, token);
     };
     devices_.comm.setHost(std::move(host));
+    devices_.setWorkSpaceFree([this](int block, int area, int length, const char* call) {
+        freeWorkSpaceArea(block, area, length, call);
+    });
 }
+
+As36ControlStorageProcessor::~As36ControlStorageProcessor() { devices_.setWorkSpaceFree(nullptr); }
 
 // Record a refusal reason, trace it, and return false, so a refusing step
 // reads as one statement.  Refusals nest, and the inner reason is the one
