@@ -124,6 +124,11 @@ public:
     // part of the image.
     std::vector<uint8_t> screenImage(bool keyboardUnlocked) const;
 
+    // Whether the cell at (row, col) is governed by a nondisplay attribute,
+    // the nearest attribute byte before it on the screen.
+    bool nonDisplayAt(int row, int col) const;
+    static bool isNonDisplayAttribute(uint8_t attribute);
+
     // Place the cursor, as `console put` does before typing.
     void setCursor(int row, int col) { cursorRow_ = row; cursorCol_ = col; }
     // The input field covering a screen position, or nullptr.

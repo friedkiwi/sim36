@@ -523,3 +523,59 @@ TEST_CASE("console display: screenImage reproduces the screen, fields and cursor
     }
     CHECK(copy.buildInput(0xF1) == display.buildInput(0xF1));
 }
+
+TEST_CASE("console display: text under a nondisplay attribute is not shown")
+{
+    // Every attribute byte with bits 5-7 on hides what follows it; none of
+    // the others does.
+    for (uint8_t a = 0x20; a <= 0x3F; a++)
+        CHECK(host::ConsoleDisplay::isNonDisplayAttribute(a) == (a == 0x27 || a == 0x2F || a == 0x37 || a == 0x3F));
+    CHECK_FALSE(host::ConsoleDisplay::isNonDisplayAttribute(0x00));
+    CHECK_FALSE(host::ConsoleDisplay::isNonDisplayAttribute(0x47));
+
+    for (uint8_t hidden : {uint8_t{0x27}, uint8_t{0x2F}, uint8_t{0x37}, uint8_t{0x3F}}) {
+        host::ConsoleDisplay display(100, false);
+        // Row 5: attribute, "SECRET", normal attribute, "SHOWN".  Row 6
+        // carries no attribute of its own, so row 5's last one governs it.
+        std::vector<uint8_t> s = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x05, 0x02, hidden};
+        std::vector<uint8_t> secret = storage::Ebcdic::fromAscii("SECRET");
+        s.insert(s.end(), secret.begin(), secret.end());
+        s.push_back(0x20);
+        std::vector<uint8_t> shown = storage::Ebcdic::fromAscii("SHOWN");
+        s.insert(s.end(), shown.begin(), shown.end());
+        s.insert(s.end(), {0x11, 0x06, 0x02});
+        std::vector<uint8_t> after = storage::Ebcdic::fromAscii("STILL");
+        s.insert(s.end(), after.begin(), after.end());
+        // Row 7: hidden again, then a run on row 8 that inherits it.
+        s.insert(s.end(), {0x11, 0x07, 0x02, hidden, 0x11, 0x08, 0x02});
+        std::vector<uint8_t> pass = storage::Ebcdic::fromAscii("PASSWORD");
+        s.insert(s.end(), pass.begin(), pass.end());
+        display.apply(s);
+
+        const std::vector<std::string>& log = display.log();
+        auto logged = [&](const std::string& line) { return std::find(log.begin(), log.end(), line) != log.end(); };
+        CHECK(logged("PUT 5,3 (nondisplay, 6 byte(s))"));
+        CHECK(logged("PUT 5,10 'SHOWN'"));
+        CHECK(logged("PUT 6,2 'STILL'"));
+        CHECK(logged("PUT 8,2 (nondisplay, 8 byte(s))"));
+        for (const std::string& line : log) {
+            CHECK(line.find("SECRET") == std::string::npos);
+            CHECK(line.find("PASSWORD") == std::string::npos);
+        }
+        CHECK(display.nonDisplayAt(5, 3));
+        CHECK_FALSE(display.nonDisplayAt(5, 10));
+        CHECK(display.nonDisplayAt(8, 2));
+    }
+}
+
+TEST_CASE("console display: an input field with a nondisplay attribute reports it")
+{
+    host::ConsoleDisplay display(0, false);
+    // SF at 8,56: FFW 4000, attribute x'27', length 8.
+    display.apply(std::vector<uint8_t>{0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x08, 0x37, 0x1D, 0x40, 0x00, 0x27,
+                                       0x00, 0x08});
+    host::ConsoleField* f = display.fieldAt(8, 56);
+    REQUIRE(f != nullptr);
+    CHECK(f->nonDisplay());
+    CHECK(display.nonDisplayAt(8, 56));
+}
