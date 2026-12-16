@@ -182,6 +182,7 @@ private:
     bool transientTraceStatus(int xr2);
     bool transientDeviceInquiry(uint8_t inline2, uint8_t inline3, int requestBlock);
     bool registerCptcTimer(int block, int taskBlock, int requestBlock);
+    uint32_t timerZonedInterval(int block, bool timeOfDay);
     bool timerDateOnly(int block, int requestBlock);
     void writeTimerDate(int block, const machine::GuestClock::Civil& now);
     void writeTimerRepresentation(int block, uint8_t representation, uint32_t units);

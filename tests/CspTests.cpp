@@ -1409,13 +1409,13 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     CHECK(timers[0].key == 0x02);
     CHECK(timers[0].originalInterval == 5u * 15625u / 128u);
 
-    // A neighbouring control byte (type 1) is not modelled.
+    // Representation 3 is none of nutirtt's (nuerr 24), so it is refused.
     m.state.msp.xr2 = 0x2100;
-    m.state.writeByte(0x2100, 0x81);
+    m.state.writeByte(0x2100, 0x83);
     m.state.writeByte(0x2101, 0x03);
     m.state.writeByte(0x2107, 0x05);
     CHECK_FALSE(m.transient(0x0A, 0x20));
-    CHECK(m.csp.lastRefusal().find("shape 81 03 interval 00000005 is outside the implemented subset") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("shape 83 03 interval 00000005 is outside the implemented subset") != std::string::npos);
     CHECK(m.csp.nativeTimerState().size() == 1);
 
     // #CPSC's cancel: control 08, the same key, inline 38.
@@ -1457,6 +1457,70 @@ TEST_CASE("a type-4 timer with control 40 waits the caller until its expiry post
     CHECK(expired == 1);
     CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) == 0);
     CHECK(m.csp.nativeTimerState().empty());
+}
+
+TEST_CASE("transient 0A operation 20 takes a zoned HHMMSS interval: 8 relative, 1 the next time of day")
+{
+    long long now = 1000000000LL;
+    machine::GuestClock::Civil when;
+    when.year = 2026;
+    when.month = 12;
+    when.day = 16;
+    when.hour = 12;
+    when.minute = 0;
+    when.second = 0;
+    const long long local = machine::GuestClock::fromCivil(when);
+    BareCsp m;
+    m.state.clock = machine::GuestClock([&now] { return now; }, [local] { return local; });
+    m.state.msp.pactXr2 = 0x00;
+    auto trb = [&m](int at, uint8_t control, uint8_t key, const char* hhmmss) {
+        m.state.writeByte(at, control);
+        m.state.writeByte(at + 1, key);
+        for (int i = 0; i < 6; i++) m.state.writeByte(at + 2 + i, static_cast<uint8_t>(0xF0 | (hhmmss[i] - '0')));
+        m.state.msp.xr2 = static_cast<uint16_t>(at);
+    };
+    auto interval = [&m](uint8_t key) {
+        for (const auto& t : m.csp.nativeTimerState())
+            if (t.key == key) return t.originalInterval;
+        return 0xFFFFFFFFu;
+    };
+
+    // ENABLE's 88 96: sixty seconds, relative, posting.
+    trb(0x2000, 0x88, 0x96, "000060");
+    CHECK(m.transient(0x0A, 0x20));
+    CHECK(interval(0x96) == 60u * 15625u / 128u);
+    // Only each digit's low nibble counts: 01:02:03.
+    trb(0x2100, 0x18, 0x02, "010203");
+    m.state.writeByte(0x2102, 0x30);
+    CHECK(m.transient(0x0A, 0x20));
+    CHECK(interval(0x02) == 3723u * 15625u / 128u);
+
+    // Representation 1 is a time of day.  At 12:00:00, 12:00:30 is thirty
+    // seconds away; 11:59:30 has passed, so it is the next day's, a day
+    // less thirty seconds away, counted in whole units as nutirtt does.
+    const uint32_t noon = 12u * 3600u * 15625u / 128u;
+    trb(0x2200, 0x11, 0x03, "120030");
+    CHECK(m.transient(0x0A, 0x20));
+    CHECK(interval(0x03) == 43230u * 15625u / 128u - noon);
+    trb(0x2300, 0x11, 0x04, "115930");
+    CHECK(m.transient(0x0A, 0x20));
+    CHECK(interval(0x04) == 43170u * 15625u / 128u + 0x00A0EEBBu - noon);
+
+    // Each expires on time: the thirty-second time of day first, then the
+    // sixty-second relative timer, which completes its element.
+    int expired = 0;
+    now += 3661LL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 0);
+    now += 2LL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 1);
+    CHECK(interval(0x03) == 0xFFFFFFFFu);
+    now += 3662LL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 1);
+    CHECK(interval(0x96) == 0xFFFFFFFFu);
+    CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffCompleteQueue) != 0);
 }
 
 TEST_CASE("a control-40 timer in timer units waits the caller until its one-shot expiry posts 04")
