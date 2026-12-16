@@ -1,0 +1,105 @@
+#!/bin/sh
+# ENABLE of an APPC subsystem on the default communications line.
+#
+# Every machine has line 1 with nothing connected.  SSP's ENABLE opens it
+# with an SVC 44 line open (PL), which a real line answers PL+8 = 00 whether
+# or not anything is at the other end; `comm` then shows the line open.
+# With the snusnu QA concentrator running (SNUSNU_DIR names a snusnu checkout
+# and Go is installed), a second run attaches line 1 to it and checks that
+# the link comes up when SSP opens the line.
+#
+# SIM36_COMMS_VOLUME  a System/36 volume whose #CNFGLIB holds an APPC
+#                     subsystem member APPCSUBS on an SDLC line member, as
+#                     CNFIGICF creates them; unset -> the gate is skipped
+# SNUSNU_DIR          snusnu checkout for the QA concentrator (optional)
+# SNUSNU_QA_PORT      its listen port (default 18082)
+#
+# The volume is attached as an overlay, so nothing reaches the image.  The
+# console is driven from the monitor; no 5250 listener is opened.
+set -e
+cd "$(dirname "$0")/.."
+if [ -z "${SIM36_COMMS_VOLUME:-}" ]; then
+  echo "SKIP: no communications volume (set SIM36_COMMS_VOLUME)"
+  exit 77
+fi
+SIM36_VOLUME=$SIM36_COMMS_VOLUME
+. test/gate-common.sh
+
+run_enable() {   # run_enable <extra monitor lines>
+cat > "$TMP/run.sim" <<EOS
+do $ROOT/test/advanced36-nolisten.sim
+set machine ipl-type attend
+attach disk0 $SIM36_VOLUME overlay
+$1
+show devices
+ipl
+wait idle 120
+console clear
+console put 6 56 QSECOFR
+console put 16 56 010196
+console put 17 56 120000
+console send Enter
+wait idle 120
+console send Enter
+wait idle 120
+console clear
+console put 22 3 STATUS COMM
+console send Enter
+wait idle 120
+console show
+trace comm
+console clear
+console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+console send Enter
+wait idle 120
+wait 5
+comm
+quit
+EOS
+"$SIM36" -c "$TMP/run.sim" 2>&1
+}
+
+out=$(run_enable "")
+[ -n "$VERBOSE" ] && echo "$out"
+check "line 1 is there by default            " 'line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected'
+check "STATUS COMM shows line 1             " "console: PUT 1,75 ' 1'"
+check "ENABLE opens line 1 with a PL        " 'PL line open, line +9=1 kind +7=90'
+check "the open is good: PL+8 = 00          " 'complete: PL+8=00, code 0 - line 1 open'
+check "the console says so                  " 'line1: SDLC line opened by the system (2609 CMN01), nothing connected'
+check "comm shows the line open             " 'line1: open,'
+
+# The same ENABLE over the snusnu QA concentrator: the link connects when
+# SSP opens the line.
+snusnu=${SNUSNU_DIR:-$PWD/../snusnu}
+port=${SNUSNU_QA_PORT:-18082}
+if command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ] &&
+   (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
+  (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
+      >"$TMP/qa.log" 2>&1 &
+  qa=$!
+  trap 'kill $qa 2>/dev/null; wait $qa 2>/dev/null; rm -rf "$TMP"' EXIT
+  for _ in $(seq 1 100); do
+    grep -q "QA database" "$TMP/qa.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  umask 077
+  # The published QA fixture token, passed through a file.
+  printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"
+  out=$(run_enable "set line1 snusnu ws://127.0.0.1:$port/router/v1/ws
+set line1 snusnu-token file:$TMP/alice.token
+set line1 snusnu-cp QAALICE.SIM36")
+  [ -n "$VERBOSE" ] && echo "$out"
+  check "the line is carried by snusnu        " 'line1: SDLC line opened by the system (2609 CMN01), carried by line1 snusnu'
+  check "the link comes up                    " 'line1: link up (line1 snusnu)'
+  check "comm shows the link ready             " 'line1 snusnu: ready'
+  if echo "$out" | grep -q "qa-alice-router-token"; then
+    echo "  the token never appears FAIL"; fail=$((fail + 1))
+  else
+    echo "  the token never appears PASS"; pass=$((pass + 1))
+  fi
+else
+  echo "  (no Go or snusnu checkout: the QA concentrator part is skipped)"
+fi
+
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]
