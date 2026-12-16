@@ -406,17 +406,29 @@ TEST_CASE("diskette: the record 3 stamp tells a changed diskette from the same o
     insert(first);
     CHECK(readVol1() == 0x40);
 
-    // Another diskette: 43, and 43 again for every request (a seek too)
-    // until the first one is back; nothing is read meanwhile.
+    // Another diskette: the request that meets the change completes 43 and
+    // reads nothing.  Only that one: SVC 41 requests are not re-checked
+    // (their action's +0xC8 is 0), so the retry runs on the new diskette.
     insert(other);
     drive.state.writeByte(Drive::buffer, 0x77);
     CHECK(readVol1() == 0x43);
     CHECK(drive.state.readByte(Drive::buffer) == 0x77);
-    CHECK(drive.request(DisketteIoBlock::kCommandSeek, 0x64, 5, 0, 1, 0, 0) == 0x43);
-    CHECK(readVol1() == 0x43);
-    insert(first);
+    CHECK(drive.request(DisketteIoBlock::kCommandSeek, 0x64, 5, 0, 1, 0, 0) == 0x40);
     CHECK(readVol1() == 0x40);
     CHECK(drive.state.readByte(Drive::buffer) == 0xE5);
+    // With the state marked changed a further change is not checked.
+    insert(first);
+    CHECK(readVol1() == 0x40);
+    insert(other);
+    CHECK(readVol1() == 0x40);
+
+    // A new record 3 write keeps a new stamp, and the check is back.
+    insert(first);
+    CHECK(writeRecord3(0xB0) == 0x40);
+    insert(other);
+    CHECK(readVol1() == 0x43);
+    CHECK(readVol1() == 0x40);
+    insert(first);
 
     // DF ends the job and forgets the stamp.
     CHECK(drive.request(DisketteIoBlock::kCommandControlStorageDf, 0x40, 0, 0, 0, 0, 0) == 0x40);
