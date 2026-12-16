@@ -1204,7 +1204,7 @@ struct TraceCsp : BareCsp {
 TEST_CASE("transient 0E without a #SYSTRAC area answers 01 and leaves the sector alone")
 {
     TraceCsp m;
-    for (uint8_t flags : {0xA6, 0x66, 0x46}) {
+    for (uint8_t flags : {uint8_t{0xA6}, uint8_t{0x66}, uint8_t{0x46}}) {
         m.request(flags);
         m.state.writeByte(TraceCsp::kBlock + 0x06, 0x5A);
         m.state.writeByte(TraceCsp::kBlock + 0x0E, 0x22);
@@ -1284,7 +1284,7 @@ TEST_CASE("transient 0E refuses the arms it does not model, before changing anyt
 {
     TraceCsp m;
     m.writeArea(sysTracArea());
-    for (uint8_t flags : {0x50, 0x48, 0x81}) {
+    for (uint8_t flags : {uint8_t{0x50}, uint8_t{0x48}, uint8_t{0x81}}) {
         m.request(flags);
         m.state.writeByte(TraceCsp::kBlock + 0x06, 0x5A);
         CHECK_FALSE(m.transient(0x0E));
