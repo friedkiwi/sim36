@@ -1777,8 +1777,7 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
     // nuerdump (c18d8b50) tests tb+32 bit 10 first: a dump request on a task
     // already in abnormal termination is a recursive abend and goes directly
     // to nuerabt code 2D (c18d8b8c).
-    uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus);
-    if ((status & TaskBlock::kStatusAbnormalTermination) != 0)
+    if (uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus); (status & TaskBlock::kStatusAbnormalTermination) != 0)
         return refuse("SVC 22: recursive abnormal termination in task block {:04X} (tb+32={:02X}); nuerdump goes directly to "
                       "nuerabt code 2D at c18d8b8c - NuEmul::abTermSys, system termination: the machine stops",
                       tb, status);
@@ -1836,7 +1835,8 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
 // False when the machine stops, with the reason as the refusal.
 bool As36ControlStorageProcessor::abnormalEnd(int tb, int mic, const char* who, const std::string& cause)
 {
-    constexpr uint16_t kIplTaskId = 0x0009, kSystemTaskId = 0x0019;
+    constexpr uint16_t kIplTaskId = 0x0009;
+    constexpr uint16_t kSystemTaskId = 0x0019;
     const int shown = hexToDecimal(mic);
     if (!TaskBlock::isTaskBlock(m_, tb))
         return refuse("{}: {} with no task block ({:06X}) - nuab reaches nuerabt with MIC {:04X}: system termination, the "
@@ -1880,7 +1880,7 @@ bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* w
     }
 
     // The abending task's live frame is the continuation's context.
-    enterSavedContext(tb, rb, label.c_str());
+    enterSavedContext(tb, rb, label);
     SvcRequest continuation;
     continuation.r = 0x04;
     continuation.q = 0x01;
@@ -1899,7 +1899,7 @@ bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* w
     trace_.csp("{}: nuab internal continuation -> transfer table {:04X} + 5 x 1D = {:04X}; task {:04X}, request block "
                "{:04X} (c18cdc6c..c18cdc88)",
                who, table, entry, tb, rb);
-    bool continued = transferControl(continuation, label.c_str(), entry, 0);
+    bool continued = transferControl(continuation, label, entry, 0);
     if (continued) {
         // The native context assignment succeeded before this transfer on
         // the machine and is recorded in tb+32 bit 01; the per-task
@@ -1921,7 +1921,7 @@ bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* w
 // nuab(current task, 0, code, 0), which takes the general arm with the
 // code as the MIC, and, for any code but 4, unwinds the supervisor call,
 // which therefore never completes.
-bool As36ControlStorageProcessor::supervisorCallError(SvcRequest& req, int code, const char* who)
+bool As36ControlStorageProcessor::supervisorCallError(const SvcRequest& req, int code, const char* who)
 {
     return abnormalEnd(req.taskBlock, code, who, fmt::format("nuersvc code {} (c18d8890)", code));
 }

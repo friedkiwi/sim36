@@ -116,7 +116,7 @@ private:
     bool fastExit(SvcRequest& req);
     bool dumpTask(SvcRequest& req);
     bool enterAbnormalTermination(int tb, const char* who);
-    bool supervisorCallError(SvcRequest& req, int code, const char* who);
+    bool supervisorCallError(const SvcRequest& req, int code, const char* who);
     bool abnormalEnd(int tb, int mic, const char* who, const std::string& cause);
     static int hexToDecimal(int v);
     void traceSvtubCloneGate(int old, int cfg);
