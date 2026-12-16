@@ -83,6 +83,14 @@ release. The virtual control storage processor does not load the microcode.
 That is a separate piece of work, and the model does not change it. Except on
 SSP 5.1, answering `N` to "Load functional microcode?" skips the step.
 
+How the generation ends also depends on the machine, as SSP itself decides.
+As a `5364`, SSP restarts the machine: "IPL initialization in process -
+please standby." As a `5360` or `5362`, or as `advanced36`, it shows "SSP
+generation complete, MSIPL from disk required." and waits for you. SSP keeps
+repainting that panel until you IPL from disk (`set machine ipl-source disk`,
+then `ipl`), as an operator would press Load on the front panel of a real
+system unit.
+
 ## Volumes and the unit definition table
 
 The power-on writes a unit definition table to a blank volume (sectors 26 and
