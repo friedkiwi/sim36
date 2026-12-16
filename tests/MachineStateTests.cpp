@@ -582,3 +582,55 @@ TEST_CASE("snapshot: local printers are saved with their unfinished output and r
     CHECK(second.findPrinter("0.2")->backend().captureHostState().job == partial);
     CHECK(second.findPrinter("0.2")->outputDataBytes() == 5);
 }
+
+TEST_CASE("snapshot: a load keeps the session's listeners, not the saving session's")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    // Saved by a session on the default multiplexer address, with a
+    // display listening on a port of its own.
+    auto saved = overlayConfig(scratch);
+    saved.stationMultiplex = true;
+    saved.multiplexHost = "127.0.0.1";
+    saved.multiplexPort = 2300;
+    sim36::configuration::StationConfig console;
+    console.role = "console";
+    sim36::configuration::StationConfig display;
+    display.address = 1;
+    display.listenPort = 2301;
+    saved.stations = {console, display};
+    {
+        Machine m(saved);
+        MachineSnapshot::save(scratch.checkpoint.string(), saved, &m, 0);
+    }
+    REQUIRE(MachineSnapshot::load(scratch.checkpoint.string()).config.multiplexPort == 2300);
+
+    // Loaded by a session whose operator moved the multiplexer.
+    auto live = overlayConfig(scratch);
+    live.stationMultiplex = true;
+    live.multiplexHost = "127.0.0.1";
+    live.multiplexPort = 25507;
+    display.listenPort = 0;
+    live.stations = {console, display};
+    sim36::monitor::SimulatorSession session(live);
+    REQUIRE(session.multiplexerEndpoint() == "127.0.0.1:25507");
+    session.execute("snapshot load " + scratch.checkpoint.string());
+    CHECK(session.definition().stationMultiplex);
+    CHECK(session.definition().multiplexHost == "127.0.0.1");
+    CHECK(session.definition().multiplexPort == 25507);
+    CHECK(session.multiplexerEndpoint() == "127.0.0.1:25507");
+    REQUIRE(session.definition().stations.size() == 2);
+    CHECK(session.definition().stations[1].listenPort == 0);
+
+    // The helper on its own: a station the live session lacks keeps the
+    // record's address, since nothing else names one for it.
+    auto restored = saved;
+    sim36::configuration::StationConfig extra;
+    extra.address = 2;
+    extra.listenPort = 2302;
+    restored.stations.push_back(extra);
+    MachineSnapshot::keepHostBindings(restored, live);
+    CHECK(restored.multiplexPort == 25507);
+    CHECK(restored.stations[1].listenPort == 0);
+    CHECK(restored.stations[2].listenPort == 2302);
+}

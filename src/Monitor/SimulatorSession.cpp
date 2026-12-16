@@ -948,6 +948,11 @@ std::string SimulatorSession::fileSize(const std::string& path)
     return std::to_string(b) + "B";
 }
 
+std::string SimulatorSession::multiplexerEndpoint() const
+{
+    return multiplexer_ ? multiplexer_->endpoint() : std::string();
+}
+
 void SimulatorSession::startMultiplexer()
 {
     if (multiplexer_) return;
@@ -1280,6 +1285,9 @@ void SimulatorSession::snapshot(const Args& a)
     } catch (const std::runtime_error& e) {
         throw MonitorError(e.what());
     }
+    // The listeners are this session's, not the checkpoint's: the restored
+    // machine comes up on the bindings the operator has now.
+    MachineSnapshot::keepHostBindings(saved.config, definition_);
     // Restore into a trial machine first, with machine-owned station
     // backends that open nothing: a record that does not fit is refused
     // here, while the running machine, its listeners and its media are all

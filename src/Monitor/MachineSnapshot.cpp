@@ -450,6 +450,20 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
     }
 }
 
+void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live)
+{
+    restored.stationMultiplex = live.stationMultiplex;
+    restored.multiplexHost = live.multiplexHost;
+    restored.multiplexPort = live.multiplexPort;
+    for (auto& s : restored.stations)
+        for (const auto& l : live.stations)
+            if (l.id() == s.id()) {
+                s.listenHost = l.listenHost;
+                s.listenPort = l.listenPort;
+                break;
+            }
+}
+
 MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
 {
     fs::path full = fs::absolute(path);

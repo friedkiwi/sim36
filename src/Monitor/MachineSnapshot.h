@@ -105,6 +105,13 @@ public:
     // std::runtime_error on a malformed file; the media directory is then
     // removed.
     static Loaded load(const std::string& path);
+    // The host side of a definition - whether the terminal multiplexer is
+    // on, where it listens, and where each station listens - belongs to the
+    // operator's session, not to the machine.  A checkpoint records it with
+    // the definition, and a restore ignores the record: `restored` takes
+    // these settings from `live`, station by station (by id), so a load never
+    // rebinds to the address the saving session used.
+    static void keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live);
     // The same complete volatile-state record a checkpoint carries, without
     // the media, for the panic dump: one encoder, so the emergency path
     // cannot quietly omit a latch.
