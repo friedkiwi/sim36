@@ -337,12 +337,15 @@ std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::readMicr
 // 2. The attachment map at main storage 0E00: FF at the selector of each
 //    attachment the machine has, which SSP's microcode link tests
 //    (R4 MSPID +43E5..43FC: a module is linked only when 0E00[selector] is
-//    FF).  `$IPL` (8086), the control storage IPL bootstrap, lists 0E00
-//    among the main storage addresses it sets; the code that picks each
-//    selector has not been decoded.  The selectors are the model's
-//    (ModelTable.cpp): those with which every reference in that model's
-//    microcode diskettes resolves.  The identity byte is added because it
-//    is the selector of the identity's own modules.
+//    FF).  `$IPL` (8086), the control storage IPL bootstrap, stores FF at
+//    0E00 + b for each non-zero byte b of a count-prefixed list (CS
+//    11E5..11F2, base from its address list at CS 1041), but what fills
+//    that list (a record copied from CS 7C00, CS 11D2..11DA) is not
+//    decoded.  The selectors are therefore the model's (ModelTable.cpp):
+//    those with which every reference in that model's microcode diskettes
+//    resolves, confirmed by generating each release.  The identity byte is
+//    added because it is the selector of the identity's own modules.
+//    docs/microcode.md records what is decoded and what is not.
 // 3. The transient words of direct area 2.  SSP puts word 640 + n for
 //    every transient 00nn it copies; control storage does not survive a
 //    power-off, so the IPL sets them again from the directory, as the words

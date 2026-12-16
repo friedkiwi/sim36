@@ -26,6 +26,8 @@ SIGN ON.
 Options for investigation (the gate uses none of them):
     --verbose         print each new screen as it appears
     --trace           turn on `trace csp,disk` (large logs)
+    --monitor=CMD     send a monitor command before the IPL (repeatable)
+    --paused=CMD      IPL paused, send CMD (repeatable), then start
     --keep=DIR        keep each run's monitor transcript in DIR
     --model=MODEL     generate on another machine model
     --force-bypass    send the answer even when SSP shows the prompt as a
@@ -278,6 +280,9 @@ def run(root, release, answer, keep=None, port=2300):
         mach = Machine(work, port)
         if "--trace" in sys.argv:
             mach.command("trace csp,disk")
+        for a in sys.argv[1:]:
+            if a.startswith("--monitor="):
+                mach.command(a.split("=", 1)[1])
         mach.command("set machine model %s" % spec["model"])
         mach.command("set machine ipl-source diskette")
         mach.command("set machine ipl-type attend")
@@ -288,7 +293,15 @@ def run(root, release, answer, keep=None, port=2300):
             raise RuntimeError("sim36 exited at start-up:\n" + mach.text())
         mach.connect()
         start = mach.mark()
-        mach.command("ipl")
+        paused = [a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--paused=")]
+        if paused:
+            mach.command("ipl pause")
+            time.sleep(1)
+            for c in paused:
+                mach.command(c)
+            mach.command("start")
+        else:
+            mach.command("ipl")
         w1 = mach.w1
 
         def screen():

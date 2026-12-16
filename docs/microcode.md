@@ -105,8 +105,44 @@ With these selectors, every reference resolves on each microcode diskette we
 hold: `DIAG24` and `DSKT24` (5360), R2's `DSKT02` and the R3-R5
 `DSKT01`-`DSKT03` (5362), and `DSKT12` and `DSKT61`/`DSKT62` (5364, 5363).
 The 5360 has a second disk and diskette pair, `40` and `50`, which resolve as
-well. No Stage 3 microcode diskette survives, so the `5360-s3` selectors are
-the 5360's.
+well. The `5360-s3` uses the 5360's selectors. Release 5 generated as a
+`5360-s3` with the Stage 3 microcode diskette (`DSKT44`, from the `DIAG41`-`44`
+set) links with no `SYS-3913`, and the disk IPLs.
+
+#### What is decoded, and what is not
+
+The selectors in the table above are **not yet decoded from the code that
+writes them**. They are the smallest sets with which each diskette's link
+tables resolve, and the runs confirm them. This is what is known:
+
+- **Who reads the map (decoded, MSP code).**
+  - In R4's `MSPID` (logical addresses), at 43E5..43F4, the link copies the map base from
+    `$587A` and the module's directory selector byte (`2E(XR1)`) into its own
+    `CLI X'FF'` operand. It links the module only when that byte is `FF`.
+  - Before that, the routine at 3D2A..3DC0 sets `FF` at map `+FF` and
+    `+00`. It sets `+8E` (and writes `8E` to `0850`) when `084B` is `01`.
+  - It also derives the work station selectors itself. When map `+06` or
+    `+08` is `FF` (and `0849` bit `01` is on), it sets `+0E`, or `+0A` on an
+    `8F` identity with `0849` bit `40`. It then clears `+06`, `+08` and `+A9`.
+    It does the same for `+33`/`+B3`, setting `+0E`/`+0A` and clearing
+    `+0C`/`+0D`.
+  - With `+AB` or `+AF` `FF`, it sets bit `20` of `0808`.
+  - So the map the control storage IPL hands over carries attachment codes
+    such as `06`, `08`, `33`, `B3`, `AB` and `AF` as well as module selectors.
+- **Who writes the map (partly decoded, `$IPL`, module 8086).**
+  - `$IPL` keeps the main storage addresses `0A0B 0A0E 0A7A 0A05 0A08 0E00`
+    at CS `103C`..`1041`, and loads `0E00` by direct address `41`.
+  - The loop at CS `11E5`..`11F2` reads a count byte and then a list of bytes
+    from a record. For each non-zero byte *b* it stores `FF` at
+    `0E00` + *b*.
+  - That record is copied, just before the loop (CS `11D2`..`11DA`), from
+    control storage `7C00`..`7EFF` to main storage `1000`.
+  - The routine runs once for each of six IPL steps (CS `1556`..`15AC`).
+  - **Not decoded:** what fills control storage `7C00` with that list. The
+    byte-load forms the loop uses (op `4`, `C` = 1) are also undocumented, so
+    the loop's reading rests on its structure.
+- **SIM/36's request block.** The IPL task's request block sits at `0E00`
+  (`kRequestBlock`), so it overlaps map bytes `00`..`27`.
 
 ### The system disk area locator (transient 03)
 

@@ -60,7 +60,9 @@ struct CspEntry {
 // modules, such as R2's 8F set) the link resolves every reference: R1
 // DIAG24 and R3 DSKT24 with 0F 41 51, R2 and R3-R5 DSKT02/03 with 0F 42 8F,
 // 5.1 DSKT12 and the 5363's DSKT61/62 with 0F 44.  The Stage 3 5360 has the
-// 5360's attachments; no DSKT41-44 medium survives to confirm its set.
+// 5360's attachments: R5 with the DIAG41-44 set (DSKT44) links with 0F 41 51.
+// These sets come from the link tables and the runs; the $IPL code that
+// fills the map is only partly decoded (docs/microcode.md).
 // MSPID marks the work station controller bases (0E, 0A) itself, from 0850
 // and 0849.
 //
