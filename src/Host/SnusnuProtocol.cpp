@@ -6,7 +6,7 @@
 
 #include <fmt/format.h>
 
-#include "snusnu_ws_v1.pb.h"
+#include "Host/SnusnuWire.h"
 
 namespace sim36::host {
 

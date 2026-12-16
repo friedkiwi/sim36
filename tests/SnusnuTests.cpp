@@ -16,7 +16,7 @@
 #include <thread>
 #include <vector>
 
-#include "snusnu_ws_v1.pb.h"
+#include "Host/SnusnuWire.h"
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/FakeCommLink.h"
