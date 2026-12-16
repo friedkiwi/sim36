@@ -164,8 +164,8 @@ TEST_CASE("diskette: a CHRNX read and seek write back the completion fields and 
             for (int i = 0; i < 0x29; ++i) state.writeByte(iob + i, 0);
             state.writeByte(iob + DisketteIoBlock::kOffCommand, static_cast<uint8_t>(command));
             state.writeByte(iob + DisketteIoBlock::kOffCommandModifier, static_cast<uint8_t>(modifier));
-            state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 1, buffer >> 8);
-            state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 2, buffer & 0xFF);
+            state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 1, static_cast<uint8_t>(buffer >> 8));
+            state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 2, static_cast<uint8_t>(buffer & 0xFF));
             state.writeByte(iob + DisketteIoBlock::kOffSides, static_cast<uint8_t>(sides));
             state.writeHalf(iob + DisketteIoBlock::kOffSequentialSector, 0x1234);
             state.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, 0x5678);
