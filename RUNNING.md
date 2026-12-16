@@ -167,6 +167,20 @@ Use `ro` for media that must not be changed.
 `set machine ipl-source diskette` boots phase 1 from the `#IPLBOOT` data
 set of the attached diskette instead of the fixed disk.
 
+A diskette image is the flat sector data of its 77 cylinders. The drive
+reads the layout from the VOL1 label. An image without a label mounts only
+when its length matches a known layout. A zero-filled image is a new,
+unformatted diskette: every read and write fails with "no record found"
+until SSP formats it with `INIT volid,owner,FORMAT2` (1024-byte sectors) or
+`INIT volid,owner,FORMAT` (256-byte sectors). The format rewrites the whole
+image, and resizes the file when the sector size changes. To make a blank
+image:
+
+```sh
+truncate -s 1255168 blank8.img     # 8-inch 2D
+truncate -s 1258496 blank525.img   # 5 1/4-inch
+```
+
 ## 3. Run it as an appliance
 
 ```sh
