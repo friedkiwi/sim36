@@ -42,6 +42,46 @@ ctest --preset linux -L volume   # needs SIM36_VOLUME=<volume image>; skipped wi
 ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume
 ```
 
+Many tests bind fixed loopback ports (2300 for the multiplexer, 2301..2306
+for the stations, and others).  How they are kept apart depends on the host,
+and configuring prints which mode is in use:
+
+- **Network namespaces** (Linux, when an unprivileged user may create user
+  and network namespaces): each fixed-port test runs in a private network
+  namespace with a loopback of its own, through `test/netns-exec.py`.  No two
+  tests can collide on a port, so `ctest -j N` is safe, and so are several
+  test suites (other build directories, other checkouts) running on one
+  machine at the same time.
+  `-- Test isolation: fixed-port tests run in private network namespaces`
+- **Resource lock** (macOS, Windows, and Linux where user namespaces are
+  disabled, restricted by AppArmor, or blocked in a container): the
+  fixed-port tests share the CTest resource lock `sim36_station_ports`, so
+  within one `ctest` they run one at a time while the other tests may run
+  alongside them.  Two suites started at the same time can still collide on
+  a port; run them one after the other.
+  `-- Test isolation: fixed-port tests share the resource lock sim36_station_ports ...`
+
+`-DSIM36_TEST_NETNS=AUTO|ON|OFF` (or the environment variable
+`SIM36_TEST_NETNS=auto|1|0` when configuring) selects the mode: `AUTO`, the
+default, probes the host; `ON` fails the configure if namespaces do not work;
+`OFF` always uses the resource lock.  Namespaces need Python 3, which also
+brings the loopback up, so neither util-linux `unshare` nor iproute2 `ip` is
+required.  The test keeps your own uid inside the namespace.  If a namespace
+cannot be made when the test runs although the probe passed at configure, the
+test runs on the host network, one at a time across every suite of the same
+user (an exclusive lock on `/tmp/sim36-test-ports-<uid>.lock`), and says so
+on stderr.
+
+Every test also gets its own `TMPDIR` (`<build>/Testing/tmp/<test>`, emptied
+at the start of each `ctest` run), so temporary files and panic dumps written
+by one test never meet another's.
+
+New tests declare what they need with `sim36_add_test()` in `CMakeLists.txt`
+(documented in `cmake/TestIsolation.cmake`): `BINDS_PORTS` for a test that
+binds a fixed port, `NEEDS_NETWORK` for a test that must reach the real
+network (it is never put in a namespace and is labelled `network`, so
+`ctest -LE network` leaves it out).
+
 The configuration gate compares `sim36 -s` transcripts against
 `test/expected/config/`; after a deliberate change to a message, regenerate
 them with `SIM36=build/linux/sim36 sh test/config-transcripts.sh --update`
