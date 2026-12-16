@@ -1088,6 +1088,32 @@ TEST_CASE("SVC 50 refuses a transient that has no body, is the error stub, or is
     CHECK_FALSE(m.csp.transients().busy());
 }
 
+TEST_CASE("the release-only transients complete and leave guest storage and registers unchanged")
+{
+    // #MSTWA's call after a work-station configuration change: XR2 = 800000,
+    // inline 00 00.  The table entry only releases the ACE.
+    for (uint8_t id : std::vector<uint8_t>{0x0F, 0x10, 0x18, 0x1F, 0x23, 0x29, 0x2B, 0x35}) {
+        CAPTURE(id);
+        BareCsp m({{0x2000, 0x5A}});
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = 0x000000;
+        m.state.msp.pactXr2 = 0x80;
+        m.state.msp.xr2 = 0x0000;
+        m.state.msp.wr[4] = 0x1234;
+        CHECK(TransientArea::hasEmulatedBody(id));
+        CHECK(TransientArea::name(id) == "nufree only");
+        CHECK(m.transient(id));
+        CHECK(m.state.readByte(0x2000) == 0x5A);
+        CHECK(m.state.msp.xr1 == 0x000000);
+        CHECK(m.state.msp.xr2 == 0x0000);
+        CHECK(m.state.msp.wr[4] == 0x1234);
+        CHECK_FALSE(m.csp.transients().busy());
+    }
+    // Neighbouring IDs are not release-only.
+    CHECK_FALSE(TransientArea::isReleaseOnly(0x17));
+    CHECK_FALSE(TransientArea::isReleaseOnly(0x19));
+}
+
 TEST_CASE("SVC 50 refuses when a transient body refuses, and names the inner reason")
 {
     BareCsp m;

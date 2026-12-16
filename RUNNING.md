@@ -86,6 +86,11 @@ binds a fixed port, `NEEDS_NETWORK` for a test that must reach the real
 network (it is never put in a namespace and is labelled `network`, so
 `ctest -LE network` leaves it out).
 
+The `ssp51_install` media gate follows `docs/installing-ssp-5.1.md` from a
+blank disk to a signed-on `CATALOG`.  It needs `SIM36_SSP51_MEDIA`, the
+directory the bitsavers `S36-5.25.zip` was extracted into, and takes under a
+minute.
+
 The configuration gate compares `sim36 -s` transcripts against
 `test/expected/config/`; after a deliberate change to a message, regenerate
 them with `SIM36=build/linux/sim36 sh test/config-transcripts.sh --update`

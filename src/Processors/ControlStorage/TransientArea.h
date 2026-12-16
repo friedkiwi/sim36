@@ -35,10 +35,21 @@ public:
 
     // The four IDs whose table entry is the error stub.
     static bool isErrorStub(uint8_t id) { return id == 0x1D || id == 0x1E || id == 0x31 || id == 0x36; }
+    // The eight IDs whose table entry only releases the 32-byte action control
+    // element and returns (nucx's thunk calls nufree(ace, 32) and nothing
+    // else).  The call completes and leaves guest storage untouched.  SSP
+    // R5 and 5.1 #MSTWA call 18 after a work-station configuration change;
+    // 7.5's #MSTWA skips the same block when guest 08BD is 89.
+    static bool isReleaseOnly(uint8_t id)
+    {
+        return id == 0x0F || id == 0x10 || id == 0x18 || id == 0x1F || id == 0x23 || id == 0x29 || id == 0x2B ||
+               id == 0x35;
+    }
     // Whether this emulator currently supplies the native body.
     static bool hasEmulatedBody(uint8_t id)
     {
-        return id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x0E || id == 0x37 || id == 0x3E || id == 0x3F;
+        return isReleaseOnly(id) || id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x0E || id == 0x37 ||
+               id == 0x3E || id == 0x3F;
     }
 
     bool schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr2, int taskBlock, int requestBlock) override;

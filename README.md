@@ -6,9 +6,9 @@ written in C++17.
 ## Status
 
 Experimental. SIM/36 can IPL user-supplied SSP 5.1 and SSP 7.5 volumes.
-The repository distributes no IBM media or generated SSP volumes. Generation
-of a fresh SSP 5.1 volume from the public distribution diskettes is not yet
-complete; see `docs/installing-ssp-5.1.md` for the current frontier.
+The repository distributes no IBM media or generated SSP volumes. A fresh
+SSP 5.1 volume can be generated from the public distribution diskettes; see
+`docs/installing-ssp-5.1.md`.
 
 ## Something is broken
 
