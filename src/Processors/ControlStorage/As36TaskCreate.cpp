@@ -792,7 +792,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAllocate(SvcRequest& req)
 
     if (sectors == 0) {
         trace_.csp("SVC 33: WR6 is zero, and nutwal calls nuersvc with code 109 before it reaches the heap (c18926f8)");
-        return false;
+        return supervisorCallError(req, 109, "SVC 33");
     }
 
     std::string why;
@@ -886,9 +886,10 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
 
     if (command != WrkParameterList::kConditionalCreate && command != WrkParameterList::kUnconditionalCreate &&
         command != WrkParameterList::kDelete) {
-        return refuse("SVC 35: command {} is not 1, 2 or 3 - nucwrk calls nuersvc with code 998 (c18bba1c); list={:06X}, "
-                      "type={:02X}, size={:06X}, flags={:02X}, task-id={:04X}",
-                      command, xr1, type, size, flags, taskId);
+        trace_.csp("SVC 35: command {} is not 1, 2 or 3 - nucwrk calls nuersvc with code 998 (c18bba1c); list={:06X}, "
+                   "type={:02X}, size={:06X}, flags={:02X}, task-id={:04X}",
+                   command, xr1, type, size, flags, taskId);
+        return supervisorCallError(req, 998, "SVC 35");
     }
 
     if (command == WrkParameterList::kDelete) {

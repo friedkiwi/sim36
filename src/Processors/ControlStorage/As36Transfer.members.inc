@@ -115,6 +115,8 @@ private:
     bool fastTransfer(SvcRequest& req);
     bool fastExit(SvcRequest& req);
     bool dumpTask(SvcRequest& req);
+    bool enterAbnormalTermination(int tb, const char* who);
+    bool supervisorCallError(SvcRequest& req, int code, const char* who);
     static int hexToDecimal(int v);
     void traceSvtubCloneGate(int old, int cfg);
     bool mainStorageRelocatingLoader(SvcRequest& req);

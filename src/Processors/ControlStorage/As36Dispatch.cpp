@@ -1932,10 +1932,9 @@ bool As36ControlStorageProcessor::specificResourceDequeue(SvcRequest& req)
 
     if (last == 0) {
         trace_.csp("SVC 20: JCB {:06X} holds no allocation queue element for resource queue {:06X}. nursdeqsp calls "
-                   "NuEmul::nuersvc(90, 0) here (c18928f8) - the supervisor call error path, which this emulator does not "
-                   "model",
+                   "NuEmul::nuersvc(90, 0) here (c18928f8) - the supervisor call error path",
                    jcb, resq);
-        return false;
+        return supervisorCallError(req, 90, "SVC 20");
     }
 
     uint8_t owner = static_cast<uint8_t>(m_.readByte(last + AllocationQueueElement::kOffActive) | AllocationQueueElement::kOwner);

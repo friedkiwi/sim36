@@ -1105,6 +1105,63 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
     for (int i = 0; i < 14; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
 }
 
+TEST_CASE("the supervisor call error exit stops the machine in a system task and ends any other task")
+{
+    // SVC 06 with length 0 is nuasgnms's nuersvc code 52 (c18e2a04).
+    auto assignZero = [](BareCsp& m) {
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = 0x0000;
+        SvcRequest assign;
+        assign.r = 0x06;
+        return m.csp.svc(assign);
+    };
+    const int tb = BareCsp::kTask;
+
+    // Task ids 0009 (the IPL task) and 0019 are system tasks: nuab's
+    // task-id test reaches nuerabt, so the machine stops and the task block
+    // is untouched.
+    for (uint8_t id : {uint8_t{0x09}, uint8_t{0x19}}) {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, id}});
+        CHECK_FALSE(assignZero(m));
+        CHECK(m.csp.lastRefusal().find(fmt::format("SVC 06: nuersvc code 52 (c18d8890) in system task 00{:02X}", id)) !=
+              std::string::npos);
+        CHECK(m.csp.lastRefusal().find("nuerabt code 52: system termination, the machine stops") != std::string::npos);
+        CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+
+    // A task already ending abnormally is a recursive abend: nuerabt again.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {tb + TaskBlock::kOffStatus, TaskBlock::kStatusAbnormalTermination}});
+        CHECK_FALSE(assignZero(m));
+        CHECK(m.csp.lastRefusal().find("already ending abnormally") != std::string::npos);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+
+    // Any other task ends abnormally with MIC 0052 (the code in decimal) and
+    // heads for transfer slot 1D; with no transfer control table here the
+    // continuation itself cannot be entered, which is not a nuerabt.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_FALSE(assignZero(m));
+        CHECK(m.csp.lastRefusal().find("nuerabt") == std::string::npos);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0052);
+        CHECK(m.state.readHalf(GuestLowStorage::kLowStorage) == 0x0052);
+    }
+
+    // A valid length is not an error at all.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x09}});
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = 0x0010;
+        SvcRequest assign;
+        assign.r = 0x06;
+        m.csp.svc(assign);
+        CHECK(m.csp.lastRefusal().find("nuersvc") == std::string::npos);
+    }
+}
+
 TEST_CASE("transient 0A operation 40 formats the time of day by the TRB representation")
 {
     // 2026-12-16 12:34:56.789: 45 296 789 ms is 5 529 393 (00545F31) timer
