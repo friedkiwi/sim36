@@ -94,8 +94,8 @@ struct Drive
         state.writeByte(iob + DisketteIoBlock::kOffFlags, static_cast<uint8_t>(flags));
         state.writeByte(iob + DisketteIoBlock::kOffCommand, static_cast<uint8_t>(command));
         state.writeByte(iob + DisketteIoBlock::kOffCommandModifier, static_cast<uint8_t>(modifier));
-        state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 1, buffer >> 8);
-        state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 2, buffer & 0xFF);
+        state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 1, static_cast<uint8_t>(buffer >> 8));
+        state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 2, static_cast<uint8_t>(buffer & 0xFF));
         state.writeByte(iob + DisketteIoBlock::kOffSides, static_cast<uint8_t>(sides));
         state.writeByte(iob + DisketteIoBlock::kOffCylinder, static_cast<uint8_t>(c));
         state.writeByte(iob + DisketteIoBlock::kOffHead, static_cast<uint8_t>(h));
@@ -221,7 +221,7 @@ TEST_CASE("diskette D6: one deleted label repeated to the end of the label track
     ImageFile file(labelledImage());
     Drive drive(file);
     for (int i = 0; i < 4096; ++i) drive.state.writeByte(Drive::buffer + i, static_cast<uint8_t>(0xC9 + (i & 1)));
-    for (int i = 0; i < 256; ++i) drive.state.writeByte(Drive::buffer + i, i % 128 == 0 ? 0xC4 : 0x40);   // "D" labels
+    for (int i = 0; i < 256; ++i) drive.state.writeByte(Drive::buffer + i, static_cast<uint8_t>(i % 128 == 0 ? 0xC4 : 0x40));   // "D" labels
 
     // Head 0 from record 10: records 10..26, completion 44, next 0/1/1,
     // residual X - 17 = 9.
