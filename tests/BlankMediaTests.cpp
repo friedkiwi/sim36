@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Host/Console.h"
+#include "Host/HostFile.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/SimulatorSession.h"
@@ -28,20 +29,24 @@ using sim36::storage::DisketteBackend;
 
 namespace {
 
+// A private scratch folder: a random name, created owner-only and
+// exclusively, so nothing another user made in the shared temporary
+// directory is written into.
 struct ScratchDir {
     fs::path path;
     ScratchDir()
     {
-        path = fs::temp_directory_path() /
-               ("sim36-create-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
-        fs::remove_all(path);
-        fs::create_directories(path);
+        path = sim36::host::HostFile::temporaryDirectory() /
+               ("sim36-create-" + sim36::host::HostFile::randomHex(16));
+        REQUIRE(sim36::host::HostFile::createPrivateDirectory(path.string()) == 0);
     }
     ~ScratchDir()
     {
         std::error_code ec;
         fs::remove_all(path, ec);
     }
+    ScratchDir(const ScratchDir&) = delete;
+    ScratchDir& operator=(const ScratchDir&) = delete;
     std::string operator/(const std::string& name) const { return (path / name).generic_string(); }
 };
 

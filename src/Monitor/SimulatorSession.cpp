@@ -493,12 +493,11 @@ void SimulatorSession::resetMachine(const Args& a)
         return;
     }
     const bool running = monitor_ && monitor_->executionActive();
-    if (running && a.size() == 1) {
-        if (!confirm("The emulation is running; reset will discard its volatile state. Continue?",
-                     "reset would discard a running emulation; use 'reset --yes' in non-interactive input")) {
-            fmt::print("reset cancelled\n");
-            return;
-        }
+    if (running && a.size() == 1 &&
+        !confirm("The emulation is running; reset will discard its volatile state. Continue?",
+                 "reset would discard a running emulation; use 'reset --yes' in non-interactive input")) {
+        fmt::print("reset cancelled\n");
+        return;
     }
     releaseMachine();
     fmt::print("reset complete; machine stopped and configuration editable\n");
@@ -1214,14 +1213,13 @@ void SimulatorSession::saveConfig(const Args& a)
 
     const std::string path = fullPath(resolvePath(a[2]));
     const bool force = a.size() == 4;
-    if (std::filesystem::exists(path) && !force) {
-        // A command file must never consume its next command as an overwrite
-        // response.  Scripts opt in explicitly with --force.
-        if (!confirm(path + " exists. Overwrite?",
-                     path + " exists; use --force to overwrite from non-interactive input")) {
-            fmt::print("save config cancelled\n");
-            return;
-        }
+    // A command file must never consume its next command as an overwrite
+    // response.  Scripts opt in explicitly with --force.
+    if (std::filesystem::exists(path) && !force &&
+        !confirm(path + " exists. Overwrite?",
+                 path + " exists; use --force to overwrite from non-interactive input")) {
+        fmt::print("save config cancelled\n");
+        return;
     }
 
     std::filesystem::path directory = std::filesystem::path(path).parent_path();
