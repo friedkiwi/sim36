@@ -1,10 +1,11 @@
 #!/bin/sh
 # Focused SVC 50 transient 0A operation 38 cancellation test.
 #
-# Register one exact #CPTC type-2 timer, cancel it from another TRB with the
+# Register one #CPTC 82 01 timer, cancel it from another TRB with the
 # same task/key, then cancel again. The first result must be zoned `000003` for
 # the immediate 488-unit cancellation; the miss must return zoned `000000`. Cancellation
-# must not post a task or manufacture a workstation event.
+# frees the kept element (nutipost) and must not post a task or manufacture a
+# workstation event.
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -54,6 +55,8 @@ check "op38 removes matching task/key        " \
   'matching registration removed'
 check "second op38 reports an actual miss    " \
   'no matching registration, remaining 0 unit(s) -> zoned 00:00:00 at +2..+7'
+check "cancel frees the kept element          " \
+  'transient 0A nutipost (cancel): element'
 check "cancel returns type-8 zoned time      " \
   '000d00  08 01 f0 f0 f0 f0 f0 f3'
 check "miss result is zoned zero             " \

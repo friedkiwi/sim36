@@ -1,11 +1,12 @@
 #!/bin/sh
 # Focused SVC 50 transient 0A operation 20 test.
 #
-# The requests are the exact #CPTC family proven in live traces: control 82,
-# key 01, and the observed +4..+7 intervals 000001E8 and 000000F4.
-# It must register/re-register by task/key, immediately post condition 08, and
-# must retain a native expiry deadline, but must not put an opaque callback in
-# the old discrete scheduler or manufacture a workstation event.
+# The requests are the #CPTC family seen in live traces: control 82, key 01,
+# and the observed +4..+7 intervals 000001E8 and 000000F4.
+# It must register/re-register by task/key, keep one element on queue 29 (the
+# replacement frees the first), immediately post condition 08, and retain a
+# native expiry deadline, but must not put an opaque callback in the old
+# discrete scheduler or manufacture a workstation event.
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -53,9 +54,11 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 
 
 check "op20 registers exact CPTC shape       " \
-  'operation 20 registered CPTC timer TRB 000C00, TB 000F00, key 01, interval 488 unit(s) (8.192 ms), new registration'
+  'operation 20 registered TRB 000C00, TB 000F00, key 01, control 82, interval 488 unit(s) (8.192 ms), new registration'
 check "op20 replaces same task/key           " \
-  'operation 20 registered CPTC timer TRB 000D00, TB 000F00, key 01, interval 244 unit(s) (8.192 ms), replaced prior registration'
+  'operation 20 registered TRB 000D00, TB 000F00, key 01, control 82, interval 244 unit(s) (8.192 ms), replaced prior registration'
+check "replacement frees the first element   " \
+  'transient 0A nutipost (replacement): element'
 check "0x82 takes immediate post             " \
   'immediate nupotcb(TB 000F00, 08)'
 check "post clears wait and readies task      " \
