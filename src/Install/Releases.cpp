@@ -142,7 +142,10 @@ std::vector<ReleaseDefinition> build()
         };
         d.iplVolume = "1";
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913"};
-        d.steps = generationStart(true);
+        // As R1: "Load functional microcode?" stays Y, the generation asks
+        // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
+        d.responders = {{"SYS-3913", "Enter"}};
+        d.steps = generationStart(true, "Y");
         d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
         d.steps.push_back(eject());
         d.steps.push_back(iplFromDisk());
@@ -184,7 +187,10 @@ std::vector<ReleaseDefinition> build()
         };
         d.iplVolume = "01";
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913"};
-        d.steps = generationStart(true);
+        // As R1: "Load functional microcode?" stays Y, the generation asks
+        // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
+        d.responders = {{"SYS-3913", "Enter"}};
+        d.steps = generationStart(true, "Y");
         d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
         d.steps.push_back(eject());
         d.steps.push_back(iplFromDisk());
@@ -247,7 +253,10 @@ std::vector<ReleaseDefinition> build()
         d.title = "System/36 SSP Release 5 (5727-SS1 R5 M0, 8-inch)";
         d.release = "5";
         d.modification = "0";
-        d.model = "advanced36";   // generation with microcode N completes on the 8D identity (survey R5)
+        // The generation (microcode N) ends with its pseudo-IPL only on the 8D
+        // identity, which is 5364 here and on fix/machine-identity; under 5362
+        // (8F) or that branch's advanced36 (89) it never stops.
+        d.model = "5364";
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.iplDate = "121687";
@@ -307,10 +316,9 @@ std::vector<ReleaseDefinition> build()
         // SSP 5.1 reads two-digit years as 19xx and its own date is 031687.
         d.iplDate = "121687";
         d.status = ReleaseStatus::Blocked;
-        // With both fixes merged locally it reaches the success check (about
-        // 40 seconds); flip this to Works when they are on main.
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), then timer representation 2 "
-                      "in #MSRR (PR #22, fix/timer-rep2-svc06-exit)";
+        // With PR #24 merged it reaches the success check in about 40 seconds;
+        // flip this to Works when #24 is on main.
+        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install)";
         d.files = {bits("5363/S36-5.25.zip", "cd78333bc930c5fb1f8d3b2273a9733d725fd38809d3172adf2d90a52d14c8e5", 10278755)};
         d.volumes = {
             {"01", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-01.IMD", ""},
