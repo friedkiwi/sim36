@@ -92,6 +92,7 @@ private:
     void setTerminal(const Args& a);
     void setMachine(const Args& a);
     void setDevice(const Args& a);
+    void setCommLine(const Args& a);
     void setStation(const Args& a);
     void setMultiplex(const Args& a);
     void showConfigurableStations();

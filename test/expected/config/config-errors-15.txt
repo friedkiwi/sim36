@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set line9 sdlc
+<test>/config-errors-15.sim:1: unknown set target 'line9'; use machine, station, terminal, or line1..line8
+exit=2

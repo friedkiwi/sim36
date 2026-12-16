@@ -298,8 +298,13 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "snapshot") { snapshot(a); return; }
     if (verb == "show" && (a.size() < 2 || !CommandRegistry::isShowTarget(a[1])))
         throw MonitorError(a.size() < 2
-            ? std::string("show what? config|status|terminal|cpu|storage|csp|atr|ptt|workstation")
+            ? std::string("show what? config|devices|status|terminal|cpu|storage|csp|atr|ptt|workstation")
             : "unknown show target '" + a[1] + "'");
+    if (verb == "show" && a.size() > 1 && eq(a[1], "devices")) {
+        if (a.size() != 2) throw MonitorError("show devices");
+        fmt::print("{}", ConfigurationRenderer::renderDevices(definition_));
+        return;
+    }
     if (verb == "show" && a.size() > 1 && eq(a[1], "config")) {
         if (a.size() != 2) throw MonitorError("show config");
         fmt::print("{}", ConfigurationRenderer::renderHuman(definition_, machineConstructed()));
@@ -325,7 +330,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "set" && a.size() > 1 &&
         (eq(a[1], "machine") || eq(a[1], "disk0") || eq(a[1], "diskette0") ||
-         eq(a[1], "tape0") || eq(a[1], "station") || eq(a[1], "terminal"))) {
+         eq(a[1], "tape0") || eq(a[1], "station") || eq(a[1], "terminal") ||
+         CommandRegistry::parseCommLineTarget(a[1]) != 0)) {
         setDefinition(a);
         return;
     }
@@ -388,7 +394,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
                 if (target == r)
                     throw MonitorError("'set " + target + "' requires a constructed machine; use 'ipl pause' first");
             throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal")
-                : "unknown set target '" + a[1] + "'; use machine, station, or terminal");
+                : "unknown set target '" + a[1] + "'; use machine, station, terminal, or line1..line8");
         }
         if (command->lifecycle == Lifecycle::Machine)
             throw MonitorError("'" + a[0] + "' requires a constructed machine; use 'ipl' or 'ipl pause' first");
@@ -506,7 +512,33 @@ void SimulatorSession::setDefinition(const Args& a)
     if (eq(a[1], "machine")) setMachine(a);
     else if (eq(a[1], "station")) setStation(a);
     else if (eq(a[1], "terminal")) setTerminal(a);
+    else if (CommandRegistry::parseCommLineTarget(a[1]) != 0) setCommLine(a);
     else setDevice(a);
+}
+
+// set line<n> sdlc | none.  A line is hardware the power-on UDT describes,
+// so it can change only while the definition is editable.
+void SimulatorSession::setCommLine(const Args& a)
+{
+    need(a, 3, "set line<n> sdlc|none   (n = 1..8)");
+    if (a.size() != 3) throw MonitorError("set line<n> sdlc|none   (n = 1..8)");
+    const int number = CommandRegistry::parseCommLineTarget(a[1]);
+    requireConfigurable();
+    if (eq(a[2], "none")) {
+        if (definition_.removeCommLine(number))
+            fmt::print("line{} removed; applies at next IPL\n", number);
+        else
+            fmt::print("line{} was not defined\n", number);
+        return;
+    }
+    if (!configuration::CommLineConfig::isProtocol(a[2]))
+        throw MonitorError("line protocol must be 'sdlc' (or 'none' to remove the line)");
+    configuration::CommLineConfig line;
+    line.line = number;
+    line.protocol = normal(a[2]);
+    definition_.setCommLine(line);
+    fmt::print("line{} {} - 2609 CMN{:02d}, EIA-232/V.24, no backend; applies at next IPL\n", number, line.protocol,
+               number);
 }
 
 void SimulatorSession::setTerminal(const Args& a)

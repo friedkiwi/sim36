@@ -15,6 +15,8 @@ class ConfigurationRenderer {
 public:
     static std::string renderHuman(const configuration::EmulatorConfig& config, bool latched);
     static std::string renderReplay(const configuration::EmulatorConfig& config);
+    // The machine's devices only: media and communications lines.
+    static std::string renderDevices(const configuration::EmulatorConfig& config);
 
     // Quote one argument for CommandLine::tokenize, including the empty
     // string, apostrophe and backslash cases.

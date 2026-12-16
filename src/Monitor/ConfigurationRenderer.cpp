@@ -58,18 +58,7 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     line(fmt::format("  IPL type               {}", c.iplType));
     line(fmt::format("  IPL source             {}", c.iplSourceName));
 
-    line("media:");
-    line(fmt::format("  disk0                  {}  {}", displayPath(c.volumePath), fixedDiskMode(c)));
-    if (c.diskettePath.empty())
-        line("  diskette0              (none)");
-    else
-        line(fmt::format("  diskette0              {}  {}", c.diskettePath,
-                         c.disketteReadOnly ? "readonly" : "writable"));
-    if (!c.tape || c.tape->path.empty())
-        line("  tape0                  (none)");
-    else
-        line(fmt::format("  tape0                  {}  {}", c.tape->path,
-                         c.tape->readOnly ? "readonly" : "writable"));
+    w += renderDevices(c);
 
     line("terminal:");
     line(fmt::format("  multiplex              {}", onOff(c.stationMultiplex)));
@@ -97,6 +86,32 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
             description += fmt::format(" listen={}:{}", s.listenHost, s.listenPort);
         line(description);
     }
+    return w;
+}
+
+std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
+{
+    std::string w;
+    auto line = [&](const std::string& s) { w += s; w += '\n'; };
+    line("media:");
+    line(fmt::format("  disk0                  {}  {}", displayPath(c.volumePath), fixedDiskMode(c)));
+    if (c.diskettePath.empty())
+        line("  diskette0              (none)");
+    else
+        line(fmt::format("  diskette0              {}  {}", c.diskettePath,
+                         c.disketteReadOnly ? "readonly" : "writable"));
+    if (!c.tape || c.tape->path.empty())
+        line("  tape0                  (none)");
+    else
+        line(fmt::format("  tape0                  {}  {}", c.tape->path,
+                         c.tape->readOnly ? "readonly" : "writable"));
+
+    line("communications:");
+    if (c.commLines.empty())
+        line("  (no lines)");
+    for (const configuration::CommLineConfig& l : c.commLines)
+        line(fmt::format("  line{:<18} {}  2609 CMN{:02d} EIA-232/V.24  backend {}", l.line, l.protocol, l.line,
+                         l.backend.empty() ? "(none)" : l.backend));
     return w;
 }
 
@@ -144,6 +159,9 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
         else
             line(fmt::format("set tape0 {}", c.tape->readOnly ? "readonly" : "writable"));
     }
+
+    for (const configuration::CommLineConfig& l : c.commLines)
+        line(fmt::format("set line{} {}", l.line, quoteArgument(l.protocol)));
 
     for (const StationConfig& s : sorted(c)) {
         line(fmt::format("set station {} role {}", s.id(), quoteArgument(s.role)));

@@ -29,7 +29,8 @@ public:
     //     place of the idle-wait latch.
     // 27: an ACE/ECM provenance record's third value is a bit set, adding
     //     "the mask is a device request's issue-time copy" (2).
-    static constexpr int kVersion = 27;
+    // 28: the configured communications lines.
+    static constexpr int kVersion = 28;
 
     struct StationState {
         std::string id;
