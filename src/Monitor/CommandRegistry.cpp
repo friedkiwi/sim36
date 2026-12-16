@@ -226,7 +226,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
                     at(2, "signon-statement") || at(2, "signon-request") || at(2, "ws-interactive"))) {
             words({"on", "off"});
         } else if (at(1, "machine") && pos == 3 && at(2, "model")) {
-            words({"advanced36", "9402-236", "9402-436", "5360", "5360-s3", "5362", "5363", "5364"});
+            words({"advanced36", "9402-236", "9402-436", "5360", "5360-s3", "5362", "5363", "5364", "auto"});
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
             words({"advanced36"});
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {

@@ -129,6 +129,7 @@ add_library(sim36core STATIC
     src/Monitor/SrcCode.cpp
     src/Monitor/Tracer.cpp
     src/Machine/Machine.cpp
+    src/Machine/ModelDetection.cpp
     src/Machine/GuestClock.cpp
     src/Machine/MachineState.cpp
     src/Machine/MspRegisters.cpp
@@ -206,6 +207,7 @@ add_executable(sim36_tests
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
     tests/MachineStateTests.cpp
+    tests/ModelDetectionTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp

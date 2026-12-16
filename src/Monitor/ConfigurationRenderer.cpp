@@ -122,6 +122,11 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
     auto line = [&](const std::string& s) { w += s; w += '\n'; };
     line(fmt::format("machine model {}: {}", m.name, m.machineType));
     line(fmt::format("  {}", m.description));
+    if (c.modelOrigin == configuration::ModelOrigin::Default && c.modelEvidence.empty())
+        line("  chosen by              nothing yet: no model is set, so the next IPL detects it from the media");
+    else
+        line(fmt::format("  chosen by              {}{}", configuration::modelOriginName(c.modelOrigin),
+                         c.modelEvidence.empty() ? "" : " (" + c.modelEvidence + ")"));
     line(fmt::format("  system identity        {:02X} (0850 and 08BD, UDT system entry customize[0])",
                      m.systemIdentity));
     line(fmt::format("  hosted M36             {} (08E0 bit 80 {})", m.hostedM36 ? "yes" : "no",
@@ -150,7 +155,9 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
 {
     std::string w;
     auto line = [&](const std::string& s) { w += s; w += '\n'; };
-    line(fmt::format("set machine model {}", quoteArgument(c.model)));
+    // Only a model the operator chose is configuration; a detected one is
+    // detected again from whatever media the next IPL finds.
+    if (c.modelExplicit()) line(fmt::format("set machine model {}", quoteArgument(c.model)));
     line(fmt::format("set machine csp-type {}", quoteArgument(c.cspType)));
     line(fmt::format("set machine task-work-area-sectors {}", c.taskWorkAreaSectors));
     line(fmt::format("set machine host-model {}", quoteArgument(c.hostModel)));

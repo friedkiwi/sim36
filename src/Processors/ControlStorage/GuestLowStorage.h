@@ -166,6 +166,17 @@ public:
     // table order.
     static std::vector<int> commLinesDeclared(const std::vector<uint8_t>& udt);
 
+    // The unit definition table's system entry: device id 01 in the first
+    // record, its customize[0] (the system identity) at byte 11.
+    static constexpr uint8_t kUdtSystemEntry = 0x01;
+    static constexpr int kUdtSystemCustomize1 = 11;
+
+    // True when `udt` is a table SIM/36 itself wrote: byte for byte the
+    // synthesized table over the persisted prefix, apart from the system
+    // identity, which records the model the machine last ran as.  A table
+    // written by IBM's power-on or customize procedure never matches.
+    static bool isEmulatorUnitDefinitionTable(const uint8_t* udt, int length);
+
     // Walk the unit definition table exactly as the IPL does.  `udt` is the
     // 4 KB the IPL disk read fetches (16 sectors from 1-based 27), which the
     // real machine leaves at guest 0x1000 until phase 1 is loaded over it.

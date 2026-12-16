@@ -8,13 +8,50 @@ set machine model <name>
 show machine
 ```
 
-`show machine` prints the selected model, every value it presents to the
-guest, and the list of models. `save config` writes the model, and snapshots
-store it.
+Usually you don't need to set it: when no model is set, `ipl` chooses one
+from the media attached at that moment (see "Choosing the model from the
+media" below). Set it only to override that choice. `set machine model auto`
+returns to detection.
 
-Set the model before `ipl`, as you would any other machine setting. The model
-replaces earlier `poke 0850 ..` and `poke 08BD ..` workarounds. No release we
-hold needs a poke.
+`show machine` prints the model, where it came from, every value it presents
+to the guest, and the list of models. `save config` writes the model only if
+you set it; a detected model is detected again at the next IPL. Snapshots
+store the model and where it came from, and a restored machine keeps it.
+
+The model replaces earlier `poke 0850 ..` and `poke 08BD ..` workarounds. No
+release we hold needs a poke.
+
+## Choosing the model from the media
+
+With no model set, `ipl` takes the first of these that applies:
+
+1. **IBM's unit definition table on the disk.** A volume installed on a real
+   machine carries the table IBM's customization wrote (sector 26, or its
+   mirror at sector 8225). Its system entry's identity byte is the machine's
+   identity. An SSP 7.5 volume carries 89, so it runs as `advanced36`.
+2. **The IPL diskette, on a diskette IPL.** The program-product number in the
+   diskette's volume label (VOL1 owner) names the SSP:
+
+   | Owner | SSP | Model |
+   |---|---|---|
+   | `SS1R1M0VOL1`, `SS1R2M0VOL1`, `5727SS1R3VOL01`, `6001SS1R4VOL01`, `5727SS1R590V01`, `5727SS15190V01` | 5727-SS1, 8-inch (R1 to R5.1) | `5360` |
+   | `5727SS65190V01` | 5727-SS6, 5.25-inch (SSP 5.1) | `5364` |
+
+   `5360` asks for microcode we hold on every 8-inch release. The label
+   doesn't say whether a 5360 has the Stage 3 processor, so detection never
+   picks `5360-s3`; set it explicitly to use the DIAG4x microcode.
+3. **SIM/36's own unit definition table on the disk.** SSP generation doesn't
+   write the table; SIM/36's power-on does, and it writes the identity of the
+   model it ran as, the way a CE's customization records the machine on a real
+   System/36. So a volume generated from SSP 5.1 diskettes carries 8D and
+   later starts as a `5364` without any setting. SIM/36 tells its own table
+   from IBM's by comparing it with the table it generates: apart from the
+   identity byte they match byte for byte, and IBM's never does. On a diskette
+   IPL the diskette outranks this table, so installing a release onto a disk
+   another release used is judged by the release being installed.
+4. **Otherwise `advanced36`.**
+
+An identity byte no model presents (8A, or 00 on a blank disk) is no evidence.
 
 ## The models
 
@@ -69,14 +106,14 @@ hold says which machine it belongs to, so no model presents it.
 
 ## Which model for which release
 
-| Release | Model | What you get |
-|---|---|---|
-| SSP 7.5 (Advanced/36) | `advanced36` (default), `9402-236` or `9402-436` | Unchanged. An installed 7.5 volume carries IBM's own unit definition table with 89, and that table always wins. |
-| SSP 5.1 (5727-SS6, 5.25-inch, 5363/5364 media) | `5364` (or `5363`) | Generation asks for DSKT12 (5364) or DSKT61/62 (5363). With the default `advanced36`, SSP 5.1 stops with SVC 22 MIC 00EF (SYS-0239 Invalid SSP). |
-| SSP R5.0 and R5.1 (5727-SS1, 8-inch) | `5362` with the 5362 set (DSKT01-03), or `5360` / `5360-s3` with a 5360 set | Generation asks for the microcode volume of the selected machine. |
-| SSP R4 (8-inch) | `5362` with DSKT01-03; `5360` with DSKT21/22/24 | As above. |
-| SSP R3 (8-inch) | `5362` for DSKT02; `5360` for DSKT24 | As above. Any other identity asks for DSKT12. |
-| SSP R1 and R2 | any (the default is fine) | R1 has no identity test. R2 only uses it to choose panel defaults. |
+| Release | Detected | Model | What you get |
+|---|---|---|---|
+| SSP 7.5 (Advanced/36) | `advanced36` (IBM's table, 89) | `advanced36`, `9402-236` or `9402-436` | Unchanged. IBM's own table always wins. |
+| SSP 5.1 (5727-SS6, 5.25-inch, 5363/5364 media) | `5364` (IPL diskette; then SIM/36's table) | `5364` (or `5363`) | Generation asks for DSKT12 (5364) or DSKT61/62 (5363). As `advanced36`, SSP 5.1 stops with SVC 22 MIC 00EF (SYS-0239 Invalid SSP). |
+| SSP R5.0 and R5.1 (5727-SS1, 8-inch) | `5360` | `5360` / `5360-s3` with a 5360 set, or `5362` with the 5362 set (DSKT01-03) | Generation asks for the microcode volume of the selected machine. |
+| SSP R4 (8-inch) | `5360` | `5360` with DSKT21/22/24; `5362` with DSKT01-03 | As above. |
+| SSP R3 (8-inch) | `5360` | `5360` for DSKT24; `5362` for DSKT02 | As above. Any other identity asks for DSKT12. |
+| SSP R1 and R2 | `5360` | any | R1 has no identity test. R2 only uses it to choose panel defaults. |
 
 Linking the functional microcode still fails with `SYS-3913` on every
 release. The virtual control storage processor does not load the microcode.
@@ -97,9 +134,10 @@ The power-on writes a unit definition table to a blank volume (sectors 26 and
 up, and their mirror). It writes the selected model's identity into that table.
 
 When a volume already holds a table that SIM/36 wrote, the power-on rewrites
-its identity to match the current model. A volume generated as a `5364` and
-then started as `advanced36` therefore presents 89. **Start a volume with the
-model it was generated for.**
+its identity to match the current model, as a CE re-customizing the machine
+would. With no model set, that is the model the table already records, so the
+volume keeps its identity. Setting a different model rewrites it, and later
+IPLs with no model set detect the new one.
 
 A table written by IBM, such as the one on an Advanced/36 volume, is never
 changed. Its identity applies whatever model you select. The hosted-M36 bit

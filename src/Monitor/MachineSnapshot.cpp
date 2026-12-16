@@ -566,6 +566,8 @@ void MachineSnapshot::writeVolume(Writer& w, const EmulatorConfig& definition, m
 void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
 {
     w.string(c.model);
+    w.i32(static_cast<int32_t>(c.modelOrigin));
+    w.string(c.modelEvidence);
     w.string(c.cspType);
     w.i32(c.taskWorkAreaSectors);
     w.string(c.hostModel);
@@ -613,6 +615,12 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
 {
     EmulatorConfig c;
     c.model = r.string();
+    const int32_t origin = r.i32();
+    if (origin < static_cast<int32_t>(configuration::ModelOrigin::Explicit) ||
+        origin > static_cast<int32_t>(configuration::ModelOrigin::Default))
+        invalid(fmt::format("model origin {} is not one this build knows", origin));
+    c.modelOrigin = static_cast<configuration::ModelOrigin>(origin);
+    c.modelEvidence = r.string();
     c.cspType = r.string();
     c.taskWorkAreaSectors = r.i32();
     c.hostModel = r.string();

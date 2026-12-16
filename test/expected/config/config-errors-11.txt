@@ -1,4 +1,4 @@
 terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
 sim36> set machine model 9999
-<test>/config-errors-11.sim:1: unknown model '9999'; known models are advanced36, 9402-236, 9402-436, 5360, 5360-s3, 5362, 5363, 5364
+<test>/config-errors-11.sim:1: unknown model '9999'; known models are advanced36, 9402-236, 9402-436, 5360, 5360-s3, 5362, 5363, 5364, or auto
 exit=2

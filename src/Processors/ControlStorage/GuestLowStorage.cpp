@@ -287,6 +287,22 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
 // walks it, dispatching on the device id and - for one id - on the device
 // class.  What follows is that walk, transcribed.
 
+bool GuestLowStorage::isEmulatorUnitDefinitionTable(const uint8_t* udt, int length)
+{
+    if (length < kUdtPersistedBytes) return false;
+    // The communications lines are configuration, so a table that differs
+    // from ours only in its line records is still ours.  Any identity will
+    // do for the template: the comparison skips that byte.
+    const std::vector<uint8_t> table = withoutCommLines(std::vector<uint8_t>(udt, udt + length));
+    const std::vector<uint8_t> generated =
+        withoutCommLines(synthesizeUnitDefinitionTable(0));
+    if (generated.size() < static_cast<std::size_t>(kUdtPersistedBytes)) return false;
+    for (int i = 0; i < kUdtPersistedBytes; i++)
+        if (i != kUdtSystemCustomize1 && table[static_cast<std::size_t>(i)] != generated[static_cast<std::size_t>(i)])
+            return false;
+    return true;
+}
+
 // A communications line record.  NuComm::buildUdtEntry (c1837910) copies
 // a 37-byte template out of SLIC's TOC and patches it; the TOC is not
 // relocated in the decoded image, so the template's own bytes are known only

@@ -33,8 +33,6 @@ constexpr int kOwnQueueChainField = 82, kSharedQueueChainField = 77;
 // request"; Priority and Lifo are both clear, so the insert is FIFO.
 constexpr uint8_t kUnitBlockQueueFlags = 0x40;
 
-constexpr uint8_t kUdtSystemEntry = 0x01;
-
 // The dispatch class as the reference prints its enum.
 const char* svcClassName(DispatchClass c)
 {
@@ -187,17 +185,8 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
     // The communications lines are configuration too, so a table that
     // differs from ours only in its line records is still ours: it is
     // regenerated with the lines configured now, as power-on regenerates it.
-    bool emulatorTable = rec.size() == generated.size();
-    if (emulatorTable) {
-        const std::vector<uint8_t> recBase = GuestLowStorage::withoutCommLines(rec);
-        const std::vector<uint8_t> generatedBase = GuestLowStorage::withoutCommLines(generated);
-        for (int i = 0; emulatorTable && i < kUdtPersistedSectors * storage::DiskBackend::kSectorBytes; i++) {
-            constexpr int kSystemCustomize1 = 11;
-            if (i != kSystemCustomize1 &&
-                recBase[static_cast<std::size_t>(i)] != generatedBase[static_cast<std::size_t>(i)])
-                emulatorTable = false;
-        }
-    }
+    const bool emulatorTable =
+        GuestLowStorage::isEmulatorUnitDefinitionTable(rec.data(), static_cast<int>(rec.size()));
 
     // The Advanced/36 power-on writes the generated table both to the IPL
     // UDT area and to its protected-area mirror before emIPL reads it.
@@ -218,7 +207,7 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
         return written;
     };
 
-    if (rec[GuestLowStorage::kUdtDeviceId] != kUdtSystemEntry || emulatorTable) {
+    if (rec[GuestLowStorage::kUdtDeviceId] != GuestLowStorage::kUdtSystemEntry || emulatorTable) {
         uint8_t oldId = rec[GuestLowStorage::kUdtDeviceId];
         uint8_t oldPersonality = rec[11];
         rec = generated;

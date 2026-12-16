@@ -51,7 +51,6 @@ stations:
   0.5 role=display device-code=11
   0.6 role=display device-code=11
 sim36> save config stdout
-set machine model advanced36
 set machine csp-type advanced36
 set machine task-work-area-sectors 60
 set machine host-model 150
