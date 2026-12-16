@@ -259,7 +259,8 @@ private:
     bool mediaChanged_ = false;
     // NuRdDskt's media-change stamp (r28+0x148 and r28+120): Off after DF,
     // Armed after DE or DA, Saving while a record 3 write is in flight,
-    // Kept once it completed, Changed when another diskette was found.
+    // Kept once it completed, Changed when another diskette was found (a
+    // later change is then not checked, until record 3 is written again).
     static constexpr int kStampRecord = 3;
     enum class StampState { Off, Armed, Saving, Kept, Changed };
     StampState stampState_ = StampState::Off;

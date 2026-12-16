@@ -169,9 +169,9 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
     }
 
     // A media change is reported by the next request that goes to the
-    // medium.  Before the guest has kept a stamp the request just goes
-    // ahead; with one kept the drive compares the stamp with record 3 of
-    // the diskette now in the drive.  See checkStamp.
+    // medium, and only that request is checked.  Before the guest has kept
+    // a stamp it just goes ahead; with one kept the drive compares the stamp
+    // with record 3 of the diskette now in the drive.  See checkStamp.
     const bool toMedium = command == DisketteIoBlock::kCommandReadData ||
                           command == DisketteIoBlock::kCommandReadDataControlAm ||
                           command == DisketteIoBlock::kCommandWriteData ||
@@ -180,15 +180,12 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
     if (mediaChanged_ && toMedium) {
         mediaChanged_ = false;
         if (stampState_ == StampState::Kept) {
-            stampState_ = StampState::Changed;
+            if (!checkStamp(iob)) return true;
         } else {
             trace_.diskIo("  the diskette was changed; no stamp is kept, so the request goes ahead on the new one "
                           "(NuRdDskt retries it: ffffffffc1716a78, ffffffffc1716f64)");
         }
     }
-    if (stampState_ == StampState::Changed && command >= DisketteIoBlock::kCommandSeek &&
-        command <= DisketteIoBlock::kCommandWriteId && !checkStamp(iob))
-        return true;
 
     switch (command) {
         case DisketteIoBlock::kCommandSeek: return seek(iob, modifier);
@@ -223,17 +220,21 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
 // DF that ends the job and forgets it (...5e10).
 //
 // When the host reports the diskette changed while a stamp is held, the
-// completion handlers re-read record 3 (...16f08, ...16a1c): the same word
-// means the same diskette and the request is retried as if nothing
-// happened; another word completes the request 43 and marks the state
-// changed (+0x100).  From then on every request is first checked the same
-// way (...5b44..bec) and completes 43 until the original diskette is back,
-// when the state returns to 3 and the request runs.  Without a stamp the
-// change is retried with no check at all.
+// read and write error-recovery handlers re-read record 3 (...16f08,
+// ...16a1c): the same word means the same diskette and the request is
+// retried as if nothing happened; another word completes that one request
+// 43 and marks the state changed (+0x100, ...16f54, ...16a68).  Without a
+// stamp, or with the state already marked changed, the handlers only test
+// for 3 (...16ec0, ...169d4) and retry the request with no check at all.
 //
-// Assumption: the driver also tests a device field (+0xC8 == 256) before
-// the per-request check; it is taken to hold.  DE, DF and DA are not
-// checked here, so the guest can always end the job.
+// EatTheAction re-checks a changed state before every request
+// (...5b44..bec), but only for an action whose +0xC8 is 256.  The
+// NuDsktIoAction constructor clears that field (ffffffffc186f4a8) and only
+// NuEmul::nurderp, the diskette ERP transient (04), sets it to 256
+// (ffffffffc18e0dd8..de0); the SVC 41 actions NuEmul::nusvc builds
+// (ffffffffc18e3f98) keep 0.  So after the one 43 the guest's next SVC 41
+// request, typically the operator's retry, runs on the new diskette.  DE,
+// DF and DA are never checked, so the guest can always end the job.
 void VirtualDiskette::keepStamp(int bufferField)
 {
     uint8_t word[4] = {};
@@ -257,6 +258,7 @@ bool VirtualDiskette::checkStamp(int iob)
                       "{:02X}{:02X}{:02X}{:02X} - completion 43 (ffffffffc1715bc0, ffffffffc1716f4c)",
                       rec[0], rec[1], rec[2], rec[3], stamp_[0], stamp_[1], stamp_[2], stamp_[3]);
         IoBlock::complete(m_, iob, DisketteIoBlock::kNotReady);
+        stampState_ = StampState::Changed;
         return false;
     }
     trace_.diskIo("  the diskette was changed but record 3 holds the kept stamp: the same diskette, request goes ahead");

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Follow docs/installing-ssp-5.1.md from a blank disk to a signed-on CATALOG.
+"""Follow docs/installing-ssp-5.1.md from a blank disk to an RPG II program.
 
 SIM36_SSP51_MEDIA names the directory the bitsavers archive S36-5.25.zip was
 extracted into (the guide's work/ssp51): it must hold
-S36-5.25/SSP-5.1/SSP51-*.IMD.  Without it the gate
+S36-5.25/SSP-5.1/SSP51-*.IMD and the licensed-program diskettes
+S36-5.25/S36UTIL1.IMD, S36UTIL2.IMD and S36RPGII.IMD.  Without them the gate
 is skipped.  Nothing from the media is stored in the repository: the
 diskettes are converted, and the volume generated, in a temporary directory.
 
@@ -13,6 +14,14 @@ SSP51-01, answer N to "Load functional microcode?", answer the diagnostics,
 insert each volume SSP asks for until SSP stops the machine, then reset and
 IPL from the generated disk.  W1 must reach the IPL sign-on screen; signing
 on must reach MAIN, and CATALOG must print the VTOC.
+
+Then the licensed programs (section 7): CNFIGSSP adds the utilities and RPG
+II to the master configuration, SSP asks for each diskette by label and
+volume, and must install each product without a SYS-2176 "drive not ready"
+in between.  After the IPL it asks for, SEU enters a small RPG II program,
+RPGC compiles it and the program prints HELLO on the printer.
+
+Every step is announced on stdout as it starts, so a stall shows where.
 
 S36_PORT_BASE moves the multiplexer (default 2300).
 """
@@ -37,6 +46,41 @@ BASE_VOLUMES = ("01", "02", "05", "06", "07")
 # What the guide says SSP asks for after volume 01, in order.
 EXPECTED_REQUESTS = ["02", "05", "06", "07"]
 
+# The licensed-program diskettes, by the label and volume SSP asks for.  Two
+# captures have sectors ImageDisk could not read, none of them inside a file:
+# SSP51-11's label record 3 (C0 H0 R3), which SSP rewrites at the start of
+# every diskette job, and S36RPGII's C48/C49 H1 R7, past its last file (the
+# data ends at C34).  The gate converts those two with --allow-bad and checks
+# that these are the only sectors zero-filled.
+PRODUCT_DISKETTES = {
+    "5727-SS6, 11": ("SSP-5.1/SSP51-11.IMD", ["0/0/3"]),
+    "5727-UT6, 1": ("S36UTIL1.IMD", []),
+    "5727-UT6, 2": ("S36UTIL2.IMD", []),
+    "5727-RG6, 1": ("S36RPGII.IMD", ["48/1/7", "49/1/7"]),
+}
+# What SSP asks for when CNFIGSSP adds the utilities and RPG II, in order:
+# the online problem determination support first (the master configuration
+# has it), then the utilities and RPG.
+EXPECTED_PRODUCT_REQUESTS = ["5727-SS6, 11", "5727-UT6, 1", "5727-UT6, 2", "5727-RG6, 1"]
+INSTALLED_MESSAGES = ["SEU has been installed", "Source formats for SEU have been installed",
+                      "WSU has been installed", "SDA has been installed", "DFU has been installed",
+                      "RPG has been installed"]
+# A minimal RPG II program, as (column, text) per statement: print HELLO.
+RPG_SOURCE = [
+    [(6, "H"), (75, "HELLO")],
+    [(6, "F"), (7, "PRINT"), (15, "O"), (19, "F"), (21, "132"), (25, "132"), (40, "PRINTER")],
+    [(6, "C"), (28, "SETON"), (54, "LR")],
+    [(6, "O"), (7, "PRINT"), (15, "T"), (18, "1"), (24, "LR")],
+    [(6, "O"), (43, "5"), (45, "'HELLO'")],
+]
+
+
+def statement(columns):
+    line = [" "] * 80
+    for col, text in columns:
+        line[col - 1:col - 1 + len(text)] = list(text)
+    return "".join(line).rstrip()
+
 
 def media():
     root = os.environ.get("SIM36_SSP51_MEDIA", "")
@@ -45,7 +89,8 @@ def media():
         sys.exit(77)
     tree = os.path.join(root, "S36-5.25")
     images = [os.path.join(tree, "SSP-5.1", "SSP51-%s.IMD" % v) for v in BASE_VOLUMES]
-    missing = [p for p in images if not os.path.isfile(p)]
+    products = [os.path.join(tree, name) for name, _ in PRODUCT_DISKETTES.values()]
+    missing = [p for p in images + products if not os.path.isfile(p)]
     if missing:
         print("SKIP: SIM36_SSP51_MEDIA has no %s" % ", ".join(missing))
         sys.exit(77)
@@ -83,15 +128,21 @@ def main():
     emu = None
     w1 = None
     failures = []
+    started = time.time()
+
+    def step(text):
+        print("[%4ds] %s" % (time.time() - started, text), flush=True)
 
     def check(name, ok, detail=""):
-        print("  %s %s%s" % ("PASS" if ok else "FAIL", name, ("  (%s)" % detail) if detail and not ok else ""))
+        print("  %s %s%s" % ("PASS" if ok else "FAIL", name, ("  (%s)" % detail) if detail and not ok else ""),
+              flush=True)
         if not ok:
             failures.append(name)
         return ok
 
     try:
         # 2. Convert the diskettes.
+        step("converting the SSP diskettes")
         subprocess.run([sys.executable, os.path.join(ROOT, "tools", "imd2flat.py"), "-o", flat] + images,
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # 3. Create a blank fixed disk.  The guide uses the monitor's
@@ -134,6 +185,7 @@ def main():
             return "SRC posted: CHECK" in text or "machine check" in text
 
         # 4. Restore the base SSP volumes.
+        step("starting sim36 and IPLing SSP51-01")
         command("set machine model 5364")
         command("set machine ipl-source diskette")
         command("set machine ipl-type attend")
@@ -147,7 +199,7 @@ def main():
         mark = len(transcript)
         command("ipl")
 
-        def wait_screen(predicate, what, timeout):
+        def wait_screen(predicate, what, timeout=120):
             deadline = time.time() + timeout
             while time.time() < deadline:
                 if emu.poll() is not None:
@@ -164,6 +216,7 @@ def main():
                 time.sleep(0.5)
             raise TimeoutError("W1 did not show %s:\n%s" % (what, "\n".join(visible_rows(w1.screen))))
 
+        step("waiting for the generation sign-on")
         screen = wait_screen(lambda s: "SSP GENERATION AND RELOAD - SIGN ON" in s, "the generation sign-on", 120)
         check("generation sign-on shows SYS-3908", "SYS-3908" in screen, screen)
         w1.type_into("functional microcode", "N")
@@ -201,6 +254,7 @@ def main():
                 break
             wanted = request(screen)
             requests.append(wanted)
+            step("SSP asks for volume %s" % wanted)
             if wanted not in BASE_VOLUMES:
                 break
             command("diskette insert %s" % image("SSP51-" + wanted))
@@ -209,6 +263,7 @@ def main():
 
         # 5. Finish generation: the completion messages appear and SSP
         # stops the machine for the IPL from disk, with no further input.
+        step("waiting for generation to finish")
         screen = wait_screen(lambda s: "SSP reload complete, remove diskettes." in s,
                              "the completion messages", 900)
         check("no microcode errors", "SYS-3913" not in screen, screen)
@@ -218,36 +273,210 @@ def main():
         check("SSP stops the machine at the end of generation", machine_stopped())
 
         # IPL the generated disk.
-        command("diskette eject")
-        command("reset --yes")
-        command("set machine ipl-source disk")
-        mark = len(transcript)
-        command("ipl")
-        screen = wait_screen(lambda s: "IPL SIGN ON" in s, "the IPL sign-on", 300)
-        check("IPL from the generated disk reaches IPL SIGN ON", "IPL SIGN ON" in screen, screen)
+        # SSP writes label record 3 of every diskette a job reads, so the
+        # licensed-program diskettes go into a writable drive.
+        def ipl_from_disk():
+            command("diskette eject")
+            command("reset --yes")
+            command("set machine ipl-source disk")
+            command("set diskette0 writable")
+            command("ipl")
+            return wait_screen(lambda s: "IPL SIGN ON" in s, "the IPL sign-on", 300)
 
-        # Sign on with a date after SSP's own (031687) and before 2000, then
-        # run CATALOG.  A date warning (SYS-5518 / SYS-5519) takes one Enter.
-        w1.type_into("User ID", "OPER")
-        w1.type_into("Date", "121687")
-        w1.type_into("Time", "120000")
-        w1.press("Enter", wait_invite=120)
-        screen = wait_screen(lambda s: "Ready for option number or command" in s or "Press Enter to continue" in s,
-                             "MAIN or a date warning", 300)
-        if "Press Enter to continue" in screen:
+        # Sign on with a date after SSP's own (031687) and before 2000.  A
+        # date warning (SYS-5518 / SYS-5519) takes one Enter.
+        def sign_on(date):
+            w1.type_into("User ID", "OPER")
+            w1.type_into("Date", date)
+            w1.type_into("Time", "120000")
             w1.press("Enter", wait_invite=120)
-            screen = wait_screen(lambda s: "Ready for option number or command" in s, "MAIN", 300)
+            screen = wait_screen(lambda s: "Ready for option number or command" in s or "Press Enter to continue" in s,
+                                 "MAIN or a date warning", 300)
+            if "Press Enter to continue" in screen:
+                w1.press("Enter", wait_invite=120)
+                screen = wait_screen(lambda s: "Ready for option number or command" in s, "MAIN", 300)
+            return screen
+
+        def printed_since(at, text, what, timeout=300):
+            deadline = time.time() + timeout
+            while time.time() < deadline and text not in monitor_text(at):
+                if stopped(mark):
+                    raise RuntimeError("the machine stopped waiting for %s:\n%s" % (what, monitor_text(mark)[-3000:]))
+                time.sleep(0.5)
+            return monitor_text(at)
+
+        step("IPL from the generated disk")
+        mark = len(transcript)
+        screen = ipl_from_disk()
+        check("IPL from the generated disk reaches IPL SIGN ON", "IPL SIGN ON" in screen, screen)
+        step("signing on and running CATALOG")
+        screen = sign_on("121687")
         check("sign-on reaches the MAIN menu", "Main System/36 help menu" in screen, screen)
         printed = len(transcript)
         w1.type_into("Cmd1-Resume job", "CATALOG")
         w1.press("Enter", wait_invite=120)
-        deadline = time.time() + 300
-        while time.time() < deadline and "END OF VTOC DISPLAY" not in monitor_text(printed):
-            if stopped(mark):
-                break
-            time.sleep(0.5)
-        out = monitor_text(printed)
+        out = printed_since(printed, "END OF VTOC DISPLAY", "the VTOC")
         check("CATALOG prints the VTOC", "END OF VTOC DISPLAY" in out and "PACK - SYSSSP" in out, out[-2000:])
+
+        # 7. Install the licensed programs: CNFIGSSP builds a configuration
+        # member from the master configuration, adds the utilities and RPG II,
+        # and applies the additional programming support.
+        step("converting the licensed-program diskettes")
+        product_images = {}
+        tree = os.path.join(os.environ["SIM36_SSP51_MEDIA"], "S36-5.25")
+        for label, (name, unreadable) in PRODUCT_DISKETTES.items():
+            cmd = [sys.executable, os.path.join(ROOT, "tools", "imd2flat.py"), "-o", flat]
+            if unreadable:
+                cmd.append("--allow-bad")
+            done = subprocess.run(cmd + [os.path.join(tree, name)], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, text=True)
+            zeroed = re.findall(r"warning: (\d+/\d+/\d+) unreadable", done.stderr)
+            check("%s converts with %s zero-filled" % (name, ", ".join(unreadable) or "no sector"),
+                  done.returncode == 0 and zeroed == unreadable, done.stderr[-500:])
+            product_images[label] = image(os.path.splitext(os.path.basename(name))[0])
+
+        def enter(predicate, what, timeout=120):
+            w1.press("Enter", wait_invite=120)
+            return wait_screen(predicate, what, timeout)
+
+        step("CNFIGSSP: a configuration member from the master configuration")
+        w1.type_into("Cmd1-Resume job", "CNFIGSSP")
+        enter(lambda s: "CNFIGSSP  -  MAIN MENU" in s, "the CNFIGSSP main menu")
+        w1.type_at(16, 16, "2")
+        enter(lambda s: "CONFIGURATION MEMBER DEFINITION" in s and "- NEW" not in s, "the member definition")
+        enter(lambda s: "CONFIGURATION MEMBER DEFINITION - NEW" in s, "the new member panel")
+        w1.type_into("Option", "2")
+        screen = enter(lambda s: "CONFIGURATION MEMBER DESCRIPTION" in s, "the member description")
+        # SSP proposes the virtual machine's whole main storage, which is
+        # more than the 7168K SSP 5.1 accepts; the guide types 7168.
+        w1.type_at(7, 67, "7168")
+        enter(lambda s: "CONFIGURATION MEMBER MENU" in s, "the member menu")
+        w1.type_into("Option", "2")
+        enter(lambda s: "19.0" in s and "PROGRAMMING SUPPORT" in s, "the utilities panel")
+        for row in (8, 9, 10, 11, 12):   # DFU, WSU, SEU, SEU formats, SDA
+            w1.type_at(row, 67, "+")
+        enter(lambda s: "19.1" in s and "RPG II" in s, "the languages panel")
+        w1.type_at(8, 67, "+")             # RPG II
+        screen = enter(lambda s: "19.2" in s, "the next programming support panel")
+        for _ in range(12):
+            if "CONFIGURATION MEMBER MENU" in screen:
+                break
+            before = w1.generation
+            w1.press("Enter", wait_invite=120)
+            w1.wait_for_change(timeout=60, since=before)
+            screen = wait_screen(lambda s: "PROGRAMMING SUPPORT" in s or "ONLINE INFORMATION" in s or
+                                 "CONFIGURATION MEMBER MENU" in s, "the next panel")
+        w1.type_into("Option", "5")
+        screen = enter(lambda s: "Configuration member has been saved." in s, "the saved member")
+        check("CNFIGSSP saves the configuration member", "Configuration member has been saved." in screen, screen)
+        w1.type_at(16, 16, "12")
+        enter(lambda s: "CONFIGURATION MEMBER DEFINITION" in s, "the member to apply")
+        enter(lambda s: "CHANGE MASTER CONFIGURATION" in s, "the change master configuration panel")
+        w1.type_at(3, 67, "2")             # additional programming support
+        w1.press("Enter", wait_invite=120)
+
+        # SSP now asks for each diskette by label and volume (SYS-3725), and
+        # retries a changed diskette by itself: an operator-visible SYS-2176
+        # "drive not ready" is a failure.
+        step("applying the configuration")
+        product_requests = []
+        seen = set()
+        deadline = time.time() + 1200
+        while True:
+            if time.time() > deadline:
+                raise TimeoutError("the licensed-program install did not finish:\n%s"
+                                   % "\n".join(visible_rows(w1.screen)))
+            if emu.poll() is not None or stopped(mark):
+                raise RuntimeError("the machine stopped during the install:\n%s" % monitor_text(mark)[-3000:])
+            if not w1.invited.wait(2):
+                continue
+            w1.settle(quiet=1.5, timeout=60)
+            if not w1.invited.is_set():
+                continue
+            rows = visible_rows(w1.screen)
+            seen.update(r.strip() for r in rows)
+            options = [r for r in rows if re.search(r"SYS-\d{4}\s+Options", r)]
+            if options and "SYS-3725" in options[-1]:
+                labels = re.findall(r"Diskette label and volume number are \.+ (\S+, \d+)", "\n".join(rows))
+                wanted = labels[-1] if labels else None
+                product_requests.append(wanted)
+                step("SSP asks for %s" % wanted)
+                if wanted not in product_images:
+                    break
+                command("diskette insert %s" % product_images[wanted])
+                w1.type_at(23, 3, "0")
+                w1.press("Enter", wait_invite=60)
+                continue
+            if options or "Do you want a printout" in "\n".join(rows):
+                break
+        screen = "\n".join(visible_rows(w1.screen))
+        check("SSP asks for SSP volume 11, the utilities and RPG II",
+              product_requests == EXPECTED_PRODUCT_REQUESTS, repr(product_requests))
+        check("no diskette is reported not ready", not any("SYS-2176" in r for r in seen), screen)
+        for message in INSTALLED_MESSAGES:
+            check("CNFIGSSP reports '%s'" % message, message in seen, screen)
+        check("CNFIGSSP offers the configuration printout", "Do you want a printout" in screen, screen)
+        w1.type_at(23, 3, "N")
+        screen = enter(lambda s: "special PTF diskette" in s, "the PTF diskette question")
+        w1.type_at(23, 3, "N")
+        screen = enter(lambda s: "Press the ENTER key in order to IPL from disk" in s, "the configuration end")
+        check("CNFIGSSP completes the configuration", "System configuration complete" in screen, screen)
+        w1.type_at(23, 3, "")
+        w1.press("Enter", wait_invite=60)
+        deadline = time.time() + 300
+        while time.time() < deadline and not machine_stopped():
+            time.sleep(2)
+        check("SSP stops the machine for the IPL", machine_stopped())
+
+        # 8. IPL, enter an RPG II program with SEU, compile it and run it.
+        step("IPL after the install")
+        mark = len(transcript)
+        ipl_from_disk()
+        screen = sign_on("121787")
+        check("sign-on after the install reaches MAIN", "Main System/36 help menu" in screen, screen)
+        printed = len(transcript)
+        w1.type_into("Cmd1-Resume job", "CATALOG")
+        w1.press("Enter", wait_invite=120)
+        out = printed_since(printed, "END OF VTOC DISPLAY", "the VTOC")
+        for library in ("#DFULIB", "#RPGLIB", "#SDALIB", "#SEULIB", "#WSULIB"):
+            check("CATALOG lists %s" % library, re.search(r"%s\s+LIBRARY" % library, out) is not None, out[-2000:])
+
+        step("BLDLIBR TESTLIB and SEU HELLO")
+        w1.type_into("Cmd1-Resume job", "BLDLIBR TESTLIB,40")
+        w1.press("Enter", wait_invite=120)
+        wait_screen(lambda s: "Ready for option number or command" in s, "MAIN after BLDLIBR", 120)
+        w1.type_into("Cmd1-Resume job", "SEU HELLO,R,,,TESTLIB")
+        w1.press("Enter", wait_invite=120)
+        wait_screen(lambda s: "Enter or update statement number" in s and "0001.00" in s, "SEU", 120)
+        for n, columns in enumerate(RPG_SOURCE, start=2):
+            w1.type_at(8, 2, statement(columns))
+            w1.press("Enter", wait_invite=60)
+            wait_screen(lambda s, n=n: "%04d.00" % n in s, "SEU statement %d" % n, 60)
+        w1.press("F7", wait_invite=60)
+        wait_screen(lambda s: "END OF JOB OPTION MENU" in s, "the SEU end-of-job menu", 60)
+        w1.type_at(21, 61, "1")
+        enter(lambda s: "END OF JOB" in s and "Member name" in s, "the SEU end-of-job panel", 60)
+        enter(lambda s: "Ready for option number or command" in s, "MAIN after SEU", 120)
+
+        step("RPGC HELLO")
+        printed = len(transcript)
+        w1.type_into("Cmd1-Resume job", "RPGC HELLO,TESTLIB")
+        w1.press("Enter", wait_invite=120)
+        out = printed_since(printed, "OVERLAY LINKAGE EDITOR", "the link edit", 600)
+        wait_screen(lambda s: "Ready for option number or command" in s, "MAIN after RPGC", 300)
+        check("RPGC compiles HELLO", "E N D  O F  C O M P I L E" in out, out[-3000:])
+        check("the compile has no terminal errors", re.search(r"RPG-\d{4}\s+T\s", out) is None, out[-3000:])
+        check("the overlay linkage editor links HELLO", "OVERLAY LINKAGE EDITOR" in out, out[-3000:])
+
+        step("running HELLO")
+        printed = len(transcript)
+        w1.type_into("Cmd1-Resume job", "// LOAD HELLO,TESTLIB")
+        w1.press("Enter", wait_invite=120)
+        wait_screen(lambda s: "// LOAD HELLO,TESTLIB" in s and "Input-Output" in s, "the OCL input", 60)
+        w1.type_at(23, 3, "// RUN")
+        w1.press("Enter", wait_invite=120)
+        out = printed_since(printed, "printer 0.1: HELLO", "HELLO on the printer", 120)
+        check("HELLO prints HELLO", re.search(r"^printer 0\.1: HELLO\s*$", out, re.M) is not None, out[-2000:])
         check("the machine did not stop", not stopped(mark), monitor_text(mark)[-2000:])
     except Exception as e:  # noqa: BLE001 - a gate reports, it does not trace back
         print("  FAIL %s" % e)
@@ -267,7 +496,7 @@ def main():
     if failures:
         print("FAIL: %d check(s) failed" % len(failures))
         return 1
-    print("PASS: SSP 5.1 generated from the install media, IPLed from disk, signed on and ran CATALOG")
+    print("PASS: SSP 5.1 generated from the install media, installed the utilities and RPG II, and ran an RPG program")
     return 0
 
 

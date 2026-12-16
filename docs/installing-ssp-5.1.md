@@ -118,11 +118,14 @@ IPL the generated fixed disk from the monitor:
 diskette eject
 reset --yes
 set machine ipl-source disk
+set diskette0 writable
 ipl
 ```
 
 The 5250 client stays connected to W1 across the reset, and W1 shows the
-SSP 5.1 `IPL SIGN ON` screen.
+SSP 5.1 `IPL SIGN ON` screen. `set diskette0 writable` takes effect at this
+IPL. It is only needed to install licensed programs (section 7), because SSP
+writes to every diskette it reads there.
 
 ## 6. Sign on
 
@@ -135,6 +138,123 @@ pick a date after that and before 2000, such as `121687`. If SSP answers
 
 W1 shows the `MAIN` help menu. Type `CATALOG` on the command line and press
 Enter to list the volume table of contents on the printer, station `0.1`.
+
+## 7. Install the utilities and RPG II
+
+SSP installs licensed programs through `CNFIGSSP`. You add the programs to a
+configuration member, then apply that member to the master configuration.
+SSP then asks for each diskette it needs. This section installs the
+utilities (DFU, WSU, SEU and its source formats, SDA) and RPG II.
+
+Convert the diskettes SSP asks for. Two of the captures contain sectors that
+ImageDisk could not read. Neither sector belongs to a file, so convert those
+two with `--allow-bad`, which fills the unreadable sectors with zeros:
+
+```sh
+python3 tools/imd2flat.py -o work/ssp51/flat \
+  work/ssp51/S36-5.25/S36UTIL1.IMD work/ssp51/S36-5.25/S36UTIL2.IMD
+python3 tools/imd2flat.py --allow-bad -o work/ssp51/flat \
+  work/ssp51/S36-5.25/SSP-5.1/SSP51-11.IMD work/ssp51/S36-5.25/S36RPGII.IMD
+```
+
+The converter should report exactly these unreadable sectors:
+
+- `0/0/3` on `SSP51-11`. This is label record 3, which SSP overwrites at the
+  start of every diskette job.
+- `48/1/7` and `49/1/7` on `S36RPGII`. The last file on that diskette ends at
+  cylinder 34.
+
+If it reports any other sector, the capture is damaged.
+
+On the `MAIN` menu, type `CNFIGSSP` and press Enter. Then follow these
+steps:
+
+1. Select option `2`, "Create, change, or delete a configuration member".
+   Press Enter to accept member `SYSCNFIG` in library `#CNFGLIB`.
+2. Select option `2` to base the new member on the master configuration
+   record.
+3. The `CONFIGURATION MEMBER DESCRIPTION` panel proposes `8192` K of main
+   storage, the whole storage of the virtual machine. SSP 5.1 accepts at most
+   `7168`, so type `7168` and press Enter.
+4. On the `CONFIGURATION MEMBER MENU`, select option `2`, "Add or delete
+   program products, optional SSP, and features".
+5. Type `+` next to every item on panel 19.0 (DFU, WSU, SEU, source formats
+   for SEU, SDA) and press Enter. Type `+` next to `RPG II` on panel 19.1
+   and press Enter. Press Enter on each remaining panel until the
+   configuration member menu returns.
+6. Select option `5` to save the member. The CNFIGSSP main menu reports
+   `Configuration member has been saved.`
+7. Select option `12`, "Apply change to the master configuration record",
+   and press Enter to accept `SYSCNFIG`. On `CHANGE MASTER CONFIGURATION`,
+   type `2` (additional programming support) and press Enter.
+
+`CONDENSE` runs, then SSP stops with
+`SYS-3725 Pause--when ready, enter 0 to continue`. The line above that
+message gives the label and volume it wants. Each time, insert the matching
+diskette from the monitor, type `0` and press Enter:
+
+| SSP asks for | Insert |
+|---|---|
+| `#ONLPD`, `5727-SS6, 11` | `work/ssp51/flat/SSP51-11.img` |
+| `DFU`, `5727-UT6, 1` | `work/ssp51/flat/S36UTIL1.img` |
+| `SEUMRI`, `5727-UT6, 2` | `work/ssp51/flat/S36UTIL2.img` |
+| `RPG`, `5727-RG6, 1` | `work/ssp51/flat/S36RPGII.img` |
+
+For example:
+
+```text
+diskette insert work/ssp51/flat/S36UTIL1.img
+```
+
+`SSP51-11` holds the online problem determination support that the master
+configuration includes. SSP reports `DFU`, `SEU`, the SEU source formats,
+`WSU`, `SDA` and `RPG` as installed. Answer `N` to "Do you want a printout of
+this configuration?" and `N` to "Did you receive a special PTF diskette".
+After `System configuration complete`, press Enter. SSP stops the machine to
+request an IPL from disk, as at the end of generation. Give the IPL commands
+from section 5 again (`diskette eject`, `reset --yes`, `ipl`) and sign on.
+
+`CATALOG` now lists the libraries `#DFULIB`, `#RPGLIB`, `#SDALIB`, `#SEULIB`
+and `#WSULIB`.
+
+## 8. Compile and run an RPG II program
+
+Create a library for the program, then start SEU on a new RPG member:
+
+```text
+BLDLIBR TESTLIB,40
+SEU HELLO,R,,,TESTLIB
+```
+
+Type each statement into the statement line and press Enter after each one.
+The `H` is in column 6:
+
+```text
+     H                                                                    HELLO
+     FPRINT   O   F 132 132            PRINTER
+     C                     SETON                     LR
+     OPRINT   T  1     LR
+     O                                    5 'HELLO'
+```
+
+Press Cmd7. Select option `1` on the end-of-job menu and press Enter on the
+panel that follows. Then compile the program:
+
+```text
+RPGC HELLO,TESTLIB
+```
+
+The compile listing and the overlay linkage editor map appear on the printer.
+The listing has no errors of severity `T`. Run the program by typing two OCL
+statements: type the first one on the command line, and the second one on the
+`Input-Output` display that follows:
+
+```text
+// LOAD HELLO,TESTLIB
+// RUN
+```
+
+The printer prints `HELLO`.
 
 ## Loading the functional microcode instead
 
