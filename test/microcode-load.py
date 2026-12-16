@@ -32,7 +32,7 @@ Options for investigation (the gate uses none of them):
                       non-display bypass field, which a real display cannot
                       type into (Release 1 to 4 on a blank disk)
 
-S36_PORT_BASE moves the multiplexer (default 2300).
+S36_PORT_BASE moves the multiplexer (default 2300; run n listens on base + n).
 """
 
 import os
@@ -207,6 +207,7 @@ class Machine:
             self.emu.wait(timeout=20)
         except Exception:  # noqa: BLE001
             self.emu.kill()
+            self.emu.wait(timeout=20)
 
 
 def answer_after(w1, prompt, value, timeout=60):
@@ -251,7 +252,7 @@ LABEL = re.compile(r"(?:Label|Volume ID)\s*-\s*([A-Z0-9#@$][A-Z0-9#@$-]*)")
 END_PANEL = "MSIPL from disk required"
 
 
-def run(root, release, answer, keep=None):
+def run(root, release, answer, keep=None, port=2300):
     """One generation and disk IPL; returns (failures, summary dict)."""
     spec = dict(RELEASES[release])
     for a in sys.argv[1:]:
@@ -274,7 +275,6 @@ def run(root, release, answer, keep=None):
         disk = os.path.join(work, "disk.img")
         with open(disk, "wb") as f:
             f.truncate(DISK_BYTES)
-        port = int(os.environ.get("S36_PORT_BASE", "2300"))
         mach = Machine(work, port)
         if "--trace" in sys.argv:
             mach.command("trace csp,disk")
@@ -318,6 +318,8 @@ def run(root, release, answer, keep=None):
         t_start = time.time()
         seen3913 = set()
         requested = []
+        retries = {}
+        repeats = 0
         texts = []
         last_volume = None
         ended = None
@@ -353,6 +355,13 @@ def run(root, release, answer, keep=None):
             wanted = next((n for n in names if n in images), names[0] if names else None)
             if not re.search(r"Insert (?:microcode )?diskette:", s) or "Processing input" in s:
                 wanted = None
+            if wanted and ("SYS-3904" in s or "SYS-3906" in s) and wanted == last_volume and wanted in images:
+                # Wrong diskette: an operator takes it out and inserts the
+                # requested one again.
+                retries[wanted] = retries.get(wanted, 0) + 1
+                if retries[wanted] > 3:
+                    raise RuntimeError("SSP refuses volume %s:\n%s" % (wanted, s))
+                last_volume = None
             if wanted and "INPUT/OUTPUT" in s and wanted != last_volume and wanted in images:
                 w1.settle(quiet=1.0, timeout=30)
                 requested.append(wanted)
@@ -362,10 +371,23 @@ def run(root, release, answer, keep=None):
                 continue
             if wanted and "INPUT/OUTPUT" in s and wanted not in images:
                 raise RuntimeError("SSP asks for a volume this run does not have: %s\n%s" % (wanted, s))
-            if "MESSAGES" in s and "IPL initialization in process" not in s and time.time() - quiet_since > 2:
+            if ("MESSAGES" in s and "Press Enter to continue" in s and "IPL initialization in process" not in s
+                    and time.time() - quiet_since > 2):
                 try:
                     w1.press("Enter", wait_invite=60)
                 except Exception:  # noqa: BLE001 - SSP may be ending the generation itself
+                    pass
+                quiet_since = time.time()
+                continue
+            if "INPUT/OUTPUT" in s and "Press Enter to continue" in s and time.time() - quiet_since > 20:
+                # The panel has not moved since the diskette went in: an
+                # operator presses Enter again.
+                repeats += 1
+                if repeats > 5:
+                    raise RuntimeError("SSP does not move on from:\n%s" % s)
+                try:
+                    w1.press("Enter", wait_invite=10)
+                except Exception:  # noqa: BLE001 - no invite yet; try again later
                     pass
                 quiet_since = time.time()
                 continue
@@ -421,6 +443,7 @@ def main():
     root = media_root()
     runs = args or GATE_RUNS
     total = []
+    total_runs = []
     for r in runs:
         release, _, answer = r.partition(":")
         answer = (answer or "Y").upper()
@@ -432,7 +455,11 @@ def main():
             print("SKIP: SIM36_RELEASE_MEDIA has no %s" % ", ".join(sorted(set(missing))))
             return 77
         t0 = time.time()
-        failures, summary = run(root, release, answer, keep)
+        # Each run listens on its own port, so a client can never reach the
+        # previous run's emulator while it shuts down.
+        port = int(os.environ.get("S36_PORT_BASE", "2300")) + len(total_runs)
+        total_runs.append(r)
+        failures, summary = run(root, release, answer, keep, port)
         summary["seconds"] = int(time.time() - t0)
         print("RESULT %s" % summary)
         total += ["%s:%s %s" % (release, answer, f) for f in failures]
