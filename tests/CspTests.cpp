@@ -1105,6 +1105,174 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
     for (int i = 0; i < 14; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
 }
 
+TEST_CASE("the supervisor call error exit stops the machine in a system task and ends any other task")
+{
+    // SVC 06 with length 0 is nuasgnms's nuersvc code 52 (c18e2a04).
+    auto assignZero = [](BareCsp& m) {
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = 0x0000;
+        SvcRequest assign;
+        assign.r = 0x06;
+        return m.csp.svc(assign);
+    };
+    const int tb = BareCsp::kTask;
+
+    // Task ids 0009 (the IPL task) and 0019 are system tasks: nuab's
+    // task-id test reaches nuerabt, so the machine stops and the task block
+    // is untouched.
+    for (uint8_t id : {uint8_t{0x09}, uint8_t{0x19}}) {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, id}});
+        CHECK_FALSE(assignZero(m));
+        CHECK(m.csp.lastRefusal().find(fmt::format("SVC 06: nuersvc code 52 (c18d8890) in system task 00{:02X}", id)) !=
+              std::string::npos);
+        CHECK(m.csp.lastRefusal().find("nuerabt with MIC 0052: system termination, the machine stops") != std::string::npos);
+        CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+
+    // A task already ending abnormally is a recursive abend: nuerabt again.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {tb + TaskBlock::kOffStatus, TaskBlock::kStatusAbnormalTermination}});
+        CHECK_FALSE(assignZero(m));
+        CHECK(m.csp.lastRefusal().find("already ending abnormally") != std::string::npos);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+
+    // Any other task ends abnormally with MIC 0052 (the code in decimal) and
+    // heads for transfer slot 1D; with no transfer control table here the
+    // continuation itself cannot be entered, which is not a nuerabt.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_FALSE(assignZero(m));
+        CHECK(m.csp.lastRefusal().find("nuerabt") == std::string::npos);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0052);
+        CHECK(m.state.readHalf(GuestLowStorage::kLowStorage) == 0x0052);
+    }
+
+    // A valid length is not an error at all.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x09}});
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = 0x0010;
+        SvcRequest assign;
+        assign.r = 0x06;
+        m.csp.svc(assign);
+        CHECK(m.csp.lastRefusal().find("nuersvc") == std::string::npos);
+    }
+}
+
+TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and otherwise ends the task")
+{
+    // Q bit 7: the task block is in XR1.
+    auto dump = [](BareCsp& m, int mic) {
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = BareCsp::kTask;
+        SvcRequest request;
+        request.r = 0x22;
+        request.q = 0x01;
+        request.inline1 = static_cast<uint8_t>(mic >> 8);
+        request.inline2 = static_cast<uint8_t>(mic);
+        return m.csp.svc(request);
+    };
+    const int tb = BareCsp::kTask;
+
+    // MIC 00EF (SYS-0239) is below 0100: nuerabt, whatever the task.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_FALSE(dump(m, 0x00EF));
+        CHECK(m.csp.lastRefusal().find("MIC 00EF") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("abTermSys: system termination with MIC 0239, the machine stops") !=
+              std::string::npos);
+        CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
+    }
+
+    // MIC 01F4 in the IPL task (0009): the general arm's task-id test.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x09}});
+        CHECK_FALSE(dump(m, 0x01F4));
+        CHECK(m.csp.lastRefusal().find("in system task 0009") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("nuerabt with MIC 0500") != std::string::npos);
+        CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
+    }
+
+    // MIC 01F4 in task 0002: it ends abnormally with MIC 0500.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_FALSE(dump(m, 0x01F4));   // no transfer control table to continue through here
+        CHECK(m.csp.lastRefusal().find("nuerabt") == std::string::npos);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0500);
+    }
+
+    // A dump of a task already ending abnormally is nuerdump's nuerabt 2D.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {tb + TaskBlock::kOffStatus, TaskBlock::kStatusAbnormalTermination}});
+        CHECK_FALSE(dump(m, 0x01F4));
+        CHECK(m.csp.lastRefusal().find("recursive abnormal termination") != std::string::npos);
+    }
+}
+
+TEST_CASE("transient 0A operation 40 formats the time of day by the TRB representation")
+{
+    // 2026-12-16 12:34:56.789: 45 296 789 ms is 5 529 393 (00545F31) timer
+    // units of 8.192 ms, which nutitts turns back into 45 296 (0000B0F0)
+    // whole seconds.
+    machine::GuestClock::Civil when;
+    when.year = 2026;
+    when.month = 12;
+    when.day = 16;
+    when.hour = 12;
+    when.minute = 34;
+    when.second = 56;
+    when.millisecond = 789;
+    const long long local = machine::GuestClock::fromCivil(when);
+    BareCsp m;
+    m.state.clock = machine::GuestClock([] { return 0LL; }, [local] { return local; });
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+
+    auto run = [&m](uint8_t control) {
+        m.state.writeByte(0x2000, control);
+        m.state.writeByte(0x2001, 0xA5);
+        for (int i = 2; i < 14; i++) m.state.writeByte(0x2000 + i, 0xE2);
+        m.state.writeByte(0x200E, 0x5A);
+        return m.transient(0x0A, 0x40);
+    };
+    auto bytes = [&m](int from, int count) {
+        std::vector<uint8_t> out;
+        for (int i = 0; i < count; i++) out.push_back(m.state.readByte(0x2000 + from + i));
+        return out;
+    };
+    const std::vector<uint8_t> date = {0xF1, 0xF2, 0xF1, 0xF6, 0xF2, 0xF6};
+
+    // Representation 2 (#MSRR on R5, CNFIGICF on 7.5): 0000 and the timer
+    // units as a binary fullword.
+    CHECK(run(0x02));
+    CHECK(bytes(0, 2) == std::vector<uint8_t>{0x02, 0xA5});
+    CHECK(bytes(2, 6) == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x54, 0x5F, 0x31});
+    CHECK(bytes(8, 6) == date);
+    CHECK(m.state.readByte(0x200E) == 0x5A);
+
+    // Representation 4: 0000 and whole seconds as a binary fullword.
+    CHECK(run(0x04));
+    CHECK(bytes(2, 6) == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x00, 0xB0, 0xF0});
+    CHECK(bytes(8, 6) == date);
+
+    // Representations 8 and 1 (the control bits above the nibble do not
+    // matter): zoned HHMMSS.
+    for (uint8_t control : {uint8_t{0x08}, uint8_t{0x01}, uint8_t{0x48}}) {
+        CHECK(run(control));
+        CHECK(bytes(2, 6) == std::vector<uint8_t>{0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6});
+        CHECK(bytes(8, 6) == date);
+    }
+
+    // Any other representation is nutittr's nuerr 18: refused, block unchanged.
+    CHECK_FALSE(run(0x03));
+    CHECK(m.csp.lastRefusal().find("representation 3 is nuerr 18") != std::string::npos);
+    CHECK(bytes(2, 12) == std::vector<uint8_t>(12, 0xE2));
+}
+
 TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel returns its remaining time")
 {
     BareCsp m;

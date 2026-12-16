@@ -184,6 +184,10 @@ private:
     bool registerCptcTimer(int block, int taskBlock, int requestBlock);
     bool timerDateOnly(int block, int requestBlock);
     void writeTimerDate(int block, const machine::GuestClock::Civil& now);
+    void writeTimerRepresentation(int block, uint8_t representation, uint32_t units);
+    static bool isTimerRepresentation(uint8_t representation);
+    static uint32_t timerUnitsToSeconds(uint32_t units);
+    static uint32_t timeOfDayTimerUnits(const machine::GuestClock::Civil& now);
     bool cancelCptcTimer(uint8_t inline2, int block, int taskBlock);
     bool transientTimeOfDay(int xr1);
     bool transientLoadControl(int xr2);

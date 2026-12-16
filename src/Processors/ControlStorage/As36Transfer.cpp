@@ -108,9 +108,9 @@ bool As36ControlStorageProcessor::transferControlById(SvcRequest& req)
 
     if (id > kTransferControlLastId) {
         trace_.csp("SVC 04: identifier {} is past the transfer control table's last entry ({}); nupxfer raises nuersvc "
-                   "code 6",
+                   "code 6 (c18a4378)",
                    id, kTransferControlLastId);
-        return false;
+        return supervisorCallError(req, 6, "SVC 04");
     }
 
     int table = directArea_.read(DirectArea::kTransferControlTable);
@@ -1774,18 +1774,14 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
     int raw = (req.inline1 << 8) | req.inline2;
     int mic = raw >= 0x8000 ? raw - 0x8000 : raw;
 
-    // A second dump request on a task already in abnormal termination is a
-    // recursive abend and goes directly to the system stop.
+    // nuerdump (c18d8b50) tests tb+32 bit 10 first: a dump request on a task
+    // already in abnormal termination is a recursive abend and goes directly
+    // to nuerabt code 2D (c18d8b8c).
     uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus);
-    bool recursive = (status & TaskBlock::kStatusAbnormalTermination) != 0;
-    if (recursive) {
-        // The reference's CrustyInteractiveSession reap is an experiment that
-        // is off by default and is not ported.
-        trace_.csp("SVC 22: recursive abnormal termination in task {:04X} (tb+32={:02X}); nuerdump goes directly to nuerabt "
-                   "code 2D at c18d8b80, so the machine stops",
-                   tb, status);
-        return false;
-    }
+    if ((status & TaskBlock::kStatusAbnormalTermination) != 0)
+        return refuse("SVC 22: recursive abnormal termination in task block {:04X} (tb+32={:02X}); nuerdump goes directly to "
+                      "nuerabt code 2D at c18d8b8c - NuEmul::abTermSys, system termination: the machine stops",
+                      tb, status);
 
     if (mic == 0) {
         trace_.csp("SVC 22: MIC 0000 - no termination, control continues at {:04X}",
@@ -1793,12 +1789,17 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
         return true;
     }
 
-    // The DECIMAL MIC is stored, not the hex one.
+    // The DECIMAL MIC is what a human sees (nuhexdec), not the hex one.
     int shown = hexToDecimal(mic);
-    m_.writeHalf(GuestLowStorage::kLowStorage, static_cast<uint16_t>(shown));
-    m_.writeHalf(tb + TaskBlock::kOffMic, static_cast<uint16_t>(shown));
+    std::string source = req.sourceIar == 0
+                             ? std::string()
+                             : fmt::format(" issued at {:04X}{}", req.sourceIar,
+                                           req.sourceMember.empty() ? std::string() : " in " + req.sourceMember);
+    std::string from = raw != mic ? fmt::format(" (from {:04X})", raw) : std::string();
 
     if (mic == kDumpNoAbend) {
+        m_.writeHalf(GuestLowStorage::kLowStorage, static_cast<uint16_t>(shown));
+        m_.writeHalf(tb + TaskBlock::kOffMic, static_cast<uint16_t>(shown));
         trace_.csp("SVC 22: task block {:04X} MIC 0038 - a task dump is taken but the task is NOT terminated (SA21-9436 "
                    "3-109; nuab's r20 = 65 arm at c18cc810 leaves tb+32 bit 10 clear). tb+62 = 0x0800 = {:04X}, control "
                    "continues at {:04X}",
@@ -1806,38 +1807,80 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
         return true;
     }
 
+    // nuerdump calls nuab(tb, 0, 10, MIC).  nuab's code-10 arm
+    // (c18cc7d4..c18cc828) sends a MIC of 0100 or more, or 0010, to the
+    // general arm every abnormal end shares; any other MIC below 0100 is a
+    // system program check, passed straight to nuerabt and so to
+    // NuEmul::abTermSys, whichever task issued it.
+    if (mic < 0x0100 && mic != 0x0010)
+        return refuse("SVC 22: task block {:04X} ends abnormally with MIC {:04X}{}{} (decimal {:04X}), which is below 0100 - "
+                      "nuab passes it to nuerabt at c18cc828, NuEmul::abTermSys: system termination with MIC {:04X}, the "
+                      "machine stops",
+                      tb, mic, from, source, shown, shown);
+
+    return abnormalEnd(tb, mic, "SVC 22",
+                       fmt::format("MIC {:04X}{}{} is 0100 or greater (or 0010)", mic, from, source));
+}
+
+// nuab's general arm (c18cc678..c18cc764), shared by every abnormal end
+// that does not go straight to nuerabt - SVC 22 with a MIC of 0100 or
+// more, and the supervisor call error exit:
+//   - no task block, or task id (tb+2) 0009 or 0019, a system task: nuerabt
+//     with the MIC - NuEmul::abTermSys, the system terminates and the
+//     machine stops (c18cc67c..c18cc75c);
+//   - a task already ending abnormally (tb+32 bit 10): nuerabt again
+//     (c18cc764..c18cc85c);
+//   - any other task: it ends abnormally with the MIC, shown in decimal
+//     (nuhexdec, c18cc9dc), and continues through system transfer slot 1D
+//     (c18cdc3c..c18cdc88).
+// False when the machine stops, with the reason as the refusal.
+bool As36ControlStorageProcessor::abnormalEnd(int tb, int mic, const char* who, const std::string& cause)
+{
+    constexpr uint16_t kIplTaskId = 0x0009, kSystemTaskId = 0x0019;
+    const int shown = hexToDecimal(mic);
+    if (!TaskBlock::isTaskBlock(m_, tb))
+        return refuse("{}: {} with no task block ({:06X}) - nuab reaches nuerabt with MIC {:04X}: system termination, the "
+                      "machine stops",
+                      who, cause, tb, shown);
+
+    const uint16_t taskId = m_.readHalf(tb + TaskBlock::kOffTaskId);
+    if (taskId == kIplTaskId || taskId == kSystemTaskId)
+        return refuse("{}: {} in system task {:04X} (task block {:06X}) - nuab's task-id test (c18cc67c..c18cc6ac) reaches "
+                      "nuerabt with MIC {:04X}: system termination, the machine stops",
+                      who, cause, taskId, tb, shown);
+
+    const uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus);
+    if ((status & TaskBlock::kStatusAbnormalTermination) != 0)
+        return refuse("{}: {} in task {:04X}, which is already ending abnormally (tb+32 = {:02X}) - nuab reaches nuerabt "
+                      "with MIC {:04X} (c18cc840..c18cc85c): the machine stops",
+                      who, cause, taskId, status, shown);
+
+    m_.writeHalf(GuestLowStorage::kLowStorage, static_cast<uint16_t>(shown));
+    m_.writeHalf(tb + TaskBlock::kOffMic, static_cast<uint16_t>(shown));
     m_.writeByte(tb + TaskBlock::kOffStatus, static_cast<uint8_t>(status | TaskBlock::kStatusAbnormalTermination));
+    trace_.csp("{}: {} - task {:04X} (task block {:06X}) ends abnormally with MIC {:04X}; tb+32 |= 10 (abnormal "
+               "termination), tb+62 and guest 0800 = {:04X}; it continues through system transfer slot 1D",
+               who, cause, taskId, tb, shown, shown);
+    return enterAbnormalTermination(tb, who);
+}
 
-    bool hasGuestTerminationContinuation = mic >= 0x0100 || mic == 0x0010;
-    const char* effect = !hasGuestTerminationContinuation
-                             ? "0001-00FF, so the system program checks - nuab reaches nuerabt at c18cc828, which is "
-                               "NuEmul::abTermSys: the machine stops and displays it"
-                             : "0100 or greater, so a task dump is taken, a message issued and the task continues through "
-                               "system transfer slot 1D (#FETDP on this SSP)";
-
-    std::string source = req.sourceIar == 0
-                             ? std::string()
-                             : fmt::format(" issued at {:04X}{}", req.sourceIar,
-                                           req.sourceMember.empty() ? std::string() : " in " + req.sourceMember);
-    trace_.csp("SVC 22: task block {:04X} ends abnormally with MIC {:04X}{}{} (decimal {:04X}) - {}. tb+32 |= 10 (abnormal "
-               "termination){}, tb+62 and guest 0800 = {:04X}",
-               tb, mic, raw != mic ? fmt::format(" (from {:04X})", raw) : std::string(), source, shown, effect, "", shown);
-
-    if (!hasGuestTerminationContinuation) return false;
-
-    // The tail: the abending task and its live request block stay current,
-    // the supervisor call is stamped, and table+145 is entered directly.
+// nuab's task-ending tail, shared by SVC 22 and the supervisor call error
+// path: the abending task and its live request block stay current, the
+// supervisor call is stamped, and table+145 is entered directly.
+bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* who)
+{
+    const std::string label = fmt::format("{} nuab slot 1D", who);
     // The dump, message and resource cleanup before this tail are not
     // modelled; reaching the guest termination program is the disposition.
     int table = directArea_.read(DirectArea::kTransferControlTable);
     int rb = m_.readAddr24(tb + TaskBlock::kOffRequestBlock);
     if (table == 0 || rb == 0) {
-        trace_.csp("SVC 22: nuab cannot enter slot 1D: table={:04X}, rb={:04X}", table, rb);
+        trace_.csp("{}: nuab cannot enter slot 1D: table={:04X}, rb={:04X}", who, table, rb);
         return false;
     }
 
     // The abending task's live frame is the continuation's context.
-    enterSavedContext(tb, rb, "SVC 22 nuab slot 1D");
+    enterSavedContext(tb, rb, label.c_str());
     SvcRequest continuation;
     continuation.r = 0x04;
     continuation.q = 0x01;
@@ -1853,10 +1896,10 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
     m_.writeHalf(tb + TaskBlock::kOffState, 0);
     m_.writeByte(tb + 52, static_cast<uint8_t>(m_.readByte(tb + 52) + 1));
     int entry = table + kTransferControlEntryBytes * kAbnormalTerminationTransferId;
-    trace_.csp("SVC 22: nuab internal continuation -> transfer table {:04X} + 5 x 1D = {:04X}; task {:04X}, request block "
+    trace_.csp("{}: nuab internal continuation -> transfer table {:04X} + 5 x 1D = {:04X}; task {:04X}, request block "
                "{:04X} (c18cdc6c..c18cdc88)",
-               table, entry, tb, rb);
-    bool continued = transferControl(continuation, "SVC 22 nuab slot 1D", entry, 0);
+               who, table, entry, tb, rb);
+    bool continued = transferControl(continuation, label.c_str(), entry, 0);
     if (continued) {
         // The native context assignment succeeded before this transfer on
         // the machine and is recorded in tb+32 bit 01; the per-task
@@ -1864,13 +1907,23 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
         uint8_t liveStatus = m_.readByte(tb + TaskBlock::kOffStatus);
         m_.writeByte(tb + TaskBlock::kOffStatus, static_cast<uint8_t>(liveStatus | TaskBlock::kStatusNuabContextAssigned));
         pushNativeTransferContinuation(tb, NativeTransferContinuation::NuabSlot1D);
-        trace_.csp("SVC 22: nuab slot 1D is active for task {:04X}; tb+32 {:02X}->{:02X} (nuasgncs success and OR 01 at "
+        trace_.csp("{}: nuab slot 1D is active for task {:04X}; tb+32 {:02X}->{:02X} (nuasgncs success and OR 01 at "
                    "c18cc884-c18cc8b4); its nested nupterm will return to the native continuation instead of re-entering "
                    "slot 4",
-                   tb, liveStatus, m_.readByte(tb + TaskBlock::kOffStatus));
+                   who, tb, liveStatus, m_.readByte(tb + TaskBlock::kOffStatus));
         redispatch_ = false;
     }
     return continued;
+}
+
+// NuEmul::nuersvc (c18d8890), the supervisor call error exit every SVC
+// handler that finds an invalid request calls with its own code: it calls
+// nuab(current task, 0, code, 0), which takes the general arm with the
+// code as the MIC, and, for any code but 4, unwinds the supervisor call,
+// which therefore never completes.
+bool As36ControlStorageProcessor::supervisorCallError(SvcRequest& req, int code, const char* who)
+{
+    return abnormalEnd(req.taskBlock, code, who, fmt::format("nuersvc code {} (c18d8890)", code));
 }
 
 // Binary to packed decimal: everything that shows a MIC to a human runs

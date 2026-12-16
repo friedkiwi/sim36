@@ -792,7 +792,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAllocate(SvcRequest& req)
 
     if (sectors == 0) {
         trace_.csp("SVC 33: WR6 is zero, and nutwal calls nuersvc with code 109 before it reaches the heap (c18926f8)");
-        return false;
+        return supervisorCallError(req, 109, "SVC 33");
     }
 
     std::string why;
@@ -886,9 +886,10 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
 
     if (command != WrkParameterList::kConditionalCreate && command != WrkParameterList::kUnconditionalCreate &&
         command != WrkParameterList::kDelete) {
-        return refuse("SVC 35: command {} is not 1, 2 or 3 - nucwrk calls nuersvc with code 998 (c18bba1c); list={:06X}, "
-                      "type={:02X}, size={:06X}, flags={:02X}, task-id={:04X}",
-                      command, xr1, type, size, flags, taskId);
+        trace_.csp("SVC 35: command {} is not 1, 2 or 3 - nucwrk calls nuersvc with code 998 (c18bba1c); list={:06X}, "
+                   "type={:02X}, size={:06X}, flags={:02X}, task-id={:04X}",
+                   command, xr1, type, size, flags, taskId);
+        return supervisorCallError(req, 998, "SVC 35");
     }
 
     if (command == WrkParameterList::kDelete) {
@@ -1529,9 +1530,10 @@ bool As36ControlStorageProcessor::transientDeviceInquiry(uint8_t inline2, uint8_
 
 // Transient 0A, the timer transient.  The timer request block is reached
 // through saved XR2; only the high nibble of inline 2 selects the
-// operation.  Operation 40 with representation 8 writes zoned time and
-// date (MMDDYY, the default Advanced/36 ordering, emulator policy) at
-// TRB+2..+13, synchronously, with no post, wait or scheduler effect.
+// operation.  Operation 40 (c197db2c) is nutittr(TRB, nutimgr(6,0)): the
+// current time of day in timer units, formatted by the representation in
+// TRB+0's low nibble, plus the pre-dispatch date at TRB+8..+13.  It is
+// synchronous, with no post, wait or scheduler effect.
 bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int taskBlock, int requestBlock)
 {
     uint8_t operation = static_cast<uint8_t>(inline2 & 0xF0);
@@ -1551,24 +1553,81 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
     }
 
     uint8_t representation = static_cast<uint8_t>(m_.readByte(block) & 0x0F);
-    if (representation != 0x08) {
-        return refuse("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} is not implemented; block "
-                      "UNCHANGED",
+    if (!isTimerRepresentation(representation)) {
+        return refuse("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} is nuerr 18 in nutittr "
+                      "(c197dd2c), which is not modelled; block UNCHANGED",
                       block, inline2, representation);
     }
 
     machine::GuestClock::Civil now = m_.clock.timeOfDay();
-    writeZonedTwoDigits(block + 2, now.hour);
-    writeZonedTwoDigits(block + 4, now.minute);
-    writeZonedTwoDigits(block + 6, now.second);
-
+    const uint32_t units = timeOfDayTimerUnits(now);
     writeTimerDate(block, now);
+    writeTimerRepresentation(block, representation, units);
 
-    trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation 8 -> zoned {:02}:{:02}:{:02} "
-               "{:02}/{:02}/{:02} at +2..+13 (guest clock; emulator date-order policy MMDDYY); no task post, wait, or "
-               "scheduling side effect",
-               block, inline2, now.hour, now.minute, now.second, now.month, now.day, now.year % 100);
+    const uint32_t seconds = timerUnitsToSeconds(units);
+    if (representation == 0x08 || representation == 0x01) {
+        trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} -> zoned {:02}:{:02}:{:02} "
+                   "{:02}/{:02}/{:02} at +2..+13 (guest clock; emulator date-order policy MMDDYY); no task post, wait, or "
+                   "scheduling side effect",
+                   block, inline2, representation, seconds / 3600U, (seconds / 60U) % 60U, seconds % 60U, now.month, now.day,
+                   now.year % 100);
+    } else {
+        trace_.csp("transient 0A (nutix): XR2 TRB {:06X}, operation {:02X}, representation {:X} -> +2..+3 = 0000, +4..+7 = "
+                   "{:08X} ({} since midnight), zoned date {:02}/{:02}/{:02} at +8..+13 (guest clock; emulator date-order "
+                   "policy MMDDYY); no task post, wait, or scheduling side effect",
+                   block, inline2, representation, representation == 0x02 ? units : seconds,
+                   representation == 0x02 ? fmt::format("{} timer unit(s) of 8.192 ms", units)
+                                          : fmt::format("{} second(s)", seconds),
+                   now.month, now.day, now.year % 100);
+    }
     return true;
+}
+
+// The representations nutittr (c197dc70) formats; any other is nuerr 18.
+bool As36ControlStorageProcessor::isTimerRepresentation(uint8_t representation)
+{
+    return representation == 0x08 || representation == 0x01 || representation == 0x04 || representation == 0x02;
+}
+
+// nutitts (c197de14): whole seconds are units x 128 / 15625, truncated.
+uint32_t As36ControlStorageProcessor::timerUnitsToSeconds(uint32_t units)
+{
+    return static_cast<uint32_t>((static_cast<unsigned long long>(units) * 128ULL) / 15625ULL);
+}
+
+// The time of day in 8.192 ms timer units since midnight, the value
+// nutimgr request 6 returns (the host timer modulo 00A0EEBB units,
+// c197eadc..eaf0) and SVC 2E hands back.
+uint32_t As36ControlStorageProcessor::timeOfDayTimerUnits(const machine::GuestClock::Civil& now)
+{
+    double totalMs = ((now.hour * 60.0 + now.minute) * 60.0 + now.second) * 1000.0 + now.millisecond;
+    long long units = static_cast<long long>(totalMs / kTimerUnitMilliseconds);
+    if (units >= kTimerUnitsPerDay) units = kTimerUnitsPerDay - 1;
+    if (units < 0) units = 0;
+    return static_cast<uint32_t>(units);
+}
+
+// nutittr (c197dc70) writes a timer value into TRB+2..+7 by the
+// representation in TRB+0's low nibble:
+//   8 and 1: nutittzd, zoned HHMMSS at +2..+7 (c197dcd8);
+//   4: nutitts, +2..+3 = 0000 and the whole seconds as a big-endian
+//      fullword at +4..+7 (c197dcec..dcfc);
+//   2: +2..+3 = 0000 and the timer units themselves as a big-endian
+//      fullword at +4..+7 (c197dd10..dd18).
+// The caller has checked isTimerRepresentation.
+void As36ControlStorageProcessor::writeTimerRepresentation(int block, uint8_t representation, uint32_t units)
+{
+    const uint32_t seconds = timerUnitsToSeconds(units);
+    if (representation == 0x08 || representation == 0x01) {
+        writeZonedTwoDigits(block + 2, static_cast<int>(seconds / 3600U));
+        writeZonedTwoDigits(block + 4, static_cast<int>((seconds / 60U) % 60U));
+        writeZonedTwoDigits(block + 6, static_cast<int>(seconds % 60U));
+        return;
+    }
+    const uint32_t value = representation == 0x02 ? units : seconds;
+    m_.writeHalf(block + 2, 0x0000);
+    m_.writeHalf(block + 4, static_cast<uint16_t>(value >> 16));
+    m_.writeHalf(block + 6, static_cast<uint16_t>(value));
 }
 
 // Before it dispatches on the operation, nutix writes the current date as

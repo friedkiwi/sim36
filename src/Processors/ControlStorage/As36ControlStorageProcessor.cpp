@@ -1053,6 +1053,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
 
     int length = RequestBlock::readXr1Count(m_, req.requestBlock);
 
+    constexpr int kNuasgnmsErrorCode = 52;
     constexpr int kMaxWaitLength = 0x0800;
     constexpr int kMaxLength = 0xFFF0;
     int lengthCeiling = (req.q & kWaitForSpace) != 0 ? kMaxWaitLength : kMaxLength;
@@ -1060,7 +1061,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
         trace_.csp("SVC 06: length {} is invalid for a {} request (allowed 1..{:04X}) - nuasgnms calls nuersvc (c18e29fc "
                    "/ c18e2a4c / c18e2a70), the task-terminating error path",
                    length, (req.q & kWaitForSpace) != 0 ? "wait" : "no-wait", lengthCeiling);
-        return false;
+        return supervisorCallError(req, kNuasgnmsErrorCode, "SVC 06");
     }
 
     if ((req.q & kChainToTaskBlock) != 0) {
