@@ -68,7 +68,7 @@ do $ROOT/test/advanced36-nolisten.sim
 set machine ipl-type attend
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-step 60000
+step 40000
 snapshot save $mid
 snapshot load $mid
 start
@@ -85,13 +85,13 @@ quit
 SIM
 out=$("$SIM36" -c "$TMP/resume.sim" 2>&1)
 rcheck "mid-IPL checkpoint is saved" "snapshot: saved .*mid-ipl.s36 (constructed)"
-rcheck "mid-IPL checkpoint is restored" "snapshot: restored constructed machine at IAR .* after 60000 guest instruction"
+rcheck "mid-IPL checkpoint is restored" "snapshot: restored constructed machine at IAR .* after 40000 guest instruction"
 out=$(echo "$out" | sed -n '/snapshot: restored constructed machine/,$p')
 rcheck "the restored machine reaches the SIGN ON panel" "console: PUT 1,39 'SIGN ON"
-rcheck "resume follows the deterministic stream" "wait: guest is idle after 71796 instruction(s)"
+rcheck "resume follows the deterministic stream" "wait: guest is idle after 51458 instruction(s)"
 rcheck "start at the idle wait takes the operator's answer" "console: sent ENTER with 6,56='QSECOFR'"
 rcheck "the guest validates the date and repaints" "SYS-5519 Date or Time changed"
-rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 78784 instruction(s)"
+rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 58444 instruction(s)"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
