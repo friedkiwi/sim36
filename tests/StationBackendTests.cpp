@@ -108,7 +108,7 @@ TEST_CASE("station backend: console Save Screen is answered without a client")
     WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
     terminal.attachConsole();
     configuration::StationConfig config;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
 
     // C1 C2 at 2,3; an input field at 4,6.
     const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x03, 0xC1, 0xC2,

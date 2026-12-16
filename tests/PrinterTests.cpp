@@ -236,12 +236,13 @@ TEST_CASE("printer: with no TN5250 client, Output Data answers printer not ready
     storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
     devices::DeviceSet devices(state, disk, trace);
 
-    auto* backend = new PrinterBackend("127.0.0.1", 0, "0.4", &trace, [] {});
+    auto owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "0.4", &trace, [] {});
+    PrinterBackend* backend = owned.get();
     configuration::StationConfig config;
     config.address = 4;
     config.role = "printer";
     config.deviceCode = "PB";
-    devices::VirtualPrinter printer(config, *backend, trace);
+    devices::VirtualPrinter printer(config, std::move(owned), trace);
     devices.addPrinter(printer);
 
     constexpr int iob = 0x3000;
@@ -268,12 +269,13 @@ TEST_CASE("printer: a directory output prints with no client attached")
     const fs::path output = scratch("sim36-printer-noclient-", &trace);
     fs::remove_all(output);
 
-    auto* backend = new PrinterBackend("127.0.0.1", 0, "0.4", &trace, [] {}, "txtout", output.string());
+    auto owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "0.4", &trace, [] {}, "txtout", output.string());
+    PrinterBackend* backend = owned.get();
     configuration::StationConfig config;
     config.address = 4;
     config.role = "printer";
     config.deviceCode = "PB";
-    devices::VirtualPrinter printer(config, *backend, trace);
+    devices::VirtualPrinter printer(config, std::move(owned), trace);
     devices.addPrinter(printer);
 
     constexpr int iob = 0x3000;
@@ -300,12 +302,13 @@ TEST_CASE("printer: a TN5250 client that arrives after the IPL station walk is i
     storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
     devices::DeviceSet devices(state, disk, trace);
 
-    auto* backend = new PrinterBackend("127.0.0.1", 0, "0.4", &trace, [] {});
+    auto owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "0.4", &trace, [] {});
+    PrinterBackend* backend = owned.get();
     configuration::StationConfig config;
     config.address = 4;
     config.role = "printer";
     config.deviceCode = "PB";
-    devices::VirtualPrinter printer(config, *backend, trace);
+    devices::VirtualPrinter printer(config, std::move(owned), trace);
     devices.addPrinter(printer);
 
     // The IPL walks the station list with no printer client in session.

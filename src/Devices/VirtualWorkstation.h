@@ -50,10 +50,12 @@ const char* putWithInviteReadModeName(PutWithInviteReadMode mode);
 
 class VirtualWorkstation {
 public:
-    // The backend is either owned by this station (a machine-owned backend)
-    // or shared with the session chassis; `ownsBackend` says which.
+    // A backend shared with the session chassis is borrowed and outlives
+    // this station; a machine-owned one is handed over and destroyed with it.
     VirtualWorkstation(const configuration::StationConfig& cfg, host::WorkstationBackend& backend,
-                       monitor::Tracer& trace, bool ownsBackend = true);
+                       monitor::Tracer& trace);
+    VirtualWorkstation(const configuration::StationConfig& cfg, std::unique_ptr<host::WorkstationBackend> backend,
+                       monitor::Tracer& trace);
     ~VirtualWorkstation();
     VirtualWorkstation(const VirtualWorkstation&) = delete;
     VirtualWorkstation& operator=(const VirtualWorkstation&) = delete;
@@ -162,7 +164,6 @@ private:
     configuration::StationConfig cfg_;
     host::WorkstationBackend* backend_;
     monitor::Tracer& trace_;
-    bool ownsBackend_;
     // The device owns a screen image and format table independently of the
     // attached terminal: it needs that state to turn a Read-MDT wire reply
     // into command 42's contiguous all-fields result.
@@ -191,6 +192,9 @@ private:
     long long inputRecords_ = 0;
     bool hasLastOutput_ = false;
     std::vector<uint8_t> lastOutputDataStream_;
+    // Set only for a machine-owned backend.  Declared last so the backend
+    // goes before the rest of this station.
+    std::unique_ptr<host::WorkstationBackend> ownedBackend_;
 };
 
 }  // namespace sim36::devices

@@ -29,15 +29,21 @@ const char* putWithInviteReadModeName(PutWithInviteReadMode mode)
 }
 
 VirtualWorkstation::VirtualWorkstation(const configuration::StationConfig& cfg, host::WorkstationBackend& backend,
-                                       monitor::Tracer& trace, bool ownsBackend)
-    : cfg_(cfg), backend_(&backend), trace_(trace), ownsBackend_(ownsBackend), deviceDisplay_(0, false)
+                                       monitor::Tracer& trace)
+    : cfg_(cfg), backend_(&backend), trace_(trace), deviceDisplay_(0, false)
 {
 }
 
-VirtualWorkstation::~VirtualWorkstation()
+// The parameter keeps the backend until the delegated constructor has
+// finished, so a throw there frees it.
+VirtualWorkstation::VirtualWorkstation(const configuration::StationConfig& cfg,
+                                       std::unique_ptr<host::WorkstationBackend> backend, monitor::Tracer& trace)
+    : VirtualWorkstation(cfg, *backend, trace)
 {
-    if (ownsBackend_) delete backend_;
+    ownedBackend_ = std::move(backend);
 }
+
+VirtualWorkstation::~VirtualWorkstation() = default;
 
 // Record byte 1's 0x30 bits, as the device's printer test reads them.
 bool VirtualWorkstation::isPrinter() const { return monitor::equalsIgnoreCase(cfg_.role, "printer"); }

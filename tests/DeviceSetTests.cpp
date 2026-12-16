@@ -78,7 +78,7 @@ TEST_CASE("workstation: an A7 response survives until the same IOB's C1 status "
     terminal.attachConsole();
     configuration::StationConfig config;
     config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     devices.addStation(station);
 
     constexpr int tub = 0x1000;
@@ -142,7 +142,7 @@ TEST_CASE("workstation: a response completes only the operation issued on its ex
     terminal.attachConsole();
     configuration::StationConfig config;
     config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     devices.addStation(station);
 
     constexpr int configuredTub = 0x1000;
@@ -208,7 +208,7 @@ TEST_CASE("workstation: reading retained fields retires their one-shot C1 status
     terminal.attachConsole();
     configuration::StationConfig config;
     config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     devices.addStation(station);
 
     constexpr int tub = 0x1000;
@@ -289,7 +289,7 @@ TEST_CASE("workstation: a C1 response wait leaves its fields for the following R
     terminal.attachConsole();
     configuration::StationConfig config;
     config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     devices.addStation(station);
 
     constexpr int tub = 0x1000;
@@ -365,7 +365,7 @@ TEST_CASE("workstation: a C1 response status is imported once, not replayed into
     terminal.attachConsole();
     configuration::StationConfig config;
     config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     devices.addStation(station);
 
     constexpr int tub = 0x1000;
@@ -422,7 +422,7 @@ TEST_CASE("workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1
     terminal.attachConsole();
     configuration::StationConfig config;
     config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     devices.addStation(station);
 
     constexpr int tub = 0x1000;

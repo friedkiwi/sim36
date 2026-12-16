@@ -118,6 +118,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         // six-byte configuration record `82` reports, and the listener that
         // decides which 5250 client it will serve.
         if (s.isPrinter()) {
+            // A machine-owned backend stays in `owned` until the printer
+            // takes it, so a throw before then cannot leak it.
+            std::unique_ptr<host::PrinterBackend> owned;
             host::PrinterBackend* pb = nullptr;
             if (sessionBackends != nullptr) {
                 auto it = sessionBackends->find(s.id());
@@ -125,8 +128,10 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
                     throw std::runtime_error("station " + s.id() + " has no session listener");
                 pb = dynamic_cast<host::PrinterBackend*>(it->second.get());
             } else {
-                pb = new host::PrinterBackend(s.listenHost, s.listenPort, "printer " + s.id(), &trace, signal,
-                                              s.printerOutput, s.printerOutputPath, s.printerPaper);
+                owned = std::make_unique<host::PrinterBackend>(s.listenHost, s.listenPort, "printer " + s.id(), &trace,
+                                                               signal, s.printerOutput, s.printerOutputPath,
+                                                               s.printerPaper);
+                pb = owned.get();
             }
             if (pb == nullptr) throw std::runtime_error("station " + s.id() + " listener type does not match printer role");
             // Bound to this machine only once construction can no longer
@@ -134,10 +139,12 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             // listener pointing at a machine that never finished existing.
             if (sessionBackends != nullptr) sessionPrinters.push_back(pb);
             else pb->bindMachine(&trace, signal);
-            auto p = std::make_unique<devices::VirtualPrinter>(s, *pb, trace, sessionBackends == nullptr);
+            auto p = owned ? std::make_unique<devices::VirtualPrinter>(s, std::move(owned), trace)
+                           : std::make_unique<devices::VirtualPrinter>(s, *pb, trace);
             devices_->addPrinter(*p);
             printers_.push_back(std::move(p));
         } else {
+            std::unique_ptr<host::WorkstationBackend> owned;
             host::WorkstationBackend* backend = nullptr;
             if (sessionBackends != nullptr) {
                 auto it = sessionBackends->find(s.id());
@@ -145,7 +152,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
                     throw std::runtime_error("station " + s.id() + " has no session listener");
                 backend = dynamic_cast<host::WorkstationBackend*>(it->second.get());
             } else {
-                backend = new host::WorkstationBackend(s.listenHost, s.listenPort, "station " + s.id(), &trace, signal);
+                owned = std::make_unique<host::WorkstationBackend>(s.listenHost, s.listenPort, "station " + s.id(),
+                                                                   &trace, signal);
+                backend = owned.get();
             }
             if (backend == nullptr)
                 throw std::runtime_error("station " + s.id() + " listener type does not match display role");
@@ -158,7 +167,8 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             // operator interface instead of opening a listener: present from
             // power-on and never racing six telnet sessions for acquisition.
             if (equalsIgnoreCaseRole(s.role, "console")) backend->attachConsole();
-            auto ws = std::make_unique<devices::VirtualWorkstation>(s, *backend, trace, sessionBackends == nullptr);
+            auto ws = owned ? std::make_unique<devices::VirtualWorkstation>(s, std::move(owned), trace)
+                            : std::make_unique<devices::VirtualWorkstation>(s, *backend, trace);
             devices_->addStation(*ws);
             stations_.push_back(std::move(ws));
         }

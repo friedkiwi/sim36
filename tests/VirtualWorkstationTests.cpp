@@ -14,7 +14,7 @@ TEST_CASE("workstation: Controller Text Assist selects and preserves the D932 re
     host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
     terminal.attachConsole();
     configuration::StationConfig config;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
 
     // Real DW/36 shape: CLEAR UNIT followed by WSF containing D934. The
     // 13-byte field includes an embedded 04 to prove detection follows LL
@@ -70,7 +70,7 @@ TEST_CASE("workstation: Text Assist family tables do not falsely enter WP mode")
     host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
     terminal.attachConsole();
     configuration::StationConfig config;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
 
     // D930 contains D9 34 in its data. LL keeps it part of the audit table,
     // not a DEFINE TEXT SCREEN FORMAT command.
@@ -85,7 +85,7 @@ TEST_CASE("workstation: a keystroke that supersedes a reported one is not read u
     host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
     terminal.attachConsole();
     configuration::StationConfig config;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
     REQUIRE(station.invite());
 
     // Roll Up is reported to the guest; before the invite completes, a
@@ -121,7 +121,7 @@ TEST_CASE("workstation: DP invite establishes Read MDT and control keys bypass f
     host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
     terminal.attachConsole();
     configuration::StationConfig config;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
 
     REQUIRE(station.invite());
     auto history = terminal.captureDiagnosticHistory();
@@ -152,7 +152,7 @@ TEST_CASE("workstation: read-mode selection reads commands by their lengths")
     host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
     terminal.attachConsole();
     configuration::StationConfig config;
-    devices::VirtualWorkstation station(config, terminal, trace, false);
+    devices::VirtualWorkstation station(config, terminal, trace);
 
     auto put = [&](const std::vector<uint8_t>& stream) {
         REQUIRE(station.outputData(stream.data(), 0, static_cast<int>(stream.size())));

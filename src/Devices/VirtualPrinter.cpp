@@ -5,8 +5,8 @@
 namespace sim36::devices {
 
 VirtualPrinter::VirtualPrinter(const configuration::StationConfig& cfg, host::PrinterBackend& backend,
-                               monitor::Tracer& trace, bool ownsBackend)
-    : cfg_(cfg), backend_(&backend), trace_(trace), ownsBackend_(ownsBackend)
+                               monitor::Tracer& trace)
+    : cfg_(cfg), backend_(&backend), trace_(trace)
 {
     // The startup response's object name is this device's name on the wire.
     // Nothing on the volume names a printer, so it is derived from the
@@ -14,10 +14,16 @@ VirtualPrinter::VirtualPrinter(const configuration::StationConfig& cfg, host::Pr
     backend_->objectName = fmt::format("PRT{}{}", cfg.port, cfg.address);
 }
 
-VirtualPrinter::~VirtualPrinter()
+// The parameter keeps the backend until the delegated constructor has
+// finished, so a throw there frees it.
+VirtualPrinter::VirtualPrinter(const configuration::StationConfig& cfg, std::unique_ptr<host::PrinterBackend> backend,
+                               monitor::Tracer& trace)
+    : VirtualPrinter(cfg, *backend, trace)
 {
-    if (ownsBackend_) delete backend_;
+    ownedBackend_ = std::move(backend);
 }
+
+VirtualPrinter::~VirtualPrinter() = default;
 
 bool VirtualPrinter::attached() const { return backend_->attached(); }
 bool VirtualPrinter::ready() const { return backend_->ready(); }

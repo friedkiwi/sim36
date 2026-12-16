@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -28,8 +29,11 @@ namespace sim36::devices {
 
 class VirtualPrinter {
 public:
-    VirtualPrinter(const configuration::StationConfig& cfg, host::PrinterBackend& backend, monitor::Tracer& trace,
-                   bool ownsBackend = true);
+    // A session-owned backend is borrowed and outlives this printer; a
+    // machine-owned one is handed over and destroyed with it.
+    VirtualPrinter(const configuration::StationConfig& cfg, host::PrinterBackend& backend, monitor::Tracer& trace);
+    VirtualPrinter(const configuration::StationConfig& cfg, std::unique_ptr<host::PrinterBackend> backend,
+                   monitor::Tracer& trace);
     ~VirtualPrinter();
     VirtualPrinter(const VirtualPrinter&) = delete;
     VirtualPrinter& operator=(const VirtualPrinter&) = delete;
@@ -71,11 +75,13 @@ private:
     configuration::StationConfig cfg_;
     host::PrinterBackend* backend_;
     monitor::Tracer& trace_;
-    bool ownsBackend_;
     long long outputDataStreams_ = 0;
     long long outputDataBytes_ = 0;
     bool hasLastOutput_ = false;
     std::vector<uint8_t> lastOutputDataStream_;
+    // Set only for a machine-owned backend.  Declared last so the backend
+    // goes before the rest of this printer.
+    std::unique_ptr<host::PrinterBackend> ownedBackend_;
 };
 
 }  // namespace sim36::devices

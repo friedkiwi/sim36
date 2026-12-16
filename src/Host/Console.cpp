@@ -99,7 +99,7 @@ struct Console::Impl {
     std::filesystem::path historyFile;
 };
 
-Console::Console() : impl_(isInteractive() ? new Impl() : nullptr)
+Console::Console() : impl_(isInteractive() ? std::make_unique<Impl>() : nullptr)
 {
     if (impl_ == nullptr) return;
     // Only blanks split words: hyphenated commands (listener-auto-signon),
@@ -125,7 +125,6 @@ Console::~Console()
             std::fprintf(stderr, "console: command history could not be saved: %s\n", e.what());
         }
     }
-    delete impl_;
 }
 
 bool Console::isInteractive()

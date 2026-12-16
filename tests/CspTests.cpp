@@ -366,7 +366,7 @@ TEST_CASE("a printer put completes when the issuing task waits, not inside its S
     printerConfig.deviceCode = "PB";
     printerConfig.printerOutput = "file";
     printerConfig.printerOutputPath = output.string();
-    devices::VirtualPrinter printer(printerConfig, printerBackend, trace, false);
+    devices::VirtualPrinter printer(printerConfig, printerBackend, trace);
     devices.addPrinter(printer);
 
     constexpr int task = 0x1000;
