@@ -101,6 +101,15 @@ public:
                                   const std::string& call, int& request, int& cf);
     bool wakeJobTaskSelfEvent(int taskId, const std::string& call);
     bool postTypedEventToTask(int taskBlock, uint16_t eventType, int unitBlock, const std::string& call);
+    // Communications lines (SVC 44).  At a host boundary: take the links'
+    // events, expire the IOP's timers and post what is due.  True when a
+    // guest task was posted.
+    bool serviceCommLines(const std::string& call);
+    bool commLineWorkPending() const { return devices_.comm.workPending(); }
+    int millisecondsUntilNextCommTimer() const { return devices_.comm.millisecondsUntilNextTimer(); }
+    // nupostic (c18b54c0): a new ACE for a read block, to the task whose id
+    // the block names.
+    bool postCommReadBlock(int taskId, int iob);
     int installMessageSessionOc(int key, const std::string& call);
     void resetWorkStationDeviceStatus();
     // The console unit block: the pointer the IPL publishes at 0x092A, or

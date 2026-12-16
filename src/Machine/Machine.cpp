@@ -2,6 +2,7 @@
 #include "Storage/TapeBackendFactory.h"
 #include "Storage/DisketteBackend.h"
 #include "Configuration/ConfigError.h"
+#include "Host/SnusnuLink.h"
 
 #include <algorithm>
 #include <cctype>
@@ -112,6 +113,26 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     // machine user gets machine-owned backends.  The guest-facing station
     // model above that seam is owned by this machine.
     auto signal = [this] { signalNativeEvent(); };
+
+    // The communications lines: each configured line, with nothing connected
+    // or carried by a snusnu link.  A link connects when the guest enables
+    // the line.  Operator messages (line opened, link up and down, refusals)
+    // are always printed; the link's own log is the snusnu trace category.
+    {
+        std::vector<int> lineNumbers;
+        for (const auto& l : cfg.commLines) lineNumbers.push_back(l.line);
+        devices::CommLines& comm = devices_->comm;
+        comm.configure(lineNumbers);
+        comm.setOperatorSink([this](const std::string& text) { trace.line("comm", "{}", text); });
+        for (const auto& l : cfg.commLines) {
+            if (!l.snusnu) continue;
+            auto link = std::make_unique<host::SnusnuLink>(host::snusnuSettingsFor(l, SIM36_VERSION));
+            link->setLogSink([this](const std::string& text) { trace.snusnu("{}", text); });
+            link->setFrameSink([this](const std::string& text) { trace.snusnuFrame("{}", text); });
+            comm.attachBackend(l.line, std::move(link), signal);
+        }
+    }
+
     std::vector<host::PrinterBackend*> sessionPrinters;
     for (const auto& s : cfg.stations) {
         // The slot's type is fixed here, once, and it reaches both ends: the

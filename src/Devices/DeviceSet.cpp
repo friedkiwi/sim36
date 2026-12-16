@@ -50,7 +50,8 @@ bool decodeSavedScreenRecord(const uint8_t* data, int offset, int length, SavedS
 }  // namespace
 
 DeviceSet::DeviceSet(machine::MachineState& m, storage::DiskBackend& volume, monitor::Tracer& trace)
-    : disk(m, volume, trace), diskette(m, trace), tape(m, trace), m_(m), trace_(trace), workStations_(trace)
+    : disk(m, volume, trace), diskette(m, trace), tape(m, trace), comm(m, trace), m_(m), trace_(trace),
+      workStations_(trace)
 {
 }
 
@@ -85,7 +86,7 @@ std::vector<VirtualPrinter*> DeviceSet::printers()
 bool DeviceSet::isPending(int iob) const
 {
     return pendingInputReads_.contains(iob) || pendingC1Completions_.contains(iob) || pendingPutWithInvites_.contains(iob) ||
-           pendingScreenSaves_.contains(iob) || pendingControllerInvites_.count(iob) != 0 ||
+           pendingScreenSaves_.contains(iob) || pendingControllerInvites_.count(iob) != 0 || comm.isRetained(iob) ||
            std::find(pendingPrinterOutputs_.begin(), pendingPrinterOutputs_.end(), iob) != pendingPrinterOutputs_.end();
 }
 
@@ -97,6 +98,7 @@ bool DeviceSet::cancelPendingOperation(int iob)
     removed = pendingPutWithInvites_.erase(iob) || removed;
     removed = pendingScreenSaves_.erase(iob) || removed;
     removed = pendingControllerInvites_.erase(iob) != 0 || removed;
+    removed = comm.cancel(iob) || removed;
     auto printer = std::find(pendingPrinterOutputs_.begin(), pendingPrinterOutputs_.end(), iob);
     if (printer != pendingPrinterOutputs_.end()) {
         pendingPrinterOutputs_.erase(printer);
@@ -189,6 +191,7 @@ DeviceSet::PendingCheckpoint DeviceSet::capturePendingCheckpoint() const
     s.printerOutputs = pendingPrinterOutputs_;
     s.pendingActivationUnits.assign(pendingAction0ActivationUnits_.begin(), pendingAction0ActivationUnits_.end());
     s.activatedUnits.assign(action0ActivatedUnits_.begin(), action0ActivatedUnits_.end());
+    s.commLines = comm.capture();
     return s;
 }
 
@@ -272,6 +275,7 @@ bool DeviceSet::restorePendingCheckpoint(const PendingCheckpoint& s, std::string
         slot->restoreNativeState(nativeActive.count(slot->unitAddress()) != 0, configured.count(slot->unitAddress()) != 0,
                                  internalRenderers.count(slot->unitAddress()) != 0,
                                  transferRenderers.count(slot->unitAddress()) != 0);
+    if (!comm.restore(s.commLines, failure)) return false;
     return true;
 }
 
@@ -787,7 +791,7 @@ bool DeviceSet::deviceSvc(processors::controlstorage::SvcRequest& req)
         // the comm lines; the machine constructs a per-protocol line action
         // driving a live line to a remote endpoint, a backend this emulator
         // does not have and cannot fake.  So it is DECLINED, not guessed.
-        case 0x44: return declineCommunications(iob, req);
+        case 0x44: return communications(iob, req);
         // SVC 45, Diskette Data Compression (SA21-9436 3-138): the whole SVC
         // IS the hardware data-compression assist, a genuinely unmodelled
         // host device; the machine's own default arm for an unconfigured
@@ -822,145 +826,31 @@ bool DeviceSet::declineUnmodelled(int iob, uint8_t r, const char* what)
     return true;
 }
 
-// The data communications IOB.  nusvc (c18e419c) picks the action class
-// from the two-byte EBCDIC eyecatcher; the fields named for each kind are
-// the ones the SLIC's action constructors and DLC tasks read:
-//   IS  SDLC/SNA request (sdiob): +7 line type, mapped to a protocol by
-//       ConvertIOBProtocolByte c183c860 with +25; +12 station address;
-//       +13..15 buffer; +16..17 length; +38 operation (dlc tasks' dispatch
-//       c17221f8 / c32e6d70); +39 status; +42 S/36 line (c183da74); +44..45
-//       owning task id (c183e23c); +63 prefix length, prefix at +65
-//       (c183da04).
-//   PL  line-open list (sdlhp): +7 line kind (c1718930: 90/A0 SDLC, C0 token
-//       ring); +8 result; +9 line (c183df7c); +10..16 line parameters read by
-//       NuS36dlcLineAllocateSDLC c17189c0; +13 bit 40 the $MALAM path
-//       (c18e4448); +19..20 node/XID type (c183d048); +25..27 data address
-//       (c183df58).
-//   IB  BSC and AI async: +10 operation, +11 modifier, +24 line code
-//       (16..19 -> lines 1..4).
-// Only bytes are reported; their meaning beyond those offsets is the next
-// step's to establish.
-std::string DeviceSet::describeCommunicationsIob(machine::MachineState& m, int iob)
-{
-    const uint16_t eye = m.readHalf(iob);
-    auto b = [&m, iob](int off) { return m.readByte(iob + off); };
-    auto h = [&m, iob](int off) { return m.readHalf(iob + off); };
-    auto a24 = [&m, iob](int off) { return m.readAddr24(iob + off); };
-    std::string fields;
-    switch (eye) {
-    case 0xC9E2:   // IS
-        fields = fmt::format("IS (SDLC/SNA request): op +38={:02X} line +42={} line type +7={:02X} +25={:02X} "
-                             "station +12={:02X} buffer +13={:06X} length +16={:04X} status +39={:02X} task +44={:04X} "
-                             "prefix +63={}",
-                             b(38), b(42), b(7), b(25), b(12), a24(13), h(16), b(39), h(44), b(63));
-        break;
-    case 0xD7D3:   // PL
-        fields = fmt::format("PL (line open): line +9={} kind +7={:02X} result +8={:02X} params +10..16={:02X} {:02X} "
-                             "{:02X} {:02X} {:02X} {:02X} {:02X} node +19={:04X} +24={:02X} data +25={:06X}",
-                             b(9), b(7), b(8), b(10), b(11), b(12), b(13), b(14), b(15), b(16), h(19), b(24), a24(25));
-        break;
-    case 0xC9C2:   // IB
-    case 0xC1C9:   // AI
-        fields = fmt::format("{} ({}): op +10={:02X} modifier +11={:02X} line code +24={:02X}",
-                             eye == 0xC9C2 ? "IB" : "AI", eye == 0xC9C2 ? "BSC" : "async", b(10), b(11), b(24));
-        break;
-    case 0xE7F2:   // X2
-        fields = "X2 (X.25)";
-        break;
-    default:
-        fields = fmt::format("eyecatcher {:04X} is none of IS/PL/IB/AI/X2", eye);
-        break;
-    }
-    std::string bytes;
-    constexpr int kShown = 80;   // the IS header is 65 bytes before its prefix
-    for (int i = 0; i < kShown; i++) {
-        if (i != 0) bytes += (i % 16 == 0) ? " | " : " ";
-        bytes += fmt::format("{:02X}", b(i));
-    }
-    return fmt::format("{}; ecm +2..4={:06X} +5={:02X} +6={:02X}; +00..+{:02X}: {}", fields, a24(2), b(5), b(6),
-                       kShown - 1, bytes);
-}
-
-// The SVC 44 block's data area, for the trace: a PL's at +25 (protocols 0
-// and 3, c183df58), an IS's buffer at +13 for its +16 length.
-void DeviceSet::traceCommunicationsData(int iob)
-{
-    const uint16_t eye = m_.readHalf(iob);
-    int field = 0;
-    int length = 0;
-    if (eye == kEyeLineOpen) {
-        field = m_.readAddr24(iob + 25);
-        length = 64;
-    } else if (eye == kEyeSdlcRequest) {
-        field = m_.readAddr24(iob + 13);
-        length = std::min<int>(m_.readHalf(iob + 16), 256);
-    }
-    if (field == 0 || length <= 0) return;
-    if (int data = 0; resolveBuffer(field, data)) {
-        std::string bytes;
-        for (int i = 0; i < length; i++) {
-            if (i != 0) bytes += (i % 16 == 0) ? " | " : " ";
-            bytes += fmt::format("{:02X}", m_.readByte(data + i));
-        }
-        trace_.diskIo("SVC 44   {} data {:06X} (real {:06X}), {} byte(s): {}", eye == kEyeLineOpen ? "PL" : "IS", field,
-                      data, length, bytes);
-    }
-}
-
 // SVC 44, Data Communications IOCH (SA21-9436 3-138): a delayed,
-// privileged device call whose IOB names a communications line.  The lines
-// themselves are configuration (the power-on UDT's 2609 records); the line
-// protocol behind them is not modelled yet, so every request is declined, and
-// the trace carries the decoded IOB and the module that issued it.
-//
-// The decline is the one the A/36 gives a request for a line it has no line
-// object for (NuCommSNAIoAction::scheduleRequest c183d3a4..c183d3d8), and it
-// is written where each block keeps its result, never at the generic device
-// status offset +12: on a PL that byte is a line parameter, and a PL whose
-// result byte +8 stayed 00 would read as a successful line open.
-//   PL  result +8 = 10 (no line / failed), completion code 0
-//   IS  status +39 = 42 (line not available), or 10 for a terminate-and-
-//       detach (op 20) of a line that is not there; completion code 0
-//   X2  completion code 0 (nusvc c18e4658); +7 = 6 completes at once with
-//       code 0 (c18e4108)
-//   any other eyecatcher: completion code 4, nothing written (c18e41dc)
-// BSC (IB) and async (AI) blocks keep the generic unmodelled-device decline:
-// their no-line result has not been decoded.
-bool DeviceSet::declineCommunications(int iob, const processors::controlstorage::SvcRequest& req)
+// privileged device call whose block names a communications line.  SDLC
+// line opens (PL) and requests (IS) go to the line model (CommLines), which
+// answers them as the A/36's NuS36dlc line tasks do.  BSC (IB) and async
+// (AI) blocks keep the generic unmodelled-device decline: this machine's
+// lines are SDLC ports and their no-line result has not been decoded.
+bool DeviceSet::communications(int iob, const processors::controlstorage::SvcRequest& req)
 {
-    trace_.diskIo("SVC 44 iob={:06X} Q={:02X} from {} IAR {:04X}: {}", iob, req.q,
-                  req.sourceMember.empty() ? std::string("(unresolved member)") : req.sourceMember, req.sourceIar,
-                  describeCommunicationsIob(m_, iob));
-    traceCommunicationsData(iob);
     const uint16_t eye = m_.readHalf(iob);
-
-    unmodelledRequests_++;
-    const char* answer = nullptr;
-    int code = 0;
-    if (m_.readByte(iob + 7) == 0x06 && eye != kEyeLineOpen) {
-        answer = "+7 = 06 completes at once (nusvc c18e4108)";
-    } else if (eye == kEyeLineOpen) {
-        m_.writeByte(iob + kOffLineOpenResult, kLineOpenNoLine);
-        answer = "PL+8 = 10, no line (c183d3a4)";
-    } else if (eye == kEyeSdlcRequest) {
-        bool detach = m_.readByte(iob + kOffSdlcOperation) == kSdlcTerminateDetach;
-        m_.writeByte(iob + kOffSdlcStatus, detach ? kSdlcStatusGood : kSdlcStatusLineUnavailable);
-        answer = detach ? "IOB+39 = 10, detach of a line that is not there (c183d3d8)"
-                        : "IOB+39 = 42, line not available (c183d3c4)";
-    } else if (eye == 0xE7F2) {
-        answer = "X.25 block, completed (nusvc c18e4658)";
-    } else if (eye == 0xC9C2 || eye == 0xC1C9) {
+    if (eye == CommLines::kEyeBsc || eye == CommLines::kEyeAsync) {
+        trace_.comm("SVC 44 iob={:06X} Q={:02X}: {} block on an SDLC machine; declined as an unmodelled device", iob,
+                    req.q, eye == CommLines::kEyeBsc ? "BSC (IB)" : "async (AI)");
         return declineUnmodelled(iob, req.r, "data communications (BSC/async line)");
-    } else {
-        code = 4;
-        answer = "unknown eyecatcher, completion code 4 (nusvc c18e41dc)";
     }
-    IoBlock::complete(m_, iob, code);
-    trace_.diskIo("SVC 44 iob={:06X}: no line model yet - declined as a line the machine has no line object for: {}. "
-                  "Request {} of its kind.",
-                  iob, answer, unmodelledRequests_);
+    const std::string source = fmt::format("{} IAR {:04X}",
+                                           req.sourceMember.empty() ? std::string("(unresolved member)")
+                                                                    : req.sourceMember,
+                                           req.sourceIar);
+    const CommLines::Outcome outcome =
+        comm.request(iob, req.q, source, [this](int field, int& real) { return resolveBuffer(field, real); });
+    if (outcome == CommLines::Outcome::NoCompletion) releaseWithoutCompletion_.insert(iob);
     return true;
 }
+
+bool DeviceSet::takeReleaseWithoutCompletion(int iob) { return releaseWithoutCompletion_.erase(iob) != 0; }
 
 // SVC 48, DSC I/O (SA21-9436 3-140): "starts or stops SMF in the data
 // storage controller, reads the SMF counters ... and sends information to

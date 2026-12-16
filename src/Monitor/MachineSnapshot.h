@@ -44,7 +44,9 @@ public:
     //     side (the snusnu link) is session configuration, not machine state.
     // 35: the main storage size chosen with `set machine storage` (0 = the
     //     model's largest).
-    static constexpr int kVersion = 35;
+    // 36: the communications lines' state (open, enabled, read blocks,
+    //     retained requests, queued inbound traffic).
+    static constexpr int kVersion = 36;
 
     struct StationState {
         std::string id;

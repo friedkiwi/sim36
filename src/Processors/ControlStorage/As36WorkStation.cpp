@@ -1058,6 +1058,43 @@ bool As36ControlStorageProcessor::postTypedEventToTask(int taskBlock, uint16_t e
     return ok;
 }
 
+// nupostic (c18b54c0), as the communications lines use it: a new 32-byte
+// ACE whose XR1 is the read block, event type 0800 and flags 68, posted to
+// the task nuidfind finds for the id in the block's +44..45.  No task with
+// that id is nuerr(105) on the machine; here it is refused and traced.
+bool As36ControlStorageProcessor::postCommReadBlock(int taskId, int iob)
+{
+    constexpr uint16_t kCommEvent = 0x0800;
+    constexpr uint8_t kCommFlags = 0x68;
+    const int taskBlock = taskId == 0 ? 0 : findTaskById(taskId, 0);
+    if (taskBlock == 0 || !TaskBlock::isTaskBlock(m_, taskBlock)) {
+        trace_.comm("nupostic: no task with id {:04X} for read block {:06X}", taskId, iob);
+        return false;
+    }
+    int ace = aces_.allocate();
+    if (ace == 0) return false;
+    m_.writeHalf(ace + ActionControlElement::kOffEyecatcher, ActionControlElement::kEyecatcher);
+    m_.writeAddr24(ace + ActionControlElement::kOffChainLink, 0);
+    m_.writeAddr24(ace + ActionControlElement::kOffXr1, iob);
+    m_.writeAddr24(ace + ActionControlElement::kOffTaskBlock, taskBlock);
+    m_.writeHalf(ace + ActionControlElement::kOffEventType, kCommEvent);
+    m_.writeByte(ace + ActionControlElement::kOffFlags, kCommFlags);
+    m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, iob);
+    trace_.comm("nupostic: ACE {:04X} -> task {:04X} (tb {:04X}), read block {:06X}, event {:04X}, flags {:02X}", ace,
+                taskId, taskBlock, iob, kCommEvent, kCommFlags);
+    const bool ok = completeToTask(ace, 0, "communications read block");
+    if (ok) enableDispatching("communications read block", "nupostic resume");
+    return ok;
+}
+
+bool As36ControlStorageProcessor::serviceCommLines(const std::string& call)
+{
+    if (!devices_.comm.workPending()) return false;
+    const bool posted = devices_.comm.service();
+    if (posted) trace_.comm("{}: communications work posted to the guest", call);
+    return posted;
+}
+
 // Install a 32-byte message-session "OC" block on queue header 53 with the
 // given key and the alternate-key marker, as the unit-block builder does
 // from an alternate-key station record.  Idempotent.

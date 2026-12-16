@@ -826,6 +826,17 @@ void MonitorCli::actions()
     m_.nativeControlStorage().actionControllerReport([](const std::string& line) { fmt::print("{}\n", line); });
 }
 
+// The communications lines behind SVC 44: each line's state, its read
+// blocks and retained requests, and its link.
+void MonitorCli::commLines(const std::vector<std::string>& a)
+{
+    if (a.size() != 1) {
+        fmt::print("usage: comm\n");
+        return;
+    }
+    fmt::print("{}", m_.devices().comm.describe());
+}
+
 // Read the guest timer queue (system queue 54), or explicitly service its
 // due entries as a diagnostic.
 void MonitorCli::timers(const std::vector<std::string>& a)

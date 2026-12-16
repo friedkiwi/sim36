@@ -839,6 +839,7 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(d.configuredUnits);
     w.ints(d.internalRendererUnits);
     w.ints(d.transferRendererUnits);
+    w.ints(d.commLines);
 
     bool tape = m.devices().tape.medium() != nullptr;
     w.boolean(tape);
@@ -987,6 +988,7 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     d.configuredUnits = r.ints("configured workstation units");
     d.internalRendererUnits = r.ints("internal renderer units");
     d.transferRendererUnits = r.ints("transfer renderer units");
+    d.commLines = r.ints("communications line state");
 
     s.hasTapePosition = r.boolean();
     if (s.hasTapePosition) {
