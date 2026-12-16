@@ -214,8 +214,8 @@ private:
 
     // ---- native timer registrations (transient 0A) -----------------------------------
     // A native timer registration is control-storage state, not guest
-    // work station data.  Only the proven registration and cancellation
-    // subset is kept.
+    // work station data.  Representations 2 and 4 are registered and the
+    // type-8 cancel is answered; every guest entry expires once.
     struct NutixTimerRegistration {
         int taskBlock = 0, requestBlock = 0, trb = 0;
         uint8_t key = 0, control = 0;
@@ -225,9 +225,11 @@ private:
         long long expirationCount = 0;
     };
     std::map<std::string, NutixTimerRegistration> nutixTimers_;
-    // One calendar day in the machine timer's 8.192 ms units: exactly
-    // 86400 seconds.
-    static constexpr uint32_t kNutixMachineDayUnits = 0x00A0EEBB;
+    // A control-80 registration keeps the request's action control element
+    // on system queue 29 (nuquesys, c197d950) until expiry or cancellation.
+    static constexpr uint8_t kTimerElementQueue = 29;
+    int timerElement(int taskBlock, uint8_t key);
+    void releaseTimerElement(int taskBlock, uint8_t key, const std::string& call);
     long long timerNow() const;
     bool setTimeOfDayFromTransient(int block);
     static long long timerUnitsToTicks(uint32_t units);

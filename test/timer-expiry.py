@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real-time NutiTimer SLIH boundary without a fabricated SSP event."""
+"""Exercise the real-time NutiTimer SLIH boundary: a guest timer expires once."""
 import os
 import subprocess
 import tempfile
@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
     trb = os.path.join(tmp, "trb.bin")
     code = os.path.join(tmp, "code.bin")
     with open(trb, "wb") as stream:
-        # Exact accepted CPTC family, shortened to one 8.192-ms unit so the
+        # The #CPTC 82 01 request, shortened to one 8.192-ms unit so the
         # regression need not wait for the live two/four-second intervals.
         stream.write(bytes.fromhex("82 01 00 00 00 00 00 01 00 00 00 00 00 00"))
     with open(code, "wb") as stream:
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
     def drain():
         for line in iter(process.stdout.readline, ""):
             lines.append(line)
-            if "operation 20 registered CPTC timer" in line:
+            if "operation 20 registered TRB" in line:
                 registered.set()
 
     reader = threading.Thread(target=drain)
@@ -57,13 +57,8 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
         raise SystemExit("timer registration did not execute")
     send("timers")
 
-    # Put the owner into an unrelated event wait after the registration-time
-    # nupotcb has run. Type-2 expiry must leave these bytes untouched.
-    send("poke 0F04 80")
-    send("poke 0F05 80")
     time.sleep(0.050)
     send("timers service")
-    send("dump 0F00 8")
     send("timers")
     send("quit")
     process.wait(timeout=10)
@@ -73,19 +68,17 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
 print(output, end="")
 
 required = [
-    "control 82/type 2 -> nutislih calls nutimih",
-    "machine timer += 00A0EEBB unit(s) (24 hours), entry re-armed",
-    "no nupotcb, nupostac, SSP event, or workstation record",
-    "serviced 1 due native timer callback(s); SSP task readied=no",
-    "000f00  e3 c2 00 09 80 80 00 fc",
-    "nutimih: advance machine date timer and re-arm for one day; no guest post",
+    "kept on queue 29 for the expiry",
+    "one shot: nupostac, the kept element to the task",
+    "control 82 -> nupostac(element",
+    "to the complete event queue of task block 0F00 at tb+47",
+    "serviced 1 due native timer callback(s)",
+    "native timers: 0;",
 ]
 for wanted in required:
     if wanted not in output:
         raise SystemExit("missing timer-expiry evidence: " + wanted)
 
-# The post-expiry diagnostic row must expose the first completed SLIH and a
-# remaining duration close to one day, rather than retaining the one-unit arm.
-rows = [line for line in output.splitlines() if "009?" in line]
-if "expiries" not in output or " 1 nutimih:" not in output:
-    raise SystemExit("post-expiry timer row did not report expiration count 1")
+# A guest entry is one shot: the expiry must not re-arm it.
+if "nutimih" in output or "re-arm" in output:
+    raise SystemExit("a guest timer entry was re-armed")

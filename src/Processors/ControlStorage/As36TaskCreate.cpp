@@ -1659,43 +1659,79 @@ bool As36ControlStorageProcessor::timerDateOnly(int block, int requestBlock)
     return true;
 }
 
-// The narrow, proven registration arm: TRB 82 01 ... with a non-zero
-// type-2 interval and operation 20.  The registration is retained so a
-// repeated request replaces the same task/key entry; type-2 expiry
-// advances the machine date timer by a day and re-arms.  The one guest
-// post edge is the immediate task post when TRB+0 bit 80 is set.
+// Operation 20 (c197d7a4..c197da10).  TRB+0's low nibble is the interval's
+// representation for nutirtt (c197e370..e3b4): 2 is +4..+7 in 8.192 ms
+// timer units, 4 is +4..+7 in whole seconds (x 15625 / 128, nutistt);
+// 1 and 8, zoned HHMMSS, are not modelled.  Its high bits choose what
+// happens now and at expiry:
+//   80  the request's action control element is kept on queue 29 for the
+//       expiry, and the requesting task is posted 08 at once
+//       (c197d8b8..d9b0);
+//   40  nutiwait: the task waits on 04 until the expiry posts it
+//       (c197d9d0..d9e4);
+//   10  registered with neither (c197d9ec);
+// and anything else is nuerr 26, which is not modelled.  The low nibble is
+// NOT the expiry disposition: nutix stores the native entry's subtype as
+// zero (entry+3, c197d89c), so every guest entry takes nutislih's one-shot
+// subtype-0 arm.  A repeated request for the same task and key replaces
+// the earlier one (nutifind, c197d814), dropping its kept element first
+// (nutipost, c197d860).
 bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, int requestBlock)
 {
+    constexpr uint8_t kPostElement = 0x80, kWaitForExpiry = 0x40, kNoPost = 0x10;
+    constexpr uint8_t kQDifferentTask = 0x10;   // rb+21 bit 3, tested by nutidtt (c197f56c)
+
     uint8_t control = m_.readByte(block);
     uint8_t key = m_.readByte(block + 1);
+    uint8_t representation = static_cast<uint8_t>(control & 0x0F);
     uint32_t interval = (static_cast<uint32_t>(m_.readByte(block + 4)) << 24) |
                         (static_cast<uint32_t>(m_.readByte(block + 5)) << 16) |
                         (static_cast<uint32_t>(m_.readByte(block + 6)) << 8) | m_.readByte(block + 7);
 
-    // The registration shapes modelled.  82 01 is #CPTC's type-2
-    // machine-date timer, its interval in timer units.  84 nn and 44 nn are
-    // type 4, whose +4..+7 nutirtt reads as whole SECONDS and converts with
-    // nutistt (x 15625 / 128, c197e4cc and c197e544): #CCJS 84 03 (ten
-    // seconds) and #CPSC 84 02 (five) take the control-80 arm below, $FRE0
-    // 44 01 (five) the control-40 wait.  Every other control byte, and a
-    // zero interval, is refused.
-    const bool typeTwo = control == 0x82 && key == 0x01;
-    const bool typeFour = control == 0x84 || control == 0x44;
-    if ((!typeTwo && !typeFour) || interval == 0) {
+    if ((representation != 2 && representation != 4) || interval == 0) {
         return refuse("transient 0A (nutix): operation 20 TRB {:06X} shape {:02X} {:02X} interval {:08X} is outside the "
-                      "implemented subset (82 01, 84 nn or 44 nn with a non-zero interval); block unchanged",
+                      "implemented subset (representation 2 or 4 with a non-zero interval); block unchanged",
                       block, control, key, interval);
     }
-    if (typeFour) {
+    if ((control & (kPostElement | kWaitForExpiry | kNoPost)) == 0) {
+        return refuse("transient 0A (nutix): operation 20 TRB {:06X} control {:02X} has none of 80, 40 or 10, which is "
+                      "nuerr 26 (c197d9f8) and is not modelled; block unchanged",
+                      block, control);
+    }
+    // nutidtt (c197f550): the timer belongs to the requesting task, except
+    // that a control-80 request whose Q has bit 3 on names its owner in
+    // XR1 (the element's +29..31 before nutix rewrites it).  A name that is
+    // not a task block makes nutidtt answer zero, and nutix then registers
+    // nothing (c197d800).
+    const uint8_t q = m_.readByte(requestBlock + RequestBlock::kOffQByte);
+    int owner = taskBlock;
+    if ((control & kPostElement) != 0 && (q & kQDifferentTask) != 0) {
+        owner = RequestBlock::readXr1Field(m_, requestBlock);
+        if (!TaskBlock::isTaskBlock(m_, owner)) {
+            trace_.csp("transient 0A (nutix): operation 20 TRB {:06X} control {:02X}, Q {:02X}: XR1 {:06X} is not a task "
+                       "block, so nutidtt answers zero and nothing is registered",
+                       block, control, q, owner);
+            return true;
+        }
+    }
+    if (representation == 4) {
         const unsigned long long units = (static_cast<unsigned long long>(interval) * 15625ULL) / 128ULL;
         interval = units >= UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(std::max(1ULL, units));
     }
 
-    std::string identity = fmt::format("{:06X}:{:02X}", taskBlock, key);
-    bool replaced = nutixTimers_.find(identity) != nutixTimers_.end();
+    const bool postElement = (control & kPostElement) != 0 && TaskBlock::isTaskBlock(m_, taskBlock);
+    const int ace = postElement ? aces_.allocate() : 0;
+    if (postElement && ace == 0) return refuse("transient 0A (nutix): no action control element for TRB {:06X}", block);
+
+    std::string identity = fmt::format("{:06X}:{:02X}", owner, key);
+    auto prior = nutixTimers_.find(identity);
+    bool replaced = prior != nutixTimers_.end();
+    if (replaced && (prior->second.control & kPostElement) != 0)
+        releaseTimerElement(owner, key, "transient 0A nutipost (replacement)");
+
     long long registered = timerNow();
     NutixTimerRegistration registration;
-    registration.taskBlock = taskBlock;
+    registration.taskBlock = owner;
     registration.requestBlock = requestBlock;
     registration.trb = block;
     registration.key = key;
@@ -1706,16 +1742,28 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
     registration.expirationCount = 0;
     nutixTimers_[identity] = registration;
 
-    trace_.csp("transient 0A (nutix): operation 20 registered {} TRB {:06X}, TB {:06X}, key {:02X}, interval {} "
-               "unit(s) (8.192 ms), {}",
-               typeTwo ? "CPTC timer" : "type-4 timeout", block, taskBlock, key, interval,
-               replaced ? "replaced prior registration" : "new registration");
+    trace_.csp("transient 0A (nutix): operation 20 registered TRB {:06X}, TB {:06X}, key {:02X}, control {:02X}, interval "
+               "{} unit(s) (8.192 ms), {}",
+               block, owner, key, control, interval, replaced ? "replaced prior registration" : "new registration");
 
-    if ((control & 0x80) != 0 && TaskBlock::isTaskBlock(m_, taskBlock)) {
-        trace_.csp("transient 0A (nutix): TRB {:06X} control {:02X} -> immediate nupotcb(TB {:06X}, 08) (c197d998..c197d9B0)",
-                   block, control, taskBlock);
+    if (postElement) {
+        // The element nutix keeps (c197d8b8..d950): flags C8, the owning
+        // task, event type 0100 unless the request's Q bit 5 is on, and
+        // ace+29..31 = 0001kk, the key plus 100, which the woken wait
+        // returns in XR1.  ace+13..15 names the native timer entry; that
+        // entry is control-storage state here, so the field holds zero.
+        ActionControlElement::build(m_, ace, requestBlock, taskBlock, q);
+        m_.writeByte(ace + ActionControlElement::kOffFlags, 0xC8);
+        m_.writeAddr24(ace + ActionControlElement::kOffTaskBlock, owner);
+        m_.writeAddr24(ace + ActionControlElement::kOffXr1, 0);
+        if ((q & 0x04) == 0) m_.writeHalf(ace + ActionControlElement::kOffEventType, 0x0100);
+        m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, 0x000100 + key);
+        queueOperation(GuestLowStorage::queueHeader(kTimerElementQueue), ace, ActionControlElement::kChainLastByte, 0x00);
+        trace_.csp("transient 0A (nutix): TRB {:06X} control {:02X} -> element {:06X} for TB {:06X} kept on queue {} for "
+                   "the expiry; immediate nupotcb(TB {:06X}, 08) (c197d998..c197d9B0)",
+                   block, control, ace, owner, kTimerElementQueue, taskBlock);
         postTaskConditionsFromTransient(taskBlock, 0x08, "transient 0A nutix immediate timer post");
-    } else if ((control & 0x40) != 0 && TaskBlock::isTaskBlock(m_, taskBlock)) {
+    } else if ((control & kWaitForExpiry) != 0 && TaskBlock::isTaskBlock(m_, taskBlock)) {
         // nutiwait (c197dbe4): TB_STAT2 bit 08 off, then nuwasvtb with wait
         // code 04 while tb+6 is held at zero and restored afterwards.  The
         // expiry's nupotcb(TB, 04) is what ends this wait.
@@ -1731,11 +1779,37 @@ bool As36ControlStorageProcessor::registerCptcTimer(int block, int taskBlock, in
         m_.writeByte(taskBlock + TaskBlock::kOffDeferredWait, deferred);
         return waitAndDispatch(taskBlock, "transient 0A nutiwait");
     } else {
-        trace_.csp("transient 0A (nutix): TRB {:06X} no immediate post; type-2 expiry remains unimplemented (no task wake "
-                   "fabricated)",
-                   block);
+        trace_.csp("transient 0A (nutix): TRB {:06X} control {:02X} -> no immediate post and no wait", block, control);
     }
     return true;
+}
+
+// The element a control-80 registration keeps on queue 29: the one naming
+// this task at ace+19..21 and this key at ace+29..31.  Zero when none.
+int As36ControlStorageProcessor::timerElement(int taskBlock, uint8_t key)
+{
+    const int header = GuestLowStorage::queueHeader(kTimerElementQueue);
+    int at = m_.readAddr24(header);
+    for (int steps = 0; at != 0; steps++) {
+        if (!chainStepValid(at, steps, header)) return 0;
+        if (m_.readAddr24(at + ActionControlElement::kOffTaskBlock) == taskBlock &&
+            m_.readAddr24(at + ActionControlElement::kOffXr1Copy) == 0x000100 + key)
+            return at;
+        at = m_.readAddr24(at + ActionControlElement::kOffChainLink);
+    }
+    return 0;
+}
+
+// nutipost (c197e5a0): the kept element is dequeued from queue 29 and
+// freed; nothing is posted.
+void As36ControlStorageProcessor::releaseTimerElement(int taskBlock, uint8_t key, const std::string& call)
+{
+    int ace = timerElement(taskBlock, key);
+    if (ace == 0) return;
+    queueOperation(GuestLowStorage::queueHeader(kTimerElementQueue), ace, ActionControlElement::kChainLastByte, 0x20);
+    aces_.release(ace);
+    trace_.csp("{}: element {:06X} of TB {:06X} key {:02X} dequeued from queue {} and freed; nothing posted", call, ace,
+               taskBlock, key, kTimerElementQueue);
 }
 
 // The proven cancellation form: operation/option 38 with a type-8 result
@@ -1762,6 +1836,8 @@ bool As36ControlStorageProcessor::cancelCptcTimer(uint8_t inline2, int block, in
     bool found = it != nutixTimers_.end();
     if (found) {
         remaining = timerRemainingInterval(it->second);
+        // A control-80 entry's kept element goes first (nutipost, c197da74).
+        if ((it->second.control & 0x80) != 0) releaseTimerElement(taskBlock, key, "transient 0A nutipost (cancel)");
         nutixTimers_.erase(it);
     }
 
@@ -1846,19 +1922,19 @@ std::vector<As36ControlStorageProcessor::NativeTimerInfo> As36ControlStorageProc
         info.remainingUnits = timerRemainingIntervalAt(*timer, now);
         info.millisecondsUntilDue = milliseconds;
         info.expirationCount = timer->expirationCount;
-        info.expiryDisposition = type == 2   ? "nutimih: advance machine date timer and re-arm for one day; no guest post"
-                                 : type == 4 && (timer->control & 0x40) != 0 ? "one shot: nupotcb(TB, 04) ends nutiwait"
-                                 : type == 4 ? "one shot: nupostac on the request's ACE (not modelled)"
-                                             : "unimplemented timer subtype";
+        info.expiryDisposition = (timer->control & 0x80) != 0   ? "one shot: nupostac, the kept element to the task"
+                                 : (timer->control & 0x40) != 0 ? "one shot: nupotcb(TB, 04) ends nutiwait"
+                                                                : "one shot: unlinked, nothing posted";
         result.push_back(info);
     }
     return result;
 }
 
-// Run every due native timer through its expiry disposition.  A type-2
-// entry advances the machine date timer by one day and re-arms; nothing
-// is posted to a guest task.  Any other type has no implemented
-// disposition and is removed rather than repeatedly fired.
+// Run every due native timer through nutislih (c197e070).  A guest entry's
+// subtype is zero (entry+3, c197d89c), so each one takes the one-shot
+// subtype-0 arm (c197e11c..e1d0): control 80 completes the kept element to
+// its task (nupostac(ace, 0, 29)), control 40 posts the task 04
+// (nupotcb), and the entry is unlinked and freed.
 bool As36ControlStorageProcessor::serviceDueNativeTimers(int& expired)
 {
     expired = 0;
@@ -1872,43 +1948,35 @@ bool As36ControlStorageProcessor::serviceDueNativeTimers(int& expired)
                 next = it;
         if (next == nutixTimers_.end()) break;
 
-        NutixTimerRegistration& timer = next->second;
-        uint8_t type = static_cast<uint8_t>(timer.control & 0x0F);
+        const NutixTimerRegistration timer = next->second;
+        nutixTimers_.erase(next);
         expired++;
 
-        if (type == 2) {
-            timer.expirationCount++;
-            long long dayTicks = timerUnitsToTicks(kNutixMachineDayUnits);
-            timer.dueTimestamp = timer.dueTimestamp > LLONG_MAX - dayTicks ? LLONG_MAX : timer.dueTimestamp + dayTicks;
-            trace_.csp("native timer expiry: TRB {:06X}, TB {:06X}, key {:02X}, control {:02X}/type 2 -> nutislih calls "
-                       "nutimih; machine timer += 00A0EEBB unit(s) (24 hours), entry re-armed; no nupotcb, nupostac, SSP "
-                       "event, or workstation record (expiry #{})",
-                       timer.trb, timer.taskBlock, timer.key, timer.control, timer.expirationCount);
-            continue;
+        if ((timer.control & 0x80) != 0) {
+            int ace = timerElement(timer.taskBlock, timer.key);
+            if (ace == 0) {
+                trace_.csp("native timer expiry: TRB {:06X}, TB {:06X}, key {:02X}, control {:02X} -> no kept element on "
+                           "queue {}; nothing to post",
+                           timer.trb, timer.taskBlock, timer.key, timer.control, kTimerElementQueue);
+            } else {
+                trace_.csp("native timer expiry: TRB {:06X}, TB {:06X}, key {:02X}, control {:02X} -> nupostac(element "
+                           "{:06X}, 0, {}), one shot",
+                           timer.trb, timer.taskBlock, timer.key, timer.control, ace, kTimerElementQueue);
+                const bool waiting = TaskBlock::isTaskBlock(m_, timer.taskBlock) && TaskBlock::isWaiting(m_, timer.taskBlock);
+                queueOperation(GuestLowStorage::queueHeader(kTimerElementQueue), ace, ActionControlElement::kChainLastByte,
+                               0x20);
+                completeToTask(ace, 0, "native timer expiry");
+                if (waiting && !TaskBlock::isWaiting(m_, timer.taskBlock)) guestTaskReadied = true;
+            }
         }
-
-        int trb = timer.trb;
-        uint8_t control = timer.control;
-        if (type == 4 && (control & 0x40) != 0) {
-            // A guest request's timer entry has subtype 0 (entry+3 is
-            // stored as zero at c197d89c), so nutislih's type-0 arm runs:
-            // control 40 is nupotcb(TB, 04), which ends nutiwait.
-            trace_.csp("native timer expiry: TRB {:06X}, control {:02X} -> nupotcb(TB {:06X}, 04), one shot", trb, control,
-                       timer.taskBlock);
-            int tb = timer.taskBlock;
-            nutixTimers_.erase(next);
-            if (postTaskConditionsFromTransient(tb, 0x04, "native timer expiry")) guestTaskReadied = true;
-            continue;
+        if ((timer.control & 0x40) != 0) {
+            trace_.csp("native timer expiry: TRB {:06X}, control {:02X} -> nupotcb(TB {:06X}, 04), one shot", timer.trb,
+                       timer.control, timer.taskBlock);
+            if (postTaskConditionsFromTransient(timer.taskBlock, 0x04, "native timer expiry")) guestTaskReadied = true;
         }
-        nutixTimers_.erase(next);
-        if (type == 4)
-            trace_.csp("native timer expiry: TRB {:06X}, control {:02X} -> nupostac(ACE, 0, 29) on the request's action "
-                       "control element, which is not modelled; entry removed, one shot",
-                       trb, control);
-        else
-            trace_.csp("native timer expiry: TRB {:06X}, control {:02X}/type {:X} has no implemented nutislih disposition; "
-                       "entry removed without inventing a guest post",
-                       trb, control, type);
+        if ((timer.control & 0xC0) == 0)
+            trace_.csp("native timer expiry: TRB {:06X}, TB {:06X}, key {:02X}, control {:02X} -> unlinked, nothing posted",
+                       timer.trb, timer.taskBlock, timer.key, timer.control);
     }
     return guestTaskReadied;
 }
