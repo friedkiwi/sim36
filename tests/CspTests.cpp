@@ -1092,7 +1092,7 @@ TEST_CASE("the release-only transients complete and leave guest storage and regi
 {
     // #MSTWA's call after a work-station configuration change: XR2 = 800000,
     // inline 00 00.  The table entry only releases the ACE.
-    for (uint8_t id : {0x0F, 0x10, 0x18, 0x1F, 0x23, 0x29, 0x2B, 0x35}) {
+    for (uint8_t id : std::vector<uint8_t>{0x0F, 0x10, 0x18, 0x1F, 0x23, 0x29, 0x2B, 0x35}) {
         CAPTURE(id);
         BareCsp m({{0x2000, 0x5A}});
         m.state.msp.pactXr1 = 0x00;
