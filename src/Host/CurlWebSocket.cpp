@@ -121,6 +121,11 @@ public:
             r.message = "curl_easy_init failed";
             return r;
         }
+        // TLS 1.2 or later; the maximum is the TLS library's own (TLS 1.3
+        // with OpenSSL 3 and with Schannel on Windows 11 / Server 2022), so
+        // 1.3 is negotiated wherever both ends offer it.
+        const long tlsVersions = CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_DEFAULT;
+        curl_easy_setopt(handle_, CURLOPT_SSLVERSION, tlsVersions);
         errorBuffer_[0] = 0;
         curl_easy_setopt(handle_, CURLOPT_ERRORBUFFER, errorBuffer_);
         curl_easy_setopt(handle_, CURLOPT_URL, request.url.c_str());
@@ -134,8 +139,6 @@ public:
         curl_easy_setopt(handle_, CURLOPT_TCP_KEEPALIVE, 1L);
         curl_easy_setopt(handle_, CURLOPT_TCP_KEEPIDLE, 30L);
         curl_easy_setopt(handle_, CURLOPT_TCP_KEEPINTVL, 10L);
-        // TLS 1.2 at least, whatever the TLS library would still allow.
-        curl_easy_setopt(handle_, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         curl_easy_setopt(handle_, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(handle_, CURLOPT_SSL_VERIFYHOST, 2L);
         if (!request.caFile.empty()) {
