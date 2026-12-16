@@ -16,13 +16,17 @@ SIM/36 attaches flat sector data rather than ImageDisk containers:
 
 ```sh
 python3 tools/imd2flat.py -o work/ssp51/flat \
-  work/ssp51/S36-5.25/SSP-5.1/SSP51-{01,02,05,06,07}.IMD \
-  work/ssp51/S36-5.25/MCODE12.IMD
+  work/ssp51/S36-5.25/SSP-5.1/SSP51-{01,02,05,06,07}.IMD
 ```
 
 These are the base SSP volumes requested by generation. Volumes 03 and 04
-continue the optional `HELPMRI` data set, and volumes 08 through 11 contain
-optional products.
+continue the optional `HELPMRI` data set, volumes 08 through 11 contain
+optional products, and `MCODE12` holds physical 5364 microcode, which the
+virtual Advanced/36 does not use.
+
+The converter prints a `deleted-data mark` warning for each sector of the
+label track (cylinder 0) of every SSP volume. That is expected: those sectors
+are converted as data, which is what SIM/36 reads.
 
 ## 3. Create a blank fixed disk
 
@@ -63,9 +67,15 @@ on the first connection. Then start the installation from the SIM/36 monitor:
 ipl
 ```
 
-W1 first displays `SYS-3908`. Press Enter to reveal the more specific
-`SYS-3922 SSP level error. SSP = 05, Microcode = 00`, then press Enter again
-on W1. These are diagnostics for the initially empty system area, not a
+W1 displays `SSP GENERATION AND RELOAD - SIGN ON`. The user ID, password
+and answers are filled in, and the panel shows
+`SYS-3908 System error--an invalid SSP was found`. Change
+`Load functional microcode?` to `N` and press Enter. The Advanced/36 has no
+physical microcode to load, so the answer `N` skips the microcode diskette.
+
+The `MESSAGES` panel shows `SYS-3908` again. Press Enter to reveal the more
+specific `SYS-3922 SSP level error. SSP = 05, Microcode = 00`, then press
+Enter again. These are diagnostics for the initially empty system area, not a
 terminal failure.
 
 ![The initial SYS-3908 and SYS-3922 diagnostics](images/ssp51/initial-diagnostics.png)
@@ -88,37 +98,60 @@ needed. Insert volumes 05, 06, and 07 in the same way as SSP requests them.
 
 ## 5. Finish generation
 
-After volume 07, SSP requests functional microcode volume `DSKT12`. Insert:
+After volume 07, the `SSP GENERATION AND RELOAD - MESSAGES` panel shows:
+
+```text
+IPL initialization in process - please standby.
+SSP reload complete, remove diskettes.
+Microcode load complete, remove diskette.
+```
+
+Generation is then finished. SSP stops the machine by itself to request the
+IPL from disk; `show status` at the SIM/36 monitor reports `machine stopped`.
+IPL the generated fixed disk from the monitor:
+
+```text
+diskette eject
+reset --yes
+set machine ipl-source disk
+ipl
+```
+
+The 5250 client stays connected to W1 across the reset, and W1 shows the
+SSP 5.1 `IPL SIGN ON` screen.
+
+## 6. Sign on
+
+A new system has no password security, so any user ID signs on. Type a user
+ID such as `OPER`, a date as `MMDDYY` and the time as `hhmmss`, then press
+Enter. SSP 5.1 reads two-digit years as 19xx and its own date is `031687`, so
+pick a date after that and before 2000, such as `121687`. If SSP answers
+`SYS-5518 Earlier date entered` (for a year after 1999) or
+`SYS-5519 Date not changed`, press Enter to accept the date anyway.
+
+W1 shows the `MAIN` help menu. Type `CATALOG` on the command line and press
+Enter to list the volume table of contents on the printer, station `0.1`.
+
+## Loading the functional microcode instead
+
+If you leave `Load functional microcode?` at `Y`, convert
+`work/ssp51/S36-5.25/MCODE12.IMD` as well. After volume 07, SSP asks for the
+microcode diskette `DSKT12`; insert it:
 
 ```text
 diskette insert work/ssp51/flat/MCODE12.img
 ```
 
-Press Enter on W1 and wait for generation to finish. `MCODE11` is an optional
-additional physical-microcode volume and is not needed by the virtual
-Advanced/36.
-
-SSP reports several `SYS-3913` errors while processing the physical 5364
-control-storage modules. Press Enter at each prompt until the complete error
-list is visible:
+SSP then reports eight `SYS-3913 Microcode error` lines, one per Enter, for
+the physical 5364 control-storage modules:
 
 ![The complete SYS-3913 microcode error list](images/ssp51/microcode-errors.png)
 
-The screen above is not the completion screen. Press Enter once more. SSP
-repaints the panel and adds these lines below the errors:
-
-```text
-SSP reload complete, remove diskettes.
-Microcode load complete, remove diskette.
-SSP generation complete, MSIPL from disk required.
-```
-
-The `SYS-3913` entries describe unresolved references in physical 5364
-control-storage modules. The Advanced/36 CSP implements those services
-natively and does not load or retain the physical microcode, so these entries
-do not prevent the generated SSP from running. Once `SSP generation complete,
-MSIPL from disk required` is visible, generation is finished. Return to the
-SIM/36 monitor and IPL the generated fixed disk:
+The Advanced/36 control-storage processor provides those services itself and
+does not load the physical microcode, so these errors do not prevent the
+generated SSP from running. Once all eight are listed the generation is
+finished, but SSP keeps the machine running and Enter only repaints the list.
+Stop it before the reset:
 
 ```text
 diskette eject
@@ -127,6 +160,3 @@ reset --yes
 set machine ipl-source disk
 ipl
 ```
-
-The multiplexer connection survives the reset. Select `0.0`; W1 should display
-the SSP 5.1 IPL sign-on screen.
