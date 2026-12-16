@@ -144,12 +144,22 @@ code, and a real one reads it back.
 | SSP R5.0 and R5.1 (5727-SS1, 8-inch) | `5360` | `5360` / `5360-s3` with a 5360 set, or `5362` with the 5362 set (DSKT01-03) | Generation asks for the microcode volume of the selected machine. |
 | SSP R4 (8-inch) | `5360` | `5360` with DSKT21/22/24; `5362` with DSKT01-03 | As above. |
 | SSP R3 (8-inch) | `5360` | `5360` for DSKT24; `5362` for DSKT02 | As above. Any other identity asks for DSKT12. |
-| SSP R1 and R2 | `5360` | any | R1 has no identity test. R2 only uses it to choose panel defaults. |
+| SSP R2 | `5360` | `5362` for DSKT02 | R2 only uses the identity to choose panel defaults. Without the microcode, any model will do. |
+| SSP R1 | `5360` | `5360` for DIAG24 | R1 has no identity test. Without the microcode, any model will do. |
 
-Linking the functional microcode still fails with `SYS-3913` on every
-release. The virtual control storage processor does not load the microcode.
-That is a separate piece of work, and the model does not change it. Except on
-SSP 5.1, answering `N` to "Load functional microcode?" skips the step.
+On a System/36 model (`5360`, `5360-s3`, `5362`, `5363`, `5364`), generation
+loads the functional microcode from the microcode diskette with no
+`SYS-3913`, and the generated disk IPLs. We have run R1 and R3 as a `5360`, R2
+and R4 as a `5362`, and SSP 5.1 as a `5364`. [microcode.md](microcode.md)
+describes what SIM/36 keeps for it: the load-module directory at sector 48,
+the attachment map at 0E00, and direct area 2.
+
+The 8-inch releases are detected as a `5360`. To load a 5362 microcode
+diskette such as `DSKT02`, `set machine model 5362` before the first `ipl`.
+
+On an Advanced/36 model the microcode cannot be loaded, as on the real
+machine. Linking it ends in `SYS-3913` there, so answer `N` (SSP 7.5 does not
+ask).
 
 How the generation ends also depends on the machine, as SSP itself decides.
 As a `5364`, SSP restarts the machine: "IPL initialization in process -
@@ -180,6 +190,8 @@ Every identity value was read from SSP's own code. Each entry in
 `src/Configuration/ModelTable.cpp` cites the module and offset it comes from:
 
 - the functional-microcode select in R3, R4, R5 and 5.1 `MSPID`;
+- the attachment selectors each microcode diskette's link table resolves
+  against (see [microcode.md](microcode.md));
 - the SSP 5.1 entry test in `MSPID` and `#MSNIP`;
 - SSP 7.5's tests of 0x08BD;
 - the Advanced/36 power-on, which copies a constant system-entry template;
