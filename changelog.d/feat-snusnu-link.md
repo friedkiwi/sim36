@@ -16,7 +16,8 @@
   with Apple trust evaluation on macOS, OpenSSL with the distribution's
   certificate store on Linux) and protobuf with its compiler.  The snusnu
   protocol definitions are vendored under `proto/snusnu`.
-- The Windows static build may now depend on crypt32, secur32 and iphlpapi.
+- The Windows static build may now depend on crypt32, secur32, iphlpapi and
+  dbghelp (all part of Windows).
 - `scripts/changelog.sh` accepts a `### Features` heading, listed first.
 
 ### Testing
