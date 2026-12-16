@@ -992,8 +992,13 @@ TEST_CASE("snusnu: set line<n> configures a line and save config keeps the crede
 
     const std::filesystem::path saved = dir / "saved.sim";
     session.execute("save config " + saved.string());
-    std::ifstream in(saved);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string text;
+    {
+        // Closed before the directory is removed: Windows refuses to
+        // delete an open file.
+        std::ifstream in(saved);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     CHECK(text.find(kToken) == std::string::npos);
     CHECK(text.find("set line1 snusnu-cp QAALICE.S36") != std::string::npos);
     CHECK(text.find("set line2 snusnu-token env:SNUSNU_TOKEN") != std::string::npos);
@@ -1014,7 +1019,8 @@ TEST_CASE("snusnu: set line<n> configures a line and save config keeps the crede
     session.execute("set line2 snusnu off");
     REQUIRE(session.definition().findCommLine(2) != nullptr);
     CHECK_FALSE(session.definition().findCommLine(2)->snusnu);
-    std::filesystem::remove_all(dir);
+    std::error_code removed;
+    std::filesystem::remove_all(dir, removed);
 }
 
 TEST_CASE("snusnu: credentials come from the environment or a file")
@@ -1034,7 +1040,8 @@ TEST_CASE("snusnu: credentials come from the environment or a file")
     CHECK(error.find(kToken) == std::string::npos);
     CHECK_FALSE(host::readCredential("env:SIM36_SNUSNU_TEST_UNSET_VARIABLE", token, error));
     CHECK_FALSE(host::readCredential("plain", token, error));
-    std::filesystem::remove_all(dir);
+    std::error_code removed;
+    std::filesystem::remove_all(dir, removed);
 
     CHECK(host::validateSnusnuUrl("wss://snusnu.example/router/v1/ws").empty());
     CHECK(host::validateSnusnuUrl("ws://127.0.0.1:18081/router/v1/ws").empty());
