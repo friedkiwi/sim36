@@ -10,6 +10,9 @@ A fragment uses only these headings, in this order, and leaves out any it does
 not need:
 
 ```markdown
+### Features
+- One entry per new capability, in plain prose: what a user can now do.
+
 ### Fixes
 - One entry per user-visible fix, in plain prose: what was wrong, as the user saw it.
 
