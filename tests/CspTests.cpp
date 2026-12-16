@@ -1125,7 +1125,7 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
         CHECK_FALSE(assignZero(m));
         CHECK(m.csp.lastRefusal().find(fmt::format("SVC 06: nuersvc code 52 (c18d8890) in system task 00{:02X}", id)) !=
               std::string::npos);
-        CHECK(m.csp.lastRefusal().find("nuerabt code 52: system termination, the machine stops") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("nuerabt with MIC 0052: system termination, the machine stops") != std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
     }
@@ -1159,6 +1159,57 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
         assign.r = 0x06;
         m.csp.svc(assign);
         CHECK(m.csp.lastRefusal().find("nuersvc") == std::string::npos);
+    }
+}
+
+TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and otherwise ends the task")
+{
+    // Q bit 7: the task block is in XR1.
+    auto dump = [](BareCsp& m, int mic) {
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = BareCsp::kTask;
+        SvcRequest request;
+        request.r = 0x22;
+        request.q = 0x01;
+        request.inline1 = static_cast<uint8_t>(mic >> 8);
+        request.inline2 = static_cast<uint8_t>(mic);
+        return m.csp.svc(request);
+    };
+    const int tb = BareCsp::kTask;
+
+    // MIC 00EF (SYS-0239) is below 0100: nuerabt, whatever the task.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_FALSE(dump(m, 0x00EF));
+        CHECK(m.csp.lastRefusal().find("MIC 00EF") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("abTermSys: system termination with MIC 0239, the machine stops") !=
+              std::string::npos);
+        CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
+    }
+
+    // MIC 01F4 in the IPL task (0009): the general arm's task-id test.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x09}});
+        CHECK_FALSE(dump(m, 0x01F4));
+        CHECK(m.csp.lastRefusal().find("in system task 0009") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("nuerabt with MIC 0500") != std::string::npos);
+        CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
+    }
+
+    // MIC 01F4 in task 0002: it ends abnormally with MIC 0500.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_FALSE(dump(m, 0x01F4));   // no transfer control table to continue through here
+        CHECK(m.csp.lastRefusal().find("nuerabt") == std::string::npos);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0500);
+    }
+
+    // A dump of a task already ending abnormally is nuerdump's nuerabt 2D.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {tb + TaskBlock::kOffStatus, TaskBlock::kStatusAbnormalTermination}});
+        CHECK_FALSE(dump(m, 0x01F4));
+        CHECK(m.csp.lastRefusal().find("recursive abnormal termination") != std::string::npos);
     }
 }
 
