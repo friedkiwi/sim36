@@ -1459,6 +1459,153 @@ TEST_CASE("a type-4 timer with control 40 waits the caller until its expiry post
     CHECK(m.csp.nativeTimerState().empty());
 }
 
+TEST_CASE("a control-40 timer in timer units waits the caller until its one-shot expiry posts 04")
+{
+    long long now = 1000000000LL;
+    BareCsp m;
+    m.state.clock = machine::GuestClock([&now] { return now; }, [] { return 0LL; });
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    // Representation 2: +4..+7 counts 8.192 ms timer units; 3D is about half
+    // a second.
+    m.state.writeByte(0x2000, 0x42);
+    m.state.writeByte(0x2001, 0x01);
+    m.state.writeByte(0x2007, 0x3D);
+    CHECK(m.transient(0x0A, 0x20));
+    auto timers = m.csp.nativeTimerState();
+    REQUIRE(timers.size() == 1);
+    CHECK(timers[0].originalInterval == 0x3Du);
+    CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) != 0);
+
+    int expired = 0;
+    now += 0x3CLL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 0);
+    now += 2LL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 1);
+    CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) == 0);
+    // One shot: nothing is re-armed.
+    CHECK(m.csp.nativeTimerState().empty());
+}
+
+TEST_CASE("a control-80 timer keeps its element on queue 29 and its one-shot expiry completes it to the owner")
+{
+    long long now = 1000000000LL;
+    BareCsp m;
+    m.state.clock = machine::GuestClock([&now] { return now; }, [] { return 0LL; });
+    const int queue29 = GuestLowStorage::queueHeader(29);
+    const int complete = BareCsp::kTask + TaskBlock::kOffCompleteQueue;
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    // #CPTC's 82 01 with 488 units.
+    m.state.writeByte(0x2000, 0x82);
+    m.state.writeByte(0x2001, 0x01);
+    m.state.writeByte(0x2006, 0x01);
+    m.state.writeByte(0x2007, 0xE8);
+    CHECK(m.transient(0x0A, 0x20));
+    const int ace = m.state.readAddr24(queue29);
+    REQUIRE(ace != 0);
+    CHECK(m.state.readHalf(ace) == ActionControlElement::kEyecatcher);
+    CHECK(m.state.readByte(ace + ActionControlElement::kOffFlags) == 0xC8);
+    CHECK(m.state.readAddr24(ace + ActionControlElement::kOffTaskBlock) == BareCsp::kTask);
+    CHECK(m.state.readHalf(ace + ActionControlElement::kOffEventType) == 0x0100);
+    CHECK(m.state.readAddr24(ace + ActionControlElement::kOffXr1Copy) == 0x000101);
+    CHECK(m.state.readAddr24(complete) == 0);
+
+    // Not yet due: nothing moves.
+    int expired = 0;
+    now += 487LL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 0);
+    CHECK(m.state.readAddr24(queue29) == ace);
+
+    // Due: the element leaves queue 29 for the owner's complete queue and
+    // the registration is gone, not re-armed for a day.
+    now += 2LL * 8192000LL;
+    m.csp.serviceDueNativeTimers(expired);
+    CHECK(expired == 1);
+    CHECK(m.state.readAddr24(queue29) == 0);
+    CHECK(m.state.readAddr24(complete) == ace);
+    CHECK(m.csp.nativeTimerState().empty());
+
+    // A multiple wait with event types takes it: WR6 = 0100, XR1 = 000101,
+    // the values #CPTC compares against its timer key.
+    SvcRequest wait;
+    wait.r = 0x02;
+    wait.q = 0x0C;
+    m.state.msp.wr[6] = 0x0000;
+    CHECK(m.csp.svc(wait));
+    CHECK(m.state.msp.wr[6] == 0x0100);
+    CHECK(m.state.msp.xr1 == 0x0101);
+    CHECK(m.state.readAddr24(complete) == 0);
+}
+
+TEST_CASE("cancelling or replacing a control-80 timer frees its kept element without a post")
+{
+    BareCsp m;
+    const int queue29 = GuestLowStorage::queueHeader(29);
+    const int complete = BareCsp::kTask + TaskBlock::kOffCompleteQueue;
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    m.state.writeByte(0x2000, 0x82);
+    m.state.writeByte(0x2001, 0x01);
+    m.state.writeByte(0x2007, 0xF4);
+    CHECK(m.transient(0x0A, 0x20));
+    const int first = m.state.readAddr24(queue29);
+    REQUIRE(first != 0);
+
+    // The same task and key again: one registration, one element.
+    m.state.msp.xr2 = 0x2000;
+    CHECK(m.transient(0x0A, 0x20));
+    CHECK(m.csp.nativeTimerState().size() == 1);
+    const int second = m.state.readAddr24(queue29);
+    REQUIRE(second != 0);
+    CHECK(m.state.readAddr24(second + ActionControlElement::kOffChainLink) == 0);
+
+    // The 38 cancel with control 08 and the same key drops it.
+    m.state.msp.xr2 = 0x2100;
+    m.state.writeByte(0x2100, 0x08);
+    m.state.writeByte(0x2101, 0x01);
+    CHECK(m.transient(0x0A, 0x38));
+    CHECK(m.csp.nativeTimerState().empty());
+    CHECK(m.state.readAddr24(queue29) == 0);
+    CHECK(m.state.readAddr24(complete) == 0);
+}
+
+TEST_CASE("a control-80 timer whose Q has bit 3 on belongs to the task named in XR1")
+{
+    constexpr int other = 0x1200;
+    BareCsp m({{other, 0xE3}, {other + 1, 0xC2}});
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = other;
+    // #CCJS's 84 03 (ten seconds) for the IPL task.
+    m.state.writeByte(0x2000, 0x84);
+    m.state.writeByte(0x2001, 0x03);
+    m.state.writeByte(0x2007, 0x0A);
+    SvcRequest r;
+    r.r = 0x50;
+    r.q = 0x10;
+    r.inline1 = 0x0A;
+    r.inline2 = 0x20;
+    CHECK(m.csp.svc(r));
+    auto timers = m.csp.nativeTimerState();
+    REQUIRE(timers.size() == 1);
+    CHECK(timers[0].taskBlock == other);
+    const int ace = m.state.readAddr24(GuestLowStorage::queueHeader(29));
+    REQUIRE(ace != 0);
+    CHECK(m.state.readAddr24(ace + ActionControlElement::kOffTaskBlock) == other);
+    CHECK(m.state.readAddr24(ace + ActionControlElement::kOffXr1Copy) == 0x000103);
+
+    // XR1 naming no task block: nutidtt answers zero, nothing is registered.
+    m.state.msp.xr1 = 0x2400;
+    m.state.writeByte(0x2001, 0x04);
+    CHECK(m.csp.svc(r));
+    CHECK(m.csp.nativeTimerState().size() == 1);
+}
+
 namespace {
 
 // Two synthetic load members on a scratch volume, each one sector, both

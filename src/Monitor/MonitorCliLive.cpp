@@ -430,11 +430,9 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
         if (livePending_.load() != 0) pumpLiveWork();
         if (liveStopRequested_.load()) break;
         // Native timers share the appliance event pump, but their exact
-        // second-level disposition decides whether execution resumes.  In
-        // particular the work-station controller's subtype-2 maintenance
-        // timer expires and rearms daily without posting any SSP task;
-        // elapsed wall time must therefore never become a generic `start`
-        // stimulus.
+        // second-level disposition decides whether execution resumes: only
+        // an expiry that readied an SSP task resumes it, so elapsed wall
+        // time never becomes a generic `start` stimulus.
         // A deferred configure power-on AID is released here: the guest has
         // reached its all-tasks-waiting boundary, i.e. it is ready to
         // receive the wake a slow real device would only now be delivering.
