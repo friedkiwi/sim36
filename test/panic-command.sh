@@ -5,6 +5,35 @@ set -eu
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
 
+# Read the dump archive.  Git for Windows (where CTest runs these gates on
+# Windows) ships no unzip, so the gate reads the archive with the Python the
+# build found, and falls back to unzip only when there is none.  Python's
+# output goes through its binary stream so Windows adds no carriage returns.
+archive() {   # archive test|list|cat <zip> [member]
+    if [ -n "${PYTHON:-}" ]; then
+        "$PYTHON" -c '
+import sys, zipfile
+op, path = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(path) as z:
+    if op == "test":
+        sys.exit(1 if z.testzip() is not None else 0)
+    if op == "list":
+        sys.stdout.buffer.write("".join(n + "\n" for n in z.namelist()).encode())
+    else:
+        sys.stdout.buffer.write(z.read(sys.argv[3]))
+' "$@"
+    elif command -v unzip >/dev/null 2>&1; then
+        case $1 in
+            test) unzip -t "$2" >/dev/null ;;
+            list) unzip -Z1 "$2" ;;
+            cat)  unzip -p "$2" "$3" ;;
+        esac
+    else
+        echo "panic-command: need Python (PYTHON) or unzip to read the dump" >&2
+        exit 1
+    fi
+}
+
 # A configurable (not constructed) session: no volume is needed for this half,
 # but the volume gate is shared so the whole gate skips together.
 out=$(printf '%s\n' \
@@ -37,8 +66,8 @@ if [ "${OS:-}" != Windows_NT ]; then
         exit 1
     }
 fi
-unzip -t "$dump" >/dev/null
-entries=$(unzip -Z1 "$dump")
+archive test "$dump"
+entries=$(archive list "$dump")
 for required in README.txt operator/what-happened.txt \
                 operator/how-to-reproduce.txt config/config.sim \
                 stations/chassis-listeners.txt; do
@@ -47,9 +76,9 @@ for required in README.txt operator/what-happened.txt \
         exit 1
     }
 done
-[ "$(unzip -p "$dump" operator/what-happened.txt)" = \
+[ "$(archive cat "$dump" operator/what-happened.txt)" = \
    'W2 stopped accepting input after MAIN option 1' ]
-[ "$(unzip -p "$dump" operator/how-to-reproduce.txt)" = \
+[ "$(archive cat "$dump" operator/how-to-reproduce.txt)" = \
    'IPL unattended, connect W2, sign on, enter 1' ]
 # Configuration may name mounted media so a report can be reproduced; mounted
 # images, tape members and overlay sectors must never be archived. Bounded
@@ -81,7 +110,7 @@ if [ -z "$live_dump" ] || [ ! -f "$live_dump" ]; then
     echo "panic did not create a dump for a constructed machine" >&2
     exit 1
 fi
-live_entries=$(unzip -Z1 "$live_dump")
+live_entries=$(archive list "$live_dump")
 for required in runtime/main-storage.bin runtime/runtime.bin \
                 runtime/summary.txt runtime/tasks.txt runtime/csp-state.txt \
                 runtime/device-state.txt runtime/scheduler.txt \
@@ -99,11 +128,11 @@ done
 # is the 16 MB dump-sized space, not the 1 MB SSP reports as installed.  (An
 # earlier version of this check expected 1 MB; the value below is what SIM/36
 # writes: the whole 16 MB backing store.)
-[ "$(unzip -p "$live_dump" runtime/main-storage.bin | wc -c)" -eq 16777216 ] || {
+[ "$(archive cat "$live_dump" runtime/main-storage.bin | wc -c)" -eq 16777216 ] || {
     echo "panic dump did not contain the complete backing main storage" >&2
     exit 1
 }
-[ "$(unzip -p "$live_dump" stations/0_0/console-screen-ebcdic.bin | wc -c)" -eq 1920 ] || {
+[ "$(archive cat "$live_dump" stations/0_0/console-screen-ebcdic.bin | wc -c)" -eq 1920 ] || {
     echo "panic dump did not contain the complete console screen" >&2
     exit 1
 }
