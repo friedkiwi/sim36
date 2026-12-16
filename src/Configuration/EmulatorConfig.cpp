@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <type_traits>
 
 #include <fmt/format.h>
 
@@ -97,6 +98,10 @@ const std::vector<std::string>& StationConfig::roles()
     static const std::vector<std::string> r = {"console", "display", "printer"};
     return r;
 }
+
+static_assert(std::is_nothrow_move_constructible_v<EmulatorConfig> &&
+                  std::is_nothrow_move_assignable_v<EmulatorConfig>,
+              "an EmulatorConfig move must hand the members over, not copy them");
 
 EmulatorConfig::EmulatorConfig(const EmulatorConfig& other) { *this = other; }
 

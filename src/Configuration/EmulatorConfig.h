@@ -108,9 +108,16 @@ public:
     std::vector<StationConfig> stations;
     std::unique_ptr<TapeConfig> tape;
 
+    // The copy is written out because `tape` is a unique_ptr and a copy
+    // must duplicate it.  Declaring it suppresses the implicit moves, so
+    // they are defaulted here: a move hands the members over and cannot
+    // throw.
     EmulatorConfig() = default;
+    ~EmulatorConfig() = default;
     EmulatorConfig(const EmulatorConfig& other);
     EmulatorConfig& operator=(const EmulatorConfig& other);
+    EmulatorConfig(EmulatorConfig&& other) noexcept = default;
+    EmulatorConfig& operator=(EmulatorConfig&& other) noexcept = default;
 
     bool loadsFromDiskette() const;
     bool loadsFromTape() const;
