@@ -528,3 +528,57 @@ TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine a
     CHECK(std::filesystem::exists(volume));
     CHECK_NOTHROW(session.execute("show cpu"));
 }
+
+TEST_CASE("snapshot: local printers are saved with their unfinished output and restored")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    sim36::configuration::StationConfig console;
+    console.role = "console";
+    config.stations.push_back(console);
+    // The default 0.1: a printer listed on the monitor console.
+    sim36::configuration::StationConfig lister;
+    lister.address = 1;
+    lister.role = "printer";
+    lister.printerOutput = "console";
+    config.stations.push_back(lister);
+    // A job-directory printer part way through a job.
+    sim36::configuration::StationConfig jobs;
+    jobs.address = 2;
+    jobs.role = "printer";
+    jobs.printerOutput = "txtout";
+    jobs.printerOutputPath = (scratch.dir / "jobs").string();
+    config.stations.push_back(jobs);
+    // A TN5250 printer that no client has connected to.
+    sim36::configuration::StationConfig network;
+    network.address = 3;
+    network.role = "printer";
+    config.stations.push_back(network);
+
+    // "HELLO" with no new line: the line is still on the carriage.
+    const std::vector<uint8_t> partial = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6};
+    Machine first(config);
+    REQUIRE(first.findPrinter("0.1") != nullptr);
+    REQUIRE(first.findPrinter("0.2") != nullptr);
+    REQUIRE(first.findPrinter("0.1")->outputData(partial.data(), 0, static_cast<int>(partial.size())));
+    REQUIRE(first.findPrinter("0.2")->outputData(partial.data(), 0, static_cast<int>(partial.size())));
+    const auto listed = first.findPrinter("0.1")->backend().captureHostState();
+    REQUIRE(listed.console.column == 5);
+
+    REQUIRE_NOTHROW(MachineSnapshot::save(scratch.checkpoint.string(), config, &first, 0));
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    REQUIRE(loaded.runtime != nullptr);
+
+    Machine second(loaded.config);
+    std::string failure;
+    REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+    const auto restored = second.findPrinter("0.1")->backend().captureHostState();
+    CHECK(restored.console.cells == listed.console.cells);
+    CHECK(restored.console.column == 5);
+    CHECK(restored.console.line == listed.console.line);
+    CHECK(restored.console.ideographic == listed.console.ideographic);
+    CHECK(restored.console.pending == listed.console.pending);
+    CHECK(second.findPrinter("0.2")->backend().captureHostState().job == partial);
+    CHECK(second.findPrinter("0.2")->outputDataBytes() == 5);
+}

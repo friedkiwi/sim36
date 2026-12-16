@@ -412,6 +412,25 @@ public:
     bool endJob();
     std::string name() const { return label(); }
 
+    // What a local (non-network) output holds between two Output Data
+    // records: the console lister's carriage, and the txtout/pdfout job not
+    // yet ended.  A file output appends each record as it arrives and holds
+    // nothing.  The checkpoint carries this so a restored machine continues
+    // the job it was printing.
+    struct HostState {
+        ScsRenderState console;
+        std::vector<uint8_t> job;
+    };
+    HostState captureHostState() const { return HostState{console_, jobBytes_}; }
+    void restoreHostState(const HostState& state)
+    {
+        console_ = state.console;
+        jobBytes_ = state.job;
+    }
+    // A live client session: the one printer state a checkpoint cannot
+    // carry, because the client is on the other end of a socket.
+    bool liveSession() const { return networkOutput() && StationBackend::attached(); }
+
 protected:
     void onReady() override;
     void onRecord(const WorkstationRecord& r) override;

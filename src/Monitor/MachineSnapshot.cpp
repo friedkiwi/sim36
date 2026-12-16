@@ -398,9 +398,13 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("snapshot save cannot capture a live TN5250 transport; detach station " +
                                          s->id() + " first");
+        // A printer writing to the console, a file or a job directory is
+        // local state the checkpoint carries; only a TN5250 printer client
+        // that is actually connected cannot be.
         for (auto& p : machine->printers())
-            if (p->attached())
-                throw std::runtime_error("snapshot save cannot capture a live TN5250 printer transport; detach it first");
+            if (p->backend().liveSession())
+                throw std::runtime_error("snapshot save cannot capture a live TN5250 printer transport; detach printer " +
+                                         p->id() + " first");
         // The archive copies the tape medium from disk: what the guest wrote
         // must be there first.
         machine->devices().tape.sync();
@@ -791,6 +795,13 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
         w.i64(p->outputDataStreams());
         w.i64(p->outputDataBytes());
         w.bytes(p->lastOutputDataStream(), p->hasLastOutputDataStream());
+        const host::PrinterBackend::HostState host = p->backend().captureHostState();
+        w.strings(host.console.cells);
+        w.i32(host.console.column);
+        w.i32(host.console.line);
+        w.boolean(host.console.ideographic);
+        w.bytes(host.console.pending);
+        w.bytes(host.job);
     }
 }
 
@@ -938,6 +949,13 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
         x.outputStreams = r.i64();
         x.outputBytes = r.i64();
         x.hasLastOutput = r.bytes(x.lastOutput, 16 * 1024 * 1024, "last printer output");
+        x.carriageCells = r.strings("printer carriage cells");
+        x.carriageColumn = boundedInt(r.i32(), 0, 1024 * 1024, "printer carriage column");
+        x.carriageLine = boundedInt(r.i32(), 0, 1024 * 1024, "printer carriage line");
+        x.carriageIdeographic = r.boolean();
+        if (!r.bytes(x.carriagePending, 1024, "printer carriage pending control"))
+            invalid("printer carriage pending control is absent");
+        if (!r.bytes(x.job, 256 * 1024 * 1024, "printer job")) invalid("printer job is absent");
         s.printers.push_back(std::move(x));
     }
     return s;

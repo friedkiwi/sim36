@@ -371,6 +371,14 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
         }
         printer->restoreCheckpoint(saved.pubAddress, saved.outputStreams, saved.outputBytes,
                                    saved.hasLastOutput ? &saved.lastOutput : nullptr);
+        host::PrinterBackend::HostState host;
+        host.console.cells = saved.carriageCells;
+        host.console.column = saved.carriageColumn;
+        host.console.line = saved.carriageLine;
+        host.console.ideographic = saved.carriageIdeographic;
+        host.console.pending = saved.carriagePending;
+        host.job = saved.job;
+        printer->backend().restoreHostState(host);
     }
 
     if (s.hasTapePosition) {

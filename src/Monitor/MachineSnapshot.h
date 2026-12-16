@@ -30,7 +30,9 @@ public:
     // 27: an ACE/ECM provenance record's third value is a bit set, adding
     //     "the mask is a device request's issue-time copy" (2).
     // 28: the configured communications lines.
-    static constexpr int kVersion = 28;
+    // 29: each printer's host output state (console carriage, unfinished
+    //     txtout/pdfout job).
+    static constexpr int kVersion = 29;
 
     struct StationState {
         std::string id;
@@ -49,6 +51,11 @@ public:
         long long outputStreams = 0, outputBytes = 0;
         bool hasLastOutput = false;
         std::vector<uint8_t> lastOutput;
+        std::vector<std::string> carriageCells;
+        int carriageColumn = 0, carriageLine = 1;
+        bool carriageIdeographic = false;
+        std::vector<uint8_t> carriagePending;
+        std::vector<uint8_t> job;
     };
 
     struct RuntimeState {
