@@ -211,6 +211,9 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     for (const configuration::CommLineConfig& l : c.commLines)
         line(fmt::format("set line{} {}", l.line, quoteArgument(l.protocol)));
 
+    if (!c.autoinstallCache.empty())
+        line(fmt::format("set autoinstall cache {}", quoteArgument(absolutePath(c.autoinstallCache))));
+
     for (const StationConfig& s : sorted(c)) {
         line(fmt::format("set station {} role {}", s.id(), quoteArgument(s.role)));
         if (!s.isPrinter())

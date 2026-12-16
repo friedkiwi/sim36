@@ -130,6 +130,7 @@ add_library(sim36core STATIC
     src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp
+    src/Host/HttpDownload.cpp
     src/Host/PrinterPdf.cpp
     src/Host/SnusnuLink.cpp
     src/Host/SnusnuProtocol.cpp
@@ -137,6 +138,13 @@ add_library(sim36core STATIC
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
+    src/Install/ImageDisk.cpp
+    src/Install/InstallEngine.cpp
+    src/Install/MediaCache.cpp
+    src/Install/Releases.cpp
+    src/Install/Sha256.cpp
+    src/Install/ZipArchive.cpp
+    src/Monitor/AutoInstallCommand.cpp
     src/Monitor/CommandLine.cpp
     src/Monitor/CommandRegistry.cpp
     src/Monitor/CspCommands.cpp
@@ -203,7 +211,8 @@ target_link_libraries(sim36core
     PUBLIC  sim36_policy fmt::fmt nlohmann_json::nlohmann_json unofficial::libharu::hpdf
             MINIZIP::minizip-ng ZLIB::ZLIB Threads::Threads
     PRIVATE replxx::replxx Boost::multiprecision CURL::libcurl sim36_snusnu_wire)
-# The snusnu link reports this version in X-Snusnu-Software-Version.
+# The snusnu link reports this version in X-Snusnu-Software-Version, and
+# the autoinstall downloads identify themselves as SIM36/<version>.
 target_compile_definitions(sim36core PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_link_libraries(sim36core PUBLIC ws2_32)
@@ -218,6 +227,7 @@ target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 # ---------------------------------------------------------------------------
 add_executable(sim36_tests
     tests/AssistTests.cpp
+    tests/AutoInstallTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
     tests/CommandLineTests.cpp
@@ -302,6 +312,12 @@ if(Python3_Interpreter_FOUND)
                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/create-media.py)
     set_tests_properties(create_media PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool create_media)
+    # A whole installation from a local copy of the bitsavers media, with
+    # downloads off; skipped without SIM36_AUTOINSTALL_MEDIA.
+    sim36_add_test(NAME autoinstall_offline BINDS_PORTS
+                   COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-offline.sh)
+    set_tests_properties(autoinstall_offline PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600 LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")

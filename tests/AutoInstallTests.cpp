@@ -1,0 +1,627 @@
+// The autoinstall pieces: SHA-256, the ImageDisk reader, the ZIP entry-name
+// guard, the media cache, the release definitions and the step engine
+// against a scripted console.  Everything here is synthetic: no IBM media.
+#include <doctest/doctest.h>
+
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <mz.h>
+#include <mz_os.h>
+#include <mz_strm.h>
+#include <mz_zip.h>
+#include <mz_zip_rw.h>
+
+#include "Host/HostFile.h"
+#include "Install/ImageDisk.h"
+#include "Install/InstallEngine.h"
+#include "Install/MediaCache.h"
+#include "Install/ReleaseDefinition.h"
+#include "Install/Sha256.h"
+#include "Install/ZipArchive.h"
+
+using namespace sim36;
+using namespace sim36::install;
+namespace fs = std::filesystem;
+
+namespace {
+
+// A scratch folder removed at the end of the test.
+struct Scratch {
+    fs::path path;
+    Scratch()
+    {
+        path = host::HostFile::temporaryDirectory() / ("sim36-autoinstall-test-" + host::HostFile::randomHex(12));
+        fs::create_directories(path);
+    }
+    ~Scratch()
+    {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+    Scratch(const Scratch&) = delete;
+    Scratch& operator=(const Scratch&) = delete;
+};
+
+void writeFile(const fs::path& p, const std::vector<uint8_t>& bytes)
+{
+    std::ofstream out(p, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+std::vector<uint8_t> readFile(const fs::path& p)
+{
+    std::ifstream in(p, std::ios::binary);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void writeZip(const fs::path& p, const std::map<std::string, std::vector<uint8_t>>& entries)
+{
+    void* w = mz_zip_writer_create();
+    REQUIRE(w != nullptr);
+    REQUIRE(mz_zip_writer_open_file(w, p.u8string().c_str(), 0, 0) == MZ_OK);
+    for (const auto& e : entries) {
+        mz_zip_file info{};
+        info.filename = e.first.c_str();
+        info.compression_method = MZ_COMPRESS_METHOD_DEFLATE;
+        info.modified_date = std::time(nullptr);
+        info.version_madeby = MZ_VERSION_MADEBY;
+        static const uint8_t kEmpty = 0;
+        const uint8_t* data = e.second.empty() ? &kEmpty : e.second.data();
+        REQUIRE(mz_zip_writer_add_buffer(w, const_cast<uint8_t*>(data), static_cast<int32_t>(e.second.size()), &info) ==
+                MZ_OK);
+    }
+    REQUIRE(mz_zip_writer_close(w) == MZ_OK);
+    mz_zip_writer_delete(&w);
+}
+
+// ---- ImageDisk captures built byte by byte
+struct ImdSector {
+    int id;
+    int kind;       // ImageDisk record type
+    uint8_t fill;   // the sector's content: every byte the same
+};
+
+struct ImdTrack {
+    int cylinder, head, sizeCode;
+    std::vector<ImdSector> sectors;
+    bool cylinderMap = false, headMap = false;
+};
+
+std::vector<uint8_t> capture(const std::vector<ImdTrack>& tracks)
+{
+    const std::string comment = "IMD 1.18: 16/12/2026 synthetic\r\n";
+    std::vector<uint8_t> b(comment.begin(), comment.end());
+    b.push_back(0x1A);
+    for (const ImdTrack& t : tracks) {
+        b.push_back(3);   // mode
+        b.push_back(static_cast<uint8_t>(t.cylinder));
+        b.push_back(static_cast<uint8_t>(t.head | (t.cylinderMap ? 0x80 : 0) | (t.headMap ? 0x40 : 0)));
+        b.push_back(static_cast<uint8_t>(t.sectors.size()));
+        b.push_back(static_cast<uint8_t>(t.sizeCode));
+        for (const ImdSector& s : t.sectors) b.push_back(static_cast<uint8_t>(s.id));
+        if (t.cylinderMap)
+            for (std::size_t i = 0; i < t.sectors.size(); ++i) b.push_back(static_cast<uint8_t>(t.cylinder));
+        if (t.headMap)
+            for (std::size_t i = 0; i < t.sectors.size(); ++i) b.push_back(static_cast<uint8_t>(t.head));
+        const std::size_t size = std::size_t{128} << t.sizeCode;
+        for (const ImdSector& s : t.sectors) {
+            b.push_back(static_cast<uint8_t>(s.kind));
+            if (s.kind == 0) continue;
+            if (s.kind % 2 == 0) b.push_back(s.fill);
+            else b.insert(b.end(), size, s.fill);
+        }
+    }
+    return b;
+}
+
+// Two cylinders, two heads: a 128-byte label track, then 256-byte tracks.
+std::vector<ImdTrack> smallDiskette()
+{
+    return {
+        {0, 0, 0, {{2, 1, 0x02}, {1, 2, 0x01}}},
+        {0, 1, 1, {{1, 1, 0x11}, {2, 1, 0x12}}},
+        {1, 0, 1, {{1, 1, 0x21}, {2, 2, 0x22}}},
+        {1, 1, 1, {{2, 1, 0x32}, {1, 1, 0x31}}},
+    };
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- SHA-256
+
+TEST_CASE("SHA-256 matches the FIPS 180-4 test vectors")
+{
+    CHECK(Sha256::hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(Sha256::hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(Sha256::hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    CHECK(Sha256::hex("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrst"
+                      "nopqrstu") == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+    Sha256 million;
+    const std::string chunk(1000, 'a');
+    for (int i = 0; i < 1000; ++i) million.update(chunk);
+    CHECK(million.finishHex() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+}
+
+TEST_CASE("SHA-256 gives the same digest however the input is split")
+{
+    std::string text;
+    for (int i = 0; i < 300; ++i) text.push_back(static_cast<char>(i * 7));
+    const std::string whole = Sha256::hex(text);
+    for (std::size_t step : {1u, 3u, 55u, 56u, 63u, 64u, 65u, 128u}) {
+        Sha256 h;
+        for (std::size_t at = 0; at < text.size(); at += step) h.update(text.substr(at, step));
+        CHECK(h.finishHex() == whole);
+    }
+    Scratch dir;
+    const fs::path file = dir.path / "x.bin";
+    writeFile(file, std::vector<uint8_t>(text.begin(), text.end()));
+    CHECK(Sha256::fileHex(file.u8string()) == whole);
+}
+
+// ---------------------------------------------------------------- ImageDisk
+
+TEST_CASE("ImageDisk: tracks in cylinder/head order, sectors in id order, each at its track's size")
+{
+    std::vector<ImdTrack> tracks = smallDiskette();
+    std::swap(tracks[1], tracks[3]);   // stored out of order
+    tracks[2].cylinderMap = true;
+    tracks[2].headMap = true;
+    const FlatDiskette flat = ImageDisk::toFlat(capture(tracks), false);
+    REQUIRE(flat.image.size() == 2 * 128 + 6 * 256);
+    CHECK(flat.tracks == 4);
+    CHECK(flat.comment.find("synthetic") != std::string::npos);
+    CHECK(flat.image[0] == 0x01);
+    CHECK(flat.image[127] == 0x01);
+    CHECK(flat.image[128] == 0x02);
+    CHECK(flat.image[256] == 0x11);
+    CHECK(flat.image[256 + 256] == 0x12);
+    CHECK(flat.image[256 + 512] == 0x21);
+    CHECK(flat.image[256 + 768] == 0x22);   // compressed record
+    CHECK(flat.image[256 + 1024] == 0x31);
+    CHECK(flat.image[256 + 1280] == 0x32);
+    CHECK(flat.badSectors.empty());
+}
+
+TEST_CASE("ImageDisk: unreadable and data-error sectors are refused unless allowed")
+{
+    std::vector<ImdTrack> tracks = smallDiskette();
+    tracks[2].sectors[0].kind = 0;   // 1/0/1 unreadable
+    CHECK_THROWS_WITH_AS(ImageDisk::toFlat(capture(tracks), false), "cylinder 1 head 0 sector 1 is unreadable",
+                         ImageDiskError);
+    const FlatDiskette flat = ImageDisk::toFlat(capture(tracks), true);
+    REQUIRE(flat.badSectors.size() == 1);
+    CHECK(flat.badSectors[0] == "1/0/1 unreadable - zero filled");
+    CHECK(flat.image[256 + 512] == 0x00);
+
+    tracks = smallDiskette();
+    tracks[3].sectors[1].kind = 5;   // data error, full record
+    CHECK_THROWS_AS(ImageDisk::toFlat(capture(tracks), false), ImageDiskError);
+    CHECK(ImageDisk::toFlat(capture(tracks), true).badSectors.at(0) == "1/1/1 data error - kept as read");
+
+    tracks = smallDiskette();
+    tracks[0].sectors[0].kind = 3;   // deleted-data mark: converted
+    const FlatDiskette marked = ImageDisk::toFlat(capture(tracks), false);
+    CHECK(marked.deletedDataSectors == 1);
+    CHECK(marked.image[128] == 0x02);
+}
+
+TEST_CASE("ImageDisk: a damaged layout is refused")
+{
+    std::vector<ImdTrack> tracks = smallDiskette();
+    tracks[1].sectors[1].id = 3;   // ids 1, 3
+    CHECK_THROWS_AS(ImageDisk::toFlat(capture(tracks), true), ImageDiskError);
+
+    tracks = smallDiskette();
+    tracks[1].sectors[1].id = 1;   // id twice
+    CHECK_THROWS_WITH_AS(ImageDisk::toFlat(capture(tracks), true), "cylinder 0 head 1 records sector id 1 twice",
+                         ImageDiskError);
+
+    tracks = smallDiskette();
+    tracks.erase(tracks.begin() + 3);   // cylinder 1 head 1 missing
+    CHECK_THROWS_WITH_AS(ImageDisk::toFlat(capture(tracks), true),
+                         "cylinder 1 head 1 is missing (other cylinders have head 1)", ImageDiskError);
+
+    tracks = smallDiskette();
+    tracks[2].cylinder = tracks[3].cylinder = 2;   // cylinder 1 missing
+    CHECK_THROWS_AS(ImageDisk::toFlat(capture(tracks), true), ImageDiskError);
+
+    std::vector<uint8_t> truncated = capture(smallDiskette());
+    truncated.resize(truncated.size() - 10);
+    CHECK_THROWS_AS(ImageDisk::toFlat(truncated, true), ImageDiskError);
+    CHECK_THROWS_WITH_AS(ImageDisk::toFlat({'n', 'o', 'p', 'e'}, true),
+                         "no 0x1A comment terminator: not an ImageDisk file", ImageDiskError);
+}
+
+// ---------------------------------------------------------------- ZIP
+
+TEST_CASE("ZIP entry names that would leave the extraction folder are refused")
+{
+    for (const char* bad : {"../evil", "a/../../evil", "/etc/passwd", "C:/Windows/evil", "C:evil", "a\\..\\evil",
+                            "a//b", "./a", "a/.", "", "a/\x01"})
+        CHECK_THROWS_AS(ZipArchive::safeRelativePath(bad), ZipError);
+    CHECK(ZipArchive::safeRelativePath("S36_R01/S36_063.IMD") == "S36_R01/S36_063.IMD");
+    CHECK(ZipArchive::safeRelativePath("S36-5.25/SSP-5.1/SSP51-01.IMD") == "S36-5.25/SSP-5.1/SSP51-01.IMD");
+    CHECK(ZipArchive::safeRelativePath("a..b/c") == "a..b/c");
+
+    Scratch dir;
+    const fs::path zip = dir.path / "t.zip";
+    writeZip(zip, {{"../escaped.txt", {'x'}}, {"inside/ok.txt", {'o', 'k'}}});
+    const fs::path out = dir.path / "out";
+    ZipArchive archive(zip.u8string());
+    const std::vector<std::string> names = archive.entries();
+    CHECK(std::set<std::string>(names.begin(), names.end()) == std::set<std::string>{"../escaped.txt", "inside/ok.txt"});
+    CHECK_THROWS_AS(archive.extract("../escaped.txt", out.u8string()), ZipError);
+    CHECK_FALSE(fs::exists(dir.path / "escaped.txt"));
+    const std::string written = archive.extract("inside/ok.txt", out.u8string());
+    CHECK(readFile(fs::u8path(written)) == std::vector<uint8_t>{'o', 'k'});
+    CHECK(archive.read("inside/ok.txt") == std::vector<uint8_t>{'o', 'k'});
+    CHECK_THROWS_AS(archive.read("missing"), ZipError);
+}
+
+// ---------------------------------------------------------------- media cache
+
+namespace {
+
+ReleaseDefinition cacheRelease(const std::string& zipSha, long long zipBytes)
+{
+    ReleaseDefinition d;
+    d.id = "t1";
+    d.title = "test";
+    d.model = "5364";
+    d.minimumDiskBytes = 1;
+    d.files = {{"T.zip", "https://example.invalid/T.zip", zipSha, zipBytes}};
+    d.volumes = {{"01", "T.zip", "T/VOL01.IMD", ""}};
+    d.iplVolume = "01";
+    d.steps = {{StepKind::WaitStopped, "", "", 10, ""}};
+    d.successCheck = {{StepKind::WaitScreen, "MAIN", "", 10, ""}};
+    return d;
+}
+
+}  // namespace
+
+TEST_CASE("media cache: download once, verify, convert, and reuse")
+{
+    Scratch dir;
+    const fs::path source = dir.path / "server.zip";
+    const std::vector<uint8_t> imd = capture(smallDiskette());
+    writeZip(source, {{"T/VOL01.IMD", imd}});
+    const std::string sha = Sha256::fileHex(source.u8string());
+    const auto bytes = static_cast<long long>(fs::file_size(source));
+
+    int fetches = 0;
+    std::vector<std::string> lines;
+    auto fetcher = [&](const std::string& url, const std::string& part) {
+        ++fetches;
+        CHECK(url == "https://example.invalid/T.zip");
+        fs::copy_file(source, fs::u8path(part), fs::copy_options::overwrite_existing);
+    };
+    MediaCache cache((dir.path / "cache").u8string(), fetcher, [&](const std::string& l) { lines.push_back(l); });
+    const ReleaseDefinition d = cacheRelease(sha, bytes);
+    std::map<std::string, std::string> volumes = cache.prepare(d);
+    CHECK(fetches == 1);
+    REQUIRE(volumes.count("01") == 1);
+    CHECK(readFile(fs::u8path(volumes["01"])) == ImageDisk::toFlat(imd, false).image);
+    CHECK(fs::exists(dir.path / "cache" / "downloads" / "T.zip"));
+    CHECK_FALSE(fs::exists(dir.path / "cache" / "downloads" / "T.zip.part"));
+
+    volumes = cache.prepare(d);   // cached: no second download
+    CHECK(fetches == 1);
+
+    MediaCache offline((dir.path / "cache").u8string(), nullptr, [](const std::string&) {});
+    CHECK(offline.prepare(d).size() == 1);
+    MediaCache empty((dir.path / "empty").u8string(), nullptr, [](const std::string&) {});
+    CHECK_THROWS_AS(empty.prepare(d), MediaError);
+}
+
+TEST_CASE("media cache: a SHA-256 mismatch stops and keeps nothing")
+{
+    Scratch dir;
+    const fs::path source = dir.path / "server.zip";
+    writeZip(source, {{"T/VOL01.IMD", capture(smallDiskette())}});
+    const auto bytes = static_cast<long long>(fs::file_size(source));
+    auto fetcher = [&](const std::string&, const std::string& part) {
+        fs::copy_file(source, fs::u8path(part), fs::copy_options::overwrite_existing);
+    };
+    MediaCache cache((dir.path / "cache").u8string(), fetcher, [](const std::string&) {});
+    const ReleaseDefinition d = cacheRelease(std::string(64, '0'), bytes);
+    try {
+        cache.prepare(d);
+        FAIL("no error");
+    } catch (const MediaError& e) {
+        CHECK(std::string(e.what()).find("SHA-256 mismatch") != std::string::npos);
+    }
+    CHECK_FALSE(fs::exists(dir.path / "cache" / "downloads" / "T.zip"));
+    CHECK_FALSE(fs::exists(dir.path / "cache" / "downloads" / "T.zip.part"));
+
+    // A short transfer keeps its partial file for the next run.
+    auto shortFetcher = [&](const std::string&, const std::string& part) { writeFile(fs::u8path(part), {1, 2, 3}); };
+    MediaCache partial((dir.path / "cache").u8string(), shortFetcher, [](const std::string&) {});
+    CHECK_THROWS_AS(partial.prepare(cacheRelease(Sha256::fileHex(source.u8string()), bytes)), MediaError);
+    CHECK(fs::exists(dir.path / "cache" / "downloads" / "T.zip.part"));
+}
+
+// ---------------------------------------------------------------- definitions
+
+TEST_CASE("every release definition is consistent")
+{
+    std::set<std::string> ids;
+    for (const ReleaseDefinition& d : releases()) {
+        INFO(d.id);
+        CHECK(ids.insert(d.id).second);
+        const std::vector<std::string> problems = checkDefinition(d);
+        for (const std::string& p : problems) MESSAGE(p);
+        CHECK(problems.empty());
+        for (const MediaFile& f : d.files) CHECK(f.url.rfind("https://www.bitsavers.org/bits/IBM/System_36/", 0) == 0);
+    }
+    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "51"}) CHECK(findRelease(id) != nullptr);
+    const ReleaseDefinition* ssp51 = findRelease("51");
+    REQUIRE(ssp51 != nullptr);
+    CHECK(ssp51->model == "5364");
+    CHECK(ssp51->iplDate.size() == 6);
+    CHECK(ssp51->files.at(0).url == "https://www.bitsavers.org/bits/IBM/System_36/5363/S36-5.25.zip");
+    for (const char* v : {"01", "02", "05", "06", "07"}) CHECK(ssp51->volume(v) != nullptr);
+}
+
+TEST_CASE("the consistency check finds a step naming a volume with no source")
+{
+    ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
+    CHECK(checkDefinition(d).empty());
+    d.steps.push_back({StepKind::InsertVolume, "07", "", 0, ""});
+    d.volumes.push_back({"DSKT12", "MISSING.zip", "x.IMD", ""});
+    d.volumes.push_back({"../x", "T.zip", "../x.IMD", ""});
+    const std::vector<std::string> problems = checkDefinition(d);
+    CHECK(problems.size() == 3);
+}
+
+TEST_CASE("volume keys and requests")
+{
+    CHECK(sameVolumeKey("2", "02"));
+    CHECK(sameVolumeKey("dskt12", "DSKT12"));
+    CHECK_FALSE(sameVolumeKey("02", "DSKT02"));
+    using V = std::vector<std::string>;
+    CHECK(InstallEngine::requestedVolumes("End of volume. Insert next diskette.\nInsert diskette: 05 of 11\n") == V{"05"});
+    CHECK(InstallEngine::requestedVolumes("Insert diskette:     2  of   7            Label -  5727-SS1\n"
+                                          "Volume ID        -   PPMRI") == V{"5727-SS1", "PPMRI", "2"});
+    CHECK(InstallEngine::requestedVolumes("Insert diskette: 1 of 1    Label - DIAG24") == V{"DIAG24", "1"});
+    CHECK(InstallEngine::requestedVolumes("Insert microcode diskette:\n  Volume ID - DSKT12\n") == V{"DSKT12"});
+    CHECK(InstallEngine::requestedVolumes("IPL SIGN ON").empty());
+    CHECK(InstallEngine::sysMessages("SYS-3908 x\nSYS-3922 y SYS-3908") == std::vector<std::string>{"SYS-3908", "SYS-3922"});
+}
+
+// ---------------------------------------------------------------- step engine
+
+namespace {
+
+// A console that plays a scripted SSP installation: each panel says what
+// it shows, its input fields, and what happens on Enter.
+class FakeConsole : public InstallTarget {
+public:
+    struct Panel {
+        std::vector<std::string> rows;            // row text, from row 1
+        std::vector<ScreenField> fields;
+        std::function<void(FakeConsole&)> enter;  // what Enter does
+        int cursorRow = 1, cursorCol = 1;
+    };
+
+    std::map<std::string, Panel> panels;
+    std::string current;
+    bool running = true;
+    int checks = 0;
+    double clock = 0;
+    std::vector<std::string> log;                  // keys, inserts, typing, IPLs
+    std::map<std::pair<int, int>, std::string> typed;
+    std::string inserted;
+
+    void show(const std::string& name)
+    {
+        current = name;
+        typed.clear();
+    }
+
+    ScreenSnapshot screen() override
+    {
+        ScreenSnapshot s;
+        const Panel& p = panels.at(current);
+        for (int r = 0; r < 24; ++r) {
+            std::string row = r < static_cast<int>(p.rows.size()) ? p.rows[static_cast<std::size_t>(r)] : "";
+            row.resize(80, ' ');
+            s.visible.push_back(row);
+            s.all.push_back(row);
+        }
+        s.inputFields = p.fields;
+        s.cursorRow = p.cursorRow;
+        s.cursorCol = p.cursorCol;
+        return s;
+    }
+    bool typeInto(int row, int col, const std::string& text) override
+    {
+        for (const ScreenField& f : panels.at(current).fields)
+            if (f.row == row && col >= f.col && col < f.col + f.length) {
+                typed[{f.row, f.col}] = text;
+                log.push_back("type " + text);
+                return true;
+            }
+        return false;
+    }
+    void sendKey(const std::string& key) override
+    {
+        log.push_back("key " + key);
+        if (key == "Enter" && panels.at(current).enter) panels.at(current).enter(*this);
+    }
+    void insertDiskette(const std::string& path) override
+    {
+        inserted = path;
+        log.push_back("insert " + path);
+    }
+    void ejectDiskette() override { log.push_back("eject"); }
+    void iplFromDisk() override
+    {
+        log.push_back("ipl disk");
+        running = true;
+        show("signon");
+    }
+    MachineCondition condition() override
+    {
+        MachineCondition c;
+        c.constructed = true;
+        c.running = running;
+        c.checks = checks;
+        c.lastCheck = "SVC not serviced";
+        return c;
+    }
+    double now() override { return clock; }
+    void pause(int milliseconds) override { clock += milliseconds / 1000.0; }
+    void progress(const std::string&) override {}
+};
+
+ReleaseDefinition engineRelease()
+{
+    ReleaseDefinition d;
+    d.id = "fake";
+    d.title = "fake";
+    d.model = "5364";
+    d.minimumDiskBytes = 1;
+    d.iplDate = "121687";
+    d.files = {{"F.zip", "https://example.invalid/F.zip", std::string(64, 'a'), 1}};
+    d.volumes = {{"01", "F.zip", "a.IMD", ""}, {"02", "F.zip", "b.IMD", ""}, {"05", "F.zip", "c.IMD", ""}};
+    d.iplVolume = "01";
+    d.expectedMessages = {"SYS-3908", "SYS-5518", "SYS-5590"};
+    d.responders = {{"SYS-5518", "Enter"}};
+    d.steps = {
+        {StepKind::WaitScreen, "GENERATION - SIGN ON", "", 60, ""},
+        {StepKind::Answer, "functional microcode", "N", 0, ""},
+        {StepKind::Send, "Enter", "", 0, ""},
+        {StepKind::WaitScreen, "SYS-3908", "", 60, ""},
+        {StepKind::Send, "Enter", "", 0, ""},
+        {StepKind::WaitStopped, "", "", 600, ""},
+        {StepKind::EjectDiskette, "", "", 0, ""},
+        {StepKind::IplFromDisk, "", "", 0, ""},
+        {StepKind::WaitScreen, "IPL SIGN ON", "", 60, ""},
+        {StepKind::Answer, "User ID", "OPER", 0, ""},
+        {StepKind::Answer, "Date", "{date}", 0, ""},
+        {StepKind::Send, "Enter", "", 0, ""},
+        {StepKind::WaitScreen, "Ready for option number or command", "", 60, ""},
+    };
+    d.successCheck = {{StepKind::TypeAtCursor, "STATUS USERS", "", 0, ""},
+                      {StepKind::Send, "Enter", "", 0, ""},
+                      {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
+    return d;
+}
+
+void scriptInstallation(FakeConsole& c)
+{
+    c.panels["gen"] = {{"SSP GENERATION - SIGN ON", "", "  Load functional microcode? . . . Y"},
+                       {{3, 38, 1}},
+                       [](FakeConsole& f) { f.show("messages"); }};
+    c.panels["messages"] = {{"MESSAGES", "", "SYS-3908 System error--an invalid SSP was found"},
+                            {},
+                            [](FakeConsole& f) { f.show("ask02"); }};
+    c.panels["ask02"] = {{"INPUT/OUTPUT", "Insert diskette: 02 of 11"}, {}, [](FakeConsole& f) {
+                             if (f.inserted == "/m/02.img") f.show("ask05");
+                         }};
+    c.panels["ask05"] = {{"INPUT/OUTPUT", "Insert diskette: 05 of 11"}, {}, [](FakeConsole& f) {
+                             if (f.inserted == "/m/05.img") {
+                                 f.show("done");
+                                 f.running = false;   // SSP stops the machine for the IPL from disk
+                             }
+                         }};
+    c.panels["done"] = {{"SSP generation complete"}, {}, nullptr};
+    c.panels["signon"] = {{"IPL SIGN ON", "", "  User ID . . .", "  Date  . . . ."},
+                          {{3, 20, 8}, {4, 20, 6}},
+                          [](FakeConsole& f) {
+                              if (f.typed[{3, 20}] == "OPER" && f.typed[{4, 20}] == "121687") f.show("warning");
+                          }};
+    c.panels["warning"] = {{"SYS-5518 Earlier date entered"}, {}, [](FakeConsole& f) { f.show("main"); }};
+    c.panels["main"] = {{"MAIN  Main System/36 help menu", "", "Ready for option number or command"},
+                        {{20, 2, 70}},
+                        [](FakeConsole& f) {
+                            if (f.typed[{20, 2}] == "STATUS USERS") f.show("status");
+                        },
+                        20,
+                        2};
+    c.panels["status"] = {{"SYS-5590 No user jobs currently active"}, {}, nullptr};
+    c.show("gen");
+}
+
+const std::map<std::string, std::string> kVolumes = {{"01", "/m/01.img"}, {"02", "/m/02.img"}, {"05", "/m/05.img"}};
+
+}  // namespace
+
+TEST_CASE("step engine: a scripted installation from the sign-on to the success check")
+{
+    FakeConsole c;
+    scriptInstallation(c);
+    const ReleaseDefinition d = engineRelease();
+    InstallEngine engine(d, c, kVolumes);
+    const InstallFailure f = engine.run();
+    INFO(f.step << ": " << f.reason << "\n" << f.screen);
+    CHECK_FALSE(f.failed);
+    const std::vector<std::string> want = {
+        "type N",        "key Enter", "key Enter", "insert /m/02.img", "key Enter", "insert /m/05.img",
+        "key Enter",     "eject",     "ipl disk",  "type OPER",        "type 121687", "key Enter",
+        "key Enter",     "type STATUS USERS",      "key Enter"};
+    CHECK(c.log == want);
+    CHECK(c.current == "status");
+}
+
+TEST_CASE("step engine: an unexpected SYS message stops with the step and the screen")
+{
+    FakeConsole c;
+    scriptInstallation(c);
+    c.panels["messages"].rows[2] = "SYS-1234 Something unexpected";
+    const ReleaseDefinition d = engineRelease();
+    const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+    REQUIRE(f.failed);
+    CHECK(f.reason == "SSP reported SYS-1234, which this installation does not expect");
+    CHECK(f.step.find("step 4 of 16") == 0);
+    CHECK(f.screen.find("SYS-1234 Something unexpected") != std::string::npos);
+}
+
+TEST_CASE("step engine: a volume the definition cannot supply, a check, a stop and a timeout")
+{
+    {
+        FakeConsole c;
+        scriptInstallation(c);
+        c.panels["ask05"].rows[1] = "Insert diskette: 06 of 11";
+        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "SSP asks for volume 06, which the definition has no source for");
+    }
+    {
+        FakeConsole c;
+        scriptInstallation(c);
+        c.panels["ask02"].enter = [](FakeConsole& f) { f.checks = 1; };
+        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "machine check: SVC not serviced");
+    }
+    {
+        FakeConsole c;
+        scriptInstallation(c);
+        c.panels["messages"].enter = [](FakeConsole& f) { f.running = false; };
+        c.panels["signon"].enter = [](FakeConsole& f) { f.running = false; };
+        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.step.find("wait up to 60s for W1 to show 'Ready for option number or command'") != std::string::npos);
+        CHECK(f.reason == "the machine stopped");
+    }
+    {
+        FakeConsole c;
+        scriptInstallation(c);
+        c.panels["gen"].enter = nullptr;   // the panel never answers
+        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "timed out after 60s");
+        CHECK(f.step.find("SYS-3908") != std::string::npos);
+    }
+}
