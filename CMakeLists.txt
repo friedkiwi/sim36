@@ -247,6 +247,11 @@ add_executable(sim36_tests
 )
 target_link_libraries(sim36_tests PRIVATE sim36core sim36_snusnu_wire doctest::doctest)
 
+# Test tooling for the snusnu link: drives a link against a live concentrator
+# (test/snusnu-qa.sh runs it against a local QA concentrator).
+add_executable(sim36_snusnu_probe tests/SnusnuPingProbe.cpp)
+target_link_libraries(sim36_snusnu_probe PRIVATE sim36core)
+
 enable_testing()
 # Fixed-port tests run in private network namespaces where Linux allows it,
 # and every test gets its own TMPDIR: see cmake/TestIsolation.cmake.
@@ -264,6 +269,11 @@ add_test(NAME parse_check
 # Golden transcripts of the configuration surface (test/expected/config).
 sim36_add_test(NAME config_transcripts BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-transcripts.sh)
 set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+# The snusnu link against a local QA concentrator on 127.0.0.1:18081 (needs Go
+# and a snusnu checkout; SNUSNU_DIR names it, else a sibling ../snusnu).
+add_test(NAME snusnu_qa COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-qa.sh)
+set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 LABELS network TIMEOUT 300
+    ENVIRONMENT "SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)
 set_tests_properties(version PROPERTIES
