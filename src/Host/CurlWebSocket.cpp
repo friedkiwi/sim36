@@ -121,10 +121,12 @@ public:
             r.message = "curl_easy_init failed";
             return r;
         }
-        // TLS 1.2 or later; the maximum is the TLS library's own (TLS 1.3
-        // with OpenSSL 3 and with Schannel on Windows 11 / Server 2022), so
-        // 1.3 is negotiated wherever both ends offer it.
-        const long tlsVersions = CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_DEFAULT;
+        // TLS 1.2 or later.  No maximum is named (CURL_SSLVERSION_MAX_NONE),
+        // which OpenSSL and Schannel treat as the highest they support: TLS
+        // 1.3 with OpenSSL 3 and with Schannel on Windows 11 / Server 2022.
+        // Naming MAX_TLSv1_3 would make Schannel refuse every connection on
+        // Windows 10.  Passed as a long, as curl_easy_setopt reads it.
+        const long tlsVersions = CURL_SSLVERSION_TLSv1_2;
         curl_easy_setopt(handle_, CURLOPT_SSLVERSION, tlsVersions);
         errorBuffer_[0] = 0;
         curl_easy_setopt(handle_, CURLOPT_ERRORBUFFER, errorBuffer_);
