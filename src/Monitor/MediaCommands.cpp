@@ -5,11 +5,12 @@
 #include "Monitor/MonitorCli.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <random>
 #include <sstream>
 #include <stdexcept>
 
@@ -67,13 +68,20 @@ void report(const std::string& what, bool ok, Score& s)
     if (ok) ++s.pass; else ++s.fail;
 }
 
+// A new scratch folder in the temporary directory, created owner-only
+// under a fresh random name.  A name that is already taken is never
+// reused, so the self-test never writes into a folder made by someone
+// else; a collision just draws another name.
 std::string temporaryFolder(const char* prefix)
 {
-    std::random_device rd;
-    std::mt19937_64 gen(rd());
-    std::string name = prefix;
-    for (int i = 0; i < 32; i++) name += "0123456789abcdef"[gen() & 15];
-    return (host::HostFile::temporaryDirectory() / name).string();
+    const std::filesystem::path base = host::HostFile::temporaryDirectory();
+    for (int attempt = 0;; attempt++) {
+        const std::string path = (base / (prefix + host::HostFile::randomHex(32))).string();
+        const int error = host::HostFile::createPrivateDirectory(path);
+        if (error == 0) return path;
+        if (error != EEXIST || attempt == 7)
+            throw std::runtime_error(fmt::format("cannot create the scratch folder {}: {}", path, std::strerror(error)));
+    }
 }
 
 void removeTree(const std::string& dir)

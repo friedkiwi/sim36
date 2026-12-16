@@ -8,7 +8,6 @@
 #include <filesystem>
 #include <functional>
 #include <map>
-#include <random>
 #include <stdexcept>
 
 #include <fmt/format.h>
@@ -57,15 +56,6 @@ std::string utcNowRoundTrip()
     char buf[64];
     std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &tm);
     return fmt::format("{}.{:07}Z", buf, ticks);
-}
-
-std::string randomHex(int digits)
-{
-    std::random_device rd;
-    std::mt19937_64 gen(rd());
-    std::string s;
-    for (int i = 0; i < digits; i++) s += "0123456789abcdef"[gen() & 15];
-    return s;
 }
 
 std::string safeName(const std::string& value)
@@ -503,7 +493,7 @@ std::string PanicDump::create(const std::string& description, const std::string&
                               uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends)
 {
     std::string path = (host::HostFile::temporaryDirectory() /
-                        fmt::format("sim36-panic-{}-{}.zip", utcNow("%Y%m%d-%H%M%S"), randomHex(8)))
+                        fmt::format("sim36-panic-{}-{}.zip", utcNow("%Y%m%d-%H%M%S"), host::HostFile::randomHex(32)))
                            .string();
     // Create the file first, owner-only and exclusively, so guest memory is
     // never readable by another user, not even through a descriptor opened

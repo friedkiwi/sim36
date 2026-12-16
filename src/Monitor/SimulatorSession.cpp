@@ -9,7 +9,6 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
-#include <random>
 
 #include <fmt/format.h>
 
@@ -160,15 +159,6 @@ std::string fullPath(const std::string& path)
 std::string fileName(const std::string& path)
 {
     return std::filesystem::path(path).filename().string();
-}
-
-std::string randomHex32()
-{
-    static std::mt19937_64 rng{std::random_device{}()};
-    std::string s;
-    static const char* digits = "0123456789abcdef";
-    for (int i = 0; i < 32; ++i) s.push_back(digits[rng() & 15]);
-    return s;
 }
 
 }  // namespace
@@ -1104,7 +1094,7 @@ void SimulatorSession::saveConfig(const Args& a)
     if (!std::filesystem::is_directory(directory))
         throw MonitorError("folder \"" + directory.string() + "\" does not exist (for \"" + path + "\")");
     std::filesystem::path temporary = directory /
-        ("." + std::filesystem::path(path).filename().string() + "." + randomHex32() + ".tmp");
+        ("." + std::filesystem::path(path).filename().string() + "." + host::HostFile::randomHex(32) + ".tmp");
     {
         std::ofstream out(temporary, std::ios::binary);
         if (!out) throw MonitorError("cannot write " + temporary.string());

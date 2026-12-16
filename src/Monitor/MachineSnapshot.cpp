@@ -5,7 +5,6 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
-#include <random>
 #include <stdexcept>
 #include <utility>
 
@@ -30,15 +29,6 @@ namespace {
 const uint8_t kMagic[8] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0};
 constexpr int kCopyBufferBytes = 1024 * 1024;
 constexpr long long kMaxMediaBytes = 1024LL * 1024 * 1024 * 4;
-
-std::string randomHex(int digits)
-{
-    std::random_device rd;
-    std::mt19937_64 gen(rd());
-    std::string s;
-    for (int i = 0; i < digits; i++) s += "0123456789abcdef"[gen() & 15];
-    return s;
-}
 
 [[noreturn]] void invalid(const std::string& what) { throw std::runtime_error(what); }
 
@@ -419,7 +409,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
     fs::path full = fs::absolute(path);
     fs::path dir = full.parent_path();
     if (!dir.empty()) fs::create_directories(dir);
-    std::string temp = full.string() + ".tmp-" + randomHex(32);
+    std::string temp = full.string() + ".tmp-" + host::HostFile::randomHex(32);
     try {
         {
             Writer w(temp);
@@ -457,7 +447,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
 MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
 {
     fs::path full = fs::absolute(path);
-    std::string media = full.string() + ".media-" + randomHex(32);
+    std::string media = full.string() + ".media-" + host::HostFile::randomHex(32);
     fs::create_directories(media);
     try {
         Reader r(full.string());
@@ -502,7 +492,7 @@ std::vector<uint8_t> MachineSnapshot::writeDiagnosticRuntime(machine::Machine& m
     // The diagnostic record is the plain (uncompressed) BinaryWriter stream:
     // write it through the same encoder into a temporary file and read it
     // back, so that one encoder serves both paths.
-    std::string temp = (host::HostFile::temporaryDirectory() / ("sim36-runtime-" + randomHex(16))).string();
+    std::string temp = (host::HostFile::temporaryDirectory() / ("sim36-runtime-" + host::HostFile::randomHex(16))).string();
     // The record is guest storage: the file is created owner-only and
     // exclusively before the encoder opens it, so no other user can read it
     // and a planted file or link at this name is refused.

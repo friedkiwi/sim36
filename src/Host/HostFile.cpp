@@ -1,7 +1,9 @@
 #include "Host/HostFile.h"
 
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
+#include <random>
 
 #include <fmt/format.h>
 
@@ -12,6 +14,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <direct.h>
 #include <fcntl.h>
 #include <io.h>
 #include <share.h>
@@ -172,6 +175,34 @@ int HostFile::createPrivate(const std::string& path)
     ::close(fd);
     return error;
 #endif
+}
+
+int HostFile::createPrivateDirectory(const std::string& path)
+{
+#ifdef _WIN32
+    return _wmkdir(std::filesystem::path(path).wstring().c_str()) == 0 ? 0 : errno;
+#else
+    // mkdir never follows a link at the final name: it fails with EEXIST.
+    if (::mkdir(path.c_str(), S_IRWXU) != 0) return errno;
+    // The umask can only remove bits, but say it outright: owner-only.
+    return ::chmod(path.c_str(), S_IRWXU) == 0 ? 0 : errno;
+#endif
+}
+
+std::string HostFile::randomHex(int digits)
+{
+    static const char kDigits[] = "0123456789abcdef";
+    std::random_device source;
+    std::string text;
+    text.reserve(digits > 0 ? static_cast<std::size_t>(digits) : 0);
+    std::uint32_t bits = 0;
+    for (int i = 0; i < digits; i++) {
+        // Each draw supplies 32 bits: eight digits.
+        if (i % 8 == 0) bits = static_cast<std::uint32_t>(source());
+        text.push_back(kDigits[bits & 15]);
+        bits >>= 4;
+    }
+    return text;
 }
 
 std::filesystem::path HostFile::temporaryDirectory()

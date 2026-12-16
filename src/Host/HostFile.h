@@ -51,6 +51,20 @@ public:
     // created exclusively; its temporary directory is already per user.
     static int createPrivate(const std::string& path);
 
+    // Create a new directory that only its owner can enter (mode 0700), for
+    // scratch folders in the shared temporary directory.  An existing file,
+    // directory or link at `path` is refused rather than reused, so a folder
+    // someone else made in advance is never written into.  0 on success,
+    // else the host's errno (EEXIST when the name is taken).  On Windows the
+    // directory is created exclusively; its temporary directory is already
+    // per user.
+    static int createPrivateDirectory(const std::string& path);
+
+    // `digits` hexadecimal digits drawn straight from the host's random
+    // source (std::random_device), four bits a digit, for the unpredictable
+    // part of a temporary file or folder name.
+    static std::string randomHex(int digits);
+
     // The host's directory for temporary files.  Throws
     // std::filesystem::filesystem_error when the host names none.
     static std::filesystem::path temporaryDirectory();
