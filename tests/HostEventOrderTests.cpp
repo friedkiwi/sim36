@@ -157,6 +157,37 @@ WorkstationRecord enter()
                              {uint8_t{0x06}, uint8_t{0x3E}, uint8_t{0xF1}});
 }
 
+// The keystroke is parked: its AID has not been reported and it still owns
+// the latch the status path retries on.
+void checkParked(const StationMachine& c)
+{
+    CHECK(c.reportedAid() == 0);
+    CHECK(c.station->inputStatusPending());
+    CHECK(c.station->attentionPending());
+}
+
+// The keystroke's AID reached the unit block and its latch is consumed.
+void checkReported(const StationMachine& c)
+{
+    CHECK(c.reportedAid() == 0xF1);
+    CHECK_FALSE(c.station->inputStatusPending());
+    CHECK_FALSE(c.station->attentionPending());
+}
+
+// Passes while the owning task runs keep the keystroke parked; once the
+// task waits, the next pass reports it.
+void holdThenReport(StationMachine& c, monitor::MonitorCli& cli,
+                    processors::controlstorage::As36ControlStorageProcessor& csp)
+{
+    for (int n = 0; n < 3; n++) {
+        monitor::HostEventTestAccess::pass(cli, csp);
+        checkParked(c);
+    }
+    c.setOwnerWaiting(true);
+    monitor::HostEventTestAccess::pass(cli, csp);
+    checkReported(c);
+}
+
 }  // namespace
 
 TEST_CASE("host events: a console keystroke held as type-ahead is not consumed as the console's power-on")
@@ -173,20 +204,9 @@ TEST_CASE("host events: a console keystroke held as type-ahead is not consumed a
 
     // Every pass while the owner runs holds the status, and the keystroke
     // keeps its latch: it is parked, not taken as a device-present edge.
-    for (int n = 0; n < 3; n++) {
-        monitor::HostEventTestAccess::pass(cli, csp);
-        CHECK(c.reportedAid() == 0);
-        CHECK(c.station->inputStatusPending());
-        CHECK(c.station->attentionPending());
-    }
-
-    // The owner reaches its read: the next pass reports the keystroke and
-    // only then is the latch consumed.
-    c.setOwnerWaiting(true);
-    monitor::HostEventTestAccess::pass(cli, csp);
-    CHECK(c.reportedAid() == 0xF1);
-    CHECK_FALSE(c.station->inputStatusPending());
-    CHECK_FALSE(c.station->attentionPending());
+    // When the owner reaches its read, the next pass reports it and only
+    // then is the latch consumed.
+    holdThenReport(c, cli, csp);
 }
 
 TEST_CASE("host events: a console keystroke whose attention rises between the two halves of a pass is not lost")
@@ -207,15 +227,11 @@ TEST_CASE("host events: a console keystroke whose attention rises between the tw
     monitor::HostEventTestAccess::attentions(cli, csp);
     // The attention half saw a latch whose status has not been reported.
     // The latch belongs to the keystroke, not to a console power-on.
-    CHECK(c.station->attentionPending());
-    CHECK(c.station->inputStatusPending());
-    CHECK(c.reportedAid() == 0);
+    checkParked(c);
 
     // The next pass reports it.
     monitor::HostEventTestAccess::pass(cli, csp);
-    CHECK(c.reportedAid() == 0xF1);
-    CHECK_FALSE(c.station->inputStatusPending());
-    CHECK_FALSE(c.station->attentionPending());
+    checkReported(c);
 }
 
 TEST_CASE("host events: an Attention key does not take the latch of a keystroke still held as type-ahead")
@@ -233,13 +249,11 @@ TEST_CASE("host events: an Attention key does not take the latch of a keystroke 
     monitor::HostEventTestAccess::pass(cli, csp);
     WorkstationRecordFlags flags;
     CHECK_FALSE(c.terminal->tryTakeUnsolicitedRequest(flags));
-    CHECK(c.station->inputStatusPending());
-    CHECK(c.station->attentionPending());
+    checkParked(c);
 
     c.setOwnerWaiting(true);
     monitor::HostEventTestAccess::pass(cli, csp);
-    CHECK(c.reportedAid() == 0xF1);
-    CHECK_FALSE(c.station->attentionPending());
+    checkReported(c);
 }
 
 TEST_CASE("host events: with ws_interactive, a presented display's held keystroke keeps its attention")
@@ -254,16 +268,5 @@ TEST_CASE("host events: with ws_interactive, a presented display's held keystrok
     // read: its status is held.  The latch is the keystroke's, not a
     // second present.
     c.terminal->injectInput(enter());
-    for (int n = 0; n < 3; n++) {
-        monitor::HostEventTestAccess::pass(cli, csp);
-        CHECK(c.reportedAid() == 0);
-        CHECK(c.station->inputStatusPending());
-        CHECK(c.station->attentionPending());
-    }
-
-    c.setOwnerWaiting(true);
-    monitor::HostEventTestAccess::pass(cli, csp);
-    CHECK(c.reportedAid() == 0xF1);
-    CHECK_FALSE(c.station->inputStatusPending());
-    CHECK_FALSE(c.station->attentionPending());
+    holdThenReport(c, cli, csp);
 }
