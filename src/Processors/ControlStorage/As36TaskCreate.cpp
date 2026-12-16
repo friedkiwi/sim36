@@ -1474,8 +1474,23 @@ bool As36ControlStorageProcessor::transientStorageCleanup(int xr1, int xr2, int 
 // The native routine fills the block from its own trace control area; that
 // area is not modelled, because this emulator has no trace facility for SSP
 // to drive.  Emulator policy, grounded in the caller's tests: answer "no
-// trace active" by clearing exactly the bits each request reads back.  Any
-// other request shape is refused.
+// trace active" by clearing exactly the bits each request reads back.
+//
+// SSP Release 1 sends a third shape from the same place in #MSTR (+030B):
+// request 46 (40 set, 04 and 02 with the buffer fields +0B..+15 filled in),
+// the 66 request without its 20 arm.  Afterwards R1 reads only +0E bit 02
+// (write the trace table to disk) and +20 bit 02 (a system flag in 08B9).
+// That request has a decoded answer.  The byte at +0 is a set of request
+// flags, and nutr1svc (SLIC c197c3a0) does one thing before it tests any of
+// them: it copies 256 bytes from the trace control area at the three-byte
+// address in low storage 0A0F and checks that they begin "#SYSTRAC" and
+// that +1A is nonzero (c197c4e8..c197c550).  If either check fails, the
+// next stop is c197cf28, which stores the native trace status byte
+// (NuEmul+0x422) at +0E and return code 01 at +06.  Only the trace routines
+// write that status byte, so it is 00 on a machine that has never run a
+// native trace, and this emulator never runs one.  When the area does carry
+// "#SYSTRAC", the request would start a trace, which is not modelled, so
+// that case is refused.  Any other request shape is refused.
 bool As36ControlStorageProcessor::transientTraceStatus(int xr2)
 {
     int block;
@@ -1502,8 +1517,30 @@ bool As36ControlStorageProcessor::transientTraceStatus(int xr2)
                    block);
         return true;
     }
-    return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X} is not a modelled shape (A6 00 or "
-                  "66 00); block UNCHANGED",
+    if (modifier == 0x00 && request == 0x46) {
+        static constexpr int kTraceAreaPointer = 0x0A0F;   // low storage +0x20F
+        static constexpr uint8_t kEyeCatcher[8] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3};   // #SYSTRAC
+        const int area = m_.readAddr24(kTraceAreaPointer);
+        if (!m_.inRange(area, 0x100))
+            return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request 46: the trace control area address {:06X} "
+                          "at 0A0F is outside main storage; block UNCHANGED",
+                          block, area);
+        bool present = m_.readByte(area + 0x1A) != 0x00;
+        for (int i = 0; present && i < 8; ++i) present = m_.readByte(area + i) == kEyeCatcher[i];
+        if (present)
+            return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request 46 00 with a #SYSTRAC trace control area "
+                          "at {:06X}: nutr1svc would start a native trace, which is not modelled; block UNCHANGED",
+                          block, area);
+        m_.writeByte(block + 0x0E, 0x00);
+        m_.writeByte(block + 0x06, 0x01);
+        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request 46 -> +06 = 01, +0E = 00 (no #SYSTRAC trace "
+                   "control area at {:06X}, the address in 0A0F: nutr1svc's not-available exit c197cf28, with the "
+                   "native trace status byte that no trace has set)",
+                   block, area);
+        return true;
+    }
+    return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X} is not a modelled shape (A6 00, "
+                  "66 00 or 46 00); block UNCHANGED",
                   block, request, modifier);
 }
 
