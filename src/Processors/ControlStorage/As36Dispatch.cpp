@@ -1848,12 +1848,21 @@ void As36ControlStorageProcessor::incrementEventCounter(int taskBlock, int count
 // SVC 1A: Log Trace Information
 // =============================================================================
 
-// The gate is the function trace ID table at guest hex 0250, one bit per
-// function ID.  With the bit off the call does nothing; with it on the
-// trace buffer's address and entry format are not in this corpus.
+// nulogsvc (V4R4 SLIC c18d9b60).  The gate is the function trace ID table
+// at guest hex 0250, one bit per function ID; transient 0E fills it from
+// the #SYSTRAC area.  With the bit off the call does nothing.  With it on,
+// nulogsv4 (c18d9c40) writes one 32-byte entry at the main storage trace
+// table's next slot: +00 the function ID, +01 the subfunction, +02 the
+// data at XR2 (at most 30 bytes; the rest of the slot is left as it was).
+// trnxt (c18da390) then advances the slot by 32; past the table's last
+// byte it wraps to the start and sets status bit 01.  The alternate trace
+// (status options bit 04, tr2logsvc) and logging to disk (status bit 10,
+// nulogdsk) are only set up by transient 0E requests this emulator
+// refuses, so they cannot be on here.
 bool As36ControlStorageProcessor::logTraceInformation(SvcRequest& req)
 {
     constexpr int kFunctionTraceIdTable = 0x0250;
+    constexpr int kEntryBytes = 32;
 
     uint8_t gate = m_.readByte(kFunctionTraceIdTable + (req.inline1 >> 3));
     uint8_t bit = static_cast<uint8_t>(0x80 >> (req.inline1 & 7));
@@ -1866,10 +1875,34 @@ bool As36ControlStorageProcessor::logTraceInformation(SvcRequest& req)
         return true;
     }
 
-    trace_.csp("SVC 1A: function {:02X} IS enabled, so nulogsv4 would write {} byte(s) from XR2 = {:06X} into the resident "
-               "trace buffer, whose address and entry format are not established",
-               req.inline1, length, RequestBlock::readXr2Field(m_, req.requestBlock));
-    return false;
+    NativeTrace& t = nativeTrace_;
+    if (t.end == 0 || !m_.inRange(t.next, kEntryBytes))
+        return refuse("SVC 1A: function {:02X} is enabled in the trace ID table at {:04X}, but no transient 0E request "
+                      "has set up a main storage trace table (next entry {:06X}, end {:06X})",
+                      req.inline1, kFunctionTraceIdTable, t.next, t.end);
+
+    const int source = RequestBlock::readXr2Field(m_, req.requestBlock);
+    std::array<uint8_t, 30> data{};
+    if (length > 0 && !m_.readGuest24Range(source, data.data(), length)) {
+        m_.clearFault();
+        return refuse("SVC 1A: function {:02X}: the {} byte(s) at XR2 = {:06X} do not resolve", req.inline1, length,
+                      source);
+    }
+    const int entry = t.next;
+    m_.writeByte(entry, req.inline1);
+    m_.writeByte(entry + 1, req.inline2);
+    m_.write(entry + 2, data.data(), length);
+    t.next += kEntryBytes;
+    bool wrapped = false;
+    if (t.next > t.end) {
+        t.next = t.start;
+        t.status = static_cast<uint8_t>(t.status | 0x01);
+        wrapped = true;
+    }
+    trace_.csp("SVC 1A: function {:02X} subfunction {:02X} logged {} byte(s) from XR2 = {:06X} at trace entry {:06X}; "
+               "next entry {:06X}{}",
+               req.inline1, req.inline2, length, source, entry, t.next, wrapped ? " (wrapped)" : "");
+    return true;
 }
 
 // =============================================================================

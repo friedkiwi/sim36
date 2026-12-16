@@ -1042,11 +1042,13 @@ struct BareCsp {
     configuration::EmulatorConfig config;
     machine::MachineState state{128 * 1024};
     monitor::Tracer trace;
-    storage::DiskBackend disk{volume.path.string(), storage::VolumeMode::ReadOnly};
+    storage::DiskBackend disk;
     devices::DeviceSet devices{state, disk, trace};
     As36ControlStorageProcessor csp{state, config, devices, disk, trace};
 
-    explicit BareCsp(const std::vector<std::pair<int, uint8_t>>& bytes = {})
+    explicit BareCsp(const std::vector<std::pair<int, uint8_t>>& bytes = {},
+                     storage::VolumeMode mode = storage::VolumeMode::ReadOnly)
+        : disk(volume.path.string(), mode)
     {
         std::vector<uint8_t> memory(static_cast<std::size_t>(state.backingBytes()), 0);
         auto taskBlock = [&](int tb) {
@@ -1150,82 +1152,196 @@ TEST_CASE("a post to a task already on an intact ready list is not a machine che
     CHECK(m.csp.svc(post));
 }
 
-TEST_CASE("transient 0E answers the two #MSTR trace requests and refuses any other")
+namespace {
+
+// The #SYSTRAC trace control area as a fresh 7.5 volume carries it: the
+// eye-catcher, then the request block image from +08 (table 000600..0007DF
+// of 2 sectors, function trace IDs 02 and 10, SVC trace flags for 04, 10,
+// 11 and 14) and the disk trace file name at +46.
+std::vector<uint8_t> sysTracArea()
 {
-    BareCsp m;
-    m.state.msp.pactXr2 = 0x00;
-    m.state.msp.xr2 = 0x2000;
-
-    // Request A6: the caller tests +06 only.
-    m.state.writeByte(0x2000, 0xA6);
-    m.state.writeByte(0x2006, 0x5A);
-    m.state.writeByte(0x2007, 0x77);
-    CHECK(m.transient(0x0E));
-    CHECK(m.state.readByte(0x2006) == 0x00);
-    CHECK(m.state.readByte(0x2007) == 0x77);
-
-    // Request 66: exactly the bits the caller copies into its flags clear.
-    m.state.writeByte(0x2000, 0x66);
-    m.state.writeByte(0x200E, 0xFF);
-    m.state.writeByte(0x201C, 0xFF);
-    m.state.writeByte(0x2020, 0xFF);
-    m.state.writeByte(0x2021, 0xFF);
-    m.state.writeByte(0x200C, 0x06);
-    CHECK(m.transient(0x0E));
-    CHECK(m.state.readByte(0x200E) == 0xFD);
-    CHECK(m.state.readByte(0x201C) == 0x97);
-    CHECK(m.state.readByte(0x2020) == 0xFD);
-    CHECK(m.state.readByte(0x2021) == 0x7F);
-    CHECK(m.state.readByte(0x200C) == 0x06);
-
-    // Request 26, a neighbour of both, is not a modelled shape.
-    m.state.writeByte(0x2000, 0x26);
-    m.state.writeByte(0x2006, 0x5A);
-    CHECK_FALSE(m.transient(0x0E));
-    CHECK(m.csp.lastRefusal().find("request 26 00 is not a modelled shape") != std::string::npos);
-    CHECK(m.state.readByte(0x2006) == 0x5A);
+    std::vector<uint8_t> a(storage::DiskBackend::kSectorBytes, 0);
+    const uint8_t head[] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3, 0x00, 0x00, 0x08};
+    std::copy(std::begin(head), std::end(head), a.begin());
+    a[0x18] = 0x06;   // +0F..+11 = 000600
+    a[0x1A] = 0x02;   // +12 = 2 sectors
+    a[0x1C] = 0x07;   // +13..+15 = 0007DF
+    a[0x1D] = 0xDF;
+    a[0x1E] = 0x20;   // +16: function trace ID 02
+    a[0x20] = 0x80;   // +18: function trace ID 10
+    a[0x2E] = 0x08;   // +26: SVC 04
+    a[0x30] = 0xC8;   // +28: SVC 10, 11, 14
+    const uint8_t name[] = {0x7B, 0xE3, 0xD9, 0xC1, 0xC3, 0xC5, 0xF0, 0xF0};   // #TRACE00
+    std::copy(std::begin(name), std::end(name), a.begin() + 0x46);
+    return a;
 }
 
-TEST_CASE("transient 0E request 46 takes nutr1svc's not-available exit when 0A0F has no #SYSTRAC area")
+struct TraceCsp : BareCsp {
+    static constexpr int kBlock = 0x2000;
+    static constexpr int kAreaSector = 9;   // 0A0F holds the 1-based address 10
+    TraceCsp() : BareCsp({}, storage::VolumeMode::Overlay)
+    {
+        state.writeAddr24(0x0A0F, kAreaSector + 1);
+        state.msp.pactXr2 = 0x00;
+        state.msp.xr2 = kBlock;
+    }
+    void writeArea(const std::vector<uint8_t>& a) { REQUIRE(disk.writeSector(kAreaSector, a.data())); }
+    std::vector<uint8_t> area()
+    {
+        std::vector<uint8_t> a;
+        REQUIRE(disk.readSector(kAreaSector, a));
+        return a;
+    }
+    void request(uint8_t flags)
+    {
+        state.writeByte(kBlock, flags);
+        state.writeByte(kBlock + 1, 0x00);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("transient 0E without a #SYSTRAC area answers 01 and leaves the sector alone")
 {
-    BareCsp m;
-    m.state.msp.pactXr2 = 0x00;
-    m.state.msp.xr2 = 0x2000;
-    // 0A0F holds the trace control area address (R1 leaves 002011 there).
-    m.state.writeAddr24(0x0A0F, 0x003011);
-
-    // R1 #MSTR+030B's block: request 46, buffer fields at +0B..+15.
-    const uint8_t r1Block[] = {0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                               0x00, 0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x02, 0x00, 0x07, 0xDF};
-    m.state.write(0x2000, r1Block, static_cast<int>(sizeof r1Block));
-    m.state.writeByte(0x2006, 0x5A);
-    m.state.writeByte(0x200E, 0x22);
-    m.state.writeByte(0x2020, 0x02);
-
-    // An empty area: return code 01 at +06, status byte 00 at +0E, and
-    // nothing else in the block changes (+20 stays the caller's).
-    CHECK(m.transient(0x0E));
-    CHECK(m.state.readByte(0x2006) == 0x01);
-    CHECK(m.state.readByte(0x200E) == 0x00);
-    CHECK(m.state.readByte(0x2020) == 0x02);
-    CHECK(m.state.readByte(0x200C) == 0x06);
-    CHECK(m.state.readByte(0x2015) == 0xDF);
+    TraceCsp m;
+    for (uint8_t flags : {uint8_t{0xA6}, uint8_t{0x66}, uint8_t{0x46}}) {
+        m.request(flags);
+        m.state.writeByte(TraceCsp::kBlock + 0x06, 0x5A);
+        m.state.writeByte(TraceCsp::kBlock + 0x0E, 0x22);
+        m.state.writeByte(TraceCsp::kBlock + 0x20, 0x02);
+        CHECK(m.transient(0x0E));
+        CHECK(m.state.readByte(TraceCsp::kBlock + 0x06) == 0x01);
+        CHECK(m.state.readByte(TraceCsp::kBlock + 0x0E) == 0x00);
+        CHECK(m.state.readByte(TraceCsp::kBlock + 0x20) == 0x02);
+    }
+    CHECK(m.area() == std::vector<uint8_t>(storage::DiskBackend::kSectorBytes, 0));
 
     // The eye-catcher alone is not enough: +1A must be nonzero too.
-    const uint8_t systrac[] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3};
-    m.state.write(0x3011, systrac, 8);
-    m.state.writeByte(0x2006, 0x5A);
+    std::vector<uint8_t> a = sysTracArea();
+    a[0x1A] = 0;
+    m.writeArea(a);
+    m.request(0xA6);
     CHECK(m.transient(0x0E));
-    CHECK(m.state.readByte(0x2006) == 0x01);
+    CHECK(m.state.readByte(TraceCsp::kBlock + 0x06) == 0x01);
+}
 
-    // A complete area would start a native trace, which is not modelled.
-    m.state.writeByte(0x3011 + 0x1A, 0x01);
-    m.state.writeByte(0x2006, 0x5A);
-    m.state.writeByte(0x200E, 0x22);
+TEST_CASE("transient 0E A6 then 66 reads the #SYSTRAC area and sets the trace from it")
+{
+    TraceCsp m;
+    m.writeArea(sysTracArea());
+
+    // A6: the block becomes the area's image from +08; +06 = 00.
+    m.request(0xA6);
+    m.state.writeByte(TraceCsp::kBlock + 0x3C, 0x55);
+    CHECK(m.transient(0x0E));
+    std::vector<uint8_t> a = sysTracArea();
+    for (int i = 0; i < 0x46; i++) {
+        const uint8_t expected = i == 0x3C ? 0 : i == 0x0E ? 0 : a[static_cast<std::size_t>(8 + i)];
+        CHECK_MESSAGE(m.state.readByte(TraceCsp::kBlock + i) == expected, "block +", i);
+    }
+    CHECK(m.state.readByte(0x0250) == 0x00);
+    CHECK(m.area() == a);
+
+    // 66, as #MSTR sends it: the image with the request flags in +00 and
+    // +0E bit 02 on (write the table to disk).
+    m.request(0x66);
+    m.state.writeByte(TraceCsp::kBlock + 0x0E, 0x02);
+    CHECK(m.transient(0x0E));
+    CHECK(m.state.readByte(TraceCsp::kBlock + 0x06) == 0x00);
+    CHECK(m.state.readByte(TraceCsp::kBlock + 0x0E) == 0x02);
+    CHECK(m.state.readByte(0x0250) == 0x20);
+    CHECK(m.state.readByte(0x0252) == 0x80);
+    const auto& t = m.csp.nativeTrace();
+    CHECK(t.start == 0x000600);
+    CHECK(t.next == 0x000600);
+    CHECK(t.end == 0x0007DF);
+    CHECK(t.tableSectors == 2);
+    CHECK(t.svcFlags[0x04] == 1);
+    CHECK(t.svcFlags[0x10] == 1);
+    CHECK(t.svcFlags[0x12] == 0);
+    CHECK(t.svcFlags[0x14] == 1);
+    CHECK(t.flags == 0x01);
+    std::vector<uint8_t> after = m.area();
+    CHECK(after[0x16] == 0x02);   // the status byte goes back to the area
+    after[0x16] = 0;
+    CHECK(after == a);
+
+    // A later A6 sees the status the 66 left.
+    m.request(0xA6);
+    CHECK(m.transient(0x0E));
+    CHECK(m.state.readByte(TraceCsp::kBlock + 0x0E) == 0x02);
+
+    // The native state rides in the checkpoint.
+    std::vector<int> saved = m.csp.captureNativeTrace();
+    TraceCsp other;
+    std::string failure;
+    REQUIRE(other.csp.restoreNativeTrace(saved, failure));
+    CHECK(other.csp.captureNativeTrace() == saved);
+    CHECK_FALSE(other.csp.restoreNativeTrace({1, 2}, failure));
+}
+
+TEST_CASE("transient 0E refuses the arms it does not model, before changing anything")
+{
+    TraceCsp m;
+    m.writeArea(sysTracArea());
+    for (uint8_t flags : {uint8_t{0x50}, uint8_t{0x48}, uint8_t{0x81}}) {
+        m.request(flags);
+        m.state.writeByte(TraceCsp::kBlock + 0x06, 0x5A);
+        CHECK_FALSE(m.transient(0x0E));
+        CHECK(m.state.readByte(TraceCsp::kBlock + 0x06) == 0x5A);
+    }
+    CHECK(m.csp.lastRefusal().find("bit 01 returns the code in the ACE") != std::string::npos);
+    m.request(0x66);
+    m.state.writeByte(TraceCsp::kBlock + 1, 0x02);
     CHECK_FALSE(m.transient(0x0E));
-    CHECK(m.csp.lastRefusal().find("request 46 00 with a #SYSTRAC trace control area at 003011") != std::string::npos);
-    CHECK(m.state.readByte(0x2006) == 0x5A);
-    CHECK(m.state.readByte(0x200E) == 0x22);
+    CHECK(m.csp.lastRefusal().find("alternate trace control block") != std::string::npos);
+    m.state.writeAddr24(0x0A0F, 0);
+    m.request(0xA6);
+    CHECK_FALSE(m.transient(0x0E));
+    CHECK(m.csp.lastRefusal().find("outside the volume") != std::string::npos);
+}
+
+TEST_CASE("SVC 1A logs an enabled function into the main storage trace table and wraps")
+{
+    TraceCsp m;
+    m.writeArea(sysTracArea());
+    SvcRequest log;
+    log.r = 0x1A;
+    log.inline1 = 0x10;
+    log.inline2 = 0x01;
+    log.inline3 = 0x03;
+
+    // Enabled in 0250 but no table set up yet: refused.
+    m.state.writeByte(0x0252, 0x80);
+    CHECK_FALSE(m.csp.svc(log));
+    CHECK(m.csp.lastRefusal().find("no transient 0E request has set up") != std::string::npos);
+
+    m.request(0xA6);
+    REQUIRE(m.transient(0x0E));
+    m.request(0x66);
+    REQUIRE(m.transient(0x0E));
+
+    const uint8_t data[] = {0xC1, 0xC2, 0xC3};
+    m.state.write(0x3000, data, 3);
+    m.state.msp.xr2 = 0x3000;
+    CHECK(m.csp.svc(log));
+    CHECK(m.state.readByte(0x0600) == 0x10);
+    CHECK(m.state.readByte(0x0601) == 0x01);
+    CHECK(m.state.readByte(0x0602) == 0xC1);
+    CHECK(m.state.readByte(0x0604) == 0xC3);
+    CHECK(m.state.readByte(0x0605) == 0x00);
+    CHECK(m.csp.nativeTrace().next == 0x0620);
+
+    // Disabled functions log nothing.
+    log.inline1 = 0x11;
+    CHECK(m.csp.svc(log));
+    CHECK(m.csp.nativeTrace().next == 0x0620);
+
+    // 0600..07DF holds 15 entries; the 16th wraps to the start.
+    log.inline1 = 0x10;
+    for (int i = 1; i < 15; i++) CHECK(m.csp.svc(log));
+    CHECK(m.csp.nativeTrace().next == 0x0600);
+    CHECK((m.csp.nativeTrace().status & 0x01) == 0x01);
 }
 
 TEST_CASE("transient 3F takes the no-native-device exit: WR4 = 0000, blocks unchanged")

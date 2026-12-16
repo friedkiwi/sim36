@@ -36,7 +36,8 @@ public:
     //     txtout/pdfout job).
     // 30: each station's display state, and the console's screen and
     //     outstanding read command.
-    static constexpr int kVersion = 30;
+    // 31: the native system trace state (transient 0E, SVC 1A).
+    static constexpr int kVersion = 31;
 
     struct StationState {
         std::string id;

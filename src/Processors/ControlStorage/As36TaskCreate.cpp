@@ -1461,87 +1461,183 @@ bool As36ControlStorageProcessor::transientStorageCleanup(int xr1, int xr2, int 
     return true;
 }
 
-// Transient 0E (nutr1svc), reached through saved XR2.  SSP calls it twice
-// during IPL, both from #MSTR with the same zeroed block whose byte +0 holds
-// request flags and +1 is zero:
+// Transient 0E (nutr1svc, V4R4 SLIC c197c3a0), reached through saved XR2:
+// the native system trace's control request.  nucx's table entry for 0E
+// (c18d589c) calls it unconditionally and then frees the ACE.  Byte +0 of
+// the XR2 block is a set of request flags and +1 a modifier.  SSP sends
+// A6 (80 20 04 02) and then 66 (40 20 04 02) from #MSTR at every IPL;
+// Release 1 sends 46 in place of 66.
 //
-//   A6 (#MSTR+0085): afterwards the caller compares +06 with 00 and skips
-//      its trace set-up when it is equal.
-//   66 (#MSTR+03A1, with +0C/+10/+12/+14 filled in by the caller):
-//      afterwards the caller copies +0E bit 02, +1C bits 60 and 08, +20 bit
-//      02 and +21 bit 80 into the system flags at 08B9/08BA.
+// The trace control area is the #SYSTRAC disk sector whose 1-based address
+// low storage 0A0F holds (NuMach::numemcpy through nudiskaddr, which takes
+// the address minus one).  nutr1svc reads it first, whatever the request
+// (c197c4e8).  If it does not begin "#SYSTRAC" with +1A nonzero, the
+// answer is +06 = 01 and +0E = the trace status byte (c197c528 ->
+// c197cf28), and SSP writes a fresh area with SVC 40 and asks again.
+// Otherwise:
 //
-// The native routine fills the block from its own trace control area; that
-// area is not modelled, because this emulator has no trace facility for SSP
-// to drive.  Emulator policy, grounded in the caller's tests: answer "no
-// trace active" by clearing exactly the bits each request reads back.
+//   no 40 (c197cbf8): if any of 20/04/02 is set, the block receives the
+//      area's image (block +00..+45 = area +08..+4D), the status byte takes
+//      bits 20/02 from the new +0E, and +3C..+3D gets the disk-trace count.
+//   40 with 04 (c197c56c): status bits 20/02 from +0E; the 16-byte
+//      function trace ID table +16..+25 goes to the area and to guest 0250;
+//      +02 sets the trace options; +26..+31 are the per-SVC trace flags.
+//   40 with 02 (c197c720): +0F..+11, +12 and +13..+15 describe the main
+//      storage trace table (start, size in sectors, end).
+//   40 with 20 (c197c800): +37..+39 and +3A..+3B describe the disk trace.
+//   40 with 10 or 08 (c197c8c4): start or stop logging to disk - not
+//      modelled, refused before anything changes.
 //
-// SSP Release 1 sends a third shape from the same place in #MSTR (+030B):
-// request 46 (40 set, 04 and 02 with the buffer fields +0B..+15 filled in),
-// the 66 request without its 20 arm.  Afterwards R1 reads only +0E bit 02
-// (write the trace table to disk) and +20 bit 02 (a system flag in 08B9).
-// That request has a decoded answer.  The byte at +0 is a set of request
-// flags, and nutr1svc (SLIC c197c3a0) does one thing before it tests any of
-// them: it copies 256 bytes from the trace control area at the three-byte
-// address in low storage 0A0F and checks that they begin "#SYSTRAC" and
-// that +1A is nonzero (c197c4e8..c197c550).  If either check fails, the
-// next stop is c197cf28, which stores the native trace status byte
-// (NuEmul+0x422) at +0E and return code 01 at +06.  Only the trace routines
-// write that status byte, so it is 00 on a machine that has never run a
-// native trace, and this emulator never runs one.  When the area does carry
-// "#SYSTRAC", the request would start a trace, which is not modelled, so
-// that case is refused.  Any other request shape is refused.
+// The area goes back to disk with the status byte at +16 (c197cecc), and
+// the block gets +0E = status, +06 = 00.  Request bit 01 (answer in the
+// ACE) and modifier bit 02 (alternate trace control blocks) are refused.
 bool As36ControlStorageProcessor::transientTraceStatus(int xr2)
 {
+    static constexpr int kAreaBytes = storage::DiskBackend::kSectorBytes;
+    static constexpr uint8_t kEyeCatcher[8] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3};   // #SYSTRAC
+    static constexpr int kFunctionTraceIdTable = 0x0250;
+
+    if (xr2 == 0) return refuse("transient 0E (nutr1svc): XR2 is zero - nutr1svc's no-block arm is not modelled");
     int block;
     if (!resolveThreeByteAddress(xr2, block)) return false;
+    if (!m_.inRange(block, 0x46))
+        return refuse("transient 0E (nutr1svc): XR2 block {:06X} runs past main storage", block);
     const uint8_t request = m_.readByte(block);
     const uint8_t modifier = m_.readByte(block + 1);
-    auto clearBits = [this, block](int offset, uint8_t bits) {
-        m_.writeByte(block + offset, static_cast<uint8_t>(m_.readByte(block + offset) & ~bits));
+    if ((request & 0x01) != 0)
+        return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X}: bit 01 returns the code in the "
+                      "ACE, which is not modelled; block UNCHANGED",
+                      block, request, modifier);
+    if ((modifier & 0x02) != 0)
+        return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X}: modifier bit 02 queues an "
+                      "alternate trace control block, which is not modelled; block UNCHANGED",
+                      block, request, modifier);
+    if ((request & 0x40) != 0 && (request & 0x18) != 0)
+        return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X}: bits 10/08 start or stop "
+                      "logging the trace to disk, which is not modelled; block UNCHANGED",
+                      block, request, modifier);
+
+    int sector;
+    if (!traceAreaSector(sector)) return false;
+    std::array<uint8_t, kAreaBytes> area{};
+    diskRead(sector, area.data(), "transient 0E #SYSTRAC");
+    NativeTrace& t = nativeTrace_;
+
+    auto answer = [&](uint8_t rc, const char* why) {
+        m_.writeByte(block + 0x0E, t.status);
+        m_.writeByte(block + 0x06, rc);
+        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X} -> +06 = {:02X}, +0E = {:02X} ({})",
+                   block, request, modifier, rc, t.status, why);
+        return true;
     };
-    if (modifier == 0x00 && request == 0xA6) {
-        m_.writeByte(block + 6, 0x00);
-        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request A6 -> +06 = 00 (no trace active; emulator policy, "
-                   "the caller tests only +06)",
-                   block);
-        return true;
+    if (!std::equal(std::begin(kEyeCatcher), std::end(kEyeCatcher), area.begin()) || area[0x1A] == 0)
+        return answer(0x01, "no #SYSTRAC trace control area in the sector named by 0A0F");
+
+    auto copyBlock = [&](int blockOffset, int areaOffset, int length) {
+        for (int i = 0; i < length; i++) area[static_cast<std::size_t>(areaOffset + i)] = m_.readByte(block + blockOffset + i);
+    };
+    auto statusFromBlock = [&]() {
+        t.status = static_cast<uint8_t>((t.status & ~0x22) | (m_.readByte(block + 0x0E) & 0x22));
+    };
+
+    if ((request & 0x40) != 0) {
+        if ((request & 0x04) != 0) {
+            statusFromBlock();
+            copyBlock(0x16, 0x1E, 16);
+            for (int i = 0; i < 16; i++) m_.writeByte(kFunctionTraceIdTable + i, m_.readByte(block + 0x16 + i));
+            const uint8_t options = m_.readByte(block + 2);
+            t.flags = static_cast<uint8_t>(((options & 0x08) != 0 ? 0x01 : 0) | ((options & 0x80) != 0 ? 0x02 : 0) |
+                                           ((options & 0x20) != 0 ? 0x04 : 0));
+            copyBlock(0x26, 0x2E, 16);
+            for (int i = 0; i < 96; i++)
+                t.svcFlags[static_cast<std::size_t>(i)] =
+                    static_cast<uint8_t>((m_.readByte(block + 0x26 + i / 8) & (0x80 >> (i % 8))) != 0 ? 1 : 0);
+            t.options = static_cast<uint8_t>((options & 0xF8) | (t.options & 0x07));
+            area[0x0A] = options;
+        }
+        if ((request & 0x02) != 0) {
+            if ((t.status & 0x10) != 0) return answer(0x08, "the trace is being logged to disk");
+            t.tableSectors = m_.readByte(block + 0x12);
+            area[0x1A] = static_cast<uint8_t>(t.tableSectors);
+            t.start = t.next = m_.readAddr24(block + 0x0F);
+            copyBlock(0x0F, 0x17, 3);
+            t.end = m_.readAddr24(block + 0x13);
+            copyBlock(0x13, 0x1B, 3);
+            t.status = static_cast<uint8_t>(t.status & ~0x05);
+        }
+        if ((request & 0x20) != 0) {
+            if ((t.status & 0x10) != 0) return answer(0x08, "the trace is being logged to disk");
+            const int limit = m_.readHalf(block + 0x3A);
+            if (t.tableSectors == 0)
+                return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X}: arm 20 with no table size "
+                              "set; nutr1svc's sizing loop (c197c870) would never end",
+                              block, request);
+            t.diskWritten = 0;
+            area[0x44] = 0;
+            area[0x45] = 0;
+            t.diskSector = m_.readAddr24(block + 0x37);
+            copyBlock(0x37, 0x3F, 3);
+            int span = 0;
+            while (span <= limit) span += t.tableSectors;
+            t.diskSpan = span - t.tableSectors;
+            area[0x42] = static_cast<uint8_t>(t.diskSpan >> 8);
+            area[0x43] = static_cast<uint8_t>(t.diskSpan);
+            copyBlock(0x3E, 0x46, 8);
+        }
+    } else if ((request & 0x26) != 0) {
+        for (int i = 0; i < 0x46; i++) m_.writeByte(block + i, area[static_cast<std::size_t>(8 + i)]);
+        statusFromBlock();
+        m_.writeHalf(block + 0x3C, static_cast<uint16_t>(t.diskWritten));
     }
-    if (modifier == 0x00 && request == 0x66) {
-        clearBits(0x0E, 0x02);
-        clearBits(0x1C, 0x60 | 0x08);
-        clearBits(0x20, 0x02);
-        clearBits(0x21, 0x80);
-        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request 66 -> +0E bit 02, +1C bits 68, +20 bit 02 and +21 "
-                   "bit 80 clear (no trace active; emulator policy, the bits the caller reads back)",
-                   block);
-        return true;
+
+    area[0x16] = t.status;
+    diskWrite(sector, area.data(), "transient 0E #SYSTRAC");
+    return answer(0x00, (request & 0x40) != 0 ? "trace control set from the block; #SYSTRAC rewritten"
+                                              : "block filled from #SYSTRAC");
+}
+
+// The #SYSTRAC sector: low storage 0A0F holds its 1-based disk address.
+bool As36ControlStorageProcessor::traceAreaSector(int& sector)
+{
+    static constexpr int kTraceAreaPointer = 0x0A0F;
+    const int address = m_.readAddr24(kTraceAreaPointer);
+    sector = address - 1;
+    if (address < 1 || sector >= disk_.sectorCount())
+        return refuse("transient 0E (nutr1svc): the #SYSTRAC disk address {:06X} in 0A0F is outside the volume ({} "
+                      "sectors)",
+                      address, disk_.sectorCount());
+    return true;
+}
+
+std::vector<int> As36ControlStorageProcessor::captureNativeTrace() const
+{
+    const NativeTrace& t = nativeTrace_;
+    std::vector<int> v = {t.status, t.options, t.flags, t.next, t.end, t.start, t.tableSectors, t.diskSector,
+                          t.diskSpan, t.diskWritten};
+    v.insert(v.end(), t.svcFlags.begin(), t.svcFlags.end());
+    return v;
+}
+
+bool As36ControlStorageProcessor::restoreNativeTrace(const std::vector<int>& v, std::string& failure)
+{
+    if (v.size() != 10 + 96) {
+        failure = fmt::format("native trace record has {} values, not {}", v.size(), 10 + 96);
+        return false;
     }
-    if (modifier == 0x00 && request == 0x46) {
-        static constexpr int kTraceAreaPointer = 0x0A0F;   // low storage +0x20F
-        static constexpr uint8_t kEyeCatcher[8] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3};   // #SYSTRAC
-        const int area = m_.readAddr24(kTraceAreaPointer);
-        if (!m_.inRange(area, 0x100))
-            return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request 46: the trace control area address {:06X} "
-                          "at 0A0F is outside main storage; block UNCHANGED",
-                          block, area);
-        bool present = m_.readByte(area + 0x1A) != 0x00;
-        for (int i = 0; present && i < 8; ++i) present = m_.readByte(area + i) == kEyeCatcher[i];
-        if (present)
-            return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request 46 00 with a #SYSTRAC trace control area "
-                          "at {:06X}: nutr1svc would start a native trace, which is not modelled; block UNCHANGED",
-                          block, area);
-        m_.writeByte(block + 0x0E, 0x00);
-        m_.writeByte(block + 0x06, 0x01);
-        trace_.csp("transient 0E (nutr1svc): XR2 block {:06X}, request 46 -> +06 = 01, +0E = 00 (no #SYSTRAC trace "
-                   "control area at {:06X}, the address in 0A0F: nutr1svc's not-available exit c197cf28, with the "
-                   "native trace status byte that no trace has set)",
-                   block, area);
-        return true;
-    }
-    return refuse("transient 0E (nutr1svc): XR2 block {:06X}, request {:02X} {:02X} is not a modelled shape (A6 00, "
-                  "66 00 or 46 00); block UNCHANGED",
-                  block, request, modifier);
+    NativeTrace t;
+    t.status = static_cast<uint8_t>(v[0]);
+    t.options = static_cast<uint8_t>(v[1]);
+    t.flags = static_cast<uint8_t>(v[2]);
+    t.next = v[3];
+    t.end = v[4];
+    t.start = v[5];
+    t.tableSectors = v[6];
+    t.diskSector = v[7];
+    t.diskSpan = v[8];
+    t.diskWritten = v[9];
+    for (std::size_t i = 0; i < 96; i++) t.svcFlags[i] = static_cast<uint8_t>(v[10 + i]);
+    nativeTrace_ = t;
+    return true;
 }
 
 // Transient 3F (nuoqi) answers in the caller's WR4 (request block +32).

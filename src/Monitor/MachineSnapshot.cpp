@@ -826,6 +826,7 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
         w.i64(t.dueTimestamp);
         w.i64(t.expirationCount);
     }
+    w.ints(s.nativeTrace);
 
     devices::DeviceSet::PendingCheckpoint d = m.devices().capturePendingCheckpoint();
     w.ints(d.inputReadPairs);
@@ -987,6 +988,7 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
         t.expirationCount = r.i64();
         c.nativeTimers.push_back(t);
     }
+    c.nativeTrace = r.ints("native trace state");
 
     auto& d = s.devices;
     d.inputReadPairs = r.ints("pending input reads");

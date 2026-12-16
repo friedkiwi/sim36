@@ -64,6 +64,8 @@ public:
             long long registeredTimestamp = 0, dueTimestamp = 0, expirationCount = 0;
         };
         std::vector<NativeTimer> nativeTimers;
+        // The native system trace (transient 0E / SVC 1A), captureNativeTrace order.
+        std::vector<int> nativeTrace;
     };
 
     // Capture the native state.  False with a reason when a checkpoint is
