@@ -118,6 +118,22 @@ private:
 
 class DeviceSet {
 public:
+    // The data communications IOB, decoded for the trace only.  Offsets are
+    // the A/36 SLIC's (nusvc c18e3680 and the NuComm*IoAction classes it
+    // builds); see describeCommunicationsIob().
+    static std::string describeCommunicationsIob(machine::MachineState& m, int iob);
+    // The SVC 44 blocks' eyecatchers and the result fields the decline
+    // writes (svc44 contract: nusvc c18e419c, scheduleRequest c183d3a4).
+    static constexpr uint16_t kEyeSdlcRequest = 0xC9E2;   // "IS"
+    static constexpr uint16_t kEyeLineOpen = 0xD7D3;      // "PL"
+    static constexpr int kOffLineOpenResult = 8;
+    static constexpr uint8_t kLineOpenNoLine = 0x10;
+    static constexpr int kOffSdlcOperation = 38;
+    static constexpr int kOffSdlcStatus = 39;
+    static constexpr uint8_t kSdlcTerminateDetach = 0x20;
+    static constexpr uint8_t kSdlcStatusGood = 0x10;
+    static constexpr uint8_t kSdlcStatusLineUnavailable = 0x42;
+
     // The byte the machine's own decline writes into the guest structure:
     // "not in this configuration".
     static constexpr uint8_t kNotInThisConfiguration = 0x20;
@@ -295,6 +311,9 @@ private:
     };
 
     bool declineUnmodelled(int iob, uint8_t r, const char* what);
+    // SVC 44: declined like any unmodelled device, but traced with the
+    // request block decoded so the line protocol can be built from it.
+    bool declineCommunications(int iob, const processors::controlstorage::SvcRequest& req);
     bool declineNoDataStorageController(int iob);
     bool workStationIoch(int iob, uint8_t r);
     void recordUnitBlock(int unitAddress, int unitBlock);
