@@ -139,6 +139,9 @@ def main():
         command("set machine ipl-type attend")
         command("attach disk0 %s" % sim36env.monitor_path(disk))
         command("attach diskette0 %s ro" % image("SSP51-01"))
+        time.sleep(1)
+        if emu.poll() is not None:
+            raise RuntimeError("sim36 exited at start-up:\n" + monitor_text())
         w1 = Session(port, name="W1", device_name="0.0")
         w1.connect(timeout=30)
         mark = len(transcript)
@@ -147,6 +150,9 @@ def main():
         def wait_screen(predicate, what, timeout):
             deadline = time.time() + timeout
             while time.time() < deadline:
+                if emu.poll() is not None:
+                    raise RuntimeError("sim36 exited (rc %s) waiting for %s:\n%s"
+                                       % (emu.returncode, what, monitor_text()[-2000:]))
                 if stopped(mark):
                     raise RuntimeError("the machine stopped waiting for %s:\n%s" % (what, monitor_text(mark)[-3000:]))
                 rows = visible_rows(w1.screen)
