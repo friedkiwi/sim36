@@ -48,10 +48,13 @@ void applyTrust(CURL* handle, const std::string& caFile)
 {
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
-    // TLS 1.2 at least.  libcurl reads this option as a long, so the
-    // constant is passed as one (an int through varargs is not portable).
-    constexpr long kMinimumTls = CURL_SSLVERSION_TLSv1_2;
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, kMinimumTls);
+    // TLS 1.2 or later, with no maximum named: the host library goes as
+    // high as it supports.  Passed as a long, as curl_easy_setopt reads it.
+    // Sonar cpp:S4423 reports this as a weak protocol whatever the form (the
+    // snusnu WebSocket client found the same); curl refuses anything below
+    // the floor set here, so the report is a false positive on this line.
+    const long tlsVersions = CURL_SSLVERSION_TLSv1_2;
+    curl_easy_setopt(handle, CURLOPT_SSLVERSION, tlsVersions);  // NOSONAR(cpp:S4423) TLS 1.2 floor; see above
     if (!caFile.empty()) {
         curl_easy_setopt(handle, CURLOPT_CAINFO, caFile.c_str());
         curl_easy_setopt(handle, CURLOPT_CAPATH, static_cast<const char*>(nullptr));

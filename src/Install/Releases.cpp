@@ -65,6 +65,37 @@ std::vector<Step> generationStart(bool levelMessage, const std::string& microcod
     return s;
 }
 
+// The end of every installation: SSP has finished the reload (it stops the
+// machine, or with `orWaitingAt` waits at that panel for the operator to
+// press Load); the diskette comes out, the machine IPLs from the new disk,
+// and the IPL sign-on is answered with `user`, the IPL date when the
+// release needs one, and noon.
+void finishInstallation(ReleaseDefinition& d, const std::string& user, const std::string& orWaitingAt = "")
+{
+    d.steps.push_back(stopped(3600, "restoring the SSP volumes", orWaitingAt));
+    d.steps.push_back(eject());
+    d.steps.push_back(iplFromDisk());
+    d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
+    d.steps.push_back(answer("User ID", user));
+    if (!d.iplDate.empty()) d.steps.push_back(answer("Date", "{date}"));
+    d.steps.push_back(answer("Time", "120000"));
+    d.steps.push_back(press("Enter"));
+    d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
+}
+
+// Success checks: R1 and R2 have no STATUS USERS; their STATUS SESSION
+// panel is the proof of a working command display.
+void checkWithStatusSession(ReleaseDefinition& d)
+{
+    d.successCheck = {command("STATUS SESSION", "running STATUS SESSION"), press("Enter"), wait("SESSION STATUS", 300)};
+    d.successDescription = "MAIN menu; STATUS SESSION shows SESSION STATUS - W1";
+}
+void checkWithStatusUsers(ReleaseDefinition& d)
+{
+    d.successCheck = {command("STATUS USERS", "running STATUS USERS"), press("Enter"), wait("SYS-5590", 300)};
+    d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
+}
+
 std::vector<ReleaseDefinition> build()
 {
     std::vector<ReleaseDefinition> all;
@@ -108,17 +139,8 @@ std::vector<ReleaseDefinition> build()
         // required" for the operator to press Load.
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(false, "Y");
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
-        d.steps.push_back(eject());
-        d.steps.push_back(iplFromDisk());
-        d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-        d.steps.push_back(answer("User ID", "QSECOFR"));
-        d.steps.push_back(answer("Time", "120000"));
-        d.steps.push_back(press("Enter"));
-        d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
-        d.successCheck = {command("STATUS SESSION", "running STATUS SESSION"), press("Enter"),
-                          wait("SESSION STATUS", 300)};
-        d.successDescription = "MAIN menu; STATUS SESSION shows SESSION STATUS - W1";
+        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+        checkWithStatusSession(d);
         all.push_back(d);
     }
 
@@ -151,17 +173,8 @@ std::vector<ReleaseDefinition> build()
         // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(true, "Y");
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
-        d.steps.push_back(eject());
-        d.steps.push_back(iplFromDisk());
-        d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-        d.steps.push_back(answer("User ID", "QSECOFR"));
-        d.steps.push_back(answer("Time", "120000"));
-        d.steps.push_back(press("Enter"));
-        d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
-        d.successCheck = {command("STATUS SESSION", "running STATUS SESSION"), press("Enter"),
-                          wait("SESSION STATUS", 300)};
-        d.successDescription = "MAIN menu; STATUS SESSION shows SESSION STATUS - W1";
+        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+        checkWithStatusSession(d);
         all.push_back(d);
     }
 
@@ -198,17 +211,8 @@ std::vector<ReleaseDefinition> build()
         // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(true, "Y");
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
-        d.steps.push_back(eject());
-        d.steps.push_back(iplFromDisk());
-        d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-        d.steps.push_back(answer("User ID", "QSECOFR"));
-        d.steps.push_back(answer("Time", "120000"));
-        d.steps.push_back(press("Enter"));
-        d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
-        d.successCheck = {command("STATUS USERS", "running STATUS USERS"), press("Enter"), wait("SYS-5590", 300)};
-        d.expectedMessages.push_back("SYS-5590");
-        d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
+        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+        checkWithStatusUsers(d);
         all.push_back(d);
     }
 
@@ -243,16 +247,8 @@ std::vector<ReleaseDefinition> build()
         // The sign-on keeps the volume's own date and says so: Enter goes on.
         d.responders = {{"SYS-3913", "Enter"}, {"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
         d.steps = generationStart(true);
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
-        d.steps.push_back(eject());
-        d.steps.push_back(iplFromDisk());
-        d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-        d.steps.push_back(answer("User ID", "QSECOFR"));
-        d.steps.push_back(answer("Time", "120000"));
-        d.steps.push_back(press("Enter"));
-        d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
-        d.successCheck = {command("STATUS USERS", "running STATUS USERS"), press("Enter"), wait("SYS-5590", 300)};
-        d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
+        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+        checkWithStatusUsers(d);
         all.push_back(d);
     }
 
@@ -289,17 +285,8 @@ std::vector<ReleaseDefinition> build()
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
         d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
         d.steps = generationStart(true);
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
-        d.steps.push_back(eject());
-        d.steps.push_back(iplFromDisk());
-        d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-        d.steps.push_back(answer("User ID", "QSECOFR"));
-        d.steps.push_back(answer("Date", "{date}"));
-        d.steps.push_back(answer("Time", "120000"));
-        d.steps.push_back(press("Enter"));
-        d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
-        d.successCheck = {command("STATUS USERS", "running STATUS USERS"), press("Enter"), wait("SYS-5590", 300)};
-        d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
+        finishInstallation(d, "QSECOFR");
+        checkWithStatusUsers(d);
         all.push_back(d);
 
         d.id = "r5.1";
@@ -348,17 +335,8 @@ std::vector<ReleaseDefinition> build()
         d.steps = generationStart(true);
         // SSP asks for 02, 05, 06 and 07, then stops the machine itself to
         // ask for the IPL from disk.
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
-        d.steps.push_back(eject());
-        d.steps.push_back(iplFromDisk());
-        d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-        d.steps.push_back(answer("User ID", "OPER"));
-        d.steps.push_back(answer("Date", "{date}"));
-        d.steps.push_back(answer("Time", "120000"));
-        d.steps.push_back(press("Enter"));
-        d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
-        d.successCheck = {command("STATUS USERS", "running STATUS USERS"), press("Enter"), wait("SYS-5590", 300)};
-        d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
+        finishInstallation(d, "OPER");
+        checkWithStatusUsers(d);
         all.push_back(d);
     }
     return all;
