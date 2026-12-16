@@ -43,6 +43,12 @@ Step command(const std::string& text, const std::string& what)
 Step eject() { return Step{StepKind::EjectDiskette, "", "", 0, ""}; }
 Step iplFromDisk() { return Step{StepKind::IplFromDisk, "", "", 0, "IPL from the fixed disk"}; }
 
+// Microcode answers: each release keeps the answer its generation is known
+// to complete with today (N for R4, R5 and 5.1; Y for R1-R3, whose
+// generations end only after their microcode volume).  A virtual microcode
+// load is being written that should make both answers behave as on real
+// hardware; revisit these answers when it lands.
+//
 // The attended reload's opening panels: the generation sign-on (Enter keeps
 // SYSSSP and the defaults; "Load functional microcode?" is answered N
 // because the virtual control storage processor loads no physical
@@ -93,6 +99,8 @@ void checkWithStatusSession(ReleaseDefinition& d)
 void checkWithStatusUsers(ReleaseDefinition& d)
 {
     d.successCheck = {command("STATUS USERS", "running STATUS USERS"), press("Enter"), wait("SYS-5590", 300)};
+    if (std::find(d.expectedMessages.begin(), d.expectedMessages.end(), "SYS-5590") == d.expectedMessages.end())
+        d.expectedMessages.push_back("SYS-5590");
     d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
 }
 
@@ -110,9 +118,7 @@ std::vector<ReleaseDefinition> build()
         d.model = "advanced36";   // R1 has no machine-identity test
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "R1 stops the IPL with SYS-5902 when there is no system printer"}};
-        d.status = ReleaseStatus::Blocked;
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), then transient 0E request 46 "
-                      "from #MSTR (PR #29 or #35)";
+        d.status = ReleaseStatus::Works;
         // SYS-3901 "Wrong diskette--incorrect volume label" is the same for a
         // request made while the previous volume is still in the drive.
         // SYS-3904 "Wrong diskette--diskette out of sequence": while SSP
@@ -154,10 +160,7 @@ std::vector<ReleaseDefinition> build()
         d.model = "advanced36";   // R2 uses the identity only for panel defaults
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.status = ReleaseStatus::Blocked;
-        // PR #23 (device SVC Q bit 7) is merged; with PR #24 as well R2
-        // reaches the success check in about a minute and a half.
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install)";
+        d.status = ReleaseStatus::Works;
         d.files = {bits("System/S36_R02.zip", "c9afd088ecc8428effb76aaad9255832f9d92efb81c5cdab45b9f60155214ba3", 6069959),
                    bits("System/DSKT/S36_1013.IMD", "4c5626ff4649cca35b8303e5768ef718d48f4aca9d766c1209f65b2a4cf38ef7", 989014)};
         d.volumes = {
@@ -188,11 +191,7 @@ std::vector<ReleaseDefinition> build()
         d.model = "5360";   // the 5360 identity asks for this set's DSKT24
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.status = ReleaseStatus::Blocked;
-        // With PRs #24 and #25 merged it reaches the success check in about
-        // a minute and a half.
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), and machine model 5360 "
-                      "(PR #25, fix/machine-identity)";
+        d.status = ReleaseStatus::Works;
         d.files = {bits("System/S36_R03.zip", "11c69e5b1a228fcb86b32348738a7c5115922db917cbcd77f6e7e3e167351c1d", 24567700),
                    bits("System/R03M00_Features/S36_MCODE_DISKT24.IMD",
                         "05629ca2ad7d24e627580c7bcfb4975b5337f1440267ba78b81e016a9c0fd7ee", 1147935)};
@@ -226,11 +225,7 @@ std::vector<ReleaseDefinition> build()
         d.model = "5362";   // this set's microcode is the 5362 DSKT01-03
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.status = ReleaseStatus::Blocked;
-        // With PRs #24 and #25 merged it reaches the success check in about
-        // a minute (microcode N avoids the C-1 microcode-load errors).
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), and machine model 5362 "
-                      "(PR #25, fix/machine-identity)";
+        d.status = ReleaseStatus::Works;
         d.files = {bits("System/S36_R04.zip", "e1e0fceaf341c5cdadd8f6f11ab7dcc1a80fb74b2c4b0550c713487ed8e2fd14", 17793726)};
         d.volumes = {
             {"01", "S36_R04.zip", "S36_R04/S36_109.IMD", ""},
@@ -261,17 +256,15 @@ std::vector<ReleaseDefinition> build()
         d.title = "System/36 SSP Release 5 (5727-SS1 R5 M0, 8-inch)";
         d.release = "5";
         d.modification = "0";
-        // The generation (microcode N) ends with its pseudo-IPL only on the 8D
-        // identity, which is 5364 here and on fix/machine-identity; under 5362
-        // (8F) or that branch's advanced36 (89) it never stops.
-        d.model = "5364";
+        // An 8-inch release for the 5360 and 5362.  On those models (and the
+        // A/36) the generation ends at "MSIPL from disk required" and waits
+        // for the operator; only on a 5364 does SSP IPL itself.  A 5364
+        // identity would also make this SS1 media report SS6 features.
+        d.model = "5360";
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.iplDate = "121687";
-        d.status = ReleaseStatus::Blocked;
-        // With PR #24 merged, R5 and R5.1 reach the success check in about 40
-        // seconds each; flip this to Works when #24 is on main.
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install)";
+        d.status = ReleaseStatus::Works;
         d.files = {r05};
         d.volumes = {
             {"01", "S36_R05.zip", "S36_R05/S36_158.IMD", ""},
@@ -285,7 +278,7 @@ std::vector<ReleaseDefinition> build()
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
         d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
         d.steps = generationStart(true);
-        finishInstallation(d, "QSECOFR");
+        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
         checkWithStatusUsers(d);
         all.push_back(d);
 
@@ -315,10 +308,7 @@ std::vector<ReleaseDefinition> build()
         d.stations = {{"0.1", "printer", "CATALOG and the other listings print on the system printer"}};
         // SSP 5.1 reads two-digit years as 19xx and its own date is 031687.
         d.iplDate = "121687";
-        d.status = ReleaseStatus::Blocked;
-        // With PR #24 merged it reaches the success check in about 40 seconds;
-        // flip this to Works when #24 is on main.
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install)";
+        d.status = ReleaseStatus::Works;
         d.files = {bits("5363/S36-5.25.zip", "cd78333bc930c5fb1f8d3b2273a9733d725fd38809d3172adf2d90a52d14c8e5", 10278755)};
         d.volumes = {
             {"01", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-01.IMD", ""},
@@ -442,6 +432,10 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
                 problem(std::string(where) + " has a step with no text");
             if (s.value.find("{date}") != std::string::npos && d.iplDate.empty())
                 problem(std::string(where) + " types {date} but the definition has no IPL date");
+            // A step that waits for a SYS message would otherwise abort on it.
+            if (s.kind == StepKind::WaitScreen && s.text.rfind("SYS-", 0) == 0 &&
+                std::find(d.expectedMessages.begin(), d.expectedMessages.end(), s.text) == d.expectedMessages.end())
+                problem(std::string(where) + " waits for " + s.text + ", which is not an expected message");
         }
     };
     checkSteps(d.steps, "a step");
