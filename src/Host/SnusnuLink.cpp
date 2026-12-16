@@ -24,8 +24,10 @@ std::string lower(std::string s)
 
 std::chrono::milliseconds jitter(std::chrono::milliseconds low, std::chrono::milliseconds high)
 {
-    static thread_local std::mt19937 random{std::random_device{}()};
+    // Spreads reconnections out; drawn from the host's random source so
+    // that routers started together do not retry in step.
     if (high <= low) return low;
+    std::random_device random;
     std::uniform_int_distribution<long long> d(low.count(), high.count());
     return std::chrono::milliseconds(d(random));
 }
@@ -57,12 +59,13 @@ bool administrativeClose(int code) { return code == 1008 || (code >= 4000 && cod
 
 std::string validateSnusnuUrl(const std::string& url)
 {
-    const std::string u = lower(url);
-    std::string rest;
-    bool secure;
-    if (u.rfind("wss://", 0) == 0) { secure = true; rest = url.substr(6); }
-    else if (u.rfind("ws://", 0) == 0) { secure = false; rest = url.substr(5); }
-    else return "the URL must start with wss:// (or ws:// to a loopback address)";
+    // The scheme is "wss", or "ws" (unencrypted) to a loopback host only.
+    const std::size_t schemeEnd = url.find("://");
+    const std::string scheme = schemeEnd == std::string::npos ? std::string() : lower(url.substr(0, schemeEnd));
+    if (scheme != "wss" && scheme != "ws")
+        return "the URL must start with wss:// (or ws:// to a loopback address)";
+    const bool secure = scheme == "wss";
+    const std::string rest = url.substr(schemeEnd + 3);
     const std::size_t slash = rest.find('/');
     const std::string authority = rest.substr(0, slash);
     if (authority.empty()) return "the URL has no host";
@@ -78,7 +81,7 @@ std::string validateSnusnuUrl(const std::string& url)
         if (!host.empty() && host[0] == '[') host = host.substr(0, host.find(']') + 1);
         else host = host.substr(0, host.find(':'));
         const bool loopback = host == "localhost" || host == "[::1]" || ipv4Loopback(host);
-        if (!loopback) return "ws:// is allowed only to a loopback address; use wss://";
+        if (!loopback) return "an unencrypted URL is allowed only to a loopback address; use wss://";
     }
     return {};
 }
@@ -170,7 +173,14 @@ SnusnuLink::SnusnuLink(SnusnuLinkSettings settings) : settings_(std::move(settin
     status_.state = "disabled";
 }
 
-SnusnuLink::~SnusnuLink() { terminate(); }
+SnusnuLink::~SnusnuLink()
+{
+    try {
+        terminate();
+    } catch (...) {
+        // Joining the network thread failed; nothing more can be done here.
+    }
+}
 
 void SnusnuLink::setDoorbell(std::function<void()> doorbell)
 {

@@ -134,6 +134,8 @@ public:
         curl_easy_setopt(handle_, CURLOPT_TCP_KEEPALIVE, 1L);
         curl_easy_setopt(handle_, CURLOPT_TCP_KEEPIDLE, 30L);
         curl_easy_setopt(handle_, CURLOPT_TCP_KEEPINTVL, 10L);
+        // TLS 1.2 at least, whatever the TLS library would still allow.
+        curl_easy_setopt(handle_, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
         curl_easy_setopt(handle_, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(handle_, CURLOPT_SSL_VERIFYHOST, 2L);
         if (!request.caFile.empty()) {
