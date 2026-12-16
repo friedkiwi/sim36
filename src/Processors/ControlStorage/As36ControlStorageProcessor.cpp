@@ -89,7 +89,6 @@ void As36ControlStorageProcessor::bringUpControlProcessor()
     systemMeasurementEnabled_ = false;
     pendingDeviceAces_.clear();
     deferredWsInput_.clear();
-    nutixTimers_.clear();
     nativeTransferContinuations_.clear();
     currentTransientProgramBlock_ = 0;
     displacedTransientImages_.clear();

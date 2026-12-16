@@ -826,8 +826,8 @@ void MonitorCli::actions()
     m_.nativeControlStorage().actionControllerReport([](const std::string& line) { fmt::print("{}\n", line); });
 }
 
-// Read the native timer table, or explicitly service its due handlers as a
-// diagnostic.
+// Read the guest timer queue (system queue 54), or explicitly service its
+// due entries as a diagnostic.
 void MonitorCli::timers(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
@@ -842,11 +842,10 @@ void MonitorCli::timers(const std::vector<std::string>& a)
     }
     auto timers = csp.nativeTimerState();
     fmt::print("native timers: {}; next due in {} ms\n", timers.size(), csp.millisecondsUntilNextNativeTimer());
-    fmt::print("  TRB    TB     RB     ctl key type initial remaining due-ms expiries disposition\n");
+    fmt::print("  entry  TB     ACE    ctl key type due      remaining due-ms disposition\n");
     for (const auto& t : timers)
-        fmt::print("  {:06X} {:06X} {:06X}  {:02X}  {:02X}   {:X}  {:>7} {:>9} {:>6} {:>8} {}\n", t.trb, t.taskBlock, t.requestBlock,
-                   t.control, t.key, t.type, t.originalInterval, t.remainingUnits, t.millisecondsUntilDue, t.expirationCount,
-                   t.expiryDisposition);
+        fmt::print("  {:06X} {:06X} {:06X}  {:02X}  {:02X}   {:X}  {:08X} {:>9} {:>6} {}\n", t.entry, t.taskBlock, t.ace, t.control,
+                   t.key, t.type, t.due, t.remainingUnits, t.millisecondsUntilDue, t.expiryDisposition);
 }
 
 // The per-request-block ATR files: `show atr` prints the live registers;

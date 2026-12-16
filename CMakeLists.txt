@@ -145,6 +145,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/As36LiveOwner.cpp
     src/Processors/ControlStorage/As36Storage.cpp
     src/Processors/ControlStorage/As36TaskCreate.cpp
+    src/Processors/ControlStorage/As36Timer.cpp
     src/Processors/ControlStorage/As36Transfer.cpp
     src/Processors/ControlStorage/As36WorkStation.cpp
     src/Processors/ControlStorage/BasicAssist.cpp

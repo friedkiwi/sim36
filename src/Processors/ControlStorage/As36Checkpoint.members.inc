@@ -54,16 +54,6 @@ public:
         int liveOwnerState = 1;
         int liveOwnerRequestBlock = 0;
         bool hostDispatchPending = false;
-        // Native (transient 0A) timer registrations; the timestamps are
-        // machine time, which the checkpoint also carries, so a restored
-        // timer keeps its remaining interval.
-        struct NativeTimer {
-            int taskBlock = 0, requestBlock = 0, trb = 0;
-            uint8_t key = 0, control = 0;
-            uint32_t interval = 0;
-            long long registeredTimestamp = 0, dueTimestamp = 0, expirationCount = 0;
-        };
-        std::vector<NativeTimer> nativeTimers;
         // The native system trace (transient 0E / SVC 1A), captureNativeTrace order.
         std::vector<int> nativeTrace;
     };

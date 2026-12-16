@@ -758,15 +758,17 @@ void As36ControlStorageProcessor::retireTerminatingTaskFromScheduler(int tb, con
 }
 
 // Remove the dying task's timer and termination-I/O registrations: queue 54
-// with the task field ending at element+7 and the chain at +11, then
-// queues 32, 30 and 29 with the task field ending at +21 and the chain at
-// +4, leaving entries whose +28 high bit is set in place.
+// with the task field ending at element+7 and the chain at +11 (nutetqdq),
+// then queues 32, 30 and 29 with the task field ending at +21 and the chain
+// at +4 (nuteiopg).  nuteiopg purges only elements whose +28 bit 80 is set
+// (c18a50f4..50fc: `rlwinm.` keeps that bit and `bc 4,1` skips the element
+// when the result is not greater than zero); the others stay queued.
 int As36ControlStorageProcessor::releaseTaskTerminationIoQueues(int tb, const std::string& call)
 {
     int released = 0;
-    released += releaseTaskQueueMatches(54, tb, 7, 11, 16, false, "nutetqdq", call);
+    released += releaseTaskQueueMatches(kTimerQueue, tb, 7, 11, false, "nutetqdq", call);
     for (uint8_t q : {static_cast<uint8_t>(32), static_cast<uint8_t>(30), static_cast<uint8_t>(29)})
-        released += releaseTaskQueueMatches(q, tb, 21, 4, 32, true, "nuteiopg", call);
+        released += releaseTaskQueueMatches(q, tb, 21, 4, true, "nuteiopg", call);
 
     // Retained workstation and printer requests have left the guest system
     // queues but are still owned by the device controller.  They must not
@@ -794,7 +796,7 @@ int As36ControlStorageProcessor::releaseTaskTerminationIoQueues(int tb, const st
 }
 
 int As36ControlStorageProcessor::releaseTaskQueueMatches(uint8_t queue, int tb, int keyLastByte, int chainLastByte,
-                                                         int bytes, bool honorRetainFlag, const std::string& routine,
+                                                         bool honorRetainFlag, const std::string& routine,
                                                          const std::string& call)
 {
     int header = GuestLowStorage::queueHeader(queue);
@@ -804,21 +806,29 @@ int As36ControlStorageProcessor::releaseTaskQueueMatches(uint8_t queue, int tb, 
         if (!chainStepValid(at, steps++, header)) break;
         int next = m_.readAddr24(at + chainLastByte - 2);
         bool matches = m_.readAddr24(at + keyLastByte - 2) == tb;
-        bool retained = honorRetainFlag && (m_.readByte(at + 28) & 0x80) != 0;
-        if (matches && !retained) {
+        bool retained = honorRetainFlag && (m_.readByte(at + ActionControlElement::kOffFlags) & 0x80) == 0;
+        if (matches && !retained && queue == kTimerQueue) {
+            // nutetqdq: nutid, then nufree 16 when +3 is zero.
+            trace_.csp("{}: nupterm {} dequeued task {:04X} element {:06X} from queue {} (key +{}, chain +{})", call, routine,
+                       tb, at, queue, keyLastByte, chainLastByte);
+            releaseTimerEntryAtTaskEnd(at, call + ": nupterm nutetqdq");
+            released++;
+        } else if (matches && !retained) {
+            // nuteiopg: an element whose event control mask is a timer
+            // entry ('TQ' at ace+13..15) takes the entry off queue 54 first
+            // (c18a5100..5154), so the timer cannot outlive the task.
+            const int ecm = m_.readAddr24(at + ActionControlElement::kOffXr1);
+            if (ecm > 0 && ecm + kTimerEntryBytes <= m_.backingBytes() && m_.readHalf(ecm) == kTimerEntryEyecatcher)
+                releaseTimerEntryAtTaskEnd(ecm, fmt::format("{}: nupterm {} task {:04X} element {:06X}", call, routine, tb, at));
             bool dequeued = queueOperation(header, at, chainLastByte, 0x20);
             trace_.csp("{}: nupterm {} {} task {:04X} element {:06X} from queue {} (key +{}, chain +{})", call, routine,
                        dequeued ? "dequeued" : "could not dequeue", tb, at, queue, keyLastByte, chainLastByte);
             if (dequeued) {
-                // The I/O queues always free their 32-byte cell; the timer
-                // queue frees its 16-byte cell only when the +3 ownership
-                // byte is zero.
-                bool freeCell = routine == "nuteiopg" || m_.readByte(at + 3) == 0;
-                if (freeCell && heap_.contains(at)) heap_.free(at, bytes);
+                releaseQueueSpaceElement(at);
                 released++;
             }
         } else if (matches) {
-            trace_.csp("{}: nupterm {} retains task {:04X} element {:06X} on queue {}: element+28 bit 80 is set", call,
+            trace_.csp("{}: nupterm {} retains task {:04X} element {:06X} on queue {}: element+28 bit 80 is clear", call,
                        routine, tb, at, queue);
         }
         at = next;

@@ -814,18 +814,6 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.i32(s.liveOwnerState);
     w.i32(s.liveOwnerRequestBlock);
     w.boolean(s.hostDispatchPending);
-    w.i32(static_cast<int32_t>(s.nativeTimers.size()));
-    for (const auto& t : s.nativeTimers) {
-        w.i32(t.taskBlock);
-        w.i32(t.requestBlock);
-        w.i32(t.trb);
-        w.u8(t.key);
-        w.u8(t.control);
-        w.i32(static_cast<int32_t>(t.interval));
-        w.i64(t.registeredTimestamp);
-        w.i64(t.dueTimestamp);
-        w.i64(t.expirationCount);
-    }
     w.ints(s.nativeTrace);
 
     devices::DeviceSet::PendingCheckpoint d = m.devices().capturePendingCheckpoint();
@@ -974,20 +962,6 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     c.liveOwnerState = boundedInt(r.i32(), 0, 2, "register owner state");
     c.liveOwnerRequestBlock = r.i32();
     c.hostDispatchPending = r.boolean();
-    int timers = boundedInt(r.i32(), 0, 4096, "native timer count");
-    for (int i = 0; i < timers; i++) {
-        As36ControlStorageProcessor::CheckpointState::NativeTimer t;
-        t.taskBlock = r.i32();
-        t.requestBlock = r.i32();
-        t.trb = r.i32();
-        t.key = r.u8();
-        t.control = r.u8();
-        t.interval = static_cast<uint32_t>(r.i32());
-        t.registeredTimestamp = r.i64();
-        t.dueTimestamp = r.i64();
-        t.expirationCount = r.i64();
-        c.nativeTimers.push_back(t);
-    }
     c.nativeTrace = r.ints("native trace state");
 
     auto& d = s.devices;

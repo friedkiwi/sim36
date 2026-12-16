@@ -78,6 +78,8 @@ public:
     int allocate();
 
     void release(int ace);
+    // True when this allocator handed the element out and still holds it.
+    bool owns(int ace) const { return allocated_.count(ace) != 0; }
 
     // SVC 4C: build an element from the current task and queue it.  Q bit 2
     // asks for the address back - stored into the event control mask XR1
