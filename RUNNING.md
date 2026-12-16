@@ -240,11 +240,12 @@ truncate -s 1258496 blank525.img   # 5 1/4-inch
 ```
 
 `set machine model <name>` chooses the System/36 machine type SIM/36 presents
-to SSP: `advanced36` (the default), `9402-236`, `9402-436`, `5360`, `5360-s3`,
-`5362`, `5363` or `5364`.  `show machine` lists them with the values each one
-presents.  Pick the model the SSP release was built for, for example `5364`
-for SSP 5.1 and `5362` for the 8-inch 5362 releases; `docs/machine-models.md`
-has the table.
+to SSP: `advanced36`, `9402-236`, `9402-436`, `5360`, `5360-s3`, `5362`,
+`5363` or `5364`.  Without it, `ipl` detects the model from the media: IBM's
+unit definition table on the disk, else the IPL diskette's SSP product
+(5727-SS1 is a `5360`, 5727-SS6 a `5364`), else the table SIM/36 wrote at the
+volume's last IPL, else `advanced36`.  `show machine` says which model was
+chosen and why; `docs/machine-models.md` has the details.
 
 ## 3. Run it as an appliance
 
