@@ -1,15 +1,21 @@
 #!/bin/sh
 # Configuration inspection with a user-supplied volume: the attach report,
 # `show config` across every disk0 mode, and `save config stdout` replaying
-# the media state, including a diskette and a tape folder.  Asserts SIM/36's
-# own report lines; nothing read from the volume is recorded here beyond the
-# entry counts the attach report prints.
+# the media state, including a diskette and a tape folder.  The saved file is
+# then loaded into a fresh session, which must come back with the same media
+# and modes.  Asserts SIM/36's own report lines; nothing read from the volume
+# is recorded here beyond the entry counts the attach report prints.
+#
+# `save config` writes absolute host paths and quotes any that need it: on
+# Windows every path holds backslashes, and the tape folder's name holds a
+# space so the quoting is exercised on every host.  The saved lines are
+# therefore checked after undoing that quoting (see unquoted below).
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
 volname=$(basename "$SIM36_VOLUME")
-mkdir -p "$TMP/tapes"
+mkdir -p "$TMP/tape folder"
 cat > "$TMP/run.sim" <<EOS
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 "$SIM36_VOLUME" overlay
@@ -23,9 +29,13 @@ show config
 detach disk0
 show config
 attach diskette0 "$SIM36_VOLUME" rw
-attach tape0 "$TMP/tapes" ro
+attach tape0 "$TMP/tape folder" ro
 show config
 save config stdout
+attach disk0 "$SIM36_VOLUME" overlay
+save config "$TMP/saved.sim"
+attach disk0 "$SIM36_VOLUME" rw
+detach disk0
 detach diskette0
 detach tape0
 save config stdout
@@ -55,16 +65,42 @@ endswith "show config: disk0 writable             " "$(media disk0 3)" "  writab
 endswith "show config: detached disk0             " "$(media disk0 4)" "(none)  writable"
 endswith "show config: diskette0 writable         " "$(media diskette0 5)" "  writable"
 endswith "show config: tape0 readonly             " "$(media tape0 5)" "  readonly"
-check "save config replays the overlay attach   " "attach disk0 "
-check "save config: overlay mode last           " "$volname overlay"
-check "save config replays the diskette attach  " "$volname rw"
-check "save config replays the tape folder      " "tapes ro"
+# The `attach` lines of the transcript with the save quoting undone and the
+# host path separator made '/': "C:\\a\\b c" overlay -> C:/a/b c overlay.
+unquoted=$(printf '%s\n' "$out" | grep '^attach ' | sed 's/\\\\/\//g; s/"//g')
+checkline() {   # checkline <name> <fixed-string pattern> <text>
+  if printf '%s\n' "$3" | grep -qF -- "$2"; then
+    echo "  $1 PASS"; pass=$((pass + 1))
+  else
+    echo "  $1 FAIL  (looked for: $2)"; fail=$((fail + 1))
+  fi
+}
+checkline "save config replays the overlay attach   " "attach disk0 " "$unquoted"
+checkline "save config: overlay mode last           " "/$volname overlay" "$unquoted"
+checkline "save config replays the diskette attach  " "attach diskette0 " "$unquoted"
+checkline "save config: diskette0 path and mode     " "/$volname rw" "$unquoted"
+checkline "save config replays the tape folder      " "/tape folder ro" "$unquoted"
 check "save config: detached disk0 mode         " "set disk0 writable"
 check "save config: detached diskette0 mode     " "set diskette0 writable"
 check "save config: detached tape0 mode         " "set tape0 readonly"
 check "save config: the station definition      " "set station 0.1 signon-at-ipl on"
 if [ "$rc" -eq 0 ]; then echo "  the file runs to its quit             PASS"; pass=$((pass + 1))
 else echo "  the file runs to its quit             FAIL  (exit $rc)"; fail=$((fail + 1)); fi
+
+# Load the saved file into a fresh session: the paths must parse back to the
+# same media, whatever quoting and separators the host gave them.
+printf 'do "%s"\nshow config\nquit\n' "$TMP/saved.sim" > "$TMP/reload.sim"
+rrc=0
+reload=$("$SIM36" -c "$TMP/reload.sim" 2>&1) || rrc=$?
+[ -n "${VERBOSE:-}" ] && echo "$reload"
+reloaded() {   # reloaded <device>: its `show config` line, separators made '/'
+  printf '%s\n' "$reload" | grep "^  $1 " | tr '\\' '/'
+}
+endswith "reload: disk0 volume and overlay        " "$(reloaded disk0)" "/$volname  overlay"
+endswith "reload: diskette0 volume and writable   " "$(reloaded diskette0)" "/$volname  writable"
+endswith "reload: tape0 folder and readonly       " "$(reloaded tape0)" "/tape folder  readonly"
+if [ "$rrc" -eq 0 ]; then echo "  the saved file loads to its quit       PASS"; pass=$((pass + 1))
+else echo "  the saved file loads to its quit       FAIL  (exit $rrc)"; fail=$((fail + 1)); fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
