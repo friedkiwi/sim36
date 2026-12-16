@@ -98,6 +98,7 @@ const std::vector<Command>& table()
         {"prtend", L::Machine, "device", "prtend <id>", "end a print job", {}},
         {"sched", L::Machine, "inspection", "sched", "show scheduler events", {}},
         {"timers", L::Machine, "inspection", "timers [service]", "show native timers", {}},
+        {"comm", L::Machine, "inspection", "comm", "show the communications lines (SVC 44) and their links", {}},
         {"actions", L::Machine, "inspection", "actions", "show SVC 0B action-controller coverage", {}},
         {"tasklist", L::Machine, "inspection", "tasklist [current|id|address]", "show SSP tasks", {}},
         {"mapstate", L::Machine, "inspection", "mapstate [current|id|address]", "show task address mapping", {}},

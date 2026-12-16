@@ -97,6 +97,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "nuptermscan") terminationDependencyScan(a);
     else if (verb == "actions") actions();
     else if (verb == "timers") timers(a);
+    else if (verb == "comm") commLines(a);
     else if (verb == "start") startExecution(a);
     else if (verb == "stop") stopExecution(a);
     else if (verb == "wait") waitCommand(a);

@@ -71,12 +71,14 @@ struct CommLineConfig {
     // only (its 80 40 20 10 08 04 02 01 table), so those are the lines.
     static constexpr int kFirstLine = 1;
     static constexpr int kLastLine = 8;
+    // A machine nobody has configured lines for has this one SDLC line.
+    static constexpr int kDefaultLine = 1;
 
     // The public snusnu concentrator, used when no URL is configured (as
     // snusnu's own router does).  Connecting to it needs a router token.
     static constexpr const char* kDefaultSnusnuUrl = "wss://snusnu.crusty.computer/router/v1/ws";
 
-    int line = 1;
+    int line = kDefaultLine;
     // "sdlc" is the only protocol modelled: an SNA/SDLC line on the 2609's
     // EIA-232/V.24 port, the one line kind whose record has been observed on
     // a running Advanced/36.  SSP decides SDLC versus BSC per line member;
@@ -103,6 +105,8 @@ struct CommLineConfig {
     std::string snusnuPartner;
 
     static bool isProtocol(const std::string& value);
+    // The lines of a machine nobody has configured lines for.
+    static std::vector<CommLineConfig> defaults();
 
     std::string id() const { return "line" + std::to_string(line); }
     std::string effectiveUrl() const { return snusnuUrl.empty() ? kDefaultSnusnuUrl : snusnuUrl; }
@@ -194,8 +198,9 @@ public:
 
     std::vector<StationConfig> stations;
     std::unique_ptr<TapeConfig> tape;
-    // Communications lines, kept in ascending line order.  None by default.
-    std::vector<CommLineConfig> commLines;
+    // Communications lines, kept in ascending line order.  Line 1 by
+    // default; `set line1 none` removes it.
+    std::vector<CommLineConfig> commLines = CommLineConfig::defaults();
 
     // The copy is written out because `tape` is a unique_ptr and a copy
     // must duplicate it.  Declaring it suppresses the implicit moves, so

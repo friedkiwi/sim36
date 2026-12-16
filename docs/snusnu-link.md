@@ -8,11 +8,19 @@ PIUs and disconnects) as snusnu circuits.  The emulated line finishes the SDLC
 sequencing, polling and retransmission itself; only whole PIUs cross the
 network.
 
-This release provides the host side of the link: the connection, the snusnu
-router protocol and the monitor configuration.  The guest side (the SDLC line
-model behind SVC 44) is not wired yet, so a configured line does not start a
-connection by itself.  `sim36_snusnu_probe` exercises a link without a guest;
-see "Testing a link" below.
+The guest side is the SDLC line model behind SVC 44: the System/36's
+communications requests (line open, enable, XID, SNRM, TEST, write,
+disconnect) are answered as an Advanced/36 answers them, and a line with a
+snusnu attachment carries them over the link.  A line connects when SSP
+opens it (the first step of `ENABLE`), not at IPL, and disconnects when SSP
+detaches it (`DISABLE`).  `sim36_snusnu_probe` exercises a link
+without a guest; see "Testing a link" below.
+
+Every machine has line 1 by default, with nothing connected: SSP can define,
+open and enable it, and calls on it go unanswered as on a real line whose
+modem has no partner.  `ENABLE` of an APPC subsystem on it completes, and
+`STATUS SUBSYS` shows the subsystem enabled and not communicating.  `set line1 none` removes it; `set line<n> sdlc` adds
+another.  See "Lines with nothing connected" below.
 
 ## Configuring a line
 
@@ -44,9 +52,10 @@ set line1 snusnu-partner NETID.PARTNER
 
 `show devices` (and `show config`) lists each line with what is connected to
 it and, for a snusnu line, its settings; `save config` writes them back as
-`set line<n>` commands.  A snapshot keeps the lines but not their snusnu
-settings: a loaded snapshot's lines take this session's settings for the same
-line numbers.
+`set line<n>` commands (and `set line1 none` when the default line was
+removed).  `set line<n> snusnu off` keeps the line, with nothing connected.
+A snapshot keeps the lines but not their snusnu settings: a loaded
+snapshot's lines take this session's settings for the same line numbers.
 
 ### The router token
 
@@ -59,8 +68,9 @@ NETID on the network, so SIM/36 never shows or stores it:
   `file:/path`, or "entered, not shown");
 - `save config` saves an `env:` or `file:` source, never a typed token (a
   comment marks that one was entered);
-- snapshots do not carry communications-line settings at all, and loading
-  a snapshot keeps the session's own lines;
+- snapshots carry only which lines exist and their protocol, never a
+  snusnu setting; loading a snapshot keeps the session's snusnu settings
+  for its lines;
 - panic dumps contain the configuration replay, so the same rule applies;
 - a command line carrying a typed token is not added to the console
   history, and is echoed masked when it comes from a command file;
@@ -110,6 +120,56 @@ either check, and SIM/36 ships no certificate bundle of its own.
 One line carries one call at a time.  Calls in both directions are
 supported: the guest calling `snusnu-partner`, and other routers (or
 concentrator services) calling the System/36's CP or LU name.
+
+## Lines with nothing connected
+
+A line without a snusnu attachment behaves as a 2609 port cabled to a modem
+with no station at the other end.  The rules come from the Advanced/36's
+own line tasks:
+
+| Request | Secondary line (`+7` = 02) | Primary line (`+7` = 03) |
+| --- | --- | --- |
+| Line open (PL) | the SSP module `#CARW` runs first and files the line's descriptor on system queue 5F; then `PL+8` = 00 (11 if already open or opening, 10 for a line the machine does not have; 22, 11 or 10 if `#CARW` fails) | same |
+| Enable (op 10) | status 10; the read blocks are built; the station waits for a primary to call | status 10 |
+| Write (02), disconnect (03) | status 42: the station is not contacted (41 for a write before enable) | status 42 |
+| Open station (07) | not taken (never completes) | status 10, 23 if already open |
+| XID (04), SNRM (05), TEST (06) | not taken (never completes) | status 21 (timeout) after the IOP's retries: 8 tries at 3 s, 24 s |
+| Change XID (0A) | status 10 | not taken |
+| Terminate (40), terminate and detach (20) | status 10; pending requests end with 83 | same |
+
+Nothing is ever posted to the guest: no remote station sends anything.
+Over a snusnu link the same requests go to the partner instead: an XID,
+TEST or SNRM completes when the partner answers (or with 21 after the same
+24 seconds), contact and PIUs from the partner arrive in the line's read
+blocks, and a lost link inoperates a contacted station (status 81 on a
+secondary, 21 on a primary).
+
+## Messages and tracing
+
+The console always shows, once per change of state:
+
+- `line<n>: SDLC line opened by the system (2609 CMNnn), nothing connected`
+  (or `carried by line<n> snusnu`), when SSP opens the line;
+- `line<n>: link up (...)` and `line<n>: link down: <why>; reconnecting`;
+- `line<n>: link refused: <why>` for a rejected token, a failed certificate
+  check (with the TLS library's message) or an administrative close;
+- `line<n>: call connected to <partner>` and `line<n>: call ended`.
+
+A state that repeats (a reconnect loop) is not printed again; at most once
+a minute a line says how many times it recurred.  `comm` shows each line's
+state, its read blocks, retained requests and link counters.
+
+Four trace classes go deeper (`trace <class>`; see RUNNING.md section 7):
+
+| Class | Shows |
+| --- | --- |
+| `comm` (alias `svc44`) | each SVC 44 block decoded (eyecatcher, operation, line, station, status), each completion with the reason, read blocks posted to the owning task |
+| `comm-data` | adds hex dumps of PIUs, XIDs, TEST data and the line-open data block; turns on `comm` |
+| `snusnu` | the link: connecting, welcome, route snapshots, circuits, timeouts, close codes, and the link's events as the line model takes them |
+| `snusnu-frames` | adds one line per WebSocket message by type and size (`<- welcome, 213 byte(s)`); turns on `snusnu` |
+
+No message or trace class prints the token or the `Authorization` header;
+anything a server echoes back is scrubbed before it is logged.
 
 ## Testing a link
 

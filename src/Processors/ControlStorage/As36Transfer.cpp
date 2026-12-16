@@ -953,6 +953,10 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         return false;
     }
 
+    // c18a4770: the worker of a native SSP call hands the call back to its
+    // native caller before its resources are released (c18a481c).
+    returnNativeSspCall(tb, terminatingRb);
+
     // Drain tb+53..55 through the ordinary resource dequeue path, then
     // remove this task's timer and termination-I/O registrations, before
     // considering dependent tasks.

@@ -252,6 +252,7 @@ TEST_CASE("comm line: power-on persists the configured lines and refreshes its o
     // Next power-on with the line removed: the table is still recognised as
     // the emulator's and rebuilt without it.
     configuration::EmulatorConfig plain;
+    plain.removeCommLine(1);
     machine::MachineState again(1024 * 1024);
     {
         devices::DeviceSet devices(again, disk, trace);
@@ -269,6 +270,11 @@ TEST_CASE("comm line: power-on persists the configured lines and refreshes its o
 TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 {
     configuration::EmulatorConfig c;
+    // Line 1 is there by default.
+    REQUIRE(c.commLines.size() == 1);
+    CHECK(c.commLines[0].line == 1);
+    CHECK_FALSE(c.commLines[0].snusnu);
+    CHECK(c.removeCommLine(1));
     CHECK(c.commLines.empty());
     configuration::CommLineConfig l;
     l.line = 3;
@@ -302,8 +308,14 @@ TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 TEST_CASE("comm line: show devices and save config carry the lines")
 {
     configuration::EmulatorConfig c;
+    // The default line is shown and replayed.
+    CHECK(monitor::ConfigurationRenderer::renderDevices(c).find(
+              "line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 sdlc\n") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none") == std::string::npos);
+    c.removeCommLine(1);
     CHECK(monitor::ConfigurationRenderer::renderDevices(c).find("  (no lines)") != std::string::npos);
-    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line") == std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none\n") != std::string::npos);
 
     configuration::CommLineConfig l;
     l.line = 2;
@@ -311,43 +323,19 @@ TEST_CASE("comm line: show devices and save config carry the lines")
     const std::string devices = monitor::ConfigurationRenderer::renderDevices(c);
     CHECK(devices.find("line2                  sdlc  2609 CMN02 EIA-232/V.24  nothing connected") != std::string::npos);
     CHECK(monitor::ConfigurationRenderer::renderHuman(c, false).find(devices) != std::string::npos);
-    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line2 sdlc\n") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none\nset line2 sdlc\n") !=
+          std::string::npos);
 }
 
-TEST_CASE("comm line: the SVC 44 trace decodes PL and IS blocks")
-{
-    machine::MachineState m(1024 * 1024);
-    const int pl = 0x4000;
-    m.writeHalf(pl, 0xD7D3);   // PL
-    m.writeByte(pl + 7, 0x90);
-    m.writeByte(pl + 9, 0x01);
-    m.writeAddr24(pl + 25, 0x5000);
-    std::string text = devices::DeviceSet::describeCommunicationsIob(m, pl);
-    CHECK(text.find("PL (line open): line +9=1 kind +7=90") != std::string::npos);
-    CHECK(text.find("data +25=005000") != std::string::npos);
-    CHECK(text.find("+00..+4F: D7 D3 00") != std::string::npos);
 
-    const int is = 0x4100;
-    m.writeHalf(is, 0xC9E2);   // IS
-    m.writeByte(is + 38, 0x10);
-    m.writeByte(is + 42, 0x01);
-    m.writeByte(is + 7, 0x02);
-    m.writeHalf(is + 44, 0x00B5);
-    text = devices::DeviceSet::describeCommunicationsIob(m, is);
-    CHECK(text.find("IS (SDLC/SNA request): op +38=10 line +42=1 line type +7=02") != std::string::npos);
-    CHECK(text.find("task +44=00B5") != std::string::npos);
-
-    m.writeHalf(0x4200, 0x1234);
-    CHECK(devices::DeviceSet::describeCommunicationsIob(m, 0x4200).find("none of IS/PL/IB/AI/X2") != std::string::npos);
-}
-
-TEST_CASE("comm line: SVC 44 is declined in each block's own result field, never at +12")
+TEST_CASE("svc44: the device set hands a read block back without a completion")
 {
     BlankVolume volume(64);
     machine::MachineState state(1024 * 1024);
     monitor::Tracer trace;
     storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
     devices::DeviceSet devices(state, disk, trace);
+    devices.comm.configure({1});
     constexpr int requestBlock = 0x3800;
     auto issue = [&](int iob) {
         processors::controlstorage::RequestBlock::writeXr1(state, requestBlock, iob);
@@ -357,37 +345,21 @@ TEST_CASE("comm line: SVC 44 is declined in each block's own result field, never
         request.requestBlock = requestBlock;
         return devices.deviceSvc(request);
     };
-
-    // PL: the line-open result says "no line"; its +12 parameter is kept.
-    const int pl = 0x4000;
-    state.writeHalf(pl, devices::DeviceSet::kEyeLineOpen);
-    state.writeByte(pl + 7, 0x90);
-    state.writeByte(pl + 9, 0x01);
-    state.writeByte(pl + 12, 0xEC);
-    REQUIRE(issue(pl));
-    CHECK(state.readByte(pl + 8) == 0x10);
-    CHECK(state.readByte(pl + 12) == 0xEC);
-    CHECK(state.readByte(pl + 6) == 0x40);
-
-    // IS: status 42, line not available; a detach of the absent line is 10.
     const int is = 0x4100;
-    state.writeHalf(is, devices::DeviceSet::kEyeSdlcRequest);
+    state.writeHalf(is, devices::CommLines::kEyeRequest);
     state.writeByte(is + 7, 0x02);
-    state.writeByte(is + 12, 0x01);
+    state.writeByte(is + 38, 0x01);
+    state.writeByte(is + 42, 0x01);
+    REQUIRE(issue(is));
+    CHECK(devices.takeReleaseWithoutCompletion(is));
+    CHECK_FALSE(devices.takeReleaseWithoutCompletion(is));
+    CHECK(state.readByte(is + 6) == 0x00);
+
+    // An enable of a line that is not open completes at once with 42.
     state.writeByte(is + 38, 0x10);
     REQUIRE(issue(is));
+    CHECK_FALSE(devices.takeReleaseWithoutCompletion(is));
     CHECK(state.readByte(is + 39) == 0x42);
-    CHECK(state.readByte(is + 12) == 0x01);
     CHECK(state.readByte(is + 6) == 0x40);
-    state.writeByte(is + 6, 0x00);
-    state.writeByte(is + 38, 0x20);
-    REQUIRE(issue(is));
-    CHECK(state.readByte(is + 39) == 0x10);
-
-    // An unknown eyecatcher completes with code 4 and nothing else.
-    const int other = 0x4200;
-    state.writeHalf(other, 0x1234);
-    REQUIRE(issue(other));
-    CHECK(state.readByte(other + 6) == 0x44);
-    CHECK(state.readByte(other + 12) == 0x00);
+    CHECK_FALSE(devices.isPending(is));
 }

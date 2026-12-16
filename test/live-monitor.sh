@@ -32,12 +32,14 @@ check "stop leaves execution at a safe point" \
 check "the running guest processes the answer and repaints" \
       "SYS-5519 Date or Time changed"
 
-# Determinism yardsticks.  A clean attended IPL is 51198 instructions and
-# answering the panel reaches 58184.  The volume's hardware table declares
-# communications lines 1 and 2; with their presence bits filed in 0820..0822
-# and 086E/086F, SSP's #MSTWA builds their line-table entries, and the totals
-# fell from 51458/58444 (clearing just those bits at `ipl pause` gives the old
-# totals back).  The totals 71796/78784 came from a
+# Determinism yardsticks.  A clean attended IPL is 51522 instructions and
+# answering the panel reaches 58508.  The machine has its default
+# communications line 1, which replaces the lines 1 and 2 of the volume's
+# hardware table.  The totals follow the lines alone: with lines 1 and 2
+# configured they are 51198/58184, and with no line 51462/58448.  With the
+# lines' presence bits filed in 0820..0822 and 086E/086F, SSP's #MSTWA builds
+# their line-table entries; before that the totals were 51458/58444 (clearing
+# just those bits at `ipl pause` gives them back).  The totals 71796/78784 came from a
 # stale console completion: SVC 43 with Q bit 7 left its element on the IPL
 # task's complete queue, and #MSSC's idle wait later took it and ran the
 # console handlers.  Q bit 7 now makes the call wait on its own event and
@@ -47,9 +49,9 @@ check "the running guest processes the answer and repaints" \
 # in HISTORY.  Both numbers are deterministic for this guest input and are
 # preserved by bare `ipl` plus explicit `wait idle` synchronization.
 check "asynchronous IPL follows the clean deterministic stream" \
-      "wait: guest is idle after 51198 instruction(s)"
+      "wait: guest is idle after 51522 instruction(s)"
 check "answering the panel follows the clean deterministic stream" \
-      "wait: guest is idle after 58184 instruction(s)"
+      "wait: guest is idle after 58508 instruction(s)"
 check "and stops for the pinned reason" \
       "nudspchA's no-task exit (c180e04c)"
 

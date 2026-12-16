@@ -379,7 +379,10 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
                 recordWorkstationNativeState("preemption");
                 const bool inputStatusWork = deliverPendingInputStatuses(*csp);
                 const bool inputCompletionWork = csp->completePendingWorkStationInput();
-                if (inputStatusWork || inputCompletionWork || deliverPendingAttentions(*csp)) {
+                // Communications lines: one atomic load when no link rang
+                // and no IOP timer is due.
+                const bool commWork = csp->commLineWorkPending() && csp->serviceCommLines("preemption point");
+                if (inputStatusWork || inputCompletionWork || commWork || deliverPendingAttentions(*csp)) {
                     // Every enqueue raises the new-work flag.
                     csp->signalNewWork("host event at preemption point");
                     // The instruction which exposed this preemption point may
@@ -445,6 +448,10 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
             csp->signalNewWork("native timer expiry");
             if (resumeAfterHostWork("native timer expiry")) continue;
         }
+        if (csp->commLineWorkPending() && csp->serviceCommLines("idle park")) {
+            csp->signalNewWork("communications line");
+            if (resumeAfterHostWork("communications line")) continue;
+        }
         // One real response is consumed in reference order: first its
         // one-shot status half into the unit block, then (if the guest has
         // issued a decoded 32/42 read) its retained SVC-43 action.
@@ -471,6 +478,9 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
         const int timerMilliseconds = csp->millisecondsUntilNextNativeTimer();
         if (timerMilliseconds >= 0 && (waitMilliseconds < 0 || timerMilliseconds < waitMilliseconds))
             waitMilliseconds = timerMilliseconds;
+        const int commMilliseconds = csp->millisecondsUntilNextCommTimer();
+        if (commMilliseconds >= 0 && (waitMilliseconds < 0 || commMilliseconds < waitMilliseconds))
+            waitMilliseconds = commMilliseconds;
         // Socket/session threads only ring this doorbell.  The loop wakes and
         // consumes their latched state above on this guest thread, preserving
         // the single-owner storage contract.  The live monitor rings the same

@@ -113,6 +113,7 @@ add_library(sim36core STATIC
     src/Configuration/IplSourceTable.cpp
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
+    src/Devices/CommLines.cpp
     src/Devices/DeviceSet.cpp
     src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
@@ -248,6 +249,7 @@ add_executable(sim36_tests
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
+    tests/CommLinesTests.cpp
     tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
     tests/TapeTests.cpp
@@ -349,7 +351,7 @@ set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
 # registered when no interpreter was found.
 set(SIM36_VOLUME_GATES config_volume volume_inspection udt_walk disk_write_wrap command_files ipl_command
     workstation_actions wsc_config workstation_seam live_monitor snapshot panic_command tape tape_svc
-    tape_operator ipl_source nupterm_probes comm_line)
+    tape_operator ipl_source nupterm_probes comm_line comm_enable)
 set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient timer_expiry
     program_block_svcs work_area_svcs task_creation task_dispatcher action_controller resource_svcs
     relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex

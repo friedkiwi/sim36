@@ -212,6 +212,10 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
             line(fmt::format("set tape0 {}", c.tape->readOnly ? "readonly" : "writable"));
     }
 
+    // The machine has line 1 unless told otherwise, so a definition without
+    // it says so first.
+    if (c.findCommLine(configuration::CommLineConfig::kDefaultLine) == nullptr)
+        line(fmt::format("set line{} none", configuration::CommLineConfig::kDefaultLine));
     for (const configuration::CommLineConfig& l : c.commLines)
         line(fmt::format("set line{} {}", l.line, quoteArgument(l.protocol)));
 

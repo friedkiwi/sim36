@@ -61,6 +61,22 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
       // The control processor constructs the processor it owns.
       msp_(std::make_unique<MainStorageProcessor>(m, *this, trace))
 {
+    // The communications lines' services: system queue space for their read
+    // blocks (nuasgncs), nupostic for inbound traffic, the completion of a
+    // request a line retained, and the native SSP call a line open makes
+    // (NuCarw runs #CARW).
+    devices::CommLineHost host;
+    host.assignSystemStorage = [this](int bytes) { return heap_.allocate(bytes, "communications read block"); };
+    host.freeSystemStorage = [this](int at, int bytes) { heap_.free(at, bytes, "communications read block"); };
+    host.postToTask = [this](int taskId, int iob) { return postCommReadBlock(taskId, iob); };
+    host.completeRetained = [this](int iob) {
+        return postRetainedWorkStationCompletion(iob, nullptr, "communications line completion");
+    };
+    host.callSsp = [this](const std::string& program, int parameterBlock, uint64_t token) {
+        int cf = 0;
+        return postNativeSspCall(program, parameterBlock, "communications line open", cf, token);
+    };
+    devices_.comm.setHost(std::move(host));
 }
 
 // Record a refusal reason, trace it, and return false, so a refusing step
@@ -217,12 +233,13 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
                    kUdtSector, oldId, oldPersonality, emulatorTable ? "refreshed" : "synthesized",
                    rec[11], written, 2 * kUdtPersistedSectors, kUdtSector, kUdtMirrorSector,
                    written == 0 ? " (attachment is read-only)" : "");
-    } else if (!configuredLines.empty()) {
+    } else {
         // A table this emulator did not write is the volume's own hardware
-        // description and is otherwise walked as it stands.  Configured
-        // lines are the one part of it this machine defines, so they replace
-        // the table's communications records, as power-on would rebuild them
-        // from the machine's lines; every other record is kept.
+        // description and is otherwise walked as it stands.  The machine's
+        // lines are the one part of it this machine defines (line 1 unless
+        // configured otherwise, possibly none), so they replace the table's
+        // communications records, as power-on would rebuild them from the
+        // machine's lines; every other record is kept.
         std::vector<int> declared = GuestLowStorage::commLinesDeclared(rec);
         std::sort(declared.begin(), declared.end());
         if (declared != configuredLines) {
@@ -788,9 +805,12 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
                 // build has captured XR2.
                 ActionControlElement::applyTaskAssociation(m_, ace, req.q);
                 // The event type at ace+22 is set per SVC: 42 -> 0x2000, 43 ->
-                // 0x1000.  The other device SVCs' types are not decoded and
-                // keep the built-in zero.
+                // 0x1000, 44 -> 0x0800 (nusvc c18e40f0; WR6 instead when Q
+                // bit 5 is on, c18e4810).  The other device SVCs' types are
+                // not decoded and keep the built-in zero.
                 int eventType = req.r == 0x43 ? 0x1000 : req.r == 0x42 ? 0x2000 : 0;
+                if (req.r == 0x44)
+                    eventType = (req.q & 0x04) != 0 ? RequestBlock::readWr(m_, req.requestBlock, 6) : 0x0800;
                 if (eventType != 0)
                     m_.writeHalf(ace + ActionControlElement::kOffEventType, static_cast<uint16_t>(eventType));
                 trace_.ace("device SVC {:02X} -> ace {:04X}{}", req.r, ace,
@@ -1204,6 +1224,14 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
     int submittedCommand = submittedBlock != 0 ? devices::WorkStationIob::command(m_, submittedBlock) : -1;
 
     bool ok = devices_.deviceSvc(req);
+    const bool releaseOnly = submittedBlock != 0 && devices_.takeReleaseWithoutCompletion(submittedBlock);
+    if (releaseOnly && ace != 0) {
+        // nusvc c18e4338: a read block handed back is not a request; its
+        // element is freed and nothing is posted.
+        trace_.ace("device SVC {:02X}: ace {:04X} freed without a completion (IOB {:06X})", req.r, ace, submittedBlock);
+        aces_.release(ace);
+        return ok;
+    }
     if (!ok)
         refuse("SVC {:02X}: the device set refused the request (DeviceSvc returned false; IOB {:06X}, command {:02X}, ace "
                "{:04X})",

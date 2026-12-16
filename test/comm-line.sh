@@ -1,7 +1,7 @@
 #!/bin/sh
-# A configured communications line, as SSP sees it.
+# A communications line, as SSP sees it.
 #
-# `set line1 sdlc` gives the machine one 2609 SDLC line.  Power-on describes
+# Every machine has line 1, one 2609 SDLC line with nothing connected.  Power-on describes
 # it to SSP in the unit definition table, replacing the line records of the
 # volume's own table, and csipl's walk files it in low storage.  SSP's
 # STATUS COMM then shows line 1's hardware configuration and refuses line 2,
@@ -17,10 +17,9 @@ cat > "$TMP/run.sim" <<EOS
 do $ROOT/test/advanced36-nolisten.sim
 set machine ipl-type attend
 attach disk0 $SIM36_VOLUME overlay
-set line1 sdlc
 show devices
 save config stdout
-trace csp
+trace csp,comm
 ipl
 wait idle 120
 trace off

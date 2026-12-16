@@ -1,0 +1,1184 @@
+#include "Devices/CommLines.h"
+
+#include <algorithm>
+
+#include <fmt/format.h>
+
+#include "Devices/IoBlock.h"
+
+namespace sim36::devices {
+
+// ---- operator messages ---------------------------------------------------
+
+void OperatorLog::report(const std::string& state, const std::string& message, long long nowNs)
+{
+    if (!sink_) return;
+    if (state != state_) {
+        if (held_ > 0)
+            sink_(fmt::format("{} (the previous state repeated {} more time(s))", message, held_));
+        else
+            sink_(message);
+        state_ = state;
+        held_ = 0;
+        lastPrintedNs_ = nowNs;
+        return;
+    }
+    // The same state again: a reconnect loop.  Hold it back, and say how
+    // often it happened at most once a minute.
+    held_++;
+    if (nowNs - lastPrintedNs_ >= kRepeatIntervalNs) {
+        sink_(fmt::format("{} (repeated {} time(s) in the last minute or more)", message, held_));
+        held_ = 0;
+        lastPrintedNs_ = nowNs;
+    }
+}
+
+// ---- the line set ----------------------------------------------------------
+
+CommLines::CommLines(machine::MachineState& m, monitor::Tracer& trace) : m_(m), trace_(trace)
+{
+    now_ = [this] { return m_.clock.machineNanoseconds(); };
+    rung_ = std::make_shared<std::atomic<bool>>(false);
+}
+
+CommLines::~CommLines()
+{
+    for (auto& [number, l] : lines_)
+        if (l->backend) l->backend->terminate();
+}
+
+long long CommLines::now() const { return now_(); }
+
+void CommLines::configure(const std::vector<int>& lines)
+{
+    lines_.clear();
+    for (int n : lines) {
+        auto l = std::make_unique<Line>();
+        l->number = n;
+        l->log.setSink(operatorSink_);
+        lines_[n] = std::move(l);
+    }
+}
+
+void CommLines::setOperatorSink(OperatorLog::Sink sink)
+{
+    operatorSink_ = std::move(sink);
+    for (auto& [number, l] : lines_) l->log.setSink(operatorSink_);
+}
+
+void CommLines::attachBackend(int number, std::unique_ptr<CommLinkBackend> backend, std::function<void()> doorbell)
+{
+    Line* l = line(number);
+    if (l == nullptr || !backend) return;
+    std::shared_ptr<std::atomic<bool>> rung = rung_;
+    backend->setDoorbell([rung, doorbell] {
+        rung->store(true);
+        if (doorbell) doorbell();
+    });
+    l->backend = std::move(backend);
+}
+
+void CommLines::announce(Line& l, const std::string& state, const std::string& message)
+{
+    l.log.report(state, fmt::format("line{}: {}", l.number, message), now());
+}
+
+bool CommLines::hasLine(int number) const { return line(number) != nullptr; }
+
+CommLines::Line* CommLines::line(int number)
+{
+    auto it = lines_.find(number);
+    return it == lines_.end() ? nullptr : it->second.get();
+}
+
+const CommLines::Line* CommLines::line(int number) const
+{
+    auto it = lines_.find(number);
+    return it == lines_.end() ? nullptr : it->second.get();
+}
+
+std::string CommLines::hex(const std::vector<uint8_t>& bytes)
+{
+    std::string s;
+    for (std::size_t i = 0; i < bytes.size(); i++) {
+        if (i != 0) s += (i % 16 == 0) ? " | " : " ";
+        s += fmt::format("{:02X}", bytes[i]);
+    }
+    return s;
+}
+
+const char* CommLines::opName(uint8_t op)
+{
+    switch (op) {
+    case kOpReturnRead: return "return read block";
+    case kOpWrite: return "write";
+    case kOpDisconnect: return "disconnect";
+    case kOpXid: return "send XID";
+    case kOpSnrm: return "SNRM (contact)";
+    case kOpTest: return "TEST";
+    case kOpOpenStation: return "open station";
+    case kOpChangeXid: return "change XID";
+    case kOpEnable: return "enable";
+    case kOpTerminateDetach: return "terminate and detach";
+    case kOpTerminate: return "terminate";
+    case 0x14: case 0x18: return "switched-line operation";
+    case 0xA0: return "token-ring manager write";
+    default: return "unknown operation";
+    }
+}
+
+const char* CommLines::statusName(uint8_t status)
+{
+    switch (status) {
+    case kGood: return "good";
+    case kXidNull: return "XID received";
+    case kTestResponse: return "TEST response";
+    case kRequestDisconnect: return "RD received";
+    case kDisc: return "DISC received";
+    case kSnrmReceived: return "SNRM received";
+    case kXidFormat: return "XID received";
+    case kTimeout: return "timeout";
+    case kStationInUse: return "station already in use";
+    case kRejected: return "rejected";
+    case kLineNotAvailable: return "line not available";
+    case kPermanentError: return "permanent error";
+    case kAbnormalTermination: return "abnormal termination";
+    default: return "status";
+    }
+}
+
+// ---- requests -------------------------------------------------------------
+
+CommLines::Outcome CommLines::complete(int iob, int status, int code, const std::string& why)
+{
+    if (status >= 0) m_.writeByte(iob + kOffStatus, static_cast<uint8_t>(status));
+    IoBlock::complete(m_, iob, code);
+    if (status >= 0)
+        trace_.comm("SVC 44 iob={:06X} complete: status +39={:02X} ({}), code {} - {}", iob, status,
+                    statusName(static_cast<uint8_t>(status)), code, why);
+    else
+        trace_.comm("SVC 44 iob={:06X} complete: code {} - {}", iob, code, why);
+    return Outcome::Completed;
+}
+
+CommLines::Outcome CommLines::request(int iob, uint8_t q, const std::string& source,
+                                      const std::function<bool(int, int&)>& resolve)
+{
+    const uint16_t eye = m_.readHalf(iob);
+    if (eye == kEyeRequest) {
+        trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: IS op +38={:02X} ({}) line +42={} type +7={:02X} station "
+                    "+12={:02X} task +44={:04X} buffer +13={:06X} length +16={} prefix +63={}",
+                    iob, q, source, m_.readByte(iob + kOffOperation), opName(m_.readByte(iob + kOffOperation)),
+                    m_.readByte(iob + kOffLine), m_.readByte(iob + kOffLineType), m_.readByte(iob + kOffStation),
+                    m_.readHalf(iob + kOffTask), m_.readAddr24(iob + kOffBuffer), m_.readHalf(iob + kOffBufferLength),
+                    m_.readByte(iob + kOffPrefixLength));
+    } else if (eye == kEyeLineOpen) {
+        trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: PL line open, line +9={} kind +7={:02X} params +10..16={:02X} "
+                    "{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} node +19={:04X} data +25={:06X} length +28={}",
+                    iob, q, source, m_.readByte(iob + kOffLineOpenLine), m_.readByte(iob + kOffLineType),
+                    m_.readByte(iob + 10), m_.readByte(iob + 11), m_.readByte(iob + 12), m_.readByte(iob + 13),
+                    m_.readByte(iob + 14), m_.readByte(iob + 15), m_.readByte(iob + 16), m_.readHalf(iob + 19),
+                    m_.readAddr24(iob + 25), m_.readHalf(iob + 28));
+    } else {
+        trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: eyecatcher {:04X}", iob, q, source, eye);
+    }
+
+    // nusvc c18e4108: line type 6 completes at once with code 0.
+    if (eye != kEyeLineOpen && m_.readByte(iob + kOffLineType) == 0x06)
+        return complete(iob, -1, 0, "+7 = 06 completes at once (nusvc c18e4108)");
+    if (eye == kEyeLineOpen) return lineOpen(iob, resolve);
+    if (eye == kEyeRequest) return sdlcRequest(iob, resolve);
+    if (eye == kEyeX25) return complete(iob, -1, 0, "X.25 block, completed (nusvc c18e4658)");
+    return complete(iob, -1, 4, "unknown eyecatcher, completion code 4 (nusvc c18e41dc)");
+}
+
+// The PL: NuCommSNAIoAction's PL path (c183df2c) and NuS36dlcLineAllocate
+// (c1718930).  PL+8: 00 good, 10 no line / failed (c183d3a4), 11 already
+// active (c183d660), 22 #CARW failed (c183cf80).  A PL that passes the checks
+// waits for #CARW (scheduleRequest c183d680 -> NuCarw); finishCarw carries it
+// out.
+CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, int&)>& resolve)
+{
+    const int number = m_.readByte(iob + kOffLineOpenLine);
+    const uint8_t kind = m_.readByte(iob + kOffLineType);
+    const uint8_t interfaceCode = m_.readByte(iob + 12);
+    Line* l = line(number);
+    uint8_t result = 0x00;
+    std::string why;
+    if (trace_.on(monitor::TraceCommData)) {
+        const int field = m_.readAddr24(iob + 25);
+        const int length = std::min<int>(m_.readHalf(iob + 28), 256);
+        int data = 0;
+        if (field != 0 && length > 0 && resolve(field, data)) {
+            std::vector<uint8_t> bytes;
+            for (int i = 0; i < length; i++) bytes.push_back(m_.readByte(data + i));
+            trace_.commData("SVC 44 iob={:06X} PL data block {:06X}, {} byte(s): {}", iob, field, length, hex(bytes));
+        }
+    }
+    if (l == nullptr) {
+        result = 0x10;
+        why = fmt::format("line {} is not one of this machine's lines: no line object (c183d3a4)", number);
+    } else if (kind == 0xC0 || (kind == 0xA0 && interfaceCode == 0x75)) {
+        result = 0x10;
+        why = "a token-ring line open (NuS36dlcLineAllocateTRN): this machine's lines are 2609 SDLC ports";
+    } else if (kind != 0x90 && kind != 0xA0) {
+        result = 0x10;
+        why = fmt::format("line kind {:02X} is not allocated (NuS36dlcLineAllocate c1718930 takes 90/A0/C0)", kind);
+    } else if (l->open || l->carwLineOpen != 0) {
+        result = 0x11;
+        why = l->open ? "the line is already open (c183d660)" : "the line is already being opened";
+    } else {
+        const int block = buildCarwBlock(iob, number);
+        if (block == 0) {
+            result = 0x10;
+            why = "no system queue space for #CARW's parameter block";
+        } else if (!host_.callSsp || !host_.callSsp("#CARW", block, carwToken(number))) {
+            if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);
+            result = 0x10;
+            why = "the native call of #CARW could not be posted";
+        } else {
+            l->carwLineOpen = iob;
+            l->carwBlock = block;
+            l->carwReturned = false;
+            trace_.comm("SVC 44 iob={:06X}: line {} open waits for #CARW, parameter block {:06X} (NuCarw c16c79a4)", iob,
+                        number, block);
+            return Outcome::Retained;
+        }
+    }
+    m_.writeByte(iob + kOffLineOpenResult, result);
+    IoBlock::complete(m_, iob, 0);
+    trace_.comm("SVC 44 iob={:06X} complete: PL+8={:02X}, code 0 - {}", iob, result, why);
+    return Outcome::Completed;
+}
+
+// ConvertPListProtocolByte (c183d000): 4 for token ring; otherwise 1 or 2
+// for a PL+7 of 21 or A0, and 0 or 3 for the rest, the higher when a station
+// role is present - PL+16 is 1, 2 or 4, or, for node 00B5, an element on
+// system queue header 5A has PL+15 at +63 and both bits 0C of +54 set.
+int CommLines::lineOpenProtocol(int iob) const
+{
+    constexpr int kRoleQueueHead = 0x0C69;   // queue header 5A: NuEmul+0x390 (guest 0B00) + 361
+    if (m_.readByte(iob + 12) == 0x75) return 4;
+    const uint8_t role = m_.readByte(iob + 16);
+    bool present = role == 1 || role == 2 || role == 4;
+    if (!present && m_.readHalf(iob + 19) == 0x00B5) {
+        int element = m_.readAddr24(kRoleQueueHead);
+        for (int guard = 0; element != 0 && guard < 4096; guard++) {
+            if (m_.readByte(element + 63) == m_.readByte(iob + 15)) {
+                present = ((m_.readByte(element + 54) >> 2) & 3) == 3;
+                break;
+            }
+            element = m_.readAddr24(element + 2);
+        }
+    }
+    const uint8_t kind = m_.readByte(iob + kOffLineType);
+    if (kind == 0x21 || kind == 0xA0) return present ? 2 : 1;
+    return present ? 3 : 0;
+}
+
+// NuCarw's constructor (c16c7a58..c16c7c78), for a PL: 'PL', 80, the line,
+// the line descriptor type for the protocol (84 SDLC secondary, 83 primary,
+// 88 token ring), PL+10..14, a node bit for PL+19..20 and the role bit.
+int CommLines::buildCarwBlock(int iob, int number)
+{
+    if (!host_.assignSystemStorage) return 0;
+    const int block = host_.assignSystemStorage(kCarwBlockBytes);
+    if (block == 0) return 0;
+    for (int i = 0; i < kCarwBlockBytes; i++) m_.writeByte(block + i, 0);
+    m_.writeHalf(block + 0, kEyeLineOpen);
+    m_.writeByte(block + 2, 0x80);
+    m_.writeByte(block + 4, static_cast<uint8_t>(number));
+    for (int i = 0; i < 5; i++) m_.writeByte(block + 7 + i, m_.readByte(iob + 10 + i));
+    const int protocol = lineOpenProtocol(iob);
+    uint8_t type = 0, roleBit = 0;
+    switch (protocol) {
+    case 0: type = 0x84; break;
+    case 1: type = 0x83; roleBit = (m_.readByte(block + 10) & 0x40) != 0 ? 0 : 0x80; break;
+    case 2: type = 0x83; break;
+    case 3: type = 0x84; break;
+    case 4: type = 0x88; roleBit = 0x80; break;
+    default: break;
+    }
+    m_.writeByte(block + 5, type);
+    m_.writeByte(block + 16, roleBit);
+    uint8_t node = 0x08;
+    switch (m_.readHalf(iob + 19)) {
+    case 0xB3: node = 0x80; break;
+    case 0xB5: node = 0x40; break;
+    case 0xBD: node = 0x20; break;
+    case 0xDB: node = 0x10; break;
+    case 0xF7: node = 0x02; break;
+    case 0xD9: node = 0x01; break;
+    default: break;
+    }
+    m_.writeByte(block + 15, node);
+    if (trace_.on(monitor::TraceCommData)) {
+        std::vector<uint8_t> bytes;
+        for (int i = 0; i < kCarwBlockBytes; i++) bytes.push_back(m_.readByte(block + i));
+        trace_.commData("SVC 44 iob={:06X}: #CARW parameter block {:06X} (protocol {}): {}", iob, block, protocol,
+                        hex(bytes));
+    }
+    return block;
+}
+
+bool CommLines::sspCallReturned(uint64_t token)
+{
+    if ((token >> 8) != kCarwTokenTag) return false;
+    Line* l = line(static_cast<int>(token & 0xFF));
+    if (l == nullptr || l->carwLineOpen == 0 || l->carwReturned) return false;
+    // NuCallSSP schedules NuCarw; whenDone runs on the line's side, at the
+    // next service.
+    l->carwReturned = true;
+    rung_->store(true);
+    return true;
+}
+
+// NuCarw::whenDone (c16c76fc..c16c7760) and carwComplete (c183ce50): the
+// block's +3 bit 10 is success; otherwise PL+8 is 22 for bit 01, else 11
+// for bit 02, else 10, and the PL completes with code 0.  On success a PL
+// asking for $MALAM (PL+13 bit 40, NuRmalam) is refused here, as this
+// machine does not run it; any other is carried out.
+bool CommLines::finishCarw(Line& l)
+{
+    const int iob = l.carwLineOpen;
+    const int block = l.carwBlock;
+    const uint8_t outcome = m_.readByte(block + kOffCarwResult);
+    const int descriptor = m_.readAddr24(block + kOffCarwDescriptor);
+    l.carwLineOpen = 0;
+    l.carwBlock = 0;
+    l.carwReturned = false;
+    if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);   // ~NuCarw c16c7934
+
+    uint8_t result = 0x00;
+    std::string why;
+    if ((outcome & 0x10) == 0) {
+        result = (outcome & 0x01) != 0 ? 0x22 : (outcome & 0x02) != 0 ? 0x11 : 0x10;
+        why = fmt::format("#CARW failed, +3={:02X} (carwComplete c183cf5c)", outcome);
+    } else if ((m_.readByte(iob + 13) & 0x40) != 0) {
+        result = 0x10;
+        why = "PL+13 bit 40 asks for the $MALAM path (NuRmalam), which this machine does not run";
+    } else {
+        why = openLine(l);
+    }
+    trace_.comm("SVC 44 iob={:06X}: #CARW returned +3={:02X}, line descriptor {:06X}", iob, outcome, descriptor);
+    m_.writeByte(iob + kOffLineOpenResult, result);
+    IoBlock::complete(m_, iob, 0);
+    trace_.comm("SVC 44 iob={:06X} complete: PL+8={:02X}, code 0 - {}", iob, result, why);
+    if (!host_.completeRetained || !host_.completeRetained(iob)) {
+        trace_.comm("SVC 44 iob={:06X}: the requester's ACE could not be posted", iob);
+        return false;
+    }
+    return true;
+}
+
+// NuS36dlcLineAllocateSDLC: the port is allocated.  A link connects now,
+// as a modem comes ready, and stays up until the line is detached; calls
+// (XID, contact) wait for the guest's enable.
+std::string CommLines::openLine(Line& l)
+{
+    l.open = true;
+    const std::string attached = l.backend ? "carried by " + l.backend->name() : std::string("nothing connected");
+    announce(l, "attached", fmt::format("SDLC line opened by the system (2609 CMN{:02d}), {}", l.number, attached));
+    if (l.backend) {
+        l.linkReady = false;
+        l.partnerReady = false;
+        l.backend->enable();
+    }
+    return fmt::format("line {} open (NuS36dlcLineAllocateSDLC, RtsLomgd); {}", l.number, attached);
+}
+
+std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix)
+{
+    std::vector<uint8_t> data;
+    // c183da04: the prefix carried inside the block at +65 goes first.
+    if (withPrefix) {
+        const int prefix = m_.readByte(iob + kOffPrefixLength);
+        for (int i = 0; i < prefix; i++) data.push_back(m_.readByte(iob + kOffPrefix + i));
+    }
+    const int field = m_.readAddr24(iob + kOffBuffer);
+    const int length = m_.readHalf(iob + kOffBufferLength);
+    int real = 0;
+    if (field != 0 && length > 0) {
+        if (!resolve(field, real)) {
+            trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} byte(s) not sent", iob, field, length);
+            return data;
+        }
+        for (int i = 0; i < length; i++) data.push_back(m_.readByte(real + i));
+    }
+    return data;
+}
+
+void CommLines::retain(Line& l, int iob, uint8_t op, long long deadline, bool forever)
+{
+    removePending(l, iob);
+    l.pending.push_back(Pending{iob, op, deadline, forever});
+}
+
+CommLines::Pending* CommLines::findPending(Line& l, uint8_t op)
+{
+    for (Pending& p : l.pending)
+        if (p.op == op && !p.waitsForever) return &p;
+    return nullptr;
+}
+
+void CommLines::removePending(Line& l, int iob)
+{
+    l.pending.erase(std::remove_if(l.pending.begin(), l.pending.end(), [iob](const Pending& p) { return p.iob == iob; }),
+                    l.pending.end());
+}
+
+void CommLines::completeLater(Line& l, int iob, uint8_t status, const std::string& why)
+{
+    removePending(l, iob);
+    m_.writeByte(iob + kOffStatus, status);
+    if (status == kPermanentError) m_.writeByte(iob + kOffException, 0xFF);
+    // NuS36dlcReturnCB c17693e0: code 1 when IOB+18 is set, else 0.
+    const int code = m_.readByte(iob + kOffException) != 0 ? 1 : 0;
+    IoBlock::complete(m_, iob, code);
+    trace_.comm("SVC 44 iob={:06X} complete (line {}): status +39={:02X} ({}), code {} - {}", iob, l.number, status,
+                statusName(status), code, why);
+    if (!host_.completeRetained || !host_.completeRetained(iob))
+        trace_.comm("SVC 44 iob={:06X}: the requester's ACE could not be posted", iob);
+}
+
+CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int, int&)>& resolve)
+{
+    const uint8_t op = m_.readByte(iob + kOffOperation);
+    const int number = m_.readByte(iob + kOffLine);
+    const uint8_t type = m_.readByte(iob + kOffLineType);
+    Line* l = line(number);
+
+    if (op == kOpReturnRead) {
+        // nusvc c18e4338 frees this request's ACE: it never completes.
+        if (l != nullptr) returnRead(*l, iob);
+        else trace_.comm("SVC 44 iob={:06X}: read block returned on line {}, which this machine does not have", iob,
+                         number);
+        return Outcome::NoCompletion;
+    }
+    if (l == nullptr || !l->open) {
+        // scheduleRequest c183d3a4..c183d3d8.
+        if (op == kOpTerminateDetach)
+            return complete(iob, kGood, 0, "detach of a line that is not open (c183d3d8)");
+        return complete(iob, kLineNotAvailable, 0,
+                        l == nullptr ? "no such line (c183d3c4)" : "the line is not open (c183d3c4)");
+    }
+    // ConvertIOBProtocolByte c183c860 and the compatibility test of
+    // scheduleRequest c183d71c: an SDLC line takes types 2 and 3.
+    if (type != 2 && type != 3)
+        return complete(iob, kLineNotAvailable, 0,
+                        fmt::format("line type {:02X} is not SDLC: protocol mismatch (c183d770)", type));
+    const bool primary = type == 3;
+
+    switch (op) {
+    case kOpEnable: {
+        // SLL/PLL enableIOB: the read blocks are built on the first enable
+        // (c183daf0..c183df24), then the line task activates the line and,
+        // for a secondary, asks the IOP to activate the station
+        // (InactiveSLSEnableLineFsm: SnhActs).  The enable is good
+        // (SlRtsEnabGd) as soon as the line is up: the cable and modem are.
+        if (!l->enabled) {
+            l->owner = m_.readHalf(iob + kOffTask);
+            l->stationAddress = m_.readByte(iob + kOffStation);
+            l->primary = primary;
+            l->templateBytes = {m_.readByte(iob + 7),  m_.readByte(iob + 25), m_.readByte(iob + 26),
+                                m_.readByte(iob + 27), m_.readByte(iob + 28), m_.readByte(iob + 29)};
+            if (l->pool.empty()) buildPool(*l, iob);
+            l->enabled = true;
+            l->station = Station::AwaitingContact;
+        }
+        return complete(iob, kGood, 0,
+                        fmt::format("line {} enabled as {} station {:02X}, read blocks posted to task {:04X}; {}", number,
+                                    primary ? "primary" : "secondary", l->stationAddress, l->owner,
+                                    l->backend ? "carried by " + l->backend->name()
+                                               : std::string("nothing connected: no remote station will answer")));
+    }
+    case kOpTerminate:
+    case kOpTerminateDetach:
+        terminate(*l, op == kOpTerminateDetach);
+        return complete(iob, kGood, 0, op == kOpTerminate ? "line terminated (RtsTermgd)"
+                                                          : "line terminated and detached (RtsTdetgd)");
+    case kOpWrite: {
+        if (!l->enabled) return complete(iob, kRejected, 0, "write on a line that is not enabled (RtsRi)");
+        if (l->station != Station::Contacted)
+            return complete(iob, kLineNotAvailable, 0,
+                            "write before the station is contacted (ActivateStationPending*WriteIOBData: RtsIs)");
+        if (m_.readByte(iob + kOffStation) != l->stationAddress || m_.readHalf(iob + kOffTask) != l->owner)
+            return complete(iob, kRejected, 0, "no station for {+44, +12} (RtsRi)");
+        std::vector<uint8_t> piu = outboundData(iob, resolve, true);
+        trace_.commData("SVC 44 iob={:06X} PIU out, {} byte(s): {}", iob, piu.size(), hex(piu));
+        const CommLinkSend sent = l->backend ? l->backend->sendPiu(piu) : CommLinkSend::NoCircuit;
+        switch (sent) {
+        case CommLinkSend::Accepted:
+            return complete(iob, kGood, 0, fmt::format("PIU of {} byte(s) sent (RtsWiobgd)", piu.size()));
+        case CommLinkSend::Busy:
+            l->writeBlocked = true;
+            retain(*l, iob, op, -1);
+            trace_.comm("SVC 44 iob={:06X}: the link's send queue is full; the write waits for room", iob);
+            return Outcome::Retained;
+        case CommLinkSend::Invalid:
+            return complete(iob, kRejected, 0, "PIU empty or larger than the link carries (RtsWiobri)");
+        case CommLinkSend::NoCircuit:
+            stationLost(*l, "the circuit is gone");
+            return complete(iob, kLineNotAvailable, 0, "no circuit to the partner (RtsIs)");
+        }
+        return complete(iob, kRejected, 0, "write refused");
+    }
+    case kOpDisconnect:
+        if (l->station != Station::Contacted)
+            return complete(iob, kLineNotAvailable, 0,
+                            "disconnect before the station is contacted (ActivateStationPending*DisconnectIOB: RtsIs)");
+        if (l->backend) l->backend->disconnect();
+        l->station = l->primary ? Station::Open : Station::AwaitingContact;
+        l->partnerReady = false;
+        return complete(iob, kGood, 0, "station disconnected (CrtsDiscgd)");
+    case kOpChangeXid:
+        if (primary) break;   // PLL ignores 0A
+        l->localXid = outboundData(iob, resolve, false);
+        trace_.commData("SVC 44 iob={:06X} local XID, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
+        return complete(iob, kGood, 0, fmt::format("station XID set, {} byte(s) (SLL changeXid)", l->localXid.size()));
+    case kOpOpenStation:
+        if (!primary) break;   // SLL ignores 07
+        if (!l->enabled) return complete(iob, kRejected, 0, "open station on a line that is not enabled (RtsOstaRi)");
+        if (l->station == Station::Open || l->station == Station::Contacted)
+            return complete(iob, kStationInUse, 0, "station already open (RtsOstaSAIU)");
+        l->station = Station::Open;
+        l->stationAddress = m_.readByte(iob + kOffStation);
+        return complete(iob, kGood, 0, fmt::format("station {:02X} opened (RtsOstaGd)", l->stationAddress));
+    case kOpXid:
+    case kOpSnrm:
+    case kOpTest: {
+        if (!primary) break;   // SLL ignores 04/05/06
+        if (!l->enabled) return complete(iob, kRejected, 0, "request on a line that is not enabled (RtsRi)");
+        const long long deadline = now() + kNoResponseNs;
+        if (op == kOpXid) {
+            // WaitingForInitialXidPLSSendXidIOB: CpySxid, SnhActs, PndXid.
+            // The block completes with the activate-station response:
+            // RtsXid (10) on an answer, RtsXidcc(21) when none came
+            // (PrcActsrbd c1765fbc).
+            l->localXid = outboundData(iob, resolve, false);
+            trace_.commData("SVC 44 iob={:06X} XID out, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
+            if (l->backend) l->backend->sendXid(l->localXid, false, true);
+        } else if (op == kOpSnrm) {
+            // WaitingForSendSnrmPLSSendSnrmIOB: PndSnrm, SnhDse.  No UA:
+            // DataStatePendingPLSStationInop -> RtsSnrm(21).
+            if (l->backend) l->backend->contact();
+            if (l->partnerReady) {
+                l->station = Station::Contacted;
+                return complete(iob, kGood, 0, "SNRM answered: the partner's link is ready (station contacted)");
+            }
+        } else {
+            // NuS36dlcSTWaitingForSendTestSendTestIob: PndTestIOB, SnhTest.
+            // A failed TEST response is RtsTestMsg(21) (c1759684).
+            std::vector<uint8_t> info = outboundData(iob, resolve, false);
+            trace_.commData("SVC 44 iob={:06X} TEST out, {} byte(s): {}", iob, info.size(), hex(info));
+            if (l->backend) l->backend->sendTest(info, false, true);
+        }
+        retain(*l, iob, op, deadline);
+        trace_.comm("SVC 44 iob={:06X}: {} sent; the IOP retries {} time(s) at {} ms before reporting no response", iob,
+                    opName(op), kRetries, kReplyTimerNs / 1000000);
+        return Outcome::Retained;
+    }
+    default:
+        break;
+    }
+    // PLL c32e6d70 / SLL c17221f8: an operation the line task does not take
+    // is dropped without a completion.  The requester waits for ever.
+    retain(*l, iob, op, -1, true);
+    trace_.comm("SVC 44 iob={:06X}: operation {:02X} ({}) is not taken by the {} line task and is never completed "
+                "(PLL c32e6d70, SLL c17221f8)",
+                iob, op, opName(op), primary ? "primary" : "secondary");
+    return Outcome::Retained;
+}
+
+bool CommLines::isRetained(int iob) const
+{
+    for (const auto& [number, l] : lines_) {
+        if (l->carwLineOpen == iob) return true;
+        for (const Pending& p : l->pending)
+            if (p.iob == iob) return true;
+    }
+    return false;
+}
+
+bool CommLines::cancel(int iob)
+{
+    for (auto& [number, l] : lines_) {
+        // The PL's requester ended while #CARW runs: SLIC still finishes
+        // the open, and only the completion goes nowhere.
+        if (l->carwLineOpen == iob) {
+            trace_.comm("SVC 44 iob={:06X}: requester ended while #CARW runs for line {}", iob, number);
+            return false;
+        }
+    }
+    for (auto& [number, l] : lines_)
+        for (const Pending& p : l->pending)
+            if (p.iob == iob) {
+                removePending(*l, iob);
+                trace_.comm("SVC 44 iob={:06X}: requester ended; the retained request is dropped", iob);
+                return true;
+            }
+    return false;
+}
+
+// ---- read blocks ------------------------------------------------------------
+
+bool CommLines::buildPool(Line& l, int enableIob)
+{
+    if (!host_.assignSystemStorage) {
+        trace_.comm("line {}: no system storage service; no read blocks built", l.number);
+        return false;
+    }
+    // c183daf4: line type 12 gets 24 data buffers of 2048, others 12 of
+    // 512; then 4 XID buffers of 256, 4 with no buffer and 6 TEST buffers of
+    // the data size (count + 14 in all).
+    const bool large = m_.readByte(enableIob + 7) == 12;
+    const int count = large ? 24 : 12;
+    const int size = large ? 2048 : 512;
+    struct Kind { uint8_t cls; int n; int bytes; };
+    const Kind kinds[] = {{kData, count, size}, {kXidBuffer, 4, 256}, {kNoBuffer, 4, 0}, {kTestBuffer, 6, size}};
+    int built = 0, bytes = 0;
+    for (const Kind& k : kinds)
+        for (int i = 0; i < k.n; i++) {
+            const int total = kReadBlockHeader + k.bytes;
+            const int at = host_.assignSystemStorage(total);
+            if (at == 0) {
+                trace_.comm("line {}: system storage has no room for a {}-byte read block; {} built", l.number, total,
+                            built);
+                return false;
+            }
+            // buildReadIob (vtbl+0xC0) c183d120: the block's own header,
+            // the enable block's +7, +25..29, +42 and +44, op 01, the class.
+            for (int b = 0; b < total; b++) m_.writeByte(at + b, 0);
+            m_.writeHalf(at, kEyeRequest);
+            m_.writeByte(at + 7, m_.readByte(enableIob + 7));
+            for (int b = 25; b <= 29; b++) m_.writeByte(at + b, m_.readByte(enableIob + b));
+            m_.writeAddr24(at + kOffBuffer, at + kOffPrefix);
+            m_.writeHalf(at + kOffBufferLength, static_cast<uint16_t>(k.bytes));
+            m_.writeByte(at + kOffOperation, kOpReturnRead);
+            m_.writeByte(at + kOffStatus, k.cls);
+            m_.writeByte(at + kOffLine, static_cast<uint8_t>(l.number));
+            m_.writeHalf(at + kOffTask, m_.readHalf(enableIob + kOffTask));
+            m_.writeByte(at + 49, 0x40);
+            if (k.cls == kTestBuffer) m_.writeByte(at + 64, 0x80);
+            l.pool.push_back(ReadBlock{at, k.bytes, k.cls, false});
+            built++;
+            bytes += total;
+        }
+    trace_.comm("line {}: {} read blocks built in system storage, {} bytes ({} data x {}, 4 XID x 256, 4 status, 6 "
+                "TEST; c183daf0)",
+                l.number, built, bytes, count, size);
+    return true;
+}
+
+void CommLines::freePool(Line& l)
+{
+    std::vector<ReadBlock> kept;
+    for (const ReadBlock& r : l.pool) {
+        if (r.held) {
+            kept.push_back(r);   // the guest has it; freed when it is returned
+            continue;
+        }
+        if (host_.freeSystemStorage) host_.freeSystemStorage(r.iob, kReadBlockHeader + r.bufferBytes);
+    }
+    l.pool = kept;
+}
+
+void CommLines::returnRead(Line& l, int iob)
+{
+    for (auto it = l.pool.begin(); it != l.pool.end(); ++it) {
+        if (it->iob != iob) continue;
+        it->held = false;
+        if (!l.open) {
+            // c183e330: with the line closed the block and its buffer go.
+            if (host_.freeSystemStorage) host_.freeSystemStorage(iob, kReadBlockHeader + it->bufferBytes);
+            l.pool.erase(it);
+            trace_.comm("SVC 44 iob={:06X}: read block returned on closed line {}; freed (c183e330)", iob, l.number);
+            return;
+        }
+        trace_.comm("SVC 44 iob={:06X}: read block returned to line {}'s pool", iob, l.number);
+        deliverInbound(l);
+        return;
+    }
+    trace_.comm("SVC 44 iob={:06X}: returned as a read block, but line {} did not build it", iob, l.number);
+}
+
+void CommLines::queueInbound(Line& l, uint8_t cls, uint8_t status, std::vector<uint8_t> data, uint8_t exception)
+{
+    l.inbound.push_back(Inbound{cls, status, exception, std::move(data)});
+}
+
+bool CommLines::deliverInbound(Line& l)
+{
+    bool posted = false;
+    while (!l.inbound.empty()) {
+        Inbound& in = l.inbound.front();
+        ReadBlock* block = nullptr;
+        for (ReadBlock& r : l.pool)
+            if (!r.held && r.cls == in.cls) {
+                block = &r;
+                break;
+            }
+        if (block == nullptr) {
+            trace_.comm("line {}: no free class-{} read block; {} inbound item(s) wait for the guest to return one",
+                        l.number, in.cls, l.inbound.size());
+            break;
+        }
+        const int at = block->iob;
+        const int length = std::min<int>(static_cast<int>(in.data.size()), block->bufferBytes);
+        if (static_cast<int>(in.data.size()) > block->bufferBytes)
+            trace_.comm("line {}: {} byte(s) inbound for a {}-byte buffer; truncated", l.number, in.data.size(),
+                        block->bufferBytes);
+        // SnsRiob c1761dc0 / SnsSnrm / SnsXidr: the fields a filled read
+        // block carries.
+        for (int i = 0; i < length; i++) m_.writeByte(at + kOffPrefix + i, in.data[static_cast<std::size_t>(i)]);
+        m_.writeByte(at + kOffStation, l.stationAddress);
+        m_.writeAddr24(at + kOffBuffer, in.cls == kNoBuffer ? 0 : at + kOffPrefix);
+        m_.writeHalf(at + kOffException, 0);
+        m_.writeByte(at + kOffException, in.exception);
+        m_.writeHalf(at + kOffReceived, static_cast<uint16_t>(length));
+        m_.writeByte(at + 37, 0);
+        m_.writeByte(at + kOffOperation, kOpReturnRead);
+        m_.writeByte(at + kOffStatus, in.status);
+        m_.writeByte(at + kOffLine, static_cast<uint8_t>(l.number));
+        m_.writeHalf(at + kOffTask, static_cast<uint16_t>(l.owner));
+        block->held = true;
+        trace_.comm("line {}: read block {:06X} -> task {:04X}: status +39={:02X} ({}), {} byte(s) (nupostic c18b54c0, "
+                    "event 0800, flags 68)",
+                    l.number, at, l.owner, in.status, statusName(in.status), length);
+        if (length > 0) {
+            std::vector<uint8_t> shown(in.data.begin(), in.data.begin() + length);
+            trace_.commData("line {}: read block {:06X} data: {}", l.number, at, hex(shown));
+        }
+        const bool ok = host_.postToTask && host_.postToTask(l.owner, at);
+        if (!ok) {
+            // nupostic finds no task with the id: nuerr(105) on the machine.
+            block->held = false;
+            trace_.comm("line {}: no task {:04X} to post read block {:06X} to (nupostic: nuerr 105); the item is "
+                        "dropped",
+                        l.number, l.owner, at);
+        }
+        posted = posted || ok;
+        l.inbound.pop_front();
+    }
+    return posted;
+}
+
+// ---- line and station events -----------------------------------------------
+
+void CommLines::terminate(Line& l, bool detach)
+{
+    // Pending requests end with the line (LnRtsTermabt / SNARtsTermabt).
+    std::vector<Pending> pending = l.pending;
+    for (const Pending& p : pending)
+        if (!p.waitsForever) completeLater(l, p.iob, kAbnormalTermination, "the line was terminated");
+    if (l.backend) {
+        // A call in progress ends with the line; the link itself goes with
+        // the detach.
+        if (detach) l.backend->terminate();
+        else if (l.station == Station::Contacted) l.backend->disconnect();
+    }
+    l.enabled = false;
+    if (detach) l.linkReady = false;
+    l.partnerReady = false;
+    l.writeBlocked = false;
+    l.station = Station::Inactive;
+    l.inbound.clear();
+    if (detach) {
+        l.open = false;
+        freePool(l);
+    }
+}
+
+void CommLines::stationLost(Line& l, const std::string& why)
+{
+    if (l.station != Station::Contacted) return;
+    // A contacted station whose partner is gone is an inop station:
+    // DataStateSLSStationInop -> NotlInops -> SnsPhe (81, +18 = FF) on a
+    // secondary, and the pending writes get RtsPwiob(81);
+    // DataStatePLSStationInop -> SnsRiobto (21) on a primary.
+    l.station = l.primary ? Station::Open : Station::AwaitingContact;
+    l.partnerReady = false;
+    trace_.comm("line {}: station {:02X} inoperative: {}", l.number, l.stationAddress, why);
+    if (l.primary) {
+        queueInbound(l, kNoBuffer, kTimeout, {});
+    } else {
+        std::vector<Pending> pending = l.pending;
+        for (const Pending& p : pending)
+            if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "station inoperative (RtsPwiob)");
+        queueInbound(l, kNoBuffer, kPermanentError, {}, 0xFF);
+    }
+}
+
+void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
+{
+    trace_.snusnu("line{}: event {}{}{} {} byte(s){}", l.number, commLinkEventName(e.kind),
+                  e.response ? " response" : "", e.pollFinal ? " P/F" : "", e.data.size(),
+                  e.detail.empty() ? std::string() : " - " + e.detail);
+    if (!e.data.empty())
+        trace_.commData("line {}: {} data: {}", l.number, commLinkEventName(e.kind), hex(e.data));
+    switch (e.kind) {
+    case CommLinkEventKind::LineReady:
+        l.linkReady = true;
+        announce(l, "up", "link up (" + l.backend->name() + ")");
+        return;
+    case CommLinkEventKind::LineUnusable:
+        l.linkReady = false;
+        announce(l, "down:" + e.detail, "link down: " + e.detail + "; reconnecting");
+        stationLost(l, "the link to the concentrator is down");
+        return;
+    case CommLinkEventKind::PermanentError:
+        l.linkReady = false;
+        announce(l, "refused:" + e.detail, "link refused: " + e.detail);
+        stationLost(l, "the concentrator refused the link");
+        return;
+    case CommLinkEventKind::CircuitUp:
+        announce(l, "circuit", "call connected" + (e.detail.empty() ? std::string() : " to " + e.detail));
+        return;
+    case CommLinkEventKind::Timeout:
+        // An unanswered command: the IOP keeps retrying until its timer.
+        return;
+    case CommLinkEventKind::Writable: {
+        l.writeBlocked = false;
+        std::vector<Pending> pending = l.pending;
+        for (const Pending& p : pending) {
+            if (p.op != kOpWrite) continue;
+            // Re-send the held write.
+            std::vector<uint8_t> piu;
+            const int prefix = m_.readByte(p.iob + kOffPrefixLength);
+            for (int i = 0; i < prefix; i++) piu.push_back(m_.readByte(p.iob + kOffPrefix + i));
+            int real = 0;
+            const int field = m_.readAddr24(p.iob + kOffBuffer);
+            const int length = m_.readHalf(p.iob + kOffBufferLength);
+            if (field != 0 && m_.resolveGuest24(field, false, real))
+                for (int i = 0; i < length; i++) piu.push_back(m_.readByte(real + i));
+            const CommLinkSend sent = l.backend->sendPiu(piu);
+            if (sent == CommLinkSend::Busy) {
+                l.writeBlocked = true;
+                break;
+            }
+            completeLater(l, p.iob, sent == CommLinkSend::Accepted ? kGood : kLineNotAvailable,
+                          fmt::format("held PIU of {} byte(s): {}", piu.size(), commLinkSendName(sent)));
+            posted = true;
+        }
+        return;
+    }
+    default:
+        break;
+    }
+    if (!l.enabled) return;
+    switch (e.kind) {
+    case CommLinkEventKind::XidReceived:
+        if (l.primary) {
+            // PrcActsrgd: RtsXid (10) on the pending XID, SnsXidr posts it.
+            if (Pending* p = findPending(l, kOpXid)) {
+                completeLater(l, p->iob, kGood, "XID answered (RtsXid)");
+                posted = true;
+            }
+            queueInbound(l, kXidBuffer, kXidNull, e.data);
+        } else {
+            // The IOP answers a primary's XID with the station's own
+            // (ActivateStationPendingSLSActivateStationRspGood: CpyRxid,
+            // SnsXidr, which reports 18 on a type-2 line).
+            if (!e.response) l.backend->sendXid(l.localXid, true, e.pollFinal);
+            queueInbound(l, kXidBuffer, kXidFormat, e.data);
+        }
+        break;
+    case CommLinkEventKind::TestReceived:
+        if (!e.response) {
+            // The IOP answers a TEST command itself.
+            l.backend->sendTest(e.data, true, e.pollFinal);
+            return;
+        }
+        if (Pending* p = findPending(l, kOpTest)) {
+            // NuS36dlcSTTestPendingTestResponse: RtsTestMsg(10), SnsTestRsp.
+            completeLater(l, p->iob, kGood, "TEST answered (RtsTestMsg)");
+            posted = true;
+            queueInbound(l, kTestBuffer, kTestResponse, e.data);
+        }
+        break;
+    case CommLinkEventKind::ContactReceived:
+        l.partnerReady = true;
+        if (l.primary) {
+            if (Pending* p = findPending(l, kOpSnrm)) {
+                l.station = Station::Contacted;
+                completeLater(l, p->iob, kGood, "SNRM answered: the partner's link is ready (data state)");
+                posted = true;
+            }
+        } else if (l.station == Station::AwaitingContact) {
+            // ActivateStationRspGood -> SnsSnrm (16); the IOP answers UA.
+            l.backend->contact();
+            l.station = Station::Contacted;
+            queueInbound(l, kNoBuffer, kSnrmReceived, {});
+        }
+        break;
+    case CommLinkEventKind::PiuReceived:
+        if (l.station == Station::Contacted) queueInbound(l, kData, kGood, e.data);
+        else trace_.comm("line {}: PIU from the partner before contact; discarded", l.number);
+        break;
+    case CommLinkEventKind::Disconnected:
+        if (l.station == Station::Contacted) {
+            // SnsDisc (15) on a secondary, SnsRdiscr (14) on a primary.
+            l.station = l.primary ? Station::Open : Station::AwaitingContact;
+            l.partnerReady = false;
+            queueInbound(l, kNoBuffer, l.primary ? kRequestDisconnect : kDisc, {});
+        }
+        l.partnerReady = false;
+        announce(l, "ended", "call ended" + (e.detail.empty() ? std::string() : ": " + e.detail));
+        break;
+    default:
+        break;
+    }
+}
+
+bool CommLines::expireTimers(Line& l)
+{
+    const long long t = now();
+    bool posted = false;
+    std::vector<Pending> pending = l.pending;
+    for (const Pending& p : pending) {
+        if (p.waitsForever || p.deadline < 0 || p.deadline > t) continue;
+        const char* why = p.op == kOpXid    ? "no XID response after the IOP's retries (PrcActsrbd -> RtsXidcc)"
+                          : p.op == kOpSnrm ? "no UA after the IOP's retries (DataStatePendingPLSStationInop -> RtsSnrm)"
+                                            : "no TEST response after the IOP's retries (RtsTestMsg)";
+        completeLater(l, p.iob, kTimeout, why);
+        posted = true;
+    }
+    return posted;
+}
+
+bool CommLines::service()
+{
+    rung_->store(false);
+    bool posted = false;
+    for (auto& [number, lp] : lines_) {
+        Line& l = *lp;
+        if (l.backend) {
+            for (;;) {
+                // Hold the partner's PIUs off while no data block is free
+                // for them.
+                int freeData = 0, queuedData = 0;
+                for (const ReadBlock& r : l.pool)
+                    if (!r.held && r.cls == kData) freeData++;
+                for (const Inbound& in : l.inbound)
+                    if (in.cls == kData) queuedData++;
+                CommLinkEvent e;
+                if (!l.backend->pollEvent(e, freeData > queuedData)) break;
+                takeEvent(l, e, posted);
+            }
+        }
+        if (l.carwReturned) posted = finishCarw(l) || posted;
+        posted = expireTimers(l) || posted;
+        posted = deliverInbound(l) || posted;
+    }
+    return posted;
+}
+
+bool CommLines::workPending() const
+{
+    if (rung_->load()) return true;
+    const long long t = now();
+    for (const auto& [number, l] : lines_) {
+        if (l->carwReturned) return true;
+        for (const Pending& p : l->pending)
+            if (!p.waitsForever && p.deadline >= 0 && p.deadline <= t) return true;
+    }
+    return false;
+}
+
+int CommLines::millisecondsUntilNextTimer() const
+{
+    long long next = -1;
+    for (const auto& [number, l] : lines_)
+        for (const Pending& p : l->pending)
+            if (!p.waitsForever && p.deadline >= 0 && (next < 0 || p.deadline < next)) next = p.deadline;
+    if (next < 0) return -1;
+    const long long t = now();
+    if (next <= t) return 0;
+    return static_cast<int>(std::min<long long>((next - t + 999999) / 1000000, 1LL << 30));
+}
+
+std::string CommLines::describe() const
+{
+    std::string s;
+    if (lines_.empty()) return "communications: no lines\n";
+    for (const auto& [number, l] : lines_) {
+        const char* station = l->station == Station::Inactive          ? "inactive"
+                              : l->station == Station::AwaitingContact ? (l->primary ? "not opened" : "awaiting contact")
+                              : l->station == Station::Open            ? "open, not contacted"
+                                                                       : "contacted";
+        int held = 0;
+        for (const ReadBlock& r : l->pool) held += r.held ? 1 : 0;
+        s += fmt::format("line{}: {}, {}, {} station {:02X} {}, owner task {:04X}, {} read block(s) ({} with the "
+                         "guest), {} request(s) pending, {} inbound queued\n",
+                         number, l->open ? "open" : "not open", l->enabled ? "enabled" : "not enabled",
+                         l->primary ? "primary" : "secondary", l->stationAddress, station, l->owner, l->pool.size(),
+                         held, l->pending.size(), l->inbound.size());
+        if (l->carwLineOpen != 0)
+            s += fmt::format("  opening: #CARW {} (PL {:06X}, parameter block {:06X})\n",
+                             l->carwReturned ? "returned" : "running", l->carwLineOpen, l->carwBlock);
+        if (l->backend) {
+            const CommLinkStatus st = l->backend->status();
+            s += fmt::format("  {}: {}{}{}; PIUs out {} in {}, bytes out {} in {}\n", l->backend->name(), st.state,
+                             st.localCp.empty() ? std::string() : ", CP " + st.localCp,
+                             st.partner.empty() ? std::string() : ", partner " + st.partner, st.piusSent,
+                             st.piusReceived, st.bytesSent, st.bytesReceived);
+        } else {
+            s += "  nothing connected\n";
+        }
+    }
+    return s;
+}
+
+// ---- snapshots ---------------------------------------------------------------
+
+std::vector<int> CommLines::capture() const
+{
+    std::vector<int> v;
+    const long long t = now();
+    v.push_back(static_cast<int>(lines_.size()));
+    for (const auto& [number, l] : lines_) {
+        v.push_back(number);
+        v.push_back(l->open ? 1 : 0);
+        v.push_back(l->enabled ? 1 : 0);
+        v.push_back(l->primary ? 1 : 0);
+        v.push_back(static_cast<int>(l->station));
+        v.push_back(l->stationAddress);
+        v.push_back(l->owner);
+        v.push_back(l->carwLineOpen);
+        v.push_back(l->carwBlock);
+        v.push_back(l->carwReturned ? 1 : 0);
+        v.push_back(static_cast<int>(l->templateBytes.size()));
+        for (uint8_t b : l->templateBytes) v.push_back(b);
+        v.push_back(static_cast<int>(l->pool.size()));
+        for (const ReadBlock& r : l->pool) {
+            v.push_back(r.iob);
+            v.push_back(r.bufferBytes);
+            v.push_back(r.cls);
+            v.push_back(r.held ? 1 : 0);
+        }
+        v.push_back(static_cast<int>(l->localXid.size()));
+        for (uint8_t b : l->localXid) v.push_back(b);
+        v.push_back(static_cast<int>(l->pending.size()));
+        for (const Pending& p : l->pending) {
+            v.push_back(p.iob);
+            v.push_back(p.op);
+            v.push_back(p.deadline < 0 ? -1 : static_cast<int>(std::max<long long>(0, (p.deadline - t) / 1000000)));
+            v.push_back(p.waitsForever ? 1 : 0);
+        }
+        v.push_back(static_cast<int>(l->inbound.size()));
+        for (const Inbound& in : l->inbound) {
+            v.push_back(in.cls);
+            v.push_back(in.status);
+            v.push_back(in.exception);
+            v.push_back(static_cast<int>(in.data.size()));
+            for (uint8_t b : in.data) v.push_back(b);
+        }
+    }
+    return v;
+}
+
+bool CommLines::restore(const std::vector<int>& v, std::string& failure)
+{
+    std::size_t at = 0;
+    auto next = [&](int lo, int hi, int& out) {
+        if (at >= v.size() || v[at] < lo || v[at] > hi) return false;
+        out = v[at++];
+        return true;
+    };
+    auto bytes = [&](std::vector<uint8_t>& out, int max) {
+        int n = 0;
+        if (!next(0, max, n)) return false;
+        out.clear();
+        for (int i = 0; i < n; i++) {
+            int b = 0;
+            if (!next(0, 255, b)) return false;
+            out.push_back(static_cast<uint8_t>(b));
+        }
+        return true;
+    };
+    failure = "malformed communications line state";
+    if (v.empty()) {
+        // A snapshot of a machine whose lines were never used.
+        for (auto& [number, l] : lines_) terminate(*l, true);
+        failure.clear();
+        return true;
+    }
+    int count = 0;
+    if (!next(0, 64, count)) return false;
+    const long long t = now();
+    for (int i = 0; i < count; i++) {
+        int number = 0, open = 0, enabled = 0, primary = 0, station = 0, address = 0, owner = 0, n = 0;
+        int carwLineOpen = 0, carwBlock = 0, carwReturned = 0;
+        if (!next(1, 15, number) || !next(0, 1, open) || !next(0, 1, enabled) || !next(0, 1, primary) ||
+            !next(0, 3, station) || !next(0, 255, address) || !next(0, 0xFFFF, owner) ||
+            !next(0, m_.backingBytes() - 1, carwLineOpen) || !next(0, m_.backingBytes() - 1, carwBlock) ||
+            !next(0, 1, carwReturned))
+            return false;
+        Line* l = line(number);
+        if (l == nullptr) {
+            failure = fmt::format("the snapshot has communications line {}, which this machine does not", number);
+            return false;
+        }
+        l->open = open != 0;
+        l->enabled = enabled != 0;
+        l->primary = primary != 0;
+        l->station = static_cast<Station>(station);
+        l->stationAddress = static_cast<uint8_t>(address);
+        l->owner = owner;
+        l->carwLineOpen = carwLineOpen;
+        l->carwBlock = carwBlock;
+        l->carwReturned = carwReturned != 0;
+        if (!bytes(l->templateBytes, 64)) return false;
+        if (!next(0, 4096, n)) return false;
+        l->pool.clear();
+        for (int k = 0; k < n; k++) {
+            ReadBlock r;
+            int cls = 0, held = 0;
+            if (!next(1, m_.backingBytes() - 1, r.iob) || !next(0, 65536, r.bufferBytes) || !next(1, 4, cls) ||
+                !next(0, 1, held))
+                return false;
+            r.cls = static_cast<uint8_t>(cls);
+            r.held = held != 0;
+            l->pool.push_back(r);
+        }
+        if (!bytes(l->localXid, 65536)) return false;
+        if (!next(0, 4096, n)) return false;
+        l->pending.clear();
+        for (int k = 0; k < n; k++) {
+            Pending p;
+            int op = 0, ms = 0, forever = 0;
+            if (!next(1, m_.backingBytes() - 1, p.iob) || !next(0, 255, op) || !next(-1, 1 << 30, ms) ||
+                !next(0, 1, forever))
+                return false;
+            p.op = static_cast<uint8_t>(op);
+            p.deadline = ms < 0 ? -1 : t + static_cast<long long>(ms) * 1000000;
+            p.waitsForever = forever != 0;
+            l->pending.push_back(p);
+        }
+        if (!next(0, 4096, n)) return false;
+        l->inbound.clear();
+        for (int k = 0; k < n; k++) {
+            Inbound in;
+            int cls = 0, status = 0, exception = 0;
+            if (!next(1, 4, cls) || !next(0, 255, status) || !next(0, 255, exception) || !bytes(in.data, 65536))
+                return false;
+            in.cls = static_cast<uint8_t>(cls);
+            in.status = static_cast<uint8_t>(status);
+            in.exception = static_cast<uint8_t>(exception);
+            l->inbound.push_back(std::move(in));
+        }
+        // A link is host state: it starts afresh, and a call that was up
+        // when the snapshot was taken is not resumed.
+        if (l->backend && l->open) {
+            l->linkReady = false;
+            l->partnerReady = false;
+            l->backend->enable();
+            stationLost(*l, "restored from a snapshot; calls are not resumed");
+        }
+    }
+    if (at != v.size()) return false;
+    failure.clear();
+    return true;
+}
+
+}  // namespace sim36::devices

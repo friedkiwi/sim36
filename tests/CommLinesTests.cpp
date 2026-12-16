@@ -1,0 +1,674 @@
+// The SDLC line model behind SVC 44: the blocks it decodes, what a line with
+// nothing connected answers, and how a CommLinkBackend's events map to the
+// guest's completions and read blocks.
+#include <doctest/doctest.h>
+
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "Devices/CommLines.h"
+#include "Devices/FakeCommLink.h"
+#include "Machine/MachineState.h"
+#include "Monitor/Tracer.h"
+
+using namespace sim36;
+using devices::CommLines;
+using devices::CommLinkEvent;
+using devices::CommLinkEventKind;
+using devices::FakeCommLink;
+
+namespace {
+
+constexpr long long kSecond = 1000LL * 1000 * 1000;
+
+// Reads what the tracer wrote to a temporary file.
+struct TraceCapture {
+    std::FILE* file = std::tmpfile();
+    ~TraceCapture()
+    {
+        if (file != nullptr) std::fclose(file);
+    }
+    TraceCapture() = default;
+    TraceCapture(const TraceCapture&) = delete;
+    TraceCapture& operator=(const TraceCapture&) = delete;
+    std::string text() const
+    {
+        std::fflush(file);
+        std::rewind(file);
+        std::string s;
+        char buffer[4096];
+        std::size_t n;
+        while ((n = std::fread(buffer, 1, sizeof buffer, file)) > 0) s.append(buffer, n);
+        return s;
+    }
+};
+
+struct Rig {
+    machine::MachineState m{1024 * 1024};
+    monitor::Tracer trace;
+    TraceCapture capture;
+    CommLines lines{m, trace};
+    long long now = 0;
+    int nextStorage = 0x80000;
+    int stored = 0;
+    std::vector<std::pair<int, int>> posts;   // task id, read block
+    std::vector<int> completions;
+    std::vector<std::string> operatorLines;
+    std::vector<std::tuple<std::string, int, uint64_t>> sspCalls;   // program, parameter block, token
+    bool sspCallPosts = true;
+    FakeCommLink* link = nullptr;
+
+    explicit Rig(std::vector<int> numbers = {1})
+    {
+        trace.to(capture.file);
+        trace.flags = monitor::TraceComm | monitor::TraceCommData | monitor::TraceSnusnu;
+        lines.configure(numbers);
+        lines.setClock([this] { return now; });
+        devices::CommLineHost host;
+        host.assignSystemStorage = [this](int bytes) {
+            const int at = nextStorage;
+            nextStorage += (bytes + 15) & ~15;
+            stored += bytes;
+            return at;
+        };
+        host.freeSystemStorage = [this](int, int bytes) { stored -= bytes; };
+        host.postToTask = [this](int task, int iob) {
+            posts.emplace_back(task, iob);
+            return task == 0x00B5;
+        };
+        host.completeRetained = [this](int iob) {
+            completions.push_back(iob);
+            return true;
+        };
+        host.callSsp = [this](const std::string& program, int block, uint64_t token) {
+            sspCalls.emplace_back(program, block, token);
+            return sspCallPosts;
+        };
+        lines.setHost(std::move(host));
+        lines.setOperatorSink([this](const std::string& s) { operatorLines.push_back(s); });
+    }
+
+    FakeCommLink& attachFake(int line = 1)
+    {
+        auto fake = std::make_unique<FakeCommLink>("line1 fake");
+        link = fake.get();
+        lines.attachBackend(line, std::move(fake), nullptr);
+        return *link;
+    }
+
+    CommLines::Outcome issue(int iob)
+    {
+        return lines.request(iob, 0x01, "TEST IAR 0000", [](int field, int& real) {
+            real = field;
+            return true;
+        });
+    }
+
+    int lineOpen(int at, int line, uint8_t kind = 0x90)
+    {
+        for (int i = 0; i < 32; i++) m.writeByte(at + i, 0);
+        m.writeHalf(at, CommLines::kEyeLineOpen);
+        m.writeByte(at + 7, kind);
+        m.writeByte(at + 9, static_cast<uint8_t>(line));
+        m.writeByte(at + 12, 0xEC);
+        return at;
+    }
+
+    int request(int at, uint8_t op, uint8_t type = 2, int line = 1, uint8_t station = 0xC1, int buffer = 0,
+                int length = 0)
+    {
+        for (int i = 0; i < 80; i++) m.writeByte(at + i, 0);
+        m.writeHalf(at, CommLines::kEyeRequest);
+        m.writeByte(at + 7, type);
+        m.writeByte(at + 12, station);
+        m.writeAddr24(at + 13, buffer);
+        m.writeHalf(at + 16, static_cast<uint16_t>(length));
+        m.writeByte(at + 38, op);
+        m.writeByte(at + 42, static_cast<uint8_t>(line));
+        m.writeHalf(at + 44, 0x00B5);
+        return at;
+    }
+
+    // #CARW, the SSP module the last line open called, returns `result`
+    // in its parameter block's +3 (#CARW 139E sets 30 when it is done).
+    void carw(uint8_t result = 0x30)
+    {
+        REQUIRE_FALSE(sspCalls.empty());
+        m.writeByte(std::get<1>(sspCalls.back()) + CommLines::kOffCarwResult, result);
+        REQUIRE(lines.sspCallReturned(std::get<2>(sspCalls.back())));
+        CHECK(lines.workPending());
+        lines.service();
+    }
+
+    // A line open that #CARW lets through.
+    void open(int at = 0x4000, int line = 1)
+    {
+        REQUIRE(issue(lineOpen(at, line)) == CommLines::Outcome::Retained);
+        carw();
+        REQUIRE(m.readByte(at + 8) == 0x00);
+        REQUIRE(completions == std::vector<int>{at});
+        completions.clear();
+    }
+
+    // Open and enable line 1 as a secondary (type 2) or primary (type 3).
+    void enable(uint8_t type)
+    {
+        open();
+        REQUIRE(issue(request(0x4100, CommLines::kOpEnable, type)) == CommLines::Outcome::Completed);
+        REQUIRE(m.readByte(0x4100 + 39) == 0x10);
+    }
+
+    void service() { lines.service(); }
+
+    uint8_t status(int iob) { return m.readByte(iob + 39); }
+    uint8_t completion(int iob) { return m.readByte(iob + 6); }
+};
+
+}  // namespace
+
+TEST_CASE("svc44: the trace decodes PL and IS blocks, and dumps data only at the data level")
+{
+    Rig r;
+    r.trace.flags = monitor::TraceComm;
+    r.m.writeAddr24(0x4000 + 25, 0x5000);
+    r.open();
+    r.issue(r.request(0x4100, CommLines::kOpEnable));
+    r.m.writeByte(0x5000, 0xAB);
+    r.issue(r.request(0x4200, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 1));
+    std::string text = r.capture.text();
+    CHECK(text.find("PL line open, line +9=1 kind +7=90 params +10..16=00 00 EC") != std::string::npos);
+    CHECK(text.find("complete: PL+8=00, code 0") != std::string::npos);
+    CHECK(text.find("IS op +38=10 (enable) line +42=1 type +7=02 station +12=C1 task +44=00B5") != std::string::npos);
+    CHECK(text.find("complete: status +39=10 (good), code 0") != std::string::npos);
+    CHECK(text.find("local XID") == std::string::npos);   // a data dump needs the data level
+
+    // A fresh file for the data level: the first is not written after it
+    // has been read.
+    TraceCapture data;
+    r.trace.to(data.file);
+    r.trace.flags = monitor::TraceComm | monitor::TraceCommData;
+    r.issue(r.request(0x4300, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 1));
+    CHECK(data.text().find("local XID, 1 byte(s): AB") != std::string::npos);
+}
+
+TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when already open, and 10 for no line")
+{
+    Rig r;
+    r.lineOpen(0x4000, 1);
+    r.m.writeByte(0x4000 + 10, 0x01);
+    r.m.writeByte(0x4000 + 11, 0x4A);
+    r.m.writeByte(0x4000 + 15, 0x16);
+    r.m.writeHalf(0x4000 + 19, 0x00B5);
+    CHECK(r.issue(0x4000) == CommLines::Outcome::Retained);
+    CHECK(r.lines.isRetained(0x4000));
+    CHECK(r.m.readByte(0x4000 + 6) == 0x00);
+    CHECK(r.operatorLines.empty());
+    REQUIRE(r.sspCalls.size() == 1);
+    CHECK(std::get<0>(r.sspCalls[0]) == "#CARW");
+    CHECK(std::get<2>(r.sspCalls[0]) == CommLines::carwToken(1));
+    // NuCarw's block: 'PL' 80 00, line 1, an SDLC secondary's descriptor
+    // type 84, PL+10..14, and node 00B5's bit 40.
+    const int block = std::get<1>(r.sspCalls[0]);
+    const std::vector<uint8_t> expected = {0xD7, 0xD3, 0x80, 0x00, 0x01, 0x84, 0x00, 0x01, 0x4A, 0xEC, 0x00,
+                                           0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00};
+    for (int i = 0; i < CommLines::kCarwBlockBytes; i++) CHECK(r.m.readByte(block + i) == expected[i]);
+    CHECK(r.stored == CommLines::kCarwBlockBytes);
+    // A second open while #CARW runs is "already active".
+    r.issue(r.lineOpen(0x4400, 1));
+    CHECK(r.m.readByte(0x4400 + 8) == 0x11);
+    CHECK(r.sspCalls.size() == 1);
+
+    r.carw();
+    CHECK(r.m.readByte(0x4000 + 8) == 0x00);
+    CHECK(r.m.readByte(0x4000 + 6) == 0x40);
+    CHECK(r.m.readByte(0x4000 + 12) == 0xEC);   // a parameter, never a result
+    CHECK(r.completions == std::vector<int>{0x4000});
+    CHECK_FALSE(r.lines.isRetained(0x4000));
+    CHECK(r.stored == 0);   // ~NuCarw frees the block
+    REQUIRE(r.operatorLines.size() == 1);
+    CHECK(r.operatorLines[0] == "line1: SDLC line opened by the system (2609 CMN01), nothing connected");
+    // The call has been answered: the token is no longer waited for.
+    CHECK_FALSE(r.lines.sspCallReturned(CommLines::carwToken(1)));
+
+    r.issue(r.lineOpen(0x4000, 1));
+    CHECK(r.m.readByte(0x4000 + 8) == 0x11);
+    r.issue(r.lineOpen(0x4000, 2));
+    CHECK(r.m.readByte(0x4000 + 8) == 0x10);
+    Rig t({1});
+    t.issue(t.lineOpen(0x4000, 1, 0xC0));   // token ring
+    CHECK(t.m.readByte(0x4000 + 8) == 0x10);
+    CHECK(t.sspCalls.empty());
+}
+
+TEST_CASE("svc44: #CARW's failures, and a call that cannot be posted")
+{
+    // carwComplete c183cf5c: bit 01 -> 22, else bit 02 -> 11, else 10.
+    const std::vector<std::pair<uint8_t, uint8_t>> cases = {{uint8_t{0x01}, uint8_t{0x22}},
+                                                            {uint8_t{0x03}, uint8_t{0x22}},
+                                                            {uint8_t{0x02}, uint8_t{0x11}},
+                                                            {uint8_t{0x00}, uint8_t{0x10}}};
+    for (const auto& [outcome, result] : cases) {
+        Rig r;
+        REQUIRE(r.issue(r.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+        r.carw(outcome);
+        CHECK(r.m.readByte(0x4000 + 8) == result);
+        CHECK(r.m.readByte(0x4000 + 6) == 0x40);
+        CHECK(r.completions == std::vector<int>{0x4000});
+        CHECK(r.stored == 0);
+        CHECK(r.operatorLines.empty());
+        // The line was not opened: an enable is refused.
+        r.issue(r.request(0x4100, CommLines::kOpEnable));
+        CHECK(r.status(0x4100) == 0x42);
+    }
+    // $MALAM is asked for after #CARW succeeds, and is not run here.
+    Rig malam;
+    malam.lineOpen(0x4000, 1);
+    malam.m.writeByte(0x4000 + 13, 0x40);
+    REQUIRE(malam.issue(0x4000) == CommLines::Outcome::Retained);
+    malam.carw();
+    CHECK(malam.m.readByte(0x4000 + 8) == 0x10);
+
+    Rig refused;
+    refused.sspCallPosts = false;
+    CHECK(refused.issue(refused.lineOpen(0x4000, 1)) == CommLines::Outcome::Completed);
+    CHECK(refused.m.readByte(0x4000 + 8) == 0x10);
+    CHECK(refused.stored == 0);
+    // Another caller's token, or a line that is not opening, is not ours.
+    CHECK_FALSE(refused.lines.sspCallReturned(0));
+    CHECK_FALSE(refused.lines.sspCallReturned(CommLines::carwToken(1)));
+}
+
+TEST_CASE("svc44: the protocol a line open gives #CARW (ConvertPListProtocolByte)")
+{
+    auto block = [](uint8_t kind, uint8_t role, uint8_t pl13) {
+        Rig r;
+        r.lineOpen(0x4000, 1, kind);
+        r.m.writeByte(0x4000 + 13, pl13);
+        r.m.writeByte(0x4000 + 16, role);
+        r.issue(0x4000);
+        REQUIRE(r.sspCalls.size() == 1);
+        const int at = std::get<1>(r.sspCalls[0]);
+        return std::make_pair(r.m.readByte(at + 5), r.m.readByte(at + 16));
+    };
+    // 90 without a role: protocol 0, a secondary; with one: 3, a secondary.
+    CHECK(block(0x90, 0, 0) == std::make_pair(uint8_t{0x84}, uint8_t{0x00}));
+    CHECK(block(0x90, 2, 0) == std::make_pair(uint8_t{0x84}, uint8_t{0x00}));
+    // A0 without a role: protocol 1, a primary, with +16 = 80 unless the
+    // block's +10 (PL+13) has bit 40; with one: 2.
+    CHECK(block(0xA0, 0, 0) == std::make_pair(uint8_t{0x83}, uint8_t{0x80}));
+    CHECK(block(0xA0, 4, 0) == std::make_pair(uint8_t{0x83}, uint8_t{0x00}));
+
+    // Node 00B5 finds its role on system queue header 5A: an element whose
+    // +63 is PL+15 and whose +54 has bits 0C.
+    Rig r;
+    r.lineOpen(0x4000, 1);
+    r.m.writeByte(0x4000 + 15, 0x16);
+    r.m.writeHalf(0x4000 + 19, 0x00B5);
+    r.m.writeAddr24(0x0C69, 0x6000);
+    r.m.writeAddr24(0x6000 + 2, 0x6100);
+    r.m.writeByte(0x6000 + 63, 0x17);
+    r.m.writeByte(0x6100 + 63, 0x16);
+    r.m.writeByte(0x6100 + 54, 0x0C);
+    r.m.writeByte(0x4000 + 7, 0xA0);
+    r.issue(0x4000);
+    REQUIRE(r.sspCalls.size() == 1);
+    CHECK(r.m.readByte(std::get<1>(r.sspCalls[0]) + 5) == 0x83);
+    CHECK(r.m.readByte(std::get<1>(r.sspCalls[0]) + 16) == 0x00);   // protocol 2
+}
+
+TEST_CASE("svc44: requests on a line that is not open, or of another type")
+{
+    Rig r;
+    // Line not open: 42; a detach of it is good.
+    r.issue(r.request(0x4100, CommLines::kOpEnable));
+    CHECK(r.status(0x4100) == 0x42);
+    CHECK(r.completion(0x4100) == 0x40);
+    r.issue(r.request(0x4100, CommLines::kOpTerminateDetach));
+    CHECK(r.status(0x4100) == 0x10);
+    // No such line.
+    r.issue(r.request(0x4100, CommLines::kOpEnable, 2, 3));
+    CHECK(r.status(0x4100) == 0x42);
+    // Type 6 completes at once with code 0, and leaves +39 alone.
+    r.request(0x4200, CommLines::kOpEnable, 6);
+    r.m.writeByte(0x4200 + 39, 0x77);
+    CHECK(r.issue(0x4200) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4200) == 0x77);
+    CHECK(r.completion(0x4200) == 0x40);
+    // An open SDLC line refuses a BSC-type request: protocol mismatch.
+    r.open();
+    r.issue(r.request(0x4100, CommLines::kOpEnable, 0x0B));
+    CHECK(r.status(0x4100) == 0x42);
+}
+
+TEST_CASE("svc44: a secondary with nothing connected enables and waits for a primary that never calls")
+{
+    Rig r;
+    r.enable(2);
+    // The read blocks: 12 data of 512, 4 XID of 256, 4 status, 6 TEST of 512.
+    CHECK(r.stored == 26 * 108 + 12 * 512 + 4 * 256 + 6 * 512);
+    // The first read block follows #CARW's parameter block, which was freed.
+    const int first = 0x80000 + ((CommLines::kCarwBlockBytes + 15) & ~15);
+    CHECK(r.m.readHalf(first) == CommLines::kEyeRequest);
+    CHECK(r.m.readByte(first + 38) == 0x01);
+    CHECK(r.m.readByte(first + 39) == 0x01);
+    CHECK(r.m.readHalf(first + 44) == 0x00B5);
+    CHECK(r.m.readAddr24(first + 13) == first + 65);
+    CHECK(r.m.readHalf(first + 16) == 512);
+
+    // A second enable is good and builds nothing more.
+    const int stored = r.stored;
+    r.issue(r.request(0x4100, CommLines::kOpEnable));
+    CHECK(r.status(0x4100) == 0x10);
+    CHECK(r.stored == stored);
+
+    // The station is ActivateStationPending: write and disconnect are 42.
+    r.issue(r.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 4));
+    CHECK(r.status(0x4200) == 0x42);
+    r.issue(r.request(0x4200, CommLines::kOpDisconnect));
+    CHECK(r.status(0x4200) == 0x42);
+    // Change XID is taken; XID/SNRM/TEST are a primary's and are ignored.
+    r.issue(r.request(0x4300, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 4));
+    CHECK(r.status(0x4300) == 0x10);
+    r.m.writeByte(0x4400 + 39, 0x00);
+    CHECK(r.issue(r.request(0x4400, CommLines::kOpXid)) == CommLines::Outcome::Retained);
+    CHECK(r.lines.isRetained(0x4400));
+    CHECK(r.lines.millisecondsUntilNextTimer() == -1);
+
+    // An hour later nothing has happened: no post, no completion.
+    r.now += 3600 * kSecond;
+    CHECK_FALSE(r.lines.workPending());
+    r.service();
+    CHECK(r.posts.empty());
+    CHECK(r.completions.empty());
+    CHECK(r.completion(0x4400) == 0x00);
+    // The requester ends: the ignored request is dropped.
+    CHECK(r.lines.cancel(0x4400));
+    CHECK_FALSE(r.lines.isRetained(0x4400));
+
+    // Operation 01 is not a request: it never completes.
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpReturnRead)) == CommLines::Outcome::NoCompletion);
+    CHECK(r.completion(0x4500) == 0x00);
+
+    // A write before the enable is 41.
+    Rig n;
+    n.open();
+    n.issue(n.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 4));
+    CHECK(n.status(0x4200) == 0x41);
+}
+
+TEST_CASE("svc44: a primary with nothing connected gets 21 after the IOP's retries")
+{
+    Rig r;
+    r.enable(3);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    CHECK(r.status(0x4200) == 0x10);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    CHECK(r.status(0x4200) == 0x23);
+
+    r.m.writeByte(0x5000, 0x32);
+    CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    CHECK(r.issue(r.request(0x4400, CommLines::kOpTest, 3)) == CommLines::Outcome::Retained);
+    CHECK(r.lines.millisecondsUntilNextTimer() == 24000);
+    r.now += 23 * kSecond;
+    CHECK_FALSE(r.lines.workPending());
+    CHECK(r.lines.millisecondsUntilNextTimer() == 1000);
+    r.now += kSecond;
+    CHECK(r.lines.workPending());
+    r.service();
+    CHECK(r.completions == std::vector<int>{0x4300, 0x4400});
+    CHECK(r.status(0x4300) == 0x21);
+    CHECK(r.completion(0x4300) == 0x40);
+    CHECK(r.status(0x4400) == 0x21);
+
+    // SNRM: no UA either.
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Retained);
+    r.now += CommLines::kNoResponseNs;
+    r.service();
+    CHECK(r.status(0x4500) == 0x21);
+    CHECK(r.posts.empty());
+
+    // A terminate ends pending requests with 83.
+    r.issue(r.request(0x4600, CommLines::kOpSnrm, 3));
+    r.issue(r.request(0x4100, CommLines::kOpTerminate, 3));
+    CHECK(r.status(0x4100) == 0x10);
+    CHECK(r.status(0x4600) == 0x83);
+    // Detach frees the read blocks.
+    r.issue(r.request(0x4100, CommLines::kOpTerminateDetach, 3));
+    CHECK(r.stored == 0);
+}
+
+TEST_CASE("svc44 over a link: a secondary answers XID, is contacted, and carries PIUs both ways")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.open();
+    CHECK(r.operatorLines.back().find("carried by line1 fake") != std::string::npos);
+    r.m.writeByte(0x5000, 0x32);
+    r.m.writeByte(0x5001, 0x07);
+    r.issue(r.request(0x4300, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 2));
+    r.issue(r.request(0x4100, CommLines::kOpEnable));
+    REQUIRE(link.sent().size() == 1);
+    CHECK(link.sent()[0].op == FakeCommLink::Op::Enable);
+
+    link.inject(CommLinkEvent{CommLinkEventKind::LineReady, {}, false, false, "welcome"});
+    CHECK(r.lines.workPending());
+    r.service();
+    CHECK(r.operatorLines.back() == "line1: link up (line1 fake)");
+
+    // The primary's XID: the line answers with the station's XID and posts
+    // the received one in an XID read block, status 18.
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x01}, false, true, ""});
+    r.service();
+    REQUIRE(link.sent().size() == 2);
+    CHECK(link.sent()[1].op == FakeCommLink::Op::Xid);
+    CHECK(link.sent()[1].response);
+    CHECK(link.sent()[1].data == std::vector<uint8_t>{0x32, 0x07});
+    REQUIRE(r.posts.size() == 1);
+    int block = r.posts[0].second;
+    CHECK(r.posts[0].first == 0x00B5);
+    CHECK(r.m.readByte(block + 39) == 0x18);
+    CHECK(r.m.readHalf(block + 20) == 2);
+    CHECK(r.m.readByte(block + 65) == 0x32);
+    CHECK(r.m.readByte(block + 12) == 0xC1);
+
+    // Contact: the line answers it, and posts SNRM received (16).
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    CHECK(link.sent().back().op == FakeCommLink::Op::Contact);
+    REQUIRE(r.posts.size() == 2);
+    CHECK(r.m.readByte(r.posts[1].second + 39) == 0x16);
+    CHECK(r.m.readAddr24(r.posts[1].second + 13) == 0);
+
+    // A write goes out with its prefix first.
+    r.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 2);
+    r.m.writeByte(0x4200 + 63, 1);
+    r.m.writeByte(0x4200 + 65, 0x2C);
+    CHECK(r.issue(0x4200) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4200) == 0x10);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Piu);
+    CHECK(link.sent().back().data == std::vector<uint8_t>{0x2C, 0x32, 0x07});
+
+    // A PIU in: a data read block, status 10.
+    link.inject(CommLinkEvent{CommLinkEventKind::PiuReceived, {1, 2, 3}, false, false, ""});
+    r.service();
+    REQUIRE(r.posts.size() == 3);
+    block = r.posts[2].second;
+    CHECK(r.m.readByte(block + 39) == 0x10);
+    CHECK(r.m.readHalf(block + 20) == 3);
+    CHECK(r.m.readByte(block + 67) == 3);
+    CHECK(r.capture.text().find("data: 01 02 03") != std::string::npos);
+    // The guest hands it back with operation 01.
+    r.m.writeByte(block + 38, 0x01);
+    CHECK(r.issue(block) == CommLines::Outcome::NoCompletion);
+
+    // The partner disconnects: DISC received (15).
+    link.inject(CommLinkEvent{CommLinkEventKind::Disconnected, {}, false, false, "partner closed"});
+    r.service();
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x15);
+    r.issue(r.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 2));
+    CHECK(r.status(0x4200) == 0x42);
+}
+
+TEST_CASE("svc44 over a link: losing the link inoperates a contacted station")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(2);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    link.inject(CommLinkEvent{CommLinkEventKind::LineUnusable, {}, false, false, "connection closed (1006)"});
+    r.service();
+    const int block = r.posts.back().second;
+    CHECK(r.m.readByte(block + 39) == 0x81);
+    CHECK(r.m.readByte(block + 18) == 0xFF);
+    CHECK(r.operatorLines.back() == "line1: link down: connection closed (1006); reconnecting");
+
+    // A refusal is printed once; the same refusal again is held back.
+    link.inject(CommLinkEvent{CommLinkEventKind::PermanentError, {}, false, false, "HTTP 401"});
+    link.inject(CommLinkEvent{CommLinkEventKind::PermanentError, {}, false, false, "HTTP 401"});
+    r.service();
+    const std::size_t printed = r.operatorLines.size();
+    CHECK(r.operatorLines.back() == "line1: link refused: HTTP 401");
+    link.inject(CommLinkEvent{CommLinkEventKind::PermanentError, {}, false, false, "HTTP 401"});
+    r.service();
+    CHECK(r.operatorLines.size() == printed);
+
+    // The link lives from the line open to the detach; a terminate alone
+    // keeps it.
+    r.issue(r.request(0x4100, CommLines::kOpTerminate));
+    CHECK(link.sent().back().op != FakeCommLink::Op::Terminate);
+    r.issue(r.request(0x4100, CommLines::kOpTerminateDetach));
+    CHECK(link.sent().back().op == FakeCommLink::Op::Terminate);
+}
+
+TEST_CASE("svc44 over a link: a primary's XID, TEST and SNRM are answered by the partner")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(3);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    r.m.writeByte(0x5000, 0x32);
+    CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Xid);
+    CHECK_FALSE(link.sent().back().response);
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x09}, true, true, ""});
+    r.service();
+    CHECK(r.completions == std::vector<int>{0x4300});
+    CHECK(r.status(0x4300) == 0x10);
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x11);
+    CHECK(r.m.readByte(r.posts.back().second + 66) == 0x09);
+
+    r.issue(r.request(0x4400, CommLines::kOpTest, 3, 1, 0xC1, 0x5000, 1));
+    CHECK(link.sent().back().op == FakeCommLink::Op::Test);
+    link.inject(CommLinkEvent{CommLinkEventKind::TestReceived, {0x32}, true, true, ""});
+    r.service();
+    CHECK(r.status(0x4400) == 0x10);
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x12);
+
+    // A TEST command from the partner is answered by the line itself.
+    link.inject(CommLinkEvent{CommLinkEventKind::TestReceived, {0x44}, false, true, ""});
+    r.service();
+    CHECK(link.sent().back().op == FakeCommLink::Op::Test);
+    CHECK(link.sent().back().response);
+
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Retained);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Contact);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    CHECK(r.status(0x4500) == 0x10);
+
+    // Busy: the write waits for room, then completes.
+    link.setSendLimit(1);
+    r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
+    CHECK(r.status(0x4600) == 0x10);
+    CHECK(r.issue(r.request(0x4700, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    link.acknowledgeSent(1);
+    r.service();
+    CHECK(r.status(0x4700) == 0x10);
+    CHECK(r.completions.back() == 0x4700);
+
+    // The partner asks to disconnect: RD received (14).
+    link.inject(CommLinkEvent{CommLinkEventKind::Disconnected, {}, false, false, ""});
+    r.service();
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x14);
+}
+
+TEST_CASE("svc44: inbound traffic waits for a free read block; a lost owner is traced")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(2);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    for (int i = 0; i < 13; i++)
+        link.inject(CommLinkEvent{CommLinkEventKind::PiuReceived, {static_cast<uint8_t>(i)}, false, false, ""});
+    r.service();
+    // One status block, then the twelve data blocks; the 13th PIU is held in
+    // the link until a block comes back.
+    CHECK(r.posts.size() == 13);
+    CHECK(link.pendingEvents() == 1);
+    const int block = r.posts[1].second;
+    r.m.writeByte(block + 38, 0x01);
+    r.issue(block);
+    r.service();
+    CHECK(r.posts.size() == 14);
+    CHECK(r.posts.back().second == block);
+    CHECK(r.m.readByte(block + 65) == 12);
+}
+
+TEST_CASE("svc44: the line state survives a snapshot")
+{
+    Rig r;
+    r.enable(3);
+    r.issue(r.request(0x4300, CommLines::kOpXid, 3));
+    r.now += 10 * kSecond;
+    const std::vector<int> state = r.lines.capture();
+
+    Rig back;
+    back.now = 500 * kSecond;
+    std::string failure;
+    REQUIRE(back.lines.restore(state, failure));
+    CHECK(failure.empty());
+    CHECK(back.lines.capture() == state);
+    CHECK(back.lines.isRetained(0x4300));
+    CHECK(back.lines.millisecondsUntilNextTimer() == 14000);
+
+    Rig other({2});
+    CHECK_FALSE(other.lines.restore(state, failure));
+    CHECK(failure.find("line 1") != std::string::npos);
+    std::vector<int> truncated(state.begin(), state.end() - 1);
+    CHECK_FALSE(back.lines.restore(truncated, failure));
+
+    // A line open waiting for #CARW is carried, and finishes after restore.
+    Rig opening;
+    REQUIRE(opening.issue(opening.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    const int block = std::get<1>(opening.sspCalls[0]);
+    Rig resumed;
+    REQUIRE(resumed.lines.restore(opening.lines.capture(), failure));
+    CHECK(resumed.lines.isRetained(0x4000));
+    CHECK(resumed.lines.describe().find("opening: #CARW running") != std::string::npos);
+    resumed.m.writeByte(block + CommLines::kOffCarwResult, 0x30);
+    REQUIRE(resumed.lines.sspCallReturned(CommLines::carwToken(1)));
+    resumed.service();
+    CHECK(resumed.m.readByte(0x4000 + 8) == 0x00);
+    CHECK(resumed.completions == std::vector<int>{0x4000});
+}
+
+TEST_CASE("svc44: operator messages are printed on a change and summarised once a minute")
+{
+    devices::OperatorLog log;
+    std::vector<std::string> out;
+    log.setSink([&](const std::string& s) { out.push_back(s); });
+    log.report("down", "link down", 0);
+    for (int i = 1; i <= 5; i++) log.report("down", "link down", i * kSecond);
+    CHECK(out.size() == 1);
+    log.report("down", "link down", 61 * kSecond);
+    REQUIRE(out.size() == 2);
+    CHECK(out[1] == "link down (repeated 6 time(s) in the last minute or more)");
+    log.report("up", "link up", 62 * kSecond);
+    CHECK(out.back() == "link up");
+}
+

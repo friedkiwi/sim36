@@ -976,8 +976,9 @@ TEST_CASE("blank volumes receive the power-on UDT at its primary and mirror sect
     csp.bringUpControlProcessor();
     csp.iplMainProcessor();
 
+    // The default machine has communications line 1.
     const std::vector<uint8_t> expected =
-        GuestLowStorage::synthesizeUnitDefinitionTable(config.systemCustomize1());
+        GuestLowStorage::synthesizeUnitDefinitionTable(config.systemCustomize1(), {1});
     for (int i = 0; i < As36ControlStorageProcessor::kUdtPersistedSectors; i++) {
         std::vector<uint8_t> primary;
         std::vector<uint8_t> mirror;

@@ -50,7 +50,7 @@ media:
   diskette0              (none)
   tape0                  (none)
 communications:
-  (no lines)
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected
 terminal:
   multiplex              off
   multiplex listen       127.0.0.1:2499
@@ -84,6 +84,7 @@ set terminal multiplex off
 set disk0 writable
 set diskette0 writable
 set tape0 readonly
+set line1 sdlc
 set station 0.0 role console
 set station 0.0 device-code 11
 set station 0.0 signon-at-ipl on
