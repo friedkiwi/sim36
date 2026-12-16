@@ -77,9 +77,12 @@ def self_contained():
         check("the created diskette is attached", "diskette0              %s  writable" % m(floppy) in out, out)
         with open(saved) as f:
             replay = f.read()
+        lines = replay.splitlines()
+        # The renderer quotes paths its own way (backslashes on Windows).
         check("save config writes attach lines, not create",
-              "attach disk0 %s" % m(disk) in replay and "attach diskette0 %s" % m(floppy) in replay and
-              "\ncreate " not in replay, replay)
+              any(line.startswith("attach disk0 ") and "ssp51.img" in line for line in lines) and
+              any(line.startswith("attach diskette0 ") and "floppy.img" in line for line in lines) and
+              not any(line.startswith("create ") for line in lines), replay)
 
         # An existing file in a command file: refused, nothing touched.
         out = run_script(tmp, ["create disk0 %s 20M" % m(disk)])

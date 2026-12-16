@@ -245,7 +245,12 @@ TEST_CASE("create disk0: makes the image and attaches it as attach would")
 
     // `create` is an action: the saved configuration attaches the image.
     const std::string replay = sim36::monitor::ConfigurationRenderer::renderReplay(session.definition());
-    CHECK(replay.find("attach disk0 " + path) != std::string::npos);
+    // The renderer writes the path in its own quoting (backslashes on
+    // Windows), so look for the line rather than the exact spelling.
+    const std::size_t line = replay.find("\nattach disk0 ");
+    REQUIRE(line != std::string::npos);
+    const std::string attach = replay.substr(line + 1, replay.find('\n', line + 1) - line - 1);
+    CHECK(attach.find("ssp51.img") != std::string::npos);
     CHECK(replay.find("\ncreate ") == std::string::npos);
 }
 
