@@ -805,11 +805,22 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
         case 0x34: return taskWorkAreaFree(req);
         case 0x35: return workSpaceMaintenance(req);
         case 0x52: return mainStorageRelocatingLoader(req);
+        case SvcTable::kSpoolWriterSvc: return releaseTwoSpoolWriterCall(req);
 
         default:
             return refuse("SVC {:02X} ({}) is dispatched but not yet implemented - there is no handler for this R-byte",
                           req.r, svcClassName(SvcTable::classify(req.r)));
     }
+}
+
+// SVC 3F, issued only by SSP R2's spool writer (SvcTable.h has the evidence).
+// It has no inline parameters, reads nothing and returns nothing: the call
+// completes and control goes back to the instruction after it, with the
+// request block - the caller's registers - and guest storage untouched.
+bool As36ControlStorageProcessor::releaseTwoSpoolWriterCall(const SvcRequest& req)
+{
+    trace_.csp("SVC 3F q={:02X}: pre-A/36 spool-writer call (SSP R2 SPWRT); completes with no effect", req.q);
+    return true;
 }
 
 // Set the caller's condition: clear the low three bits, then OR.  The mask
