@@ -11,6 +11,8 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Host/ConsoleDisplay.h"
+#include "Host/StationBackend.h"
 #include "Machine/GuestClock.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 #include "Storage/TapeBackend.h"
@@ -32,7 +34,9 @@ public:
     // 28: the configured communications lines.
     // 29: each printer's host output state (console carriage, unfinished
     //     txtout/pdfout job).
-    static constexpr int kVersion = 29;
+    // 30: each station's display state, and the console's screen and
+    //     outstanding read command.
+    static constexpr int kVersion = 30;
 
     struct StationState {
         std::string id;
@@ -43,6 +47,9 @@ public:
         long long outputStreams = 0, outputBytes = 0, inputRecords = 0;
         bool hasLastOutput = false;
         std::vector<uint8_t> lastOutput;
+        host::ConsoleDisplay::RetainedState deviceDisplay;
+        bool hasConsole = false;
+        host::WorkstationBackend::ConsoleCheckpoint console;
     };
 
     struct PrinterState {
@@ -111,6 +118,8 @@ private:
     static configuration::EmulatorConfig readConfig(Reader& r);
     static void writeRuntime(Writer& w, machine::Machine& m);
     static RuntimeState readRuntime(Reader& r);
+    static void writeDisplay(Writer& w, const host::ConsoleDisplay::RetainedState& d);
+    static host::ConsoleDisplay::RetainedState readDisplay(Reader& r);
 };
 
 }  // namespace sim36::monitor

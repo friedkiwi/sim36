@@ -650,6 +650,67 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     return c;
 }
 
+// A display's retained state: its 24x80 cells, format table, operator
+// error line, buffer address, cursor and Insert Cursor address.
+void MachineSnapshot::writeDisplay(Writer& w, const host::ConsoleDisplay::RetainedState& d)
+{
+    w.bytes(d.screen);
+    w.i32(static_cast<int32_t>(d.fields.size()));
+    for (const host::ConsoleField& f : d.fields) {
+        w.i32(f.row);
+        w.i32(f.col);
+        w.i32(f.length);
+        w.i32(f.ffw);
+        w.i32(f.resequenceNext);
+        w.u8(f.attribute);
+        w.boolean(f.mdt);
+        w.boolean(f.hasPending);
+        w.string(f.pending);
+    }
+    w.bytes(d.operatorError);
+    w.i32(d.row);
+    w.i32(d.col);
+    w.i32(d.cursorRow);
+    w.i32(d.cursorCol);
+    w.i32(d.firstInputField);
+    w.boolean(d.icSet);
+    w.i32(d.icRow);
+    w.i32(d.icCol);
+}
+
+host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
+{
+    using host::ConsoleDisplay;
+    constexpr int kCells = ConsoleDisplay::kRows * ConsoleDisplay::kCols;
+    ConsoleDisplay::RetainedState d;
+    if (!r.bytes(d.screen, kCells, "display screen") || static_cast<int>(d.screen.size()) != kCells)
+        invalid("display screen is not 24x80");
+    int fields = boundedInt(r.i32(), 0, kCells, "display field count");
+    for (int i = 0; i < fields; i++) {
+        host::ConsoleField f;
+        f.row = boundedInt(r.i32(), 1, ConsoleDisplay::kRows, "display field row");
+        f.col = boundedInt(r.i32(), 1, ConsoleDisplay::kCols, "display field column");
+        f.length = boundedInt(r.i32(), 0, kCells, "display field length");
+        f.ffw = boundedInt(r.i32(), -1, 0xFFFF, "display field FFW");
+        f.resequenceNext = boundedInt(r.i32(), -1, 0xFFFF, "display field resequence");
+        f.attribute = r.u8();
+        f.mdt = r.boolean();
+        f.hasPending = r.boolean();
+        f.pending = r.string();
+        d.fields.push_back(std::move(f));
+    }
+    if (!r.bytes(d.operatorError, kCells, "display error line")) invalid("display error line is absent");
+    d.row = boundedInt(r.i32(), 1, ConsoleDisplay::kRows, "display row");
+    d.col = boundedInt(r.i32(), 1, ConsoleDisplay::kCols, "display column");
+    d.cursorRow = boundedInt(r.i32(), 1, ConsoleDisplay::kRows, "display cursor row");
+    d.cursorCol = boundedInt(r.i32(), 1, ConsoleDisplay::kCols, "display cursor column");
+    d.firstInputField = boundedInt(r.i32(), 0, 0xFF, "display first input field");
+    d.icSet = r.boolean();
+    d.icRow = boundedInt(r.i32(), 1, ConsoleDisplay::kRows, "display IC row");
+    d.icCol = boundedInt(r.i32(), 1, ConsoleDisplay::kCols, "display IC column");
+    return d;
+}
+
 void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
 {
     auto& st = m.state;
@@ -787,6 +848,14 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
         w.i64(ws->outputDataBytes());
         w.i64(ws->inputRecords());
         w.bytes(ws->lastOutputDataStream(), ws->hasLastOutputDataStream());
+        writeDisplay(w, ws->deviceDisplay().captureState());
+        const bool console = ws->backend().isConsoleAttachment();
+        w.boolean(console);
+        if (console) {
+            const host::WorkstationBackend::ConsoleCheckpoint state = ws->backend().captureConsoleCheckpoint();
+            writeDisplay(w, state.display);
+            w.bytes(state.readCommand);
+        }
     }
     w.i32(static_cast<int32_t>(m.printers().size()));
     for (auto& p : m.printers()) {
@@ -939,6 +1008,12 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
         x.outputBytes = r.i64();
         x.inputRecords = r.i64();
         x.hasLastOutput = r.bytes(x.lastOutput, 16 * 1024 * 1024, "last station output");
+        x.deviceDisplay = readDisplay(r);
+        x.hasConsole = r.boolean();
+        if (x.hasConsole) {
+            x.console.display = readDisplay(r);
+            if (!r.bytes(x.console.readCommand, 1024, "console read command")) invalid("console read command is absent");
+        }
         s.stations.push_back(std::move(x));
     }
     int printers = boundedInt(r.i32(), 0, 1024, "printer-state count");

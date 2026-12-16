@@ -362,6 +362,10 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
                               static_cast<devices::PutWithInviteReadMode>(saved.inviteReadMode), saved.inviteOutstanding,
                               saved.activeReadMode, saved.outputStreams, saved.outputBytes, saved.inputRecords,
                               saved.hasLastOutput ? &saved.lastOutput : nullptr);
+        ws->deviceDisplay().restoreState(saved.deviceDisplay);
+        // After the read is re-armed above: the console's image then goes to
+        // a client with the keyboard state the guest left it in.
+        if (saved.hasConsole) ws->backend().restoreConsoleCheckpoint(saved.console);
     }
     for (const auto& saved : s.printers) {
         devices::VirtualPrinter* printer = findPrinter(saved.id);

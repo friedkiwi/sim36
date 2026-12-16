@@ -13,6 +13,7 @@
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
 #include "Machine/Machine.h"
+#include "Monitor/MachineSnapshot.h"
 #include "Storage/DiskBackend.h"
 #include "Host/Telnet5250Session.h"
 #include "Monitor/Tracer.h"
@@ -500,6 +501,96 @@ TEST_CASE("machine: the system powering off clears every display, keeps its conn
     }
     backends.clear();
     fs::remove(volume);
+}
+
+TEST_CASE("snapshot: a restored console presents its screen and outstanding read to a client that connects")
+{
+    namespace fs = std::filesystem;
+    monitor::Tracer trace;
+    const fs::path dir = fs::temp_directory_path() /
+                         ("sim36-console-restore-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+    fs::create_directories(dir);
+    {
+        std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
+        std::ofstream out(dir / "volume.img", std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = (dir / "volume.img").string();
+    cfg.volumeReadOnly = true;
+    cfg.volumeOverlay = true;
+    cfg.stationMultiplex = false;
+    configuration::StationConfig console;
+    console.role = "console";
+    cfg.stations = {console};
+
+    // What a client attaching to a console gets: one record.
+    auto attach = [&](WorkstationBackend& backend) {
+        Pair p;
+        auto session = readySession(p, trace);
+        Records r;
+        r.feed(p, 100);
+        r.records.clear();
+        REQUIRE(backend.adoptSession(session));
+        r.feed(p);
+        session->dispose();
+        session->waitForReader();
+        REQUIRE(r.records.size() == 1);
+        return r.records[0];
+    };
+
+    // A panel with an input field, written with an invite: W1 waits for
+    // the operator.
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x02, 0x03, 0xC1, 0xC2,
+                                        0x11, 0x04, 0x05, 0x1D, 0x48, 0x00, 0x20, 0x00, 0x01, 0xE7};
+    std::vector<uint8_t> before;
+    std::vector<uint8_t> screen;
+    {
+        machine::Machine first(cfg);
+        devices::VirtualWorkstation* w1 = first.findStation("0.0");
+        REQUIRE(w1 != nullptr);
+        REQUIRE(w1->outputDataWithInvite(panel.data(), 0, static_cast<int>(panel.size())));
+        REQUIRE(w1->inviteOutstanding());
+        REQUIRE(w1->backend().inputEnabled());
+        screen = w1->backend().console()->copyScreenBytes();
+        monitor::MachineSnapshot::save((dir / "w1.s36").string(), cfg, &first, 0);
+        before = attach(w1->backend());
+    }
+    // Unlocked, and ending with the read command.
+    REQUIRE(before.size() > 16);
+    CHECK(before[9] == static_cast<uint8_t>(WorkstationOpcode::PutGet));
+    CHECK(before[15] == 0x08);
+    CHECK(std::vector<uint8_t>(before.end() - 4, before.end()) == std::vector<uint8_t>{0x04, 0x52, 0x00, 0x00});
+
+    monitor::MachineSnapshot::Loaded loaded = monitor::MachineSnapshot::load((dir / "w1.s36").string());
+    REQUIRE(loaded.runtime != nullptr);
+    {
+        machine::Machine second(loaded.config);
+        std::string failure;
+        REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+        devices::VirtualWorkstation* w1 = second.findStation("0.0");
+        REQUIRE(w1 != nullptr);
+        CHECK(w1->inviteOutstanding());
+        CHECK(w1->backend().inputEnabled());
+        CHECK(w1->backend().console()->copyScreenBytes() == screen);
+        CHECK(w1->deviceDisplay().copyScreenBytes() == screen);
+        // The same record a client attaching before the save got.
+        CHECK(attach(w1->backend()) == before);
+        // And the operator's answer is built from the restored format table.
+        w1->backend().console()->typeInto(4, 6, "Y");
+        REQUIRE(w1->backend().injectConsoleInput(0xF1));
+        uint16_t cursor = 0;
+        uint8_t aid = 0;
+        REQUIRE(w1->tryTakeInputStatus(cursor, aid));
+        CHECK(aid == 0xF1);
+        std::vector<uint8_t> input;
+        REQUIRE(w1->tryTakeInputFields(0x42, input));
+        REQUIRE(input.size() == 4);
+        CHECK(input[2] == 0xF1);
+        CHECK(input[3] == 0xE8);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 #endif
