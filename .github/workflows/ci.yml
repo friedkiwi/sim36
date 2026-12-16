@@ -255,7 +255,9 @@ jobs:
           $out = & $dumpbin.FullName /dependents .\build\windows-static\Release\sim36.exe
           Write-Output $out
           $dlls = $out | Select-String -Pattern '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() }
-          $allowed = @('kernel32.dll', 'user32.dll', 'advapi32.dll', 'ws2_32.dll', 'shell32.dll', 'ole32.dll', 'oleaut32.dll', 'bcrypt.dll')
+          # crypt32, secur32 and iphlpapi: libcurl's Schannel TLS and the Windows
+          # certificate store (the snusnu link).
+          $allowed = @('kernel32.dll', 'user32.dll', 'advapi32.dll', 'ws2_32.dll', 'shell32.dll', 'ole32.dll', 'oleaut32.dll', 'bcrypt.dll', 'crypt32.dll', 'secur32.dll', 'iphlpapi.dll')
           foreach ($d in $dlls) { if ($allowed -notcontains $d) { throw "unexpected dependency $d" } }
       - name: Package
         shell: pwsh

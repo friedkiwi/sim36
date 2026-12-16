@@ -1,0 +1,278 @@
+syntax = "proto3";
+
+package snusnu.control.v1;
+
+option go_package = "github.com/friedkiwi/snusnu/concentrator/internal/wire/routesv1;routesv1";
+
+import "snusnu_routes_v1.proto";
+
+// One encoded Envelope is one binary WebSocket message. No extra length prefix.
+// A receiver ignores an envelope whose body it does not know (an empty oneof
+// after decoding) so that later versions can add message types.
+message WsEnvelope {
+  oneof body {
+    RouterWelcome welcome = 1;                // Go -> Rust, first message.
+    RouteSnapshot publish_routes = 2;        // Rust -> Go.
+    OriginRouteSnapshot origin_routes = 3;    // Go -> Rust.
+    OriginWithdraw origin_withdraw = 4;      // Go -> Rust.
+    OpenRequest open_request = 5;            // Rust -> Go.
+    IncomingOpen incoming_open = 6;          // Go -> target Rust.
+    OpenDecision open_decision = 7;          // Target Rust -> Go.
+    OpenResult open_result = 8;              // Go -> initiating Rust.
+    OpenReady open_ready = 9;                // Go -> target Rust.
+    CircuitEvent circuit_event = 10;        // Rust <-> Go <-> Rust.
+    CircuitCredit circuit_credit = 11;      // Rust <-> Go <-> Rust.
+    CircuitClose circuit_close = 12;        // Rust <-> Go <-> Rust.
+    CircuitReset circuit_reset = 13;        // Rust <-> Go <-> Rust.
+    RouterIdentityUpdate identity_update = 14; // Go -> Rust after owner renames router.
+    ManagedCpBindingSnapshot managed_cp_bindings = 15; // Go -> authorized Rust.
+    NodeProbe node_probe = 16;               // Go -> Rust.
+    NodeProbeResult node_probe_result = 17;  // Rust -> Go.
+    RegisteredLuSnapshot registered_lus = 18; // Go -> Rust.
+  }
+}
+
+// The LUs that APPN end nodes behind the recipient registered with
+// SNUSNU.SVC. A registration counts only on a CP-CP session whose BIND named
+// the end node's verified CP, and only for LUs in that CP's NETID. Each
+// snapshot replaces the previous one; an empty list withdraws all. The
+// router publishes each LU as an LU 6.2 route hosted by its CP while it still
+// verifies that CP on a local attachment, and accepts opens for those routes.
+// A router that does not know the message ignores it; the LUs then stay out
+// of the directory unless the end node reaches SNUSNU.SVC on a native link.
+message RegisteredLuSnapshot {
+  bytes recipient_epoch = 1; // Current recipient RouterWelcome epoch.
+  uint64 revision = 2;       // Increases within the recipient's connection.
+  repeated RegisteredLus control_points = 3;
+}
+
+message RegisteredLus {
+  SnaName hosting_cp = 1; // The end node's verified CP.
+  repeated SnaName lus = 2; // In hosting_cp's NETID.
+}
+
+message RouterIdentityUpdate {
+  string display_name = 1; // Same 1-80 character limit as RouterWelcome.
+}
+
+// Asks the router whether the node behind one of its own CP routes is on
+// its LAN. probe_id is unique among outstanding probes on the connection.
+// A router that does not know the message ignores it; Go treats a probe
+// without a result as unknown, never as down.
+message NodeProbe {
+  uint64 probe_id = 1;
+  RouteReference target = 2; // A live CP route of the receiving router.
+}
+
+message NodeProbeResult {
+  uint64 probe_id = 1;
+  NodeReachability reachability = 2;
+  uint32 rtt_micros = 3; // TEST round trip; set only for ANSWERED.
+}
+
+enum NodeReachability {
+  NODE_REACHABILITY_UNSPECIFIED = 0; // The router cannot probe this route.
+  NODE_REACHABILITY_LINK_ACTIVE = 1; // An LLC2 link to the node is connected.
+  NODE_REACHABILITY_ANSWERED = 2;    // The node answered an LLC TEST command.
+  NODE_REACHABILITY_NO_ANSWER = 3;   // No link and no TEST response.
+}
+
+// request_id is unique among outstanding opens on the initiating connection.
+message OpenRequest {
+  uint64 request_id = 1;
+  RouteReference target = 2;
+  uint64 receive_allowance_bytes = 3; // Initial total data bytes peer may send; 1..max_circuit_window_bytes.
+  RouteReference source_route = 4; // Required for snusnu.v2; live LU owned by sender.
+  CircuitProfile profile = 5; // Unspecified retains the existing native DLC/PIU profile.
+}
+
+// Go allocates a 16-byte circuit ID and stamps the authenticated source.
+message IncomingOpen {
+  bytes circuit_id = 1;
+  bytes source_router_id = 2;
+  RouteReference target = 3;
+  uint64 source_receive_allowance_bytes = 4;
+  RouteReference source_route = 5; // Server-validated source LU; snusnu.v2 only.
+  CircuitProfile profile = 6; // Server-validated, immutable for this circuit.
+}
+
+// A profile describes the circuit event contract, never the local medium.
+// Native remains the default to preserve existing snusnu.v1/v2 clients.
+enum CircuitProfile {
+  CIRCUIT_PROFILE_NATIVE_DLC = 0;
+  CIRCUIT_PROFILE_SESSION_V1 = 1;
+}
+
+message OpenDecision {
+  bytes circuit_id = 1;
+  bool accept = 2;
+  uint64 receive_allowance_bytes = 3; // Required only when accepting.
+  OpenFailure reason = 4;             // Required only when rejecting.
+}
+
+message OpenResult {
+  uint64 request_id = 1;
+  bytes circuit_id = 2; // Present only when accepted.
+  bool accepted = 3;
+  uint64 peer_receive_allowance_bytes = 4; // Present only when accepted.
+  OpenFailure reason = 5; // Present only when rejected.
+}
+
+// The target may send events only after this server confirmation.
+message OpenReady {
+  bytes circuit_id = 1;
+}
+
+enum OpenFailure {
+  OPEN_FAILURE_UNSPECIFIED = 0;
+  OPEN_FAILURE_ROUTE_GONE = 1;
+  OPEN_FAILURE_FORBIDDEN = 2;
+  OPEN_FAILURE_UNSUPPORTED = 3;
+  OPEN_FAILURE_BUSY = 4;
+  OPEN_FAILURE_PROTOCOL = 5;
+}
+
+// V1 uses a logical native DLC/PIU circuit profile. This is independent of
+// the target's advertised CP/LU identity and its local wire encapsulation.
+message CircuitEvent {
+  bytes circuit_id = 1;
+  oneof event {
+    DlcType1 type1 = 2;
+    LinkReady link_ready = 3;
+    bytes sna_information = 4; // LLC2 I information field, 1..16384 bytes; may need SNA reassembly.
+    SessionEvent session_event = 5; // Complete reduced SNF/RH/RU session event.
+  }
+}
+
+// One circuit carries exactly one LU session. Identity is taken from the
+// authenticated source and target route references on OPEN, not these units.
+// The carrier adapter owns link/RTP reliability and any session-address
+// assignment. Each reduced_unit is SNF(2), RH(3), then RU (possibly empty).
+message SessionEvent {
+  oneof event {
+    bytes bind_request = 1;
+    SessionBindResult bind_result = 2;
+    SessionInformation information = 3;
+    SessionPacingCredit pacing_credit = 4;
+    bytes unbind = 5;
+  }
+}
+
+message SessionBindResult {
+  bool accepted = 1;
+  bytes reduced_unit = 2;
+}
+
+message SessionInformation {
+  bool expedited = 1;
+  bytes reduced_unit = 2;
+}
+
+// Session pacing is distinct from CircuitCredit's byte-queue accounting.
+//
+// SessionV1 pacing contract. Session pacing runs between the session partner
+// and the concentrator endpoint; the carrier adapter only translates it.
+// A credit is a count of pacing responses, never a window size: `normal` is
+// the number of isolated pacing responses it stands for and senders send
+// {normal: 1, expedited: 0} per pacing response. `expedited` is always zero
+// (the expedited flow is not paced). Pacing windows come from the BIND
+// exchange (one-stage pacing; the BIND response's bytes 8 and 12, bits 2-7,
+// are the secondary's and the primary's send windows). Adaptive pacing, when
+// both BIND RUs set byte 9 bit 0, is paced with the negotiated window too:
+// the carrier converts IPMs.
+//
+// Concentrator endpoint:
+//
+// Units arrive with the RH the partner sent, pacing indicator (RH byte 1,
+// X'01') included. For each request carrying it the endpoint owes one
+// pacing response and sends {normal: 1} when it can take the next window;
+// for a request without it nothing is owed and it is accepted (a carrier
+// without session pacing delivers none).
+//
+// It sets the indicator on the first normal-flow request of each send
+// window, sends at most the window, and treats each pacing response in a
+// received credit as one window refill. A credit it did not ask for is a
+// protocol error. A response from the partner carrying the indicator is a
+// piggybacked pacing response on carriers with session pacing.
+//
+// Carriers (sna_router router-core session_pacing.rs):
+//
+// Session pacing: LLC FID2 (llc_session_carrier.rs) and relayed EE/HPR
+// (hpr_session_adapter.rs relay_pacing, `sessions = "relayed"`). Units
+// cross unchanged both ways. A partner IPR or solicited IPM becomes
+// {normal: 1}; an unsolicited IPM is acknowledged by the carrier; a reset
+// acknowledgement is dropped. Each concentrator pacing response becomes an
+// IPR (fixed) or, when one is owed, a solicited IPM with the negotiated
+// window (adaptive).
+//
+// Hop-local EE/HPR (`sessions = "hop_local"`; keep_pacing_indicator):
+// the router paces the HPR hop with the same BIND windows. Units from the
+// peer keep their indicator; a peer IPR becomes {normal: 1}; each
+// concentrator credit (exactly {normal: 1}) is the IPR for the peer's
+// oldest paced request. Concentrator indicators are recomputed by the
+// router's own pacing, which uses the same windows.
+//
+// Transport pacing: AnyNet TCP62 (mptn_session_carrier.rs). Partner units
+// cross unchanged and normally carry no indicator; its isolated pacing
+// responses are dropped. A concentrator request carrying the indicator
+// loses it and is answered with {normal: 1} at once; concentrator credits
+// are discarded.
+//
+// Shared vectors: docs/test-vectors/session_v1_*.txt, checked by both the
+// carrier (Rust) and the concentrator (Go) tests.
+message SessionPacingCredit {
+  uint32 normal = 1;
+  uint32 expedited = 2;
+}
+
+message DlcType1 {
+  Type1Kind kind = 1;
+  bool response = 2;
+  bool poll_final = 3;
+  uint32 dsap = 4; // Even base SAP; validate 2..254.
+  uint32 ssap = 5; // Even base SAP; response bit is separate.
+  bytes information = 6; // At most 16384 bytes. Excludes MAC, 802.3 length, LLC header and padding.
+}
+
+enum Type1Kind {
+  TYPE1_KIND_UNSPECIFIED = 0;
+  TYPE1_KIND_XID = 1;
+  TYPE1_KIND_TEST = 2;
+}
+
+message LinkReady {}
+
+// Absolute total number of data bytes allowed in this direction since circuit
+// creation. A grant must strictly increase and cannot revoke sent credit.
+// There is no lifetime cap: the grant may exceed the bytes already sent by at
+// most RouterWelcome.max_circuit_window_bytes.
+message CircuitCredit {
+  bytes circuit_id = 1;
+  uint64 allowance_bytes = 2;
+}
+
+// Full, orderly close of the whole circuit in both directions. Events the
+// sender sent earlier are delivered first; afterwards neither side may send
+// any message for this circuit ID. Go keeps closed IDs for 60 seconds and
+// ignores late messages for them; a late message for an ID it no longer
+// knows is also ignored, not treated as a protocol violation.
+message CircuitClose {
+  bytes circuit_id = 1;
+}
+
+// Immediate abort: discard queued events for this circuit.
+message CircuitReset {
+  bytes circuit_id = 1;
+  ResetReason reason = 2;
+}
+
+enum ResetReason {
+  RESET_REASON_UNSPECIFIED = 0;
+  RESET_REASON_LOCAL_LINK = 1;
+  RESET_REASON_REMOTE_LINK = 2;
+  RESET_REASON_ROUTE_GONE = 3;
+  RESET_REASON_CREDIT = 4;
+  RESET_REASON_PROTOCOL = 5;
+  RESET_REASON_QUEUE = 6; // A per-circuit queue or control budget overflowed.
+  RESET_REASON_IDLE = 7; // No event or credit in either direction for the idle timeout.
+}

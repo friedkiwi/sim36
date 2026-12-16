@@ -55,6 +55,11 @@ find_package(doctest CONFIG REQUIRED)
 find_package(minizip-ng CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)          # brought in by minizip-ng's zlib feature
 find_package(Threads REQUIRED)
+# The snusnu communications link: libcurl's WebSocket client (TLS through
+# Schannel on Windows, OpenSSL elsewhere) and the protobuf runtime for the
+# router <-> concentrator messages.
+find_package(CURL CONFIG REQUIRED)
+find_package(protobuf CONFIG REQUIRED)
 # Python runs the tape-folder tool test and the gates whose vectors or 5250
 # clients are written in Python.  The emulator itself does not need it.
 find_package(Python3 COMPONENTS Interpreter)
@@ -83,6 +88,22 @@ else()
         target_link_options(sim36_policy INTERFACE -fsanitize=${SIM36_SANITIZE})
     endif()
 endif()
+
+# ---------------------------------------------------------------------------
+# The snusnu wire messages, generated from the vendored .proto files.  Built
+# without the warning policy: the code is protoc's, not ours, and its headers
+# are included as system headers.
+# ---------------------------------------------------------------------------
+add_library(sim36_snusnu_wire STATIC
+    proto/snusnu/snusnu_routes_v1.proto
+    proto/snusnu/snusnu_ws_v1.proto)
+set(SIM36_SNUSNU_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated/snusnu")
+file(MAKE_DIRECTORY "${SIM36_SNUSNU_GENERATED}")
+protobuf_generate(TARGET sim36_snusnu_wire LANGUAGE cpp
+    IMPORT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/proto/snusnu"
+    PROTOC_OUT_DIR "${SIM36_SNUSNU_GENERATED}")
+target_include_directories(sim36_snusnu_wire SYSTEM PUBLIC "${SIM36_SNUSNU_GENERATED}")
+target_link_libraries(sim36_snusnu_wire PUBLIC protobuf::libprotobuf)
 
 # ---------------------------------------------------------------------------
 # The emulator proper: everything except main().  The tests link it too.
