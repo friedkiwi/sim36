@@ -113,6 +113,7 @@ add_library(sim36core STATIC
     src/Configuration/IplSourceTable.cpp
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
+    src/Devices/CommLines.cpp
     src/Devices/DeviceSet.cpp
     src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
@@ -248,6 +249,7 @@ add_executable(sim36_tests
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
+    tests/CommLinesTests.cpp
     tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
     tests/TapeTests.cpp
