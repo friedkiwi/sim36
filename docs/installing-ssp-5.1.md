@@ -44,10 +44,11 @@ Start SIM/36 and leave its monitor running:
 sim36
 ```
 
-At the `sim36>` prompt, configure the attended diskette reload and its
-installation media:
+At the `sim36>` prompt, select the 5364 machine model, then configure the
+attended diskette reload and its installation media:
 
 ```text
+set machine model 5364
 set machine ipl-source diskette
 set machine ipl-type attend
 attach disk0 work/ssp51-new.img
@@ -69,7 +70,10 @@ ipl
 
 W1 displays `SSP GENERATION AND RELOAD - SIGN ON`. The user ID, password
 and answers are filled in, and the panel shows
-`SYS-3908 System error--an invalid SSP was found`. Change
+`SYS-3908 System error--an invalid SSP was found`. (The 5.1 media checks
+that the machine identifies itself as a 5363 or 5364; on any other identity
+it stops at once with `SYS-0239 Invalid SSP`, which is why the model is set
+first.) Change
 `Load functional microcode?` to `N` and press Enter. The Advanced/36 has no
 physical microcode to load, so the answer `N` skips the microcode diskette.
 

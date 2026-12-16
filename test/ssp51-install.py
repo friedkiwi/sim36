@@ -8,10 +8,11 @@ is skipped.  Nothing from the media is stored in the repository: the
 diskettes are converted, and the volume generated, in a temporary directory.
 
 The guide's steps, in order: convert the diskettes with tools/imd2flat.py,
-create a blank 200 MB disk, IPL attended from SSP51-01, answer N to "Load
-functional microcode?", answer the diagnostics, insert each volume SSP asks
-for until SSP stops the machine, then reset and IPL from the generated disk.  W1 must reach the IPL sign-on
-screen; signing on must reach MAIN, and CATALOG must print the VTOC.
+create a blank 200 MB disk, select machine model 5364, IPL attended from
+SSP51-01, answer N to "Load functional microcode?", answer the diagnostics,
+insert each volume SSP asks for until SSP stops the machine, then reset and
+IPL from the generated disk.  W1 must reach the IPL sign-on screen; signing
+on must reach MAIN, and CATALOG must print the VTOC.
 
 S36_PORT_BASE moves the multiplexer (default 2300).
 """
@@ -131,6 +132,7 @@ def main():
             return "SRC posted: CHECK" in text or "machine check" in text
 
         # 4. Restore the base SSP volumes.
+        command("set machine model 5364")
         command("set machine ipl-source diskette")
         command("set machine ipl-type attend")
         command("attach disk0 %s" % sim36env.monitor_path(disk))
