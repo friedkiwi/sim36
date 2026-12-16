@@ -730,6 +730,27 @@ struct DiskRequestFixture {
 
 }  // namespace
 
+TEST_CASE("a device request with Q bit 7 waits on its own event and leaves no element on the task")
+{
+    // SA21-9436 3-132: Q bit 7 is "wait on this event".  nusvc's delayed
+    // tail calls nuwait with the request's Q byte and XR1 (c18e4824,
+    // c18e4834), and nuevt's specific match on ace+29..31 takes the element
+    // back off tb+45..47.  SSP R2's #MSTWA issues SVC 40 Q=03 this way.
+    DiskRequestFixture f;
+    f.issue(0x03);
+    CHECK(f.state.readByte(DiskRequestFixture::iob + Ecm::kOffCompletion) == 0x40);
+    CHECK(f.completeQueue() == 0);
+    // The wait returns XR1 = ace+29..31, which is the caller's own XR1.
+    CHECK(f.state.msp.xr1 == DiskRequestFixture::logicalIob);
+
+    // Without Q bit 7 the element stays for the task's own SVC 02.
+    f.issue(0x02);
+    int ace = f.completeQueue();
+    REQUIRE(ace != 0);
+    CHECK(f.state.readAddr24(ace + ActionControlElement::kOffXr1Copy) == (0x800000 | DiskRequestFixture::logicalIob));
+    CHECK(f.state.readAddr24(ace + ActionControlElement::kOffChainLink) == 0);
+}
+
 TEST_CASE("a device request's translated IOB is a multiple-wait candidate only by its issue-time attribute")
 {
     // nuevt reads mask+5 as a real address from ace+13 (c18b5e14..c18b5e3c);

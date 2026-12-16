@@ -258,6 +258,7 @@ private:
 
     // ---- device path ------------------------------------------------------
     bool deviceSvc(SvcRequest& req, int ace);
+    bool deviceSvcThenWait(SvcRequest& req, int ace);
 
     // ---- disk access, traced ---------------------------------------------
     void diskRead(long long sector, uint8_t* dst, const std::string& what);
