@@ -1108,45 +1108,46 @@ bool As36ControlStorageProcessor::postTaskByTaskId(SvcRequest& req)
 // mask XR1 names has bit 1 on.
 // Q bit 7 off is "wait without wait": the PSR answers and the task never
 // blocks; on, the task waits with the event-wait code 0x80.
-bool As36ControlStorageProcessor::eventWait(SvcRequest& req)
+bool As36ControlStorageProcessor::eventWait(SvcRequest& req, const std::string& call)
 {
     constexpr uint8_t kLongWait = 0x40;      // Q bit 1
     constexpr uint8_t kReturnXr2 = 0x20;     // Q bit 2
     constexpr uint8_t kMultipleWait = 0x08;  // Q bit 4
     constexpr uint8_t kWait = 0x01;          // Q bit 7
 
-    bool satisfied = completedEventForTask(req);
+    bool satisfied = completedEvent(req.taskBlock, req.requestBlock, req.q, true, call);
 
     if (!satisfied && (req.q & kMultipleWait) == 0) {
         int xr1Field = RequestBlock::readXr1Field(m_, req.requestBlock);
         int xr1 = 0;
         if (!m_.resolveGuest24(xr1Field, false, xr1)) {
-            trace_.csp("SVC 02: XR1 = {:06X} cannot be resolved, so the wait is not satisfied", xr1Field);
+            trace_.csp("{}: XR1 = {:06X} cannot be resolved, so the wait is not satisfied", call, xr1Field);
         } else if (xr1 != 0 && Ecm::isComplete(m_, xr1)) {
             satisfied = true;
-            trace_.csp("SVC 02: mask {:06X} (resolved {:06X}) is complete ({:02X})", xr1Field, xr1,
+            trace_.csp("{}: mask {:06X} (resolved {:06X}) is complete ({:02X})", call, xr1Field, xr1,
                        m_.readByte(xr1 + Ecm::kOffCompletion));
         }
     }
 
     if (!satisfied) {
         if ((req.q & kWait) != 0) {
-            trace_.csp("SVC 02: nothing is complete and Q bit 7 asks to wait; nuwait calls nuwasvtb with wait code 80 "
-                       "(c18b4a90, c18b4b54)");
+            trace_.csp("{}: nothing is complete and Q bit 7 asks to wait; nuwait calls nuwasvtb with wait code 80 "
+                       "(c18b4a90, c18b4b54)",
+                       call);
             if ((req.q & kLongWait) != 0) longWaitPriority(req.taskBlock);
-            enableDispatching("SVC 02", "nuwatcb c18b4bd0, via nuwasvtb");
-            taskWaitReturn(req.taskBlock, kWaitEvent, req.r, req.q, "SVC 02");
-            return waitAndDispatch(req.taskBlock, "SVC 02");
+            enableDispatching(call, "nuwatcb c18b4bd0, via nuwasvtb");
+            taskWaitReturn(req.taskBlock, kWaitEvent, req.r, req.q, call);
+            return waitAndDispatch(req.taskBlock, call);
         }
         setCondition(req, kPsrHigh);
-        trace_.csp("SVC 02: wait without wait - not satisfied");
+        trace_.csp("{}: wait without wait - not satisfied", call);
         return true;
     }
 
     // The PSR is only set on the no-wait form.
     if ((req.q & kWait) == 0) setCondition(req, kPsrEqual);
     if ((req.q & kLongWait) != 0) longWaitPriority(req.taskBlock);
-    if ((req.q & kReturnXr2) != 0 && !satisfied) trace_.csp("SVC 02: Q bit 2 asked for XR2 but no element supplied one");
+    if ((req.q & kReturnXr2) != 0 && !satisfied) trace_.csp("{}: Q bit 2 asked for XR2 but no element supplied one", call);
     return true;
 }
 
@@ -1177,9 +1178,14 @@ bool As36ControlStorageProcessor::completedEventForTask(SvcRequest& req)
 // Specific wait: ace+29..31 equals the examined task's XR1, or Q bit 3 and
 // ace+28 bit 3 mark the element asynchronous.  Multiple wait: ace+28 bit 4
 // from the action Q byte or mask+5 bit 0 marks a candidate.  The ECM
-// attribute captured at submission survives a later unmap, while the live
-// translation remains significant when SSP deliberately reuses the logical
-// IOB address in a newly mapped work area.  With Q bit 5 the type at ace+22
+// attribute captured at submission survives a later unmap.  For an SVC 4C
+// element the live translation remains significant when SSP deliberately
+// reuses the logical IOB address in a newly mapped work area.  A device
+// request's translated IOB is different: nuevt reads mask+5 as a REAL
+// address from ace+13 (c18b5e14..c18b5e3c), and for such a request nusvc
+// has pointed ace+13 at a system copy of the IOB taken at issue (c18e3bb8,
+// c18e3c08, c18e3da8).  The waiter's ATR file plays no part, so only the
+// issue-time attribute counts there.  With Q bit 5 the type at ace+22
 // must match WR6 (which receives the matched type).  On a match XR1 =
 // ace+29..31, XR2 = ace+16..18 when the examined task's Q bit 2 asks (and
 // the caller allows), and the element is unlinked and freed.
@@ -1213,7 +1219,8 @@ bool As36ControlStorageProcessor::completedEvent(int tb, int rb, uint8_t q, bool
             bool flagsCandidate = (flags & ActionControlElement::kFlagsMultipleWait) != 0;
             int ecmReal = 0;
             bool retainedEcmCandidate = aces_.ecmMultipleWaitEligible(at);
-            bool liveEcmCandidate = ecm != 0 && m_.resolveGuest24(ecm, false, ecmReal) && ecmReal != 0 &&
+            bool liveEcmCandidate = !aces_.ecmIsIssueCopy(at) && ecm != 0 &&
+                                    m_.resolveGuest24(ecm, false, ecmReal) && ecmReal != 0 &&
                                     (m_.readByte(ecmReal + Ecm::kOffMultiWait) & 0x80) != 0;
             bool ecmCandidate = retainedEcmCandidate || liveEcmCandidate;
             match = flagsCandidate || ecmCandidate;

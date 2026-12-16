@@ -133,7 +133,9 @@
                         bool deferDispatch = false);
     bool postTaskCheck(int tb, const std::string& call, bool returnXr2OnPost = true, bool deferDispatch = false);
     bool postTaskByTaskId(SvcRequest& req);
-    bool eventWait(SvcRequest& req);
+    // SVC 02, and nuwait as the delayed device calls reach it under Q bit 7;
+    // `call` labels the trace.
+    bool eventWait(SvcRequest& req, const std::string& call = "SVC 02");
     static bool waitEventTypeMatches(uint16_t wr6, uint16_t type);
     bool completedEventForTask(SvcRequest& req);
     bool completedEvent(int tb, int rb, uint8_t q, bool returnXr2, const std::string& call);

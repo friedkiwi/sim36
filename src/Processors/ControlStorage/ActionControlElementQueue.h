@@ -26,6 +26,9 @@ public:
     // Queue header n is at this address plus 4n.
     static constexpr int kQueueHeaderBase = 0xB03;
     static constexpr int kQueueHeaderStride = 4;
+    // Attribute bits of a checkpointed ECM provenance record.
+    static constexpr int kRecordMultipleWait = 1;
+    static constexpr int kRecordIssueCopy = 2;
 
     // Checkpoint state: the private-arena fields Next/Free are vestigial (the
     // heap owns placement and reuse) and are kept so an older snapshot still
@@ -34,9 +37,10 @@ public:
         int next = 0;
         std::vector<int> free;
         std::vector<int> allocated;
-        // Triples of ACE, resolved real ECM address, and the ECM's multiple-
-        // wait attribute at submission.  The ACE itself keeps the
-        // architected (possibly translated) XR1 field.
+        // Triples of ACE, resolved real ECM address, and attribute bits:
+        // 1 = the ECM's multiple-wait attribute at submission, 2 = the mask
+        // is a device request's issue-time copy (see rememberEcm).  The ACE
+        // itself keeps the architected (possibly translated) XR1 field.
         std::vector<int> realEcmRecords;
     };
 
@@ -60,6 +64,7 @@ public:
         allocated_.clear();
         realEcmByAce_.clear();
         ecmMultipleWaitByAce_.clear();
+        ecmIssueCopyByAce_.clear();
     }
 
     static int headerAddress(int headerNumber) { return kQueueHeaderBase + headerNumber * kQueueHeaderStride; }
@@ -83,9 +88,20 @@ public:
     // Resolve an ACE's ECM while its issuing ATR context is selected and
     // retain the real address for every later host operation.  A zero ECM is
     // valid and means that the action deliberately has no mask.
-    bool rememberEcm(int ace, int ecmField);
+    //
+    // A delayed device call (R 40..4B, not 4C) given a translated IOB does
+    // not keep the IOB as its mask: nusvc assigns a system-storage copy of
+    // the IOB's head, memcpys it and points ace+13 at the copy (c18e3bb8 ->
+    // c18e3bf8 nuasgncs, c18e3c08, c18e3da8).  Every later mask read is a
+    // real read of that copy (nupostac c18b5974, nuevt c18b5e14..e3c), so
+    // the multiple-wait attribute the wait sees is the one the IOB had at
+    // issue.  `deviceRequest` records that; SVC 4C keeps the raw field.
+    bool rememberEcm(int ace, int ecmField, bool deviceRequest = false);
     bool ecmAddress(int ace, int& realEcm) const;
     bool ecmMultipleWaitEligible(int ace) const;
+    // True when the element's mask is a device request's issue-time copy,
+    // which no later ATR file can reinterpret.
+    bool ecmIsIssueCopy(int ace) const;
 
     // The two-arm FIFO insert.  A stored link is the successor's OWN address,
     // not its address plus the link offset: the queue scan, the queue search
@@ -111,6 +127,7 @@ private:
     std::map<int, long long> allocated_;
     std::map<int, int> realEcmByAce_;
     std::map<int, bool> ecmMultipleWaitByAce_;
+    std::map<int, bool> ecmIssueCopyByAce_;
 };
 
 }  // namespace sim36::processors::controlstorage

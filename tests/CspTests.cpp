@@ -12,6 +12,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Devices/IoBlock.h"
 #include "Devices/WorkStationIob.h"
 #include "Devices/WorkStationController.h"
 #include "Machine/MachineState.h"
@@ -680,6 +681,125 @@ TEST_CASE("specific wait polls a translated completed ECM")
     wait.r = 0x02;
     REQUIRE(csp.svc(wait));
     CHECK(state.msp.psr() == 0x01);
+}
+
+namespace {
+
+// One task issuing a disk request (command A0: complete at once, no
+// transfer) through a translated IOB, the shape SSP R2's #MSTWA uses.
+struct DiskRequestFixture {
+    static constexpr int task = 0x1000;
+    static constexpr int requestBlock = 0x1100;
+    static constexpr int logicalIob = 0x1800;
+    static constexpr int issuingFrame = 0x10;
+    static constexpr int waitingFrame = 0x11;
+    static constexpr int iob = issuingFrame * machine::MachineState::kPageBytes;
+    static constexpr int atrSlot = machine::MachineState::kAtrTaskGroup0 + (logicalIob >> machine::MachineState::kPageShift);
+
+    CspEmptyVolume volume;
+    configuration::EmulatorConfig config;
+    machine::MachineState state{128 * 1024};
+    monitor::Tracer trace;
+    storage::DiskBackend disk{volume.path.string(), storage::VolumeMode::ReadOnly};
+    devices::DeviceSet devices{state, disk, trace};
+    As36ControlStorageProcessor csp{state, config, devices, disk, trace};
+
+    DiskRequestFixture()
+    {
+        std::string failure;
+        REQUIRE(csp.restoreCheckpointMemory(std::vector<uint8_t>(state.backingBytes()), task, requestBlock, failure));
+        state.writeHalf(task, TaskBlock::kEyecatcher);
+        state.writeAddr24(task + TaskBlock::kOffRequestBlock, requestBlock);
+        csp.bringUpControlProcessor();
+        state.atr[atrSlot] = issuingFrame;
+        state.writeByte(iob + devices::IoBlock::kOffCommand, 0xA0);
+    }
+
+    void issue(uint8_t q)
+    {
+        state.msp.pactXr1 = machine::MspRegisters::kPactTranslate;
+        state.msp.xr1 = logicalIob;
+        SvcRequest request;
+        request.r = 0x40;
+        request.q = q;
+        REQUIRE(csp.svc(request));
+    }
+
+    int completeQueue() { return state.readAddr24(task + TaskBlock::kOffCompleteQueue); }
+};
+
+}  // namespace
+
+TEST_CASE("a device request with Q bit 7 waits on its own event and leaves no element on the task")
+{
+    // SA21-9436 3-132: Q bit 7 is "wait on this event".  nusvc's delayed
+    // tail calls nuwait with the request's Q byte and XR1 (c18e4824,
+    // c18e4834), and nuevt's specific match on ace+29..31 takes the element
+    // back off tb+45..47.  SSP R2's #MSTWA issues SVC 40 Q=03 this way.
+    DiskRequestFixture f;
+    f.issue(0x03);
+    CHECK(f.state.readByte(DiskRequestFixture::iob + Ecm::kOffCompletion) == 0x40);
+    CHECK(f.completeQueue() == 0);
+    // The wait returns XR1 = ace+29..31, which is the caller's own XR1.
+    CHECK(f.state.msp.xr1 == DiskRequestFixture::logicalIob);
+
+    // Without Q bit 7 the element stays for the task's own SVC 02.
+    f.issue(0x02);
+    int ace = f.completeQueue();
+    REQUIRE(ace != 0);
+    CHECK(f.state.readAddr24(ace + ActionControlElement::kOffXr1Copy) == (0x800000 | DiskRequestFixture::logicalIob));
+    CHECK(f.state.readAddr24(ace + ActionControlElement::kOffChainLink) == 0);
+}
+
+TEST_CASE("a device request's translated IOB is a multiple-wait candidate only by its issue-time attribute")
+{
+    // nuevt reads mask+5 as a real address from ace+13 (c18b5e14..c18b5e3c);
+    // for a translated device IOB, nusvc made ace+13 a system copy of the IOB
+    // taken at issue (c18e3bb8, c18e3c08, c18e3da8).  A later program that
+    // maps the same logical page to storage whose byte 5 has bit 0 on must
+    // not turn the stale element into a candidate: that is how SSP R2's
+    // #MSIPL received #MSTWA's disk element with key 802164.
+    DiskRequestFixture f;
+    f.issue(0x00);
+    int ace = f.completeQueue();
+    REQUIRE(ace != 0);
+
+    f.state.atr[DiskRequestFixture::atrSlot] = DiskRequestFixture::waitingFrame;
+    f.state.writeByte(DiskRequestFixture::waitingFrame * machine::MachineState::kPageBytes + Ecm::kOffMultiWait, 0x80);
+    f.state.msp.pactXr1 = 0;
+    f.state.msp.xr1 = 0;
+    SvcRequest wait;
+    wait.r = 0x02;
+    wait.q = 0x08;  // multiple wait, no blocking
+    REQUIRE(f.csp.svc(wait));
+    CHECK(f.completeQueue() == ace);
+    CHECK(f.state.msp.psr() == 0x04);  // High: nothing answered the wait
+
+    As36ControlStorageProcessor::CheckpointState checkpoint;
+    std::string failure;
+    REQUIRE(f.csp.captureCheckpoint(checkpoint, failure));
+    CHECK(checkpoint.aces.realEcmRecords == std::vector<int>{ace, DiskRequestFixture::iob, 2});
+}
+
+TEST_CASE("a device request's translated IOB marked for multiple wait at issue stays a candidate")
+{
+    DiskRequestFixture f;
+    f.state.writeByte(DiskRequestFixture::iob + Ecm::kOffMultiWait, 0x80);
+    f.issue(0x00);
+    int ace = f.completeQueue();
+    REQUIRE(ace != 0);
+
+    // The issuing program's page is gone by the time the task waits.
+    f.state.atr[DiskRequestFixture::atrSlot] = machine::MachineState::kAtrProtect;
+    f.state.msp.pactXr1 = 0;
+    f.state.msp.xr1 = 0;
+    SvcRequest wait;
+    wait.r = 0x02;
+    wait.q = 0x08;
+    REQUIRE(f.csp.svc(wait));
+    CHECK(f.completeQueue() == 0);
+    CHECK(f.state.msp.psr() == 0x01);
+    CHECK(f.state.msp.xr1 == DiskRequestFixture::logicalIob);
 }
 
 TEST_CASE("workspace heap checkpoints cannot exceed their live block capacity")

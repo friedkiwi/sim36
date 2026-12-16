@@ -443,11 +443,12 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
 {
     using sim36::monitor::MachineSnapshot;
     SnapshotScratch scratch;
-    // The header of a version-25 checkpoint (the last to carry the idle
-    // latch rather than the register owner): magic, then the version.
+    // The header of a version-26 checkpoint (the last whose ACE/ECM
+    // provenance carried only the multiple-wait attribute): magic, then the
+    // version.
     gzFile f = gzopen(scratch.checkpoint.string().c_str(), "wb");
     REQUIRE(f != nullptr);
-    const unsigned char header[12] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0, 25, 0, 0, 0};
+    const unsigned char header[12] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0, 26, 0, 0, 0};
     REQUIRE(gzwrite(f, header, sizeof header) == static_cast<int>(sizeof header));
     gzclose(f);
     std::string message;
@@ -456,7 +457,7 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
     } catch (const std::runtime_error& e) {
         message = e.what();
     }
-    CHECK(message == "unsupported checkpoint version 25: this build reads version " +
+    CHECK(message == "unsupported checkpoint version 26: this build reads version " +
                          std::to_string(MachineSnapshot::kVersion) + " only, and checkpoints do not migrate");
 }
 

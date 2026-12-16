@@ -27,7 +27,9 @@ public:
     // 25: the images of system transients displaced from the transient area.
     // 26: the register owner and a dispatch pending at a host boundary, in
     //     place of the idle-wait latch.
-    static constexpr int kVersion = 26;
+    // 27: an ACE/ECM provenance record's third value is a bit set, adding
+    //     "the mask is a device request's issue-time copy" (2).
+    static constexpr int kVersion = 27;
 
     struct StationState {
         std::string id;

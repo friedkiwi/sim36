@@ -746,10 +746,10 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
             if (ace != 0) {
                 ActionControlElement::build(m_, ace, req.requestBlock, req.taskBlock, req.q);
                 int ecmField = RequestBlock::readXr1Field(m_, req.requestBlock);
-                if (!aces_.rememberEcm(ace, ecmField)) {
+                if (!aces_.rememberEcm(ace, ecmField, true)) {
                     trace_.ace("device SVC {:02X}: cannot resolve ECM/IOB {:06X} for ace {:04X}", req.r, ecmField, ace);
                     aces_.release(ace);
-                    return deviceSvc(req, 0);
+                    return deviceSvcThenWait(req, 0);
                 }
                 // The delayed device-SVC family shares Q bit 3 with SVC 4C:
                 // completion belongs to the TB supplied in XR2, applied after
@@ -764,7 +764,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
                 trace_.ace("device SVC {:02X} -> ace {:04X}{}", req.r, ace,
                            eventType != 0 ? fmt::format(", event type {:04X}", eventType) : std::string());
             }
-            return deviceSvc(req, ace);
+            return deviceSvcThenWait(req, ace);
         }
 
         case 0x00: return generalWait(req);
@@ -1134,6 +1134,25 @@ bool As36ControlStorageProcessor::freeAssigned(SvcRequest& req)
 
 // ---- the device path ------------------------------------------------------------
 
+// The common tail of every delayed call (nusvc c18e480c..c18e4834): after
+// the device arm has run, Q bit 7 ("wait on this event", SA21-9436 3-132)
+// calls nuwait for the issuing task with the request's own Q byte and XR1.
+// So a request that has already completed has its element taken straight
+// back off tb+45..47 by nuevt's specific match on ace+29..31 = XR1, and one
+// still in flight suspends the task until the post readies it.  Without Q
+// bit 7 the burst ends and the element waits for the task's own SVC 02.
+bool As36ControlStorageProcessor::deviceSvcThenWait(SvcRequest& req, int ace)
+{
+    constexpr uint8_t kWaitOnThisEvent = 0x01;   // Q bit 7
+
+    bool ok = deviceSvc(req, ace);
+    if (!ok || (req.q & kWaitOnThisEvent) == 0) return ok;
+    std::string call = fmt::format("SVC {:02X} Q bit 7", req.r);
+    trace_.csp("{}: wait on this event - nusvc calls nuwait with the request's Q byte {:02X} and XR1 {:06X} (c18e4834)",
+               call, req.q, RequestBlock::readXr1Field(m_, req.requestBlock));
+    return eventWait(req, call);
+}
+
 bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
 {
     // Capture the submitted block and command before dispatch.
@@ -1183,7 +1202,8 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
         // or deliberately leaves it there for the task's next SVC 02.  The
         // latter is load-bearing for SSP's spool writer: it issues SVC 42 and
         // only then enters a multiple-event wait, which cannot poll the IOB's
-        // completed ECM directly.
+        // completed ECM directly.  A request with Q bit 7 takes its element
+        // back at once, in deviceSvcThenWait.
         int target = m_.readAddr24(ace + ActionControlElement::kOffTaskBlock);
         if ((m_.readByte(ace + ActionControlElement::kOffFlags) & ActionControlElement::kFlagsBase) != 0 &&
             TaskBlock::isTaskBlock(m_, target))
