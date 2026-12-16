@@ -402,6 +402,23 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     CHECK(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.empty());
 }
 
+TEST_CASE("snapshot: a detected machine model is restored with its origin")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    config.model = "5364";
+    config.modelOrigin = sim36::configuration::ModelOrigin::IplDiskette;
+    config.modelEvidence = "volume PPMRI owner 5727SS65190V01";
+    Machine m(config);
+    MachineSnapshot::save(scratch.checkpoint.string(), config, &m, 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    CHECK(loaded.config.model == "5364");
+    CHECK(loaded.config.modelOrigin == sim36::configuration::ModelOrigin::IplDiskette);
+    CHECK(loaded.config.modelEvidence == "volume PPMRI owner 5727SS65190V01");
+    CHECK_FALSE(loaded.config.modelExplicit());
+}
+
 TEST_CASE("snapshot: a guest timer entry, the register owner, the transient block and the clock round-trip")
 {
     using sim36::monitor::MachineSnapshot;

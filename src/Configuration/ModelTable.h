@@ -71,6 +71,9 @@ public:
     static int maxStorageKb(const std::string& model);
     static uint8_t systemCustomize1(const std::string& model);
     static std::string noteFor(const std::string& model);
+    // The first model, in table order, that presents this system identity;
+    // null for a byte no model presents (8A, 00).
+    static const MachineModel* forSystemIdentity(uint8_t identity);
 };
 
 class CspTypeTable {

@@ -104,6 +104,18 @@ static_assert(std::is_nothrow_move_constructible_v<EmulatorConfig> &&
                   std::is_nothrow_move_assignable_v<EmulatorConfig>,
               "an EmulatorConfig move must hand the members over, not copy them");
 
+const char* modelOriginName(ModelOrigin origin)
+{
+    switch (origin) {
+    case ModelOrigin::Explicit: return "set machine model";
+    case ModelOrigin::UnitDefinitionTable: return "disk: IBM unit definition table";
+    case ModelOrigin::IplDiskette: return "IPL diskette";
+    case ModelOrigin::EmulatorTable: return "disk: SIM/36 unit definition table";
+    case ModelOrigin::Default: break;
+    }
+    return "default";
+}
+
 EmulatorConfig::EmulatorConfig(const EmulatorConfig& other) { *this = other; }
 
 EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
@@ -130,6 +142,8 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     multiplexPort = other.multiplexPort;
     iplSourceName = other.iplSourceName;
     model = other.model;
+    modelOrigin = other.modelOrigin;
+    modelEvidence = other.modelEvidence;
     cspType = other.cspType;
     stations = other.stations;
     tape = other.tape ? std::make_unique<TapeConfig>(*other.tape) : nullptr;
@@ -383,6 +397,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                         "unknown model '{}'; known models are {}", v, names));
                 }
                 c.model = ModelTable::canonicalName(v);
+                c.modelOrigin = ModelOrigin::Explicit;
                 modelGiven = true;
             } else if (k == "csp_type") {
                 if (!CspTypeTable::isKnown(v)) {

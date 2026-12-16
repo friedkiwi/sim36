@@ -77,6 +77,16 @@ struct CommLineConfig {
     static bool isProtocol(const std::string& value);
 };
 
+// Where the machine model came from, in the order detection consults them.
+enum class ModelOrigin {
+    Explicit,             // `set machine model` or the INI `model` key
+    UnitDefinitionTable,  // an IBM-written UDT system entry on the disk
+    IplDiskette,          // the IPL diskette's program-product number
+    EmulatorTable,        // the UDT SIM/36 wrote at the volume's last IPL
+    Default,              // nothing to go on: advanced36
+};
+const char* modelOriginName(ModelOrigin origin);
+
 class EmulatorConfig {
 public:
     std::string volumePath;
@@ -131,6 +141,13 @@ public:
     // ModelTable lists them.
     std::string model = "advanced36";
     std::string cspType = "advanced36";
+    // Where `model` came from.  Only an explicit model is configuration;
+    // otherwise the IPL detects it from the attached media (see
+    // Machine/ModelDetection.h) and `save config` leaves it out.
+    ModelOrigin modelOrigin = ModelOrigin::Default;
+    // What the detection read, for `show machine`; empty unless detected.
+    std::string modelEvidence;
+    bool modelExplicit() const { return modelOrigin == ModelOrigin::Explicit; }
 
     std::vector<StationConfig> stations;
     std::unique_ptr<TapeConfig> tape;

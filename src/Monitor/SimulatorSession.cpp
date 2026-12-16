@@ -17,6 +17,7 @@
 #include "Host/Console.h"
 #include "Host/HostFile.h"
 #include "Host/PrinterPdf.h"
+#include "Machine/ModelDetection.h"
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
@@ -424,7 +425,7 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
     return b;
 }
 
-void SimulatorSession::constructMachine()
+void SimulatorSession::constructMachine(bool detectModel)
 {
     if (machine_) throw MonitorError("machine is already constructed");
     // A configuration that declares no stations gets the default
@@ -436,6 +437,13 @@ void SimulatorSession::constructMachine()
         throw MonitorError(e.what());
     }
     reconcileListeners();
+    if (detectModel && !definition_.modelExplicit()) {
+        // No model was set: choose one from the media attached now.
+        const machine::ModelDetection d = machine::detectMachineModel(definition_);
+        definition_.model = d.model;
+        definition_.modelOrigin = d.origin;
+        definition_.modelEvidence = d.evidence;
+    }
     std::unique_ptr<machine::Machine> candidate;
     try {
         candidate = std::make_unique<machine::Machine>(definition_, &stationBackends_);
@@ -556,12 +564,21 @@ void SimulatorSession::setMachine(const Args& a)
     const std::string key = normal(a[2]);
     requireConfigurable();
     if (key == "model") {
+        if (eq(a[3], "auto")) {
+            // Back to detection: the next IPL chooses from the media.
+            definition_.model = "advanced36";
+            definition_.modelOrigin = configuration::ModelOrigin::Default;
+            definition_.modelEvidence.clear();
+            return;
+        }
         if (!configuration::ModelTable::isKnown(a[3])) {
             std::string names;
             for (const std::string& m : configuration::ModelTable::known()) names += (names.empty() ? "" : ", ") + m;
-            throw MonitorError("unknown model '" + a[3] + "'; known models are " + names);
+            throw MonitorError("unknown model '" + a[3] + "'; known models are " + names + ", or auto");
         }
         definition_.model = configuration::ModelTable::canonicalName(a[3]);
+        definition_.modelOrigin = configuration::ModelOrigin::Explicit;
+        definition_.modelEvidence.clear();
         // The model's host description; later host-* settings override it.
         definition_.applyModelHostDefaults();
     } else if (key == "csp-type") {
@@ -1433,7 +1450,8 @@ void SimulatorSession::snapshot(const Args& a)
     try {
         reconcileListeners();
         if (definition_.stationMultiplex) startMultiplexer();
-        constructMachine();
+        // The checkpoint's machine ran as the model it records.
+        constructMachine(false);
         std::string failure;
         if (!machine_->restoreCheckpoint(*saved.runtime, failure)) throw MonitorError(failure);
         fmt::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instruction(s)\n",

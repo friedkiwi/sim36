@@ -183,6 +183,13 @@ std::vector<std::string> ModelTable::known()
 std::string ModelTable::canonicalName(const std::string& model) { return get(model).name; }
 int ModelTable::maxStorageKb(const std::string& model) { return get(model).maxStorageKb; }
 uint8_t ModelTable::systemCustomize1(const std::string& model) { return get(model).systemIdentity; }
+const MachineModel* ModelTable::forSystemIdentity(uint8_t identity)
+{
+    for (const auto& m : all())
+        if (m.systemIdentity == identity) return &m;
+    return nullptr;
+}
+
 std::string ModelTable::noteFor(const std::string& model) { return get(model).note; }
 
 bool CspTypeTable::isKnown(const std::string& type) { return findCspEntry(type) != nullptr; }

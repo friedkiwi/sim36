@@ -83,7 +83,9 @@ private:
     using Args = std::vector<std::string>;
 
     void executeTokensCore(const Args& a);
-    void constructMachine();
+    // Detects the machine model from the attached media first, unless one
+    // was set or (restoring a checkpoint) detectModel is false.
+    void constructMachine(bool detectModel = true);
     void releaseMachine();
     void resetMachine(const Args& a);
     void panic(const Args& a);
