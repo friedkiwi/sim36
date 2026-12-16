@@ -103,7 +103,10 @@ The packaged archives on the releases page contain the same binary with
 
 ## 2. The volume and the startup command file
 
-SIM/36 ships no System/36 volume.  Put a volume image at `var/as36.img`
+SIM/36 ships no System/36 volume.  `autoinstall` can build one from the
+public distribution diskettes on bitsavers, fetched on your request (see
+`docs/autoinstall.md`; `autoinstall list` shows which releases install on
+this build).  Otherwise put a volume image at `var/as36.img`
 (the appliance startup file attaches `../var/as36.img` relative to `etc/`),
 or point the `attach disk0` line of your own command file at it.
 

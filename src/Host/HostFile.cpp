@@ -2,7 +2,9 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 #include <random>
 
 #include <fmt/format.h>
@@ -209,6 +211,29 @@ std::string HostFile::randomHex(int digits)
 std::filesystem::path HostFile::temporaryDirectory()
 {
     return std::filesystem::temp_directory_path();
+}
+
+std::filesystem::path HostFile::userCacheDirectory()
+{
+    auto variable = [](const char* name) -> std::string {
+        const char* value = std::getenv(name);
+        return value != nullptr ? std::string(value) : std::string();
+    };
+#ifdef _WIN32
+    const std::string local = variable("LOCALAPPDATA");
+    if (local.empty()) throw std::runtime_error("LOCALAPPDATA is not set, so there is no per-user cache folder");
+    return std::filesystem::u8path(local) / "SIM36" / "cache";
+#elif defined(__APPLE__)
+    const std::string home = variable("HOME");
+    if (home.empty()) throw std::runtime_error("HOME is not set, so there is no per-user cache folder");
+    return std::filesystem::u8path(home) / "Library" / "Caches" / "SIM36";
+#else
+    const std::string xdg = variable("XDG_CACHE_HOME");
+    if (!xdg.empty() && std::filesystem::u8path(xdg).is_absolute()) return std::filesystem::u8path(xdg) / "sim36";
+    const std::string home = variable("HOME");
+    if (home.empty()) throw std::runtime_error("HOME is not set, so there is no per-user cache folder");
+    return std::filesystem::u8path(home) / ".cache" / "sim36";
+#endif
 }
 
 void HostFile::replace(const std::filesystem::path& temporary, const std::filesystem::path& target,

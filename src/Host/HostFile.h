@@ -69,6 +69,13 @@ public:
     // std::filesystem::filesystem_error when the host names none.
     static std::filesystem::path temporaryDirectory();
 
+    // The per-user folder for data SIM/36 can fetch again, such as the
+    // installation media `autoinstall` downloads: %LOCALAPPDATA%\SIM36\cache
+    // on Windows, ~/Library/Caches/SIM36 on macOS, and $XDG_CACHE_HOME/sim36
+    // (~/.cache/sim36) elsewhere.  The folder is not created.  Throws
+    // std::runtime_error when the host names no home or profile folder.
+    static std::filesystem::path userCacheDirectory();
+
     // Rename `temporary` over `target` in one step, so a reader sees either
     // the old file or the new one, never a mixture.  The first form reports
     // failure through `ec`; the second throws filesystem_error.

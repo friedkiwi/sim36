@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Install/ReleaseDefinition.h"
 #include "Monitor/CommandLine.h"
 
 namespace sim36::monitor {
@@ -49,6 +50,8 @@ const std::vector<Command>& table()
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
         {"snapshot", L::Any, "session", "snapshot save|load <file>", "save or restore a native checkpoint", {}},
+        {"autoinstall", L::Any, "session", "autoinstall list|media <release>|<release> [--yes] [--force] ...",
+         "download a release from bitsavers and install it on disk0", {}},
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
         {"stop", L::Machine, "execution", "stop", "stop execution at a safe boundary", {}},
@@ -203,7 +206,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"terminal"});
     } else if (verb == "set") {
         if (pos == 1) {
-            words({"machine", "station", "terminal", "disk0", "diskette0", "tape0",
+            words({"machine", "station", "terminal", "autoinstall", "disk0", "diskette0", "tape0",
                    "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8",
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
                    "wr4", "wr5", "wr6", "wr7"});
@@ -249,6 +252,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
                    at(2, "snusnu-token")) {
             words({"env:", "file:", "none"});
+        } else if (at(1, "autoinstall") && pos == 2) {
+            words({"cache"});
+        } else if (at(1, "autoinstall") && pos == 3 && at(2, "cache")) {
+            words({"default"});
+            out.paths = true;
         } else if (at(1, "terminal") && pos == 2) {
             words({"multiplex"});
         } else if (at(1, "terminal") && pos == 3) {
@@ -278,6 +286,16 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"disk0", "diskette0", "tape0"});
     } else if (verb == "remove" && pos == 1) {
         words({"station"});
+    } else if (verb == "autoinstall") {
+        if (pos == 1) {
+            words({"list", "media"});
+            for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+        } else if (at(1, "media")) {
+            if (pos == 2)
+                for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+        } else if (!at(1, "list")) {
+            words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
+        }
     } else if (verb == "reset" && pos == 1) {
         words({"--yes"});
     } else if (verb == "ipl" && pos == 1) {
@@ -409,7 +427,8 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     const std::string verb = toLower(a[0]);
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" ||
         verb == "reset" || verb == "save" || verb == "start" || verb == "stop" ||
-        verb == "wait" || verb == "ipl" || verb == "get" || verb == "create")
+        verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
+        verb == "autoinstall")
         return true;
     if (verb == "snapshot") return a.size() > 1 && equalsIgnoreCase(a[1], "load");
     // Ordinary trace-category changes only update an atomic logging mask.
@@ -424,7 +443,8 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
                                 equalsIgnoreCase(a[1], "machine") ||
                                 equalsIgnoreCase(a[1], "status") ||
                                 equalsIgnoreCase(a[1], "terminal"));
-    if (verb == "set") return a.size() > 1 && equalsIgnoreCase(a[1], "terminal");
+    if (verb == "set")
+        return a.size() > 1 && (equalsIgnoreCase(a[1], "terminal") || equalsIgnoreCase(a[1], "autoinstall"));
     return false;
 }
 

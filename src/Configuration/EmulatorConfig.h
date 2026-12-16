@@ -134,6 +134,10 @@ public:
     std::string diskettePath;
     bool disketteReadOnly = false;
 
+    // Where `autoinstall` keeps the media it downloads; empty for the host's
+    // per-user cache folder.  `set autoinstall cache <dir>|default`.
+    std::string autoinstallCache;
+
     // Sectors of task work area, direct area word 1124.  SA21-9436's TWAL
     // entry: "The default value is 60 sectors."
     int taskWorkAreaSectors = 60;

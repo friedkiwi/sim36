@@ -1,0 +1,190 @@
+name: autoinstall
+
+# Installs every SSP release whose definition (src/Install/Releases.cpp) says
+# `works`, from a fresh `create`d disk to its success check.  A release whose
+# status is `blocked` is listed as skipped in the job summary; flipping it to
+# `works` adds it to the matrix with no change here.
+#
+# The media come from bitsavers.  They are licensed IBM software: this
+# workflow never uploads a disk, diskette or downloaded file, as an artifact or
+# anywhere else.  A failed installation uploads only SIM/36's own text output.
+
+on:
+  schedule:
+    # Weekly, Monday 04:17 UTC.  A full run is one build plus about a minute
+    # per release (5.1 installs in ~40 s), so it could run nightly; weekly
+    # keeps the load on bitsavers to one download of each file a week.
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/Processors/**'
+      - 'src/Devices/**'
+      - 'src/Monitor/**'
+      - 'src/Install/**'
+      - 'src/Host/HttpDownload.*'
+      - '.github/workflows/autoinstall.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
+
+jobs:
+  build:
+    # Builds sim36 once, reads the release table out of it, and fills the media
+    # cache.  This is the only job that talks to bitsavers, so the downloads
+    # are serial: one file at a time, never one per matrix job.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    outputs:
+      releases: ${{ steps.plan.outputs.releases }}
+      count: ${{ steps.plan.outputs.count }}
+      media-key: ${{ steps.plan.outputs.media-key }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install g++ 10 and ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-10 ninja-build
+      - name: Restore the vcpkg binary cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-gcc10-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-gcc10-x64-linux-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake --preset linux
+        env:
+          CXX: g++-10
+          CC: gcc-10
+      - name: Build
+        run: cmake --build --preset linux --target sim36
+      - name: Plan the matrix
+        id: plan
+        run: |
+          echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
+          printf 'autoinstall list\nquit\n' | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" > "$RUNNER_TEMP/list.txt"
+          # Rows look like "51   | <title> | works" or "... | blocked: <item>".
+          awk -F' [|] ' 'NF >= 3 && $1 !~ /^(sim36> )?id *$/ { sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1); print $1 "\t" $3 }' \
+            "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.tsv"
+          works=$(awk -F'\t' '$2 == "works" { print $1 }' "$RUNNER_TEMP/releases.tsv")
+          {
+            echo '### Releases'
+            echo
+            echo '| id | status |'
+            echo '|---|---|'
+            awk -F'\t' '{ s = ($2 == "works") ? "installed below" : "skipped: " $2; print "| `" $1 "` | " s " |" }' "$RUNNER_TEMP/releases.tsv"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # The cache key is the SHA-256 pins of every file the matrix needs,
+          # plus the ISO week: the media are fetched afresh once a week, so
+          # SIM/36's own TLS path (libcurl with the runner's CA store) runs at
+          # least weekly even while pull requests keep the cache warm.
+          : > "$RUNNER_TEMP/pins.txt"
+          for id in $works; do
+            printf 'autoinstall media %s\nquit\n' "$id" | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" |
+              sed 's/^sim36> //' | awk '$2 ~ /^[0-9a-f]{64}$/ { print $1, $2 }' >> "$RUNNER_TEMP/pins.txt"
+          done
+          pins=$(sort -u "$RUNNER_TEMP/pins.txt" | sha256sum | cut -c1-16)
+          echo "media-key=autoinstall-media-${pins}-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "releases=$(printf '%s\n' $works | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')" >> "$GITHUB_OUTPUT"
+          echo "count=$(printf '%s\n' $works | grep -c . || true)" >> "$GITHUB_OUTPUT"
+      - name: Restore the media cache
+        if: steps.plan.outputs.count != '0'
+        id: media
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.plan.outputs.media-key }}
+      - name: Download the media from bitsavers (serially)
+        if: steps.plan.outputs.count != '0' && steps.media.outputs.cache-hit != 'true'
+        run: |
+          echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
+          for id in $(echo '${{ steps.plan.outputs.releases }}' | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
+            printf 'set autoinstall cache %s\nautoinstall %s --download-only\nquit\n' "$RUNNER_TEMP/autoinstall-cache" "$id" > "$RUNNER_TEMP/dl.sim"
+            ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" -s "$RUNNER_TEMP/dl.sim" | tee "$RUNNER_TEMP/dl.txt"
+            grep -q 'the media are in the cache' "$RUNNER_TEMP/dl.txt"
+          done
+          ls -l "$RUNNER_TEMP/autoinstall-cache/downloads"
+      - name: Save the media cache
+        if: steps.plan.outputs.count != '0' && steps.media.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.plan.outputs.media-key }}
+      - name: Keep the sim36 executable for the matrix
+        if: steps.plan.outputs.count != '0'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: autoinstall-sim36
+          path: build/linux/sim36
+          retention-days: 1
+
+  install:
+    needs: build
+    if: needs.build.outputs.count != '0'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.build.outputs.releases) }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: autoinstall-sim36
+          path: bin
+      - name: Restore the media cache
+        id: media
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ needs.build.outputs.media-key }}
+          fail-on-cache-miss: true
+      - name: autoinstall ${{ matrix.release }}
+        run: |
+          chmod +x bin/sim36
+          cat > "$RUNNER_TEMP/run.sim" <<EOF
+          set autoinstall cache $RUNNER_TEMP/autoinstall-cache
+          create disk0 $RUNNER_TEMP/disk.img 200M
+          autoinstall ${{ matrix.release }} --yes --offline --verbose
+          stop
+          quit
+          EOF
+          start=$(date +%s)
+          set +e
+          timeout 3000 bin/sim36 -s "$RUNNER_TEMP/run.sim" > "$RUNNER_TEMP/autoinstall.txt" 2>&1
+          rc=$?
+          set -e
+          seconds=$(( $(date +%s) - start ))
+          grep -v '^console: ' "$RUNNER_TEMP/autoinstall.txt" | tail -40
+          if grep -q '^autoinstall: .* installed on ' "$RUNNER_TEMP/autoinstall.txt"; then
+            echo "| \`${{ matrix.release }}\` | installed | ${seconds} s |" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "| \`${{ matrix.release }}\` | FAILED (exit $rc) | ${seconds} s |" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Remove the media and the disk
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/disk.img"
+      - name: Upload SIM/36's text output
+        # Text only: the failed step, W1's screen and the console log.  No
+        # disk, diskette, media or panic dump (which holds main storage).
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: autoinstall-${{ matrix.release }}-output
+          path: ${{ runner.temp }}/autoinstall.txt
+          retention-days: 14

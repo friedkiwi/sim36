@@ -117,6 +117,12 @@ private:
     // when the answer is not yes.  `refusal` is the error raised instead when
     // input is a command file or a pipe, which must never be read as an answer.
     bool confirm(const std::string& question, const std::string& refusal) const;
+    // autoinstall list|<release> [--yes] [--force] [--offline]
+    // (AutoInstallCommand.cpp)
+    void autoinstall(const Args& a);
+    void setAutoinstall(const Args& a);
+    std::string autoinstallCacheFolder() const;
+    friend class AutoInstallTarget;
     static void reportVolume(const std::string& path);
     static std::string mediaName(const std::string& path);
     static std::string fileSize(const std::string& path);
