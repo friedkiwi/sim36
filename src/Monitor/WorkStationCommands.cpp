@@ -523,6 +523,15 @@ void MonitorCli::printerEndJob(const std::vector<std::string>& a)
 //   console fields          the format table, with each field's record offset
 //   console put R C TEXT    type into the input field covering R,C
 //   console send KEY        send Enter / PF1..PF24 / Clear / Help / RollUp
+// What typed into a field looks like on the display: a nondisplay field
+// (attribute x'27', x'2F', x'37' or x'3F') shows nothing of what was keyed,
+// a password say, so only its length is echoed.
+static std::string typedText(const host::ConsoleField& f, const std::string& text)
+{
+    if (f.nonDisplay()) return fmt::format("(nondisplay, {} byte(s))", text.size());
+    return "'" + text + "'";
+}
+
 void MonitorCli::consoleCommand(const std::vector<std::string>& a)
 {
     host::WorkstationBackend* backend = findConsoleBackend();
@@ -554,10 +563,10 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             return;
         }
         if (static_cast<int>(text.size()) > f->length)
-            fmt::print("console: '{}' is longer than the {}-byte field at {},{} and will be truncated\n", text,
-                       f->length, f->row, f->col);
-        fmt::print("console: typed '{}' at {},{} (field {},{} length {}) (send a key to submit)\n", text, row, col,
-                   f->row, f->col, f->length);
+            fmt::print("console: {} is longer than the {}-byte field at {},{} and will be truncated\n",
+                       typedText(*f, text), f->length, f->row, f->col);
+        fmt::print("console: typed {} at {},{} (field {},{} length {}) (send a key to submit)\n",
+                   typedText(*f, text), row, col, f->row, f->col, f->length);
     } else if (sub == "send") {
         if (a.size() < 3) { fmt::print("usage: console send <Enter|PF1..PF24|Clear|Help|RollUp|RollDown>\n"); return; }
         uint8_t aid;
@@ -567,7 +576,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         }
         std::vector<std::string> typed;
         for (const host::ConsoleField& g : console.inputFields())
-            if (g.hasPending) typed.push_back(fmt::format("{},{}='{}'", g.row, g.col, g.pending));
+            if (g.hasPending) typed.push_back(fmt::format("{},{}={}", g.row, g.col, typedText(g, g.pending)));
         backend->injectConsoleInput(aid);
         std::string list;
         for (std::size_t i = 0; i < typed.size(); ++i) list += (i ? " " : "") + typed[i];
@@ -579,7 +588,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         for (const host::ConsoleField& g : table) {
             fmt::print("console: field {:2},{:<2} length {:3} offset {:3}{}{}{}\n", g.row, g.col, g.length, at,
                        g.bypass() ? " bypass" : "", g.nonDisplay() ? " nondisplay" : "",
-                       g.hasPending ? " typed '" + g.pending + "'" : "");
+                       g.hasPending ? " typed " + typedText(g, g.pending) : "");
             at += g.length;
         }
     } else {

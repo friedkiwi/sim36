@@ -213,6 +213,18 @@ public:
     // machine, it must be present for the IPL to complete, so it reports
     // itself present from power-on and never negotiates.
     void attachConsole() { console_ = std::make_unique<ConsoleDisplay>(); }
+    // The console attachment's display as a checkpoint carries it: what the
+    // screen shows, its format table and cursor, and the read command the
+    // guest's last Put/Get ended with.
+    struct ConsoleCheckpoint {
+        ConsoleDisplay::RetainedState display;
+        std::vector<uint8_t> readCommand;
+    };
+    ConsoleCheckpoint captureConsoleCheckpoint() const;
+    // Put a restored console's screen back.  A mirror client already
+    // attached is repainted at once; one that attaches later gets the same
+    // image and read command any attaching client does.
+    void restoreConsoleCheckpoint(const ConsoleCheckpoint& state);
     // Host-side half of a display power-off: whatever the departed client
     // left parked can never be read by the guest, and the next client starts
     // with input disabled until the guest invites it.
@@ -302,6 +314,10 @@ private:
     void noteOutput(WorkstationOpcode opcode);
     // consoleGate_ held.
     std::vector<uint8_t> consoleImageLocked(bool keyboardUnlocked) const;
+    // consoleGate_ held: send the console's image to a mirror client,
+    // unlocked and followed by the outstanding read command when the guest
+    // is reading.
+    void presentConsoleLocked(Telnet5250Session& session, const char* why);
     void appendDiagnosticLocked(const char* direction, const char* disposition, WorkstationOpcode opcode,
                                 WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
     bool send(WorkstationOpcode opcode, WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
@@ -411,6 +427,25 @@ public:
     // guest path calls this; the monitor drives it, as policy.
     bool endJob();
     std::string name() const { return label(); }
+
+    // What a local (non-network) output holds between two Output Data
+    // records: the console lister's carriage, and the txtout/pdfout job not
+    // yet ended.  A file output appends each record as it arrives and holds
+    // nothing.  The checkpoint carries this so a restored machine continues
+    // the job it was printing.
+    struct HostState {
+        ScsRenderState console;
+        std::vector<uint8_t> job;
+    };
+    HostState captureHostState() const { return HostState{console_, jobBytes_}; }
+    void restoreHostState(const HostState& state)
+    {
+        console_ = state.console;
+        jobBytes_ = state.job;
+    }
+    // A live client session: the one printer state a checkpoint cannot
+    // carry, because the client is on the other end of a socket.
+    bool liveSession() const { return networkOutput() && StationBackend::attached(); }
 
 protected:
     void onReady() override;

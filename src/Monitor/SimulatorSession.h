@@ -71,6 +71,8 @@ public:
     // one line per problem and returns false when there was one.
     static bool checkFile(const std::string& path);
     const configuration::EmulatorConfig& definition() const { return definition_; }
+    // Where the terminal multiplexer listens; empty when it is not running.
+    std::string multiplexerEndpoint() const;
 
     // ---- IStationMultiplexerHost
     std::vector<host::MultiplexStationView> multiplexStations() override;

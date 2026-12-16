@@ -462,14 +462,45 @@ bool WorkstationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session
     std::lock_guard<std::mutex> lock(consoleGate_);
     if (!StationBackend::adoptSession(session)) return false;
     console_->setWriteLog(false);
+    presentConsoleLocked(*session, "the attaching client");
+    return true;
+}
+
+void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const char* why)
+{
     const bool reading = inputEnabled_;
     std::vector<uint8_t> image = consoleImageLocked(reading);
     if (reading) image.insert(image.end(), lastReadCommand_.begin(), lastReadCommand_.end());
     const WorkstationOpcode opcode = reading ? WorkstationOpcode::PutGet : WorkstationOpcode::OutputOnly;
-    session->send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
-    trace_->ws("{}: console image sent to the attaching client ({} byte(s), keyboard {})", label(), image.size(),
+    session.send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
+    trace_->ws("{}: console image sent to {} ({} byte(s), keyboard {})", label(), why, image.size(),
                reading ? "unlocked" : "locked");
-    return true;
+}
+
+WorkstationBackend::ConsoleCheckpoint WorkstationBackend::captureConsoleCheckpoint() const
+{
+    ConsoleCheckpoint state;
+    if (!isConsoleAttachment()) return state;
+    std::lock_guard<std::mutex> lock(consoleGate_);
+    state.display = console_->captureState();
+    state.readCommand = lastReadCommand_;
+    return state;
+}
+
+void WorkstationBackend::restoreConsoleCheckpoint(const ConsoleCheckpoint& state)
+{
+    if (!isConsoleAttachment()) return;
+    std::lock_guard<std::mutex> lock(consoleGate_);
+    console_->restoreState(state.display);
+    lastReadCommand_ = state.readCommand;
+    {
+        // The restored screen is current: what a client types on it from
+        // now on answers it.
+        std::lock_guard<std::mutex> gate(gate_);
+        staleScreen_ = false;
+    }
+    auto s = session();
+    if (s != nullptr && s->connected() && s->ready()) presentConsoleLocked(*s, "the client after a checkpoint restore");
 }
 
 std::shared_ptr<Telnet5250Session> WorkstationBackend::releaseSession()
@@ -822,7 +853,9 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         // Save Screen writes nothing and is answered locally
         // (sendSaveScreen); it is never put to the mirror client.
         const bool saveRequest = opcode == WorkstationOpcode::SaveScreen;
-        if (!saveRequest) inputEnabled_ = opcode == WorkstationOpcode::PutGet;
+        // An Invite without data (a restored read, say) enables input just
+        // as a Put/Get does; any other write leaves the keyboard locked.
+        if (!saveRequest) inputEnabled_ = opcode == WorkstationOpcode::PutGet || opcode == WorkstationOpcode::Invite;
         bool mirrored = connected && !saveRequest && consoleSession->ready() &&
                         consoleSession->send(opcode, flags, data, offset, length);
         recordsSent_++;

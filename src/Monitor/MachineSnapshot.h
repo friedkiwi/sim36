@@ -11,6 +11,8 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Host/ConsoleDisplay.h"
+#include "Host/StationBackend.h"
 #include "Machine/GuestClock.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 #include "Storage/TapeBackend.h"
@@ -30,7 +32,11 @@ public:
     // 27: an ACE/ECM provenance record's third value is a bit set, adding
     //     "the mask is a device request's issue-time copy" (2).
     // 28: the configured communications lines.
-    static constexpr int kVersion = 28;
+    // 29: each printer's host output state (console carriage, unfinished
+    //     txtout/pdfout job).
+    // 30: each station's display state, and the console's screen and
+    //     outstanding read command.
+    static constexpr int kVersion = 30;
 
     struct StationState {
         std::string id;
@@ -41,6 +47,9 @@ public:
         long long outputStreams = 0, outputBytes = 0, inputRecords = 0;
         bool hasLastOutput = false;
         std::vector<uint8_t> lastOutput;
+        host::ConsoleDisplay::RetainedState deviceDisplay;
+        bool hasConsole = false;
+        host::WorkstationBackend::ConsoleCheckpoint console;
     };
 
     struct PrinterState {
@@ -49,6 +58,11 @@ public:
         long long outputStreams = 0, outputBytes = 0;
         bool hasLastOutput = false;
         std::vector<uint8_t> lastOutput;
+        std::vector<std::string> carriageCells;
+        int carriageColumn = 0, carriageLine = 1;
+        bool carriageIdeographic = false;
+        std::vector<uint8_t> carriagePending;
+        std::vector<uint8_t> job;
     };
 
     struct RuntimeState {
@@ -91,6 +105,13 @@ public:
     // std::runtime_error on a malformed file; the media directory is then
     // removed.
     static Loaded load(const std::string& path);
+    // The host side of a definition - whether the terminal multiplexer is
+    // on, where it listens, and where each station listens - belongs to the
+    // operator's session, not to the machine.  A checkpoint records it with
+    // the definition, and a restore ignores the record: `restored` takes
+    // these settings from `live`, station by station (by id), so a load never
+    // rebinds to the address the saving session used.
+    static void keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live);
     // The same complete volatile-state record a checkpoint carries, without
     // the media, for the panic dump: one encoder, so the emergency path
     // cannot quietly omit a latch.
@@ -104,6 +125,8 @@ private:
     static configuration::EmulatorConfig readConfig(Reader& r);
     static void writeRuntime(Writer& w, machine::Machine& m);
     static RuntimeState readRuntime(Reader& r);
+    static void writeDisplay(Writer& w, const host::ConsoleDisplay::RetainedState& d);
+    static host::ConsoleDisplay::RetainedState readDisplay(Reader& r);
 };
 
 }  // namespace sim36::monitor

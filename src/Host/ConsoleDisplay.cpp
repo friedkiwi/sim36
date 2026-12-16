@@ -69,6 +69,25 @@ std::string ConsoleDisplay::renderText() const
     return text;
 }
 
+// An attribute byte (x'20'..x'3F') governs every cell after it, wrapping at
+// the end of the screen, up to the next attribute byte.  With bits 5-7 all
+// on - x'27', x'2F', x'37', x'3F' - the cells are nondisplay: the display
+// shows them as blanks (SA21-9247 attribute byte; SC30-3533 "Display
+// attributes").  No other attribute hides text: underscore, reverse image,
+// high intensity, blink and column separators all leave it visible.
+bool ConsoleDisplay::isNonDisplayAttribute(uint8_t b) { return b >= 0x20 && b <= 0x3F && (b & 0x07) == 0x07; }
+
+bool ConsoleDisplay::nonDisplayAt(int row, int col) const
+{
+    const int span = kRows * kCols;
+    const int at = offset(row, col);
+    for (int n = 1; n <= span; n++) {
+        const uint8_t b = screen_[static_cast<std::size_t>(((at - n) % span + span) % span)];
+        if (b >= 0x20 && b <= 0x3F) return isNonDisplayAttribute(b);
+    }
+    return false;
+}
+
 void ConsoleDisplay::clearScreen()
 {
     // Clear Unit leaves every cell null, not blank (SA21-9247-06 2-9, 2-10).
@@ -173,7 +192,12 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
         bool blank = true;
         for (char c : text)
             if (!std::isspace(static_cast<unsigned char>(c))) blank = false;
-        if (!blank) emit(fmt::format("PUT {},{} '{}'", textRow, textCol, text));
+        // A run under a nondisplay attribute is not visible on a display,
+        // so its text is not logged either: the operation and its size are.
+        if (!blank && nonDisplayAt(textRow, textCol))
+            emit(fmt::format("PUT {},{} (nondisplay, {} byte(s))", textRow, textCol, text.size()));
+        else if (!blank)
+            emit(fmt::format("PUT {},{} '{}'", textRow, textCol, text));
         text.clear();
     };
     auto finishError = [&]() {
