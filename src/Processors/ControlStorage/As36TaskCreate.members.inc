@@ -186,6 +186,7 @@ private:
     bool loadControlChain(int block, uint8_t control);
     void resolveArea(int entry, uint8_t control);
     static bool loadControlArea(int key, int& sector, int& plus8);
+    bool transientControlStorageModule(uint8_t id);
     bool resolveThreeByteAddress(int value, int& real);
     void writeZonedTwoDigits(int address, int value);
     void writePackedTwoDigits(int address, int value);

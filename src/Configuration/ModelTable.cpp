@@ -45,12 +45,24 @@ struct CspEntry {
 // but no surviving medium or manual names its machine, so no model here
 // presents it.
 //
-// Microcode selectors (MachineModel::microcodeSelectors) are INFERRED from
-// the R1-R5 and 5.1 MSPID link: 5360 needs disk IOCH 40/41, 5362 42/43,
-// 5364 42/44, and all three workstation IOCH 0F and controller bases 0E/0A.
-// 0849 and 084B also feed that table, but they come from the UDT controller
-// record (0849 |= configure[0], 45 on every model) and the storage-size
-// block (084B = 07); nothing measured gives another machine's values.
+// Microcode selectors (MachineModel::microcodeSelectors): the attachment
+// map the control storage IPL leaves at main storage 0E00, which SSP's
+// functional-microcode link tests (R4 MSPID +43E5..43FC links a module only
+// when 0E00[its directory selector] is FF).  Each value is the selector byte
+// the microcode diskettes give the attachment's own modules:
+//   0F      the work station and printer IOCH ($WS1), every machine;
+//   41, 51  the 5360's 21ED disk IOCH ($FD3, $NUFL) and diskette IOS
+//           ($NUIL); 40 and 50 are the 200 MB disk and the magazine
+//           diskette, the 5360's other pair;
+//   42      the 5362's disk IOCH ($FD3A; 43 is $FD3B, its other drive);
+//   44      the 5.25-inch machines' disk IOCH ($FD7, $NUPL1).
+// With these and the identity byte (the selector of the identity's own
+// modules, such as R2's 8F set) the link resolves every reference: R1
+// DIAG24 and R3 DSKT24 with 0F 41 51, R2 and R3-R5 DSKT02/03 with 0F 42 8F,
+// 5.1 DSKT12 and the 5363's DSKT61/62 with 0F 44.  The Stage 3 5360 has the
+// 5360's attachments; no DSKT41-44 medium survives to confirm its set.
+// MSPID marks the work station controller bases (0E, 0A) itself, from 0850
+// and 0849.
 //
 // Main storage.  The IPL tells SSP how much main storage there is in the
 // size block at 0840: 0841..0842 and 0843..0844 hold the number of 2K pages
@@ -111,29 +123,31 @@ const std::vector<MachineModel>& models()
          0x8E, false, "", 0, "",
          7168, "DSKT21, DSKT22, DSKT24 (DSKT24 at R3)", "8-inch",
          "8E: R3 MSPID asks for DSKT24; R4 and R5 MSPID keep the assembled DSKT21/22/24",
-         {0x0F, 0x0E, 0x0A, 0x40, 0x41}},
+         {0x0F, 0x41, 0x51}},
         {"5360-s3", {}, "IBM 5360 System Unit, Stage 3",
          "the Stage 3 5360 processor (DIAG41-44 microcode line, SY31-9035)",
          0x8C, false, "", 0, "",
          7168, "DSKT41, DSKT42, DSKT44 (R4: DSKT41-43)", "8-inch",
-         "8C: R5 MSPID asks for DSKT41/42/44; R4 maps it to DSKT41-43; R3 predates it"},
+         "8C: R5 MSPID asks for DSKT41/42/44; R4 maps it to DSKT41-43; R3 predates it",
+         {0x0F, 0x41, 0x51}},
         {"5362", {}, "IBM 5362 System Unit",
          "the deskside System/36",
          0x8F, false, "", 0, "",
          2048, "DSKT01, DSKT02, DSKT03", "8-inch",
          "8F: R3, R4 and R5 MSPID ask for the 5362 DSKT01-03 set",
-         {0x0F, 0x0E, 0x0A, 0x42, 0x43}},
+         {0x0F, 0x42}},
         {"5363", {}, "IBM 5363 System Unit",
          "the 1987 deskside System/36 with 5.25-inch diskettes",
          0x8B, false, "", 0, "",
          8192, "DSKT61, DSKT62", "5.25-inch",
-         "8B: 5.1 MSPID 156E accepts it; R5/5.1 MSPID ask for DSKT61/62"},
+         "8B: 5.1 MSPID 156E accepts it; R5/5.1 MSPID ask for DSKT61/62",
+         {0x0F, 0x44}},
         {"5364", {}, "IBM 5364 System Unit",
          "the PC-attached System/36 with 5.25-inch diskettes",
          0x8D, false, "", 0, "",
          1024, "DSKT11, DSKT12", "5.25-inch",
          "8D: 5.1 MSPID 156E accepts it; R3-R5.1 MSPID ask for DSKT11/12",
-         {0x0F, 0x0E, 0x0A, 0x42, 0x44}},
+         {0x0F, 0x44}},
     };
     return table;
 }

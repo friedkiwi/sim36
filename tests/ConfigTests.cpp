@@ -142,13 +142,15 @@ TEST_CASE("config: every machine model carries a complete, distinct identity")
     CHECK(std::string(ModelTable::get("5362").microcodeVolumes).find("DSKT02") != std::string::npos);
     CHECK(std::string(ModelTable::get("5364").microcodeVolumes).find("DSKT12") != std::string::npos);
 
-    // The microcode selection data is carried, but never for an Advanced/36:
-    // SSP 7.5 loads #SVQLK where that table would go.
+    // The attachment selectors the control storage IPL marks at 0E00, never
+    // for an Advanced/36: SSP 7.5 loads #SVQLK where that map would go.
     CHECK(ModelTable::get("advanced36").microcodeSelectors.empty());
     CHECK(ModelTable::get("9402-436").microcodeSelectors.empty());
-    CHECK(ModelTable::get("5362").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x0E, 0x0A, 0x42, 0x43});
-    CHECK(ModelTable::get("5364").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x0E, 0x0A, 0x42, 0x44});
-    CHECK(ModelTable::get("5360").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x0E, 0x0A, 0x40, 0x41});
+    CHECK(ModelTable::get("5360").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x41, 0x51});
+    CHECK(ModelTable::get("5360-s3").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x41, 0x51});
+    CHECK(ModelTable::get("5362").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x42});
+    CHECK(ModelTable::get("5363").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x44});
+    CHECK(ModelTable::get("5364").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x44});
 }
 
 TEST_CASE("config: set machine model selects the identity and its host defaults")

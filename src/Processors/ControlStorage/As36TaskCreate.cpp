@@ -1305,6 +1305,7 @@ bool As36ControlStorageProcessor::refuseDirectIdeographic(int iob, bool spooled)
 bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2,
                                                int taskBlock, int requestBlock)
 {
+    if (transientId == 0x18 && microcodeIdentity()) return transientControlStorageModule(transientId);
     if (TransientArea::isReleaseOnly(transientId)) {
         // The table entry releases the action control element and returns;
         // it reads neither its inline parameters nor XR1/XR2.
@@ -1322,6 +1323,39 @@ bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inli
         case 0x3E: return transientTransferM36(inline2, inline3, xr1, requestBlock);
         default: return false;
     }
+}
+
+// A transient that, on a System/36 system unit, runs the control storage
+// module its direct area 2 word names.  The word holds the module's sector:
+// as the generation puts it (and the IPL sets it again), twelve bits of
+// sector under a length nibble; as SSP's #MSTWA puts it before SVC 50 18,
+// the whole sector nulc gave for module 8084 (`$IPLOG`, "Initialize Logging
+// Tables"), restored afterwards.  The module initialises control storage
+// this processor does not keep, so the transient completes as the
+// Advanced/36's release-only entry does; the trace names the module.
+bool As36ControlStorageProcessor::transientControlStorageModule(uint8_t id)
+{
+    const int word = MicrocodeDirectory::kTransientWordBase + id;
+    const int value = (directArea_.readHigh(word) << 16) | directArea_.read(word);
+    std::optional<std::vector<MicrocodeEntry>> directory = readMicrocodeDirectory("transient");
+    const MicrocodeEntry* e = nullptr;
+    if (directory) {
+        // SSP 5.1 puts the word with three bytes and 80 in the high byte;
+        // the sector is the low sixteen bits.
+        for (int sector : {value, value & 0xFFFF, value & 0x0FFF}) {
+            e = MicrocodeDirectory::startingAt(*directory, sector);
+            if (e != nullptr) break;
+        }
+    }
+    if (e == nullptr) {
+        trace_.csp("transient {:02X}: direct area word {} = {:06X} names no module {}; completes with no action", id, word,
+                   value, directory ? "of the load-module directory" : "(there is no load-module directory)");
+        return true;
+    }
+    trace_.csp("transient {:02X}: direct area word {} = {:06X} -> control storage module {:04X} ({}) at sector {}, {} "
+               "sector(s); it works on control storage this processor does not keep, so it completes with no action",
+               id, word, value, e->id, MicrocodeDirectory::describe(e->id), e->sector, e->length);
+    return true;
 }
 
 // Transient 3E, the hosted-M36 TFRM36 parameter-list service: function 01
@@ -1863,6 +1897,28 @@ void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
                    "pointer. Answering not-found; DIVERGES from the machine, which would answer.",
                    key, kKeyboardTableFirst + m_.readByte(kKeyboardTableSelector), m_.readByte(kKeyboardTableSelector));
         return;
+    }
+
+    // A System/36 system unit locates an area through its load-module
+    // directory.  An area the directory does not name gets the answer the
+    // Advanced/36's SLIC gives from constants: before SSP is first generated
+    // the directory holds only the baseline, and SSP's generation start
+    // reads $LEVEL (F010) wherever nulc says without testing for not found,
+    // so the constant is what keeps a blank volume's level at 00.
+    if (microcodeIdentity()) {
+        std::optional<std::vector<MicrocodeEntry>> directory = readMicrocodeDirectory("nulc");
+        const MicrocodeEntry* e = directory ? MicrocodeDirectory::find(*directory, static_cast<uint16_t>(key)) : nullptr;
+        if (e != nullptr) {
+            m_.writeAddr24(entry + 2, e->sector);
+            m_.writeByte(entry + 8, e->length);
+            trace_.csp("transient 03 (nulc): area {:04X} ({}) -> sector {}, +8 = {}, from the load-module directory",
+                       key, MicrocodeDirectory::describe(e->id), e->sector, e->length);
+            return;
+        }
+        if (directory)
+            trace_.csp("transient 03 (nulc): area {:04X} is not in the load-module directory at sector {} ({} entries); "
+                       "the constant table answers",
+                       key, MicrocodeDirectory::kFirstSector, directory->size());
     }
 
     int sector, plus8;

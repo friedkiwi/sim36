@@ -50,14 +50,11 @@ struct MachineModel {
     const char* diskette;           // the diskette drive the machine type has
     const char* note;
 
-    // Data for a later phase, not yet written anywhere: the selectors a
-    // microcode CSP is expected to mark FF in MSPID's selection table at
-    // main storage 0x0E00, so that the functional-microcode link selects
-    // this machine's attachment modules.  INFERRED from MSPID (R4
-    // MSPID+3D2A builds the table, +43D6..43FC links a module only when
-    // 0E00[selector] is FF): workstation IOCH 0F, work station controller
-    // bases 0E and 0A, and the disk IOCH pair.  Empty where nothing was
-    // measured, and empty for the Advanced/36, whose SSP 7.5 loads #SVQLK
+    // The selectors the control storage IPL marks FF in the attachment map
+    // at main storage 0x0E00, besides the identity byte, so that SSP's
+    // functional-microcode link selects this machine's attachment modules
+    // (ModelTable.cpp gives the evidence).  Empty for the Advanced/36, whose
+    // SLIC has no control storage microcode and whose SSP 7.5 loads #SVQLK
     // at 0x0E00.
     std::vector<uint8_t> microcodeSelectors = {};
 };

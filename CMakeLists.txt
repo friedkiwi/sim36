@@ -187,6 +187,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/BasicAssist.cpp
     src/Processors/ControlStorage/BasicNumber.cpp
     src/Processors/ControlStorage/DirectArea.cpp
+    src/Processors/ControlStorage/MicrocodeDirectory.cpp
     src/Processors/ControlStorage/ExtendedControlStoreAssist.cpp
     src/Processors/ControlStorage/FortranAssist.cpp
     src/Processors/ControlStorage/GuestHeap.cpp
@@ -248,6 +249,7 @@ add_executable(sim36_tests
     tests/FileNotFoundErrorTests.cpp
     tests/HostEventOrderTests.cpp
     tests/MachineStateTests.cpp
+    tests/MicrocodeTests.cpp
     tests/ModelDetectionTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp

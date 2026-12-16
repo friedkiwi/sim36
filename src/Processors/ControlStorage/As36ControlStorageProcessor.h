@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,7 @@
 #include "Processors/ControlStorage/FortranAssist.h"
 #include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/IControlStorageProcessor.h"
+#include "Processors/ControlStorage/MicrocodeDirectory.h"
 #include "Processors/ControlStorage/NuPtt.h"
 #include "Processors/ControlStorage/TaskWorkArea.h"
 #include "Processors/ControlStorage/TransientArea.h"
@@ -122,6 +124,8 @@ public:
     bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override;
     bool extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
     ITransientArea& transients() override { return transients_; }
+    // The control storage direct areas, read-only, for the monitor and tests.
+    const DirectArea& directArea() const { return directArea_; }
 
     // ---- TransientHost --------------------------------------------------
     bool runTransient(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2, int taskBlock,
@@ -268,6 +272,19 @@ private:
     // ---- device path ------------------------------------------------------
     bool deviceSvc(SvcRequest& req, int ace);
     bool deviceSvcThenWait(SvcRequest& req, int ace);
+
+    // ---- the control storage microcode area (MicrocodeDirectory.h) -------
+    // A System/36 system unit rather than an Advanced/36: guest 08BD, the
+    // identity SSP itself tests, is not 89.
+    bool microcodeIdentity() const;
+    // The load-module directory at sector 48, read from the disk.
+    std::optional<std::vector<MicrocodeEntry>> readMicrocodeDirectory(const std::string& what);
+    // At the control storage IPL: the baseline directory on a blank volume,
+    // the attachment map at 0E00 and the transient words in area 2.
+    void prepareMicrocodeArea();
+    static constexpr int kAttachmentMap = 0x0E00;
+    static constexpr int kSystemIdentity = 0x08BD;
+    static constexpr uint8_t kAdvanced36Identity = 0x89;
 
     // ---- disk access, traced ---------------------------------------------
     void diskRead(long long sector, uint8_t* dst, const std::string& what);
