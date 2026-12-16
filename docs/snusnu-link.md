@@ -18,7 +18,8 @@ without a guest; see "Testing a link" below.
 
 Every machine has line 1 by default, with nothing connected: SSP can define,
 open and enable it, and calls on it go unanswered as on a real line whose
-modem has no partner.  `set line1 none` removes it; `set line<n> sdlc` adds
+modem has no partner.  `ENABLE` of an APPC subsystem on it completes, and
+`STATUS SUBSYS` shows the subsystem enabled and not communicating.  `set line1 none` removes it; `set line<n> sdlc` adds
 another.  See "Lines with nothing connected" below.
 
 ## Configuring a line
@@ -128,7 +129,7 @@ own line tasks:
 
 | Request | Secondary line (`+7` = 02) | Primary line (`+7` = 03) |
 | --- | --- | --- |
-| Line open (PL) | `PL+8` = 00 (11 if already open, 10 for a line the machine does not have) | same |
+| Line open (PL) | the SSP module `#CARW` runs first and files the line's descriptor on system queue 5F; then `PL+8` = 00 (11 if already open or opening, 10 for a line the machine does not have; 22, 11 or 10 if `#CARW` fails) | same |
 | Enable (op 10) | status 10; the read blocks are built; the station waits for a primary to call | status 10 |
 | Write (02), disconnect (03) | status 42: the station is not contacted (41 for a write before enable) | status 42 |
 | Open station (07) | not taken (never completes) | status 10, 23 if already open |

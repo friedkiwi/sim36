@@ -4,6 +4,9 @@
   statuses a real line gives, and incoming traffic arrives in read blocks posted to the owning task.
 - Every machine has communications line 1 by default, with nothing connected. It behaves as a line whose modem has
   no partner: `ENABLE` succeeds, and XID, SNRM and TEST time out after the IOP's retries (24 seconds).
+- A line open now runs the SSP module `#CARW` first, as the Advanced/36 does, which files the line's descriptor on
+  system queue 5F. Without it the APPC line task ended abnormally (MIC 8469), and `ENABLE` never enabled the line;
+  now it enables the line and the subsystem shows as enabled.
   `set line1 none` removes the line. `show config`, `save config` and snapshots include the default line.
 - A line with a snusnu attachment connects when SSP opens it (the first step of `ENABLE`) and disconnects when SSP
   detaches it. XIDs, TEST, link activation, PIUs and disconnects
@@ -23,4 +26,6 @@
 ### Testing
 - Unit tests for block decoding, the nothing-connected outcomes, the snusnu mapping through the in-process fake
   link, snapshot round trips, rate-limited messages and token redaction in the trace.
-- `comm_enable` volume gate: on the default line, `STATUS COMM` shows the line and `ENABLE` reaches the line open.
+- `comm_enable` volume gate: on the default line, `STATUS COMM` shows the line, `ENABLE` opens it through `#CARW`,
+  enables it as a secondary station, and `STATUS SUBSYS` shows the subsystem enabled and not communicating.
+- Unit tests for the `#CARW` parameter block, its results and the line open's protocol byte.

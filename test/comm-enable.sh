@@ -2,8 +2,12 @@
 # ENABLE of an APPC subsystem on the default communications line.
 #
 # Every machine has line 1 with nothing connected.  SSP's ENABLE opens it
-# with an SVC 44 line open (PL), which a real line answers PL+8 = 00 whether
-# or not anything is at the other end; `comm` then shows the line open.
+# with an SVC 44 line open (PL).  The A/36 first runs the SSP module #CARW,
+# which builds the line's descriptor on system queue header 5F, then answers
+# PL+8 = 00 whether or not anything is at the other end.  The APPC line task
+# then enables the line (operation 10) as a secondary station, which waits
+# for a primary to call, and the subsystem is enabled: STATUS SUBSYS shows
+# APPCSUBS "Enabled", not communicating.
 # With the snusnu QA concentrator running (SNUSNU_DIR names a snusnu checkout
 # and Go is installed), a second run attaches line 1 to it and checks that
 # the link comes up when SSP opens the line.
@@ -53,6 +57,12 @@ console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
 console send Enter
 wait idle 120
 wait 5
+trace off
+console clear
+console put 22 3 STATUS SUBSYS
+console send Enter
+wait idle 120
+console show
 comm
 quit
 EOS
@@ -64,9 +74,16 @@ out=$(run_enable "")
 check "line 1 is there by default            " 'line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected'
 check "STATUS COMM shows line 1             " "console: PUT 1,75 ' 1'"
 check "ENABLE opens line 1 with a PL        " 'PL line open, line +9=1 kind +7=90'
+check "the open runs #CARW first           " 'line 1 open waits for #CARW'
+check "#CARW builds the line descriptor     " '#CARW returned +3=30, line descriptor'
 check "the open is good: PL+8 = 00          " 'complete: PL+8=00, code 0 - line 1 open'
 check "the console says so                  " 'line1: SDLC line opened by the system (2609 CMN01), nothing connected'
-check "comm shows the line open             " 'line1: open,'
+check "the line task enables the line       " 'IS op +38=10 (enable) line +42=1 type +7=02'
+check "the enable is good                   " 'complete: status +39=10 (good), code 0 - line 1 enabled as secondary station'
+check "STATUS SUBSYS lists APPCSUBS         " "console: PUT 5,1 'APPCSUBS'"
+check "the subsystem is enabled             " "console: PUT 5,36 'Enabled       '"
+check "and not communicating                " "console: PUT 5,53 'N'"
+check "comm shows the line waiting          " 'line1: open, enabled, secondary station 00 awaiting contact'
 
 # The same ENABLE over the snusnu QA concentrator: the link connects when
 # SSP opens the line.
