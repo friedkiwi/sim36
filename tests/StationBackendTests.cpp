@@ -142,6 +142,62 @@ TEST_CASE("station backend: console Save Screen is answered without a client")
     CHECK(text.substr(3 * 81 + 5, 1) == "X");
 }
 
+TEST_CASE("station backend: the console's Save Screen response is ESC 12 and the image of its own buffer")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace);
+
+    // A message pop-up's background: text, a nondisplay run, an input field
+    // with a resequencing header, and an operator error line.
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x01,
+                                        0x11, 0x02, 0x03, 0xC1, 0xC2, 0x27, 0xC3, 0x20,
+                                        0x11, 0x04, 0x05, 0x1D, 0x48, 0x00, 0x20, 0x00, 0x02, 0xE7, 0xE8,
+                                        0x13, 0x04, 0x06};
+    REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
+    const std::vector<uint8_t> error = {0x04, 0x21, 0xC5, 0xD9, 0xD9};
+    REQUIRE(station.outputData(error.data(), 0, static_cast<int>(error.size())));
+    const host::ConsoleDisplay::RetainedState shown = terminal.console()->captureState();
+    REQUIRE(shown.firstInputField == 1);
+    REQUIRE(shown.fields.size() == 1);
+
+    // SC30-3533 Save Screen: the display answers with a Restore Screen
+    // (ESC 12) whose data, sent back, rebuilds what it shows.  The model:
+    // the display's own image (Clear Unit, Write To Display with its format
+    // table and Insert Cursor) and its error line as a Write Error Code.
+    std::vector<uint8_t> want = {0x04, 0x12};
+    const std::vector<uint8_t> image = terminal.console()->screenImage(false);
+    want.insert(want.end(), image.begin(), image.end());
+    want.insert(want.end(), {0x04, 0x21, 0xC5, 0xD9, 0xD9});
+
+    REQUIRE(station.beginSaveScreen());
+    std::vector<uint8_t> body;
+    REQUIRE(station.tryTakeSaveScreen(body));
+    CHECK(body == want);
+
+    // Sent back after the pop-up, it rebuilds the same buffer: cells, format
+    // table, cursor and error line.
+    const std::vector<uint8_t> popup = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x0C, 0x0A, 0xD4, 0xE2, 0xC7};
+    REQUIRE(station.outputData(popup.data(), 0, static_cast<int>(popup.size())));
+    REQUIRE(terminal.sendRestoreScreen(body.data(), 0, static_cast<int>(body.size())));
+    const host::ConsoleDisplay::RetainedState back = terminal.console()->captureState();
+    CHECK(back.screen == shown.screen);
+    CHECK(back.operatorError == shown.operatorError);
+    CHECK(back.cursorRow == shown.cursorRow);
+    CHECK(back.cursorCol == shown.cursorCol);
+    CHECK(back.firstInputField == shown.firstInputField);
+    REQUIRE(back.fields.size() == shown.fields.size());
+    for (std::size_t i = 0; i < back.fields.size(); i++) {
+        CHECK(back.fields[i].row == shown.fields[i].row);
+        CHECK(back.fields[i].col == shown.fields[i].col);
+        CHECK(back.fields[i].length == shown.fields[i].length);
+        CHECK(back.fields[i].ffw == shown.fields[i].ffw);
+        CHECK(back.fields[i].attribute == shown.fields[i].attribute);
+    }
+}
+
 #ifndef _WIN32
 
 namespace {
