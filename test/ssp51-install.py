@@ -22,6 +22,11 @@ in between.  After the IPL it asks for, SEU enters a small RPG II program,
 RPGC compiles it and the program prints HELLO on the printer.  Five more
 SEU and RPGC jobs follow, and the machine must still be running.
 
+Last, IDDU (section 9): a second CNFIGSSP pass adds IDDU and its online
+information.  Its restore expands the compressed diskette files #USERDCT
+(SSP51-09), #IDDUSMP and #IDDFLDR (SSP51-10) with SVC 45, diskette data
+compression; IDDU must install, and run after the IPL that follows.
+
 Every step is announced on stdout as it starts, so a stall shows where.
 
 S36_PORT_BASE moves the multiplexer (default 2300).
@@ -44,6 +49,10 @@ from tn5250drive import Session  # noqa: E402
 
 DISK_BYTES = 209715200
 BASE_VOLUMES = ("01", "02", "05", "06", "07")
+# The SSP volumes the IDDU install reads: 07 and 08 (STUP, which runs past
+# the end of 07), 09 (IDDU), 04 (the online information support) and 10
+# (IDDU's online information).
+IDDU_VOLUMES = ("04", "08", "09", "10")
 # What the guide says SSP asks for after volume 01, in order.
 EXPECTED_REQUESTS = ["02", "05", "06", "07"]
 
@@ -63,6 +72,10 @@ PRODUCT_DISKETTES = {
 # the online problem determination support first (the master configuration
 # has it), then the utilities and RPG.
 EXPECTED_PRODUCT_REQUESTS = ["5727-SS6, 11", "5727-UT6, 1", "5727-UT6, 2", "5727-RG6, 1"]
+# What SSP asks for when the second pass adds IDDU, in order.  Volume 08
+# follows 07 by an end of volume (SYS-1485), not by name.
+EXPECTED_IDDU_REQUESTS = ["5727-SS6, 7", "5727-SS6, 9", "5727-SS6, 4", "5727-SS6, 10"]
+IDDU_MESSAGES = ["IDDU has been installed", "IDDU online information has been installed"]
 INSTALLED_MESSAGES = ["SEU has been installed", "Source formats for SEU have been installed",
                       "WSU has been installed", "SDA has been installed", "DFU has been installed",
                       "RPG has been installed"]
@@ -94,6 +107,7 @@ def media():
     tree = os.path.join(root, "S36-5.25")
     images = [os.path.join(tree, "SSP-5.1", "SSP51-%s.IMD" % v) for v in BASE_VOLUMES]
     products = [os.path.join(tree, name) for name, _ in PRODUCT_DISKETTES.values()]
+    products += [os.path.join(tree, "SSP-5.1", "SSP51-%s.IMD" % v) for v in IDDU_VOLUMES]
     missing = [p for p in images + products if not os.path.isfile(p)]
     if missing:
         print("SKIP: SIM36_SSP51_MEDIA has no %s" % ", ".join(missing))
@@ -497,6 +511,131 @@ def main():
             seu_and_compile("HELLO%d" % n)
         check("the machine did not stop after %d SEU and RPGC jobs" % (1 + REPEATED_JOBS), not stopped(mark),
               monitor_text(mark)[-2000:])
+
+        # 9. IDDU: a second CNFIGSSP pass on the configuration member the
+        # first one saved.
+        step("converting the IDDU diskettes")
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "imd2flat.py"), "-o", flat] +
+                       [os.path.join(tree, "SSP-5.1", "SSP51-%s.IMD" % v) for v in IDDU_VOLUMES],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        step("CNFIGSSP: add IDDU to the configuration member")
+        w1.type_into("Cmd1-Resume job", "CNFIGSSP")
+        enter(lambda s: "CNFIGSSP  -  MAIN MENU" in s, "the CNFIGSSP main menu")
+        w1.type_at(16, 16, "2")
+        enter(lambda s: "CONFIGURATION MEMBER DEFINITION" in s, "the member definition")
+        enter(lambda s: "CONFIGURATION MEMBER DESCRIPTION" in s, "the member description")
+        enter(lambda s: "CONFIGURATION MEMBER MENU" in s, "the member menu")
+        w1.type_into("Option", "2")
+        screen = enter(lambda s: "19.0" in s and "PROGRAMMING SUPPORT" in s, "the utilities panel")
+        for _ in range(12):
+            if "20.1" in screen and "IDDU" in screen:
+                break
+            before = w1.generation
+            w1.press("Enter", wait_invite=120)
+            w1.wait_for_change(timeout=60, since=before)
+            screen = wait_screen(lambda s: "PROGRAMMING SUPPORT" in s, "the next programming support panel")
+        check("CNFIGSSP offers IDDU on panel 20.1", "20.1" in screen and "IDDU" in screen, screen)
+        w1.type_at(13, 67, "+")            # IDDU
+        w1.type_at(14, 67, "+")            # online information for IDDU
+        enter(lambda s: "CONFIGURATION MEMBER MENU" in s, "the member menu")
+        w1.type_into("Option", "5")
+        screen = enter(lambda s: "Configuration member has been saved." in s, "the saved member")
+        w1.type_at(16, 16, "12")
+        enter(lambda s: "CONFIGURATION MEMBER DEFINITION" in s, "the member to apply")
+        enter(lambda s: "CHANGE MASTER CONFIGURATION" in s, "the change master configuration panel")
+        w1.type_at(3, 67, "2")
+        w1.press("Enter", wait_invite=120)
+
+        # STUP runs past the end of volume 07: SSP asks for the next volume
+        # with SYS-1485, and the diskette's media-change check reports the
+        # new one not ready once (SYS-2176, the stamp of 07 is still kept);
+        # the operator's retry goes on.  Anything else that stops the
+        # install, SYS-9101 from RESTFLDR among them, fails the gate.
+        step("applying the configuration")
+        iddu_requests = []
+        seen = set()
+        last_volume = None
+        deadline = time.time() + 1200
+        while True:
+            if time.time() > deadline:
+                raise TimeoutError("the IDDU install did not finish:\n%s" % "\n".join(visible_rows(w1.screen)))
+            if emu.poll() is not None or stopped(mark):
+                raise RuntimeError("the machine stopped during the IDDU install:\n%s" % monitor_text(mark)[-3000:])
+            if not w1.invited.wait(2):
+                continue
+            w1.settle(quiet=1.5, timeout=60)
+            if not w1.invited.is_set():
+                continue
+            rows = visible_rows(w1.screen)
+            seen.update(r.strip() for r in rows)
+            options = [r for r in rows if re.search(r"SYS-\d{4}\s+Options", r)]
+            if options and "SYS-3725" in options[-1]:
+                labels = re.findall(r"Diskette label and volume number are \.+ (\S+, \d+)", "\n".join(rows))
+                wanted = labels[-1] if labels else None
+                iddu_requests.append(wanted)
+                step("SSP asks for %s" % wanted)
+                if wanted not in EXPECTED_IDDU_REQUESTS:
+                    break
+                last_volume = int(wanted.split(", ")[1])
+                command("diskette insert %s" % image("SSP51-%02d" % last_volume))
+                w1.type_at(23, 3, "0")
+                w1.press("Enter", wait_invite=60)
+                continue
+            if options and "SYS-1485" in options[-1] and last_volume == 7:
+                step("SSP asks for the next volume, 08")
+                last_volume = 8
+                command("diskette insert %s" % image("SSP51-08"))
+                w1.type_at(23, 3, "0")
+                w1.press("Enter", wait_invite=60)
+                continue
+            if options and "SYS-2176" in options[-1] and last_volume == 8:
+                step("SYS-2176 after the volume change, retrying")
+                w1.type_at(23, 3, "1")
+                w1.press("Enter", wait_invite=60)
+                continue
+            if options or "Do you want a printout" in "\n".join(rows):
+                break
+        screen = "\n".join(visible_rows(w1.screen))
+        check("SSP asks for SSP volumes 07, 09, 04 and 10", iddu_requests == EXPECTED_IDDU_REQUESTS, repr(iddu_requests))
+        check("RESTFLDR restores the compressed files", not any("SYS-9101" in r for r in seen), screen)
+        for message in IDDU_MESSAGES:
+            check("CNFIGSSP reports '%s'" % message, message in seen, screen)
+        check("CNFIGSSP offers the configuration printout", "Do you want a printout" in screen, screen)
+        w1.type_at(23, 3, "N")
+        screen = enter(lambda s: "special PTF diskette" in s or "IPL from disk" in s, "the end of the configuration")
+        if "special PTF diskette" in screen:
+            w1.type_at(23, 3, "N")
+            screen = enter(lambda s: "Press the ENTER key in order to IPL from disk" in s, "the configuration end")
+        check("CNFIGSSP completes the IDDU configuration", "System configuration complete" in screen, screen)
+        w1.type_at(23, 3, "")
+        w1.press("Enter", wait_invite=60)
+        deadline = time.time() + 300
+        while time.time() < deadline and not machine_stopped():
+            time.sleep(2)
+        check("SSP stops the machine for the IPL", machine_stopped())
+
+        step("IPL after the IDDU install, and IDDU")
+        mark = len(transcript)
+        ipl_from_disk()
+        screen = sign_on("121887")
+        check("sign-on after the IDDU install reaches MAIN", "Main System/36 help menu" in screen, screen)
+        w1.type_into("Cmd1-Resume job", "IDDU")
+        w1.press("Enter", wait_invite=120)
+        screen = wait_screen(lambda s: "Use the interactive data definition utility (IDDU)" in s, "the IDDU menu", 300)
+        check("IDDU shows its menu", "Work with field, format, and file definitions" in screen, screen)
+        # Option 1 runs the utility on #USERDCT, the dictionary RESTFLDR
+        # expanded from SSP51-09; its field definitions panel opens it.
+        w1.type_into("Cmd1-Resume job", "1")
+        w1.press("Enter", wait_invite=120)
+        screen = wait_screen(lambda s: "SELECT DEFINITION TYPE" in s, "IDDU's definition type panel", 300)
+        check("IDDU works with the dictionary #USERDCT", "#USERDCT" in screen, screen)
+        w1.type_into("Type of definition", "1")
+        w1.press("Enter", wait_invite=120)
+        screen = wait_screen(lambda s: "SELECT DEFINITION TYPE" not in s, "IDDU's field definitions", 300)
+        step("IDDU field definitions:\n" + screen)
+        check("IDDU opens the field definitions of #USERDCT",
+              "#USERDCT" in screen and re.search(r"SYS-\d{4}|IDU-\d{4}", screen) is None, screen)
+        check("the machine did not stop after the IDDU install", not stopped(mark), monitor_text(mark)[-2000:])
     except Exception as e:  # noqa: BLE001 - a gate reports, it does not trace back
         print("  FAIL %s" % e)
         failures.append("exception")
@@ -515,7 +654,8 @@ def main():
     if failures:
         print("FAIL: %d check(s) failed" % len(failures))
         return 1
-    print("PASS: SSP 5.1 generated from the install media, installed the utilities and RPG II, and ran an RPG program")
+    print("PASS: SSP 5.1 generated from the install media, installed the utilities and RPG II, ran an RPG program, "
+          "and installed and ran IDDU")
     return 0
 
 

@@ -255,6 +255,47 @@ statements: type the first one on the command line, and the second one on the
 
 The printer prints `HELLO`.
 
+## 9. Install IDDU
+
+IDDU, the interactive data definition utility, is on SSP volumes 09 and 10.
+Its install restores files that are stored on the diskettes in compressed
+form (`#USERDCT`, `#IDDUSMP` and `#IDDFLDR`). SIM/36 expands them the way the
+machine's diskette data compression (SVC 45) does.
+
+Convert the SSP volumes the install reads:
+
+```sh
+python3 tools/imd2flat.py -o work/ssp51/flat \
+  work/ssp51/S36-5.25/SSP-5.1/SSP51-04.IMD work/ssp51/S36-5.25/SSP-5.1/SSP51-08.IMD \
+  work/ssp51/S36-5.25/SSP-5.1/SSP51-09.IMD work/ssp51/S36-5.25/SSP-5.1/SSP51-10.IMD
+```
+
+Run `CNFIGSSP` again and change the member you saved in section 7:
+
+1. Select option `2` and press Enter to accept `SYSCNFIG`. Press Enter on the
+   `CONFIGURATION MEMBER DESCRIPTION` panel.
+2. On the `CONFIGURATION MEMBER MENU`, select option `2`. Press Enter on each
+   panel until panel 20.1 appears. Type `+` next to `IDDU` and next to
+   `Online information for IDDU`, then press Enter.
+3. Select option `5` to save the member, then option `12` to apply it. On
+   `CHANGE MASTER CONFIGURATION`, type `2` and press Enter.
+
+Insert each diskette SSP asks for, type `0` and press Enter:
+
+| SSP asks for | Insert |
+|---|---|
+| `STUP`, `5727-SS6, 7` | `work/ssp51/flat/SSP51-07.img` |
+| `SYS-1485` (end of volume) | `work/ssp51/flat/SSP51-08.img` |
+| `IDDULOAD`, `5727-SS6, 9` | `work/ssp51/flat/SSP51-09.img` |
+| `STUPMRI`, `5727-SS6, 4` | `work/ssp51/flat/SSP51-04.img` |
+| `IDDOMRI`, `5727-SS6, 10` | `work/ssp51/flat/SSP51-10.img` |
+
+After you insert `SSP51-08`, SSP reports `SYS-2176` (diskette drive not
+ready) once. Type `1` to retry. SSP reports `IDDU has been installed` and
+`IDDU online information has been installed`. Answer `N` to the printout
+question, press Enter after `System configuration complete`, and IPL from the
+disk as in section 7. After you sign on, type `IDDU` to start the utility.
+
 ## Loading the functional microcode instead
 
 If you leave `Load functional microcode?` at `Y`, convert
