@@ -731,8 +731,15 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             // vice-versa.  The owner is the command router task 0F00 (the
             // only task before the console signs on; it routes on the
             // element payload).  One present per station.
-            if (wsPresented_.count(s.id()) != 0) { s.takeAttentionPending(); continue; }
-            if (!s.takeAttentionPending()) continue;
+            //
+            // A keystroke whose AID has not reached the guest shares this
+            // latch, as on the console.  The controller reports the
+            // activation first and leaves the parked keystroke for a later
+            // pass, so leave the latch to the status path then.  The present
+            // itself does not depend on who raised the latch.
+            if (!s.attentionPending()) continue;
+            if (!s.inputStatusPending()) s.takeAttentionPending();
+            if (wsPresented_.count(s.id()) != 0) continue;
             const int unit = (s.port() << 4) | s.address();
             const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit(unit);
             if (tub == 0) {

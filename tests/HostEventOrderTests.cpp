@@ -45,6 +45,8 @@ struct HostEventTestAccess {
     }
     static void statuses(MonitorCli& cli, Csp& csp) { cli.deliverPendingInputStatuses(csp); }
     static void attentions(MonitorCli& cli, Csp& csp) { cli.deliverPendingAttentions(csp); }
+    // ws_interactive: this station's one device-present has been delivered.
+    static void markPresented(MonitorCli& cli, const std::string& id) { cli.wsPresented_.insert(id); }
 };
 
 }  // namespace sim36::monitor
@@ -58,20 +60,23 @@ using processors::controlstorage::TaskBlock;
 
 namespace {
 
-// Guest addresses for the console's unit block and the task that owns it.
+// Guest addresses for the station's unit block and the task that owns it.
 // The machine is never IPLed, so nothing else lives there.
-constexpr int kConsoleTub = 0x9000;
+constexpr int kStationTub = 0x9000;
 constexpr int kOwnerTask = 0x9200;
 
-struct ConsoleMachine {
+// A machine with the console at 0.0 and, on request, an ordinary display
+// at 0.1.  `station` and `terminal` are the one under test: the console, or
+// the display when there is one.
+struct StationMachine {
     monitor::Tracer trace;
     std::filesystem::path volume;
     machine::Machine::SessionBackends backends;
-    WorkstationBackend* console = nullptr;
+    WorkstationBackend* terminal = nullptr;
     std::unique_ptr<machine::Machine> m;
     devices::VirtualWorkstation* station = nullptr;
 
-    ConsoleMachine()
+    explicit StationMachine(bool display = false, bool wsInteractive = false)
     {
         // A blank volume in the test's working directory: the machine only
         // opens it.
@@ -85,35 +90,45 @@ struct ConsoleMachine {
         configuration::EmulatorConfig cfg;
         cfg.volumePath = volume.string();
         cfg.volumeReadOnly = true;
+        cfg.wsInteractive = wsInteractive;
         configuration::StationConfig consoleStation;
         consoleStation.role = "console";
         cfg.stations = {consoleStation};
+        if (display) {
+            configuration::StationConfig displayStation;
+            displayStation.address = 1;
+            cfg.stations.push_back(displayStation);
+        }
 
-        auto backend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, [] {
-            // Nothing to wake: the test drives every pass itself.
-        });
-        backend->attachConsole();
-        console = backend.get();
-        backends["0.0"] = std::move(backend);
+        auto noDoorbell = [] { /* the test runs each pass itself */ };
+        auto console = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, noDoorbell);
+        console->attachConsole();
+        terminal = console.get();
+        backends["0.0"] = std::move(console);
+        if (display) {
+            auto backend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.1", &trace, noDoorbell);
+            terminal = backend.get();
+            backends["0.1"] = std::move(backend);
+        }
         m = std::make_unique<machine::Machine>(cfg, &backends);
-        for (auto& s : m->stations())
-            if (s->isConsole()) station = s.get();
+        const std::string id = display ? "0.1" : "0.0";
+        station = m->findStation(id);
         REQUIRE(station != nullptr);
 
-        // The console's terminal unit block, as SSP builds it: eyecatcher,
-        // display class, unit 00, and the job task that owns the station.
+        // The station's terminal unit block, as SSP builds it: eyecatcher,
+        // display class, its unit, and the job task that owns the station.
         machine::MachineState& g = m->state;
         REQUIRE(kOwnerTask + 0x40 < g.backingBytes());
-        g.writeHalf(kConsoleTub, devices::WorkStationIob::kUnitBlockEyecatcher);
-        g.writeByte(kConsoleTub + devices::WorkStationIob::kOffClass, 0xC0);
-        g.writeByte(kConsoleTub + devices::WorkStationIob::kOffUnitAddress, 0x00);
-        g.writeAddr24(kConsoleTub + devices::UnitBlock::kOffOwningJobTask, kOwnerTask);
+        g.writeHalf(kStationTub, devices::WorkStationIob::kUnitBlockEyecatcher);
+        g.writeByte(kStationTub + devices::WorkStationIob::kOffClass, 0xC0);
+        g.writeByte(kStationTub + devices::WorkStationIob::kOffUnitAddress, display ? 0x01 : 0x00);
+        g.writeAddr24(kStationTub + devices::UnitBlock::kOffOwningJobTask, kOwnerTask);
         g.writeHalf(kOwnerTask, TaskBlock::kEyecatcher);
         setOwnerWaiting(false);
-        station->tubAddress = kConsoleTub;
+        station->tubAddress = kStationTub;
     }
 
-    ~ConsoleMachine()
+    ~StationMachine()
     {
         m.reset();
         backends.clear();
@@ -131,8 +146,8 @@ struct ConsoleMachine {
     // image (TU+0x13 flag, +0x14 AID), or 0 when none has been reported.
     uint8_t reportedAid() const
     {
-        if ((m->state.readByte(kConsoleTub + 0x13) & 0x10) == 0) return 0;
-        return m->state.readByte(kConsoleTub + 0x14);
+        if ((m->state.readByte(kStationTub + 0x13) & 0x10) == 0) return 0;
+        return m->state.readByte(kStationTub + 0x14);
     }
 };
 
@@ -146,13 +161,13 @@ WorkstationRecord enter()
 
 TEST_CASE("host events: a console keystroke held as type-ahead is not consumed as the console's power-on")
 {
-    ConsoleMachine c;
+    StationMachine c;
     monitor::MonitorCli cli(*c.m);
     auto& csp = c.m->nativeControlStorage();
 
     // The client answers the panel as soon as its keyboard unlocks, while
     // the owning task is still between its Put and its read.
-    c.console->injectInput(enter());
+    c.terminal->injectInput(enter());
     REQUIRE(c.station->attentionPending());
     REQUIRE(c.station->inputStatusPending());
 
@@ -176,7 +191,7 @@ TEST_CASE("host events: a console keystroke held as type-ahead is not consumed a
 
 TEST_CASE("host events: a console keystroke whose attention rises between the two halves of a pass is not lost")
 {
-    ConsoleMachine c;
+    StationMachine c;
     monitor::MonitorCli cli(*c.m);
     auto& csp = c.m->nativeControlStorage();
     // The console task waits for its read, so nothing holds the status.
@@ -188,7 +203,7 @@ TEST_CASE("host events: a console keystroke whose attention rises between the tw
     monitor::HostEventTestAccess::statuses(cli, csp);
     // Now the reader thread publishes the keystroke and raises its latch,
     // before the same pass reaches the attention half.
-    c.console->injectInput(enter());
+    c.terminal->injectInput(enter());
     monitor::HostEventTestAccess::attentions(cli, csp);
     // The attention half saw a latch whose status has not been reported.
     // The latch belongs to the keystroke, not to a console power-on.
@@ -205,24 +220,50 @@ TEST_CASE("host events: a console keystroke whose attention rises between the tw
 
 TEST_CASE("host events: an Attention key does not take the latch of a keystroke still held as type-ahead")
 {
-    ConsoleMachine c;
+    StationMachine c;
     monitor::MonitorCli cli(*c.m);
     auto& csp = c.m->nativeControlStorage();
 
-    c.console->injectInput(enter());
-    c.console->injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::Attention, {}));
+    c.terminal->injectInput(enter());
+    c.terminal->injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::Attention, {}));
     REQUIRE(c.station->attentionPending());
 
     // The Attention is delivered on its own path; the held keystroke keeps
     // its latch for the status path's retry.
     monitor::HostEventTestAccess::pass(cli, csp);
     WorkstationRecordFlags flags;
-    CHECK_FALSE(c.console->tryTakeUnsolicitedRequest(flags));
+    CHECK_FALSE(c.terminal->tryTakeUnsolicitedRequest(flags));
     CHECK(c.station->inputStatusPending());
     CHECK(c.station->attentionPending());
 
     c.setOwnerWaiting(true);
     monitor::HostEventTestAccess::pass(cli, csp);
     CHECK(c.reportedAid() == 0xF1);
+    CHECK_FALSE(c.station->attentionPending());
+}
+
+TEST_CASE("host events: with ws_interactive, a presented display's held keystroke keeps its attention")
+{
+    StationMachine c(true, true);
+    monitor::MonitorCli cli(*c.m);
+    auto& csp = c.m->nativeControlStorage();
+    // The display's one device-present was delivered earlier.
+    monitor::HostEventTestAccess::markPresented(cli, "0.1");
+
+    // A keystroke arrives while the owning task is between its Put and its
+    // read: its status is held.  The latch is the keystroke's, not a
+    // second present.
+    c.terminal->injectInput(enter());
+    for (int n = 0; n < 3; n++) {
+        monitor::HostEventTestAccess::pass(cli, csp);
+        CHECK(c.reportedAid() == 0);
+        CHECK(c.station->inputStatusPending());
+        CHECK(c.station->attentionPending());
+    }
+
+    c.setOwnerWaiting(true);
+    monitor::HostEventTestAccess::pass(cli, csp);
+    CHECK(c.reportedAid() == 0xF1);
+    CHECK_FALSE(c.station->inputStatusPending());
     CHECK_FALSE(c.station->attentionPending());
 }
