@@ -41,7 +41,9 @@ bool ActionControlElementQueue::restoreCheckpoint(const CheckpointState& s, std:
         return false;
     }
     for (std::size_t i = 0; i < s.realEcmRecords.size(); i += 3) {
-        int ace = s.realEcmRecords[i], ecm = s.realEcmRecords[i + 1], attributes = s.realEcmRecords[i + 2];
+        int ace = s.realEcmRecords[i];
+        int ecm = s.realEcmRecords[i + 1];
+        int attributes = s.realEcmRecords[i + 2];
         if (allocated_.count(ace) == 0) {
             why = "ECM provenance names an unallocated ACE";
             return false;

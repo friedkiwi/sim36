@@ -1145,8 +1145,7 @@ bool As36ControlStorageProcessor::deviceSvcThenWait(SvcRequest& req, int ace)
 {
     constexpr uint8_t kWaitOnThisEvent = 0x01;   // Q bit 7
 
-    bool ok = deviceSvc(req, ace);
-    if (!ok || (req.q & kWaitOnThisEvent) == 0) return ok;
+    if (bool ok = deviceSvc(req, ace); !ok || (req.q & kWaitOnThisEvent) == 0) return ok;
     std::string call = fmt::format("SVC {:02X} Q bit 7", req.r);
     trace_.csp("{}: wait on this event - nusvc calls nuwait with the request's Q byte {:02X} and XR1 {:06X} (c18e4834)",
                call, req.q, RequestBlock::readXr1Field(m_, req.requestBlock));
