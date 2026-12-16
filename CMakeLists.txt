@@ -160,6 +160,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/TaskBlock.cpp
     src/Processors/ControlStorage/TransientArea.cpp
     src/Storage/DiskBackend.cpp
+    src/Storage/BlankMedia.cpp
     src/Storage/DisketteBackend.cpp
     src/Storage/FolderTapeBackend.cpp
     src/Storage/SimhTapeBackend.cpp
@@ -200,6 +201,7 @@ add_executable(sim36_tests
     tests/DeviceSetTests.cpp
     tests/DisketteFormatTests.cpp
     tests/EbcdicTests.cpp
+    tests/BlankMediaTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
     tests/MachineStateTests.cpp

@@ -43,6 +43,8 @@ const std::vector<Command>& table()
         {"set", L::Any, "session", "set machine|station|terminal|line<n>|...", "change configuration or machine state", {}},
         {"attach", L::Any, "session", "attach <device> <path> [mode]", "attach media", {}},
         {"detach", L::Any, "session", "detach <device>", "detach media", {}},
+        {"create", L::Any, "session", "create disk0|diskette0 <path> <size|type>",
+         "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
         {"snapshot", L::Any, "session", "snapshot save|load <file>", "save or restore a native checkpoint", {}},
@@ -264,6 +266,13 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "attach") {
         if (pos == 1) words({"disk0", "diskette0", "tape0"});
         else if (pos == 2) out.paths = true;
+    } else if (verb == "create") {
+        if (pos == 1) words({"disk0", "diskette0"});
+        else if (pos == 2) out.paths = true;
+        else if (pos == 3 && at(1, "disk0")) words({"20M", "30M", "60M", "200M"});
+        else if (pos == 3 && at(1, "diskette0")) words({"8", "5.25", "2D", "1"});
+        else if (pos == 4 && at(1, "diskette0") && !at(3, "--yes")) words({"256", "512", "1024", "--yes"});
+        else if (pos == 4 || pos == 5) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
     } else if (verb == "remove" && pos == 1) {
@@ -360,7 +369,7 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     const std::string verb = toLower(a[0]);
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" ||
         verb == "reset" || verb == "save" || verb == "start" || verb == "stop" ||
-        verb == "wait" || verb == "ipl" || verb == "get")
+        verb == "wait" || verb == "ipl" || verb == "get" || verb == "create")
         return true;
     if (verb == "snapshot") return a.size() > 1 && equalsIgnoreCase(a[1], "load");
     // Ordinary trace-category changes only update an atomic logging mask.

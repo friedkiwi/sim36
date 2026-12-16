@@ -20,6 +20,7 @@
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
+#include "Storage/BlankMedia.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/FileNotFoundError.h"
 #include "Storage/TapeBackendFactory.h"
@@ -337,6 +338,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "remove" && a.size() > 1 && eq(a[1], "station")) { removeStation(a); return; }
     if (verb == "attach" || verb == "detach") { media(a); return; }
+    if (verb == "create") { createMedia(a); return; }
     if (verb == "trace" && !machineConstructed()) {
         if (a.size() > 1 && eq(a[1], "workstation"))
             throw MonitorError("'trace workstation' requires a constructed machine; use 'ipl pause' for a zero-instruction boundary");
@@ -492,13 +494,8 @@ void SimulatorSession::resetMachine(const Args& a)
     }
     const bool running = monitor_ && monitor_->executionActive();
     if (running && a.size() == 1) {
-        if (!sourceDirectories_.empty() || inputRedirected())
-            throw MonitorError("reset would discard a running emulation; use 'reset --yes' in non-interactive input");
-        fmt::print("The emulation is running; reset will discard its volatile state. Continue? [y/N] ");
-        std::fflush(stdout);
-        std::string answer;
-        std::getline(std::cin, answer);
-        if (!eq(answer, "y") && !eq(answer, "yes")) {
+        if (!confirm("The emulation is running; reset will discard its volatile state. Continue?",
+                     "reset would discard a running emulation; use 'reset --yes' in non-interactive input")) {
             fmt::print("reset cancelled\n");
             return;
         }
@@ -1076,6 +1073,112 @@ void SimulatorSession::media(const Args& a)
     throw MonitorError("unknown device '" + a[1] + "'");
 }
 
+bool SimulatorSession::confirm(const std::string& question, const std::string& refusal) const
+{
+    if (!sourceDirectories_.empty() || inputRedirected()) throw MonitorError(refusal);
+    fmt::print("{} [y/N] ", question);
+    std::fflush(stdout);
+    std::string answer;
+    std::getline(std::cin, answer);
+    return eq(answer, "y") || eq(answer, "yes");
+}
+
+// create disk0 <image> <size> [--yes]
+// create diskette0 <image> <type> [sector-bytes] [--yes]
+//
+// Writes a blank image and attaches it exactly as `attach` would.  Making it
+// is an action, not configuration: the definition only ever records the
+// resulting attachment, so `save config` writes an `attach` line.
+void SimulatorSession::createMedia(const Args& a)
+{
+    const char* usage = "create disk0 <image> <size> [--yes] | create diskette0 <image> 8|5.25|2D|1 [sector-bytes] [--yes]";
+    Args words;
+    bool yes = false;
+    for (std::size_t i = 1; i < a.size(); ++i) {
+        if (eq(a[i], "--yes")) yes = true;
+        else words.push_back(a[i]);
+    }
+    if (words.empty()) throw MonitorError(usage);
+    const std::string target = toLower(words[0]);
+    if (target == "floppy0" || target == "floppy")
+        throw MonitorError("unknown device '" + words[0] + "'; the diskette drive is diskette0");
+    if (target == "tape0")
+        throw MonitorError("create makes disk0 and diskette0 images; for a blank tape use 'attach tape0 <path> new'");
+    const bool disk = target == "disk0";
+    if (!disk && target != "diskette0") throw MonitorError("unknown device '" + words[0] + "'");
+
+    long long diskBytes = 0;
+    storage::BlankMedia::DisketteFormat format;
+    try {
+        if (disk) {
+            if (words.size() != 3) throw MonitorError("create disk0 <image> <size> [--yes]   (size: 20M, 30M, 60M, 200M, ...)");
+            diskBytes = storage::BlankMedia::parseDiskBytes(words[2]);
+        } else {
+            if (words.size() < 3 || words.size() > 4)
+                throw MonitorError("create diskette0 <image> 8|5.25|2D|1 [128|256|512|1024] [--yes]");
+            format = storage::BlankMedia::parseDisketteType(words[2], words.size() > 3 ? words[3] : "");
+        }
+    } catch (const std::invalid_argument& e) {
+        throw MonitorError(e.what());
+    }
+    // The fixed disk is part of the machine definition, which is fixed once
+    // the machine exists: fail before asking anything.
+    if (disk) requireConfigurable();
+
+    const std::string path = resolvePath(words[1]);
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) throw MonitorError(path + " is a folder");
+    const bool exists = std::filesystem::exists(path, ec);
+
+    // What is in the slot now.  The diskette drive can also have been
+    // loaded with `diskette insert`, which the definition does not record,
+    // so a constructed machine is asked; on the guest thread when it owns
+    // the machine.
+    std::string occupant = disk ? definition_.volumePath : definition_.diskettePath;
+    if (!disk && machine_) {
+        auto look = [this, &occupant] {
+            const auto* medium = machine_->devices().diskette.medium();
+            occupant = medium != nullptr ? medium->path() : std::string();
+        };
+        if (monitor_->shouldMarshal()) monitor_->runOnGuestThread(look);
+        else look();
+    }
+
+    std::vector<std::string> consequences;
+    if (exists) consequences.push_back(path + " exists and will be overwritten");
+    if (!occupant.empty())
+        consequences.push_back(target + " holds " + occupant + ", which will be " +
+                               (disk ? "detached" : "ejected"));
+    if (!consequences.empty() && !yes) {
+        std::string what;
+        for (std::size_t i = 0; i < consequences.size(); ++i) what += (i ? "; " : "") + consequences[i];
+        if (!confirm(what + ". Continue?",
+                     what + ": not done; use 'create ... --yes' to confirm from a command file or piped input")) {
+            fmt::print("create cancelled\n");
+            return;
+        }
+    }
+
+    // Nobody else may have the image open: replacing it under another
+    // emulator would pull the medium out from under its guest.
+    if (!occupant.empty()) executeTokens({"detach", target});
+    std::string why;
+    if (exists && storage::BlankMedia::inUse(path, why))
+        throw MonitorError(path + " is attached by another emulator (" + why + "); it was not overwritten" +
+                           (occupant.empty() ? std::string() : "; " + target + " is now empty"));
+
+    try {
+        if (disk) storage::BlankMedia::writeDisk(path, diskBytes, exists);
+        else storage::BlankMedia::writeDiskette(path, format, exists);
+    } catch (const std::runtime_error& e) {
+        throw MonitorError(e.what());
+    }
+    fmt::print("created {}: {}\n", path,
+               disk ? "blank fixed disk, " + storage::BlankMedia::describeDisk(diskBytes)
+                    : "blank initialized diskette, " + format.describe());
+    executeTokens({"attach", target, path});
+}
+
 void SimulatorSession::reportVolume(const std::string& path)
 {
     std::unique_ptr<storage::DiskBackend> disk;
@@ -1114,13 +1217,8 @@ void SimulatorSession::saveConfig(const Args& a)
     if (std::filesystem::exists(path) && !force) {
         // A command file must never consume its next command as an overwrite
         // response.  Scripts opt in explicitly with --force.
-        if (!sourceDirectories_.empty() || inputRedirected())
-            throw MonitorError(path + " exists; use --force to overwrite from non-interactive input");
-        fmt::print("{} exists. Overwrite? [y/N] ", path);
-        std::fflush(stdout);
-        std::string answer;
-        std::getline(std::cin, answer);
-        if (!eq(answer, "y") && !eq(answer, "yes")) {
+        if (!confirm(path + " exists. Overwrite?",
+                     path + " exists; use --force to overwrite from non-interactive input")) {
             fmt::print("save config cancelled\n");
             return;
         }
