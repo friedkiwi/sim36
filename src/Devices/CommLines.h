@@ -15,6 +15,13 @@
 //   - a CommLinkBackend, which carries the XIDs, TEST, contact, PIUs and
 //     disconnects to a partner (the snusnu link).
 //
+// A line open is not answered at once.  SLIC's NuCarw (c16c79a4) first
+// runs the SSP module #CARW through NuCallSSP with a 19-byte parameter
+// block; #CARW builds the line's descriptor, queues it on system queue
+// header 5F, where the APPC and line tasks look a line up, and reports in
+// the block's +3.  Only then is the PL carried out (carwComplete
+// c183ce50).
+//
 // The guest's blocks (all V unless marked I):
 //   PL  line open (sdlhp): +7 line kind, +8 result, +9 line number, +25..27
 //       data block address, +28..29 its length.
@@ -56,6 +63,10 @@ struct CommLineHost {
     // A request this model retained has completed (its ECM is already
     // posted): post its ACE to the requester.
     std::function<bool(int iob)> completeRetained;
+    // NuCallSSP: run the SSP `program` with XR2 at `parameterBlock`.  When
+    // the call's worker ends, the host calls CommLines::sspCallReturned
+    // with `token`.  False when the call could not be posted.
+    std::function<bool(const std::string& program, int parameterBlock, uint64_t token)> callSsp;
 };
 
 // Rate-limited operator messages: a line is printed when its state changes;
@@ -146,6 +157,17 @@ public:
     // Time, in machine nanoseconds; the machine's clock by default.
     void setClock(std::function<long long()> now) { now_ = std::move(now); }
 
+    // The token a line open gives its #CARW call, and the line it names.
+    static uint64_t carwToken(int line) { return (kCarwTokenTag << 8) | static_cast<uint64_t>(line & 0xFF); }
+    // The native SSP call with `token` returned (its worker ended).  False
+    // when no line is waiting for it.
+    bool sspCallReturned(uint64_t token);
+
+    // NuCarw's parameter block (c16c7a58: 19 bytes).
+    static constexpr int kCarwBlockBytes = 19;
+    static constexpr int kOffCarwResult = 3;        // set by #CARW: 10 done, 01/02 failures
+    static constexpr int kOffCarwDescriptor = 12;   // 3 bytes: the descriptor #CARW built
+
     // SVC 44 on a resolved block.  `resolve` maps a buffer field (+13) to a
     // real address, false when its page is not mapped.
     Outcome request(int iob, uint8_t q, const std::string& source,
@@ -205,6 +227,9 @@ private:
         Station station = Station::Inactive;
         uint8_t stationAddress = 0;
         int owner = 0;            // task id from the enable block's +44
+        int carwLineOpen = 0;     // the PL waiting for #CARW
+        int carwBlock = 0;        // its parameter block
+        bool carwReturned = false;
         std::vector<uint8_t> templateBytes;   // +7, +25..29 of the enable block
         std::vector<ReadBlock> pool;
         std::vector<uint8_t> localXid;        // op 0A / op 04 information field
@@ -222,6 +247,10 @@ private:
     long long now() const;
 
     Outcome lineOpen(int iob, const std::function<bool(int, int&)>& resolve);
+    int lineOpenProtocol(int iob) const;
+    int buildCarwBlock(int iob, int number);
+    bool finishCarw(Line& l);
+    std::string openLine(Line& l);
     Outcome sdlcRequest(int iob, const std::function<bool(int, int&)>& resolve);
     // status < 0 leaves +39 alone.
     Outcome complete(int iob, int status, int code, const std::string& why);
@@ -244,6 +273,9 @@ private:
     static std::string hex(const std::vector<uint8_t>& bytes);
     static const char* opName(uint8_t op);
     static const char* statusName(uint8_t status);
+
+    // "CARW" in ASCII: the high bytes of a line's call token.
+    static constexpr uint64_t kCarwTokenTag = 0x43415257;
 
     machine::MachineState& m_;
     monitor::Tracer& trace_;

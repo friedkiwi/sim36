@@ -194,7 +194,9 @@ CommLines::Outcome CommLines::request(int iob, uint8_t q, const std::string& sou
 
 // The PL: NuCommSNAIoAction's PL path (c183df2c) and NuS36dlcLineAllocate
 // (c1718930).  PL+8: 00 good, 10 no line / failed (c183d3a4), 11 already
-// active (c183d660).
+// active (c183d660), 22 #CARW failed (c183cf80).  A PL that passes the checks
+// waits for #CARW (scheduleRequest c183d680 -> NuCarw); finishCarw carries it
+// out.
 CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, int&)>& resolve)
 {
     const int number = m_.readByte(iob + kOffLineOpenLine);
@@ -222,31 +224,167 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
     } else if (kind != 0x90 && kind != 0xA0) {
         result = 0x10;
         why = fmt::format("line kind {:02X} is not allocated (NuS36dlcLineAllocate c1718930 takes 90/A0/C0)", kind);
-    } else if ((m_.readByte(iob + 13) & 0x40) != 0) {
-        result = 0x10;
-        why = "PL+13 bit 40 asks for the $MALAM path (NuRmalam), which this machine does not run";
-    } else if (l->open) {
+    } else if (l->open || l->carwLineOpen != 0) {
         result = 0x11;
-        why = "the line is already open (c183d660)";
+        why = l->open ? "the line is already open (c183d660)" : "the line is already being opened";
     } else {
-        l->open = true;
-        const std::string attached =
-            l->backend ? "carried by " + l->backend->name() : std::string("nothing connected");
-        why = fmt::format("line {} open (NuS36dlcLineAllocateSDLC, RtsLomgd); {}", number, attached);
-        announce(*l, "attached", fmt::format("SDLC line opened by the system (2609 CMN{:02d}), {}", number, attached));
-        // The port is allocated: a link connects now, as a modem comes
-        // ready, and stays up until the line is detached.  Calls (XID,
-        // contact) wait for the guest's enable.
-        if (l->backend) {
-            l->linkReady = false;
-            l->partnerReady = false;
-            l->backend->enable();
+        const int block = buildCarwBlock(iob, number);
+        if (block == 0) {
+            result = 0x10;
+            why = "no system queue space for #CARW's parameter block";
+        } else if (!host_.callSsp || !host_.callSsp("#CARW", block, carwToken(number))) {
+            if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);
+            result = 0x10;
+            why = "the native call of #CARW could not be posted";
+        } else {
+            l->carwLineOpen = iob;
+            l->carwBlock = block;
+            l->carwReturned = false;
+            trace_.comm("SVC 44 iob={:06X}: line {} open waits for #CARW, parameter block {:06X} (NuCarw c16c79a4)", iob,
+                        number, block);
+            return Outcome::Retained;
         }
     }
     m_.writeByte(iob + kOffLineOpenResult, result);
     IoBlock::complete(m_, iob, 0);
     trace_.comm("SVC 44 iob={:06X} complete: PL+8={:02X}, code 0 - {}", iob, result, why);
     return Outcome::Completed;
+}
+
+// ConvertPListProtocolByte (c183d000): 4 for token ring; otherwise 1 or 2
+// for a PL+7 of 21 or A0, and 0 or 3 for the rest, the higher when a station
+// role is present - PL+16 is 1, 2 or 4, or, for node 00B5, an element on
+// system queue header 5A has PL+15 at +63 and both bits 0C of +54 set.
+int CommLines::lineOpenProtocol(int iob) const
+{
+    constexpr int kRoleQueueHead = 0x0C69;   // queue header 5A: NuEmul+0x390 (guest 0B00) + 361
+    if (m_.readByte(iob + 12) == 0x75) return 4;
+    const uint8_t role = m_.readByte(iob + 16);
+    bool present = role == 1 || role == 2 || role == 4;
+    if (!present && m_.readHalf(iob + 19) == 0x00B5) {
+        int element = m_.readAddr24(kRoleQueueHead);
+        for (int guard = 0; element != 0 && guard < 4096; guard++) {
+            if (m_.readByte(element + 63) == m_.readByte(iob + 15)) {
+                present = ((m_.readByte(element + 54) >> 2) & 3) == 3;
+                break;
+            }
+            element = m_.readAddr24(element + 2);
+        }
+    }
+    const uint8_t kind = m_.readByte(iob + kOffLineType);
+    if (kind == 0x21 || kind == 0xA0) return present ? 2 : 1;
+    return present ? 3 : 0;
+}
+
+// NuCarw's constructor (c16c7a58..c16c7c78), for a PL: 'PL', 80, the line,
+// the line descriptor type for the protocol (84 SDLC secondary, 83 primary,
+// 88 token ring), PL+10..14, a node bit for PL+19..20 and the role bit.
+int CommLines::buildCarwBlock(int iob, int number)
+{
+    if (!host_.assignSystemStorage) return 0;
+    const int block = host_.assignSystemStorage(kCarwBlockBytes);
+    if (block == 0) return 0;
+    for (int i = 0; i < kCarwBlockBytes; i++) m_.writeByte(block + i, 0);
+    m_.writeHalf(block + 0, kEyeLineOpen);
+    m_.writeByte(block + 2, 0x80);
+    m_.writeByte(block + 4, static_cast<uint8_t>(number));
+    for (int i = 0; i < 5; i++) m_.writeByte(block + 7 + i, m_.readByte(iob + 10 + i));
+    const int protocol = lineOpenProtocol(iob);
+    uint8_t type = 0, roleBit = 0;
+    switch (protocol) {
+    case 0: type = 0x84; break;
+    case 1: type = 0x83; roleBit = (m_.readByte(block + 10) & 0x40) != 0 ? 0 : 0x80; break;
+    case 2: type = 0x83; break;
+    case 3: type = 0x84; break;
+    case 4: type = 0x88; roleBit = 0x80; break;
+    default: break;
+    }
+    m_.writeByte(block + 5, type);
+    m_.writeByte(block + 16, roleBit);
+    uint8_t node = 0x08;
+    switch (m_.readHalf(iob + 19)) {
+    case 0xB3: node = 0x80; break;
+    case 0xB5: node = 0x40; break;
+    case 0xBD: node = 0x20; break;
+    case 0xDB: node = 0x10; break;
+    case 0xF7: node = 0x02; break;
+    case 0xD9: node = 0x01; break;
+    default: break;
+    }
+    m_.writeByte(block + 15, node);
+    if (trace_.on(monitor::TraceCommData)) {
+        std::vector<uint8_t> bytes;
+        for (int i = 0; i < kCarwBlockBytes; i++) bytes.push_back(m_.readByte(block + i));
+        trace_.commData("SVC 44 iob={:06X}: #CARW parameter block {:06X} (protocol {}): {}", iob, block, protocol,
+                        hex(bytes));
+    }
+    return block;
+}
+
+bool CommLines::sspCallReturned(uint64_t token)
+{
+    if ((token >> 8) != kCarwTokenTag) return false;
+    Line* l = line(static_cast<int>(token & 0xFF));
+    if (l == nullptr || l->carwLineOpen == 0 || l->carwReturned) return false;
+    // NuCallSSP schedules NuCarw; whenDone runs on the line's side, at the
+    // next service.
+    l->carwReturned = true;
+    rung_->store(true);
+    return true;
+}
+
+// NuCarw::whenDone (c16c76fc..c16c7760) and carwComplete (c183ce50): the
+// block's +3 bit 10 is success; otherwise PL+8 is 22 for bit 01, else 11
+// for bit 02, else 10, and the PL completes with code 0.  On success a PL
+// asking for $MALAM (PL+13 bit 40, NuRmalam) is refused here, as this
+// machine does not run it; any other is carried out.
+bool CommLines::finishCarw(Line& l)
+{
+    const int iob = l.carwLineOpen;
+    const int block = l.carwBlock;
+    const uint8_t outcome = m_.readByte(block + kOffCarwResult);
+    const int descriptor = m_.readAddr24(block + kOffCarwDescriptor);
+    l.carwLineOpen = 0;
+    l.carwBlock = 0;
+    l.carwReturned = false;
+    if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);   // ~NuCarw c16c7934
+
+    uint8_t result = 0x00;
+    std::string why;
+    if ((outcome & 0x10) == 0) {
+        result = (outcome & 0x01) != 0 ? 0x22 : (outcome & 0x02) != 0 ? 0x11 : 0x10;
+        why = fmt::format("#CARW failed, +3={:02X} (carwComplete c183cf5c)", outcome);
+    } else if ((m_.readByte(iob + 13) & 0x40) != 0) {
+        result = 0x10;
+        why = "PL+13 bit 40 asks for the $MALAM path (NuRmalam), which this machine does not run";
+    } else {
+        why = openLine(l);
+    }
+    trace_.comm("SVC 44 iob={:06X}: #CARW returned +3={:02X}, line descriptor {:06X}", iob, outcome, descriptor);
+    m_.writeByte(iob + kOffLineOpenResult, result);
+    IoBlock::complete(m_, iob, 0);
+    trace_.comm("SVC 44 iob={:06X} complete: PL+8={:02X}, code 0 - {}", iob, result, why);
+    if (!host_.completeRetained || !host_.completeRetained(iob)) {
+        trace_.comm("SVC 44 iob={:06X}: the requester's ACE could not be posted", iob);
+        return false;
+    }
+    return true;
+}
+
+// NuS36dlcLineAllocateSDLC: the port is allocated.  A link connects now,
+// as a modem comes ready, and stays up until the line is detached; calls
+// (XID, contact) wait for the guest's enable.
+std::string CommLines::openLine(Line& l)
+{
+    l.open = true;
+    const std::string attached = l.backend ? "carried by " + l.backend->name() : std::string("nothing connected");
+    announce(l, "attached", fmt::format("SDLC line opened by the system (2609 CMN{:02d}), {}", l.number, attached));
+    if (l.backend) {
+        l.linkReady = false;
+        l.partnerReady = false;
+        l.backend->enable();
+    }
+    return fmt::format("line {} open (NuS36dlcLineAllocateSDLC, RtsLomgd); {}", l.number, attached);
 }
 
 std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix)
@@ -454,14 +592,24 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
 
 bool CommLines::isRetained(int iob) const
 {
-    for (const auto& [number, l] : lines_)
+    for (const auto& [number, l] : lines_) {
+        if (l->carwLineOpen == iob) return true;
         for (const Pending& p : l->pending)
             if (p.iob == iob) return true;
+    }
     return false;
 }
 
 bool CommLines::cancel(int iob)
 {
+    for (auto& [number, l] : lines_) {
+        // The PL's requester ended while #CARW runs: SLIC still finishes
+        // the open, and only the completion goes nowhere.
+        if (l->carwLineOpen == iob) {
+            trace_.comm("SVC 44 iob={:06X}: requester ended while #CARW runs for line {}", iob, number);
+            return false;
+        }
+    }
     for (auto& [number, l] : lines_)
         for (const Pending& p : l->pending)
             if (p.iob == iob) {
@@ -818,6 +966,7 @@ bool CommLines::service()
                 takeEvent(l, e, posted);
             }
         }
+        if (l.carwReturned) posted = finishCarw(l) || posted;
         posted = expireTimers(l) || posted;
         posted = deliverInbound(l) || posted;
     }
@@ -828,9 +977,11 @@ bool CommLines::workPending() const
 {
     if (rung_->load()) return true;
     const long long t = now();
-    for (const auto& [number, l] : lines_)
+    for (const auto& [number, l] : lines_) {
+        if (l->carwReturned) return true;
         for (const Pending& p : l->pending)
             if (!p.waitsForever && p.deadline >= 0 && p.deadline <= t) return true;
+    }
     return false;
 }
 
@@ -862,6 +1013,9 @@ std::string CommLines::describe() const
                          number, l->open ? "open" : "not open", l->enabled ? "enabled" : "not enabled",
                          l->primary ? "primary" : "secondary", l->stationAddress, station, l->owner, l->pool.size(),
                          held, l->pending.size(), l->inbound.size());
+        if (l->carwLineOpen != 0)
+            s += fmt::format("  opening: #CARW {} (PL {:06X}, parameter block {:06X})\n",
+                             l->carwReturned ? "returned" : "running", l->carwLineOpen, l->carwBlock);
         if (l->backend) {
             const CommLinkStatus st = l->backend->status();
             s += fmt::format("  {}: {}{}{}; PIUs out {} in {}, bytes out {} in {}\n", l->backend->name(), st.state,
@@ -890,6 +1044,9 @@ std::vector<int> CommLines::capture() const
         v.push_back(static_cast<int>(l->station));
         v.push_back(l->stationAddress);
         v.push_back(l->owner);
+        v.push_back(l->carwLineOpen);
+        v.push_back(l->carwBlock);
+        v.push_back(l->carwReturned ? 1 : 0);
         v.push_back(static_cast<int>(l->templateBytes.size()));
         for (uint8_t b : l->templateBytes) v.push_back(b);
         v.push_back(static_cast<int>(l->pool.size()));
@@ -951,8 +1108,11 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
     const long long t = now();
     for (int i = 0; i < count; i++) {
         int number = 0, open = 0, enabled = 0, primary = 0, station = 0, address = 0, owner = 0, n = 0;
+        int carwLineOpen = 0, carwBlock = 0, carwReturned = 0;
         if (!next(1, 15, number) || !next(0, 1, open) || !next(0, 1, enabled) || !next(0, 1, primary) ||
-            !next(0, 3, station) || !next(0, 255, address) || !next(0, 0xFFFF, owner))
+            !next(0, 3, station) || !next(0, 255, address) || !next(0, 0xFFFF, owner) ||
+            !next(0, m_.backingBytes() - 1, carwLineOpen) || !next(0, m_.backingBytes() - 1, carwBlock) ||
+            !next(0, 1, carwReturned))
             return false;
         Line* l = line(number);
         if (l == nullptr) {
@@ -965,6 +1125,9 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
         l->station = static_cast<Station>(station);
         l->stationAddress = static_cast<uint8_t>(address);
         l->owner = owner;
+        l->carwLineOpen = carwLineOpen;
+        l->carwBlock = carwBlock;
+        l->carwReturned = carwReturned != 0;
         if (!bytes(l->templateBytes, 64)) return false;
         if (!next(0, 4096, n)) return false;
         l->pool.clear();

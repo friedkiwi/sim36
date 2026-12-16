@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "Devices/CommLines.h"
@@ -57,6 +58,8 @@ struct Rig {
     std::vector<std::pair<int, int>> posts;   // task id, read block
     std::vector<int> completions;
     std::vector<std::string> operatorLines;
+    std::vector<std::tuple<std::string, int, uint64_t>> sspCalls;   // program, parameter block, token
+    bool sspCallPosts = true;
     FakeCommLink* link = nullptr;
 
     explicit Rig(std::vector<int> numbers = {1})
@@ -80,6 +83,10 @@ struct Rig {
         host.completeRetained = [this](int iob) {
             completions.push_back(iob);
             return true;
+        };
+        host.callSsp = [this](const std::string& program, int block, uint64_t token) {
+            sspCalls.emplace_back(program, block, token);
+            return sspCallPosts;
         };
         lines.setHost(std::move(host));
         lines.setOperatorSink([this](const std::string& s) { operatorLines.push_back(s); });
@@ -126,11 +133,31 @@ struct Rig {
         return at;
     }
 
+    // #CARW, the SSP module the last line open called, returns `result`
+    // in its parameter block's +3 (#CARW 139E sets 30 when it is done).
+    void carw(uint8_t result = 0x30)
+    {
+        REQUIRE_FALSE(sspCalls.empty());
+        m.writeByte(std::get<1>(sspCalls.back()) + CommLines::kOffCarwResult, result);
+        REQUIRE(lines.sspCallReturned(std::get<2>(sspCalls.back())));
+        CHECK(lines.workPending());
+        lines.service();
+    }
+
+    // A line open that #CARW lets through.
+    void open(int at = 0x4000, int line = 1)
+    {
+        REQUIRE(issue(lineOpen(at, line)) == CommLines::Outcome::Retained);
+        carw();
+        REQUIRE(m.readByte(at + 8) == 0x00);
+        REQUIRE(completions == std::vector<int>{at});
+        completions.clear();
+    }
+
     // Open and enable line 1 as a secondary (type 2) or primary (type 3).
     void enable(uint8_t type)
     {
-        REQUIRE(issue(lineOpen(0x4000, 1)) == CommLines::Outcome::Completed);
-        REQUIRE(m.readByte(0x4000 + 8) == 0x00);
+        open();
         REQUIRE(issue(request(0x4100, CommLines::kOpEnable, type)) == CommLines::Outcome::Completed);
         REQUIRE(m.readByte(0x4100 + 39) == 0x10);
     }
@@ -148,7 +175,7 @@ TEST_CASE("svc44: the trace decodes PL and IS blocks, and dumps data only at the
     Rig r;
     r.trace.flags = monitor::TraceComm;
     r.m.writeAddr24(0x4000 + 25, 0x5000);
-    r.issue(r.lineOpen(0x4000, 1));
+    r.open();
     r.issue(r.request(0x4100, CommLines::kOpEnable));
     r.m.writeByte(0x5000, 0xAB);
     r.issue(r.request(0x4200, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 1));
@@ -168,15 +195,44 @@ TEST_CASE("svc44: the trace decodes PL and IS blocks, and dumps data only at the
     CHECK(data.text().find("local XID, 1 byte(s): AB") != std::string::npos);
 }
 
-TEST_CASE("svc44: the line open answers 00, 11 when already open, and 10 for no line")
+TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when already open, and 10 for no line")
 {
     Rig r;
-    CHECK(r.issue(r.lineOpen(0x4000, 1)) == CommLines::Outcome::Completed);
+    r.lineOpen(0x4000, 1);
+    r.m.writeByte(0x4000 + 10, 0x01);
+    r.m.writeByte(0x4000 + 11, 0x4A);
+    r.m.writeByte(0x4000 + 15, 0x16);
+    r.m.writeHalf(0x4000 + 19, 0x00B5);
+    CHECK(r.issue(0x4000) == CommLines::Outcome::Retained);
+    CHECK(r.lines.isRetained(0x4000));
+    CHECK(r.m.readByte(0x4000 + 6) == 0x00);
+    CHECK(r.operatorLines.empty());
+    REQUIRE(r.sspCalls.size() == 1);
+    CHECK(std::get<0>(r.sspCalls[0]) == "#CARW");
+    CHECK(std::get<2>(r.sspCalls[0]) == CommLines::carwToken(1));
+    // NuCarw's block: 'PL' 80 00, line 1, an SDLC secondary's descriptor
+    // type 84, PL+10..14, and node 00B5's bit 40.
+    const int block = std::get<1>(r.sspCalls[0]);
+    const std::vector<uint8_t> expected = {0xD7, 0xD3, 0x80, 0x00, 0x01, 0x84, 0x00, 0x01, 0x4A, 0xEC, 0x00,
+                                           0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00};
+    for (int i = 0; i < CommLines::kCarwBlockBytes; i++) CHECK(r.m.readByte(block + i) == expected[i]);
+    CHECK(r.stored == CommLines::kCarwBlockBytes);
+    // A second open while #CARW runs is "already active".
+    r.issue(r.lineOpen(0x4400, 1));
+    CHECK(r.m.readByte(0x4400 + 8) == 0x11);
+    CHECK(r.sspCalls.size() == 1);
+
+    r.carw();
     CHECK(r.m.readByte(0x4000 + 8) == 0x00);
     CHECK(r.m.readByte(0x4000 + 6) == 0x40);
     CHECK(r.m.readByte(0x4000 + 12) == 0xEC);   // a parameter, never a result
+    CHECK(r.completions == std::vector<int>{0x4000});
+    CHECK_FALSE(r.lines.isRetained(0x4000));
+    CHECK(r.stored == 0);   // ~NuCarw frees the block
     REQUIRE(r.operatorLines.size() == 1);
     CHECK(r.operatorLines[0] == "line1: SDLC line opened by the system (2609 CMN01), nothing connected");
+    // The call has been answered: the token is no longer waited for.
+    CHECK_FALSE(r.lines.sspCallReturned(CommLines::carwToken(1)));
 
     r.issue(r.lineOpen(0x4000, 1));
     CHECK(r.m.readByte(0x4000 + 8) == 0x11);
@@ -185,6 +241,83 @@ TEST_CASE("svc44: the line open answers 00, 11 when already open, and 10 for no 
     Rig t({1});
     t.issue(t.lineOpen(0x4000, 1, 0xC0));   // token ring
     CHECK(t.m.readByte(0x4000 + 8) == 0x10);
+    CHECK(t.sspCalls.empty());
+}
+
+TEST_CASE("svc44: #CARW's failures, and a call that cannot be posted")
+{
+    // carwComplete c183cf5c: bit 01 -> 22, else bit 02 -> 11, else 10.
+    const std::vector<std::pair<uint8_t, uint8_t>> cases = {{uint8_t{0x01}, uint8_t{0x22}},
+                                                            {uint8_t{0x03}, uint8_t{0x22}},
+                                                            {uint8_t{0x02}, uint8_t{0x11}},
+                                                            {uint8_t{0x00}, uint8_t{0x10}}};
+    for (const auto& [outcome, result] : cases) {
+        Rig r;
+        REQUIRE(r.issue(r.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+        r.carw(outcome);
+        CHECK(r.m.readByte(0x4000 + 8) == result);
+        CHECK(r.m.readByte(0x4000 + 6) == 0x40);
+        CHECK(r.completions == std::vector<int>{0x4000});
+        CHECK(r.stored == 0);
+        CHECK(r.operatorLines.empty());
+        // The line was not opened: an enable is refused.
+        r.issue(r.request(0x4100, CommLines::kOpEnable));
+        CHECK(r.status(0x4100) == 0x42);
+    }
+    // $MALAM is asked for after #CARW succeeds, and is not run here.
+    Rig malam;
+    malam.lineOpen(0x4000, 1);
+    malam.m.writeByte(0x4000 + 13, 0x40);
+    REQUIRE(malam.issue(0x4000) == CommLines::Outcome::Retained);
+    malam.carw();
+    CHECK(malam.m.readByte(0x4000 + 8) == 0x10);
+
+    Rig refused;
+    refused.sspCallPosts = false;
+    CHECK(refused.issue(refused.lineOpen(0x4000, 1)) == CommLines::Outcome::Completed);
+    CHECK(refused.m.readByte(0x4000 + 8) == 0x10);
+    CHECK(refused.stored == 0);
+    // Another caller's token, or a line that is not opening, is not ours.
+    CHECK_FALSE(refused.lines.sspCallReturned(0));
+    CHECK_FALSE(refused.lines.sspCallReturned(CommLines::carwToken(1)));
+}
+
+TEST_CASE("svc44: the protocol a line open gives #CARW (ConvertPListProtocolByte)")
+{
+    auto block = [](uint8_t kind, uint8_t role, uint8_t pl13) {
+        Rig r;
+        r.lineOpen(0x4000, 1, kind);
+        r.m.writeByte(0x4000 + 13, pl13);
+        r.m.writeByte(0x4000 + 16, role);
+        r.issue(0x4000);
+        REQUIRE(r.sspCalls.size() == 1);
+        const int at = std::get<1>(r.sspCalls[0]);
+        return std::make_pair(r.m.readByte(at + 5), r.m.readByte(at + 16));
+    };
+    // 90 without a role: protocol 0, a secondary; with one: 3, a secondary.
+    CHECK(block(0x90, 0, 0) == std::make_pair(uint8_t{0x84}, uint8_t{0x00}));
+    CHECK(block(0x90, 2, 0) == std::make_pair(uint8_t{0x84}, uint8_t{0x00}));
+    // A0 without a role: protocol 1, a primary, with +16 = 80 unless the
+    // block's +10 (PL+13) has bit 40; with one: 2.
+    CHECK(block(0xA0, 0, 0) == std::make_pair(uint8_t{0x83}, uint8_t{0x80}));
+    CHECK(block(0xA0, 4, 0) == std::make_pair(uint8_t{0x83}, uint8_t{0x00}));
+
+    // Node 00B5 finds its role on system queue header 5A: an element whose
+    // +63 is PL+15 and whose +54 has bits 0C.
+    Rig r;
+    r.lineOpen(0x4000, 1);
+    r.m.writeByte(0x4000 + 15, 0x16);
+    r.m.writeHalf(0x4000 + 19, 0x00B5);
+    r.m.writeAddr24(0x0C69, 0x6000);
+    r.m.writeAddr24(0x6000 + 2, 0x6100);
+    r.m.writeByte(0x6000 + 63, 0x17);
+    r.m.writeByte(0x6100 + 63, 0x16);
+    r.m.writeByte(0x6100 + 54, 0x0C);
+    r.m.writeByte(0x4000 + 7, 0xA0);
+    r.issue(0x4000);
+    REQUIRE(r.sspCalls.size() == 1);
+    CHECK(r.m.readByte(std::get<1>(r.sspCalls[0]) + 5) == 0x83);
+    CHECK(r.m.readByte(std::get<1>(r.sspCalls[0]) + 16) == 0x00);   // protocol 2
 }
 
 TEST_CASE("svc44: requests on a line that is not open, or of another type")
@@ -206,7 +339,7 @@ TEST_CASE("svc44: requests on a line that is not open, or of another type")
     CHECK(r.status(0x4200) == 0x77);
     CHECK(r.completion(0x4200) == 0x40);
     // An open SDLC line refuses a BSC-type request: protocol mismatch.
-    r.issue(r.lineOpen(0x4000, 1));
+    r.open();
     r.issue(r.request(0x4100, CommLines::kOpEnable, 0x0B));
     CHECK(r.status(0x4100) == 0x42);
 }
@@ -217,7 +350,8 @@ TEST_CASE("svc44: a secondary with nothing connected enables and waits for a pri
     r.enable(2);
     // The read blocks: 12 data of 512, 4 XID of 256, 4 status, 6 TEST of 512.
     CHECK(r.stored == 26 * 108 + 12 * 512 + 4 * 256 + 6 * 512);
-    const int first = 0x80000;
+    // The first read block follows #CARW's parameter block, which was freed.
+    const int first = 0x80000 + ((CommLines::kCarwBlockBytes + 15) & ~15);
     CHECK(r.m.readHalf(first) == CommLines::kEyeRequest);
     CHECK(r.m.readByte(first + 38) == 0x01);
     CHECK(r.m.readByte(first + 39) == 0x01);
@@ -261,7 +395,7 @@ TEST_CASE("svc44: a secondary with nothing connected enables and waits for a pri
 
     // A write before the enable is 41.
     Rig n;
-    n.issue(n.lineOpen(0x4000, 1));
+    n.open();
     n.issue(n.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 4));
     CHECK(n.status(0x4200) == 0x41);
 }
@@ -311,7 +445,7 @@ TEST_CASE("svc44 over a link: a secondary answers XID, is contacted, and carries
 {
     Rig r;
     FakeCommLink& link = r.attachFake();
-    r.issue(r.lineOpen(0x4000, 1));
+    r.open();
     CHECK(r.operatorLines.back().find("carried by line1 fake") != std::string::npos);
     r.m.writeByte(0x5000, 0x32);
     r.m.writeByte(0x5001, 0x07);
@@ -507,6 +641,20 @@ TEST_CASE("svc44: the line state survives a snapshot")
     CHECK(failure.find("line 1") != std::string::npos);
     std::vector<int> truncated(state.begin(), state.end() - 1);
     CHECK_FALSE(back.lines.restore(truncated, failure));
+
+    // A line open waiting for #CARW is carried, and finishes after restore.
+    Rig opening;
+    REQUIRE(opening.issue(opening.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    const int block = std::get<1>(opening.sspCalls[0]);
+    Rig resumed;
+    REQUIRE(resumed.lines.restore(opening.lines.capture(), failure));
+    CHECK(resumed.lines.isRetained(0x4000));
+    CHECK(resumed.lines.describe().find("opening: #CARW running") != std::string::npos);
+    resumed.m.writeByte(block + CommLines::kOffCarwResult, 0x30);
+    REQUIRE(resumed.lines.sspCallReturned(CommLines::carwToken(1)));
+    resumed.service();
+    CHECK(resumed.m.readByte(0x4000 + 8) == 0x00);
+    CHECK(resumed.completions == std::vector<int>{0x4000});
 }
 
 TEST_CASE("svc44: operator messages are printed on a change and summarised once a minute")
