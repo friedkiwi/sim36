@@ -65,7 +65,7 @@ fi
 
 printf '%s\nshow config\nquit\n' "$replay" >"$TMP/replay.sim"
 out=$("$SIM36" -c "$TMP/replay.sim" 2>&1) || true
-has "stdout configuration is replayable" "memory                 1024K [model maximum]"
+has "stdout configuration is replayable" "memory                 2048K [model maximum]"
 has_disk_overlay "replayed configuration retains disk path and overlay" "$out"
 has "replayed configuration retains machine model" "model                  5363"
 has "replayed distinct CSP implementation remains visible" "csp type               advanced36 (virtual)"

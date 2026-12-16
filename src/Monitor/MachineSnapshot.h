@@ -42,7 +42,10 @@ public:
     //     evidence, so a restore keeps the model the machine ran as.
     // 34: a communications line is its number and protocol only; its host
     //     side (the snusnu link) is session configuration, not machine state.
-    static constexpr int kVersion = 34;
+    // 35, 36: taken by other work.
+    // 37: the main storage size chosen with `set machine storage` (0 = the
+    //     model's largest).
+    static constexpr int kVersion = 37;
 
     struct StationState {
         std::string id;

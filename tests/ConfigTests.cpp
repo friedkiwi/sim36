@@ -96,7 +96,7 @@ TEST_CASE("config: machine identity is independent of the CSP implementation")
     c.cspType = "advanced36";
     CHECK(c.systemCustomize1() == 0x8B);
     CHECK(c.cspKind() == CspKind::Virtual);
-    CHECK(c.maxMainStorageKb() == 1024);
+    CHECK(c.maxMainStorageKb() == 2048);
     CHECK_NOTHROW(c.validate("t"));
 
     c.model = "5364";
@@ -215,12 +215,77 @@ TEST_CASE("config: show machine describes the selected model and lists the other
     CHECK(a36.find("  host processor         model 150, feature 2270, 440") != std::string::npos);
 }
 
-TEST_CASE("config: main storage is derived from the model and has no setter")
+TEST_CASE("config: each model offers the main storage sizes it was sold with")
+{
+    // SA21-9436-5 Figure 1-1; the 5363 sizes are inferred; the Advanced/36
+    // presents csipl's 8192K.
+    struct Expect { const char* name; int max; int smallest; std::size_t count; };
+    const Expect expected[] = {
+        {"advanced36", 8192, 8192, 1}, {"9402-236", 8192, 8192, 1}, {"9402-436", 8192, 8192, 1},
+        {"5360", 7168, 128, 12},       {"5360-s3", 7168, 128, 12},  {"5362", 2048, 128, 7},
+        {"5363", 2048, 1024, 2},       {"5364", 1024, 256, 2},
+    };
+    for (const Expect& e : expected) {
+        CAPTURE(e.name);
+        const std::string name = e.name;
+        const std::vector<int>& sizes = ModelTable::storageSizesKb(name);
+        REQUIRE(sizes.size() == e.count);
+        CHECK(sizes.front() == e.smallest);
+        CHECK(sizes.back() == e.max);
+        CHECK(ModelTable::maxStorageKb(name) == e.max);
+        for (std::size_t i = 1; i < sizes.size(); i++) CHECK(sizes[i - 1] < sizes[i]);
+    }
+    CHECK(ModelTable::isStorageSize("5364", 256));
+    CHECK_FALSE(ModelTable::isStorageSize("5364", 512));
+    CHECK(ModelTable::storageSizesText("5364") == "256K or 1024K");
+}
+
+TEST_CASE("config: set machine storage takes a size the model was sold with")
 {
     sim36::monitor::SimulatorSession session;
-    CHECK(session.definition().maxMainStorageKb() == 8192);
+    CHECK(session.definition().installedStorageKb() == 8192);
     CHECK_THROWS(session.execute("set machine memory 512K"));
-    CHECK_THROWS(session.execute("set machine main-storage 512K"));
+    CHECK_THROWS_WITH(session.execute("set machine storage 512K"),
+                      "model advanced36 was not sold with 512K of main storage; it takes 8192K");
+
+    session.execute("set machine model 5364");
+    CHECK(session.definition().installedStorageKb() == 1024);
+    CHECK_THROWS_WITH(session.execute("set machine storage 2048K"),
+                      "model 5364 was not sold with 2048K of main storage; it takes 256K or 1024K");
+    CHECK_THROWS_WITH(session.execute("set machine storage lots"),
+                      "main storage is a size in K, such as 1024K, or 'default'");
+    session.execute("set machine storage 256K");
+    CHECK(session.definition().installedStorageKb() == 256);
+    CHECK(ConfigurationRenderer::renderReplay(session.definition()).find("set machine storage 256K\n") !=
+          std::string::npos);
+
+    // 256K is a 5360 size too, so a model change keeps it; a 5363 was never
+    // sold with it, so that change drops back to the model's largest.
+    session.execute("set machine model 5360");
+    CHECK(session.definition().installedStorageKb() == 256);
+    session.execute("set machine model 5363");
+    CHECK(session.definition().mainStorageKb == 0);
+    CHECK(session.definition().installedStorageKb() == 2048);
+    CHECK(ConfigurationRenderer::renderReplay(session.definition()).find("set machine storage") ==
+          std::string::npos);
+
+    session.execute("set machine storage 1024");
+    CHECK(session.definition().installedStorageKb() == 1024);
+    session.execute("set machine storage default");
+    CHECK(session.definition().mainStorageKb == 0);
+}
+
+TEST_CASE("config: a stored size the model lacks is refused at validation")
+{
+    EmulatorConfig c;
+    c.volumePath = "x.img";
+    c.applyDefaultStationsIfNoneDeclared();
+    c.model = "5362";
+    c.mainStorageKb = 7168;
+    CHECK_THROWS_WITH_AS(c.validate("t"), doctest::Contains("model 5362 was not sold with 7168K"), ConfigError);
+    c.mainStorageKb = 768;
+    CHECK_NOTHROW(c.validate("t"));
+    CHECK(c.installedStorageKb() == 768);
 }
 
 TEST_CASE("config: IPL source selects both phase 1 and its reload medium")

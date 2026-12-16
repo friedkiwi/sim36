@@ -53,7 +53,8 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     if (!equalsIgnoreCase(c.cspType, c.model))
         line(fmt::format("  csp type               {} ({})", c.cspType,
                          configuration::cspKindName(c.cspKind())));
-    line(fmt::format("  memory                 {}K [model maximum]", c.maxMainStorageKb()));
+    line(fmt::format("  memory                 {}K [{}]", c.installedStorageKb(),
+                     c.mainStorageKb != 0 ? "set" : "model maximum"));
     line(fmt::format("  task work area         {} sectors", c.taskWorkAreaSectors));
     line(fmt::format("  IPL type               {}", c.iplType));
     line(fmt::format("  IPL source             {}", c.iplSourceName));
@@ -146,7 +147,9 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
                          c.hostModel, c.hostProcessorFeature, c.hostProcessorModel));
     else
         line("  host processor         none (08E2..08E7 and 0A88..0A8A not written)");
-    line(fmt::format("  storage ceiling        {}K", m.maxStorageKb));
+    line(fmt::format("  main storage           {}K{} (0841, 0843, 0852: {:04X} 2K pages); sold with {}",
+                     c.installedStorageKb(), c.mainStorageKb != 0 ? " [set]" : "",
+                     c.installedStorageKb() / 2, configuration::ModelTable::storageSizesText(c.model)));
     line(fmt::format("  microcode volumes      {}", m.microcodeVolumes));
     line(fmt::format("  diskette               {}", m.diskette));
     line(fmt::format("  SSP                    {}", m.note));
@@ -169,6 +172,7 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     // detected again from whatever media the next IPL finds.
     if (c.modelExplicit()) line(fmt::format("set machine model {}", quoteArgument(c.model)));
     line(fmt::format("set machine csp-type {}", quoteArgument(c.cspType)));
+    if (c.mainStorageKb != 0) line(fmt::format("set machine storage {}K", c.mainStorageKb));
     line(fmt::format("set machine task-work-area-sectors {}", c.taskWorkAreaSectors));
     line(fmt::format("set machine host-model {}", quoteArgument(c.hostModel)));
     line(fmt::format("set machine host-processor-feature {:04X}", c.hostProcessorFeature));

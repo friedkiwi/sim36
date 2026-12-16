@@ -211,7 +211,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
                    "wr4", "wr5", "wr6", "wr7"});
         } else if (at(1, "machine") && pos == 2) {
-            words({"model", "csp-type", "task-work-area", "host-model", "host-processor-model",
+            words({"model", "storage", "csp-type", "task-work-area", "host-model", "host-processor-model",
                    "host-processor-feature", "ipl-type", "ipl-source",
                    "listener-auto-signon", "signon-use-router", "signon-statement",
                    "signon-request", "signon-router-key", "ws-interactive"});
@@ -221,6 +221,8 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"on", "off"});
         } else if (at(1, "machine") && pos == 3 && at(2, "model")) {
             words({"advanced36", "9402-236", "9402-436", "5360", "5360-s3", "5362", "5363", "5364", "auto"});
+        } else if (at(1, "machine") && pos == 3 && at(2, "storage")) {
+            words({"default"});
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
             words({"advanced36"});
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {

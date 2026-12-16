@@ -123,7 +123,7 @@ configuration editable
 machine:
   model                  5363
   csp type               advanced36 (virtual)
-  memory                 1024K [model maximum]
+  memory                 2048K [model maximum]
   task work area         60 sectors
   IPL type               attend
   IPL source             disk
