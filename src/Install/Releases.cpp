@@ -176,8 +176,10 @@ std::vector<ReleaseDefinition> build()
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.status = ReleaseStatus::Blocked;
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), then #CPRT reads its "
-                      "caller's storage across SVC 04 (survey R3-4, unowned)";
+        // With PRs #24 and #25 merged it reaches the success check in about
+        // a minute and a half.
+        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), and machine model 5360 "
+                      "(PR #25, fix/machine-identity)";
         d.files = {bits("System/S36_R03.zip", "11c69e5b1a228fcb86b32348738a7c5115922db917cbcd77f6e7e3e167351c1d", 24567700),
                    bits("System/R03M00_Features/S36_MCODE_DISKT24.IMD",
                         "05629ca2ad7d24e627580c7bcfb4975b5337f1440267ba78b81e016a9c0fd7ee", 1147935)};
@@ -196,7 +198,7 @@ std::vector<ReleaseDefinition> build()
         // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(true, "Y");
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
+        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
         d.steps.push_back(eject());
         d.steps.push_back(iplFromDisk());
         d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
@@ -221,8 +223,10 @@ std::vector<ReleaseDefinition> build()
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.status = ReleaseStatus::Blocked;
-        d.blockedBy = "functional microcode: the virtual microcode load leaves 31 SYS-3913 errors that overflow "
-                      "MSPID's table (backlog C-1, unowned); transient 18 at the disk IPL (PR #24)";
+        // With PRs #24 and #25 merged it reaches the success check in about
+        // a minute (microcode N avoids the C-1 microcode-load errors).
+        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), and machine model 5362 "
+                      "(PR #25, fix/machine-identity)";
         d.files = {bits("System/S36_R04.zip", "e1e0fceaf341c5cdadd8f6f11ab7dcc1a80fb74b2c4b0550c713487ed8e2fd14", 17793726)};
         d.volumes = {
             {"01", "S36_R04.zip", "S36_R04/S36_109.IMD", ""},
@@ -234,9 +238,12 @@ std::vector<ReleaseDefinition> build()
             {"DSKT02", "S36_R04.zip", "S36_R04/S36_095.IMD", ""},
         };
         d.iplVolume = "01";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913", "SYS-5590"};
+        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922",
+                              "SYS-3913", "SYS-5518", "SYS-5519", "SYS-5590"};
+        // The sign-on keeps the volume's own date and says so: Enter goes on.
+        d.responders = {{"SYS-3913", "Enter"}, {"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
         d.steps = generationStart(true);
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
+        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
         d.steps.push_back(eject());
         d.steps.push_back(iplFromDisk());
         d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));

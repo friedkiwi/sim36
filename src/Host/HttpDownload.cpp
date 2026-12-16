@@ -48,8 +48,10 @@ void applyTrust(CURL* handle, const std::string& caFile)
 {
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
-    // TLS 1.2 at least; the newest the host library offers above that.
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, long{CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_DEFAULT});
+    // TLS 1.2 at least.  libcurl reads this option as a long, so the
+    // constant is passed as one (an int through varargs is not portable).
+    constexpr long kMinimumTls = CURL_SSLVERSION_TLSv1_2;
+    curl_easy_setopt(handle, CURLOPT_SSLVERSION, kMinimumTls);
     if (!caFile.empty()) {
         curl_easy_setopt(handle, CURLOPT_CAINFO, caFile.c_str());
         curl_easy_setopt(handle, CURLOPT_CAPATH, static_cast<const char*>(nullptr));

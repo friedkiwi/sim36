@@ -39,10 +39,10 @@ add `--force`: the installation stops where it fails and reports the step.
 
 | id | Release | Media (bitsavers) | Machine model | Status on main |
 |---|---|---|---|---|
-| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | blocked: transient 18 (PR #24), then transient 0E request 46 |
+| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | blocked: transient 18 (PR #24), transient 0E request 46 (PR #29 or #35) |
 | `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `advanced36` | blocked: transient 18 (PR #24) |
-| `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | blocked: transient 18 (PR #24), then SVC 04 caller storage |
-| `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | blocked: functional microcode load (C-1), transient 18 |
+| `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | blocked: transient 18 (PR #24), model 5360 (PR #25) |
+| `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | blocked: transient 18 (PR #24), model 5362 (PR #25) |
 | `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip` | `5364` | blocked: transient 18 (PR #24) |
 | `r5.1` | SSP R5 M1 (1987), 8-inch | `System/S36_R05.zip` | `5364` | as `r5` |
 | `51` | SSP 5.1 (5727-SS6), 5.25-inch | `5363/S36-5.25.zip` | `5364` | blocked: transient 18 (PR #24) |
