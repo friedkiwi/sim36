@@ -347,9 +347,9 @@ def main():
         enter(lambda s: "CONFIGURATION MEMBER DEFINITION - NEW" in s, "the new member panel")
         w1.type_into("Option", "2")
         screen = enter(lambda s: "CONFIGURATION MEMBER DESCRIPTION" in s, "the member description")
-        # SSP proposes the virtual machine's whole main storage, which is
-        # more than the 7168K SSP 5.1 accepts; the guide types 7168.
-        w1.type_at(7, 67, "7168")
+        # SSP proposes the 5364's installed main storage, 1024K, from the
+        # page count at 0841; the guide accepts it.
+        check("CNFIGSSP proposes 1024K of main storage", "1024" in visible_rows(w1.screen)[6], screen)
         enter(lambda s: "CONFIGURATION MEMBER MENU" in s, "the member menu")
         w1.type_into("Option", "2")
         enter(lambda s: "19.0" in s and "PROGRAMMING SUPPORT" in s, "the utilities panel")
