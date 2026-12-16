@@ -299,7 +299,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "snapshot") { snapshot(a); return; }
     if (verb == "show" && (a.size() < 2 || !CommandRegistry::isShowTarget(a[1])))
         throw MonitorError(a.size() < 2
-            ? std::string("show what? config|devices|status|terminal|cpu|storage|csp|atr|ptt|workstation")
+            ? std::string("show what? config|devices|machine|status|terminal|cpu|storage|csp|atr|ptt|workstation")
             : "unknown show target '" + a[1] + "'");
     if (verb == "show" && a.size() > 1 && eq(a[1], "devices")) {
         if (a.size() != 2) throw MonitorError("show devices");
@@ -309,6 +309,11 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "show" && a.size() > 1 && eq(a[1], "config")) {
         if (a.size() != 2) throw MonitorError("show config");
         fmt::print("{}", ConfigurationRenderer::renderHuman(definition_, machineConstructed()));
+        return;
+    }
+    if (verb == "show" && a.size() > 1 && eq(a[1], "machine")) {
+        if (a.size() != 2) throw MonitorError("show machine");
+        fmt::print("{}", ConfigurationRenderer::renderMachine(definition_));
         return;
     }
     if (verb == "save") { saveConfig(a); return; }
@@ -551,8 +556,14 @@ void SimulatorSession::setMachine(const Args& a)
     const std::string key = normal(a[2]);
     requireConfigurable();
     if (key == "model") {
-        if (!configuration::ModelTable::isKnown(a[3])) throw MonitorError("unknown model '" + a[3] + "'");
-        definition_.model = a[3];
+        if (!configuration::ModelTable::isKnown(a[3])) {
+            std::string names;
+            for (const std::string& m : configuration::ModelTable::known()) names += (names.empty() ? "" : ", ") + m;
+            throw MonitorError("unknown model '" + a[3] + "'; known models are " + names);
+        }
+        definition_.model = configuration::ModelTable::canonicalName(a[3]);
+        // The model's host description; later host-* settings override it.
+        definition_.applyModelHostDefaults();
     } else if (key == "csp-type") {
         if (!configuration::CspTypeTable::isKnown(a[3])) throw MonitorError("unknown CSP type '" + a[3] + "'");
         definition_.cspType = a[3];

@@ -37,7 +37,7 @@ const std::vector<Command>& table()
         {"quit", L::Any, "session", "quit", "leave the emulator", {"exit"}},
         {"panic", L::Any, "session", "panic", "capture diagnostics and leave the emulator", {}},
         {"do", L::Any, "session", "do <file>", "execute a command file", {}},
-        {"show", L::Any, "session", "show config|devices|status|terminal|...", "show configuration or machine state", {}},
+        {"show", L::Any, "session", "show config|devices|machine|status|terminal|...", "show configuration or machine state", {}},
         {"save", L::Any, "session", "save config stdout|<file> [--force]", "save a replayable configuration", {}},
         {"get", L::Any, "session", "get terminal", "show terminal listener settings", {}},
         {"set", L::Any, "session", "set machine|station|terminal|line<n>|...", "change configuration or machine state", {}},
@@ -184,7 +184,7 @@ int CommandRegistry::parseCommLineTarget(const std::string& target)
 bool CommandRegistry::isShowTarget(const std::string& target)
 {
     return equalsIgnoreCase(target, "config") || equalsIgnoreCase(target, "status") ||
-           equalsIgnoreCase(target, "terminal") || equalsIgnoreCase(target, "devices") ||
+           equalsIgnoreCase(target, "terminal") || equalsIgnoreCase(target, "devices") || equalsIgnoreCase(target, "machine") ||
            isMachineShowTarget(target);
 }
 
@@ -207,7 +207,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     };
 
     if (verb == "show" && pos == 1) {
-        words({"config", "devices", "status", "terminal", "cpu", "storage", "csp", "atr", "ptt", "workstation"});
+        words({"config", "devices", "machine", "status", "terminal", "cpu", "storage", "csp", "atr", "ptt", "workstation"});
     } else if (verb == "get" && pos == 1) {
         words({"terminal"});
     } else if (verb == "set") {
@@ -226,7 +226,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
                     at(2, "signon-statement") || at(2, "signon-request") || at(2, "ws-interactive"))) {
             words({"on", "off"});
         } else if (at(1, "machine") && pos == 3 && at(2, "model")) {
-            words({"advanced36", "5363", "5364"});
+            words({"advanced36", "9402-236", "9402-436", "5360", "5360-s3", "5362", "5363", "5364"});
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
             words({"advanced36"});
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {
@@ -381,6 +381,7 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
         return a.size() < 2 || (!equalsIgnoreCase(a[1], "workstation") && !equalsIgnoreCase(a[1], "member"));
     if (verb == "show")
         return a.size() > 1 && (equalsIgnoreCase(a[1], "config") ||
+                                equalsIgnoreCase(a[1], "machine") ||
                                 equalsIgnoreCase(a[1], "status") ||
                                 equalsIgnoreCase(a[1], "terminal"));
     if (verb == "set") return a.size() > 1 && equalsIgnoreCase(a[1], "terminal");

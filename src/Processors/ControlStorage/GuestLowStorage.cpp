@@ -139,6 +139,11 @@ void GuestLowStorage::writeEbcdic3(machine::MachineState& m, int at, const std::
 // stores it.
 void GuestLowStorage::setHostProcessorInfo(machine::MachineState& m, monitor::Tracer& trace, const HostInfo& host)
 {
+    if (!host.present) {
+        trace.csp("host processor info: not written - this machine type has no host processor, so "
+                  "08E2..08E7 and 0A88..0A8A stay zero");
+        return;
+    }
     writeEbcdic3(m, kHostModel08E2, host.model);
     m.writeByte(kHostFeatureHigh08E6, static_cast<uint8_t>((host.processorFeature >> 8) & 0xFF));
     m.writeByte(kHostFeatureLow08E7, static_cast<uint8_t>(host.processorFeature & 0xFF));
@@ -439,7 +444,7 @@ std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t syst
 }
 
 void GuestLowStorage::walkUnitDefinitionTable(machine::MachineState& m, monitor::Tracer& trace,
-                                              const uint8_t* udt, int udtLength)
+                                              const uint8_t* udt, int udtLength, bool hostedM36)
 {
     // Immediately before the loop: assume no diskette.  The device id D2 arm
     // is the only thing that clears it again.
@@ -463,7 +468,7 @@ void GuestLowStorage::walkUnitDefinitionTable(machine::MachineState& m, monitor:
             ? off + kUdtHeaderBytes + udt[off + kUdtL1] + udt[off + kUdtL2] : -1;
 
         n++;
-        dispatch(m, trace, r, n);
+        dispatch(m, trace, r, n, hostedM36);
 
         if (r.length <= 0) break;             // a malformed record; the IPL would spin
         off += r.length;
@@ -476,7 +481,8 @@ void GuestLowStorage::walkUnitDefinitionTable(machine::MachineState& m, monitor:
 // reaches ids A7..B2.  Transcribed branch for branch, including the ids that
 // fall through to "advance and ignore" - those are as much a finding as the
 // arms are.
-void GuestLowStorage::dispatch(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n)
+void GuestLowStorage::dispatch(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n,
+                               bool hostedM36)
 {
     // Ids outside 1..210 are ignored.
     if (static_cast<unsigned>(r.id - 1) > 209) { ignore(trace, r, n, "device id is outside 1..210"); return; }
@@ -514,12 +520,13 @@ void GuestLowStorage::dispatch(machine::MachineState& m, monitor::Tracer& trace,
 
     if (r.id > 1) { ignore(trace, r, n, "02..60 have no arm"); return; }
 
-    systemEntryArm(m, trace, r, n);
+    systemEntryArm(m, trace, r, n, hostedM36);
 }
 
 // The system entry, device id 01.  Six fields out of the record and one
 // conditional flag.
-void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n)
+void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n,
+                                     bool hostedM36)
 {
     uint8_t customize1 = r.field(r.customize, 0);
     m.writeByte(kSystemCustomize1, customize1);
@@ -527,11 +534,16 @@ void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& 
 
     // 08E0 bit 80 is set when the machine is NOT a plain physical System/36
     // personality but the hosted one; it does not ask what instruction set
-    // the guest executes.  This model is the hosted personality, and every
-    // capture of a running Advanced/36 has the bit set.
-    m.writeByte(kPersonality08E0, static_cast<uint8_t>(m.readByte(kPersonality08E0) | 0x80));
-    trace.csp("UDT: 08E0 bit 80 set - Advanced/36 hosted-M36 personality "
-              "(csipl / NuMach::is36Pers)");
+    // the guest executes.  Every capture of a running Advanced/36 has the
+    // bit set; a 5360, 5362, 5363 or 5364 has no host and leaves it clear.
+    if (hostedM36) {
+        m.writeByte(kPersonality08E0, static_cast<uint8_t>(m.readByte(kPersonality08E0) | 0x80));
+        trace.csp("UDT: 08E0 bit 80 set - Advanced/36 hosted-M36 personality "
+                  "(csipl / NuMach::is36Pers)");
+    } else {
+        trace.csp("UDT: 08E0 bit 80 left clear - the machine model is a System/36 system unit, not a "
+                  "hosted M36 (csipl / NuMach::is36Pers)");
+    }
 
     // The serial number, out of the name field.  "S/36 SN/10590MG" splits as
     // name[5..8] -> 08BF, name[9..12] -> 0898, name[13..14] -> 089C.

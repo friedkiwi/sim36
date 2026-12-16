@@ -89,7 +89,8 @@ TEST_CASE("config: machine identity is independent of the CSP implementation")
     c.volumePath = "x.img";
     c.applyDefaultStationsIfNoneDeclared();
 
-    CHECK(c.systemCustomize1() == 0x8D);
+    // The Advanced/36's own identity: SLIC's constant system-entry template.
+    CHECK(c.systemCustomize1() == 0x89);
 
     c.model = "5363";
     c.cspType = "advanced36";
@@ -103,8 +104,106 @@ TEST_CASE("config: machine identity is independent of the CSP implementation")
     CHECK(c.maxMainStorageKb() == 1024);
     CHECK_NOTHROW(c.validate("t"));
 
+    // The virtual CSP presents every machine type.
     c.model = "5360-s3";
-    CHECK_THROWS_AS(c.validate("t"), ConfigError);
+    CHECK(c.systemCustomize1() == 0x8C);
+    CHECK_NOTHROW(c.validate("t"));
+}
+
+TEST_CASE("config: every machine model carries a complete, distinct identity")
+{
+    struct Expect { const char* name; uint8_t identity; bool hosted; };
+    const Expect expected[] = {
+        {"advanced36", 0x89, true}, {"9402-236", 0x89, true}, {"9402-436", 0x89, true},
+        {"5360", 0x8E, false},      {"5360-s3", 0x8C, false}, {"5362", 0x8F, false},
+        {"5363", 0x8B, false},      {"5364", 0x8D, false},
+    };
+    REQUIRE(ModelTable::all().size() == sizeof expected / sizeof expected[0]);
+    for (const Expect& e : expected) {
+        CAPTURE(e.name);
+        const MachineModel& m = ModelTable::get(e.name);
+        CHECK(m.systemIdentity == e.identity);
+        CHECK(m.hostedM36 == e.hosted);
+        CHECK(m.maxStorageKb > 0);
+        CHECK(std::string(m.machineType).size() > 0);
+        CHECK(std::string(m.microcodeVolumes).size() > 0);
+        CHECK(std::string(m.diskette).size() > 0);
+        if (e.hosted) CHECK(std::string(m.hostModel).size() == 3);
+        CHECK(CspTypeTable::supportsModel("advanced36", e.name));
+    }
+    // Names users already have in configurations keep working.
+    CHECK(ModelTable::canonicalName("5360-S1") == "5360");
+    CHECK(ModelTable::canonicalName("5360-d") == "5360");
+    CHECK(ModelTable::canonicalName("436") == "9402-436");
+    CHECK_FALSE(ModelTable::isKnown("5361"));
+    CHECK_THROWS_AS(ModelTable::get("5361"), ConfigError);
+    // The SSP microcode-volume select maps these to the media held.
+    CHECK(std::string(ModelTable::get("5362").microcodeVolumes).find("DSKT02") != std::string::npos);
+    CHECK(std::string(ModelTable::get("5364").microcodeVolumes).find("DSKT12") != std::string::npos);
+}
+
+TEST_CASE("config: set machine model selects the identity and its host defaults")
+{
+    sim36::monitor::SimulatorSession session;
+    session.execute("set machine model 9402-436");
+    CHECK(session.definition().model == "9402-436");
+    CHECK(session.definition().hostModel == "436");
+    CHECK(session.definition().hostProcessorFeature == 0x2102);
+
+    // An explicit host setting after the model wins, and the replay keeps it.
+    session.execute("set machine host-processor-feature 2106");
+    CHECK(session.definition().hostProcessorFeature == 0x2106);
+
+    session.execute("set machine model 5362");
+    CHECK(session.definition().model == "5362");
+    CHECK(session.definition().systemCustomize1() == 0x8F);
+    CHECK_FALSE(session.definition().machineModel().hostedM36);
+
+    session.execute("set machine model 5360-s1");   // an alias
+    CHECK(session.definition().model == "5360");
+    CHECK_THROWS(session.execute("set machine model 5361"));
+    CHECK(session.definition().model == "5360");
+}
+
+TEST_CASE("config: the machine model round-trips through save config")
+{
+    sim36::monitor::SimulatorSession first;
+    first.execute("set machine model 9402-236");
+    first.execute("set machine host-model 23X");
+    const std::string replay = ConfigurationRenderer::renderReplay(first.definition());
+    CHECK(replay.find("set machine model 9402-236\n") != std::string::npos);
+
+    sim36::monitor::SimulatorSession second;
+    std::size_t at = 0;
+    while (at < replay.size()) {
+        std::size_t nl = replay.find('\n', at);
+        std::string cmd = replay.substr(at, nl - at);
+        at = nl + 1;
+        if (cmd.rfind("set machine", 0) == 0) second.execute(cmd);
+    }
+    CHECK(second.definition().model == "9402-236");
+    CHECK(second.definition().hostModel == "23X");
+    CHECK(second.definition().hostProcessorFeature == 0x2100);
+    CHECK(ConfigurationRenderer::renderReplay(second.definition()).find("set machine model 9402-236\n") !=
+          std::string::npos);
+}
+
+TEST_CASE("config: show machine describes the selected model and lists the others")
+{
+    EmulatorConfig c;
+    c.model = "5362";
+    const std::string text = ConfigurationRenderer::renderMachine(c);
+    CHECK(text.find("machine model 5362: IBM 5362 System Unit\n") != std::string::npos);
+    CHECK(text.find("  system identity        8F ") != std::string::npos);
+    CHECK(text.find("  hosted M36             no (08E0 bit 80 clear)\n") != std::string::npos);
+    CHECK(text.find("  microcode volumes      DSKT01, DSKT02, DSKT03\n") != std::string::npos);
+    CHECK(text.find("  9402-436   89  ") != std::string::npos);
+    CHECK(text.find("  5360       8E  IBM 5360 System Unit (also 5360-s1, 5360-s2, 5360-d)\n") !=
+          std::string::npos);
+
+    c.model = "advanced36";
+    const std::string a36 = ConfigurationRenderer::renderMachine(c);
+    CHECK(a36.find("  host processor         model 150, feature 2270, 440") != std::string::npos);
 }
 
 TEST_CASE("config: main storage is derived from the model and has no setter")
@@ -178,6 +277,22 @@ struct IniFile {
 };
 
 }  // namespace
+
+TEST_CASE("config ini: a model installs its host defaults unless host keys are given")
+{
+    int tag = 0;
+    IniFile ini(&tag);
+    EmulatorConfig a = ini.load("model = 436\n", "");
+    CHECK(a.model == "9402-436");
+    CHECK(a.hostModel == "436");
+    CHECK(a.hostProcessorFeature == 0x2102);
+
+    EmulatorConfig b = ini.load("host_model = 999\nmodel = 9402-436\n", "");
+    CHECK(b.hostModel == "999");
+
+    EmulatorConfig c = ini.load("model = 5364\n", "");
+    CHECK(c.systemCustomize1() == 0x8D);
+}
 
 TEST_CASE("config ini: ports are range-checked instead of narrowing at the socket")
 {

@@ -117,6 +117,9 @@ public:
     // volume supplies them.  Measured on a running Advanced/36: "150", packed
     // BCD 2270, "440".
     struct HostInfo {
+        // False on a machine with no host: a 5360, 5362, 5363 or 5364 has
+        // no AS/400 underneath, so nothing writes the seven bytes.
+        bool present = true;
         std::string model = "150";           // 08E2..08E4, three EBCDIC characters
         int processorFeature = 0x2270;       // 08E6/08E7, packed BCD
         std::string processorModel = "440";  // 0A88..0A8A, three EBCDIC characters
@@ -168,8 +171,10 @@ public:
     // real machine leaves at guest 0x1000 until phase 1 is loaded over it.
     // Reading it from a buffer instead is the only deviation: nothing in the
     // walk depends on the table being addressable by the guest.
+    // hostedM36 is NuMach::is36Pers() inverted: true on an Advanced/36,
+    // where the system entry arm sets 0x08E0 bit 0x80.
     static void walkUnitDefinitionTable(machine::MachineState& m, monitor::Tracer& trace,
-                                        const uint8_t* udt, int udtLength);
+                                        const uint8_t* udt, int udtLength, bool hostedM36 = true);
 
 private:
     struct UdtRecord;
@@ -178,8 +183,10 @@ private:
     static void writeEbcdic3(machine::MachineState& m, int at, const std::string& s);
     static void orByte(machine::MachineState& m, int addr, uint8_t bits);
     static void andNot(machine::MachineState& m, int addr, uint8_t bits);
-    static void dispatch(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n);
-    static void systemEntryArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n);
+    static void dispatch(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n,
+                         bool hostedM36);
+    static void systemEntryArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n,
+                               bool hostedM36);
     static void classDispatch(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n);
     static void controllerClassArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n);
     static uint8_t mapLanguageId(uint8_t id);

@@ -127,7 +127,8 @@ public:
     std::string iplSourceName = "disk";
 
     // Machine identity is independent of the CSP implementation.  This lets
-    // the virtual Advanced/36 CSP expose a 5363 or 5364 personality to SSP.
+    // the virtual Advanced/36 CSP present any System/36 machine type to SSP;
+    // ModelTable lists them.
     std::string model = "advanced36";
     std::string cspType = "advanced36";
 
@@ -155,6 +156,12 @@ public:
     std::string cspVariant() const { return CspTypeTable::variantOf(cspType); }
     int maxMainStorageKb() const { return ModelTable::maxStorageKb(model); }
     uint8_t systemCustomize1() const { return ModelTable::systemCustomize1(model); }
+    const MachineModel& machineModel() const { return ModelTable::get(model); }
+
+    // Install a model's hosted-machine defaults for the host-* fields.  A
+    // model without a host keeps the fields; nothing writes them to guest
+    // storage on such a machine.
+    void applyModelHostDefaults();
 
     const CommLineConfig* findCommLine(int line) const;
     // Define or replace a line, keeping the list in line order.

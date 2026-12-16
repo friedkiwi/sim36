@@ -115,6 +115,37 @@ std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
     return w;
 }
 
+std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
+{
+    const configuration::MachineModel& m = c.machineModel();
+    std::string w;
+    auto line = [&](const std::string& s) { w += s; w += '\n'; };
+    line(fmt::format("machine model {}: {}", m.name, m.machineType));
+    line(fmt::format("  {}", m.description));
+    line(fmt::format("  system identity        {:02X} (0850 and 08BD, UDT system entry customize[0])",
+                     m.systemIdentity));
+    line(fmt::format("  hosted M36             {} (08E0 bit 80 {})", m.hostedM36 ? "yes" : "no",
+                     m.hostedM36 ? "set" : "clear"));
+    if (m.hostedM36)
+        line(fmt::format("  host processor         model {}, feature {:04X}, {} (08E2, 08E6, 0A88)",
+                         c.hostModel, c.hostProcessorFeature, c.hostProcessorModel));
+    else
+        line("  host processor         none (08E2..08E7 and 0A88..0A8A not written)");
+    line(fmt::format("  storage ceiling        {}K", m.maxStorageKb));
+    line(fmt::format("  microcode volumes      {}", m.microcodeVolumes));
+    line(fmt::format("  diskette               {}", m.diskette));
+    line(fmt::format("  SSP                    {}", m.note));
+    line(fmt::format("  csp type               {} ({})", c.cspType, configuration::cspKindName(c.cspKind())));
+    line("models:");
+    for (const configuration::MachineModel& e : configuration::ModelTable::all()) {
+        std::string aliases;
+        for (const char* a : e.aliases) aliases += (aliases.empty() ? " (also " : ", ") + std::string(a);
+        if (!aliases.empty()) aliases += ")";
+        line(fmt::format("  {:<10} {:02X}  {}{}", e.name, e.systemIdentity, e.machineType, aliases));
+    }
+    return w;
+}
+
 std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
 {
     std::string w;

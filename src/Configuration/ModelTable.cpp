@@ -9,34 +9,99 @@ namespace sim36::configuration {
 
 namespace {
 
-struct Entry {
-    const char* name;
-    int maxStorageKb;   // what the model can describe to itself
-    int systemCustomize1;  // blank-disk UDT customize[0], or -1 when unsupported
-    const char* note;
-};
-
 struct CspEntry {
     const char* name;
     CspKind kind;
     const char* variant;
 };
 
-// Storage is not configurable: each identity always exposes its architectural
-// maximum.  Advanced/36 SSP publishes 0x1000 2 KB pages, or 8 MB.
-const std::vector<Entry>& models()
+// The machine types and the identity each presents to SSP.
+//
+// System identity (guest 0x0850 and 0x08BD, the UDT system entry's
+// customize[0]).  Every value is read back out of SSP's own code:
+//
+//   R3 MSPID +3086..30CE   8E -> DSKT24 (5360), 8F -> DSKT02 (5362),
+//                          anything else -> DSKT12 (5364).
+//   R4 MSPID +41A8..41FA   8F -> DSKT01-03, 8D -> DSKT11/12, 8E keeps the
+//                          module's assembled default DSKT21/22/24, anything
+//                          else -> DSKT41-43.
+//   R5.0/R5.1/5.1 MSPID    the same select at 7044B7..70450A: 8F -> DSKT01-03,
+//                          8D -> DSKT11/12, 8C -> DSKT41/42/44,
+//                          8B -> DSKT61/62, 8E or anything else keeps the
+//                          assembled default DSKT21/22/24.  8E and 8C also set
+//                          the same three option flags, so both are 5360s.
+//   5.1 (5727-SS6) MSPID 156E and #MSNIP 1769 accept only 8D or 8B: that
+//                          release is for the 5.25-inch 5363 and 5364.  89
+//                          ends with SVC 22 MIC 00EF (SYS-0239 Invalid SSP).
+//   7.5 tests 08BD against 89 (and 8A) to recognise an Advanced/36; #MSTWA
+//                          issues its pre-A/36 control-storage call
+//                          (transient 18) only when 08BD is not 89.
+//   A/36 SLIC NuMach::powerOn (c188d118..c188d13c) copies the 65-byte system
+//                          entry from a constant template, so every
+//                          Advanced/36, whatever its host, presents 89; a DUMP
+//                          MAIN of a running machine reads 08BD = 89.
+//
+// 8A is tested by 5.1 (grouped with 8E/8D/8B) and by 7.5 (paired with 89),
+// but no surviving medium or manual names its machine, so no model here
+// presents it.
+//
+// Storage ceilings: the ACR address-compare width is 19 bits on the 5360,
+// 20 on the 5362 and 5364 and 21 on the 5360 Model D; the 5360 model letter
+// is base storage (A 128K, B 256K, C 512K, D 1024K; SY31-8999 01-045), not a
+// processor.  The virtual CSP always backs 16 MB and describes the
+// Advanced/36's storage-size block to every model, so the ceiling sizes only
+// a microcode CSP's storage.
+const std::vector<MachineModel>& models()
 {
-    static const std::vector<Entry> table = {
-        {"advanced36", 8192, 0x8D,
-         "the configuration IBM shipped; volume's control storage library is empty"},
-        {"5360-s1", 512, -1, "original processor, MIM SY31-9000; not digitised"},
-        {"5360-s2", 512, -1, "Stage 2, MIM SY31-9015; not digitised"},
-        {"5360-s3", 512, -1,
-         "Stage 3, MIM SY31-9035, DIAG41-44; adds base-plus-displacement"},
-        {"5360-d", 2048, -1, "Model D: 21-bit ACR, MCR gives size per card slot"},
-        {"5362", 1024, -1, "own DSKT01-03; the name collides with the 5360's"},
-        {"5363", 1024, 0x8B, "DSKT60-62"},
-        {"5364", 1024, 0x8D, "DSKT11-12; PC-attached, ARTIC coprocessor comms"},
+    static const std::vector<MachineModel> table = {
+        {"advanced36", {}, "AS/400 Advanced/36 (M36)",
+         "the Advanced/36 machine hosted by an AS/400; SIM/36's default",
+         0x89, true,
+         // 08E2 "150", 08E6/08E7 2270 and 0A88 "440": DUMP MAIN of a running
+         // M36 on a 9401-150, matching the AS/400's own resource detail.
+         "150", 0x2270, "440",
+         8192, "none: the CSP is native code", "host diskette (9331)",
+         "SSP 7.5; refused by SSP 5.1 (5727-SS6)"},
+        {"9402-236", {"236"}, "AS/400 Advanced 36 9402 Model 236",
+         "the 1994 Advanced/36 system unit, processor #2100",
+         0x89, true,
+         // SA21-9656-01 4.2: the Model 236 processor is #2100.  0A88 was
+         // only measured on a 9401-150 host.
+         "236", 0x2100, "440",
+         8192, "none: the CSP is native code", "host diskette (9331)",
+         "SSP 7.5; refused by SSP 5.1 (5727-SS6)"},
+        {"9402-436", {"436"}, "AS/400 Advanced 36 9402 Model 436",
+         "the 1995 Advanced/36 system unit, base processor #2102",
+         0x89, true,
+         // SA21-9656-01 4.2: base processor #2102, optional #2104/#2106.
+         "436", 0x2102, "440",
+         8192, "none: the CSP is native code", "host diskette (9331)",
+         "SSP 7.5; refused by SSP 5.1 (5727-SS6)"},
+        {"5360", {"5360-s1", "5360-s2", "5360-d"}, "IBM 5360 System Unit",
+         "the original System/36 before Stage 3 (DIAG2x microcode line)",
+         0x8E, false, "", 0, "",
+         2048, "DSKT21, DSKT22, DSKT24 (DSKT24 at R3)", "8-inch",
+         "8E: R3 MSPID asks for DSKT24; R4 and R5 MSPID keep the assembled DSKT21/22/24"},
+        {"5360-s3", {}, "IBM 5360 System Unit, Stage 3",
+         "the Stage 3 5360 processor (DIAG41-44 microcode line, SY31-9035)",
+         0x8C, false, "", 0, "",
+         2048, "DSKT41, DSKT42, DSKT44 (R4: DSKT41-43)", "8-inch",
+         "8C: R5 MSPID asks for DSKT41/42/44; R4 maps it to DSKT41-43; R3 predates it"},
+        {"5362", {}, "IBM 5362 System Unit",
+         "the deskside System/36",
+         0x8F, false, "", 0, "",
+         1024, "DSKT01, DSKT02, DSKT03", "8-inch",
+         "8F: R3, R4 and R5 MSPID ask for the 5362 DSKT01-03 set"},
+        {"5363", {}, "IBM 5363 System Unit",
+         "the 1987 deskside System/36 with 5.25-inch diskettes",
+         0x8B, false, "", 0, "",
+         1024, "DSKT61, DSKT62", "5.25-inch",
+         "8B: 5.1 MSPID 156E accepts it; R5/5.1 MSPID ask for DSKT61/62"},
+        {"5364", {}, "IBM 5364 System Unit",
+         "the PC-attached System/36 with 5.25-inch diskettes",
+         0x8D, false, "", 0, "",
+         1024, "DSKT11, DSKT12", "5.25-inch",
+         "8D: 5.1 MSPID 156E accepts it; R3-R5.1 MSPID ask for DSKT11/12"},
     };
     return table;
 }
@@ -47,25 +112,6 @@ const std::vector<CspEntry>& cspTypes()
         {"advanced36", CspKind::Virtual, "virtual"},
     };
     return table;
-}
-
-const Entry* findEntry(const std::string& model)
-{
-    for (const Entry& e : models())
-        if (monitor::equalsIgnoreCase(model, e.name)) return &e;
-    return nullptr;
-}
-
-const Entry& get(const std::string& model)
-{
-    const Entry* e = findEntry(model);
-    if (e != nullptr) return *e;
-    std::string names;
-    for (const Entry& m : models()) {
-        if (!names.empty()) names += ", ";
-        names += m.name;
-    }
-    throw ConfigError("model", 0, fmt::format("unknown model '{}'; known models are {}", model, names));
 }
 
 const CspEntry* findCspEntry(const std::string& type)
@@ -91,23 +137,42 @@ const CspEntry& getCsp(const std::string& type)
 
 const char* cspKindName(CspKind kind) { return kind == CspKind::Virtual ? "virtual" : "microcode"; }
 
-bool ModelTable::isKnown(const std::string& model) { return findEntry(model) != nullptr; }
+const std::vector<MachineModel>& ModelTable::all() { return models(); }
+
+const MachineModel* ModelTable::find(const std::string& model)
+{
+    for (const MachineModel& e : models()) {
+        if (monitor::equalsIgnoreCase(model, e.name)) return &e;
+        for (const char* alias : e.aliases)
+            if (monitor::equalsIgnoreCase(model, alias)) return &e;
+    }
+    return nullptr;
+}
+
+const MachineModel& ModelTable::get(const std::string& model)
+{
+    const MachineModel* e = find(model);
+    if (e != nullptr) return *e;
+    std::string names;
+    for (const MachineModel& m : models()) {
+        if (!names.empty()) names += ", ";
+        names += m.name;
+    }
+    throw ConfigError("model", 0, fmt::format("unknown model '{}'; known models are {}", model, names));
+}
+
+bool ModelTable::isKnown(const std::string& model) { return find(model) != nullptr; }
 
 std::vector<std::string> ModelTable::known()
 {
     std::vector<std::string> names;
-    for (const Entry& e : models()) names.emplace_back(e.name);
+    for (const MachineModel& e : models()) names.emplace_back(e.name);
     return names;
 }
 
+std::string ModelTable::canonicalName(const std::string& model) { return get(model).name; }
 int ModelTable::maxStorageKb(const std::string& model) { return get(model).maxStorageKb; }
-uint8_t ModelTable::systemCustomize1(const std::string& model)
-{
-    const Entry& e = get(model);
-    if (e.systemCustomize1 < 0)
-        throw ConfigError("model", 0, fmt::format("model {} has no SSP customization mapping", model));
-    return static_cast<uint8_t>(e.systemCustomize1);
-}
+uint8_t ModelTable::systemCustomize1(const std::string& model) { return get(model).systemIdentity; }
 std::string ModelTable::noteFor(const std::string& model) { return get(model).note; }
 
 bool CspTypeTable::isKnown(const std::string& type) { return findCspEntry(type) != nullptr; }
@@ -122,11 +187,11 @@ std::vector<std::string> CspTypeTable::known()
 CspKind CspTypeTable::kindOf(const std::string& type) { return getCsp(type).kind; }
 std::string CspTypeTable::variantOf(const std::string& type) { return getCsp(type).variant; }
 
+// The virtual CSP implements the architected contract, which is the same on
+// every machine type; only the identity it presents differs.
 bool CspTypeTable::supportsModel(const std::string& type, const std::string& model)
 {
-    return monitor::equalsIgnoreCase(type, "advanced36") &&
-           (monitor::equalsIgnoreCase(model, "advanced36") || monitor::equalsIgnoreCase(model, "5363") ||
-            monitor::equalsIgnoreCase(model, "5364"));
+    return monitor::equalsIgnoreCase(type, "advanced36") && ModelTable::isKnown(model);
 }
 
 }  // namespace sim36::configuration

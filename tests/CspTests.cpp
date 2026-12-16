@@ -990,23 +990,33 @@ TEST_CASE("blank volumes receive the power-on UDT at its primary and mirror sect
     }
 }
 
-TEST_CASE("power-on migrates the incompatible synthetic Advanced/36 personality")
+namespace {
+
+// IPL a volume whose UDT area already holds a SIM/36-generated table with
+// identity `previous`, as machine model `model`, and return the identity
+// the power-on leaves on disk and in low storage.
+struct IdentityAfterIpl { uint8_t primary, mirror, lowStorage, copy, personality, hostModel; };
+
+IdentityAfterIpl iplWithModel(const char* model, int previous)
 {
     CspEmptyVolume volume(9000);
     configuration::EmulatorConfig config;
+    config.model = model;
+    config.applyModelHostDefaults();
     machine::MachineState state(1024 * 1024);
     monitor::Tracer trace;
     storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
-    const std::vector<uint8_t> obsolete = GuestLowStorage::synthesizeUnitDefinitionTable(0x89);
-    for (int base : {As36ControlStorageProcessor::kUdtSector,
-                     As36ControlStorageProcessor::kUdtMirrorSector}) {
-        for (int i = 0; i < As36ControlStorageProcessor::kUdtPersistedSectors; i++)
-            REQUIRE(disk.writeSector(base + i,
-                obsolete.data() + i * storage::DiskBackend::kSectorBytes));
+    if (previous >= 0) {
+        const std::vector<uint8_t> old =
+            GuestLowStorage::synthesizeUnitDefinitionTable(static_cast<uint8_t>(previous));
+        for (int base : {As36ControlStorageProcessor::kUdtSector,
+                         As36ControlStorageProcessor::kUdtMirrorSector}) {
+            for (int i = 0; i < As36ControlStorageProcessor::kUdtPersistedSectors; i++)
+                REQUIRE(disk.writeSector(base + i, old.data() + i * storage::DiskBackend::kSectorBytes));
+        }
     }
     devices::DeviceSet devices(state, disk, trace);
     As36ControlStorageProcessor csp(state, config, devices, disk, trace);
-
     csp.bringUpControlProcessor();
     csp.iplMainProcessor();
 
@@ -1014,9 +1024,54 @@ TEST_CASE("power-on migrates the incompatible synthetic Advanced/36 personality"
     std::vector<uint8_t> mirror;
     REQUIRE(disk.readSector(As36ControlStorageProcessor::kUdtSector, primary));
     REQUIRE(disk.readSector(As36ControlStorageProcessor::kUdtMirrorSector, mirror));
-    CHECK(primary[11] == 0x8D);
-    CHECK(mirror[11] == 0x8D);
-    CHECK(state.readByte(0x0850) == 0x8D);
+    return {primary[11], mirror[11], state.readByte(0x0850), state.readByte(0x08BD),
+            state.readByte(0x08E0), state.readByte(0x08E2)};
+}
+
+}  // namespace
+
+TEST_CASE("power-on presents the selected machine model's identity")
+{
+    // The default is the Advanced/36 itself: 89, hosted, host model "150".
+    IdentityAfterIpl a36 = iplWithModel("advanced36", -1);
+    CHECK(a36.primary == 0x89);
+    CHECK(a36.mirror == 0x89);
+    CHECK(a36.lowStorage == 0x89);
+    CHECK(a36.copy == 0x89);
+    CHECK((a36.personality & 0x80) == 0x80);
+    CHECK(a36.hostModel == 0xF1);   // EBCDIC '1' of "150"
+
+    // A System/36 system unit has no host: 08E0 bit 80 and 08E2 stay clear.
+    struct { const char* model; uint8_t identity; } units[] = {
+        {"5360", 0x8E}, {"5360-s3", 0x8C}, {"5362", 0x8F}, {"5363", 0x8B}, {"5364", 0x8D}};
+    for (const auto& u : units) {
+        CAPTURE(u.model);
+        IdentityAfterIpl r = iplWithModel(u.model, -1);
+        CHECK(r.primary == u.identity);
+        CHECK(r.mirror == u.identity);
+        CHECK(r.lowStorage == u.identity);
+        CHECK(r.copy == u.identity);
+        CHECK((r.personality & 0x80) == 0);
+        CHECK(r.hostModel == 0);
+    }
+}
+
+TEST_CASE("power-on refreshes a SIM/36-generated table with the selected model")
+{
+    // A volume generated as a 5364 and then started as a 5362 now presents
+    // 8F; started as the default it presents the Advanced/36's 89.
+    IdentityAfterIpl to5362 = iplWithModel("5362", 0x8D);
+    CHECK(to5362.primary == 0x8F);
+    CHECK(to5362.mirror == 0x8F);
+    CHECK(to5362.lowStorage == 0x8F);
+
+    IdentityAfterIpl toA36 = iplWithModel("advanced36", 0x8D);
+    CHECK(toA36.primary == 0x89);
+    CHECK(toA36.lowStorage == 0x89);
+
+    IdentityAfterIpl to5364 = iplWithModel("5364", 0x89);
+    CHECK(to5364.primary == 0x8D);
+    CHECK(to5364.lowStorage == 0x8D);
 }
 
 TEST_CASE("guest low storage accepts the 5363 system customize selector")
@@ -1029,6 +1084,23 @@ TEST_CASE("guest low storage accepts the 5363 system customize selector")
     REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8B, error));
     CHECK(m.readByte(0x0850) == 0x8B);
     CHECK(m.readByte(0x08BD) == 0x8B);
+}
+
+TEST_CASE("guest low storage writes host processor info only for a hosted machine")
+{
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestLowStorage::HostInfo host;
+    host.present = false;
+    std::string error;
+    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8F, error));
+    for (int a : {0x08E2, 0x08E3, 0x08E4, 0x08E6, 0x08E7, 0x0A88, 0x0A89, 0x0A8A}) CHECK(m.readByte(a) == 0);
+
+    std::vector<uint8_t> udt = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F);
+    GuestLowStorage::walkUnitDefinitionTable(m, trace, udt.data(), static_cast<int>(udt.size()), false);
+    CHECK((m.readByte(0x08E0) & 0x80) == 0);
+    GuestLowStorage::walkUnitDefinitionTable(m, trace, udt.data(), static_cast<int>(udt.size()), true);
+    CHECK((m.readByte(0x08E0) & 0x80) == 0x80);
 }
 
 namespace {
