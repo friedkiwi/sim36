@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 
@@ -1224,8 +1225,14 @@ std::string renderTextBytes(const uint8_t* data, int length)
 
 PrinterBackend::~PrinterBackend()
 {
-    if ((output_ == "txtout" || output_ == "pdfout") && !jobBytes_.empty()) finishDirectoryJob();
-    outputFile_.close();
+    // A destructor cannot throw: a job that cannot be finished is reported,
+    // and the session is still closed and its reader joined below.
+    try {
+        if ((output_ == "txtout" || output_ == "pdfout") && !jobBytes_.empty()) finishDirectoryJob();
+        outputFile_.close();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s: pending print job could not be saved: %s\n", label().c_str(), e.what());
+    }
     auto s = session();
     dispose();
     if (s != nullptr) s->waitForReader();

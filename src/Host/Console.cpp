@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <system_error>
@@ -113,10 +114,16 @@ Console::Console() : impl_(isInteractive() ? new Impl() : nullptr)
 
 Console::~Console()
 {
+    // A destructor cannot throw: a history that cannot be saved is
+    // reported, and the line editor is released either way.
     if (impl_ != nullptr && !impl_->historyFile.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(impl_->historyFile.parent_path(), ec);
-        if (!ec) impl_->rx.history_save(impl_->historyFile.string());
+        try {
+            std::error_code ec;
+            std::filesystem::create_directories(impl_->historyFile.parent_path(), ec);
+            if (!ec) impl_->rx.history_save(impl_->historyFile.string());
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "console: command history could not be saved: %s\n", e.what());
+        }
     }
     delete impl_;
 }
