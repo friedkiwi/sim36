@@ -903,9 +903,11 @@ bool As36ControlStorageProcessor::postRouterElement(int taskId, int routingKey, 
 // The guest-visible half of a native SSP call request: the command router
 // receives XR2 pointing at a CF/9F00 request whose +24 names a second,
 // producer-owned request block and whose +48 names the eight-byte program.
-// The allocation is retained, as the native action retains it.
+// The 16 bytes in front of the CF are SLIC's: 'C1C1' and, at +8, the native
+// caller (c18367b8, c18367bc), which nupterm looks for when the worker that
+// ran the program ends.
 bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, int requestBlock, const std::string& call,
-                                                    int& cf)
+                                                    int& cf, uint64_t token)
 {
     cf = 0;
     constexpr int kNativeAllocationBytes = 142;
@@ -929,6 +931,10 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
     int allocation = heap_.allocate(kNativeAllocationBytes);
     if (allocation == 0) return false;
     for (int i = 0; i < 128; i++) m_.writeByte(allocation + i, 0);
+
+    m_.writeHalf(allocation + 0, kNativeCallPrefix);
+    for (int i = 0; i < 8; i++)
+        m_.writeByte(allocation + 8 + i, static_cast<uint8_t>(token >> (56 - 8 * i)));
 
     cf = allocation + kCfBias;
     m_.writeHalf(cf + 0, 0xC3C6);
@@ -960,6 +966,40 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
     bool ok = completeToTask(ace, 0, call, true);
     if (ok) enableDispatching(call, "native SSP call resume");
     return ok;
+}
+
+// nupterm c18a4770..c18a4818.  #CPSI, the worker the router starts for a
+// CF, sets its task id to FF09 (#CPSI 1123) and keeps the CF at its root
+// request block's +64..66.  When such a task ends and the 16 bytes before
+// that address carry 'C1C1', SLIC schedules the native caller named at +8
+// (vtbl+0x18) and frees the prefix.  Here the caller is a token, and the
+// communications lines are the only native caller that waits for one.
+void As36ControlStorageProcessor::returnNativeSspCall(int taskBlock, int requestBlock)
+{
+    constexpr uint16_t kNativeCallWorker = 0xFF09;
+    constexpr int kCfInRequestBlock = 64;
+    constexpr int kPrefixBytes = 16;
+    constexpr int kRealLimit = 0x800000;
+
+    if (requestBlock == 0 || m_.readHalf(taskBlock + 2) != kNativeCallWorker) return;
+    const int cf = m_.readAddr24(requestBlock + kCfInRequestBlock);
+    if (cf < kPrefixBytes || cf >= kRealLimit) return;
+    const int prefix = cf - kPrefixBytes;
+    if (m_.readHalf(prefix) != kNativeCallPrefix) return;
+    uint64_t token = 0;
+    for (int i = 0; i < 8; i++) token = (token << 8) | m_.readByte(prefix + 8 + i);
+    // c18a47cc..c18a47e0: a caller SLIC does not recognise is left alone,
+    // prefix and all.
+    if (!devices_.comm.sspCallReturned(token)) {
+        trace_.csp("SVC 11: nupterm - native call worker {:04X} ended with CF {:06X}, whose caller {:016X} is not "
+                   "waiting",
+                   taskBlock, cf, token);
+        return;
+    }
+    trace_.csp("SVC 11: nupterm - native call worker {:04X} ended with CF {:06X}; its caller {:016X} is scheduled and "
+               "the 16-byte prefix at {:06X} is freed (c18a47e4..c18a4814)",
+               taskBlock, cf, token, prefix);
+    heap_.free(prefix, kPrefixBytes, "native SSP call prefix");
 }
 
 bool As36ControlStorageProcessor::postNativeS36ConsoleCall(uint16_t messageId, uint8_t line410, uint8_t line408,

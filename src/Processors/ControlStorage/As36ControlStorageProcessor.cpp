@@ -62,14 +62,19 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
       msp_(std::make_unique<MainStorageProcessor>(m, *this, trace))
 {
     // The communications lines' services: system queue space for their read
-    // blocks (nuasgncs), nupostic for inbound traffic, and the completion of
-    // a request a line retained.
+    // blocks (nuasgncs), nupostic for inbound traffic, the completion of a
+    // request a line retained, and the native SSP call a line open makes
+    // (NuCarw runs #CARW).
     devices::CommLineHost host;
     host.assignSystemStorage = [this](int bytes) { return heap_.allocate(bytes, "communications read block"); };
     host.freeSystemStorage = [this](int at, int bytes) { heap_.free(at, bytes, "communications read block"); };
     host.postToTask = [this](int taskId, int iob) { return postCommReadBlock(taskId, iob); };
     host.completeRetained = [this](int iob) {
         return postRetainedWorkStationCompletion(iob, nullptr, "communications line completion");
+    };
+    host.callSsp = [this](const std::string& program, int parameterBlock, uint64_t token) {
+        int cf = 0;
+        return postNativeSspCall(program, parameterBlock, "communications line open", cf, token);
     };
     devices_.comm.setHost(std::move(host));
 }
