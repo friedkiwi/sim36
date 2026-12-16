@@ -52,12 +52,27 @@ struct CspEntry {
 // record (0849 |= configure[0], 45 on every model) and the storage-size
 // block (084B = 07); nothing measured gives another machine's values.
 //
-// Storage ceilings: the ACR address-compare width is 19 bits on the 5360,
-// 20 on the 5362 and 5364 and 21 on the 5360 Model D; the 5360 model letter
-// is base storage (A 128K, B 256K, C 512K, D 1024K; SY31-8999 01-045), not a
-// processor.  The virtual CSP always backs 16 MB and describes the
-// Advanced/36's storage-size block to every model, so the ceiling sizes only
-// a microcode CSP's storage.
+// Main storage.  The IPL tells SSP how much main storage there is in the
+// size block at 0840: 0841..0842 and 0843..0844 hold the number of 2K pages
+// (S/36 rightmost-byte fields 0842 and 0844), 0852 repeats it, and
+// 0845..0846 is that count less 32, the pages of the user area.  SSP 5.1's
+// CNFIGSSP proposes a configuration member's main storage size from
+// 0841..0842: $CNWD3 +1ADE `MVC q=01 $31E5,$0842` takes the page count,
+// and the loop at +1AE4..+1AF0 adds 2K per page into the zoned K value
+// the "Specify main storage size in K-bytes" field shows.  An Advanced/36
+// presents 0x1000 pages (8192K), a csipl literal that a DUMP MAIN of a real
+// Advanced/36 reads back; SSP 5.1's own validation accepts 0128-7168 on any
+// model, so a 5364 shown 8192K had its own proposal refused.
+//
+// The sizes each System/36 type was sold with are SA21-9436-5 (System/36
+// Functions Reference, June 1987) Figure 1-1 and page 1-29: 5360 128K
+// standard, 256K-1024K, 2048K and 3072K-7168K in 1024K steps as features
+// (7168K needs the 5360 Model D, which sizes its storage with the MCR rather
+// than the CCR); 5362 128K standard, up to 2048K; 5364 1024K standard, 256K
+// discontinued, nothing else.  The 5363 postdates that edition and no
+// manual we hold lists its storage; 1024K and 2048K are INFERRED (the
+// 5.25-inch successor of the 5362 and 5364), not measured.  The Advanced/36
+// models present only the csipl 8192K, whatever the host has.
 const std::vector<MachineModel>& models()
 {
     static const std::vector<MachineModel> table = {
@@ -87,24 +102,24 @@ const std::vector<MachineModel>& models()
         {"5360", {"5360-s1", "5360-s2", "5360-d"}, "IBM 5360 System Unit",
          "the original System/36 before Stage 3 (DIAG2x microcode line)",
          0x8E, false, "", 0, "",
-         2048, "DSKT21, DSKT22, DSKT24 (DSKT24 at R3)", "8-inch",
+         7168, "DSKT21, DSKT22, DSKT24 (DSKT24 at R3)", "8-inch",
          "8E: R3 MSPID asks for DSKT24; R4 and R5 MSPID keep the assembled DSKT21/22/24",
          {0x0F, 0x0E, 0x0A, 0x40, 0x41}},
         {"5360-s3", {}, "IBM 5360 System Unit, Stage 3",
          "the Stage 3 5360 processor (DIAG41-44 microcode line, SY31-9035)",
          0x8C, false, "", 0, "",
-         2048, "DSKT41, DSKT42, DSKT44 (R4: DSKT41-43)", "8-inch",
+         7168, "DSKT41, DSKT42, DSKT44 (R4: DSKT41-43)", "8-inch",
          "8C: R5 MSPID asks for DSKT41/42/44; R4 maps it to DSKT41-43; R3 predates it"},
         {"5362", {}, "IBM 5362 System Unit",
          "the deskside System/36",
          0x8F, false, "", 0, "",
-         1024, "DSKT01, DSKT02, DSKT03", "8-inch",
+         2048, "DSKT01, DSKT02, DSKT03", "8-inch",
          "8F: R3, R4 and R5 MSPID ask for the 5362 DSKT01-03 set",
          {0x0F, 0x0E, 0x0A, 0x42, 0x43}},
         {"5363", {}, "IBM 5363 System Unit",
          "the 1987 deskside System/36 with 5.25-inch diskettes",
          0x8B, false, "", 0, "",
-         1024, "DSKT61, DSKT62", "5.25-inch",
+         2048, "DSKT61, DSKT62", "5.25-inch",
          "8B: 5.1 MSPID 156E accepts it; R5/5.1 MSPID ask for DSKT61/62"},
         {"5364", {}, "IBM 5364 System Unit",
          "the PC-attached System/36 with 5.25-inch diskettes",
@@ -112,6 +127,27 @@ const std::vector<MachineModel>& models()
          1024, "DSKT11, DSKT12", "5.25-inch",
          "8D: 5.1 MSPID 156E accepts it; R3-R5.1 MSPID ask for DSKT11/12",
          {0x0F, 0x0E, 0x0A, 0x42, 0x44}},
+    };
+    return table;
+}
+
+struct StorageEntry {
+    const char* model;
+    std::vector<int> sizesKb;
+};
+
+// Indexed by canonical model name; the comment above models() cites them.
+const std::vector<StorageEntry>& storageSizes()
+{
+    static const std::vector<StorageEntry> table = {
+        {"advanced36", {8192}},
+        {"9402-236", {8192}},
+        {"9402-436", {8192}},
+        {"5360", {128, 256, 384, 512, 768, 1024, 2048, 3072, 4096, 5120, 6144, 7168}},
+        {"5360-s3", {128, 256, 384, 512, 768, 1024, 2048, 3072, 4096, 5120, 6144, 7168}},
+        {"5362", {128, 256, 384, 512, 768, 1024, 2048}},
+        {"5363", {1024, 2048}},
+        {"5364", {256, 1024}},
     };
     return table;
 }
@@ -182,6 +218,32 @@ std::vector<std::string> ModelTable::known()
 
 std::string ModelTable::canonicalName(const std::string& model) { return get(model).name; }
 int ModelTable::maxStorageKb(const std::string& model) { return get(model).maxStorageKb; }
+
+const std::vector<int>& ModelTable::storageSizesKb(const std::string& model)
+{
+    const std::string name = canonicalName(model);
+    for (const StorageEntry& e : storageSizes())
+        if (name == e.model) return e.sizesKb;
+    throw ConfigError("model", 0, fmt::format("model '{}' has no main storage sizes", name));
+}
+
+bool ModelTable::isStorageSize(const std::string& model, int kb)
+{
+    for (int size : storageSizesKb(model))
+        if (size == kb) return true;
+    return false;
+}
+
+std::string ModelTable::storageSizesText(const std::string& model)
+{
+    const std::vector<int>& sizes = storageSizesKb(model);
+    std::string text;
+    for (std::size_t i = 0; i < sizes.size(); i++) {
+        if (i > 0) text += i + 1 == sizes.size() ? " or " : ", ";
+        text += fmt::format("{}K", sizes[i]);
+    }
+    return text;
+}
 uint8_t ModelTable::systemCustomize1(const std::string& model) { return get(model).systemIdentity; }
 const MachineModel* ModelTable::forSystemIdentity(uint8_t identity)
 {

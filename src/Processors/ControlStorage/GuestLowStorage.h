@@ -96,9 +96,17 @@ public:
     // halfword - what SVC 13 returns in work register 6.
     static constexpr int kUserAreaPages = 0x0845;
 
-    // The main-storage size block, 0840..0846, 084B, 084C and 0852: seven
-    // fields, all literals with no configuration dependency.
+    // The main-storage size block, 0840..0846, 084B, 084C and 0852.  The
+    // halfwords at 0841, 0843 and 0852 carry the installed main storage in
+    // 2K pages and 0845 the user-area pages (that count less
+    // kSystemAreaPages); the rest are csipl literals.  SSP 5.1 CNFIGSSP
+    // proposes its main storage size from 0841..0842 ($CNWD3 +1ADE).
     static constexpr int kMainStorageBlockStart = 0x0840;
+    static constexpr int kMainStoragePages = 0x0841;
+    static constexpr int kMainStoragePagesCopy = 0x0843;
+    static constexpr int kMainStoragePagesSaved = 0x0852;
+    static constexpr int kStoragePageKb = 2;
+    static constexpr int kSystemAreaPages = 32;
 
     // Record header, decimal offsets: +0 device id, +1 class, +2..7 addresses
     // and unit, +8 L1 customize, +9 L2 configure, +10 L3 name, then the three
@@ -130,8 +138,10 @@ public:
     // volumeSectors + 1.  Only three bytes of it are stored, so a value that
     // does not fit 24 bits is refused: false is returned and `error` carries
     // the reason.
+    // mainStorageKb is the installed main storage the size block describes;
+    // the Advanced/36's csipl always describes 8192K.
     static bool build(machine::MachineState& m, monitor::Tracer& trace, int volumeSectors,
-                      const HostInfo& host, uint8_t systemCustomize1, std::string& error);
+                      const HostInfo& host, uint8_t systemCustomize1, int mainStorageKb, std::string& error);
 
     // Build the hardware description which Advanced/36 power-on places in
     // the disk UDT area before starting the SSP IPL.  The returned buffer has

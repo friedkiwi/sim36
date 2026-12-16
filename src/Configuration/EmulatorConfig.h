@@ -179,6 +179,11 @@ public:
     // ModelTable lists them.
     std::string model = "advanced36";
     std::string cspType = "advanced36";
+    // The main storage installed, in K; 0 presents the model's largest size.
+    // A chosen size must be one the model was sold with
+    // (ModelTable::storageSizesKb); `set machine model` drops a size the new
+    // model was not sold with.
+    int mainStorageKb = 0;
     // Where `model` came from.  Only an explicit model is configuration;
     // otherwise the IPL detects it from the attached media (see
     // Machine/ModelDetection.h) and `save config` leaves it out.
@@ -210,6 +215,11 @@ public:
     CspKind cspKind() const { return CspTypeTable::kindOf(cspType); }
     std::string cspVariant() const { return CspTypeTable::variantOf(cspType); }
     int maxMainStorageKb() const { return ModelTable::maxStorageKb(model); }
+    // What the IPL presents to SSP and what the machine installs.
+    int installedStorageKb() const { return mainStorageKb != 0 ? mainStorageKb : maxMainStorageKb(); }
+    // Throws ConfigError when mainStorageKb is set to a size the model was
+    // not sold with.
+    void validateStorage(const std::string& path) const;
     uint8_t systemCustomize1() const { return ModelTable::systemCustomize1(model); }
     const MachineModel& machineModel() const { return ModelTable::get(model); }
 

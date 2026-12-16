@@ -155,7 +155,8 @@ void GuestLowStorage::setHostProcessorInfo(machine::MachineState& m, monitor::Tr
 }
 
 bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, int volumeSectors,
-                            const HostInfo& host, uint8_t systemCustomize1, std::string& error)
+                            const HostInfo& host, uint8_t systemCustomize1, int mainStorageKb,
+                            std::string& error)
 {
     error.clear();
     setHostProcessorInfo(m, trace, host);
@@ -200,14 +201,16 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
 
     for (int n : kTaskBlockQueueHeaders) m.writeAddr24(queueHeader(n), kTaskBlock);
 
-    // The main-storage size block: literals, and the derived field is written
-    // as the derivation rather than as its answer, so that if 0843 is ever
-    // found to be configuration-dependent this still follows it.
-    m.writeByte(0x0840, 0x10);
-    m.writeHalf(0x0843, 0x1000);
-    m.writeHalf(0x0841, m.readHalf(0x0843));
-    m.writeHalf(0x0852, m.readHalf(0x0841));
-    m.writeHalf(0x0845, static_cast<uint16_t>(m.readHalf(0x0843) - 32));
+    // The main-storage size block.  csipl writes 0x1000 pages (8192K) as a
+    // literal on every Advanced/36; a System/36 system unit's IPL describes
+    // the storage installed.  The derived fields are written as the
+    // derivation rather than as their answer.
+    const int pages = mainStorageKb / kStoragePageKb;
+    m.writeByte(kMainStorageBlockStart, 0x10);
+    m.writeHalf(kMainStoragePagesCopy, static_cast<uint16_t>(pages));
+    m.writeHalf(kMainStoragePages, m.readHalf(kMainStoragePagesCopy));
+    m.writeHalf(kMainStoragePagesSaved, m.readHalf(kMainStoragePages));
+    m.writeHalf(kUserAreaPages, static_cast<uint16_t>(m.readHalf(kMainStoragePagesCopy) - kSystemAreaPages));
     m.writeByte(0x084B, 0x07);
     m.writeByte(0x084C, 0x05);
     // CNFIGSSP validates a proposed master configuration against these two
@@ -221,9 +224,9 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     m.writeByte(kWsAddressableDevices,
                 static_cast<uint8_t>(devices::WorkStationController::kAddressableDevices));
     trace.csp("low storage: main-storage size block 0840..0846, 084B, 084C, 0852 "
-              "(csipl c1831764) - 0841/0843 = {:04X}, 0845 = {:04X}; "
+              "(csipl c1831764) - 0841/0843 = {:04X} ({}K), 0845 = {:04X}; "
               "084E/084F = {}/{} work-station ports/addressable devices",
-              m.readHalf(0x0841), m.readHalf(0x0845),
+              m.readHalf(kMainStoragePages), mainStorageKb, m.readHalf(kUserAreaPages),
               devices::WorkStationController::kPortCount,
               devices::WorkStationController::kAddressableDevices);
 

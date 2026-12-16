@@ -920,7 +920,7 @@ TEST_CASE("guest low storage seeds the blank-disk system customize selector")
     GuestLowStorage::HostInfo host;
     std::string error;
 
-    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8D, error));
+    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8D, 1024, error));
     CHECK(error.empty());
     CHECK(m.readByte(0x0850) == 0x8D);
     CHECK(m.readByte(0x08BD) == 0x8D);
@@ -1074,6 +1074,27 @@ TEST_CASE("power-on refreshes a SIM/36-generated table with the selected model")
     CHECK(to5364.lowStorage == 0x8D);
 }
 
+TEST_CASE("guest low storage describes the installed main storage in 2K pages")
+{
+    struct Expect { int kb; uint16_t pages; };
+    for (const Expect e : {Expect{8192, 0x1000}, Expect{1024, 0x0200}, Expect{256, 0x0080}, Expect{7168, 0x0E00}}) {
+        CAPTURE(e.kb);
+        machine::MachineState m(1024 * 1024, 16 * 1024 * 1024);
+        monitor::Tracer trace;
+        GuestLowStorage::HostInfo host;
+        std::string error;
+        REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8D, e.kb, error));
+        // SSP 5.1 CNFIGSSP reads 0841..0842 and proposes 2K per page.
+        CHECK(m.readHalf(0x0841) == e.pages);
+        CHECK(m.readHalf(0x0843) == e.pages);
+        CHECK(m.readHalf(0x0852) == e.pages);
+        CHECK(m.readHalf(0x0845) == e.pages - 32);
+        CHECK(m.readByte(0x0840) == 0x10);
+        CHECK(m.readByte(0x084B) == 0x07);
+        CHECK(m.readByte(0x084C) == 0x05);
+    }
+}
+
 TEST_CASE("guest low storage accepts the 5363 system customize selector")
 {
     machine::MachineState m(1024 * 1024);
@@ -1081,7 +1102,7 @@ TEST_CASE("guest low storage accepts the 5363 system customize selector")
     GuestLowStorage::HostInfo host;
     std::string error;
 
-    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8B, error));
+    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8B, 2048, error));
     CHECK(m.readByte(0x0850) == 0x8B);
     CHECK(m.readByte(0x08BD) == 0x8B);
 }
@@ -1093,7 +1114,7 @@ TEST_CASE("guest low storage writes host processor info only for a hosted machin
     GuestLowStorage::HostInfo host;
     host.present = false;
     std::string error;
-    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8F, error));
+    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8F, 2048, error));
     for (int a : {0x08E2, 0x08E3, 0x08E4, 0x08E6, 0x08E7, 0x0A88, 0x0A89, 0x0A8A}) CHECK(m.readByte(a) == 0);
 
     std::vector<uint8_t> udt = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F);

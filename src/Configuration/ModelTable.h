@@ -43,7 +43,9 @@ struct MachineModel {
     int hostProcessorFeature;
     const char* hostProcessorModel;
 
-    int maxStorageKb;               // the model's architectural ceiling
+    // The largest main storage the machine type was sold with, in K.  It is
+    // also the default: an unset `set machine storage` presents it.
+    int maxStorageKb;
     const char* microcodeVolumes;   // what SSP asks for at "Load functional microcode? Y"
     const char* diskette;           // the diskette drive the machine type has
     const char* note;
@@ -69,6 +71,12 @@ public:
     static std::vector<std::string> known();                     // canonical names
     static std::string canonicalName(const std::string& model);
     static int maxStorageKb(const std::string& model);
+    // The main storage sizes, in K, the machine type was sold with, in
+    // ascending order; the last is maxStorageKb.  ModelTable.cpp cites them.
+    static const std::vector<int>& storageSizesKb(const std::string& model);
+    static bool isStorageSize(const std::string& model, int kb);
+    // "128K, 256K or 512K", for messages.
+    static std::string storageSizesText(const std::string& model);
     static uint8_t systemCustomize1(const std::string& model);
     static std::string noteFor(const std::string& model);
     // The first model, in table order, that presents this system identity;
