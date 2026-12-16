@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -75,7 +76,9 @@ TEST_CASE("argument positions complete their keywords")
 TEST_CASE("path positions offer directory entries, directories with a trailing slash")
 {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "sim36-completion-test";
+    // A name of its own, so concurrent test binaries never share the folder.
+    const fs::path dir =
+        fs::temp_directory_path() / ("sim36-completion-test-" + std::to_string(std::random_device{}()));
     fs::remove_all(dir);
     fs::create_directories(dir / "sub");
     std::ofstream(dir / "startup.sim") << "help\n";

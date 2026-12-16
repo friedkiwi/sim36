@@ -214,18 +214,21 @@ add_executable(sim36_tests
 target_link_libraries(sim36_tests PRIVATE sim36core doctest::doctest)
 
 enable_testing()
+# Fixed-port tests run in private network namespaces where Linux allows it,
+# and every test gets its own TMPDIR: see cmake/TestIsolation.cmake.
+include(cmake/TestIsolation.cmake)
 # Labels select a tier: `ctest -L unit` runs the doctest suite, `-L gate` the
 # self-contained gates (no licensed media), `-L volume` the gates that need
 # SIM36_VOLUME (each exits 77 and reports "skipped" without it), and
 # `-L media` the STARTREK gates that need FUNLIB_DIR and/or a volume.
-add_test(NAME unit COMMAND sim36_tests)
+sim36_add_test(NAME unit BINDS_PORTS COMMAND sim36_tests)
 set_tests_properties(unit PROPERTIES LABELS unit)
-add_test(NAME empty_command_file
+sim36_add_test(NAME empty_command_file BINDS_PORTS
          COMMAND sim36 -s ${CMAKE_SOURCE_DIR}/test/empty.sim)
 add_test(NAME parse_check
          COMMAND sh ${CMAKE_SOURCE_DIR}/test/parse-check.sh $<TARGET_FILE:sim36>)
 # Golden transcripts of the configuration surface (test/expected/config).
-add_test(NAME config_transcripts COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-transcripts.sh)
+sim36_add_test(NAME config_transcripts BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-transcripts.sh)
 set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)
@@ -250,13 +253,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
-    add_test(NAME startrek_acceptance COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-acceptance.sh)
+    sim36_add_test(NAME startrek_acceptance BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-acceptance.sh)
+    # The longest test by far (about four minutes): under ctest -j the whole
+    # run takes about as long as it does, so a high COST starts it first even
+    # before CTest has timings of its own.
     set_tests_properties(startrek_acceptance PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 2500
+        COST 1000
         LABELS media
-        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}"
-        RESOURCE_LOCK sim36_station_ports)
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
 endif()
 set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
 
@@ -278,26 +284,31 @@ if(Python3_Interpreter_FOUND)
 else()
     message(STATUS "Python 3 not found: the Python-driven gates are not registered")
 endif()
+# These volume gates bind fixed ports: the default 2300 multiplexer, the
+# 2301..2306 station endpoints, or a fixed base of their own.  They run in
+# private network namespaces where available, else one at a time on the
+# resource lock sim36_station_ports (cmake/TestIsolation.cmake).
+set(SIM36_STATION_PORT_GATES command_files workstation_actions wsc_config workstation_seam
+    live_monitor panic_command tape tape_svc tape_operator)
+if(Python3_Interpreter_FOUND)
+    list(APPEND SIM36_STATION_PORT_GATES task_dispatcher action_controller resource_svcs printer_seam
+        station_multiplex station_power_cycle machine_lifecycle multi_session_signon ipl_main_session
+        ipl_unattended_main_session ipl_printer_rebuild list_all_regression history_regression
+        catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression
+        compress_condense_regression)
+endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})
-    add_test(NAME ${gate} COMMAND sh ${CMAKE_SOURCE_DIR}/test/${script}.sh)
+    if(gate IN_LIST SIM36_STATION_PORT_GATES)
+        sim36_add_test(NAME ${gate} BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/${script}.sh)
+    else()
+        sim36_add_test(NAME ${gate} COMMAND sh ${CMAKE_SOURCE_DIR}/test/${script}.sh)
+    endif()
 endforeach()
 set_tests_properties(${SIM36_VOLUME_GATES} PROPERTIES
     SKIP_RETURN_CODE 77
     LABELS volume
     ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
-# These gates bind the default 2300 multiplexer and/or the 2301..2306 station
-# endpoints.  They may run alongside the gates that bind nothing, but never
-# alongside one another.
-set(SIM36_STATION_PORT_GATES empty_command_file command_files workstation_actions wsc_config workstation_seam
-    live_monitor panic_command tape tape_svc tape_operator)
-if(Python3_Interpreter_FOUND)
-    list(APPEND SIM36_STATION_PORT_GATES printer_seam station_multiplex station_power_cycle machine_lifecycle
-        multi_session_signon ipl_main_session ipl_unattended_main_session ipl_printer_rebuild
-        list_all_regression history_regression catalog_regression cnfigssp_print_regression
-        cnfigssp_tn5250_printer_regression compress_condense_regression)
-endif()
-set_tests_properties(${SIM36_STATION_PORT_GATES} PROPERTIES RESOURCE_LOCK sim36_station_ports)
 if(Python3_Interpreter_FOUND)
     # This gate performs six complete multiplexer lifecycles, including three
     # real guest IPLs.  It takes about one minute on Linux and just over two
