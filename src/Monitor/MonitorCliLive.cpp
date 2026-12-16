@@ -528,7 +528,10 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             const uint8_t function = systemRequest ? 0xF0 : 0xF2;
             const char* name = systemRequest ? "System Request" : "Attention";
             const bool machineWasStopped = m_.msp().stopped();
-            s.takeAttentionPending();
+            // The control's own record raised the latch.  A keystroke whose
+            // status is still held needs that latch for its retry, so leave
+            // it set then.
+            if (!s.inputStatusPending()) s.takeAttentionPending();
             bool postedGuestWork = false;
             const bool delivered = csp.deliverWorkStationControllerFunction(
                 requestTub, function, true, true, "station " + s.id() + " " + name, false, &postedGuestWork);
@@ -646,6 +649,24 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
         if (!s.isPrinter() && s.attentionPending() && s.tubAddress == 0) continue;
 
         if (s.isConsole() && s.tubAddress != 0) {
+            // The console is present from power-on: its activation status
+            // is reported by the native configure path at IPL, and nothing a
+            // client types is a power-on.  The controller keeps the two on
+            // separate latches.  A fresh activation is a one-shot bit and a
+            // keystroke with no read outstanding is parked, one deep, in its
+            // own slot.  Each controller pass reports one of them, activation
+            // first, and the parked keystroke stays for a later pass.  Here
+            // both share one attention latch.  So while a keystroke's AID has
+            // not reached the guest, the latch belongs to
+            // deliverPendingInputStatuses(), which retries it on the next
+            // pass.  The AID can be unreported here for two reasons.  The
+            // status may be held as type-ahead, because the owning task is
+            // still between its Put and its read.  Or the client's reader
+            // thread may have raised the latch after this pass's status half
+            // had already run.  Taking the latch as the console's
+            // bind/power-on stranded the keystroke: its status was never
+            // reported, and SSP waited for it.
+            if (s.inputStatusPending()) continue;
             const bool automaticTransfer = m_.config.listenerAutoSignOn;
             // Present the workstation once.  The IPL posts task 0019 and the
             // guest, after its replacement call returns, posts event 0029
@@ -710,8 +731,15 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             // vice-versa.  The owner is the command router task 0F00 (the
             // only task before the console signs on; it routes on the
             // element payload).  One present per station.
-            if (wsPresented_.count(s.id()) != 0) { s.takeAttentionPending(); continue; }
-            if (!s.takeAttentionPending()) continue;
+            //
+            // A keystroke whose AID has not reached the guest shares this
+            // latch, as on the console.  The controller reports the
+            // activation first and leaves the parked keystroke for a later
+            // pass, so leave the latch to the status path then.  The present
+            // itself does not depend on who raised the latch.
+            if (!s.attentionPending()) continue;
+            if (!s.inputStatusPending()) s.takeAttentionPending();
+            if (wsPresented_.count(s.id()) != 0) continue;
             const int unit = (s.port() << 4) | s.address();
             const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit(unit);
             if (tub == 0) {

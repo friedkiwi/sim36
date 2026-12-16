@@ -244,6 +244,7 @@ add_executable(sim36_tests
     tests/BlankMediaTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
+    tests/HostEventOrderTests.cpp
     tests/MachineStateTests.cpp
     tests/ModelDetectionTests.cpp
     tests/MonitorArgumentTests.cpp

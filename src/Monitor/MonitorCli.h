@@ -32,7 +32,12 @@ struct SelfTestResult {
 // printing one PASS/FAIL line per vector and the totals.
 SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProcessor& msp);
 
+struct HostEventTestAccess;
+
 class MonitorCli {
+    // The doctests drive the host event chain in a chosen order.
+    friend struct HostEventTestAccess;
+
 public:
     explicit MonitorCli(machine::Machine& m) : m_(m) {}
     ~MonitorCli();
