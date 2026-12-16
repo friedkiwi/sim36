@@ -402,7 +402,18 @@ tasklist / whereis / modules        ; the SSP tasks, the current member, the loa
 dump 08AB 1                         ; guest storage
 tu 00E870 / iob 020600 / ace 03C0   ; decoded control blocks
 sqsstate / mapstate / actions       ; system queue space, address mapping, action controller
+trace comm                          ; communications (SVC 44) requests and completions
+trace comm-data,snusnu-frames       ; ...with payload hex dumps, and every snusnu frame
+comm                                ; the communications lines and their links
 ```
+
+The communications classes, from least to most verbose: `comm` (alias
+`svc44`) decodes each SVC 44 block and its completion; `snusnu` shows a
+snusnu link's connection, welcome, routes, circuits and close codes;
+`snusnu-frames` adds every WebSocket message by type and size; `comm-data`
+adds hex dumps of the data.  Line and link state changes (line opened, link
+up or down, a refused token or certificate) are printed without any trace
+class, once per change.  The router token is never traced.
 
 `help` lists every command by group.  The trace lines name the guest
 structures they decode and, where the emulator refuses something, say what
@@ -411,7 +422,8 @@ placeholder.
 
 ## 8. Communications lines over snusnu
 
-`set line1 snusnu-token env:NAME` (or `file:PATH`) attaches communications
+Every machine has communications line 1 with nothing connected; `set line1
+none` removes it.  `set line1 snusnu-token env:NAME` (or `file:PATH`) attaches communications
 line 1 to the public snusnu concentrator; `set line1 snusnu <url>` picks
 another.  The
 token is never shown, saved, put in a snapshot or a panic dump.  See
