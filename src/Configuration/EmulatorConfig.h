@@ -72,6 +72,10 @@ struct CommLineConfig {
     static constexpr int kFirstLine = 1;
     static constexpr int kLastLine = 8;
 
+    // The public snusnu concentrator, used when no URL is configured (as
+    // snusnu's own router does).  Connecting to it needs a router token.
+    static constexpr const char* kDefaultSnusnuUrl = "wss://snusnu.crusty.computer/router/v1/ws";
+
     int line = 1;
     // "sdlc" is the only protocol modelled: an SNA/SDLC line on the 2609's
     // EIA-232/V.24 port, the one line kind whose record has been observed on
@@ -81,7 +85,8 @@ struct CommLineConfig {
 
     // The host side: true when the line is carried by a snusnu concentrator.
     bool snusnu = false;
-    // wss://<concentrator>/router/v1/ws, or ws:// to a loopback address.
+    // wss://<concentrator>/router/v1/ws, or ws:// to a loopback address;
+    // empty selects kDefaultSnusnuUrl.
     std::string snusnuUrl;
     // Where the router credential comes from: "env:NAME" or "file:PATH".
     // These are references, safe to show and save; the credential itself
@@ -100,6 +105,7 @@ struct CommLineConfig {
     static bool isProtocol(const std::string& value);
 
     std::string id() const { return "line" + std::to_string(line); }
+    std::string effectiveUrl() const { return snusnuUrl.empty() ? kDefaultSnusnuUrl : snusnuUrl; }
     bool hasToken() const { return !snusnuTokenSource.empty() || (snusnuToken && !snusnuToken->empty()); }
     // "env:NAME", "file:PATH", "(entered, not shown)" or "(none)".
     std::string describeToken() const;

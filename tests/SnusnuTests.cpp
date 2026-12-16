@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -960,10 +961,22 @@ TEST_CASE("snusnu: set line<n> configures a line and save config keeps the crede
         ("sim36-snusnu-" + host::HostFile::randomHex(8));
     std::filesystem::create_directories(dir);
     monitor::SimulatorSession session;
-    CHECK_THROWS(session.execute("set line1 snusnu-token env:X"));   // no URL yet
     CHECK_THROWS(session.execute("set line9 snusnu wss://snusnu.example/router/v1/ws"));
     CHECK_THROWS(session.execute("set line1 snusnu ws://snusnu.example/router/v1/ws"));
+    CHECK_THROWS(session.execute("set line1 snusnu-colour blue"));
     CHECK(session.definition().commLines.empty());
+
+    // Any setting attaches the line, to the public concentrator by default.
+    session.execute("set line3 snusnu-token env:SNUSNU_TOKEN");
+    REQUIRE(session.definition().findCommLine(3) != nullptr);
+    CHECK(session.definition().findCommLine(3)->effectiveUrl() == "wss://snusnu.crusty.computer/router/v1/ws");
+    CHECK(session.definition().findCommLine(3)->snusnu);
+    session.execute("set line3 snusnu off");
+    CHECK_FALSE(session.definition().findCommLine(3)->snusnu);
+    session.execute("set line3 none");
+    session.execute("set line4 snusnu on");
+    CHECK(session.definition().findCommLine(4)->snusnuUrl.empty());
+
     session.execute("set line1 snusnu wss://snusnu.example/router/v1/ws");
     session.execute(std::string("set line1 snusnu-token ") + kToken);
     session.execute("set line1 snusnu-cp qaalice.s36");
@@ -984,11 +997,16 @@ TEST_CASE("snusnu: set line<n> configures a line and save config keeps the crede
     CHECK(text.find(kToken) == std::string::npos);
     CHECK(text.find("set line1 snusnu-cp QAALICE.S36") != std::string::npos);
     CHECK(text.find("set line2 snusnu-token env:SNUSNU_TOKEN") != std::string::npos);
+    CHECK(text.find("set line4 snusnu on") != std::string::npos);
 
-    // The saved file replays into the same lines (less the typed token).
+    // The saved lines replay into the same lines (less the typed token).
+    // Only the line commands: the rest would bind the station ports.
     monitor::SimulatorSession replayed;
-    replayed.executeFile(saved.string(), false);
-    REQUIRE(replayed.definition().commLines.size() == 2);
+    std::istringstream lines(text);
+    for (std::string command; std::getline(lines, command);)
+        if (command.rfind("set line", 0) == 0) replayed.execute(command);
+    REQUIRE(replayed.definition().commLines.size() == 3);
+    CHECK(replayed.definition().findCommLine(4)->snusnuUrl.empty());
     CHECK_FALSE(replayed.definition().findCommLine(1)->hasToken());
     CHECK(replayed.definition().findCommLine(2)->snusnuTokenSource == "env:SNUSNU_TOKEN");
 
@@ -1025,6 +1043,27 @@ TEST_CASE("snusnu: credentials come from the environment or a file")
     CHECK_FALSE(host::validateSnusnuUrl("ws://snusnu.example/router/v1/ws").empty());
     CHECK_FALSE(host::validateSnusnuUrl("wss://user:pw@snusnu.example/router/v1/ws").empty());
     CHECK_FALSE(host::validateSnusnuUrl("https://snusnu.example/router/v1/ws").empty());
+    // ws:// only to localhost or a literal loopback address, as snusnu's
+    // router: not to a name that merely starts with 127.
+    CHECK(host::validateSnusnuUrl("ws://127.1.2.3:18081/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://127.evil.example/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://127.0.0.1.evil.example/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://128.0.0.1/router/v1/ws").empty());
+    // No credential in the URL, in any form.
+    CHECK_FALSE(host::validateSnusnuUrl("wss://snusnu.example/router/v1/ws?token=abc").empty());
+    CHECK(host::validateSnusnuUrl(configuration::CommLineConfig::kDefaultSnusnuUrl).empty());
+
+    // The public concentrator needs a token; another may be reached without.
+    configuration::CommLineConfig line;
+    line.line = 1;
+    std::string token2, error2;
+    CHECK_FALSE(host::snusnuSettingsFor(line, "t").credential(token2, error2));
+    CHECK(error2.find("public concentrator") != std::string::npos);
+    line.snusnuUrl = "ws://127.0.0.1:18081/router/v1/ws";
+    CHECK(host::snusnuSettingsFor(line, "t").credential(token2, error2));
+    CHECK(token2.empty());
+    line.snusnuTokenSource = "env:SIM36_SNUSNU_TEST_UNSET_VARIABLE";
+    CHECK_FALSE(host::snusnuSettingsFor(line, "t").credential(token2, error2));   // configured but missing
 }
 
 // ---------------------------------------------------------------------------

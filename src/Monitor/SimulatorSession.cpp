@@ -684,7 +684,7 @@ void SimulatorSession::setStation(const Args& a)
 void SimulatorSession::setLine(const Args& a)
 {
     const std::string usage =
-        "set line<n> sdlc|none | set line<n> snusnu <url>|off | "
+        "set line<n> sdlc|none | set line<n> snusnu on|<url>|off | "
         "set line<n> snusnu-token env:NAME|file:PATH|none | "
         "set line<n> snusnu-ca-file <path>|default | set line<n> snusnu-cp NETID.CP|none | "
         "set line<n> snusnu-partner NETID.NAME|none   (n = 1..8)";
@@ -705,7 +705,7 @@ void SimulatorSession::setLine(const Args& a)
         configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
         line.protocol = normal(a[2]);
         fmt::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
-                   line.snusnu ? "carried by snusnu " + line.snusnuUrl : std::string("nothing connected"));
+                   line.snusnu ? "carried by snusnu " + line.effectiveUrl() : std::string("nothing connected"));
         return;
     }
     if (a.size() != 4) throw MonitorError(usage);
@@ -721,20 +721,20 @@ void SimulatorSession::setLine(const Args& a)
         }
         return;
     }
-    if (key == "snusnu") {
+    // `on` (or `default`) attaches the line to the public concentrator;
+    // any other snusnu-* setting attaches it too, with that default URL.
+    const bool defaultUrl = key == "snusnu" && (eq(value, "on") || eq(value, "default"));
+    if (key == "snusnu" && !defaultUrl) {
         const std::string why = host::validateSnusnuUrl(value);
         if (!why.empty()) throw MonitorError(id + ": " + why);
-    } else if (key != "snusnu-token" && key != "snusnu-ca-file" && key != "snusnu-cp" && key != "snusnu-partner") {
-        throw MonitorError(usage);
-    } else {
-        const configuration::CommLineConfig* existing = definition_.findCommLine(number);
-        if (existing == nullptr || !existing->snusnu)
-            throw MonitorError(id + " has no snusnu link; first 'set " + id + " snusnu <url>'");
     }
+    if (key != "snusnu" && key != "snusnu-token" && key != "snusnu-ca-file" && key != "snusnu-cp" &&
+        key != "snusnu-partner")
+        throw MonitorError(usage);
     configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
+    line.snusnu = true;
     if (key == "snusnu") {
-        line.snusnu = true;
-        line.snusnuUrl = value;
+        line.snusnuUrl = defaultUrl ? std::string() : value;
     } else if (key == "snusnu-token") {
         if (eq(value, "none")) {
             line.snusnuTokenSource.clear();

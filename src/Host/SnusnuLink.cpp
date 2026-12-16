@@ -30,6 +30,27 @@ std::chrono::milliseconds jitter(std::chrono::milliseconds low, std::chrono::mil
     return std::chrono::milliseconds(d(random));
 }
 
+// A dotted-quad IPv4 address in 127.0.0.0/8 (not a name that merely starts
+// with "127.").
+bool ipv4Loopback(const std::string& host)
+{
+    int parts = 0;
+    std::size_t at = 0;
+    while (at <= host.size()) {
+        std::size_t end = host.find('.', at);
+        if (end == std::string::npos) end = host.size();
+        const std::string part = host.substr(at, end - at);
+        if (part.empty() || part.size() > 3) return false;
+        for (char c : part)
+            if (c < '0' || c > '9') return false;
+        if (std::stoi(part) > 255) return false;
+        if (parts == 0 && part != "127") return false;
+        ++parts;
+        at = end + 1;
+    }
+    return parts == 4;
+}
+
 bool administrativeClose(int code) { return code == 1008 || (code >= 4000 && code <= 4999); }
 
 }  // namespace
@@ -47,6 +68,8 @@ std::string validateSnusnuUrl(const std::string& url)
     if (authority.empty()) return "the URL has no host";
     if (authority.find('@') != std::string::npos) return "the URL must not carry a user name or password";
     if (url.find('#') != std::string::npos) return "the URL must not carry a fragment";
+    // Credentials go in the Authorization header, never in the URL.
+    if (url.find('?') != std::string::npos) return "the URL must not carry a query";
     for (char c : url)
         if (std::isspace(static_cast<unsigned char>(c)) || std::iscntrl(static_cast<unsigned char>(c)))
             return "the URL contains a space or control character";
@@ -54,7 +77,7 @@ std::string validateSnusnuUrl(const std::string& url)
         std::string host = lower(authority);
         if (!host.empty() && host[0] == '[') host = host.substr(0, host.find(']') + 1);
         else host = host.substr(0, host.find(':'));
-        const bool loopback = host == "localhost" || host == "[::1]" || host.rfind("127.", 0) == 0;
+        const bool loopback = host == "localhost" || host == "[::1]" || ipv4Loopback(host);
         if (!loopback) return "ws:// is allowed only to a loopback address; use wss://";
     }
     return {};
@@ -112,20 +135,27 @@ SnusnuLinkSettings snusnuSettingsFor(const configuration::CommLineConfig& line, 
 {
     SnusnuLinkSettings s;
     s.name = line.id() + " snusnu";
-    s.url = line.snusnuUrl;
+    s.url = line.effectiveUrl();
     s.caFile = line.snusnuCaFile;
     s.softwareVersion = softwareVersion;
     s.protocol.partner = line.snusnuPartner;
     s.protocol.localCp = line.snusnuLocalCp;
     const std::string source = line.snusnuTokenSource;
     const std::shared_ptr<const configuration::Secret> entered = line.snusnuToken;
-    s.credential = [source, entered](std::string& token, std::string& error) {
+    const bool publicConcentrator = s.url == configuration::CommLineConfig::kDefaultSnusnuUrl;
+    const std::string id = line.id();
+    s.credential = [source, entered, publicConcentrator, id](std::string& token, std::string& error) {
         if (!source.empty()) return readCredential(source, token, error);
         if (entered && !entered->empty()) {
             token = entered->reveal();
             return true;
         }
-        error = "no router credential configured (set lineN snusnu-token env:NAME|file:PATH)";
+        // Like snusnu's router: the public concentrator needs a token; an
+        // explicitly configured one may be reached without (no
+        // Authorization header is sent).
+        token.clear();
+        if (!publicConcentrator) return true;
+        error = "the public concentrator needs a router token (set " + id + " snusnu-token env:NAME|file:PATH)";
         return false;
     };
     s.transport = makeCurlWebSocket;

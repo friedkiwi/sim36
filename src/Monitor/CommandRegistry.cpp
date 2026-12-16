@@ -244,6 +244,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"default"});
             out.paths = true;
         } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
+                   at(2, "snusnu")) {
+            words({"on", "off", "wss://"});
+        } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
                    at(2, "snusnu-token")) {
             words({"env:", "file:", "none"});
         } else if (at(1, "terminal") && pos == 2) {

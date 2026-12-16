@@ -147,9 +147,11 @@ public:
 #endif
         }
 
-        std::string authorization = "Authorization: Bearer " + bearer;
-        headers_ = curl_slist_append(headers_, authorization.c_str());
-        std::fill(authorization.begin(), authorization.end(), '\0');
+        if (!bearer.empty()) {
+            std::string authorization = "Authorization: Bearer " + bearer;
+            headers_ = curl_slist_append(headers_, authorization.c_str());
+            std::fill(authorization.begin(), authorization.end(), '\0');
+        }
         headers_ = curl_slist_append(headers_, ("Sec-WebSocket-Protocol: " + request.subprotocol).c_str());
         for (const auto& h : request.headers)
             headers_ = curl_slist_append(headers_, (h.first + ": " + h.second).c_str());

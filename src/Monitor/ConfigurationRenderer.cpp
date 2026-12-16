@@ -111,7 +111,8 @@ std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
         line("  (no lines)");
     for (const configuration::CommLineConfig& l : c.commLines) {
         line(fmt::format("  {:<22} {}  2609 CMN{:02d} EIA-232/V.24  {}", l.id(), l.protocol, l.line,
-                         l.snusnu ? "snusnu " + l.snusnuUrl : std::string("nothing connected")));
+                         l.snusnu ? "snusnu " + l.effectiveUrl() + (l.snusnuUrl.empty() ? " (default)" : "")
+                                  : std::string("nothing connected")));
         if (!l.snusnu) continue;
         line(fmt::format("    credential           {}", l.describeToken()));
         line(fmt::format("    CA file              {}",
@@ -233,7 +234,8 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     // and is saved; a credential typed at the prompt never is.
     for (const configuration::CommLineConfig& l : c.commLines) {
         if (!l.snusnu) continue;
-        line(fmt::format("set {} snusnu {}", l.id(), quoteArgument(l.snusnuUrl)));
+        line(fmt::format("set {} snusnu {}", l.id(), l.snusnuUrl.empty() ? std::string("on")
+                                                                        : quoteArgument(l.snusnuUrl)));
         if (!l.snusnuTokenSource.empty())
             line(fmt::format("set {} snusnu-token {}", l.id(), quoteArgument(l.snusnuTokenSource)));
         else if (l.snusnuToken && !l.snusnuToken->empty())
