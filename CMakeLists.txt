@@ -114,6 +114,7 @@ add_library(sim36core STATIC
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
     src/Devices/DeviceSet.cpp
+    src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
     src/Devices/VirtualDiskette.cpp
     src/Devices/VirtualPrinter.cpp
@@ -126,9 +127,12 @@ add_library(sim36core STATIC
     src/Devices/VirtualFixedDisk.cpp
     src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
+    src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp
     src/Host/PrinterPdf.cpp
+    src/Host/SnusnuLink.cpp
+    src/Host/SnusnuProtocol.cpp
     src/Host/Sockets.cpp
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
@@ -198,7 +202,9 @@ target_include_directories(sim36core PUBLIC src)
 target_link_libraries(sim36core
     PUBLIC  sim36_policy fmt::fmt nlohmann_json::nlohmann_json unofficial::libharu::hpdf
             MINIZIP::minizip-ng ZLIB::ZLIB Threads::Threads
-    PRIVATE replxx::replxx Boost::multiprecision)
+    PRIVATE replxx::replxx Boost::multiprecision CURL::libcurl sim36_snusnu_wire)
+# The snusnu link reports this version in X-Snusnu-Software-Version.
+target_compile_definitions(sim36core PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_link_libraries(sim36core PUBLIC ws2_32)
 endif()
@@ -232,13 +238,14 @@ add_executable(sim36_tests
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
+    tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/VtocTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36core doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36core sim36_snusnu_wire doctest::doctest)
 
 enable_testing()
 # Fixed-port tests run in private network namespaces where Linux allows it,

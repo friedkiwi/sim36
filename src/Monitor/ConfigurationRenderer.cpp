@@ -110,8 +110,8 @@ std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
     if (c.commLines.empty())
         line("  (no lines)");
     for (const configuration::CommLineConfig& l : c.commLines)
-        line(fmt::format("  line{:<18} {}  2609 CMN{:02d} EIA-232/V.24  backend {}", l.line, l.protocol, l.line,
-                         l.backend.empty() ? "(none)" : l.backend));
+        line(fmt::format("  {:<22} {}  2609 CMN{:02d} EIA-232/V.24  {}", l.id(), l.protocol, l.line,
+                         l.snusnu ? "snusnu " + l.snusnuUrl : std::string("nothing connected")));
     return w;
 }
 

@@ -593,7 +593,6 @@ void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
     for (const auto& l : c.commLines) {
         w.i32(l.line);
         w.string(l.protocol);
-        w.string(l.backend);
     }
     w.i32(static_cast<int32_t>(c.stations.size()));
     for (const auto& s : c.stations) {
@@ -651,7 +650,6 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
                             configuration::CommLineConfig::kLastLine, "communications line number");
         l.protocol = r.string();
         if (!configuration::CommLineConfig::isProtocol(l.protocol)) invalid("unknown communications line protocol");
-        l.backend = r.string();
         if (c.findCommLine(l.line) != nullptr) invalid("communications line defined twice");
         c.setCommLine(l);
     }

@@ -47,7 +47,7 @@ EOS
 out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 [ -n "$VERBOSE" ] && echo "$out"
 
-check "show devices lists line 1            " 'line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)'
+check "show devices lists line 1            " 'line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected'
 check "save config replays the line         " 'set line1 sdlc'
 check "power-on replaces the volume's lines  " 'its line records were replaced by the configured line(s) [1]'
 check "walk: line 1 record, bits filed      " '0820/0821/0822 |= 80 (unit bit), interface code EC -> 086F |= 80'

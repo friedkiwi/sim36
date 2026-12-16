@@ -546,7 +546,7 @@ void SimulatorSession::setCommLine(const Args& a)
     line.line = number;
     line.protocol = normal(a[2]);
     definition_.setCommLine(line);
-    fmt::print("line{} {} - 2609 CMN{:02d}, EIA-232/V.24, no backend; applies at next IPL\n", number, line.protocol,
+    fmt::print("line{} {} - 2609 CMN{:02d}, EIA-232/V.24, nothing connected; applies at next IPL\n", number, line.protocol,
                number);
 }
 

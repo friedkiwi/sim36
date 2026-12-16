@@ -34,6 +34,8 @@ public:
     // readable or when the socket is in error, so a caller always proceeds
     // to the call that reports the error.
     static bool waitReadable(SocketHandle s, int milliseconds);
+    // The same, for room to write.
+    static bool waitWritable(SocketHandle s, int milliseconds);
 
     // Accept one connection; `peer` receives "address:port".  kInvalidSocket
     // when the listener is closed or in error.

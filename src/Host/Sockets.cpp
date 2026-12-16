@@ -174,6 +174,27 @@ bool Sockets::waitReadable(SocketHandle s, int milliseconds)
     return n > 0;            // readable, hung up or in error: the caller's call reports which
 }
 
+bool Sockets::waitWritable(SocketHandle s, int milliseconds)
+{
+    if (s == kInvalidSocket) return false;
+#ifdef _WIN32
+    WSAPOLLFD p;
+    p.fd = native(s);
+    p.events = POLLWRNORM;
+    p.revents = 0;
+    int n = WSAPoll(&p, 1, milliseconds);
+#else
+    pollfd p;
+    p.fd = native(s);
+    p.events = POLLOUT;
+    p.revents = 0;
+    int n = ::poll(&p, 1, milliseconds);
+    if (n < 0 && errno == EINTR) return false;
+#endif
+    if (n < 0) return true;
+    return n > 0;
+}
+
 SocketHandle Sockets::accept(SocketHandle listener, std::string& peer)
 {
     sockaddr_in addr;
