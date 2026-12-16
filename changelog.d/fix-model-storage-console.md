@@ -8,4 +8,4 @@
 
 ### Changes
 
-- The snapshot format is now version 37. Snapshots from earlier versions cannot be restored.
+- The snapshot format is now version 35. Snapshots from earlier versions cannot be restored.
