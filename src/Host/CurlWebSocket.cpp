@@ -121,17 +121,20 @@ public:
             r.message = "curl_easy_init failed";
             return r;
         }
-        // TLS 1.2 to TLS 1.3; 1.3 wherever both ends offer it.  Schannel is
-        // given no named maximum (it then offers its highest, 1.3 on Windows
-        // 11 / Server 2022): it refuses every connection on Windows 10 when
-        // MAX_TLSv1_3 is named.  Passed as a long, as curl_easy_setopt reads
-        // it.
-#if defined(_WIN32)
+        // TLS 1.2 or later.  No maximum is named (CURL_SSLVERSION_MAX_NONE),
+        // which OpenSSL and Schannel treat as the highest they support: TLS
+        // 1.3 with OpenSSL 3 and with Schannel on Windows 11 / Server 2022.
+        // Naming MAX_TLSv1_3 would make Schannel refuse every connection on
+        // Windows 10.  Passed as a long, as curl_easy_setopt reads it.
+        //
+        // Static analysis (Sonar cpp:S4423) reports this line as a weak
+        // protocol whatever the form: this one, TLSv1_2 | MAX_DEFAULT, and
+        // an explicit TLSv1_2 | MAX_TLSv1_3 range were all flagged.  curl
+        // rejects anything below the floor set here (lib/setopt.c,
+        // vtls/openssl.c, vtls/schannel.c in curl 8.22), so the report is
+        // a false positive and is suppressed on this line only.
         const long tlsVersions = CURL_SSLVERSION_TLSv1_2;
-#else
-        const long tlsVersions = CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_TLSv1_3;
-#endif
-        curl_easy_setopt(handle_, CURLOPT_SSLVERSION, tlsVersions);
+        curl_easy_setopt(handle_, CURLOPT_SSLVERSION, tlsVersions);  // NOSONAR(cpp:S4423) TLS 1.2 floor; see above
         errorBuffer_[0] = 0;
         curl_easy_setopt(handle_, CURLOPT_ERRORBUFFER, errorBuffer_);
         curl_easy_setopt(handle_, CURLOPT_URL, request.url.c_str());
