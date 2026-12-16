@@ -9,6 +9,23 @@
 //
 // Flat only: a container format belongs in a conversion tool, not in a
 // device model, so the drive has exactly one thing to understand.
+//
+// Formatting.  The flat layout has one data-track format per volume, and
+// that is also all a System/36 diskette ever has: SSP's INIT formats the
+// label cylinder and then every data track alike, and the Advanced/36's own
+// driver turns the first data track's format command into ONE format of the
+// whole diskette (see VirtualDiskette::formatTrack).  So a format that
+// changes the data-sector size rewrites the whole image in the new layout
+// (DisketteBackend::reformat), and the image is never left holding tracks of
+// two data formats.  The one thing a format never changes is the size of the
+// label track's head-0 sectors: that is the medium (8-inch FM 128 or
+// 5 1/4-inch 256), not the format.
+//
+// An image that carries no VOL1 is mounted when its length is the length of
+// a known layout: an image of nothing but zero bytes is an UNFORMATTED
+// diskette, which mounts but whose every record is "not found" until it is
+// formatted, the way a new diskette behaves in a real drive; any other such
+// image is a formatted diskette whose label has not been written yet.
 #pragma once
 
 #include <cstdint>
@@ -50,6 +67,15 @@ public:
     // are 26 x 256.  Getting this wrong shifts every data cylinder by 3 328
     // bytes.
     static constexpr int kBackLabelTrackSectorBytes = 256;
+    // Every S/36 diskette has 77 cylinders: 0 the label cylinder, 1-74 the
+    // primary data cylinders, 75 and 76 the alternates (SA21-9243-4 8-2).
+    // The Advanced/36 driver's whole-diskette format names the same 77.
+    static constexpr int kCylinders = 77;
+    // What a freshly formatted data field holds.  Not decoded from the
+    // driver (the fill is the attachment's own); measured instead: it is the
+    // byte every never-written sector of the IBM-written media in the
+    // corpus repeats (S36_GAMES, and the 5727 program-product diskettes).
+    static constexpr uint8_t kFormatFill = 0xF6;
 
     int labelSectorBytes() const { return labelSectorBytes_; }
     int dataSectorBytes() const { return dataSectorBytes_; }
@@ -152,8 +178,29 @@ public:
 
     std::string toString() const;
 
-private:
+    // Data sectors per track for a data-sector size and side count: the
+    // two-sided 2D layouts are 26 x 256, 15 x 512 and 8 x 1024, the
+    // one-sided Diskette 1 layouts 26 x 128 and 8 x 512.  0 for any other
+    // pair.
+    static int sectorsPerTrackFor(int dataSectorBytes, int heads);
+
+    // The 77-cylinder layout of a medium whose label head-0 sectors are
+    // `labelSectorBytes` (128 on 8-inch, 256 on 5 1/4-inch), formatted with
+    // `dataSectorBytes` data sectors on `heads` sides.  False for a pair
+    // sectorsPerTrackFor does not know.
+    static bool forLayout(int labelSectorBytes, int dataSectorBytes, int heads, DisketteGeometry& g);
+
+    // The layout whose image is exactly `length` bytes, for an image with no
+    // VOL1 to read it from.  Every known layout has a different length, so
+    // the answer is unique or there is none.
+    static bool fromLength(long long length, DisketteGeometry& g);
+
+    // Every layout fromLength knows, for messages and tests.
+    static std::vector<DisketteGeometry> knownLayouts();
+
     DisketteGeometry() = default;
+
+private:
 
     int labelSectorBytes_ = 0;
     int dataSectorBytes_ = 0;
@@ -175,6 +222,18 @@ public:
     const std::string& path() const { return path_; }
     bool readOnly() const { return readOnly_; }
     const DisketteGeometry& geometry() const { return geometry_; }
+
+    // False for an unformatted diskette (an all-zero image with no VOL1):
+    // it has no sector IDs, so every read and write finds no record.  A
+    // format makes it true.
+    bool formatted() const { return formatted_; }
+
+    // Format the whole medium in `g`'s layout: every sector of every track
+    // becomes DisketteGeometry::kFormatFill and the image file is rewritten
+    // to exactly g.totalBytes(), shrinking it if the old layout was larger.
+    // The volume ID and owner are gone with the label.  False on a read-only
+    // medium or a host failure; `why` says which.
+    bool reformat(const DisketteGeometry& g, std::string& why);
 
     // Open an image, lock it (exclusive when writable, shared when
     // read-only; see host::HostFile::lock) and derive its geometry.  Returns null with a reason
@@ -223,6 +282,7 @@ public:
 private:
     DisketteBackend(const std::string& path, bool readOnly, std::FILE* f, const DisketteGeometry& g)
         : path_(path), readOnly_(readOnly), file_(f), geometry_(g) {}
+    bool reopen(std::string& why);
 
     std::string path_;
     bool readOnly_;
@@ -230,6 +290,7 @@ private:
     DisketteGeometry geometry_;
     bool locked_ = false;
     bool dirty_ = false;
+    bool formatted_ = true;
 };
 
 }  // namespace sim36::storage
