@@ -164,6 +164,59 @@ the machine cannot open (`ENABLE` then reports `SYS-1916 DLC open failure`).
 Fixed disks and diskettes are attached read-write when the mode is omitted.
 Use `ro` for media that must not be changed.
 
+### Blank media: `create`
+
+```
+create disk0 <image> <size> [--yes]                          # e.g. create disk0 work/ssp51.img 200M
+create diskette0 <image> 8|5.25|2D|1 [256|512|1024] [--yes]  # e.g. create diskette0 save.img 5.25
+```
+
+`create` writes a blank image and then attaches it exactly as `attach` would
+(read-write). It is an action, not configuration: `save config` writes the
+resulting `attach` line.
+
+**Disk sizes.** The fixed disk is a flat array of 256-byte sectors with no
+cylinder or head geometry; its size alone tells the guest how big the disk is.
+Give the size in megabytes with an `M` suffix (`200M` or `200m`), where M is
+1048576 bytes, or as an exact byte count. SSP needs a whole number of 10-sector
+(2560-byte) blocks (otherwise it stops with SYS-2848, "number of blocks on
+drive is not a multiple of 10"), so sizes in M must be a multiple of 5. The
+usual System/36 sizes are 20M, 30M, 60M and 200M. For 2 GB, write `2000M`. The
+largest size is 4095M, because low storage holds the disk end in 24 bits.
+`create disk0 x.img 200M` makes the same 209715200-byte, 819200-sector disk
+as `truncate -s 209715200 x.img`. Other suffixes (K, G, MB) are refused.
+
+**Diskette types.** A diskette image is mountable only if its label track
+(cylinder 0) has a VOL1 label. The drive cannot format a track, so the new
+diskette is written already initialized. It has the ERMAP and VOL1 labels
+(volume ID `IBMIRD`, the ID on IBM's pre-initialized diskettes), every
+data-set label slot deleted, and zeroed data tracks. SSP's `INIT ...,RENAME`
+or `INIT ...,DELETE` can then name it, and `SAVE` and `FROMLIBR` can write to
+it. `INIT ...,FORMAT|FORMAT2` cannot reformat it.
+
+| type   | media                       | label track      | data                          | bytes   |
+|--------|-----------------------------|------------------|-------------------------------|---------|
+| `8`    | 8-inch two-sided (5360/5362)| 26 x 128 B (FM)  | 77 cyl x 2 heads x 8 x 1024 B | 1255168 |
+| `5.25` | 5 1/4-inch (5363/5364)      | 26 x 256 B       | 77 cyl x 2 heads x 8 x 1024 B | 1258496 |
+| `2D`   | same as `8`                 |                  |                               |         |
+| `1`    | 8-inch Diskette 1           | 26 x 128 B       | 77 cyl x 1 head x 26 x 128 B  | 256256  |
+
+The optional sector size selects 256-byte data sectors (INIT FORMAT on a
+two-sided diskette), 512-byte sectors (the layout of IBM's distribution
+diskettes) or 1024-byte sectors (INIT FORMAT2, the default). The 8-inch and
+5 1/4-inch types differ only in cylinder 0 head 0, whose 26 label sectors are
+128 bytes on 8-inch media and 256 bytes on 5 1/4-inch media. The
+Advanced/36's SSP reads and writes both.
+
+**Confirmation.** If the image file already exists, or the slot already holds
+media, `create` names what it would overwrite, detach or eject, and asks
+`Continue? [y/N]` at the interactive prompt. In a command file or on piped
+input it never waits for an answer: it refuses and points at `--yes`, which
+confirms in advance. Without that confirmation an existing file is never
+truncated. A new file is created exclusively, and a replacement is written
+beside the old file and renamed over it. An image that another emulator has
+attached is not overwritten.
+
 `set machine ipl-source diskette` boots phase 1 from the `#IPLBOOT` data
 set of the attached diskette instead of the fixed disk.
 
