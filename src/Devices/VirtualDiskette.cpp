@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 #include <fmt/format.h>
 
@@ -167,15 +168,27 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         return true;
     }
 
-    // The latched media change: every medium operation answers 41 without
-    // touching the medium until a recalibrate clears it (SA21-9243-4 8-13).
-    if (mediaChanged_ && !isRecalibrate(iob, command, modifier)) {
-        trace_.diskIo("  the media has changed and the drive has not been recalibrated since - completion 41 without "
-                      "touching the medium, which is what NuRdDskt's gone gate does (ffffffffc1715610). A recalibrate "
-                      "clears it (SA21-9243-4 8-13)");
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
-        return true;
+    // A media change is reported by the next request that goes to the
+    // medium.  Before the guest has kept a stamp the request just goes
+    // ahead; with one kept the drive compares the stamp with record 3 of
+    // the diskette now in the drive.  See checkStamp.
+    const bool toMedium = command == DisketteIoBlock::kCommandReadData ||
+                          command == DisketteIoBlock::kCommandReadDataControlAm ||
+                          command == DisketteIoBlock::kCommandWriteData ||
+                          command == DisketteIoBlock::kCommandWriteDataControlAm ||
+                          command == DisketteIoBlock::kCommandWriteId;
+    if (mediaChanged_ && toMedium) {
+        mediaChanged_ = false;
+        if (stampState_ == StampState::Kept) {
+            stampState_ = StampState::Changed;
+        } else {
+            trace_.diskIo("  the diskette was changed; no stamp is kept, so the request goes ahead on the new one "
+                          "(NuRdDskt retries it: ffffffffc1716a78, ffffffffc1716f64)");
+        }
     }
+    if (stampState_ == StampState::Changed && command >= DisketteIoBlock::kCommandSeek &&
+        command <= DisketteIoBlock::kCommandWriteId && !checkStamp(iob))
+        return true;
 
     switch (command) {
         case DisketteIoBlock::kCommandSeek: return seek(iob, modifier);
@@ -201,12 +214,54 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
     }
 }
 
-// A seek whose sequential sector address is FFFF: the recalibrate, and the
-// one command that gets through a latched media change.
-bool VirtualDiskette::isRecalibrate(int iob, int command, int modifier)
+// THE MEDIA-CHANGE STAMP.  Every write of label record 3 (cylinder 0, head
+// 0, CHRNX) hands the driver four bytes: NuRdDskt::EatTheAction keeps the
+// first word of the buffer (ffffffffc1715d48..d64, r28+120) and, once the
+// write completes, holds it as the diskette's stamp (r28+0x148 = 3,
+// ...5d94..da4).  SSP rewrites record 3 at the start of every diskette job,
+// between a DE (or DA), which arms the state (...5dac, ...6344), and the
+// DF that ends the job and forgets it (...5e10).
+//
+// When the host reports the diskette changed while a stamp is held, the
+// completion handlers re-read record 3 (...16f08, ...16a1c): the same word
+// means the same diskette and the request is retried as if nothing
+// happened; another word completes the request 43 and marks the state
+// changed (+0x100).  From then on every request is first checked the same
+// way (...5b44..bec) and completes 43 until the original diskette is back,
+// when the state returns to 3 and the request runs.  Without a stamp the
+// change is retried with no check at all.
+//
+// Assumption: the driver also tests a device field (+0xC8 == 256) before
+// the per-request check; it is taken to hold.  DE, DF and DA are not
+// checked here, so the guest can always end the job.
+void VirtualDiskette::keepStamp(int bufferField)
 {
-    return command == DisketteIoBlock::kCommandSeek && (modifier & DisketteIoBlock::kModifierChrnx) == 0 &&
-           m_.readHalf(iob + DisketteIoBlock::kOffSequentialSector) == DisketteIoBlock::kSequentialRecalibrate;
+    uint8_t word[4] = {};
+    if (!m_.readGuest24Range(bufferField, word, 4)) return;
+    std::copy(std::begin(word), std::end(word), stamp_.begin());
+    stampState_ = StampState::Saving;
+    trace_.diskIo("  record 3 write: media-change stamp {:02X}{:02X}{:02X}{:02X} kept (ffffffffc1715d48)", word[0], word[1],
+                  word[2], word[3]);
+}
+
+bool VirtualDiskette::checkStamp(int iob)
+{
+    std::vector<uint8_t> rec;
+    if (!medium_->formatted() || !medium_->readRecord(0, 0, kStampRecord, rec) || rec.size() < 4) {
+        trace_.diskIo("  the diskette was changed and its record 3 cannot be read - completion 41");
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return false;
+    }
+    if (!std::equal(stamp_.begin(), stamp_.end(), rec.begin())) {
+        trace_.diskIo("  the diskette was changed: record 3 holds {:02X}{:02X}{:02X}{:02X}, not the kept stamp "
+                      "{:02X}{:02X}{:02X}{:02X} - completion 43 (ffffffffc1715bc0, ffffffffc1716f4c)",
+                      rec[0], rec[1], rec[2], rec[3], stamp_[0], stamp_[1], stamp_[2], stamp_[3]);
+        IoBlock::complete(m_, iob, DisketteIoBlock::kNotReady);
+        return false;
+    }
+    trace_.diskIo("  the diskette was changed but record 3 holds the kept stamp: the same diskette, request goes ahead");
+    stampState_ = StampState::Kept;
+    return true;
 }
 
 // Command D0, seek.  It moves the carriage and transfers nothing, and this
@@ -223,9 +278,8 @@ bool VirtualDiskette::seek(int iob, int modifier)
             // SA21-9243-4 8-13: FFFF in the sequential sector address IS the
             // recalibrate, the only way to clear a not-ready condition.  It
             // is the only seek phase 1 and the reload module ever issue.
-            mediaChanged_ = false;
             trace_.diskIo("  seek: sequential sector address FFFF is a RECALIBRATE (SA21-9243-4 8-13). No carriage to move "
-                          "on a flat image; media-change latch cleared");
+                          "on a flat image");
             IoBlock::complete(m_, iob, 0);
             return true;
         }
@@ -368,6 +422,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         declared = DisketteIoBlock::sectorBytesOf(n);
         trace_.diskIo("  CHRNX C={} H={} R={} N={} ({} B) X={} ({} record(s))", c, h, r, n, declared, x, records);
         if (pastLastIndex(iob, c, h, r, n, records)) return true;
+        if (writing && c == 0 && h == 0 && r == kStampRecord) keepStamp(bufferField);
     }
 
     if (declared == 0) {
@@ -482,6 +537,9 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     if (writing) {
         writesIssued_++;
         recordsWritten_ += records;
+        // A write that completes while the stamp is being saved makes it the
+        // one the drive compares against (ffffffffc1715d94..da4).
+        if (stampState_ == StampState::Saving) stampState_ = StampState::Kept;
         trace_.diskIo("  wrote {} record(s) of {} B from guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared,
                       addr, c, h, r, cc, hh, rr);
     } else {
@@ -792,6 +850,8 @@ bool VirtualDiskette::ejectCommand(int iob)
 // hardware without a magazine answers 40 or 43 is not established.
 bool VirtualDiskette::autoloader(int iob, int command)
 {
+    // DA arms the stamp as DE does (ffffffffc1716344).
+    if (command == DisketteIoBlock::kCommandOrientAutoloader) stampState_ = StampState::Armed;
     trace_.diskIo("  {} ({:02X}) is a 72MD autoloader command (SA21-9243-4 8-8); this drive has one slot and no picker, so "
                   "there is nothing to move. Completed 40; that answer on real hardware without a magazine is not certain",
                   DisketteIoBlock::commandName(command), command);
@@ -809,6 +869,8 @@ bool VirtualDiskette::acknowledgeVirtualCspOperation(int iob, int command)
     virtualCspOperations_++;
     // DF also clears the driver's format sequence (ffffffffc1715e08).
     if (command == DisketteIoBlock::kCommandControlStorageDf) formatState_ = FormatState::Idle;
+    // DE arms the stamp (ffffffffc1715dac) and DF forgets it (ffffffffc1715e10).
+    stampState_ = command == DisketteIoBlock::kCommandControlStorageDf ? StampState::Off : StampState::Armed;
     // Do not allow status left by an earlier physical-media operation to be
     // mistaken for the result of this successful no-op.
     for (int n = 0; n < 4; ++n) m_.writeByte(iob + DisketteIoBlock::kOffStatus0 + n, 0);

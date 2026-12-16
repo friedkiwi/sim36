@@ -9,6 +9,7 @@
 // pages 8-6..8-11.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -222,8 +223,9 @@ public:
     // acknowledged successfully.
     long long virtualCspOperations() const { return virtualCspOperations_; }
 
-    // Swapping media under a running machine is a CHANGE and latches; the
-    // power-on load into an empty drive is not.
+    // Swapping media under a running machine is a CHANGE, which the next
+    // request to the medium reports (see checkStamp); the power-on load into
+    // an empty drive is not.
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
     bool eject();
 
@@ -237,11 +239,12 @@ public:
     bool execute(int iob, uint8_t qByte);
 
 private:
-    bool isRecalibrate(int iob, int command, int modifier);
     bool seek(int iob, int modifier);
     bool transfer(int iob, int command, int modifier, int bufferField, bool writing);
     bool writeControlRecords(int iob, int modifier, int bufferField);
     bool formatTrack(int iob, int modifier);
+    void keepStamp(int bufferField);
+    bool checkStamp(int iob);
     bool pastLastIndex(int iob, int c, int h, int r, int n, int records);
     void writeBackChrnx(int iob, int c, int h, int r, int n, int records, int residual = 0xFF);
     bool select(int iob);
@@ -252,13 +255,15 @@ private:
     machine::MachineState& m_;
     monitor::Tracer& trace_;
     std::unique_ptr<storage::DisketteBackend> medium_;
-    // The attachment has seen its media change and has not been
-    // recalibrated since.  A media change is LATCHED, and while it is
-    // latched the answer is completion 41, permanent error, given without
-    // touching the medium.  What clears it is the recalibrate, on the
-    // manual's own authority: SA21-9243-4 8-13, "A recalibrate is the only
-    // way to clear a not ready condition."
+    // The medium was changed and no request has gone to it since.
     bool mediaChanged_ = false;
+    // NuRdDskt's media-change stamp (r28+0x148 and r28+120): Off after DF,
+    // Armed after DE or DA, Saving while a record 3 write is in flight,
+    // Kept once it completed, Changed when another diskette was found.
+    static constexpr int kStampRecord = 3;
+    enum class StampState { Off, Armed, Saving, Kept, Changed };
+    StampState stampState_ = StampState::Off;
+    std::array<uint8_t, 4> stamp_{};
     // Where a format sequence stands, NuRdDskt's own state (r28+0x138):
     // a format is the label cylinder's two tracks and then the first data
     // track, which formats the whole diskette; the tracks after it are

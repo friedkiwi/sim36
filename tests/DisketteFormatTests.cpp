@@ -365,3 +365,61 @@ TEST_CASE("diskette: cylinders 75 and 76 are never reached, and 1024-byte reques
     CHECK(img[static_cast<std::size_t>(g.recordOffset(74, 1, 8))] == 0x11);
     CHECK(img[static_cast<std::size_t>(g.recordOffset(74, 1, 7))] == 0x00);
 }
+
+TEST_CASE("diskette: the record 3 stamp tells a changed diskette from the same one put back")
+{
+    // Two labelled diskettes that differ only in label record 3.
+    ImageFile first(labelledImage());
+    ImageFile other(labelledImage());
+    Drive drive(first);
+    auto insert = [&](const ImageFile& image) {
+        drive.diskette.eject();
+        std::string why;
+        auto medium = DisketteBackend::open(image.path.string(), false, why);
+        REQUIRE_MESSAGE(medium != nullptr, why);
+        drive.diskette.insert(std::move(medium));
+    };
+    auto writeRecord3 = [&](uint8_t tag) {
+        for (int i = 0; i < 128; ++i) drive.state.writeByte(Drive::buffer + i, static_cast<uint8_t>(i < 4 ? tag + i : 0x40));
+        return drive.request(DisketteIoBlock::kCommandWriteData, 0x60, 0, 0, 3, 0, 0);
+    };
+    auto readVol1 = [&] { return drive.request(DisketteIoBlock::kCommandReadData, 0x60, 0, 0, 7, 0, 0); };
+
+    // Without a stamp a change goes unremarked: the request runs on the
+    // diskette now in the drive.
+    insert(other);
+    CHECK(readVol1() == 0x40);
+    insert(first);
+    CHECK(readVol1() == 0x40);
+
+    // SSP's job start: DE, then record 3.  The other diskette carries a
+    // different stamp.
+    CHECK(drive.request(DisketteIoBlock::kCommandControlStorageDe, 0x00, 0, 0, 0, 0, 0) == 0x40);
+    {
+        Drive writer(other);
+        for (int i = 0; i < 4; ++i) writer.state.writeByte(Drive::buffer + i, static_cast<uint8_t>(0x10 + i));
+        CHECK(writer.request(DisketteIoBlock::kCommandWriteData, 0x60, 0, 0, 3, 0, 0) == 0x40);
+    }
+    CHECK(writeRecord3(0xA0) == 0x40);
+
+    // The same diskette taken out and put back: no remark.
+    insert(first);
+    CHECK(readVol1() == 0x40);
+
+    // Another diskette: 43, and 43 again for every request (a seek too)
+    // until the first one is back; nothing is read meanwhile.
+    insert(other);
+    drive.state.writeByte(Drive::buffer, 0x77);
+    CHECK(readVol1() == 0x43);
+    CHECK(drive.state.readByte(Drive::buffer) == 0x77);
+    CHECK(drive.request(DisketteIoBlock::kCommandSeek, 0x64, 5, 0, 1, 0, 0) == 0x43);
+    CHECK(readVol1() == 0x43);
+    insert(first);
+    CHECK(readVol1() == 0x40);
+    CHECK(drive.state.readByte(Drive::buffer) == 0xE5);
+
+    // DF ends the job and forgets the stamp.
+    CHECK(drive.request(DisketteIoBlock::kCommandControlStorageDf, 0x40, 0, 0, 0, 0, 0) == 0x40);
+    insert(other);
+    CHECK(readVol1() == 0x40);
+}

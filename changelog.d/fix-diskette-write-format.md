@@ -3,6 +3,7 @@
 - After SSP wrote a data set to a diskette (`SAVE`, `FROMLIBR`), the next `TOLIBR`, `RESTORE` or `FROMLIBR` on that diskette stopped with `SYS-2038 Incorrect diskette vol label for this system`. SSP deletes the unused data-set labels with one write-control-record request (D6) whose count, 26, means "to the end of the track". The drive treated it as 27 records taken one after another from the buffer, so whatever followed the one deleted label in main storage was written over the rest of the label track, including the whole of head 1. The drive now writes that one label to every record from R to the end of the track and completes with 44, end of track, as the Advanced/36's diskette driver does.
 - A request for one of the alternate cylinders 75 and 76 now completes without doing anything, and a 1024-byte request that runs past the last record of cylinder 74 completes with 42, end of volume, as the Advanced/36's driver does.
 - `dsktwrite` now issues a plain write (D5) rather than a write-control-record request.
+- Changing diskettes with `diskette eject` and `diskette insert` while SSP is running no longer leaves the drive failing every request. Before, the next job on the new diskette got "permanent error" until something recalibrated the drive, which SSP's `INIT` never does, so it stopped. The drive now handles a change the way the Advanced/36's driver does. Between jobs the request just runs on the new diskette. Within a job, SSP has written a stamp to label record 3, and the drive compares it with record 3 of the diskette now in the drive. The same diskette put back carries on. A different one gets completion 43 until the right diskette is back or the job ends.
 
 ### Changes
 
@@ -12,5 +13,5 @@
 
 ### Testing
 
-- Unit tests cover the control-record write that caused SYS-2038, the format sequence for a blank diskette and for a change of sector size, one-sided formats, out-of-sequence format requests, the alternate cylinders and the end-of-volume test, and mounting unformatted images.
-- A new volume gate, `diskette_round_trip`, has SSP 7.5 format a zero-filled 8-inch image with `INIT ...,FORMAT2`, write a library member and a disk file to it, and read both back with `TOLIBR` and `RESTORE`. If `SIM36_DISKETTE` names an IBM-written diskette image, the gate repeats the round trip on a copy of it.
+- Unit tests cover the media-change stamp, the control-record write that caused SYS-2038, the format sequence for a blank diskette and for a change of sector size, one-sided formats, out-of-sequence format requests, the alternate cylinders and the end-of-volume test, and mounting unformatted images.
+- A new volume gate, `diskette_round_trip`, has SSP 7.5 format a zero-filled 8-inch image with `INIT ...,FORMAT2`, write a library member and a disk file to it, and read both back with `TOLIBR` and `RESTORE`. The gate also changes to a second blank diskette and formats it. If `SIM36_DISKETTE` names an IBM-written diskette image, the gate repeats the round trip on a copy of it.

@@ -169,6 +169,20 @@ def round_trip(floppy, volid, do_format):
         check("DELETE ends without a message", message is None, screen)
         message, screen = run("RESTORE EDITPROF")
         check("RESTORE ends without a message (no SYS-2038)", message is None, screen)
+        if do_format:
+            # The operator changes diskettes between jobs: SSP rewrites
+            # label record 3 for each job, so the next job just uses the
+            # diskette now in the drive.
+            second = os.path.join(os.path.dirname(floppy), "second.img")
+            with open(second, "wb") as f:
+                f.truncate(EIGHT_INCH_2D_1024)
+            command("diskette eject")
+            command("diskette insert %s" % sim36env.monitor_path(second))
+            idle(30)
+            message, screen = run("INIT SECOND,SIM36GT,FORMAT2")
+            check("INIT on a diskette changed between jobs ends without a message", message is None, screen)
+            head0, _ = labels(second)
+            check("the changed diskette got its own volume label", head0[6].startswith("VOL1SECOND"), head0[6])
         w2.type_at(22, 3, "LISTFILE EDITPROF")
         w2.press("Enter")
         idle(30)
