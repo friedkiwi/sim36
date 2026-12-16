@@ -374,6 +374,34 @@ TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and rest
     CHECK(read == written);
 }
 
+TEST_CASE("snapshot: the configured communications lines round-trip")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    sim36::configuration::CommLineConfig line;
+    line.line = 4;
+    line.backend = "loopback";
+    config.setCommLine(line);
+    line.line = 1;
+    line.backend.clear();
+    config.setCommLine(line);
+
+    MachineSnapshot::save(scratch.checkpoint.string(), config, nullptr, 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    REQUIRE(loaded.config.commLines.size() == 2);
+    CHECK(loaded.config.commLines[0].line == 1);
+    CHECK(loaded.config.commLines[0].protocol == "sdlc");
+    CHECK(loaded.config.commLines[0].backend.empty());
+    CHECK(loaded.config.commLines[1].line == 4);
+    CHECK(loaded.config.commLines[1].backend == "loopback");
+
+    // And a machine without lines stays without them.
+    auto plain = overlayConfig(scratch);
+    MachineSnapshot::save(scratch.checkpoint.string(), plain, nullptr, 0);
+    CHECK(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.empty());
+}
+
 TEST_CASE("snapshot: native timers, the register owner, the transient block and the clock round-trip")
 {
     using sim36::monitor::MachineSnapshot;
