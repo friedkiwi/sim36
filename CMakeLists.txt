@@ -274,12 +274,13 @@ if(Python3_Interpreter_FOUND)
         COST 1000
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
-    # docs/installing-ssp-5.1.md end to end: needs SIM36_SSP51_MEDIA, the
+    # docs/installing-ssp-5.1.md end to end, from a blank disk to the
+    # licensed programs and an RPG II program: needs SIM36_SSP51_MEDIA, the
     # directory the bitsavers S36-5.25.zip was extracted into.
     sim36_add_test(NAME ssp51_install BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/ssp51-install.sh)
     set_tests_properties(ssp51_install PROPERTIES
         SKIP_RETURN_CODE 77
-        TIMEOUT 600
+        TIMEOUT 1800
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
 endif()
