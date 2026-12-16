@@ -96,6 +96,7 @@ void pathCandidates(const std::string& prefix, std::vector<std::string>& out)
 struct Console::Impl {
     replxx::Replxx rx;
     Completer completer;
+    std::function<bool(const std::string&)> keepInHistory;
     std::filesystem::path historyFile;
 };
 
@@ -148,6 +149,12 @@ void Console::setCompleter(Completer completer)
         });
 }
 
+void Console::setHistoryFilter(std::function<bool(const std::string&)> keep)
+{
+    if (impl_ == nullptr) return;
+    impl_->keepInHistory = std::move(keep);
+}
+
 std::vector<std::string> Console::candidates(const std::string& input, const Completer& completer)
 {
     std::vector<std::string> preceding;
@@ -175,7 +182,8 @@ std::optional<std::string> Console::readLine(const std::string& prompt)
         const char* line = impl_->rx.input(prompt);
         if (line == nullptr) return std::nullopt;
         std::string result(line);
-        if (!result.empty()) impl_->rx.history_add(result);
+        if (!result.empty() && (!impl_->keepInHistory || impl_->keepInHistory(result)))
+            impl_->rx.history_add(result);
         return result;
     }
     std::fputs(prompt.c_str(), stdout);

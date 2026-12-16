@@ -292,11 +292,11 @@ TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 
     CHECK(configuration::CommLineConfig::isProtocol("SDLC"));
     CHECK_FALSE(configuration::CommLineConfig::isProtocol("bsc"));
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line1") == 1);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("LINE8") == 8);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line9") == 0);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line0") == 0);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line10") == 0);
+    CHECK(monitor::CommandRegistry::commLineNumber("line1") == 1);
+    CHECK(monitor::CommandRegistry::commLineNumber("LINE8") == 8);
+    CHECK(monitor::CommandRegistry::commLineNumber("line9") == 0);
+    CHECK(monitor::CommandRegistry::commLineNumber("line0") == 0);
+    CHECK(monitor::CommandRegistry::commLineNumber("line10") == 0);
 }
 
 TEST_CASE("comm line: show devices and save config carry the lines")

@@ -22,6 +22,9 @@
 #include "Host/HostFile.h"
 #include "Host/SnusnuLink.h"
 #include "Host/SnusnuProtocol.h"
+#include "Monitor/CommandRegistry.h"
+#include "Monitor/ConfigurationRenderer.h"
+#include "Monitor/SimulatorSession.h"
 
 using namespace sim36;
 using devices::CommLinkEvent;
@@ -912,6 +915,88 @@ TEST_CASE("snusnu link: refusals are permanent errors; a bad configuration is no
     REQUIRE(waitEvent(paused, CommLinkEventKind::PermanentError, &e));
     CHECK(e.detail.find("4001") != std::string::npos);
     paused.terminate();
+}
+
+TEST_CASE("snusnu: the router credential is never shown, saved, echoed or kept in history")
+{
+    configuration::EmulatorConfig c;
+    configuration::CommLineConfig& line = c.findOrCreateCommLine(1);
+    line.snusnu = true;
+    line.snusnuUrl = "wss://snusnu.example/router/v1/ws";
+    line.snusnuToken = std::make_shared<const configuration::Secret>(kToken);
+    line.snusnuPartner = "SNUSNU.PING";
+    const std::string human = monitor::ConfigurationRenderer::renderHuman(c, false);
+    const std::string replay = monitor::ConfigurationRenderer::renderReplay(c);
+    CHECK(human.find(kToken) == std::string::npos);
+    CHECK(replay.find(kToken) == std::string::npos);
+    CHECK(human.find("(entered, not shown)") != std::string::npos);
+    CHECK(replay.find("set line1 snusnu wss://snusnu.example/router/v1/ws") != std::string::npos);
+    CHECK(replay.find("not saved") != std::string::npos);
+
+    // A copy of the configuration shares the secret; nothing prints it.
+    configuration::EmulatorConfig copy = c;
+    CHECK(copy.commLines.at(0).describeToken() == "(entered, not shown)");
+
+    // A source reference is safe to show and save.
+    line.snusnuToken.reset();
+    line.snusnuTokenSource = "env:SNUSNU_TOKEN";
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 snusnu-token env:SNUSNU_TOKEN") !=
+          std::string::npos);
+
+    const std::string typed = std::string("set line1 snusnu-token ") + kToken;
+    CHECK(monitor::CommandRegistry::carriesSecret(typed));
+    CHECK(monitor::CommandRegistry::redactCommandLine(typed).find(kToken) == std::string::npos);
+    CHECK_FALSE(monitor::CommandRegistry::carriesSecret("set line1 snusnu-token env:SNUSNU_TOKEN"));
+    CHECK_FALSE(monitor::CommandRegistry::carriesSecret("set line1 snusnu-token file:/run/token"));
+    CHECK(monitor::CommandRegistry::redactCommandLine("set line1 snusnu-cp QAALICE.S36") ==
+          "set line1 snusnu-cp QAALICE.S36");
+
+    CHECK(host::redactSecret(std::string("a ") + kToken + " b " + kToken, kToken) == "a [redacted] b [redacted]");
+}
+
+TEST_CASE("snusnu: set line<n> configures a line and save config keeps the credential out")
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("sim36-snusnu-" + host::HostFile::randomHex(8));
+    std::filesystem::create_directories(dir);
+    monitor::SimulatorSession session;
+    CHECK_THROWS(session.execute("set line1 snusnu-token env:X"));   // no URL yet
+    CHECK_THROWS(session.execute("set line9 snusnu wss://snusnu.example/router/v1/ws"));
+    CHECK_THROWS(session.execute("set line1 snusnu ws://snusnu.example/router/v1/ws"));
+    CHECK(session.definition().commLines.empty());
+    session.execute("set line1 snusnu wss://snusnu.example/router/v1/ws");
+    session.execute(std::string("set line1 snusnu-token ") + kToken);
+    session.execute("set line1 snusnu-cp qaalice.s36");
+    session.execute("set line1 snusnu-partner SNUSNU.PING");
+    CHECK_THROWS(session.execute("set line1 snusnu-cp S36"));
+    CHECK_THROWS(session.execute("set line1 snusnu-ca-file " + (dir / "missing.pem").string()));
+    session.execute("set line2 snusnu ws://127.0.0.1:18081/router/v1/ws");
+    session.execute("set line2 snusnu-token env:SNUSNU_TOKEN");
+    const configuration::CommLineConfig* line = session.definition().findCommLine(1);
+    REQUIRE(line != nullptr);
+    CHECK(line->hasToken());
+    CHECK(line->snusnuLocalCp == "QAALICE.S36");
+
+    const std::filesystem::path saved = dir / "saved.sim";
+    session.execute("save config " + saved.string());
+    std::ifstream in(saved);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text.find(kToken) == std::string::npos);
+    CHECK(text.find("set line1 snusnu-cp QAALICE.S36") != std::string::npos);
+    CHECK(text.find("set line2 snusnu-token env:SNUSNU_TOKEN") != std::string::npos);
+
+    // The saved file replays into the same lines (less the typed token).
+    monitor::SimulatorSession replayed;
+    replayed.executeFile(saved.string(), false);
+    REQUIRE(replayed.definition().commLines.size() == 2);
+    CHECK_FALSE(replayed.definition().findCommLine(1)->hasToken());
+    CHECK(replayed.definition().findCommLine(2)->snusnuTokenSource == "env:SNUSNU_TOKEN");
+
+    // Detaching the link keeps the line, with nothing connected.
+    session.execute("set line2 snusnu off");
+    REQUIRE(session.definition().findCommLine(2) != nullptr);
+    CHECK_FALSE(session.definition().findCommLine(2)->snusnu);
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("snusnu: credentials come from the environment or a file")

@@ -109,9 +109,18 @@ std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
     line("communications:");
     if (c.commLines.empty())
         line("  (no lines)");
-    for (const configuration::CommLineConfig& l : c.commLines)
+    for (const configuration::CommLineConfig& l : c.commLines) {
         line(fmt::format("  {:<22} {}  2609 CMN{:02d} EIA-232/V.24  {}", l.id(), l.protocol, l.line,
                          l.snusnu ? "snusnu " + l.snusnuUrl : std::string("nothing connected")));
+        if (!l.snusnu) continue;
+        line(fmt::format("    credential           {}", l.describeToken()));
+        line(fmt::format("    CA file              {}",
+                         l.snusnuCaFile.empty() ? "(platform trust store)" : l.snusnuCaFile));
+        line(fmt::format("    local CP             {}",
+                         l.snusnuLocalCp.empty() ? "(from the guest's XID3)" : l.snusnuLocalCp));
+        line(fmt::format("    partner              {}",
+                         l.snusnuPartner.empty() ? "(none: answer only)" : l.snusnuPartner));
+    }
     return w;
 }
 
@@ -218,6 +227,21 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
         if (s.listenPort != 0)
             line(fmt::format("set station {} listen {}", s.id(),
                              quoteArgument(s.listenHost + ":" + std::to_string(s.listenPort))));
+    }
+
+    // Communications lines.  A credential source (env:/file:) is a reference
+    // and is saved; a credential typed at the prompt never is.
+    for (const configuration::CommLineConfig& l : c.commLines) {
+        if (!l.snusnu) continue;
+        line(fmt::format("set {} snusnu {}", l.id(), quoteArgument(l.snusnuUrl)));
+        if (!l.snusnuTokenSource.empty())
+            line(fmt::format("set {} snusnu-token {}", l.id(), quoteArgument(l.snusnuTokenSource)));
+        else if (l.snusnuToken && !l.snusnuToken->empty())
+            line(fmt::format("# {}: the router credential was typed at the prompt and is not saved", l.id()));
+        if (!l.snusnuCaFile.empty())
+            line(fmt::format("set {} snusnu-ca-file {}", l.id(), quoteArgument(absolutePath(l.snusnuCaFile))));
+        if (!l.snusnuLocalCp.empty()) line(fmt::format("set {} snusnu-cp {}", l.id(), l.snusnuLocalCp));
+        if (!l.snusnuPartner.empty()) line(fmt::format("set {} snusnu-partner {}", l.id(), l.snusnuPartner));
     }
     return w;
 }
