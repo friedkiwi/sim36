@@ -9,6 +9,7 @@
 // pages 8-6..8-11.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -40,6 +41,15 @@ public:
     // NuDsktIoAction::nurdback stores.  The rest are a best fit of the field
     // shapes onto the System/34 layout.
     static constexpr int kOffFlags = 0x07;
+    // Bit 6 of iob+07 (mask 0x02): on a write-control-record request (D6)
+    // to the label cylinder, write the one record in the buffer to every
+    // sector from R to the end of the track.  NuRdDskt::EatTheAction reads
+    // the byte (ffffffffc1715c54, copied from iob+07 by nurdsetup) and,
+    // with this bit set and C = 0, sets its per-call record count to one
+    // and loops over the rest of the track with the same buffer
+    // (ffffffffc1715c60..ffffffffc1715d2c).  SSP sets it when it deletes the
+    // unused data-set labels: one 'D' record, R to the end of the track.
+    static constexpr int kFlagRepeatToEndOfTrack = 0x02;
     static constexpr int kOffCommand = 0x0A;
     static constexpr int kOffCommandModifier = 0x0B;
     static constexpr int kOffDataBuffer = 0x0D;   // 3 bytes, rightmost at 0x0F
@@ -94,6 +104,13 @@ public:
     static constexpr int kOffRecord = 0x26;
     static constexpr int kOffRecordLength = 0x27;
     static constexpr int kOffRecordCount = 0x28;
+    // X = 26 (hex 1A) on a write-control-record request means "to the end
+    // of the track", and the driver posts completion 44, end of track, for
+    // it (ffffffffc1715c74).
+    static constexpr int kRecordCountToEndOfTrack = 26;
+    // The record field of a format (D7) request: SSP's INIT puts B7 there
+    // and the driver never reads it.
+    static constexpr int kLabelTrackRecords = 26;
 
     // Command codes: the System/34 set (SA21-9243-4 8-8) plus D0.  IPL phase
     // 1 issues DB, DA, D8, D0 and D2 in that order, which is abort
@@ -146,6 +163,18 @@ public:
     static constexpr int kEndOfTrack = 4;
     static constexpr int kUnsupportedControlRecord = 9;
 
+    // The last linear record index a request on 1024-byte media may end
+    // past: NuRdDskt::EatTheAction (ffffffffc1715ab0..ffffffffc1715ad8)
+    // forms the index after the request's last record, and when it exceeds
+    // 1184 with 1024-byte records and no format in progress the request
+    // completes 42, end of volume, without touching the medium.  1184 is the
+    // last record of cylinder 74 head 1, so the alternate cylinders 75 and
+    // 76 are out of reach on 1024-byte media.
+    static constexpr int kLastIndex1024 = 1184;
+    // The driver's alternate cylinders, which a CHRNX request never reaches
+    // (see VirtualDiskette::pastLastIndex).
+    static constexpr int kFirstAlternateCylinder = 75;
+
     // What a successful CHRNX request (D0..D7) leaves in the IOB, computed
     // the way NuRdDskt::EatTheAction does it: the request's first record
     // becomes a linear index (cylinder 0 is 26 records per side whatever N
@@ -160,6 +189,8 @@ public:
         int nextSequential = 0;
     };
     static ChrnxCompletion chrnxCompletion(int c, int h, int r, int n, int records, int sides);
+    // The linear index of a CHRNX address, as chrnxCompletion forms it.
+    static int chrnxIndex(int c, int h, int r, int n, int sides);
 
     // Record length code N -> bytes, or 0 if N is not one.
     static int sectorBytesOf(int n);
@@ -183,6 +214,7 @@ public:
     long long readsIssued() const { return readsIssued_; }
     long long recordsRead() const { return recordsRead_; }
     long long writesIssued() const { return writesIssued_; }
+    long long formatsIssued() const { return formatsIssued_; }
     long long recordsWritten() const { return recordsWritten_; }
     // The most recent transfer, so the monitor can show what a read produced.
     const std::vector<uint8_t>& lastRead() const { return lastRead_; }
@@ -191,8 +223,9 @@ public:
     // acknowledged successfully.
     long long virtualCspOperations() const { return virtualCspOperations_; }
 
-    // Swapping media under a running machine is a CHANGE and latches; the
-    // power-on load into an empty drive is not.
+    // Swapping media under a running machine is a CHANGE, which the next
+    // request to the medium reports (see checkStamp); the power-on load into
+    // an empty drive is not.
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
     bool eject();
 
@@ -206,10 +239,14 @@ public:
     bool execute(int iob, uint8_t qByte);
 
 private:
-    bool isRecalibrate(int iob, int command, int modifier);
     bool seek(int iob, int modifier);
     bool transfer(int iob, int command, int modifier, int bufferField, bool writing);
-    void writeBackChrnx(int iob, int c, int h, int r, int n, int records);
+    bool writeControlRecords(int iob, int modifier, int bufferField);
+    bool formatTrack(int iob, int modifier);
+    void keepStamp(int bufferField);
+    bool checkStamp(int iob);
+    bool pastLastIndex(int iob, int c, int h, int r, int n, int records);
+    void writeBackChrnx(int iob, int c, int h, int r, int n, int records, int residual = 0xFF);
     bool select(int iob);
     bool ejectCommand(int iob);
     bool autoloader(int iob, int command);
@@ -218,15 +255,24 @@ private:
     machine::MachineState& m_;
     monitor::Tracer& trace_;
     std::unique_ptr<storage::DisketteBackend> medium_;
-    // The attachment has seen its media change and has not been
-    // recalibrated since.  A media change is LATCHED, and while it is
-    // latched the answer is completion 41, permanent error, given without
-    // touching the medium.  What clears it is the recalibrate, on the
-    // manual's own authority: SA21-9243-4 8-13, "A recalibrate is the only
-    // way to clear a not ready condition."
+    // The medium was changed and no request has gone to it since.
     bool mediaChanged_ = false;
+    // NuRdDskt's media-change stamp (r28+0x148 and r28+120): Off after DF,
+    // Armed after DE or DA, Saving while a record 3 write is in flight,
+    // Kept once it completed, Changed when another diskette was found.
+    static constexpr int kStampRecord = 3;
+    enum class StampState { Off, Armed, Saving, Kept, Changed };
+    StampState stampState_ = StampState::Off;
+    std::array<uint8_t, 4> stamp_{};
+    // Where a format sequence stands, NuRdDskt's own state (r28+0x138):
+    // a format is the label cylinder's two tracks and then the first data
+    // track, which formats the whole diskette; the tracks after it are
+    // checked and counted until the last primary track ends the sequence.
+    enum class FormatState { Idle, LabelHead0, LabelHead1, Formatted };
+    FormatState formatState_ = FormatState::Idle;
     long long readsIssued_ = 0, recordsRead_ = 0, writesIssued_ = 0, recordsWritten_ = 0;
     long long virtualCspOperations_ = 0;
+    long long formatsIssued_ = 0;
     std::vector<uint8_t> lastRead_;
     bool hasLastRead_ = false;
 };

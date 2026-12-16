@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 
 #include <fmt/format.h>
 
@@ -133,19 +135,17 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
             return false;
     }
 
-    int spt;
-    switch (dataSectorBytes) {
-        case 1024: spt = 8; break;
-        case 512: spt = 15; break;
-        default: spt = 26; break;   // 256 and 128 alike
-    }
-
     // Sidedness is NOT arithmetic.  A 256 256-byte Diskette 1 divides evenly
     // under both the one-sided and the two-sided parse (76 and 37 cylinders
     // respectively), so the length cannot break the tie.  What breaks it is
     // the format: a volume declaring 128-byte data sectors IS the 3740
-    // "Diskette 1", which is single-sided FM by definition.
+    // "Diskette 1", which is single-sided FM by definition.  512-byte data
+    // sectors are the one size both media carry (2D 15 x 512 two-sided,
+    // Diskette 1 8 x 512 one-sided, the layout INIT FORMAT2 gives a Diskette
+    // 1); the two-sided reading comes first and the one-sided one is taken
+    // only when the length fits it and not the other.
     int heads = dataSectorBytes == 128 ? 1 : 2;
+    int spt = sectorsPerTrackFor(dataSectorBytes, heads);
 
     DisketteGeometry probeGeometry;
     probeGeometry.labelSectorBytes_ = labelSectorBytes;
@@ -155,6 +155,20 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
     probeGeometry.cylinders_ = 1;
     probeGeometry.volumeId_ = ebcdic(labelTrack, at + 4, 6);
     probeGeometry.ownerId_ = ebcdic(labelTrack, at + 37, 14);
+
+    auto fits = [length](const DisketteGeometry& candidate) {
+        long long rest = length - candidate.cylinderZeroBytes();
+        long long perCylinder = static_cast<long long>(candidate.heads_) * candidate.dataTrackBytes();
+        return rest >= 0 && rest % perCylinder == 0;
+    };
+    if (dataSectorBytes == 512 && !fits(probeGeometry)) {
+        DisketteGeometry oneSided = probeGeometry;
+        oneSided.heads_ = 1;
+        oneSided.dataSectorsPerTrack_ = sectorsPerTrackFor(512, 1);
+        if (fits(oneSided)) probeGeometry = oneSided;
+    }
+    heads = probeGeometry.heads_;
+    spt = probeGeometry.dataSectorsPerTrack_;
 
     long long rest = length - probeGeometry.cylinderZeroBytes();
     long long perCylinder = static_cast<long long>(heads) * probeGeometry.dataTrackBytes();
@@ -172,6 +186,65 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
     g = probeGeometry;
     reason.clear();
     return true;
+}
+
+int DisketteGeometry::sectorsPerTrackFor(int dataSectorBytes, int heads)
+{
+    if (heads == 2) {
+        switch (dataSectorBytes) {
+            case 1024: return 8;
+            case 512: return 15;
+            case 256: return 26;
+            default: return 0;
+        }
+    }
+    if (heads == 1) {
+        switch (dataSectorBytes) {
+            case 512: return 8;
+            case 128: return 26;
+            default: return 0;
+        }
+    }
+    return 0;
+}
+
+bool DisketteGeometry::forLayout(int labelSectorBytes, int dataSectorBytes, int heads, DisketteGeometry& g)
+{
+    int spt = sectorsPerTrackFor(dataSectorBytes, heads);
+    if (spt == 0 || (labelSectorBytes != 128 && labelSectorBytes != 256)) return false;
+    DisketteGeometry out;
+    out.labelSectorBytes_ = labelSectorBytes;
+    out.dataSectorBytes_ = dataSectorBytes;
+    out.dataSectorsPerTrack_ = spt;
+    out.heads_ = heads;
+    out.cylinders_ = kCylinders;
+    g = out;
+    return true;
+}
+
+std::vector<DisketteGeometry> DisketteGeometry::knownLayouts()
+{
+    std::vector<DisketteGeometry> out;
+    for (int label : {128, 256}) {
+        for (int heads : {2, 1}) {
+            for (int bytes : {1024, 512, 256, 128}) {
+                DisketteGeometry g;
+                if (forLayout(label, bytes, heads, g)) out.push_back(g);
+            }
+        }
+    }
+    return out;
+}
+
+bool DisketteGeometry::fromLength(long long length, DisketteGeometry& g)
+{
+    for (const DisketteGeometry& candidate : knownLayouts()) {
+        if (candidate.totalBytes() == length) {
+            g = candidate;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string DisketteGeometry::toString() const
@@ -237,14 +310,38 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
     head.resize(got);
 
     DisketteGeometry g;
+    bool formatted = true;
     if (!DisketteGeometry::tryProbe(head, length, g, reason)) {
-        if (lock == HostFile::LockResult::Locked) HostFile::unlock(f);
-        std::fclose(f);
-        return nullptr;
+        // No VOL1.  A known layout's length still identifies the medium: all
+        // zero is a diskette that was never formatted, anything else one
+        // whose label has not been written yet.  Any other length is not
+        // System/36 media, and the probe's reason says why.
+        bool known = DisketteGeometry::fromLength(length, g);
+        if (known) {
+            formatted = false;
+            std::vector<uint8_t> chunk(64 * 1024);
+            std::rewind(f);
+            for (;;) {
+                std::size_t n = std::fread(chunk.data(), 1, chunk.size(), f);
+                if (n == 0) break;
+                if (std::any_of(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(n),
+                                [](uint8_t b) { return b != 0; })) {
+                    formatted = true;
+                    break;
+                }
+            }
+            std::rewind(f);
+        }
+        if (!known) {
+            if (lock == HostFile::LockResult::Locked) HostFile::unlock(f);
+            std::fclose(f);
+            return nullptr;
+        }
     }
     reason.clear();
     std::unique_ptr<DisketteBackend> medium(new DisketteBackend(path, readOnly, f, g));
     medium->locked_ = lock == HostFile::LockResult::Locked;
+    medium->formatted_ = formatted;
     return medium;
 }
 
@@ -279,6 +376,7 @@ bool DisketteBackend::findDataSet(const std::string& name, DataSet& out)
 
 bool DisketteBackend::readRecord(int cylinder, int head, int record, std::vector<uint8_t>& out)
 {
+    if (!formatted_) return false;
     int size = geometry_.trackSectorBytes(cylinder, head);
     out.assign(static_cast<std::size_t>(size), 0);
     if (std::fseek(file_, static_cast<long>(geometry_.recordOffset(cylinder, head, record)), SEEK_SET) != 0) return false;
@@ -295,6 +393,10 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
 {
     if (readOnly_) {
         why = "the diskette is read-only";
+        return false;
+    }
+    if (!formatted_) {
+        why = "the diskette is not formatted: no sector has an ID to find";
         return false;
     }
     int size = geometry_.trackSectorBytes(cylinder, head);
@@ -323,6 +425,70 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
         why = std::strerror(errno);
         return false;
     }
+    why.clear();
+    return true;
+}
+
+bool DisketteBackend::reopen(std::string& why)
+{
+    file_ = std::fopen(path_.c_str(), "r+b");
+    if (file_ == nullptr) {
+        why = fmt::format("cannot reopen the image: {}", std::strerror(errno));
+        return false;
+    }
+    std::string lockWhy;
+    locked_ = HostFile::lock(file_, true, lockWhy) == HostFile::LockResult::Locked;
+    return true;
+}
+
+bool DisketteBackend::reformat(const DisketteGeometry& g, std::string& why)
+{
+    if (readOnly_) {
+        why = "the diskette is read-only";
+        return false;
+    }
+    const long long total = g.totalBytes();
+    const long long before = HostFile::length(file_);
+    std::vector<uint8_t> fill(static_cast<std::size_t>(g.cylinderZeroBytes()), DisketteGeometry::kFormatFill);
+    if (!HostFile::seek(file_, 0)) {
+        why = std::strerror(errno);
+        return false;
+    }
+    for (long long done = 0; done < total;) {
+        std::size_t n = static_cast<std::size_t>(std::min<long long>(static_cast<long long>(fill.size()), total - done));
+        if (std::fwrite(fill.data(), 1, n, file_) != n) {
+            why = std::strerror(errno);
+            return false;
+        }
+        done += static_cast<long long>(n);
+    }
+    if (std::fflush(file_) != 0) {
+        why = std::strerror(errno);
+        return false;
+    }
+    dirty_ = true;
+    if (before > total) {
+        // A smaller layout: the bytes past its end would make the image
+        // unreadable on the next mount, so the file is cut to the new
+        // length.  The image is closed for the resize (a host may refuse to
+        // shorten a file another handle holds) and reopened and relocked.
+        if (!sync()) {
+            why = "cannot flush the image before shortening it";
+            return false;
+        }
+        if (locked_) HostFile::unlock(file_);
+        std::fclose(file_);
+        file_ = nullptr;
+        std::error_code ec;
+        std::filesystem::resize_file(path_, static_cast<std::uintmax_t>(total), ec);
+        if (!reopen(why)) return false;
+        if (ec) {
+            why = fmt::format("cannot shorten the image to {} bytes: {}", total, ec.message());
+            return false;
+        }
+    }
+    geometry_ = g;
+    formatted_ = true;
     why.clear();
     return true;
 }

@@ -146,7 +146,10 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     }
     const auto& g = drive.medium()->geometry();
     fmt::print("diskette drive: {}{}\n", drive.medium()->path(), drive.medium()->readOnly() ? " (read-only)" : "");
-    fmt::print("  volume      {}   owner {}\n", g.volumeId(), g.ownerId());
+    if (!drive.medium()->formatted())
+        fmt::print("  volume      UNFORMATTED (every record reads 'not found' until SSP's INIT ...,FORMAT formats it)\n");
+    else
+        fmt::print("  volume      {}   owner {}\n", g.volumeId(), g.ownerId());
     fmt::print("  media       {}-inch (label track {} x {} B)\n", g.isEightInch() ? "8" : "5.25",
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
@@ -226,7 +229,7 @@ void MonitorCli::disketteWrite(const std::vector<std::string>& a)
 
     constexpr int iob = 0x0600;
     for (int i = 0; i <= DisketteIoBlock::kOffRecordCount; i++) st.writeByte(iob + i, 0);
-    st.writeByte(iob + DisketteIoBlock::kOffCommand, DisketteIoBlock::kCommandWriteDataControlAm);
+    st.writeByte(iob + DisketteIoBlock::kOffCommand, DisketteIoBlock::kCommandWriteData);
     st.writeByte(iob + DisketteIoBlock::kOffCommandModifier,
                  static_cast<uint8_t>(DisketteIoBlock::kModifierChrnx | DisketteIoBlock::kModifierReturnOnNotReady | n));
     st.writeAddr24(iob + DisketteIoBlock::kOffDataBuffer, kDiskReadBuffer);
