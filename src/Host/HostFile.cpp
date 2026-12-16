@@ -155,9 +155,10 @@ int HostFile::createPrivate(const std::string& path)
 #ifdef _WIN32
     int fd = -1;
     const std::wstring wide = std::filesystem::path(path).wstring();
-    const errno_t error = _wsopen_s(&fd, wide.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYNO,
-                                    _S_IREAD | _S_IWRITE);
-    if (error != 0) return error;
+    if (const errno_t error = _wsopen_s(&fd, wide.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYNO,
+                                       _S_IREAD | _S_IWRITE);
+        error != 0)
+        return error;
     _close(fd);
     return 0;
 #else
