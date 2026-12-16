@@ -176,7 +176,7 @@ SnusnuLink::SnusnuLink(SnusnuLinkSettings settings) : settings_(std::move(settin
 SnusnuLink::~SnusnuLink()
 {
     try {
-        terminate();
+        SnusnuLink::terminate();   // this class's own, never an override's
     } catch (...) {
         // Joining the network thread failed; nothing more can be done here.
     }
