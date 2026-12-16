@@ -110,6 +110,11 @@ private:
     int multiplexDisplayStations() const;
     void removeStation(const Args& a);
     void media(const Args& a);
+    void createMedia(const Args& a);
+    // Ask the operator a yes/no question at the interactive prompt.  False
+    // when the answer is not yes.  `refusal` is the error raised instead when
+    // input is a command file or a pipe, which must never be read as an answer.
+    bool confirm(const std::string& question, const std::string& refusal) const;
     static void reportVolume(const std::string& path);
     static std::string mediaName(const std::string& path);
     static std::string fileSize(const std::string& path);

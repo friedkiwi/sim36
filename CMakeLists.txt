@@ -160,6 +160,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/TaskBlock.cpp
     src/Processors/ControlStorage/TransientArea.cpp
     src/Storage/DiskBackend.cpp
+    src/Storage/BlankMedia.cpp
     src/Storage/DisketteBackend.cpp
     src/Storage/FolderTapeBackend.cpp
     src/Storage/SimhTapeBackend.cpp
@@ -200,6 +201,7 @@ add_executable(sim36_tests
     tests/DeviceSetTests.cpp
     tests/DisketteFormatTests.cpp
     tests/EbcdicTests.cpp
+    tests/BlankMediaTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
     tests/MachineStateTests.cpp
@@ -250,7 +252,12 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tape_folder.py)
     add_test(NAME imd2flat_tool
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_imd2flat.py)
-    list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool)
+    # The create command through the executable: sizes, attach, save config
+    # and the confirmation on a command file, a pipe and a terminal.
+    sim36_add_test(NAME create_media BINDS_PORTS
+                   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/create-media.py)
+    set_tests_properties(create_media PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool create_media)
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
@@ -280,7 +287,7 @@ set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient
     station_power_cycle machine_lifecycle multi_session_signon ipl_main_session ipl_unattended_main_session
     ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer history_regression
     catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression compress_condense_regression
-    diskette_round_trip)
+    diskette_round_trip create_media_volume)
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
 else()
@@ -297,7 +304,7 @@ if(Python3_Interpreter_FOUND)
         station_multiplex station_power_cycle machine_lifecycle multi_session_signon ipl_main_session
         ipl_unattended_main_session ipl_printer_rebuild list_all_regression history_regression
         catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression
-        compress_condense_regression diskette_round_trip)
+        compress_condense_regression diskette_round_trip create_media_volume)
 endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})
