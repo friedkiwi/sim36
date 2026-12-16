@@ -70,7 +70,10 @@ public:
     // sector 5) ends exactly at the last sector of #IPLBOOT's extent.
     static constexpr int kOffSequentialSectorCount = 0x11;
     static constexpr int kOffAutoloaderSlot = 0x14;   // phase 1 writes it before D8
-    static constexpr int kOffTaskBlock = 0x15;        // 3 bytes
+    // 3 bytes.  nurdsetup copies them for every request (+176,
+    // ffffffffc186f300); SVC 45 is the one that reads them: the chain field,
+    // the real address of the disk IOB (SA21-9436 3-138 note 2).
+    static constexpr int kOffChain = 0x15;
     // The sides of the medium, as the caller declares them: 00 two-sided,
     // 80 one-sided.  NuRdDskt reads it (ffffffffc1715920, ffffffffc1716374)
     // to choose the sectors-per-cylinder arithmetic of a CHRNX address and
@@ -238,7 +241,20 @@ public:
     // completion code has been posted either way.
     bool execute(int iob, uint8_t qByte);
 
+    // The diskette leg of SVC 45 (NuDsktIoAction::compressSvc,
+    // ffffffffc186ebc0): the same driver on the same IOB, with the command
+    // given here instead of iob+0A and, when `data` is not null, a host
+    // buffer of `capacity` bytes instead of the guest buffer at iob+0D.  The
+    // completion fields go to the IOB as for SVC 41, but nothing is posted:
+    // the completion code comes back in `code` (0 for success) for the
+    // caller to post when its whole request is done.  False when the request
+    // was refused.
+    bool executeForCompression(int iob, int command, uint8_t* data, int capacity, int& code);
+
 private:
+    // Complete a request: posted through the IOB's event control mask, or,
+    // for the SVC 45 leg, held for the caller.
+    void post(int iob, int code);
     bool seek(int iob, int modifier);
     bool transfer(int iob, int command, int modifier, int bufferField, bool writing);
     bool writeControlRecords(int iob, int modifier, int bufferField);
@@ -276,6 +292,14 @@ private:
     long long formatsIssued_ = 0;
     std::vector<uint8_t> lastRead_;
     bool hasLastRead_ = false;
+    // The SVC 45 leg in progress, if any.
+    struct HostRequest {
+        int command = 0;
+        uint8_t* data = nullptr;
+        int capacity = 0;
+        int code = 0;
+    };
+    HostRequest* host_ = nullptr;
 };
 
 }  // namespace sim36::devices

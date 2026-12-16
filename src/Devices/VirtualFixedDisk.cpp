@@ -29,6 +29,24 @@ std::string IoBlock::dump(machine::MachineState& m, int iob)
     return s;
 }
 
+void VirtualFixedDisk::finish(int iob, int code)
+{
+    if (host_ != nullptr) host_->status = 0x40 | (code & 0x0F);
+    else IoBlock::complete(m_, iob, code);
+}
+
+bool VirtualFixedDisk::executeForCompression(int iob, uint8_t* data, int capacity, int& status)
+{
+    HostRequest request;
+    request.data = data;
+    request.capacity = capacity;
+    host_ = &request;
+    const bool accepted = execute(iob, 0);
+    host_ = nullptr;
+    status = request.status;
+    return accepted;
+}
+
 bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
 {
     // THE COMMAND IS THE HIGH BYTE, +0x0A; +0x0B is a modifier.
@@ -45,8 +63,12 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     // nothing.
     m_.writeAddr24(iob + IoBlock::kOffDiskSectorWork, m_.readAddr24(iob + IoBlock::kOffDiskSector));
 
-    trace_.diskIo("SVC 40 iob={:06X} cmd={:02X}/{:02X} sector={} count-1={} buffer={:06X} bypass-cache={}",
-                  iob, command, modifier, sector, count, bufferField, bypassCache ? "True" : "False");
+    if (host_ == nullptr)
+        trace_.diskIo("SVC 40 iob={:06X} cmd={:02X}/{:02X} sector={} count-1={} buffer={:06X} bypass-cache={}",
+                      iob, command, modifier, sector, count, bufferField, bypassCache ? "True" : "False");
+    else
+        trace_.diskIo("  SVC 45 disk leg iob={:06X} cmd={:02X}/{:02X} sector={} count-1={} buffer=the assist's own",
+                      iob, command, modifier, sector, count);
 
     if (command == kCommandCompleteDefault || command == kCommandComplete ||
         command == kCommandCompleteAlt) {
@@ -56,7 +78,7 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
         // common return unchanged, just like the explicit A0/A4 early arm.
         // Keep this deliberately limited to the observed 00 default form.
         trace_.diskIo("  command {:02X} completes immediately, no transfer", command);
-        IoBlock::complete(m_, iob, 0);
+        finish(iob, 0);
         return true;
     }
 
@@ -68,19 +90,19 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
         trace_.diskIo("  read with 1-based disk sector 0 - an already-resident work-space "
                       "page (single-level store): completes with no transfer, buffer "
                       "left intact.");
-        IoBlock::complete(m_, iob, 0);
+        finish(iob, 0);
         return true;
     }
 
     if (command != kCommandRead && command != kCommandWrite && command != kCommandScan) {
         trace_.diskIo("  command {:02X} (unknown) is not implemented.", command);
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
 
     if (sector < 0 || sector >= volume_.sectorCount()) {
         trace_.diskIo("  sector {} outside the volume ({})", sector, volume_.sectorCount());
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
 
@@ -88,7 +110,7 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     const int sectors = count + 1;
     if (sector + sectors > volume_.sectorCount()) {
         trace_.diskIo("  {} sector(s) from {} runs past the end of the volume", sectors, sector);
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
 
@@ -101,8 +123,13 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     // host I/O.
     const int bytes = sectors * DiskBackend::kSectorBytes;
     Extents dest;
-    if (!resolveBufferExtents(bufferField, bytes, dest) || !extentsInStorage(dest, bufferField)) {
-        IoBlock::complete(m_, iob, 4);
+    if (host_ != nullptr && bytes > host_->capacity) {
+        trace_.diskIo("  {} sector(s) do not fit the assist's {}-byte buffer", sectors, host_->capacity);
+        finish(iob, 4);
+        return true;
+    }
+    if (host_ == nullptr && (!resolveBufferExtents(bufferField, bytes, dest) || !extentsInStorage(dest, bufferField))) {
+        finish(iob, 4);
         return false;
     }
 
@@ -121,12 +148,16 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     ++readsIssued_;
     sectorsRead_ += sectors;
 
-    writeExtents(dest, buffer);
-
-    trace_.diskIo("  read {} sector(s) from {} to guest {:06X}", sectors, sector, dest[0].first);
+    if (host_ != nullptr) {
+        std::memcpy(host_->data, buffer.data(), buffer.size());
+        trace_.diskIo("  read {} sector(s) from {} to the assist's buffer", sectors, sector);
+    } else {
+        writeExtents(dest, buffer);
+        trace_.diskIo("  read {} sector(s) from {} to guest {:06X}", sectors, sector, dest[0].first);
+    }
 
     advanceWorkSector(iob, sector, sectors);
-    IoBlock::complete(m_, iob, 0);
+    finish(iob, 0);
     return true;
 }
 
@@ -138,7 +169,7 @@ void VirtualFixedDisk::dataCheck(int iob, int sector, const char* operation)
 {
     trace_.diskIo("  {} of sector {} failed on the host ({}) - completion {:02X}, permanent error", operation,
                   sector, volume_.path(), 0x40 | kCompletionPermanentError);
-    IoBlock::complete(m_, iob, kCompletionPermanentError);
+    finish(iob, kCompletionPermanentError);
 }
 
 // Leave +23..25 naming the LAST sector transferred, 1-based, not the one
@@ -164,13 +195,13 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     if (relation >= IoBlock::kScanId) {
         trace_.diskIo("  scan relation {:02X} is not implemented - 00 equal, 01 low "
                       "or equal and 02 high or equal are.", relation);
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
     if (step <= 0 || firstKey + keyLength > DiskBackend::kSectorBytes) {
         trace_.diskIo("  scan geometry is unusable: first={} length={} last={} gap={}",
                       firstKey, keyLength, lastKey, gap);
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
 
@@ -179,7 +210,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     Extents bufferExtents;
     if (!resolveBufferExtents(bufferField, DiskBackend::kSectorBytes, bufferExtents) ||
         !extentsInStorage(bufferExtents, bufferField)) {
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
     const int buffer = bufferExtents[0].first;
@@ -233,7 +264,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
             trace_.diskIo("  scan HIT in sector {} at +{} (key ends +{}) -> buffer {:06X}, completion {:02X} - {}",
                           sector + s, p, p + keyLength - 1, buffer, 0x40 | code,
                           cmp == 0 ? "EQUAL" : "not equal, the relation was satisfied");
-            IoBlock::complete(m_, iob, code);
+            finish(iob, code);
             return true;
         }
     }
@@ -243,7 +274,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     trace_.diskIo("  scan found no key {} the argument in {} sector(s) - completion 2",
                   relation == IoBlock::kScanEqual ? "equal to"
                   : relation == IoBlock::kScanLowOrEqual ? "at or below" : "at or above", sectors);
-    IoBlock::complete(m_, iob, 2);
+    finish(iob, 2);
     return true;
 }
 
@@ -275,12 +306,27 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
         const uint8_t fill = static_cast<uint8_t>(bufferField >> 16);   // +0x0D, the first of the three
         std::fill(buffer.begin(), buffer.end(), fill);
         trace_.diskIo("  fill {} sector(s) at {} with {:02X}", sectors, sector, fill);
+    } else if (host_ != nullptr) {
+        if (modifier == IoBlock::kModifierWrap) {
+            for (int i = 0; i < sectors; ++i)
+                std::memcpy(buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes, host_->data,
+                            DiskBackend::kSectorBytes);
+        } else {
+            if (static_cast<int>(buffer.size()) > host_->capacity) {
+                trace_.diskIo("  {} sector(s) do not fit the assist's {}-byte buffer", sectors, host_->capacity);
+                finish(iob, 4);
+                return true;
+            }
+            std::memcpy(buffer.data(), host_->data, buffer.size());
+        }
+        trace_.diskIo("  write {} sector(s) at {} from the assist's buffer{}", sectors, sector,
+                      modifier == IoBlock::kModifierWrap ? ", data field WRAP" : "");
     } else if (modifier == IoBlock::kModifierWrap) {
         // Only ONE sector of guest storage is read, whatever the count, so a
         // task-translated buffer at the end of a mapped page is legal here.
         Extents src;
         if (!resolveBufferExtents(bufferField, DiskBackend::kSectorBytes, src) || !extentsInStorage(src, bufferField)) {
-            IoBlock::complete(m_, iob, 4);
+            finish(iob, 4);
             return false;
         }
         std::vector<uint8_t> one(DiskBackend::kSectorBytes);
@@ -294,7 +340,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
     } else {
         Extents src;
         if (!resolveBufferExtents(bufferField, static_cast<int>(buffer.size()), src) || !extentsInStorage(src, bufferField)) {
-            IoBlock::complete(m_, iob, 4);
+            finish(iob, 4);
             return false;
         }
         readExtents(src, buffer);
@@ -305,7 +351,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
         trace_.diskIo("  REFUSED - {} is read-only. `make scratch` copies it to "
                       "var/as36.scratch.img; point volume= at that and set "
                       "volume_readonly = no. The extracted image is never written.", volume_.path());
-        IoBlock::complete(m_, iob, 4);
+        finish(iob, 4);
         return false;
     }
 
@@ -322,7 +368,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
     ++writesIssued_;
     sectorsWritten_ += sectors;
     advanceWorkSector(iob, sector, sectors);
-    IoBlock::complete(m_, iob, 0);
+    finish(iob, 0);
     return true;
 }
 
