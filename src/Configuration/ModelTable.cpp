@@ -45,6 +45,13 @@ struct CspEntry {
 // but no surviving medium or manual names its machine, so no model here
 // presents it.
 //
+// Microcode selectors (MachineModel::microcodeSelectors) are INFERRED from
+// the R1-R5 and 5.1 MSPID link: 5360 needs disk IOCH 40/41, 5362 42/43,
+// 5364 42/44, and all three workstation IOCH 0F and controller bases 0E/0A.
+// 0849 and 084B also feed that table, but they come from the UDT controller
+// record (0849 |= configure[0], 45 on every model) and the storage-size
+// block (084B = 07); nothing measured gives another machine's values.
+//
 // Storage ceilings: the ACR address-compare width is 19 bits on the 5360,
 // 20 on the 5362 and 5364 and 21 on the 5360 Model D; the 5360 model letter
 // is base storage (A 128K, B 256K, C 512K, D 1024K; SY31-8999 01-045), not a
@@ -81,7 +88,8 @@ const std::vector<MachineModel>& models()
          "the original System/36 before Stage 3 (DIAG2x microcode line)",
          0x8E, false, "", 0, "",
          2048, "DSKT21, DSKT22, DSKT24 (DSKT24 at R3)", "8-inch",
-         "8E: R3 MSPID asks for DSKT24; R4 and R5 MSPID keep the assembled DSKT21/22/24"},
+         "8E: R3 MSPID asks for DSKT24; R4 and R5 MSPID keep the assembled DSKT21/22/24",
+         {0x0F, 0x0E, 0x0A, 0x40, 0x41}},
         {"5360-s3", {}, "IBM 5360 System Unit, Stage 3",
          "the Stage 3 5360 processor (DIAG41-44 microcode line, SY31-9035)",
          0x8C, false, "", 0, "",
@@ -91,7 +99,8 @@ const std::vector<MachineModel>& models()
          "the deskside System/36",
          0x8F, false, "", 0, "",
          1024, "DSKT01, DSKT02, DSKT03", "8-inch",
-         "8F: R3, R4 and R5 MSPID ask for the 5362 DSKT01-03 set"},
+         "8F: R3, R4 and R5 MSPID ask for the 5362 DSKT01-03 set",
+         {0x0F, 0x0E, 0x0A, 0x42, 0x43}},
         {"5363", {}, "IBM 5363 System Unit",
          "the 1987 deskside System/36 with 5.25-inch diskettes",
          0x8B, false, "", 0, "",
@@ -101,7 +110,8 @@ const std::vector<MachineModel>& models()
          "the PC-attached System/36 with 5.25-inch diskettes",
          0x8D, false, "", 0, "",
          1024, "DSKT11, DSKT12", "5.25-inch",
-         "8D: 5.1 MSPID 156E accepts it; R3-R5.1 MSPID ask for DSKT11/12"},
+         "8D: 5.1 MSPID 156E accepts it; R3-R5.1 MSPID ask for DSKT11/12",
+         {0x0F, 0x0E, 0x0A, 0x42, 0x44}},
     };
     return table;
 }

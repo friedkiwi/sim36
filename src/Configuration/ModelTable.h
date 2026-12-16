@@ -47,6 +47,17 @@ struct MachineModel {
     const char* microcodeVolumes;   // what SSP asks for at "Load functional microcode? Y"
     const char* diskette;           // the diskette drive the machine type has
     const char* note;
+
+    // Data for a later phase, not yet written anywhere: the selectors a
+    // microcode CSP is expected to mark FF in MSPID's selection table at
+    // main storage 0x0E00, so that the functional-microcode link selects
+    // this machine's attachment modules.  INFERRED from MSPID (R4
+    // MSPID+3D2A builds the table, +43D6..43FC links a module only when
+    // 0E00[selector] is FF): workstation IOCH 0F, work station controller
+    // bases 0E and 0A, and the disk IOCH pair.  Empty where nothing was
+    // measured, and empty for the Advanced/36, whose SSP 7.5 loads #SVQLK
+    // at 0x0E00.
+    std::vector<uint8_t> microcodeSelectors = {};
 };
 
 class ModelTable {
