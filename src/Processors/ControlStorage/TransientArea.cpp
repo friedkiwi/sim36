@@ -87,6 +87,8 @@ std::string TransientArea::name(uint8_t id)
     case 0x08: return "nuwe";
     case 0x0A: return "nutix (timer)";
     case 0x0E: return "nutr1svc";
+    case 0x0F: case 0x10: case 0x18: case 0x1F: case 0x23: case 0x29: case 0x2B: case 0x35:
+        return "nufree only";
     case 0x15: return "nupd";
     case 0x19: return "nuacdump";
     case 0x1B: return "nuwkert";

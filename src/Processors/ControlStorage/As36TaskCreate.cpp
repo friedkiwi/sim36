@@ -1305,6 +1305,12 @@ bool As36ControlStorageProcessor::refuseDirectIdeographic(int iob, bool spooled)
 bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inline2, uint8_t inline3, int xr1, int xr2,
                                                int taskBlock, int requestBlock)
 {
+    if (TransientArea::isReleaseOnly(transientId)) {
+        // The table entry releases the action control element and returns;
+        // it reads neither its inline parameters nor XR1/XR2.
+        trace_.csp("transient {:02X}: completes with no action (the table entry only releases the ACE)", transientId);
+        return true;
+    }
     switch (transientId) {
         case 0x03: return transientLoadControl(xr2);
         case 0x05: return transientIplControl(requestBlock);
