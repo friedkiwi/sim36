@@ -181,15 +181,6 @@ private:
     bool transientTimer(uint8_t inline2, int xr2, int taskBlock, int requestBlock);
     bool transientTraceStatus(int xr2);
     bool transientDeviceInquiry(uint8_t inline2, uint8_t inline3, int requestBlock);
-    bool registerCptcTimer(int block, int taskBlock, int requestBlock);
-    uint32_t timerZonedInterval(int block, bool timeOfDay);
-    bool timerDateOnly(int block, int requestBlock);
-    void writeTimerDate(int block, const machine::GuestClock::Civil& now);
-    void writeTimerRepresentation(int block, uint8_t representation, uint32_t units);
-    static bool isTimerRepresentation(uint8_t representation);
-    static uint32_t timerUnitsToSeconds(uint32_t units);
-    static uint32_t timeOfDayTimerUnits(const machine::GuestClock::Civil& now);
-    bool cancelCptcTimer(uint8_t inline2, int block, int taskBlock);
     bool transientTimeOfDay(int xr1);
     bool transientLoadControl(int xr2);
     bool loadControlChain(int block, uint8_t control);
@@ -213,46 +204,59 @@ private:
     static constexpr int kKeyboardTableFirst = 0xFB10, kKeyboardTableLast = 0xFB10 + 223;
     static constexpr int kKeyboardTableSelector = 0x097F;
 
-    // ---- native timer registrations (transient 0A) -----------------------------------
-    // A native timer registration is control-storage state, not guest
-    // work station data.  Representations 2 and 4 are registered and the
-    // type-8 cancel is answered; every guest entry expires once.
-    struct NutixTimerRegistration {
-        int taskBlock = 0, requestBlock = 0, trb = 0;
-        uint8_t key = 0, control = 0;
-        uint32_t interval = 0;
-        // Machine time (MachineState::clock), in nanoseconds.
-        long long registeredTimestamp = 0, dueTimestamp = 0;
-        long long expirationCount = 0;
-    };
-    std::map<std::string, NutixTimerRegistration> nutixTimers_;
-    // A control-80 registration keeps the request's action control element
-    // on system queue 29 (nuquesys, c197d950) until expiry or cancellation.
-    static constexpr uint8_t kTimerElementQueue = 29;
-    int timerElement(int taskBlock, uint8_t key);
-    void releaseTimerElement(int taskBlock, uint8_t key, const std::string& call);
-    long long timerNow() const;
+    // ---- transient 0A, the timer transient (As36Timer.cpp) ---------------------------
+    // A guest timer is a 16-byte 'TQ' entry on system queue 54, in due
+    // order; a posting one keeps its element on system queue 29.  All of a
+    // timer's state is in those guest blocks.
+    static constexpr uint8_t kTimerQueue = 54;
+    static constexpr uint8_t kTimerAceQueue = 29;
+    static constexpr int kTimerEntryBytes = 16;
+    static constexpr uint16_t kTimerEntryEyecatcher = 0xE3D8;   // 'TQ'
+    static constexpr int kTimerEntryControl = 2, kTimerEntrySubtype = 3, kTimerEntryKey = 4, kTimerEntryOwner = 5;
+    static constexpr int kTimerEntryChainLast = 11, kTimerEntryDue = 12;
+    static constexpr uint8_t kTimerEntryQueued = 0x80;
+    static constexpr uint16_t kTimerEventType = 0x0100;
+    bool timerDateOnly(int block, int requestBlock, const machine::GuestClock::Civil& now);
+    bool formatTimerValue(uint8_t inline2, int block, const machine::GuestClock::Civil& now);
+    void writeTimerDate(int block, const machine::GuestClock::Civil& now);
+    void writeTimerRepresentation(int block, uint8_t representation, uint32_t units);
+    static bool isTimerRepresentation(uint8_t representation);
+    static uint32_t timerUnitsToSeconds(uint32_t units);
+    static uint32_t timeOfDayTimerUnits(const machine::GuestClock::Civil& now);
+    uint32_t timerCounter() const;
+    uint32_t timerEntryDue(int entry) const;
+    uint32_t timerEntryRemaining(int entry) const;
+    bool timerIntervalUnits(int block, uint32_t& units);
+    int timerTargetTask(int block, int taskBlock, int requestBlock);
+    int timerEntryOwner(int entry) const;
+    int findTimerEntry(uint8_t inline2, int tb, uint8_t key);
+    void purgeTimerAces(int entry, const std::string& call);
+    void insertTimerEntry(int entry, uint32_t interval);
+    uint32_t dequeueTimerEntry(int entry, const std::string& call);
+    void freeTimerEntry(int entry);
+    void releaseQueueSpaceElement(int ace);
+    void releaseTimerEntryAtTaskEnd(int entry, const std::string& call);
+    bool timerWait(int taskBlock, int block, uint8_t inline2);
+    bool registerNativeTimer(uint8_t inline2, int block, int taskBlock, int requestBlock);
+    bool inquireNativeTimer(uint8_t inline2, int block, int taskBlock, int requestBlock);
+    int timerQueueHead() const;
     bool setTimeOfDayFromTransient(int block);
-    static long long timerUnitsToTicks(uint32_t units);
-    static uint32_t timerRemainingIntervalAt(const NutixTimerRegistration& timer, long long now);
-    uint32_t timerRemainingInterval(const NutixTimerRegistration& registration);
 
 public:
-    // A stable, read-only view of one native timer entry.
+    // A read-only view of one queue-54 timer entry.
     struct NativeTimerInfo {
-        int taskBlock = 0, requestBlock = 0, trb = 0;
+        int entry = 0, ace = 0, taskBlock = 0;
         uint8_t key = 0, control = 0, type = 0;
-        uint32_t originalInterval = 0, remainingUnits = 0;
+        uint32_t due = 0, remainingUnits = 0;
         int millisecondsUntilDue = 0;
-        long long expirationCount = 0;
         std::string expiryDisposition;
     };
-    // Milliseconds until the next native timer must be serviced: -1 when
-    // none is registered, 0 when at least one is due.
+    // Milliseconds until the head of queue 54 is due: -1 when the queue is
+    // empty, 0 when it is due now.
     int millisecondsUntilNextNativeTimer() const;
     std::vector<NativeTimerInfo> nativeTimerState() const;
-    // Run every due native timer through its expiry disposition; true when
-    // a callback made an SSP task runnable.
+    // Run every due timer entry through nutislih's expiry; true when it made
+    // an SSP task runnable.
     bool serviceDueNativeTimers(int& expired);
 
     // Set when the guest has asked for a pseudo IPL, with the source its

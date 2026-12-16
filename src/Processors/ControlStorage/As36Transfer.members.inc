@@ -89,8 +89,8 @@ private:
     int releaseTaskWorkSpaces(int tb, const std::string& call);
     void retireTerminatingTaskFromScheduler(int tb, const std::string& call);
     int releaseTaskTerminationIoQueues(int tb, const std::string& call);
-    int releaseTaskQueueMatches(uint8_t queue, int tb, int keyLastByte, int chainLastByte, int bytes,
-                                bool honorRetainFlag, const std::string& routine, const std::string& call);
+    int releaseTaskQueueMatches(uint8_t queue, int tb, int keyLastByte, int chainLastByte, bool honorRetainFlag,
+                                const std::string& routine, const std::string& call);
     void saveTaskWorkBase(int taskBlock, const std::string& call);
     bool mainStorageExit(SvcRequest& req);
     bool terminateTaskRoot(SvcRequest& req);

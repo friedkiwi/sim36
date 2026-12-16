@@ -89,19 +89,6 @@ bool As36ControlStorageProcessor::captureCheckpoint(CheckpointState& out, std::s
     s.liveOwnerState = static_cast<int>(liveOwner_.state);
     s.liveOwnerRequestBlock = liveOwner_.requestBlock;
     s.hostDispatchPending = hostDispatchPending_;
-    for (const auto& t : nutixTimers_) {
-        CheckpointState::NativeTimer n;
-        n.taskBlock = t.second.taskBlock;
-        n.requestBlock = t.second.requestBlock;
-        n.trb = t.second.trb;
-        n.key = t.second.key;
-        n.control = t.second.control;
-        n.interval = t.second.interval;
-        n.registeredTimestamp = t.second.registeredTimestamp;
-        n.dueTimestamp = t.second.dueTimestamp;
-        n.expirationCount = t.second.expirationCount;
-        s.nativeTimers.push_back(n);
-    }
     s.nativeTrace = captureNativeTrace();
     out = std::move(s);
     return true;
@@ -289,25 +276,6 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
     setLiveOwner(static_cast<LiveOwnerState>(s.liveOwnerState), s.liveOwnerRequestBlock);
     hostDispatchPending_ = s.hostDispatchPending;
     if (!restoreNativeTrace(s.nativeTrace, failure)) return false;
-    nutixTimers_.clear();
-    for (const auto& n : s.nativeTimers) {
-        NutixTimerRegistration t;
-        t.taskBlock = n.taskBlock;
-        t.requestBlock = n.requestBlock;
-        t.trb = n.trb;
-        t.key = n.key;
-        t.control = n.control;
-        t.interval = n.interval;
-        t.registeredTimestamp = n.registeredTimestamp;
-        t.dueTimestamp = n.dueTimestamp;
-        t.expirationCount = n.expirationCount;
-        std::string identity = fmt::format("{:06X}:{:02X}", t.taskBlock, t.key);
-        if (nutixTimers_.count(identity) != 0) {
-            failure = "duplicate native timer registration " + identity + " in checkpoint";
-            return false;
-        }
-        nutixTimers_[identity] = t;
-    }
     return true;
 }
 

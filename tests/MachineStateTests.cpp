@@ -402,7 +402,7 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     CHECK(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.empty());
 }
 
-TEST_CASE("snapshot: native timers, the register owner, the transient block and the clock round-trip")
+TEST_CASE("snapshot: a guest timer entry, the register owner, the transient block and the clock round-trip")
 {
     using sim36::monitor::MachineSnapshot;
     SnapshotScratch scratch;
@@ -412,22 +412,23 @@ TEST_CASE("snapshot: native timers, the register owner, the transient block and 
     MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
     REQUIRE(loaded.runtime != nullptr);
 
-    // Give the record what a machine at its idle wait with a CPTC timer
-    // armed carries: a day-long type-2 timer registered at the saved
-    // machine time, a transient program block and the idle register owner.
+    // Give the record what a machine at its idle wait with a timer armed
+    // carries: a day-long timer entry on system queue 54, due a day after
+    // the saved machine time in 8.192 ms units of the free-running timer, a
+    // transient program block and the idle register owner.  The timer is
+    // guest storage only; the record has no other copy of it.
     constexpr uint32_t kDay = 0x00A0EEBB;
+    constexpr int kEntry = 0x7000, kTask = 0x6C90;
     const long long savedMachine = loaded.runtime->clock.machineNanoseconds;
-    sim36::processors::controlstorage::As36ControlStorageProcessor::CheckpointState::NativeTimer timer;
-    timer.taskBlock = 0x6C90;
-    timer.requestBlock = 0x6CB0;
-    timer.trb = 0x6DB1;
-    timer.key = 0x01;
-    timer.control = 0x82;
-    timer.interval = kDay;
-    timer.registeredTimestamp = savedMachine;
-    timer.dueTimestamp = savedMachine + static_cast<long long>(kDay) * 8192000LL;
-    timer.expirationCount = 3;
-    loaded.runtime->csp.nativeTimers.push_back(timer);
+    const uint32_t due = static_cast<uint32_t>(savedMachine / 8192000LL) + kDay;
+    auto& main = loaded.runtime->main;
+    auto put = [&main](int at, std::initializer_list<int> bytes) {
+        for (int b : bytes) main[static_cast<std::size_t>(at++)] = static_cast<uint8_t>(b);
+    };
+    put(kEntry, {0xE3, 0xD8, 0x10, 0x80, 0x01, 0x00, kTask >> 8, kTask & 0xFF, 0, 0, 0, 0,
+                 static_cast<int>(due >> 24), static_cast<int>((due >> 16) & 0xFF), static_cast<int>((due >> 8) & 0xFF),
+                 static_cast<int>(due & 0xFF)});
+    put(0x0BD9, {0x00, kEntry >> 8, kEntry & 0xFF});   // system queue 54
     loaded.runtime->csp.liveOwnerState = 0;   // idle
     loaded.runtime->csp.liveOwnerRequestBlock = 0;
     loaded.runtime->csp.hostDispatchPending = true;
@@ -438,7 +439,7 @@ TEST_CASE("snapshot: native timers, the register owner, the transient block and 
     Machine second(loaded.config);
     REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
 
-    // Through the file once more, so the timer, the latch and the clock are
+    // Through the file once more, so the entry, the latch and the clock are
     // proven to be in the record, not only in memory.
     std::filesystem::path again = scratch.dir / "again.s36";
     MachineSnapshot::save(again.string(), loaded.config, &second, 0);
@@ -447,9 +448,6 @@ TEST_CASE("snapshot: native timers, the register owner, the transient block and 
     CHECK(reloaded.runtime->csp.liveOwnerState == 0);
     CHECK(reloaded.runtime->csp.hostDispatchPending);
     CHECK(reloaded.runtime->csp.currentTransientProgramBlock == 0x1234);
-    REQUIRE(reloaded.runtime->csp.nativeTimers.size() == 1);
-    CHECK(reloaded.runtime->csp.nativeTimers[0].dueTimestamp == timer.dueTimestamp);
-    CHECK(reloaded.runtime->csp.nativeTimers[0].expirationCount == 3);
     CHECK(reloaded.runtime->clock.machineNanoseconds >= savedMachine);
     CHECK(reloaded.runtime->clock.epochNanoseconds == loaded.runtime->clock.epochNanoseconds);
 
@@ -457,11 +455,14 @@ TEST_CASE("snapshot: native timers, the register owner, the transient block and 
     REQUIRE_MESSAGE(third.restoreCheckpoint(*reloaded.runtime, failure), failure);
     auto timers = third.nativeControlStorage().nativeTimerState();
     REQUIRE(timers.size() == 1);
+    CHECK(timers[0].entry == kEntry);
+    CHECK(timers[0].taskBlock == kTask);
+    CHECK(timers[0].due == due);
     CHECK(third.nativeControlStorage().idleEventWait());
     CHECK(third.nativeControlStorage().hostDispatchPending());
     // The timer kept its remaining interval: a day less the moments this
-    // test took, not the zero a host-clock timestamp from another epoch
-    // would give.
+    // test took, because its due time is in machine time, which the record
+    // carries.
     CHECK(timers[0].remainingUnits <= kDay);
     CHECK(timers[0].remainingUnits > kDay - 1000);
     CHECK(third.state.clock.timeOfDay().year == 1996);

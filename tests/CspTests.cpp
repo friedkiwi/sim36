@@ -1376,12 +1376,14 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
     CHECK(m.state.readByte(0x2009) == 0xF0 + now.month % 10);
     for (int i = 8; i < 14; i++) CHECK((m.state.readByte(0x2000 + i) & 0xF0) == 0xF0);
 
-    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is nuerr 23.
+    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is nuerr 23,
+    // which nutix reaches only after the pre-dispatch date (c197d6c0..d6f8).
     for (int i = 0; i < 14; i++) m.state.writeByte(0x2000 + i, buffer[i]);
     m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
     CHECK_FALSE(m.transient(0x0A, 0x00));
     CHECK(m.csp.lastRefusal().find("unprivileged") != std::string::npos);
-    for (int i = 0; i < 14; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
+    for (int i = 0; i < 8; i++) CHECK(m.state.readByte(0x2000 + i) == buffer[i]);
+    for (int i = 8; i < 14; i++) CHECK((m.state.readByte(0x2000 + i) & 0xF0) == 0xF0);
 }
 
 TEST_CASE("the supervisor call error exit stops the machine in a system task and ends any other task")
@@ -1546,15 +1548,19 @@ TEST_CASE("transient 0A operation 40 formats the time of day by the TRB represen
         CHECK(bytes(8, 6) == date);
     }
 
-    // Any other representation is nutittr's nuerr 18: refused, block unchanged.
+    // Any other representation is nutittr's nuerr 18: refused, with only
+    // the pre-dispatch date written.
     CHECK_FALSE(run(0x03));
     CHECK(m.csp.lastRefusal().find("representation 3 is nuerr 18") != std::string::npos);
-    CHECK(bytes(2, 12) == std::vector<uint8_t>(12, 0xE2));
+    CHECK(bytes(2, 6) == std::vector<uint8_t>(6, 0xE2));
+    CHECK(bytes(8, 6) == date);
+    CHECK(m.state.readByte(0x200E) == 0x5A);
 }
 
 TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel returns its remaining time")
 {
     BareCsp m;
+    m.state.clock = machine::GuestClock([] { return 0LL; }, [] { return 0LL; });
     m.state.msp.pactXr2 = 0x00;
     m.state.msp.xr2 = 0x2000;
     // #CPSC's 84 02 with five seconds.
@@ -1564,9 +1570,9 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     CHECK(m.transient(0x0A, 0x20));
     auto timers = m.csp.nativeTimerState();
     REQUIRE(timers.size() == 1);
-    CHECK(timers[0].type == 4);
+    CHECK(timers[0].type == 0);
     CHECK(timers[0].key == 0x02);
-    CHECK(timers[0].originalInterval == 5u * 15625u / 128u);
+    CHECK(timers[0].remainingUnits == 5u * 15625u / 128u);
 
     // Representation 3 is none of nutirtt's (nuerr 24), so it is refused.
     m.state.msp.xr2 = 0x2100;
@@ -1574,7 +1580,7 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     m.state.writeByte(0x2101, 0x03);
     m.state.writeByte(0x2107, 0x05);
     CHECK_FALSE(m.transient(0x0A, 0x20));
-    CHECK(m.csp.lastRefusal().find("shape 83 03 interval 00000005 is outside the implemented subset") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("shape 83 03: representation 3 is nuerr 24") != std::string::npos);
     CHECK(m.csp.nativeTimerState().size() == 1);
 
     // #CPSC's cancel: control 08, the same key, inline 38.
@@ -1585,11 +1591,8 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     CHECK(m.csp.nativeTimerState().empty());
     CHECK(m.state.readByte(0x2202) == 0xF0);
     CHECK(m.state.readByte(0x2205) == 0xF0);
-    CHECK((m.state.readByte(0x2207) == 0xF5 || m.state.readByte(0x2207) == 0xF4));
-
-    // The non-destructive form, inline 30, is still refused.
-    CHECK_FALSE(m.transient(0x0A, 0x30));
-    CHECK(m.csp.lastRefusal().find("inline 30 shape 08 02 is outside the implemented cancel subset") != std::string::npos);
+    // 610 units are 4.99712 seconds, truncated.
+    CHECK(m.state.readByte(0x2207) == 0xF4);
 }
 
 TEST_CASE("a type-4 timer with control 40 waits the caller until its expiry posts 04")
@@ -1638,9 +1641,11 @@ TEST_CASE("transient 0A operation 20 takes a zoned HHMMSS interval: 8 relative, 
         for (int i = 0; i < 6; i++) m.state.writeByte(at + 2 + i, static_cast<uint8_t>(0xF0 | (hhmmss[i] - '0')));
         m.state.msp.xr2 = static_cast<uint16_t>(at);
     };
+    // The clock is held until the expiry checks, so what remains is the
+    // whole interval.
     auto interval = [&m](uint8_t key) {
         for (const auto& t : m.csp.nativeTimerState())
-            if (t.key == key) return t.originalInterval;
+            if (t.key == key) return t.remainingUnits;
         return 0xFFFFFFFFu;
     };
 
@@ -1697,7 +1702,7 @@ TEST_CASE("a control-40 timer in timer units waits the caller until its one-shot
     CHECK(m.transient(0x0A, 0x20));
     auto timers = m.csp.nativeTimerState();
     REQUIRE(timers.size() == 1);
-    CHECK(timers[0].originalInterval == 0x3Du);
+    CHECK(timers[0].remainingUnits == 0x3Du);
     CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffStat2) & 0x04) != 0);
 
     int expired = 0;
@@ -2070,4 +2075,243 @@ TEST_CASE("task end purges the task's queued elements whose +28 bit 80 is set an
     CHECK(m.state.readAddr24(header) == kept);
     CHECK(m.state.readAddr24(kept + ActionControlElement::kOffChainLink) == foreign);
     CHECK(m.state.readAddr24(foreign + ActionControlElement::kOffChainLink) == 0);
+}
+
+namespace {
+
+// A BareCsp with its machine clock held at `now` nanoseconds and the timer
+// request block at 0x2000 + `slot` x 0x20.
+struct TimerCsp : BareCsp {
+    long long now = 1000000000LL;   // machine time starts at zero here
+    explicit TimerCsp(const std::vector<std::pair<int, uint8_t>>& bytes = {}) : BareCsp(bytes)
+    {
+        state.clock = machine::GuestClock([this] { return now; }, [] { return 0LL; });
+        state.msp.pactXr2 = 0x00;
+    }
+    static int trb(int slot) { return 0x2000 + slot * 0x20; }
+    // A TRB with a binary fullword at +4..+7.
+    int request(int slot, uint8_t control, uint8_t key, uint32_t value = 0)
+    {
+        const int at = trb(slot);
+        for (int i = 0; i < 14; i++) state.writeByte(at + i, 0);
+        state.writeByte(at, control);
+        state.writeByte(at + 1, key);
+        state.writeHalf(at + 4, static_cast<uint16_t>(value >> 16));
+        state.writeHalf(at + 6, static_cast<uint16_t>(value));
+        state.msp.xr2 = static_cast<uint16_t>(at);
+        return at;
+    }
+    bool timer(int slot, uint8_t control, uint8_t key, uint32_t value, uint8_t operation)
+    {
+        request(slot, control, key, value);
+        return transient(0x0A, operation);
+    }
+    void advance(long long units) { now += units * 8192000LL; }
+    int expire()
+    {
+        int expired = 0;
+        csp.serviceDueNativeTimers(expired);
+        return expired;
+    }
+    std::vector<uint8_t> bytes(int at, int count)
+    {
+        std::vector<uint8_t> out;
+        for (int i = 0; i < count; i++) out.push_back(state.readByte(at + i));
+        return out;
+    }
+    uint32_t fullword(int at) { return (static_cast<uint32_t>(state.readHalf(at)) << 16) | state.readHalf(at + 2); }
+    std::vector<int> queue54()
+    {
+        std::vector<int> out;
+        for (int e = state.readAddr24(GuestLowStorage::queueHeader(54)); e != 0 && out.size() < 16; e = state.readAddr24(e + 9))
+            out.push_back(e);
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a guest timer is a 'TQ' entry on system queue 54 in due order, and a posting one's element names it")
+{
+    TimerCsp m;
+    const int queue29 = GuestLowStorage::queueHeader(29);
+    REQUIRE(m.timer(0, 0x12, 0x01, 0x100, 0x20));   // control 10, 256 units
+    REQUIRE(m.timer(1, 0x82, 0x02, 0x10, 0x20));    // control 80, 16 units
+    REQUIRE(m.timer(2, 0x12, 0x03, 0x100, 0x20));   // due with key 01: after it
+
+    const std::vector<int> chain = m.queue54();
+    REQUIRE(chain.size() == 3);
+    const int posting = chain[0], first = chain[1], third = chain[2];
+    CHECK(m.state.readByte(first + 4) == 0x01);
+    CHECK(m.state.readByte(third + 4) == 0x03);
+
+    // +0 'TQ', +2 the control byte, +3 bit 80 (queued) with subtype 0, +4
+    // the key, +5..7 the task block, +12..15 the due time in timer units.
+    CHECK(m.bytes(first, 8) == std::vector<uint8_t>{0xE3, 0xD8, 0x12, 0x80, 0x01, 0x00, 0x10, 0x00});
+    CHECK(m.fullword(first + 12) == 0x100u);
+    CHECK(m.fullword(third + 12) == 0x100u);
+    CHECK(m.fullword(posting + 12) == 0x10u);
+
+    // The posting entry names its element, which names the entry back as
+    // its event control mask and waits on queue 29.
+    const int ace = m.state.readAddr24(posting + 5);
+    CHECK(m.state.readAddr24(queue29) == ace);
+    CHECK(m.state.readAddr24(ace + ActionControlElement::kOffXr1) == posting);
+    CHECK(m.state.readByte(ace + ActionControlElement::kOffFlags) == 0xC8);
+    CHECK(m.state.readAddr24(ace + ActionControlElement::kOffTaskBlock) == BareCsp::kTask);
+
+    // nutislih takes the head only once it is due: the entry is unlinked
+    // and the element completes to the task.
+    m.advance(15);
+    CHECK(m.expire() == 0);
+    m.advance(1);
+    CHECK(m.expire() == 1);
+    CHECK(m.queue54() == std::vector<int>{first, third});
+    CHECK(m.state.readAddr24(queue29) == 0);
+    CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffCompleteQueue) == ace);
+
+    // A posting timer from an unprivileged request is nuerr 25.
+    m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
+    CHECK_FALSE(m.timer(3, 0x82, 0x04, 0x10, 0x20));
+    CHECK(m.csp.lastRefusal().find("nuerr 25") != std::string::npos);
+}
+
+TEST_CASE("transient 0A writes the pre-dispatch date at TRB+8..+13 for every operation")
+{
+    TimerCsp m;
+    const auto today = m.state.clock.timeOfDay();
+    const std::vector<uint8_t> date = {
+        static_cast<uint8_t>(0xF0 + today.month / 10), static_cast<uint8_t>(0xF0 + today.month % 10),
+        static_cast<uint8_t>(0xF0 + today.day / 10),   static_cast<uint8_t>(0xF0 + today.day % 10),
+        static_cast<uint8_t>(0xF0 + (today.year % 100) / 10), static_cast<uint8_t>(0xF0 + today.year % 10)};
+    struct Case {
+        uint8_t operation, control;
+        bool accepted;
+    };
+    int slot = 0;
+    for (const Case& c : {Case{0x20, 0x12, true}, Case{0x30, 0x02, true}, Case{0x38, 0x02, true}, Case{0x50, 0x02, true},
+                          Case{0x60, 0x02, false}}) {
+        CAPTURE(c.operation);
+        const int at = m.request(slot++, c.control, 0x21, 5);
+        CHECK(m.transient(0x0A, c.operation) == c.accepted);
+        CHECK(m.bytes(at + 8, 6) == date);
+    }
+    CHECK(m.csp.lastRefusal().find("operation 60 (inline 60) is nuerr 24") != std::string::npos);
+}
+
+TEST_CASE("transient 0A operation 30 reports the remaining interval in each representation and leaves the timer armed")
+{
+    TimerCsp m;
+    REQUIRE(m.timer(0, 0x12, 0x05, 1000, 0x20));
+    m.advance(200);
+
+    // 800 units remain: 6 whole seconds (6.5536).
+    int at = m.request(1, 0x02, 0x05);
+    REQUIRE(m.transient(0x0A, 0x30));
+    CHECK(m.bytes(at + 2, 6) == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x00, 0x03, 0x20});
+    at = m.request(2, 0x04, 0x05);
+    REQUIRE(m.transient(0x0A, 0x30));
+    CHECK(m.bytes(at + 2, 6) == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x00, 0x00, 0x06});
+    for (uint8_t representation : {uint8_t{0x08}, uint8_t{0x01}}) {
+        at = m.request(3, representation, 0x05);
+        REQUIRE(m.transient(0x0A, 0x30));
+        CHECK(m.bytes(at + 2, 6) == std::vector<uint8_t>{0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF6});
+    }
+    CHECK(m.queue54().size() == 1);
+
+    // No entry for the key: zero, in the TRB's representation.
+    at = m.request(4, 0x02, 0x06, 0xFFFFFFFFu);
+    REQUIRE(m.transient(0x0A, 0x30));
+    CHECK(m.bytes(at + 2, 6) == std::vector<uint8_t>(6, 0x00));
+
+    // 38 cancels: the remaining interval, then the entry is gone.
+    at = m.request(5, 0x02, 0x05);
+    REQUIRE(m.transient(0x0A, 0x38));
+    CHECK(m.fullword(at + 4) == 800u);
+    CHECK(m.queue54().empty());
+
+    // Operation 50 formats the units at +4..+7: 15625 units are 128 s.
+    at = m.request(6, 0x08, 0x00, 15625);
+    REQUIRE(m.transient(0x0A, 0x50));
+    CHECK(m.bytes(at + 2, 6) == std::vector<uint8_t>{0xF0, 0xF0, 0xF0, 0xF2, 0xF0, 0xF8});
+}
+
+TEST_CASE("transient 0A operation 34 marks the entry for a 04 post and waits the caller until the expiry")
+{
+    TimerCsp m;
+    const int stat2 = BareCsp::kTask + TaskBlock::kOffStat2;
+    REQUIRE(m.timer(0, 0x12, 0x07, 100, 0x20));
+    const int entry = m.queue54().at(0);
+    CHECK((m.state.readByte(stat2) & 0x04) == 0);
+
+    const int at = m.request(1, 0x08, 0x07, 0x01020304);
+    REQUIRE(m.transient(0x0A, 0x34));
+    CHECK(m.state.readByte(entry + 2) == 0x52);
+    CHECK((m.state.readByte(stat2) & 0x04) != 0);
+    // 34 writes no result.
+    CHECK(m.fullword(at + 4) == 0x01020304u);
+
+    m.advance(99);
+    CHECK(m.expire() == 0);
+    m.advance(1);
+    CHECK(m.expire() == 1);
+    CHECK((m.state.readByte(stat2) & 0x04) == 0);
+    CHECK(m.queue54().empty());
+}
+
+TEST_CASE("nutifind discards a timer completion already on the task's complete queue")
+{
+    TimerCsp m;
+    const int complete = BareCsp::kTask + TaskBlock::kOffCompleteQueue;
+    REQUIRE(m.timer(0, 0x82, 0x09, 1, 0x20));
+    m.advance(1);
+    REQUIRE(m.expire() == 1);
+    const int ace = m.state.readAddr24(complete);
+    REQUIRE(ace != 0);
+    CHECK(m.state.readHalf(ace + ActionControlElement::kOffEventType) == 0x0100);
+
+    // Another key leaves it alone.
+    int at = m.request(1, 0x02, 0x0A, 0xFFFFFFFFu);
+    REQUIRE(m.transient(0x0A, 0x30));
+    CHECK(m.state.readAddr24(complete) == ace);
+
+    // The same key finds no entry, so nutifind discards the completion and
+    // the inquiry answers zero.
+    at = m.request(2, 0x02, 0x09, 0xFFFFFFFFu);
+    REQUIRE(m.transient(0x0A, 0x30));
+    CHECK(m.state.readAddr24(complete) == 0);
+    CHECK(m.fullword(at + 4) == 0u);
+}
+
+TEST_CASE("task end takes the task's timer entries off queue 54, its own and those behind its posting elements")
+{
+    constexpr int other = 0x1400;
+    TimerCsp m({{other, 0xE3}, {other + 1, 0xC2}});
+    const int queue29 = GuestLowStorage::queueHeader(29);
+    REQUIRE(m.timer(0, 0x12, 0x01, 500, 0x20));   // nutetqdq: entry+5..7 is the task
+    REQUIRE(m.timer(1, 0x82, 0x02, 400, 0x20));   // nuteiopg: through the element's ECM
+    // A posting timer that belongs to another task (Q bit 10, XR1) stays.
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = other;
+    m.request(2, 0x82, 0x03, 300);
+    SvcRequest r;
+    r.r = 0x50;
+    r.q = 0x10;
+    r.inline1 = 0x0A;
+    r.inline2 = 0x20;
+    REQUIRE(m.csp.svc(r));
+    REQUIRE(m.queue54().size() == 3);
+    const int survivor = m.queue54().at(0);
+    const int survivorAce = m.state.readAddr24(survivor + 5);
+
+    SvcRequest exit;
+    exit.r = 0x11;
+    m.csp.svc(exit);
+
+    CHECK(m.queue54() == std::vector<int>{survivor});
+    CHECK(m.state.readAddr24(queue29) == survivorAce);
+    CHECK(m.state.readAddr24(survivorAce + ActionControlElement::kOffChainLink) == 0);
+    auto timers = m.csp.nativeTimerState();
+    REQUIRE(timers.size() == 1);
+    CHECK(timers[0].taskBlock == other);
 }

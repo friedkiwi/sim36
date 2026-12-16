@@ -37,7 +37,8 @@ public:
     // 30: each station's display state, and the console's screen and
     //     outstanding read command.
     // 31: the native system trace state (transient 0E, SVC 1A).
-    static constexpr int kVersion = 31;
+    // 32: the native timer records go: a timer is its guest queue-54 entry.
+    static constexpr int kVersion = 32;
 
     struct StationState {
         std::string id;
