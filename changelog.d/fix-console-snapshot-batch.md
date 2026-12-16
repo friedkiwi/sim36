@@ -8,5 +8,5 @@
 
 ### Changes
 
-- Checkpoint version 28: checkpoints now carry each printer's local output state, each display's screen and format table, and the console's outstanding read command. Earlier checkpoints are refused, as before.
+- Checkpoint version 30: checkpoints now carry each printer's local output state, each display's screen and format table, and the console's outstanding read command. Earlier checkpoints are refused, as before.
 - A test now pins the console's Save Screen answer to the model: ESC 12 followed by the image of the console's own buffer and its error line.
