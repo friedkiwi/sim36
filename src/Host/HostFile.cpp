@@ -12,7 +12,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <fcntl.h>
 #include <io.h>
+#include <share.h>
+#include <sys/stat.h>
 #include <windows.h>
 #else
 #include <fcntl.h>
@@ -144,13 +147,30 @@ bool HostFile::seek(std::FILE* f, long long offset)
 #endif
 }
 
-int HostFile::restrictToOwner(const std::string& path)
+int HostFile::createPrivate(const std::string& path)
 {
 #ifdef _WIN32
-    (void)path;
+    int fd = -1;
+    const std::wstring wide = std::filesystem::path(path).wstring();
+    const errno_t error = _wsopen_s(&fd, wide.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYNO,
+                                    _S_IREAD | _S_IWRITE);
+    if (error != 0) return error;
+    _close(fd);
     return 0;
 #else
-    return ::chmod(path.c_str(), 0600) == 0 ? 0 : errno;
+    int flags = O_CREAT | O_EXCL | O_WRONLY;
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    const int fd = ::open(path.c_str(), flags, S_IRUSR | S_IWUSR);
+    if (fd < 0) return errno;
+    // The umask can only remove bits, but say it outright: owner-only.
+    const int error = ::fchmod(fd, S_IRUSR | S_IWUSR) == 0 ? 0 : errno;
+    ::close(fd);
+    return error;
 #endif
 }
 

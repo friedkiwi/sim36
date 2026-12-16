@@ -7,6 +7,7 @@
 #include <map>
 #include <random>
 #include <stdexcept>
+#include <utility>
 
 #include <fmt/format.h>
 #include <zlib.h>
@@ -502,9 +503,17 @@ std::vector<uint8_t> MachineSnapshot::writeDiagnosticRuntime(machine::Machine& m
     // write it through the same encoder into a temporary file and read it
     // back, so that one encoder serves both paths.
     std::string temp = (host::HostFile::temporaryDirectory() / ("sim36-runtime-" + randomHex(16))).string();
+    // The record is guest storage: the file is created owner-only and
+    // exclusively before the encoder opens it, so no other user can read it
+    // and a planted file or link at this name is refused.
+    if (const int error = host::HostFile::createPrivate(temp); error != 0)
+        invalid(fmt::format("cannot create {}: {}", temp, std::strerror(error)));
     // The temporary file goes whether the encoder finishes or throws.
     struct RemoveOnExit {
-        const std::string& path;
+        std::string path;
+        explicit RemoveOnExit(std::string p) : path(std::move(p)) {}
+        RemoveOnExit(const RemoveOnExit&) = delete;
+        RemoveOnExit& operator=(const RemoveOnExit&) = delete;
         ~RemoveOnExit()
         {
             std::error_code ec;

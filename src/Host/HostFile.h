@@ -41,10 +41,15 @@ public:
     // Seek to an absolute 64-bit offset.  False on failure.
     static bool seek(std::FILE* f, long long offset);
 
-    // Make an existing file readable and writable by its owner only.  0 on
-    // success, else the host's errno.  A no-op on Windows, whose temporary
-    // directory is already per user and which has no mode bits.
-    static int restrictToOwner(const std::string& path);
+    // Create a new, empty file that only its owner can read and write.  The
+    // file is created with those permissions in one step, so no other user
+    // can open it between its creation and its first byte, and an existing
+    // file or a symbolic link at `path` is refused rather than followed.
+    // Callers that put files in the shared temporary directory use this
+    // before writing to them.  0 on success, else the host's errno (EEXIST
+    // when something already has that name).  On Windows the file is
+    // created exclusively; its temporary directory is already per user.
+    static int createPrivate(const std::string& path);
 
     // The host's directory for temporary files.  Throws
     // std::filesystem::filesystem_error when the host names none.

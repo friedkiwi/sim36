@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <functional>
@@ -504,16 +505,15 @@ std::string PanicDump::create(const std::string& description, const std::string&
     std::string path = (host::HostFile::temporaryDirectory() /
                         fmt::format("sim36-panic-{}-{}.zip", utcNow("%Y%m%d-%H%M%S"), randomHex(8)))
                            .string();
+    // Create the file first, owner-only and exclusively, so guest memory is
+    // never readable by another user, not even through a descriptor opened
+    // before the permissions are set, and a planted file or link at this
+    // name is refused.  Outside the try: a name this call did not create is
+    // never removed.
+    if (const int error = host::HostFile::createPrivate(path); error != 0)
+        throw std::runtime_error(fmt::format("cannot create the panic dump {}: {}", path, std::strerror(error)));
     try {
         {
-            // Create the file first, owner-only, so guest memory is never
-            // exposed through a permissive umask before byte 1 is written.
-            std::FILE* touch = std::fopen(path.c_str(), "wb");
-            if (touch == nullptr) throw std::runtime_error("cannot create the panic dump " + path);
-            std::fclose(touch);
-            // On Windows the temporary directory is per user; no mode bits.
-            if (const int error = host::HostFile::restrictToOwner(path); error != 0)
-                throw std::runtime_error("cannot make panic dump owner-only; chmod errno " + std::to_string(error));
             Archive archive(path);
             std::vector<std::string> errors;
             archive.text("README.txt",
