@@ -147,7 +147,7 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
                          c.hostModel, c.hostProcessorFeature, c.hostProcessorModel));
     else
         line("  host processor         none (08E2..08E7 and 0A88..0A8A not written)");
-    line(fmt::format("  main storage           {}K{} (0841, 0843, 0852: {:04X} 2K pages); sold with {}",
+    line(fmt::format("  main storage           {}K{} (0841, 0843, 0852: {:04X} 2K pages); sizes {}",
                      c.installedStorageKb(), c.mainStorageKb != 0 ? " [set]" : "",
                      c.installedStorageKb() / 2, configuration::ModelTable::storageSizesText(c.model)));
     line(fmt::format("  microcode volumes      {}", m.microcodeVolumes));

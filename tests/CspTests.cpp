@@ -1102,7 +1102,7 @@ TEST_CASE("guest low storage accepts the 5363 system customize selector")
     GuestLowStorage::HostInfo host;
     std::string error;
 
-    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8B, 2048, error));
+    REQUIRE(GuestLowStorage::build(m, trace, 819200, host, 0x8B, 8192, error));
     CHECK(m.readByte(0x0850) == 0x8B);
     CHECK(m.readByte(0x08BD) == 0x8B);
 }

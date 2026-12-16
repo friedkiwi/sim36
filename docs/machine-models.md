@@ -118,7 +118,7 @@ sold with it.
 | `advanced36`, `9402-236`, `9402-436` | 8192 | 8192 |
 | `5360`, `5360-s3` | 128, 256, 384, 512, 768, 1024, 2048, 3072, 4096, 5120, 6144, 7168 | 7168 |
 | `5362` | 128, 256, 384, 512, 768, 1024, 2048 | 2048 |
-| `5363` | 1024, 2048 | 2048 |
+| `5363` | unknown: no source found; any multiple of 2K from 128 to 8192 | 8192 |
 | `5364` | 256, 1024 | 1024 |
 
 The IPL tells SSP the size in 2K pages at guest 0x0841, 0x0843 and 0x0852
@@ -126,7 +126,12 @@ The IPL tells SSP the size in 2K pages at guest 0x0841, 0x0843 and 0x0852
 that size as the configuration member's main storage, so a `5364` now
 proposes `1024`. The System/36 sizes come from the *System/36 Functions
 Reference*, SA21-9436-5, Figure 1-1: the 5360 reaches 7168K only as a Model D.
-No manual we hold lists the 5363's sizes; 1024K and 2048K are an inference.
+The 5363's sizes are unknown: no source found. Its maintenance manual
+(SY31-9054-1), reference codes (SY31-9055-1) and problem determination guide
+(SC21-9684-0) name its main storage card but not the sizes, and SSP 5.1
+never tests the 5363's identity next to the size block. So a `5363` keeps the
+8192K every model presented before, and `set machine storage` accepts any
+multiple of 2K from 128K (the smallest System/36 main storage) to 8192K.
 An Advanced/36 always describes 8192K: that is a constant in its power-on
 code, and a real one reads it back.
 

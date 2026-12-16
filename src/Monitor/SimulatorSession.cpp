@@ -626,7 +626,7 @@ void SimulatorSession::setStorage(const std::string& value)
         throw MonitorError("main storage is a size in K, such as 1024K, or 'default'");
     }
     if (!configuration::ModelTable::isStorageSize(model, kb))
-        throw MonitorError(fmt::format("model {} was not sold with {}K of main storage; it takes {}", model, kb,
+        throw MonitorError(fmt::format("model {} does not take {}K of main storage; it takes {}", model, kb,
                                        configuration::ModelTable::storageSizesText(model)));
     definition_.mainStorageKb = kb;
     fmt::print("main storage {}K; applies at next IPL\n", kb);

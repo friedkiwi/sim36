@@ -69,10 +69,17 @@ struct CspEntry {
 // standard, 256K-1024K, 2048K and 3072K-7168K in 1024K steps as features
 // (7168K needs the 5360 Model D, which sizes its storage with the MCR rather
 // than the CCR); 5362 128K standard, up to 2048K; 5364 1024K standard, 256K
-// discontinued, nothing else.  The 5363 postdates that edition and no
-// manual we hold lists its storage; 1024K and 2048K are INFERRED (the
-// 5.25-inch successor of the 5362 and 5364), not measured.  The Advanced/36
-// models present only the csipl 8192K, whatever the host has.
+// discontinued, nothing else.  The Advanced/36 models present only the
+// csipl 8192K, whatever the host has.
+//
+// The 5363's sizes are UNKNOWN: no source found.  It postdates SA21-9436-5;
+// its maintenance manual (SY31-9054-1), reference codes (SY31-9055-1) and
+// problem determination guide (SC21-9684-0) name the main storage card but
+// not its sizes; SSP 5.1 tests identity 8B only in #MSNIP's machine check
+// and MSPID's microcode select, never beside the size block.  So the 5363
+// keeps the 8192K every model presented before, and `set machine storage`
+// takes any 2K-page multiple from 128K (the smallest System/36 main
+// storage, SA21-9436-5 p. 1-29) to 8192K.
 const std::vector<MachineModel>& models()
 {
     static const std::vector<MachineModel> table = {
@@ -119,7 +126,7 @@ const std::vector<MachineModel>& models()
         {"5363", {}, "IBM 5363 System Unit",
          "the 1987 deskside System/36 with 5.25-inch diskettes",
          0x8B, false, "", 0, "",
-         2048, "DSKT61, DSKT62", "5.25-inch",
+         8192, "DSKT61, DSKT62", "5.25-inch",
          "8B: 5.1 MSPID 156E accepts it; R5/5.1 MSPID ask for DSKT61/62"},
         {"5364", {}, "IBM 5364 System Unit",
          "the PC-attached System/36 with 5.25-inch diskettes",
@@ -133,8 +140,12 @@ const std::vector<MachineModel>& models()
 
 struct StorageEntry {
     const char* model;
-    std::vector<int> sizesKb;
+    std::vector<int> sizesKb;   // empty: unknown, see kUnknownStorage*
 };
+
+// The range a model with unknown sizes accepts.
+constexpr int kUnknownStorageMinKb = 128;
+constexpr int kUnknownStorageMaxKb = 8192;
 
 // Indexed by canonical model name; the comment above models() cites them.
 const std::vector<StorageEntry>& storageSizes()
@@ -146,7 +157,7 @@ const std::vector<StorageEntry>& storageSizes()
         {"5360", {128, 256, 384, 512, 768, 1024, 2048, 3072, 4096, 5120, 6144, 7168}},
         {"5360-s3", {128, 256, 384, 512, 768, 1024, 2048, 3072, 4096, 5120, 6144, 7168}},
         {"5362", {128, 256, 384, 512, 768, 1024, 2048}},
-        {"5363", {1024, 2048}},
+        {"5363", {}},   // unknown: no source found
         {"5364", {256, 1024}},
     };
     return table;
@@ -227,8 +238,12 @@ const std::vector<int>& ModelTable::storageSizesKb(const std::string& model)
     throw ConfigError("model", 0, fmt::format("model '{}' has no main storage sizes", name));
 }
 
+bool ModelTable::storageSizesKnown(const std::string& model) { return !storageSizesKb(model).empty(); }
+
 bool ModelTable::isStorageSize(const std::string& model, int kb)
 {
+    if (!storageSizesKnown(model))
+        return kb % 2 == 0 && kb >= kUnknownStorageMinKb && kb <= kUnknownStorageMaxKb;
     for (int size : storageSizesKb(model))
         if (size == kb) return true;
     return false;
@@ -236,6 +251,9 @@ bool ModelTable::isStorageSize(const std::string& model, int kb)
 
 std::string ModelTable::storageSizesText(const std::string& model)
 {
+    if (!storageSizesKnown(model))
+        return fmt::format("any multiple of 2K from {}K to {}K (sizes unknown: no source found)",
+                           kUnknownStorageMinKb, kUnknownStorageMaxKb);
     const std::vector<int>& sizes = storageSizesKb(model);
     std::string text;
     for (std::size_t i = 0; i < sizes.size(); i++) {
@@ -244,6 +262,7 @@ std::string ModelTable::storageSizesText(const std::string& model)
     }
     return text;
 }
+
 uint8_t ModelTable::systemCustomize1(const std::string& model) { return get(model).systemIdentity; }
 const MachineModel* ModelTable::forSystemIdentity(uint8_t identity)
 {

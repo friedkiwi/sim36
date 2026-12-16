@@ -155,7 +155,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
 void EmulatorConfig::validateStorage(const std::string& path) const
 {
     if (mainStorageKb == 0 || ModelTable::isStorageSize(model, mainStorageKb)) return;
-    throw ConfigError(path, 0, fmt::format("model {} was not sold with {}K of main storage; it takes {}", model,
+    throw ConfigError(path, 0, fmt::format("model {} does not take {}K of main storage; it takes {}", model,
                                            mainStorageKb, ModelTable::storageSizesText(model)));
 }
 

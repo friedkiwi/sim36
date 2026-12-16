@@ -73,7 +73,10 @@ public:
     static int maxStorageKb(const std::string& model);
     // The main storage sizes, in K, the machine type was sold with, in
     // ascending order; the last is maxStorageKb.  ModelTable.cpp cites them.
+    // Empty for a model whose sizes are unknown (the 5363): it accepts any
+    // 2K-page multiple from 128K to 8192K.
     static const std::vector<int>& storageSizesKb(const std::string& model);
+    static bool storageSizesKnown(const std::string& model);
     static bool isStorageSize(const std::string& model, int kb);
     // "128K, 256K or 512K", for messages.
     static std::string storageSizesText(const std::string& model);
