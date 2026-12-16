@@ -94,7 +94,9 @@ def main():
         # 2. Convert the diskettes.
         subprocess.run([sys.executable, os.path.join(ROOT, "tools", "imd2flat.py"), "-o", flat] + images,
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # 3. Create a blank fixed disk.
+        # 3. Create a blank fixed disk.  The guide uses the monitor's
+        # "create disk0 <file> 200M"; until that command is on main the gate
+        # writes the same 209715200-byte image and attaches it (step 4).
         with open(disk, "wb") as f:
             f.truncate(DISK_BYTES)
 

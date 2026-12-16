@@ -28,15 +28,7 @@ The converter prints a `deleted-data mark` warning for each sector of the
 label track (cylinder 0) of every SSP volume. That is expected: those sectors
 are converted as data, which is what SIM/36 reads.
 
-## 3. Create a blank fixed disk
-
-The configured Advanced/36 geometry is 819200 256-byte sectors:
-
-```sh
-truncate -s 209715200 work/ssp51-new.img
-```
-
-## 4. Restore the base SSP volumes
+## 3. Start SIM/36 and create a blank fixed disk
 
 Start SIM/36 and leave its monitor running:
 
@@ -44,14 +36,22 @@ Start SIM/36 and leave its monitor running:
 sim36
 ```
 
-At the `sim36>` prompt, select the 5364 machine model, then configure the
-attended diskette reload and its installation media:
+At the `sim36>` prompt, select the 5364 machine model and create the fixed
+disk. `create disk0` writes a blank 200 MB image (819200 256-byte sectors)
+and attaches it as `disk0`; add `--yes` to replace an existing file:
 
 ```text
 set machine model 5364
+create disk0 work/ssp51-new.img 200M
+```
+
+## 4. Restore the base SSP volumes
+
+Configure the attended diskette reload and its installation media:
+
+```text
 set machine ipl-source diskette
 set machine ipl-type attend
-attach disk0 work/ssp51-new.img
 attach diskette0 work/ssp51/flat/SSP51-01.img ro
 ```
 
