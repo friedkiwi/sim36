@@ -758,9 +758,11 @@ void As36ControlStorageProcessor::retireTerminatingTaskFromScheduler(int tb, con
 }
 
 // Remove the dying task's timer and termination-I/O registrations: queue 54
-// with the task field ending at element+7 and the chain at +11, then
-// queues 32, 30 and 29 with the task field ending at +21 and the chain at
-// +4, leaving entries whose +28 high bit is set in place.
+// with the task field ending at element+7 and the chain at +11 (nutetqdq),
+// then queues 32, 30 and 29 with the task field ending at +21 and the chain
+// at +4 (nuteiopg).  nuteiopg purges only elements whose +28 bit 80 is set
+// (c18a50f4..50fc: `rlwinm.` keeps that bit and `bc 4,1` skips the element
+// when the result is not greater than zero); the others stay queued.
 int As36ControlStorageProcessor::releaseTaskTerminationIoQueues(int tb, const std::string& call)
 {
     int released = 0;
@@ -804,7 +806,7 @@ int As36ControlStorageProcessor::releaseTaskQueueMatches(uint8_t queue, int tb, 
         if (!chainStepValid(at, steps++, header)) break;
         int next = m_.readAddr24(at + chainLastByte - 2);
         bool matches = m_.readAddr24(at + keyLastByte - 2) == tb;
-        bool retained = honorRetainFlag && (m_.readByte(at + 28) & 0x80) != 0;
+        bool retained = honorRetainFlag && (m_.readByte(at + ActionControlElement::kOffFlags) & 0x80) == 0;
         if (matches && !retained) {
             bool dequeued = queueOperation(header, at, chainLastByte, 0x20);
             trace_.csp("{}: nupterm {} {} task {:04X} element {:06X} from queue {} (key +{}, chain +{})", call, routine,
@@ -814,11 +816,14 @@ int As36ControlStorageProcessor::releaseTaskQueueMatches(uint8_t queue, int tb, 
                 // queue frees its 16-byte cell only when the +3 ownership
                 // byte is zero.
                 bool freeCell = routine == "nuteiopg" || m_.readByte(at + 3) == 0;
-                if (freeCell && heap_.contains(at)) heap_.free(at, bytes);
+                if (freeCell && routine == "nuteiopg" && aces_.owns(at))
+                    aces_.release(at);
+                else if (freeCell && heap_.contains(at))
+                    heap_.free(at, bytes);
                 released++;
             }
         } else if (matches) {
-            trace_.csp("{}: nupterm {} retains task {:04X} element {:06X} on queue {}: element+28 bit 80 is set", call,
+            trace_.csp("{}: nupterm {} retains task {:04X} element {:06X} on queue {}: element+28 bit 80 is clear", call,
                        routine, tb, at, queue);
         }
         at = next;

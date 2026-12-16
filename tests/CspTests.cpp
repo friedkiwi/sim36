@@ -2037,3 +2037,37 @@ TEST_CASE("SVC 3F, SSP R2's spool-writer call, returns to the caller with nothin
     CHECK_FALSE(csp.svc(hole));
     CHECK(csp.lastRefusal().find("SVC 3E is not an implemented R-byte") != std::string::npos);
 }
+
+TEST_CASE("task end purges the task's queued elements whose +28 bit 80 is set and keeps the others (nuteiopg)")
+{
+    // nuteiopg (c18a50f4..50fc): `rlwinm. r8,r30,0,24,24` keeps only bit 80
+    // of ace+28 and sets CR0 from it; `bc 4,1` (branch if not GT) skips the
+    // element when the bit is clear.  An element with the bit set is
+    // dequeued and freed.
+    BareCsp m;
+    const int header = GuestLowStorage::queueHeader(30);
+    const int other = 0x1400;
+    m.state.writeHalf(other, 0xE3C2);
+    auto element = [&m](int tb, uint8_t flags) {
+        int ace = m.csp.heap().allocate(ActionControlElement::kSize);
+        REQUIRE(ace != 0);
+        m.state.writeHalf(ace, ActionControlElement::kEyecatcher);
+        m.state.writeAddr24(ace + ActionControlElement::kOffTaskBlock, tb);
+        m.state.writeByte(ace + ActionControlElement::kOffFlags, flags);
+        return ace;
+    };
+    const int purged = element(BareCsp::kTask, 0x80);
+    const int kept = element(BareCsp::kTask, 0x00);
+    const int foreign = element(other, 0x80);
+    m.state.writeAddr24(header, purged);
+    m.state.writeAddr24(purged + ActionControlElement::kOffChainLink, kept);
+    m.state.writeAddr24(kept + ActionControlElement::kOffChainLink, foreign);
+
+    SvcRequest exit;
+    exit.r = 0x11;
+    m.csp.svc(exit);
+
+    CHECK(m.state.readAddr24(header) == kept);
+    CHECK(m.state.readAddr24(kept + ActionControlElement::kOffChainLink) == foreign);
+    CHECK(m.state.readAddr24(foreign + ActionControlElement::kOffChainLink) == 0);
+}
