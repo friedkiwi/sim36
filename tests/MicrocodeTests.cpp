@@ -37,8 +37,9 @@ struct Volume {
     std::filesystem::path path;
     explicit Volume(int sectors)
     {
-        path = std::filesystem::temp_directory_path() /
-               ("sim36-mc-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+        // In the working directory (the build directory under ctest), not a
+        // shared temporary one; the destructor removes it.
+        path = std::filesystem::current_path() / ("sim36-mc-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(static_cast<std::size_t>(sectors) * kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));

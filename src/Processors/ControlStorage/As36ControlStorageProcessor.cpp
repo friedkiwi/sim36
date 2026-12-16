@@ -352,37 +352,7 @@ void As36ControlStorageProcessor::prepareMicrocodeArea()
     if (!microcodeIdentity()) return;
     const uint8_t identity = m_.readByte(kSystemIdentity);
 
-    std::optional<std::vector<MicrocodeEntry>> directory = readMicrocodeDirectory("microcode directory");
-    if (!directory && disk_.sectorCount() >= MicrocodeDirectory::kFirstSector - 1 + MicrocodeDirectory::kSectors) {
-        std::vector<uint8_t> bytes(MicrocodeDirectory::kBytes, 0);
-        for (int i = 0; i < MicrocodeDirectory::kSectors; i++)
-            disk_.readSector(MicrocodeDirectory::kFirstSector - 1 + i,
-                             bytes.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes);
-        if (MicrocodeDirectory::blank(bytes)) {
-            const std::vector<uint8_t> baseline = MicrocodeDirectory::baseline();
-            int written = 0;
-            for (int i = 0; i < MicrocodeDirectory::kSectors; i++) {
-                const uint8_t* sector = baseline.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes;
-                if (disk_.writeSector(MicrocodeDirectory::kFirstSector - 1 + i, sector)) written++;
-            }
-            trace_.csp("microcode: identity {:02X} and no load-module directory at sector {} -> wrote the baseline "
-                       "(8080 image base {}, C104 sector {} length {}, FEFE limit {} control record {}) over {}/{} "
-                       "sectors{}; SSP generation writes the modules and the rest",
-                       identity, MicrocodeDirectory::kFirstSector, MicrocodeDirectory::kBaselineImageBase,
-                       MicrocodeDirectory::kBaselineUdtSector, MicrocodeDirectory::kBaselineUdtLength,
-                       MicrocodeDirectory::kBaselineLimit, MicrocodeDirectory::kBaselineControlRecord, written,
-                       MicrocodeDirectory::kSectors, written == 0 ? " (attachment is read-only)" : "");
-            directory = MicrocodeDirectory::parse(baseline);
-        } else {
-            trace_.csp("microcode: identity {:02X}; sectors {}..{} hold data that is not a load-module directory, so "
-                       "none is written and nulc keeps the constant answers",
-                       identity, MicrocodeDirectory::kFirstSector,
-                       MicrocodeDirectory::kFirstSector + MicrocodeDirectory::kSectors - 1);
-        }
-    } else if (directory) {
-        trace_.csp("microcode: identity {:02X}; load-module directory at sector {} has {} entries", identity,
-                   MicrocodeDirectory::kFirstSector, directory->size());
-    }
+    const std::optional<std::vector<MicrocodeEntry>> directory = ensureMicrocodeDirectory(identity);
 
     std::vector<uint8_t> selectors = cfg_.machineModel().microcodeSelectors;
     if (std::find(selectors.begin(), selectors.end(), identity) == selectors.end()) selectors.push_back(identity);
@@ -390,13 +360,52 @@ void As36ControlStorageProcessor::prepareMicrocodeArea()
     trace_.csp("microcode: attachment map {:04X}: FF at selector(s) [{:02X}] (model {}, identity {:02X})",
                kAttachmentMap, fmt::join(selectors, " "), cfg_.machineModel().name, identity);
 
+    if (!directory) return;
+    const auto words = MicrocodeDirectory::transientWords(*directory);
+    for (const auto& [word, value] : words) directArea_.write(word, value);
+    if (!words.empty())
+        trace_.csp("microcode: direct area words {}..{}: {} transient word(s) set from the directory",
+                   MicrocodeDirectory::kTransientWordBase, MicrocodeDirectory::kTransientWordLast, words.size());
+}
+
+// The volume's load-module directory; on a volume whose directory sectors
+// are blank, the baseline, written there first.
+std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::ensureMicrocodeDirectory(uint8_t identity)
+{
+    const int first = MicrocodeDirectory::kFirstSector - 1;
+    if (disk_.sectorCount() < first + MicrocodeDirectory::kSectors) return std::nullopt;
+    std::optional<std::vector<MicrocodeEntry>> directory = readMicrocodeDirectory("microcode directory");
     if (directory) {
-        const auto words = MicrocodeDirectory::transientWords(*directory);
-        for (const auto& w : words) directArea_.write(w.first, w.second);
-        if (!words.empty())
-            trace_.csp("microcode: direct area words {}..{}: {} transient word(s) set from the directory",
-                       MicrocodeDirectory::kTransientWordBase, MicrocodeDirectory::kTransientWordLast, words.size());
+        trace_.csp("microcode: identity {:02X}; load-module directory at sector {} has {} entries", identity,
+                   MicrocodeDirectory::kFirstSector, directory->size());
+        return directory;
     }
+
+    std::vector<uint8_t> bytes(MicrocodeDirectory::kBytes, 0);
+    for (int i = 0; i < MicrocodeDirectory::kSectors; i++)
+        disk_.readSector(first + i, bytes.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes);
+    if (!MicrocodeDirectory::blank(bytes)) {
+        trace_.csp("microcode: identity {:02X}; sectors {}..{} hold data that is not a load-module directory, so "
+                   "none is written and nulc keeps the constant answers",
+                   identity, MicrocodeDirectory::kFirstSector,
+                   MicrocodeDirectory::kFirstSector + MicrocodeDirectory::kSectors - 1);
+        return std::nullopt;
+    }
+
+    const std::vector<uint8_t> baseline = MicrocodeDirectory::baseline();
+    int written = 0;
+    for (int i = 0; i < MicrocodeDirectory::kSectors; i++) {
+        const uint8_t* sector = baseline.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes;
+        if (disk_.writeSector(first + i, sector)) written++;
+    }
+    trace_.csp("microcode: identity {:02X} and no load-module directory at sector {} -> wrote the baseline "
+               "(8080 image base {}, C104 sector {} length {}, FEFE limit {} control record {}) over {}/{} "
+               "sectors{}; SSP generation writes the modules and the rest",
+               identity, MicrocodeDirectory::kFirstSector, MicrocodeDirectory::kBaselineImageBase,
+               MicrocodeDirectory::kBaselineUdtSector, MicrocodeDirectory::kBaselineUdtLength,
+               MicrocodeDirectory::kBaselineLimit, MicrocodeDirectory::kBaselineControlRecord, written,
+               MicrocodeDirectory::kSectors, written == 0 ? " (attachment is read-only)" : "");
+    return MicrocodeDirectory::parse(baseline);
 }
 
 // The system console and printer unit blocks, built by the CONTROL PROCESSOR

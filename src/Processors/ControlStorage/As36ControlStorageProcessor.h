@@ -282,6 +282,7 @@ private:
     // At the control storage IPL: the baseline directory on a blank volume,
     // the attachment map at 0E00 and the transient words in area 2.
     void prepareMicrocodeArea();
+    std::optional<std::vector<MicrocodeEntry>> ensureMicrocodeDirectory(uint8_t identity);
     static constexpr int kAttachmentMap = 0x0E00;
     static constexpr int kSystemIdentity = 0x08BD;
     static constexpr uint8_t kAdvanced36Identity = 0x89;

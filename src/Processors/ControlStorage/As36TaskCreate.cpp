@@ -1907,8 +1907,8 @@ void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
     // so the constant is what keeps a blank volume's level at 00.
     if (microcodeIdentity()) {
         std::optional<std::vector<MicrocodeEntry>> directory = readMicrocodeDirectory("nulc");
-        const MicrocodeEntry* e = directory ? MicrocodeDirectory::find(*directory, static_cast<uint16_t>(key)) : nullptr;
-        if (e != nullptr) {
+        if (const MicrocodeEntry* e = directory ? MicrocodeDirectory::find(*directory, static_cast<uint16_t>(key)) : nullptr;
+            e != nullptr) {
             m_.writeAddr24(entry + 2, e->sector);
             m_.writeByte(entry + 8, e->length);
             trace_.csp("transient 03 (nulc): area {:04X} ({}) -> sector {}, +8 = {}, from the load-module directory",
