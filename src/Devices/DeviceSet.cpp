@@ -193,6 +193,7 @@ DeviceSet::PendingCheckpoint DeviceSet::capturePendingCheckpoint() const
     s.pendingActivationUnits.assign(pendingAction0ActivationUnits_.begin(), pendingAction0ActivationUnits_.end());
     s.activatedUnits.assign(action0ActivatedUnits_.begin(), action0ActivatedUnits_.end());
     s.commLines = comm.capture();
+    s.diskCompression = captureCompression();
     return s;
 }
 
@@ -277,6 +278,10 @@ bool DeviceSet::restorePendingCheckpoint(const PendingCheckpoint& s, std::string
                                  internalRenderers.count(slot->unitAddress()) != 0,
                                  transferRenderers.count(slot->unitAddress()) != 0);
     if (!comm.restore(s.commLines, failure)) return false;
+    if (!restoreCompression(s.diskCompression)) {
+        failure = "the SVC 45 compression state is malformed";
+        return false;
+    }
     return true;
 }
 

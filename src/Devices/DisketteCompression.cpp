@@ -7,9 +7,6 @@ namespace sim36::devices {
 
 namespace {
 
-// Slack past each buffer's nominal size; see small_ in the header.
-constexpr int kSlack = 8;
-
 // The first sector after the 8-sector diskette track that holds sequential
 // sector ss (sequential sectors are 1-based; a 1024-byte track holds 8),
 // as NuCompress computes it: ((ss - 1) / 8) * 8 + 8, signed and truncating

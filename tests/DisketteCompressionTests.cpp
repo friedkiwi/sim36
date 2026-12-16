@@ -357,6 +357,7 @@ TEST_CASE("SVC 45 state survives a checkpoint")
     REQUIRE(DisketteCompression::deserialize(c.serialize(), back));
     CHECK(back.unfinished());
     CHECK(back.serialize() == c.serialize());
+    CHECK(static_cast<int>(c.serialize().size()) == DisketteCompression::kStateBytes);
     CHECK_FALSE(DisketteCompression::deserialize(std::vector<uint8_t>(10, 0), back));
 }
 
@@ -509,4 +510,46 @@ TEST_CASE("SVC 45 through the device set: iob+08 bit 02 off answers 41; an empty
     CHECK(rig.devices.compressionRequests() == 1);
     rig.devices.diskette.eject();
     CHECK(rig.svc45(DisketteCompression::kFlagValid | DisketteCompression::kFlagExpand, 1, 1, 1) == 0x43);
+}
+
+TEST_CASE("SVC 45 through the device set: an unfinished request goes on after a checkpoint")
+{
+    // Diskette sequential sector 1 ends inside a literal of 8 that sector 2
+    // finishes: the first request leaves its state, a checkpoint carries it
+    // to a second machine, and the second request there completes the file.
+    std::vector<uint8_t> sector1(1024, 0x00), sector2(1024, 0x00);
+    for (int i = 0; i < 4; ++i) sector1[static_cast<std::size_t>(i)] = 0xBF;   // 252 blanks
+    sector1[1022] = 0x08;
+    sector1[1023] = 0xD1;
+    for (int i = 0; i < 7; ++i) sector2[static_cast<std::size_t>(i)] = static_cast<uint8_t>(0xD2 + i);
+    for (int i = 7; i < 11; ++i) sector2[static_cast<std::size_t>(i)] = 0xBF;   // 252 blanks
+
+    Rig first;
+    // Sequential sectors 1 and 2 are C1 H0 R1 and R2.
+    std::string why;
+    REQUIRE(first.devices.diskette.medium()->writeRecord(1, 0, 1, sector1.data(), 1024, why));
+    REQUIRE(first.devices.diskette.medium()->writeRecord(1, 0, 2, sector2.data(), 1024, why));
+    CHECK(first.svc45(DisketteCompression::kFlagValid | DisketteCompression::kFlagExpand, 1, 1, 1) == 0x40);
+    const auto saved = first.devices.capturePendingCheckpoint();
+    CHECK(static_cast<int>(saved.diskCompression.size()) == DisketteCompression::kStateBytes);
+
+    Rig second;
+    REQUIRE(second.devices.diskette.medium()->writeRecord(1, 0, 2, sector2.data(), 1024, why));
+    std::string failure;
+    REQUIRE(second.devices.restorePendingCheckpoint(saved, failure));
+    // The disk IOB as the first request left it: nothing written yet, so
+    // still sector 1.
+    CHECK(second.svc45(DisketteCompression::kFlagValid | DisketteCompression::kFlagExpand, 2, 1, 1) == 0x40);
+    CHECK(second.devices.captureCompression().empty());
+    std::vector<uint8_t> back(512);
+    REQUIRE(second.disk.readSector(0, back.data()));
+    REQUIRE(second.disk.readSector(1, back.data() + 256));
+    for (int i = 0; i < 252; ++i) CHECK(back[static_cast<std::size_t>(i)] == 0x40);
+    for (int i = 0; i < 8; ++i) CHECK(back[static_cast<std::size_t>(252 + i)] == 0xD1 + i);
+    for (int i = 260; i < 512; ++i) CHECK(back[static_cast<std::size_t>(i)] == 0x40);
+
+    // A malformed state is refused.
+    auto broken = saved;
+    broken.diskCompression.resize(12);
+    CHECK_FALSE(second.devices.restorePendingCheckpoint(broken, failure));
 }

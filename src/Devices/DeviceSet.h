@@ -157,6 +157,8 @@ public:
         std::vector<int> internalRendererUnits;
         std::vector<int> transferRendererUnits;
         std::vector<int> commLines;   // CommLines::capture()
+        // An unfinished SVC 45 request's assist state (empty when none).
+        std::vector<uint8_t> diskCompression;
     };
 
     DeviceSet(machine::MachineState& m, storage::DiskBackend& volume, monitor::Tracer& trace);
@@ -277,7 +279,6 @@ public:
     // The SVC 45 state carried to the next request (empty when none is
     // unfinished), for a checkpoint.
     std::vector<uint8_t> captureCompression() const;
-    bool restoreCompression(const std::vector<uint8_t>& state);
     long long dataStorageControllerRequests() const { return dataStorageControllerRequests_; }
 
     static std::string commandName(int cmd);
@@ -324,6 +325,7 @@ private:
     bool declineNoDataStorageController(int iob);
     // SVC 45, diskette data compression (DisketteCompression.h).
     bool disketteCompression(int iob);
+    bool restoreCompression(const std::vector<uint8_t>& state);
     class CompressionPort;
     bool workStationIoch(int iob, uint8_t r);
     void recordUnitBlock(int unitAddress, int unitBlock);

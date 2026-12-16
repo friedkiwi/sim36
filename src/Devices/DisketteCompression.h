@@ -80,6 +80,10 @@ public:
     // for the side being read in 8 KB pieces, 0x8040 for the other.
     static constexpr int kSmallBuffer = 8256;
     static constexpr int kLargeBuffer = 0x8040;
+    // Slack past each buffer's nominal size (see small_), and the size of
+    // serialize()'s record: 19 fields and both buffers.
+    static constexpr int kSlack = 8;
+    static constexpr int kStateBytes = 19 * 4 + kSmallBuffer + kSlack + kLargeBuffer + kSlack;
     // The expander writes the disk whenever 0x8000 bytes are waiting.
     static constexpr int kFlushBytes = 0x8000;
     // The compressor reads the disk 32 sectors (8 KB) at a time and clears
