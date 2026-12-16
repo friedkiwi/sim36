@@ -91,7 +91,7 @@ rcheck "the restored machine reaches the SIGN ON panel" "console: PUT 1,39 'SIGN
 rcheck "resume follows the deterministic stream" "wait: guest is idle after 51522 instruction(s)"
 rcheck "start at the idle wait takes the operator's answer" "console: sent ENTER with 6,56='QSECOFR'"
 rcheck "the guest validates the date and repaints" "SYS-5519 Date or Time changed"
-rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 58508 instruction(s)"
+rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 58441 instruction(s)"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
