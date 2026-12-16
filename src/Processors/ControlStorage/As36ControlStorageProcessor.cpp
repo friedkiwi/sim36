@@ -746,7 +746,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
             if (ace != 0) {
                 ActionControlElement::build(m_, ace, req.requestBlock, req.taskBlock, req.q);
                 int ecmField = RequestBlock::readXr1Field(m_, req.requestBlock);
-                if (!aces_.rememberEcm(ace, ecmField)) {
+                if (!aces_.rememberEcm(ace, ecmField, true)) {
                     trace_.ace("device SVC {:02X}: cannot resolve ECM/IOB {:06X} for ace {:04X}", req.r, ecmField, ace);
                     aces_.release(ace);
                     return deviceSvc(req, 0);

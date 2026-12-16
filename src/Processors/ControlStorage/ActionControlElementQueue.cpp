@@ -13,8 +13,10 @@ ActionControlElementQueue::CheckpointState ActionControlElementQueue::captureChe
     for (const auto& kv : realEcmByAce_) {
         s.realEcmRecords.push_back(kv.first);
         s.realEcmRecords.push_back(kv.second);
-        auto multi = ecmMultipleWaitByAce_.find(kv.first);
-        s.realEcmRecords.push_back(multi != ecmMultipleWaitByAce_.end() && multi->second ? 1 : 0);
+        int attributes = 0;
+        if (ecmMultipleWaitEligible(kv.first)) attributes |= kRecordMultipleWait;
+        if (ecmIsIssueCopy(kv.first)) attributes |= kRecordIssueCopy;
+        s.realEcmRecords.push_back(attributes);
     }
     return s;
 }
@@ -24,6 +26,7 @@ bool ActionControlElementQueue::restoreCheckpoint(const CheckpointState& s, std:
     allocated_.clear();
     realEcmByAce_.clear();
     ecmMultipleWaitByAce_.clear();
+    ecmIssueCopyByAce_.clear();
     for (int a : s.allocated) {
         if (allocated_.count(a) != 0) {
             why = "duplicate allocated ACE in checkpoint";
@@ -38,7 +41,7 @@ bool ActionControlElementQueue::restoreCheckpoint(const CheckpointState& s, std:
         return false;
     }
     for (std::size_t i = 0; i < s.realEcmRecords.size(); i += 3) {
-        int ace = s.realEcmRecords[i], ecm = s.realEcmRecords[i + 1], multipleWait = s.realEcmRecords[i + 2];
+        int ace = s.realEcmRecords[i], ecm = s.realEcmRecords[i + 1], attributes = s.realEcmRecords[i + 2];
         if (allocated_.count(ace) == 0) {
             why = "ECM provenance names an unallocated ACE";
             return false;
@@ -51,11 +54,12 @@ bool ActionControlElementQueue::restoreCheckpoint(const CheckpointState& s, std:
             why = "duplicate ACE in ECM provenance";
             return false;
         }
-        if (multipleWait != 0 && multipleWait != 1) {
-            why = "invalid multiple-wait attribute in ECM provenance";
+        if ((attributes & ~(kRecordMultipleWait | kRecordIssueCopy)) != 0) {
+            why = "invalid attribute bits in ECM provenance";
             return false;
         }
-        ecmMultipleWaitByAce_[ace] = multipleWait != 0;
+        ecmMultipleWaitByAce_[ace] = (attributes & kRecordMultipleWait) != 0;
+        ecmIssueCopyByAce_[ace] = (attributes & kRecordIssueCopy) != 0;
     }
     why.clear();
     return true;
@@ -94,6 +98,7 @@ int ActionControlElementQueue::allocate()
     allocated_[a] = allocation;
     realEcmByAce_.erase(a);
     ecmMultipleWaitByAce_.erase(a);
+    ecmIssueCopyByAce_.erase(a);
     return a;
 }
 
@@ -114,6 +119,7 @@ void ActionControlElementQueue::release(int ace)
     allocated_.erase(it);
     realEcmByAce_.erase(ace);
     ecmMultipleWaitByAce_.erase(ace);
+    ecmIssueCopyByAce_.erase(ace);
 
     // An element handed to the guest on a complete-event queue is the guest's
     // to free, and SSP does exactly that: a sign-on job dequeues the
@@ -175,7 +181,7 @@ int ActionControlElementQueue::buildAndQueue(int rb, int tb, uint8_t qByte, uint
     return ace;
 }
 
-bool ActionControlElementQueue::rememberEcm(int ace, int ecmField)
+bool ActionControlElementQueue::rememberEcm(int ace, int ecmField, bool deviceRequest)
 {
     if (allocated_.count(ace) == 0) return false;
     int ecm = 0;
@@ -183,6 +189,7 @@ bool ActionControlElementQueue::rememberEcm(int ace, int ecmField)
     if (ecm != 0 && (ecm < 0 || ecm > m_.backingBytes() - Ecm::kSize)) return false;
     realEcmByAce_[ace] = ecm;
     ecmMultipleWaitByAce_[ace] = ecm != 0 && (m_.readByte(ecm + Ecm::kOffMultiWait) & 0x80) != 0;
+    ecmIssueCopyByAce_[ace] = deviceRequest && (ecmField & 0x800000) != 0;
     return true;
 }
 
@@ -207,6 +214,12 @@ bool ActionControlElementQueue::ecmMultipleWaitEligible(int ace) const
 {
     auto retained = ecmMultipleWaitByAce_.find(ace);
     return retained != ecmMultipleWaitByAce_.end() && retained->second;
+}
+
+bool ActionControlElementQueue::ecmIsIssueCopy(int ace) const
+{
+    auto retained = ecmIssueCopyByAce_.find(ace);
+    return retained != ecmIssueCopyByAce_.end() && retained->second;
 }
 
 void ActionControlElementQueue::enqueue(uint8_t headerNumber, int ace)

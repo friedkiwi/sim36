@@ -1177,9 +1177,14 @@ bool As36ControlStorageProcessor::completedEventForTask(SvcRequest& req)
 // Specific wait: ace+29..31 equals the examined task's XR1, or Q bit 3 and
 // ace+28 bit 3 mark the element asynchronous.  Multiple wait: ace+28 bit 4
 // from the action Q byte or mask+5 bit 0 marks a candidate.  The ECM
-// attribute captured at submission survives a later unmap, while the live
-// translation remains significant when SSP deliberately reuses the logical
-// IOB address in a newly mapped work area.  With Q bit 5 the type at ace+22
+// attribute captured at submission survives a later unmap.  For an SVC 4C
+// element the live translation remains significant when SSP deliberately
+// reuses the logical IOB address in a newly mapped work area.  A device
+// request's translated IOB is different: nuevt reads mask+5 as a REAL
+// address from ace+13 (c18b5e14..c18b5e3c), and for such a request nusvc
+// has pointed ace+13 at a system copy of the IOB taken at issue (c18e3bb8,
+// c18e3c08, c18e3da8).  The waiter's ATR file plays no part, so only the
+// issue-time attribute counts there.  With Q bit 5 the type at ace+22
 // must match WR6 (which receives the matched type).  On a match XR1 =
 // ace+29..31, XR2 = ace+16..18 when the examined task's Q bit 2 asks (and
 // the caller allows), and the element is unlinked and freed.
@@ -1213,7 +1218,8 @@ bool As36ControlStorageProcessor::completedEvent(int tb, int rb, uint8_t q, bool
             bool flagsCandidate = (flags & ActionControlElement::kFlagsMultipleWait) != 0;
             int ecmReal = 0;
             bool retainedEcmCandidate = aces_.ecmMultipleWaitEligible(at);
-            bool liveEcmCandidate = ecm != 0 && m_.resolveGuest24(ecm, false, ecmReal) && ecmReal != 0 &&
+            bool liveEcmCandidate = !aces_.ecmIsIssueCopy(at) && ecm != 0 &&
+                                    m_.resolveGuest24(ecm, false, ecmReal) && ecmReal != 0 &&
                                     (m_.readByte(ecmReal + Ecm::kOffMultiWait) & 0x80) != 0;
             bool ecmCandidate = retainedEcmCandidate || liveEcmCandidate;
             match = flagsCandidate || ecmCandidate;
