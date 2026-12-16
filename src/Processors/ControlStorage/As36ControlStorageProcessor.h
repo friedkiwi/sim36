@@ -100,6 +100,9 @@ public:
 
     As36ControlStorageProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
                                 devices::DeviceSet& devices, storage::DiskBackend& disk, monitor::Tracer& trace);
+    ~As36ControlStorageProcessor() override;
+    As36ControlStorageProcessor(const As36ControlStorageProcessor&) = delete;
+    As36ControlStorageProcessor& operator=(const As36ControlStorageProcessor&) = delete;
 
     // ---- IControlStorageProcessor ---------------------------------------
     std::string modelName() const override { return "advanced36"; }
@@ -200,6 +203,10 @@ private:
     // ---- SVC 2C, 2D, 2F: work spaces and translation ----------------------
     bool translatedAssignOrFree(SvcRequest& req);
     WorkSpaceHeap* workSpaceFor(int block);
+    // NuEmul::nuxfreec(sb, area, length) (c18e9b40): a free the controller
+    // makes on its own behalf, not through an SVC.  The area is a virtual
+    // work-space address as SVC 2C returned it.
+    bool freeWorkSpaceArea(int block, int area, int length, const std::string& call);
     bool map(SvcRequest& req);
     bool mapParameterListCore(SvcRequest& req, int rb, int pb, int list, const std::string& call);
     void compactMapTable(int rb, int pb, const std::string& call);

@@ -15,6 +15,7 @@
 #include "Devices/IoBlock.h"
 #include "Devices/WorkStationIob.h"
 #include "Devices/WorkStationController.h"
+#include "Host/StationBackend.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
@@ -2434,4 +2435,99 @@ TEST_CASE("task end takes the task's timer entries off queue 54, its own and tho
     auto timers = m.csp.nativeTimerState();
     REQUIRE(timers.size() == 1);
     CHECK(timers[0].taskBlock == other);
+}
+
+// setBitsOff (c18caf0c..c18caff4) frees only elements that are all
+// assigned; otherwise it restores what it turned off and raises handleError,
+// so nothing changes.
+TEST_CASE("work space: a free must name assigned elements inside the space")
+{
+    WorkSpaceHeap heap(machine::MachineState::kPageBytes);
+    REQUIRE(heap.allocate(0x100) == 0);
+    REQUIRE(heap.allocate(0x100) == 0x100);
+    CHECK(heap.available() == 0x600);
+    CHECK_FALSE(heap.free(0x200, 0x40));         // already free
+    CHECK_FALSE(heap.free(0x180, 0x100));        // runs into free space
+    CHECK_FALSE(heap.free(0x7C0, 0x80));         // runs past the end
+    CHECK_FALSE(heap.free(-0x40, 0x40));
+    CHECK(heap.available() == 0x600);
+    CHECK(heap.free(0x40, 0x40));                // part of an assigned area
+    CHECK_FALSE(heap.free(0x40, 0x40));          // twice
+    CHECK(heap.free(0x0, 0x40));
+    CHECK(heap.free(0x80, 0x180));
+    CHECK(heap.available() == machine::MachineState::kPageBytes);
+    CHECK(heap.allocate(machine::MachineState::kPageBytes) == 0);
+}
+
+// The display manager assigns an output area with SVC 2C, records it in
+// the unit block (+0x43, length +0x46) and never frees it; the controller's
+// wsopend gives it back through nuxfreec when the output starts.  Before
+// that path existed every display output leaked its area until SVC 2C
+// answered Low.
+TEST_CASE("SVC 2C areas named by a display unit block are freed when the output starts")
+{
+    BareCsp m;
+    host::WorkstationBackend terminal{"127.0.0.1", 0, "test station", &m.trace, [] {}};
+    configuration::StationConfig stationConfig;
+    stationConfig.address = 1;
+    devices::VirtualWorkstation station{stationConfig, terminal, m.trace};
+    terminal.attachConsole();
+    m.devices.addStation(station);
+
+    constexpr int storageBlock = 0x6800;
+    constexpr int tub = 0x7000;
+    constexpr int data = 0x7400;
+    constexpr int outputBlock = 0x7C00;
+    m.state.writeHalf(storageBlock + StorageBlock::kOffEyecatcher, GuestLowStorage::kEyeSystemBlock);
+    m.state.writeHalf(storageBlock + StorageBlock::kOffSizePages, 1);
+    m.state.writeAddr24(GuestLowStorage::kWorkStationWorkSpacePointer, storageBlock);
+
+    auto assign = [&](int length) {
+        m.state.msp.pactXr1 = 0x00;
+        m.state.msp.xr1 = static_cast<uint16_t>(storageBlock);
+        m.state.msp.wr[6] = static_cast<uint16_t>(length);
+        SvcRequest r;
+        r.r = 0x2C;
+        REQUIRE(m.csp.svc(r));
+        REQUIRE(m.state.msp.psr() == 0x01);
+        return (m.state.msp.pactXr1 << 16) | m.state.msp.xr1;
+    };
+    auto output = [&](int area, int length) {
+        m.state.writeHalf(tub, devices::WorkStationIob::kUnitBlockEyecatcher);
+        m.state.writeByte(tub + 6, 0x04);
+        m.state.writeByte(tub + devices::WorkStationIob::kOffClass, devices::WorkStationIob::kClassWorkStation);
+        m.state.writeByte(tub + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdPut);
+        m.state.writeByte(tub + devices::WorkStationIob::kOffUnitAddress, 0x01);
+        m.state.writeAddr24(tub + devices::WorkStationIob::kOffDataBuffer, data);
+        m.state.writeHalf(tub + devices::WorkStationIob::kOffLength, 4);
+        m.state.writeAddr24(tub + 0x43, area);
+        m.state.writeHalf(tub + 0x46, static_cast<uint16_t>(length));
+        m.state.writeByte(data + 0, 0x04);
+        m.state.writeByte(data + 1, 0x11);
+        m.state.writeByte(data + 2, 0x00);
+        m.state.writeByte(data + 3, 0x00);
+        RequestBlock::writeXr1(m.state, outputBlock, tub);
+        SvcRequest r;
+        r.r = 0x43;
+        r.requestBlock = outputBlock;
+        REQUIRE(m.devices.deviceSvc(r));
+        CHECK(m.state.readHalf(tub + 0x46) == 0);
+    };
+
+    // Far more outputs than the space holds areas: each one is returned, so
+    // the next assign finds the same first-fit place.
+    for (int i = 0; i < 40; ++i) {
+        CAPTURE(i);
+        int area = assign(512);
+        CHECK(area == 0x800000);
+        output(area, 512);
+    }
+    // An area the unit block names twice is not freed twice: the space
+    // offers it once, then continues past the area still assigned.
+    int area = assign(512);
+    CHECK(assign(512) == 0x800200);
+    output(area, 512);
+    output(area, 512);
+    CHECK(assign(512) == 0x800000);
+    CHECK(assign(512) == 0x800400);
 }

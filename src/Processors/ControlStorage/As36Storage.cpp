@@ -65,7 +65,12 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
                        RequestBlock::readXr1Field(m_, rb), mapped, displacement);
             return false;
         }
-        heap->free(displacement, length);
+        if (!heap->free(displacement, length)) {
+            trace_.csp("SVC 2D: {} bytes at displacement {:04X} are not all assigned in the work space at {:06X} - "
+                       "setBitsOff restores them and raises handleError (c18caf2c); nothing freed",
+                       WorkSpaceHeap::round(length), displacement, block);
+            return true;
+        }
         trace_.csp("SVC 2D: freed {} bytes at displacement {:04X} of the work space at {:06X}; {} bytes free",
                    WorkSpaceHeap::round(length), displacement, block, heap->available());
         return true;
@@ -186,6 +191,39 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
                translated ? fmt::format("translated, mapped at {:04X}", mapped) : std::string("virtual"),
                fewestPages ? "fewest-page placement" : "first-fit placement",
                heap->available());
+    return true;
+}
+
+// NuEmul::nuxfreec(sb, area, length) is putHeap with Q 80 and no mapped
+// address (c18e9b40..c18e9b60), so the area is a virtual work-space address:
+// putHeap refuses one whose low six bits are not zero or that is below
+// 800000 (c18cad30..c18cad5c, handleError) and otherwise turns the elements
+// from (area >> 6) & 1FFFF on for the length off (setBitsOff, c18cad94).
+bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int length, const std::string& call)
+{
+    uint16_t eye = block == 0 ? static_cast<uint16_t>(0) : m_.readHalf(block + StorageBlock::kOffEyecatcher);
+    if (eye != GuestLowStorage::kEyeSystemBlock && eye != GuestLowStorage::kEyeProgramBlock) {
+        trace_.csp("{}: nuxfreec: {:06X} is neither a storage block nor a program block - its eyecatcher is {:04X}; "
+                   "nothing freed",
+                   call, block, eye);
+        return false;
+    }
+    if ((area & (WorkSpaceHeap::kGranularity - 1)) != 0 || area < kTranslatedBit || length <= 0) {
+        trace_.csp("{}: nuxfreec: area {:06X} length {} is not a 64-byte-aligned virtual work-space address "
+                   "(putHeap's handleError, c18cad58); nothing freed",
+                   call, area, length);
+        return false;
+    }
+    WorkSpaceHeap* heap = workSpaceFor(block);
+    int displacement = area & ~kTranslatedBit;
+    if (heap == nullptr || !heap->free(displacement, length)) {
+        trace_.csp("{}: nuxfreec: {} bytes at {:06X} are not all assigned in the work space at {:06X} - setBitsOff "
+                   "restores them and raises handleError (c18caf2c); nothing freed",
+                   call, WorkSpaceHeap::round(length), area, block);
+        return false;
+    }
+    trace_.csp("{}: nuxfreec freed {} bytes at displacement {:04X} of the work space at {:06X}; {} bytes free", call,
+               WorkSpaceHeap::round(length), displacement, block, heap->available());
     return true;
 }
 

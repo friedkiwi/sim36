@@ -601,11 +601,17 @@ int WorkSpaceHeap::allocate(int bytes, bool fewestPages)
     return at;
 }
 
-void WorkSpaceHeap::free(int at, int bytes)
+bool WorkSpaceHeap::free(int at, int bytes)
 {
     int size = round(bytes);
+    if (at < 0 || size <= 0 || at > capacity_ - size) return false;
     size_t i = 0;
     while (i < free_.size() && free_[i].at < at) i++;
+    // setBitsOff requires every element of the range to be assigned; it
+    // turns back on what it has already turned off and raises handleError
+    // (c18caf0c..c18caff4), so the free changes nothing.
+    if (i > 0 && free_[i - 1].at + free_[i - 1].length > at) return false;
+    if (i < free_.size() && free_[i].at < at + size) return false;
     free_.insert(free_.begin() + static_cast<std::ptrdiff_t>(i), Range{at, size});
     for (size_t n = 0; n + 1 < free_.size();) {
         if (free_[n].at + free_[n].length == free_[n + 1].at) {
@@ -613,6 +619,7 @@ void WorkSpaceHeap::free(int at, int bytes)
             free_.erase(free_.begin() + static_cast<std::ptrdiff_t>(n + 1));
         } else n++;
     }
+    return true;
 }
 
 int WorkSpaceHeap::available() const

@@ -10,10 +10,12 @@
 #include <vector>
 
 #include "Devices/DeviceSet.h"
+#include "Devices/UnitBlock.h"
 #include "Devices/VirtualDiskette.h"
 #include "Devices/WorkStationIob.h"
 #include "Host/StationBackend.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
+#include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/DisketteBackend.h"
 
@@ -567,4 +569,74 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 27 unwraps an SSP saved-
     REQUIRE(terminal.console()->fields().size() == 1);
     CHECK(terminal.console()->fields()[0].row == 4);
     CHECK(terminal.console()->fields()[0].col == 6);
+}
+
+// NuActiveCtl::wsopend (c18c59a8..c18c59f4): a C0 output first gives the
+// unit block's work-space area (+0x43..0x45, length +0x46) back through
+// nuxfreec, on the storage block named at guest 0x0915, then zeroes the
+// length and clears +6 bit 04.  With no area it frees nothing and leaves
+// bit 04 alone.
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C0 output frees the unit block's work-space area once")
+{
+    constexpr int tub = 0x1000;
+    constexpr int data = 0x2000;
+    constexpr int requestBlock = 0x3800;
+    constexpr int storageBlock = 0x4000;
+    struct Freed {
+        int block, area, length;
+        std::string call;
+    };
+    std::vector<Freed> freed;
+    devices.setWorkSpaceFree([&](int block, int area, int length, const char* call) {
+        freed.push_back({block, area, length, call});
+    });
+    state.writeAddr24(processors::controlstorage::GuestLowStorage::kWorkStationWorkSpacePointer, storageBlock);
+
+    auto output = [&](uint8_t command, uint16_t areaLength) {
+        state.writeHalf(tub, devices::WorkStationIob::kUnitBlockEyecatcher);
+        state.writeByte(tub + 6, 0x84);
+        state.writeByte(tub + devices::WorkStationIob::kOffClass, devices::WorkStationIob::kClassWorkStation);
+        state.writeByte(tub + devices::WorkStationIob::kOffCommand, command);
+        state.writeByte(tub + devices::WorkStationIob::kOffUnitAddress, 0x01);
+        state.writeAddr24(tub + devices::WorkStationIob::kOffDataBuffer, data);
+        state.writeHalf(tub + devices::WorkStationIob::kOffLength, 4);
+        state.writeAddr24(tub + devices::UnitBlock::kOffInputWorkspacePointer, 0x800240);
+        state.writeHalf(tub + devices::UnitBlock::kOffWorkSpaceAreaLength, areaLength);
+        state.writeByte(data + 0, 0x04);
+        state.writeByte(data + 1, 0x11);
+        state.writeByte(data + 2, 0x00);
+        state.writeByte(data + 3, 0x00);
+        processors::controlstorage::RequestBlock::writeXr1(state, requestBlock, tub);
+        processors::controlstorage::SvcRequest request;
+        request.r = 0x43;
+        request.requestBlock = requestBlock;
+        return devices.deviceSvc(request);
+    };
+
+    SUBCASE("command 27 with an area")
+    {
+        REQUIRE(output(devices::WorkStationIob::kCmdPut, 300));
+        REQUIRE(freed.size() == 1);
+        CHECK(freed[0].block == storageBlock);
+        CHECK(freed[0].area == 0x800240);
+        CHECK(freed[0].length == 300);
+        CHECK(freed[0].call == "wsopend");
+        CHECK(state.readHalf(tub + devices::UnitBlock::kOffWorkSpaceAreaLength) == 0);
+    }
+    SUBCASE("command A7 with an area")
+    {
+        REQUIRE(output(devices::WorkStationIob::kCmdPutWithInvite, 64));
+        REQUIRE(freed.size() == 1);
+        CHECK(freed[0].length == 64);
+        CHECK(state.readHalf(tub + devices::UnitBlock::kOffWorkSpaceAreaLength) == 0);
+        CHECK(state.readByte(tub + 6) == 0x00);
+    }
+    SUBCASE("no area")
+    {
+        // A7 stays pending, so +6 still shows what wsopend left there: bit
+        // 80 cleared, bit 04 kept.  (A completed 27 has its +6 rewritten.)
+        REQUIRE(output(devices::WorkStationIob::kCmdPutWithInvite, 0));
+        CHECK(freed.empty());
+        CHECK(state.readByte(tub + 6) == 0x04);
+    }
 }

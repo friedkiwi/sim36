@@ -33,10 +33,13 @@ check "the running guest processes the answer and repaints" \
       "SYS-5519 Date or Time changed"
 
 # Determinism yardsticks.  A clean attended IPL is 51522 instructions and
-# answering the panel reaches 58508.  The machine has its default
+# answering the panel reaches 58441.  The machine has its default
 # communications line 1, which replaces the lines 1 and 2 of the volume's
-# hardware table.  The totals follow the lines alone: with lines 1 and 2
-# configured they are 51198/58184, and with no line 51462/58448.  With the
+# hardware table.  Before wsopend gave the display output area back
+# (nuxfreec), answering the panel reached 58508, because SVC 2C searched past
+# the leaked areas; the IPL total is unchanged.  The IPL totals follow the
+# lines alone: with lines 1 and 2 configured it is 51198, and with no line
+# 51462 (measured before the work-space fix).  With the
 # lines' presence bits filed in 0820..0822 and 086E/086F, SSP's #MSTWA builds
 # their line-table entries; before that the totals were 51458/58444 (clearing
 # just those bits at `ipl pause` gives them back).  The totals 71796/78784 came from a
@@ -51,7 +54,7 @@ check "the running guest processes the answer and repaints" \
 check "asynchronous IPL follows the clean deterministic stream" \
       "wait: guest is idle after 51522 instruction(s)"
 check "answering the panel follows the clean deterministic stream" \
-      "wait: guest is idle after 58508 instruction(s)"
+      "wait: guest is idle after 58441 instruction(s)"
 check "and stops for the pinned reason" \
       "nudspchA's no-task exit (c180e04c)"
 

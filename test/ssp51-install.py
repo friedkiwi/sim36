@@ -19,7 +19,8 @@ Then the licensed programs (section 7): CNFIGSSP adds the utilities and RPG
 II to the master configuration, SSP asks for each diskette by label and
 volume, and must install each product without a SYS-2176 "drive not ready"
 in between.  After the IPL it asks for, SEU enters a small RPG II program,
-RPGC compiles it and the program prints HELLO on the printer.
+RPGC compiles it and the program prints HELLO on the printer.  Five more
+SEU and RPGC jobs follow, and the machine must still be running.
 
 Every step is announced on stdout as it starts, so a stall shows where.
 
@@ -65,6 +66,9 @@ EXPECTED_PRODUCT_REQUESTS = ["5727-SS6, 11", "5727-UT6, 1", "5727-UT6, 2", "5727
 INSTALLED_MESSAGES = ["SEU has been installed", "Source formats for SEU have been installed",
                       "WSU has been installed", "SDA has been installed", "DFU has been installed",
                       "RPG has been installed"]
+# SEU and RPGC jobs run after the first one.  Two used to be enough to
+# exhaust the work station work space.
+REPEATED_JOBS = 5
 # A minimal RPG II program, as (column, text) per statement: print HELLO.
 RPG_SOURCE = [
     [(6, "H"), (75, "HELLO")],
@@ -445,28 +449,33 @@ def main():
         w1.type_into("Cmd1-Resume job", "BLDLIBR TESTLIB,40")
         w1.press("Enter", wait_invite=120)
         wait_screen(lambda s: "Ready for option number or command" in s, "MAIN after BLDLIBR", 120)
-        w1.type_into("Cmd1-Resume job", "SEU HELLO,R,,,TESTLIB")
-        w1.press("Enter", wait_invite=120)
-        wait_screen(lambda s: "Enter or update statement number" in s and "0001.00" in s, "SEU", 120)
-        for n, columns in enumerate(RPG_SOURCE, start=2):
-            w1.type_at(8, 2, statement(columns))
-            w1.press("Enter", wait_invite=60)
-            wait_screen(lambda s, n=n: "%04d.00" % n in s, "SEU statement %d" % n, 60)
-        w1.press("F7", wait_invite=60)
-        wait_screen(lambda s: "END OF JOB OPTION MENU" in s, "the SEU end-of-job menu", 60)
-        w1.type_at(21, 61, "1")
-        enter(lambda s: "END OF JOB" in s and "Member name" in s, "the SEU end-of-job panel", 60)
-        enter(lambda s: "Ready for option number or command" in s, "MAIN after SEU", 120)
 
-        step("RPGC HELLO")
-        printed = len(transcript)
-        w1.type_into("Cmd1-Resume job", "RPGC HELLO,TESTLIB")
-        w1.press("Enter", wait_invite=120)
-        out = printed_since(printed, "OVERLAY LINKAGE EDITOR", "the link edit", 600)
-        wait_screen(lambda s: "Ready for option number or command" in s, "MAIN after RPGC", 300)
-        check("RPGC compiles HELLO", "E N D  O F  C O M P I L E" in out, out[-3000:])
-        check("the compile has no terminal errors", re.search(r"RPG-\d{4}\s+T\s", out) is None, out[-3000:])
-        check("the overlay linkage editor links HELLO", "OVERLAY LINKAGE EDITOR" in out, out[-3000:])
+        def seu_and_compile(member):
+            w1.type_into("Cmd1-Resume job", "SEU %s,R,,,TESTLIB" % member)
+            w1.press("Enter", wait_invite=120)
+            wait_screen(lambda s: "Enter or update statement number" in s and "0001.00" in s, "SEU %s" % member, 120)
+            for n, columns in enumerate(RPG_SOURCE, start=2):
+                w1.type_at(8, 2, statement(columns))
+                w1.press("Enter", wait_invite=60)
+                wait_screen(lambda s, n=n: "%04d.00" % n in s, "SEU statement %d" % n, 60)
+            w1.press("F7", wait_invite=60)
+            wait_screen(lambda s: "END OF JOB OPTION MENU" in s, "the SEU end-of-job menu", 60)
+            w1.type_at(21, 61, "1")
+            enter(lambda s: "END OF JOB" in s and "Member name" in s, "the SEU end-of-job panel", 60)
+            enter(lambda s: "Ready for option number or command" in s, "MAIN after SEU", 120)
+
+            step("RPGC %s" % member)
+            printed = len(transcript)
+            w1.type_into("Cmd1-Resume job", "RPGC %s,TESTLIB" % member)
+            w1.press("Enter", wait_invite=120)
+            out = printed_since(printed, "OVERLAY LINKAGE EDITOR", "the link edit", 600)
+            wait_screen(lambda s: "Ready for option number or command" in s, "MAIN after RPGC", 300)
+            check("RPGC compiles %s" % member, "E N D  O F  C O M P I L E" in out, out[-3000:])
+            check("the compile of %s has no terminal errors" % member, re.search(r"RPG-\d{4}\s+T\s", out) is None,
+                  out[-3000:])
+            check("the overlay linkage editor links %s" % member, "OVERLAY LINKAGE EDITOR" in out, out[-3000:])
+
+        seu_and_compile("HELLO")
 
         step("running HELLO")
         printed = len(transcript)
@@ -478,6 +487,16 @@ def main():
         out = printed_since(printed, "printer 0.1: HELLO", "HELLO on the printer", 120)
         check("HELLO prints HELLO", re.search(r"^printer 0\.1: HELLO\s*$", out, re.M) is not None, out[-2000:])
         check("the machine did not stop", not stopped(mark), monitor_text(mark)[-2000:])
+
+        # Every display output takes an area from the work station work space
+        # that the controller gives back when the next output starts.  Without
+        # that, a few SEU and RPGC jobs used up the 32 KB space and the next
+        # one stopped the machine with a protection check in #WDDA/#WDDB.
+        for n in range(2, 2 + REPEATED_JOBS):
+            step("SEU and RPGC, job %d of %d" % (n, 1 + REPEATED_JOBS))
+            seu_and_compile("HELLO%d" % n)
+        check("the machine did not stop after %d SEU and RPGC jobs" % (1 + REPEATED_JOBS), not stopped(mark),
+              monitor_text(mark)[-2000:])
     except Exception as e:  # noqa: BLE001 - a gate reports, it does not trace back
         print("  FAIL %s" % e)
         failures.append("exception")

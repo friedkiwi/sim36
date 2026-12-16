@@ -9,6 +9,7 @@
 #include "Devices/WorkStationActions.h"
 #include "Devices/WorkStationIob.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
+#include "Processors/ControlStorage/GuestLowStorage.h"
 
 namespace sim36::devices {
 
@@ -1065,11 +1066,11 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
     phaseResult = false;
     if (cls == WorkStationIob::kClassWorkStation) {
         // Around the class store the output-open path masks three bits out
-        // of the unit block: +6 &= ~0x04, +6 &= ~0x80 and, immediately after
-        // the C1 store, +9 &= ~0x80.  The last one is what takes away the
-        // +9 bit the display manager sets.
+        // of the unit block: +6 &= ~0x04 (only when it frees an area, below),
+        // +6 &= ~0x80 and, immediately after the C1 store, +9 &= ~0x80.  The
+        // last one is what takes away the +9 bit the display manager sets.
         int ub = iob;
-        m_.writeByte(ub + 6, static_cast<uint8_t>(m_.readByte(ub + 6) & ~0x04));
+        releaseWorkSpaceArea(iob);
         m_.writeByte(ub + 6, static_cast<uint8_t>(m_.readByte(ub + 6) & ~0x80));
         m_.writeByte(ub + 9, static_cast<uint8_t>(m_.readByte(ub + 9) & ~0x80));
         if (withInvite) {
@@ -1124,6 +1125,34 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
     trace_.ws("  output command in unsupported controller phase {:02X}; wsopend starts an action only at exact class C0", cls);
     IoBlock::complete(m_, iob, 4);
     return false;
+}
+
+// wsopend's first act on a C0 27/A7 (c18c59a8..c18c59f4): when the unit
+// block's +0x46 length is nonzero, the area at +0x43..0x45 goes back to the
+// work station work space (the storage block whose address is at guest
+// 0x0915) through nuxfreec, then the length is zeroed and +6 bit 04 cleared.
+// Those are TERMINAL UNIT BLOCK fields (nupdasgl reads the same two from its
+// tub argument), so an output issued through an IOB is resolved to its unit
+// block first; reading them out of the IOB would free and zero whatever lies
+// at IOB+0x43.  The display manager assigns the area with SVC 2C before the
+// output and the controller is what frees it.  On the machine wsrspnse
+// schedules wsopend when the response to the output arrives (c18c8568,
+// c18c8654); this model runs wsopend's work as it starts the output, which
+// the guest cannot tell apart: the free changes no byte of the area, and the
+// put's data is taken before the guest runs again.
+void DeviceSet::releaseWorkSpaceArea(int iob)
+{
+    const int tub = WorkStationIob::resolveUnitBlock(m_, iob);
+    if (!UnitBlock::isWellFormed(m_, tub)) return;
+    const int length = m_.readHalf(tub + UnitBlock::kOffWorkSpaceAreaLength);
+    if (length == 0) return;
+    const int storageBlock = m_.readAddr24(processors::controlstorage::GuestLowStorage::kWorkStationWorkSpacePointer);
+    const int area = m_.readAddr24(tub + UnitBlock::kOffInputWorkspacePointer);
+    trace_.ws("  wsopend: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; nuxfreec gives it back",
+              tub, length, area, storageBlock);
+    if (workSpaceFree_) workSpaceFree_(storageBlock, area, length, "wsopend");
+    m_.writeHalf(tub + UnitBlock::kOffWorkSpaceAreaLength, 0);
+    m_.writeByte(tub + 6, static_cast<uint8_t>(m_.readByte(tub + 6) & ~UnitBlock::kFlagWorkSpaceArea));
 }
 
 // Unit address FF: an all-stations request that conditions every display
@@ -1250,7 +1279,17 @@ bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
         // worked for one allocation and lost the other.
         int unitBlock = WorkStationIob::resolveUnitBlock(m_, iob);
         int workspace = unitBlock > 0 ? m_.readAddr24(unitBlock + UnitBlock::kOffInputWorkspacePointer) : 0;
-        if ((workspace & IoBlock::kDataBufferTranslated) != 0) {
+        // TUB+0x43 names an area only while +0x46 holds its length.  Once
+        // wsopend has given the area back (c18c59d0..c18c59e4 zero the
+        // length), the pointer is stale: the space may already belong to
+        // another SVC 2C caller, so nothing is replayed onto it and the read
+        // lands only at the IOB's own destination.
+        const bool areaHeld = unitBlock > 0 && m_.readHalf(unitBlock + UnitBlock::kOffWorkSpaceAreaLength) != 0;
+        if (!areaHeld) {
+            trace_.ws("  Read Input Fields: guest TUB {:06X}+0x43 workspace {:06X} names no area (+0x46 is 0, given back "
+                      "by wsopend); no workspace replay",
+                      unitBlock, workspace);
+        } else if ((workspace & IoBlock::kDataBufferTranslated) != 0) {
             // The deferred copy addresses the whole work-space BLOCK, not
             // the A7 output buffer's captured real page.  Those are distinct
             // address domains: in the failing three-session case the TUB
@@ -1262,9 +1301,10 @@ bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
             // uses this logical block displacement.
             stagingBlockDisplacement = workspace & ~IoBlock::kDataBufferTranslated;
         }
-        trace_.ws("  Read Input Fields: guest TUB {:06X}+0x43 workspace {:06X} retains logical block displacement {:04X}; "
-                  "A7 PUT page {:06X} is provenance only and is not an input destination",
-                  unitBlock, workspace, stagingBlockDisplacement, *stagingDestination);
+        if (areaHeld)
+            trace_.ws("  Read Input Fields: guest TUB {:06X}+0x43 workspace {:06X} retains logical block displacement {:04X}; "
+                      "A7 PUT page {:06X} is provenance only and is not an input destination",
+                      unitBlock, workspace, stagingBlockDisplacement, *stagingDestination);
     }
 
     // The device-path address is resolved into the element at SVC issue

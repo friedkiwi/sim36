@@ -518,18 +518,20 @@ def main():
         wait_monitor("wait: guest is idle after", timeout=35, after=mark)
         generation = w2.generation
         # Keep the workstation trace on for the first MAIN read: this is the
-        # regression for #WDDG's non-zero, guest-selected work-page allocation.
-        # It caught the decimal-43 versus hexadecimal-0x43 field-offset bug.
+        # regression for the field offset of the unit block's work-space
+        # pointer, read at hexadecimal 0x43 (decimal 43 was the old bug).
         command("trace ws")
         w2.type_at(22, 3, "1")
         w2.press("Enter")
         w2.wait_for_text("MENU COMMAND", timeout=90)
         w2.wait_for_text("Display a user menu", timeout=10)
         w2.wait_for_change(timeout=10, since=generation)
-        # Pinned value: this check was first written against a workspace
-        # pointer of 800040; SIM/36 reports 800640 for the first MAIN read on
-        # this volume, and that is the line asserted.
-        wait_monitor("workspace 800640 retains logical block displacement 0640;",
+        # Pinned value: the menu's output area was the first one in the work
+        # station work space, and the controller gave it back when that output
+        # started (wsopend), so the read finds the pointer with no area behind
+        # it and lands only at the IOB's own destination.  While those areas
+        # leaked, this read replayed onto displacement 0640.
+        wait_monitor("workspace 800000 names no area (+0x46 is 0, given back by wsopend); no workspace replay",
                      timeout=10, after=mark)
         if w2.screen.find("Main System/36 help menu"):
             raise AssertionError("MAIN accepted option 1 but did not change panels")
