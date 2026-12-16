@@ -101,6 +101,9 @@ jobs:
       - name: Test
         # A wedged gate must not hold the runner: 120 s per test, except
         # STARTREK (2500 s) and station_multiplex (300 s), which set their own.
+        # The preset runs four tests at a time; configuring printed whether
+        # the fixed-port gates are isolated in network namespaces or
+        # serialised on their resource lock (both are safe under -j).
         run: ctest --preset linux --timeout 120
       - name: Remove non-vendored FUNLIB input
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'

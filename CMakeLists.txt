@@ -254,9 +254,13 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
     sim36_add_test(NAME startrek_acceptance BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-acceptance.sh)
+    # The longest test by far (about four minutes): under ctest -j the whole
+    # run takes about as long as it does, so a high COST starts it first even
+    # before CTest has timings of its own.
     set_tests_properties(startrek_acceptance PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 2500
+        COST 1000
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
 endif()

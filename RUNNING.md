@@ -72,6 +72,10 @@ test runs on the host network, one at a time across every suite of the same
 user (an exclusive lock on `/tmp/sim36-test-ports-<uid>.lock`), and says so
 on stderr.
 
+The Linux test presets run four tests at a time (`ctest --preset linux`;
+`-j N` overrides it).  A whole run takes about as long as its longest test,
+the STARTREK acceptance gate (about four minutes), which starts first.
+
 Every test also gets its own `TMPDIR` (`<build>/Testing/tmp/<test>`, emptied
 at the start of each `ctest` run), so temporary files and panic dumps written
 by one test never meet another's.

@@ -62,17 +62,18 @@
     { "name": "windows-static", "configurePreset": "windows-static", "configuration": "Release" }
   ],
   "testPresets": [
-    { "name": "linux", "configurePreset": "linux", "output": { "outputOnFailure": true } },
+    { "name": "linux", "configurePreset": "linux", "output": { "outputOnFailure": true }, "execution": { "jobs": 4 } },
     {
       "name": "linux-sanitize",
       "configurePreset": "linux-sanitize",
       "output": { "outputOnFailure": true },
+      "execution": { "jobs": 4 },
       "environment": {
         "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
       }
     },
-    { "name": "linux-make", "configurePreset": "linux-make", "output": { "outputOnFailure": true } },
+    { "name": "linux-make", "configurePreset": "linux-make", "output": { "outputOnFailure": true }, "execution": { "jobs": 4 } },
     { "name": "macos", "configurePreset": "macos", "output": { "outputOnFailure": true } },
     { "name": "macos-make", "configurePreset": "macos-make", "output": { "outputOnFailure": true } },
     { "name": "windows-static", "configurePreset": "windows-static", "configuration": "Release", "output": { "outputOnFailure": true } }
