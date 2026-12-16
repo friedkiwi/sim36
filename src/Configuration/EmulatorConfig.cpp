@@ -1,5 +1,6 @@
 #include "Configuration/EmulatorConfig.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -132,7 +133,37 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     cspType = other.cspType;
     stations = other.stations;
     tape = other.tape ? std::make_unique<TapeConfig>(*other.tape) : nullptr;
+    commLines = other.commLines;
     return *this;
+}
+
+bool CommLineConfig::isProtocol(const std::string& value)
+{
+    return equalsIgnoreCase(value, "sdlc");
+}
+
+const CommLineConfig* EmulatorConfig::findCommLine(int line) const
+{
+    for (const CommLineConfig& l : commLines)
+        if (l.line == line) return &l;
+    return nullptr;
+}
+
+void EmulatorConfig::setCommLine(const CommLineConfig& line)
+{
+    removeCommLine(line.line);
+    auto at = std::find_if(commLines.begin(), commLines.end(),
+                           [&line](const CommLineConfig& l) { return l.line > line.line; });
+    commLines.insert(at, line);
+}
+
+bool EmulatorConfig::removeCommLine(int line)
+{
+    auto at = std::find_if(commLines.begin(), commLines.end(),
+                           [line](const CommLineConfig& l) { return l.line == line; });
+    if (at == commLines.end()) return false;
+    commLines.erase(at);
+    return true;
 }
 
 bool EmulatorConfig::loadsFromDiskette() const

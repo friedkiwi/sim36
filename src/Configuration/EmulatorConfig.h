@@ -51,6 +51,32 @@ struct TapeConfig {
     bool readOnly = false;
 };
 
+// A communications line the machine presents to SSP.  On an Advanced/36 a
+// line is a port of a 2609 communications IOP that OS/400 has given to the
+// System/36 environment; power-on describes it to SSP as one unit definition
+// table record (NuComm::buildUdtEntry), and SSP's CNFIGSSP, STATUS COMM and
+// ENABLE all see the line through that record.  The record is the whole of
+// the configuration: line speed, station address, XID and the like are SSP's
+// own (CNFIGICF line members), carried later in the line-open block.
+struct CommLineConfig {
+    // The S/36 line number.  csipl's comm arm has a line bit for units 1..8
+    // only (its 80 40 20 10 08 04 02 01 table), so those are the lines.
+    static constexpr int kFirstLine = 1;
+    static constexpr int kLastLine = 8;
+
+    int line = 1;
+    // "sdlc" is the only protocol modelled: an SNA/SDLC line on the 2609's
+    // EIA-232/V.24 port, the one line kind whose record has been observed on
+    // a running Advanced/36.  SSP decides SDLC versus BSC per line member;
+    // the hardware record is the same 2609 port either way.
+    std::string protocol = "sdlc";
+    // Host side of the line.  Empty: no link, so the line exists for SSP's
+    // configuration but nothing answers on it.
+    std::string backend;
+
+    static bool isProtocol(const std::string& value);
+};
+
 class EmulatorConfig {
 public:
     std::string volumePath;
@@ -107,6 +133,8 @@ public:
 
     std::vector<StationConfig> stations;
     std::unique_ptr<TapeConfig> tape;
+    // Communications lines, kept in ascending line order.  None by default.
+    std::vector<CommLineConfig> commLines;
 
     // The copy is written out because `tape` is a unique_ptr and a copy
     // must duplicate it.  Declaring it suppresses the implicit moves, so
@@ -127,6 +155,12 @@ public:
     std::string cspVariant() const { return CspTypeTable::variantOf(cspType); }
     int maxMainStorageKb() const { return ModelTable::maxStorageKb(model); }
     uint8_t systemCustomize1() const { return ModelTable::systemCustomize1(model); }
+
+    const CommLineConfig* findCommLine(int line) const;
+    // Define or replace a line, keeping the list in line order.
+    void setCommLine(const CommLineConfig& line);
+    // False when the line was not defined.
+    bool removeCommLine(int line);
 
     const StationConfig* console() const;
     StationConfig* findStation(int port, int address);
