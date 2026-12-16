@@ -35,7 +35,9 @@ struct ImageFile
 
     explicit ImageFile(const std::vector<uint8_t>& bytes)
     {
-        path = std::filesystem::temp_directory_path() /
+        // The test's working directory (the build tree), not the shared
+        // temporary directory: images are created, resized and reopened.
+        path = std::filesystem::current_path() /
                ("sim36-dskfmt-" + std::to_string(std::random_device{}()) + ".img");
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
