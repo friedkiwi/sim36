@@ -156,6 +156,7 @@ Communications lines:
 ```
 set line<n> sdlc                      # n = 1..8: a 2609 SDLC line on its EIA-232/V.24 port
 set line<n> none                      # remove it
+set line<n> snusnu on|<url>|off       # carry it over the snusnu network (section 8)
 show devices                          # media and communications lines
 ```
 

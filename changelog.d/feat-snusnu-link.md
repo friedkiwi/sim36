@@ -1,5 +1,6 @@
 ### Features
-- Communications lines can be attached to a snusnu SNA network concentrator:
+- Communications lines (`set line<n> sdlc`) can be carried by a snusnu SNA
+  network concentrator:
   `set line<n> snusnu-token env:NAME|file:PATH` (the public concentrator by
   default, or `set line<n> snusnu <url>` for another), `snusnu-ca-file`,
   `snusnu-cp` and `snusnu-partner`.  The emulator acts as a

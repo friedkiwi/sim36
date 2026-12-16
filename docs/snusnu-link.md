@@ -17,7 +17,10 @@ see "Testing a link" below.
 ## Configuring a line
 
 Each line, `line1` to `line8`, is configured with `set` before IPL.  The
-concentrator URL is optional: without one the line uses the public snusnu
+snusnu settings are the host side of a communications line, the same line
+`set line<n> sdlc` defines (see RUNNING.md): any `snusnu` setting defines the
+line as an SDLC line when it is not defined yet, and `set line<n> none`
+removes the line with its link.  The concentrator URL is optional: without one the line uses the public snusnu
 concentrator, `wss://snusnu.crusty.computer/router/v1/ws`, as snusnu's own
 router does.
 
@@ -30,7 +33,7 @@ set line1 snusnu-partner NETID.PARTNER
 | --- | --- |
 | `set line<n> snusnu on` | Attaches the line to the public concentrator (any other `snusnu-*` setting does too). |
 | `set line<n> snusnu <url>` | Uses another concentrator.  `wss://` is required; plain `ws://` is accepted only for `localhost` or a loopback address (`127.0.0.1` to `127.255.255.255`, `[::1]`).  The URL may not carry a user name, password, query or fragment: the token goes only in the `Authorization` header. |
-| `set line<n> snusnu off` | Removes the line's snusnu attachment. |
+| `set line<n> snusnu off` | Detaches the line from snusnu.  The line stays, with nothing connected. |
 | `set line<n> snusnu-token env:NAME` | Reads the router token from environment variable `NAME` when the line is enabled. |
 | `set line<n> snusnu-token file:PATH` | Reads it from the first line of `PATH` (relative paths resolve like other file arguments). |
 | `set line<n> snusnu-token <token>` | Takes the token typed in place.  It is held in memory for this session only (see below). |
@@ -39,8 +42,11 @@ set line1 snusnu-partner NETID.PARTNER
 | `set line<n> snusnu-cp NETID.CP` | The System/36's control-point name, used until the guest's own XID3 names it. |
 | `set line<n> snusnu-partner NETID.NAME` | The station a guest call connects to: a CP or LU name published on the network, or a concentrator service such as `SNUSNU.PING`.  Without one the line only answers incoming calls. |
 
-`show config` lists the configured lines; `save config` writes them back as
-`set line<n>` commands.
+`show devices` (and `show config`) lists each line with what is connected to
+it and, for a snusnu line, its settings; `save config` writes them back as
+`set line<n>` commands.  A snapshot keeps the lines but not their snusnu
+settings: a loaded snapshot's lines take this session's settings for the same
+line numbers.
 
 ### The router token
 
