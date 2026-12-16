@@ -37,6 +37,7 @@ void globalInit()
     std::call_once(once, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__)
 bool isFile(const char* path)
 {
     std::error_code ec;
@@ -49,7 +50,6 @@ bool isDirectory(const char* path)
     return path != nullptr && *path != 0 && std::filesystem::is_directory(path, ec);
 }
 
-#if !defined(_WIN32) && !defined(__APPLE__)
 // Where Linux distributions keep the PEM bundle of trusted roots.
 const char* const kBundleLocations[] = {
     "/etc/ssl/certs/ca-certificates.crt",                  // Debian, Ubuntu, Gentoo, Arch
