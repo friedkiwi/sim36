@@ -261,6 +261,31 @@ public:
     bool pseudoIplRequested() const { return pseudoIplRequested_; }
     const std::string& pseudoIplSource() const { return pseudoIplSource_; }
 
+    // The native system trace that transient 0E (nutr1svc) drives and SVC 1A
+    // (nulogsvc) logs into.  Each field is the NuEmul member it models, all
+    // zero until a trace request sets them (only the trace routines write
+    // them).  The trace control area itself is the #SYSTRAC disk sector
+    // whose 1-based address is in low storage 0A0F.
+    struct NativeTrace {
+        uint8_t status = 0;               // NuEmul+0x422
+        uint8_t options = 0;              // NuEmul+0x423: block +02 & F8, low 3 bits kept
+        uint8_t flags = 0;                // NuEmul+0x5F0 bits 01/02/04: block +02 bits 08/80/20
+        std::array<uint8_t, 96> svcFlags{};   // NuEmul+0x5F8: one byte per SVC, bit 01
+        int next = 0;                     // NuEmul+0x3FA: the next table entry (real address)
+        int end = 0;                      // NuEmul+0x3FD: the last byte of the table
+        int start = 0;                    // NuEmul+0x41F: where the table wraps to
+        int tableSectors = 0;         // NuEmul+0x410: block +12, the table size in sectors
+        int diskSector = 0;               // NuEmul+0x411: block +37..39
+        int diskSpan = 0;                 // NuEmul+0x414
+        int diskWritten = 0;              // NuEmul+0x418
+    };
+    const NativeTrace& nativeTrace() const { return nativeTrace_; }
+    // The checkpoint record of NativeTrace, as integers.
+    std::vector<int> captureNativeTrace() const;
+    bool restoreNativeTrace(const std::vector<int>& v, std::string& failure);
+
 private:
+    NativeTrace nativeTrace_;
+    bool traceAreaSector(int& sector);
     bool pseudoIplRequested_ = false;
     std::string pseudoIplSource_;

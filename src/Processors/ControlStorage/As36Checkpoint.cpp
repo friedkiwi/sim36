@@ -102,6 +102,7 @@ bool As36ControlStorageProcessor::captureCheckpoint(CheckpointState& out, std::s
         n.expirationCount = t.second.expirationCount;
         s.nativeTimers.push_back(n);
     }
+    s.nativeTrace = captureNativeTrace();
     out = std::move(s);
     return true;
 }
@@ -287,6 +288,7 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
     }
     setLiveOwner(static_cast<LiveOwnerState>(s.liveOwnerState), s.liveOwnerRequestBlock);
     hostDispatchPending_ = s.hostDispatchPending;
+    if (!restoreNativeTrace(s.nativeTrace, failure)) return false;
     nutixTimers_.clear();
     for (const auto& n : s.nativeTimers) {
         NutixTimerRegistration t;
