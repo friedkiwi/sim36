@@ -17,10 +17,57 @@ enum class CspKind {
 
 const char* cspKindName(CspKind kind);   // "virtual" / "microcode"
 
+// One System/36 machine as the guest sees it.  Every field that reaches
+// guest storage is listed with the low-storage bytes it fills; the rest
+// describe the machine for the operator.  ModelTable.cpp cites the evidence
+// for each value.
+struct MachineModel {
+    const char* name;               // canonical name, what `save config` writes
+    std::vector<const char*> aliases;
+    const char* machineType;        // the IBM machine type and model
+    const char* description;
+
+    // The unit definition table system entry's customize[0].  csipl copies
+    // it to guest 0x0850 and 0x08BD; SSP reads both to tell the machine
+    // types apart.
+    uint8_t systemIdentity;
+
+    // Guest 0x08E0 bit 0x80: set by csipl when NuMach::is36Pers() is false,
+    // i.e. on an Advanced/36 (an M36 hosted by an AS/400).
+    bool hostedM36;
+
+    // The host processor description at 0x08E2..0x08E7 and 0x0A88..0x0A8A.
+    // Written only for a hosted machine; these are the defaults that
+    // `set machine model` installs, which the host-* settings then override.
+    const char* hostModel;
+    int hostProcessorFeature;
+    const char* hostProcessorModel;
+
+    int maxStorageKb;               // the model's architectural ceiling
+    const char* microcodeVolumes;   // what SSP asks for at "Load functional microcode? Y"
+    const char* diskette;           // the diskette drive the machine type has
+    const char* note;
+
+    // Data for a later phase, not yet written anywhere: the selectors a
+    // microcode CSP is expected to mark FF in MSPID's selection table at
+    // main storage 0x0E00, so that the functional-microcode link selects
+    // this machine's attachment modules.  INFERRED from MSPID (R4
+    // MSPID+3D2A builds the table, +43D6..43FC links a module only when
+    // 0E00[selector] is FF): workstation IOCH 0F, work station controller
+    // bases 0E and 0A, and the disk IOCH pair.  Empty where nothing was
+    // measured, and empty for the Advanced/36, whose SSP 7.5 loads #SVQLK
+    // at 0x0E00.
+    std::vector<uint8_t> microcodeSelectors = {};
+};
+
 class ModelTable {
 public:
+    static const std::vector<MachineModel>& all();
+    static const MachineModel* find(const std::string& name);   // name or alias
+    static const MachineModel& get(const std::string& name);    // throws ConfigError
     static bool isKnown(const std::string& model);
-    static std::vector<std::string> known();
+    static std::vector<std::string> known();                     // canonical names
+    static std::string canonicalName(const std::string& model);
     static int maxStorageKb(const std::string& model);
     static uint8_t systemCustomize1(const std::string& model);
     static std::string noteFor(const std::string& model);

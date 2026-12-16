@@ -18,6 +18,10 @@ public:
     // The machine's devices only: media and communications lines.
     static std::string renderDevices(const configuration::EmulatorConfig& config);
 
+    // `show machine`: the selected model's identity, field by field, and the
+    // models that can be selected.
+    static std::string renderMachine(const configuration::EmulatorConfig& config);
+
     // Quote one argument for CommandLine::tokenize, including the empty
     // string, apostrophe and backslash cases.
     static std::string quoteArgument(const std::string& value);

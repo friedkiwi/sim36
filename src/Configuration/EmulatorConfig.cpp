@@ -166,6 +166,15 @@ bool EmulatorConfig::removeCommLine(int line)
     return true;
 }
 
+void EmulatorConfig::applyModelHostDefaults()
+{
+    const MachineModel& m = machineModel();
+    if (!m.hostedM36) return;
+    hostModel = m.hostModel;
+    hostProcessorFeature = m.hostProcessorFeature;
+    hostProcessorModel = m.hostProcessorModel;
+}
+
 bool EmulatorConfig::loadsFromDiskette() const
 {
     if (equalsIgnoreCase(iplSourceName, "disk")) return false;
@@ -227,6 +236,9 @@ void EmulatorConfig::applyDefaultStationsIfNoneDeclared()
 EmulatorConfig EmulatorConfig::load(const std::string& path)
 {
     EmulatorConfig c;
+    // A model names its host's defaults; explicit host_* keys win wherever
+    // they appear in the file.
+    bool modelGiven = false, hostGiven = false;
     std::string section;
     StationConfig* station = nullptr;
     TapeConfig* tape = nullptr;
@@ -304,9 +316,10 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             // Direct area word 1124 is sixteen bits wide.
             else if (k == "task_work_area_sectors")
                 c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 10, path, lineNo));
-            else if (k == "host_model") c.hostModel = v;
-            else if (k == "host_processor_model") c.hostProcessorModel = v;
+            else if (k == "host_model") { c.hostModel = v; hostGiven = true; }
+            else if (k == "host_processor_model") { c.hostProcessorModel = v; hostGiven = true; }
             else if (k == "host_processor_feature") {
+                hostGiven = true;
                 // HEX, because the field is packed BCD written into guest
                 // 08E6/08E7: the guest sees the digits, so 2270 must land as
                 // 22 70.
@@ -369,7 +382,8 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                     throw ConfigError(path, lineNo, fmt::format(
                         "unknown model '{}'; known models are {}", v, names));
                 }
-                c.model = v;
+                c.model = ModelTable::canonicalName(v);
+                modelGiven = true;
             } else if (k == "csp_type") {
                 if (!CspTypeTable::isKnown(v)) {
                     std::string names;
@@ -414,6 +428,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
         }
     }
 
+    if (modelGiven && !hostGiven) c.applyModelHostDefaults();
     c.validate(path);
     return c;
 }
@@ -424,8 +439,7 @@ void EmulatorConfig::validate(const std::string& path)
 
     if (!CspTypeTable::supportsModel(cspType, model))
         throw ConfigError(path, 0, fmt::format(
-            "CSP type {} does not support machine model {}; advanced36 currently supports "
-            "advanced36, 5363 and 5364", cspType, model));
+            "CSP type {} does not support machine model {}", cspType, model));
 
     std::string type;
     if (!IplSourceTable::tryNormalizeType(iplType, type))
