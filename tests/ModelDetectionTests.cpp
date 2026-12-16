@@ -40,12 +40,13 @@ std::vector<uint8_t> ibmTable(uint8_t identity)
     return t;
 }
 
-// A volume just big enough to hold the table's primary copy and mirror.
+// A volume just big enough to hold the table's primary copy and mirror, in
+// the test's working directory (the build tree), not a shared temp folder.
 struct ScratchVolume {
     std::filesystem::path path;
     explicit ScratchVolume(const char* name)
     {
-        path = std::filesystem::temp_directory_path() / (std::string("sim36-model-") + name + ".img");
+        path = std::filesystem::current_path() / (std::string("sim36-model-") + name + ".img");
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         std::vector<char> zero(256, 0);
         for (int s = 0; s < As36ControlStorageProcessor::kUdtMirrorSector + 8; s++) out.write(zero.data(), 256);
