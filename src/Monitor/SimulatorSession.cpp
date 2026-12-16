@@ -701,7 +701,7 @@ void SimulatorSession::setLine(const Args& a)
             return;
         }
         if (!configuration::CommLineConfig::isProtocol(a[2]))
-            throw MonitorError("line protocol must be 'sdlc' (or 'none' to remove the line); " + usage);
+            throw MonitorError("line protocol must be 'sdlc' (or 'none' to remove the line)");
         configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
         line.protocol = normal(a[2]);
         fmt::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
