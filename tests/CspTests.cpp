@@ -2484,7 +2484,7 @@ TEST_CASE("SVC 2C areas named by a display unit block are freed when the output 
 
     auto assign = [&](int length) {
         m.state.msp.pactXr1 = 0x00;
-        m.state.msp.xr1 = storageBlock;
+        m.state.msp.xr1 = static_cast<uint16_t>(storageBlock);
         m.state.msp.wr[6] = static_cast<uint16_t>(length);
         SvcRequest r;
         r.r = 0x2C;
