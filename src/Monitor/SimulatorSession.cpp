@@ -451,6 +451,14 @@ void SimulatorSession::constructMachine(bool detectModel)
         definition_.model = d.model;
         definition_.modelOrigin = d.origin;
         definition_.modelEvidence = d.evidence;
+        // A storage size the detected model was not sold with stops the IPL
+        // rather than being changed behind the operator's back.
+        try {
+            definition_.validateStorage("machine definition");
+        } catch (const configuration::ConfigError& e) {
+            throw MonitorError(std::string(e.what()) + " (the model was detected from the media; set the model or "
+                               "the storage)");
+        }
     }
     std::unique_ptr<machine::Machine> candidate;
     try {
@@ -564,6 +572,9 @@ void SimulatorSession::setMachine(const Args& a)
         definition_.modelEvidence.clear();
         // The model's host description; later host-* settings override it.
         definition_.applyModelHostDefaults();
+        dropStorageTheModelLacks();
+    } else if (key == "storage") {
+        setStorage(a[3]);
     } else if (key == "csp-type") {
         if (!configuration::CspTypeTable::isKnown(a[3])) throw MonitorError("unknown CSP type '" + a[3] + "'");
         definition_.cspType = a[3];
@@ -594,6 +605,42 @@ void SimulatorSession::setMachine(const Args& a)
     else if (key == "signon-router-key") definition_.consoleSignOnRouterKey = parseHex(a[3]);
     else if (key == "ws-interactive") definition_.wsInteractive = parseBool(a[3]);
     else throw MonitorError("unknown machine property '" + a[2] + "'");
+}
+
+// set machine storage <n>K | default.  The size must be one the model was
+// sold with; `default` presents the model's largest.
+void SimulatorSession::setStorage(const std::string& value)
+{
+    const std::string model = definition_.model;
+    if (eq(value, "default")) {
+        definition_.mainStorageKb = 0;
+        fmt::print("main storage {}K, the model's largest; applies at next IPL\n", definition_.installedStorageKb());
+        return;
+    }
+    std::string digits = value;
+    if (!digits.empty() && (digits.back() == 'K' || digits.back() == 'k')) digits.pop_back();
+    int kb = 0;
+    try {
+        kb = parseInt(digits);
+    } catch (const MonitorError&) {
+        throw MonitorError("main storage is a size in K, such as 1024K, or 'default'");
+    }
+    if (!configuration::ModelTable::isStorageSize(model, kb))
+        throw MonitorError(fmt::format("model {} does not take {}K of main storage; it takes {}", model, kb,
+                                       configuration::ModelTable::storageSizesText(model)));
+    definition_.mainStorageKb = kb;
+    fmt::print("main storage {}K; applies at next IPL\n", kb);
+}
+
+// A model change keeps a chosen size only when the new model was sold with it.
+void SimulatorSession::dropStorageTheModelLacks()
+{
+    if (definition_.mainStorageKb == 0 ||
+        configuration::ModelTable::isStorageSize(definition_.model, definition_.mainStorageKb))
+        return;
+    fmt::print("main storage {}K is not a {} size; using its largest, {}K\n", definition_.mainStorageKb,
+               definition_.model, definition_.maxMainStorageKb());
+    definition_.mainStorageKb = 0;
 }
 
 void SimulatorSession::setDevice(const Args& a)

@@ -173,9 +173,8 @@ steps:
    Press Enter to accept member `SYSCNFIG` in library `#CNFGLIB`.
 2. Select option `2` to base the new member on the master configuration
    record.
-3. The `CONFIGURATION MEMBER DESCRIPTION` panel proposes `8192` K of main
-   storage, the whole storage of the virtual machine. SSP 5.1 accepts at most
-   `7168`, so type `7168` and press Enter.
+3. The `CONFIGURATION MEMBER DESCRIPTION` panel proposes `1024` K of main
+   storage, the storage of a 5364. Press Enter.
 4. On the `CONFIGURATION MEMBER MENU`, select option `2`, "Add or delete
    program products, optional SSP, and features".
 5. Type `+` next to every item on panel 19.0 (DFU, WSU, SEU, source formats

@@ -95,6 +95,8 @@ private:
     void setDefinition(const Args& a);
     void setTerminal(const Args& a);
     void setMachine(const Args& a);
+    void setStorage(const std::string& value);
+    void dropStorageTheModelLacks();
     void setDevice(const Args& a);
     void setStation(const Args& a);
     void setMultiplex(const Args& a);

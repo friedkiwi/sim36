@@ -145,10 +145,18 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     modelOrigin = other.modelOrigin;
     modelEvidence = other.modelEvidence;
     cspType = other.cspType;
+    mainStorageKb = other.mainStorageKb;
     stations = other.stations;
     tape = other.tape ? std::make_unique<TapeConfig>(*other.tape) : nullptr;
     commLines = other.commLines;
     return *this;
+}
+
+void EmulatorConfig::validateStorage(const std::string& path) const
+{
+    if (mainStorageKb == 0 || ModelTable::isStorageSize(model, mainStorageKb)) return;
+    throw ConfigError(path, 0, fmt::format("model {} does not take {}K of main storage; it takes {}", model,
+                                           mainStorageKb, ModelTable::storageSizesText(model)));
 }
 
 bool CommLineConfig::isProtocol(const std::string& value)
@@ -353,6 +361,9 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             // Direct area word 1124 is sixteen bits wide.
             else if (k == "task_work_area_sectors")
                 c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 10, path, lineNo));
+            // Checked against the model once the whole file is read.
+            else if (k == "main_storage_kb")
+                c.mainStorageKb = static_cast<int>(parseUnsigned(v, 0, 16384, k, 10, path, lineNo));
             else if (k == "host_model") { c.hostModel = v; hostGiven = true; }
             else if (k == "host_processor_model") { c.hostProcessorModel = v; hostGiven = true; }
             else if (k == "host_processor_feature") {
@@ -474,6 +485,8 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
 void EmulatorConfig::validate(const std::string& path)
 {
     if (volumePath.empty()) throw ConfigError(path, 0, "[machine] volume is required");
+
+    validateStorage(path);
 
     if (!CspTypeTable::supportsModel(cspType, model))
         throw ConfigError(path, 0, fmt::format(

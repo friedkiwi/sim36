@@ -569,6 +569,7 @@ void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
     w.i32(static_cast<int32_t>(c.modelOrigin));
     w.string(c.modelEvidence);
     w.string(c.cspType);
+    w.i32(c.mainStorageKb);
     w.i32(c.taskWorkAreaSectors);
     w.string(c.hostModel);
     w.i32(c.hostProcessorFeature);
@@ -621,6 +622,7 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     c.modelOrigin = static_cast<configuration::ModelOrigin>(origin);
     c.modelEvidence = r.string();
     c.cspType = r.string();
+    c.mainStorageKb = r.i32();
     c.taskWorkAreaSectors = r.i32();
     c.hostModel = r.string();
     c.hostProcessorFeature = r.i32();
