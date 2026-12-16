@@ -121,7 +121,8 @@ TEST_CASE("config: every machine model carries a complete, distinct identity")
     REQUIRE(ModelTable::all().size() == sizeof expected / sizeof expected[0]);
     for (const Expect& e : expected) {
         CAPTURE(e.name);
-        const MachineModel& m = ModelTable::get(e.name);
+        const std::string name = e.name;
+        const MachineModel& m = ModelTable::get(name);
         CHECK(m.systemIdentity == e.identity);
         CHECK(m.hostedM36 == e.hosted);
         CHECK(m.maxStorageKb > 0);
