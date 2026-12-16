@@ -5,4 +5,4 @@
 
 ### Changes
 
-- Snapshots now carry the native trace state. The checkpoint version is 27, so older snapshots no longer load.
+- Snapshots now carry the native trace state. The checkpoint version is 31, so older snapshots no longer load.
