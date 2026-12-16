@@ -156,6 +156,20 @@ bool CommLineConfig::isProtocol(const std::string& value)
     return equalsIgnoreCase(value, "sdlc");
 }
 
+std::string CommLineConfig::describeToken() const
+{
+    if (!snusnuTokenSource.empty()) return snusnuTokenSource;
+    if (snusnuToken && !snusnuToken->empty()) return "(entered, not shown)";
+    return "(none)";
+}
+
+CommLineConfig* EmulatorConfig::findCommLine(int line)
+{
+    for (CommLineConfig& l : commLines)
+        if (l.line == line) return &l;
+    return nullptr;
+}
+
 const CommLineConfig* EmulatorConfig::findCommLine(int line) const
 {
     for (const CommLineConfig& l : commLines)
@@ -187,6 +201,15 @@ void EmulatorConfig::applyModelHostDefaults()
     hostModel = m.hostModel;
     hostProcessorFeature = m.hostProcessorFeature;
     hostProcessorModel = m.hostProcessorModel;
+}
+
+CommLineConfig& EmulatorConfig::findOrCreateCommLine(int line)
+{
+    if (CommLineConfig* l = findCommLine(line)) return *l;
+    CommLineConfig l;
+    l.line = line;
+    setCommLine(l);
+    return *findCommLine(line);
 }
 
 bool EmulatorConfig::loadsFromDiskette() const

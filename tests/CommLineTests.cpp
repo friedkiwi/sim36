@@ -276,12 +276,12 @@ TEST_CASE("comm line: the configuration keeps lines in order and copies them")
     l.line = 1;
     c.setCommLine(l);
     l.line = 3;
-    l.backend = "loopback";
+    l.snusnu = true;
     c.setCommLine(l);   // replaces line 3
     REQUIRE(c.commLines.size() == 2);
     CHECK(c.commLines[0].line == 1);
     CHECK(c.commLines[1].line == 3);
-    CHECK(c.findCommLine(3)->backend == "loopback");
+    CHECK(c.findCommLine(3)->snusnu);
     CHECK(c.findCommLine(2) == nullptr);
 
     configuration::EmulatorConfig copy = c;
@@ -292,11 +292,11 @@ TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 
     CHECK(configuration::CommLineConfig::isProtocol("SDLC"));
     CHECK_FALSE(configuration::CommLineConfig::isProtocol("bsc"));
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line1") == 1);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("LINE8") == 8);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line9") == 0);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line0") == 0);
-    CHECK(monitor::CommandRegistry::parseCommLineTarget("line10") == 0);
+    CHECK(monitor::CommandRegistry::commLineNumber("line1") == 1);
+    CHECK(monitor::CommandRegistry::commLineNumber("LINE8") == 8);
+    CHECK(monitor::CommandRegistry::commLineNumber("line9") == 0);
+    CHECK(monitor::CommandRegistry::commLineNumber("line0") == 0);
+    CHECK(monitor::CommandRegistry::commLineNumber("line10") == 0);
 }
 
 TEST_CASE("comm line: show devices and save config carry the lines")
@@ -309,7 +309,7 @@ TEST_CASE("comm line: show devices and save config carry the lines")
     l.line = 2;
     c.setCommLine(l);
     const std::string devices = monitor::ConfigurationRenderer::renderDevices(c);
-    CHECK(devices.find("line2                  sdlc  2609 CMN02 EIA-232/V.24  backend (none)") != std::string::npos);
+    CHECK(devices.find("line2                  sdlc  2609 CMN02 EIA-232/V.24  nothing connected") != std::string::npos);
     CHECK(monitor::ConfigurationRenderer::renderHuman(c, false).find(devices) != std::string::npos);
     CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line2 sdlc\n") != std::string::npos);
 }

@@ -381,10 +381,11 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     auto config = overlayConfig(scratch);
     sim36::configuration::CommLineConfig line;
     line.line = 4;
-    line.backend = "loopback";
+    line.snusnu = true;   // host side: not carried by a snapshot
+    line.snusnuTokenSource = "env:NOT_SAVED";
     config.setCommLine(line);
+    line = {};
     line.line = 1;
-    line.backend.clear();
     config.setCommLine(line);
 
     MachineSnapshot::save(scratch.checkpoint.string(), config, nullptr, 0);
@@ -392,9 +393,10 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     REQUIRE(loaded.config.commLines.size() == 2);
     CHECK(loaded.config.commLines[0].line == 1);
     CHECK(loaded.config.commLines[0].protocol == "sdlc");
-    CHECK(loaded.config.commLines[0].backend.empty());
+    CHECK_FALSE(loaded.config.commLines[0].snusnu);
     CHECK(loaded.config.commLines[1].line == 4);
-    CHECK(loaded.config.commLines[1].backend == "loopback");
+    CHECK_FALSE(loaded.config.commLines[1].snusnu);
+    CHECK(loaded.config.commLines[1].snusnuTokenSource.empty());
 
     // And a machine without lines stays without them.
     auto plain = overlayConfig(scratch);

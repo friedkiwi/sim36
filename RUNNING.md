@@ -156,6 +156,7 @@ Communications lines:
 ```
 set line<n> sdlc                      # n = 1..8: a 2609 SDLC line on its EIA-232/V.24 port
 set line<n> none                      # remove it
+set line<n> snusnu on|<url>|off       # carry it over the snusnu network (section 8)
 show devices                          # media and communications lines
 ```
 
@@ -404,3 +405,12 @@ sqsstate / mapstate / actions       ; system queue space, address mapping, actio
 structures they decode and, where the emulator refuses something, say what
 was refused and why: a refusal is a statement about what is known, not a
 placeholder.
+
+## 8. Communications lines over snusnu
+
+`set line1 snusnu-token env:NAME` (or `file:PATH`) attaches communications
+line 1 to the public snusnu concentrator; `set line1 snusnu <url>` picks
+another.  The
+token is never shown, saved, put in a snapshot or a panic dump.  See
+[docs/snusnu-link.md](docs/snusnu-link.md) for every option, certificate
+handling and how to test a link against a local QA concentrator.

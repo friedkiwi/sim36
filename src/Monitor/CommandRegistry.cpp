@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Monitor/CommandLine.h"
 
 namespace sim36::monitor {
 
@@ -171,16 +172,6 @@ bool CommandRegistry::isMachineShowTarget(const std::string& target)
     return false;
 }
 
-int CommandRegistry::parseCommLineTarget(const std::string& target)
-{
-    if (target.size() != 5 || !equalsIgnoreCase(target.substr(0, 4), "line")) return 0;
-    char digit = target[4];
-    if (digit < '0' + configuration::CommLineConfig::kFirstLine ||
-        digit > '0' + configuration::CommLineConfig::kLastLine)
-        return 0;
-    return digit - '0';
-}
-
 bool CommandRegistry::isShowTarget(const std::string& target)
 {
     return equalsIgnoreCase(target, "config") || equalsIgnoreCase(target, "status") ||
@@ -246,8 +237,18 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 5 && at(3, "output") &&
                    (at(4, "file") || at(4, "pdfout") || at(4, "txtout"))) {
             out.paths = true;
-        } else if (pos == 2 && preceding.size() > 1 && parseCommLineTarget(preceding[1]) != 0) {
-            words({"sdlc", "none"});
+        } else if (pos == 2 && preceding.size() > 1 && commLineNumber(preceding[1]) != 0) {
+            words({"sdlc", "none", "snusnu", "snusnu-token", "snusnu-ca-file", "snusnu-cp", "snusnu-partner"});
+        } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
+                   at(2, "snusnu-ca-file")) {
+            words({"default"});
+            out.paths = true;
+        } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
+                   at(2, "snusnu")) {
+            words({"on", "off", "wss://"});
+        } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
+                   at(2, "snusnu-token")) {
+            words({"env:", "file:", "none"});
         } else if (at(1, "terminal") && pos == 2) {
             words({"multiplex"});
         } else if (at(1, "terminal") && pos == 3) {
@@ -361,6 +362,45 @@ void CommandRegistry::printLexerRules()
         "  Inside double quotes a backslash escapes only \\ and \"; inside single\n"
         "  quotes nothing is special: quote UNC paths as '\\\\server\\share\\a.img'.\n"
         "\n");
+}
+
+int CommandRegistry::commLineNumber(const std::string& word)
+{
+    const std::string w = toLower(word);
+    if (w.size() != 5 || w.compare(0, 4, "line") != 0) return 0;
+    const int n = w[4] - '0';
+    return n >= configuration::CommLineConfig::kFirstLine && n <= configuration::CommLineConfig::kLastLine ? n : 0;
+}
+
+bool CommandRegistry::carriesSecret(const std::vector<std::string>& a)
+{
+    if (a.size() < 4 || !equalsIgnoreCase(a[0], "set") || commLineNumber(a[1]) == 0 ||
+        !equalsIgnoreCase(a[2], "snusnu-token"))
+        return false;
+    const std::string& v = a[3];
+    return !(v.rfind("env:", 0) == 0 || v.rfind("file:", 0) == 0 || equalsIgnoreCase(v, "none"));
+}
+
+bool CommandRegistry::carriesSecret(const std::string& line)
+{
+    try {
+        return carriesSecret(CommandLine::tokenize(line));
+    } catch (const std::exception&) {
+        // Unparsable: it will not run, but it may still hold a credential.
+        return line.find("snusnu-token") != std::string::npos;
+    }
+}
+
+std::string CommandRegistry::redactCommandLine(const std::string& line)
+{
+    if (!carriesSecret(line)) return line;
+    std::vector<std::string> a;
+    try {
+        a = CommandLine::tokenize(line);
+    } catch (const std::exception&) {
+        return "(a line carrying a router credential, not shown)";
+    }
+    return a[0] + " " + a[1] + " " + a[2] + " ********";
 }
 
 bool CommandRegistry::isHostControl(const std::vector<std::string>& a)

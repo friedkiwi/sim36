@@ -4,8 +4,8 @@
 #   scripts/changelog.sh <version> [--dry-run]
 #
 # The version must equal vcpkg.json's version-string.  Entries are grouped
-# under ### Fixes, ### Changes, ### Build and ### Testing, in that order and
-# in fragment-name order within each heading.  --dry-run prints the section
+# under ### Features, ### Fixes, ### Changes, ### Build and ### Testing, in
+# that order and in fragment-name order within each heading.  --dry-run prints the section
 # and changes nothing.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,7 +41,7 @@ for f in $fragments; do
     awk -v file="$f" -v dir="$work" '
         /^### / {
             h = substr($0, 5)
-            if (h != "Fixes" && h != "Changes" && h != "Build" && h != "Testing") {
+            if (h != "Features" && h != "Fixes" && h != "Changes" && h != "Build" && h != "Testing") {
                 printf "changelog: %s: unknown heading \"%s\"\n", file, h > "/dev/stderr"; bad = 1; exit
             }
             next
@@ -58,7 +58,7 @@ done
 
 {
     printf '## %s (%s)\n' "$version" "$(date -u +%Y-%m-%d)"
-    for h in Fixes Changes Build Testing; do
+    for h in Features Fixes Changes Build Testing; do
         [ -s "$work/$h" ] || continue
         printf '\n### %s\n\n' "$h"
         cat "$work/$h"

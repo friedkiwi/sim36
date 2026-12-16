@@ -17,6 +17,7 @@
 #include "Host/Console.h"
 #include "Host/HostFile.h"
 #include "Host/PrinterPdf.h"
+#include "Host/SnusnuLink.h"
 #include "Machine/ModelDetection.h"
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
@@ -204,6 +205,8 @@ void SimulatorSession::run()
         CommandRegistry::Completion c = CommandRegistry::complete(preceding);
         return host::Console::Completion{std::move(c.words), c.paths};
     });
+    // A router credential typed at the prompt must not reach the history file.
+    console.setHistoryFilter([](const std::string& line) { return !CommandRegistry::carriesSecret(line); });
     while (!quitRequested_) {
         std::optional<std::string> line = console.readLine(kPrompt);
         if (!line) break;
@@ -229,7 +232,7 @@ void SimulatorSession::executeFile(const std::string& path, bool echo)
         while (std::getline(in, line)) {
             ++lineNo;
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (echo) fmt::print("{}{}\n", kPrompt, line);
+            if (echo) fmt::print("{}{}\n", kPrompt, CommandRegistry::redactCommandLine(line));
             try {
                 execute(line);
             } catch (const CommandFileError&) {
@@ -338,7 +341,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "set" && a.size() > 1 &&
         (eq(a[1], "machine") || eq(a[1], "disk0") || eq(a[1], "diskette0") ||
          eq(a[1], "tape0") || eq(a[1], "station") || eq(a[1], "terminal") ||
-         CommandRegistry::parseCommLineTarget(a[1]) != 0)) {
+         CommandRegistry::commLineNumber(a[1]) != 0)) {
         setDefinition(a);
         return;
     }
@@ -401,7 +404,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
                                   "pdir", "piar", "wr4", "wr5", "wr6", "wr7"})
                 if (target == r)
                     throw MonitorError("'set " + target + "' requires a constructed machine; use 'ipl pause' first");
-            throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal")
+            throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal|line<n>")
                 : "unknown set target '" + a[1] + "'; use machine, station, terminal, or line1..line8");
         }
         if (command->lifecycle == Lifecycle::Machine)
@@ -521,33 +524,8 @@ void SimulatorSession::setDefinition(const Args& a)
     if (eq(a[1], "machine")) setMachine(a);
     else if (eq(a[1], "station")) setStation(a);
     else if (eq(a[1], "terminal")) setTerminal(a);
-    else if (CommandRegistry::parseCommLineTarget(a[1]) != 0) setCommLine(a);
+    else if (CommandRegistry::commLineNumber(a[1]) != 0) setLine(a);
     else setDevice(a);
-}
-
-// set line<n> sdlc | none.  A line is hardware the power-on UDT describes,
-// so it can change only while the definition is editable.
-void SimulatorSession::setCommLine(const Args& a)
-{
-    need(a, 3, "set line<n> sdlc|none   (n = 1..8)");
-    if (a.size() != 3) throw MonitorError("set line<n> sdlc|none   (n = 1..8)");
-    const int number = CommandRegistry::parseCommLineTarget(a[1]);
-    requireConfigurable();
-    if (eq(a[2], "none")) {
-        if (definition_.removeCommLine(number))
-            fmt::print("line{} removed; applies at next IPL\n", number);
-        else
-            fmt::print("line{} was not defined\n", number);
-        return;
-    }
-    if (!configuration::CommLineConfig::isProtocol(a[2]))
-        throw MonitorError("line protocol must be 'sdlc' (or 'none' to remove the line)");
-    configuration::CommLineConfig line;
-    line.line = number;
-    line.protocol = normal(a[2]);
-    definition_.setCommLine(line);
-    fmt::print("line{} {} - 2609 CMN{:02d}, EIA-232/V.24, no backend; applies at next IPL\n", number, line.protocol,
-               number);
 }
 
 void SimulatorSession::setTerminal(const Args& a)
@@ -698,6 +676,114 @@ void SimulatorSession::setStation(const Args& a)
     else throw MonitorError("station property is role, device-code, listen, output, paper, or signon-at-ipl");
     if (multiplexer_ && s.isPrinter()) multiplexer_->disconnectStation(s.id());
     reconcileListeners();
+}
+
+// set line<n> sdlc|none, and the line's snusnu host side.  A line is
+// hardware the power-on UDT describes, so it can change only while the
+// definition is editable.
+void SimulatorSession::setLine(const Args& a)
+{
+    const std::string usage =
+        "set line<n> sdlc|none | set line<n> snusnu on|<url>|off | "
+        "set line<n> snusnu-token env:NAME|file:PATH|none | "
+        "set line<n> snusnu-ca-file <path>|default | set line<n> snusnu-cp NETID.CP|none | "
+        "set line<n> snusnu-partner NETID.NAME|none   (n = 1..8)";
+    const int number = CommandRegistry::commLineNumber(a[1]);
+    need(a, 3, usage);
+    const std::string id = "line" + std::to_string(number);
+    if (a.size() == 3) {
+        requireConfigurable();
+        if (eq(a[2], "none")) {
+            if (definition_.removeCommLine(number))
+                fmt::print("{} removed; applies at next IPL\n", id);
+            else
+                fmt::print("{} was not defined\n", id);
+            return;
+        }
+        if (!configuration::CommLineConfig::isProtocol(a[2]))
+            throw MonitorError("line protocol must be 'sdlc' (or 'none' to remove the line)");
+        configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
+        line.protocol = normal(a[2]);
+        fmt::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
+                   line.snusnu ? "carried by snusnu " + line.effectiveUrl() : std::string("nothing connected"));
+        return;
+    }
+    if (a.size() != 4) throw MonitorError(usage);
+    requireConfigurable();
+    const std::string key = normal(a[2]);
+    const std::string& value = a[3];
+    if (key == "snusnu" && (eq(value, "off") || eq(value, "none"))) {
+        if (configuration::CommLineConfig* line = definition_.findCommLine(number)) {
+            line->snusnu = false;
+            fmt::print("{}: snusnu link removed; the line stays, with nothing connected\n", id);
+        } else {
+            fmt::print("{} is not defined\n", id);
+        }
+        return;
+    }
+    // `on` (or `default`) attaches the line to the public concentrator;
+    // any other snusnu-* setting attaches it too, with that default URL.
+    const bool defaultUrl = key == "snusnu" && (eq(value, "on") || eq(value, "default"));
+    if (key == "snusnu" && !defaultUrl) {
+        const std::string why = host::validateSnusnuUrl(value);
+        if (!why.empty()) throw MonitorError(id + ": " + why);
+    }
+    if (key != "snusnu" && key != "snusnu-token" && key != "snusnu-ca-file" && key != "snusnu-cp" &&
+        key != "snusnu-partner")
+        throw MonitorError(usage);
+    configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
+    line.snusnu = true;
+    if (key == "snusnu") {
+        line.snusnuUrl = defaultUrl ? std::string() : value;
+    } else if (key == "snusnu-token") {
+        if (eq(value, "none")) {
+            line.snusnuTokenSource.clear();
+            line.snusnuToken.reset();
+        } else if (value.rfind("env:", 0) == 0) {
+            const std::string name = value.substr(4);
+            if (name.empty()) throw MonitorError(id + ": snusnu-token env: needs a variable name");
+            line.snusnuTokenSource = value;
+            line.snusnuToken.reset();
+            if (std::getenv(name.c_str()) == nullptr)
+                fmt::print("{}: warning: environment variable {} is not set now; it is read when the line is enabled\n",
+                           id, name);
+        } else if (value.rfind("file:", 0) == 0) {
+            if (value.size() == 5) throw MonitorError(id + ": snusnu-token file: needs a path");
+            line.snusnuTokenSource = "file:" + fullPath(resolvePath(value.substr(5)));
+            line.snusnuToken.reset();
+            if (!std::filesystem::is_regular_file(line.snusnuTokenSource.substr(5)))
+                fmt::print("{}: warning: {} does not exist now; it is read when the line is enabled\n", id,
+                           line.snusnuTokenSource.substr(5));
+        } else {
+            // A credential typed here stays in memory only: it is never shown,
+            // saved, put in a snapshot or a panic dump, or kept in the command
+            // history.
+            line.snusnuTokenSource.clear();
+            line.snusnuToken = std::make_shared<const configuration::Secret>(value);
+            fmt::print("{}: router credential held in memory for this session only; it is not shown or saved "
+                       "(env:NAME or file:PATH survive 'save config')\n", id);
+        }
+    } else if (key == "snusnu-ca-file") {
+        if (eq(value, "default") || eq(value, "none")) {
+            line.snusnuCaFile.clear();
+        } else {
+            const std::string path = fullPath(resolvePath(value));
+            if (!std::filesystem::is_regular_file(path)) throw MonitorError(id + ": CA file " + path + " not found");
+            line.snusnuCaFile = path;
+        }
+    } else if (key == "snusnu-cp" || key == "snusnu-partner") {
+        std::string& field = key == "snusnu-cp" ? line.snusnuLocalCp : line.snusnuPartner;
+        if (eq(value, "none")) {
+            field.clear();
+        } else {
+            host::SnaName name;
+            if (!host::SnaName::parse(value, name))
+                throw MonitorError(id + ": " + key + " needs NETID.NAME, each part 1-8 characters A-Z 0-9 @ # $");
+            field = name.qualified();
+        }
+    } else {
+        throw MonitorError(usage);
+    }
 }
 
 void SimulatorSession::setMultiplex(const Args& a)
@@ -1436,7 +1522,19 @@ void SimulatorSession::snapshot(const Args& a)
     if (multiplexer_) stopMultiplexer();
     disposeStationBackends();
     deleteSnapshotMedia();
+    // The snapshot carries the machine's lines (hardware the guest has seen
+    // in its UDT), but not their host side: a snusnu attachment is host
+    // configuration, like a listener, and carries a credential.  Each line
+    // the snapshot has keeps this session's snusnu settings for that line.
+    std::vector<configuration::CommLineConfig> sessionLines = definition_.commLines;
     definition_ = saved.config;
+    for (configuration::CommLineConfig& line : definition_.commLines)
+        for (const configuration::CommLineConfig& own : sessionLines)
+            if (own.line == line.line) {
+                const std::string protocol = line.protocol;
+                line = own;
+                line.protocol = protocol;
+            }
     pendingTrace_ = saved.trace;
     snapshotMediaDirectory_ = saved.mediaDirectory;
     if (!definition_.volumePath.empty()) reportVolume(definition_.volumePath);

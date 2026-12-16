@@ -55,6 +55,11 @@ find_package(doctest CONFIG REQUIRED)
 find_package(minizip-ng CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)          # brought in by minizip-ng's zlib feature
 find_package(Threads REQUIRED)
+# The snusnu communications link: libcurl's WebSocket client (TLS through
+# Schannel on Windows, OpenSSL elsewhere) and the protobuf runtime for the
+# router <-> concentrator messages.
+find_package(CURL CONFIG REQUIRED)
+find_package(protobuf CONFIG REQUIRED)
 # Python runs the tape-folder tool test and the gates whose vectors or 5250
 # clients are written in Python.  The emulator itself does not need it.
 find_package(Python3 COMPONENTS Interpreter)
@@ -85,6 +90,22 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# The snusnu wire messages, generated from the vendored .proto files.  Built
+# without the warning policy: the code is protoc's, not ours, and its headers
+# are included as system headers.
+# ---------------------------------------------------------------------------
+add_library(sim36_snusnu_wire STATIC
+    proto/snusnu/snusnu_routes_v1.proto
+    proto/snusnu/snusnu_ws_v1.proto)
+set(SIM36_SNUSNU_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated/snusnu")
+file(MAKE_DIRECTORY "${SIM36_SNUSNU_GENERATED}")
+protobuf_generate(TARGET sim36_snusnu_wire LANGUAGE cpp
+    IMPORT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/proto/snusnu"
+    PROTOC_OUT_DIR "${SIM36_SNUSNU_GENERATED}")
+target_include_directories(sim36_snusnu_wire SYSTEM PUBLIC "${SIM36_SNUSNU_GENERATED}")
+target_link_libraries(sim36_snusnu_wire PUBLIC protobuf::libprotobuf)
+
+# ---------------------------------------------------------------------------
 # The emulator proper: everything except main().  The tests link it too.
 # ---------------------------------------------------------------------------
 add_library(sim36core STATIC
@@ -93,6 +114,7 @@ add_library(sim36core STATIC
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
     src/Devices/DeviceSet.cpp
+    src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
     src/Devices/VirtualDiskette.cpp
     src/Devices/VirtualPrinter.cpp
@@ -105,9 +127,12 @@ add_library(sim36core STATIC
     src/Devices/VirtualFixedDisk.cpp
     src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
+    src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp
     src/Host/PrinterPdf.cpp
+    src/Host/SnusnuLink.cpp
+    src/Host/SnusnuProtocol.cpp
     src/Host/Sockets.cpp
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
@@ -177,7 +202,9 @@ target_include_directories(sim36core PUBLIC src)
 target_link_libraries(sim36core
     PUBLIC  sim36_policy fmt::fmt nlohmann_json::nlohmann_json unofficial::libharu::hpdf
             MINIZIP::minizip-ng ZLIB::ZLIB Threads::Threads
-    PRIVATE replxx::replxx Boost::multiprecision)
+    PRIVATE replxx::replxx Boost::multiprecision CURL::libcurl sim36_snusnu_wire)
+# The snusnu link reports this version in X-Snusnu-Software-Version.
+target_compile_definitions(sim36core PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_link_libraries(sim36core PUBLIC ws2_32)
 endif()
@@ -211,13 +238,19 @@ add_executable(sim36_tests
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
+    tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/VtocTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36core doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36core sim36_snusnu_wire doctest::doctest)
+
+# Test tooling for the snusnu link: drives a link against a live concentrator
+# (test/snusnu-qa.sh runs it against a local QA concentrator).
+add_executable(sim36_snusnu_probe tests/SnusnuPingProbe.cpp)
+target_link_libraries(sim36_snusnu_probe PRIVATE sim36core)
 
 enable_testing()
 # Fixed-port tests run in private network namespaces where Linux allows it,
@@ -236,6 +269,14 @@ add_test(NAME parse_check
 # Golden transcripts of the configuration surface (test/expected/config).
 sim36_add_test(NAME config_transcripts BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-transcripts.sh)
 set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+# The snusnu link against a local QA concentrator on 127.0.0.1:18081 (needs Go
+# and a snusnu checkout; SNUSNU_DIR names it, else a sibling ../snusnu).
+# The QA concentrator listens on loopback port 18081 (BINDS_PORTS); building
+# and running it with Go needs the host as it is, not a private namespace
+# (NEEDS_NETWORK), and a Go module fetch may need the real network.
+sim36_add_test(NAME snusnu_qa BINDS_PORTS NEEDS_NETWORK COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-qa.sh)
+set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
+    ENVIRONMENT "SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)
 set_tests_properties(version PROPERTIES

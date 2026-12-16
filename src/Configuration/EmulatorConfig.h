@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Configuration/ModelTable.h"
+#include "Configuration/Secret.h"
 
 namespace sim36::configuration {
 
@@ -51,18 +52,29 @@ struct TapeConfig {
     bool readOnly = false;
 };
 
-// A communications line the machine presents to SSP.  On an Advanced/36 a
-// line is a port of a 2609 communications IOP that OS/400 has given to the
-// System/36 environment; power-on describes it to SSP as one unit definition
-// table record (NuComm::buildUdtEntry), and SSP's CNFIGSSP, STATUS COMM and
-// ENABLE all see the line through that record.  The record is the whole of
-// the configuration: line speed, station address, XID and the like are SSP's
-// own (CNFIGICF line members), carried later in the line-open block.
+// A communications line the machine presents to SSP, and its host side.
+//
+// The line itself is hardware: on an Advanced/36 a line is a port of a 2609
+// communications IOP that OS/400 has given to the System/36 environment;
+// power-on describes it to SSP as one unit definition table record
+// (NuComm::buildUdtEntry), and SSP's CNFIGSSP, STATUS COMM and ENABLE all see
+// the line through that record.  Line speed, station address, XID and the
+// like are SSP's own (CNFIGICF line members), carried later in the line-open
+// block.
+//
+// The host side says what is at the other end of the cable.  Without one the
+// line is up with nothing connected: the modem and cable are there, no remote
+// station answers.  With snusnu the line is carried by a WebSocket to a snusnu
+// concentrator, as XIDs, link events and PIUs (src/Host/SnusnuLink).
 struct CommLineConfig {
     // The S/36 line number.  csipl's comm arm has a line bit for units 1..8
     // only (its 80 40 20 10 08 04 02 01 table), so those are the lines.
     static constexpr int kFirstLine = 1;
     static constexpr int kLastLine = 8;
+
+    // The public snusnu concentrator, used when no URL is configured (as
+    // snusnu's own router does).  Connecting to it needs a router token.
+    static constexpr const char* kDefaultSnusnuUrl = "wss://snusnu.crusty.computer/router/v1/ws";
 
     int line = 1;
     // "sdlc" is the only protocol modelled: an SNA/SDLC line on the 2609's
@@ -70,11 +82,33 @@ struct CommLineConfig {
     // a running Advanced/36.  SSP decides SDLC versus BSC per line member;
     // the hardware record is the same 2609 port either way.
     std::string protocol = "sdlc";
-    // Host side of the line.  Empty: no link, so the line exists for SSP's
-    // configuration but nothing answers on it.
-    std::string backend;
+
+    // The host side: true when the line is carried by a snusnu concentrator.
+    bool snusnu = false;
+    // wss://<concentrator>/router/v1/ws, or ws:// to a loopback address;
+    // empty selects kDefaultSnusnuUrl.
+    std::string snusnuUrl;
+    // Where the router credential comes from: "env:NAME" or "file:PATH".
+    // These are references, safe to show and save; the credential itself
+    // is read when the link starts.  A credential typed on the command line
+    // is held in snusnuToken instead and is never shown or saved.
+    std::string snusnuTokenSource;
+    std::shared_ptr<const Secret> snusnuToken;
+    // A PEM bundle that replaces the platform's trust store; empty uses the
+    // platform's own (the system store, Apple SecTrust, Windows' store).
+    std::string snusnuCaFile;
+    // NETID.CP to present before the guest's XID3 has named its CP.
+    std::string snusnuLocalCp;
+    // NETID.NAME of the route a circuit is opened to when the guest calls.
+    std::string snusnuPartner;
 
     static bool isProtocol(const std::string& value);
+
+    std::string id() const { return "line" + std::to_string(line); }
+    std::string effectiveUrl() const { return snusnuUrl.empty() ? kDefaultSnusnuUrl : snusnuUrl; }
+    bool hasToken() const { return !snusnuTokenSource.empty() || (snusnuToken && !snusnuToken->empty()); }
+    // "env:NAME", "file:PATH", "(entered, not shown)" or "(none)".
+    std::string describeToken() const;
 };
 
 // Where the machine model came from, in the order detection consults them.
@@ -180,7 +214,10 @@ public:
     // storage on such a machine.
     void applyModelHostDefaults();
 
+    CommLineConfig* findCommLine(int line);
     const CommLineConfig* findCommLine(int line) const;
+    // The line, defined as an SDLC line with nothing connected when it was not.
+    CommLineConfig& findOrCreateCommLine(int line);
     // Define or replace a line, keeping the list in line order.
     void setCommLine(const CommLineConfig& line);
     // False when the line was not defined.

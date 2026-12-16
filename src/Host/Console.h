@@ -32,6 +32,9 @@ public:
     // Installs the tab-completion vocabulary; no-op for redirected input.
     void setCompleter(Completer completer);
 
+    // Lines the filter rejects are not added to the history (or its file).
+    void setHistoryFilter(std::function<bool(const std::string&)> keep);
+
     // Prints the prompt and reads one line; nullopt at end of input.
     std::optional<std::string> readLine(const std::string& prompt);
 

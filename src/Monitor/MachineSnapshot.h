@@ -40,7 +40,9 @@ public:
     // 32: the native timer records go: a timer is its guest queue-54 entry.
     // 33: where the machine model came from (explicit or detected) and the
     //     evidence, so a restore keeps the model the machine ran as.
-    static constexpr int kVersion = 33;
+    // 34: a communications line is its number and protocol only; its host
+    //     side (the snusnu link) is session configuration, not machine state.
+    static constexpr int kVersion = 34;
 
     struct StationState {
         std::string id;

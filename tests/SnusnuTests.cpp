@@ -1,0 +1,1149 @@
+// The snusnu communications link: wire encoding, the router protocol driven
+// by a scripted concentrator, credit, reconnect epochs, credential handling,
+// and the in-process fake link the line model tests use.
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "Host/SnusnuWire.h"
+
+#include "Configuration/EmulatorConfig.h"
+#include "Devices/FakeCommLink.h"
+#include "Host/HostFile.h"
+#include "Host/SnusnuLink.h"
+#include "Host/SnusnuProtocol.h"
+#include "Monitor/CommandRegistry.h"
+#include "Monitor/ConfigurationRenderer.h"
+#include "Monitor/SimulatorSession.h"
+
+using namespace sim36;
+using devices::CommLinkEvent;
+using devices::CommLinkEventKind;
+using devices::CommLinkSend;
+using host::SnaName;
+using host::SnusnuProtocol;
+namespace wire = snusnu::control::v1;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+std::string bytes16(char fill) { return std::string(16, fill); }
+
+wire::WsEnvelope decode(const std::string& b)
+{
+    wire::WsEnvelope e;
+    REQUIRE(e.ParseFromString(b));
+    return e;
+}
+
+std::string encode(const wire::WsEnvelope& e)
+{
+    std::string out;
+    REQUIRE(e.SerializeToString(&out));
+    return out;
+}
+
+std::string welcome(char routerFill = 'R', char epochFill = 'E', const std::string& netid = "QAALICE")
+{
+    wire::WsEnvelope e;
+    wire::RouterWelcome* w = e.mutable_welcome();
+    w->set_router_id(bytes16(routerFill));
+    w->set_connection_epoch(bytes16(epochFill));
+    w->set_max_message_bytes(65536);
+    w->set_max_circuits(64);
+    w->set_display_name("Alice V4R4");
+    w->set_allowed_netid(netid);
+    w->set_max_information_bytes(16384);
+    w->set_max_circuit_window_bytes(1048576);
+    return encode(e);
+}
+
+// The concentrator's own SNUSNU.SVC origin, as it advertises SNUSNU.PING.
+std::string serviceRoutes(char epochFill = 'S')
+{
+    wire::WsEnvelope e;
+    wire::OriginRouteSnapshot* o = e.mutable_origin_routes();
+    o->set_router_id(bytes16('V'));
+    wire::RouteSnapshot* s = o->mutable_snapshot();
+    s->set_epoch(bytes16(epochFill));
+    s->set_revision(1);
+    wire::RouteExport* cp = s->add_routes();
+    cp->set_id(1);
+    cp->set_generation(1);
+    cp->mutable_control_point()->set_netid("SNUSNU");
+    cp->mutable_control_point()->set_name("SVC");
+    wire::RouteExport* lu = s->add_routes();
+    lu->set_id(2);
+    lu->set_generation(1);
+    lu->mutable_logical_unit()->mutable_lu()->set_netid("SNUSNU");
+    lu->mutable_logical_unit()->mutable_lu()->set_name("PING");
+    lu->mutable_logical_unit()->mutable_hosting_cp()->set_netid("SNUSNU");
+    lu->mutable_logical_unit()->mutable_hosting_cp()->set_name("SVC");
+    lu->mutable_logical_unit()->add_supported_types(wire::LU_TYPE_6_2);
+    return encode(e);
+}
+
+// A format-3 XID naming NETID.CP, built the way the concentrator's tests
+// build one: 29 fixed bytes, then the CP-name control vector.
+std::vector<uint8_t> xid3(const std::string& netidCp)
+{
+    std::vector<uint8_t> x(29, 0);
+    x[0] = 0x32;
+    x[2] = 0xFF; x[3] = 0xF2; x[4] = 0x34; x[5] = 0x56;
+    x[8] = 0xB0; x[9] = 0x88;
+    x[19] = 0x50;
+    x[21] = 0x05; x[22] = 0xD8; x[27] = 1;
+    std::vector<uint8_t> name{0xF4};
+    for (char c : netidCp) {
+        if (c >= 'A' && c <= 'I') name.push_back(static_cast<uint8_t>(0xC1 + (c - 'A')));
+        else if (c >= 'J' && c <= 'R') name.push_back(static_cast<uint8_t>(0xD1 + (c - 'J')));
+        else if (c >= 'S' && c <= 'Z') name.push_back(static_cast<uint8_t>(0xE2 + (c - 'S')));
+        else if (c >= '0' && c <= '9') name.push_back(static_cast<uint8_t>(0xF0 + (c - '0')));
+        else if (c == '.') name.push_back(0x4B);
+    }
+    x.push_back(0x0E);
+    x.push_back(static_cast<uint8_t>(name.size()));
+    x.insert(x.end(), name.begin(), name.end());
+    x[1] = static_cast<uint8_t>(x.size());
+    return x;
+}
+
+std::vector<wire::WsEnvelope> out(SnusnuProtocol& p)
+{
+    std::vector<wire::WsEnvelope> v;
+    for (const std::string& b : p.takeOutbound()) v.push_back(decode(b));
+    return v;
+}
+
+std::vector<CommLinkEventKind> kinds(const std::vector<CommLinkEvent>& events)
+{
+    std::vector<CommLinkEventKind> k;
+    for (const CommLinkEvent& e : events) k.push_back(e.kind);
+    return k;
+}
+
+SnusnuProtocol makeProtocol(const std::string& partner = "SNUSNU.PING", const std::string& cp = "")
+{
+    host::SnusnuOptions o;
+    o.partner = partner;
+    o.localCp = cp;
+    o.publishSettle = std::chrono::milliseconds(0);
+    return SnusnuProtocol(o);
+}
+
+// Brings a protocol through welcome, the service routes and an accepted
+// open, as the concentrator would.  Returns the circuit ID.
+std::string openCircuit(SnusnuProtocol& p, Clock::time_point now, uint64_t peerAllowance = 1500)
+{
+    p.onConnected(now);
+    p.onMessage(welcome(), now);
+    p.onMessage(serviceRoutes(), now);
+    out(p);
+    p.takeEvents();
+    REQUIRE(p.sendXid(xid3("QAALICE.S36"), false, true, now));
+    uint64_t request = 0;
+    for (const wire::WsEnvelope& e : out(p))
+        if (e.has_open_request()) request = e.open_request().request_id();
+    REQUIRE(request != 0);
+    wire::WsEnvelope result;
+    result.mutable_open_result()->set_request_id(request);
+    result.mutable_open_result()->set_accepted(true);
+    result.mutable_open_result()->set_circuit_id(bytes16('C'));
+    result.mutable_open_result()->set_peer_receive_allowance_bytes(peerAllowance);
+    p.onMessage(encode(result), now);
+    std::vector<wire::WsEnvelope> flushed = out(p);
+    REQUIRE(flushed.size() == 1);
+    REQUIRE(flushed[0].circuit_event().has_type1());
+    p.takeEvents();
+    return bytes16('C');
+}
+
+std::string information(const std::string& circuit, const std::string& data)
+{
+    wire::WsEnvelope e;
+    e.mutable_circuit_event()->set_circuit_id(circuit);
+    e.mutable_circuit_event()->set_sna_information(data);
+    return encode(e);
+}
+
+std::string credit(const std::string& circuit, uint64_t allowance)
+{
+    wire::WsEnvelope e;
+    e.mutable_circuit_credit()->set_circuit_id(circuit);
+    e.mutable_circuit_credit()->set_allowance_bytes(allowance);
+    return encode(e);
+}
+
+}  // namespace
+
+TEST_CASE("snusnu: envelopes round-trip as one protobuf message each")
+{
+    wire::WsEnvelope e;
+    wire::CircuitEvent* ce = e.mutable_circuit_event();
+    ce->set_circuit_id(bytes16('C'));
+    wire::DlcType1* t = ce->mutable_type1();
+    t->set_kind(wire::TYPE1_KIND_XID);
+    t->set_response(true);
+    t->set_poll_final(true);
+    t->set_dsap(4);
+    t->set_ssap(4);
+    const std::vector<uint8_t> x = xid3("QAALICE.S36");
+    t->set_information(std::string(x.begin(), x.end()));
+    const wire::WsEnvelope back = decode(encode(e));
+    CHECK(back.body_case() == wire::WsEnvelope::kCircuitEvent);
+    CHECK(back.circuit_event().type1().kind() == wire::TYPE1_KIND_XID);
+    CHECK(back.circuit_event().type1().response());
+    CHECK(back.circuit_event().type1().information() == std::string(x.begin(), x.end()));
+
+    // An unknown body (a later version's message) decodes to an empty
+    // oneof and is ignored, not an error.
+    std::string unknown = encode(decode(welcome()));
+    SnusnuProtocol p = makeProtocol();
+    p.onConnected(Clock::now());
+    p.onMessage(unknown, Clock::now());
+    std::string future;
+    future.push_back(static_cast<char>(0x9A));   // field 99, length-delimited
+    future.push_back(static_cast<char>(0x06));
+    future.push_back(0);
+    p.onMessage(future, Clock::now());
+    std::string why;
+    CHECK_FALSE(p.takeFatal(why));
+}
+
+TEST_CASE("snusnu: SNA names, XID3 CP names and route IDs")
+{
+    SnaName n;
+    CHECK(SnaName::parse("qaalice.s36", n));
+    CHECK(n.qualified() == "QAALICE.S36");
+    CHECK_FALSE(SnaName::parse("QAALICE", n));
+    CHECK_FALSE(SnaName::parse("1NET.CP", n));
+    CHECK_FALSE(SnaName::parse("NET.TOOLONGNAME", n));
+    CHECK_FALSE(SnaName::parse("NET.C P", n));
+
+    const host::Xid3Identity id = host::parseXid3(xid3("QAALICE.S36"));
+    CHECK(id.format3);
+    CHECK(id.cp.qualified() == "QAALICE.S36");
+    CHECK(host::parseXid3({}).cp.empty());
+    CHECK(host::parseXid3({0x32, 5, 0, 0, 0}).cp.empty());
+
+    const SnaName cp{"QAALICE", "SNAA"};
+    const uint64_t cpId = SnusnuProtocol::cpRouteId(cp);
+    const uint64_t luId = SnusnuProtocol::luRouteId(cp, cp);
+    CHECK(cpId != 0);
+    CHECK(luId != 0);
+    CHECK(cpId != luId);
+    CHECK((cpId >> 63) == 0);
+    CHECK((luId >> 63) == 0);
+    CHECK(SnusnuProtocol::cpRouteId(cp) == cpId);
+}
+
+TEST_CASE("snusnu: welcome, route snapshot, circuit, XID, link ready, PIU and close")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+    p.onConnected(now);
+    CHECK(out(p).empty());
+
+    // Welcome: the line becomes usable and publishes the configured CP as a
+    // CP route and as an LU 6.2 location, revision 1, echoing the epoch.
+    p.onMessage(welcome(), now);
+    CHECK(kinds(p.takeEvents()) == std::vector<CommLinkEventKind>{CommLinkEventKind::LineReady});
+    std::vector<wire::WsEnvelope> sent = out(p);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].has_publish_routes());
+    const wire::RouteSnapshot& snap = sent[0].publish_routes();
+    CHECK(snap.epoch() == bytes16('E'));
+    CHECK(snap.revision() == 1);
+    REQUIRE(snap.routes_size() == 2);
+    CHECK(snap.routes(0).control_point().netid() == "QAALICE");
+    CHECK(snap.routes(0).control_point().name() == "S36");
+    CHECK(snap.routes(1).logical_unit().lu().name() == "S36");
+    CHECK(snap.routes(1).logical_unit().hosting_cp().name() == "S36");
+    REQUIRE(snap.routes(1).logical_unit().supported_types_size() == 1);
+    CHECK(snap.routes(1).logical_unit().supported_types(0) == wire::LU_TYPE_6_2);
+    const uint64_t sourceLu = snap.routes(1).id();
+
+    // The concentrator's route snapshot is accepted into the directory.
+    p.onMessage(serviceRoutes(), now);
+    CHECK(out(p).empty());
+
+    // The guest's first XID command opens a v2 native circuit to the partner
+    // with the S/36's LU route as its source; the XID waits for the circuit.
+    const std::vector<uint8_t> x = xid3("QAALICE.S36");
+    CHECK(p.sendXid(x, false, true, now));
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].has_open_request());
+    const wire::OpenRequest& open = sent[0].open_request();
+    CHECK(open.target().router_id() == bytes16('V'));
+    CHECK(open.target().route_id() == 2);
+    CHECK(open.source_route().router_id() == bytes16('R'));
+    CHECK(open.source_route().epoch() == bytes16('E'));
+    CHECK(open.source_route().route_id() == sourceLu);
+    CHECK(open.profile() == wire::CIRCUIT_PROFILE_NATIVE_DLC);
+    CHECK(open.receive_allowance_bytes() == 16384);
+
+    wire::WsEnvelope result;
+    result.mutable_open_result()->set_request_id(open.request_id());
+    result.mutable_open_result()->set_accepted(true);
+    result.mutable_open_result()->set_circuit_id(bytes16('C'));
+    result.mutable_open_result()->set_peer_receive_allowance_bytes(1500);
+    p.onMessage(encode(result), now);
+    CHECK(kinds(p.takeEvents()) == std::vector<CommLinkEventKind>{CommLinkEventKind::CircuitUp});
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].circuit_event().has_type1());
+    CHECK(sent[0].circuit_event().circuit_id() == bytes16('C'));
+    CHECK(sent[0].circuit_event().type1().kind() == wire::TYPE1_KIND_XID);
+    CHECK_FALSE(sent[0].circuit_event().type1().response());
+    CHECK(sent[0].circuit_event().type1().poll_final());
+    CHECK(sent[0].circuit_event().type1().dsap() == 4);
+    CHECK(sent[0].circuit_event().type1().information() == std::string(x.begin(), x.end()));
+
+    // The partner's XID response reaches the line.
+    wire::WsEnvelope reply;
+    reply.mutable_circuit_event()->set_circuit_id(bytes16('C'));
+    reply.mutable_circuit_event()->mutable_type1()->set_kind(wire::TYPE1_KIND_XID);
+    reply.mutable_circuit_event()->mutable_type1()->set_response(true);
+    reply.mutable_circuit_event()->mutable_type1()->set_information("xid-of-partner");
+    p.onMessage(encode(reply), now);
+    std::vector<CommLinkEvent> ev = p.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::XidReceived);
+    CHECK(ev[0].response);
+    CHECK(std::string(ev[0].data.begin(), ev[0].data.end()) == "xid-of-partner");
+
+    // Contact: the local link is up.
+    CHECK(p.contact());
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].circuit_event().has_link_ready());
+
+    // A PIU out, within the partner's 1500-byte allowance.
+    const std::vector<uint8_t> piu(100, 0x2D);
+    CHECK(p.sendPiu(piu) == CommLinkSend::Accepted);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].circuit_event().sna_information().size() == 100);
+    CHECK(p.sentBytes() == 100);
+
+    // A PIU in, then the line consumes it: the credit returns exactly that.
+    p.onMessage(information(bytes16('C'), std::string(40, 'x')), now);
+    ev = p.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::PiuReceived);
+    CHECK(ev[0].data.size() == 40);
+    p.consumed(40);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].circuit_credit().allowance_bytes() == 16384 + 40);
+
+    // The partner closes: the line hears Disconnected, and later messages
+    // for that circuit are ignored.
+    wire::WsEnvelope close;
+    close.mutable_circuit_close()->set_circuit_id(bytes16('C'));
+    p.onMessage(encode(close), now);
+    ev = p.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::Disconnected);
+    CHECK_FALSE(p.circuitOpen());
+    p.onMessage(information(bytes16('C'), "late"), now);
+    CHECK(p.takeEvents().empty());
+    CHECK(p.sendPiu(piu) == CommLinkSend::NoCircuit);
+    std::string why;
+    CHECK_FALSE(p.takeFatal(why));
+}
+
+TEST_CASE("snusnu: the guest's XID3 names the published CP")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("SNUSNU.PING");
+    p.onConnected(now);
+    p.onMessage(welcome(), now);
+    std::vector<wire::WsEnvelope> sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].publish_routes().routes_size() == 0);   // nothing known yet
+    p.onMessage(serviceRoutes(), now);
+    CHECK(p.sendXid(xid3("QAALICE.GUESTCP"), false, true, now));
+    sent = out(p);
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[0].publish_routes().revision() == 2);
+    CHECK(sent[0].publish_routes().routes(0).control_point().name() == "GUESTCP");
+    CHECK(sent[1].has_open_request());
+    CHECK(p.localCp().qualified() == "QAALICE.GUESTCP");
+
+    // A CP outside the assigned NETID is never published.
+    SnusnuProtocol q = makeProtocol("SNUSNU.PING");
+    q.onConnected(now);
+    q.onMessage(welcome(), now);
+    out(q);
+    q.sendXid(xid3("OTHER.CP"), false, true, now);
+    for (const wire::WsEnvelope& e : out(q))
+        if (e.has_publish_routes()) CHECK(e.publish_routes().routes_size() == 0);
+    // ... and without a source route the XID cannot open a circuit.
+    q.onMessage(serviceRoutes(), now);
+    std::vector<CommLinkEvent> ev = q.takeEvents();
+    bool timedOut = false;
+    for (const CommLinkEvent& e : ev) timedOut |= e.kind == CommLinkEventKind::Timeout;
+    CHECK(timedOut);
+}
+
+TEST_CASE("snusnu: an open is held until a changed snapshot has settled")
+{
+    host::SnusnuOptions o;
+    o.partner = "SNUSNU.PING";
+    o.publishSettle = std::chrono::milliseconds(1100);
+    SnusnuProtocol p(o);
+    const Clock::time_point t0 = Clock::now();
+    p.onConnected(t0);
+    p.onMessage(welcome(), t0);
+    p.onMessage(serviceRoutes(), t0);
+    out(p);
+    p.sendXid(xid3("QAALICE.S36"), false, true, t0 + std::chrono::milliseconds(100));
+    std::vector<wire::WsEnvelope> sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].has_publish_routes());
+    p.tick(t0 + std::chrono::milliseconds(600));
+    CHECK(out(p).empty());
+    p.tick(t0 + std::chrono::milliseconds(1300));
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].has_open_request());
+}
+
+TEST_CASE("snusnu: credit gates information in both directions")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+    const std::string c = openCircuit(p, now, 250);
+
+    // Out: 250 bytes of allowance.  The second 200-byte PIU waits.
+    const std::vector<uint8_t> piu(200, 1);
+    CHECK(p.sendPiu(piu) == CommLinkSend::Accepted);
+    CHECK(p.sendPiu(piu) == CommLinkSend::Accepted);
+    std::vector<wire::WsEnvelope> sent = out(p);
+    CHECK(sent.size() == 1);
+    CHECK(p.sentBytes() == 200);
+    CHECK(p.queuedSendBytes() == 200);
+    CHECK(p.takeDrainedBytes() == 200);
+    // A repeated grant changes nothing.
+    p.onMessage(credit(c, 250), now);
+    CHECK(out(p).empty());
+    // The partner consumed the first: allowance 450 releases the second.
+    p.onMessage(credit(c, 450), now);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(p.sentBytes() == 400);
+    CHECK(p.queuedSendBytes() == 0);
+    CHECK(p.takeDrainedBytes() == 200);
+
+    // The bounded send queue refuses rather than grows.
+    CHECK(p.sendPiu(std::vector<uint8_t>(16384, 2)) == CommLinkSend::Accepted);
+    CHECK(p.sendPiu(std::vector<uint8_t>(16385, 2)) == CommLinkSend::Invalid);
+    for (int i = 0; i < 3; ++i) p.sendPiu(std::vector<uint8_t>(16384, 2));
+    CHECK(p.sendPiu(std::vector<uint8_t>(16384, 2)) == CommLinkSend::Busy);
+    out(p);
+
+    // A credit that goes backwards resets the circuit with CREDIT.
+    p.onMessage(credit(c, 300), now);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].has_circuit_reset());
+    CHECK(sent[0].circuit_reset().reason() == wire::RESET_REASON_CREDIT);
+    std::vector<CommLinkEvent> ev = p.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::Disconnected);
+    CHECK(p.queuedSendBytes() == 0);
+
+    // In: the partner may not exceed our allowance.
+    SnusnuProtocol q = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+    const std::string d = openCircuit(q, now);
+    q.onMessage(information(d, std::string(16000, 'a')), now);
+    CHECK(q.takeEvents().size() == 1);
+    q.onMessage(information(d, std::string(1000, 'b')), now);   // 17000 > 16384
+    sent = out(q);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].circuit_reset().reason() == wire::RESET_REASON_CREDIT);
+    ev = q.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::Disconnected);
+
+    // Consumption restores exactly what was consumed, so the window never
+    // exceeds the initial allowance.
+    SnusnuProtocol r = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+    const std::string e = openCircuit(r, now);
+    r.onMessage(information(e, std::string(10000, 'a')), now);
+    r.onMessage(information(e, std::string(6384, 'a')), now);
+    CHECK(r.takeEvents().size() == 2);
+    r.consumed(10000);
+    sent = out(r);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].circuit_credit().allowance_bytes() == 26384);
+    CHECK(r.receiveAllowance() - r.receivedBytes() == 10000);
+}
+
+TEST_CASE("snusnu: a reconnect starts a new epoch and never resumes a circuit")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+    const std::string c = openCircuit(p, now);
+    CHECK(p.revision() == 1);
+
+    p.onDisconnected("network unreachable");
+    std::vector<CommLinkEvent> ev = p.takeEvents();
+    CHECK(kinds(ev) == std::vector<CommLinkEventKind>{CommLinkEventKind::Disconnected, CommLinkEventKind::LineUnusable});
+    CHECK_FALSE(p.circuitOpen());
+    CHECK_FALSE(p.welcomed());
+
+    // New connection, new epoch: the snapshot starts at revision 1 again and
+    // echoes the new epoch.
+    p.onConnected(now);
+    p.onMessage(welcome('R', 'F'), now);
+    std::vector<wire::WsEnvelope> sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].publish_routes().epoch() == bytes16('F'));
+    CHECK(sent[0].publish_routes().revision() == 1);
+    p.takeEvents();
+
+    // Messages for the old circuit are ignored, not resumed.
+    p.onMessage(information(c, "old"), now);
+    CHECK(p.takeEvents().empty());
+    CHECK(out(p).empty());
+
+    // An open naming the old epoch is refused; one naming the new one is
+    // accepted.
+    wire::WsEnvelope incoming;
+    wire::IncomingOpen* in = incoming.mutable_incoming_open();
+    in->set_circuit_id(bytes16('D'));
+    in->set_source_router_id(bytes16('B'));
+    in->mutable_target()->set_router_id(bytes16('R'));
+    in->mutable_target()->set_epoch(bytes16('E'));
+    in->mutable_target()->set_route_id(SnusnuProtocol::cpRouteId(SnaName{"QAALICE", "S36"}));
+    in->mutable_target()->set_route_generation(1);
+    in->set_source_receive_allowance_bytes(4096);
+    p.onMessage(encode(incoming), now);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK_FALSE(sent[0].open_decision().accept());
+    CHECK(sent[0].open_decision().reason() == wire::OPEN_FAILURE_ROUTE_GONE);
+
+    in->mutable_target()->set_epoch(bytes16('F'));
+    p.onMessage(encode(incoming), now);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].open_decision().accept());
+    CHECK(sent[0].open_decision().receive_allowance_bytes() == 16384);
+
+    // Events before OpenReady are ignored; a contact and a response XID wait
+    // for it and go out once it arrives.
+    p.onMessage(information(bytes16('D'), "early"), now);
+    CHECK(p.takeEvents().empty());
+    CHECK(p.contact());
+    CHECK(p.sendXid({}, true, true, now));
+    CHECK(out(p).empty());
+    wire::WsEnvelope ready;
+    ready.mutable_open_ready()->set_circuit_id(bytes16('D'));
+    p.onMessage(encode(ready), now);
+    CHECK(kinds(p.takeEvents()) == std::vector<CommLinkEventKind>{CommLinkEventKind::CircuitUp});
+    sent = out(p);
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[0].circuit_event().has_type1());
+    CHECK(sent[0].circuit_event().type1().response());
+    CHECK(sent[1].circuit_event().has_link_ready());
+
+    // A second open while the circuit is up is refused as busy.
+    in->set_circuit_id(bytes16('G'));
+    p.onMessage(encode(incoming), now);
+    sent = out(p);
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].open_decision().reason() == wire::OPEN_FAILURE_BUSY);
+}
+
+TEST_CASE("snusnu: a refused or unroutable open is a timeout to the guest")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("SNUSNU.NOWHERE", "QAALICE.S36");
+    p.onConnected(now);
+    p.onMessage(welcome(), now);
+    p.onMessage(serviceRoutes(), now);
+    out(p);
+    p.takeEvents();
+    p.sendXid({}, false, true, now);
+    Clock::time_point t = now;
+    for (int i = 0; i < 10; ++i) {
+        t += std::chrono::seconds(10);
+        p.tick(t);
+    }
+    std::vector<CommLinkEvent> ev = p.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::Timeout);
+    CHECK(ev[0].detail.find("SNUSNU.NOWHERE") != std::string::npos);
+
+    SnusnuProtocol q = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+    q.onConnected(now);
+    q.onMessage(welcome(), now);
+    q.onMessage(serviceRoutes(), now);
+    out(q);
+    q.takeEvents();
+    q.sendXid({}, false, true, now);
+    std::vector<wire::WsEnvelope> sent = out(q);
+    REQUIRE(sent.size() == 1);
+    wire::WsEnvelope refused;
+    refused.mutable_open_result()->set_request_id(sent[0].open_request().request_id());
+    refused.mutable_open_result()->set_accepted(false);
+    refused.mutable_open_result()->set_reason(wire::OPEN_FAILURE_UNSUPPORTED);
+    q.onMessage(encode(refused), now);
+    ev = q.takeEvents();
+    REQUIRE(ev.size() == 1);
+    CHECK(ev[0].kind == CommLinkEventKind::Timeout);
+}
+
+TEST_CASE("snusnu: protocol violations close the connection")
+{
+    const Clock::time_point now = Clock::now();
+    std::string why;
+    SnusnuProtocol p = makeProtocol();
+    p.onConnected(now);
+    p.onMessage(serviceRoutes(), now);   // before the welcome
+    CHECK(p.takeFatal(why));
+
+    SnusnuProtocol q = makeProtocol();
+    q.onConnected(now);
+    q.onMessage("\xff\xff\xff", now);
+    CHECK(q.takeFatal(why));
+
+    SnusnuProtocol r = makeProtocol();
+    r.onConnected(now);
+    wire::WsEnvelope bad;
+    bad.mutable_welcome()->set_router_id("short");
+    r.onMessage(encode(bad), now);
+    CHECK(r.takeFatal(why));
+}
+
+// ---------------------------------------------------------------------------
+// The link and its credential
+
+namespace {
+
+// A scripted concentrator end of a WebSocket.
+struct ScriptedServer {
+    std::mutex gate;
+    std::condition_variable changed;
+    std::deque<std::string> toClient;
+    std::vector<std::string> fromClient;
+    std::vector<std::string> bearers;
+    std::vector<std::vector<std::pair<std::string, std::string>>> headers;
+    std::deque<host::WebSocketTransport::Result> connectResults;
+    int closeCode = 0;
+    bool closeNow = false;
+    int connects = 0;
+
+    void push(const std::string& m)
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        toClient.push_back(m);
+        changed.notify_all();
+    }
+    template <typename Pred>
+    bool waitFor(Pred pred, std::chrono::milliseconds limit = std::chrono::milliseconds(5000))
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        return changed.wait_for(lock, limit, [&] { return pred(); });
+    }
+    std::vector<wire::WsEnvelope> received()
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        std::vector<wire::WsEnvelope> v;
+        for (const std::string& b : fromClient) {
+            wire::WsEnvelope e;
+            e.ParseFromString(b);
+            v.push_back(e);
+        }
+        return v;
+    }
+};
+
+class ScriptedSocket : public host::WebSocketTransport {
+public:
+    explicit ScriptedSocket(ScriptedServer& s) : s_(s) {}
+    Result connect(const Request& request, const std::string& bearer) override
+    {
+        std::lock_guard<std::mutex> lock(s_.gate);
+        ++s_.connects;
+        s_.bearers.push_back(bearer);
+        s_.headers.push_back(request.headers);
+        s_.changed.notify_all();
+        if (!s_.connectResults.empty()) {
+            Result r = s_.connectResults.front();
+            s_.connectResults.pop_front();
+            if (!r.ok()) return r;
+        }
+        last_ = Clock::now();
+        return {};
+    }
+    Receive receive(std::string& message, std::chrono::milliseconds wait) override
+    {
+        std::unique_lock<std::mutex> lock(s_.gate);
+        s_.changed.wait_for(lock, wait, [this] { return !s_.toClient.empty() || s_.closeNow; });
+        if (s_.closeNow) {
+            s_.closeNow = false;
+            code_ = s_.closeCode;
+            return Receive::Closed;
+        }
+        if (s_.toClient.empty()) return Receive::Nothing;
+        message = s_.toClient.front();
+        s_.toClient.pop_front();
+        last_ = Clock::now();
+        return Receive::Message;
+    }
+    bool sendBinary(const std::string& message) override
+    {
+        std::lock_guard<std::mutex> lock(s_.gate);
+        s_.fromClient.push_back(message);
+        s_.changed.notify_all();
+        return true;
+    }
+    bool sendPing() override { last_ = Clock::now(); return true; }
+    void close(int, const std::string&) override {}
+    Clock::time_point lastFrameAt() const override { return last_; }
+    int closeCode() const override { return code_; }
+    std::string closeReason() const override { return "closed"; }
+    std::string lastError() const override { return "scripted close"; }
+
+private:
+    ScriptedServer& s_;
+    Clock::time_point last_ = Clock::now();
+    int code_ = 0;
+};
+
+const char* const kToken = "qa-alice-router-token-1234567890";
+
+host::SnusnuLinkSettings scriptedSettings(ScriptedServer& server)
+{
+    host::SnusnuLinkSettings s;
+    s.name = "line1 snusnu";
+    s.url = "ws://127.0.0.1:18081/router/v1/ws";
+    s.softwareVersion = "0.0.test";
+    s.protocol.partner = "SNUSNU.PING";
+    s.protocol.localCp = "QAALICE.S36";
+    s.protocol.publishSettle = std::chrono::milliseconds(0);
+    s.credential = [](std::string& token, std::string&) {
+        token = kToken;
+        return true;
+    };
+    s.transport = [&server] { return std::make_unique<ScriptedSocket>(server); };
+    s.firstRetry = std::chrono::milliseconds(20);
+    s.maxRetry = std::chrono::milliseconds(40);
+    s.rejectedRetry = std::chrono::milliseconds(50);
+    return s;
+}
+
+bool waitEvent(devices::CommLinkBackend& link, CommLinkEventKind kind, CommLinkEvent* got = nullptr,
+               std::chrono::milliseconds limit = std::chrono::milliseconds(5000))
+{
+    const auto deadline = Clock::now() + limit;
+    while (Clock::now() < deadline) {
+        CommLinkEvent e;
+        while (link.pollEvent(e)) {
+            if (e.kind == kind) {
+                if (got) *got = e;
+                return true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("snusnu link: the network thread hands events to the emulator through the queue")
+{
+    ScriptedServer server;
+    host::SnusnuLink link(scriptedSettings(server));
+    std::atomic<int> rings{0};
+    link.setDoorbell([&rings] { ++rings; });
+    std::vector<std::string> logs;
+    std::mutex logGate;
+    link.setLogSink([&](const std::string& l) {
+        std::lock_guard<std::mutex> lock(logGate);
+        logs.push_back(l);
+    });
+    link.enable();
+    REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+    server.push(welcome());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    CHECK(rings.load() > 0);
+    server.push(serviceRoutes());
+
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        REQUIRE(server.bearers.size() == 1);
+        CHECK(server.bearers[0] == kToken);
+        bool named = false;
+        for (const auto& h : server.headers[0])
+            named |= h.first == "X-Snusnu-Software-Name" && h.second == "sim36";
+        CHECK(named);
+    }
+
+    CHECK(link.sendXid(xid3("QAALICE.S36"), false, true));
+    REQUIRE(server.waitFor([&] {
+        for (const std::string& b : server.fromClient) {
+            wire::WsEnvelope e;
+            if (e.ParseFromString(b) && e.has_open_request()) return true;
+        }
+        return false;
+    }));
+    uint64_t request = 0;
+    for (const wire::WsEnvelope& e : server.received())
+        if (e.has_open_request()) request = e.open_request().request_id();
+    wire::WsEnvelope result;
+    result.mutable_open_result()->set_request_id(request);
+    result.mutable_open_result()->set_accepted(true);
+    result.mutable_open_result()->set_circuit_id(bytes16('C'));
+    result.mutable_open_result()->set_peer_receive_allowance_bytes(1500);
+    server.push(encode(result));
+    REQUIRE(waitEvent(link, CommLinkEventKind::CircuitUp));
+    CHECK(link.status().circuitOpen);
+
+    // A PIU in: it is credited back only once the line model takes it.
+    server.push(information(bytes16('C'), std::string(64, 'p')));
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    CommLinkEvent e;
+    bool held = false;
+    while (Clock::now() < deadline && !held) {
+        held = !link.pollEvent(e, false) && link.status().piusReceived == 1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(held);
+    for (const wire::WsEnvelope& m : server.received()) CHECK_FALSE(m.has_circuit_credit());
+    REQUIRE(link.pollEvent(e, true));
+    CHECK(e.kind == CommLinkEventKind::PiuReceived);
+    REQUIRE(server.waitFor([&] {
+        for (const std::string& b : server.fromClient) {
+            wire::WsEnvelope m;
+            if (m.ParseFromString(b) && m.has_circuit_credit()) return m.circuit_credit().allowance_bytes() == 16384 + 64;
+        }
+        return false;
+    }));
+
+    CHECK(link.sendPiu(std::vector<uint8_t>(10, 1)) == CommLinkSend::Accepted);
+    REQUIRE(server.waitFor([&] {
+        for (const std::string& b : server.fromClient) {
+            wire::WsEnvelope m;
+            if (m.ParseFromString(b) && m.circuit_event().sna_information().size() == 10) return true;
+        }
+        return false;
+    }));
+
+    // The connection drops: the circuit ends, the line is unusable, and the
+    // link reconnects by itself and is welcomed into a new epoch.
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        server.closeCode = 1012;
+        server.closeNow = true;
+        server.changed.notify_all();
+    }
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineUnusable));
+    REQUIRE(server.waitFor([&] { return server.connects == 2; }));
+    server.push(welcome('R', 'F'));
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    CHECK_FALSE(link.status().circuitOpen);
+    CHECK(link.identity().find("epoch 46464646") != std::string::npos);
+
+    link.terminate();
+    CHECK(link.status().state == "disabled");
+    std::lock_guard<std::mutex> lock(logGate);
+    CHECK_FALSE(logs.empty());
+    for (const std::string& l : logs) CHECK(l.find(kToken) == std::string::npos);
+}
+
+TEST_CASE("snusnu link: refusals are permanent errors; a bad configuration is not retried")
+{
+    ScriptedServer server;
+    host::WebSocketTransport::Result refused;
+    refused.failure = host::WebSocketTransport::Failure::Rejected;
+    refused.httpStatus = 401;
+    refused.message = std::string("HTTP 401 refused the upgrade for ") + kToken;
+    server.connectResults.push_back(refused);
+    host::SnusnuLink link(scriptedSettings(server));
+    link.enable();
+    CommLinkEvent e;
+    REQUIRE(waitEvent(link, CommLinkEventKind::PermanentError, &e));
+    // Even a message that somehow carries the credential is scrubbed.
+    CHECK(e.detail.find(kToken) == std::string::npos);
+    CHECK(e.detail.find("[redacted]") != std::string::npos);
+    // Retried after the (shortened) refusal delay.
+    REQUIRE(server.waitFor([&] { return server.connects >= 2; }));
+    link.terminate();
+    for (const std::string& l : link.recentLog()) CHECK(l.find(kToken) == std::string::npos);
+
+    ScriptedServer server2;
+    host::SnusnuLinkSettings s = scriptedSettings(server2);
+    s.url = "ws://snusnu.example/router/v1/ws";
+    host::SnusnuLink bad(s);
+    bad.enable();
+    REQUIRE(waitEvent(bad, CommLinkEventKind::PermanentError, &e));
+    CHECK(e.detail.find("loopback") != std::string::npos);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(server2.connects == 0);
+    bad.terminate();
+
+    // A close with an administrative code is a permanent error too.
+    ScriptedServer server3;
+    host::SnusnuLink paused(scriptedSettings(server3));
+    paused.enable();
+    REQUIRE(server3.waitFor([&] { return server3.connects == 1; }));
+    server3.push(welcome());
+    REQUIRE(waitEvent(paused, CommLinkEventKind::LineReady));
+    {
+        std::lock_guard<std::mutex> lock(server3.gate);
+        server3.closeCode = 4001;
+        server3.closeNow = true;
+        server3.changed.notify_all();
+    }
+    REQUIRE(waitEvent(paused, CommLinkEventKind::PermanentError, &e));
+    CHECK(e.detail.find("4001") != std::string::npos);
+    paused.terminate();
+}
+
+TEST_CASE("snusnu: the router credential is never shown, saved, echoed or kept in history")
+{
+    configuration::EmulatorConfig c;
+    configuration::CommLineConfig& line = c.findOrCreateCommLine(1);
+    line.snusnu = true;
+    line.snusnuUrl = "wss://snusnu.example/router/v1/ws";
+    line.snusnuToken = std::make_shared<const configuration::Secret>(kToken);
+    line.snusnuPartner = "SNUSNU.PING";
+    const std::string human = monitor::ConfigurationRenderer::renderHuman(c, false);
+    const std::string replay = monitor::ConfigurationRenderer::renderReplay(c);
+    CHECK(human.find(kToken) == std::string::npos);
+    CHECK(replay.find(kToken) == std::string::npos);
+    CHECK(human.find("(entered, not shown)") != std::string::npos);
+    CHECK(replay.find("set line1 snusnu wss://snusnu.example/router/v1/ws") != std::string::npos);
+    CHECK(replay.find("not saved") != std::string::npos);
+
+    // A copy of the configuration shares the secret; nothing prints it.
+    configuration::EmulatorConfig copy = c;
+    CHECK(copy.commLines.at(0).describeToken() == "(entered, not shown)");
+
+    // A source reference is safe to show and save.
+    line.snusnuToken.reset();
+    line.snusnuTokenSource = "env:SNUSNU_TOKEN";
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 snusnu-token env:SNUSNU_TOKEN") !=
+          std::string::npos);
+
+    const std::string typed = std::string("set line1 snusnu-token ") + kToken;
+    CHECK(monitor::CommandRegistry::carriesSecret(typed));
+    CHECK(monitor::CommandRegistry::redactCommandLine(typed).find(kToken) == std::string::npos);
+    CHECK_FALSE(monitor::CommandRegistry::carriesSecret("set line1 snusnu-token env:SNUSNU_TOKEN"));
+    CHECK_FALSE(monitor::CommandRegistry::carriesSecret("set line1 snusnu-token file:/run/token"));
+    CHECK(monitor::CommandRegistry::redactCommandLine("set line1 snusnu-cp QAALICE.S36") ==
+          "set line1 snusnu-cp QAALICE.S36");
+
+    CHECK(host::redactSecret(std::string("a ") + kToken + " b " + kToken, kToken) == "a [redacted] b [redacted]");
+}
+
+TEST_CASE("snusnu: set line<n> configures a line and save config keeps the credential out")
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("sim36-snusnu-" + host::HostFile::randomHex(8));
+    std::filesystem::create_directories(dir);
+    monitor::SimulatorSession session;
+    CHECK_THROWS(session.execute("set line9 snusnu wss://snusnu.example/router/v1/ws"));
+    CHECK_THROWS(session.execute("set line1 snusnu ws://snusnu.example/router/v1/ws"));
+    CHECK_THROWS(session.execute("set line1 snusnu-colour blue"));
+    CHECK(session.definition().commLines.empty());
+
+    // Any setting attaches the line, to the public concentrator by default.
+    session.execute("set line3 snusnu-token env:SNUSNU_TOKEN");
+    REQUIRE(session.definition().findCommLine(3) != nullptr);
+    CHECK(session.definition().findCommLine(3)->effectiveUrl() == "wss://snusnu.crusty.computer/router/v1/ws");
+    CHECK(session.definition().findCommLine(3)->snusnu);
+    session.execute("set line3 snusnu off");
+    CHECK_FALSE(session.definition().findCommLine(3)->snusnu);
+    session.execute("set line3 none");
+    session.execute("set line4 snusnu on");
+    CHECK(session.definition().findCommLine(4)->snusnuUrl.empty());
+
+    session.execute("set line1 snusnu wss://snusnu.example/router/v1/ws");
+    session.execute(std::string("set line1 snusnu-token ") + kToken);
+    session.execute("set line1 snusnu-cp qaalice.s36");
+    session.execute("set line1 snusnu-partner SNUSNU.PING");
+    CHECK_THROWS(session.execute("set line1 snusnu-cp S36"));
+    CHECK_THROWS(session.execute("set line1 snusnu-ca-file " + (dir / "missing.pem").string()));
+    session.execute("set line2 snusnu ws://127.0.0.1:18081/router/v1/ws");
+    session.execute("set line2 snusnu-token env:SNUSNU_TOKEN");
+    const configuration::CommLineConfig* line = session.definition().findCommLine(1);
+    REQUIRE(line != nullptr);
+    CHECK(line->hasToken());
+    CHECK(line->snusnuLocalCp == "QAALICE.S36");
+
+    const std::filesystem::path saved = dir / "saved.sim";
+    session.execute("save config " + saved.string());
+    std::string text;
+    {
+        // Closed before the directory is removed: Windows refuses to
+        // delete an open file.
+        std::ifstream in(saved);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    CHECK(text.find(kToken) == std::string::npos);
+    CHECK(text.find("set line1 snusnu-cp QAALICE.S36") != std::string::npos);
+    CHECK(text.find("set line2 snusnu-token env:SNUSNU_TOKEN") != std::string::npos);
+    CHECK(text.find("set line4 snusnu on") != std::string::npos);
+
+    // The saved lines replay into the same lines (less the typed token).
+    // Only the line commands: the rest would bind the station ports.
+    monitor::SimulatorSession replayed;
+    std::istringstream lines(text);
+    for (std::string command; std::getline(lines, command);)
+        if (command.rfind("set line", 0) == 0) replayed.execute(command);
+    REQUIRE(replayed.definition().commLines.size() == 3);
+    CHECK(replayed.definition().findCommLine(4)->snusnuUrl.empty());
+    CHECK_FALSE(replayed.definition().findCommLine(1)->hasToken());
+    CHECK(replayed.definition().findCommLine(2)->snusnuTokenSource == "env:SNUSNU_TOKEN");
+
+    // Detaching the link keeps the line, with nothing connected.
+    session.execute("set line2 snusnu off");
+    REQUIRE(session.definition().findCommLine(2) != nullptr);
+    CHECK_FALSE(session.definition().findCommLine(2)->snusnu);
+    std::error_code removed;
+    std::filesystem::remove_all(dir, removed);
+}
+
+TEST_CASE("snusnu: credentials come from the environment or a file")
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("sim36-snusnu-" + host::HostFile::randomHex(8));
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path file = dir / "token";
+    {
+        std::ofstream out(file);
+        out << "  " << kToken << "\n";
+    }
+    std::string token, error;
+    CHECK(host::readCredential("file:" + file.string(), token, error));
+    CHECK(token == kToken);
+    CHECK_FALSE(host::readCredential("file:" + (dir / "missing").string(), token, error));
+    CHECK(error.find(kToken) == std::string::npos);
+    CHECK_FALSE(host::readCredential("env:SIM36_SNUSNU_TEST_UNSET_VARIABLE", token, error));
+    CHECK_FALSE(host::readCredential("plain", token, error));
+    std::error_code removed;
+    std::filesystem::remove_all(dir, removed);
+
+    CHECK(host::validateSnusnuUrl("wss://snusnu.example/router/v1/ws").empty());
+    CHECK(host::validateSnusnuUrl("ws://127.0.0.1:18081/router/v1/ws").empty());
+    CHECK(host::validateSnusnuUrl("ws://localhost:18081/router/v1/ws").empty());
+    CHECK(host::validateSnusnuUrl("ws://[::1]:18081/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://snusnu.example/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("wss://user:pw@snusnu.example/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("https://snusnu.example/router/v1/ws").empty());
+    // ws:// only to localhost or a literal loopback address, as snusnu's
+    // router: not to a name that merely starts with 127.
+    CHECK(host::validateSnusnuUrl("ws://127.1.2.3:18081/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://127.evil.example/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://127.0.0.1.evil.example/router/v1/ws").empty());
+    CHECK_FALSE(host::validateSnusnuUrl("ws://128.0.0.1/router/v1/ws").empty());
+    // No credential in the URL, in any form.
+    CHECK_FALSE(host::validateSnusnuUrl("wss://snusnu.example/router/v1/ws?token=abc").empty());
+    CHECK(host::validateSnusnuUrl(configuration::CommLineConfig::kDefaultSnusnuUrl).empty());
+
+    // The public concentrator needs a token; another may be reached without.
+    configuration::CommLineConfig line;
+    line.line = 1;
+    std::string token2, error2;
+    CHECK_FALSE(host::snusnuSettingsFor(line, "t").credential(token2, error2));
+    CHECK(error2.find("public concentrator") != std::string::npos);
+    line.snusnuUrl = "ws://127.0.0.1:18081/router/v1/ws";
+    CHECK(host::snusnuSettingsFor(line, "t").credential(token2, error2));
+    CHECK(token2.empty());
+    line.snusnuTokenSource = "env:SIM36_SNUSNU_TEST_UNSET_VARIABLE";
+    CHECK_FALSE(host::snusnuSettingsFor(line, "t").credential(token2, error2));   // configured but missing
+}
+
+// ---------------------------------------------------------------------------
+// The in-process fake
+
+TEST_CASE("fake comm link: two lines back to back")
+{
+    devices::FakeCommLink a("a"), b("b");
+    devices::FakeCommLink::connect(a, b);
+    int rang = 0;
+    b.setDoorbell([&rang] { ++rang; });
+    a.enable();
+    b.enable();
+    CommLinkEvent e;
+    REQUIRE(a.pollEvent(e));
+    CHECK(e.kind == CommLinkEventKind::LineReady);
+    REQUIRE(b.pollEvent(e));
+
+    CHECK(a.sendXid({0x32, 0x1D}, false, true));
+    REQUIRE(b.pollEvent(e));
+    CHECK(e.kind == CommLinkEventKind::XidReceived);
+    CHECK_FALSE(e.response);
+    CHECK(e.pollFinal);
+    CHECK(rang > 0);
+    CHECK(b.sendXid({0x32}, true, true));
+    REQUIRE(a.pollEvent(e));
+    CHECK(e.response);
+
+    CHECK(a.contact());
+    REQUIRE(b.pollEvent(e));
+    CHECK(e.kind == CommLinkEventKind::ContactReceived);
+
+    CHECK(a.sendPiu({1, 2, 3}) == CommLinkSend::Accepted);
+    // A line with no read buffer leaves the PIU queued.
+    CHECK_FALSE(b.pollEvent(e, false));
+    CHECK(b.pendingEvents() == 1);
+    REQUIRE(b.pollEvent(e, true));
+    CHECK(e.kind == CommLinkEventKind::PiuReceived);
+    CHECK(b.piuBytesTaken() == 3);
+
+    a.disconnect();
+    REQUIRE(b.pollEvent(e));
+    CHECK(e.kind == CommLinkEventKind::Disconnected);
+    CHECK(a.sendPiu({1}) == CommLinkSend::NoCircuit);
+}
+
+TEST_CASE("fake comm link: scripted partner, busy and writable")
+{
+    devices::FakeCommLink line;
+    line.setResponder([](const devices::FakeCommLink::Call& call, devices::FakeCommLink& self) {
+        if (call.op == devices::FakeCommLink::Op::Xid && !call.response)
+            self.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x09}, true, true, {}});
+    });
+    CHECK_FALSE(line.sendXid({}, false, true));   // not enabled
+    line.enable();
+    CommLinkEvent e;
+    REQUIRE(line.pollEvent(e));
+    CHECK(line.sendXid({}, false, true));
+    REQUIRE(line.pollEvent(e));
+    CHECK(e.kind == CommLinkEventKind::XidReceived);
+    CHECK(e.response);
+
+    line.setSendLimit(2);
+    CHECK(line.sendPiu({1}) == CommLinkSend::Accepted);
+    CHECK(line.sendPiu({2}) == CommLinkSend::Accepted);
+    CHECK(line.sendPiu({3}) == CommLinkSend::Busy);
+    CHECK(line.sendPiu({}) == CommLinkSend::Invalid);
+    line.acknowledgeSent(1);
+    REQUIRE(line.pollEvent(e));
+    CHECK(e.kind == CommLinkEventKind::Writable);
+    CHECK(line.sendPiu({3}) == CommLinkSend::Accepted);
+    const std::vector<devices::FakeCommLink::Call> calls = line.sent();
+    CHECK(calls.size() == 5);   // enable, the XID, three accepted PIUs
+    line.terminate();
+    CHECK_FALSE(line.status().enabled);
+}

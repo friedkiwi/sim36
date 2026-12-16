@@ -10,19 +10,19 @@ media:
 communications:
   (no lines)
 sim36> set line3 sdlc
-line3 sdlc - 2609 CMN03, EIA-232/V.24, no backend; applies at next IPL
+line3 sdlc - 2609 CMN03, EIA-232/V.24, nothing connected; applies at next IPL
 sim36> set line1 sdlc
-line1 sdlc - 2609 CMN01, EIA-232/V.24, no backend; applies at next IPL
+line1 sdlc - 2609 CMN01, EIA-232/V.24, nothing connected; applies at next IPL
 sim36> set line1 sdlc
-line1 sdlc - 2609 CMN01, EIA-232/V.24, no backend; applies at next IPL
+line1 sdlc - 2609 CMN01, EIA-232/V.24, nothing connected; applies at next IPL
 sim36> show devices
 media:
   disk0                  (none)  writable
   diskette0              (none)
   tape0                  (none)
 communications:
-  line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)
-  line3                  sdlc  2609 CMN03 EIA-232/V.24  backend (none)
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected
+  line3                  sdlc  2609 CMN03 EIA-232/V.24  nothing connected
 sim36> show config
 configuration editable
 machine:
@@ -36,8 +36,8 @@ media:
   diskette0              (none)
   tape0                  (none)
 communications:
-  line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)
-  line3                  sdlc  2609 CMN03 EIA-232/V.24  backend (none)
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected
+  line3                  sdlc  2609 CMN03 EIA-232/V.24  nothing connected
 terminal:
   multiplex              on
   multiplex listen       127.0.0.1:2390
@@ -106,6 +106,6 @@ media:
   diskette0              (none)
   tape0                  (none)
 communications:
-  line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected
 sim36> quit
 exit=0

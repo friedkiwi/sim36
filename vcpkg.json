@@ -12,6 +12,9 @@
     "libharu",
     "cxxopts",
     "doctest",
-    "boost-multiprecision"
+    "boost-multiprecision",
+    { "name": "curl", "default-features": false, "features": [ "ssl", "websockets" ] },
+    "protobuf",
+    { "name": "protobuf", "host": true }
   ]
 }
