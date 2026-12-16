@@ -80,7 +80,8 @@ std::vector<ReleaseDefinition> build()
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "R1 stops the IPL with SYS-5902 when there is no system printer"}};
         d.status = ReleaseStatus::Blocked;
-        d.blockedBy = "transient 0E request 46 from #MSTR at the disk IPL (fix/transient-0e-46)";
+        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), then transient 0E request 46 "
+                      "from #MSTR (PR #29 or #35)";
         // SYS-3901 "Wrong diskette--incorrect volume label" is the same for a
         // request made while the previous volume is still in the drive.
         // SYS-3904 "Wrong diskette--diskette out of sequence": while SSP
@@ -116,8 +117,8 @@ std::vector<ReleaseDefinition> build()
         d.steps.push_back(press("Enter"));
         d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
         d.successCheck = {command("STATUS SESSION", "running STATUS SESSION"), press("Enter"),
-                          wait("STATUS SESSION", 300)};
-        d.successDescription = "MAIN menu; STATUS SESSION displays the session status";
+                          wait("SESSION STATUS", 300)};
+        d.successDescription = "MAIN menu; STATUS SESSION shows SESSION STATUS - W1";
         all.push_back(d);
     }
 
@@ -132,8 +133,9 @@ std::vector<ReleaseDefinition> build()
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.status = ReleaseStatus::Blocked;
-        d.blockedBy = "device SVC Q bit 7: the IPL task program-checks in #CPRT after IPL SIGN ON "
-                      "(PR #23, fix/svc-q7-completion)";
+        // PR #23 (device SVC Q bit 7) is merged; with PR #24 as well R2
+        // reaches the success check in about a minute and a half.
+        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install)";
         d.files = {bits("System/S36_R02.zip", "c9afd088ecc8428effb76aaad9255832f9d92efb81c5cdab45b9f60155214ba3", 6069959),
                    bits("System/DSKT/S36_1013.IMD", "4c5626ff4649cca35b8303e5768ef718d48f4aca9d766c1209f65b2a4cf38ef7", 989014)};
         d.volumes = {
@@ -158,8 +160,8 @@ std::vector<ReleaseDefinition> build()
         d.steps.push_back(press("Enter"));
         d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
         d.successCheck = {command("STATUS SESSION", "running STATUS SESSION"), press("Enter"),
-                          wait("STATUS SESSION", 300)};
-        d.successDescription = "MAIN menu; STATUS SESSION displays the session status";
+                          wait("SESSION STATUS", 300)};
+        d.successDescription = "MAIN menu; STATUS SESSION shows SESSION STATUS - W1";
         all.push_back(d);
     }
 
