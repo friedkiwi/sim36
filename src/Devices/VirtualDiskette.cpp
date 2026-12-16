@@ -1,5 +1,6 @@
 #include "Devices/VirtualDiskette.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include <fmt/format.h>
@@ -46,7 +47,8 @@ const char* DisketteIoBlock::commandName(int command)
 
 const char* DisketteIoBlock::knownCommands()
 {
-    return "D0 seek, D1/D2 read, D5/D6 write, D8 select, D9 eject, DA orient, DB abort";
+    return "D0 seek, D1/D2 read, D5 write, D6 write control records, D7 format, D8 select, D9 eject, DA orient, DB "
+           "abort";
 }
 
 std::string DisketteIoBlock::modifierText(int modifier)
@@ -66,18 +68,7 @@ DisketteIoBlock::ChrnxCompletion DisketteIoBlock::chrnxCompletion(int c, int h, 
     ChrnxCompletion out;
     const int perSide = n < 2 ? 26 : 8;
     const bool twoSided = sides == kSidesTwo;
-
-    // The request's first record as a linear index.  Cylinder 0 is tested
-    // first, before the sides byte (ffffffffc17158d0); a one-sided medium has
-    // no head term (ffffffffc17159a4).
-    int first;
-    if (c == 0)
-        first = h * 26 + r - 1;
-    else if (twoSided)
-        first = (c - 1) * 2 * perSide + h * perSide + r - 1;
-    else
-        first = (c - 1) * perSide + r - 1;
-    const int next = first + records;
+    const int next = chrnxIndex(c, h, r, n, sides) + records;
 
     if (!twoSided && sides != kSidesOne) {
         // ffffffffc17164cc: any other sides byte falls into the
@@ -113,6 +104,17 @@ DisketteIoBlock::ChrnxCompletion DisketteIoBlock::chrnxCompletion(int c, int h, 
     return out;
 }
 
+int DisketteIoBlock::chrnxIndex(int c, int h, int r, int n, int sides)
+{
+    // The request's first record as a linear index.  Cylinder 0 is tested
+    // first, before the sides byte (ffffffffc17158d0); a one-sided medium has
+    // no head term (ffffffffc17159a4).
+    const int perSide = n < 2 ? 26 : 8;
+    if (c == 0) return h * 26 + r - 1;
+    if (sides == kSidesTwo) return (c - 1) * 2 * perSide + h * perSide + r - 1;
+    return (c - 1) * perSide + r - 1;
+}
+
 // ---- VirtualDiskette -----------------------------------------------------------------
 
 void VirtualDiskette::insert(std::unique_ptr<DisketteBackend> medium)
@@ -120,6 +122,7 @@ void VirtualDiskette::insert(std::unique_ptr<DisketteBackend> medium)
     bool change = medium_ != nullptr;
     medium_ = std::move(medium);
     if (change) mediaChanged_ = true;
+    formatState_ = FormatState::Idle;
 }
 
 bool VirtualDiskette::eject()
@@ -127,6 +130,7 @@ bool VirtualDiskette::eject()
     if (!medium_) return false;
     medium_.reset();
     mediaChanged_ = true;
+    formatState_ = FormatState::Idle;
     return true;
 }
 
@@ -177,8 +181,9 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         case DisketteIoBlock::kCommandSeek: return seek(iob, modifier);
         case DisketteIoBlock::kCommandReadData:
         case DisketteIoBlock::kCommandReadDataControlAm: return transfer(iob, command, modifier, bufferField, false);
-        case DisketteIoBlock::kCommandWriteData:
-        case DisketteIoBlock::kCommandWriteDataControlAm: return transfer(iob, command, modifier, bufferField, true);
+        case DisketteIoBlock::kCommandWriteData: return transfer(iob, command, modifier, bufferField, true);
+        case DisketteIoBlock::kCommandWriteDataControlAm: return writeControlRecords(iob, modifier, bufferField);
+        case DisketteIoBlock::kCommandWriteId: return formatTrack(iob, modifier);
         case DisketteIoBlock::kCommandSelectDiskette: return select(iob);
         case DisketteIoBlock::kCommandEjectDiskette: return ejectCommand(iob);
         case DisketteIoBlock::kCommandOrientAutoloader:
@@ -245,6 +250,10 @@ bool VirtualDiskette::seek(int iob, int modifier)
         IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
         return true;
     }
+    if (pastLastIndex(iob, c, m_.readByte(iob + DisketteIoBlock::kOffHead), m_.readByte(iob + DisketteIoBlock::kOffRecord),
+                      m_.readByte(iob + DisketteIoBlock::kOffRecordLength),
+                      m_.readByte(iob + DisketteIoBlock::kOffRecordCount) + 1))
+        return true;
     trace_.diskIo("  seek to cylinder {} of {}", c, g.cylinders());
     writeBackChrnx(iob, c, m_.readByte(iob + DisketteIoBlock::kOffHead), m_.readByte(iob + DisketteIoBlock::kOffRecord),
                    m_.readByte(iob + DisketteIoBlock::kOffRecordLength),
@@ -262,16 +271,16 @@ bool VirtualDiskette::seek(int iob, int modifier)
 // nurdsetup copies it in and nurdback never copies it out, so X is not
 // decremented and the caller's request survives.  A request that fails is
 // left alone; what the driver leaves behind on an error is not decoded.
-void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int records)
+void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int records, int residual)
 {
     int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
     auto done = DisketteIoBlock::chrnxCompletion(c, h, r, n, records, sides);
-    m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, 0xFF);
+    m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, static_cast<uint8_t>(residual & 0xFF));
     if (!done.chr) {
         m_.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, static_cast<uint16_t>(done.nextSequential));
         trace_.diskIo("  completion: sides byte iob+18 = {:02X} is neither 00 nor 80, so the driver posts a sequential "
-                      "completion: iob+1C..1D -> {}, residual FF",
-                      sides, done.nextSequential);
+                      "completion: iob+1C..1D -> {}, residual {:02X}",
+                      sides, done.nextSequential, residual & 0xFF);
         return;
     }
     m_.writeByte(iob + DisketteIoBlock::kOffNextCylinder, static_cast<uint8_t>(done.cylinder));
@@ -279,11 +288,11 @@ void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int re
     m_.writeByte(iob + DisketteIoBlock::kOffNextRecord, static_cast<uint8_t>(done.record));
     m_.writeHalf(iob + DisketteIoBlock::kOffSequentialSector,
                  static_cast<uint16_t>(((done.cylinder & 0xFF) << 8) | (done.head & 0xFF)));
-    trace_.diskIo("  completion: iob+10..12 next C/H/R -> {}/{}/{}, iob+1E..1F -> {:02X}{:02X}, residual FF", done.cylinder,
-                  done.head, done.record, done.cylinder & 0xFF, done.head & 0xFF);
+    trace_.diskIo("  completion: iob+10..12 next C/H/R -> {}/{}/{}, iob+1E..1F -> {:02X}{:02X}, residual {:02X}",
+                  done.cylinder, done.head, done.record, done.cylinder & 0xFF, done.head & 0xFF, residual & 0xFF);
 }
 
-// Read (D1, D2) and write (D5, D6).  Modifier bit 2 selects CHRNX
+// Read (D1, D2) and write (D5; D6 is writeControlRecords).  Modifier bit 2 selects CHRNX
 // addressing (the five bytes the supervisor forwards one at a time) or
 // sequential-sector addressing (no CHRNX at all: the address at iob+0x1E,
 // the size from the modifier's own bits 6-7).
@@ -358,6 +367,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         records = x + 1;
         declared = DisketteIoBlock::sectorBytesOf(n);
         trace_.diskIo("  CHRNX C={} H={} R={} N={} ({} B) X={} ({} record(s))", c, h, r, n, declared, x, records);
+        if (pastLastIndex(iob, c, h, r, n, records)) return true;
     }
 
     if (declared == 0) {
@@ -367,6 +377,13 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     }
     if (!g.isValid(c, h, r)) {
         trace_.diskIo("  C/H/R {}/{}/{} is not on this volume ({})", c, h, r, g.toString());
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return true;
+    }
+    if (!medium_->formatted()) {
+        trace_.diskIo("  C/H/R {}/{}/{}: NO RECORD FOUND - the diskette is not formatted, so no sector has an ID to "
+                      "match. Completion 41; SSP's INIT ...,FORMAT formats it",
+                      c, h, r);
         IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
         return true;
     }
@@ -505,6 +522,240 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     return true;
 }
 
+// NuRdDskt::EatTheAction's end-of-volume test for 1024-byte records, which
+// runs for every command D0..D7 before the command is looked at: the index
+// after the request's last record past 1184 completes 42 with nothing done,
+// unless a format is in progress (the driver's format state, r28+0x138, is
+// part of the test).  The completion address is posted as for any CHRNX
+// request.
+bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int records)
+{
+    // Before that test, a CHRNX request for cylinder 75 or 76 (the alternate
+    // cylinders) goes straight to completion with 40 and nothing done
+    // (ffffffffc1715910..ffffffffc171591c), a read, a write, a seek and a
+    // format alike.  Its completion address is whatever the driver last
+    // computed, so this model leaves the IOB's completion fields alone.
+    if (c == DisketteIoBlock::kFirstAlternateCylinder || c == DisketteIoBlock::kFirstAlternateCylinder + 1) {
+        trace_.diskIo("  cylinder {} is an alternate cylinder: the driver completes the request 40 without doing it "
+                      "(NuRdDskt ffffffffc1715910) - nothing transferred, completion fields left as they were",
+                      c);
+        IoBlock::complete(m_, iob, 0);
+        return true;
+    }
+    if (n != 3 || formatState_ != FormatState::Idle) return false;
+    const int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
+    const int next = DisketteIoBlock::chrnxIndex(c, h, r, n, sides) + records;
+    if (next <= DisketteIoBlock::kLastIndex1024) return false;
+    trace_.diskIo("  C/H/R {}/{}/{}, {} record(s) of 1024 B, ends at linear record {}, past {} (the last record of "
+                  "cylinder 74): END OF VOLUME, completion 42, nothing transferred (NuRdDskt ffffffffc1715ab0)",
+                  c, h, r, records, next, DisketteIoBlock::kLastIndex1024);
+    writeBackChrnx(iob, c, h, r, n, records);
+    IoBlock::complete(m_, iob, DisketteIoBlock::kEndOfVolume);
+    return true;
+}
+
+// Command D6, write data with a control (deleted-data) address mark.  The
+// Advanced/36's driver gives it one meaning, the one SSP uses it for:
+// deleting the unused data-set labels on the label cylinder.  With iob+07
+// bit 6 set and C = 0, the FIRST record of the buffer is written to every
+// sector from R to the end of the track (record 26 of head 0, or of head 1),
+// the same record each time; completion is 44, end of track, when X is 26
+// and 40 otherwise; the completion address is the first record after the
+// track; and the residual byte iob+20 is X less the number of records
+// written (ffffffffc1715c40..ffffffffc1715d34).  Without that bit, or off
+// the label cylinder, the driver writes nothing: its record loop runs only
+// under the bit.  A flat image has no address marks, so the record is
+// written as data; SSP tells a deleted label by its leading 'D' anyway.
+bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField)
+{
+    if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
+        trace_.diskIo("  write control records with sequential-sector addressing: the driver's record loop runs only "
+                      "on the label cylinder, which sequential addressing cannot reach - nothing written, completion 40");
+        IoBlock::complete(m_, iob, 0);
+        return true;
+    }
+    const int c = m_.readByte(iob + DisketteIoBlock::kOffCylinder);
+    const int h = m_.readByte(iob + DisketteIoBlock::kOffHead);
+    const int r = m_.readByte(iob + DisketteIoBlock::kOffRecord);
+    const int n = m_.readByte(iob + DisketteIoBlock::kOffRecordLength);
+    const int x = m_.readByte(iob + DisketteIoBlock::kOffRecordCount);
+    const int flags = m_.readByte(iob + DisketteIoBlock::kOffFlags);
+    const int declared = DisketteIoBlock::sectorBytesOf(n);
+    trace_.diskIo("  CHRNX C={} H={} R={} N={} ({} B) X={}, iob+07 = {:02X}", c, h, r, n, declared, x, flags);
+    if (pastLastIndex(iob, c, h, r, n, x + 1)) return true;
+
+    if (c != 0) {
+        trace_.diskIo("  off the label cylinder the driver writes no control record (its loop needs C = 0 and iob+07 bit "
+                      "6) - nothing written, completion 40");
+        writeBackChrnx(iob, c, h, r, n, x + 1);
+        IoBlock::complete(m_, iob, 0);
+        return true;
+    }
+
+    const int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
+    const int first = DisketteIoBlock::chrnxIndex(0, h, r, n, sides);
+    const int end = h == 0 ? DisketteIoBlock::kLabelTrackRecords : 2 * DisketteIoBlock::kLabelTrackRecords;
+    const int count = std::max(0, end - first);
+    const int completion = x == DisketteIoBlock::kRecordCountToEndOfTrack ? DisketteIoBlock::kEndOfTrack : 0;
+    auto finish = [&]() {
+        writeBackChrnx(iob, 0, h, r, n, count, x - count);
+        IoBlock::complete(m_, iob, completion);
+    };
+
+    if ((flags & DisketteIoBlock::kFlagRepeatToEndOfTrack) == 0) {
+        trace_.diskIo("  iob+07 bit 6 is clear: the driver's record loop does not run - nothing written, completion "
+                      "{:02X}",
+                      0x40 | completion);
+        finish();
+        return true;
+    }
+
+    const DisketteGeometry& g = medium_->geometry();
+    if (declared == 0 || !g.isValid(0, h, r) || g.trackSectorBytes(0, h) < declared) {
+        trace_.diskIo("  C/H/R 0/{}/{} with {}-byte records is not on this volume ({})", h, r, declared, g.toString());
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return true;
+    }
+    if (!medium_->formatted()) {
+        trace_.diskIo("  NO RECORD FOUND - the diskette is not formatted. Completion 41");
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return true;
+    }
+    if (medium_->readOnly()) {
+        trace_.diskIo("  REFUSED - {} is read-only", medium_->path());
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return false;
+    }
+    std::vector<uint8_t> record(static_cast<std::size_t>(declared));
+    if (!m_.readGuest24Range(bufferField, record.data(), declared)) {
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return false;
+    }
+    for (int rr = r; rr < r + count; rr++) {
+        std::string why;
+        if (!medium_->writeRecord(0, h, rr, record.data(), declared, why)) {
+            trace_.diskIo("  write of C/H/R 0/{}/{} failed on the host: {}", h, rr, why);
+            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            return false;
+        }
+    }
+    writesIssued_++;
+    recordsWritten_ += count;
+    trace_.diskIo("  wrote the buffer's first {}-byte record as a control record to C/H/R 0/{}/{} through 0/{}/{} ({} "
+                  "record(s), one buffer record repeated), completion {:02X}",
+                  declared, h, r, h, r + count - 1, count, 0x40 | completion);
+    finish();
+    return true;
+}
+
+// Command D7, write identification field: SSP's INIT formats a track with
+// it.  The request carries C, H, N and X (sectors per track - 1) in CHRNX,
+// R = B7 that nothing reads, MFM in modifier bit 0, and a buffer nothing
+// reads either.  INIT ...,FORMAT2 on a 2D diskette sends, in order: C0 H0
+// N0 X25 FM; C0 H1 N1 X25 MFM; then for each cylinder 1..76 a seek and one
+// request per head, N3 X7 MFM.
+//
+// The Advanced/36's driver does not format track by track
+// (ffffffffc1715ec0..ffffffffc1716334).  It walks a state machine:
+// C0 H0 N0 FM starts it; C0 H1 N1 MFM is the 2D label cylinder's back;
+// then the first data track, C1 H0, issues ONE format of the whole
+// diskette, 77 cylinders, its layout chosen by density and N alone:
+//   MFM N3: two sides, 8 x 1024      MFM N1: two sides, 26 x 256
+//   FM  N2: one side,  8 x 512       FM  N0: one side,  26 x 128
+// (the FM layouts after C0 H0 only; MFM ones after C0 H1).  Every later
+// track request is counted and completes, and C74 on the last side (head 1
+// for sides byte 00, head 0 for 80) ends the sequence.  A request that fits
+// none of this formats nothing and completes 40.  This model does the
+// same, with one deliberate difference: C0 H0 always starts a new sequence,
+// where the driver would ignore it until the last one ended, so an INIT
+// that was cancelled half way can be run again.  The driver tests the whole
+// modifier byte (64 and EC exactly); this model tests the density bit.
+//
+// The whole-diskette format rewrites the image (DisketteBackend::reformat):
+// every sector of the new layout holds the format fill, and the label track
+// keeps the medium's head-0 sector size.
+bool VirtualDiskette::formatTrack(int iob, int modifier)
+{
+    const int c = m_.readByte(iob + DisketteIoBlock::kOffCylinder);
+    const int h = m_.readByte(iob + DisketteIoBlock::kOffHead);
+    const int r = m_.readByte(iob + DisketteIoBlock::kOffRecord);
+    const int n = m_.readByte(iob + DisketteIoBlock::kOffRecordLength);
+    const int x = m_.readByte(iob + DisketteIoBlock::kOffRecordCount);
+    const int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
+    const bool mfm = (modifier & DisketteIoBlock::kModifierMfm) != 0;
+    trace_.diskIo("  format C={} H={} N={} ({} B) X={} ({} sectors) {}", c, h, n, DisketteIoBlock::sectorBytesOf(n), x,
+                  x + 1, mfm ? "MFM" : "FM");
+    if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
+        trace_.diskIo("  a format request without a CHRNX field names no track - nothing formatted, completion 40");
+        IoBlock::complete(m_, iob, 0);
+        return true;
+    }
+    if (pastLastIndex(iob, c, h, r, n, x + 1)) return true;
+    if (medium_->readOnly()) {
+        trace_.diskIo("  REFUSED - {} is read-only", medium_->path());
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return false;
+    }
+
+    auto done = [&]() {
+        writeBackChrnx(iob, c, h, r, n, x + 1);
+        IoBlock::complete(m_, iob, 0);
+        return true;
+    };
+
+    if (c == 0 && h == 0 && n == 0 && !mfm) {
+        formatState_ = FormatState::LabelHead0;
+        trace_.diskIo("  label track head 0: a format sequence begins; the whole diskette is formatted when the first "
+                      "data track's request arrives");
+        return done();
+    }
+    if (formatState_ == FormatState::LabelHead0 && c == 0 && h == 1 && n == 1 && mfm) {
+        formatState_ = FormatState::LabelHead1;
+        trace_.diskIo("  label track head 1 (the 2D label cylinder's back)");
+        return done();
+    }
+    if (c == 1 && h == 0 &&
+        ((formatState_ == FormatState::LabelHead1 && mfm && (n == 3 || n == 1)) ||
+         (formatState_ == FormatState::LabelHead0 && !mfm && (n == 2 || n == 0)))) {
+        const DisketteGeometry& old = medium_->geometry();
+        DisketteGeometry g;
+        const int bytes = DisketteIoBlock::sectorBytesOf(n);
+        const int heads = mfm ? 2 : 1;
+        if (!DisketteGeometry::forLayout(old.labelSectorBytes(), bytes, heads, g)) {
+            trace_.diskIo("  no {}-sided layout of {}-byte sectors", heads == 2 ? "two" : "one", bytes);
+            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            return true;
+        }
+        std::string why;
+        if (!medium_->reformat(g, why)) {
+            trace_.diskIo("  the whole-diskette format failed on the host: {}", why);
+            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            return false;
+        }
+        formatState_ = FormatState::Formatted;
+        formatsIssued_++;
+        trace_.diskIo("  first data track: the WHOLE DISKETTE is formatted, {} ({}; every sector {:02X})", g.toString(),
+                      medium_->path(), DisketteGeometry::kFormatFill);
+        if (x + 1 != g.dataSectorsPerTrack())
+            trace_.diskIo("  note: the request names {} sectors a track and the layout has {}; the driver does not read "
+                          "X for a format",
+                          x + 1, g.dataSectorsPerTrack());
+        return done();
+    }
+    if (formatState_ == FormatState::Formatted && c != 0) {
+        const bool last = c == 74 && ((h == 1 && sides == DisketteIoBlock::kSidesTwo) ||
+                                      (h == 0 && sides == DisketteIoBlock::kSidesOne));
+        if (last) formatState_ = FormatState::Idle;
+        trace_.diskIo("  track {}/{} was formatted with the whole diskette{}", c, h,
+                      last ? "; the last primary track ends the format sequence" : "");
+        return done();
+    }
+    trace_.diskIo("  this request fits no step of a format sequence (state {}), so the driver formats nothing and "
+                  "completes 40",
+                  static_cast<int>(formatState_));
+    return done();
+}
+
 // Command D8, select diskette.  The slot number is iob+0x14, which IPL phase
 // 1 writes from guest 0x0861 immediately before issuing the command.  This
 // drive has one slot, 01 (SA21-9243-4 8-10's "I/O slot 1 (carriage orient
@@ -556,6 +807,8 @@ bool VirtualDiskette::autoloader(int iob, int command)
 bool VirtualDiskette::acknowledgeVirtualCspOperation(int iob, int command)
 {
     virtualCspOperations_++;
+    // DF also clears the driver's format sequence (ffffffffc1715e08).
+    if (command == DisketteIoBlock::kCommandControlStorageDf) formatState_ = FormatState::Idle;
     // Do not allow status left by an earlier physical-media operation to be
     // mistaken for the result of this successful no-op.
     for (int n = 0; n < 4; ++n) m_.writeByte(iob + DisketteIoBlock::kOffStatus0 + n, 0);
