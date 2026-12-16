@@ -1,9 +1,12 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <string>
 #include <vector>
 
 #include "Devices/DeviceSet.h"
@@ -12,6 +15,7 @@
 #include "Host/StationBackend.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Storage/DiskBackend.h"
+#include "Storage/DisketteBackend.h"
 
 using namespace sim36;
 
@@ -88,6 +92,133 @@ TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
     CHECK(output.find("control-storage operation DE acknowledged successfully") != std::string::npos);
     CHECK(output.find("control-storage operation DF acknowledged successfully") != std::string::npos);
     std::fclose(log);
+}
+
+TEST_CASE("diskette: the CHRNX completion address follows NuRdDskt's arithmetic")
+{
+    using devices::DisketteIoBlock;
+    auto next = [](int c, int h, int r, int n, int records, int sides) {
+        auto done = DisketteIoBlock::chrnxCompletion(c, h, r, n, records, sides);
+        REQUIRE(done.chr);
+        return std::vector<int>{done.cylinder, done.head, done.record};
+    };
+    constexpr int two = DisketteIoBlock::kSidesTwo;
+    constexpr int one = DisketteIoBlock::kSidesOne;
+
+    // The label cylinder: 26 records a side, whatever N says.
+    CHECK(next(0, 0, 8, 0, 1, two) == std::vector<int>{0, 0, 9});
+    CHECK(next(0, 0, 7, 0, 3, two) == std::vector<int>{0, 0, 10});
+    CHECK(next(0, 0, 26, 0, 1, two) == std::vector<int>{0, 1, 1});
+    CHECK(next(0, 1, 25, 1, 1, two) == std::vector<int>{0, 1, 26});
+    CHECK(next(0, 1, 26, 1, 1, two) == std::vector<int>{1, 0, 1});
+    // Past the label cylinder is always 1/0/1, however far past.
+    CHECK(next(0, 1, 20, 1, 10, two) == std::vector<int>{1, 0, 1});
+    CHECK(next(0, 0, 26, 0, 1, one) == std::vector<int>{1, 0, 1});
+    CHECK(next(0, 0, 25, 0, 1, one) == std::vector<int>{0, 0, 26});
+
+    // Data cylinders: 26 a side for N=0/1, 8 for N=2/3.
+    CHECK(next(1, 0, 8, 3, 1, two) == std::vector<int>{1, 1, 1});
+    CHECK(next(1, 1, 8, 3, 1, two) == std::vector<int>{2, 0, 1});
+    CHECK(next(28, 0, 3, 3, 6, two) == std::vector<int>{28, 1, 1});
+    CHECK(next(5, 1, 26, 1, 1, two) == std::vector<int>{6, 0, 1});
+    CHECK(next(5, 0, 1, 0, 1, two) == std::vector<int>{5, 0, 2});
+    // One-sided data cylinders post the cylinder one lower: the driver's
+    // own arithmetic, kept.
+    CHECK(next(1, 0, 1, 0, 1, one) == std::vector<int>{0, 0, 2});
+    CHECK(next(2, 0, 8, 3, 1, one) == std::vector<int>{2, 0, 1});
+
+    // Any other sides byte takes the sequential completion instead.
+    auto other = DisketteIoBlock::chrnxCompletion(0, 0, 8, 0, 1, 0x40);
+    CHECK_FALSE(other.chr);
+    CHECK(other.nextSequential == 9);
+}
+
+TEST_CASE("diskette: a CHRNX read and seek write back the completion fields and leave CHRNX alone")
+{
+    // A one-sided 3740 "Diskette 1": 26 x 128 label track with VOL1 in
+    // record 7, and one 26 x 128 data cylinder.
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("sim36-chrnx-" + std::to_string(std::random_device{}()) + ".img");
+    {
+        std::vector<uint8_t> img(2 * 26 * 128, 0x40);
+        const uint8_t vol1[] = {0xE5, 0xD6, 0xD3, 0xF1};
+        std::copy(std::begin(vol1), std::end(vol1), img.begin() + 6 * 128);
+        img[7 * 128] = 0xC8;   // first byte of record 8
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(img.data()), static_cast<std::streamsize>(img.size()));
+    }
+
+    {
+        machine::MachineState state(64 * 1024);
+        monitor::Tracer trace;
+        devices::VirtualDiskette diskette(state, trace);
+        std::string why;
+        auto medium = storage::DisketteBackend::open(path.string(), true, why);
+        REQUIRE_MESSAGE(medium != nullptr, why);
+        diskette.insert(std::move(medium));
+
+        using devices::DisketteIoBlock;
+        constexpr int iob = 0x1000;
+        constexpr int buffer = 0x2000;
+        auto request = [&](int command, int modifier, int c, int h, int r, int n, int x, int sides) {
+            for (int i = 0; i < 0x29; ++i) state.writeByte(iob + i, 0);
+            state.writeByte(iob + DisketteIoBlock::kOffCommand, static_cast<uint8_t>(command));
+            state.writeByte(iob + DisketteIoBlock::kOffCommandModifier, static_cast<uint8_t>(modifier));
+            state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 1, static_cast<uint8_t>(buffer >> 8));
+            state.writeByte(iob + DisketteIoBlock::kOffDataBuffer + 2, static_cast<uint8_t>(buffer & 0xFF));
+            state.writeByte(iob + DisketteIoBlock::kOffSides, static_cast<uint8_t>(sides));
+            state.writeHalf(iob + DisketteIoBlock::kOffSequentialSector, 0x1234);
+            state.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, 0x5678);
+            state.writeByte(iob + DisketteIoBlock::kOffCylinder, static_cast<uint8_t>(c));
+            state.writeByte(iob + DisketteIoBlock::kOffHead, static_cast<uint8_t>(h));
+            state.writeByte(iob + DisketteIoBlock::kOffRecord, static_cast<uint8_t>(r));
+            state.writeByte(iob + DisketteIoBlock::kOffRecordLength, static_cast<uint8_t>(n));
+            state.writeByte(iob + DisketteIoBlock::kOffRecordCount, static_cast<uint8_t>(x));
+            REQUIRE(diskette.execute(iob, 0));
+        };
+        auto chrnx = [&] {
+            std::vector<int> v;
+            for (int off = DisketteIoBlock::kOffCylinder; off <= DisketteIoBlock::kOffRecordCount; ++off)
+                v.push_back(state.readByte(iob + off));
+            return v;
+        };
+
+        // The HDR1 read TOLIBR's label reader issues: record 8, one record.
+        request(DisketteIoBlock::kCommandReadData, 0x2C, 0, 0, 8, 0, 0, DisketteIoBlock::kSidesOne);
+        CHECK(state.readByte(iob + 6) == 0x40);
+        CHECK(state.readByte(buffer) == 0xC8);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextCylinder) == 0);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextHead) == 0);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextRecord) == 9);
+        CHECK(state.readHalf(iob + DisketteIoBlock::kOffSequentialSector) == 0x0000);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffResidualSectorCount) == 0xFF);
+        // Not touched: the CHRNX request itself and the sequential completion.
+        CHECK(chrnx() == std::vector<int>{0, 0, 8, 0, 0});
+        CHECK(state.readHalf(iob + DisketteIoBlock::kOffNextSequentialSector) == 0x5678);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffSides) == DisketteIoBlock::kSidesOne);
+
+        // The last label record of a one-sided medium: next is 1/0/1, and
+        // its cylinder and head land in iob+1E..1F.
+        request(DisketteIoBlock::kCommandReadData, 0x20, 0, 0, 26, 0, 0, DisketteIoBlock::kSidesOne);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextCylinder) == 1);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextHead) == 0);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextRecord) == 1);
+        CHECK(state.readHalf(iob + DisketteIoBlock::kOffSequentialSector) == 0x0100);
+
+        // A CHRNX seek posts the same completion (the driver computes it for
+        // every command D0..D7).
+        request(DisketteIoBlock::kCommandSeek, 0x20, 0, 0, 7, 0, 2, DisketteIoBlock::kSidesOne);
+        CHECK(state.readByte(iob + 6) == 0x40);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextRecord) == 10);
+        CHECK(chrnx() == std::vector<int>{0, 0, 7, 0, 2});
+
+        // A failed request is left alone.
+        request(DisketteIoBlock::kCommandReadData, 0x20, 0, 0, 27, 0, 0, DisketteIoBlock::kSidesOne);
+        CHECK(state.readByte(iob + 6) == 0x41);
+        CHECK(state.readByte(iob + DisketteIoBlock::kOffNextRecord) == 0);
+        CHECK(state.readHalf(iob + DisketteIoBlock::kOffSequentialSector) == 0x1234);
+    }
+    std::filesystem::remove(path);
 }
 
 TEST_CASE_FIXTURE(ConsoleStation, "workstation: an A7 response survives until the same IOB's C1 status "

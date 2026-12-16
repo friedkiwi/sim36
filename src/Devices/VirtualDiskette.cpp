@@ -61,6 +61,58 @@ std::string DisketteIoBlock::modifierText(int modifier)
     return s;
 }
 
+DisketteIoBlock::ChrnxCompletion DisketteIoBlock::chrnxCompletion(int c, int h, int r, int n, int records, int sides)
+{
+    ChrnxCompletion out;
+    const int perSide = n < 2 ? 26 : 8;
+    const bool twoSided = sides == kSidesTwo;
+
+    // The request's first record as a linear index.  Cylinder 0 is tested
+    // first, before the sides byte (ffffffffc17158d0); a one-sided medium has
+    // no head term (ffffffffc17159a4).
+    int first;
+    if (c == 0)
+        first = h * 26 + r - 1;
+    else if (twoSided)
+        first = (c - 1) * 2 * perSide + h * perSide + r - 1;
+    else
+        first = (c - 1) * perSide + r - 1;
+    const int next = first + records;
+
+    if (!twoSided && sides != kSidesOne) {
+        // ffffffffc17164cc: any other sides byte falls into the
+        // sequential-sector completion, which posts the index + 1.
+        out.chr = false;
+        out.nextSequential = next + 1;
+        return out;
+    }
+    if (c == 0) {
+        // The label cylinder: 26 records a side, and anything past it is
+        // the first record of cylinder 1 however far past it is.
+        const int sideCount = twoSided ? 2 : 1;
+        if (next > 26 * sideCount - 1) {
+            out.cylinder = 1;
+            out.record = 1;
+        } else if (next > 25) {
+            out.head = 1;
+            out.record = next - 25;
+        } else {
+            out.record = next + 1;
+        }
+        return out;
+    }
+    const int perCylinder = twoSided ? 2 * perSide : perSide;
+    const int within = next % perCylinder;
+    out.head = within / perSide;
+    out.record = within % perSide + 1;
+    // Two-sided (ffffffffc17163e8, ffffffffc171644c) adds back the 1 the
+    // index took off the cylinder.  One-sided (ffffffffc1716510,
+    // ffffffffc1716550) does not, so it posts a cylinder one lower than the
+    // record it means; that is the driver's arithmetic and it is kept.
+    out.cylinder = next / perCylinder + (twoSided ? 1 : 0);
+    return out;
+}
+
 // ---- VirtualDiskette -----------------------------------------------------------------
 
 void VirtualDiskette::insert(std::unique_ptr<DisketteBackend> medium)
@@ -194,8 +246,41 @@ bool VirtualDiskette::seek(int iob, int modifier)
         return true;
     }
     trace_.diskIo("  seek to cylinder {} of {}", c, g.cylinders());
+    writeBackChrnx(iob, c, m_.readByte(iob + DisketteIoBlock::kOffHead), m_.readByte(iob + DisketteIoBlock::kOffRecord),
+                   m_.readByte(iob + DisketteIoBlock::kOffRecordLength),
+                   m_.readByte(iob + DisketteIoBlock::kOffRecordCount) + 1);
     IoBlock::complete(m_, iob, 0);
     return true;
+}
+
+// The completion fields of a successful CHRNX request, which the device
+// writes and the caller reads: the address after the last record processed
+// at iob+10..12, its cylinder and head again at iob+1E..1F, and the residual
+// FF.  This is NuRdDskt's own arithmetic (see chrnxCompletion), applied by
+// the driver to every command from D0 to D7 that carries a CHRNX field,
+// a seek included.  The CHRNX field itself (iob+24..28) is NOT written back:
+// nurdsetup copies it in and nurdback never copies it out, so X is not
+// decremented and the caller's request survives.  A request that fails is
+// left alone; what the driver leaves behind on an error is not decoded.
+void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int records)
+{
+    int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
+    auto done = DisketteIoBlock::chrnxCompletion(c, h, r, n, records, sides);
+    m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, 0xFF);
+    if (!done.chr) {
+        m_.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, static_cast<uint16_t>(done.nextSequential));
+        trace_.diskIo("  completion: sides byte iob+18 = {:02X} is neither 00 nor 80, so the driver posts a sequential "
+                      "completion: iob+1C..1D -> {}, residual FF",
+                      sides, done.nextSequential);
+        return;
+    }
+    m_.writeByte(iob + DisketteIoBlock::kOffNextCylinder, static_cast<uint8_t>(done.cylinder));
+    m_.writeByte(iob + DisketteIoBlock::kOffNextHead, static_cast<uint8_t>(done.head));
+    m_.writeByte(iob + DisketteIoBlock::kOffNextRecord, static_cast<uint8_t>(done.record));
+    m_.writeHalf(iob + DisketteIoBlock::kOffSequentialSector,
+                 static_cast<uint16_t>(((done.cylinder & 0xFF) << 8) | (done.head & 0xFF)));
+    trace_.diskIo("  completion: iob+10..12 next C/H/R -> {}/{}/{}, iob+1E..1F -> {:02X}{:02X}, residual FF", done.cylinder,
+                  done.head, done.record, done.cylinder & 0xFF, done.head & 0xFF);
 }
 
 // Read (D1, D2) and write (D5, D6).  Modifier bit 2 selects CHRNX
@@ -405,15 +490,16 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     // "either a hex FF which indicates that all data sectors were
     // transferred or ... the number of sectors that were not transferred,
     // -1".  This write is what ends a volume for the reload module.  The
-    // request field iob+1E..1F is left as the caller wrote it.  The CHRNX
-    // completion fields are NOT written back: the supervisor does not forward
-    // them and no caller decoded so far reads them.
+    // request field iob+1E..1F is left as the caller wrote it.  A CHRNX
+    // transfer posts the next cylinder, head and record instead.
     if (sequential) {
         m_.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, static_cast<uint16_t>(ss + records));
         m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, 0xFF);
         trace_.diskIo("  completion: iob+1C..1D next sequential sector -> {} (last processed + 1), residual FF (all "
                       "transferred)",
                       ss + records);
+    } else {
+        writeBackChrnx(iob, c, h, r, m_.readByte(iob + DisketteIoBlock::kOffRecordLength), records);
     }
     IoBlock::complete(m_, iob, 0);
     return true;
