@@ -271,8 +271,11 @@ sim36_add_test(NAME config_transcripts BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR
 set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
 # The snusnu link against a local QA concentrator on 127.0.0.1:18081 (needs Go
 # and a snusnu checkout; SNUSNU_DIR names it, else a sibling ../snusnu).
-add_test(NAME snusnu_qa COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-qa.sh)
-set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 LABELS network TIMEOUT 300
+# The QA concentrator listens on loopback port 18081 (BINDS_PORTS); building
+# and running it with Go needs the host as it is, not a private namespace
+# (NEEDS_NETWORK), and a Go module fetch may need the real network.
+sim36_add_test(NAME snusnu_qa BINDS_PORTS NEEDS_NETWORK COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-qa.sh)
+set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
     ENVIRONMENT "SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)
