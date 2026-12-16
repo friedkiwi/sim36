@@ -388,8 +388,10 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             throw std::runtime_error("snapshot save requires an empty scheduler queue; run to a device boundary first");
         if (machine->devices().pendingScreenSaveCount() != 0)
             throw std::runtime_error("snapshot save cannot cross an outstanding terminal Save Screen round trip");
-        if (machine->devices().pendingPutWithInviteCount() != 0)
-            throw std::runtime_error("snapshot save cannot cross an outstanding terminal PUT-with-invite round trip");
+        // An outstanding PUT-with-invite is carried: the device set saves
+        // each one's IOB, unit and unit block, the station its read mode,
+        // and the console its screen and read command, so the operator's
+        // answer completes it after a restore.
         for (auto& s : machine->stations())
             // The operator console is an in-process attachment that is
             // reconstructed with every machine, not a live TN5250

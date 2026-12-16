@@ -553,7 +553,14 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
         REQUIRE(w1->inviteOutstanding());
         REQUIRE(w1->backend().inputEnabled());
         screen = w1->backend().console()->copyScreenBytes();
-        monitor::MachineSnapshot::save((dir / "w1.s36").string(), cfg, &first, 0);
+        // The guest's side of that wait: the controller holds the
+        // PUT-with-invite IOB until the operator answers.  It is saved.
+        devices::DeviceSet::PendingCheckpoint pending = first.devices().capturePendingCheckpoint();
+        pending.pendingPutWithInviteTriples = {0x1234, 0x00, 0xFE70};
+        std::string failure;
+        REQUIRE_MESSAGE(first.devices().restorePendingCheckpoint(pending, failure), failure);
+        REQUIRE(first.devices().pendingPutWithInviteCount() == 1);
+        REQUIRE_NOTHROW(monitor::MachineSnapshot::save((dir / "w1.s36").string(), cfg, &first, 0));
         before = attach(w1->backend());
     }
     // Unlocked, and ending with the read command.
@@ -568,6 +575,8 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
         machine::Machine second(loaded.config);
         std::string failure;
         REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+        CHECK(second.devices().pendingPutWithInviteCount() == 1);
+        CHECK(second.devices().countPendingPutWithInvitesForUnit(0x00) == 1);
         devices::VirtualWorkstation* w1 = second.findStation("0.0");
         REQUIRE(w1 != nullptr);
         CHECK(w1->inviteOutstanding());
