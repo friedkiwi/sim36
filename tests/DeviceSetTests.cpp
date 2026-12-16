@@ -35,6 +35,29 @@ struct EmptyVolume
     ~EmptyVolume() { std::filesystem::remove(path); }
 };
 
+// One display at address 1 attached to the operator console, on an empty
+// read-only volume: where every work-station IOB test below starts.
+struct ConsoleStation {
+    EmptyVolume volume;
+    machine::MachineState state{64 * 1024};
+    monitor::Tracer trace;
+    storage::DiskBackend disk{volume.path.string(), storage::VolumeMode::ReadOnly};
+    devices::DeviceSet devices{state, disk, trace};
+    host::WorkstationBackend terminal{"127.0.0.1", 0, "test station", &trace, [] {}};
+    configuration::StationConfig config = [] {
+        configuration::StationConfig c;
+        c.address = 1;
+        return c;
+    }();
+    devices::VirtualWorkstation station{config, terminal, trace};
+
+    ConsoleStation()
+    {
+        terminal.attachConsole();
+        devices.addStation(station);
+    }
+};
+
 }  // namespace
 
 TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
@@ -67,22 +90,9 @@ TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
     std::fclose(log);
 }
 
-TEST_CASE("workstation: an A7 response survives until the same IOB's C1 status "
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: an A7 response survives until the same IOB's C1 status "
           "phase")
 {
-    EmptyVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
-    terminal.attachConsole();
-    configuration::StationConfig config;
-    config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace);
-    devices.addStation(station);
-
     constexpr int tub = 0x1000;
     constexpr int data = 0x2000;
     constexpr int iob = 0x3000;
@@ -132,21 +142,8 @@ TEST_CASE("workstation: an A7 response survives until the same IOB's C1 status "
     CHECK(state.readByte(tub + 0x16) == 0x01);
 }
 
-TEST_CASE("workstation: a response completes only the operation issued on its exact TU alias")
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: a response completes only the operation issued on its exact TU alias")
 {
-    EmptyVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
-    terminal.attachConsole();
-    configuration::StationConfig config;
-    config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace);
-    devices.addStation(station);
-
     constexpr int configuredTub = 0x1000;
     constexpr int replacementTub = 0x1100;
     constexpr int data = 0x2000;
@@ -198,21 +195,8 @@ TEST_CASE("workstation: a response completes only the operation issued on its ex
     CHECK_FALSE(devices.isPending(replacementIob));
 }
 
-TEST_CASE("workstation: reading retained fields retires their one-shot C1 status")
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: reading retained fields retires their one-shot C1 status")
 {
-    EmptyVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
-    terminal.attachConsole();
-    configuration::StationConfig config;
-    config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace);
-    devices.addStation(station);
-
     constexpr int tub = 0x1000;
     constexpr int putData = 0x2000;
     constexpr int readData = 0x2100;
@@ -279,21 +263,8 @@ TEST_CASE("workstation: reading retained fields retires their one-shot C1 status
 // C1 pass imports the response status; the read must still find the record
 // and its fields.  Retiring the status at the C1 pass left the read pending
 // forever and SSP rejected the reply (SYS-5568).
-TEST_CASE("workstation: a C1 response wait leaves its fields for the following Read Input Fields")
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C1 response wait leaves its fields for the following Read Input Fields")
 {
-    EmptyVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
-    terminal.attachConsole();
-    configuration::StationConfig config;
-    config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace);
-    devices.addStation(station);
-
     constexpr int tub = 0x1000;
     constexpr int putData = 0x2000;
     constexpr int readData = 0x2100;
@@ -355,21 +326,8 @@ TEST_CASE("workstation: a C1 response wait leaves its fields for the following R
 // fresh C1 wait, without a Read Input Fields in between.  That second wait
 // must not re-import the Roll Up the first one already consumed, or the
 // display rolls forever.
-TEST_CASE("workstation: a C1 response status is imported once, not replayed into the next C1 wait")
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C1 response status is imported once, not replayed into the next C1 wait")
 {
-    EmptyVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
-    terminal.attachConsole();
-    configuration::StationConfig config;
-    config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace);
-    devices.addStation(station);
-
     constexpr int tub = 0x1000;
     constexpr int putData = 0x2000;
     constexpr int putIob = 0x3000;
@@ -412,21 +370,8 @@ TEST_CASE("workstation: a C1 response status is imported once, not replayed into
     CHECK(devices.cancelPendingOperation(putIob));
 }
 
-TEST_CASE("workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1205 restore")
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 27 unwraps an SSP saved-screen envelope as RFC 1205 restore")
 {
-    EmptyVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
-    terminal.attachConsole();
-    configuration::StationConfig config;
-    config.address = 1;
-    devices::VirtualWorkstation station(config, terminal, trace);
-    devices.addStation(station);
-
     constexpr int tub = 0x1000;
     constexpr int data = 0x2000;
     constexpr int iob = 0x3000;

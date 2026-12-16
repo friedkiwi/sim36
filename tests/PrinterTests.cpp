@@ -205,6 +205,28 @@ struct PrinterVolume
     ~PrinterVolume() { std::filesystem::remove(path); }
 };
 
+// A PB printer at address 4 with its own listener and no client, on an
+// empty read-only volume.
+struct PrinterAtFour {
+    PrinterVolume volume;
+    machine::MachineState state{64 * 1024};
+    monitor::Tracer trace;
+    storage::DiskBackend disk{volume.path.string(), storage::VolumeMode::ReadOnly};
+    devices::DeviceSet devices{state, disk, trace};
+    std::unique_ptr<PrinterBackend> owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "0.4", &trace, [] {});
+    PrinterBackend* backend = owned.get();
+    configuration::StationConfig config = [] {
+        configuration::StationConfig c;
+        c.address = 4;
+        c.role = "printer";
+        c.deviceCode = "PB";
+        return c;
+    }();
+    devices::VirtualPrinter printer{config, std::move(owned), trace};
+
+    PrinterAtFour() { devices.addPrinter(printer); }
+};
+
 // Lay one Output Data IOB for unit 04 and issue SVC 42.
 void issuePrinterPut(machine::MachineState& state, devices::DeviceSet& devices, int iob, int tub)
 {
@@ -230,23 +252,8 @@ void issuePrinterPut(machine::MachineState& state, devices::DeviceSet& devices, 
 
 }  // namespace
 
-TEST_CASE("printer: with no TN5250 client, Output Data answers printer not ready")
+TEST_CASE_FIXTURE(PrinterAtFour, "printer: with no TN5250 client, Output Data answers printer not ready")
 {
-    PrinterVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    auto owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "0.4", &trace, [] {});
-    PrinterBackend* backend = owned.get();
-    configuration::StationConfig config;
-    config.address = 4;
-    config.role = "printer";
-    config.deviceCode = "PB";
-    devices::VirtualPrinter printer(config, std::move(owned), trace);
-    devices.addPrinter(printer);
-
     constexpr int iob = 0x3000;
     constexpr int tub = 0x1000;
     issuePrinterPut(state, devices, iob, tub);
@@ -296,23 +303,8 @@ TEST_CASE("printer: a directory output prints with no client attached")
 
 #ifndef _WIN32
 
-TEST_CASE("printer: a TN5250 client that arrives after the IPL station walk is in Read Current Configuration")
+TEST_CASE_FIXTURE(PrinterAtFour, "printer: a TN5250 client that arrives after the IPL station walk is in Read Current Configuration")
 {
-    PrinterVolume volume;
-    machine::MachineState state(64 * 1024);
-    monitor::Tracer trace;
-    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
-    devices::DeviceSet devices(state, disk, trace);
-
-    auto owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "0.4", &trace, [] {});
-    PrinterBackend* backend = owned.get();
-    configuration::StationConfig config;
-    config.address = 4;
-    config.role = "printer";
-    config.deviceCode = "PB";
-    devices::VirtualPrinter printer(config, std::move(owned), trace);
-    devices.addPrinter(printer);
-
     // The IPL walks the station list with no printer client in session.
     devices.activateIplWorkStations();
     devices::WorkStationSlot* slot = devices.workStations().find(0x04);
