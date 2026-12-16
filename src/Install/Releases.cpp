@@ -264,8 +264,9 @@ std::vector<ReleaseDefinition> build()
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.iplDate = "121687";
         d.status = ReleaseStatus::Blocked;
-        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install), then timer representation 2 "
-                      "in #MSRR (PR #22, fix/timer-rep2-svc06-exit)";
+        // With PR #24 merged, R5 and R5.1 reach the success check in about 40
+        // seconds each; flip this to Works when #24 is on main.
+        d.blockedBy = "transient 18 at the first disk IPL (PR #24, fix/ssp51-install)";
         d.files = {r05};
         d.volumes = {
             {"01", "S36_R05.zip", "S36_R05/S36_158.IMD", ""},

@@ -24,12 +24,11 @@ bool contains(const std::string& haystack, const std::string& needle)
 
 bool wordChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; }
 
-}  // namespace
 
-std::string ScreenSnapshot::visibleText() const
+std::string joinRows(const std::vector<std::string>& rows)
 {
     std::string s;
-    for (const std::string& row : visible) {
+    for (const std::string& row : rows) {
         std::string r = row;
         while (!r.empty() && r.back() == ' ') r.pop_back();
         s += r;
@@ -37,6 +36,10 @@ std::string ScreenSnapshot::visibleText() const
     }
     return s;
 }
+}  // namespace
+
+std::string ScreenSnapshot::visibleText() const { return joinRows(visible); }
+std::string ScreenSnapshot::allText() const { return joinRows(all); }
 
 InstallEngine::InstallEngine(const ReleaseDefinition& definition, InstallTarget& target,
                              std::map<std::string, std::string> volumes)
@@ -319,8 +322,10 @@ void InstallEngine::waitFor(const Step& s)
             if (!c.running) return;
             // Some releases end the generation by waiting for the operator
             // to press Load rather than stopping: the step names the panel
-            // text, and W1 must show it unchanged for kQuietSeconds.
-            if (!s.text.empty() && contains(lastText, s.text) && t_.now() - quietSince >= kQuietSeconds) {
+            // text (searched with non-display fields, since the panel keeps
+            // its completion lines there), and W1 must stay unchanged for
+            // kQuietSeconds.
+            if (!s.text.empty() && contains(snap.allText(), s.text) && t_.now() - quietSince >= kQuietSeconds) {
                 if (verbose_) t_.progress("W1 shows '" + s.text + "' and SSP waits for the operator");
                 return;
             }

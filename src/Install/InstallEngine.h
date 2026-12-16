@@ -34,6 +34,7 @@ struct ScreenSnapshot {
     std::vector<ScreenField> inputFields;
     int cursorRow = 1, cursorCol = 1;
     std::string visibleText() const;
+    std::string allText() const;
 };
 
 struct MachineCondition {
