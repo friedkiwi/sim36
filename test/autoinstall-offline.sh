@@ -53,15 +53,11 @@ case $status in
 esac
 echo "release $RELEASE: $status"
 
-# 200 MB, blank, as `create disk0 <file> 200M` makes it.
-: > "$TMP/disk.img"
-dd if=/dev/zero of="$TMP/disk.img" bs=1 count=0 seek=209715200 2>/dev/null
-
 # The multiplexer is moved in the startup file, before it first listens.
 echo "set terminal multiplex listen 127.0.0.1:$PORT" > "$TMP/start.sim"
 cat > "$TMP/run.sim" <<SIM
 set autoinstall cache $cache
-attach disk0 $disk
+create disk0 $disk 200M
 autoinstall $RELEASE --offline --yes $force
 console show
 stop

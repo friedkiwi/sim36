@@ -30,9 +30,9 @@ Step wait(const std::string& text, int seconds, const std::string& what = "")
 {
     return Step{StepKind::WaitScreen, text, "", seconds, what};
 }
-Step stopped(int seconds, const std::string& what)
+Step stopped(int seconds, const std::string& what, const std::string& orWaitingAt = "")
 {
-    return Step{StepKind::WaitStopped, "", "", seconds, what};
+    return Step{StepKind::WaitStopped, orWaitingAt, "", seconds, what};
 }
 Step press(const std::string& key) { return Step{StepKind::Send, key, "", 0, ""}; }
 Step answer(const std::string& label, const std::string& value) { return Step{StepKind::Answer, label, value, 0, ""}; }
@@ -102,9 +102,12 @@ std::vector<ReleaseDefinition> build()
         // area" and never completes, so it loads DIAG24: SSP lists the
         // modules the virtual CSP does not resolve (SYS-3913, one Enter
         // each) and ends the generation.
+        // Since SVC 06's error exit ends the failing task (PR #22) the
+        // machine no longer stops at the end: SSP waits at "MSIPL from disk
+        // required" for the operator to press Load.
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(false, "Y");
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
+        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
         d.steps.push_back(eject());
         d.steps.push_back(iplFromDisk());
         d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
@@ -146,7 +149,7 @@ std::vector<ReleaseDefinition> build()
         // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(true, "Y");
-        d.steps.push_back(stopped(3600, "restoring the SSP volumes"));
+        d.steps.push_back(stopped(3600, "restoring the SSP volumes", "MSIPL from disk required"));
         d.steps.push_back(eject());
         d.steps.push_back(iplFromDisk());
         d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));

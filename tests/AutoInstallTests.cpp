@@ -625,3 +625,32 @@ TEST_CASE("step engine: a volume the definition cannot supply, a check, a stop a
         CHECK(f.step.find("SYS-3908") != std::string::npos);
     }
 }
+
+TEST_CASE("step engine: a generation that ends waiting at its last panel instead of stopping")
+{
+    FakeConsole c;
+    scriptInstallation(c);
+    // SSP leaves the machine running at "MSIPL from disk required".
+    c.panels["ask05"].enter = [](FakeConsole& f) {
+        if (f.inserted == "/m/05.img") f.show("done");
+    };
+    c.panels["done"].rows = {"SSP generation complete, MSIPL from disk required."};
+    ReleaseDefinition d = engineRelease();
+    {
+        // Without the panel text the step waits for a stop that never comes.
+        const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "timed out after 600s");
+    }
+    FakeConsole c2;
+    scriptInstallation(c2);
+    c2.panels["ask05"].enter = c.panels["ask05"].enter;
+    c2.panels["done"].rows = c.panels["done"].rows;
+    d.steps[5].text = "MSIPL from disk required";
+    const double before = c2.clock;
+    const InstallFailure f = InstallEngine(d, c2, kVolumes).run();
+    INFO(f.step << ": " << f.reason);
+    CHECK_FALSE(f.failed);
+    CHECK(c2.current == "status");
+    CHECK(c2.clock - before >= InstallEngine::kQuietSeconds);
+}

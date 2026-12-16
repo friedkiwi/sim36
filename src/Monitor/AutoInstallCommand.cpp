@@ -31,6 +31,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/SimulatorSession.h"
+#include "Storage/BlankMedia.h"
 #include "Storage/Ebcdic.h"
 
 #ifndef SIM36_VERSION
@@ -401,16 +402,16 @@ void SimulatorSession::autoinstall(const Args& a)
         executeTokens({"reset", "--yes"});
     }
     if (data) {
-        // Never pull an image out from under another emulator.
-        std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(std::fopen(disk.c_str(), "r+b"), &std::fclose);
-        if (!f) throw MonitorError("cannot open disk0 (" + disk + ") to erase it");
+        // As `create` does it: never under another emulator, and replaced
+        // in one step by a blank image of the same size.
         std::string why;
-        if (host::HostFile::lock(f.get(), true, why) == host::HostFile::LockResult::Held)
+        if (storage::BlankMedia::inUse(disk, why))
             throw MonitorError("disk0 (" + disk + ") is in use by another emulator (" + why + "); it was not erased");
-        f.reset();
-        fs::resize_file(fs::u8path(disk), 0, ec);
-        if (!ec) fs::resize_file(fs::u8path(disk), static_cast<std::uintmax_t>(diskBytes), ec);
-        if (ec) throw MonitorError("cannot erase disk0 (" + disk + "): " + ec.message());
+        try {
+            storage::BlankMedia::writeDisk(disk, diskBytes, true);
+        } catch (const std::exception& e) {
+            throw MonitorError("cannot erase disk0 (" + disk + "): " + e.what());
+        }
         target.progress(fmt::format("erased disk0 ({}, {} bytes)", disk, diskBytes));
     }
     executeTokens({"set", "machine", "model", d->model});

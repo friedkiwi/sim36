@@ -79,7 +79,10 @@ std::string InstallEngine::describe(const Step& s) const
 {
     switch (s.kind) {
     case StepKind::WaitScreen: return fmt::format("wait up to {}s for W1 to show '{}'", s.timeoutSeconds, s.text);
-    case StepKind::WaitStopped: return fmt::format("wait up to {}s for SSP to stop the machine", s.timeoutSeconds);
+    case StepKind::WaitStopped:
+        return s.text.empty() ? fmt::format("wait up to {}s for SSP to stop the machine", s.timeoutSeconds)
+                              : fmt::format("wait up to {}s for SSP to stop the machine or wait at '{}'",
+                                            s.timeoutSeconds, s.text);
     case StepKind::Send: return "press " + s.text;
     case StepKind::Answer: return fmt::format("answer '{}' with '{}'", s.text, expand(s.value));
     case StepKind::TypeAtCursor: return fmt::format("type '{}'", s.text);
@@ -290,8 +293,14 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
 void InstallEngine::waitFor(const Step& s)
 {
     const double deadline = t_.now() + s.timeoutSeconds;
+    std::string lastText;
+    double quietSince = t_.now();
     for (;;) {
         const ScreenSnapshot snap = t_.screen();
+        if (snap.visibleText() != lastText) {
+            lastText = snap.visibleText();
+            quietSince = t_.now();
+        }
         if (s.kind == StepKind::WaitScreen && contains(snap.visibleText(), s.text)) {
             const ScreenSnapshot settled = settledScreen();
             service(settled, true);
@@ -308,6 +317,13 @@ void InstallEngine::waitFor(const Step& s)
                             "the emulator stopped on something SSP needs that it does not provide yet; "
                             "`panic` captures the diagnostics"};
             if (!c.running) return;
+            // Some releases end the generation by waiting for the operator
+            // to press Load rather than stopping: the step names the panel
+            // text, and W1 must show it unchanged for kQuietSeconds.
+            if (!s.text.empty() && contains(lastText, s.text) && t_.now() - quietSince >= kQuietSeconds) {
+                if (verbose_) t_.progress("W1 shows '" + s.text + "' and SSP waits for the operator");
+                return;
+            }
         }
         const bool acted = service(snap, s.kind == StepKind::WaitScreen);
         if (!acted && t_.now() > deadline)

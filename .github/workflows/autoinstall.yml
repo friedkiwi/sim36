@@ -156,11 +156,9 @@ jobs:
       - name: autoinstall ${{ matrix.release }}
         run: |
           chmod +x bin/sim36
-          # A fresh, empty 200 MB disk, as `create disk0 <file> 200M` makes.
-          truncate -s 200M "$RUNNER_TEMP/disk.img"
           cat > "$RUNNER_TEMP/run.sim" <<EOF
           set autoinstall cache $RUNNER_TEMP/autoinstall-cache
-          attach disk0 $RUNNER_TEMP/disk.img
+          create disk0 $RUNNER_TEMP/disk.img 200M
           autoinstall ${{ matrix.release }} --yes --offline --verbose
           stop
           quit

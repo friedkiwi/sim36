@@ -86,6 +86,9 @@ public:
     // How long a screen must stay unchanged before a step acts on it.
     static constexpr int kSettleMilliseconds = 1500;
     static constexpr int kPollMilliseconds = 250;
+    // How long a WaitStopped step's end-of-generation panel must stay
+    // unchanged before the step counts as done without a machine stop.
+    static constexpr int kQuietSeconds = 30;
 
     // Exposed for the tests.
     static std::vector<std::string> sysMessages(const std::string& text);
