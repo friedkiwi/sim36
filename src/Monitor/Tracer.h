@@ -40,8 +40,20 @@ enum TraceFlags : uint32_t {
     // deliberately includes unassigned bits so `trace assist` automatically
     // covers assist classes added later.
     TraceAssist = 0xFFu << 12,
+    // Communications lines (SVC 44): each request block decoded (eyecatcher,
+    // operation, line, station, status), its completion, the read blocks
+    // posted to the owning task, and the line's own state.  No payload bytes.
+    TraceComm = 1u << 20,
+    // The snusnu link's state: connecting, welcome, route snapshots, circuits,
+    // timeouts and close codes.
+    TraceSnusnu = 1u << 21,
+    // Every WebSocket frame on a snusnu link, by message type and size.
+    TraceSnusnuFrames = 1u << 22,
+    // The most verbose level: hex dumps of the payloads behind the comm and
+    // snusnu lines (PIUs, XIDs, TEST data, the line-open data block).
+    TraceCommData = 1u << 23,
     // All current and reserved categories, deliberately excluding Defer.
-    TraceAll = 0xFF7FF,
+    TraceAll = 0xFFF7FF,
 };
 
 // Parses "msp,svc,..." (also '+' and ' ' separators).  Throws
@@ -102,6 +114,10 @@ public:
     SIM36_TRACE_METHOD(src, TraceSrc, "src")
     SIM36_TRACE_METHOD(basicAssist, TraceAssistBasic, "asstb")
     SIM36_TRACE_METHOD(fortranAssist, TraceAssistFortran, "asstf")
+    SIM36_TRACE_METHOD(comm, TraceComm, "comm")
+    SIM36_TRACE_METHOD(snusnu, TraceSnusnu, "snusnu")
+    SIM36_TRACE_METHOD(snusnuFrame, TraceSnusnuFrames, "snusnuf")
+    SIM36_TRACE_METHOD(commData, TraceCommData, "cdata")
 #undef SIM36_TRACE_METHOD
 
 private:

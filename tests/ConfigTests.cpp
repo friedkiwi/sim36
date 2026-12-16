@@ -772,6 +772,15 @@ TEST_CASE("trace flags: parse and render as comma-separated class names")
     CHECK((TraceAll & TraceAssist) == TraceAssist);
     CHECK(traceFlagsToString(TraceDisk | TraceAce) == "Disk, Ace");
     CHECK_THROWS(parseTraceFlags("bogus"));
+    // Communications: each more verbose level turns on the one it details.
+    CHECK(parseTraceFlags("comm") == TraceComm);
+    CHECK(parseTraceFlags("svc44") == TraceComm);
+    CHECK(parseTraceFlags("comm-data") == (TraceComm | TraceCommData));
+    CHECK(parseTraceFlags("snusnu") == TraceSnusnu);
+    CHECK(parseTraceFlags("snusnu-frames") == (TraceSnusnu | TraceSnusnuFrames));
+    CHECK(traceFlagsToString(TraceComm | TraceSnusnu) == "Comm, Snusnu");
+    CHECK((TraceAll & (TraceComm | TraceSnusnu | TraceSnusnuFrames | TraceCommData)) ==
+          (TraceComm | TraceSnusnu | TraceSnusnuFrames | TraceCommData));
 }
 
 TEST_CASE("ordinary trace toggles are host controls but guest-owned trace forms are not")

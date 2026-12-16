@@ -17,7 +17,8 @@ const Named kNames[] = {
     {"Disk", TraceDisk}, {"Ws", TraceWs}, {"Ace", TraceAce}, {"Sched", TraceSched},
     {"Src", TraceSrc}, {"Flow", TraceFlow}, {"Isn", TraceIsn}, {"Output", TraceOutput},
     {"Defer", TraceDefer}, {"AssistBasic", TraceAssistBasic},
-    {"AssistFortran", TraceAssistFortran}, {"Assist", TraceAssist}, {"All", TraceAll},
+    {"AssistFortran", TraceAssistFortran}, {"Assist", TraceAssist}, {"Comm", TraceComm},
+    {"Snusnu", TraceSnusnu}, {"SnusnuFrames", TraceSnusnuFrames}, {"CommData", TraceCommData}, {"All", TraceAll},
 };
 
 }  // namespace
@@ -53,6 +54,10 @@ uint32_t parseTraceFlags(const std::string& s)
         else if (p == "assist") assist = true;
         else if (p == "basic") basic = true;
         else if (p == "fortran") fortran = true;
+        else if (p == "comm" || p == "svc44") f |= TraceComm;
+        else if (p == "snusnu") f |= TraceSnusnu;
+        else if (p == "snusnu-frames") f |= TraceSnusnuFrames | TraceSnusnu;
+        else if (p == "comm-data") f |= TraceCommData | TraceComm;
         else if (p == "all") f |= TraceAll;
         else throw std::invalid_argument("unknown trace class '" + p + "'");
     };
