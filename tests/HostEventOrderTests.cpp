@@ -73,7 +73,9 @@ struct ConsoleMachine {
 
     ConsoleMachine()
     {
-        volume = std::filesystem::temp_directory_path() /
+        // A blank volume in the test's working directory: the machine only
+        // opens it.
+        volume = std::filesystem::current_path() /
                  ("sim36-host-event-order-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         {
             std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
@@ -87,7 +89,9 @@ struct ConsoleMachine {
         consoleStation.role = "console";
         cfg.stations = {consoleStation};
 
-        auto backend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, [] {});
+        auto backend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, [] {
+            // Nothing to wake: the test drives every pass itself.
+        });
         backend->attachConsole();
         console = backend.get();
         backends["0.0"] = std::move(backend);
