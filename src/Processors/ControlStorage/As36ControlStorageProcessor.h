@@ -173,6 +173,8 @@ private:
     void stampRequest(int rb, const SvcRequest& req);
     bool service(SvcRequest& req);
     void setCondition(SvcRequest& req, uint8_t bits);
+    // SVC 3F: SSP R2's spool-writer call, which completes with no effect.
+    bool releaseTwoSpoolWriterCall(const SvcRequest& req);
 
     // ---- SVC 0F, 0E and the queue engine --------------------------------
     bool systemControlBlockAccess(SvcRequest& req);

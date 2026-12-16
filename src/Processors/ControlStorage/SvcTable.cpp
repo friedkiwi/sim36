@@ -17,6 +17,7 @@ bool SvcTable::isImplemented(uint8_t r)
 {
     if (isRejected(r)) return false;
     if (r <= 0x36) return true;
+    if (r == kSpoolWriterSvc) return true;   // pre-A/36: see SvcTable.h
     if (r >= 0x40 && r <= 0x4C) return true;
     if (r >= 0x50 && r <= 0x53) return true;   // 0x53 is undocumented but dispatched
     return false;

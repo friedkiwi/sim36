@@ -24,6 +24,7 @@
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/NuPtt.h"
 #include "Processors/ControlStorage/ProgramBlock.h"
+#include "Processors/ControlStorage/SvcTable.h"
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Processors/ControlStorage/TaskWorkArea.h"
 #include "Storage/DiskBackend.h"
@@ -1807,4 +1808,74 @@ TEST_CASE("a task dispatched back into a displaced system transient resumes in i
     state.read(0x1000, resident.data(), static_cast<int>(resident.size()));
     CHECK(resident == expected);
     CHECK(ProgramBlock::pagesReady(state, pbA) == ProgramBlock::pageCount(state, pbA));
+}
+
+TEST_CASE("SVC 3F, SSP R2's spool-writer call, returns to the caller with nothing changed")
+{
+    // The R-byte table: 3F alone in the 37-3F gap is accepted; it has no
+    // inline parameters, so `F4 40 3F` is followed directly by the next
+    // instruction (SPWRT+09C8 on SSP R2).
+    CHECK(SvcTable::isImplemented(0x3F));
+    CHECK_FALSE(SvcTable::isRejected(0x3F));
+    CHECK(SvcTable::inlineParameters(0x3F) == 0);
+    CHECK(SvcTable::instructionLength(0x3F) == 3);
+    for (int r = 0x37; r <= 0x3E; ++r) {
+        CAPTURE(r);
+        CHECK_FALSE(SvcTable::isImplemented(static_cast<uint8_t>(r)));
+    }
+
+    CspEmptyVolume volume;
+    configuration::EmulatorConfig config;
+    machine::MachineState state(128 * 1024);
+    monitor::Tracer trace;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
+    devices::DeviceSet devices(state, disk, trace);
+    As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+
+    constexpr int task = 0x1000;
+    constexpr int requestBlock = 0x1100;
+    std::string failure;
+    REQUIRE(csp.restoreCheckpointMemory(std::vector<uint8_t>(state.backingBytes()), task, requestBlock, failure));
+    state.writeHalf(task, TaskBlock::kEyecatcher);
+    state.writeAddr24(task + TaskBlock::kOffRequestBlock, requestBlock);
+    csp.bringUpControlProcessor();
+
+    // The registers SPWRT holds at the call: XR2 at its block (the SBF 80
+    // just cleared +07), a pattern everywhere else.
+    state.msp.iar = 0x19C8;
+    state.msp.arr = 0x19C5;
+    state.msp.xr1 = 0x2920;
+    state.msp.xr2 = 0x29DF;
+    for (int i = 4; i < 8; ++i) state.msp.wr[i] = static_cast<uint16_t>(0x1111 * i);
+    state.msp.loadPsr(0x02);
+    const machine::MspRegisters before = state.msp;
+    // Everything outside the request block, which the call path uses as its
+    // register save area and stamps with the request.
+    auto outsideRequestBlock = [&] {
+        std::vector<uint8_t> bytes;
+        for (int a = 0; a < 0x4000; ++a)
+            if (a < requestBlock || a >= requestBlock + 0x40) bytes.push_back(state.readByte(a));
+        return bytes;
+    };
+    const std::vector<uint8_t> storageBefore = outsideRequestBlock();
+
+    SvcRequest spoolWriter;
+    spoolWriter.r = 0x3F;
+    spoolWriter.q = 0x40;
+    spoolWriter.dispatch = SvcTable::classify(0x3F);
+    REQUIRE_MESSAGE(csp.svc(spoolWriter), csp.lastRefusal());
+    CHECK(csp.lastRefusal().empty());
+    CHECK(state.msp.iar == before.iar);
+    CHECK(state.msp.arr == before.arr);
+    CHECK(state.msp.xr1 == before.xr1);
+    CHECK(state.msp.xr2 == before.xr2);
+    CHECK(state.msp.psr() == before.psr());
+    for (int i = 4; i < 8; ++i) CHECK(state.msp.wr[i] == before.wr[i]);
+    CHECK(outsideRequestBlock() == storageBefore);
+
+    // The rest of the gap is still refused before any handler runs.
+    SvcRequest hole;
+    hole.r = 0x3E;
+    CHECK_FALSE(csp.svc(hole));
+    CHECK(csp.lastRefusal().find("SVC 3E is not an implemented R-byte") != std::string::npos);
 }
