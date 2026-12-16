@@ -88,10 +88,10 @@ rcheck "mid-IPL checkpoint is saved" "snapshot: saved .*mid-ipl.s36 (constructed
 rcheck "mid-IPL checkpoint is restored" "snapshot: restored constructed machine at IAR .* after 40000 guest instruction"
 out=$(echo "$out" | sed -n '/snapshot: restored constructed machine/,$p')
 rcheck "the restored machine reaches the SIGN ON panel" "console: PUT 1,39 'SIGN ON"
-rcheck "resume follows the deterministic stream" "wait: guest is idle after 51198 instruction(s)"
+rcheck "resume follows the deterministic stream" "wait: guest is idle after 51522 instruction(s)"
 rcheck "start at the idle wait takes the operator's answer" "console: sent ENTER with 6,56='QSECOFR'"
 rcheck "the guest validates the date and repaints" "SYS-5519 Date or Time changed"
-rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 58184 instruction(s)"
+rcheck "start at the idle wait ran no stale registers" "wait: guest is idle after 58508 instruction(s)"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

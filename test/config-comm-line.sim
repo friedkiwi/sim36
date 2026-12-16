@@ -1,6 +1,6 @@
-# Transcript: communications lines.  None by default; `set line<n> sdlc`
-# defines one, `set line<n> none` removes it, and both the human and the
-# replayable configuration carry them.
+# Transcript: communications lines.  Line 1 by default, with nothing
+# connected; `set line<n> sdlc` defines one, `set line<n> none` removes it,
+# and both the human and the replayable configuration carry them.
 show devices
 set line3 sdlc
 set line1 sdlc
@@ -10,5 +10,7 @@ show config
 save config stdout
 set line3 none
 set line3 none
+set line1 none
 show devices
+save config stdout
 quit

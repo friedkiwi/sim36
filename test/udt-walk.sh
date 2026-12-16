@@ -7,7 +7,10 @@
 # and writes something else is caught here rather than three thousand
 # instructions later.  The volume is pinned READ-ONLY: `ipl pause` performs
 # the control storage IPL and starts the MSP without executing an
-# instruction, so nothing needs to write.
+# instruction, so nothing needs to write.  The volume's own table declares
+# communications lines 1 and 2; the machine is given the same two lines, so
+# power-on keeps the volume's records (a machine's configured lines replace
+# them, and by default it has line 1 only).
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -15,6 +18,7 @@ cd "$(dirname "$0")/.."
 cat > "$TMP/run.sim" <<EOS
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
+set line2 sdlc
 trace csp
 ipl pause
 dump 080B 1
