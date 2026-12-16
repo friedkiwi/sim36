@@ -7,6 +7,8 @@
 
 #include <fmt/format.h>
 
+#include "Configuration/EmulatorConfig.h"
+
 namespace sim36::monitor {
 
 bool equalsIgnoreCase(const std::string& a, const std::string& b)
@@ -35,10 +37,10 @@ const std::vector<Command>& table()
         {"quit", L::Any, "session", "quit", "leave the emulator", {"exit"}},
         {"panic", L::Any, "session", "panic", "capture diagnostics and leave the emulator", {}},
         {"do", L::Any, "session", "do <file>", "execute a command file", {}},
-        {"show", L::Any, "session", "show config|status|terminal|...", "show configuration or machine state", {}},
+        {"show", L::Any, "session", "show config|devices|status|terminal|...", "show configuration or machine state", {}},
         {"save", L::Any, "session", "save config stdout|<file> [--force]", "save a replayable configuration", {}},
         {"get", L::Any, "session", "get terminal", "show terminal listener settings", {}},
-        {"set", L::Any, "session", "set machine|station|terminal|...", "change configuration or machine state", {}},
+        {"set", L::Any, "session", "set machine|station|terminal|line<n>|...", "change configuration or machine state", {}},
         {"attach", L::Any, "session", "attach <device> <path> [mode]", "attach media", {}},
         {"detach", L::Any, "session", "detach <device>", "detach media", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
@@ -167,10 +169,21 @@ bool CommandRegistry::isMachineShowTarget(const std::string& target)
     return false;
 }
 
+int CommandRegistry::parseCommLineTarget(const std::string& target)
+{
+    if (target.size() != 5 || !equalsIgnoreCase(target.substr(0, 4), "line")) return 0;
+    char digit = target[4];
+    if (digit < '0' + configuration::CommLineConfig::kFirstLine ||
+        digit > '0' + configuration::CommLineConfig::kLastLine)
+        return 0;
+    return digit - '0';
+}
+
 bool CommandRegistry::isShowTarget(const std::string& target)
 {
     return equalsIgnoreCase(target, "config") || equalsIgnoreCase(target, "status") ||
-           equalsIgnoreCase(target, "terminal") || isMachineShowTarget(target);
+           equalsIgnoreCase(target, "terminal") || equalsIgnoreCase(target, "devices") ||
+           isMachineShowTarget(target);
 }
 
 CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::string>& preceding)
@@ -192,12 +205,13 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     };
 
     if (verb == "show" && pos == 1) {
-        words({"config", "status", "terminal", "cpu", "storage", "csp", "atr", "ptt", "workstation"});
+        words({"config", "devices", "status", "terminal", "cpu", "storage", "csp", "atr", "ptt", "workstation"});
     } else if (verb == "get" && pos == 1) {
         words({"terminal"});
     } else if (verb == "set") {
         if (pos == 1) {
             words({"machine", "station", "terminal", "disk0", "diskette0", "tape0",
+                   "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8",
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
                    "wr4", "wr5", "wr6", "wr7"});
         } else if (at(1, "machine") && pos == 2) {
@@ -230,6 +244,8 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 5 && at(3, "output") &&
                    (at(4, "file") || at(4, "pdfout") || at(4, "txtout"))) {
             out.paths = true;
+        } else if (pos == 2 && preceding.size() > 1 && parseCommLineTarget(preceding[1]) != 0) {
+            words({"sdlc", "none"});
         } else if (at(1, "terminal") && pos == 2) {
             words({"multiplex"});
         } else if (at(1, "terminal") && pos == 3) {

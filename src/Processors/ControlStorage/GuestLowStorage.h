@@ -134,7 +134,34 @@ public:
     // the disk UDT area before starting the SSP IPL.  The returned buffer has
     // the same 4 KB shape read by csipl; its meaningful, persisted prefix is
     // four sectors.
-    static std::vector<uint8_t> synthesizeUnitDefinitionTable(uint8_t systemCustomize1);
+    //
+    // commLines lists the S/36 line numbers (1..8) of the communications
+    // lines the machine has; each becomes one commLineRecord().  An empty
+    // list gives exactly the table of a machine without lines.
+    static std::vector<uint8_t> synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
+                                                              const std::vector<int>& commLines = {});
+
+    // One communications line's UDT record, as NuComm::buildUdtEntry builds
+    // it for a 2609 SDLC line on its EIA-232/V.24 port.  37 bytes.
+    static constexpr int kCommRecordBytes = 37;
+    static constexpr uint8_t kCommDeviceId = 0x82;
+    static constexpr uint8_t kCommInterfaceEia232 = 0xEC;
+    static std::vector<uint8_t> commLineRecord(int line);
+
+    // The table with every communications line record (device ids 80..82)
+    // removed, so two tables that differ only in their lines compare equal.
+    // Stops at the terminator; the result is padded to the input's size.
+    static std::vector<uint8_t> withoutCommLines(const std::vector<uint8_t>& udt);
+
+    // The table with its communications records replaced by one
+    // commLineRecord() per line, placed after the first (system) record.
+    // Empty when the result would not fit the persisted kUdtPersistedBytes.
+    static constexpr int kUdtPersistedBytes = 1024;
+    static std::vector<uint8_t> replaceCommLines(const std::vector<uint8_t>& udt, const std::vector<int>& commLines);
+
+    // The S/36 line numbers the table's communications records declare, in
+    // table order.
+    static std::vector<int> commLinesDeclared(const std::vector<uint8_t>& udt);
 
     // Walk the unit definition table exactly as the IPL does.  `udt` is the
     // 4 KB the IPL disk read fetches (16 sectors from 1-based 27), which the
@@ -162,7 +189,6 @@ private:
     static void diskArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n);
     static void tapeUnitArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n);
     static void skipMaxDevices(monitor::Tracer& trace, int addr);
-    static void skipStackByte(monitor::Tracer& trace, const std::string& what, uint8_t unit, const char* site);
     static std::string hex(const UdtRecord& r, int area, int at, int len);
     static void arm(monitor::Tracer& trace, const UdtRecord& r, int n, const char* arm, const std::string& what);
     static void ignore(monitor::Tracer& trace, const UdtRecord& r, int n, const std::string& why);

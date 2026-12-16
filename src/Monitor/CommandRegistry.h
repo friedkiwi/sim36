@@ -31,6 +31,8 @@ public:
 
     static bool isMachineShowTarget(const std::string& target);
     static bool isShowTarget(const std::string& target);
+    // "line1" .. "line8" -> 1 .. 8; anything else -> 0.
+    static int parseCommLineTarget(const std::string& target);
 
     // Renders the grouped help listing to stdout.
     static void printHelp();

@@ -102,6 +102,21 @@ EBCDIC import are documented in `docs/tape-folder-format.md`.  The
 standard-library-only CLI is `tools/tape-folder.py`; its synthetic tests do not
 need an SSP volume.
 
+Communications lines:
+
+```
+set line<n> sdlc                      # n = 1..8: a 2609 SDLC line on its EIA-232/V.24 port
+set line<n> none                      # remove it
+show devices                          # media and communications lines
+```
+
+The machine has no line unless one is configured.  A configured line is
+described to SSP in the power-on unit definition table, so CNFIGSSP,
+`STATUS COMM` and `ENABLE` see it; on a volume whose table SIM/36 did not
+write, the configured lines replace that table's own line records.  The line
+has no host backend yet: SSP's SVC 44 line requests are declined as a line
+the machine cannot open (`ENABLE` then reports `SYS-1916 DLC open failure`).
+
 Fixed disks and diskettes are attached read-write when the mode is omitted.
 Use `ro` for media that must not be changed.
 

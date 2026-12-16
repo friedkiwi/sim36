@@ -48,9 +48,12 @@ constexpr int kWsAddressableDevices = 0x084F; // usable positions across those p
 constexpr int kSystemCustomize1 = 0x0850;   // ...and its customize[0]
 constexpr int kDiskUnitCount = 0x0851;      // one per device id A7
 constexpr int kCommUnitTable = 0x086B;      // + 5n, five bytes of configure per unit
+constexpr int kCommInterface086E = 0x086E;  // comm units 5..8, by interface code
+constexpr int kCommInterface086F = 0x086F;  // comm units 1..4, by interface code
 constexpr int kTapeUnitFlags = 0x086C;      // device id B1: 01 for unit 0, 02 for unit 1
 constexpr int kSerialDigits = 0x0898;       // name[9..12] and name[13..14]
 constexpr int kLanUnitTable = 0x0899;       // + 5n, five bytes of configure per unit
+constexpr int kDeviceFlags08AF = 0x08AF;    // 02 from an interface-21 comm line
 constexpr int kDeviceFlags08B0 = 0x08B0;    // 04 diskette absent, 08 LAN, 40 see below
 constexpr int kDeviceFlags08B1 = 0x08B1;    // 10 class 0x40, 20 device id B2
 constexpr int kDeviceFlags08B2 = 0x08B2;    // 80 class 0x40, 40 class 0xC0
@@ -63,6 +66,17 @@ constexpr int kLanUnit7Configure = 0x08DB;  // ..08DF
 constexpr int kPersonality08E0 = 0x08E0;    // bit 0x80 when the machine is NOT a /36
 constexpr int kLanguageId = 0x097F;         // ..0980
 constexpr int kDiskAddressSlots = 0x0A7B;   // 0A7B / 0A7E / 0A81, three bytes each
+
+// csipl's unit-bit table: at c1831db8..c1831dcc the IPL builds the
+// doubleword 80 40 20 10 08 04 02 01 and stores it at r1+104, so the
+// comm and LAN arms' "stack[103 + unit]" is 0x80 >> (unit - 1) for units
+// 1..8.  Unit 0 reads r1+103, which only the class-C0 arm writes (a
+// controller lookup input), and units above 8 read past the table: neither
+// value is established, so both are taken as no bit.
+uint8_t unitBit(uint8_t unit)
+{
+    return unit >= 1 && unit <= 8 ? static_cast<uint8_t>(0x80 >> (unit - 1)) : static_cast<uint8_t>(0);
+}
 
 }  // namespace
 
@@ -268,7 +282,111 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
 // walks it, dispatching on the device id and - for one id - on the device
 // class.  What follows is that walk, transcribed.
 
-std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t systemCustomize1)
+// A communications line record.  NuComm::buildUdtEntry (c1837910) copies
+// a 37-byte template out of SLIC's TOC and patches it; the TOC is not
+// relocated in the decoded image, so the template's own bytes are known only
+// from the records a running Advanced/36 wrote ("2609 COMM CMN01" and
+// "CMN02" in its power-on UDT).  Each field below names which of the two it
+// comes from.
+std::vector<uint8_t> GuestLowStorage::commLineRecord(int line)
+{
+    std::vector<uint8_t> r(kCommRecordBytes, 0);
+    // Header.
+    r[0] = kCommDeviceId;           // template; csipl's comm arm takes ids 80..82 (c1831f30..c1831f3c)
+    r[1] = 0xFF;                    // class: template, as observed
+    // (line + 3) * 16: c1837948 ADDI 5,29,3 / c1837954 RLDICR x16 /
+    // c1837980 STB 3,2(4).  Lines 1 and 2 read 40 and 50 on real hardware.
+    r[2] = static_cast<uint8_t>((line + 3) << 4);
+    // Template 01, as observed.  buildUdtEntry stores 03 here for interface
+    // code 21 and 04 for 35 (c18379a0..c18379d0); EC keeps the template's.
+    r[3] = 0x01;
+    r[4] = static_cast<uint8_t>(line);   // unit address = line: c18379d8 STB 29,4(5)
+    // +5..+7 zero, as observed.
+    r[8] = 1;                       // L1 customize length  } the record is 11 + 1 + 5 + 20 = 37 bytes,
+    r[9] = 5;                       // L2 configure length  } which is buildUdtEntry's own advance of
+    r[10] = 20;                     // L3 name length       } the table pointer (c1837acc ADDI 30,5,37)
+    // customize[0]: template, as observed.  Nothing in csipl reads it.
+    r[11] = 0x68;
+    // configure[0..4] -> low storage 086B + 5n (csipl c1831f40).
+    r[12] = 0x01;                   // configure[0]: template, as observed
+    r[13] = 0x4A;                   // configure[1]: template, as observed
+    // configure[2]: the port's interface code, NuPersistHostIoDev byte +17
+    // (c1837ce4 -> c18379e0 STB 3,14(4)).  EC on the observed 2609 lines;
+    // csipl files it as a line bit in 086F (c1831fc0..c1832494), and SSP's
+    // STATUS COMM reports that line's hardware configuration as EIA/CCITT.
+    r[14] = kCommInterfaceEia232;
+    // configure[3]: 20 when NuMach::queryWorldTrade (c18379ec..c1837a08),
+    // OR the persisted device code's low three bits (c1837a28..c1837a38).
+    // A domestic machine with device code 0, as observed: 00.
+    r[15] = 0x00;
+    r[16] = 0x15;                   // configure[4]: template, as observed
+    // Name: the device type at +17 (NuDev::getDeviceType, c1837a70), the
+    // template's " COMM " at +21 and the S/36 device name at +27
+    // (NuDev::getS36DeviceName, c1837aa8), ten characters, blank padded.
+    std::string name = fmt::format("2609 COMM CMN{:02d}", line);
+    name.resize(20, ' ');
+    std::vector<uint8_t> e = storage::Ebcdic::fromAscii(name, storage::Ebcdic::CodePage::Cp500);
+    std::copy(e.begin(), e.end(), r.begin() + 17);
+    return r;
+}
+
+std::vector<uint8_t> GuestLowStorage::withoutCommLines(const std::vector<uint8_t>& udt)
+{
+    std::vector<uint8_t> out;
+    out.reserve(udt.size());
+    std::size_t off = 0;
+    const std::size_t size = udt.size();
+    while (off + kUdtHeaderBytes <= size && udt[off + kUdtDeviceId] != 0) {
+        std::size_t length = static_cast<std::size_t>(recordLength(udt.data(), static_cast<int>(off)));
+        if (off + length > size) break;
+        uint8_t id = udt[off + kUdtDeviceId];
+        if (id < 0x80 || id > 0x82)
+            out.insert(out.end(), udt.begin() + static_cast<std::ptrdiff_t>(off),
+                       udt.begin() + static_cast<std::ptrdiff_t>(off + length));
+        off += length;
+    }
+    out.resize(size, 0);
+    return out;
+}
+
+std::vector<uint8_t> GuestLowStorage::replaceCommLines(const std::vector<uint8_t>& udt,
+                                                       const std::vector<int>& commLines)
+{
+    std::vector<uint8_t> base = withoutCommLines(udt);
+    if (base.size() < kUdtHeaderBytes || base[kUdtDeviceId] == 0) return {};
+    std::size_t first = static_cast<std::size_t>(recordLength(base.data(), 0));
+    std::size_t used = 0;
+    while (used + kUdtHeaderBytes <= base.size() && base[used + kUdtDeviceId] != 0)
+        used += static_cast<std::size_t>(recordLength(base.data(), static_cast<int>(used)));
+    std::vector<uint8_t> lines;
+    for (int line : commLines) {
+        std::vector<uint8_t> r = commLineRecord(line);
+        lines.insert(lines.end(), r.begin(), r.end());
+    }
+    // The terminator's zero device id must stay inside the persisted part.
+    if (used + lines.size() + 1 > static_cast<std::size_t>(kUdtPersistedBytes)) return {};
+    std::vector<uint8_t> out(base.begin(), base.begin() + static_cast<std::ptrdiff_t>(used));
+    out.insert(out.begin() + static_cast<std::ptrdiff_t>(first), lines.begin(), lines.end());
+    out.resize(udt.size(), 0);
+    return out;
+}
+
+std::vector<int> GuestLowStorage::commLinesDeclared(const std::vector<uint8_t>& udt)
+{
+    std::vector<int> lines;
+    std::size_t off = 0;
+    const std::size_t size = udt.size();
+    while (off + kUdtHeaderBytes <= size && udt[off + kUdtDeviceId] != 0) {
+        std::size_t length = static_cast<std::size_t>(recordLength(udt.data(), static_cast<int>(off)));
+        uint8_t id = udt[off + kUdtDeviceId];
+        if (id >= 0x80 && id <= 0x82) lines.push_back(udt[off + kUdtUnit]);
+        off += length;
+    }
+    return lines;
+}
+
+std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
+                                                                    const std::vector<int>& commLines)
 {
     // These records are the power-on descriptions of hardware SIM/36 really
     // implements: system, work-station controller, fixed disk, diskette,
@@ -306,6 +424,16 @@ std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t syst
         0xC1,0x40,0xC3,0xD6,0xD5,0xE3,0xD9,0xD6,0xD3,0xD3,0xC5,0xD9
     };
     records[11] = systemCustomize1;
+    // Communications lines follow the system entry, as NuMach::powerOn
+    // builds them ahead of the controllers' records on a real machine.  The
+    // walk does not depend on the order.
+    constexpr std::size_t kSystemEntryBytes = 65;
+    std::vector<uint8_t> lines;
+    for (int line : commLines) {
+        std::vector<uint8_t> r = commLineRecord(line);
+        lines.insert(lines.end(), r.begin(), r.end());
+    }
+    records.insert(records.begin() + static_cast<std::ptrdiff_t>(kSystemEntryBytes), lines.begin(), lines.end());
     std::copy(records.begin(), records.end(), udt.begin());
     return udt;
 }
@@ -545,22 +673,64 @@ void GuestLowStorage::lanArm(machine::MachineState& m, monitor::Tracer& trace, c
 
     int slot = kLanUnitTable + 5 * r.unit;
     for (int i = 0; i < 5; i++) m.writeByte(slot + i, r.field(r.configure, i));
+    uint8_t bit = unitBit(r.unit);
+    orByte(m, kCommUnitTable, bit);
     orByte(m, kDeviceFlags08B0, 0x08);
     arm(trace, r, n, "LAN unit 1/2 (c18323fc)",
-        fmt::format("{:04X}..{:04X}={}, 08B0 |= 08", slot, slot + 4, hex(r, r.configure, 0, 5)));
-    skipStackByte(trace, "086B", r.unit, "c1832428");
+        fmt::format("{:04X}..{:04X}={}, 086B |= {:02X} (unit bit, c1832428), 08B0 |= 08",
+                    slot, slot + 4, hex(r, r.configure, 0, 5), bit));
 }
 
-// The communications arm, device ids 80..82.  Five bytes of the configure
-// area into a per-unit slot at 0x086B + 5n.
+// The communications arm, device ids 80..82 (csipl c1831f40..c1831fe8).
+//
+// - configure[0..4] go to the per-unit slot at 0x086B + 5n.
+// - The unit's line bit is OR-ed into 0x0820, 0x0821 and 0x0822.
+// - Then the line bit is filed once more, in 0x086F for units 1..4 or,
+//   shifted left four, in 0x086E for units 5..8, according to configure[2]
+//   (the line's interface code, NuComm::buildUdtEntry c1837984):
+//     EC, 24, 35  the bit itself                            (c1832488)
+//     21          the bit and the bit shifted right four,   (c1832498)
+//                 and 0x08AF |= 02 when configure[0] & 02
+//     AC          only the bit shifted right four           (c18324d0)
+//     otherwise   nothing more.
 void GuestLowStorage::commArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n)
 {
     int slot = kCommUnitTable + 5 * r.unit;
     for (int i = 0; i < 5; i++) m.writeByte(slot + i, r.field(r.configure, i));
+
+    uint8_t bit = unitBit(r.unit);
+    for (int i = 0; i < 3; i++) orByte(m, kCommFlags0820 + i, bit);
+
+    // c1831fa4..c1831fbc: units above 4 use the high nibble of the byte
+    // before.
+    int interfaceByte = r.unit > 4 ? kCommInterface086E : kCommInterface086F;
+    uint8_t interfaceBit = r.unit > 4 ? static_cast<uint8_t>((bit << 4) & 0xF0) : bit;
+    uint8_t interfaceCode = r.field(r.configure, 2);
+    uint8_t filed = 0;
+    bool flag08AF = false;
+    switch (interfaceCode) {
+    case 0xEC: case 0x24: case 0x35:
+        filed = interfaceBit;
+        break;
+    case 0x21:
+        filed = static_cast<uint8_t>(interfaceBit | (interfaceBit >> 4));
+        flag08AF = (r.field(r.configure, 0) & 0x02) != 0;
+        break;
+    case 0xAC:
+        filed = static_cast<uint8_t>(interfaceBit >> 4);
+        break;
+    default:
+        break;
+    }
+    if (filed != 0) orByte(m, interfaceByte, filed);
+    if (flag08AF) orByte(m, kDeviceFlags08AF, 0x02);
+
     arm(trace, r, n, "communications (c1831f40)",
-        fmt::format("{:04X}..{:04X}={}", slot, slot + 4, hex(r, r.configure, 0, 5)));
-    skipStackByte(trace, fmt::format("{:04X}/{:04X}/{:04X}", kCommFlags0820, kCommFlags0820 + 1, kCommFlags0820 + 2),
-                  r.unit, "c1831f68");
+        fmt::format("{:04X}..{:04X}={}, 0820/0821/0822 |= {:02X} (unit bit), interface code {:02X} -> {}{}",
+                    slot, slot + 4, hex(r, r.configure, 0, 5), bit, interfaceCode,
+                    filed != 0 ? fmt::format("{:04X} |= {:02X}", interfaceByte, filed)
+                               : std::string("no interface bit"),
+                    flag08AF ? ", 08AF |= 02" : ""));
 }
 
 // Device ids A7..B2, the one part of the dispatch that IS a jump table.  Its
@@ -632,17 +802,6 @@ void GuestLowStorage::skipMaxDevices(monitor::Tracer& trace, int addr)
     trace.csp("UDT: {:04X} NOT written - it is NuController::getMaxDevices for the "
               "controller NuControllerMap::findController returns, a live host "
               "object with nothing on the volume behind it", addr);
-}
-
-// The comm and LAN arms OR a byte of the IPL routine's own stack frame into a
-// low-storage flag byte.  For every unit address but 0 the source is
-// uninitialised stack, and even for unit 0 it is a lookup input byte rather
-// than a result.  The value is not established, so it is not written.
-void GuestLowStorage::skipStackByte(monitor::Tracer& trace, const std::string& what, uint8_t unit, const char* site)
-{
-    trace.csp("UDT: {} NOT OR-ed at {} - csipl's source is its own stack at "
-              "r1+{} ({}+unit {}), which nothing in the walk initialises",
-              what, site, 103 + unit, 103, unit);
 }
 
 // ---- tracing -----------------------------------------------------------

@@ -22,6 +22,7 @@ dump 0820 3
 dump 0849 2
 dump 0850 2
 dump 086B 2
+dump 086E 2
 dump 0870 10
 dump 0898 6
 dump 08B0 3
@@ -63,8 +64,9 @@ check "ignored: CSP STORAGE (id 10)          " 'id 10 class FF, 24 bytes -> igno
 check "ignored: 3487 console (id C2)         " 'id C2 class C0, 43 bytes -> ignored (B3..D1 have no arm)'
 check "08C3 = getMaxDevices, and IS written  " 'UDT: 08C3 = 64'
 check "08C3 holds 40 hex in low storage      " '0008bf  e2 d5 61 f1 40 00 00 00'
-check "skipped: the comm arm's stack byte    " 'NOT OR-ed at c1831f68'
-check "skipped: 0820..0822 stay zero         " '000820  00 00 00'
+check "comm: 0820..0822 |= unit bits 80|40   " '000820  c0 c0 c0'
+check "comm: interface EC -> 086F |= 80|40   " '00086e  00 c0'
+check "comm: unit 1 trace names its bit      " '0820/0821/0822 |= 80 (unit bit), interface code EC -> 086F |= 80'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

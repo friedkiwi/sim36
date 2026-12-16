@@ -1,0 +1,112 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> # Transcript: communications lines.  None by default; `set line<n> sdlc`
+sim36> # defines one, `set line<n> none` removes it, and both the human and the
+sim36> # replayable configuration carry them.
+sim36> show devices
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+communications:
+  (no lines)
+sim36> set line3 sdlc
+line3 sdlc - 2609 CMN03, EIA-232/V.24, no backend; applies at next IPL
+sim36> set line1 sdlc
+line1 sdlc - 2609 CMN01, EIA-232/V.24, no backend; applies at next IPL
+sim36> set line1 sdlc
+line1 sdlc - 2609 CMN01, EIA-232/V.24, no backend; applies at next IPL
+sim36> show devices
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+communications:
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)
+  line3                  sdlc  2609 CMN03 EIA-232/V.24  backend (none)
+sim36> show config
+configuration editable
+machine:
+  model                  advanced36
+  memory                 8192K [model maximum]
+  task work area         60 sectors
+  IPL type               unattend
+  IPL source             disk
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+communications:
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)
+  line3                  sdlc  2609 CMN03 EIA-232/V.24  backend (none)
+terminal:
+  multiplex              on
+  multiplex listen       127.0.0.1:2390
+  auto-signon            off
+stations:
+  0.0 role=console device-code=11
+  0.1 role=printer device-code=PB output=console
+  0.2 role=display device-code=11
+  0.3 role=display device-code=11
+  0.4 role=display device-code=11
+  0.5 role=display device-code=11
+  0.6 role=display device-code=11
+sim36> save config stdout
+set machine model advanced36
+set machine csp-type advanced36
+set machine task-work-area-sectors 60
+set machine host-model 150
+set machine host-processor-feature 2270
+set machine host-processor-model 440
+set machine ipl-type unattend
+set machine ipl-source disk
+set machine listener-auto-signon off
+set machine signon-use-router on
+set machine signon-statement off
+set machine signon-request off
+set machine signon-router-key 14
+set machine ws-interactive off
+set terminal multiplex listen 127.0.0.1:2390
+set terminal multiplex on
+set disk0 writable
+set diskette0 writable
+set line1 sdlc
+set line3 sdlc
+set station 0.0 role console
+set station 0.0 device-code 11
+set station 0.0 signon-at-ipl off
+set station 0.1 role printer
+set station 0.1 signon-at-ipl off
+set station 0.1 output console
+set station 0.2 role display
+set station 0.2 device-code 11
+set station 0.2 signon-at-ipl off
+set station 0.2 listen 127.0.0.1:2302
+set station 0.3 role display
+set station 0.3 device-code 11
+set station 0.3 signon-at-ipl off
+set station 0.3 listen 127.0.0.1:2303
+set station 0.4 role display
+set station 0.4 device-code 11
+set station 0.4 signon-at-ipl off
+set station 0.4 listen 127.0.0.1:2304
+set station 0.5 role display
+set station 0.5 device-code 11
+set station 0.5 signon-at-ipl off
+set station 0.5 listen 127.0.0.1:2305
+set station 0.6 role display
+set station 0.6 device-code 11
+set station 0.6 signon-at-ipl off
+set station 0.6 listen 127.0.0.1:2306
+sim36> set line3 none
+line3 removed; applies at next IPL
+sim36> set line3 none
+line3 was not defined
+sim36> show devices
+media:
+  disk0                  (none)  writable
+  diskette0              (none)
+  tape0                  (none)
+communications:
+  line1                  sdlc  2609 CMN01 EIA-232/V.24  backend (none)
+sim36> quit
+exit=0

@@ -57,6 +57,8 @@ media:
   disk0                  (none)  writable
   diskette0              (none)
   tape0                  (none)
+communications:
+  (no lines)
 terminal:
   multiplex              on
   multiplex listen       127.0.0.1:2598

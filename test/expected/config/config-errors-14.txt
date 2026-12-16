@@ -1,0 +1,4 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> set line1 bisync
+<test>/config-errors-14.sim:1: line protocol must be 'sdlc' (or 'none' to remove the line)
+exit=2

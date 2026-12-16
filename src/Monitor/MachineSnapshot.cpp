@@ -567,6 +567,12 @@ void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
     w.boolean(c.disketteReadOnly);
     w.boolean(c.tape != nullptr);
     if (c.tape != nullptr) w.boolean(c.tape->readOnly);
+    w.i32(static_cast<int32_t>(c.commLines.size()));
+    for (const auto& l : c.commLines) {
+        w.i32(l.line);
+        w.string(l.protocol);
+        w.string(l.backend);
+    }
     w.i32(static_cast<int32_t>(c.stations.size()));
     for (const auto& s : c.stations) {
         w.i32(s.port);
@@ -609,6 +615,17 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     if (r.boolean()) {
         c.tape = std::make_unique<TapeConfig>();
         c.tape->readOnly = r.boolean();
+    }
+    int lines = boundedInt(r.i32(), 0, configuration::CommLineConfig::kLastLine, "communications line count");
+    for (int i = 0; i < lines; i++) {
+        configuration::CommLineConfig l;
+        l.line = boundedInt(r.i32(), configuration::CommLineConfig::kFirstLine,
+                            configuration::CommLineConfig::kLastLine, "communications line number");
+        l.protocol = r.string();
+        if (!configuration::CommLineConfig::isProtocol(l.protocol)) invalid("unknown communications line protocol");
+        l.backend = r.string();
+        if (c.findCommLine(l.line) != nullptr) invalid("communications line defined twice");
+        c.setCommLine(l);
     }
     int count = boundedInt(r.i32(), 0, 1024, "station count");
     for (int i = 0; i < count; i++) {
