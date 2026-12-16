@@ -1,7 +1,8 @@
 ### Features
 - Communications lines can be attached to a snusnu SNA network concentrator:
-  `set line<n> snusnu <url>` with `snusnu-token env:NAME|file:PATH`,
-  `snusnu-ca-file`, `snusnu-cp` and `snusnu-partner`.  The emulator acts as a
+  `set line<n> snusnu-token env:NAME|file:PATH` (the public concentrator by
+  default, or `set line<n> snusnu <url>` for another), `snusnu-ca-file`,
+  `snusnu-cp` and `snusnu-partner`.  The emulator acts as a
   small snusnu router for the System/36, publishes its CP and LU, and carries
   XIDs, link activation, PIUs and disconnects over circuits to other routers
   and to the concentrator's services.  The guest-side line model is not wired

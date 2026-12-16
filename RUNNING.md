@@ -407,8 +407,9 @@ placeholder.
 
 ## 8. Communications lines over snusnu
 
-`set line1 snusnu <url>` with `set line1 snusnu-token env:NAME` (or
-`file:PATH`) attaches communications line 1 to a snusnu concentrator.  The
+`set line1 snusnu-token env:NAME` (or `file:PATH`) attaches communications
+line 1 to the public snusnu concentrator; `set line1 snusnu <url>` picks
+another.  The
 token is never shown, saved, put in a snapshot or a panic dump.  See
 [docs/snusnu-link.md](docs/snusnu-link.md) for every option, certificate
 handling and how to test a link against a local QA concentrator.

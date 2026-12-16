@@ -4,9 +4,12 @@
 // the emulator: the "guest" here is a script that plays the primary SDLC
 // station and an LU 6.2 partner.
 //
-//   sim36_snusnu_probe --url ws://127.0.0.1:18081/router/v1/ws
-//                      --token env:NAME|file:PATH --cp NETID.CP
-//                      [--partner SNUSNU.PING] [--idle-seconds N]
+//   sim36_snusnu_probe [--url URL] [--token env:NAME|file:PATH]
+//                      --cp NETID.CP|CP [--partner SNUSNU.PING]
+//                      [--idle-seconds N]
+//
+// The URL defaults to the public concentrator.  A bare CP name is placed in
+// the NETID the concentrator assigns, learned from a first connection.
 //
 // Exit status 0 when the whole conversation completes, 1 otherwise.  The
 // script follows the concentrator's own local-service test (the session
@@ -16,10 +19,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "Configuration/EmulatorConfig.h"
 #include "Devices/CommLinkBackend.h"
 #include "Host/SnusnuLink.h"
 #include "Host/SnusnuProtocol.h"
@@ -206,7 +211,7 @@ struct Probe {
 [[noreturn]] void usage()
 {
     std::fprintf(stderr,
-                 "usage: sim36_snusnu_probe --url URL --token env:NAME|file:PATH --cp NETID.CP "
+                 "usage: sim36_snusnu_probe [--url URL] [--token env:NAME|file:PATH] --cp NETID.CP|CP "
                  "[--partner NETID.NAME] [--ca-file PATH] [--idle-seconds N]\n");
     std::exit(2);
 }
@@ -231,38 +236,72 @@ int main(int argc, char** argv)
         else if (a == "--idle-seconds") idleSeconds = std::atoi(value().c_str());
         else usage();
     }
+    if (url.empty()) url = configuration::CommLineConfig::kDefaultSnusnuUrl;
     host::SnaName cpName, partnerName;
-    if (url.empty() || tokenSource.empty() || !host::SnaName::parse(cp, cpName) ||
+    // NETID.CP, or a bare CP name to be placed in the NETID the
+    // concentrator assigns (learned from a first, short connection).
+    const bool bareCp = cp.find('.') == std::string::npos;
+    if ((bareCp ? !host::SnaName::parse("NETID." + cp, cpName) : !host::SnaName::parse(cp, cpName)) ||
         !host::SnaName::parse(partner, partnerName))
         usage();
 
     std::printf("probe: %s\n", host::curlVersionText().c_str());
     std::printf("probe: trust: %s\n", host::describePlatformTrust().c_str());
 
-    host::SnusnuLinkSettings settings;
-    settings.name = "probe";
-    settings.url = url;
-    settings.caFile = caFile;
-    settings.softwareVersion = "probe";
-    settings.protocol.partner = partnerName.qualified();
-    settings.protocol.localCp = cpName.qualified();
-    settings.credential = [tokenSource](std::string& token, std::string& error) {
-        return host::readCredential(tokenSource, token, error);
+    auto makeLink = [&](const std::string& localCp) {
+        host::SnusnuLinkSettings settings;
+        settings.name = "probe";
+        settings.url = url;
+        settings.caFile = caFile;
+        settings.softwareVersion = "probe";
+        settings.protocol.partner = partnerName.qualified();
+        settings.protocol.localCp = localCp;
+        settings.credential = [tokenSource](std::string& token, std::string& error) {
+            if (tokenSource.empty()) {
+                token.clear();
+                return true;
+            }
+            return host::readCredential(tokenSource, token, error);
+        };
+        auto link = std::make_unique<host::SnusnuLink>(settings);
+        link->setLogSink([](const std::string& line) { std::printf("link: %s\n", line.c_str()); });
+        link->enable();
+        return link;
     };
-    host::SnusnuLink link(settings);
-    link.setLogSink([](const std::string& line) { std::printf("link: %s\n", line.c_str()); });
-    link.enable();
+    // The link retries by itself until the concentrator is listening.
+    auto welcome = [](host::SnusnuLink& link) {
+        CommLinkEvent ev;
+        for (const auto until = Clock::now() + std::chrono::seconds(30); Clock::now() < until;) {
+            if (!link.pollEvent(ev)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+            if (ev.kind == CommLinkEventKind::LineReady) return true;
+            if (ev.kind == CommLinkEventKind::PermanentError) {
+                std::printf("probe: permanent error: %s\n", ev.detail.c_str());
+                return false;
+            }
+        }
+        return false;
+    };
+
+    if (bareCp) {
+        std::unique_ptr<host::SnusnuLink> first = makeLink("");
+        if (!welcome(*first)) return std::printf("probe: no welcome\n"), 1;
+        const std::string identity = first->identity();
+        const std::size_t at = identity.find(" NETID ");
+        first->terminate();
+        if (at == std::string::npos) return std::printf("probe: no NETID in the welcome\n"), 1;
+        const std::string netid = identity.substr(at + 7, identity.find(' ', at + 7) - (at + 7));
+        if (!host::SnaName::parse(netid + "." + cp, cpName)) return std::printf("probe: bad NETID %s\n", netid.c_str()), 1;
+        std::printf("probe: the concentrator assigns NETID %s; using CP %s\n", netid.c_str(),
+                    cpName.qualified().c_str());
+    }
+    std::unique_ptr<host::SnusnuLink> owned = makeLink(cpName.qualified());
+    host::SnusnuLink& link = *owned;
     Probe probe{link};
     CommLinkEvent e;
-
-    // The link retries by itself until the concentrator is listening.
-    bool welcomed = false;
-    for (const auto until = Clock::now() + std::chrono::seconds(30); !welcomed && Clock::now() < until;) {
-        if (!probe.next(e, std::chrono::seconds(1))) continue;
-        welcomed = e.kind == CommLinkEventKind::LineReady;
-        if (e.kind == CommLinkEventKind::PermanentError) break;
-    }
-    if (!probe.check(welcomed, "welcome received; line ready")) return 1;
+    if (!probe.check(welcome(link), "welcome received; line ready")) return 1;
     std::printf("probe: %s\n", link.identity().c_str());
 
     if (idleSeconds > 0) {

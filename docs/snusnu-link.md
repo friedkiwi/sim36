@@ -16,17 +16,20 @@ see "Testing a link" below.
 
 ## Configuring a line
 
-Each line, `line1` to `line8`, is configured with `set` before IPL:
+Each line, `line1` to `line8`, is configured with `set` before IPL.  The
+concentrator URL is optional: without one the line uses the public snusnu
+concentrator, `wss://snusnu.crusty.computer/router/v1/ws`, as snusnu's own
+router does.
 
 ```
-set line1 snusnu wss://snusnu.example.org/router/v1/ws
 set line1 snusnu-token env:SNUSNU_TOKEN
 set line1 snusnu-partner NETID.PARTNER
 ```
 
 | Command | Meaning |
 | --- | --- |
-| `set line<n> snusnu <url>` | The concentrator's router endpoint.  `wss://` is required; plain `ws://` is accepted only for a concentrator on this machine (`localhost`, `127.x.x.x`, `[::1]`). |
+| `set line<n> snusnu on` | Attaches the line to the public concentrator (any other `snusnu-*` setting does too). |
+| `set line<n> snusnu <url>` | Uses another concentrator.  `wss://` is required; plain `ws://` is accepted only for `localhost` or a loopback address (`127.0.0.1` to `127.255.255.255`, `[::1]`).  The URL may not carry a user name, password, query or fragment: the token goes only in the `Authorization` header. |
 | `set line<n> snusnu off` | Removes the line's snusnu attachment. |
 | `set line<n> snusnu-token env:NAME` | Reads the router token from environment variable `NAME` when the line is enabled. |
 | `set line<n> snusnu-token file:PATH` | Reads it from the first line of `PATH` (relative paths resolve like other file arguments). |
@@ -41,8 +44,10 @@ set line1 snusnu-partner NETID.PARTNER
 
 ### The router token
 
-The token is the router credential from the concentrator's router page.  It
-grants the router's NETID on the network, so SIM/36 never shows or stores it:
+The token is the router credential from the concentrator's router page.
+The public concentrator requires one; a line with its own URL and no token
+connects without an `Authorization` header.  The token grants the router's
+NETID on the network, so SIM/36 never shows or stores it:
 
 - `show config` prints only where it comes from (`env:SNUSNU_TOKEN`,
   `file:/path`, or "entered, not shown");
@@ -108,9 +113,12 @@ activates the link and runs one APING conversation with the
 concentrator's `SNUSNU.PING` service:
 
 ```
-sim36_snusnu_probe --url wss://snusnu.example.org/router/v1/ws \
-    --token file:$HOME/.config/snusnu/token --cp MYNET.S36
+sim36_snusnu_probe --token file:$HOME/.config/snusnu/token --cp S36
 ```
+
+Without `--url` it uses the public concentrator.  A `--cp` without a NETID
+is placed in the NETID the concentrator assigns to the token, learned from
+a first short connection.
 
 `test/snusnu-qa.sh` (ctest `snusnu_qa`) builds the snusnu QA concentrator
 from a snusnu checkout (`SNUSNU_DIR`, default `../snusnu`), runs it on
