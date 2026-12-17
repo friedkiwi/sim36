@@ -8,7 +8,7 @@
 
 ### Changes
 
-- `trace comm` decodes an MLCA request (`MLCA 80C0 (control) line 1 (+18=16) protocol +07=02 station +0C=01 ...`) and its completion; `comm-data` adds each frame. Snapshots are version 44 and older ones do not load.
+- `trace comm` decodes an MLCA request (`MLCA 80C0 (control) line 1 (+18=16) protocol +07=02 station +0C=01 ...`) and its completion; `comm-data` adds each frame. Snapshots are version 38 and older ones do not load.
 
 ### Testing
 

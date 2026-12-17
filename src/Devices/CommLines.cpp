@@ -1123,7 +1123,7 @@ std::vector<int> CommLines::capture() const
             for (uint8_t b : in.data) v.push_back(b);
         }
     }
-    // The MLCA form's state follows (snapshot version 44).
+    // The MLCA form's state follows (snapshot version 38).
     mlcaCapture(v);
     return v;
 }
