@@ -329,7 +329,10 @@ int main(int argc, char** argv)
     const char* const states[] = {"prenegotiation", "proceeding", "proceeding"};
     for (int round = 0; round < 3; ++round) {
         if (round > 0) link.sendXid(xid3(cpName.qualified(), round == 2), false, true);
-        if (!probe.expect(CommLinkEventKind::XidReceived, e)) return probe.check(false, "XID response"), 1;
+        if (!probe.expect(CommLinkEventKind::XidReceived, e)) {
+            probe.check(false, "XID response");
+            return 1;
+        }
         const host::Xid3Identity id = host::parseXid3(e.data);
         const uint8_t state = e.data.size() > 9 ? e.data[9] & 0x0C : 0xFF;
         probe.check(e.response && id.format3 && id.cp.qualified() == "SNUSNU.SVC" &&
