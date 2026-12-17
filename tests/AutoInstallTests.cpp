@@ -76,7 +76,7 @@ void writeZip(const fs::path& p, const std::map<std::string, std::vector<uint8_t
         info.version_madeby = MZ_VERSION_MADEBY;
         static const uint8_t kEmpty = 0;
         const uint8_t* data = e.second.empty() ? &kEmpty : e.second.data();
-        REQUIRE(mz_zip_writer_add_buffer(w, const_cast<uint8_t*>(data), static_cast<int32_t>(e.second.size()), &info) ==
+        REQUIRE(mz_zip_writer_add_buffer(w, data, static_cast<int32_t>(e.second.size()), &info) ==
                 MZ_OK);
     }
     REQUIRE(mz_zip_writer_close(w) == MZ_OK);
