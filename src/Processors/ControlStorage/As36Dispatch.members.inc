@@ -168,6 +168,11 @@
     std::vector<WsScanEntry> wsScanQueue(int queue, int linkOffset);
     void wsEntryScanSurvey(const std::string& call, const std::function<void(const std::string&)>& sink);
     static void wsScanPrint(const std::function<void(const std::string&)>& sink, const WsScanEntry& r);
+    // Action 2D's consumer past the scan-all arm: wsexit -> wsdcbchk walks
+    // QH50 and issues each display's staged message-waiting command.
+    void wsDeviceStatusCheck(const std::string& call);
+    // wspostts (c18c8fe0): release the wsquelck lock and general-post 2000.
+    void wsPostTaskStatus(const std::string& call);
 
     // ---- SVC 20 and 21: resource allocation ----------------------------------
     static constexpr uint8_t kRenqCriticalSystemResource = 0x20;

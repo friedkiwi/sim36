@@ -10,7 +10,9 @@
 #   - no mask stops the machine at the SVC any more (the old model refused
 #     0x01/0x17/0x19/0x1B/0x6B/default with "SVC not serviced");
 #   - the modelled arms (0x79 guest bit, 0x11/0x65 dispatcher, 0x2D wsdvcsr
-#     survey) trace exactly what they traced before;
+#     survey) trace exactly what they traced before, and 0x2D's consumer
+#     (wsexit -> wsdcbchk -> wspostts) runs: with no staged message-waiting
+#     command it only releases the 08B2 lock and posts 2000;
 #   - 0x29 is dispatched as 0x2D and labelled an EMULATOR DECISION;
 #   - the unmodelled arms are recorded as UNDISCHARGED with the issuing IAR;
 #   - the machine stops only at nudspchA's no-task exit, and THAT stop lists
@@ -65,6 +67,8 @@ check "11  posts nudspchA                        " 'SVC 0B: mask 11 posts nudspc
 check "65  posts nudspchA                        " 'SVC 0B: mask 65 posts nudspchA (task dispatcher); the post-SVC DispatchIfRequested honours it'
 check "2D  wsdvcsr survey                        " 'SVC 0B: mask 2D schedules NuActiveCtl::wsdvcsr via nuset/NuSetAction (c18ab474)'
 check "2D  ...survey runs                        " 'SVC 0B mask 2D: wsentry scan survey'
+check "2D  wsdcbchk finds nothing staged          " 'SVC 0B mask 2D: wsexit -> wsdcbchk finds no display unit block on QH50 with a staged message-waiting command'
+check "2D  wspostts posts 2000                    " 'SVC 0B mask 2D wsdcbchk -> wsifcp -> wspostts: guest 08B2'
 
 # --- nuset: the queue, then the drain ----------------------------------------
 check "11  nuset queues a NuSetAction            " 'SVC 0B: mask 11 -> nuset sets NuEmul+1436 bit and queues NuSetAction(11) via newWork'

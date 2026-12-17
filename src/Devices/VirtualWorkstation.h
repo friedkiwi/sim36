@@ -125,6 +125,11 @@ public:
     bool outputDataWithInvite(const uint8_t* dataStream, int offset, int length);
     bool invite();
     bool cancelInvite();
+    // NuActiveWs+0x330, the message-waiting indicator: it belongs to the
+    // active station, so it survives a client leaving and is shown again to
+    // the next one.  The host end holds it.
+    bool messageWaiting() const;
+    bool setMessageWaiting(bool on);
     bool tryTakeInput(std::vector<uint8_t>& stream);
     bool tryTakeInputFields(uint8_t command, std::vector<uint8_t>& stream);
     bool tryTakeInputStatus(uint16_t& cursor, uint8_t& aid);

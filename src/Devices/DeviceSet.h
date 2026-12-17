@@ -235,6 +235,15 @@ public:
     // which is what makes SSP treat the returning terminal as a newly
     // powered-on station.  False when the unit was not active.
     bool deactivateUnit(int unitAddress);
+    // wsdcbchk's findWs (V4R4 SLIC c18c9020): whether the unit has an active
+    // display object, NuActiveWs.  A printer, an unconfigured unit and a
+    // display switched off since its bind have none.
+    bool hasActiveDisplay(int unitAddress) const;
+    // The controller's own message-waiting command, staged in the unit block
+    // and issued by wsissu05 without a guest IOB: wscmd 33 (c18becd8) or 43
+    // (c18bed10), action 10 or 11, NuDsp5250::setOnMsgWaiting /
+    // setOffMsgWaiting.  False when the unit has no active display.
+    bool setMessageWaiting(int unitAddress, bool on);
     // Consume the first native initial-activation status the response scan
     // can see.
     bool tryTakeAction0Activation(int& unitAddress);

@@ -824,6 +824,24 @@ void scriptPrograms(FakeConsole& c, ReleaseDefinition& d)
 
 }  // namespace
 
+TEST_CASE("release definitions: the shutdown reads SYS-5677 in console mode")
+{
+    // Sys Req, STOP SYSTEM, then SYS-5677 from the console's message log.
+    for (const ReleaseDefinition& d : releases()) {
+        CAPTURE(d.id);
+        REQUIRE(d.shutdown.size() == 7);
+        CHECK(d.shutdown[0].kind == StepKind::Send);
+        CHECK(d.shutdown[0].text == "SysReq");
+        CHECK(d.shutdown[1].kind == StepKind::TypeAtCursor);
+        CHECK(d.shutdown[1].text == "STOP SYSTEM");
+        CHECK(d.shutdown[3].kind == StepKind::WaitScreen);
+        CHECK(d.shutdown[3].text == "CONSOLE");
+        CHECK(d.shutdown[5].kind == StepKind::WaitScreen);
+        CHECK(d.shutdown[5].text == "5677");
+        CHECK(d.shutdown[6].kind == StepKind::PowerOff);
+    }
+}
+
 TEST_CASE("step engine: licensed programs are marked, their diskettes inserted, and the machine powered off")
 {
     FakeConsole c;

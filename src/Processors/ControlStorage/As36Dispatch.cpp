@@ -1561,14 +1561,18 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
                        "nuerio/nuerr/nuab. EMULATOR DECISION beyond SLIC: dispatched as 2D");
             [[fallthrough]];
         case 0x2D:
-            // The work-station device-status scan: a latch and a descriptor
-            // in the controller, whose consumer is not implemented.  No guest
-            // state is fabricated; the survey below is read-only.
+            // The work-station device-status scan.  wsdvcsr hands the
+            // controller a return WSCF whose unit is FF, so wsentry runs its
+            // scan-all arm (survey below: in this model the guest's SVC 42/43
+            // requests are serviced when issued, so QH51/QH2 hold nothing to
+            // start), and its exit, wsdcbchk, issues the message-waiting
+            // commands SSP stages in display unit blocks.
             trace_.csp("SVC 0B: mask 2D schedules NuActiveCtl::wsdvcsr via nuset/NuSetAction (c18ab474); SVC returns "
                        "asynchronously. Native wsdvcsr ensures the NuActiveCtl+0xB8 return-WSCF object and stores a "
-                       "32-byte scan descriptor at NuActiveCtl+0x158; its wsentry consumer/callback is not implemented. No "
-                       "guest ACE or session is fabricated");
+                       "32-byte scan descriptor at NuActiveCtl+0x158; wsentry consumes it (scan-all arm, then wsexit -> "
+                       "wsdcbchk)");
             wsEntryScanSurvey("SVC 0B mask 2D", [this](const std::string& m) { trace_.csp("{}", m); });
+            wsDeviceStatusCheck("SVC 0B mask 2D");
             c.discharged++;
             return;
 
@@ -1604,7 +1608,7 @@ std::string As36ControlStorageProcessor::actionSchedulerDisposition(uint8_t mask
     switch (mask) {
         case 0x79: return "guest bit, no drain arm";
         case 0x11: case 0x65: return "modelled: post-SVC DispatchIfRequested";
-        case 0x2D: return "modelled: wsdvcsr survey, no guest state";
+        case 0x2D: return "modelled: wsentry scan, wsdcbchk message-waiting commands";
         case kR3WorkStationDeviceStatusMask: return "EMULATOR DECISION: dispatched as 2D (SLIC would ABEND)";
         default: return "unmodelled host routine: recorded, not run";
     }
@@ -1798,6 +1802,102 @@ void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
     sink(fmt::format("  reference - wsfstdub70's QH{} walk (the arm a non-FF request WSCF unit would take):",
                      GuestLowStorage::kSharedUnitBlockQueue));
     for (const WsScanEntry& r : wsScanQueue(GuestLowStorage::kSharedUnitBlockQueue, 0x4B)) wsScanPrint(sink, r);
+}
+
+// wsexit (V4R4 SLIC c18c8ed0) after the scan-all arm: the request WSCF
+// unit is FF, so wsdcbchk (c18c9020) walks QH50 for a display whose unit
+// block stages a message-waiting command:
+//   (unit & 88) == the controller's (0 locally), +0A & F0 != E0, NuActiveWs
+//   exists, +0A & C0 == C0, +27 & E0 != E0 (a display), +07 & 08 set,
+//   +2A & 80 clear, +7C & C0 set and +06 & 80 clear.
+// wsissu05 (c18c6040) issues it: +3A halfword += 1, +7C |= 20, command 43
+// when +7C & 40 else 33; wsissu35 -> wsexit -> wsifcp sends it (wscmd ->
+// NuDsp5250::setOn/OffMsgWaiting) and wspostts releases the lock and posts
+// 2000.  The device's response re-enters wsentry for that unit: wscmpchk ->
+// wsrspnse (c18c8450) sees +7C & 20 and clears +7C to & 1F, wsrestrt
+// rescans, wsissu90 -> wsexit -> wsdcbchk looks for the next one, and the
+// last pass ends in wsifcp + wspostts again.
+void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
+{
+    uint8_t lock = m_.readByte(kWsControllerLockByte);
+    if ((lock & kWsControllerLockBit) != 0) {
+        trace_.csp("{}: wsquelck finds guest {:04X} = {:02X} (bit 02 held) - wsentry sets NuActiveCtl+0x138 = 1 and waits "
+                   "for action 17/19; no message-waiting command is issued",
+                   call, kWsControllerLockByte, lock);
+        return;
+    }
+    m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock | kWsControllerLockBit));
+
+    std::set<int> issued;
+    for (int pass = 0; pass < 256; pass++) {
+        int tub = 0;
+        int head = GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue);
+        int at = wsSurveyReadable(head, 3) ? m_.readAddr24(head) : 0;
+        std::set<int> seen;
+        while (at != 0 && seen.insert(at).second && wsSurveyReadable(at, 0x90)) {
+            const uint8_t unit = m_.readByte(at + devices::WorkStationIob::kOffUnitAddress);
+            const uint8_t cls = m_.readByte(at + devices::WorkStationIob::kOffClass);
+            const uint8_t at06 = m_.readByte(at + 0x06), at07 = m_.readByte(at + 0x07), at27 = m_.readByte(at + 0x27),
+                          at2A = m_.readByte(at + 0x2A), at7C = m_.readByte(at + 0x7C);
+            if ((unit & 0x88) == 0 && (cls & 0xF0) != 0xE0 && devices_.hasActiveDisplay(unit) && (cls & 0xC0) == 0xC0 &&
+                (at27 & 0xE0) != 0xE0 && (at07 & 0x08) != 0 && (at2A & 0x80) == 0 && (at7C & 0xC0) != 0 &&
+                (at06 & 0x80) == 0 && issued.count(at) == 0) {
+                tub = at;
+                break;
+            }
+            at = m_.readAddr24(at + 0x4B);
+        }
+        if (tub == 0) break;
+        issued.insert(tub);
+
+        const int unit = m_.readByte(tub + devices::WorkStationIob::kOffUnitAddress);
+        const uint8_t at7C = m_.readByte(tub + 0x7C);
+        if ((m_.readByte(tub + 0x07) & 0x01) != 0) {
+            trace_.csp("{}: wsdcbchk selects TU {:06X} unit {:02X} +7C {:02X}, but +07 & 01 is set: wsissu05 c18c6064 calls "
+                       "NuEmul::nuerr(114), which is not modelled; the command stays staged",
+                       call, tub, unit, at7C);
+            break;
+        }
+        const bool on = (at7C & 0x40) == 0;
+        const uint16_t count = m_.readHalf(tub + 0x3A);
+        m_.writeHalf(tub + 0x3A, static_cast<uint16_t>(count + 1));
+        m_.writeByte(tub + 0x7C, static_cast<uint8_t>(at7C | 0x20));
+        trace_.csp("{}: wsdcbchk selects TU {:06X} unit {:02X} (+7C {:02X}); wsissu05 issues command {:02X} ({}): +3A "
+                   "{:04X}->{:04X}, +7C {:02X}->{:02X}",
+                   call, tub, unit, at7C, on ? 0x33 : 0x43, on ? "set message waiting on" : "set message waiting off", count,
+                   static_cast<uint16_t>(count + 1), at7C, at7C | 0x20);
+        devices_.setMessageWaiting(unit, on);
+        wsPostTaskStatus(call + " wsissu35 -> wsexit -> wsifcp");
+
+        // The device's response re-enters wsentry for this unit.
+        lock = m_.readByte(kWsControllerLockByte);
+        m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock | kWsControllerLockBit));
+        const uint8_t staged = m_.readByte(tub + 0x7C);
+        m_.writeByte(tub + 0x7C, static_cast<uint8_t>(staged & 0x1F));
+        trace_.csp("{}: the response for unit {:02X} re-enters wsentry; wscmpchk -> wsrspnse clears TU {:06X}+7C {:02X}->{:02X}; "
+                   "wsrestrt -> wsissu90 -> wsexit -> wsdcbchk",
+                   call, unit, tub, staged, staged & 0x1F);
+    }
+    if (issued.empty())
+        trace_.csp("{}: wsexit -> wsdcbchk finds no display unit block on QH{} with a staged message-waiting command", call,
+                   GuestLowStorage::kSharedUnitBlockQueue);
+    wsPostTaskStatus(call + " wsdcbchk -> wsifcp");
+}
+
+void As36ControlStorageProcessor::wsPostTaskStatus(const std::string& call)
+{
+    const uint8_t lock = m_.readByte(kWsControllerLockByte);
+    m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock & ~kWsControllerLockBit));
+    trace_.csp("{} -> wspostts: guest {:04X} {:02X}->{:02X}, general post 2000 (nugpstcs 20,00)", call, kWsControllerLockByte,
+               lock, lock & ~kWsControllerLockBit);
+    SvcRequest post;
+    post.taskBlock = currentTaskBlock_;
+    post.requestBlock = currentRequestBlock_;
+    post.r = 0x01;
+    post.q = 0x00;
+    post.inline1 = 0x20;
+    post.inline2 = 0x00;
+    generalPost(post);
 }
 
 void As36ControlStorageProcessor::wsScanPrint(const std::function<void(const std::string&)>& sink, const WsScanEntry& r)

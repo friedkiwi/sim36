@@ -371,6 +371,27 @@ bool DeviceSet::deactivateUnit(int unitAddress)
     return true;
 }
 
+bool DeviceSet::hasActiveDisplay(int unitAddress) const
+{
+    const WorkStationSlot* slot = workStations_.find(unitAddress & 0xFF);
+    return slot != nullptr && !slot->isPrinter && slot->nativeActive() && !slot->displayDetached;
+}
+
+bool DeviceSet::setMessageWaiting(int unitAddress, bool on)
+{
+    int unit = unitAddress & 0xFF;
+    if (!hasActiveDisplay(unit)) {
+        trace_.ws("  unit {:02X}: no active display - message-waiting command {:02X} not issued", unit, on ? 0x33 : 0x43);
+        return false;
+    }
+    WorkStationSlot* slot = workStations_.find(unit);
+    bool sent = slot->backend()->setMessageWaiting(on);
+    trace_.ws("  command {:02X} -> wscmd {} -> action code {} -> {} on {}: indicator {}{}", on ? 0x33 : 0x43,
+              on ? "c18becd8" : "c18bed10", on ? 10 : 11, on ? "SetOnMsgWaiting" : "SetOffMsgWaiting", slot->backendName(),
+              on ? "ON" : "OFF", sent ? "" : " (no client to show it now; a client that attaches is told)");
+    return true;
+}
+
 bool DeviceSet::tryTakeAction0Activation(int& unitAddress)
 {
     unitAddress = 0;

@@ -50,7 +50,7 @@ struct VolumeSource {
 enum class StepKind {
     WaitScreen,      // wait until W1 shows `text` (visible text), steady
     WaitStopped,     // wait until the guest stops the machine by itself
-    Send,            // press `text` (Enter, PF1..PF24, Clear, Help, RollUp, RollDown)
+    Send,            // press `text` (Enter, PF1..PF24, Clear, Help, RollUp, RollDown, SysReq, Attn)
     Answer,          // type `value` into the first input field after the label `text`
     TypeAtCursor,    // type `text` into the input field under the cursor
     InsertVolume,    // insert the volume whose key is `text`

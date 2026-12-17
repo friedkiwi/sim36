@@ -199,6 +199,66 @@ TEST_CASE("station backend: the console's Save Screen response is ESC 12 and the
     }
 }
 
+TEST_CASE("station backend: the console's message-waiting indicator is terminal state, logged once per change")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace);
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x03, 0xC1, 0xC2};
+    REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
+    const std::vector<uint8_t> screen = terminal.console()->copyScreenBytes();
+    terminal.console()->clearLog();
+
+    CHECK_FALSE(station.messageWaiting());
+    CHECK(station.setMessageWaiting(true));
+    CHECK(station.messageWaiting());
+    CHECK(terminal.console()->messageWaiting());
+    CHECK(station.setMessageWaiting(true));
+    // Neither the screen nor the keyboard changes.
+    CHECK(terminal.console()->copyScreenBytes() == screen);
+    CHECK_FALSE(terminal.inputEnabled());
+    REQUIRE(terminal.console()->logCount() == 1);
+    CHECK(terminal.console()->log()[0] == "MESSAGE WAITING ON");
+    const auto history = terminal.captureDiagnosticHistory();
+    REQUIRE_FALSE(history.empty());
+    CHECK(history.back().opcode == WorkstationOpcode::TurnOnMessageLight);
+    CHECK(history.back().data.empty());
+
+    CHECK(station.setMessageWaiting(false));
+    CHECK_FALSE(terminal.console()->messageWaiting());
+    REQUIRE(terminal.console()->logCount() == 2);
+    CHECK(terminal.console()->log()[1] == "MESSAGE WAITING OFF");
+
+    // A new machine starts with the indicator off.
+    CHECK(station.setMessageWaiting(true));
+    terminal.resetForMachine();
+    CHECK_FALSE(terminal.messageWaiting());
+    CHECK_FALSE(terminal.console()->messageWaiting());
+}
+
+TEST_CASE("station backend: the console's Sys Req and Attn keys arrive as the client's out-of-band requests")
+{
+    monitor::Tracer trace;
+    WorkstationBackend console("127.0.0.1", 0, "console", &trace, [] {});
+    console.attachConsole();
+    {
+        WorkstationRecordFlags flags = WorkstationRecordFlags::None;
+        CHECK_FALSE(console.tryTakeUnsolicitedRequest(flags));
+        CHECK(console.injectConsoleControl(WorkstationRecordFlags::SystemRequest));
+        REQUIRE(console.tryTakeUnsolicitedRequest(flags));
+        CHECK(flags == WorkstationRecordFlags::SystemRequest);
+        CHECK(console.injectConsoleControl(WorkstationRecordFlags::Attention));
+        REQUIRE(console.tryTakeUnsolicitedRequest(flags));
+        CHECK(flags == WorkstationRecordFlags::Attention);
+    }
+    // Only those two keys, and only on the console.
+    CHECK_FALSE(console.injectConsoleControl(WorkstationRecordFlags::TestRequest));
+    WorkstationBackend display("127.0.0.1", 0, "display", &trace, [] {});
+    CHECK_FALSE(display.injectConsoleControl(WorkstationRecordFlags::SystemRequest));
+}
+
 #ifndef _WIN32
 
 namespace {
@@ -600,6 +660,46 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
     }
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+TEST_CASE("station backend: the message-waiting indicator is RFC 1205 opcode 0B/0C, and a later client is told")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    Pair p;
+    auto session = readySession(p, trace);
+    REQUIRE(terminal.adoptSession(session));
+    Records r;
+    r.feed(p, 200);
+    r.records.clear();
+
+    // IdeTel5250WsDevDriver::setMessageWaitingIndicator's record: a bare
+    // ten-byte header, opcode 0B on and 0C off.
+    REQUIRE(terminal.setMessageWaiting(true));
+    REQUIRE(terminal.setMessageWaiting(false));
+    r.feed(p);
+    REQUIRE(r.records.size() == 2);
+    CHECK(r.records[0] == std::vector<uint8_t>{0x00, 0x0A, 0x12, 0xA0, 0x00, 0x00, 0x04, 0x00, 0x00, 0x0B});
+    CHECK(r.records[1] == std::vector<uint8_t>{0x00, 0x0A, 0x12, 0xA0, 0x00, 0x00, 0x04, 0x00, 0x00, 0x0C});
+    session->dispose();
+    session->waitForReader();
+
+    // On the console a client attaching while it is lit gets the image, then
+    // the indicator.
+    WorkstationBackend console("127.0.0.1", 0, "console", &trace, [] {});
+    console.attachConsole();
+    REQUIRE(console.setMessageWaiting(true));
+    Pair q;
+    auto second = readySession(q, trace);
+    Records c;
+    c.feed(q, 100);
+    c.records.clear();
+    REQUIRE(console.adoptSession(second));
+    c.feed(q);
+    REQUIRE(c.records.size() == 2);
+    CHECK(c.records[1] == std::vector<uint8_t>{0x00, 0x0A, 0x12, 0xA0, 0x00, 0x00, 0x04, 0x00, 0x00, 0x0B});
+    second->dispose();
+    second->waitForReader();
 }
 
 #endif

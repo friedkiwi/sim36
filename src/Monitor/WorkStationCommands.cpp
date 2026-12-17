@@ -550,6 +550,15 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         if (console.logCount() == 0) fmt::print("console: nothing written yet\n");
         else
             for (const std::string& line : console.log()) fmt::print("console: {}\n", line);
+        if (console.messageWaiting()) fmt::print("console: message waiting indicator is ON\n");
+    } else if (sub == "sysreq" || sub == "attn") {
+        // The keys a TN5250 client sends as an out-of-band record (RFC 1205
+        // SRQ / ATN flag), delivered the same way: the guest sees function
+        // F0 (System Request) or F2 (Attention) at the next boundary.
+        const bool systemRequest = sub == "sysreq";
+        backend->injectConsoleControl(systemRequest ? host::WorkstationRecordFlags::SystemRequest
+                                                    : host::WorkstationRecordFlags::Attention);
+        fmt::print("console: pressed {}\n", systemRequest ? "Sys Req" : "Attn");
     } else if (sub == "clear") {
         console.clearLog();
         fmt::print("console: log cleared\n");
@@ -595,7 +604,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             at += g.length;
         }
     } else {
-        fmt::print("console [show|clear|fields|put <row> <col> <text>|send <key>]\n");
+        fmt::print("console [show|clear|fields|put <row> <col> <text>|send <key>|sysreq|attn]\n");
     }
 }
 

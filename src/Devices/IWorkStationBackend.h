@@ -33,6 +33,11 @@ public:
 
     virtual void setInputEnabled(bool enabled) = 0;
 
+    // The display's message-waiting indicator: work station commands 33
+    // (on) and 43 (off), action codes 10 and 11.
+    virtual bool messageWaiting() const = 0;
+    virtual bool setMessageWaiting(bool on) = 0;
+
     virtual bool tryTakeInputStatus(uint16_t& cursor, uint8_t& aid) = 0;
     virtual bool tryCompleteInviteResponse() = 0;
     virtual bool inviteResponsePending() const = 0;
@@ -86,6 +91,8 @@ public:
     bool restoreScreen(const uint8_t* data, int offset, int length) override;
     bool resumeSavedReadMode(uint8_t mode) override;
     void setInputEnabled(bool enabled) override;
+    bool messageWaiting() const override;
+    bool setMessageWaiting(bool on) override;
     bool tryTakeInputStatus(uint16_t& cursor, uint8_t& aid) override;
     bool tryCompleteInviteResponse() override;
     bool inviteResponsePending() const override;

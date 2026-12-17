@@ -95,6 +95,13 @@ public:
     std::vector<ConsoleField>& fields() { return fields_; }
     const std::vector<ConsoleField>& fields() const { return fields_; }
 
+    // The message-waiting indicator in the operator information area.  It is
+    // terminal state, not screen content: no data stream paints it, the
+    // controller turns it on and off (work station commands 33 and 43), and
+    // a change is logged as one operation line.
+    bool messageWaiting() const { return messageWaiting_; }
+    void setMessageWaiting(bool on);
+
     // A non-mutating copy for crash diagnostics.
     std::vector<uint8_t> copyScreenBytes() const { return screen_; }
     // Render the retained 24x80 image without interpreting any additional
@@ -182,6 +189,7 @@ private:
     std::vector<std::string> log_;
     int limit_;
     bool writeLog_;
+    bool messageWaiting_ = false;
 };
 
 }  // namespace sim36::host
