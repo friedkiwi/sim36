@@ -425,9 +425,6 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     // privileged.
     m_.writeByte(rb + RequestBlock::kOffPrivilege, static_cast<uint8_t>(m_.readByte(rb + RequestBlock::kOffPrivilege) & ~0x81));
 
-    // The PSR is not transferred: the new request block is zero-filled and
-    // the callee starts with the field at zero.
-
     int target = resolveEntryPoint(moduleAt, entryPoint);
 
     // The entry point table is not always consulted: a zero entry point
@@ -459,6 +456,25 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
                "and callee address the same storage the same way, which is every reached transfer)",
                call, m_.msp.pactXr1, m_.msp.xr1, m_.msp.pactXr2, m_.msp.xr2, m_.msp.wr[4], m_.msp.wr[5], m_.msp.wr[6],
                m_.msp.wr[7]);
+
+    // On a call in the caller's own task the callee also inherits the ARR
+    // and the PSR.  nuprbbld does not build the new block from zeros: it
+    // COPIES the caller's request block into it (c18a6224..c18a626c: r3 the
+    // new block, r4 the current block NuEmul+0x3A0 that c18a6108 passes in,
+    // r5 the new length x 16, then BLA 0xff040f80, the memcpy transfer
+    // vector) and only then writes the fields a new frame owns.  Neither
+    // nuprbbld nor nup2000 writes rb+23 or rb+30, so the callee starts with
+    // the caller's PSR and ARR - the ARR still holding the address after the
+    // caller's last branch.  R3 SSP relies on it: #IANZ, entered by SVC 10
+    // from #IAN4+22BB, saves the ARR on its stack and branches back to it
+    // (#IANZ+0028..+0046).
+    if (!asynchronous) {
+        m_.writeByte(rb + RequestBlock::kOffPsr, m_.msp.psr());
+        m_.writeHalf(rb + RequestBlock::kOffArr, m_.msp.arr);
+        trace_.csp("{}: the callee inherits ARR {:04X} and PSR {:02X} (nuprbbld copies the caller's request block, "
+                   "c18a626c)",
+                   call, m_.msp.arr, m_.msp.psr());
+    }
 
     // Relink the task and make both blocks current.  The relink has to come
     // BEFORE the register build, which reaches the new request block through
