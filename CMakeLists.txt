@@ -356,6 +356,14 @@ if(Python3_Interpreter_FOUND)
         TIMEOUT 1800
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
+    # ENABLE on a 5360 (the MLCA form of SVC 44): needs SIM36_MLCA_VOLUME, an
+    # R5 or R5.1 volume with communications and an APPC subsystem configured.
+    sim36_add_test(NAME mlca_enable BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/mlca-enable.sh)
+    set_tests_properties(mlca_enable PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 600
+        LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
     # docs/microcode.md end to end: R3, R4 and SSP 5.1 generated with the
     # functional microcode.  Needs SIM36_RELEASE_MEDIA, the directory holding
     # the bitsavers release files.
