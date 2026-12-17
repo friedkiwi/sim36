@@ -249,6 +249,7 @@ add_executable(sim36_tests
     tests/DecodeTests.cpp
     tests/DeviceSetTests.cpp
     tests/DisketteCompressionTests.cpp
+    tests/DisketteDeletedLabelTests.cpp
     tests/DisketteFormatTests.cpp
     tests/EbcdicTests.cpp
     tests/BlankMediaTests.cpp

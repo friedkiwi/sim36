@@ -74,10 +74,15 @@ struct Step {
 // A key the engine presses whenever W1 shows `when`, whatever step is
 // running (e.g. Enter on a date warning).
 struct Responder {
-    Responder(std::string w, std::string k, std::string t = "") : when(std::move(w)), key(std::move(k)), type(std::move(t)) {}
+    Responder(std::string w, std::string k, std::string t = "", bool latest = false)
+        : when(std::move(w)), key(std::move(k)), type(std::move(t)), onlyLatest(latest) {}
     std::string when;
     std::string key;
     std::string type;   // typed into the field under the cursor first ("1" = retry); empty for none
+    // A question a procedure writes into the rolling Input-Output display:
+    // answered only while it is the last line written, because the answered
+    // line stays on the screen as later output rolls it up.
+    bool onlyLatest = false;
 };
 
 // A licensed program, optional part of SSP or SSP feature that the

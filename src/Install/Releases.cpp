@@ -234,10 +234,14 @@ void addMessages(ReleaseDefinition& d, std::initializer_list<const char*> messag
 using Answers = std::vector<std::pair<std::string, std::string>>;
 
 void installPrograms(ReleaseDefinition& d, const std::string& user, const std::string& orWaitingAt = "",
-                     const Answers& description = {})
+                     const Answers& description = {}, bool asksForPtfDiskette = true)
 {
     addMessages(d, {"SYS-3725", "SYS-1485", "SYS-1493", "SYS-1494", "SYS-2176"});
     d.responders.push_back({"SYS-2176  Options", "Enter", "1"});
+    // Release 1 and 2 BLDLIBR asks before it restores SEU's format members
+    // (later releases offer them as the CNFIGSSP item "Source formats for
+    // SEU" instead).
+    d.responders.push_back({"install the SEU format source members", "Enter", "Y", true});
     const std::vector<Step> s = {
         command("CNFIGSSP", "adding the licensed programs with CNFIGSSP"),
         press("Enter"),
@@ -281,6 +285,13 @@ void installPrograms(ReleaseDefinition& d, const std::string& user, const std::s
         stopped(600, "the configuration is complete; SSP stops for the IPL", orWaitingAt),
     };
     d.steps.insert(d.steps.end(), rest.begin(), rest.end());
+    // Release 1 goes from the printout question straight to "System
+    // configuration complete ... Press the ENTER key - then IPL from disk".
+    if (!asksForPtfDiskette) {
+        auto ptf = std::find_if(d.steps.begin(), d.steps.end(),
+                                [](const Step& st) { return st.text == "special PTF diskette"; });
+        d.steps.erase(ptf, ptf + 3);
+    }
     iplAndSignOn(d, user);
 }
 
@@ -344,21 +355,43 @@ std::vector<ReleaseDefinition> build()
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(false, "Y");
         finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        // CNFIGSSP marks the programs and asks for their diskettes, but
-        // refuses the Release 1 utilities diskette (the first it asks for).
-        const std::string refused =
-            "CNFIGSSP refuses the Release 1 diskettes with SYS-2038 'Incorrect diskette vol label for this "
-            "system' (VOL1 owner UT1R1M0VOL1); not yet explained, see docs/autoinstall.md";
+        // SSP volumes 1-7 (063-069) and 8 (062, online problem
+        // determination), the utilities, RPG II and the feature 6000
+        // diskette.  Every one carries the deleted labels the diskette drive
+        // must not read with D1 (see VirtualDiskette::readToDeletedLabel).
+        addRange(d, "5727-SS1", "S36_R01.zip", "S36_R01", 63, 69);
+        addRange(d, "5727-SS1", "S36_R01.zip", "S36_R01", 62, 62, 8);
+        // Volume 2 (064) is the damaged SSPMRI diskette; HELPMRI is on it too.
+        const auto damaged = std::find_if(d.volumes.begin(), d.volumes.end(), [](const VolumeSource& v) {
+            return v.member == "S36_R01/S36_064.IMD" && !v.allowBadReason.empty();
+        });
+        const std::string damage = damaged != d.volumes.end() ? damaged->allowBadReason : std::string();
+        for (VolumeSource& v : d.volumes)
+            if (v.member == "S36_R01/S36_064.IMD") v.allowBadReason = damage;
+        addRange(d, "5727-UT1", "S36_R01.zip", "S36_R01", 73, 73);
+        addRange(d, "5727-RG1", "S36_R01.zip", "S36_R01", 72, 72);
+        addRange(d, "5727-SS1/FEAT-6000", "S36_R01.zip", "S36_R01", 75, 75);
         d.programs = {
-            skipped("Additional help text", refused),
-            skipped("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", refused),
-            skipped("RPG II (5727-RG1)", refused),
-            skipped("Extended SSP (feature 6000)", refused),
+            program("Additional help text", {"Additional help text?"}, {}),
+            program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)?", "(WSU)?", "(SEU)?", "(SDA)?"}, {}),
+            program("RPG II (5727-RG1)", {"RPG II?"}, {}),
+            // As on R2: SYS-1493 "Volume ID PPRPG is not equal to PACK param",
+            // then SYS-1494, with the feature diskette in the drive.
+            skipped("Extended SSP (feature 6000)",
+                    "with the feature diskette inserted after RPG II, SSP reports SYS-1493 (the previous diskette's "
+                    "volume ID) and SYS-1494 'File XSSPLOAD is not on the inserted diskette': the diskette change is "
+                    "not seen (diskette media-change detection, under investigation as on R3 and R4)"),
             skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 1 diskettes on bitsavers"),
             skipped("Communications and extended communications (feature 6001)",
                     "no Release 1 communications diskette on bitsavers"),
             skipped("PC file support utility (PRPQ 5799-BNY/BNZ)", "a PRPQ, not installed through CNFIGSSP"),
         };
+        // 6.0 takes codes on Release 1: main storage 4 = 512K, disk 3 = 200Mb.
+        // Release 1 does not stop for the IPL: after "System configuration
+        // complete ... Press the ENTER key - then IPL from disk" it returns to
+        // the MAIN menu, and the operator IPLs.
+        installPrograms(d, "QSECOFR", "Ready for option number or command",
+                        {{"Main storage size", "4"}, {"Disk storage size", "3"}}, false);
         checkWithStatusSession(d);
         powerDown(d);
         all.push_back(d);
@@ -391,21 +424,47 @@ std::vector<ReleaseDefinition> build()
         d.responders = {{"SYS-3913", "Enter"}};
         d.steps = generationStart(true, "Y");
         finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        // CNFIGSSP marks the programs and asks for their diskettes, but
-        // refuses every Release 2 diskette tried, SSP volume 9 included.
-        const std::string refused =
-            "CNFIGSSP refuses the Release 2 diskettes, its own SSP volume 9 included, with SYS-2038 'Incorrect "
-            "diskette vol label for this system' (VOL1 owners like SS1R2M0VOL9); not yet explained, see "
-            "docs/autoinstall.md";
+        // SSP volumes 1-11 (077-087), the utilities and RPG II, and the two
+        // feature diskettes.  Every one of them carries the deleted labels
+        // the diskette drive must not read with D1 (see
+        // VirtualDiskette::readToDeletedLabel).
+        addRange(d, "5727-SS1", "S36_R02.zip", "S36_R02", 77, 87);
+        addRange(d, "5727-UT1", "S36_R02.zip", "S36_R02", 93, 93);
+        addRange(d, "5727-RG1", "S36_R02.zip", "S36_R02", 92, 92);
+        addRange(d, "5727-SS1/FEAT-6000", "S36_R02.zip", "S36_R02", 88, 88);
+        addRange(d, "5727-SS1/FEAT-6001", "S36_R02.zip", "S36_R02", 89, 89);
+        // SSP asks for the feature diskette after SSP volume 11.  With it in
+        // the drive SSP still holds volume 11's label: SYS-1493 "Volume ID
+        // PPBCPD is not equal to PACK param", then SYS-1494 "File XSSPLOAD is
+        // not on the inserted diskette".  The diskette change goes unseen,
+        // as on R3 and R4.
+        const std::string r2Feature =
+            "with the feature diskette inserted after SSP volume 11, SSP reports SYS-1493 'Volume ID PPBCPD is not "
+            "equal to PACK param' and SYS-1494 'File XSSPLOAD is not on the inserted diskette': the diskette change "
+            "is not seen (diskette media-change detection, under investigation as on R3 and R4)";
+        const std::string r2Continued =
+            "its MRI data set runs on onto a second SSP diskette, and with that diskette inserted after SYS-1485 SSP "
+            "reports SYS-1486 'Incorrect diskette--diskette out of sequence': the diskette change is not seen "
+            "(diskette media-change detection, as for the features)";
         d.programs = {
-            skipped("Additional help text", refused),
-            skipped("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", refused),
-            skipped("RPG II (5727-RG1)", refused),
-            skipped("Extended SSP and tape support (feature 6000)", refused),
-            skipped("Communications, X.25 and extended communications (feature 6001)", refused),
+            // A data set that runs on from one SSP diskette onto the next
+            // (HELPMRI from volume 2 onto 3, WSUMRI from 5 onto 6) cannot be
+            // read yet: after SYS-1485 and the next volume SSP reads only its
+            // VOL1 label, gets completion 40 instead of 43 because the DA it
+            // issued while reading the first volume dropped the media-change
+            // stamp, keeps the first volume's HDR1 (sequence 01) and reports
+            // SYS-1486.  RPGMRI lies wholly on volume 5.
+            skipped("Additional help text", r2Continued),
+            skipped("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", r2Continued),
+            program("RPG II (5727-RG1)", {"RPG II"}, {}),
+            skipped("Extended SSP and tape support (feature 6000)", r2Feature),
+            skipped("Communications, X.25 and extended communications (feature 6001)", r2Feature),
             skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 2 diskettes on bitsavers"),
             skipped("SSP-ICF (S36_090)", "Release 2's CNFIGSSP panels offer no SSP-ICF item to install it with"),
         };
+        // As on Release 1, SSP returns to the MAIN menu after "IPL from disk"
+        // instead of stopping.
+        installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
         checkWithStatusSession(d);
         powerDown(d);
         all.push_back(d);
