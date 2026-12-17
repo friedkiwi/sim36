@@ -414,3 +414,58 @@ TEST_CASE("SVC 51 resolves a translated buffer through the request block's map t
     REQUIRE(m.csp.svc(module));
     CHECK(m.state.readByte(0xF000) == 0xC0);
 }
+
+TEST_CASE("SVC 35 deletes the work space its list names, not the newest of that type")
+{
+    // An APPC subsystem task can hold two task work spaces of one type while
+    // a session ends and the next one starts: the old session's delete names
+    // its own block at +9..11, and nucwrk's nuqscan finds exactly that one
+    // (c18bb9b0).  Deleting the newest instead takes the new session's space
+    // from under it.
+    WorkSpaceCsp w;
+    const auto wrk = [&](uint8_t command, uint8_t type, int candidate) {
+        w.state.writeByte(WorkSpaceCsp::kList + WrkParameterList::kOffCommand, command);
+        w.state.writeByte(WorkSpaceCsp::kList + WrkParameterList::kOffType, type);
+        w.state.writeAddr24(WorkSpaceCsp::kList + WrkParameterList::kOffSizeBytes, kPage);
+        w.state.writeByte(WorkSpaceCsp::kList + WrkParameterList::kOffFlags, 0x00);
+        w.state.writeHalf(WorkSpaceCsp::kList + WrkParameterList::kOffTaskId, 0);
+        w.state.writeAddr24(WorkSpaceCsp::kList + WrkParameterList::kOffAnchor, candidate);
+        w.state.msp.pactXr1 = 0x00;
+        w.state.msp.xr1 = static_cast<uint16_t>(WorkSpaceCsp::kList);
+        SvcRequest r;
+        r.r = 0x35;
+        const bool ok = w.csp.svc(r);
+        INFO(w.csp.lastRefusal());
+        REQUIRE(ok);
+        return std::make_pair(w.state.msp.psr(), (w.state.msp.pactXr1 << 16) | w.state.msp.xr1);
+    };
+    constexpr uint8_t kType = 0xFF;
+    const int older = wrk(WrkParameterList::kUnconditionalCreate, kType, 0).second;
+    const int newer = wrk(WrkParameterList::kUnconditionalCreate, kType, 0).second;
+    REQUIRE(older != 0);
+    REQUIRE(newer != 0);
+    REQUIRE(older != newer);
+    const auto eyecatcher = [&](int block) { return w.state.readHalf(block + StorageBlock::kOffEyecatcher); };
+
+    // A conditional create naming the older block finds it: High, that block.
+    auto found = wrk(WrkParameterList::kConditionalCreate, kType, 0x800000 | older);
+    CHECK(found.first == 0x04);
+    CHECK(found.second == older);
+
+    // A candidate that is not on the chain is not found: Low.
+    CHECK(wrk(WrkParameterList::kDelete, kType, 0x7FFF00).first == 0x02);
+
+    // The delete naming the older block takes exactly that one; the newer
+    // one is still on the chain and still a storage block.
+    CHECK(wrk(WrkParameterList::kDelete, kType, older).first == 0x01);
+    CHECK(wrk(WrkParameterList::kDelete, kType, older).first == 0x02);
+    CHECK(eyecatcher(newer) == GuestLowStorage::kEyeSystemBlock);
+    found = wrk(WrkParameterList::kConditionalCreate, kType, newer);
+    CHECK(found.first == 0x04);
+    CHECK(found.second == newer);
+
+    // Without a candidate the type search finds the one that is left.
+    CHECK(wrk(WrkParameterList::kDelete, kType, 0).first == 0x01);
+    CHECK(wrk(WrkParameterList::kDelete, kType, newer).first == 0x02);
+    CHECK(wrk(WrkParameterList::kDelete, kType, 0).first == 0x02);
+}

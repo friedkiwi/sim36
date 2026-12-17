@@ -874,15 +874,20 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
     int taskId = (list[WrkParameterList::kOffTaskId] << 8) | list[WrkParameterList::kOffTaskId + 1];
     bool task = type >= WrkParameterList::kTaskWorkSpaceFloor;
 
+    // The optional candidate at +9..11, masked to 23 bits as nucwrk does
+    // (c18bb988..c18bb998): raw 800000 is translated zero.
+    const int anchor = addr24(WrkParameterList::kOffAnchor);
+    const int candidate = anchor & 0x7FFFFF;
+
     trace_.csp("SVC 35: parameter list at {:06X}: command {} ({}), type {:02X} ({} work space), size {} byte(s) = {} page(s), "
-               "flags {:02X}, task id {:04X}",
+               "flags {:02X}, task id {:04X}, candidate {:06X}",
                xr1, command,
                command == WrkParameterList::kConditionalCreate     ? "conditional create"
                : command == WrkParameterList::kUnconditionalCreate ? "unconditional create"
                : command == WrkParameterList::kDelete              ? "delete"
                                                                    : "INVALID",
                type, task ? "task" : "system", size,
-               (size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift, flags, taskId);
+               (size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift, flags, taskId, anchor);
 
     if (command != WrkParameterList::kConditionalCreate && command != WrkParameterList::kUnconditionalCreate &&
         command != WrkParameterList::kDelete) {
@@ -897,7 +902,7 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
         // is retained: its pin is cleared, it is dequeued and its owner
         // cleared; the final map-reference release deletes it.
         std::string delWhy;
-        int victim = findWorkSpace(req.taskBlock, type, taskId, delWhy);
+        int victim = findWorkSpace(req.taskBlock, type, taskId, delWhy, candidate);
         if (victim == 0) {
             setCondition(req, kPsrLow);
             trace_.csp("SVC 35: delete found no {} work space of type {:02X} - Low ({})", task ? "task" : "system", type,
@@ -923,23 +928,12 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
     }
 
     if (command == WrkParameterList::kConditionalCreate) {
-        // The anchor test masks off bit 0x800000: translated zero takes the
-        // ordinary type search, like zero.  A non-zero candidate asks for a
-        // membership scan that is not implemented.
-        int anchor = addr24(WrkParameterList::kOffAnchor);
-        int candidate = anchor & 0x7FFFFF;
         if (anchor != candidate && candidate == 0)
             trace_.csp("SVC 35: raw anchor {:06X} is translated zero; nucwrk masks bit 800000 at c18bb994 and uses the "
                        "ordinary nuquscs type search",
                        anchor);
-        if (candidate != 0) {
-            return refuse("SVC 35: conditional create asks whether candidate work space {:06X} (raw anchor {:06X}) is already "
-                          "on the {} type-{:02X} chain; nucwrk calls nuqscan(11,11,3) at c18bb9b0 and this membership scan "
-                          "is not implemented",
-                          candidate, anchor, task ? "task" : "system", type);
-        }
         std::string findWhy;
-        int existing = findWorkSpace(req.taskBlock, type, taskId, findWhy);
+        int existing = findWorkSpace(req.taskBlock, type, taskId, findWhy, candidate);
         if (existing != 0) {
             // A found conditional create returns the EXISTING block in XR1
             // as well as High.
