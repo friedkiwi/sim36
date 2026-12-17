@@ -1,10 +1,15 @@
 name: SonarQube
 
 # CI-based SonarQube Cloud analysis.  The C/C++ analyser reads the
-# compilation database of a real linux-preset build, so it sees g++ 10 and
-# -std=c++17 instead of the configuration automatic analysis guesses.
-# Settings: sonar-project.properties.  Automatic analysis must stay off for
-# the project, or this scan fails.
+# compilation database of a real build (the linux-coverage preset: g++ 10,
+# -std=c++17, gcov instrumentation) instead of the configuration automatic
+# analysis guesses, and gets line coverage from the unit and self-contained
+# gate tests.  Settings: sonar-project.properties.  Automatic analysis must
+# stay off for the project, or this scan fails.
+#
+# The quality gate's new-code coverage condition is expected to fail for now:
+# the volume tests skip here (CI gets no licensed media) until they run on
+# images that autoinstall builds.
 
 on:
   push:
@@ -32,7 +37,7 @@ jobs:
   analyze:
     name: Build and analyze
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -54,15 +59,25 @@ jobs:
           git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
-      # Configuring writes build/linux/compile_commands.json; the build makes
-      # sure every file it names compiles in this environment.
+      # Configuring writes build/linux-coverage/compile_commands.json; the
+      # build makes sure every file it names compiles in this environment.
       - name: Configure
-        run: cmake --preset linux
+        run: cmake --preset linux-coverage
         env:
           CXX: g++-10
           CC: gcc-10
       - name: Build
-        run: cmake --build --preset linux
+        run: cmake --build --preset linux-coverage
+      # A failing test fails the job, but the analysis below still runs.
+      - name: Unit tests and self-contained gates
+        run: ctest --preset linux-coverage -L 'unit|gate' --timeout 600
+      - name: Collect coverage
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m pip install --user gcovr==8.9
+          python3 -m gcovr --gcov-executable gcov-10 --root . --filter 'src/' \
+            --sonarqube coverage.xml build/linux-coverage
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
+        if: ${{ !cancelled() }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
