@@ -435,3 +435,68 @@ TEST_CASE("diskette: the record 3 stamp tells a changed diskette from the same o
     insert(other);
     CHECK(readVol1() == 0x40);
 }
+
+TEST_CASE("diskette: on a System/36 a changed diskette is not ready until a recalibrate")
+{
+    // Two labelled diskettes; the second's VOL1 says PPCOMM in place of the
+    // first's blanks, so a read shows which one answered.
+    ImageFile first(labelledImage());
+    auto otherBytes = labelledImage();
+    const uint8_t ppcomm[] = {0xD7, 0xD7, 0xC3, 0xD6, 0xD4, 0xD4};
+    std::copy(std::begin(ppcomm), std::end(ppcomm), otherBytes.begin() + 6 * 128 + 4);
+    ImageFile other(otherBytes);
+    Drive drive(first);
+    drive.diskette.setChangeDetection(devices::VirtualDiskette::ChangeDetection::ReadyLatch);
+    auto insert = [&](const ImageFile& image) {
+        drive.diskette.eject();
+        std::string why;
+        auto medium = DisketteBackend::open(image.path.string(), false, why);
+        REQUIRE_MESSAGE(medium != nullptr, why);
+        drive.diskette.insert(std::move(medium));
+    };
+    auto readVol1 = [&] { return drive.request(DisketteIoBlock::kCommandReadData, 0x60, 0, 0, 7, 0, 0); };
+    // A seek with sequential sector address FFFF, as #CSVJ issues it
+    // (modifier 40: return on not ready, no CHRNX).
+    auto sequentialRecalibrate = [&] {
+        for (int i = 0; i < 0x29; ++i) drive.state.writeByte(Drive::iob + i, 0);
+        drive.state.writeByte(Drive::iob + DisketteIoBlock::kOffCommand, DisketteIoBlock::kCommandSeek);
+        drive.state.writeByte(Drive::iob + DisketteIoBlock::kOffCommandModifier, 0x40);
+        drive.state.writeByte(Drive::iob + DisketteIoBlock::kOffSequentialSector, 0xFF);
+        drive.state.writeByte(Drive::iob + DisketteIoBlock::kOffSequentialSector + 1, 0xFF);
+        drive.diskette.execute(Drive::iob, 0);
+        return drive.state.readByte(Drive::iob + 6);
+    };
+
+    // The diskette loaded at power-on is ready.
+    CHECK_FALSE(drive.diskette.notReadyLatched());
+    CHECK(readVol1() == 0x40);
+
+    // A change: every command to the medium other than a recalibrate is
+    // rejected not ready, and reads nothing.  There is no stamp to compare
+    // and no job boundary that forgets the change.
+    insert(other);
+    CHECK(drive.diskette.notReadyLatched());
+    CHECK(drive.request(DisketteIoBlock::kCommandControlStorageDf, 0x40, 0, 0, 0, 0, 0) == 0x40);
+    CHECK(drive.request(DisketteIoBlock::kCommandControlStorageDe, 0x00, 0, 0, 0, 0, 0) == 0x40);
+    drive.state.writeByte(Drive::buffer + 4, 0x77);
+    CHECK(readVol1() == 0x43);
+    CHECK(drive.state.readByte(Drive::buffer + 4) == 0x77);
+    CHECK(readVol1() == 0x43);
+    CHECK(drive.request(DisketteIoBlock::kCommandSeek, 0x64, 5, 0, 1, 0, 0) == 0x43);
+    for (int i = 0; i < 128; ++i) drive.state.writeByte(Drive::buffer + i, 0x11);
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteData, 0x60, 0, 0, 3, 0, 0) == 0x43);
+    CHECK(other.bytes()[2 * 128] == 0x40);
+
+    // The recalibrate makes it ready, and the read finds the new volume.
+    CHECK(sequentialRecalibrate() == 0x40);
+    CHECK_FALSE(drive.diskette.notReadyLatched());
+    CHECK(readVol1() == 0x40);
+    CHECK(drive.state.readByte(Drive::buffer + 4) == 0xD7);
+
+    // The same diskette taken out and put back is a change too: the drive
+    // cannot tell.  A CHRNX recalibrate (cylinder FF) clears it as well.
+    insert(other);
+    CHECK(readVol1() == 0x43);
+    CHECK(drive.request(DisketteIoBlock::kCommandSeek, 0x60, 0xFF, 0, 1, 0, 0) == 0x40);
+    CHECK(readVol1() == 0x40);
+}

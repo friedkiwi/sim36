@@ -65,6 +65,11 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         cfg.volumePath, cfg.volumeOverlay ? storage::VolumeMode::Overlay
                         : cfg.volumeReadOnly ? storage::VolumeMode::ReadOnly : storage::VolumeMode::ReadWrite);
     devices_ = std::make_unique<devices::DeviceSet>(state, *disk_, trace);
+    // An Advanced/36 learns of a diskette change from its host; a System/36
+    // from its own diskette attachment.
+    devices_->diskette.setChangeDetection(cfg.machineModel().hostedM36
+                                              ? devices::VirtualDiskette::ChangeDetection::HostStamp
+                                              : devices::VirtualDiskette::ChangeDetection::ReadyLatch);
 
     // A diskette in the drive at power-on, if the definition names an image.
     // The geometry is NOT configured, it is read off the medium, so this

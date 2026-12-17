@@ -192,10 +192,18 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         return true;
     }
 
-    // A media change is reported by the next request that goes to the
-    // medium, and only that request is checked.  Before the guest has kept
-    // a stamp it just goes ahead; with one kept the drive compares the stamp
-    // with record 3 of the diskette now in the drive.  See checkStamp.
+    // A System/36 diskette attachment: after a change the drive is not
+    // ready until it is recalibrated.  See readyLatchRejects.
+    if (changeDetection_ == ChangeDetection::ReadyLatch) {
+        if (mediaChanged_ && readyLatchRejects(iob, command, modifier)) return true;
+        return dispatch(iob, command, modifier, bufferField);
+    }
+
+    // The Advanced/36: a media change is reported by the next request that
+    // goes to the medium, and only that request is checked.  Before the
+    // guest has kept a stamp it just goes ahead; with one kept the drive
+    // compares the stamp with record 3 of the diskette now in the drive.
+    // See checkStamp.
     const bool toMedium = command == DisketteIoBlock::kCommandReadData ||
                           command == DisketteIoBlock::kCommandReadDataControlAm ||
                           command == DisketteIoBlock::kCommandWriteData ||
@@ -210,7 +218,11 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
                           "(NuRdDskt retries it: ffffffffc1716a78, ffffffffc1716f64)");
         }
     }
+    return dispatch(iob, command, modifier, bufferField);
+}
 
+bool VirtualDiskette::dispatch(int iob, int command, int modifier, int bufferField)
+{
     switch (command) {
         case DisketteIoBlock::kCommandSeek: return seek(iob, modifier);
         case DisketteIoBlock::kCommandReadData:
@@ -233,6 +245,54 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
             post(iob, DisketteIoBlock::kPermanentError);
             return false;
     }
+}
+
+// THE 'DISKETTE READY' LATCH, on a System/36 with its own diskette
+// attachment.  The 5360 theory of operation (33FD/53FD diskette attachment,
+// "Not Ready"): the attachment turns its 'diskette running' and 'diskette
+// ready' latches off when index pulses stop coming, which is what taking
+// the diskette out does; and only a recalibrate turns 'diskette ready' on
+// again ("Seek Operation": "The control storage program issues a
+// recalibrate operation ... Diskette ready is activated if the diskette
+// speed is OK").  SA21-9243-4, whose diskette IOB SSP still uses, says the
+// same from the program's side: "A recalibrate is the only way to clear a
+// not ready condition" (8-13); a command other than a recalibrate is
+// rejected while the drive is not ready (status byte 0, "Not ready-not seek
+// operation" and "Not ready-seek is not a recalibrate", 8-14); and it
+// completes 43, not ready (8-7).  The corrective action for not ready is
+// "do a recalibrate operation and verify that the correct diskette is in
+// the drive".
+//
+// SSP depends on it to see a diskette change.  #CSVJ, which every diskette
+// file allocation calls, reads VOL1 with "return on not ready" (modifier 40)
+// and keeps the volume ID and its record 3 stamp at 0856..0860.  On 43 it
+// recalibrates, reads VOL1 again and writes a new stamp (R3 #CSVJ +1160,
+// +1199..+1356).  On 40 with 08AB bit 01 off it takes the diskette to be the
+// one it already knows and returns (+1166, +117A..+1195), so a change it is
+// not told about leaves the previous volume's ID in 0856, and #CAR1's check
+// of the FILE statement's PACK parameter (+12C9) fails with SYS-1493.
+bool VirtualDiskette::isRecalibrate(int iob, int command, int modifier) const
+{
+    if (command != DisketteIoBlock::kCommandSeek) return false;
+    if ((modifier & DisketteIoBlock::kModifierChrnx) != 0)
+        return m_.readByte(iob + DisketteIoBlock::kOffCylinder) == DisketteIoBlock::kChrnxRecalibrate;
+    return m_.readHalf(iob + DisketteIoBlock::kOffSequentialSector) == DisketteIoBlock::kSequentialRecalibrate;
+}
+
+bool VirtualDiskette::readyLatchRejects(int iob, int command, int modifier)
+{
+    const bool toDrive = command >= DisketteIoBlock::kCommandSeek && command <= DisketteIoBlock::kCommandWriteId;
+    if (!toDrive) return false;
+    if (isRecalibrate(iob, command, modifier)) {
+        mediaChanged_ = false;
+        trace_.diskIo("  the recalibrate turns the 'diskette ready' latch on again: the drive is ready (5360 theory, "
+                      "diskette seek operation; SA21-9243-4 8-13)");
+        return false;
+    }
+    trace_.diskIo("  the diskette was changed and the drive has not been recalibrated since: not ready, the command is "
+                  "rejected without touching the medium - completion 43 (SA21-9243-4 8-7, 8-13, 8-14)");
+    post(iob, DisketteIoBlock::kNotReady);
+    return true;
 }
 
 // THE MEDIA-CHANGE STAMP.  Every write of label record 3 (cylinder 0, head
@@ -329,6 +389,12 @@ bool VirtualDiskette::seek(int iob, int modifier)
     }
 
     int c = m_.readByte(iob + DisketteIoBlock::kOffCylinder);
+    if (c == DisketteIoBlock::kChrnxRecalibrate) {
+        trace_.diskIo("  seek: CHRNX cylinder FF is a RECALIBRATE (SA21-9243-4 8-12, 8-13). No carriage to move on a "
+                      "flat image");
+        post(iob, 0);
+        return true;
+    }
     const DisketteGeometry& g = medium_->geometry();
     if (c >= g.cylinders()) {
         trace_.diskIo("  seek to cylinder {}: this volume has {}", c, g.cylinders());
