@@ -20,6 +20,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
+#include "Processors/ControlStorage/CspControlStorage.h"
 #include "Processors/ControlStorage/DirectArea.h"
 #include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
@@ -1322,6 +1323,38 @@ TEST_CASE("SVC 50 refuses a transient that has no body, is the error stub, or is
     CHECK(m.csp.lastRefusal().find("SVC 50: transient 41: above 40, which is error 55") == 0);
     // A refused transient frees the area.
     CHECK_FALSE(m.csp.transients().busy());
+}
+
+TEST_CASE("the control processor's task table: header, ten empty entries, FFFF, then link-edit fill")
+{
+    CHECK_FALSE(CspTaskTable::word(0x429F));
+    CHECK(CspTaskTable::word(0x42A0) == 0xFFFF);
+    CHECK(CspTaskTable::word(0x42A1) == 0x0000);   // byte 2 cleared by $IPL
+    CHECK(CspTaskTable::word(0x42A3) == 0x0000);   // byte 7: R4's bits 3F off
+    for (int entry = 0x42A6; entry < 0x42C4; entry++) CHECK(CspTaskTable::word(entry) == 0x0000);
+    CHECK(CspTaskTable::word(0x42C4) == 0xFFFF);
+    CHECK(CspTaskTable::word(0x42C7) == 0xBFA9);
+    CHECK_FALSE(CspTaskTable::word(0x42C8));
+}
+
+TEST_CASE("transient 03 with +0 bits 08 and 80 reads control storage words into the buffer and leaves +1")
+{
+    // R5 #MSIPL's block, with a chain bit the machine would follow and SIM/36
+    // does not, and +1 nonzero: the control storage loader never writes it.
+    std::vector<std::pair<int, uint8_t>> bytes;
+    const std::vector<uint8_t> block = {0x98, 0x5A, 0x00, 0x28, 0x42, 0xA0, 0x00, 0x22, 0x00};
+    for (std::size_t i = 0; i < block.size(); i++) bytes.push_back({0x2000 + static_cast<int>(i), block[i]});
+    for (int i = 0; i < 82; i++) bytes.push_back({0x2000 + 0x200 + i, 0xE2});
+    BareCsp m(bytes);
+    m.state.msp.pactXr2 = 0x00;
+    m.state.msp.xr2 = 0x2000;
+    REQUIRE(m.transient(0x03));
+    CHECK(m.state.readByte(0x2001) == 0x5A);
+    CHECK(m.state.readHalf(0x2200) == 0xFFFF);
+    CHECK(m.state.readByte(0x2207) == 0x00);
+    CHECK(m.state.readHalf(0x2200 + 72) == 0xFFFF);
+    CHECK(m.state.readHalf(0x2200 + 78) == 0xBFA9);
+    CHECK(m.state.readByte(0x2200 + 80) == 0xE2);
 }
 
 TEST_CASE("the release-only transients complete and leave guest storage and registers unchanged")

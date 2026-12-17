@@ -15,8 +15,8 @@ name: SonarQube
 # startrek_acceptance (about 25 minutes under gcov) and diskette_round_trip
 # (fails in the slower coverage build; a fix follows) are left out.
 #
-# The quality gate's new-code coverage condition (80%) may still fail; that
-# is accepted for now.
+# The volume gates labelled `autoinstall` run on every run, on a volume
+# built by autoinstall from the bitsavers media (see the ci workflow).
 
 on:
   push:
@@ -69,12 +69,47 @@ jobs:
       # Configuring writes build/linux-coverage/compile_commands.json; the
       # build makes sure every file it names compiles in this environment.
       - name: Configure
-        run: cmake --preset linux-coverage
+        # The autoinstall volumes go outside the workspace the scan reads.
+        run: cmake --preset linux-coverage -DSIM36_AUTOINSTALL_VOLUMES="$RUNNER_TEMP/autoinstall-volumes"
         env:
           CXX: g++-10
           CC: gcc-10
       - name: Build
         run: cmake --build --preset linux-coverage
+      # The volume gates labelled `autoinstall` run on every run, on a volume
+      # the autoinstall_volume_<release> fixture builds from the bitsavers
+      # media, as in the ci workflow (which saves the media cache this
+      # restores).  The volume stays outside the workspace the scan reads and
+      # is deleted at the end; neither it nor the media is ever uploaded.
+      - name: Plan the volume-gate media
+        id: gate-media
+        run: |
+          echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
+          releases=$(sed -n 's/^SIM36_GATE_VOLUME_RELEASES:STRING=//p' build/linux-coverage/CMakeCache.txt | tr ';' ' ')
+          : > "$RUNNER_TEMP/gate-pins.txt"
+          for id in $releases; do
+            printf 'autoinstall media %s\nquit\n' "$id" | ./build/linux-coverage/sim36 -c "$RUNNER_TEMP/quiet.sim" |
+              sed 's/^sim36> //' | awk '$2 ~ /^[0-9a-f]{64}$/ { print $1, $2 }' >> "$RUNNER_TEMP/gate-pins.txt"
+          done
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
+          echo "key=gate-media-$(sort -u "$RUNNER_TEMP/gate-pins.txt" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore the volume-gate media
+        id: gate-media-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.gate-media.outputs.key }}
+      - name: Download the volume-gate media from bitsavers (serially)
+        if: steps.gate-media-cache.outputs.cache-hit != 'true'
+        run: |
+          for id in ${{ steps.gate-media.outputs.releases }}; do
+            printf 'set autoinstall cache %s\nautoinstall %s --download-only\nquit\n' "$RUNNER_TEMP/autoinstall-cache" "$id" > "$RUNNER_TEMP/dl.sim"
+            ./build/linux-coverage/sim36 -c "$RUNNER_TEMP/quiet.sim" -s "$RUNNER_TEMP/dl.sim" | tee "$RUNNER_TEMP/dl.txt"
+            grep -q 'the media are in the cache' "$RUNNER_TEMP/dl.txt"
+          done
+      - name: Select the volume-gate media
+        run: |
+          echo "SIM36_AUTOINSTALL_MEDIA=$RUNNER_TEMP/autoinstall-cache/downloads" >> "$GITHUB_ENV"
       - name: Checkout private AS/36 test media
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -113,10 +148,13 @@ jobs:
         run: |
           if [ -n "${SIM36_VOLUME:-}" ]; then
             ctest --test-dir build/linux-coverage --parallel 4 --timeout 900 \
-              -E '^(startrek_acceptance|diskette_round_trip)$'
+              -E '^(startrek_acceptance|diskette_round_trip|autoinstall_offline)$'
           else
-            ctest --preset linux-coverage -L 'unit|gate' --timeout 600
+            ctest --preset linux-coverage -L 'unit|gate|autoinstall' --timeout 600
           fi
+      - name: Remove the volume-gate media and volumes
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/autoinstall-volumes"
       - name: Remove non-vendored FUNLIB input
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |

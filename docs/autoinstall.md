@@ -79,7 +79,7 @@ and `autoinstall` IPLs from the disk and signs on again.
 |---|---|---|
 | `r5` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, additional SSP support and tape (features 6101, 6102), communications (feature 6001), DSPT and MSRJE, all from the 8-inch R5 M0 set | 3270 emulation (the only capture has an unreadable sector), BASIC, FORTRAN, Assembler, DSU, BGU/36, PS/36, SSP-ICF (no diskettes) |
 | `r5.1` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, BASIC and its help, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, tape support (feature 6144) and communications (feature 6047) with OLPD, all at R5 M1 from the 5.25-inch 5.1 set; COBOL, MSRJE and DSPT at R5 M0 (substitutions, below). It also writes the communications members for snusnu and the APING program for BASIC (below) | additional SSP support (feature 6101: no 5.25-inch copy, and SSP 5.1 on the 5364 takes the + for the 8-inch one but asks for no diskette and installs nothing), 3270 emulation (no 5.25-inch copy; the only 8-inch capture has an unreadable sector), FORTRAN, Assembler, DSU (only at Release 7.5), BGU/36 (bitsavers has only the 1984 PRPQ 5799-BNW, 8-inch; on the 8-inch R5 M1 it installs as 5727-BG1, but MENU BGU then fails with SYS-2704), PS/36, SSP-ICF, C&SM, DDM, LAN, Software Distribution Support (no diskettes), POP, VASP, 5250 emulation, DW/36 Getting Acquainted (not installed through CNFIGSSP) |
-| `r4` | additional SSP help text, online information (reading and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, PC Support/36 | communications (feature 6001): it needs online problem determination from SSP volume 13, whose only capture is damaged (the apply also tries #ONLPD from that volume for SSP itself; SYS-2520 is answered 2 and the step is left out. At the end SSP reports SYS-2847 "Other tasks are running..." at the IPL and is answered 2); COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36 and features 6101/6102 (no R4 diskettes) |
+| `r4` | additional SSP help text, online information (reading and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, PC Support/36 | communications (feature 6001): it needs online problem determination from SSP volume 13, whose only capture is damaged (the apply also tries #ONLPD from that volume for SSP itself; SYS-2520 is answered 2 and the step is left out.); COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36 and features 6101/6102 (no R4 diskettes) |
 | `r3` | additional SSP help text, online information (viewing and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, communications (base, X.25, extended; feature 6001) | extended SSP and tape (feature 6000), BASIC, FORTRAN, Assembler, Personal Services/36, PC Support/36 (no R3 diskettes); 3270 emulation (no CNFIGSSP item) |
 | `r2` | additional help text, DFU/WSU/SEU/SDA, RPG II, extended SSP and tape (feature 6000), communications, X.25 and extended communications (feature 6001) | COBOL, BASIC, FORTRAN, Assembler (no diskettes); SSP-ICF (no CNFIGSSP item) |
 | `r1` | additional help text, DFU/WSU/SEU/SDA (with the SEU format members), RPG II, extended SSP (feature 6000) | COBOL, BASIC, FORTRAN, Assembler and communications (no Release 1 diskettes); the PC file support PRPQ (not installed through CNFIGSSP) |
@@ -282,6 +282,44 @@ add `--offline`. `autoinstall media <release>` lists each file's name,
 SHA-256, size and URL. `--download-only` fills the cache and installs
 nothing.
 
+## Volume gates
+
+Many of SIM/36's own tests (the `volume` label) need a System/36 volume.
+Those that do not depend on what a particular SSP has on disk run on a
+volume `autoinstall` builds, so they need no licensed image:
+
+```sh
+SIM36_AUTOINSTALL_MEDIA=<folder with the bitsavers files> ctest --preset linux -L autoinstall
+```
+
+- The fixture `autoinstall_volume_r5` installs release `r5` with its licensed
+  programs into `<build>/autoinstall-volumes/r5.img`, offline, from the files
+  in `SIM36_AUTOINSTALL_MEDIA`. That takes about five to seven minutes. The volume is
+  kept for later runs; delete it to build it again. For `r5` the fixture
+  then uses CNFIGSSP to add display stations at 0.1 to 0.6 and moves the
+  system printer to 1.0 (`test/autoinstall-volume-setup.py`), because the
+  sign-on gates need those displays. Without the media the
+  fixture is skipped, and so are the gates, unless `SIM36_VOLUME` names a
+  volume they can use instead.
+- Each such gate names the releases it runs on, best first
+  (`sim36_autoinstall_gates` in `CMakeLists.txt`). `test/gate-volume.sh`
+  picks the first one whose volume exists, else falls back to
+  `SIM36_VOLUME`. The gate prints the choice as `volume: r5` or
+  `volume: licensed`.
+- `SIM36_VOLUME_SOURCE=licensed` makes the gates use `SIM36_VOLUME` even when
+  an autoinstall volume exists. `SIM36_VOLUME_SOURCE=autoinstall` makes them
+  use only autoinstall volumes.
+- The CMake cache variables `SIM36_GATE_VOLUME_RELEASES` (default `r5`) and
+  `SIM36_AUTOINSTALL_VOLUMES` choose which releases the fixtures build and
+  where the volumes go.
+
+The other volume gates still need the licensed SSP 7.5 volume. They check
+7.5's own tables, sign-on configuration or communications setup.
+
+The ci workflow runs these gates on every pull request. It caches only the
+downloaded media and builds the volume afresh each run. The volume is
+deleted at the end of the job and never uploaded.
+
 ## TLS
 
 Downloads use libcurl with the host's own certificate trust: Schannel and
@@ -306,7 +344,7 @@ set autoinstall cache <dir>|default
 | `--offline` | Never download; the cache must already hold the files. |
 | `--download-only` | Download and verify the media, and stop. |
 | `--verbose` | Report every key, typed field and inserted volume. |
-| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, BASIC prints 6*7 and loads APING, and DisplayWrite/36 shows Work with documents. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
+| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, BASIC prints 6*7 and loads APING, and DisplayWrite/36 shows Work with documents. On `r1` to `r4` the checks follow what each release installs: SEU, RPGC and SDA on all four; on `r3` also a COBOL member compiled with COBOLC and run, Query/36, IDDU (`IDDUDFN`) and DisplayWrite/36 (`TEXTDOC`); on `r4` also IDDU. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
 
 ## Adding a release
 

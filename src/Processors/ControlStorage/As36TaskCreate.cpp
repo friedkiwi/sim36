@@ -13,6 +13,7 @@
 
 #include <fmt/format.h>
 
+#include "Processors/ControlStorage/CspControlStorage.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/ProgramBlock.h"
 #include "Processors/ControlStorage/TaskBlock.h"
@@ -874,15 +875,20 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
     int taskId = (list[WrkParameterList::kOffTaskId] << 8) | list[WrkParameterList::kOffTaskId + 1];
     bool task = type >= WrkParameterList::kTaskWorkSpaceFloor;
 
+    // The optional candidate at +9..11, masked to 23 bits as nucwrk does
+    // (c18bb988..c18bb998): raw 800000 is translated zero.
+    const int anchor = addr24(WrkParameterList::kOffAnchor);
+    const int candidate = anchor & 0x7FFFFF;
+
     trace_.csp("SVC 35: parameter list at {:06X}: command {} ({}), type {:02X} ({} work space), size {} byte(s) = {} page(s), "
-               "flags {:02X}, task id {:04X}",
+               "flags {:02X}, task id {:04X}, candidate {:06X}",
                xr1, command,
                command == WrkParameterList::kConditionalCreate     ? "conditional create"
                : command == WrkParameterList::kUnconditionalCreate ? "unconditional create"
                : command == WrkParameterList::kDelete              ? "delete"
                                                                    : "INVALID",
                type, task ? "task" : "system", size,
-               (size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift, flags, taskId);
+               (size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift, flags, taskId, anchor);
 
     if (command != WrkParameterList::kConditionalCreate && command != WrkParameterList::kUnconditionalCreate &&
         command != WrkParameterList::kDelete) {
@@ -897,7 +903,7 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
         // is retained: its pin is cleared, it is dequeued and its owner
         // cleared; the final map-reference release deletes it.
         std::string delWhy;
-        int victim = findWorkSpace(req.taskBlock, type, taskId, delWhy);
+        int victim = findWorkSpace(req.taskBlock, type, taskId, delWhy, candidate);
         if (victim == 0) {
             setCondition(req, kPsrLow);
             trace_.csp("SVC 35: delete found no {} work space of type {:02X} - Low ({})", task ? "task" : "system", type,
@@ -923,23 +929,12 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
     }
 
     if (command == WrkParameterList::kConditionalCreate) {
-        // The anchor test masks off bit 0x800000: translated zero takes the
-        // ordinary type search, like zero.  A non-zero candidate asks for a
-        // membership scan that is not implemented.
-        int anchor = addr24(WrkParameterList::kOffAnchor);
-        int candidate = anchor & 0x7FFFFF;
         if (anchor != candidate && candidate == 0)
             trace_.csp("SVC 35: raw anchor {:06X} is translated zero; nucwrk masks bit 800000 at c18bb994 and uses the "
                        "ordinary nuquscs type search",
                        anchor);
-        if (candidate != 0) {
-            return refuse("SVC 35: conditional create asks whether candidate work space {:06X} (raw anchor {:06X}) is already "
-                          "on the {} type-{:02X} chain; nucwrk calls nuqscan(11,11,3) at c18bb9b0 and this membership scan "
-                          "is not implemented",
-                          candidate, anchor, task ? "task" : "system", type);
-        }
         std::string findWhy;
-        int existing = findWorkSpace(req.taskBlock, type, taskId, findWhy);
+        int existing = findWorkSpace(req.taskBlock, type, taskId, findWhy, candidate);
         if (existing != 0) {
             // A found conditional create returns the EXISTING block in XR1
             // as well as High.
@@ -1823,6 +1818,11 @@ bool As36ControlStorageProcessor::transientLoadControl(int xr2)
 
     uint8_t control = m_.readByte(block + 0);
 
+    // Bits 08 and 80 together: a control storage read, which only a System/36
+    // control processor answers (SLIC never receives one) and which leaves +1
+    // alone.
+    if ((control & kNulcControlStorageRead) == kNulcControlStorageRead) return readControlStorage(block, control);
+
     // +1 is cleared before anything is decided.
     m_.writeByte(block + 1, 0);
 
@@ -1873,6 +1873,47 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
     trace_.csp("transient 03 (nulc): chained walk from block {:06X} passed {} entries with no terminator - refusing (guard has "
                "no SLIC counterpart)",
                block, kNulcChainMaxEntries);
+    return true;
+}
+
+// The control storage loader on a System/36 ($NULC, module 0003, which is
+// transient 03) treats a block with +0 bit 08 as a move of control storage
+// words rather than a load: +2..3 is the word count, +4..5 the control
+// storage word address, +6..8 the main storage buffer.  Bit 80 reads the
+// words into the buffer, high byte first; bit 80 clear would write the
+// buffer into control storage, and bit 10 chains a further 9-byte block.
+// SSP R4 and R5 #MSIPL read the task table this way before "IPL from disk"
+// (CspControlStorage.h).  Only that table is modelled: a read reaching
+// outside it is refused before any byte is written, and a chained block is
+// not followed (no SSP sets bit 10 here).
+bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
+{
+    const int words = m_.readHalf(block + 2);
+    const int address = m_.readHalf(block + 4);
+    const int pointer = m_.readAddr24(block + 6);
+
+    for (int i = 0; i < words; i++) {
+        if (!CspTaskTable::word(address + i)) {
+            return refuse("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X}, but word {:04X} "
+                          "is outside the one table modelled ({:04X}..{:04X}); buffer {:06X} UNCHANGED",
+                          control, words, address, address + i, CspTaskTable::kFirstWord, CspTaskTable::kEndWord - 1,
+                          pointer);
+        }
+    }
+
+    for (int i = 0; i < words * 2; i++) {
+        const uint16_t value = *CspTaskTable::word(address + i / 2);
+        const uint8_t byte = static_cast<uint8_t>((i % 2) == 0 ? value >> 8 : value & 0xFF);
+        int real;
+        if (!resolveThreeByteAddress((pointer & 0xFF0000) | ((pointer + i) & 0xFFFF), real)) return false;
+        m_.writeByte(real, byte);
+    }
+
+    trace_.csp("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X} into buffer {:06X} (the task "
+               "table: no other task)",
+               control, words, address, pointer);
+    if ((control & kNulcResolve) != 0)
+        trace_.csp("transient 03 ($NULC): +0 bit 10 chains a further block; not followed (not modelled)");
     return true;
 }
 

@@ -60,6 +60,14 @@ def main():
                 if session.screen.contains("SYS-5552"):
                     raise AssertionError("%s sign-on reported SYS-5552" %
                                          session.name)
+                # A volume whose date was never set (fresh from autoinstall)
+                # warns once on the IPL sign-on: Enter goes on.
+                warned = (session.screen.contains("SYS-5519") and
+                          session.screen.contains("Press Enter to continue"))
+            if warned:
+                session.press("Enter")
+                time.sleep(0.5)
+                continue
             time.sleep(0.05)
         raise TimeoutError("%s never reached MAIN" % session.name)
 
@@ -86,6 +94,7 @@ def main():
             session.press("Enter")
             session.wait_for_text("SIGN ON", timeout=60)
             session.type_into("User ID", user)
+            session.fill_ipl_date_time()
 
             # Let the worker which painted SIGN ON terminate before its input
             # is answered; a headless client can otherwise outrun SSP here.

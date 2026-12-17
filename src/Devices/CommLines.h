@@ -65,6 +65,7 @@ namespace sim36::devices {
 struct CommLineHost {
     // nuasgncs: system queue space for a read block; 0 when there is none.
     std::function<int(int bytes)> assignSystemStorage;
+    // Takes the length that was assigned; the host frees the whole allocation.
     std::function<void(int address, int bytes)> freeSystemStorage;
     // nupostic(task id, block, event 0800, flags 68).  False when no task has
     // the id.
@@ -200,6 +201,7 @@ public:
     // when the backend has queued something.
     void attachBackend(int line, std::unique_ptr<CommLinkBackend> backend, std::function<void()> doorbell);
     void setHost(CommLineHost host) { host_ = std::move(host); }
+    const CommLineHost& host() const { return host_; }
     // Operator messages (line attached, link up and down, refusals).
     void setOperatorSink(OperatorLog::Sink sink);
     // Time, in machine nanoseconds; the machine's clock by default.

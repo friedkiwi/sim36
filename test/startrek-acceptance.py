@@ -114,13 +114,14 @@ def main():
                 session.press("Enter")
                 session.wait_for_text("SIGN ON", timeout=60)
                 session.type_into("User ID", user)
+                session.fill_ipl_date_time()
                 if library:
                     session.type_into("Library", library)
                 idle_mark = len(transcript)
                 monitor("wait idle 30")
                 wait_monitor("wait: guest is idle after", timeout=35, after=idle_mark)
                 session.press("Enter")
-                session.wait_for_text("Main System/36 help menu", timeout=90)
+                session.wait_for_main(timeout=90)
 
         def restart_guest():
             nonlocal proc

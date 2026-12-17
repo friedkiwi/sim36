@@ -277,9 +277,15 @@ TEST_CASE("save config: media modes only when not the default, paths always")
     c.tape->path = "/media/t.tap";
     c.tape->readOnly = false;
     const std::string r = ConfigurationRenderer::renderReplay(c);
-    CHECK(has(r, "attach disk0 /media/ssp.img writable"));
-    CHECK(has(r, "attach diskette0 /media/d.img rw"));
-    CHECK(has(r, "attach tape0 /media/t.tap rw"));
+    // Paths are written absolute, which on Windows adds the current drive
+    // and native separators, so expect what the renderer's quoting makes of
+    // the host's absolute form.
+    auto attached = [](const char* path) {
+        return ConfigurationRenderer::quoteArgument(std::filesystem::absolute(path).lexically_normal().string());
+    };
+    CHECK(has(r, "attach disk0 " + attached("/media/ssp.img") + " writable"));
+    CHECK(has(r, "attach diskette0 " + attached("/media/d.img") + " rw"));
+    CHECK(has(r, "attach tape0 " + attached("/media/t.tap") + " rw"));
 
     // An empty writable tape drive is no tape configuration at all.
     EmulatorConfig empty;

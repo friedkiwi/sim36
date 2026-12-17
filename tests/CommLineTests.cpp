@@ -20,6 +20,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
+#include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
@@ -327,6 +328,44 @@ TEST_CASE("comm line: show devices and save config carry the lines")
           std::string::npos);
 }
 
+
+TEST_CASE("comm line: system storage the line model frees goes back whole")
+{
+    // The line model frees a #CARW block or a read block with the length it
+    // asked for; the heap carved more than that (19 -> 32, 620 -> 768), and
+    // all of it must come back, or the free lists and the ownership journal
+    // disagree and later assigns overlap a live block.
+    BlankVolume volume(9000);
+    machine::MachineState state(1024 * 1024);
+    monitor::Tracer trace;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
+    configuration::EmulatorConfig config;
+    configuration::CommLineConfig line;
+    line.line = 1;
+    config.setCommLine(line);
+    devices::DeviceSet devices(state, disk, trace);
+    As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+    csp.bringUpControlProcessor();
+    csp.iplMainProcessor();
+    REQUIRE(csp.heap().valid());
+    const devices::CommLineHost& host = devices.comm.host();
+    REQUIRE(host.assignSystemStorage);
+    REQUIRE(host.freeSystemStorage);
+
+    for (int bytes : {devices::CommLines::kCarwBlockBytes, devices::CommLines::kReadBlockHeader + 512}) {
+        CAPTURE(bytes);
+        const int before = csp.heap().used();
+        const int at = host.assignSystemStorage(bytes);
+        REQUIRE(at != 0);
+        CHECK(csp.heap().used() == before + processors::controlstorage::GuestHeap::roundedSize(bytes));
+        host.freeSystemStorage(at, bytes);
+        CHECK(csp.heap().used() == before);
+        std::vector<std::string> failures;
+        CHECK(csp.heap().checkInvariants(failures));
+        CHECK(failures.empty());
+    }
+    CHECK(csp.heap().invariantFailures().empty());
+}
 
 TEST_CASE("svc44: the device set hands a read block back without a completion")
 {
