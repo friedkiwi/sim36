@@ -372,6 +372,52 @@ TEST_CASE("every release definition is consistent")
     for (const char* v : {"01", "02", "05", "06", "07"}) CHECK(ssp51->volume(v) != nullptr);
 }
 
+TEST_CASE("autoinstall --check uses the licensed programs Releases 1-4 install")
+{
+    // The commands each release's program checks type, in order: not the
+    // source statements (which start in column 1 with blanks) or the OCL.
+    auto commands = [](const ReleaseDefinition& d) {
+        std::vector<std::string> c;
+        for (const Step& s : d.programChecks)
+            if (s.kind == StepKind::TypeAtCursor && s.text[0] != ' ' && s.text.rfind("//", 0) != 0)
+                c.push_back(s.text);
+        return c;
+    };
+    const std::vector<std::string> base = {"BLDLIBR SIM36CHK,40,4", "SEU HELLO,R,,,SIM36CHK", "RPGC HELLO,SIM36CHK",
+                                           "SDA"};
+    for (const char* id : {"r1", "r2"}) {
+        INFO(id);
+        REQUIRE(findRelease(id) != nullptr);
+        CHECK(commands(*findRelease(id)) == base);
+    }
+    REQUIRE(findRelease("r3") != nullptr);
+    CHECK(commands(*findRelease("r3")) == std::vector<std::string>{"BLDLIBR SIM36CHK,40,4", "SEU HELLO,R,,,SIM36CHK",
+                                                                  "RPGC HELLO,SIM36CHK", "SEU HELLOC,S,,,SIM36CHK", "COBOLC HELLOC,SIM36CHK",
+                                                                  "SDA", "QRY", "IDDUDFN", "TEXTDOC"});
+    REQUIRE(findRelease("r4") != nullptr);
+    CHECK(commands(*findRelease("r4")) == std::vector<std::string>{"BLDLIBR SIM36CHK,40,4", "SEU HELLO,R,,,SIM36CHK",
+                                                                  "RPGC HELLO,SIM36CHK", "SDA", "IDDUDFN"});
+    // The COBOL member is saved as subtype 33 (COB), and every SEU session
+    // waits for the next statement number after each line.
+    const ReleaseDefinition& r3 = *findRelease("r3");
+    bool cob = false;
+    int cobolLines = 0;
+    for (const Step& s : r3.programChecks) {
+        cob = cob || (s.kind == StepKind::Answer && s.text == "Library member subtype" && s.value == "33");
+        if (s.kind == StepKind::WaitScreen && s.text == "0011.00") ++cobolLines;
+    }
+    CHECK(cob);
+    CHECK(cobolLines == 1);
+    // Each started program is ended with Cmd7 back to a menu's command line.
+    for (const char* id : {"r1", "r2", "r3", "r4"}) {
+        INFO(id);
+        const std::vector<Step>& p = findRelease(id)->programChecks;
+        REQUIRE(!p.empty());
+        CHECK(p.back().kind == StepKind::WaitScreen);
+        CHECK(p.back().text == "Ready for option number or command");
+    }
+}
+
 TEST_CASE("the consistency check finds a step naming a volume with no source")
 {
     ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
