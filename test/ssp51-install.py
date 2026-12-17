@@ -20,7 +20,8 @@ II to the master configuration, SSP asks for each diskette by label and
 volume, and must install each product without a SYS-2176 "drive not ready"
 in between.  After the IPL it asks for, SEU enters a small RPG II program,
 RPGC compiles it and the program prints HELLO on the printer.  Five more
-SEU and RPGC jobs follow, and the machine must still be running.
+SEU and RPGC jobs follow, then a 60-statement SEU session that is saved,
+reopened and read back, and the machine must still be running.
 
 Last, IDDU (section 9): a second CNFIGSSP pass adds IDDU and its online
 information.  Its restore expands the compressed diskette files #USERDCT
@@ -82,6 +83,9 @@ INSTALLED_MESSAGES = ["SEU has been installed", "Source formats for SEU have bee
 # SEU and RPGC jobs run after the first one.  Two used to be enough to
 # exhaust the work station work space.
 REPEATED_JOBS = 5
+# The long SEU session: statements entered, saved, reopened and read back.
+LONG_SEU_STATEMENTS = 60
+LONG_SEU_TEXT = "*  LONG SESSION STATEMENT %04d"
 # A minimal RPG II program, as (column, text) per statement: print HELLO.
 RPG_SOURCE = [
     [(6, "H"), (75, "HELLO")],
@@ -511,6 +515,53 @@ def main():
             seu_and_compile("HELLO%d" % n)
         check("the machine did not stop after %d SEU and RPGC jobs" % (1 + REPEATED_JOBS), not stopped(mark),
               monitor_text(mark)[-2000:])
+
+        # A long SEU session.  SEU keeps the member in a work file on disk and
+        # reads it back with SVC 51 into translated storage as the member
+        # grows; display output uses the work station work space.  A space
+        # that ran out once stopped the machine here with "SVC not serviced:
+        # SVC 51".  Enter the statements, save, reopen the member and read
+        # every statement back off the screen.
+        step("SEU: a long session of %d statements" % LONG_SEU_STATEMENTS)
+        w1.type_into("Cmd1-Resume job", "SEU LONG,R,,,TESTLIB")
+        w1.press("Enter", wait_invite=120)
+        wait_screen(lambda s: "Enter or update statement number" in s and "0001.00" in s, "SEU LONG", 120)
+        for n in range(1, LONG_SEU_STATEMENTS + 1):
+            w1.type_at(8, 2, statement([(6, "C"), (7, LONG_SEU_TEXT % n)]))
+            w1.press("Enter", wait_invite=60)
+            wait_screen(lambda s, n=n: "%04d.00" % (n + 1) in s, "SEU LONG statement %d" % (n + 1), 60)
+        w1.press("F7", wait_invite=60)
+        wait_screen(lambda s: "END OF JOB OPTION MENU" in s, "the SEU end-of-job menu", 60)
+        w1.type_at(21, 61, "1")
+        enter(lambda s: "END OF JOB" in s and "Member name" in s, "the SEU end-of-job panel", 60)
+        enter(lambda s: "Ready for option number or command" in s, "MAIN after SEU LONG", 120)
+        step("SEU: reopen LONG and read it back")
+        w1.type_into("Cmd1-Resume job", "SEU LONG,R,,,TESTLIB")
+        w1.press("Enter", wait_invite=120)
+        wait_screen(lambda s: "Enter or update statement number" in s and "0001.00" in s, "SEU LONG reopened", 120)
+        shown = {}
+        for _ in range(LONG_SEU_STATEMENTS // 10 + 2):
+            for row in visible_rows(w1.screen):
+                found = re.match(r"\s*(\d{4})\.00  (.*)$", row)
+                if found:
+                    shown[int(found.group(1))] = found.group(2).strip()
+            if shown and max(shown) >= LONG_SEU_STATEMENTS:
+                break
+            before = w1.generation
+            w1.press("RollUp", wait_invite=60)
+            w1.wait_for_change(timeout=60, since=before)
+            wait_screen(lambda s: "Enter or update statement number" in s, "SEU LONG after a roll", 60)
+        wrong = [n for n in range(1, LONG_SEU_STATEMENTS + 1) if shown.get(n) != "C" + LONG_SEU_TEXT % n]
+        check("SEU reads back all %d statements of LONG" % LONG_SEU_STATEMENTS, not wrong and
+              max(shown) == LONG_SEU_STATEMENTS, "missing or wrong: %r" % wrong[:10])
+        w1.press("F7", wait_invite=60)
+        wait_screen(lambda s: "END OF JOB OPTION MENU" in s, "the SEU end-of-job menu", 60)
+        w1.type_at(21, 61, "5")            # end of job, member not replaced
+        screen = enter(lambda s: "Ready for option number or command" in s or ("END OF JOB" in s and "Member name" in s),
+                       "the end of the second SEU LONG", 120)
+        if "Ready for option number or command" not in screen:
+            enter(lambda s: "Ready for option number or command" in s, "MAIN after the second SEU LONG", 120)
+        check("the machine did not stop in the long SEU session", not stopped(mark), monitor_text(mark)[-2000:])
 
         # 9. IDDU: a second CNFIGSSP pass on the configuration member the
         # first one saved.

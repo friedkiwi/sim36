@@ -212,6 +212,74 @@ TEST_CASE("SVC 52 reads and relocates logical ranges through nonadjacent page fr
     CHECK(state.readByte(0x21 << 11) == 0x00);  // adjacent physical frame was not used
 }
 
+// SEU's work file reads: SVC 51 with an indirect disk address and a
+// translated buffer that crosses into the next logical page.  Each page is
+// reached through its own translation register; when the second page has no
+// frame the call is refused, and the refusal itself says which page and ATR
+// were missing - "handler returned false without a diagnostic" is not an
+// answer a stop may give.
+TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and names an unmapped page")
+{
+    CspEmptyVolume volume(16);
+    configuration::EmulatorConfig config;
+    machine::MachineState state(512 * 1024);
+    monitor::Tracer trace;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
+    devices::DeviceSet devices(state, disk, trace);
+    As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+    constexpr int taskBlock = 0x1100;
+    constexpr int requestBlock = 0x1000;
+    std::string failure;
+    REQUIRE(csp.restoreCheckpointMemory(std::vector<uint8_t>(state.backingBytes()), taskBlock, requestBlock, failure));
+
+    for (int sector = 0; sector < 8; ++sector) {
+        std::vector<uint8_t> data(storage::DiskBackend::kSectorBytes, static_cast<uint8_t>(0xC0 + sector));
+        REQUIRE(disk.writeSector(2 + sector, data.data()));
+    }
+
+    // The indirect disk address: three bytes ENDING at XR1, real storage.
+    constexpr int pointer = 0x3000;
+    state.writeAddr24(pointer - 2, 3);   // one-based sector 3, zero-based 2
+    constexpr int buffer = 0x804FB0;     // logical pages 9 and 10
+    constexpr int frame9 = 0x10;
+    constexpr int frame10 = 0x30;
+    auto request = [&]() {
+        state.msp.pactXr1 = 0x00;
+        state.msp.xr1 = static_cast<uint16_t>(pointer);
+        state.msp.pactXr2 = 0x80;
+        state.msp.xr2 = static_cast<uint16_t>(buffer);
+        SvcRequest r;
+        r.r = 0x51;
+        r.inline1 = 0x08;   // get, XR1 indirect
+        r.inline2 = 0x00;   // key
+        r.inline3 = 7;      // 1792 bytes: 4FB0..56AF
+        return r;
+    };
+
+    state.atr[machine::MachineState::kAtrTaskGroup0 + 9] = frame9;
+    state.atr[machine::MachineState::kAtrTaskGroup0 + 10] = frame10;
+    SvcRequest get = request();
+    REQUIRE(csp.svc(get));
+    // The first 80 bytes land at the end of page 9's frame, the rest at the
+    // start of page 10's - two nonadjacent frames.
+    CHECK(state.readByte((frame9 << 11) + 0x7B0) == 0xC0);
+    CHECK(state.readByte((frame9 << 11) + 0x7FF) == 0xC0);
+    CHECK(state.readByte(frame10 << 11) == 0xC0);
+    CHECK(state.readByte((frame10 << 11) + 0xAF) == 0xC0);
+    CHECK(state.readByte((frame10 << 11) + 0xB0) == 0xC1);
+    CHECK(state.readByte((frame10 << 11) + 0x6AF) == 0xC6);
+    CHECK(state.readByte((frame9 + 1) << 11) == 0x00);
+
+    state.atr[machine::MachineState::kAtrTaskGroup0 + 10] = machine::MachineState::kAtrProtect;
+    SvcRequest refused = request();
+    CHECK_FALSE(csp.svc(refused));
+    const std::string why = csp.lastRefusal();
+    CHECK(why.find("SVC 51: get 7 sector(s) at 2 (type 08)") == 0);
+    CHECK(why.find("XR2 = 804FB0 is translated") != std::string::npos);
+    CHECK(why.find("logical pages 9..10; page 10 is not mapped (ATR FFFF)") != std::string::npos);
+    CHECK(why.find("without a diagnostic") == std::string::npos);
+}
+
 TEST_CASE("Advanced/36 dispatches BASIC XFER and preserves the FORTRAN stub")
 {
     CspEmptyVolume volume;

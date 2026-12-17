@@ -1701,12 +1701,11 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
 
     if ((type & kTypeWorkSpace) != 0) {
         int jcb = m_.readAddr24(req.taskBlock + JobControlBlock::kTaskBlockPointer);
-        if (jcb == 0) {
-            trace_.csp("SVC 51: type {:02X} takes the address from JCBWSWA, but task block {:04X} has no JCB at +21 - nuerr "
-                       "code 106 (c18922a0). No job control block exists because no job has been initiated on this task yet",
-                       type, req.taskBlock);
-            return false;
-        }
+        if (jcb == 0)
+            return refuse("SVC 51: type {:02X} takes the address from JCBWSWA, but task block {:04X} has no JCB at +21 - "
+                          "nuerr code 106 (c18922a0). No job control block exists because no job has been initiated on "
+                          "this task yet",
+                          type, req.taskBlock);
         address = m_.readAddr24(jcb + JobControlBlock::kOffWorkSpaceDiskAddress);
     } else if ((type & kTypeIndirect) != 0) {
         address = m_.readAddr24(xr1 - 2);
@@ -1717,12 +1716,10 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
     if ((type & kTypeRelative) != 0) {
         int relative = address;
         std::string why;
-        if (!resolveRelativeDiskAddress(relative, address, why)) {
-            trace_.csp("SVC 51: type {:02X} bit 6 makes {:06X} a RELATIVE task work area address - key {:02X}, offset {:04X} "
-                       "- and {}",
-                       type, relative, (relative >> 16) & 0xFF, relative & 0xFFFF, why);
-            return false;
-        }
+        if (!resolveRelativeDiskAddress(relative, address, why))
+            return refuse("SVC 51: type {:02X} bit 6 makes {:06X} a RELATIVE task work area address - key {:02X}, offset "
+                          "{:04X} - and {}",
+                          type, relative, (relative >> 16) & 0xFF, relative & 0xFFFF, why);
         trace_.csp("SVC 51: relative {:06X} - base identifier {:02X}, offset {:04X} - resolves to 1-based sector {} "
                    "(NuTwaHeap::diskAddr c18b8640: header[11..13] + offset)",
                    relative, (relative >> 16) & 0xFF, relative & 0xFFFF, address);
@@ -1737,20 +1734,35 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         trace_.csp("SVC 51: inline parameter 3 is zero, so no sectors are transferred");
         return true;
     }
-    if (sector < 0 || sector + sectors > disk_.sectorCount()) {
-        trace_.csp("SVC 51: sectors {}..{} are outside the volume ({})", sector, sector + sectors - 1, disk_.sectorCount());
-        return false;
-    }
+    if (sector < 0 || sector + sectors > disk_.sectorCount())
+        return refuse("SVC 51: type {:02X}, disk address {:06X} + key {:02X}: sectors {}..{} are outside the volume ({})",
+                      type, address, req.inline2, sector, sector + sectors - 1, disk_.sectorCount());
 
     int bytes = sectors * storage::DiskBackend::kSectorBytes;
     std::vector<std::pair<int, int>> bufferExtents;
     if (!m_.guest24Extents(buffer, bytes, !put, bufferExtents)) {
-        if ((buffer & kTranslatedBit) != 0) {
-            trace_.csp("SVC 51: the data address XR2 = {:06X} is translated and its page is not mapped", buffer);
-        } else {
-            trace_.csp("SVC 51: {} bytes at guest {:06X} run past the end of main storage", bytes, buffer);
+        if ((buffer & kTranslatedBit) == 0)
+            return refuse("SVC 51: {} {} sector(s): {} bytes at guest {:06X} run past the end of main storage",
+                          put ? "put" : "get", sectors, bytes, buffer);
+        // Name the first logical page of the transfer that has no frame, and
+        // what its translation register holds, so the stop says which part
+        // of the task's address space was missing.
+        int first = (buffer & 0xFFFF) >> machine::MachineState::kPageShift;
+        int last = ((buffer & 0xFFFF) + bytes - 1) >> machine::MachineState::kPageShift;
+        int missing = first;
+        for (int page = first; page <= last; page++) {
+            int real = 0;
+            if (!m_.translate(static_cast<uint16_t>((page & 0x1F) << machine::MachineState::kPageShift),
+                              machine::MachineState::kAtrTaskGroup0, !put, real)) {
+                missing = page & 0x1F;
+                break;
+            }
         }
-        return false;
+        return refuse("SVC 51: {} {} sector(s) at {} (type {:02X}): the data address XR2 = {:06X} is translated and the "
+                      "{} bytes span logical pages {}..{}; page {} is not mapped (ATR {:04X}) in the task's translation "
+                      "registers",
+                      put ? "put" : "get", sectors, sector, type, buffer, bytes, first, last & 0x1F, missing,
+                      m_.atr[machine::MachineState::kAtrTaskGroup0 + missing]);
     }
 
     std::vector<uint8_t> image(static_cast<std::size_t>(bytes));
@@ -1759,12 +1771,10 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         // An overlay volume accepts writes and holds them in memory, so it is
         // writable as far as the guest is concerned; only a true read-only
         // volume refuses here.
-        if (disk_.readOnly() && !disk_.isOverlay()) {
-            trace_.csp("SVC 51: put REFUSED - {} is read-only. `make scratch` copies it to var/as36.scratch.img, or attach "
-                       "it `overlay` to accept writes in memory without touching the file",
-                       disk_.path());
-            return false;
-        }
+        if (disk_.readOnly() && !disk_.isOverlay())
+            return refuse("SVC 51: put REFUSED - {} is read-only. `make scratch` copies it to var/as36.scratch.img, or "
+                          "attach it `overlay` to accept writes in memory without touching the file",
+                          disk_.path());
         for (int i = 0; i < sectors; i++)
             diskWrite(sector + i, image.data() + static_cast<std::ptrdiff_t>(i) * storage::DiskBackend::kSectorBytes, "SVC 51 put");
     } else {
