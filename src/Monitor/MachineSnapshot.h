@@ -49,7 +49,9 @@ public:
     // 37: an unfinished SVC 45 (diskette data compression) request's state.
     // 38: the MLCA form's line state (the adapter's queued IOBs, the
     //     protocol and the primary's idle detect).
-    static constexpr int kVersion = 38;
+    // 39: a communications line's #CARW line descriptor, and the release
+    //     #CARW runs for it after a detach.
+    static constexpr int kVersion = 39;
 
     struct StationState {
         std::string id;

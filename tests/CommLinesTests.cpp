@@ -734,6 +734,182 @@ TEST_CASE("svc44: the line state survives a snapshot")
     CHECK(resumed.completions == std::vector<int>{0x4000});
 }
 
+namespace {
+
+// #CARW's line descriptor for line 1 at `at`, as #CARW 1388..1394 files it:
+// +5 the line, +6 the descriptor type, +0B..0F the PL's +10..14, +10 the
+// nodes holding the line, +11 the role.
+void fileDescriptor(Rig& r, int at)
+{
+    for (int i = 0; i < 24; i++) r.m.writeByte(at + i, 0);
+    r.m.writeByte(at + 5, 0x01);
+    r.m.writeByte(at + 6, 0x83);
+    const uint8_t params[] = {0x01, 0x4A, 0xEC, 0x00, 0x15};
+    for (int i = 0; i < 5; i++) r.m.writeByte(at + 0x0B + i, params[i]);
+    r.m.writeByte(at + 0x10, 0x40);
+}
+
+// #CARW lets the open through and names the descriptor it built.
+void carwWithDescriptor(Rig& r, int descriptor)
+{
+    REQUIRE_FALSE(r.sspCalls.empty());
+    r.m.writeAddr24(std::get<1>(r.sspCalls.back()) + CommLines::kOffCarwDescriptor, descriptor);
+    r.carw();
+}
+
+}  // namespace
+
+TEST_CASE("svc44: a detach releases the line's #CARW descriptor, so the line opens again")
+{
+    Rig r;
+    fileDescriptor(r, 0x6000);
+    REQUIRE(r.issue(r.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    carwWithDescriptor(r, 0x6000);
+    REQUIRE(r.m.readByte(0x4000 + 8) == 0x00);
+    CHECK(r.lines.describe().find("line descriptor 006000") != std::string::npos);
+    r.issue(r.request(0x4100, CommLines::kOpEnable, 3));
+    // A terminate keeps the line and its descriptor.
+    r.issue(r.request(0x4100, CommLines::kOpTerminate, 3));
+    CHECK(r.sspCalls.size() == 1);
+
+    // Terminate and detach: the line deallocates, and #CARW runs with
+    // NuCarw's release form (+2 = 00).
+    REQUIRE(r.issue(r.request(0x4200, CommLines::kOpTerminateDetach, 3)) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4200) == 0x10);
+    REQUIRE(r.sspCalls.size() == 2);
+    CHECK(std::get<0>(r.sspCalls[1]) == "#CARW");
+    CHECK(std::get<2>(r.sspCalls[1]) == CommLines::carwReleaseToken(1));
+    const int release = std::get<1>(r.sspCalls[1]);
+    const std::vector<uint8_t> expected = {0xD7, 0xD3, 0x00, 0x00, 0x01, 0x83, 0x00, 0x01, 0x4A, 0xEC,
+                                           0x00, 0x15, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00};
+    for (int i = 0; i < CommLines::kCarwBlockBytes; i++) CHECK(r.m.readByte(release + i) == expected[i]);
+    CHECK(r.stored == CommLines::kCarwBlockBytes);
+    CHECK(r.lines.describe().find("closing: #CARW running") != std::string::npos);
+    // Only the release's own token is taken.
+    CHECK_FALSE(r.lines.sspCallReturned(CommLines::carwToken(1)));
+    CHECK_FALSE(r.lines.sspCallReturned(CommLines::carwReleaseToken(2)));
+
+    // An open while the release runs waits for it, without a #CARW of its own.
+    CHECK(r.issue(r.lineOpen(0x4400, 1)) == CommLines::Outcome::Retained);
+    CHECK(r.lines.isRetained(0x4400));
+    CHECK(r.sspCalls.size() == 2);
+    CHECK(r.lines.describe().find("opening: PL 004400 waits for the release") != std::string::npos);
+    // A second open meanwhile is "already active".
+    r.issue(r.lineOpen(0x4800, 1));
+    CHECK(r.m.readByte(0x4800 + 8) == 0x11);
+
+    // #CARW 13CE: done.  The block is freed and the waiting open's #CARW
+    // runs.
+    r.m.writeByte(release + CommLines::kOffCarwResult, 0x50);
+    REQUIRE(r.lines.sspCallReturned(CommLines::carwReleaseToken(1)));
+    CHECK_FALSE(r.lines.sspCallReturned(CommLines::carwReleaseToken(1)));
+    CHECK(r.lines.workPending());
+    r.service();
+    REQUIRE(r.sspCalls.size() == 3);
+    CHECK(std::get<2>(r.sspCalls[2]) == CommLines::carwToken(1));
+    CHECK(r.stored == CommLines::kCarwBlockBytes);
+    fileDescriptor(r, 0x6100);
+    carwWithDescriptor(r, 0x6100);
+    CHECK(r.m.readByte(0x4400 + 8) == 0x00);
+    CHECK(r.completions.back() == 0x4400);
+    CHECK(r.stored == 0);
+    const std::string text = r.capture.text();
+    CHECK(text.find("#CARW releases line descriptor 006000") != std::string::npos);
+    CHECK(text.find("#CARW released the line descriptor, +3=50") != std::string::npos);
+}
+
+TEST_CASE("svc44: after the partner resets the circuit, the detach still releases the descriptor")
+{
+    // What SSP does when snusnu resets the circuit under an active session:
+    // the station goes inoperative, the subsystem terminates and detaches
+    // the line, and a fresh ENABLE opens it again (no IPL).
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    fileDescriptor(r, 0x6000);
+    REQUIRE(r.issue(r.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    carwWithDescriptor(r, 0x6000);
+    link.inject(CommLinkEvent{CommLinkEventKind::LineReady, {}, false, false, ""});
+    r.service();
+    r.issue(r.request(0x4100, CommLines::kOpEnable, 3));
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    link.inject(CommLinkEvent{CommLinkEventKind::CircuitUp, {}, false, false, "SNUSNU.PING"});
+    r.service();
+    CHECK(r.issue(r.request(0x4300, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Completed);
+    REQUIRE(r.status(0x4300) == 0x10);
+
+    link.inject(CommLinkEvent{CommLinkEventKind::Disconnected, {}, false, false, "circuit reset: protocol"});
+    r.service();
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x14);   // RD received, as the trace shows
+    r.issue(r.request(0x4400, CommLines::kOpTerminateDetach, 3));
+    REQUIRE(r.sspCalls.size() == 2);
+    r.m.writeByte(std::get<1>(r.sspCalls[1]) + CommLines::kOffCarwResult, 0x50);
+    REQUIRE(r.lines.sspCallReturned(std::get<2>(r.sspCalls[1])));
+    r.service();
+
+    REQUIRE(r.issue(r.lineOpen(0x4500, 1)) == CommLines::Outcome::Retained);
+    REQUIRE(r.sspCalls.size() == 3);
+    carwWithDescriptor(r, 0x6100);
+    CHECK(r.m.readByte(0x4500 + 8) == 0x00);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Enable);
+}
+
+TEST_CASE("svc44: a release that cannot run, and a waiting open whose #CARW cannot")
+{
+    // No descriptor (the open's #CARW named none): nothing to release.
+    Rig none;
+    none.open();
+    none.issue(none.request(0x4100, CommLines::kOpTerminateDetach));
+    CHECK(none.sspCalls.size() == 1);
+
+    // The release cannot be posted: the descriptor is forgotten.
+    Rig refused;
+    REQUIRE(refused.issue(refused.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    carwWithDescriptor(refused, 0x6000);
+    refused.sspCallPosts = false;
+    refused.issue(refused.request(0x4100, CommLines::kOpTerminateDetach));
+    CHECK(refused.stored == 0);
+    CHECK(refused.capture.text().find("to release line descriptor 006000 could not be posted") != std::string::npos);
+    CHECK(refused.lines.describe().find("line descriptor") == std::string::npos);
+
+    // The release runs, an open waits, and its own #CARW cannot be posted:
+    // the open ends with PL+8 = 10.
+    Rig waiting;
+    REQUIRE(waiting.issue(waiting.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    carwWithDescriptor(waiting, 0x6000);
+    waiting.issue(waiting.request(0x4100, CommLines::kOpTerminateDetach));
+    REQUIRE(waiting.issue(waiting.lineOpen(0x4400, 1)) == CommLines::Outcome::Retained);
+    waiting.sspCallPosts = false;
+    REQUIRE(waiting.lines.sspCallReturned(CommLines::carwReleaseToken(1)));
+    waiting.service();
+    CHECK(waiting.m.readByte(0x4400 + 8) == 0x10);
+    CHECK(waiting.completions.back() == 0x4400);
+    CHECK_FALSE(waiting.lines.isRetained(0x4400));
+    CHECK(waiting.stored == 0);
+}
+
+TEST_CASE("svc44: the descriptor and a running release survive a snapshot")
+{
+    Rig r;
+    REQUIRE(r.issue(r.lineOpen(0x4000, 1)) == CommLines::Outcome::Retained);
+    carwWithDescriptor(r, 0x6000);
+    Rig open;
+    std::string failure;
+    REQUIRE(open.lines.restore(r.lines.capture(), failure));
+    CHECK(open.lines.describe().find("line descriptor 006000") != std::string::npos);
+
+    r.issue(r.request(0x4100, CommLines::kOpTerminateDetach));
+    REQUIRE(r.issue(r.lineOpen(0x4400, 1)) == CommLines::Outcome::Retained);
+    const std::vector<int> state = r.lines.capture();
+    Rig resumed;
+    REQUIRE(resumed.lines.restore(state, failure));
+    CHECK(resumed.lines.capture() == state);
+    CHECK(resumed.lines.isRetained(0x4400));
+    REQUIRE(resumed.lines.sspCallReturned(CommLines::carwReleaseToken(1)));
+    resumed.service();
+    REQUIRE(resumed.sspCalls.size() == 1);
+    CHECK(std::get<2>(resumed.sspCalls[0]) == CommLines::carwToken(1));
+}
+
 TEST_CASE("svc44: operator messages are printed on a change and summarised once a minute")
 {
     devices::OperatorLog log;

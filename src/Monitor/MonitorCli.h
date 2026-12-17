@@ -67,6 +67,13 @@ public:
     // A hex dump in the monitor's format: address, 16 bytes, EBCDIC text.
     static std::string hexDump(const uint8_t* b, int len, int baseAddr);
 
+    // What `console put R C TEXT` types: the words after the column, as the
+    // monitor's lexer left them (CommandLine::tokenize), joined by one
+    // blank.  Quoting is the lexer's: one outer pair of quotes is removed and
+    // everything inside it is kept, quotes included, so
+    // `console put 23 2 'PRINT "X"'` types PRINT "X".
+    static std::string consolePutText(const std::vector<std::string>& a);
+
 private:
     void show(const std::vector<std::string>& a);
     void showVtoc(const std::vector<std::string>& a);

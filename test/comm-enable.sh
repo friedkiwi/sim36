@@ -7,7 +7,8 @@
 # PL+8 = 00 whether or not anything is at the other end.  The APPC line task
 # then enables the line (operation 10) as a secondary station, which waits
 # for a primary to call, and the subsystem is enabled: STATUS SUBSYS shows
-# APPCSUBS "Enabled", not communicating.
+# APPCSUBS "Enabled", not communicating.  DISABLE and a second ENABLE then
+# open the line again: the detach releases #CARW's descriptor.
 # With the snusnu QA concentrator running (SNUSNU_DIR names a snusnu checkout
 # and Go is installed), a second run attaches line 1 to it and checks that
 # the link comes up when SSP opens the line.
@@ -64,6 +65,19 @@ console send Enter
 wait idle 120
 console show
 comm
+trace comm
+console clear
+console put 22 3 DISABLE APPCSUBS
+console send Enter
+wait idle 120
+wait 5
+console clear
+console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+console send Enter
+wait idle 120
+wait 5
+trace off
+comm
 quit
 EOS
 "$SIM36" -c "$TMP/run.sim" 2>&1
@@ -87,6 +101,24 @@ check "and not communicating                " "console: PUT 5,53 'N'"
 # the configured local station address 01; SSP's enable leaves +12 at 00.
 check "the line open carries the station     " 'station +24=01'
 check "comm shows the line waiting          " 'line1: open, enabled, secondary station 01 awaiting contact'
+# DISABLE terminates and detaches the line; the detach runs #CARW again,
+# in its release form (NuSNAQuiesceAct), which frees the descriptor.  The
+# second ENABLE then opens the line again: without the release #CARW
+# refuses it (+3 = 80) and SSP says SYS-1916 DLC open failure 43.
+check "DISABLE detaches the line            " 'IS op +38=20 (terminate and detach) line +42=1'
+check "the detach releases the descriptor   " '#CARW releases line descriptor'
+check "#CARW frees it                       " '#CARW released the line descriptor, +3=50'
+opens=$(echo "$out" | grep -c '#CARW returned +3=30, line descriptor' || true)
+if [ "$opens" -eq 2 ]; then
+  echo "  a second ENABLE opens the line again  PASS"; pass=$((pass + 1))
+else
+  echo "  a second ENABLE opens the line again  FAIL ($opens good opens)"; fail=$((fail + 1))
+fi
+if echo "$out" | grep -q 'SYS-1916'; then
+  echo "  no DLC open failure                   FAIL"; fail=$((fail + 1))
+else
+  echo "  no DLC open failure                   PASS"; pass=$((pass + 1))
+fi
 
 # The same ENABLE over the snusnu QA concentrator: the link connects when
 # SSP opens the line.
