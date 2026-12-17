@@ -148,6 +148,56 @@ station's SABME: the station is contacted and the partner is told the link
 is ready.  The partner sends nothing back.  Without an open circuit the SNRM
 gets 21 after the 24 seconds.
 
+## Which releases can use a line
+
+The line model answers SVC 44 the way the Advanced/36 does, so a line works
+on the releases that were built for it: SSP 7.5 on the `advanced36` model.
+The 8-inch releases (`r3`, `r4`, `r5`, `r5.1` in `autoinstall`) were built
+for the 5360 and 5362, whose communications adapter (the MLCA) takes a
+different SVC 44 request.  On R5 and R5.1 the communications features
+install and configure, but no line opens yet.  R4 needs a diskette that is
+damaged on bitsavers (below); R3 has not been tried.
+
+### Installing communications on an 8-inch release
+
+`autoinstall` installs the base SSP only.  The communications features are
+on separate program-product diskettes in the same bitsavers sets:
+
+| Release | Base and extended communications (5727-SS1/FEAT-6001) | Online problem determination (5727-SS1 volume holding `PD3.COMM`) |
+| --- | --- | --- |
+| R3 | `S36_047` (one volume: `COMMBASE`, `COMMICF`) | `S36_021` or `S36_044` (volume 14) |
+| R4 | `S36_102` or `S36_107` (volume 1), `S36_103` or `S36_108` (volume 2) | `S36_121` (volume 13); the copy on bitsavers is damaged (tracks 60-76 unreadable) and CNFIGSSP stops on `#ONLPD` with SYS-2520 |
+| R5 | `S36_190` or `S36_200` (volume 1), `S36_191` or `S36_201` (volume 2) | `S36_171` or `S36_216` (volume 14) |
+| R5.1 | `S36_006` or `S36_240` (volume 1), `S36_007` or `S36_241` (volume 2) | `S36_154` or `S36_252` (volume 11) |
+
+No set on bitsavers holds the SSP-ICF feature diskette (5727-SS1/FEAT-6266,
+file `ICFBASE`).  Without it, CNFIGSSP must not add "Base SSP-ICF"; the
+apply would wait for that diskette.  APPC configuration does not need it.
+
+CNFIGSSP installs them (see [installing-ssp-5.1.md](installing-ssp-5.1.md)
+for the same flow on 5.1).  Attach each diskette writable
+(`attach diskette0 <image> rw`) when SSP asks for it:
+
+1. `CNFIGSSP`, option 2 (create or change member `SYSCNFIG`, based on the
+   master configuration record), then option 2 for the program products.
+2. On panel 21.1 (Feature 6001, communications), type `+` for "Base
+   communications support" and "Extended communications support".  CNFIGSSP
+   adds "Online problem determination for communications" by itself.
+   Extended communications is what makes CNFIGICF and APPC available.
+3. Option 5 saves the member; option 12 applies it, area 2 (additional
+   programming support).  SSP asks for the OLPD volume, then FEAT-6001
+   volumes 1 and 2.  Answer N to the printout and PTF questions; at
+   "System configuration complete" the machine stops.  IPL it from disk.
+
+After that, CNFIGICF defines an SNA/SDLC line member and an APPC subsystem
+member, and `STATUS COMM` shows line 1.  `ENABLE` of the subsystem returns
+and `STATUS SUBSYS` lists it as `Enabled`, but the line is never opened:
+`comm` shows `line1: not open, not enabled`.  On these releases SSP's line
+task (`#SDIT`) sends the adapter command itself, an `IS` block with an
+MLCA command in bytes 10-11 (`80C0`, enable) and no Advanced/36 operation,
+and then waits for an answer the line model does not give.  `trace comm`
+shows it as a read block "returned" on a line that "did not build it".
+
 ## Messages and tracing
 
 The console always shows, once per change of state:

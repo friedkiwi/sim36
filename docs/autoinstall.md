@@ -57,6 +57,10 @@ waits for the operator, as SSP does on those models; `autoinstall` waits
 for that panel and then IPLs from the disk.  Only on a 5364 does SSP IPL
 itself, which is how `51` ends.
 
+`autoinstall` installs the base SSP only.  For the communications features
+on the 8-inch releases, and what works on them, see "Which releases can use
+a line" in [snusnu-link.md](snusnu-link.md).
+
 ## What it needs
 
 - **A fixed disk on disk0.** `autoinstall` installs on the disk you attach.
