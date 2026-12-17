@@ -525,17 +525,6 @@ void addSnusnuMembers(ReleaseDefinition& d, const std::string& user)
     iplAndSignOn(d, user);
 }
 
-// The end state: STOP SYSTEM ends the job queue and the subsystems, and the
-// machine is powered off.  SSP answers SYS-5676 "STOP SYSTEM command in
-// progress" at once (SC21-8297 6.2).  SYS-5677 "STOP SYSTEM command has
-// completed" is issued too (traced on R3: #CCRT, #MGRE and #HFPU log it and
-// only the system task is left), but the command is typed in the QSECOFR
-// menu session, so SSP queues 5677 to the console message log and stages
-// the message-waiting indicator (#CMCI, SVC 0B action 2D) instead of
-// putting it on the screen; it appears only in console mode (SysReq), which
-// the monitor console has no key for.  The shutdown therefore waits for
-// SYS-5676 only.  R1's damaged SSPMRI lacks the text and shows SYS-5542
-// "MIC number 5676 not found" instead, which also names 5676.
 // APING for BASIC: our own program (syspass_research
 // docs/s36/comms/aping-from-ssp-basic-2026-12-17.md), entered at the BASIC
 // prompt and saved as member APING in #LIBRARY.  It opens a session to
@@ -585,10 +574,28 @@ void addApingMember(ReleaseDefinition& d)
     d.steps.push_back(wait("Ready for option number or command", 120));
 }
 
+// The end state: STOP SYSTEM ends the job queue and the subsystems, and the
+// machine is powered off.  SSP answers SYS-5676 "STOP SYSTEM command in
+// progress" at once (SC21-8297 6.2) and SYS-5677 "STOP SYSTEM command has
+// completed" when the system has stopped.  The operator presses Sys Req for
+// console mode and types STOP SYSTEM; SYS-5677 then goes to the console's
+// message log, its message-waiting indicator comes on, and console mode
+// shows it once the console is read again (the Enter on the empty command
+// line).  On SIM/36 the Sys Req takes effect only at the next keystroke (the
+// command router's parked-wait registers, As36WorkStation.cpp), so STOP
+// SYSTEM is typed on W1's command line and console mode follows its Enter;
+// the outcome is the same.  When console mode came up at once (after the
+// licensed-program checks the router is not parked), STOP SYSTEM was already
+// typed on the console's own command line and stays there, so the Enter
+// repeats it and SSP answers SYS-5668 "Requested STOP function already
+// performed" under the SYS-5677 it has shown.  R1's damaged SSPMRI lacks both texts and shows
+// SYS-5542 "MIC number 5676 (5677) not found" instead, which names the number.
 void powerDown(ReleaseDefinition& d)
 {
-    addMessages(d, {"SYS-5676", "SYS-5677"});
-    d.shutdown = {command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"), wait("5676", 120),
+    addMessages(d, {"SYS-5676", "SYS-5677", "SYS-5668"});
+    d.shutdown = {press("SysReq"), command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"),
+                  wait("CONSOLE", 300, "console mode"), press("Enter"),
+                  wait("5677", 300, "SYS-5677 in console mode"),
                   Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
 }
 
@@ -631,9 +638,11 @@ std::vector<ReleaseDefinition> build()
         d.iplVolume = "1";
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3913"};
         // Volume 2's zero-filled sectors are inside SSPMRI: STOP SYSTEM's
-        // SYS-5676 text is among the lost ones.
+        // SYS-5676 and SYS-5677 texts are among the lost ones.
         d.knownDamage = {{"2", "SYS-5542", "MIC number 5676 not found",
-                          "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"}};
+                          "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"},
+                         {"2", "SYS-5542", "MIC number 5677 not found",
+                          "SYS-5677 'STOP SYSTEM command has completed' has no text on this system"}};
         // R1 with "Load functional microcode? N" stops at "Relocating system
         // area" and never completes, so it loads DIAG24: SSP lists the
         // modules the virtual CSP does not resolve (SYS-3913, one Enter

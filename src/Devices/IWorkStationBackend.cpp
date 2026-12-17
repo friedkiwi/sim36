@@ -26,6 +26,8 @@ void VirtualWorkstationBackend::setInputEnabled(bool enabled)
     if (enabled) ws_.invite();
     else ws_.cancelInvite();
 }
+bool VirtualWorkstationBackend::messageWaiting() const { return ws_.messageWaiting(); }
+bool VirtualWorkstationBackend::setMessageWaiting(bool on) { return ws_.setMessageWaiting(on); }
 bool VirtualWorkstationBackend::tryTakeInputStatus(uint16_t& cursor, uint8_t& aid) { return ws_.tryTakeInputStatus(cursor, aid); }
 bool VirtualWorkstationBackend::tryCompleteInviteResponse() { return ws_.tryCompleteInviteResponse(); }
 bool VirtualWorkstationBackend::inviteResponsePending() const { return ws_.inviteResponsePending(); }

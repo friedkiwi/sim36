@@ -111,6 +111,13 @@ void ConsoleDisplay::emit(const std::string& line)
     if (writeLog_) fmt::print("console: {}\n", line);
 }
 
+void ConsoleDisplay::setMessageWaiting(bool on)
+{
+    if (messageWaiting_ == on) return;
+    messageWaiting_ = on;
+    emit(on ? "MESSAGE WAITING ON" : "MESSAGE WAITING OFF");
+}
+
 void ConsoleDisplay::advance()
 {
     if (++col_ > kCols) {

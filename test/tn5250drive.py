@@ -668,6 +668,8 @@ class Session(object):
         self.invited = threading.Event()    # a read command is outstanding
         self.updated = threading.Event()
         self.generation = 0                 # bumped on every applied record
+        # The message-waiting light: RFC 1205 opcodes 0B (on) and 0C (off).
+        self.message_waiting = False
         self._auto_aid = None
         self._auto_limit = 0
         self._auto_count = 0
@@ -942,6 +944,11 @@ class Session(object):
             body = record[10:]
             self.trace.append("[%s] record %d: len=%d opcode=%02X"
                               % (self.name, len(self.records) - 1, len(record), opcode))
+            if opcode in (0x0B, 0x0C):
+                self.message_waiting = opcode == 0x0B
+                self.generation += 1
+                self.updated.set()
+                return
             save_request = opcode == 0x04 and body == b"\x04\x02"
             restore_request = (opcode == 0x05 and
                                body.startswith(b"\x04\x12"))

@@ -385,6 +385,14 @@ console put 23 2 "PRINT 'A;B'"         ; types PRINT 'A;B'
 console put 23 2 \"QUOTED\"            ; types "QUOTED"
 ```
 
+`console sysreq` and `console attn` press the console's Sys Req and Attn
+keys, the same out-of-band requests a 5250 client sends.  `console show`
+ends with `message waiting indicator is ON` while the console's indicator
+is lit; SSP lights it when it queues a message for the console (STOP SYSTEM
+from another display queues SYS-5677, for one), and console mode, reached
+with Sys Req, shows the message.  A 5250 client attached to the console or
+a display sees the indicator as its own message-waiting light.
+
 `ipl pause` resets and performs the control storage IPL but returns before
 the first guest instruction; it is the deterministic entry for `step N`, and
 `start` continues normally from there.  `step`, `boot` and `reset` are

@@ -93,8 +93,9 @@ one and why its damage is acceptable; a damaged diskette it does not name
 stops the installation. Where the damage removes something SSP shows later,
 the definition also names that one symptom (message and text), and the
 installation goes past exactly that and nothing else. R1's volume 2 is one
-case: its lost sectors hold the text of SYS-5676, so STOP SYSTEM shows
-SYS-5542 "MIC number 5676 not found". R4's volume 13 is the other: its lost
+case: its lost sectors hold the texts of SYS-5676 and SYS-5677, so STOP
+SYSTEM shows SYS-5542 "MIC number 5676 not found" and "MIC number 5677 not
+found". R4's volume 13 is the other: its lost
 sectors are inside #ONLPD, so the apply reports SYS-2520 "#ONLPD --Invalid
 directory entry in this file", and option 2 leaves online problem
 determination out. The end of the run lists every such
@@ -112,10 +113,12 @@ autoinstall: skipped: FORTRAN, Assembler, DSU (...)
 autoinstall: done: 16 licensed programs installed, the system was stopped with STOP SYSTEM and powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps this setup
 ```
 
-STOP SYSTEM shows SYS-5676 "STOP SYSTEM command in progress". The manual
-says SYS-5677 "STOP SYSTEM command has completed" follows after a few
-minutes; on SIM/36 it does not appear yet, so `autoinstall` powers off
-after SYS-5676.
+To shut down, `autoinstall` presses Sys Req, enters STOP SYSTEM, and
+waits for SYS-5677 "STOP SYSTEM command has completed" in console mode
+before it powers off. SSP sends SYS-5677 to the console's message log and
+lights the console's message-waiting indicator; console mode shows the
+message once the console is read again, so `autoinstall` presses Enter on
+the empty console command line first.
 
 For the communications features on the 8-inch releases, and what works on
 them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).

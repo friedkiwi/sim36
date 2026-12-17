@@ -138,6 +138,16 @@ public:
 
     void sendKey(const std::string& key) override
     {
+        // Sys Req and Attn are not AIDs: the console sends them out of band.
+        if (key == "SysReq" || key == "Attn") {
+            const host::WorkstationRecordFlags flag =
+                key == "SysReq" ? host::WorkstationRecordFlags::SystemRequest : host::WorkstationRecordFlags::Attention;
+            onGuest([this, flag] {
+                host::WorkstationBackend* b = console();
+                if (b != nullptr) b->injectConsoleControl(flag);
+            });
+            return;
+        }
         uint8_t aid = 0;
         if (!host::ConsoleDisplay::tryParseAid(key, aid)) throw MonitorError("autoinstall: unknown key '" + key + "'");
         onGuest([this, aid] {

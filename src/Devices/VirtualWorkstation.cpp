@@ -271,6 +271,14 @@ bool VirtualWorkstation::invite()
 
 // Withdraw an invite.  RFC 1205 section 4.2: the server sends Cancel Invite
 // "when it needs to reverse the normal flow direction".
+bool VirtualWorkstation::messageWaiting() const { return backend_->messageWaiting(); }
+
+bool VirtualWorkstation::setMessageWaiting(bool on)
+{
+    trace_.ws("{}: message-waiting indicator {}", id(), on ? "ON" : "OFF");
+    return backend_->setMessageWaiting(on);
+}
+
 bool VirtualWorkstation::cancelInvite()
 {
     inviteOutstanding_ = false;

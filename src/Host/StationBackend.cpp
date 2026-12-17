@@ -507,6 +507,13 @@ void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const 
     session.send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
     trace_->ws("{}: console image sent to {} ({} byte(s), keyboard {})", label(), why, image.size(),
                reading ? "unlocked" : "locked");
+    // The indicator is not in the image.  SLIC re-applies it to a display it
+    // creates for a station whose NuActiveWs+0x330 is set
+    // (NuWsIoAction::executeRequest c18c2588..c18c25ac).
+    if (messageWaiting_) {
+        session.send(WorkstationOpcode::TurnOnMessageLight, WorkstationRecordFlags::None, nullptr, 0, 0);
+        trace_->ws("{}: message-waiting indicator re-sent to {}", label(), why);
+    }
 }
 
 WorkstationBackend::ConsoleCheckpoint WorkstationBackend::captureConsoleCheckpoint() const
@@ -601,6 +608,8 @@ void WorkstationBackend::resetForMachine()
         // Whatever the client still shows belongs to the previous machine.
         staleScreen_ = true;
     }
+    // The indicator belonged to the previous machine's active station.
+    if (messageWaiting_) setMessageWaiting(false);
     {
         std::lock_guard<std::mutex> lock(consoleGate_);
         lastReadCommand_.clear();
@@ -791,6 +800,39 @@ bool WorkstationBackend::injectConsoleInput(uint8_t aid)
     std::vector<uint8_t> body = console_->buildInput(aid);
     enqueue(WorkstationRecord(WorkstationOpcode::PutGet, WorkstationRecordFlags::None, std::move(body)), false);
     console_->clearPending();
+    return true;
+}
+
+bool WorkstationBackend::injectConsoleControl(WorkstationRecordFlags key)
+{
+    if (!isConsoleAttachment()) return false;
+    if (key != WorkstationRecordFlags::Attention && key != WorkstationRecordFlags::SystemRequest) return false;
+    enqueue(WorkstationRecord(WorkstationOpcode::NoOperation, key, {}), false);
+    return true;
+}
+
+bool WorkstationBackend::setMessageWaiting(bool on)
+{
+    messageWaiting_ = on;
+    const WorkstationOpcode opcode = on ? WorkstationOpcode::TurnOnMessageLight : WorkstationOpcode::TurnOffMessageLight;
+    if (!isConsoleAttachment()) return send(opcode, WorkstationRecordFlags::None, nullptr, 0, 0);
+
+    // The console is the display: the indicator is terminal state on the
+    // operator interface, and a mirror client is told as well.  Neither the
+    // screen nor the keyboard changes.
+    std::lock_guard<std::mutex> consoleLock(consoleGate_);
+    console_->setMessageWaiting(on);
+    auto s = session();
+    const bool mirrored = s != nullptr && s->connected() && s->ready() &&
+                          s->send(opcode, WorkstationRecordFlags::None, nullptr, 0, 0);
+    recordsSent_++;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        appendDiagnosticLocked("out", mirrored ? "console+sent" : "console", opcode, WorkstationRecordFlags::None, nullptr,
+                               0, 0);
+    }
+    trace_->ws("{}: console record out {} - message-waiting indicator {}", label(), opcodeName(opcode),
+               on ? "on" : "off");
     return true;
 }
 
