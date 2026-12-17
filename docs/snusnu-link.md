@@ -223,16 +223,17 @@ SVC 44 comes in two forms, chosen by the machine model:
   parameter lists (`PL`) and request blocks with an operation at `+38`, and
   the line model plays the 2609 port and its SDLC firmware.
 - **The MLCA form** (`5360`, `5360-s3`, `5362`: the 8-inch releases `r3`,
-  `r4` and `r5` in `autoinstall`, and the 8-inch R5 M1 by hand): SSP's own line modules (`#SDIT`,
-  `#SDLC`, `#SDRI`) drive the multiline communications adapter.  Each
+  `r4` and `r5` in `autoinstall`, and the 8-inch R5 M1 by hand; `5363`, `5364`:
+  SSP 5.1, `r5.1` in `autoinstall`): SSP's own line modules (`#SDIT`,
+  `#SDLC`, `#SDRI`) drive the multiline communications adapter.  SSP 5.1 for
+  the 5363/5364 carries the same line modules as R5.1 (they differ only in
+  the SVC opcode) and issues the same requests; its adapter is a card the
+  console PC or I/O processor runs, which a model of SVC 44 does not see.  Each
   request is an `IS` block carrying an adapter command (`80C0` enable, `8300`
   and `8700` receive, `82`-`86` transmit, `88`/`8F` autoresponse, `8080`
   disable) and the line in byte `+18`; SSP builds every SDLC frame itself.
-  SSP 5.1 for the 5363 and 5364 (`r5.1` in `autoinstall`) issues the same
-  requests (its line modules differ only in the SVC opcode); SIM/36 does
-  not give those models the line yet.
 
-On R3, R5 and R5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
+On R3, R5, R5.1 and 5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
 `line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held`,
 `STATUS SUBSYS` shows the subsystem `Enabled`, and `DISABLE` turns the line
 off.  Only SDLC is modelled; a BSC, X.21, X.25 or autocall line's enable
@@ -306,6 +307,13 @@ station address 01) and an APPC subsystem member, and `STATUS COMM` shows
 line 1.  `ENABLE` opens the line as above; `trace comm` shows each adapter
 command and its completion.  The `mlca_enable` gate checks this on such a
 volume (`SIM36_MLCA_VOLUME`).
+
+On SSP 5.1 (`r5.1`, a `5364`), `autoinstall` already installs base and
+extended communications (feature 6047).  The line is not configured there
+until `SETCOMM 1,NONSWTCH,NOCLOCK` and an IPL (`ENABLE` otherwise answers
+SYS-7914 "Line is not configured on the system"); CNFIGICF is then the
+same.  The `mlca_enable_5364` gate checks such a volume
+(`SIM36_MLCA_5364_VOLUME`).
 
 ## Messages and tracing
 

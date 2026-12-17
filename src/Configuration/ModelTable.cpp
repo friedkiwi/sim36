@@ -289,15 +289,23 @@ const MachineModel* ModelTable::forSystemIdentity(uint8_t identity)
 
 std::string ModelTable::noteFor(const std::string& model) { return get(model).note; }
 
-// The MLCA's CSP-side interface modules ($MLIN, $MEIN) are on the 5360's
-// DIAG2x/DIAG4x microcode and the 5362's DSKT02; the 5364's DSKT12 and the
-// 5363's DSKT62 carry $MDIN/$MBIN for their own adapters instead.
+// The machines whose SSP drives its communications lines with the MLCA form
+// of SVC 44 (the IOB eye, +07 protocol, +0A/+0B command and modifier).
+//   5360, 5362: the MLCA itself; its CSP-side interface ($MLIN, $MEIN) is on
+//     the 5360's DIAG2x/DIAG4x microcode and the 5362's DSKT02.
+//   5363, 5364: SSP 5.1 (5727-SS6) carries the same line modules (#SDIT,
+//     #SDLC, #SDRI, #SDAT) as 5727-SS1 R5.1, byte for byte but for the SVC
+//     opcode (FC for F4), so it builds and issues the same IOBs.  Their
+//     adapter code is x86 on the 5364's console PC or the 5363's IOP ($MDIN,
+//     $MBIN and @MEPS on DSKT12/DSKT62), but @MEPS dispatches on the same
+//     +0A/+0B commands as the 5360's MLCA.  Below SVC 44 the adapter does
+//     not matter, so the same model answers.
 bool ModelTable::hasMlca(const std::string& model)
 {
     const MachineModel* m = find(model);
     if (m == nullptr) return false;
     const std::string name = m->name;
-    return name == "5360" || name == "5360-s3" || name == "5362";
+    return name == "5360" || name == "5360-s3" || name == "5362" || name == "5363" || name == "5364";
 }
 
 bool CspTypeTable::isKnown(const std::string& type) { return findCspEntry(type) != nullptr; }

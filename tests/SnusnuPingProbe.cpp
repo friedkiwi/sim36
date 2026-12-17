@@ -7,6 +7,14 @@
 //   sim36_snusnu_probe [--url URL] [--token env:NAME|file:PATH]
 //                      --cp NETID.CP|CP [--partner SNUSNU.PING]
 //                      [--idle-seconds N] [--test-echoes N]
+//                      [--node BBBIIIII] [--settle-ms N]
+//
+// --node sets the node ID (block and ID number, 8 hex digits) in the
+// probe's XID3; it defaults to FFF23456.  A System/36 compares a partner's
+// node ID with the remote system's block and XID in its configuration and
+// rejects the XID3 when they differ.  --settle-ms waits that long after the
+// last XID answer before sending link ready, as a real line's transfer time
+// would.
 //
 // --test-echoes N times N TEST round trips (which the concentrator's service
 // echoes before link ready) and prints the link's added latency: from
@@ -92,11 +100,12 @@ Bytes fromHex(const char* h)
 
 // A format-3 XID for a primary APPN-less T2.1 station: fixed part, then the
 // CP name, station name and product-set vectors.
-Bytes xid3(const std::string& cp, bool proceeding)
+Bytes xid3(const std::string& cp, bool proceeding, uint32_t node)
 {
     Bytes x(29, 0);
     x[0] = 0x32;
-    x[2] = 0xFF; x[3] = 0xF2; x[4] = 0x34; x[5] = 0x56;
+    x[2] = static_cast<uint8_t>(node >> 24); x[3] = static_cast<uint8_t>(node >> 16);
+    x[4] = static_cast<uint8_t>(node >> 8); x[5] = static_cast<uint8_t>(node);
     x[8] = 0xB0;
     x[9] = proceeding ? 0x84 : 0x88;
     x[16] = 1; x[17] = 1; x[18] = 0x0B;
@@ -288,7 +297,8 @@ struct Probe {
 {
     std::fprintf(stderr,
                  "usage: sim36_snusnu_probe [--url URL] [--token env:NAME|file:PATH] --cp NETID.CP|CP "
-                 "[--partner NETID.NAME] [--ca-file PATH] [--idle-seconds N] [--test-echoes N]\n");
+                 "[--partner NETID.NAME] [--ca-file PATH] [--idle-seconds N] [--test-echoes N] [--node BBBIIIII] "
+                 "[--settle-ms N]\n");
     std::exit(2);
 }
 
@@ -297,7 +307,8 @@ struct Probe {
 int main(int argc, char** argv)
 {
     std::string url, tokenSource, cp, partner = "SNUSNU.PING", caFile;
-    int idleSeconds = 0, testEchoes = 0;
+    int idleSeconds = 0, testEchoes = 0, settleMs = 0;
+    uint32_t node = 0xFFF23456;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto value = [&]() -> std::string {
@@ -311,6 +322,12 @@ int main(int argc, char** argv)
         else if (a == "--ca-file") caFile = value();
         else if (a == "--idle-seconds") idleSeconds = std::atoi(value().c_str());
         else if (a == "--test-echoes") testEchoes = std::atoi(value().c_str());
+        else if (a == "--settle-ms") settleMs = std::atoi(value().c_str());
+        else if (a == "--node") {
+            const std::string v = value();
+            if (v.size() != 8 || v.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) usage();
+            node = static_cast<uint32_t>(std::stoul(v, nullptr, 16));
+        }
         else usage();
     }
     if (url.empty()) url = configuration::CommLineConfig::kDefaultSnusnuUrl;
@@ -416,7 +433,7 @@ int main(int argc, char** argv)
         return 1;
     const char* const states[] = {"prenegotiation", "proceeding", "proceeding"};
     for (int round = 0; round < 3; ++round) {
-        if (round > 0) link.sendXid(xid3(cpName.qualified(), round == 2), false, true);
+        if (round > 0) link.sendXid(xid3(cpName.qualified(), round == 2, node), false, true);
         if (!probe.expect(CommLinkEventKind::XidReceived, e)) {
             probe.check(false, "XID response");
             return 1;
@@ -473,6 +490,7 @@ int main(int argc, char** argv)
         report("TEST round trip (probe)", rtt);
         probe.check(rtt.size() == static_cast<std::size_t>(testEchoes), std::to_string(testEchoes) + " TEST echoes timed");
     }
+    if (settleMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(settleMs));
     if (!probe.check(link.contact(), "link ready sent")) return 1;
 
     // One APING conversation with the service.
