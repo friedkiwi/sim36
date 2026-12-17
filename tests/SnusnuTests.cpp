@@ -408,19 +408,25 @@ TEST_CASE("snusnu: an open is held until a changed snapshot has settled")
     SnusnuProtocol p(o);
     const Clock::time_point t0 = Clock::now();
     p.onConnected(t0);
+    CHECK(p.nextTimer() == Clock::time_point::max());
     p.onMessage(welcome(), t0);
     p.onMessage(serviceRoutes(), t0);
     out(p);
+    CHECK(p.nextTimer() == Clock::time_point::max());
     p.sendXid(xid3("QAALICE.S36"), false, true, t0 + std::chrono::milliseconds(100));
     std::vector<wire::WsEnvelope> sent = out(p);
     REQUIRE(sent.size() == 1);
     CHECK(sent[0].has_publish_routes());
+    // The link sleeps until the snapshot has settled, and no longer.
+    CHECK(p.nextTimer() == t0 + std::chrono::milliseconds(1200));
     p.tick(t0 + std::chrono::milliseconds(600));
     CHECK(out(p).empty());
+    CHECK(p.nextTimer() == t0 + std::chrono::milliseconds(1200));
     p.tick(t0 + std::chrono::milliseconds(1300));
     sent = out(p);
     REQUIRE(sent.size() == 1);
     CHECK(sent[0].has_open_request());
+    CHECK(p.nextTimer() == Clock::time_point::max());
 }
 
 TEST_CASE("snusnu: credit gates information in both directions")
@@ -649,6 +655,14 @@ struct ScriptedServer {
     int closeCode = 0;
     bool closeNow = false;
     int connects = 0;
+    // What the link's network thread did: receive() calls, the waits it
+    // asked for, interrupts, and pings.  Answering pings refreshes the
+    // read deadline, as a Pong would.
+    int receives = 0;
+    int interrupts = 0;
+    int pings = 0;
+    bool pongs = true;
+    std::chrono::milliseconds lastWait{-1};
 
     void push(const std::string& m)
     {
@@ -696,7 +710,11 @@ public:
     Receive receive(std::string& message, std::chrono::milliseconds wait) override
     {
         std::unique_lock<std::mutex> lock(s_.gate);
-        s_.changed.wait_for(lock, wait, [this] { return !s_.toClient.empty() || s_.closeNow; });
+        ++s_.receives;
+        s_.lastWait = wait;
+        s_.changed.notify_all();
+        s_.changed.wait_for(lock, wait, [this] { return !s_.toClient.empty() || s_.closeNow || interrupted_; });
+        interrupted_ = false;
         if (s_.closeNow) {
             s_.closeNow = false;
             code_ = s_.closeCode;
@@ -715,7 +733,21 @@ public:
         s_.changed.notify_all();
         return true;
     }
-    bool sendPing() override { last_ = Clock::now(); return true; }
+    void interrupt() override
+    {
+        std::lock_guard<std::mutex> lock(s_.gate);
+        ++s_.interrupts;
+        interrupted_ = true;
+        s_.changed.notify_all();
+    }
+    bool sendPing() override
+    {
+        std::lock_guard<std::mutex> lock(s_.gate);
+        ++s_.pings;
+        if (s_.pongs) last_ = Clock::now();
+        s_.changed.notify_all();
+        return true;
+    }
     void close(int, const std::string&) override {}
     Clock::time_point lastFrameAt() const override { return last_; }
     int closeCode() const override { return code_; }
@@ -726,6 +758,7 @@ private:
     ScriptedServer& s_;
     Clock::time_point last_ = Clock::now();
     int code_ = 0;
+    bool interrupted_ = false;   // under s_.gate
 };
 
 const char* const kToken = "qa-alice-router-token-1234567890";
@@ -868,6 +901,180 @@ TEST_CASE("snusnu link: the network thread hands events to the emulator through 
     std::lock_guard<std::mutex> lock(logGate);
     CHECK_FALSE(logs.empty());
     for (const std::string& l : logs) CHECK(l.find(kToken) == std::string::npos);
+}
+
+namespace {
+
+// Settings whose timers are all far away: an idle link has no reason to
+// wake for a minute.
+host::SnusnuLinkSettings quietSettings(ScriptedServer& server)
+{
+    host::SnusnuLinkSettings s = scriptedSettings(server);
+    s.pingInterval = std::chrono::milliseconds(60000);
+    s.idleTimeout = std::chrono::milliseconds(60000);
+    s.welcomeTimeout = std::chrono::milliseconds(60000);
+    return s;
+}
+
+bool sentEnvelope(ScriptedServer& server, bool (*match)(const wire::WsEnvelope&),
+                  std::chrono::milliseconds limit = std::chrono::milliseconds(5000))
+{
+    return server.waitFor(
+        [&] {
+            for (const std::string& b : server.fromClient) {
+                wire::WsEnvelope e;
+                if (e.ParseFromString(b) && match(e)) return true;
+            }
+            return false;
+        },
+        limit);
+}
+
+}  // namespace
+
+TEST_CASE("snusnu link: the network thread sleeps until a frame, a timer or the emulator wakes it")
+{
+    ScriptedServer server;
+    host::SnusnuLinkSettings settings = quietSettings(server);
+    settings.protocol.publishSettle = std::chrono::milliseconds(300);
+    settings.protocol.localCp.clear();   // the guest's XID3 names the CP
+    host::SnusnuLink link(settings);
+    link.enable();
+    REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+    server.push(welcome());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    server.push(serviceRoutes());
+
+    // Idle: one long wait, bounded by the next timer, not a tick.
+    REQUIRE(server.waitFor([&] { return server.receives >= 3; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    int before = 0;
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        before = server.receives;
+        CHECK(server.lastWait > std::chrono::milliseconds(50000));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        CHECK(server.receives == before);
+    }
+
+    // A command from the emulator thread interrupts the wait at once.  The
+    // guest's XID3 changes the snapshot, and the open it starts is due when
+    // that has settled: the next wait ends then, not a minute later.
+    const auto queued = Clock::now();
+    CHECK(link.sendXid(xid3("QAALICE.S36"), false, true));
+    REQUIRE(sentEnvelope(server, [](const wire::WsEnvelope& e) { return e.has_publish_routes() && e.publish_routes().routes_size() > 0; },
+                         std::chrono::milliseconds(1000)));
+    CHECK(Clock::now() - queued < std::chrono::milliseconds(250));
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        CHECK(server.interrupts > 0);
+    }
+    REQUIRE(sentEnvelope(server, [](const wire::WsEnvelope& e) { return e.has_open_request(); },
+                         std::chrono::milliseconds(3000)));
+    const auto opened = Clock::now() - queued;
+    CHECK(opened >= std::chrono::milliseconds(250));
+    CHECK(opened < std::chrono::milliseconds(2000));
+    link.terminate();
+}
+
+TEST_CASE("snusnu link: pings and the read and welcome deadlines fire on time")
+{
+    // Pings every 100 ms; the waits in between are no shorter than needed.
+    {
+        ScriptedServer server;
+        host::SnusnuLinkSettings settings = quietSettings(server);
+        settings.pingInterval = std::chrono::milliseconds(100);
+        host::SnusnuLink link(settings);
+        link.enable();
+        REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+        server.push(welcome());
+        REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+        int pings0 = 0, receives0 = 0;
+        {
+            std::lock_guard<std::mutex> lock(server.gate);
+            pings0 = server.pings;
+            receives0 = server.receives;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        std::lock_guard<std::mutex> lock(server.gate);
+        const int pings = server.pings - pings0, receives = server.receives - receives0;
+        CHECK(pings >= 6);
+        CHECK(pings <= 12);
+        CHECK(receives <= 2 * pings + 4);
+        CHECK(server.lastWait <= std::chrono::milliseconds(100));
+    }
+    // No frame (no Pong) for the read deadline: the connection is dropped
+    // and the line reported unusable, then the link reconnects.
+    {
+        ScriptedServer server;
+        host::SnusnuLinkSettings settings = quietSettings(server);
+        settings.pingInterval = std::chrono::milliseconds(100);
+        settings.idleTimeout = std::chrono::milliseconds(300);
+        server.pongs = false;
+        host::SnusnuLink link(settings);
+        std::vector<std::string> logs;
+        std::mutex logGate;
+        link.setLogSink([&](const std::string& l) {
+            std::lock_guard<std::mutex> lock(logGate);
+            logs.push_back(l);
+        });
+        link.enable();
+        REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+        server.push(welcome());
+        REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+        const auto ready = Clock::now();
+        REQUIRE(waitEvent(link, CommLinkEventKind::LineUnusable, nullptr, std::chrono::milliseconds(3000)));
+        const auto dropped = Clock::now() - ready;
+        CHECK(dropped >= std::chrono::milliseconds(150));
+        CHECK(dropped < std::chrono::milliseconds(1500));
+        REQUIRE(server.waitFor([&] { return server.connects == 2; }));
+        link.terminate();
+        std::lock_guard<std::mutex> lock(logGate);
+        bool said = false;
+        for (const std::string& l : logs) said |= l.find("no frame from the concentrator") != std::string::npos;
+        CHECK(said);
+    }
+    // No RouterWelcome within the handshake deadline.
+    {
+        ScriptedServer server;
+        host::SnusnuLinkSettings settings = quietSettings(server);
+        settings.welcomeTimeout = std::chrono::milliseconds(300);
+        host::SnusnuLink link(settings);
+        link.enable();
+        REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+        const auto connected = Clock::now();
+        REQUIRE(server.waitFor([&] { return server.connects == 2; }, std::chrono::milliseconds(3000)));
+        const auto again = Clock::now() - connected;
+        CHECK(again >= std::chrono::milliseconds(250));
+        CHECK(again < std::chrono::milliseconds(2000));
+        link.terminate();
+    }
+}
+
+TEST_CASE("snusnu link: terminate wakes an idle network thread at once")
+{
+    ScriptedServer server;
+    host::SnusnuLink link(quietSettings(server));
+    link.enable();
+    REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+    server.push(welcome());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    REQUIRE(server.waitFor([&] { return server.lastWait > std::chrono::milliseconds(50000); }));
+    const auto start = Clock::now();
+    link.terminate();
+    CHECK(Clock::now() - start < std::chrono::milliseconds(1000));
+    CHECK(link.status().state == "disabled");
+    // And again from a fresh enable, which reconnects.
+    link.enable();
+    REQUIRE(server.waitFor([&] { return server.connects == 2; }));
+    server.push(welcome());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    const auto again = Clock::now();
+    link.terminate();
+    CHECK(Clock::now() - again < std::chrono::milliseconds(1000));
 }
 
 TEST_CASE("snusnu link: the trace shows state and frames, never the credential")

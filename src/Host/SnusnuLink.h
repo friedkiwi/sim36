@@ -7,6 +7,12 @@
 // queue, and takes what arrives from the event queue (pollEvent); nothing
 // on the network thread touches guest state, it only rings the doorbell.
 //
+// The network thread is event-driven: it sleeps in the transport's receive()
+// until a frame arrives, the next timer (ping, read deadline, welcome
+// deadline, a deferred open) is due, or the emulator thread queues a command
+// or credit, or stops the line, which interrupts the wait.  It never wakes
+// on a fixed tick.
+//
 // Connection policy, as the bundled Rust router's:
 //   - wss:// always, ws:// only to a loopback address;
 //   - Ping every 5 s, the connection is dropped after 15 s without a frame;
@@ -145,6 +151,9 @@ private:
     devices::CommLinkStatus status_;
     std::string identity_;
     std::string secret_;          // for scrubbing only; the network thread has its own copy
+    // The connected transport, for wake() to interrupt its receive(); set
+    // and cleared by the network thread, under gate_.
+    WebSocketTransport* active_ = nullptr;
 
     std::atomic<bool> stop_{false};
     std::thread thread_;

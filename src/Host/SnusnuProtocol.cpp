@@ -744,6 +744,16 @@ void SnusnuProtocol::tick(Clock::time_point now)
     if (open_ && !open_->sent) trySendOpen(now);
 }
 
+SnusnuProtocol::Clock::time_point SnusnuProtocol::nextTimer() const
+{
+    // Only an open that has not been sent waits on time (trySendOpen): for
+    // its retry delay, and for a changed snapshot to settle.
+    if (!open_ || open_->sent || !welcomed_) return Clock::time_point::max();
+    Clock::time_point at = open_->notBefore;
+    if (lastPublish_ != Clock::time_point{}) at = std::max(at, lastPublish_ + options_.publishSettle);
+    return at;
+}
+
 void SnusnuProtocol::endCircuit(const std::string& why, bool notify)
 {
     if (!circuit_) return;
