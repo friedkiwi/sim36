@@ -477,12 +477,15 @@ void SnusnuLink::run()
             }
             struct Inactive {
                 SnusnuLink* link;
+                explicit Inactive(SnusnuLink* l) : link(l) {}
+                Inactive(const Inactive&) = delete;
+                Inactive& operator=(const Inactive&) = delete;
                 ~Inactive()
                 {
                     std::lock_guard<std::mutex> lock(link->gate_);
                     link->active_ = nullptr;
                 }
-            } inactive{this};
+            } inactive(this);
             runConnected(*socket, token);
             reportedDown = true;   // the protocol reported LineUnusable itself
             const int code = socket->closeCode();
