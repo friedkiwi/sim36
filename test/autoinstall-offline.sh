@@ -48,7 +48,7 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 
 echo "set terminal multiplex off" > "$TMP/list.sim"
-status=$(printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" 2>&1 | awk -F' [|] ' -v r="$RELEASE" '$1 ~ "^"r" *$" { print $3 }')
+status=$(printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" 2>&1 | awk -F' [|] ' -v r="$RELEASE" '$1 ~ "^"r" *$" { gsub(/ +$/, "", $3); print $3 }')
 case $status in
     works) force= ;;
     blocked*) force=--force ;;
