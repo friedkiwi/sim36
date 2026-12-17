@@ -47,7 +47,10 @@ public:
     // 36: the communications lines' state (open, enabled, read blocks,
     //     retained requests, queued inbound traffic).
     // 37: an unfinished SVC 45 (diskette data compression) request's state.
-    static constexpr int kVersion = 37;
+    // 44: the MLCA form's line state (the adapter's queued IOBs, the
+    //     protocol and the primary's idle detect).  38-43 are taken by work
+    //     in flight on other branches.
+    static constexpr int kVersion = 44;
 
     struct StationState {
         std::string id;
