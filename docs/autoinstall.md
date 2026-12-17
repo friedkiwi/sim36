@@ -347,7 +347,7 @@ set autoinstall cache <dir>|default
 | `--offline` | Never download; the cache must already hold the files. |
 | `--download-only` | Download and verify the media, and stop. |
 | `--verbose` | Report every key, typed field and inserted volume. |
-| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, BASIC prints 6*7 and loads APING, and DisplayWrite/36 shows Work with documents. On `r1` to `r4` the checks follow what each release installs: SEU, RPGC and SDA on all four; on `r3` also a COBOL member compiled with COBOLC and run, Query/36, IDDU (`IDDUDFN`) and DisplayWrite/36 (`TEXTDOC`); on `r4` also IDDU. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
+| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, BASIC prints 6*7 and loads APING, and DisplayWrite/36 shows Work with documents and opens the editor on a new document SIM36CHK, which it ends without saving. On `r1` to `r4` the checks follow what each release installs: SEU, RPGC and SDA on all four; on `r3` also a COBOL member compiled with COBOLC and run, Query/36, IDDU (`IDDUDFN`) and DisplayWrite/36 (`TEXTDOC`); on `r4` also IDDU. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
 
 ## Adding a release
 

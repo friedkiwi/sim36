@@ -701,6 +701,22 @@ void MachineSnapshot::writeDisplay(Writer& w, const host::ConsoleDisplay::Retain
     w.boolean(d.icSet);
     w.i32(d.icRow);
     w.i32(d.icCol);
+    w.boolean(d.textMode);
+    w.bytes(d.textFormat);
+    w.i32(d.textHomeRow);
+    w.i32(d.textHomeCol);
+    w.i32(static_cast<int32_t>(d.textLines.size()));
+    for (const host::ConsoleTextLine& l : d.textLines) {
+        w.boolean(l.defined);
+        w.u8(l.f1);
+        w.u8(l.f2);
+        w.u8(l.f3);
+        w.u16(l.page);
+        w.i32(static_cast<int32_t>(l.lineId));
+        w.u8(l.leftMarginOffset);
+        w.u8(l.indentOffset);
+        w.u8(l.scaleLineId);
+    }
 }
 
 host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
@@ -733,6 +749,24 @@ host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
     d.icSet = r.boolean();
     d.icRow = boundedInt(r.i32(), 1, ConsoleDisplay::kRows, "display IC row");
     d.icCol = boundedInt(r.i32(), 1, ConsoleDisplay::kCols, "display IC column");
+    d.textMode = r.boolean();
+    if (!r.bytes(d.textFormat, 0xFFFF, "display text format")) invalid("display text format is absent");
+    d.textHomeRow = boundedInt(r.i32(), 1, ConsoleDisplay::kRows, "display text home row");
+    d.textHomeCol = boundedInt(r.i32(), 1, ConsoleDisplay::kCols, "display text home column");
+    int lines = boundedInt(r.i32(), 0, ConsoleDisplay::kRows, "display text line count");
+    for (int i = 0; i < lines; i++) {
+        host::ConsoleTextLine l;
+        l.defined = r.boolean();
+        l.f1 = r.u8();
+        l.f2 = r.u8();
+        l.f3 = r.u8();
+        l.page = r.u16();
+        l.lineId = static_cast<uint32_t>(boundedInt(r.i32(), 0, 0xFFFFFF, "display text line id"));
+        l.leftMarginOffset = r.u8();
+        l.indentOffset = r.u8();
+        l.scaleLineId = r.u8();
+        d.textLines.push_back(l);
+    }
     return d;
 }
 

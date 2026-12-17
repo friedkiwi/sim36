@@ -131,7 +131,7 @@ public:
         bool typed = false;
         onGuest([this, &typed, row, col, &text] {
             host::WorkstationBackend* b = console();
-            if (b != nullptr) typed = b->console()->typeInto(row, col, text) != nullptr;
+            if (b != nullptr) typed = b->console()->typeInto(row, col, text) != nullptr || b->console()->typeText(row, col, text);
         });
         return typed;
     }

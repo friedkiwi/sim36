@@ -19,7 +19,10 @@ bool ConsoleField::covers(int r, int c) const
 }
 
 ConsoleDisplay::ConsoleDisplay(int limit, bool writeLog)
-    : screen_(static_cast<std::size_t>(kRows * kCols), 0x40), limit_(limit), writeLog_(writeLog)
+    : screen_(static_cast<std::size_t>(kRows * kCols), 0x40),
+      textLines_(static_cast<std::size_t>(kRows)),
+      limit_(limit),
+      writeLog_(writeLog)
 {
     clearScreen();
 }
@@ -38,6 +41,11 @@ ConsoleDisplay::RetainedState ConsoleDisplay::captureState() const
     state.icSet = icSet_;
     state.icRow = icRow_;
     state.icCol = icCol_;
+    state.textMode = textMode_;
+    state.textFormat = textFormat_;
+    state.textHomeRow = textHomeRow_;
+    state.textHomeCol = textHomeCol_;
+    state.textLines = textLines_;
     return state;
 }
 
@@ -54,6 +62,12 @@ void ConsoleDisplay::restoreState(const RetainedState& state)
     icSet_ = state.icSet;
     icRow_ = state.icRow;
     icCol_ = state.icCol;
+    textMode_ = state.textMode;
+    textFormat_ = state.textFormat;
+    textHomeRow_ = state.textHomeRow;
+    textHomeCol_ = state.textHomeCol;
+    textLines_ = state.textLines;
+    textLines_.resize(static_cast<std::size_t>(kRows));
 }
 
 std::string ConsoleDisplay::renderText() const
@@ -95,6 +109,8 @@ void ConsoleDisplay::clearScreen()
     std::fill(screen_.begin(), screen_.end(), 0x00);
     operatorError_.clear();
     firstInputField_ = 0;
+    // The text lines were cells of the screen just cleared.
+    std::fill(textLines_.begin(), textLines_.end(), ConsoleTextLine());
 }
 
 int ConsoleDisplay::offset(int row, int col)
@@ -251,6 +267,8 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
                 fields_.clear();
                 firstInputField_ = 0;
             } else if (cmd == ds5250::kWriteToDisplay) {
+                // WRITE TO DISPLAY is a DP-mode command: it ends WP mode.
+                leaveTextMode();
                 sawWtd = true;
                 if (t.paramLength() >= 1) applyCc1(data[t.paramStart]);
                 // CC2 unlock clears X-system/inhibit, restoring the message
@@ -261,9 +279,12 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
                 message.clear();
             } else if (cmd == ds5250::kRoll && t.paramLength() == 3) {
                 roll(data[t.paramStart], data[t.paramStart + 1], data[t.paramStart + 2]);
+            } else if (cmd == ds5250::kWriteStructuredField) {
+                // Each field was taken by its own length.  The text
+                // support fields paint and define the WP-mode screen; the
+                // others paint nothing here.
+                for (const auto& field : t.structuredFields) applyStructuredField(data, field.first, field.second);
             }
-            // A Write Structured Field is terminal-owned: its fields were
-            // taken by their lengths and paint nothing here.
             break;
         }
         case ds5250::Kind::ErrorText:
@@ -431,8 +452,228 @@ void ConsoleDisplay::startField(const ds5250::Token& t)
                      f.isInput() ? (f.bypass() ? " input bypass" : " input") : " protected"));
 }
 
+// ---- text support (WP mode) ------------------------------------------------------------
+//
+// SC30-3533 15.27.4: DisplayWrite's text support data streams are 5250
+// structured fields of class x'D9'.  DEFINE TEXT SCREEN FORMAT (x'34')
+// enters WP mode, WRITE TEXT SCREEN (x'36') writes whole lines of the
+// text screen, and READ TEXT SCREEN (x'32') reads back the lines the
+// operator changed.  The other text fields (audit window, command keys,
+// pending operations, scale line, special characters, error messages,
+// pitch table) configure the editing a 5494 does at the keyboard; they put
+// nothing on the screen and are taken by their lengths.
+
+void ConsoleDisplay::applyStructuredField(const uint8_t* data, int start, int end)
+{
+    if (end - start < 4 || data[start + 2] != 0xD9) return;
+    switch (data[start + 3]) {
+    case 0x34: defineTextScreenFormat(data, start, end); break;
+    case 0x36: writeTextScreen(data, start, end); break;
+    default: break;
+    }
+}
+
+void ConsoleDisplay::leaveTextMode()
+{
+    if (!textMode_) return;
+    textMode_ = false;
+    textFormat_.clear();
+    std::fill(textLines_.begin(), textLines_.end(), ConsoleTextLine());
+}
+
+// Table 98: LL, D9 34, partition, F1, F2, then the text body description.
+// F1 bit 5 (x'04') keeps the screen; otherwise it is cleared as normal.
+// WP mode has no DP format table.
+void ConsoleDisplay::defineTextScreenFormat(const uint8_t* data, int start, int end)
+{
+    const uint8_t f1 = end - start > 5 ? data[start + 5] : 0;
+    textMode_ = true;
+    textFormat_.assign(data + start, data + end);
+    textHomeRow_ = textHomeCol_ = 1;
+    fields_.clear();
+    firstInputField_ = 0;
+    icSet_ = false;
+    if ((f1 & 0x04) == 0) {
+        clearScreen();
+        row_ = col_ = 1;
+        cursorRow_ = cursorCol_ = 1;
+        emit("CLEAR");
+    }
+    emit("TEXT FORMAT (WP mode)");
+}
+
+// Table 100: LL, D9 36, partition, F1, F2, F3, the home position (row and
+// column, two bytes each) when LL reaches it, then line data (table 101).
+// Each line: its length (two bytes when the format said the screen data
+// has extended attributes, F2 bit 1, else one; it counts itself), F1, F2,
+// the row (two bytes), F3, page number (2), line id (3), left margin
+// offset, indent offset, scale line id, then the line image from column
+// 1.  F1 bit 0 nulls the row first.  F3 bit 1 of the command homes the
+// cursor once the lines are written.
+void ConsoleDisplay::writeTextScreen(const uint8_t* data, int start, int end)
+{
+    constexpr int kHeader = 8, kHome = 4, kLineFields = 13;
+    if (end - start < kHeader) return;
+    const uint8_t f3 = data[start + 7];
+    int p = start + kHeader;
+    if (end - start >= kHeader + kHome) {
+        const int homeRow = (data[p] << 8) | data[p + 1];
+        const int homeCol = (data[p + 2] << 8) | data[p + 3];
+        if (homeRow >= 1 && homeRow <= kRows && homeCol >= 1 && homeCol <= kCols) {
+            textHomeRow_ = homeRow;
+            textHomeCol_ = homeCol;
+        }
+        p += kHome;
+    }
+    const bool twoByteLength = textFormat_.size() > 6 && (textFormat_[6] & 0x40) != 0;
+    const int lengthBytes = twoByteLength ? 2 : 1;
+    while (p + lengthBytes <= end) {
+        const int length = twoByteLength ? (data[p] << 8) | data[p + 1] : data[p];
+        if (length < lengthBytes + kLineFields || p + length > end) break;
+        const int h = p + lengthBytes;
+        const int row = (data[h + 2] << 8) | data[h + 3];
+        if (row >= 1 && row <= kRows) {
+            ConsoleTextLine line;
+            line.defined = true;
+            line.f1 = data[h];
+            line.f2 = data[h + 1];
+            line.f3 = data[h + 4];
+            line.page = static_cast<uint16_t>((data[h + 5] << 8) | data[h + 6]);
+            line.lineId = (static_cast<uint32_t>(data[h + 7]) << 16) | (data[h + 8] << 8) | data[h + 9];
+            line.leftMarginOffset = data[h + 10];
+            line.indentOffset = data[h + 11];
+            line.scaleLineId = data[h + 12];
+            if ((line.f1 & 0x80) != 0)
+                std::fill(screen_.begin() + (row - 1) * kCols, screen_.begin() + row * kCols, static_cast<uint8_t>(0x00));
+            paintTextLine(row, data + h + kLineFields, length - lengthBytes - kLineFields);
+            textLines_[static_cast<std::size_t>(row - 1)] = line;
+        }
+        p += length;
+    }
+    if ((f3 & 0x40) != 0) {
+        cursorRow_ = textHomeRow_;
+        cursorCol_ = textHomeCol_;
+    }
+}
+
+// A line image takes one cell per byte from column 1; what reaches past
+// the screen width is not shown.  Runs are logged as a WTD's are.
+void ConsoleDisplay::paintTextLine(int row, const uint8_t* image, int length)
+{
+    std::string text;
+    int textCol = 1;
+    auto flush = [&]() {
+        bool blank = std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); });
+        if (!blank) {
+            if (nonDisplayAt(row, textCol))
+                emit(fmt::format("PUT {},{} (nondisplay, {} byte(s))", row, textCol, text.size()));
+            else
+                emit(fmt::format("PUT {},{} '{}'", row, textCol, text));
+        }
+        text.clear();
+    };
+    const int cells = std::min(length, static_cast<int>(kCols));
+    for (int n = 0; n < cells; n++) {
+        const uint8_t b = image[n];
+        poke(row, n + 1, b);
+        if (b < 0x40) {
+            flush();
+            textCol = n + 2;
+            continue;
+        }
+        if (text.empty()) textCol = n + 1;
+        text += ebcdicChar(b);
+    }
+    flush();
+}
+
+bool ConsoleDisplay::typeText(int row, int col, const std::string& text)
+{
+    if (!textMode_ || row < 1 || row > kRows || col < 1 || col > kCols) return false;
+    ConsoleTextLine& line = textLines_[static_cast<std::size_t>(row - 1)];
+    if (!line.defined || line.inputInhibited()) return false;
+    int c = col;
+    for (char ch : text) {
+        if (c > kCols) break;
+        poke(row, c++, ebcdicByte(ch));
+    }
+    // F1 bit 3: this line was modified by the operator; bit 4: so was the
+    // text body.
+    line.f1 = static_cast<uint8_t>(line.f1 | 0x18);
+    setCursor(row, std::min(c, static_cast<int>(kCols)));
+    return true;
+}
+
+// Table 95/96: cursor row and column, the AID, then one D932 structured
+// field: LL (the whole field), D9 32, partition 00, F1 B'11000000' (a
+// structured field in 5250 line format, no pending data), two null flag
+// bytes, the home position and each modified line: its length (counting
+// itself), F1 and F2, the row, F3, page number, line id, left margin
+// offset, indent offset, scale line id and the row's cells.
+std::vector<uint8_t> ConsoleDisplay::readTextScreen(uint8_t aid) const
+{
+    std::vector<uint8_t> field = {0x00, 0x00, 0xD9, 0x32, 0x00, 0xC0, 0x00, 0x00,
+                                  0x00, static_cast<uint8_t>(textHomeRow_), 0x00, static_cast<uint8_t>(textHomeCol_)};
+    const bool twoByteLength = textFormat_.size() > 6 && (textFormat_[6] & 0x40) != 0;
+    for (int row = 1; row <= kRows; row++) {
+        const ConsoleTextLine& line = textLines_[static_cast<std::size_t>(row - 1)];
+        if (!line.defined || !line.modified()) continue;
+        const int length = (twoByteLength ? 2 : 1) + 13 + kCols;
+        if (twoByteLength) field.push_back(static_cast<uint8_t>(length >> 8));
+        field.push_back(static_cast<uint8_t>(length & 0xFF));
+        field.insert(field.end(), {line.f1, line.f2, static_cast<uint8_t>(row >> 8), static_cast<uint8_t>(row & 0xFF),
+                                   line.f3, static_cast<uint8_t>(line.page >> 8), static_cast<uint8_t>(line.page & 0xFF),
+                                   static_cast<uint8_t>(line.lineId >> 16), static_cast<uint8_t>((line.lineId >> 8) & 0xFF),
+                                   static_cast<uint8_t>(line.lineId & 0xFF), line.leftMarginOffset, line.indentOffset,
+                                   line.scaleLineId});
+        field.insert(field.end(), screen_.begin() + (row - 1) * kCols, screen_.begin() + row * kCols);
+    }
+    field[0] = static_cast<uint8_t>(field.size() >> 8);
+    field[1] = static_cast<uint8_t>(field.size() & 0xFF);
+    std::vector<uint8_t> bytes = {static_cast<uint8_t>(cursorRow_), static_cast<uint8_t>(cursorCol_), aid};
+    bytes.insert(bytes.end(), field.begin(), field.end());
+    return bytes;
+}
+
+// A WP-mode screen reproduced in its own terms: Clear Unit, then one Write
+// Structured Field carrying the DEFINE TEXT SCREEN FORMAT that entered the
+// mode (told not to clear again) and a WRITE TEXT SCREEN of every text
+// line as it now stands, each nulled first.  The keyboard reset (F3 bit
+// 4) follows keyboardUnlocked; the cursor goes home (F3 bit 1) only when
+// it is there.
+std::vector<uint8_t> ConsoleDisplay::textScreenImage(bool keyboardUnlocked) const
+{
+    std::vector<uint8_t> s = {ds5250::kEsc, ds5250::kClearUnit, ds5250::kEsc, ds5250::kWriteStructuredField};
+    std::vector<uint8_t> format = textFormat_;
+    if (format.size() > 5) format[5] = static_cast<uint8_t>(format[5] | 0x04);
+    s.insert(s.end(), format.begin(), format.end());
+    const bool twoByteLength = textFormat_.size() > 6 && (textFormat_[6] & 0x40) != 0;
+    const bool home = cursorRow_ == textHomeRow_ && cursorCol_ == textHomeCol_;
+    std::vector<uint8_t> write = {0x00, 0x00, 0xD9, 0x36, 0x00, 0x80, 0x20,
+                                  static_cast<uint8_t>((home ? 0x40 : 0x00) | (keyboardUnlocked ? 0x08 : 0x00)),
+                                  0x00, static_cast<uint8_t>(textHomeRow_), 0x00, static_cast<uint8_t>(textHomeCol_)};
+    for (int row = 1; row <= kRows; row++) {
+        const ConsoleTextLine& line = textLines_[static_cast<std::size_t>(row - 1)];
+        if (!line.defined) continue;
+        const int length = (twoByteLength ? 2 : 1) + 13 + kCols;
+        if (twoByteLength) write.push_back(static_cast<uint8_t>(length >> 8));
+        write.push_back(static_cast<uint8_t>(length & 0xFF));
+        write.insert(write.end(), {static_cast<uint8_t>(line.f1 | 0x80), line.f2, static_cast<uint8_t>(row >> 8),
+                                   static_cast<uint8_t>(row & 0xFF), line.f3, static_cast<uint8_t>(line.page >> 8),
+                                   static_cast<uint8_t>(line.page & 0xFF), static_cast<uint8_t>(line.lineId >> 16),
+                                   static_cast<uint8_t>((line.lineId >> 8) & 0xFF), static_cast<uint8_t>(line.lineId & 0xFF),
+                                   line.leftMarginOffset, line.indentOffset, line.scaleLineId});
+        write.insert(write.end(), screen_.begin() + (row - 1) * kCols, screen_.begin() + row * kCols);
+    }
+    write[0] = static_cast<uint8_t>(write.size() >> 8);
+    write[1] = static_cast<uint8_t>(write.size() & 0xFF);
+    s.insert(s.end(), write.begin(), write.end());
+    return s;
+}
+
 std::vector<uint8_t> ConsoleDisplay::screenImage(bool keyboardUnlocked) const
 {
+    if (textMode_) return textScreenImage(keyboardUnlocked);
     std::vector<uint8_t> s = {ds5250::kEsc, ds5250::kClearUnit, ds5250::kEsc, ds5250::kWriteToDisplay, 0x00, 0x00};
     if (firstInputField_ != 0) {
         s.insert(s.end(), {ds5250::kStartOfHeader, 0x03, 0x00, 0x00, static_cast<uint8_t>(firstInputField_)});
@@ -679,6 +920,7 @@ std::vector<uint8_t> ConsoleDisplay::expandModifiedInput(const std::vector<uint8
 
 std::vector<uint8_t> ConsoleDisplay::buildInput(uint8_t aid) const
 {
+    if (textMode_) return readTextScreen(aid);
     std::vector<uint8_t> bytes = {static_cast<uint8_t>(cursorRow_), static_cast<uint8_t>(cursorCol_), aid};
     for (const ConsoleField& f : inputFields()) {
         std::vector<uint8_t> c = screenContent(f);
@@ -689,6 +931,8 @@ std::vector<uint8_t> ConsoleDisplay::buildInput(uint8_t aid) const
 
 void ConsoleDisplay::clearPending()
 {
+    // A READ TEXT SCREEN has carried the modified lines.
+    for (ConsoleTextLine& line : textLines_) line.f1 = static_cast<uint8_t>(line.f1 & ~0x10);
     for (ConsoleField& f : fields_) {
         f.pending.clear();
         f.hasPending = false;

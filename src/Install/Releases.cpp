@@ -121,8 +121,8 @@ void checkWithStatusUsers(ReleaseDefinition& d)
 // specification naming the program, and SETON LR) in a new library
 // SIM36CHK, RPGC compiles it and OCL loads and runs it; Query/36, IDDU and,
 // where installed, BASIC (PRINT 6*7, and LOAD APING where it was saved)
-// and DisplayWrite/36 (Work with
-// documents) are started and left.  An error on the way is an
+// and DisplayWrite/36 (Work with documents, and the editor of a new
+// document ended unsaved) are started and left.  An error on the way is an
 // SSP message the definition does not expect, which stops the check.  The
 // library stays on the disk.
 void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool aping = false)
@@ -195,14 +195,29 @@ void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool 
     }
     if (displayWrite) {
         // The DW/36 help menu (TEXT, office products option 1), then Work
-        // with documents, which runs DW/36 itself; Cmd7 ends it.
+        // with documents, which runs DW/36 itself.  Option 1 creates a
+        // document SIM36CHK: its description panel, then the editor, whose
+        // screen is the text support data stream (WP mode; the key legend
+        // shows 7=End/Save).  Cmd7 ends the document unsaved and Cmd7 ends
+        // DW/36.
         const std::vector<Step> w = {
-            command("HELP TEXT", "checking DisplayWrite/36: Work with documents"),
+            command("HELP TEXT", "checking DisplayWrite/36: Work with documents and a new document"),
             press("Enter"),
             wait("Use DisplayWrite/36 (DW/36)", 300),
             command("1", ""),
             press("Enter"),
             wait("WORK WITH DOCUMENTS", 300),
+            answer("Option", "1"),
+            answer("Document name", "SIM36CHK"),
+            press("Enter"),
+            wait("CREATE DOCUMENT DESCRIPTION", 300),
+            press("Enter"),
+            wait("7=End/Save", 300),
+            press("F7"),
+            wait("END A DOCUMENT", 120),
+            answer("Save document", "2"),
+            press("Enter"),
+            wait("WORK WITH DOCUMENTS", 120),
             press("F7"),
             wait(ready, 120),
         };
