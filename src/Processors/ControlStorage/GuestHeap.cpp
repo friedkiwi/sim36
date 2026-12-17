@@ -555,7 +555,10 @@ bool GuestHeap::localInvariantsHold() const
     auto a = std::lower_bound(allocated_.begin(), allocated_.end(), probe, byOffset);
     if (a != allocated_.begin()) --a;
     for (int after = 0; a != allocated_.end(); ++a) {
-        if (a->off > hi && after++ > 0) break;
+        if (a->off > hi) {
+            if (after > 0) break;   // the one allocation past the span is checked too
+            after = 1;
+        }
         if (a->off < kHeaderBytes || a->length <= 0 || a->off + a->length > bytes_) return false;
         if (a != allocated_.begin() && a->off < std::max(kHeaderBytes, std::prev(a)->off + std::prev(a)->length))
             return false;
