@@ -180,6 +180,110 @@ void addProgramChecks(ReleaseDefinition& d, bool basic)
     }
 }
 
+// The programs an 8-inch Release 1-4 installation has, for its checks.
+struct OlderChecks {
+    bool cobol = false;   // COBOL (R3)
+    bool query = false;   // Query/36 (R3)
+    bool iddu = false;    // IDDU (R3, R4)
+    bool dw36 = false;    // DisplayWrite/36 (R3)
+};
+
+// One source member through SEU: `lines` entered at the cursor one by one,
+// then F7, "End of job with no additional options", and the member saved
+// with `subtype` ("" keeps the one SEU proposes).
+void addSeuMember(std::vector<Step>& s, const std::string& member, const std::string& type,
+                  const std::vector<std::string>& lines, const std::string& subtype, const std::string& what)
+{
+    const std::string ready = "Ready for option number or command";
+    s.push_back(command(fmt::format("SEU {},{},,,SIM36CHK", member, type), what));
+    s.push_back(press("Enter"));
+    s.push_back(wait("Enter or update statement number", 300));
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        s.push_back(command(lines[i], ""));
+        s.push_back(press("Enter"));
+        s.push_back(wait(fmt::format("{:04}.00", i + 2), 60));
+    }
+    s.push_back(press("F7"));
+    s.push_back(wait("END OF JOB OPTION MENU", 60));
+    s.push_back(answer("Specify the option you want", "1"));
+    s.push_back(press("Enter"));
+    s.push_back(wait("Library member subtype", 60));
+    if (!subtype.empty()) s.push_back(answer("Library member subtype", subtype));
+    s.push_back(press("Enter"));
+    s.push_back(wait(ready, 120));
+}
+
+// `autoinstall --check` on Releases 1-4, as an operator of those releases
+// starts the programs (each form taken from the release's own panels; see
+// docs/autoinstall.md):
+// - SEU enters the RPG II member HELLO in a new library SIM36CHK, RPGC
+//   compiles it, and OCL loads and runs it, as on R5.  SIM36CHK gets 40
+//   blocks and a 4-sector directory: COBOLC's members fill the R5 check's
+//   20-block library ("SYS-2501 Directory is full").
+// - With COBOL, SEU enters a COBOL source member HELLOC (type S, subtype 33
+//   COB: SEU has no COBOL member type) that COBOLC compiles without
+//   diagnostics, and OCL runs it.  Release 3's COBOL wants SOURCE-COMPUTER
+//   and OBJECT-COMPUTER, a DATA DIVISION and a paragraph name.
+// - SDA shows SDA MAIN OPTIONS, and Cmd7 ends it.
+// - Query/36 (QRY) shows WORK WITH QUERIES.
+// - IDDU: IDDUDFN, the procedure behind the IDDU menu's option 1, starts the
+//   utility itself (SELECT DEFINITION TYPE); the IDDU menu alone is a help
+//   menu.
+// - DisplayWrite/36: TEXTDOC, the procedure behind the TEXT menu's "Work
+//   with documents", shows WORK WITH DOCUMENTS.
+// A compile error leaves the compiler's message (RPG-/CBL-nnnn) waiting
+// instead of the menu, so the next wait for the menu fails.
+void addOlderProgramChecks(ReleaseDefinition& d, const OlderChecks& p)
+{
+    const std::string ready = "Ready for option number or command";
+    std::vector<Step> s = {
+        command("BLDLIBR SIM36CHK,40,4", "checking SEU: an RPG II member HELLO in a new library SIM36CHK"),
+        press("Enter"),
+        wait(ready, 120),
+    };
+    addSeuMember(s, "HELLO", "R",
+                 {fmt::format("{:5}H{:68}HELLO", "", ""), fmt::format("{:5}C{:21}SETON{:21}LR", "", "", "")}, "", "");
+    const std::vector<Step> rpg = {
+        command("RPGC HELLO,SIM36CHK", "checking RPG II: compiling HELLO, then loading and running it"),
+        press("Enter"),
+        command("// LOAD HELLO,SIM36CHK", ""),
+        press("Enter"),
+        command("// RUN", ""),
+        press("Enter"),
+        wait(ready, 600),
+    };
+    s.insert(s.end(), rpg.begin(), rpg.end());
+    if (p.cobol) {
+        addSeuMember(s, "HELLOC", "S",
+                     {"       IDENTIFICATION DIVISION.", "       PROGRAM-ID. HELLOC.", "       ENVIRONMENT DIVISION.",
+                      "       CONFIGURATION SECTION.", "       SOURCE-COMPUTER. IBM-S36.",
+                      "       OBJECT-COMPUTER. IBM-S36.", "       DATA DIVISION.", "       PROCEDURE DIVISION.",
+                      "       MAIN-PARA.", "           STOP RUN."},
+                     "33", "checking COBOL: a COBOL member HELLOC, compiled with COBOLC, loaded and run");
+        const std::vector<Step> cobol = {
+            command("COBOLC HELLOC,SIM36CHK", ""),
+            press("Enter"),
+            command("// LOAD HELLOC,SIM36CHK", ""),
+            press("Enter"),
+            command("// RUN", ""),
+            press("Enter"),
+            wait(ready, 600),
+        };
+        s.insert(s.end(), cobol.begin(), cobol.end());
+    }
+    // A program started from the command line and ended with Cmd7.
+    auto start = [&s, &ready](const std::string& cmd, const std::string& shows, const std::string& what) {
+        const std::vector<Step> run = {command(cmd, what), press("Enter"), wait(shows, 300), press("F7"),
+                                       wait(ready, 120)};
+        s.insert(s.end(), run.begin(), run.end());
+    };
+    start("SDA", "SDA MAIN OPTIONS", "checking SDA");
+    if (p.query) start("QRY", "WORK WITH QUERIES", "checking Query/36");
+    if (p.iddu) start("IDDUDFN", "SELECT DEFINITION TYPE", "checking IDDU");
+    if (p.dw36) start("TEXTDOC", "WORK WITH DOCUMENTS", "checking DisplayWrite/36");
+    d.programChecks = s;
+}
+
 LicensedProgram program(const std::string& name, std::vector<std::string> items,
                         std::vector<std::string> installed)
 {
@@ -390,6 +494,7 @@ std::vector<ReleaseDefinition> build()
         installPrograms(d, "QSECOFR", "Ready for option number or command",
                         {{"Main storage size", "4"}, {"Disk storage size", "3"}}, false);
         checkWithStatusSession(d);
+        addOlderProgramChecks(d, {});
         powerDown(d);
         all.push_back(d);
     }
@@ -453,6 +558,7 @@ std::vector<ReleaseDefinition> build()
         // instead of stopping.
         installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
         checkWithStatusSession(d);
+        addOlderProgramChecks(d, {});
         powerDown(d);
         all.push_back(d);
     }
@@ -522,6 +628,9 @@ std::vector<ReleaseDefinition> build()
         // after "IPL from disk" instead of stopping.
         installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
         checkWithStatusUsers(d);
+        OlderChecks r3;
+        r3.cobol = r3.query = r3.iddu = r3.dw36 = true;
+        addOlderProgramChecks(d, r3);
         powerDown(d);
         all.push_back(d);
     }
@@ -595,6 +704,9 @@ std::vector<ReleaseDefinition> build()
         // and finds no other task, as R5 does, so it goes on to the IPL.
         installPrograms(d, "QSECOFR", "IPL from disk");
         checkWithStatusUsers(d);
+        OlderChecks r4;
+        r4.iddu = true;
+        addOlderProgramChecks(d, r4);
         powerDown(d);
         all.push_back(d);
     }
