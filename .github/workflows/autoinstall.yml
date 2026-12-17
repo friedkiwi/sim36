@@ -11,9 +11,10 @@ name: autoinstall
 
 on:
   schedule:
-    # Weekly, Monday 04:17 UTC.  A full run is one build plus about a minute
-    # per release (5.1 installs in ~40 s), so it could run nightly; weekly
-    # keeps the load on bitsavers to one download of each file a week.
+    # Weekly, Monday 04:17 UTC.  A full run is one build plus, per release,
+    # about a minute for SSP and up to about ten for the licensed programs
+    # (5.1 with all of them takes ~6 minutes); weekly keeps the load on
+    # bitsavers to one download of each file a week.
     - cron: '17 4 * * 1'
   workflow_dispatch:
   pull_request:
@@ -159,8 +160,7 @@ jobs:
           cat > "$RUNNER_TEMP/run.sim" <<EOF
           set autoinstall cache $RUNNER_TEMP/autoinstall-cache
           create disk0 $RUNNER_TEMP/disk.img 200M
-          autoinstall ${{ matrix.release }} --yes --offline --verbose
-          stop
+          autoinstall ${{ matrix.release }} --yes --offline --verbose --check
           quit
           EOF
           start=$(date +%s)
@@ -169,8 +169,10 @@ jobs:
           rc=$?
           set -e
           seconds=$(( $(date +%s) - start ))
-          grep -v '^console: ' "$RUNNER_TEMP/autoinstall.txt" | tail -40
-          if grep -q '^autoinstall: .* installed on ' "$RUNNER_TEMP/autoinstall.txt"; then
+          grep -v -e '^console: ' -e '^printer ' "$RUNNER_TEMP/autoinstall.txt" | tail -60
+          # "done:" comes after the licensed programs, their checks and the
+          # STOP SYSTEM / power off.
+          if grep -q '^autoinstall: done: ' "$RUNNER_TEMP/autoinstall.txt"; then
             echo "| \`${{ matrix.release }}\` | installed | ${seconds} s |" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
