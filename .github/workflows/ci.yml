@@ -175,26 +175,19 @@ jobs:
       - name: Unit tests and self-contained gates
         run: ctest --preset linux-sanitize -L 'unit|gate' --timeout 300
 
-  windows-msvc142-static:
+  windows-msvc143-static:
+    # Visual Studio 2022 and its v143 toolset come with the image.
     runs-on: windows-2022
-    # The v142 toolset install alone takes ~10 min.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Install the v142 toolset (Visual Studio 2019 compiler)
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
-          $p = Start-Process -FilePath $installer -ArgumentList @('modify', '--installPath', "`"$vs`"", '--add', 'Microsoft.VisualStudio.Component.VC.14.29.16.11.x86.x64', '--quiet', '--norestart', '--nocache') -Wait -PassThru
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs_installer exited $($p.ExitCode)" }
       - name: Restore the vcpkg binary cache
         id: vcpkg-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ github.workspace }}/.vcpkg-bincache
-          key: vcpkg-windows-v142-x64-windows-static-v142-${{ hashFiles('vcpkg.json', 'triplets/**') }}
-          restore-keys: vcpkg-windows-v142-x64-windows-static-v142-
+          key: vcpkg-windows-v143-x64-windows-static-v143-${{ hashFiles('vcpkg.json', 'triplets/**') }}
+          restore-keys: vcpkg-windows-v143-x64-windows-static-v143-
       - name: Bootstrap vcpkg at the manifest baseline
         shell: pwsh
         run: |
@@ -347,7 +340,7 @@ jobs:
     # A v* tag publishes the three packaged builds as a GitHub release, with
     # the tag's CHANGELOG.md section as the notes when there is one.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux-gcc10, linux-sanitizers, windows-msvc142-static, macos]
+    needs: [linux-gcc10, linux-sanitizers, windows-msvc143-static, macos]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -372,7 +365,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           {
-            echo "SIM/36 ${GITHUB_REF_NAME}: static builds for Linux x64 (g++ 10), Windows x64 (MSVC v142, Windows 7 and later) and macOS arm64. See README.md and RUNNING.md inside each archive; THIRD_PARTY_NOTICES lists the statically linked libraries."
+            echo "SIM/36 ${GITHUB_REF_NAME}: static builds for Linux x64 (g++ 10), Windows x64 (MSVC v143, Windows 8 or Windows Server 2012 and later) and macOS arm64. See README.md and RUNNING.md inside each archive; THIRD_PARTY_NOTICES lists the statically linked libraries."
             if [ -f CHANGELOG.md ]; then
               awk -v v="$version" '
                 /^## / { if (found) exit; if (index($0, "## " v) == 1) { found = 1; next } }

@@ -431,7 +431,7 @@ set_tests_properties(${SIM36_VOLUME_GATES} PROPERTIES
 if(Python3_Interpreter_FOUND)
     # This gate performs six complete multiplexer lifecycles, including three
     # real guest IPLs.  It takes about one minute on Linux and just over two
-    # minutes on the MSVC v142 runner, so it needs a larger limit than CI's
+    # minutes on the Windows (MSVC) runner, so it needs a larger limit than CI's
     # default watchdog.
     set_tests_properties(station_multiplex PROPERTIES TIMEOUT 300)
 endif()
