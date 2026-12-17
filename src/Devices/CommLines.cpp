@@ -561,10 +561,22 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         } else if (op == kOpSnrm) {
             // WaitingForSendSnrmPLSSendSnrmIOB: PndSnrm, SnhDse.  No UA:
             // DataStatePendingPLSStationInop -> RtsSnrm(21).
+            //
+            // Over a link the SDLC station at the other end of the cable is
+            // the link's adapter, not the partner: it answers the SNRM with
+            // UA as soon as a circuit is open, and tells the partner its
+            // link is ready, as a snusnu router answers a SABME from its
+            // own station.  The partner does not answer that in turn.
+            // Without a circuit nothing answers, and the IOP's retries run
+            // out (21).
+            const bool circuit = l->backend && l->backend->status().circuitOpen;
             if (l->backend) l->backend->contact();
-            if (l->partnerReady) {
+            if (circuit || l->partnerReady) {
                 l->station = Station::Contacted;
-                return complete(iob, kGood, 0, "SNRM answered: the partner's link is ready (station contacted)");
+                return complete(iob, kGood, 0,
+                                circuit ? "SNRM answered: UA from the link, link ready sent to the partner (station "
+                                          "contacted)"
+                                        : "SNRM answered: the partner's link is ready (station contacted)");
             }
         } else {
             // NuS36dlcSTWaitingForSendTestSendTestIob: PndTestIOB, SnhTest.

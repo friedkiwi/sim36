@@ -138,11 +138,15 @@ own line tasks:
 | Terminate (40), terminate and detach (20) | status 10; pending requests end with 83 | same |
 
 Nothing is ever posted to the guest: no remote station sends anything.
-Over a snusnu link the same requests go to the partner instead: an XID,
-TEST or SNRM completes when the partner answers (or with 21 after the same
-24 seconds), contact and PIUs from the partner arrive in the line's read
+Over a snusnu link the same requests go to the partner instead: an XID or
+TEST completes when the partner answers (or with 21 after the same 24
+seconds), contact and PIUs from the partner arrive in the line's read
 blocks, and a lost link inoperates a contacted station (status 81 on a
-secondary, 21 on a primary).
+secondary, 21 on a primary).  A primary's SNRM is answered by the link
+itself once a circuit is open, the way a snusnu router answers its own
+station's SABME: the station is contacted and the partner is told the link
+is ready.  The partner sends nothing back.  Without an open circuit the SNRM
+gets 21 after the 24 seconds.
 
 ## Messages and tracing
 
