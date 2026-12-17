@@ -183,9 +183,6 @@ STRTGRP PING
 ```
 
 `ENABLE` opens the line and `STATUS SUBSYS` shows `APPCSUBS` enabled.
-One piece outside this installation is needed first: SIM/36 giving the
-5364 its communications line (SSP 5.1 on a 5364 issues the same SVC 44
-requests as R5 M1 on a 5360). Until then `ENABLE` cannot open line 1.
 `STRTGRP PING` then starts the session group with `SNUSNU.PING`, the
 System/36 being the primary station over the link: `STATUS APPC,PING`
 shows `*BLANK Started` with one active local session (see "Which releases
@@ -202,9 +199,10 @@ RUN
 It opens a session to remote location `PING`, starts `APINGD` there and
 echoes a record. A working link prints `PING OK`; a failure prints
 `ERROR` with the return code. The program is ours (SIM/36's), not IBM's.
-On SSP 5.1 the evoke currently ends with return code 80C1 ("mapped
-conversation not allowed"): mapped conversations need SSP-ICF base,
-which this installation does not have.
+On SSP 5.1 the evoke ends with `ERROR 55 RC 80C1` ("mapped conversation
+not allowed"): mapped conversations need SSP-ICF base (its overlay
+`$IRMAP`), and no bitsavers 5.1 set carries it, so this installation does
+not have it. The session group itself works.
 
 ## What it needs
 

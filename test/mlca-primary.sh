@@ -1,6 +1,7 @@
 #!/bin/sh
-# A System/36 on a 5360 as the SDLC primary over snusnu: SSP 5.1 to the QA
-# concentrator's SNUSNU.PING.
+# A System/36 as the SDLC primary over snusnu: SSP 5.1 to the QA
+# concentrator's SNUSNU.PING.  `autoinstall r5.1` builds a 5364; a 5360 disk
+# made by an older r5.1 (8-inch SSP 5.1) works the same way.
 #
 # The autoinstalled SSP 5.1 system (autoinstall r5.1) configures line 1 as a
 # primary nonswitched SDLC line, remote system SVC at station 01, and the APPC
@@ -10,8 +11,10 @@
 # plays the secondary station at the far end of the line.  The gate checks
 # that ENABLE reaches the XID exchange and normal response mode, that STRTGRP
 # PING starts the session group (BIND, CNOS, the user session BIND carried as
-# I-frames), and, when the APING source member is given, that the RPG II
-# APING program prints PING OK.
+# I-frames).  APING itself is not run: SSP 5.1 answers a mapped evoke with
+# return code 80C1 ("mapped conversation not allowed") because SSP-ICF base,
+# which carries the mapped-conversation overlay $IRMAP, is not installed and
+# no bitsavers 5.1 set has it.
 #
 # SIM36_MLCA_PRIMARY_VOLUME  a disk made by `autoinstall r5.1` (attached as an
 #                    overlay; nothing reaches the image); unset -> one is
@@ -93,12 +96,6 @@ umask 077
 # The published QA fixture token, passed through a file.
 printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"
 
-# The APING program, when given: entered with SEU, compiled, run.
-aping=
-if [ -n "${SIM36_APING_SOURCE:-}" ] && [ -r "$SIM36_APING_SOURCE" ]; then
-  aping=$(sh test/mlca-aping-steps.sh "$SIM36_APING_SOURCE")
-fi
-
 cat > "$TMP/run.sim" <<EOS
 set terminal multiplex off
 set machine ipl-type attend
@@ -136,7 +133,6 @@ console show
 console send Cmd7
 wait idle 60
 comm
-$aping
 quit
 EOS
 "$SIM36" -c "$TMP/run.sim" >"$TMP/sim.log" 2>&1
@@ -160,12 +156,6 @@ check "with one active local session            " "console: PUT 7,64 '001'"
 check "no command is left unmodelled            " "MLCA, open, enabled, primary station FF"
 if echo "$out" | grep -qF "is not modelled"; then
   echo "  a command was not modelled FAIL"; fail=$((fail + 1))
-fi
-if [ -n "$aping" ]; then
-  check "the APING program compiles          " "APING"
-  check "and prints PING OK                       " "PING OK"
-else
-  echo "  (no SIM36_APING_SOURCE: the APING program part is skipped)"
 fi
 if echo "$out" | grep -q "router-token"; then
   echo "  the token never appears FAIL"; fail=$((fail + 1))
