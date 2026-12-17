@@ -27,6 +27,7 @@ with zipfile.ZipFile(path) as z:
             test) unzip -t "$2" >/dev/null ;;
             list) unzip -Z1 "$2" ;;
             cat)  unzip -p "$2" "$3" ;;
+            *)    echo "panic-command: unknown archive operation $1" >&2; return 1 ;;
         esac
     else
         echo "panic-command: need Python (PYTHON) or unzip to read the dump" >&2
