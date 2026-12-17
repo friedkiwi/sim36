@@ -289,6 +289,17 @@ const MachineModel* ModelTable::forSystemIdentity(uint8_t identity)
 
 std::string ModelTable::noteFor(const std::string& model) { return get(model).note; }
 
+// The MLCA's CSP-side interface modules ($MLIN, $MEIN) are on the 5360's
+// DIAG2x/DIAG4x microcode and the 5362's DSKT02; the 5364's DSKT12 and the
+// 5363's DSKT62 carry $MDIN/$MBIN for their own adapters instead.
+bool ModelTable::hasMlca(const std::string& model)
+{
+    const MachineModel* m = find(model);
+    if (m == nullptr) return false;
+    const std::string name = m->name;
+    return name == "5360" || name == "5360-s3" || name == "5362";
+}
+
 bool CspTypeTable::isKnown(const std::string& type) { return findCspEntry(type) != nullptr; }
 
 std::vector<std::string> CspTypeTable::known()
