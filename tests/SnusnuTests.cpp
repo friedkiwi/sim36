@@ -833,8 +833,10 @@ struct ScriptedServer {
         std::lock_guard<std::mutex> lock(gate);
         std::vector<wire::WsEnvelope> v;
         for (const std::string& b : fromClient) {
+            // A frame that does not parse shows up as an empty envelope,
+            // which no expectation matches.
             wire::WsEnvelope e;
-            e.ParseFromString(b);
+            if (!e.ParseFromString(b)) e.Clear();
             v.push_back(e);
         }
         return v;

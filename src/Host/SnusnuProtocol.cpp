@@ -94,10 +94,13 @@ const char* openFailureName(int reason)
     }
 }
 
-std::string encode(const wire::WsEnvelope& envelope)
+// Serialising fails only for a message past protobuf's 2 GiB limit, and every
+// message built here is bounded by maxInformation_, so the result (which
+// protobuf marks [[nodiscard]]) is deliberately not checked.
+std::string encode(const google::protobuf::MessageLite& message)
 {
     std::string out;
-    envelope.SerializeToString(&out);
+    static_cast<void>(message.SerializeToString(&out));
     return out;
 }
 
@@ -830,7 +833,8 @@ void SnusnuProtocol::sendCircuitType1(const std::string& type1)
     wire::WsEnvelope envelope;
     wire::CircuitEvent* e = envelope.mutable_circuit_event();
     e->set_circuit_id(circuit_->id);
-    e->mutable_type1()->ParseFromString(type1);
+    // type1 holds bytes encode() made from a DlcType1, so they always parse.
+    static_cast<void>(e->mutable_type1()->ParseFromString(type1));
     outbound_.push_back(encode(envelope));
 }
 
@@ -858,8 +862,7 @@ bool SnusnuProtocol::sendXid(const std::vector<uint8_t>& info, bool response, bo
     t.set_dsap(kSnaSap);
     t.set_ssap(kSnaSap);
     t.set_information(std::string(info.begin(), info.end()));
-    std::string bytes;
-    t.SerializeToString(&bytes);
+    const std::string bytes = encode(t);
     if (!circuit_ && !open_) {
         if (response) return true;   // nobody asked: a response to no one is dropped
         startOpen(now);
@@ -880,8 +883,7 @@ bool SnusnuProtocol::sendTest(const std::vector<uint8_t>& info, bool response, b
     t.set_dsap(kSnaSap);
     t.set_ssap(kSnaSap);
     t.set_information(std::string(info.begin(), info.end()));
-    std::string bytes;
-    t.SerializeToString(&bytes);
+    const std::string bytes = encode(t);
     if (!circuit_ && !open_) {
         if (response) return true;
         startOpen(now);
