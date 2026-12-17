@@ -524,6 +524,74 @@ TEST_CASE("console display: screenImage reproduces the screen, fields and cursor
     CHECK(copy.buildInput(0xF1) == display.buildInput(0xF1));
 }
 
+TEST_CASE("console display: screenImage addresses every field and writes no data straight after an SF")
+{
+    // The IPL SIGN ON shape: input fields on separate rows with label text
+    // between them.  A 3477 (em34xx) does not advance the write address over
+    // data that runs on from an SF the way this decoder does, so an image
+    // that ran the screen straight through each SF packed every later field
+    // against the one before it.  Each SF must sit behind its own SBA, and
+    // what follows it must be another order, not data.
+    host::ConsoleDisplay display = decoded({
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+        0x11, 0x04, 0x37, 0x1D, 0x6E, 0x20, 0x27, 0x00, 0x09,
+        0x11, 0x06, 0x37, 0x1D, 0x48, 0x20, 0x30, 0x00, 0x08,
+        0x11, 0x08, 0x37, 0x1D, 0x68, 0x20, 0x27, 0x00, 0x04,
+        0x11, 0x06, 0x0F, 0xE4, 0xA2, 0x85, 0x99, 0x40, 0xC9, 0xC4,   // "User ID"
+        0x11, 0x06, 0x38, 0xC1, 0xC2,                                 // field content
+        0x11, 0x16, 0x02, 0xC8, 0x85, 0x93, 0x97,                     // "Help"
+        0x13, 0x06, 0x38,
+    });
+    const std::vector<uint8_t> image = display.screenImage(true);
+
+    // Walk the orders after Clear Unit + WTD + CC.
+    std::size_t i = 6;
+    int sfs = 0;
+    bool previousWasSba = false;
+    int sbaRow = 0, sbaCol = 0;
+    while (i < image.size()) {
+        const uint8_t b = image[i];
+        if (b == 0x01) {   // SOH
+            i += 2 + image[i + 1];
+            previousWasSba = false;
+        } else if (b == 0x11) {   // SBA
+            sbaRow = image[i + 1];
+            sbaCol = image[i + 2];
+            i += 3;
+            previousWasSba = true;
+        } else if (b == 0x1D) {   // SF
+            CHECK(previousWasSba);
+            const host::ConsoleField* f = nullptr;
+            for (const host::ConsoleField& x : display.fields())
+                if (x.row == sbaRow && x.col == sbaCol + 1) f = &x;
+            CHECK(f != nullptr);
+            std::size_t j = i + 1;
+            if ((image[j] & 0xC0) == 0x40) j += 2;              // FFW
+            while ((image[j] & 0xC0) == 0x80) j += 2;           // FCWs
+            j += 3;                                             // attribute, length
+            REQUIRE(j < image.size());
+            CHECK((image[j] == 0x11 || image[j] == 0x13));      // SBA or IC, never data
+            i = j;
+            sfs++;
+            previousWasSba = false;
+        } else if (b == 0x02) {   // RA
+            i += 4;
+            previousWasSba = false;
+        } else if (b == 0x13) {   // IC
+            i += 3;
+            previousWasSba = false;
+        } else {
+            i++;
+            previousWasSba = false;
+        }
+    }
+    CHECK(sfs == 3);
+
+    host::ConsoleDisplay copy = decoded(image);
+    CHECK(copy.copyScreenBytes() == display.copyScreenBytes());
+    CHECK(copy.buildInput(0xF1) == display.buildInput(0xF1));
+}
+
 TEST_CASE("console display: text under a nondisplay attribute is not shown")
 {
     // Every attribute byte with bits 5-7 on hides what follows it; none of
