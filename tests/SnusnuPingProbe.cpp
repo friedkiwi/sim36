@@ -442,8 +442,10 @@ int main(int argc, char** argv)
             const Bytes info = ebcdic("ECHO" + std::to_string(i));
             const auto t0 = Clock::now();
             link.sendTest(info, false, true);
-            if (!probe.expect(CommLinkEventKind::TestReceived, e) || e.data != info)
-                return probe.check(false, "TEST echo " + std::to_string(i)), 1;
+            if (!probe.expect(CommLinkEventKind::TestReceived, e) || e.data != info) {
+                probe.check(false, "TEST echo " + std::to_string(i));
+                return 1;
+            }
             const auto t4 = Clock::now();
             std::lock_guard<std::mutex> lock(timing.gate);
             if (timing.sent.empty() || timing.received.empty()) continue;
