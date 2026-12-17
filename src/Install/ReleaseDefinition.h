@@ -109,6 +109,11 @@ struct LicensedProgram {
     // feature diskette no bitsavers set holds, a dependency), shown to the
     // operator by `autoinstall list` and at the end of the installation.
     std::string skipped;
+    // Empty: installed from the release's own diskette set.  Else the other
+    // verified copy it is installed from, and why ("the R5 M1 diskettes from
+    // the 5.25-inch SSP 5.1 set: ..."), shown with the program by
+    // `autoinstall programs` and at the end of the installation.
+    std::string substitution;
 };
 
 struct StationRequirement {
@@ -118,7 +123,10 @@ struct StationRequirement {
 };
 
 struct ReleaseDefinition {
-    std::string id;             // what the operator types: "51"
+    std::string id;             // what the operator types: "r5.1"
+    // Other ids the operator may type for it ("51", the id of the 5.25-inch
+    // SSP 5.1 definition this one replaced).
+    std::vector<std::string> aliases;
     std::string title;          // "System/36 SSP 5.1 (5727-SS6, 5.25-inch)"
     std::string release;        // "5"
     std::string modification;   // "1"

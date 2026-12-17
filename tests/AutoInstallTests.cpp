@@ -363,13 +363,48 @@ TEST_CASE("every release definition is consistent")
         CHECK(problems.empty());
         for (const MediaFile& f : d.files) CHECK(f.url.rfind("https://www.bitsavers.org/bits/IBM/System_36/", 0) == 0);
     }
-    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "51"}) CHECK(findRelease(id) != nullptr);
+    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "51", "R5.1"}) CHECK(findRelease(id) != nullptr);
+    // One SSP 5.1: the 8-inch R5 M1 set on a 5360, with the programs of the
+    // 5.25-inch set; "51" (the 5.25-inch definition it replaced) names it.
     const ReleaseDefinition* ssp51 = findRelease("51");
     REQUIRE(ssp51 != nullptr);
-    CHECK(ssp51->model == "5364");
+    CHECK(ssp51 == findRelease("r5.1"));
+    CHECK(ssp51->model == "5360");
     CHECK(ssp51->iplDate.size() == 6);
-    CHECK(ssp51->files.at(0).url == "https://www.bitsavers.org/bits/IBM/System_36/5363/S36-5.25.zip");
     for (const char* v : {"01", "02", "05", "06", "07"}) CHECK(ssp51->volume(v) != nullptr);
+    std::size_t substitutions = 0;
+    for (const LicensedProgram& p : ssp51->programs) substitutions += p.substitution.empty() ? 0 : 1;
+    CHECK(substitutions > 0);
+    for (const char* label : {"5727-WP1, 4", "5727-WP2/FEAT-6038, 2", "5727-QU1, 3"})
+        CHECK(ssp51->volume(label) != nullptr);
+}
+
+TEST_CASE("release ids and aliases are unique")
+{
+    std::set<std::string> names;
+    for (const ReleaseDefinition& d : releases()) {
+        CHECK(names.insert(d.id).second);
+        for (const std::string& a : d.aliases) {
+            INFO(a);
+            CHECK(names.insert(a).second);
+            CHECK(findRelease(a) == &d);
+        }
+    }
+    CHECK(findRelease("no-such-release") == nullptr);
+}
+
+TEST_CASE("the consistency check refuses a substitution on a skipped program")
+{
+    ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
+    REQUIRE(checkDefinition(d).empty());
+    LicensedProgram p;
+    p.name = "BASIC";
+    p.skipped = "no diskette";
+    p.substitution = "from another set";
+    d.programs.push_back(p);
+    const std::vector<std::string> problems = checkDefinition(d);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].find("substitut") != std::string::npos);
 }
 
 TEST_CASE("the consistency check finds a step naming a volume with no source")
@@ -692,8 +727,8 @@ void scriptPrograms(FakeConsole& c, ReleaseDefinition& d)
     d.volumes.push_back({"5727-UT6, 2", "F.zip", "u2.IMD", ""});
     d.expectedMessages.insert(d.expectedMessages.end(), {"SYS-3725", "SYS-1485", "SYS-2176", "SYS-5677"});
     d.responders.push_back({"SYS-2176  Options", "Enter", "1"});
-    d.programs = {{"Utilities", {"Source entry utility"}, {"SEU has been installed"}, ""},
-                  {"FORTRAN", {}, {}, "no diskette"}};
+    d.programs = {{"Utilities", {"Source entry utility"}, {"SEU has been installed"}, "", ""},
+                  {"FORTRAN", {}, {}, "no diskette", ""}};
     d.steps = {{StepKind::WaitScreen, "19.0", "", 60, ""},
                {StepKind::SelectPrograms, "MEMBER MENU", "", 0, ""},
                {StepKind::WaitScreen, "Do you want a printout", "", 600, ""}};
@@ -817,7 +852,7 @@ TEST_CASE("step engine: a release's licensed program CNFIGSSP never offers stops
     FakeConsole c;
     ReleaseDefinition d = engineRelease();
     scriptPrograms(c, d);
-    d.programs.push_back({"Query", {"Query/36 ."}, {}, ""});
+    d.programs.push_back({"Query", {"Query/36 ."}, {}, "", ""});
     const std::map<std::string, std::string> volumes = {{"01", "/m/01.img"}};
     const InstallFailure f = InstallEngine(d, c, volumes).run();
     REQUIRE(f.failed);

@@ -265,8 +265,12 @@ station behind it does:
 
 ### Installing communications on an 8-inch release
 
-`autoinstall` installs the base SSP only.  The communications features are
-on separate program-product diskettes in the same bitsavers sets:
+`autoinstall r5` and `autoinstall r5.1` install the communications
+features; `r5.1` also writes the line member `APPCLINE` and the APPC
+subsystem `APPCSUBS` for snusnu ("Communications for snusnu" in
+[autoinstall.md](autoinstall.md) has the steps after the installation).  By
+hand, the features are on separate program-product diskettes in the same
+bitsavers sets:
 
 | Release | Base and extended communications (5727-SS1/FEAT-6001) | Online problem determination (5727-SS1 volume holding `PD3.COMM`) |
 | --- | --- | --- |

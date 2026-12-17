@@ -1,7 +1,13 @@
 # Install SSP 5.1
 
-This guide creates and boots a new SSP 5.1 fixed-disk image. Start in the
-root of a SIM/36 checkout with SIM/36 and a `tn5250` client ready to run.
+This guide creates and boots a new SSP 5.1 fixed-disk image by hand, from
+the 5.25-inch diskettes on a 5364. Start in the root of a SIM/36 checkout
+with SIM/36 and a `tn5250` client ready to run.
+
+For a complete SSP 5.1 system, use `autoinstall r5.1` (also `autoinstall
+51`) instead: it installs the 8-inch SSP 5.1 on a 5360 with every licensed
+program bitsavers has for 5.1 from both sets, and the communications
+members for snusnu. See [autoinstall.md](autoinstall.md).
 
 ## 1. Download and unpack the archive
 
