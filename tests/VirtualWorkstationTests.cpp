@@ -115,6 +115,42 @@ TEST_CASE("workstation: a keystroke that supersedes a reported one is not read u
     CHECK(copied == second);
 }
 
+TEST_CASE("workstation: a later reported response supersedes unread input an earlier invite retained")
+{
+    monitor::Tracer trace;
+    host::WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace);
+
+    // Enter leaves a help panel: its response completes the put-with-invite
+    // and stays in the display's input state, but SSP reads no fields.
+    REQUIRE(station.invite());
+    const std::vector<uint8_t> helpExit = {0x01, 0x01, 0xF1};
+    terminal.injectInput(host::WorkstationRecord(host::WorkstationOpcode::PutGet, host::WorkstationRecordFlags::None,
+                                                 helpExit));
+    uint16_t cursor = 0;
+    uint8_t aid = 0;
+    REQUIRE(station.tryTakeInputStatus(cursor, aid));
+    REQUIRE(station.tryCompleteInviteResponse());
+    REQUIRE(station.retainedDeviceInput());
+
+    // The restored panel is invited again and the operator answers it.  Once
+    // that response's status is reported, the next read returns it, not the
+    // stale help-exit record.
+    REQUIRE(station.invite());
+    const std::vector<uint8_t> answer = {0x0D, 0x43, 0xF1, 0x11, 0x0D, 0x43, 0xF2};
+    terminal.injectInput(host::WorkstationRecord(host::WorkstationOpcode::PutGet, host::WorkstationRecordFlags::None,
+                                                 answer));
+    std::vector<uint8_t> copied;
+    REQUIRE(station.tryTakeInputStatus(cursor, aid));
+    CHECK(cursor == 0x0D43);
+    REQUIRE(station.tryTakeInputFields(0x32, copied));
+    CHECK(copied == answer);
+    CHECK_FALSE(station.retainedDeviceInput());
+    CHECK(station.pendingInput() == 0);
+}
+
 TEST_CASE("workstation: DP invite establishes Read MDT and control keys bypass field input")
 {
     monitor::Tracer trace;
