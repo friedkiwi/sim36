@@ -660,7 +660,7 @@ struct ScriptedServer {
     bool waitFor(Pred pred, std::chrono::milliseconds limit = std::chrono::milliseconds(5000))
     {
         std::unique_lock<std::mutex> lock(gate);
-        return changed.wait_for(lock, limit, [&] { return pred(); });
+        return changed.wait_for(lock, limit, [&pred] { return pred(); });
     }
     std::vector<wire::WsEnvelope> received()
     {

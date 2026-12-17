@@ -88,7 +88,7 @@ public:
         std::vector<uint8_t> bytes;
         std::vector<host::ConsoleField> fields;
         int row = 1, col = 1;
-        onGuest([&] {
+        onGuest([this, &bytes, &fields, &row, &col] {
             host::WorkstationBackend* b = console();
             if (b == nullptr) return;
             const host::ConsoleDisplay& d = *b->console();
@@ -129,7 +129,7 @@ public:
     bool typeInto(int row, int col, const std::string& text) override
     {
         bool typed = false;
-        onGuest([&] {
+        onGuest([this, &typed, row, col, &text] {
             host::WorkstationBackend* b = console();
             if (b != nullptr) typed = b->console()->typeInto(row, col, text) != nullptr;
         });
@@ -140,7 +140,7 @@ public:
     {
         uint8_t aid = 0;
         if (!host::ConsoleDisplay::tryParseAid(key, aid)) throw MonitorError("autoinstall: unknown key '" + key + "'");
-        onGuest([&] {
+        onGuest([this, aid] {
             host::WorkstationBackend* b = console();
             if (b != nullptr) b->injectConsoleInput(aid);
         });
@@ -169,7 +169,7 @@ public:
         c.constructed = true;
         c.running = s_.monitor_ && s_.monitor_->executionActive();
         std::vector<std::string> checks;
-        onGuest([&] {
+        onGuest([this, &checks, &c] {
             checks = s_.machine_->state.copyCheckHistory();
             c.stopReason = s_.machine_->msp().stopReason();
         });
