@@ -48,7 +48,9 @@ struct WorkSpaceVolume {
     std::filesystem::path path;
     explicit WorkSpaceVolume(int sectors)
     {
-        path = std::filesystem::temp_directory_path() /
+        // A blank volume in the test's working directory, not the shared
+        // temporary directory.
+        path = std::filesystem::current_path() /
                ("sim36-ws-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(static_cast<std::size_t>(sectors) * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);

@@ -7,8 +7,10 @@
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <set>
+#include <type_traits>
 
 #include <fmt/format.h>
 
@@ -373,10 +375,10 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     const int copySectors = oldPages << JobControlBlock::kRegionPageShift;
     if (from > 0 && to > 0 && static_cast<long long>(from) - 1 + copySectors <= disk_.sectorCount() &&
         static_cast<long long>(to) - 1 + copySectors <= disk_.sectorCount()) {
-        uint8_t sector[storage::DiskBackend::kSectorBytes];
+        std::array<uint8_t, storage::DiskBackend::kSectorBytes> sector{};
         for (int i = 0; i < copySectors; i++) {
-            diskRead(from - 1 + i, sector, "extendTwa");
-            diskWrite(to - 1 + i, sector, "extendTwa");
+            diskRead(from - 1 + i, sector.data(), "extendTwa");
+            diskWrite(to - 1 + i, sector.data(), "extendTwa");
         }
     } else {
         trace_.csp("{}: extendTwa: the old ({:06X}) or new ({:06X}) allocation does not resolve to sectors on the volume; "
@@ -440,10 +442,10 @@ void As36ControlStorageProcessor::rebuildTaskTranslationRegisters(int tb)
         buildTranslationRegisters(tb);
         return;
     }
-    uint16_t live[sizeof m_.atr / sizeof m_.atr[0]];
-    std::copy(std::begin(m_.atr), std::end(m_.atr), live);
+    std::array<uint16_t, std::extent_v<decltype(m_.atr)>> live{};
+    std::copy(std::begin(m_.atr), std::end(m_.atr), live.begin());
     buildTranslationRegisters(tb);
-    std::copy(std::begin(live), std::end(live), m_.atr);
+    std::copy(live.begin(), live.end(), std::begin(m_.atr));
 }
 
 // NuEmul::nuxfreec(sb, area, length) is putHeap with Q 80 and no mapped

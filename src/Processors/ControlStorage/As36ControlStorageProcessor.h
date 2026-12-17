@@ -209,7 +209,8 @@ private:
     WorkSpaceHeap* workSpaceFor(int block);
     // getHeap's two failure answers: the search found no run, or extendTwa
     // could not grow the space to the run it found.
-    static constexpr int kWorkSpaceSearchFailed = 0x14000, kWorkSpaceExtendFailed = 0x4000;
+    static constexpr int kWorkSpaceSearchFailed = 0x14000;
+    static constexpr int kWorkSpaceExtendFailed = 0x4000;
     bool workSpaceAssignFailed(SvcRequest& req, int block, int code);
     void postSpaceWaiters(int block, const std::string& call);
     void completeWholeSpaceAssign(int block, const std::string& call);
