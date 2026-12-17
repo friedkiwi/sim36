@@ -31,7 +31,7 @@ sim36> autoinstall list
 id   | title                                                    | status  | programs
 r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 4 installed, 3 skipped
 ...
-r5.1 | System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has) | works   | 16 installed, 10 skipped
+r5.1 | System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has) | works   | 16 installed, 8 skipped
 ```
 
 The third column says whether the release installs on this build of SIM/36.
@@ -50,7 +50,7 @@ add `--force`: the installation stops where it fails and reports the step.
 | `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 4.8 min |
 | `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 4.1 min |
 | `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.2 min |
-| `r5.1` | SSP R5 M1 (1987), with the programs of both 5.1 sets | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD`, `5_inch/IBM_System_36_5.1_Software2.zip` | `5360` | 9 min |
+| `r5.1` | SSP R5 M1 (1987), with every 5.1 licensed program that runs on it | `5363/S36-5.25.zip`, `5_inch/IBM_System_36_5.1_Software1.zip`, `5_inch/IBM_System_36_5.1_Software2.zip`, `System/S36_R05.zip` | `5364` | 9 min |
 
 Every release installs SSP and reaches its success check on this version. The
 times are wall time on one Linux host with the media already in the cache,
@@ -60,7 +60,9 @@ and the shutdown add under a minute. `autoinstall list` on your build is the aut
 The 8-inch releases run as the 5360, 5362 or A/36 they were built for. Their
 generation ends at "SSP generation complete, MSIPL from disk required" and
 waits for the operator, as SSP does on those models; `autoinstall` waits
-for that panel and then IPLs from the disk.
+for that panel and then IPLs from the disk. `r5.1` installs the 5.25-inch
+SSP 5.1 (5727-SS6), which runs only as a 5363 or 5364 (its MSPID refuses
+any other identity), so it runs as a 5364.
 
 ## The licensed programs
 
@@ -76,7 +78,7 @@ and `autoinstall` IPLs from the disk and signs on again.
 | id | Installs | Skips, and why |
 |---|---|---|
 | `r5` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, additional SSP support and tape (features 6101, 6102), communications (feature 6001), DSPT and MSRJE, all from the 8-inch R5 M0 set | 3270 emulation (the only capture has an unreadable sector), BASIC, FORTRAN, Assembler, DSU, BGU/36, PS/36, SSP-ICF (no diskettes) |
-| `r5.1` | everything `r5` installs, at R5 M1 where a copy at that level runs: SSP, the utilities, RPG II, PC Support/36 and communications from the 8-inch R5 M1 set; DisplayWrite/36 and its English dictionary from the 5.25-inch 5.1 set; COBOL, Query/36, additional SSP support, tape, DSPT and MSRJE from the 8-inch R5 M0 set. It also writes the communications members for snusnu (below) | BASIC (the only 5.1 copy is the 5.25-inch one, and SSP's copy stops at its first member with SYS-2462 "Cannot copy this member", not compatible with this System/36), BGU/36 (bitsavers has only the 1984 PRPQ 5799-BNW; it installs as 5727-BG1, but MENU BGU then fails with SYS-2704), the PC Support/36 expansion feature (its diskette, file IWILODX, is not on bitsavers), 3270 emulation, FORTRAN, Assembler, DSU, PS/36, SSP-ICF, Software Distribution Support |
+| `r5.1` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, BASIC and its help, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, tape support (feature 6144) and communications (feature 6047) with OLPD, all at R5 M1 from the 5.25-inch 5.1 set; COBOL, MSRJE and DSPT at R5 M0 (substitutions, below). It also writes the communications members for snusnu and the APING program for BASIC (below) | additional SSP support (feature 6101: no 5.25-inch copy, and SSP 5.1 on the 5364 takes the + for the 8-inch one but asks for no diskette and installs nothing), 3270 emulation (no 5.25-inch copy; the only 8-inch capture has an unreadable sector), FORTRAN, Assembler, DSU (only at Release 7.5), BGU/36 (bitsavers has only the 1984 PRPQ 5799-BNW, 8-inch; on the 8-inch R5 M1 it installs as 5727-BG1, but MENU BGU then fails with SYS-2704), PS/36, SSP-ICF, C&SM, DDM, LAN, Software Distribution Support (no diskettes), POP, VASP, 5250 emulation, DW/36 Getting Acquainted (not installed through CNFIGSSP) |
 | `r4` | additional SSP help text, online information (reading and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, PC Support/36 | communications (feature 6001): it needs online problem determination from SSP volume 13, whose only capture is damaged (the apply also tries #ONLPD from that volume for SSP itself; SYS-2520 is answered 2 and the step is left out. At the end SSP reports SYS-2847 "Other tasks are running..." at the IPL and is answered 2); COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36 and features 6101/6102 (no R4 diskettes) |
 | `r3` | additional SSP help text, online information (viewing and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, communications (base, X.25, extended; feature 6001) | extended SSP and tape (feature 6000), BASIC, FORTRAN, Assembler, Personal Services/36, PC Support/36 (no R3 diskettes); 3270 emulation (no CNFIGSSP item) |
 | `r2` | additional help text, DFU/WSU/SEU/SDA, RPG II, extended SSP and tape (feature 6000), communications, X.25 and extended communications (feature 6001) | COBOL, BASIC, FORTRAN, Assembler (no diskettes); SSP-ICF (no CNFIGSSP item) |
@@ -102,9 +104,9 @@ with the reason.
 ### The end of the run
 
 ```text
-autoinstall: installed: RPG II (5727-RG1)
+autoinstall: installed: RPG II (5727-RG6)
 ...
-autoinstall: substitution: DisplayWrite/36 and its online information (5727-WP1): the R5 M1 diskettes (5727WP15190) from the 5.25-inch SSP 5.1 set: ...
+autoinstall: substitution: COBOL: 5727-CB1 R5 M0 (owner 5727CB1R590, a 5.25-inch copy in Software1): no R5 M1 COBOL is on bitsavers
 ...
 autoinstall: skipped: FORTRAN, Assembler, DSU (...)
 autoinstall: done: 16 licensed programs installed, the system was stopped with STOP SYSTEM and powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps this setup
@@ -121,21 +123,21 @@ them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).
 ### Substitutions
 
 SSP 5.1 exists on bitsavers twice: the 8-inch set (5727-SS1 R5 M1) for the
-5360 and 5362, and the 5.25-inch set (5727-SS6) for the 5363 and 5364. It
-is one level of one product, so `r5.1` installs SSP from one set (today
-the 8-inch set, on a 5360) and takes each licensed program from whichever
-copy runs on that system, preferring R5 M1.
-CNFIGSSP checks a diskette's volume ID and files, not the owner field that
-names the set, so the 5.25-inch diskettes go in exactly as bitsavers has
-them. A program taken from outside the release's own set is a
+5360 and 5362, and the 5.25-inch set (5727-SS6) for the 5363 and 5364.
+`r5.1` installs the 5.25-inch set, whose own copies of BASIC, Query/36 and
+DisplayWrite/36 run at R5 M1, and takes each program the set lacks from
+another copy, after checking that it runs on the 5364. CNFIGSSP checks a
+diskette's volume ID and files, not the owner field that names the set, so
+those diskettes go in exactly as bitsavers has them, under the label SSP
+5.1 asks for. A program taken from outside the release's own set is a
 substitution: `autoinstall programs r5.1` shows each one with its source
 and the reason, and the end of the run lists them (`substitution:`). Today:
 
 | Program | Taken from | Why |
 |---|---|---|
-| DisplayWrite/36, English dictionary | 5.25-inch 5.1 set, R5 M1 | the 8-inch copies are R5 M0; that DW/36 stops R5 M1 with SYS-1305 "Procedure WPOPMRI not found" |
-| Query/36 | 8-inch R5 M0 | the R5 M1 copy (5.25-inch set) installs, but QRY then stops with SYS-1240 "Program #QUDA cannot run on this system" |
-| COBOL, additional SSP support (6101), tape (6102), DSPT (6079), MSRJE (6004) | 8-inch R5 M0 | no R5 M1 copy exists |
+| COBOL | 5727-CB1 R5 M0, a 5.25-inch copy in `IBM_System_36_5.1_Software1.zip` | no R5 M1 COBOL is on bitsavers |
+| MSRJE (SSP 5.1 feature 6050) | 8-inch R5 M0, feature 6004 | no 5.25-inch copy exists |
+| Display station pass-through (SSP 5.1 feature 6090) | 8-inch R5 M0, feature 6079 | no 5.25-inch copy exists |
 
 ### The machine model
 
@@ -149,10 +151,11 @@ machine` says "chosen by disk"). The `autoinstall_offline` gate checks this.
 `r5.1` installs every communications feature on bitsavers (base, X.25,
 extended and asynchronous communications, DSPT, MSRJE) and then runs
 CNFIGICF to write two members in `#CNFGLIB`, with the values of snusnu's
-System/36 guide. It also sets line 1 nonswitched with `SETCOMM
-1,NONSWTCH` (the generation leaves its line type NONE, and ENABLE would
-answer SYS-7914 "Line is not configured on the system"), then stops
-the system and IPLs it:
+System/36 guide, and enters the APING program in BASIC and saves it as
+member `APING` in `#LIBRARY`. It also sets line 1 nonswitched with `SETCOMM
+1,NONSWTCH,NOCLOCK` (the generation leaves its line type NONE, and ENABLE
+would answer SYS-7914 "Line is not configured on the system"), then stops
+the system and IPLs it so the setting takes effect:
 
 | Member | What it is | Values |
 |---|---|---|
@@ -180,14 +183,29 @@ STRTGRP PING
 ```
 
 `ENABLE` opens the line and `STATUS SUBSYS` shows `APPCSUBS` enabled.
-If `ENABLE` answers SYS-7914 "Line is not configured on the system",
-`STATUS COMM` shows line 1's line type as NONE: on SIM/36 the SETCOMM
-setting does not yet hold across every IPL (open). Run `SETCOMM
-1,NONSWTCH`, IPL, and enable again. A
-session with `SNUSNU.PING` needs the System/36 to be the primary station
-over the link, which the 5360 line model does not do yet: today the line
-opens, SSP starts polling, and nothing answers (see "Which releases can use
-a line" in [snusnu-link.md](snusnu-link.md)).
+Two pieces outside this installation are needed first, and neither is in
+this version yet:
+
+- SIM/36 gives the 5364 its communications line (SSP 5.1 on a 5364 issues
+  the same SVC 44 requests as R5 M1 on a 5360). Until then `ENABLE`
+  cannot open line 1.
+- A session with `SNUSNU.PING` needs the System/36 to be the primary
+  station over the link, with autopoll, which the line model does not do
+  yet (see "Which releases can use a line" in
+  [snusnu-link.md](snusnu-link.md)).
+
+Once those land, `APING` tests the link: with `APPCSUBS` enabled, start
+BASIC and run it.
+
+```text
+BASIC
+LOAD APING
+RUN
+```
+
+It opens a session to remote location `PING`, starts `APINGD` there and
+echoes a record. A working link prints `PING OK`; a failure prints
+`ERROR` with the return code. The program is ours (SIM/36's), not IBM's.
 
 ## What it needs
 
@@ -199,7 +217,7 @@ a line" in [snusnu-link.md](snusnu-link.md)).
   machine. In a command file or piped input it cannot ask, so it refuses
   unless you add `--yes`. This is the same rule `create` follows.
 - **The stations the release needs.** The default configuration has them.
-  The 8-inch releases and 5.1 print to a system printer at station 0.1.
+  Every release prints to a system printer at station 0.1.
   Release 1 refuses to IPL without one. If you declared your own stations,
   `autoinstall` names any that are missing.
 
@@ -288,7 +306,7 @@ set autoinstall cache <dir>|default
 | `--offline` | Never download; the cache must already hold the files. |
 | `--download-only` | Download and verify the media, and stop. |
 | `--verbose` | Report every key, typed field and inserted volume. |
-| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, DisplayWrite/36 shows Work with documents. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
+| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, BASIC prints 6*7 and loads APING, and DisplayWrite/36 shows Work with documents. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
 
 ## Adding a release
 

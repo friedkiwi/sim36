@@ -3,6 +3,7 @@
 // against a scripted console.  Everything here is synthetic: no IBM media.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <ctime>
@@ -365,19 +366,28 @@ TEST_CASE("every release definition is consistent")
         for (const MediaFile& f : d.files) CHECK(f.url.rfind("https://www.bitsavers.org/bits/IBM/System_36/", 0) == 0);
     }
     for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "R5.1"}) CHECK(findRelease(id) != nullptr);
-    // One SSP 5.1 (r5.1), with the programs of both 5.1 sets; the
-    // 5.25-inch-only definition it replaced is gone.
+    // One SSP 5.1 (r5.1): the 5.25-inch set on a 5364, with the programs
+    // it lacks from other copies; the old "51" id is gone.
     CHECK(findRelease("51") == nullptr);
     const ReleaseDefinition* ssp51 = findRelease("r5.1");
     REQUIRE(ssp51 != nullptr);
-    CHECK(ssp51->model == "5360");
+    CHECK(ssp51->model == "5364");
     CHECK(ssp51->iplDate.size() == 6);
     for (const char* v : {"01", "02", "05", "06", "07"}) CHECK(ssp51->volume(v) != nullptr);
     std::size_t substitutions = 0;
     for (const LicensedProgram& p : ssp51->programs) substitutions += p.substitution.empty() ? 0 : 1;
     CHECK(substitutions > 0);
-    for (const char* label : {"5727-WP1, 4", "5727-WP2/FEAT-6038, 2", "5727-QU1, 3"})
+    for (const char* label : {"5727-BA6, 1", "5727-QU6, 3", "5727-WP7/FEAT-6067, 2", "5727-SS6/FEAT-6050, 1",
+                              "5727-SS6/FEAT-6090, 1"})
         CHECK(ssp51->volume(label) != nullptr);
+    // APING: entered line by line at the BASIC prompt, saved, and loaded by --check.
+    auto has = [](const std::vector<Step>& steps, const std::string& text) {
+        return std::any_of(steps.begin(), steps.end(), [&](const Step& st) { return st.text == text; });
+    };
+    CHECK(has(ssp51->steps, "SAVE APING"));
+    CHECK(has(ssp51->steps, "0010 OPEN #1: \"SESSION,LOC=PING,RECL=255\" IOERR 900"));
+    CHECK(has(ssp51->programChecks, "LOAD APING"));
+    CHECK_FALSE(has(findRelease("r5")->steps, "SAVE APING"));
 }
 
 TEST_CASE("release ids are unique and found in any case")
