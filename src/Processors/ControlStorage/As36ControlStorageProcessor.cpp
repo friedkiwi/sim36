@@ -166,6 +166,7 @@ void As36ControlStorageProcessor::iplMainProcessor()
         return;
     }
     buildFromUnitDefinitionTable();
+    prepareMicrocodeArea();
     // The IPL's order is the disk-end setup, the UDT read, the host
     // processor information, then this, which asks for the terminal block
     // only.
@@ -305,6 +306,109 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
     trace_.csp("UDT: 08B1 bit {:02X} left clear - it needs incrIplCount == 1, a persistent counter with nothing on the "
                "volume to derive it from",
                kB1FirstIplBit);
+}
+
+// ---- the control storage microcode area ---------------------------------------
+
+bool As36ControlStorageProcessor::microcodeIdentity() const
+{
+    return m_.readByte(kSystemIdentity) != kAdvanced36Identity;
+}
+
+std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::readMicrocodeDirectory(const std::string& what)
+{
+    std::vector<uint8_t> bytes(MicrocodeDirectory::kBytes, 0);
+    const int first = MicrocodeDirectory::kFirstSector - 1;
+    if (disk_.sectorCount() < first + MicrocodeDirectory::kSectors) return std::nullopt;
+    trace_.diskIo("csp read  sectors {}..{} for {}", first, first + MicrocodeDirectory::kSectors - 1, what);
+    for (int i = 0; i < MicrocodeDirectory::kSectors; i++)
+        disk_.readSector(first + i, bytes.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes);
+    return MicrocodeDirectory::parse(bytes);
+}
+
+// What a System/36 system unit's control storage IPL leaves for SSP, and
+// nothing on an Advanced/36, whose SLIC has no microcode directory.
+//
+// 1. The load-module directory.  A machine had one before SSP was ever
+//    generated on it, and SSP's generation searches it for 8080 with no end
+//    bound.  On a volume whose directory sectors are blank, power-on writes
+//    the baseline (8080, C104, FEFE); a volume that holds a directory, or
+//    any other data there, is left as it is.
+// 2. The attachment map at main storage 0E00: FF at the selector of each
+//    attachment the machine has, which SSP's microcode link tests
+//    (R4 MSPID +43E5..43FC: a module is linked only when 0E00[selector] is
+//    FF).  `$IPL` (8086), the control storage IPL bootstrap, stores FF at
+//    0E00 + b for each non-zero byte b of a count-prefixed list (CS
+//    11E5..11F2, base from its address list at CS 1041), but what fills
+//    that list (a record copied from CS 7C00, CS 11D2..11DA) is not
+//    decoded.  The selectors are therefore the model's (ModelTable.cpp):
+//    those with which every reference in that model's microcode diskettes
+//    resolves, confirmed by generating each release.  The identity byte is
+//    added because it is the selector of the identity's own modules.
+//    docs/microcode.md records what is decoded and what is not.
+// 3. The transient words of direct area 2.  SSP puts word 640 + n for
+//    every transient 00nn it copies; control storage does not survive a
+//    power-off, so the IPL sets them again from the directory, as the words
+//    SSP put.
+void As36ControlStorageProcessor::prepareMicrocodeArea()
+{
+    if (!microcodeIdentity()) return;
+    const uint8_t identity = m_.readByte(kSystemIdentity);
+
+    const std::optional<std::vector<MicrocodeEntry>> directory = ensureMicrocodeDirectory(identity);
+
+    std::vector<uint8_t> selectors = cfg_.machineModel().microcodeSelectors;
+    if (std::find(selectors.begin(), selectors.end(), identity) == selectors.end()) selectors.push_back(identity);
+    for (uint8_t s : selectors) m_.writeByte(kAttachmentMap + s, 0xFF);
+    trace_.csp("microcode: attachment map {:04X}: FF at selector(s) [{:02X}] (model {}, identity {:02X})",
+               kAttachmentMap, fmt::join(selectors, " "), cfg_.machineModel().name, identity);
+
+    if (!directory) return;
+    const auto words = MicrocodeDirectory::transientWords(*directory);
+    for (const auto& [word, value] : words) directArea_.write(word, value);
+    if (!words.empty())
+        trace_.csp("microcode: direct area words {}..{}: {} transient word(s) set from the directory",
+                   MicrocodeDirectory::kTransientWordBase, MicrocodeDirectory::kTransientWordLast, words.size());
+}
+
+// The volume's load-module directory; on a volume whose directory sectors
+// are blank, the baseline, written there first.
+std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::ensureMicrocodeDirectory(uint8_t identity)
+{
+    const int first = MicrocodeDirectory::kFirstSector - 1;
+    if (disk_.sectorCount() < first + MicrocodeDirectory::kSectors) return std::nullopt;
+    std::optional<std::vector<MicrocodeEntry>> directory = readMicrocodeDirectory("microcode directory");
+    if (directory) {
+        trace_.csp("microcode: identity {:02X}; load-module directory at sector {} has {} entries", identity,
+                   MicrocodeDirectory::kFirstSector, directory->size());
+        return directory;
+    }
+
+    std::vector<uint8_t> bytes(MicrocodeDirectory::kBytes, 0);
+    for (int i = 0; i < MicrocodeDirectory::kSectors; i++)
+        disk_.readSector(first + i, bytes.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes);
+    if (!MicrocodeDirectory::blank(bytes)) {
+        trace_.csp("microcode: identity {:02X}; sectors {}..{} hold data that is not a load-module directory, so "
+                   "none is written and nulc keeps the constant answers",
+                   identity, MicrocodeDirectory::kFirstSector,
+                   MicrocodeDirectory::kFirstSector + MicrocodeDirectory::kSectors - 1);
+        return std::nullopt;
+    }
+
+    const std::vector<uint8_t> baseline = MicrocodeDirectory::baseline();
+    int written = 0;
+    for (int i = 0; i < MicrocodeDirectory::kSectors; i++) {
+        const uint8_t* sector = baseline.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes;
+        if (disk_.writeSector(first + i, sector)) written++;
+    }
+    trace_.csp("microcode: identity {:02X} and no load-module directory at sector {} -> wrote the baseline "
+               "(8080 image base {}, C104 sector {} length {}, FEFE limit {} control record {}) over {}/{} "
+               "sectors{}; SSP generation writes the modules and the rest",
+               identity, MicrocodeDirectory::kFirstSector, MicrocodeDirectory::kBaselineImageBase,
+               MicrocodeDirectory::kBaselineUdtSector, MicrocodeDirectory::kBaselineUdtLength,
+               MicrocodeDirectory::kBaselineLimit, MicrocodeDirectory::kBaselineControlRecord, written,
+               MicrocodeDirectory::kSectors, written == 0 ? " (attachment is read-only)" : "");
+    return MicrocodeDirectory::parse(baseline);
 }
 
 // The system console and printer unit blocks, built by the CONTROL PROCESSOR
@@ -921,6 +1025,25 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
                    "raises nuerr code 79",
                    word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         return false;
+    }
+
+    // Word 41 is the load-module directory's sector, a constant of nuscb's
+    // (c1894a38: word - 40 == 1 -> ADDI r6,0,48) that a write may not
+    // change (nuerr 79).  The Advanced/36 has no directory and SSP 7.5
+    // never reads it; every earlier SSP does after the microcode link.
+    if (word == MicrocodeDirectory::kDirectoryWord) {
+        if ((req.inline1 & kWrite) != 0) {
+            trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, which nuscb does not let a "
+                       "caller change; it raises nuerr code 79",
+                       word);
+            return false;
+        }
+        bool three = (req.inline1 & kThreeBytes) != 0;
+        writeIndexRegister(req.requestBlock, xr1, MicrocodeDirectory::kFirstSector, three);
+        trace_.csp("SVC 0F: direct area word {} (area 0, displacement {:02X}) = {:06X} -> {}, {} byte(s) - the "
+                   "load-module directory's sector (nuscb's constant)",
+                   word, word & 0xFF, MicrocodeDirectory::kFirstSector, xr1 ? "XR1" : "XR2", three ? 3 : 2);
+        return true;
     }
 
     if ((req.inline1 & kWrite) != 0) {

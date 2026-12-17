@@ -187,6 +187,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/BasicAssist.cpp
     src/Processors/ControlStorage/BasicNumber.cpp
     src/Processors/ControlStorage/DirectArea.cpp
+    src/Processors/ControlStorage/MicrocodeDirectory.cpp
     src/Processors/ControlStorage/ExtendedControlStoreAssist.cpp
     src/Processors/ControlStorage/FortranAssist.cpp
     src/Processors/ControlStorage/GuestHeap.cpp
@@ -248,6 +249,7 @@ add_executable(sim36_tests
     tests/FileNotFoundErrorTests.cpp
     tests/HostEventOrderTests.cpp
     tests/MachineStateTests.cpp
+    tests/MicrocodeTests.cpp
     tests/ModelDetectionTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
@@ -343,6 +345,15 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(ssp51_install PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 1800
+        LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
+    # docs/microcode.md end to end: R3, R4 and SSP 5.1 generated with the
+    # functional microcode.  Needs SIM36_RELEASE_MEDIA, the directory holding
+    # the bitsavers release files.
+    sim36_add_test(NAME microcode_load BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/microcode-load.sh)
+    set_tests_properties(microcode_load PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 900
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
 endif()

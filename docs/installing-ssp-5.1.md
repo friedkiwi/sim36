@@ -74,8 +74,9 @@ and answers are filled in, and the panel shows
 that the machine identifies itself as a 5363 or 5364; on any other identity
 it stops at once with `SYS-0239 Invalid SSP`, which is why the model is set
 first.) Change
-`Load functional microcode?` to `N` and press Enter. The Advanced/36 has no
-physical microcode to load, so the answer `N` skips the microcode diskette.
+`Load functional microcode?` to `N` and press Enter. The answer `N` skips the
+microcode diskette; to load the microcode instead, see
+[Loading the functional microcode instead](#loading-the-functional-microcode-instead).
 
 The `MESSAGES` panel shows `SYS-3908` again. Press Enter to reveal the more
 specific `SYS-3922 SSP level error. SSP = 05, Microcode = 00`, then press
@@ -306,20 +307,12 @@ microcode diskette `DSKT12`; insert it:
 diskette insert work/ssp51/flat/MCODE12.img
 ```
 
-SSP then reports eight `SYS-3913 Microcode error` lines, one per Enter, for
-the physical 5364 control-storage modules:
-
-![The complete SYS-3913 microcode error list](images/ssp51/microcode-errors.png)
-
-The Advanced/36 control-storage processor provides those services itself and
-does not load the physical microcode, so these errors do not prevent the
-generated SSP from running. Once all eight are listed the generation is
-finished, but SSP keeps the machine running and Enter only repaints the list.
-Stop it before the reset:
+SSP reads the diskette, shows `Microcode load complete, remove diskette.`,
+and then stops the machine itself to IPL from the new disk, as it does with
+`N` (see [microcode.md](microcode.md)). Continue with the reset:
 
 ```text
 diskette eject
-stop
 reset --yes
 set machine ipl-source disk
 ipl
