@@ -1843,6 +1843,7 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
         trace_.csp("transient 03 (nulc): chained header at block {:06X} has +0 = {:02X} (bit 08 without bit 10) - chain not "
                    "walked (c18d8320)",
                    block, control);
+        if ((control & kNulcControlStorageQuery) != 0) traceControlStorageQuery(block);
         return true;
     }
 
@@ -1874,6 +1875,26 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
                "no SLIC counterpart)",
                block, kNulcChainMaxEntries);
     return true;
+}
+
+// SSP R4 and R5 #MSIPL issue this request (+0 = 88) just before the pseudo
+// IPL that "IPL from disk" asks for, and test the bytes at +6..8 as the
+// control storage processor's answer: R4 reads +7 of them as "other tasks
+// are running" unless bits 3F are off, R5 walks 6-byte entries from +12.
+// SLIC answers it as above, leaving the caller's buffer as it was; SSP 7.5
+// no longer makes the request.  What a 5360/5362 control storage processor
+// writes there is not decoded, so the buffer is left alone and the trace
+// says what SSP will read.
+void As36ControlStorageProcessor::traceControlStorageQuery(int block)
+{
+    int buffer;
+    const int pointer = m_.readAddr24(block + 6);
+    if (!resolveThreeByteAddress(pointer, buffer)) return;
+    trace_.csp("transient 03 (nulc): +0 bit 80 is #MSIPL's control storage query (+2..4 = {:06X}, +5 = {:02X}, buffer "
+               "+6..8 = {:06X}); no decode of a control storage processor's answer exists (SLIC never receives it: SSP 7.5 "
+               "dropped the request), so the buffer at {:06X} is UNCHANGED - its +7 is {:02X}, which SSP R4 reads as "
+               "SYS-2847 'Other tasks are running' when bits 3F are not all off",
+               m_.readAddr24(block + 2), m_.readByte(block + 5), pointer, buffer, m_.readByte(buffer + 7));
 }
 
 // Resolve one area-locator entry in place.  The keyboard translate tables
