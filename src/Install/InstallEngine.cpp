@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <regex>
+#include <set>
 #include <utility>
 
 #include <fmt/format.h>
@@ -69,6 +70,51 @@ std::vector<std::string> InstallEngine::requestedVolumes(const std::string& text
     return found;
 }
 
+std::string InstallEngine::pendingMessage(const std::string& text)
+{
+    static const std::regex options("SYS-[0-9]{4}(?=[ ]+Options)");
+    std::string last;
+    for (auto it = std::sregex_iterator(text.begin(), text.end(), options); it != std::sregex_iterator(); ++it)
+        last = it->str();
+    return last;
+}
+
+std::string InstallEngine::requestedProgramVolume(const std::string& text)
+{
+    static const std::regex request("volume number are[ .]*([A-Z0-9#@$][A-Z0-9#@$/-]*, ?[0-9]{1,2})");
+    std::string last;
+    for (auto it = std::sregex_iterator(text.begin(), text.end(), request); it != std::sregex_iterator(); ++it)
+        last = (*it)[1].str();
+    return last;
+}
+
+std::vector<std::string> InstallEngine::installedPrograms() const
+{
+    std::vector<std::string> names;
+    for (const LicensedProgram& p : d_.programs) {
+        if (!p.skipped.empty()) continue;
+        bool all = true;
+        for (const std::string& m : p.installedMessages)
+            all = all && std::find(seenInstalled_.begin(), seenInstalled_.end(), m) != seenInstalled_.end();
+        if (all) names.push_back(p.name);
+    }
+    return names;
+}
+
+void InstallEngine::noteInstalled(const std::string& text)
+{
+    // Every "... has/have been installed" line SSP shows is reported once;
+    // the definition's installedMessages are checked against these.
+    static const std::regex line(R"(([A-Za-z0-9][^\n]*? (?:has|have) been installed))");
+    for (std::sregex_iterator it(text.begin(), text.end(), line), end; it != end; ++it) {
+        std::string m = (*it)[1].str();
+        while (!m.empty() && m.back() == ' ') m.pop_back();
+        if (std::find(seenInstalled_.begin(), seenInstalled_.end(), m) != seenInstalled_.end()) continue;
+        seenInstalled_.push_back(m);
+        t_.progress("SSP: " + m);
+    }
+}
+
 std::string InstallEngine::expand(const std::string& value) const
 {
     std::string out = value;
@@ -92,6 +138,9 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::InsertVolume: return "insert volume " + s.text;
     case StepKind::EjectDiskette: return "eject the diskette";
     case StepKind::IplFromDisk: return "IPL from the fixed disk";
+    case StepKind::SelectPrograms:
+        return fmt::format("mark the licensed programs on the CNFIGSSP panels until W1 shows '{}'", s.text);
+    case StepKind::PowerOff: return "power the machine off";
     }
     return "?";
 }
@@ -102,11 +151,32 @@ InstallFailure InstallEngine::run()
     checkBaseline_ = t_.condition().checks;
     inserted_ = d_.iplVolume;
     std::vector<std::pair<const Step*, std::string>> all;
-    const std::size_t total = d_.steps.size() + d_.successCheck.size();
+    const std::size_t total = d_.steps.size() + d_.successCheck.size() +
+                              (checkPrograms_ ? d_.programChecks.size() : 0) + d_.shutdown.size();
     std::size_t index = 0;
     for (const Step& s : d_.steps) all.push_back({&s, fmt::format("step {} of {}", ++index, total)});
     for (const Step& s : d_.successCheck) all.push_back({&s, fmt::format("step {} of {} (success check)", ++index, total)});
+    if (checkPrograms_)
+        for (const Step& s : d_.programChecks)
+            all.push_back({&s, fmt::format("step {} of {} (licensed program check)", ++index, total)});
+    for (const Step& s : d_.shutdown) all.push_back({&s, fmt::format("step {} of {} (shutdown)", ++index, total)});
+    const Step* firstShutdown = d_.shutdown.empty() ? nullptr : &d_.shutdown.front();
     for (const auto& entry : all) {
+        if (entry.first == firstShutdown) {
+            // Every program the definition installs must have said so.
+            for (const LicensedProgram& p : d_.programs) {
+                if (!p.skipped.empty()) continue;
+                for (const std::string& m : p.installedMessages)
+                    if (std::find(seenInstalled_.begin(), seenInstalled_.end(), m) == seenInstalled_.end()) {
+                        failure.failed = true;
+                        failure.step = "the licensed programs";
+                        failure.reason = p.name + ": SSP never reported '" + m + "'";
+                        failure.hint = "the CNFIGSSP apply did not install it; its media request or item may be wrong";
+                        failure.screen = t_.screen().visibleText();
+                        return failure;
+                    }
+            }
+        }
         currentStep_ = entry.second + ": " + describe(*entry.first);
         try {
             if (!entry.first->what.empty()) t_.progress(entry.first->what);
@@ -141,21 +211,15 @@ void InstallEngine::runStep(const Step& s)
     case StepKind::Answer:
         answer(s.text, expand(s.value));
         return;
-    case StepKind::TypeAtCursor: {
-        const ScreenSnapshot snap = settledScreen();
-        const ScreenField* target = nullptr;
-        for (const ScreenField& f : snap.inputFields)
-            if (f.row == snap.cursorRow && snap.cursorCol >= f.col && snap.cursorCol < f.col + f.length) target = &f;
-        for (const ScreenField& f : snap.inputFields) {
-            if (target != nullptr) break;
-            if (f.row > snap.cursorRow || (f.row == snap.cursorRow && f.col >= snap.cursorCol)) target = &f;
-        }
-        if (target == nullptr || !t_.typeInto(target->row, target->col, expand(s.text)))
-            throw Abort{"W1 has no input field at or after the cursor",
-                        "the panel is not the one the definition expects"};
-        if (verbose_) t_.progress(fmt::format("type '{}' at {},{}", expand(s.text), target->row, target->col));
+    case StepKind::TypeAtCursor:
+        typeAtCursor(expand(s.text));
         return;
-    }
+    case StepKind::SelectPrograms:
+        selectPrograms(s);
+        return;
+    case StepKind::PowerOff:
+        t_.powerOff();
+        return;
     case StepKind::InsertVolume:
         insert(s.text);
         return;
@@ -170,6 +234,90 @@ void InstallEngine::runStep(const Step& s)
         answeredScreen_.clear();
         return;
     }
+}
+
+void InstallEngine::typeAtCursor(const std::string& text)
+{
+    const ScreenSnapshot snap = settledScreen();
+    const ScreenField* target = nullptr;
+    for (const ScreenField& f : snap.inputFields)
+        if (f.row == snap.cursorRow && snap.cursorCol >= f.col && snap.cursorCol < f.col + f.length) target = &f;
+    for (const ScreenField& f : snap.inputFields) {
+        if (target != nullptr) break;
+        if (f.row > snap.cursorRow || (f.row == snap.cursorRow && f.col >= snap.cursorCol)) target = &f;
+    }
+    if (target == nullptr || !t_.typeInto(target->row, target->col, text))
+        throw Abort{"W1 has no input field at or after the cursor", "the panel is not the one the definition expects"};
+    if (verbose_) t_.progress(fmt::format("type '{}' at {},{}", text, target->row, target->col));
+}
+
+namespace {
+
+// The first input field after `label` on the screen (on its row after it,
+// or on a later row), or nullptr.  The label is matched as whole words.
+const ScreenField* fieldAfter(const ScreenSnapshot& snap, const std::string& label)
+{
+    const std::string wanted = upper(label);
+    int labelRow = 0, labelEnd = 0;
+    for (std::size_t r = 0; r < snap.all.size() && labelRow == 0; ++r) {
+        const std::string row = upper(snap.all[r]);
+        for (std::size_t at = row.find(wanted); at != std::string::npos; at = row.find(wanted, at + 1)) {
+            const bool startOk = at == 0 || !wordChar(row[at - 1]);
+            const std::size_t end = at + wanted.size();
+            const bool endOk = end >= row.size() || !wordChar(row[end]) || !wordChar(wanted.back());
+            if (startOk && endOk) {
+                labelRow = static_cast<int>(r) + 1;
+                labelEnd = static_cast<int>(end) + 1;   // 1-based column after the label
+                break;
+            }
+        }
+    }
+    if (labelRow == 0) return nullptr;
+    const ScreenField* first = nullptr;
+    for (const ScreenField& f : snap.inputFields)
+        if (f.row > labelRow || (f.row == labelRow && f.col >= labelEnd)) {
+            first = &f;
+            break;
+        }
+    // A row of bypass fields (CNFIGSSP's '*' and '&' columns) before the
+    // entry field: the operator types into the entry field on that row.
+    if (first != nullptr && first->bypass)
+        for (const ScreenField& f : snap.inputFields)
+            if (!f.bypass && f.row == first->row && f.col > first->col) return &f;
+    return first;
+}
+
+}  // namespace
+
+void InstallEngine::selectPrograms(const Step& s)
+{
+    // One pass per panel; a panel that answers Enter with a note ("IDDU is
+    // required and will be added") is shown again and passed again.
+    std::set<std::string> offered;
+    for (int panel = 0; panel < 60; ++panel) {
+        const ScreenSnapshot snap = settledScreen();
+        if (contains(snap.visibleText(), s.text)) {
+            for (const LicensedProgram& p : d_.programs)
+                if (p.skipped.empty() && offered.count(p.name) == 0)
+                    throw Abort{"CNFIGSSP never offered " + p.name, "the panels name it differently on this release"};
+            return;
+        }
+        service(snap, true);
+        for (const LicensedProgram& p : d_.programs) {
+            if (!p.skipped.empty()) continue;
+            for (const std::string& item : p.items) {
+                const ScreenField* f = fieldAfter(snap, item);
+                if (f == nullptr) continue;
+                if (!t_.typeInto(f->row, f->col, "+"))
+                    throw Abort{"W1 refused the mark for '" + item + "'", "the panel is not the one the definition expects"};
+                if (verbose_) t_.progress(fmt::format("mark '{}' at {},{}", item, f->row, f->col));
+                offered.insert(p.name);
+            }
+        }
+        send("Enter");
+    }
+    throw Abort{"the CNFIGSSP programming support panels never ended at '" + s.text + "'",
+                "the panel is not the one the definition expects"};
 }
 
 ScreenSnapshot InstallEngine::settledScreen()
@@ -209,29 +357,12 @@ void InstallEngine::send(const std::string& key)
 void InstallEngine::answer(const std::string& label, const std::string& value)
 {
     const ScreenSnapshot snap = settledScreen();
-    const std::string wanted = upper(label);
-    int labelRow = 0, labelEnd = 0;
-    for (std::size_t r = 0; r < snap.all.size() && labelRow == 0; ++r) {
-        const std::string row = upper(snap.all[r]);
-        for (std::size_t at = row.find(wanted); at != std::string::npos; at = row.find(wanted, at + 1)) {
-            const bool startOk = at == 0 || !wordChar(row[at - 1]);
-            const std::size_t end = at + wanted.size();
-            const bool endOk = end >= row.size() || !wordChar(row[end]);
-            if (startOk && endOk) {
-                labelRow = static_cast<int>(r) + 1;
-                labelEnd = static_cast<int>(end) + 1;   // 1-based column after the label
-                break;
-            }
-        }
-    }
-    if (labelRow == 0)
+    if (!contains(upper(snap.allText()), upper(label)))
         throw Abort{"W1 does not show the prompt '" + label + "'", "the panel is not the one the definition expects"};
-    for (const ScreenField& f : snap.inputFields) {
-        if (f.row > labelRow || (f.row == labelRow && f.col >= labelEnd)) {
-            if (!t_.typeInto(f.row, f.col, value)) break;
-            if (verbose_) t_.progress(fmt::format("type '{}' at {},{} after '{}'", value, f.row, f.col, label));
-            return;
-        }
+    const ScreenField* f = fieldAfter(snap, label);
+    if (f != nullptr && t_.typeInto(f->row, f->col, value)) {
+        if (verbose_) t_.progress(fmt::format("type '{}' at {},{} after '{}'", value, f->row, f->col, label));
+        return;
     }
     throw Abort{"W1 has no input field after the prompt '" + label + "'",
                 "the panel is not the one the definition expects"};
@@ -252,10 +383,21 @@ void InstallEngine::insert(const std::string& key)
 bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
 {
     const std::string text = snap.visibleText();
-    for (const std::string& m : sysMessages(text))
-        if (std::find(d_.expectedMessages.begin(), d_.expectedMessages.end(), m) == d_.expectedMessages.end())
+    for (const std::string& m : sysMessages(text)) {
+        if (std::find(d_.expectedMessages.begin(), d_.expectedMessages.end(), m) != d_.expectedMessages.end()) continue;
+        const KnownDamage* known = nullptr;
+        for (const KnownDamage& k : d_.knownDamage)
+            if (k.message == m && contains(text, k.text)) known = &k;
+        if (known == nullptr)
             throw Abort{"SSP reported " + m + ", which this installation does not expect",
                         "W1's text above has the full message; it names the failing function"};
+        const std::string note = fmt::format("{} ({}) went past: volume {} is damaged; {}", m, known->text,
+                                             known->volume, known->consequence);
+        if (std::find(workarounds_.begin(), workarounds_.end(), note) == workarounds_.end()) {
+            workarounds_.push_back(note);
+            t_.progress("known damage: " + note);
+        }
+    }
     const MachineCondition c = t_.condition();
     if (c.checks > checkBaseline_)
         throw Abort{"machine check: " + c.lastCheck,
@@ -264,6 +406,62 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
     if (expectRunning && !c.running)
         throw Abort{"the machine stopped" + (c.stopReason.empty() ? std::string() : ": " + c.stopReason),
                     "SSP or the emulator stopped the machine before the step completed"};
+
+    noteInstalled(text);
+    // A licensed-program diskette: SSP names its label and volume and
+    // pauses with SYS-3725; the answer is the diskette and option 0.  When
+    // SSP first tries the diskette already in the drive it says instead that
+    // the volume ID is wrong (SYS-1493, 0 retries) or that the file is not
+    // on it (SYS-1494, 1 retries); a media change can also end the first
+    // request after the insert with SYS-1494.  The answer is the same.
+    const std::string pending = pendingMessage(text);
+    const char* retry = pending == "SYS-3725" || pending == "SYS-1493" ? "0" : pending == "SYS-1494" ? "1" : nullptr;
+    if (retry != nullptr) {
+        const std::string key = requestedProgramVolume(text);
+        // The answer is in and SSP shows the same request, unchanged: it is
+        // not going on with the diskette it was given.
+        if (!key.empty() && text == answeredScreen_ && t_.now() - answeredAt_ > kStalledSeconds)
+            throw Abort{fmt::format("SSP did not go on after {} was answered for volume {} ({} s)", pending, key,
+                                    kStalledSeconds),
+                        "W1's text above has the full message; the diskette given may not be the one SSP reads"};
+        if (!key.empty() && text != answeredScreen_) {
+            const ScreenSnapshot settled = settledScreen();
+            const std::string now = settled.visibleText();
+            if (pendingMessage(now) != pending || requestedProgramVolume(now) != key) return true;
+            if (key == lastRequest_) {
+                if (++requestAnswers_ > kMaxVolumeAnswers)
+                    throw Abort{fmt::format("SSP still refuses volume {} after {} answers ({})", key,
+                                            kMaxVolumeAnswers, pending),
+                                "the definition maps that volume to a diskette SSP does not accept"};
+            } else {
+                lastRequest_ = key;
+                requestAnswers_ = 1;
+            }
+            if (inserted_.empty() || !sameVolumeKey(key, inserted_)) insert(key);
+            typeAtCursor(retry);
+            answeredScreen_ = now;
+            answeredAt_ = t_.now();
+            endOfVolumeAnswered_.clear();
+            send("Enter");
+            return true;
+        }
+    }
+    // The file continues on the next volume of the same set (SYS-1485).
+    if (pending == "SYS-1485" && !inserted_.empty() && endOfVolumeAnswered_ != inserted_) {
+        const ScreenSnapshot settled = settledScreen();
+        const std::string now = settled.visibleText();
+        if (pendingMessage(now) != pending) return true;
+        const std::string next = nextVolumeKey(inserted_);
+        if (next.empty())
+            throw Abort{"SSP asks for the volume after " + inserted_ + ", which has no number",
+                        "the definition's volume keys are wrong"};
+        endOfVolumeAnswered_ = inserted_;
+        insert(next);
+        typeAtCursor("0");
+        answeredScreen_ = now;
+        send("Enter");
+        return true;
+    }
 
     const std::vector<std::string> asked = requestedVolumes(text);
     if (!asked.empty()) {
@@ -284,8 +482,9 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
             const ScreenSnapshot settled = settledScreen();
             const std::string now = settled.visibleText();
             if (!contains(now, r.when)) return true;
-            t_.progress("W1 shows " + r.when + "; pressing " + r.key);
+            t_.progress("W1 shows " + r.when + (r.type.empty() ? "" : "; typing " + r.type) + "; pressing " + r.key);
             answeredScreen_ = now;
+            if (!r.type.empty()) typeAtCursor(r.type);
             send(r.key);
             return true;
         }

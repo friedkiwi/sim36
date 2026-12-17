@@ -13,7 +13,10 @@
 # cache, and `autoinstall --offline` refuses to download.  The cache still
 # checks each file against the definition's SHA-256 pin.
 #
-# A release whose definition says `works` must reach its success check.  A
+# A release whose definition says `works` must install SSP and every licensed
+# program it does not skip, pass its success check and the licensed-program
+# checks (`--check`: SEU edits a member, RPGC compiles it and it runs, Query,
+# IDDU and BASIC start), and end powered off ("autoinstall: done:").  A
 # `blocked` one is run with --force and must get through the generation to
 # the IPL from the fixed disk; the gate then reports where it stopped.
 set -u
@@ -45,7 +48,7 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 
 echo "set terminal multiplex off" > "$TMP/list.sim"
-status=$(printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" 2>&1 | awk -F' [|] ' -v r="$RELEASE" '$1 ~ "^"r" *$" { print $3 }')
+status=$(printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" 2>&1 | awk -F' [|] ' -v r="$RELEASE" '$1 ~ "^"r" *$" { gsub(/ +$/, "", $3); print $3 }')
 case $status in
     works) force= ;;
     blocked*) force=--force ;;
@@ -58,16 +61,14 @@ echo "set terminal multiplex listen 127.0.0.1:$PORT" > "$TMP/start.sim"
 cat > "$TMP/run.sim" <<SIM
 set autoinstall cache $cache
 create disk0 $disk 200M
-autoinstall $RELEASE --offline --yes $force
-console show
-stop
+autoinstall $RELEASE --offline --yes --check $force
 quit
 SIM
 "$SIM36" -c "$TMP/start.sim" -s "$TMP/run.sim" > "$TMP/out.txt" 2>&1
-grep -v '^console: ' "$TMP/out.txt" | sed -n '/autoinstall /,$p'
+grep -v -e '^console: ' -e '^printer ' "$TMP/out.txt" | sed -n '/autoinstall /,$p'
 
-if grep -q "^autoinstall: .* installed on " "$TMP/out.txt"; then
-    echo "PASS: autoinstall $RELEASE reached its success check offline"
+if grep -q "^autoinstall: done: " "$TMP/out.txt"; then
+    echo "PASS: autoinstall $RELEASE installed SSP and its licensed programs offline, checked them and powered off"
     exit 0
 fi
 if [ -n "$force" ] && grep -q "^autoinstall: IPL from the fixed disk" "$TMP/out.txt"; then

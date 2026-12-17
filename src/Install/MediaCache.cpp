@@ -1,6 +1,7 @@
 #include "Install/MediaCache.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -145,7 +146,11 @@ std::map<std::string, std::string> MediaCache::prepare(const ReleaseDefinition& 
         if (!flat.badSectors.empty())
             progress_(fmt::format("volume {}: {} damaged sector(s) accepted: {}", v.key, flat.badSectors.size(),
                                   v.allowBadReason));
-        const fs::path image = media / fs::u8path(v.key + ".img");
+        // A licensed-program key ("5727-WP7/FEAT-6067, 1") is no file name.
+        std::string name = v.key;
+        for (char& c : name)
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-') c = '_';
+        const fs::path image = media / fs::u8path(name + ".img");
         writeReplacing(image, flat.image);
         volumes[v.key] = image.u8string();
     }

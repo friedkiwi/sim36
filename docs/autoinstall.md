@@ -3,8 +3,11 @@
 `autoinstall` builds a working System/36 from nothing. It downloads a
 release's installation diskettes from bitsavers, checks them, converts them,
 and then plays the operator for the whole installation: the attended reload
-and generation, the IPL from the new fixed disk, and the first sign-on. You
-end at the MAIN menu.
+and generation, the IPL from the new fixed disk, and the first sign-on. Then
+it installs every licensed program bitsavers has for that release (RPG,
+COBOL, the utilities, DisplayWrite/36, Query/36 and so on) through CNFIGSSP,
+IPLs again, stops the system with STOP SYSTEM and powers the machine off.
+You end with a disk that is ready for IPL.
 
 ```text
 sim36> create disk0 ssp51.img 200M
@@ -25,13 +28,16 @@ answers.
 
 ```text
 sim36> autoinstall list
-id   | title                                                    | status
-r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works
+id   | title                                                    | status  | programs
+r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 0 installed, 7 skipped
 ...
-51   | System/36 SSP 5.1 (5727-SS6 R5 M1, 5.25-inch, 5363/5364) | works
+51   | System/36 SSP 5.1 (5727-SS6 R5 M1, 5.25-inch, 5363/5364) | works   | 14 installed, 6 skipped
 ```
 
 The third column says whether the release installs on this build of SIM/36.
+The fourth counts the licensed programs it installs after SSP and the ones it
+skips; `autoinstall programs <release>` names them, with the reason for each
+skipped one.
 `works` means the installation reaches its success check. `blocked:` names
 the emulator gap that stops it today, and the pull request or work item that
 closes it. `autoinstall` refuses a blocked release. To see how far it gets,
@@ -39,17 +45,18 @@ add `--force`: the installation stops where it fails and reports the step.
 
 | id | Release | Media (bitsavers) | Machine model | Install time |
 |---|---|---|---|---|
-| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | 72 s |
-| `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `advanced36` | 84 s |
-| `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 86 s |
-| `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 68 s |
-| `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip` | `5360` | 68 s |
-| `r5.1` | SSP R5 M1 (1987), 8-inch | `System/S36_R05.zip` | `5360` | 69 s |
-| `51` | SSP 5.1 (5727-SS6), 5.25-inch | `5363/S36-5.25.zip` | `5364` | 38 s |
+| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | 1.2 min (SSP only) |
+| `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `advanced36` | 1.4 min (SSP only) |
+| `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 1.3 min (SSP only) |
+| `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 1.2 min (SSP only) |
+| `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.2 min |
+| `r5.1` | SSP R5 M1 (1987), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.5 min |
+| `51` | SSP 5.1 (5727-SS6), 5.25-inch | `5363/S36-5.25.zip`, `5_inch/IBM_System_36_5.1_Software1.zip`, `5_inch/IBM_System_36_5.1_Software2.zip` | `5364` | 7.3 min |
 
-Every release installs to its success check on this version; the times are
-wall time for the whole run on one Linux host, media already in the cache.
-`autoinstall list` on your build is the authority.
+Every release installs SSP and reaches its success check on this version. The
+times are wall time on one Linux host with the media already in the cache,
+from the start to the success check after the licensed programs; `--check`
+and the shutdown add under a minute. `autoinstall list` on your build is the authority.
 
 The 8-inch releases run as the 5360, 5362 or A/36 they were built for. Their
 generation ends at "SSP generation complete, MSIPL from disk required" and
@@ -57,9 +64,57 @@ waits for the operator, as SSP does on those models; `autoinstall` waits
 for that panel and then IPLs from the disk.  Only on a 5364 does SSP IPL
 itself, which is how `51` ends.
 
-`autoinstall` installs the base SSP only.  For the communications features
-on the 8-inch releases, and what works on them, see "Which releases can use
-a line" in [snusnu-link.md](snusnu-link.md).
+## The licensed programs
+
+After the base installation `autoinstall` runs CNFIGSSP: it creates a
+configuration member from the master configuration, marks with `+` every
+program the definition installs on the "programming support" panels, saves
+the member and applies it. SSP then asks for each program's diskettes by
+label and volume (`5727-RG6, 1`, `5727-SS6/FEAT-6047, 2`); `autoinstall`
+inserts them and answers. Every program must show its "... has been
+installed" message, or the installation stops. Then SSP asks for the IPL,
+and `autoinstall` IPLs from the disk and signs on again.
+
+| id | Installs | Skips, and why |
+|---|---|---|
+| `51` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, COBOL, BASIC, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, tape support, communications (feature 6047) | FORTRAN, Assembler and DSU (bitsavers has only their R7.5 diskettes), BGU/36 (no product label), Personal Services/36, SSP-ICF, 3270 emulation, MSRJE, DSPT and the LAN features (no 5.25-inch diskettes), POP and VASP (their own install procedures) |
+| `r5` | as `51`, from the 8-inch R5 M0 set, plus additional SSP support and tape (features 6101, 6102), DSPT and MSRJE | 3270 emulation (the only capture has an unreadable sector), BASIC, FORTRAN, Assembler, DSU, BGU/36, PS/36, SSP-ICF (no diskettes) |
+| `r5.1` | as `r5`, with the R5 M1 utilities, RPG, PC Support and communications and the R5 M0 COBOL, Query/36, DSPT and MSRJE | DisplayWrite/36 (only R5 M0 diskettes exist; on R5 M1 SSP stops with SYS-1305 "Procedure WPOPMRI not found"), and as `r5` |
+| `r4` | nothing yet | everything: with the right diskette in the drive SSP reports SYS-1494 "File STUPMRI is not on the inserted diskette"; under investigation. Communications also needs SSP volume 13, whose only capture is damaged |
+| `r3` | nothing yet | everything: SYS-1494 "File DFU is not on the inserted diskette" with the right diskette; under investigation |
+| `r2` | nothing yet | everything: CNFIGSSP refuses the Release 2 diskettes, its own SSP volume 9 included, with SYS-2038 "Incorrect diskette vol label for this system"; not yet explained |
+| `r1` | nothing yet | everything: SYS-2038 on the Release 1 utilities diskette, as on `r2`; there are no Release 1 COBOL or communications diskettes |
+
+`autoinstall programs <release>` on your build is the authority.
+
+### Damaged media
+
+Some diskettes survive only as damaged captures. A definition names each
+one and why its damage is acceptable; a damaged diskette it does not name
+stops the installation. Where the damage removes something SSP shows later,
+the definition also names that one symptom (message and text), and the
+installation goes past exactly that and nothing else. R1's volume 2 is the
+case today: its lost sectors hold the text of SYS-5676, so STOP SYSTEM shows
+SYS-5542 "MIC number 5676 not found". The end of the run lists every such
+workaround. A licensed program whose only diskette is damaged is skipped,
+with the reason.
+
+### The end of the run
+
+```text
+autoinstall: installed: RPG II (5727-RG6)
+...
+autoinstall: skipped: FORTRAN, Assembler, DSU (...)
+autoinstall: done: 14 licensed programs installed, the system was stopped with STOP SYSTEM and powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps this setup
+```
+
+STOP SYSTEM shows SYS-5676 "STOP SYSTEM command in progress". The manual
+says SYS-5677 "STOP SYSTEM command has completed" follows after a few
+minutes; on SIM/36 it does not appear yet, so `autoinstall` powers off
+after SYS-5676.
+
+For the communications features on the 8-inch releases, and what works on
+them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).
 
 ## What it needs
 
@@ -94,8 +149,11 @@ a line" in [snusnu-link.md](snusnu-link.md).
 4. It drives the console W1 through the release's steps. Whenever SSP asks
    for a diskette (`Insert diskette: 05 of 11`, `Volume ID - DSKT12`), it
    inserts the volume and presses Enter. At the end of the generation SSP
-   stops the machine. `autoinstall` then resets, IPLs from the fixed disk,
-   signs on, and runs the success check (for example `STATUS USERS`).
+   stops the machine. `autoinstall` then resets, IPLs from the fixed disk
+   and signs on.
+5. It installs the licensed programs (see above), IPLs again, signs on, and
+   runs the success check (for example `STATUS USERS`).
+6. It types STOP SYSTEM and powers the machine off.
 
 Progress lines start with `autoinstall:`. Add `--verbose` to also see every
 key and typed field.
@@ -145,7 +203,8 @@ option to skip certificate verification.
 ```text
 autoinstall list
 autoinstall media <release>
-autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose]
+autoinstall programs <release>
+autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]
 set autoinstall cache <dir>|default
 ```
 
@@ -156,6 +215,7 @@ set autoinstall cache <dir>|default
 | `--offline` | Never download; the cache must already hold the files. |
 | `--download-only` | Download and verify the media, and stop. |
 | `--verbose` | Report every key, typed field and inserted volume. |
+| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start (and on `51`, BASIC prints 6*7). Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
 
 ## Adding a release
 
@@ -168,7 +228,10 @@ data, not code, and holds:
 - the files, each with its URL, SHA-256 and size;
 - which ZIP member is which volume;
 - the expected `SYS-nnnn` messages and the steps;
-- the success check.
+- the licensed programs: the CNFIGSSP items to mark, the "has been
+  installed" messages to see, or the reason a program is skipped;
+- known damage on a diskette and the one symptom it may cause;
+- the success check, the licensed-program checks and the shutdown.
 
 The unit tests check every definition. For example, each volume must have a
 source, each file a well-formed pin, and each model must exist. CI
