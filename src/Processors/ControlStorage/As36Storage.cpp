@@ -1079,7 +1079,14 @@ bool As36ControlStorageProcessor::mapByTypeAndId(SvcRequest& req, const uint8_t*
 // (type < 128) is on queue header 42, a task work space on the owning task
 // block's own chain at tb+43, where a zero id means the current task.  The
 // chain link is +9..11 and the key the one-byte type at +4.
-int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int id, std::string& why)
+//
+// nucwrk masks the list's +9..11 to 23 bits first (c18bb988..c18bb998).  Zero
+// takes nuquscs(11,4,1), the first block of the type on the chain
+// (c18bb9e4).  Anything else takes nuqscan(11,11,3) (c18bb9b0), which
+// compares each block's own address with that candidate, so only that block
+// is found.  The search runs before the command is dispatched, so a delete
+// names exactly the work space it means just as a conditional create does.
+int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int id, std::string& why, int candidate)
 {
     why.clear();
     int head;
@@ -1099,11 +1106,13 @@ int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int 
     int at = m_.readAddr24(head - 2);
     int guard = 0;
     while (at != 0 && ++guard <= 4096) {
-        if (m_.readByte(at + StorageBlock::kOffType) == type) return at;
+        if (candidate != 0 ? at == candidate : m_.readByte(at + StorageBlock::kOffType) == type) return at;
         at = m_.readAddr24(at + ProgramBlock::kOffChainLink);
     }
 
-    why = fmt::format("no control block of type {:02X} is on the chain at {:04X} (nuquscs over +4, link +9..11)", type, head);
+    why = candidate != 0
+              ? fmt::format("work space {:06X} is not on the chain at {:04X} (nuqscan over the link at +9..11)", candidate, head)
+              : fmt::format("no control block of type {:02X} is on the chain at {:04X} (nuquscs over +4, link +9..11)", type, head);
     return 0;
 }
 

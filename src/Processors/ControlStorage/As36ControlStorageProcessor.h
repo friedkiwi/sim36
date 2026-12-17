@@ -233,7 +233,9 @@ private:
                                 int& entries, int& lastEntry);
     bool mapByTypeAndId(SvcRequest& req, const uint8_t* entry, int pb, int sourcePage, int startPage, int pages, bool whole,
                         int& entries, int& lastEntry);
-    int findWorkSpace(int taskBlock, uint8_t type, int id, std::string& why);
+    // With a nonzero `candidate` the walk is nuqscan's membership test for
+    // that block instead of nuquscs's search by type.
+    int findWorkSpace(int taskBlock, uint8_t type, int id, std::string& why, int candidate = 0);
     int findTaskById(int id, int currentTaskBlock);
     bool resolveTranslated(int address, int& real);
     void buildTranslationRegisters(int tb);

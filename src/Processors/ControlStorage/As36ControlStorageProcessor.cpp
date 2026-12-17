@@ -77,7 +77,15 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
     };
     devices::CommLineHost host;
     host.assignSystemStorage = [this](int bytes) { return heap_.allocate(bytes, "communications read block"); };
-    host.freeSystemStorage = [this](int at, int bytes) { heap_.free(at, bytes, "communications read block"); };
+    // The line model frees with the length it asked for, but the assign
+    // carved out GuestHeap::roundedSize of it (a 19-byte NuCarw block takes
+    // 32 bytes, a 620-byte read block 768).  The free has to give back that
+    // whole carve, as operator delete does for NuCarw (c16c7934); freeing the
+    // raw length left an odd-sized element on a free list and a stranded tail,
+    // which later handed overlapping storage to two owners.
+    host.freeSystemStorage = [this](int at, int bytes) {
+        heap_.free(at, GuestHeap::roundedSize(bytes), "communications read block");
+    };
     host.postToTask = [this](int taskId, int iob) { return postCommReadBlock(taskId, iob); };
     host.completeRetained = [this](int iob) {
         return postRetainedWorkStationCompletion(iob, nullptr, "communications line completion");
