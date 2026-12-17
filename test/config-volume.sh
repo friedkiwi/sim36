@@ -80,8 +80,17 @@ checkline "save config: overlay mode last           " "/$volname overlay" "$unqu
 checkline "save config replays the diskette attach  " "attach diskette0 " "$unquoted"
 checkline "save config: diskette0 path and mode     " "/$volname rw" "$unquoted"
 checkline "save config replays the tape folder      " "/tape folder ro" "$unquoted"
-check "save config: detached disk0 mode         " "set disk0 writable"
-check "save config: detached diskette0 mode     " "set diskette0 writable"
+# Writable is the default mode of an empty drive, so the last save, with
+# everything detached, says nothing about disk0 or diskette0.
+absent() {   # absent <name> <fixed-string pattern>
+  if printf '%s\n' "$out" | grep -qF -- "$2"; then
+    echo "  $1 FAIL  (found: $2)"; fail=$((fail + 1))
+  else
+    echo "  $1 PASS"; pass=$((pass + 1))
+  fi
+}
+absent "save config: default disk0 mode omitted " "set disk0 "
+absent "save config: default diskette0 omitted  " "set diskette0 "
 check "save config: detached tape0 mode         " "set tape0 readonly"
 check "save config: the station definition      " "set station 0.1 signon-at-ipl on"
 if [ "$rc" -eq 0 ]; then echo "  the file runs to its quit             PASS"; pass=$((pass + 1))

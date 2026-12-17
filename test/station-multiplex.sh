@@ -30,10 +30,21 @@ check_default() {
 }
 
 # --- shipped default -------------------------------------------------------
-check_default "the multiplexer is the default display transport" \
-      "set terminal multiplex on"
-check_default "and its endpoint has a default so it needs no second command" \
-      "set terminal multiplex listen 127.0.0.1:2300"
+# `save config` writes only what differs from a fresh session, so a machine
+# on the default multiplexer and endpoint says nothing about either.
+check_default_absent() {
+    if printf '%s\n' "$defaults" | grep -qF "$2"; then
+        echo "  FAIL  $1   (unexpected: $2)"; fail=$((fail + 1))
+    else
+        echo "  PASS  $1"; pass=$((pass + 1))
+    fi
+}
+check_default "the default machine saves its own stations" \
+      "set station 0.1 role display"
+check_default_absent "the multiplexer is the default display transport" \
+      "set terminal multiplex"
+check_default_absent "and its endpoint has a default so it needs no command" \
+      "set terminal multiplex listen"
 
 # --- one listener, and it says what it took over ---------------------------
 check "one listener is announced, and it says how many stations it serves" \

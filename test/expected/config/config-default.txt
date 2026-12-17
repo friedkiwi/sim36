@@ -27,50 +27,7 @@ stations:
   0.5 role=display device-code=11
   0.6 role=display device-code=11
 sim36> save config stdout
-set machine csp-type advanced36
-set machine task-work-area-sectors 60
-set machine host-model 150
-set machine host-processor-feature 2270
-set machine host-processor-model 440
-set machine ipl-type unattend
-set machine ipl-source disk
-set machine listener-auto-signon off
-set machine signon-use-router on
-set machine signon-statement off
-set machine signon-request off
-set machine signon-router-key 14
-set machine ws-interactive off
 set terminal multiplex listen 127.0.0.1:2390
-set terminal multiplex on
-set disk0 writable
-set diskette0 writable
-set line1 sdlc
-set station 0.0 role console
-set station 0.0 device-code 11
-set station 0.0 signon-at-ipl off
-set station 0.1 role printer
-set station 0.1 signon-at-ipl off
-set station 0.1 output console
-set station 0.2 role display
-set station 0.2 device-code 11
-set station 0.2 signon-at-ipl off
-set station 0.2 listen 127.0.0.1:2302
-set station 0.3 role display
-set station 0.3 device-code 11
-set station 0.3 signon-at-ipl off
-set station 0.3 listen 127.0.0.1:2303
-set station 0.4 role display
-set station 0.4 device-code 11
-set station 0.4 signon-at-ipl off
-set station 0.4 listen 127.0.0.1:2304
-set station 0.5 role display
-set station 0.5 device-code 11
-set station 0.5 signon-at-ipl off
-set station 0.5 listen 127.0.0.1:2305
-set station 0.6 role display
-set station 0.6 device-code 11
-set station 0.6 signon-at-ipl off
-set station 0.6 listen 127.0.0.1:2306
 sim36> get terminal
 terminal multiplex on
 terminal multiplex listen 127.0.0.1:2390
@@ -148,50 +105,11 @@ stations:
   0.6 role=display device-code=11
 sim36> save config stdout
 set machine model 5363
-set machine csp-type advanced36
-set machine task-work-area-sectors 60
-set machine host-model 150
 set machine host-processor-feature 1234
-set machine host-processor-model 440
 set machine ipl-type attend
-set machine ipl-source disk
 set machine listener-auto-signon on
-set machine signon-use-router on
-set machine signon-statement off
-set machine signon-request off
 set machine signon-router-key 17
-set machine ws-interactive off
 set terminal multiplex listen 127.0.0.1:2390
-set terminal multiplex on
-set disk0 writable
-set diskette0 writable
-set line1 sdlc
-set station 0.0 role console
-set station 0.0 device-code 11
-set station 0.0 signon-at-ipl off
-set station 0.1 role printer
-set station 0.1 signon-at-ipl off
-set station 0.1 output console
-set station 0.2 role display
-set station 0.2 device-code 11
-set station 0.2 signon-at-ipl off
-set station 0.2 listen 127.0.0.1:2302
-set station 0.3 role display
-set station 0.3 device-code 11
-set station 0.3 signon-at-ipl off
-set station 0.3 listen 127.0.0.1:2303
-set station 0.4 role display
-set station 0.4 device-code 11
-set station 0.4 signon-at-ipl off
-set station 0.4 listen 127.0.0.1:2304
-set station 0.5 role display
-set station 0.5 device-code 11
-set station 0.5 signon-at-ipl off
-set station 0.5 listen 127.0.0.1:2305
-set station 0.6 role display
-set station 0.6 device-code 11
-set station 0.6 signon-at-ipl off
-set station 0.6 listen 127.0.0.1:2306
 sim36> reset
 reset complete; machine stopped and configuration editable
 sim36> quit

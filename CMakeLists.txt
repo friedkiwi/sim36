@@ -243,6 +243,7 @@ add_executable(sim36_tests
     tests/CommandLineTests.cpp
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
+    tests/SaveConfigTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/CommLineTests.cpp
     tests/CspTests.cpp

@@ -308,10 +308,10 @@ TEST_CASE("comm line: the configuration keeps lines in order and copies them")
 TEST_CASE("comm line: show devices and save config carry the lines")
 {
     configuration::EmulatorConfig c;
-    // The default line is shown and replayed.
+    // The default line is shown; being the default, it is not replayed.
     CHECK(monitor::ConfigurationRenderer::renderDevices(c).find(
               "line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected") != std::string::npos);
-    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 sdlc\n") != std::string::npos);
+    CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1") == std::string::npos);
     CHECK(monitor::ConfigurationRenderer::renderReplay(c).find("set line1 none") == std::string::npos);
     c.removeCommLine(1);
     CHECK(monitor::ConfigurationRenderer::renderDevices(c).find("  (no lines)") != std::string::npos);

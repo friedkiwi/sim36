@@ -230,6 +230,8 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"attend", "unattend"});
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-source")) {
             words({"disk", "diskette", "tape"});
+        } else if (at(1, "station") && pos == 2) {
+            words({"default"});
         } else if (at(1, "station") && pos == 3) {
             words({"role", "device-code", "listen", "output", "paper", "signon-at-ipl"});
         } else if (at(1, "station") && pos == 4 && at(3, "role")) {

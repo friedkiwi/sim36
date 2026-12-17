@@ -42,6 +42,11 @@ struct StationConfig {
     static const std::vector<std::string>& roles();
 };
 
+// The station as `save config` must reproduce it: every field but
+// deviceCodeGiven, which deviceCode already decides.
+bool operator==(const StationConfig& a, const StationConfig& b);
+inline bool operator!=(const StationConfig& a, const StationConfig& b) { return !(a == b); }
+
 // A tape drive and, optionally, media to mount at power-on.  A directory is
 // a legacy folder container; a regular or missing writable path is SIMH TAP.
 // Leave path empty for an EMPTY drive.
@@ -249,6 +254,8 @@ public:
     // The default machine's work stations, applied only when a configuration
     // declares none of its own: 0.0 the console, 0.1-0.6 displays listening
     // through the multiplexer; 0.1 is a PB printer writing to the console.
+    // `set station default` installs the same set.
+    static std::vector<StationConfig> defaultStations();
     void applyDefaultStationsIfNoneDeclared();
 
     // The legacy INI reader.  Throws ConfigError.

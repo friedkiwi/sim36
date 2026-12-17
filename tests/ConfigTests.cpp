@@ -685,12 +685,16 @@ TEST_CASE("renderer: replay is sorted by station and puts the endpoint before en
     StationConfig s2; s2.port = 0; s2.address = 2;
     StationConfig s0; s0.port = 0; s0.address = 0; s0.role = "console";
     StationConfig printer; printer.port = 0; printer.address = 1; printer.role = "printer";
-    printer.deviceCode = "PB";
+    printer.deviceCode = "PB"; printer.printerOutput = "console";
     c.stations = {s2, printer, s0};
+    c.multiplexPort = 2400;
+    c.stationMultiplex = false;
     std::string replay = ConfigurationRenderer::renderReplay(c);
-    CHECK(replay.find("set terminal multiplex listen 127.0.0.1:2300\nset terminal multiplex on\n") != std::string::npos);
-    CHECK(replay.find("set station 0.0 role console") < replay.find("set station 0.2 role display"));
-    CHECK(replay.find("set station 0.1 device-code") == std::string::npos);
+    CHECK(replay.find("set terminal multiplex listen 127.0.0.1:2400\nset terminal multiplex off\n") != std::string::npos);
+    // 0.2 here has no listener, unlike the default 0.2.
+    CHECK(replay.find("set terminal multiplex off") < replay.find("set station default"));
+    CHECK(replay.find("remove station 0.3") < replay.find("set station 0.2 listen off"));
+    CHECK(replay.find("set station 0.1") == std::string::npos);
 }
 
 TEST_CASE("renderer: human output contains only active operator-facing configuration")
@@ -752,7 +756,7 @@ TEST_CASE("renderer: human output contains only active operator-facing configura
 
     const std::string replay = ConfigurationRenderer::renderReplay(c);
     CHECK(replay.find("load-source") == std::string::npos);
-    CHECK(replay.find("set machine csp-type advanced36\n") != std::string::npos);
+    CHECK(replay.find("set machine csp-type") == std::string::npos);
     CHECK(replay.find("set machine signon-request on\n") != std::string::npos);
     CHECK(replay.find("set station 0.0 signon-at-ipl on\n") != std::string::npos);
 }

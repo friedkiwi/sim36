@@ -40,15 +40,20 @@ has "show config reports overlay accurately" "overlay"
 has "show config includes the station definition" "0.0 role=console"
 
 save_transcript=$(run config-save-stdout) || true
-replay=$(printf '%s\n' "$save_transcript" | grep -E '^(set|attach) ')
+replay=$(printf '%s\n' "$save_transcript" | grep -E '^(set|attach|remove) ')
 out=$replay
-if printf '%s\n' "$replay" | awk 'NF && $1 != "set" && $1 != "attach" { exit 1 }'; then
+if printf '%s\n' "$replay" | awk 'NF && $1 != "set" && $1 != "attach" && $1 != "remove" { exit 1 }'; then
     ok "save config stdout emits commands only"
 else
     bad "save config stdout emits commands only"
 fi
 has_disk_overlay "saved configuration preserves disk path and overlay mode" "$replay"
-has "saved configuration preserves CSP type" "set machine csp-type advanced36"
+# advanced36 is the default CSP type, so it is not written.
+if printf '%s\n' "$replay" | grep -q '^set machine csp-type '; then
+    bad "saved configuration leaves the default CSP type out"
+else
+    ok "saved configuration leaves the default CSP type out"
+fi
 mux_listen_line=$(printf '%s\n' "$replay" | grep -n '^set terminal multiplex listen ' | cut -d: -f1)
 mux_mode_line=$(printf '%s\n' "$replay" | grep -n '^set terminal multiplex off$' | cut -d: -f1)
 if [ -n "$mux_listen_line" ] && [ -n "$mux_mode_line" ] && [ "$mux_listen_line" -lt "$mux_mode_line" ]; then
@@ -56,8 +61,11 @@ if [ -n "$mux_listen_line" ] && [ -n "$mux_mode_line" ] && [ "$mux_listen_line" 
 else
     bad "saved mux endpoint precedes listener activation"
 fi
-station_order=$(printf '%s\n' "$replay" | grep '^set station .* role ' | awk '{print $3}' | tr '\n' ' ')
-if [ "$station_order" = "0.0 0.1 0.2 " ]; then
+# The stations are written as changes to the default set: the default set,
+# the default stations this file did not declare removed, then each changed
+# station in address order.
+station_order=$(printf '%s\n' "$replay" | grep -E '^(set|remove) station ' | awk '{print $3}' | uniq | tr '\n' ' ')
+if [ "$station_order" = "default 0.3 0.4 0.5 0.6 0.1 0.2 " ]; then
     ok "saved stations have deterministic address order"
 else
     bad "saved stations have deterministic address order"
