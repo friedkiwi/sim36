@@ -234,6 +234,13 @@ public:
     // discard queued input, and discard anything the client sends until the
     // next session writes to the display.
     void endSession(const std::string& why);
+    // Tell the client something the guest never will: for example that the
+    // operating system has no work station at this address, so nothing will
+    // ever write to this display.  Clears the screen, writes the lines from
+    // row 2 with the keyboard locked, and marks the screen stale so anything
+    // typed on it is discarded.  Host transport only: no guest storage, no
+    // terminal unit block, no attention.  False when no client can be told.
+    bool presentHostNotice(const std::vector<std::string>& lines);
 
     // How an inbound record is handled.  Only Input may occupy the input
     // park, so nothing else can evict a keystroke.

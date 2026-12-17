@@ -646,7 +646,15 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
         // built any station TUB.  That is a pending native device-present,
         // not an unowned attention: retain the latch and let a later
         // dispatcher pull point retry once the guest topology exists.
-        if (!s.isPrinter() && s.attentionPending() && s.tubAddress == 0) continue;
+        //
+        // Once the topology exists, though, a station with no terminal unit
+        // block is one the operating system was never configured with, and
+        // the latch will never be consumed.  The client is told so instead of
+        // being left on whatever the multiplexer last painted.
+        if (!s.isPrinter() && s.attentionPending() && s.tubAddress == 0) {
+            if (!s.isConsole() && s.ready()) noteUnconfiguredStation(csp, s);
+            continue;
+        }
 
         if (s.isConsole() && s.tubAddress != 0) {
             // The console is present from power-on: its activation status
@@ -803,6 +811,7 @@ bool MonitorCli::powerOffStation(As36ControlStorageProcessor& csp, devices::Virt
     csp.deactivateWorkStationUnit(unit);
     const bool released = csp.endM36WorkStationTransfer(tub, call);
     wsPresented_.erase(s.id());
+    unconfiguredNoticed_.erase(s.id());
     fmt::print("station {}: client gone - display powered off; {} retained operation(s) failed with powered-off status "
                "22/80{}\n", s.id(), failed,
                released ? fmt::format("; TU {:06X} transfer released, the next client is a new power-on", tub) : "");
@@ -816,7 +825,47 @@ void MonitorCli::resetHostEventState()
     consoleSignOnStage_ = 0;
     consoleSignOnStatementPosted_ = false;
     wsPresented_.clear();
+    unconfiguredNoticed_.clear();
     pendingWsEntryUnits_.clear();
+}
+
+void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devices::VirtualWorkstation& s)
+{
+    if (unconfiguredNoticed_.count(s.id()) != 0) return;
+    // SSP builds every configured display's terminal unit block before the
+    // console's first panel (the attended IPL SIGN ON included), so once the
+    // console is bound and the machine has parked with every task waiting,
+    // a missing block is configuration, not timing.
+    if (!csp.idleEventWait()) return;
+    bool consoleBound = false;
+    for (auto& sp : m_.stations())
+        if (sp->isConsole() && sp->tubAddress != 0) consoleBound = true;
+    if (!consoleBound) return;
+    auto unitOf = [](const devices::VirtualWorkstation& w) { return (w.port() << 4) | w.address(); };
+    const int unit = unitOf(s);
+    if (csp.resolveConfiguredTubByUnit(unit) != 0) return;
+
+    std::string configured;
+    for (auto& sp : m_.stations()) {
+        if (sp->isPrinter()) continue;
+        if (!sp->isConsole() && csp.resolveConfiguredTubByUnit(unitOf(*sp)) == 0) continue;
+        configured += (configured.empty() ? "" : ", ") + sp->id();
+    }
+    unconfiguredNoticed_.insert(s.id());
+    const bool told = s.backend().presentHostNotice({
+        "SIM/36",
+        "",
+        fmt::format("Work station {} is not configured in SSP.", s.id()),
+        "",
+        fmt::format("SSP has no display station at unit {:02X}, so nothing will be shown here.", unit),
+        fmt::format("Display stations SSP has configured: {}", configured),
+        "",
+        "Disconnect and choose one of those, or add this station with CNFIGSSP",
+        "and IPL again.",
+    });
+    fmt::print("station {}: client attached, but SSP has no display station configured at unit {:02X} "
+               "(configured: {}); {}\n",
+               s.id(), unit, configured, told ? "the client was told" : "the client could not be told");
 }
 
 }  // namespace sim36::monitor
