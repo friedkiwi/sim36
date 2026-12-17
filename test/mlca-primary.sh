@@ -21,8 +21,11 @@
 #                    installed from SIM36_AUTOINSTALL_MEDIA (about 10 minutes)
 # SIM36_AUTOINSTALL_MEDIA  the bitsavers files (see autoinstall-offline.sh)
 # SNUSNU_QA_CONCENTRATOR / SNUSNU_DIR  a built QA concentrator, or a snusnu
-#                    checkout and Go to build one; neither -> skipped
-# SNUSNU_QA_PORT     its listen port (default 18085)
+#                    checkout and Go to build one; neither -> skipped.  The
+#                    concentrator must take a System/36's back-level LEN XID3
+#                    (snusnu a786c49, #18, or later); an older one resets the
+#                    circuit at the first XID and the gate says so.
+# SNUSNU_QA_PORT     its listen port (default: a free port the gate picks)
 #
 # Without a volume (or media) or a concentrator the gate is skipped.
 set -u
@@ -40,7 +43,7 @@ if [ -z "$VOLUME" ] && { [ -z "$MEDIA" ] || [ ! -d "$MEDIA" ]; }; then
 fi
 TMP=$(mktemp -d)
 qa=
-trap '[ -n "$qa" ] && kill $qa 2>/dev/null; rm -rf "$TMP"' EXIT
+trap '[ -n "$qa" ] && kill $qa 2>/dev/null; wait $qa 2>/dev/null; rm -rf "$TMP"' EXIT
 pass=0; fail=0
 check() {   # check <name> <fixed-string pattern>
   if echo "$out" | grep -qF -- "$2"; then
@@ -51,7 +54,19 @@ check() {   # check <name> <fixed-string pattern>
 }
 
 snusnu=${SNUSNU_DIR:-$PWD/../snusnu}
-port=${SNUSNU_QA_PORT:-18085}
+py=${PYTHON:-python3}
+free_port() {
+  "$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+# Exit 0 once something accepts on 127.0.0.1:<port>.
+accepts() {
+  "$py" -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.5).close()' "$1" 2>/dev/null
+}
+# Our concentrator is running.  An exited one stays a zombie that kill -0
+# still finds, so its log is read too: a failed listen is logged there.
+qa_alive() {
+  kill -0 $qa 2>/dev/null && ! grep -q 'listen tcp' "$TMP/qa.log"
+}
 if [ -n "${SNUSNU_QA_CONCENTRATOR:-}" ] && [ -x "$SNUSNU_QA_CONCENTRATOR" ]; then
   cp "$SNUSNU_QA_CONCENTRATOR" "$TMP/qa"
 elif command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ] &&
@@ -85,13 +100,35 @@ SIM
   fi
 fi
 
-(cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
-    >"$TMP/qa.log" 2>&1 &
-qa=$!
-for _ in $(seq 1 100); do
-  grep -q "QA database" "$TMP/qa.log" 2>/dev/null && break
-  sleep 0.1
+# Start the concentrator; it is ours once it is alive and its port accepts.
+# Without a network namespace (the suite gives the gate one on Linux) another
+# gate's concentrator may hold a fixed port: this one would then fail to bind
+# while the guest logs in to the other.  A port taken between free_port and
+# the bind makes it exit: take another.
+for _ in 1 2 3; do
+  port=${SNUSNU_QA_PORT:-$(free_port)}
+  (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
+      >"$TMP/qa.log" 2>&1 &
+  qa=$!
+  for _ in $(seq 1 100); do
+    qa_alive || break
+    accepts "$port" && break
+    sleep 0.1
+  done
+  # Another server on the port also accepts; ours then exits on the bind.
+  sleep 0.5
+  if qa_alive && accepts "$port"; then
+    break
+  fi
+  kill $qa 2>/dev/null; wait $qa 2>/dev/null
+  qa=
+  [ -n "${SNUSNU_QA_PORT:-}" ] && break
 done
+if [ -z "$qa" ]; then
+  cat "$TMP/qa.log"
+  echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$port"
+  exit 1
+fi
 umask 077
 # The published QA fixture token, passed through a file.
 printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"
@@ -138,6 +175,10 @@ EOS
 "$SIM36" -c "$TMP/run.sim" >"$TMP/sim.log" 2>&1
 out=$(cat "$TMP/sim.log"); [ -n "${KEEP:-}" ] && cp "$TMP/sim.log" "$KEEP"
 [ -n "${VERBOSE:-}" ] && echo "$out" | grep -v "^comm  SVC 44 iob=.*8700\|receive IOB queued"
+if grep -q "APPN XID3 activation failed" "$TMP/qa.log"; then
+  echo "  (the QA concentrator reset the circuit at the System/36's XID3: it predates snusnu a786c49,"
+  echo "   which takes back-level LEN nodes; rebuild it, or unset SNUSNU_QA_CONCENTRATOR to build from SNUSNU_DIR)"
+fi
 if echo "$out" | grep -qF "SYS-7914"; then
   echo "  (ENABLE answered SYS-7914: the SETCOMM line type was lost; docs/autoinstall.md, 'SETCOMM 1,NONSWTCH')"
 fi
