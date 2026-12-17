@@ -284,6 +284,17 @@ bool VirtualWorkstation::cancelInvite()
 // otherwise the transport's.
 bool VirtualWorkstation::tryTakeInput(std::vector<uint8_t>& stream)
 {
+    // The display keeps one input state.  A later terminal response whose
+    // cursor/AID status has already been reported replaced it: an unread
+    // record retained from an earlier invite (SSP took that AID and never
+    // read its fields) is not the answer to this read.
+    if (hasRetainedInput_ && backend_->pendingInput() > 0 && !backend_->inputStatusPending()) {
+        trace_.ws("station {}: unread retained device input ({} byte(s)) superseded by a later reported response", id(),
+                  retainedDeviceInput_.size());
+        retainedDeviceInput_.clear();
+        hasRetainedInput_ = false;
+        retainedReadMode_ = 0;
+    }
     if (hasRetainedInput_) {
         stream = std::move(retainedDeviceInput_);
         retainedDeviceInput_.clear();
