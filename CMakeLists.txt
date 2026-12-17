@@ -482,9 +482,9 @@ function(sim36_autoinstall_gates)
 endfunction()
 # Probes that stop the IPL early (`ipl pause`, a few steps) and drive SSP's
 # nucleus with synthetic requests, plus the monitor's volume surface: any
-# release's #SYSWORK, VTOC and nucleus serve.  Checked on r3, r4, r5, r5.1
-# and 51 volumes.
-sim36_autoinstall_gates(RELEASES r5 r5.1 51 r4 r3 GATES
+# release's #SYSWORK, VTOC and nucleus serve.  Checked on r3, r4 and r5
+# volumes and on SSP 5.1 for both the 5360 and the 5364 (today's r5.1).
+sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES
     action_controller call_transfer_registers command_files config_volume disk_write_wrap
     ipl_command no_return_transfer nupterm_probes panic_command print_buffer printer_seam
     program_block_svcs relocating_loader resource_svcs system_queue_ownership system_queue_space
