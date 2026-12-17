@@ -591,20 +591,9 @@ std::vector<ReleaseDefinition> build()
                     "no Release 4 feature diskettes on bitsavers"),
         };
         // At "Press the ENTER key in order to IPL from disk" R4's #MSIPL
-        // answers SYS-2847 "Other tasks are running...".  No task lingers:
-        // its task count (guest 096A) passes, and the message comes from
-        // the control storage query it makes next (transient 03, +0 = 88),
-        // whose answer buffer it reads at +7.  A 5360/5362 control storage
-        // processor fills that buffer; no decode of what it writes exists
-        // (SLIC never gets the request, SSP 7.5 dropped it), so the buffer
-        // keeps the module's E2 fill and +7 bits 3F read as other tasks.
-        // R5 and 5.1 make the same query but walk the buffer differently
-        // and pass on the fill.  Option 2 ends the step and SSP returns to
-        // the MAIN menu, as R1-R3 do at this point; the IPL follows from
-        // there.
-        d.expectedMessages.push_back("SYS-2847");
-        d.responders.push_back({"SYS-2847  Options", "Enter", "2"});
-        installPrograms(d, "QSECOFR", "Ready for option number or command");
+        // reads the control processor's task table (transient 03, +0 = 88)
+        // and finds no other task, as R5 does, so it goes on to the IPL.
+        installPrograms(d, "QSECOFR", "IPL from disk");
         checkWithStatusUsers(d);
         powerDown(d);
         all.push_back(d);
