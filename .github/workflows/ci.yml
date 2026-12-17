@@ -104,7 +104,17 @@ jobs:
         # The preset runs four tests at a time; configuring printed whether
         # the fixed-port gates are isolated in network namespaces or
         # serialised on their resource lock (both are safe under -j).
-        run: ctest --preset linux --timeout 120
+        # With the private AS/36 volume attached (main only), a failing
+        # test's output could show guest screens or listings from it, and
+        # this log is public: only the pass/fail summary is printed then.
+        # The details stay in Testing/Temporary/LastTest.log on the runner;
+        # reproduce a failure locally.
+        run: |
+          if [ -n "${SIM36_VOLUME:-}" ]; then
+            ctest --test-dir build/linux --parallel 4 --timeout 120
+          else
+            ctest --preset linux --timeout 120
+          fi
       - name: Remove non-vendored FUNLIB input
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
@@ -236,8 +246,17 @@ jobs:
         # Keep a wedged platform-specific test from consuming the runner for
         # hours.  The longest non-STARTREK gate is about one minute on Linux;
         # STARTREK has its own explicit 2500-second CTest timeout.  Every test
-        # runs, so one failure does not hide the others.
-        run: ctest --preset windows-static --timeout 120
+        # runs, so one failure does not hide the others.  With the private
+        # AS/36 volume attached (main only), only the pass/fail summary is
+        # printed: a failing test's output could show guest screens or
+        # listings from it, and this log is public.
+        shell: pwsh
+        run: |
+          if ($env:SIM36_VOLUME) {
+            ctest --test-dir build/windows-static -C Release --timeout 120
+          } else {
+            ctest --preset windows-static --timeout 120
+          }
       - name: Remove AS/36 test volume
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
