@@ -3,6 +3,7 @@
 // against a scripted console.  Everything here is synthetic: no IBM media.
 #include <doctest/doctest.h>
 
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -363,12 +364,12 @@ TEST_CASE("every release definition is consistent")
         CHECK(problems.empty());
         for (const MediaFile& f : d.files) CHECK(f.url.rfind("https://www.bitsavers.org/bits/IBM/System_36/", 0) == 0);
     }
-    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "51", "R5.1"}) CHECK(findRelease(id) != nullptr);
-    // One SSP 5.1: the 8-inch R5 M1 set on a 5360, with the programs of the
-    // 5.25-inch set; "51" (the 5.25-inch definition it replaced) names it.
-    const ReleaseDefinition* ssp51 = findRelease("51");
+    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "R5.1"}) CHECK(findRelease(id) != nullptr);
+    // One SSP 5.1 (r5.1), with the programs of both 5.1 sets; the
+    // 5.25-inch-only definition it replaced is gone.
+    CHECK(findRelease("51") == nullptr);
+    const ReleaseDefinition* ssp51 = findRelease("r5.1");
     REQUIRE(ssp51 != nullptr);
-    CHECK(ssp51 == findRelease("r5.1"));
     CHECK(ssp51->model == "5360");
     CHECK(ssp51->iplDate.size() == 6);
     for (const char* v : {"01", "02", "05", "06", "07"}) CHECK(ssp51->volume(v) != nullptr);
@@ -379,16 +380,14 @@ TEST_CASE("every release definition is consistent")
         CHECK(ssp51->volume(label) != nullptr);
 }
 
-TEST_CASE("release ids and aliases are unique")
+TEST_CASE("release ids are unique and found in any case")
 {
     std::set<std::string> names;
     for (const ReleaseDefinition& d : releases()) {
-        CHECK(names.insert(d.id).second);
-        for (const std::string& a : d.aliases) {
-            INFO(a);
-            CHECK(names.insert(a).second);
-            CHECK(findRelease(a) == &d);
-        }
+        std::string upper = d.id;
+        for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        CHECK(names.insert(upper).second);
+        CHECK(findRelease(upper) == &d);
     }
     CHECK(findRelease("no-such-release") == nullptr);
 }

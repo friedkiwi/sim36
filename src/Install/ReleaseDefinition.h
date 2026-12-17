@@ -124,9 +124,6 @@ struct StationRequirement {
 
 struct ReleaseDefinition {
     std::string id;             // what the operator types: "r5.1"
-    // Other ids the operator may type for it ("51", the id of the 5.25-inch
-    // SSP 5.1 definition this one replaced).
-    std::vector<std::string> aliases;
     std::string title;          // "System/36 SSP 5.1 (5727-SS6, 5.25-inch)"
     std::string release;        // "5"
     std::string modification;   // "1"

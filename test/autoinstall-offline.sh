@@ -6,8 +6,7 @@
 #                          S36_R01.zip, ...; subfolders are searched).  Unset:
 #                          the gate is skipped.  The files are licensed IBM
 #                          media and never part of the repository.
-# SIM36_AUTOINSTALL_RELEASE  the release to install (default r5.1; an alias
-#                          such as 51 is accepted)
+# SIM36_AUTOINSTALL_RELEASE  the release to install (default r5.1)
 # S36_PORT_BASE            the multiplexer port (default 2300)
 #
 # The gate never needs the network: the files are linked into a temporary
@@ -50,9 +49,6 @@ fi
 
 echo "set terminal multiplex off" > "$TMP/list.sim"
 printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" > "$TMP/list.txt" 2>&1
-# An alias ("aliases: 51 = r5.1") names the release it stands for.
-alias=$(awk -v r="$RELEASE" '{ sub(/^sim36> /, "") } /^aliases:/ { for (i = 2; i <= NF; i += 3) if ($i == r) print $(i + 2) }' "$TMP/list.txt" | tr -d ',')
-[ -n "$alias" ] && RELEASE=$alias
 status=$(awk -F' [|] ' -v r="$RELEASE" '{ sub(/^sim36> /, "", $1) } $1 ~ "^"r" *$" { gsub(/ +$/, "", $3); print $3 }' "$TMP/list.txt")
 case $status in
     works) force= ;;

@@ -14,8 +14,6 @@ sim36> create disk0 ssp51.img 200M
 sim36> autoinstall r5.1
 ```
 
-`51` is another name for `r5.1`.
-
 ## Where the software comes from
 
 SIM/36 contains no IBM software. When you ask for an installation,
@@ -33,8 +31,7 @@ sim36> autoinstall list
 id   | title                                                    | status  | programs
 r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 4 installed, 3 skipped
 ...
-r5.1 | System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch, with the 5.25-inch 5.1 programs) | works   | 16 installed, 10 skipped
-aliases: 51 = r5.1
+r5.1 | System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has) | works   | 16 installed, 10 skipped
 ```
 
 The third column says whether the release installs on this build of SIM/36.
@@ -53,7 +50,7 @@ add `--force`: the installation stops where it fails and reports the step.
 | `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 4.8 min |
 | `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 4.1 min |
 | `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.2 min |
-| `r5.1` (also `51`) | SSP R5 M1 (1987), 8-inch, with programs from the 5.25-inch 5.1 set | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD`, `5_inch/IBM_System_36_5.1_Software2.zip` | `5360` | 9 min |
+| `r5.1` | SSP R5 M1 (1987), with the programs of both 5.1 sets | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD`, `5_inch/IBM_System_36_5.1_Software2.zip` | `5360` | 9 min |
 
 Every release installs SSP and reaches its success check on this version. The
 times are wall time on one Linux host with the media already in the cache,
@@ -79,7 +76,7 @@ and `autoinstall` IPLs from the disk and signs on again.
 | id | Installs | Skips, and why |
 |---|---|---|
 | `r5` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, additional SSP support and tape (features 6101, 6102), communications (feature 6001), DSPT and MSRJE, all from the 8-inch R5 M0 set | 3270 emulation (the only capture has an unreadable sector), BASIC, FORTRAN, Assembler, DSU, BGU/36, PS/36, SSP-ICF (no diskettes) |
-| `r5.1` | everything `r5` installs, at R5 M1 where a copy at that level runs: the utilities, RPG II, PC Support/36 and communications from the 8-inch R5 M1 set; DisplayWrite/36 and its English dictionary from the 5.25-inch 5.1 set; COBOL, Query/36, additional SSP support, tape, DSPT and MSRJE from the 8-inch R5 M0 set. It also writes the communications members for snusnu (below) | BASIC (the only 5.1 copy is the 5.25-inch one, and SSP's copy stops at its first member with SYS-2462 "Cannot copy this member", not compatible with this System/36), BGU/36 (bitsavers has only the 1984 PRPQ 5799-BNW; it installs as 5727-BG1, but MENU BGU then fails with SYS-2704), the PC Support/36 expansion feature (its diskette, file IWILODX, is not on bitsavers), 3270 emulation, FORTRAN, Assembler, DSU, PS/36, SSP-ICF, Software Distribution Support |
+| `r5.1` | everything `r5` installs, at R5 M1 where a copy at that level runs: SSP, the utilities, RPG II, PC Support/36 and communications from the 8-inch R5 M1 set; DisplayWrite/36 and its English dictionary from the 5.25-inch 5.1 set; COBOL, Query/36, additional SSP support, tape, DSPT and MSRJE from the 8-inch R5 M0 set. It also writes the communications members for snusnu (below) | BASIC (the only 5.1 copy is the 5.25-inch one, and SSP's copy stops at its first member with SYS-2462 "Cannot copy this member", not compatible with this System/36), BGU/36 (bitsavers has only the 1984 PRPQ 5799-BNW; it installs as 5727-BG1, but MENU BGU then fails with SYS-2704), the PC Support/36 expansion feature (its diskette, file IWILODX, is not on bitsavers), 3270 emulation, FORTRAN, Assembler, DSU, PS/36, SSP-ICF, Software Distribution Support |
 | `r4` | additional SSP help text, online information (reading and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, PC Support/36 | communications (feature 6001): it needs online problem determination from SSP volume 13, whose only capture is damaged (the apply also tries #ONLPD from that volume for SSP itself; SYS-2520 is answered 2 and the step is left out. At the end SSP reports SYS-2847 "Other tasks are running..." at the IPL and is answered 2); COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36 and features 6101/6102 (no R4 diskettes) |
 | `r3` | additional SSP help text, online information (viewing and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, communications (base, X.25, extended; feature 6001) | extended SSP and tape (feature 6000), BASIC, FORTRAN, Assembler, Personal Services/36, PC Support/36 (no R3 diskettes); 3270 emulation (no CNFIGSSP item) |
 | `r2` | additional help text, DFU/WSU/SEU/SDA, RPG II, extended SSP and tape (feature 6000), communications, X.25 and extended communications (feature 6001) | COBOL, BASIC, FORTRAN, Assembler (no diskettes); SSP-ICF (no CNFIGSSP item) |
@@ -125,8 +122,9 @@ them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).
 
 SSP 5.1 exists on bitsavers twice: the 8-inch set (5727-SS1 R5 M1) for the
 5360 and 5362, and the 5.25-inch set (5727-SS6) for the 5363 and 5364. It
-is one level of one product, so `r5.1` installs the 8-inch SSP and takes
-each licensed program from whichever copy runs on it, preferring R5 M1.
+is one level of one product, so `r5.1` installs SSP from one set (today
+the 8-inch set, on a 5360) and takes each licensed program from whichever
+copy runs on that system, preferring R5 M1.
 CNFIGSSP checks a diskette's volume ID and files, not the owner field that
 names the set, so the 5.25-inch diskettes go in exactly as bitsavers has
 them. A program taken from outside the release's own set is a

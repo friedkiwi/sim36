@@ -827,8 +827,7 @@ std::vector<ReleaseDefinition> build()
 
         d = base;
         d.id = "r5.1";
-        d.aliases = {"51"};
-        d.title = "System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch, with the 5.25-inch 5.1 programs)";
+        d.title = "System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has)";
         d.modification = "1";
         d.volumes = {
             {"01", "S36_R05.zip", "S36_R05/S36_144.IMD", ""},
@@ -984,11 +983,7 @@ const std::vector<ReleaseDefinition>& releases()
 const ReleaseDefinition* findRelease(const std::string& id)
 {
     for (const ReleaseDefinition& d : releases())
-    {
         if (lower(d.id) == lower(id)) return &d;
-        for (const std::string& alias : d.aliases)
-            if (lower(alias) == lower(id)) return &d;
-    }
     return nullptr;
 }
 
@@ -1055,8 +1050,6 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
     std::vector<std::string> problems;
     auto problem = [&](const std::string& p) { problems.push_back(d.id + ": " + p); };
     if (d.id.empty() || d.title.empty()) problem("no id or title");
-    for (const std::string& a : d.aliases)
-        if (a.empty() || lower(a) == lower(d.id)) problem("alias '" + a + "' is empty or the id itself");
     const auto& models = definitionModels();
     if (std::find(models.begin(), models.end(), d.model) == models.end()) problem("unknown model '" + d.model + "'");
     if (d.status == ReleaseStatus::Blocked && d.blockedBy.empty()) problem("blocked without a reason");

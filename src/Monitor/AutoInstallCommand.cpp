@@ -315,10 +315,6 @@ void SimulatorSession::autoinstall(const Args& a)
                        d.status == install::ReleaseStatus::Works ? std::string("works") : "blocked: " + d.blockedBy,
                        d.programs.size() - skipped, skipped);
         }
-        std::string aliases;
-        for (const install::ReleaseDefinition& d : install::releases())
-            for (const std::string& alias : d.aliases) aliases += fmt::format("{}{} = {}", aliases.empty() ? "" : ", ", alias, d.id);
-        if (!aliases.empty()) fmt::print("aliases: {}\n", aliases);
         fmt::print("programs: the licensed programs installed after SSP; 'autoinstall programs <release>' names "
                    "them, and why each skipped one is skipped\n");
         fmt::print("media cache: {}\n", autoinstallCacheFolder());

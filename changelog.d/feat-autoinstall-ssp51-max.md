@@ -1,7 +1,7 @@
 ### Features
 - `autoinstall r5.1` is now the one SSP 5.1 installation and the most complete
-  system `autoinstall` builds. It installs the 8-inch SSP 5.1 on a 5360 and
-  takes each licensed program from whichever bitsavers copy runs there.
+  system `autoinstall` builds. It installs SSP 5.1 and takes each licensed
+  program from whichever bitsavers 5.1 copy runs on it.
   DisplayWrite/36 and its English dictionary now come from the 5.25-inch 5.1
   set, where they are at R5 M1. `autoinstall programs r5.1` and the end of the
   run list each program taken from outside the release's own set, with the
@@ -16,14 +16,12 @@
   joins the NETID that the concentrator assigns to the token.
 
 ### Changes
-- The separate 5.25-inch `51` release (5363/5364) is gone. `51` is now another
-  name for `r5.1`, and `autoinstall list` shows the alias.
+- The separate 5.25-inch `51` release (5363/5364) is gone; use `r5.1`.
 - `autoinstall --check` on `r5.1` also starts DisplayWrite/36 (Work with
   documents).
 
 ### Testing
-- The `autoinstall_offline` gate installs `r5.1` by default and accepts an
-  alias. After the installation it IPLs the disk in a new session with no
+- The `autoinstall_offline` gate installs `r5.1` by default. After the installation it IPLs the disk in a new session with no
   machine model set. It checks that the machine model comes from the disk and
   matches the model used for the installation. The autoinstall workflow runs
   the same check.
