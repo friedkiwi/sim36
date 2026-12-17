@@ -44,6 +44,8 @@ The tests are labelled, so one tier can be run on its own:
 ctest --preset linux -L unit     # the doctest suite
 ctest --preset linux -L gate     # self-contained gates: no licensed media
 ctest --preset linux -L volume   # needs SIM36_VOLUME=<volume image>; skipped without it
+ctest --preset linux -L autoinstall  # the volume gates that run on a volume autoinstall
+                                     # builds: needs SIM36_AUTOINSTALL_MEDIA (docs/autoinstall.md)
 ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume
 ```
 

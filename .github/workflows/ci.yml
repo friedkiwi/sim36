@@ -36,8 +36,9 @@ env:
 jobs:
   linux-gcc10:
     runs-on: ubuntu-22.04
-    # Build ~10 min from a cold vcpkg cache and the volume gates ~5 min; on
-    # main, startrek_acceptance may take up to its own 2500 s ctest timeout.
+    # Build ~10 min from a cold vcpkg cache, the autoinstall volume for the
+    # volume gates ~7 min (in parallel with the other tests) and the volume gates ~5 min; on main,
+    # startrek_acceptance may take up to its own 2500 s ctest timeout.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -72,6 +73,45 @@ jobs:
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build
         run: cmake --build --preset linux
+      # The volume gates labelled `autoinstall` run on a volume that the
+      # autoinstall_volume_<release> fixture builds from the bitsavers media
+      # (docs/autoinstall.md), on every run, pull requests included.  Only the
+      # downloaded media are cached; the volume is built afresh and deleted
+      # at the end, and neither is ever uploaded.
+      - name: Plan the volume-gate media
+        id: gate-media
+        run: |
+          echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
+          releases=$(sed -n 's/^SIM36_GATE_VOLUME_RELEASES:STRING=//p' build/linux/CMakeCache.txt | tr ';' ' ')
+          : > "$RUNNER_TEMP/gate-pins.txt"
+          for id in $releases; do
+            printf 'autoinstall media %s\nquit\n' "$id" | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" |
+              sed 's/^sim36> //' | awk '$2 ~ /^[0-9a-f]{64}$/ { print $1, $2 }' >> "$RUNNER_TEMP/gate-pins.txt"
+          done
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
+          echo "key=gate-media-$(sort -u "$RUNNER_TEMP/gate-pins.txt" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore the volume-gate media
+        id: gate-media-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.gate-media.outputs.key }}
+      - name: Download the volume-gate media from bitsavers (serially)
+        if: steps.gate-media-cache.outputs.cache-hit != 'true'
+        run: |
+          for id in ${{ steps.gate-media.outputs.releases }}; do
+            printf 'set autoinstall cache %s\nautoinstall %s --download-only\nquit\n' "$RUNNER_TEMP/autoinstall-cache" "$id" > "$RUNNER_TEMP/dl.sim"
+            ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" -s "$RUNNER_TEMP/dl.sim" | tee "$RUNNER_TEMP/dl.txt"
+            grep -q 'the media are in the cache' "$RUNNER_TEMP/dl.txt"
+          done
+      - name: Save the volume-gate media
+        if: steps.gate-media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.gate-media.outputs.key }}
+      - name: Select the volume-gate media
+        run: echo "SIM36_AUTOINSTALL_MEDIA=$RUNNER_TEMP/autoinstall-cache/downloads" >> "$GITHUB_ENV"
       - name: Checkout private AS/36 test media
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -109,12 +149,19 @@ jobs:
         # this log is public: only the pass/fail summary is printed then.
         # The details stay in Testing/Temporary/LastTest.log on the runner;
         # reproduce a failure locally.
+        # The autoinstall_volume_<release> fixture (TIMEOUT 2400) builds the
+        # volume first; autoinstall_offline is left out: it installs SSP 5.1,
+        # whose media this job does not fetch (the autoinstall workflow
+        # covers every release's installation).
         run: |
           if [ -n "${SIM36_VOLUME:-}" ]; then
-            ctest --test-dir build/linux --parallel 4 --timeout 120
+            ctest --test-dir build/linux --parallel 4 --timeout 120 -E '^autoinstall_offline$'
           else
-            ctest --preset linux --timeout 120
+            ctest --preset linux --timeout 120 -E '^autoinstall_offline$'
           fi
+      - name: Remove the volume-gate media and volumes
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/autoinstall-cache" build/linux/autoinstall-volumes
       - name: Remove non-vendored FUNLIB input
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
