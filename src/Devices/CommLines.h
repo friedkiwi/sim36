@@ -67,6 +67,10 @@ struct CommLineHost {
     // the call's worker ends, the host calls CommLines::sspCallReturned
     // with `token`.  False when the call could not be posted.
     std::function<bool(const std::string& program, int parameterBlock, uint64_t token)> callSsp;
+    // nutwbsss + nudiskaddr: the real address of page `page` of the task
+    // work area behind storage block `block` (its +24..26); false when the
+    // block has no such page.
+    std::function<bool(int block, int page, int& real)> workAreaPage;
 };
 
 // Rate-limited operator messages: a line is printed when its state changes;
@@ -279,7 +283,8 @@ private:
         bool carwReturned = false;
         std::vector<uint8_t> templateBytes;   // +7, +25..29 of the enable block
         std::vector<ReadBlock> pool;
-        std::vector<uint8_t> localXid;        // op 0A / op 04 information field
+        std::vector<uint8_t> localXid;        // the station's XID: PL data block, op 0A, op 04
+        std::vector<uint8_t> receivedXid;     // a secondary's last XID from the primary (call state)
         std::deque<Inbound> inbound;
         std::vector<Pending> pending;
         std::unique_ptr<CommLinkBackend> backend;
@@ -312,6 +317,7 @@ private:
     int buildCarwBlock(int iob, int number);
     bool finishCarw(Line& l);
     std::string openLine(Line& l);
+    std::vector<uint8_t> lineOpenXid(int iob, const std::function<bool(int, int&)>& resolve);
     Outcome sdlcRequest(int iob, const std::function<bool(int, int&)>& resolve);
     // status < 0 leaves +39 alone.
     Outcome complete(int iob, int status, int code, const std::string& why);
@@ -329,6 +335,8 @@ private:
     void stationLost(Line& l, const std::string& why);
     bool expireTimers(Line& l);
     std::vector<uint8_t> outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix);
+    bool guestBytes(int iob, int field, int length, const std::function<bool(int, int&)>& resolve,
+                    std::vector<uint8_t>& out);
     void announce(Line& l, const std::string& state, const std::string& message);
 
     // The MLCA form (CommLinesMlca.cpp).

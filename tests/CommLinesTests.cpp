@@ -60,6 +60,8 @@ struct Rig {
     std::vector<std::string> operatorLines;
     std::vector<std::tuple<std::string, int, uint64_t>> sspCalls;   // program, parameter block, token
     bool sspCallPosts = true;
+    int workAreaBlock = 0x7000;
+    int workArea = 0x60000;
     FakeCommLink* link = nullptr;
 
     explicit Rig(std::vector<int> numbers = {1})
@@ -88,6 +90,12 @@ struct Rig {
             sspCalls.emplace_back(program, block, token);
             return sspCallPosts;
         };
+        // A storage block's task work area: page n is at workArea + n * 2 KB.
+        host.workAreaPage = [this](int block, int page, int& real) {
+            if (block != workAreaBlock || page < 0 || page >= 4) return false;
+            real = workArea + page * 2048;
+            return true;
+        };
         lines.setHost(std::move(host));
         lines.setOperatorSink([this](const std::string& s) { operatorLines.push_back(s); });
     }
@@ -108,13 +116,15 @@ struct Rig {
         });
     }
 
-    int lineOpen(int at, int line, uint8_t kind = 0x90)
+    // PL+24 is a secondary station's address (RecorLd c175ddc4).
+    int lineOpen(int at, int line, uint8_t kind = 0x90, uint8_t station = 0xC1)
     {
         for (int i = 0; i < 32; i++) m.writeByte(at + i, 0);
         m.writeHalf(at, CommLines::kEyeLineOpen);
         m.writeByte(at + 7, kind);
         m.writeByte(at + 9, static_cast<uint8_t>(line));
         m.writeByte(at + 12, 0xEC);
+        m.writeByte(at + 24, station);
         return at;
     }
 
@@ -459,27 +469,30 @@ TEST_CASE("svc44 over a link: a secondary answers XID, is contacted, and carries
     r.service();
     CHECK(r.operatorLines.back() == "line1: link up (line1 fake)");
 
-    // The primary's XID: the line answers with the station's XID and posts
-    // the received one in an XID read block, status 18.
+    // The primary's XIDs: the line answers each with the station's XID,
+    // without the guest.
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x00}, false, true, ""});
     link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x01}, false, true, ""});
     r.service();
-    REQUIRE(link.sent().size() == 2);
-    CHECK(link.sent()[1].op == FakeCommLink::Op::Xid);
-    CHECK(link.sent()[1].response);
-    CHECK(link.sent()[1].data == std::vector<uint8_t>{0x32, 0x07});
-    REQUIRE(r.posts.size() == 1);
+    REQUIRE(link.sent().size() == 3);
+    CHECK(link.sent()[2].op == FakeCommLink::Op::Xid);
+    CHECK(link.sent()[2].response);
+    CHECK(link.sent()[2].data == std::vector<uint8_t>{0x32, 0x07});
+    CHECK(r.posts.empty());
+
+    // Contact: the line answers it, and posts the primary's last XID in an
+    // XID read block (status 18), then SNRM received (16).
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    CHECK(link.sent().back().op == FakeCommLink::Op::Contact);
+    REQUIRE(r.posts.size() == 2);
     int block = r.posts[0].second;
     CHECK(r.posts[0].first == 0x00B5);
     CHECK(r.m.readByte(block + 39) == 0x18);
     CHECK(r.m.readHalf(block + 20) == 2);
     CHECK(r.m.readByte(block + 65) == 0x32);
+    CHECK(r.m.readByte(block + 66) == 0x01);
     CHECK(r.m.readByte(block + 12) == 0xC1);
-
-    // Contact: the line answers it, and posts SNRM received (16).
-    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
-    r.service();
-    CHECK(link.sent().back().op == FakeCommLink::Op::Contact);
-    REQUIRE(r.posts.size() == 2);
     CHECK(r.m.readByte(r.posts[1].second + 39) == 0x16);
     CHECK(r.m.readAddr24(r.posts[1].second + 13) == 0);
 
@@ -511,6 +524,55 @@ TEST_CASE("svc44 over a link: a secondary answers XID, is contacted, and carries
     CHECK(r.m.readByte(r.posts.back().second + 39) == 0x15);
     r.issue(r.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 2));
     CHECK(r.status(0x4200) == 0x42);
+}
+
+// The secondary's XID before any change XID is the PL's data block
+// (SLL PL handler c1721e30, RecorLd c175ddb8, SnhActs c17627ac); a PL
+// whose +7 is not 90 leaves a null XID.
+TEST_CASE("svc44 over a link: a secondary answers with the XID from its line open")
+{
+    for (const uint8_t kind : {uint8_t{0x90}, uint8_t{0xA0}}) {
+        Rig r;
+        FakeCommLink& link = r.attachFake();
+        r.lineOpen(0x4000, 1, kind);
+        r.m.writeAddr24(0x4000 + 25, 0x5000);
+        r.m.writeHalf(0x4000 + 28, 3);
+        r.m.writeByte(0x5000, 0x32);
+        r.m.writeByte(0x5001, 0x03);
+        r.m.writeByte(0x5002, 0x10);
+        REQUIRE(r.issue(0x4000) == CommLines::Outcome::Retained);
+        r.carw();
+        REQUIRE(r.issue(r.request(0x4100, CommLines::kOpEnable)) == CommLines::Outcome::Completed);
+        link.inject(CommLinkEvent{CommLinkEventKind::LineReady, {}, false, false, "welcome"});
+        link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x01}, false, true, ""});
+        r.service();
+        REQUIRE(link.sent().back().op == FakeCommLink::Op::Xid);
+        if (kind == 0x90) CHECK(link.sent().back().data == std::vector<uint8_t>{0x32, 0x03, 0x10});
+        else CHECK(link.sent().back().data.empty());
+    }
+}
+
+// IOB+5 bit 40: the buffer field is a byte offset into the task work area
+// of the storage block at IOB+56..58, counted from page block+12
+// (NuCommSNAIoAction's constructor, c183d98c..c183d9e0).
+TEST_CASE("svc44 over a link: a write's buffer may be an offset in a storage block's work area")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(2);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    r.m.writeByte(r.workAreaBlock + 12, 1);   // the area starts at page 1
+    // Offset 0x0FFE from page 1 is page 0 + 0x7FE: two bytes, then page 1.
+    r.m.writeByte(r.workArea + 0x7FE, 0xAA);
+    r.m.writeByte(r.workArea + 0x7FF, 0xBB);
+    r.m.writeByte(r.workArea + 0x800, 0xCC);
+    r.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x800FFE, 3);
+    r.m.writeByte(0x4200 + 5, 0xC0);
+    r.m.writeAddr24(0x4200 + 56, r.workAreaBlock);
+    CHECK(r.issue(0x4200) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4200) == 0x10);
+    CHECK(link.sent().back().data == std::vector<uint8_t>{0xAA, 0xBB, 0xCC});
 }
 
 TEST_CASE("svc44 over a link: losing the link inoperates a contacted station")
@@ -621,15 +683,15 @@ TEST_CASE("svc44: inbound traffic waits for a free read block; a lost owner is t
     for (int i = 0; i < 13; i++)
         link.inject(CommLinkEvent{CommLinkEventKind::PiuReceived, {static_cast<uint8_t>(i)}, false, false, ""});
     r.service();
-    // One status block, then the twelve data blocks; the 13th PIU is held in
-    // the link until a block comes back.
-    CHECK(r.posts.size() == 13);
+    // An XID block and a status block, then the twelve data blocks; the
+    // 13th PIU is held in the link until a block comes back.
+    CHECK(r.posts.size() == 14);
     CHECK(link.pendingEvents() == 1);
-    const int block = r.posts[1].second;
+    const int block = r.posts[2].second;
     r.m.writeByte(block + 38, 0x01);
     r.issue(block);
     r.service();
-    CHECK(r.posts.size() == 14);
+    CHECK(r.posts.size() == 15);
     CHECK(r.posts.back().second == block);
     CHECK(r.m.readByte(block + 65) == 12);
 }
