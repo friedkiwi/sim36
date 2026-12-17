@@ -15,8 +15,14 @@
 # sim36_snusnu_probe (SIM36_SNUSNU_PROBE) calls the System/36: the partner's
 # XID reaches #SDLC, its XID3 answer goes back over the link, and the
 # guest takes the SNRM the model sends when the partner's link is ready.
-# The probe is not an APPC partner the configuration names, so SSP then
-# ends the connection; the gate checks the link level only.
+# The probe presents itself as the remote system the configuration names
+# (REMSYS: block 05D, XID 05D02): #SDLC answers each XID at once with the
+# XID it holds, and #IANJ judges the partner's XID3 afterwards.  For any
+# other partner it rejects the XID3 (an XID negotiation error, CV X'22', in
+# the next answer), and #SDLC then takes no SNRM and #SDIT disables the line.
+# Whether the SNRM came before or after that verdict would then decide the
+# gate.  The probe is no APPC partner beyond the link, so the gate checks
+# the link level only.
 #
 # SIM36_MLCA_MODEL   the machine model (default 5360); 5364 takes its volume
 #                    from SIM36_MLCA_5364_VOLUME instead, an SSP 5.1
@@ -157,8 +163,8 @@ EOS
     grep -q "link up (line1 snusnu)" "$TMP/sim.log" 2>/dev/null && grep -q "comm.*9 receive(s) held" "$TMP/sim.log" && break
     sleep 0.2
   done
-  "$probe" --url "ws://127.0.0.1:$port/router/v1/ws" --token "file:$TMP/alice.token" --cp QAALICE.PROBE \
-      --partner QABOB.S36 >"$TMP/probe.log" 2>&1 || true
+  "$probe" --url "ws://127.0.0.1:$port/router/v1/ws" --token "file:$TMP/alice.token" --cp QAALICE.REMSYS \
+      --node 05D05D02 --partner QABOB.S36 >"$TMP/probe.log" 2>&1 || true
   wait $sim || true
   out=$(cat "$TMP/sim.log" "$TMP/probe.log")
   [ -n "$VERBOSE" ] && echo "$out"
@@ -171,6 +177,7 @@ EOS
   check "the partner's link ready is an SNRM   " "line 1: -> guest SNRM P/F (the partner's link is ready)"
   check "#SDLC answers UA                      " 'the guest accepted SNRM: normal response mode, link ready sent to the partner'
   check "the probe sees the link ready         " 'probe: partner link ready'
+  check "#SDLC acknowledges the partner's I-frame" 'line 1: guest -> RR N(R)=1'
   if echo "$out" | grep -q "router-token"; then
     echo "  the token never appears FAIL"; fail=$((fail + 1))
   else
