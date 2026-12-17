@@ -24,7 +24,9 @@ to a Github issue, together with the SIM36 output until that point/
 connecting a 5250 client.  `CHANGELOG.md` lists the changes in each release;
 pull requests add a fragment under `changelog.d/` (see its `README.md`).
 `docs/autoinstall.md` describes `autoinstall`, which downloads an SSP
-release from bitsavers and installs it.
+release from bitsavers and installs it; `autoinstall r5.1` builds
+the most complete system, SSP 5.1 with its licensed programs and
+communications ready for snusnu.
 
 ## Licence
 

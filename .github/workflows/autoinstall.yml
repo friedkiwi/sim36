@@ -78,7 +78,7 @@ jobs:
         run: |
           echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
           printf 'autoinstall list\nquit\n' | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" > "$RUNNER_TEMP/list.txt"
-          # Rows look like "51   | <title> | works" or "... | blocked: <item>".
+          # Rows look like "r5.1 | <title> | works" or "... | blocked: <item>".
           awk -F' [|] ' 'NF >= 3 && $1 !~ /^(sim36> )?id *$/ { sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1); gsub(/ +$/, "", $3); print $1 "\t" $3 }' \
             "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.tsv"
           works=$(awk -F'\t' '$2 == "works" { print $1 }' "$RUNNER_TEMP/releases.tsv")
@@ -178,6 +178,20 @@ jobs:
           fi
           echo "| \`${{ matrix.release }}\` | FAILED (exit $rc) | ${seconds} s |" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: A plain IPL of the disk runs as the model it was installed on
+        run: |
+          model=$(sed -n 's/^autoinstall: IPL from volume .* (model \(.*\))$/\1/p' "$RUNNER_TEMP/autoinstall.txt" | head -1)
+          cat > "$RUNNER_TEMP/ipl.sim" <<EOF
+          attach disk0 $RUNNER_TEMP/disk.img
+          ipl
+          wait idle 300
+          show machine
+          quit
+          EOF
+          timeout 600 bin/sim36 -s "$RUNNER_TEMP/ipl.sim" > "$RUNNER_TEMP/ipl.txt" 2>&1 || true
+          # Only the model lines: no guest screen goes to the log.
+          grep -e 'machine model' -e 'chosen by' "$RUNNER_TEMP/ipl.txt" || true
+          grep -q "machine model $model:" "$RUNNER_TEMP/ipl.txt" && grep -q 'chosen by *disk:' "$RUNNER_TEMP/ipl.txt"
       - name: Remove the media and the disk
         if: always()
         run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/disk.img"

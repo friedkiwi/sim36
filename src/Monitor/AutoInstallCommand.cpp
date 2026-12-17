@@ -293,7 +293,8 @@ void SimulatorSession::autoinstall(const Args& a)
         if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
         if (d->programs.empty()) fmt::print("{} installs the base SSP only\n", d->id);
         for (const install::LicensedProgram& p : d->programs)
-            if (p.skipped.empty()) fmt::print("installs  {}\n", p.name);
+            if (p.skipped.empty())
+                fmt::print("installs  {}{}\n", p.name, p.substitution.empty() ? "" : ": " + p.substitution);
         for (const install::LicensedProgram& p : d->programs)
             if (!p.skipped.empty()) fmt::print("skips     {}: {}\n", p.name, p.skipped);
         return;
@@ -381,7 +382,7 @@ void SimulatorSession::autoinstall(const Args& a)
     if (disk.empty())
         throw MonitorError(fmt::format("autoinstall installs on disk0, and no fixed disk is attached. Create one "
                                        "first, for example: create disk0 {}.img {}",
-                                       d->id == "51" ? std::string("ssp51") : "ssp-" + d->id,
+                                       d->id == "r5.1" ? std::string("ssp51") : "ssp-" + d->id,
                                        megabytes(d->minimumDiskBytes)));
     if (definition_.volumeOverlay || definition_.volumeReadOnly)
         throw MonitorError(fmt::format("disk0 ({}) is attached {}; the installation would not be kept. Attach it "
@@ -483,6 +484,9 @@ void SimulatorSession::autoinstall(const Args& a)
     for (const std::string& w : engine.workarounds()) target.progress("workaround: " + w);
     const std::vector<std::string> installed = engine.installedPrograms();
     for (const std::string& name : installed) target.progress("installed: " + name);
+    for (const install::LicensedProgram& p : d->programs)
+        if (p.skipped.empty() && !p.substitution.empty())
+            target.progress("substitution: " + p.name + ": " + p.substitution);
     for (const install::LicensedProgram& p : d->programs)
         if (!p.skipped.empty()) target.progress("skipped: " + p.name + " (" + p.skipped + ")");
     target.progress(fmt::format("done: {} licensed programs installed, the system was stopped with STOP SYSTEM and "

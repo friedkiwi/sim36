@@ -119,11 +119,13 @@ void checkWithStatusUsers(ReleaseDefinition& d)
 // `autoinstall --check`: start the main licensed programs the way an
 // operator would.  SEU enters a two-statement RPG II member (an H
 // specification naming the program, and SETON LR) in a new library
-// SIM36CHK, RPGC compiles it and OCL loads and runs it; Query/36, IDDU and
-// (where installed) BASIC are started and left.  An error on the way is an
+// SIM36CHK, RPGC compiles it and OCL loads and runs it; Query/36, IDDU and,
+// where installed, BASIC (PRINT 6*7, and LOAD APING where it was saved)
+// and DisplayWrite/36 (Work with
+// documents) are started and left.  An error on the way is an
 // SSP message the definition does not expect, which stops the check.  The
 // library stays on the disk.
-void addProgramChecks(ReleaseDefinition& d, bool basic)
+void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool aping = false)
 {
     const std::string ready = "Ready for option number or command";
     const std::string h = fmt::format("{:5}H{:68}HELLO", "", "");
@@ -172,11 +174,39 @@ void addProgramChecks(ReleaseDefinition& d, bool basic)
             command("PRINT 6*7", ""),
             press("Enter"),
             wait("42", 60),
+        };
+        d.programChecks.insert(d.programChecks.end(), b.begin(), b.end());
+        if (aping) {
+            const std::vector<Step> l = {
+                command("LOAD APING", ""),
+                press("Enter"),
+                command("LIST 170", ""),
+                press("Enter"),
+                wait("0170 STOP", 60),
+            };
+            d.programChecks.insert(d.programChecks.end(), l.begin(), l.end());
+        }
+        const std::vector<Step> off = {
             command("OFF", ""),
             press("Enter"),
             wait(ready, 120),
         };
-        d.programChecks.insert(d.programChecks.end(), b.begin(), b.end());
+        d.programChecks.insert(d.programChecks.end(), off.begin(), off.end());
+    }
+    if (displayWrite) {
+        // The DW/36 help menu (TEXT, office products option 1), then Work
+        // with documents, which runs DW/36 itself; Cmd7 ends it.
+        const std::vector<Step> w = {
+            command("HELP TEXT", "checking DisplayWrite/36: Work with documents"),
+            press("Enter"),
+            wait("Use DisplayWrite/36 (DW/36)", 300),
+            command("1", ""),
+            press("Enter"),
+            wait("WORK WITH DOCUMENTS", 300),
+            press("F7"),
+            wait(ready, 120),
+        };
+        d.programChecks.insert(d.programChecks.end(), w.begin(), w.end());
     }
 }
 
@@ -287,9 +317,17 @@ void addOlderProgramChecks(ReleaseDefinition& d, const OlderChecks& p)
 LicensedProgram program(const std::string& name, std::vector<std::string> items,
                         std::vector<std::string> installed)
 {
-    return LicensedProgram{name, std::move(items), std::move(installed), ""};
+    return LicensedProgram{name, std::move(items), std::move(installed), "", ""};
 }
-LicensedProgram skipped(const std::string& name, const std::string& why) { return LicensedProgram{name, {}, {}, why}; }
+LicensedProgram skipped(const std::string& name, const std::string& why) { return LicensedProgram{name, {}, {}, why, ""}; }
+// A program installed from other media than the release's own set: the
+// first rung of the declared-workaround ladder, another verified copy of
+// the product.  `from` says which copy, and why.
+LicensedProgram substituted(LicensedProgram p, const std::string& from)
+{
+    p.substitution = from;
+    return p;
+}
 
 // The volumes of one licensed program, keyed as SSP asks for them:
 // "<label>, 1", "<label>, 2", ... from the given archive members.
@@ -391,6 +429,102 @@ void installPrograms(ReleaseDefinition& d, const std::string& user, const std::s
     iplAndSignOn(d, user);
 }
 
+// Communications ready for snusnu (docs/snusnu-link.md): CNFIGICF writes an
+// SNA/SDLC line member APPCLINE and an APPC subsystem member APPCSUBS in
+// #CNFGLIB, with the values of snusnu's System/36 guide (docs/s36-ssp.md):
+// the System/36 is the primary station on a nonswitched line, local XID
+// 05D01; remote system SVC (snusnu's own services, a peer at station 01,
+// node ID FFF12345); local location SIM36; remote location PING, activated
+// at ENABLE, and its default session group *BLANK.  CNFIGICF's other
+// prompts keep their defaults.  SETCOMM makes line 1 a nonswitched line.
+// The members only describe the line: the user adds the line's snusnu
+// settings and runs ENABLE.
+void addSnusnuMembers(ReleaseDefinition& d, const std::string& user)
+{
+    const std::string ready = "Ready for option number or command";
+    // The generation leaves line 1's line type NONE, and ENABLE then
+    // answers SYS-7914 "Line is not configured on the system".  SETCOMM
+    // sets it (EIA/CCITT, nonswitched, modem clocking), and takes effect at
+    // the IPL below (syspass_research docs/s36/comms/mlca-ssp-interface.md
+    // section 9).
+    const std::vector<Step> setcomm = {
+        command("SETCOMM 1,NONSWTCH,NOCLOCK", "setting line 1 nonswitched (SETCOMM)"),
+        press("Enter"),
+        wait("Communications personalization complete", 300),
+        press("Enter"),
+        wait(ready, 120),
+    };
+    d.steps.insert(d.steps.end(), setcomm.begin(), setcomm.end());
+    const std::vector<Step> s = {
+        command("CNFIGICF", "configuring communications: line member APPCLINE and APPC subsystem APPCSUBS"),
+        press("Enter"),
+        wait("SSP-ICF CONFIGURATION MEMBER DEFINITION", 300),
+        answer("Configuration member name", "APPCLINE"),
+        answer("Library name", "#CNFGLIB"),
+        answer("Option . .", "1"),
+        press("Enter"),
+        wait("SSP-ICF CONFIGURATION MEMBER TYPE", 120),
+        answer("Option:", "3"),   // SNA
+        press("Enter"),
+        wait("SNA CONFIGURATION MEMBER TYPE", 120),
+        answer("1. SNA member type", "2"),   // SNA/SDLC line member
+        press("Enter"),
+        wait("Will APPC or APPN be used?", 120),
+        answer("Will APPC or APPN be used?", "Y"),
+        press("Enter"),
+        wait("SNA LINE MEMBER ATTRIBUTES", 120),
+        answer("Data link protocol", "1"),   // primary
+        answer("Line type", "1"),            // nonswitched
+        answer("Local system's station XID", "05D01"),
+        press("Enter"),
+        wait("REMOTE SYSTEM SELECTION", 120),
+        answer("Remote system name", "SVC"),
+        press("Enter"),
+        wait("REMOTE SYSTEM ATTRIBUTES", 120),
+        answer("Remote system type", "2"),   // peer
+        answer("Remote system's station address", "01"),
+        answer("Remote system's block ID", "FFF"),
+        answer("Remote system's station XID", "12345"),
+        press("Enter"),
+        wait("Existing remote system name", 120),
+        press("F7"),
+        wait("SSP-ICF CONFIGURATION MEMBER DEFINITION", 120),
+        answer("Configuration member name", "APPCSUBS"),
+        answer("Option . .", "1"),
+        press("Enter"),
+        wait("SSP-ICF CONFIGURATION MEMBER TYPE", 120),
+        answer("Option:", "3"),
+        press("Enter"),
+        wait("SNA CONFIGURATION MEMBER TYPE", 120),
+        answer("1. SNA member type", "1"),   // SNA subsystem member
+        press("Enter"),
+        wait("SNA SUBSYSTEM MEMBER SELECTION", 120),
+        answer("Option . .", "6"),   // APPC
+        press("Enter"),
+        wait("Line member name", 120),
+        answer("Line member name", "APPCLINE"),
+        press("Enter"),
+        wait("SUBSYSTEM MEMBER DEFINITION", 120),
+        answer("Local location name", "SIM36"),
+        press("Enter"),
+        wait("REMOTE LOCATION SELECTION", 120),
+        answer("Remote location name", "PING"),
+        answer("Remote system name", "SVC"),
+        press("Enter"),
+        wait("Existing location name", 120),
+        press("F7"),
+        wait("SSP-ICF CONFIGURATION MEMBER DEFINITION", 120),
+        press("F7"),
+        wait(ready, 120),
+    };
+    d.steps.insert(d.steps.end(), s.begin(), s.end());
+    addMessages(d, {"SYS-5676"});
+    const std::vector<Step> stop = {command("STOP SYSTEM", "STOP SYSTEM and IPL, for the line type"), press("Enter"),
+                                    wait("5676", 120)};
+    d.steps.insert(d.steps.end(), stop.begin(), stop.end());
+    iplAndSignOn(d, user);
+}
+
 // The end state: STOP SYSTEM ends the job queue and the subsystems, and the
 // machine is powered off.  SSP answers SYS-5676 "STOP SYSTEM command in
 // progress" at once (SC21-8297 6.2).  SYS-5677 "STOP SYSTEM command has
@@ -402,6 +536,55 @@ void installPrograms(ReleaseDefinition& d, const std::string& user, const std::s
 // the monitor console has no key for.  The shutdown therefore waits for
 // SYS-5676 only.  R1's damaged SSPMRI lacks the text and shows SYS-5542
 // "MIC number 5676 not found" instead, which also names 5676.
+// APING for BASIC: our own program (syspass_research
+// docs/s36/comms/aping-from-ssp-basic-2026-12-17.md), entered at the BASIC
+// prompt and saved as member APING in #LIBRARY.  It opens a session to
+// remote location PING (APPCSUBS), evokes APINGD, and echoes a record.
+const std::vector<std::string>& apingProgram()
+{
+    static const std::vector<std::string> lines = {
+        "0005 DIM R$*255,E$*255,D$*20",
+        "0010 OPEN #1: \"SESSION,LOC=PING,RECL=255\" IOERR 900",
+        "0020 WRITE #1, USING 30, FORMAT \"$$EVOKNI\": \"APINGD\",\"\",\"\",\"\" IOERR 900",
+        "0030 FORM 4*C 8",
+        "0040 WRITE #1, USING 50, FORMAT \"$$SEND\": \"VERSION\" IOERR 900",
+        "0050 FORM C 7",
+        "0060 READ #1, USING 70: R$ IOERR 900",
+        "0070 FORM V 255",
+        "0080 PRINT \"VERSION REPLY\";LEN(R$);\"BYTES RC \";RETCODE$",
+        "0090 LET D$=(\"HELLO FROM SYSTEM/36\")",
+        "0100 WRITE #1, USING 110, FORMAT \"$$SEND\": D$ IOERR 900",
+        "0110 FORM C 20",
+        "0120 READ #1, USING 70: E$ IOERR 900",
+        "0130 PRINT \"ECHO \";E$;\" RC \";RETCODE$",
+        "0140 IF E$=D$ THEN PRINT \"PING OK\";",
+        "0145 IF E$<>D$ THEN PRINT \"ECHO MISMATCH\";",
+        "0150 WRITE #1, FORMAT \"$$SENDET\": IOERR 900",
+        "0160 CLOSE #1: IOERR 900",
+        "0170 STOP",
+        "0900 PRINT \"ERROR\";ERR;\"RC \";RETCODE$",
+        "0910 STOP",
+    };
+    return lines;
+}
+
+void addApingMember(ReleaseDefinition& d)
+{
+    d.steps.push_back(command("BASIC", "saving the APING program for BASIC in #LIBRARY"));
+    d.steps.push_back(press("Enter"));
+    d.steps.push_back(wait("BAS-0001", 300));
+    for (const std::string& line : apingProgram()) {
+        d.steps.push_back(command(line, ""));
+        d.steps.push_back(press("Enter"));
+    }
+    d.steps.push_back(command("SAVE APING", ""));
+    d.steps.push_back(press("Enter"));
+    d.steps.push_back(wait("BAS-4200", 120));  // Program has been saved
+    d.steps.push_back(command("OFF", ""));
+    d.steps.push_back(press("Enter"));
+    d.steps.push_back(wait("Ready for option number or command", 120));
+}
+
 void powerDown(ReleaseDefinition& d)
 {
     addMessages(d, {"SYS-5676", "SYS-5677"});
@@ -809,59 +992,19 @@ std::vector<ReleaseDefinition> build()
             skipped("PC Support/36 expansion and 5250 emulation (EEMUL), POP (5799-BRJ), DW/36 Getting Acquainted",
                     "not installed through CNFIGSSP, or no product label to install from"),
         };
-        const std::vector<LicensedProgram> r5programs = d.programs;
-        const std::vector<MediaFile> r5files = d.files;
         installPrograms(d, "QSECOFR", "IPL from disk");
         checkWithStatusUsers(d);
-        addProgramChecks(d, false);
+        addProgramChecks(d, false, false);
         powerDown(d);
         all.push_back(d);
 
-        d = base;
-        d.id = "r5.1";
-        d.title = "System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch)";
-        d.modification = "1";
-        d.volumes = {
-            {"01", "S36_R05.zip", "S36_R05/S36_144.IMD", ""},
-            {"02", "S36_R05.zip", "S36_R05/S36_145.IMD", ""},
-            {"05", "S36_R05.zip", "S36_R05/S36_148.IMD", ""},
-            {"06", "S36_R05.zip", "S36_R05/S36_149.IMD", ""},
-            {"07", "S36_R05.zip", "S36_R05/S36_150.IMD", ""},
-        };
-        // The R5 M1 set (5190 labels) has SSP, utilities, RPG, PC Support and
-        // communications; the other programs come from the R5 M0 set, whose
-        // labels name the same products.
-        d.files = r5files;
-        addRange(d, "5727-SS1", z, "S36_R05", 144, 154);
-        addRange(d, "5727-UT1", z, "S36_R05", 22, 23);
-        addRange(d, "5727-RG1", z, "S36_R05", 155, 155);
-        addSet(d, "5727-WS1", z, {"S36_R05/S36_239.IMD", "S36_R05/S36_238.IMD", "S36_R05/S36_237.IMD"});
-        addRange(d, "5727-SS1/FEAT-6001", z, "S36_R05", 6, 7);
-        addSet(d, "5727-CB1", z, {"S36_R05/S36_183.IMD"});
-        addSet(d, "5727-QU1", z, {"S36_R05/S36_192_QUERY.IMD", "S36_R05/S36_193.IMD", "S36_R05/S36_194.IMD"});
-        addSet(d, "5727-SS1/FEAT-6079", z, {"S36_R05/S36_195_DSPT.IMD"});
-        addSet(d, "5727-SS1/FEAT-6004", z, {"S36_R05/S36_196_MSRJE.IMD"});
-        d.volumes.push_back({"5727-SS1/FEAT-6101, 1", "ADDSSP.IMD", "", ""});
-        d.volumes.push_back({"5727-SS1/FEAT-6102, 1", "TAPESUP.IMD", "", ""});
-        d.programs = r5programs;
-        // R5 M0's DisplayWrite/36 installs on R5 M1 but its online
-        // information procedure is not there.
-        for (LicensedProgram& p : d.programs)
-            if (p.name.find("DisplayWrite/36") != std::string::npos || p.name.find("DW/36") != std::string::npos)
-                p = skipped(p.name, "bitsavers has only the R5 M0 diskettes; on R5 M1 SSP stops with SYS-1305 "
-                                    "'Procedure WPOPMRI not found' after installing it");
-        installPrograms(d, "QSECOFR", "IPL from disk");
-        checkWithStatusUsers(d);
-        addProgramChecks(d, false);
-        powerDown(d);
-        all.push_back(d);
     }
-
-    // ---- SSP 5.1 (5.25-inch, 5727-SS6 R5 M1, 5363/5364): docs/installing-ssp-5.1.md
+    // ---- SSP 5.1 (5727-SS6 R5 M1, on a 5364), with every 5.1 licensed
+    // program bitsavers has: docs/autoinstall.md
     {
         ReleaseDefinition d;
-        d.id = "51";
-        d.title = "System/36 SSP 5.1 (5727-SS6 R5 M1, 5.25-inch, 5363/5364)";
+        d.id = "r5.1";
+        d.title = "System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has)";
         d.release = "5";
         d.modification = "1";
         // 5.1's MSPID refuses any identity but 5363 (8B) or 5364 (8D).
@@ -919,6 +1062,14 @@ std::vector<ReleaseDefinition> build()
             {"5727-SS6/FEAT-6047, 2", sw1, "5727-SS1_R05M01_FEAT_6001_BASE_COMM_02_OF_02.IMD", ""},
         };
         d.volumes.insert(d.volumes.end(), programs.begin(), programs.end());
+        // Features with no 5.25-inch diskette, from the 8-inch R5 M0 set.
+        // SSP reads both formats; CNFIGSSP checks the volume ID and the
+        // files, not the owner field that names the set.
+        const std::string z = "S36_R05.zip";
+        d.files.push_back(bits("System/S36_R05.zip", "32ce0567d00d189019a19ada142af2ac7f82e704ee741e9c07c19c09537b7a75", 58855535));
+        d.volumes.push_back({"5727-SS6/FEAT-6090, 1", z, "S36_R05/S36_195_DSPT.IMD", ""});
+        d.volumes.push_back({"5727-SS6/FEAT-6050, 1", z, "S36_R05/S36_196_MSRJE.IMD", ""});
+        const std::string m0 = "the 8-inch R5 M0 diskette";
         d.programs = {
             program("Additional SSP help text", {"Additional SSP help text"}, {}),
             program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
@@ -933,11 +1084,11 @@ std::vector<ReleaseDefinition> build()
                     {"DFU has been installed", "WSU has been installed", "SEU has been installed",
                      "Source formats for SEU have been installed", "SDA has been installed"}),
             program("RPG II (5727-RG6)", {"RPG II"}, {"RPG has been installed"}),
-            program("COBOL (5727-CB1 R5 M0 diskette)", {"COBOL"}, {"COBOL has been installed"}),
+            substituted(program("COBOL", {"COBOL"}, {"COBOL has been installed"}),
+                        "5727-CB1 R5 M0 (owner 5727CB1R590, a 5.25-inch copy in Software1): no R5 M1 COBOL is on bitsavers"),
             program("BASIC and its help facility", {"BASIC  .", "BASIC help facility"},
                     {"BASIC has been installed", "BASIC help facility has been installed"}),
-            program("DisplayWrite/36 and its online information (5727-WP1)",
-                    {"DisplayWrite/36 (DW/36)", "Online information for DW/36"},
+            program("DisplayWrite/36 and its online information", {"DisplayWrite/36 (DW/36)", "Online information for DW/36"},
                     {"DW/36 has been installed", "DW/36 online information has been installed"}),
             program("DW/36 English dictionary (feature 6067)", {"Feature 6067 - English"}, {}),
             program("Query/36 and its online information (5727-QU6)", {"Query/36 .", "Online information for Query/36"},
@@ -950,14 +1101,29 @@ std::vector<ReleaseDefinition> build()
                     {"Base communications support", "X.25 support", "Extended communications support",
                      "Asynchronous communications support"},
                     {"OLPD for communications has been installed"}),
+            substituted(program("MSRJE (feature 6050)", {"MSRJE"}, {}),
+                        m0 + " (feature 6004, owner 6004SS1R590): no 5.25-inch copy exists"),
+            substituted(program("Display station pass-through (feature 6090)", {"Display Station Pass-Through"}, {}),
+                        m0 + " (feature 6079, owner 6079SS1R590): no 5.25-inch copy exists"),
+            skipped("Additional SSP support and the multinational character set help (feature 6101)",
+                    "no 5.25-inch copy; for the 8-inch R5 M0 one (5360_stage_3/ssp_r5/ADDSSP.IMD) SSP 5.1 on the "
+                    "5364 takes the + on CNFIGSSP's programming support menu but asks for no diskette and installs "
+                    "nothing"),
+            skipped("3270 device emulation (feature 6003)",
+                    "no 5.25-inch copy, and the only 8-inch capture (5360_stage_3/ssp_r5/3270EM.IMD) has an "
+                    "unreadable sector inside EMBSC"),
             skipped("FORTRAN, Assembler, DSU", "bitsavers has them only at Release 7.5, for SSP 7.5"),
-            skipped("Business Graphics Utilities/36", "the 5799-BNW diskettes carry no product label to install from"),
+            skipped("Business Graphics Utilities/36 (5727-BG1)",
+                    "bitsavers has only the 1984 PRPQ 5799-BNW, an 8-inch set: on the 8-inch R5 M1 CNFIGSSP "
+                    "takes it for 5727-BG1 and builds #BGULIB, but MENU BGU (office products option 7) then "
+                    "stops with SYS-2704 'Requested menu not found'"),
             skipped("Personal Services/36", "no bitsavers set holds it"),
             skipped("SSP-ICF (features 6268, 6270, 6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
-            skipped("3270 device emulation, MSRJE, DSPT, C&SM, DDM, LAN, PC Support token-ring",
-                    "no 5.25-inch diskettes for these features on bitsavers"),
-            skipped("Programmer and Operator Productivity Aid (5799-BRJ), VASP",
-                    "not installed through CNFIGSSP; they have their own install procedures"),
+            skipped("C&SM, DDM, LAN, PC Support token-ring, Software Distribution Support",
+                    "no bitsavers set holds them"),
+            skipped("Programmer and Operator Productivity Aid (5799-BRJ), VASP (feature 6095), 5250 emulation "
+                    "(EEMUL), DW/36 Getting Acquainted",
+                    "not installed through CNFIGSSP: they have their own install procedures, or no product label"),
         };
         d.iplVolume = "01";
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
@@ -967,8 +1133,10 @@ std::vector<ReleaseDefinition> build()
         // ask for the IPL from disk.
         finishInstallation(d, "OPER");
         installPrograms(d, "OPER");
+        addSnusnuMembers(d, "OPER");
+        addApingMember(d);
         checkWithStatusUsers(d);
-        addProgramChecks(d, true);
+        addProgramChecks(d, true, true, true);
         powerDown(d);
         all.push_back(d);
     }
@@ -1130,6 +1298,8 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         if (!programNames.insert(p.name).second) problem("licensed program " + p.name + " is listed twice");
         if (p.skipped.empty() && p.items.empty()) problem("licensed program " + p.name + " selects no CNFIGSSP item");
         if (p.skipped.empty() && !selects) problem("licensed program " + p.name + " is installed by no step");
+        if (!p.skipped.empty() && !p.substitution.empty())
+            problem("licensed program " + p.name + " is skipped but declares a substitution");
     }
     if (d.successCheck.empty()) problem("no success check");
     for (const std::string& m : d.expectedMessages)

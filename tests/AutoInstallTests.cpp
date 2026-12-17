@@ -3,6 +3,8 @@
 // against a scripted console.  Everything here is synthetic: no IBM media.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -363,13 +365,55 @@ TEST_CASE("every release definition is consistent")
         CHECK(problems.empty());
         for (const MediaFile& f : d.files) CHECK(f.url.rfind("https://www.bitsavers.org/bits/IBM/System_36/", 0) == 0);
     }
-    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "51"}) CHECK(findRelease(id) != nullptr);
-    const ReleaseDefinition* ssp51 = findRelease("51");
+    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1", "R5.1"}) CHECK(findRelease(id) != nullptr);
+    // One SSP 5.1 (r5.1): the 5.25-inch set on a 5364, with the programs
+    // it lacks from other copies; the old "51" id is gone.
+    CHECK(findRelease("51") == nullptr);
+    const ReleaseDefinition* ssp51 = findRelease("r5.1");
     REQUIRE(ssp51 != nullptr);
     CHECK(ssp51->model == "5364");
     CHECK(ssp51->iplDate.size() == 6);
-    CHECK(ssp51->files.at(0).url == "https://www.bitsavers.org/bits/IBM/System_36/5363/S36-5.25.zip");
     for (const char* v : {"01", "02", "05", "06", "07"}) CHECK(ssp51->volume(v) != nullptr);
+    std::size_t substitutions = 0;
+    for (const LicensedProgram& p : ssp51->programs) substitutions += p.substitution.empty() ? 0 : 1;
+    CHECK(substitutions > 0);
+    for (const char* label : {"5727-BA6, 1", "5727-QU6, 3", "5727-WP7/FEAT-6067, 2", "5727-SS6/FEAT-6050, 1",
+                              "5727-SS6/FEAT-6090, 1"})
+        CHECK(ssp51->volume(label) != nullptr);
+    // APING: entered line by line at the BASIC prompt, saved, and loaded by --check.
+    auto has = [](const std::vector<Step>& steps, const std::string& text) {
+        return std::any_of(steps.begin(), steps.end(), [&](const Step& st) { return st.text == text; });
+    };
+    CHECK(has(ssp51->steps, "SAVE APING"));
+    CHECK(has(ssp51->steps, "0010 OPEN #1: \"SESSION,LOC=PING,RECL=255\" IOERR 900"));
+    CHECK(has(ssp51->programChecks, "LOAD APING"));
+    CHECK_FALSE(has(findRelease("r5")->steps, "SAVE APING"));
+}
+
+TEST_CASE("release ids are unique and found in any case")
+{
+    std::set<std::string> names;
+    for (const ReleaseDefinition& d : releases()) {
+        std::string upper = d.id;
+        for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        CHECK(names.insert(upper).second);
+        CHECK(findRelease(upper) == &d);
+    }
+    CHECK(findRelease("no-such-release") == nullptr);
+}
+
+TEST_CASE("the consistency check refuses a substitution on a skipped program")
+{
+    ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
+    REQUIRE(checkDefinition(d).empty());
+    LicensedProgram p;
+    p.name = "BASIC";
+    p.skipped = "no diskette";
+    p.substitution = "from another set";
+    d.programs.push_back(p);
+    const std::vector<std::string> problems = checkDefinition(d);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].find("substitut") != std::string::npos);
 }
 
 TEST_CASE("autoinstall --check uses the licensed programs Releases 1-4 install")
@@ -738,8 +782,8 @@ void scriptPrograms(FakeConsole& c, ReleaseDefinition& d)
     d.volumes.push_back({"5727-UT6, 2", "F.zip", "u2.IMD", ""});
     d.expectedMessages.insert(d.expectedMessages.end(), {"SYS-3725", "SYS-1485", "SYS-2176", "SYS-5677"});
     d.responders.push_back({"SYS-2176  Options", "Enter", "1"});
-    d.programs = {{"Utilities", {"Source entry utility"}, {"SEU has been installed"}, ""},
-                  {"FORTRAN", {}, {}, "no diskette"}};
+    d.programs = {{"Utilities", {"Source entry utility"}, {"SEU has been installed"}, "", ""},
+                  {"FORTRAN", {}, {}, "no diskette", ""}};
     d.steps = {{StepKind::WaitScreen, "19.0", "", 60, ""},
                {StepKind::SelectPrograms, "MEMBER MENU", "", 0, ""},
                {StepKind::WaitScreen, "Do you want a printout", "", 600, ""}};
@@ -863,7 +907,7 @@ TEST_CASE("step engine: a release's licensed program CNFIGSSP never offers stops
     FakeConsole c;
     ReleaseDefinition d = engineRelease();
     scriptPrograms(c, d);
-    d.programs.push_back({"Query", {"Query/36 ."}, {}, ""});
+    d.programs.push_back({"Query", {"Query/36 ."}, {}, "", ""});
     const std::map<std::string, std::string> volumes = {{"01", "/m/01.img"}};
     const InstallFailure f = InstallEngine(d, c, volumes).run();
     REQUIRE(f.failed);

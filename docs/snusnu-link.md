@@ -223,11 +223,14 @@ SVC 44 comes in two forms, chosen by the machine model:
   parameter lists (`PL`) and request blocks with an operation at `+38`, and
   the line model plays the 2609 port and its SDLC firmware.
 - **The MLCA form** (`5360`, `5360-s3`, `5362`: the 8-inch releases `r3`,
-  `r4`, `r5` and `r5.1` in `autoinstall`): SSP's own line modules (`#SDIT`,
+  `r4` and `r5` in `autoinstall`, and the 8-inch R5 M1 by hand): SSP's own line modules (`#SDIT`,
   `#SDLC`, `#SDRI`) drive the multiline communications adapter.  Each
   request is an `IS` block carrying an adapter command (`80C0` enable, `8300`
   and `8700` receive, `82`-`86` transmit, `88`/`8F` autoresponse, `8080`
   disable) and the line in byte `+18`; SSP builds every SDLC frame itself.
+  SSP 5.1 for the 5363 and 5364 (`r5.1` in `autoinstall`) issues the same
+  requests (its line modules differ only in the SVC opcode); SIM/36 does
+  not give those models the line yet.
 
 On R3, R5 and R5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
 `line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held`,
@@ -265,8 +268,12 @@ station behind it does:
 
 ### Installing communications on an 8-inch release
 
-`autoinstall` installs the base SSP only.  The communications features are
-on separate program-product diskettes in the same bitsavers sets:
+`autoinstall r5` and `autoinstall r5.1` install the communications
+features (`r5.1` from the 5.25-inch 5.1 set, feature 6047); `r5.1` also writes the line member `APPCLINE` and the APPC
+subsystem `APPCSUBS` for snusnu ("Communications for snusnu" in
+[autoinstall.md](autoinstall.md) has the steps after the installation).  By
+hand, the features are on separate program-product diskettes in the same
+bitsavers sets:
 
 | Release | Base and extended communications (5727-SS1/FEAT-6001) | Online problem determination (5727-SS1 volume holding `PD3.COMM`) |
 | --- | --- | --- |
