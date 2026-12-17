@@ -186,7 +186,15 @@ def round_trip(floppy, volid, do_format):
         w2.type_at(22, 3, "LISTFILE EDITPROF")
         w2.press("Enter")
         idle(30)
-        w2.settle(0.5, 5)
+        # "wait idle" can return while LISTFILE is still putting its display
+        # ("LISTFILE procedure is running" on W2), most often on a loaded
+        # host: wait for the listing or a message instead of a fixed settle.
+        deadline = time.time() + 60
+        while True:
+            w2.settle(0.5, 5)
+            shown = w2.screen.text()
+            if "Filename - EDITPROF" in shown or "SYS-" in shown or time.time() > deadline:
+                break
         check("the restored file is on disk", "Filename - EDITPROF" in w2.screen.text(), w2.screen.text())
         text = "".join(transcript)
         check("no processor check", "CHECK [" not in text, "".join(transcript[-40:]))
