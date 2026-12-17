@@ -394,6 +394,14 @@ bool As36ControlStorageProcessor::resumeSupervisorCall(int tb, int rb, const std
     trace_.csp("{}: nudspchtb - task block {:04X} resumes by RE-ISSUING SVC {:02X}; rb+24 {:04X} -> {:04X} ({} bytes)",
                call, tb, r, iar, (iar - length) & 0xFFFF, length);
 
+    // nusvc's own entry adds the same table length back (c18e36cc..c18e36d8),
+    // so the re-driven call sees, and leaves behind, the address past the
+    // instruction exactly as the original call did.  Without this the task
+    // resumed at the SVC and issued it a second time: a Test and Set whose
+    // re-issue had just taken the lock then found its own bit on and waited
+    // on itself for ever.
+    m_.writeHalf(rb + RequestBlock::kOffIar, iar);
+
     dispatchDepth_++;
     bool ok = service(again);
     dispatchDepth_--;

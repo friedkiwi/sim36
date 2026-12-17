@@ -2183,6 +2183,74 @@ TEST_CASE("a task dispatched back into a displaced system transient resumes in i
     CHECK(ProgramBlock::pagesReady(state, pbA) == ProgramBlock::pageCount(state, pbA));
 }
 
+TEST_CASE("a Test and Set waiter that is posted re-issues its call once and resumes past it holding the bit")
+{
+    // nudspchtb backs rb+24 up over the call and nusvc adds the length back
+    // on entry, so the re-driven call leaves the task after its SVC.  A task
+    // that resumed AT the SVC issued it a second time and, having just taken
+    // the bit, waited on itself for ever (SSP's #WDDG lock at 08B2).
+    constexpr int taskA = 0x3000, rbA = 0x3100;   // waits for the bit, priority C4
+    constexpr int taskB = 0x3400, rbB = 0x3500;   // holds it, priority 85
+    constexpr int lock = 0x2000;
+    const int readyHeader = GuestLowStorage::queueHeader(40);
+    const int priorityHeader = GuestLowStorage::queueHeader(39);
+
+    CspEmptyVolume volume;
+    configuration::EmulatorConfig config;
+    machine::MachineState state(128 * 1024);
+    monitor::Tracer trace;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
+    devices::DeviceSet devices(state, disk, trace);
+    As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+
+    std::vector<uint8_t> memory(static_cast<std::size_t>(state.backingBytes()), 0);
+    std::string failure;
+    REQUIRE(csp.restoreCheckpointMemory(memory, taskA, rbA, failure));
+    auto taskBlock = [&](int tb, int rb, uint8_t priority) {
+        state.writeHalf(tb, GuestLowStorage::kEyeTaskBlock);
+        state.writeByte(tb + TaskBlock::kOffPriority, priority);
+        state.writeAddr24(tb + TaskBlock::kOffRequestBlock, rb);
+        state.writeHalf(rb, GuestLowStorage::kEyeRequestBlock);
+        state.writeByte(rb + RequestBlock::kOffLengthUnits, 8);
+    };
+    taskBlock(taskA, rbA, 0xC4);
+    taskBlock(taskB, rbB, 0x85);
+    state.writeHalf(rbB + RequestBlock::kOffIar, 0x1200);
+    // Both tasks are on the priority queue; A runs, B is ready behind it.
+    state.writeAddr24(priorityHeader, taskA);
+    state.writeAddr24(taskA + TaskBlock::kOffQueue39Link, taskB);
+    state.writeAddr24(readyHeader, taskA);
+    state.writeAddr24(taskA + TaskBlock::kOffQueue40Link, taskB);
+    state.msp.setPmr(static_cast<uint8_t>(state.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
+    state.writeByte(lock, 0x02);   // B holds the bit
+
+    // A's four-byte SVC 23 at 1050 asks to wait while the bit is on.
+    state.msp.iar = 0x1054;
+    state.msp.pactXr1 = 0x00;
+    state.msp.xr1 = lock;
+    SvcRequest testAndSet;
+    testAndSet.r = 0x23;
+    testAndSet.q = 0x01;
+    testAndSet.inline1 = 0x02;
+    REQUIRE(csp.svc(testAndSet));
+    REQUIRE(csp.currentTaskBlock() == taskB);
+    CHECK((state.readByte(taskA + TaskBlock::kOffState) & 0x80) != 0);
+
+    // B releases the bit and posts the test-and-set failure condition.
+    state.writeByte(lock, 0x00);
+    SvcRequest post;
+    post.r = 0x01;
+    post.inline1 = 0x20;
+    post.inline2 = 0x00;
+    REQUIRE(csp.svc(post));
+
+    REQUIRE(csp.currentTaskBlock() == taskA);
+    CHECK(state.readByte(lock) == 0x02);
+    CHECK(state.msp.iar == 0x1054);
+    CHECK(state.readHalf(rbA + RequestBlock::kOffIar) == 0x1054);
+    CHECK((state.readByte(taskA + TaskBlock::kOffState) & 0x80) == 0);
+}
+
 TEST_CASE("SVC 3F, SSP R2's spool-writer call, returns to the caller with nothing changed")
 {
     // The R-byte table: 3F alone in the 37-3F gap is accepted; it has no
