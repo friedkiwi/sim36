@@ -516,6 +516,17 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         }
     }
 
+    // D1 does not read a record that carries a deleted-data address mark
+    // (SA21-9243-4 8-8).  On the label cylinder the Advanced/36's driver
+    // ends such a read with completion 44, end of track (NuRdERP::read,
+    // ffffffffc1716dd4).
+    if (!writing && command == DisketteIoBlock::kCommandReadData && c == 0) {
+        const int stop = firstDeletedLabelRecord(h, r, records);
+        if (stop >= 0)
+            return readToDeletedLabel(iob, bufferField, h, r, m_.readByte(iob + DisketteIoBlock::kOffRecordLength),
+                                      records, stop, declared);
+    }
+
     int length = records * declared;
     // The SVC 45 leg may name one of the assist's own buffers instead.
     const bool hostBuffer = host_ != nullptr && host_->data != nullptr;
@@ -602,10 +613,6 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         else
             trace_.diskIo("  read {} record(s) of {} B to guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared,
                           addr, c, h, r, cc, hh, rr);
-        if (command == DisketteIoBlock::kCommandReadData)
-            trace_.diskIo("  note: command D1 bypasses DELETED control records and D2 does not (SA21-9243-4 8-8). A flat "
-                          "sector image has no address-mark distinction, so the two read identically here - the "
-                          "difference is recorded rather than modelled");
     }
 
     // Sequential-sector transfers write their completion fields back.
@@ -626,6 +633,96 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         writeBackChrnx(iob, c, h, r, m_.readByte(iob + DisketteIoBlock::kOffRecordLength), records);
     }
     post(iob, 0);
+    return true;
+}
+
+// Whether label-cylinder record (0, h, r) carries a deleted-data address
+// mark.  A flat image has no address marks, so the mark is read from the
+// record: on 8-inch media it is the EBCDIC 'D' (C4) the record starts with.
+// That is the deleted label's own marker, the one SSP tests for, and on
+// 8-inch media the two agree on every label-cylinder record of the 377
+// ImageDisk captures in the release corpus: 13532 records carry the mark and
+// every one starts with 'D', and no record without the mark does.  SSP
+// writes the deleted labels itself with D6, which writes control records,
+// and they start with 'D' too.  The 5 1/4-inch captures record their 'D'
+// labels without the mark, so on 5 1/4-inch media no record is marked.
+bool VirtualDiskette::deletedLabelRecord(int h, int r)
+{
+    if (!medium_->geometry().isEightInch()) return false;
+    std::vector<uint8_t> rec;
+    return medium_->readRecord(0, h, r, rec) && !rec.empty() && rec[0] == kDeletedLabelMarker;
+}
+
+// The position, within a D1 request of `records` records from label
+// record (0, h, r), of the first one that carries a deleted-data mark; -1
+// when none does.
+int VirtualDiskette::firstDeletedLabelRecord(int h, int r, int records)
+{
+    int cc = 0, hh = h, rr = r;
+    for (int i = 0; i < records; ++i) {
+        if (cc != 0) break;
+        if (deletedLabelRecord(hh, rr)) return i;
+        if (i + 1 < records && !medium_->next(cc, hh, rr)) break;
+    }
+    return -1;
+}
+
+// A D1 read on the label cylinder that reaches a record with a deleted-data
+// mark.  The records before it are transferred.  The Advanced/36's driver
+// gets the drive's 00/43 status for the rest and, on the label cylinder
+// (r28+0x100 = 16, set at ffffffffc17158e4 for C = 0), completes the request
+// 44, end of track (NuRdERP::read, ffffffffc1716dd4..6e30): the completion
+// address becomes the first record after the request's track (linear index
+// 26 after head 0, 52 after head 1) and the residual byte is X less the
+// records from the request's first record to that point.  Deleted labels run
+// from the first one to the end of the track (D6 writes them that way), so
+// SA21-9243-4 8-8's "bypassed" and this end of track are the same answer.
+// SSP reads its labels one record at a time and takes 44 as the end of a
+// label track (#CSVJ +04C4).
+bool VirtualDiskette::readToDeletedLabel(int iob, int bufferField, int h, int r, int n, int records, int stop,
+                                         int declared)
+{
+    std::vector<uint8_t> buffer(static_cast<std::size_t>(stop) * static_cast<std::size_t>(declared));
+    int cc = 0, hh = h, rr = r;
+    for (int i = 0; i < stop; ++i) {
+        std::vector<uint8_t> rec;
+        if (!medium_->readRecord(cc, hh, rr, rec)) {
+            trace_.diskIo("  read of C/H/R {}/{}/{} failed on the host: the image is shorter than its geometry declares",
+                          cc, hh, rr);
+            post(iob, DisketteIoBlock::kPermanentError);
+            return false;
+        }
+        std::memcpy(buffer.data() + static_cast<std::ptrdiff_t>(i) * declared, rec.data(),
+                    static_cast<std::size_t>(declared));
+        medium_->next(cc, hh, rr);
+    }
+    if (stop > 0) {
+        if (host_ != nullptr && host_->data != nullptr) {
+            if (static_cast<int>(buffer.size()) > host_->capacity) {
+                post(iob, DisketteIoBlock::kPermanentError);
+                return true;
+            }
+            std::memcpy(host_->data, buffer.data(), buffer.size());
+        } else if (!m_.writeDeviceBuffer(bufferField, buffer.data(), static_cast<int>(buffer.size()))) {
+            post(iob, DisketteIoBlock::kPermanentError);
+            return false;
+        }
+        lastRead_ = buffer;
+        hasLastRead_ = true;
+        recordsRead_ += stop;
+    }
+    readsIssued_++;
+
+    const int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
+    const int first = DisketteIoBlock::chrnxIndex(0, h, r, n, sides);
+    const int end = h == 0 ? DisketteIoBlock::kLabelTrackRecords : 2 * DisketteIoBlock::kLabelTrackRecords;
+    const int x = records - 1;
+    trace_.diskIo("  C/H/R {}/{}/{} starts with 'D' and carries a deleted-data mark: D1 does not read it "
+                  "(SA21-9243-4 8-8). {} record(s) read before it; on the label cylinder the request ends 44, end of "
+                  "track (NuRdERP::read ffffffffc1716dd4)",
+                  cc, hh, rr, stop);
+    writeBackChrnx(iob, 0, h, r, n, end - first, x - (end - first));
+    post(iob, DisketteIoBlock::kEndOfTrack);
     return true;
 }
 

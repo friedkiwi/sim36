@@ -262,6 +262,11 @@ private:
     void keepStamp(int bufferField);
     bool checkStamp(int iob);
     bool pastLastIndex(int iob, int c, int h, int r, int n, int records);
+    // The first byte of a deleted label, EBCDIC 'D'.
+    static constexpr uint8_t kDeletedLabelMarker = 0xC4;
+    bool deletedLabelRecord(int h, int r);
+    int firstDeletedLabelRecord(int h, int r, int records);
+    bool readToDeletedLabel(int iob, int bufferField, int h, int r, int n, int records, int stop, int declared);
     void writeBackChrnx(int iob, int c, int h, int r, int n, int records, int residual = 0xFF);
     bool select(int iob);
     bool ejectCommand(int iob);
