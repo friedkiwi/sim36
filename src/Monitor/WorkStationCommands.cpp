@@ -532,6 +532,11 @@ static std::string typedText(const host::ConsoleField& f, const std::string& tex
     return "'" + text + "'";
 }
 
+std::string MonitorCli::consolePutText(const std::vector<std::string>& a)
+{
+    return joinFrom(a, 4);
+}
+
 void MonitorCli::consoleCommand(const std::vector<std::string>& a)
 {
     host::WorkstationBackend* backend = findConsoleBackend();
@@ -551,9 +556,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
     } else if (sub == "put") {
         if (a.size() < 5) { fmt::print("usage: console put <row> <col> <text>\n"); return; }
         const int row = decimal(a[2]), col = decimal(a[3]);
-        std::string text = joinFrom(a, 4);
-        while (!text.empty() && (text.front() == '\'' || text.front() == '"')) text.erase(text.begin());
-        while (!text.empty() && (text.back() == '\'' || text.back() == '"')) text.pop_back();
+        const std::string text = consolePutText(a);
         // The value is held on the FIELD, not in one monitor-wide string:
         // the attended-IPL console sign-on wants User ID, Date and Time in
         // the same transmitted record.

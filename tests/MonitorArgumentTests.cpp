@@ -13,6 +13,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Machine/Machine.h"
 #include "Machine/MspRegisters.h"
+#include "Monitor/CommandLine.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
@@ -195,4 +196,24 @@ TEST_CASE("psr: loads keep exactly one of the high, low and equal bits")
     CHECK(s.machine->state.msp.psr() == 0x01);
     s.run({"set", "psr", "22"});
     CHECK(s.machine->state.msp.psr() == 0x22);
+}
+
+TEST_CASE("console put types the text the monitor's lexer leaves, quotes inside it included")
+{
+    using sim36::monitor::CommandLine;
+    auto typed = [](const std::string& line) { return MonitorCli::consolePutText(CommandLine::tokenize(line)); };
+    // One outer pair of quotes goes; the closing quote of a BASIC string
+    // literal stays.
+    CHECK(typed(R"(console put 23 2 '0080 PRINT "X"')") == R"(0080 PRINT "X")");
+    CHECK(typed(R"(console put 23 2 "PRINT 'X'")") == "PRINT 'X'");
+    CHECK(typed(R"(console put 23 2 '"QUOTED"')") == R"("QUOTED")");
+    // A quote at either end needs no outer pair when escaped.
+    CHECK(typed(R"(console put 23 2 \"X\")") == R"("X")");
+    CHECK(typed(R"(console put 23 2 "say \"hi\"")") == R"(say "hi")");
+    // Unquoted words are joined by one blank; quoting keeps the spacing and
+    // a `;`, which otherwise starts a comment.
+    CHECK(typed("console put 22 3 ENABLE  APPCSUBS,#CNFGLIB,1") == "ENABLE APPCSUBS,#CNFGLIB,1");
+    CHECK(typed("console put 22 3 'A  B;'") == "A  B;");
+    CHECK(typed("console put 22 3 A B; comment") == "A B");
+    CHECK(typed("console put 6 56 'QSECOFR'") == "QSECOFR");
 }

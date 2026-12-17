@@ -365,6 +365,19 @@ wait idle 120
 console
 ```
 
+`console put ROW COL TEXT` types TEXT into the input field covering ROW,COL.
+TEXT is quoted as every monitor argument is: unquoted words are joined by
+one blank, and `;` starts a comment.  One outer pair of quotes is removed
+and everything inside it is typed as it is, quotes included.  Single quotes
+are literal; inside double quotes `\"` is a quote.  Outside quotes, `\'`
+and `\"` type the quote itself:
+
+```
+console put 23 2 '0080 PRINT "X"'      ; types 0080 PRINT "X"
+console put 23 2 "PRINT 'A;B'"         ; types PRINT 'A;B'
+console put 23 2 \"QUOTED\"            ; types "QUOTED"
+```
+
 `ipl pause` resets and performs the control storage IPL but returns before
 the first guest instruction; it is the deterministic entry for `step N`, and
 `start` continues normally from there.  `step`, `boot` and `reset` are
