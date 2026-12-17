@@ -518,6 +518,25 @@ TEST_CASE("snusnu: a relayed XID3's link fields are rewritten for the SDLC line"
     }
 }
 
+TEST_CASE("snusnu: a CP configured by name alone joins the assigned NETID")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("SNUSNU.PING", "sim36");
+    CHECK(p.localCp().empty());   // the NETID is not known before the welcome
+    p.onConnected(now);
+    p.onMessage(welcome(), now);
+    const std::vector<wire::WsEnvelope> sent = out(p);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].publish_routes().routes_size() >= 1);
+    CHECK(sent[0].publish_routes().routes(0).control_point().netid() == "QAALICE");
+    CHECK(sent[0].publish_routes().routes(0).control_point().name() == "SIM36");
+    CHECK(p.localCp().qualified() == "QAALICE.SIM36");
+
+    // An invalid name is ignored, as an invalid NETID.NAME is.
+    SnusnuProtocol q = makeProtocol("SNUSNU.PING", "TOOLONGNAME");
+    CHECK(q.localCp().empty());
+}
+
 TEST_CASE("snusnu: the guest's XID3 names the published CP")
 {
     const Clock::time_point now = Clock::now();
@@ -1385,7 +1404,11 @@ TEST_CASE("snusnu: set line<n> configures a line and save config keeps the crede
     session.execute(std::string("set line1 snusnu-token ") + kToken);
     session.execute("set line1 snusnu-cp qaalice.s36");
     session.execute("set line1 snusnu-partner SNUSNU.PING");
-    CHECK_THROWS(session.execute("set line1 snusnu-cp S36"));
+    CHECK_THROWS(session.execute("set line1 snusnu-cp S36.TOOLONGNAME"));
+    CHECK_THROWS(session.execute("set line1 snusnu-partner PING"));
+    session.execute("set line1 snusnu-cp sim36");   // a CP name alone joins the assigned NETID
+    CHECK(session.definition().findCommLine(1)->snusnuLocalCp == "SIM36");
+    session.execute("set line1 snusnu-cp qaalice.s36");
     CHECK_THROWS(session.execute("set line1 snusnu-ca-file " + (dir / "missing.pem").string()));
     session.execute("set line2 snusnu ws://127.0.0.1:18081/router/v1/ws");
     session.execute("set line2 snusnu-token env:SNUSNU_TOKEN");

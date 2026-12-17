@@ -219,9 +219,19 @@ struct SnusnuProtocol::Impl {
 
 SnusnuProtocol::SnusnuProtocol(SnusnuOptions options) : options_(std::move(options)), impl_(std::make_unique<Impl>())
 {
-    if (!options_.localCp.empty() && !SnaName::parse(options_.localCp, configuredCp_))
-        log("configured local CP '" + options_.localCp + "' is not NETID.NAME; ignored");
-    localCp_ = configuredCp_;
+    // NETID.NAME, or a NAME alone: the CP then takes the NETID the
+    // concentrator assigns to the token, at the welcome.
+    if (!options_.localCp.empty() && !SnaName::parse(options_.localCp, configuredCp_)) {
+        std::string upper;
+        for (char c : options_.localCp) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        if (SnaName::validPart(upper)) configuredCp_.name = upper;
+        else log("configured local CP '" + options_.localCp + "' is not NETID.NAME or NAME; ignored");
+    }
+    if (configuredCp_.netid.empty() && !configuredCp_.name.empty()) {
+        localCp_ = {};   // not known until the welcome names the NETID
+    } else {
+        localCp_ = configuredCp_;
+    }
 }
 
 SnusnuProtocol::~SnusnuProtocol() = default;
@@ -346,6 +356,11 @@ void SnusnuProtocol::onMessage(const std::string& bytes, Clock::time_point now)
             : std::min<std::size_t>(kMaxInformationBytes, w.max_information_bytes());
         revision_ = 0;
         warnedNetid_ = false;
+        if (configuredCp_.netid.empty() && !configuredCp_.name.empty()) {
+            // A CP configured as NAME alone joins the assigned NETID.
+            configuredCp_.netid = netid_;
+            if (learnedCp_.empty()) localCp_ = configuredCp_;
+        }
         log(fmt::format("welcome: router {} \"{}\" NETID {} epoch {} limits message={} circuits={} "
                         "information={} window={}",
                         uuidText(routerId_), displayName_, netid_, shortId(epoch_), maxMessage_,

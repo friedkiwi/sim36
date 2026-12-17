@@ -755,7 +755,7 @@ void SimulatorSession::setLine(const Args& a)
     const std::string usage =
         "set line<n> sdlc|none | set line<n> snusnu on|<url>|off | "
         "set line<n> snusnu-token env:NAME|file:PATH|none | "
-        "set line<n> snusnu-ca-file <path>|default | set line<n> snusnu-cp NETID.CP|none | "
+        "set line<n> snusnu-ca-file <path>|default | set line<n> snusnu-cp NETID.CP|CP|none | "
         "set line<n> snusnu-partner NETID.NAME|none   (n = 1..8)";
     const int number = CommandRegistry::commLineNumber(a[1]);
     need(a, 3, usage);
@@ -846,9 +846,16 @@ void SimulatorSession::setLine(const Args& a)
             field.clear();
         } else {
             host::SnaName name;
-            if (!host::SnaName::parse(value, name))
-                throw MonitorError(id + ": " + key + " needs NETID.NAME, each part 1-8 characters A-Z 0-9 @ # $");
-            field = name.qualified();
+            std::string upper;
+            for (char c : value) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+            if (host::SnaName::parse(value, name))
+                field = name.qualified();
+            else if (key == "snusnu-cp" && host::SnaName::validPart(upper))
+                field = upper;   // joins the NETID the concentrator assigns to the token
+            else
+                throw MonitorError(id + ": " + key +
+                                   (key == "snusnu-cp" ? " needs NETID.NAME or NAME" : " needs NETID.NAME") +
+                                   ", each part 1-8 characters A-Z 0-9 @ # $");
         }
     } else {
         throw MonitorError(usage);
