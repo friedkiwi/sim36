@@ -124,8 +124,9 @@ concentrator services) calling the System/36's CP or LU name.
 ## Lines with nothing connected
 
 A line without a snusnu attachment behaves as a 2609 port cabled to a modem
-with no station at the other end.  The rules come from the Advanced/36's
-own line tasks:
+with no station at the other end.  On the `advanced36` model the rules come
+from the Advanced/36's own line tasks (the 5360 and 5362 adapter's are in
+the next section):
 
 | Request | Secondary line (`+7` = 02) | Primary line (`+7` = 03) |
 | --- | --- | --- |
@@ -150,13 +151,48 @@ gets 21 after the 24 seconds.
 
 ## Which releases can use a line
 
-The line model answers SVC 44 the way the Advanced/36 does, so a line works
-on the releases that were built for it: SSP 7.5 on the `advanced36` model.
-The 8-inch releases (`r3`, `r4`, `r5`, `r5.1` in `autoinstall`) were built
-for the 5360 and 5362, whose communications adapter (the MLCA) takes a
-different SVC 44 request.  On R5 and R5.1 the communications features
-install and configure, but no line opens yet.  R4 needs a diskette that is
-damaged on bitsavers (below); R3 has not been tried.
+SVC 44 comes in two forms, chosen by the machine model:
+
+- **The Advanced/36 form** (`advanced36`, SSP 7.5): SSP hands the IOP
+  parameter lists (`PL`) and request blocks with an operation at `+38`, and
+  the line model plays the 2609 port and its SDLC firmware.
+- **The MLCA form** (`5360`, `5360-s3`, `5362`: the 8-inch releases `r3`,
+  `r4`, `r5` and `r5.1` in `autoinstall`): SSP's own line modules (`#SDIT`,
+  `#SDLC`, `#SDRI`) drive the multiline communications adapter.  Each
+  request is an `IS` block carrying an adapter command (`80C0` enable, `8300`
+  and `8700` receive, `82`-`86` transmit, `88`/`8F` autoresponse, `8080`
+  disable) and the line in byte `+18`; SSP builds every SDLC frame itself.
+
+On R5 and R5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
+`line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held`,
+`STATUS SUBSYS` shows the subsystem `Enabled`, and `DISABLE` turns the line
+off.  Only SDLC is modelled; a BSC, X.21, X.25 or autocall line's enable
+ends with a controller check (completion 44).  Over a snusnu link the line
+model plays the primary station for the System/36's secondary: the
+partner's XID reaches `#SDLC` as an XID command, the guest's answer goes to
+the partner, the partner's link ready arrives as SNRM, and once the guest
+answers UA its I-frames and the partner's PIUs pass both ways.  A primary
+(`+7` = 03) over a link is not modelled yet; with nothing connected it sends
+into the void and sees idle detect after 3 seconds.
+R4 needs a diskette that is damaged on bitsavers (below).  On R3 the
+communications install does not finish yet: after the OLPD volume,
+CNFIGSSP's apply asks for `COMMBASE` and answers SYS-1493 ("Volume ID PPOLPD
+is not equal to PACK param") with `S36_047` (volume `PPCOMM`) in the drive.
+
+With nothing connected the adapter answers as a nonswitched modem with no
+station behind it does:
+
+| Command | Answer |
+| --- | --- |
+| `80C0` enable, `80D0` reenable | completion 40: DTR and DSR are on |
+| `8080` disable | completion 40; queued receives and the autoresponse are dropped without a post (SSP reclaims them) |
+| `8300`/`8700` receive (secondary) | held: a nonswitched receive has no inactivity timer |
+| `82`, `84`, `85` transmit (secondary) | held: no primary polls the station |
+| `82`/`86` transmit (primary) | completion 40; 3 s later the next receive is posted 41 with status 01 (idle) |
+| `88`/`89` start autoresponse or autopoll | held |
+| `8F` stop | completion 40, then the start it stops |
+| `8E` DSR wait | completion 40 |
+| a line the machine lacks, a line not enabled, another protocol | completion 44 (controller check) |
 
 ### Installing communications on an 8-inch release
 
@@ -189,14 +225,11 @@ for the same flow on 5.1).  Attach each diskette writable
    volumes 1 and 2.  Answer N to the printout and PTF questions; at
    "System configuration complete" the machine stops.  IPL it from disk.
 
-After that, CNFIGICF defines an SNA/SDLC line member and an APPC subsystem
-member, and `STATUS COMM` shows line 1.  `ENABLE` of the subsystem returns
-and `STATUS SUBSYS` lists it as `Enabled`, but the line is never opened:
-`comm` shows `line1: not open, not enabled`.  On these releases SSP's line
-task (`#SDIT`) sends the adapter command itself, an `IS` block with an
-MLCA command in bytes 10-11 (`80C0`, enable) and no Advanced/36 operation,
-and then waits for an answer the line model does not give.  `trace comm`
-shows it as a read block "returned" on a line that "did not build it".
+After that, CNFIGICF defines an SNA/SDLC line member (nonswitched,
+station address 01) and an APPC subsystem member, and `STATUS COMM` shows
+line 1.  `ENABLE` opens the line as above; `trace comm` shows each adapter
+command and its completion.  The `mlca_enable` gate checks this on such a
+volume (`SIM36_MLCA_VOLUME`).
 
 ## Messages and tracing
 

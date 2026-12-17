@@ -79,6 +79,12 @@ public:
     static std::string storageSizesText(const std::string& model);
     static uint8_t systemCustomize1(const std::string& model);
     static std::string noteFor(const std::string& model);
+    // Whether the model's communications lines are on a multiline
+    // communications adapter (MLCA) that SSP drives with adapter commands:
+    // the 5360 (every stage) and the 5362.  The 5363 and 5364 attach theirs
+    // through an adapter of another kind, and the Advanced/36 through a
+    // communications IOP under SLIC.  False for an unknown name.
+    static bool hasMlca(const std::string& model);
     // The first model, in table order, that presents this system identity;
     // null for a byte no model presents (8A, 00).
     static const MachineModel* forSystemIdentity(uint8_t identity);

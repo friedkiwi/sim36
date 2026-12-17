@@ -134,12 +134,45 @@ public:
     // Read block classes (IOB+39 on a read block, c183e648).
     enum ReadClass : uint8_t { kData = 1, kXidBuffer = 2, kNoBuffer = 3, kTestBuffer = 4 };
 
+    // The MLCA's IOB (5360/5362; CommLinesMlca.cpp cites each field).
+    static constexpr int kOffMlcaProtocol = 0x07;
+    static constexpr int kOffMlcaCommand = 0x0A;
+    static constexpr int kOffMlcaModifier = 0x0B;
+    static constexpr int kOffMlcaStation = 0x0C;
+    static constexpr int kOffMlcaBuffer = 0x0D;     // 3 bytes
+    static constexpr int kOffMlcaLength = 0x10;     // 2 bytes
+    static constexpr int kOffMlcaStatus0 = 0x12;
+    static constexpr int kOffMlcaStatus1 = 0x13;
+    static constexpr int kOffMlcaReceived = 0x14;   // 2 bytes
+    static constexpr int kOffMlcaLineCode = 0x18;   // 16 for line 1
+    static constexpr int kOffMlcaResidual = 0x1E;   // 2 bytes
+    static constexpr int kOffMlcaPrefixLength = 0x3F;   // a transmit's bytes at +40, sent before the buffer
+    static constexpr int kOffMlcaPrefix = 0x40;         // a transmit's control byte
+    static constexpr int kMlcaLineCodeBase = 0x15;
+    // Status byte 0 (SY31-9017 30-523).
+    enum MlcaStatus : uint8_t {
+        kMlcaTimeout = 0x80, kMlcaFrameCheck = 0x40, kMlcaAdapterCheck = 0x20, kMlcaOverrun = 0x10,
+        kMlcaInvalidFrame = 0x08, kMlcaAbortiveDisconnect = 0x04, kMlcaNotDataSetReady = 0x02, kMlcaIdle = 0x01,
+    };
+    // Completion codes, the low bits of IOB+06 under 40 ($MLIN 0288-029C).
+    static constexpr int kMlcaError = 1;
+    static constexpr int kMlcaControllerCheck = 4;
+    // The primary's idle detect timer (SA21-9243-4 12-46: 3 s +- 30 %).
+    static constexpr long long kMlcaIdleDetectNs = 3000LL * 1000 * 1000;
+
     // What deviceSvc does with the request's ACE.
     enum class Outcome {
         Completed,       // the ECM is posted; post the ACE now
         Retained,        // completes later through CommLineHost::completeRetained
         NoCompletion,    // nusvc frees the ACE: operation 01, which never completes
     };
+
+    // Which SVC 44 a machine's lines answer.  The Advanced/36 hands its
+    // lines to a communications IOP through SLIC (the PL/IS operation form
+    // above); the 5360 and 5362 have the multiline communications adapter
+    // (MLCA), driven by SSP's own line modules (#SDIT, #SDLC, #SDRI) with
+    // adapter commands in IOB+0A/+0B.  See CommLinesMlca.cpp.
+    enum class Adapter : uint8_t { Iop, Mlca };
 
     CommLines(machine::MachineState& m, monitor::Tracer& trace);
     ~CommLines();
@@ -148,6 +181,8 @@ public:
 
     // The machine's lines (S/36 line numbers), each with nothing connected.
     void configure(const std::vector<int>& lines);
+    void setAdapter(Adapter adapter) { adapter_ = adapter; }
+    Adapter adapter() const { return adapter_; }
     // Carry `line` over a backend.  The doorbell is rung (from any thread)
     // when the backend has queued something.
     void attachBackend(int line, std::unique_ptr<CommLinkBackend> backend, std::function<void()> doorbell);
@@ -195,6 +230,18 @@ public:
     bool hasLine(int line) const;
 
 private:
+    // An MLCA request the adapter holds: the IOB, its command (IOB+0A) and
+    // its buffer, resolved when it was issued.
+    struct MlcaHeld {
+        int iob = 0;
+        uint8_t command = 0;
+        int buffer = 0;           // real address; 0 when the IOB has none
+        int length = 0;           // IOB+10..11
+        long long due = -1;       // complete at this time (8F), -1 when held
+    };
+    // The SDLC link state of the primary this model plays toward a
+    // secondary guest over a link.
+    enum class MlcaPeer : uint8_t { Idle, SnrmSent, Normal, DiscSent };
     struct ReadBlock {
         int iob = 0;
         int bufferBytes = 0;
@@ -240,6 +287,20 @@ private:
         bool partnerReady = false;   // the partner signalled its link ready
         bool writeBlocked = false;
         OperatorLog log;
+        // The MLCA form (CommLinesMlca.cpp).
+        uint8_t mlcaProtocol = 0;             // IOB+07 of the enable: 02 secondary, 03 primary
+        bool mlcaReceiving = false;           // queue processing started (8300, or a primary's transmit)
+        std::vector<MlcaHeld> mlcaQueue;      // requests the adapter holds, in arrival order
+        long long mlcaIdleDeadline = -1;      // primary: idle detect after a frame with P
+        // The remote station over a link (secondary guest): the frames
+        // the guest has yet to receive, and the SDLC counts of the primary
+        // this model plays.
+        std::deque<std::vector<uint8_t>> mlcaToGuest;
+        std::deque<std::vector<uint8_t>> mlcaEarlyPius;   // PIUs that came before the guest's UA
+        MlcaPeer mlcaPeer = MlcaPeer::Idle;
+        uint8_t mlcaVs = 0;                   // N(S) of the next I-frame to the guest
+        uint8_t mlcaVr = 0;                   // N(S) expected from the guest
+        uint8_t mlcaAcked = 0;                // the last N(R) the guest was given
     };
 
     Line* line(int number);
@@ -270,6 +331,25 @@ private:
     std::vector<uint8_t> outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix);
     void announce(Line& l, const std::string& state, const std::string& message);
 
+    // The MLCA form (CommLinesMlca.cpp).
+    Outcome mlcaRequest(int iob, const std::function<bool(int, int&)>& resolve);
+    Outcome mlcaComplete(int iob, int code, uint8_t status0, const std::string& why);
+    void mlcaPostLater(Line& l, int iob, int code, uint8_t status0, const std::string& why);
+    void mlcaReset(Line& l);
+    bool mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std::string& why);
+    void mlcaFromGuest(Line& l, const std::vector<uint8_t>& frame);
+    void mlcaToGuestFrame(Line& l, std::vector<uint8_t> frame, const char* what);
+    void mlcaPiuToGuest(Line& l, const std::vector<uint8_t>& piu);
+    bool mlcaDeliver(Line& l);
+    bool mlcaTakeEvent(Line& l, const CommLinkEvent& e);
+    bool mlcaService(Line& l);
+    bool mlcaRetryHeldTransmits(Line& l);
+    int mlcaFreeReceives(const Line& l) const;
+    std::string mlcaDescribe(const Line& l) const;
+    void mlcaCapture(std::vector<int>& v) const;
+    bool mlcaRestore(const std::vector<int>& v, std::size_t& at, std::string& failure);
+    static const char* mlcaCommandName(uint8_t command, uint8_t protocol);
+
     static std::string hex(const std::vector<uint8_t>& bytes);
     static const char* opName(uint8_t op);
     static const char* statusName(uint8_t status);
@@ -285,6 +365,7 @@ private:
     std::map<int, std::unique_ptr<Line>> lines_;
     // Rung by a backend's doorbell, from any thread.
     std::shared_ptr<std::atomic<bool>> rung_;
+    Adapter adapter_ = Adapter::Iop;
 };
 
 }  // namespace sim36::devices

@@ -186,6 +186,7 @@ CommLines::Outcome CommLines::request(int iob, uint8_t q, const std::string& sou
     // nusvc c18e4108: line type 6 completes at once with code 0.
     if (eye != kEyeLineOpen && m_.readByte(iob + kOffLineType) == 0x06)
         return complete(iob, -1, 0, "+7 = 06 completes at once (nusvc c18e4108)");
+    if (adapter_ == Adapter::Mlca && eye == kEyeRequest) return mlcaRequest(iob, resolve);
     if (eye == kEyeLineOpen) return lineOpen(iob, resolve);
     if (eye == kEyeRequest) return sdlcRequest(iob, resolve);
     if (eye == kEyeX25) return complete(iob, -1, 0, "X.25 block, completed (nusvc c18e4658)");
@@ -606,6 +607,8 @@ bool CommLines::isRetained(int iob) const
 {
     for (const auto& [number, l] : lines_) {
         if (l->carwLineOpen == iob) return true;
+        for (const MlcaHeld& h : l->mlcaQueue)
+            if (h.iob == iob) return true;
         for (const Pending& p : l->pending)
             if (p.iob == iob) return true;
     }
@@ -622,6 +625,15 @@ bool CommLines::cancel(int iob)
             return false;
         }
     }
+    for (auto& [number, l] : lines_)
+        for (const MlcaHeld& h : l->mlcaQueue)
+            if (h.iob == iob) {
+                l->mlcaQueue.erase(std::remove_if(l->mlcaQueue.begin(), l->mlcaQueue.end(),
+                                                  [iob](const MlcaHeld& x) { return x.iob == iob; }),
+                                   l->mlcaQueue.end());
+                trace_.comm("SVC 44 iob={:06X}: requester ended; the MLCA forgets the IOB", iob);
+                return true;
+            }
     for (auto& [number, l] : lines_)
         for (const Pending& p : l->pending)
             if (p.iob == iob) {
@@ -964,6 +976,20 @@ bool CommLines::service()
     bool posted = false;
     for (auto& [number, lp] : lines_) {
         Line& l = *lp;
+        if (adapter_ == Adapter::Mlca) {
+            if (l.backend) {
+                for (;;) {
+                    // Hold the partner's PIUs off while no receive IOB is
+                    // free for them.
+                    const bool room = mlcaFreeReceives(l) > static_cast<int>(l.mlcaToGuest.size());
+                    CommLinkEvent e;
+                    if (!l.backend->pollEvent(e, room)) break;
+                    if (!mlcaTakeEvent(l, e)) takeEvent(l, e, posted);
+                }
+            }
+            posted = mlcaService(l) || posted;
+            continue;
+        }
         if (l.backend) {
             for (;;) {
                 // Hold the partner's PIUs off while no data block is free
@@ -991,6 +1017,9 @@ bool CommLines::workPending() const
     const long long t = now();
     for (const auto& [number, l] : lines_) {
         if (l->carwReturned) return true;
+        if (l->mlcaIdleDeadline >= 0 && l->mlcaIdleDeadline <= t) return true;
+        for (const MlcaHeld& h : l->mlcaQueue)
+            if (h.due >= 0 && h.due <= t) return true;
         for (const Pending& p : l->pending)
             if (!p.waitsForever && p.deadline >= 0 && p.deadline <= t) return true;
     }
@@ -1000,9 +1029,13 @@ bool CommLines::workPending() const
 int CommLines::millisecondsUntilNextTimer() const
 {
     long long next = -1;
-    for (const auto& [number, l] : lines_)
+    for (const auto& [number, l] : lines_) {
         for (const Pending& p : l->pending)
             if (!p.waitsForever && p.deadline >= 0 && (next < 0 || p.deadline < next)) next = p.deadline;
+        if (l->mlcaIdleDeadline >= 0 && (next < 0 || l->mlcaIdleDeadline < next)) next = l->mlcaIdleDeadline;
+        for (const MlcaHeld& h : l->mlcaQueue)
+            if (h.due >= 0 && (next < 0 || h.due < next)) next = h.due;
+    }
     if (next < 0) return -1;
     const long long t = now();
     if (next <= t) return 0;
@@ -1020,11 +1053,15 @@ std::string CommLines::describe() const
                                                                        : "contacted";
         int held = 0;
         for (const ReadBlock& r : l->pool) held += r.held ? 1 : 0;
-        s += fmt::format("line{}: {}, {}, {} station {:02X} {}, owner task {:04X}, {} read block(s) ({} with the "
-                         "guest), {} request(s) pending, {} inbound queued\n",
-                         number, l->open ? "open" : "not open", l->enabled ? "enabled" : "not enabled",
-                         l->primary ? "primary" : "secondary", l->stationAddress, station, l->owner, l->pool.size(),
-                         held, l->pending.size(), l->inbound.size());
+        if (adapter_ == Adapter::Mlca) {
+            s += mlcaDescribe(*l);
+        } else {
+            s += fmt::format("line{}: {}, {}, {} station {:02X} {}, owner task {:04X}, {} read block(s) ({} with the "
+                             "guest), {} request(s) pending, {} inbound queued\n",
+                             number, l->open ? "open" : "not open", l->enabled ? "enabled" : "not enabled",
+                             l->primary ? "primary" : "secondary", l->stationAddress, station, l->owner,
+                             l->pool.size(), held, l->pending.size(), l->inbound.size());
+        }
         if (l->carwLineOpen != 0)
             s += fmt::format("  opening: #CARW {} (PL {:06X}, parameter block {:06X})\n",
                              l->carwReturned ? "returned" : "running", l->carwLineOpen, l->carwBlock);
@@ -1086,6 +1123,8 @@ std::vector<int> CommLines::capture() const
             for (uint8_t b : in.data) v.push_back(b);
         }
     }
+    // The MLCA form's state follows (snapshot version 38).
+    mlcaCapture(v);
     return v;
 }
 
@@ -1188,6 +1227,7 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
             stationLost(*l, "restored from a snapshot; calls are not resumed");
         }
     }
+    if (at < v.size() && !mlcaRestore(v, at, failure)) return false;
     if (at != v.size()) return false;
     failure.clear();
     return true;

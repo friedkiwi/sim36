@@ -2,6 +2,7 @@
 #include "Storage/TapeBackendFactory.h"
 #include "Storage/DisketteBackend.h"
 #include "Configuration/ConfigError.h"
+#include "Configuration/ModelTable.h"
 #include "Host/SnusnuLink.h"
 
 #include <algorithm>
@@ -123,6 +124,8 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         for (const auto& l : cfg.commLines) lineNumbers.push_back(l.line);
         devices::CommLines& comm = devices_->comm;
         comm.configure(lineNumbers);
+        comm.setAdapter(configuration::ModelTable::hasMlca(cfg.model) ? devices::CommLines::Adapter::Mlca
+                                                                       : devices::CommLines::Adapter::Iop);
         comm.setOperatorSink([this](const std::string& text) { trace.line("comm", "{}", text); });
         for (const auto& l : cfg.commLines) {
             if (!l.snusnu) continue;

@@ -1,0 +1,170 @@
+#!/bin/sh
+# ENABLE of an APPC subsystem on a 5360: the MLCA form of SVC 44.
+#
+# On the 8-inch releases SSP's line task #SDIT drives the multiline
+# communications adapter itself: it enables the line with an IS block whose
+# MLCA command is 80C0, then #SDIT and #SDLC queue receive IOBs (8300, then
+# 8700s) that wait for a primary.  With nothing connected the enable
+# completes (a nonswitched modem has DSR) and the receives are held;
+# STATUS SUBSYS shows APPCSUBS "Enabled", not communicating, and DISABLE
+# turns the line off again (8080).
+# With the snusnu QA concentrator running (SNUSNU_DIR names a snusnu checkout
+# and Go is installed), a second run attaches line 1 to it, and
+# sim36_snusnu_probe (SIM36_SNUSNU_PROBE) calls the System/36: the partner's
+# XID reaches #SDLC, its XID3 answer goes back over the link, and the
+# guest takes the SNRM the model sends when the partner's link is ready.
+# The probe is not an APPC partner the configuration names, so SSP then
+# ends the connection; the gate checks the link level only.
+#
+# SIM36_MLCA_VOLUME  an SSP R5 or R5.1 volume (5360) with base and extended
+#                    communications installed and, in #CNFGLIB, an APPC
+#                    subsystem member APPCSUBS on a nonswitched SDLC line
+#                    member (CNFIGICF; docs/snusnu-link.md says how);
+#                    unset -> the gate is skipped
+# SNUSNU_DIR         snusnu checkout for the QA concentrator (optional)
+# SNUSNU_QA_CONCENTRATOR  a QA concentrator already built from it, for a
+#                    sandbox where Go cannot run (optional)
+# SNUSNU_QA_PORT     its listen port (default 18083)
+#
+# The volume is attached as an overlay, so nothing reaches the image.  The
+# console is driven from the monitor; no 5250 listener is opened.
+set -e
+cd "$(dirname "$0")/.."
+if [ -z "${SIM36_MLCA_VOLUME:-}" ]; then
+  echo "SKIP: no 5360 communications volume (set SIM36_MLCA_VOLUME)"
+  exit 77
+fi
+SIM36_VOLUME=$SIM36_MLCA_VOLUME
+. test/gate-common.sh
+
+script() {   # script <extra monitor lines> <monitor lines after ENABLE>
+cat <<EOS
+set terminal multiplex off
+set machine model 5360
+set machine ipl-type attend
+attach disk0 $SIM36_VOLUME overlay
+$1
+ipl
+wait idle 120
+console put 6 56 QSECOFR
+console put 16 56 010196
+console put 18 56 120000
+console send Enter
+wait idle 120
+console send Enter
+wait idle 120
+trace comm
+console clear
+console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+console send Enter
+wait idle 120
+wait 5
+$2
+EOS
+}
+
+cat > "$TMP/run.sim" <<EOS
+$(script "" "trace off
+console clear
+console put 22 3 STATUS SUBSYS
+console send Enter
+wait idle 120
+console show
+comm
+trace comm
+console clear
+console put 22 3 DISABLE APPCSUBS
+console send Enter
+wait idle 120
+wait 5
+comm")
+quit
+EOS
+out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
+[ -n "$VERBOSE" ] && echo "$out"
+check "the machine is a 5360                 " "MLCA"
+check "#SDIT enables the line: 80C0          " 'MLCA 80C0 (control) line 1 (+18=16) protocol +07=02 station +0C=01'
+check "the enable completes 40               " 'MLCA complete: 40, status 0 00 - line 1 enabled as SDLC secondary station 01'
+check "the console says so                   " 'line1: SDLC line enabled by the system (MLCA, secondary station 01), nothing connected'
+check "#SDIT queues a receive initial        " 'MLCA 8300 (receive initial) line 1'
+check "#SDLC queues receive delayed IOBs     " 'MLCA 8700 (receive delayed) line 1'
+check "the receives wait                     " 'receive IOB queued on line 1 (9 receive(s) held)'
+check "STATUS SUBSYS lists APPCSUBS          " "console: PUT 5,1 'APPCSUBS'"
+check "the subsystem is enabled              " "console: PUT 5,36 'Enabled       '"
+check "and not communicating                 " "console: PUT 5,53 'N'"
+check "comm shows the line enabled           " 'line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held'
+check "DISABLE turns the line off: 8080      " 'MLCA 8080 (control) line 1'
+check "the held IOBs go without a post       " 'line 1 disabled: DTR off; 9 queued IOB(s) dropped without a post'
+check "comm shows the line off               " 'line1: MLCA, not open, not enabled'
+if echo "$out" | grep -qF "is not modelled"; then
+  echo "  no command is left unmodelled FAIL"; fail=$((fail + 1))
+else
+  echo "  no command is left unmodelled PASS"; pass=$((pass + 1))
+fi
+
+# The same ENABLE over the snusnu QA concentrator, and a call from the probe.
+snusnu=${SNUSNU_DIR:-$PWD/../snusnu}
+port=${SNUSNU_QA_PORT:-18083}
+probe=${SIM36_SNUSNU_PROBE:-}
+built=
+if [ -n "${SNUSNU_QA_CONCENTRATOR:-}" ] && [ -x "$SNUSNU_QA_CONCENTRATOR" ]; then
+  cp "$SNUSNU_QA_CONCENTRATOR" "$TMP/qa" && built=1
+elif command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ] &&
+     (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
+  built=1
+fi
+if [ -n "$built" ] && [ -n "$probe" ] && [ -x "$probe" ]; then
+  (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
+      >"$TMP/qa.log" 2>&1 &
+  qa=$!
+  trap 'kill $qa 2>/dev/null; wait $qa 2>/dev/null; rm -rf "$TMP"' EXIT
+  for _ in $(seq 1 100); do
+    grep -q "QA database" "$TMP/qa.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  umask 077
+  # The published QA fixture tokens, passed through files.
+  printf '%s\n' "qa-bob-router-token-1234567890" >"$TMP/bob.token"
+  printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"
+  # The machine waits for the probe's call: the monitor's wait ends when the
+  # probe's file appears.
+  cat > "$TMP/run.sim" <<EOS
+$(script "set line1 snusnu ws://127.0.0.1:$port/router/v1/ws
+set line1 snusnu-token file:$TMP/bob.token
+set line1 snusnu-cp QABOB.S36" "comm
+wait 60
+trace off
+comm")
+quit
+EOS
+  "$SIM36" -c "$TMP/run.sim" >"$TMP/sim.log" 2>&1 &
+  sim=$!
+  for _ in $(seq 1 600); do
+    grep -q "link up (line1 snusnu)" "$TMP/sim.log" 2>/dev/null && grep -q "comm.*9 receive(s) held" "$TMP/sim.log" && break
+    sleep 0.2
+  done
+  "$probe" --url "ws://127.0.0.1:$port/router/v1/ws" --token "file:$TMP/alice.token" --cp QAALICE.PROBE \
+      --partner QABOB.S36 >"$TMP/probe.log" 2>&1 || true
+  wait $sim || true
+  out=$(cat "$TMP/sim.log" "$TMP/probe.log")
+  [ -n "$VERBOSE" ] && echo "$out"
+  check "the line is carried by snusnu         " 'line1: SDLC line enabled by the system (MLCA, secondary station 01), carried by line1 snusnu'
+  check "the link comes up                     " 'line1: link up (line1 snusnu)'
+  check "the probe's call connects             " 'line1: call connected to router'
+  check "the partner's XID goes to #SDLC       " 'line 1: -> guest XID P/F, 0 byte(s) (the partner'"'"'s XID)'
+  check "#SDLC answers with its XID            " 'line 1: guest -> XID P/F,'
+  check "which goes to the link                " 'byte(s) sent to the link'
+  check "the partner's link ready is an SNRM   " "line 1: -> guest SNRM P/F (the partner's link is ready)"
+  check "#SDLC answers UA                      " 'the guest accepted SNRM: normal response mode, link ready sent to the partner'
+  check "the probe sees the link ready         " 'probe: partner link ready'
+  if echo "$out" | grep -q "router-token"; then
+    echo "  the token never appears FAIL"; fail=$((fail + 1))
+  else
+    echo "  the token never appears PASS"; pass=$((pass + 1))
+  fi
+else
+  echo "  (no Go, snusnu checkout or probe: the QA concentrator part is skipped)"
+fi
+
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]
