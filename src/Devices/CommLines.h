@@ -20,7 +20,16 @@
 // block; #CARW builds the line's descriptor, queues it on system queue
 // header 5F, where the APPC and line tasks look a line up, and reports in
 // the block's +3.  Only then is the PL carried out (carwComplete
-// c183ce50).
+// c183ce50), and the line's link manager keeps the descriptor's address
+// (linkmgr+0x38, c183ceb4).  The descriptor marks the line as held by the
+// opening node (its +10, #CARW 116A), and #CARW refuses another open while
+// that mark stands (+3 = 80, #CARW 1113; the PL ends with PL+8 = 10 and
+// SSP reports SYS-1916, DLC open failure 43).  Terminate and detach (op 20)
+// deallocates the line, and SLIC then deactivates its protocol
+// (NuS36dlcDeactProt c175f960); the device's quiesce action
+// (NuSNAQuiesceAct::scheduleRequest c18aacb0) runs #CARW once more with
+// the release form of the block, +2 = 00 (NuCarw c16c7ac0), which clears
+// the mark and frees the descriptor (#CARW 13A5..13D5).
 //
 // The guest's blocks (all V unless marked I):
 //   PL  line open (sdlhp): +7 line kind, +8 result, +9 line number, +25..27
@@ -198,6 +207,11 @@ public:
 
     // The token a line open gives its #CARW call, and the line it names.
     static uint64_t carwToken(int line) { return (kCarwTokenTag << 8) | static_cast<uint64_t>(line & 0xFF); }
+    // The token of the #CARW call that releases a detached line's descriptor.
+    static uint64_t carwReleaseToken(int line)
+    {
+        return (kCarwReleaseTokenTag << 8) | static_cast<uint64_t>(line & 0xFF);
+    }
     // The native SSP call with `token` returned (its worker ended).  False
     // when no line is waiting for it.
     bool sspCallReturned(uint64_t token);
@@ -281,6 +295,14 @@ private:
         int carwLineOpen = 0;     // the PL waiting for #CARW
         int carwBlock = 0;        // its parameter block
         bool carwReturned = false;
+        // The descriptor #CARW built for the open line (linkmgr+0x38); 0
+        // when the line holds none.
+        int descriptor = 0;
+        // The release #CARW runs after a detach: its parameter block, and
+        // whether its worker ended.  A line open that comes meanwhile waits
+        // for it (carwLineOpen set, carwBlock 0).
+        int carwRelease = 0;
+        bool carwReleaseReturned = false;
         std::vector<uint8_t> templateBytes;   // +7, +25..29 of the enable block
         std::vector<ReadBlock> pool;
         std::vector<uint8_t> localXid;        // the station's XID: PL data block, op 0A, op 04
@@ -315,7 +337,10 @@ private:
     Outcome lineOpen(int iob, const std::function<bool(int, int&)>& resolve);
     int lineOpenProtocol(int iob) const;
     int buildCarwBlock(int iob, int number);
+    bool startCarw(Line& l, int iob, std::string& why);
     bool finishCarw(Line& l);
+    void releaseDescriptor(Line& l);
+    bool finishCarwRelease(Line& l);
     std::string openLine(Line& l);
     std::vector<uint8_t> lineOpenXid(int iob, const std::function<bool(int, int&)>& resolve);
     Outcome sdlcRequest(int iob, const std::function<bool(int, int&)>& resolve);
@@ -364,6 +389,8 @@ private:
 
     // "CARW" in ASCII: the high bytes of a line's call token.
     static constexpr uint64_t kCarwTokenTag = 0x43415257;
+    // "CARX": a release call's.
+    static constexpr uint64_t kCarwReleaseTokenTag = 0x43415258;
 
     machine::MachineState& m_;
     monitor::Tracer& trace_;

@@ -229,26 +229,29 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
         result = 0x11;
         why = l->open ? "the line is already open (c183d660)" : "the line is already being opened";
     } else {
-        const int block = buildCarwBlock(iob, number);
-        if (block == 0) {
-            result = 0x10;
-            why = "no system queue space for #CARW's parameter block";
-        } else if (!host_.callSsp || !host_.callSsp("#CARW", block, carwToken(number))) {
-            if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);
-            result = 0x10;
-            why = "the native call of #CARW could not be posted";
-        } else {
-            l->localXid = lineOpenXid(iob, resolve);
-            // RecorLd (c175ddc4) keeps PL+24 at lineCB+216 for an SDLC PL,
-            // and enable (PrcEnab c176514c) makes it the secondary station's
-            // address (stationCB+58), which every read completion carries at
-            // +12 (SnsXidr c17664e8, SnsSnrm c1761d58).
-            l->stationAddress = kind == 0x90 ? m_.readByte(iob + 24) : 0;
+        // The PL's data block is read now, while its requester is the
+        // current task.  RecorLd (c175ddc4) keeps PL+24 at lineCB+216 for
+        // an SDLC PL, and enable (PrcEnab c176514c) makes it the secondary
+        // station's address (stationCB+58), which every read completion
+        // carries at +12 (SnsXidr c17664e8, SnsSnrm c1761d58).
+        std::vector<uint8_t> xid = lineOpenXid(iob, resolve);
+        const uint8_t station = kind == 0x90 ? m_.readByte(iob + 24) : 0;
+        bool waiting = false;
+        if (l->carwRelease != 0) {
+            // The last detach's release still runs: this open's #CARW
+            // follows it, as a new open finds the old protocol quiesced.
             l->carwLineOpen = iob;
-            l->carwBlock = block;
+            l->carwBlock = 0;
             l->carwReturned = false;
-            trace_.comm("SVC 44 iob={:06X}: line {} open waits for #CARW, parameter block {:06X} (NuCarw c16c79a4)", iob,
-                        number, block);
+            trace_.comm("SVC 44 iob={:06X}: line {} open waits for the release of its last descriptor", iob, number);
+            waiting = true;
+        } else {
+            waiting = startCarw(*l, iob, why);
+            if (!waiting) result = 0x10;
+        }
+        if (waiting) {
+            l->localXid = std::move(xid);
+            l->stationAddress = station;
             return Outcome::Retained;
         }
     }
@@ -256,6 +259,28 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
     IoBlock::complete(m_, iob, 0);
     trace_.comm("SVC 44 iob={:06X} complete: PL+8={:02X}, code 0 - {}", iob, result, why);
     return Outcome::Completed;
+}
+
+// NuCallSSP(#CARW) for the line open `iob`: true when the call is posted
+// and the PL waits for it; otherwise `why` says what failed.
+bool CommLines::startCarw(Line& l, int iob, std::string& why)
+{
+    const int block = buildCarwBlock(iob, l.number);
+    if (block == 0) {
+        why = "no system queue space for #CARW's parameter block";
+        return false;
+    }
+    if (!host_.callSsp || !host_.callSsp("#CARW", block, carwToken(l.number))) {
+        if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);
+        why = "the native call of #CARW could not be posted";
+        return false;
+    }
+    l.carwLineOpen = iob;
+    l.carwBlock = block;
+    l.carwReturned = false;
+    trace_.comm("SVC 44 iob={:06X}: line {} open waits for #CARW, parameter block {:06X} (NuCarw c16c79a4)", iob,
+                l.number, block);
+    return true;
 }
 
 // ConvertPListProtocolByte (c183d000): 4 for token ring; otherwise 1 or 2
@@ -330,9 +355,16 @@ int CommLines::buildCarwBlock(int iob, int number)
 
 bool CommLines::sspCallReturned(uint64_t token)
 {
+    if ((token >> 8) == kCarwReleaseTokenTag) {
+        Line* l = line(static_cast<int>(token & 0xFF));
+        if (l == nullptr || l->carwRelease == 0 || l->carwReleaseReturned) return false;
+        l->carwReleaseReturned = true;
+        rung_->store(true);
+        return true;
+    }
     if ((token >> 8) != kCarwTokenTag) return false;
     Line* l = line(static_cast<int>(token & 0xFF));
-    if (l == nullptr || l->carwLineOpen == 0 || l->carwReturned) return false;
+    if (l == nullptr || l->carwLineOpen == 0 || l->carwBlock == 0 || l->carwReturned) return false;
     // NuCallSSP schedules NuCarw; whenDone runs on the line's side, at the
     // next service.
     l->carwReturned = true;
@@ -365,12 +397,83 @@ bool CommLines::finishCarw(Line& l)
         result = 0x10;
         why = "PL+13 bit 40 asks for the $MALAM path (NuRmalam), which this machine does not run";
     } else {
+        // carwComplete c183ceb4: the link manager keeps the descriptor.
+        l.descriptor = descriptor;
         why = openLine(l);
     }
     trace_.comm("SVC 44 iob={:06X}: #CARW returned +3={:02X}, line descriptor {:06X}", iob, outcome, descriptor);
     m_.writeByte(iob + kOffLineOpenResult, result);
     IoBlock::complete(m_, iob, 0);
     trace_.comm("SVC 44 iob={:06X} complete: PL+8={:02X}, code 0 - {}", iob, result, why);
+    if (!host_.completeRetained || !host_.completeRetained(iob)) {
+        trace_.comm("SVC 44 iob={:06X}: the requester's ACE could not be posted", iob);
+        return false;
+    }
+    return true;
+}
+
+// After a detach: NuS36dlcDeactProt (c175f960, from the line deallocate
+// response) deactivates the protocol, and the device's quiesce action
+// (NuSNAQuiesceAct::scheduleRequest c18aad10..c18aad90) builds NuCarw's
+// release form from the descriptor the link manager kept, runs #CARW and
+// forgets the descriptor.  The release block (NuCarw c16c7ac0..c16c7b28):
+// 'PL', +2 = 00, +4..5 the descriptor's +5..6 (line, descriptor type),
+// +7..11 its +0B..0F (the PL's +10..14), +15 its +10 (the nodes holding the
+// line).  #CARW (13A5..13D5) clears those nodes' bits and, with none left,
+// takes the descriptor off queue 5F.  Without it the next open of the line
+// finds the old node bit and fails (+3 = 80).
+void CommLines::releaseDescriptor(Line& l)
+{
+    const int descriptor = l.descriptor;
+    if (descriptor == 0) return;
+    l.descriptor = 0;
+    const int block = host_.assignSystemStorage ? host_.assignSystemStorage(kCarwBlockBytes) : 0;
+    if (block == 0) {
+        trace_.comm("line {}: no system queue space to release line descriptor {:06X}", l.number, descriptor);
+        return;
+    }
+    for (int i = 0; i < kCarwBlockBytes; i++) m_.writeByte(block + i, 0);
+    m_.writeHalf(block + 0, kEyeLineOpen);
+    m_.writeByte(block + 4, m_.readByte(descriptor + 5));
+    m_.writeByte(block + 5, m_.readByte(descriptor + 6));
+    for (int i = 0; i < 5; i++) m_.writeByte(block + 7 + i, m_.readByte(descriptor + 0x0B + i));
+    m_.writeByte(block + 15, m_.readByte(descriptor + 0x10));
+    if (!host_.callSsp || !host_.callSsp("#CARW", block, carwReleaseToken(l.number))) {
+        if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);
+        trace_.comm("line {}: the native call of #CARW to release line descriptor {:06X} could not be posted",
+                    l.number, descriptor);
+        return;
+    }
+    l.carwRelease = block;
+    l.carwReleaseReturned = false;
+    if (trace_.on(monitor::TraceCommData)) {
+        std::vector<uint8_t> bytes;
+        for (int i = 0; i < kCarwBlockBytes; i++) bytes.push_back(m_.readByte(block + i));
+        trace_.commData("line {}: #CARW release block {:06X}: {}", l.number, block, hex(bytes));
+    }
+    trace_.comm("line {}: detached; #CARW releases line descriptor {:06X}, parameter block {:06X} "
+                "(NuSNAQuiesceAct c18aad78)",
+                l.number, descriptor, block);
+}
+
+// The release's worker ended.  An open that waited for it runs its own
+// #CARW now.
+bool CommLines::finishCarwRelease(Line& l)
+{
+    const int block = l.carwRelease;
+    const uint8_t outcome = m_.readByte(block + kOffCarwResult);
+    l.carwRelease = 0;
+    l.carwReleaseReturned = false;
+    if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);
+    trace_.comm("line {}: #CARW released the line descriptor, +3={:02X}", l.number, outcome);
+    if (l.carwLineOpen == 0 || l.carwBlock != 0) return false;
+    const int iob = l.carwLineOpen;
+    std::string why;
+    if (startCarw(l, iob, why)) return false;
+    l.carwLineOpen = 0;
+    m_.writeByte(iob + kOffLineOpenResult, 0x10);
+    IoBlock::complete(m_, iob, 0);
+    trace_.comm("SVC 44 iob={:06X} complete: PL+8=10, code 0 - {}", iob, why);
     if (!host_.completeRetained || !host_.completeRetained(iob)) {
         trace_.comm("SVC 44 iob={:06X}: the requester's ACE could not be posted", iob);
         return false;
@@ -547,10 +650,14 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                                                : std::string("nothing connected: no remote station will answer")));
     }
     case kOpTerminate:
-    case kOpTerminateDetach:
-        terminate(*l, op == kOpTerminateDetach);
-        return complete(iob, kGood, 0, op == kOpTerminate ? "line terminated (RtsTermgd)"
-                                                          : "line terminated and detached (RtsTdetgd)");
+        terminate(*l, false);
+        return complete(iob, kGood, 0, "line terminated (RtsTermgd)");
+    case kOpTerminateDetach: {
+        terminate(*l, true);
+        const Outcome done = complete(iob, kGood, 0, "line terminated and detached (RtsTdetgd)");
+        releaseDescriptor(*l);
+        return done;
+    }
     case kOpWrite: {
         if (!l->enabled) return complete(iob, kRejected, 0, "write on a line that is not enabled (RtsRi)");
         if (l->station != Station::Contacted)
@@ -1066,6 +1173,7 @@ bool CommLines::service()
                 takeEvent(l, e, posted);
             }
         }
+        if (l.carwReleaseReturned) posted = finishCarwRelease(l) || posted;
         if (l.carwReturned) posted = finishCarw(l) || posted;
         posted = expireTimers(l) || posted;
         posted = deliverInbound(l) || posted;
@@ -1078,7 +1186,7 @@ bool CommLines::workPending() const
     if (rung_->load()) return true;
     const long long t = now();
     for (const auto& [number, l] : lines_) {
-        if (l->carwReturned) return true;
+        if (l->carwReturned || l->carwReleaseReturned) return true;
         if (l->mlcaIdleDeadline >= 0 && l->mlcaIdleDeadline <= t) return true;
         for (const MlcaHeld& h : l->mlcaQueue)
             if (h.due >= 0 && h.due <= t) return true;
@@ -1124,9 +1232,15 @@ std::string CommLines::describe() const
                              l->primary ? "primary" : "secondary", l->stationAddress, station, l->owner,
                              l->pool.size(), held, l->pending.size(), l->inbound.size());
         }
-        if (l->carwLineOpen != 0)
+        if (l->carwRelease != 0)
+            s += fmt::format("  closing: #CARW {} releasing the line descriptor (parameter block {:06X})\n",
+                             l->carwReleaseReturned ? "returned" : "running", l->carwRelease);
+        if (l->carwLineOpen != 0 && l->carwBlock == 0)
+            s += fmt::format("  opening: PL {:06X} waits for the release\n", l->carwLineOpen);
+        else if (l->carwLineOpen != 0)
             s += fmt::format("  opening: #CARW {} (PL {:06X}, parameter block {:06X})\n",
                              l->carwReturned ? "returned" : "running", l->carwLineOpen, l->carwBlock);
+        if (l->descriptor != 0) s += fmt::format("  line descriptor {:06X}\n", l->descriptor);
         if (l->backend) {
             const CommLinkStatus st = l->backend->status();
             s += fmt::format("  {}: {}{}{}; PIUs out {} in {}, bytes out {} in {}\n", l->backend->name(), st.state,
@@ -1158,6 +1272,10 @@ std::vector<int> CommLines::capture() const
         v.push_back(l->carwLineOpen);
         v.push_back(l->carwBlock);
         v.push_back(l->carwReturned ? 1 : 0);
+        // Snapshot version 39: the descriptor and a release in progress.
+        v.push_back(l->descriptor);
+        v.push_back(l->carwRelease);
+        v.push_back(l->carwReleaseReturned ? 1 : 0);
         v.push_back(static_cast<int>(l->templateBytes.size()));
         for (uint8_t b : l->templateBytes) v.push_back(b);
         v.push_back(static_cast<int>(l->pool.size()));
@@ -1221,11 +1339,12 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
     const long long t = now();
     for (int i = 0; i < count; i++) {
         int number = 0, open = 0, enabled = 0, primary = 0, station = 0, address = 0, owner = 0, n = 0;
-        int carwLineOpen = 0, carwBlock = 0, carwReturned = 0;
+        int carwLineOpen = 0, carwBlock = 0, carwReturned = 0, descriptor = 0, carwRelease = 0, releaseReturned = 0;
         if (!next(1, 15, number) || !next(0, 1, open) || !next(0, 1, enabled) || !next(0, 1, primary) ||
             !next(0, 3, station) || !next(0, 255, address) || !next(0, 0xFFFF, owner) ||
             !next(0, m_.backingBytes() - 1, carwLineOpen) || !next(0, m_.backingBytes() - 1, carwBlock) ||
-            !next(0, 1, carwReturned))
+            !next(0, 1, carwReturned) || !next(0, m_.backingBytes() - 1, descriptor) ||
+            !next(0, m_.backingBytes() - 1, carwRelease) || !next(0, 1, releaseReturned))
             return false;
         Line* l = line(number);
         if (l == nullptr) {
@@ -1241,6 +1360,9 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
         l->carwLineOpen = carwLineOpen;
         l->carwBlock = carwBlock;
         l->carwReturned = carwReturned != 0;
+        l->descriptor = descriptor;
+        l->carwRelease = carwRelease;
+        l->carwReleaseReturned = releaseReturned != 0;
         if (!bytes(l->templateBytes, 64)) return false;
         if (!next(0, 4096, n)) return false;
         l->pool.clear();
