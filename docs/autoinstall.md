@@ -207,7 +207,10 @@ SIM36_AUTOINSTALL_MEDIA=<folder with the bitsavers files> ctest --preset linux -
 - The fixture `autoinstall_volume_r5` installs release `r5` with its licensed
   programs into `<build>/autoinstall-volumes/r5.img`, offline, from the files
   in `SIM36_AUTOINSTALL_MEDIA`. That takes about five to seven minutes. The volume is
-  kept for later runs; delete it to build it again. Without the media the
+  kept for later runs; delete it to build it again. For `r5` the fixture
+  then uses CNFIGSSP to add display stations at 0.1 to 0.6 and moves the
+  system printer to 1.0 (`test/autoinstall-volume-setup.py`), because the
+  sign-on gates need those displays. Without the media the
   fixture is skipped, and so are the gates, unless `SIM36_VOLUME` names a
   volume they can use instead.
 - Each such gate names the releases it runs on, best first
