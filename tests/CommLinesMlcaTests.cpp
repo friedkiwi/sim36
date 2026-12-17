@@ -101,9 +101,22 @@ struct MlcaRig {
         return iob(at, command, 0x00, 2, at + 0x40, length);
     }
 
+    // A transmit as #SDLC builds it: the control byte at IOB+40 with +3F
+    // = 1, the information field in a buffer of its own.
     int transmit(int at, uint8_t command, const std::vector<uint8_t>& frame, uint8_t protocol = 2)
     {
-        iob(at, command, 0x00, protocol, at + 0x40, static_cast<int>(frame.size()));
+        const int info = at + 0x80;
+        iob(at, command, 0x00, protocol, info, static_cast<int>(frame.size()) - 1);
+        m.writeByte(at + CommLines::kOffMlcaPrefixLength, 0x01);
+        m.writeByte(at + CommLines::kOffMlcaPrefix, frame.at(0));
+        for (std::size_t i = 1; i < frame.size(); i++) m.writeByte(info + static_cast<int>(i) - 1, frame[i]);
+        return at;
+    }
+
+    // The S/34 layout: control byte and information field in the buffer.
+    int transmitWhole(int at, uint8_t command, const std::vector<uint8_t>& frame)
+    {
+        iob(at, command, 0x00, 2, at + 0x40, static_cast<int>(frame.size()));
         for (std::size_t i = 0; i < frame.size(); i++) m.writeByte(at + 0x40 + static_cast<int>(i), frame[i]);
         return at;
     }
@@ -270,6 +283,7 @@ TEST_CASE("mlca: over a link the model is the secondary's primary: XID, SNRM, I-
     CHECK(r.m.readHalf(0x5000 + CommLines::kOffMlcaResidual) == 0x110 - 3);
     // The guest answers with its own XID, F on: a response to the link.
     REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0xBF, 0x32, 0x99})) == CommLines::Outcome::Completed);
+    // The XID control byte at IOB+40, its information in the buffer.
     REQUIRE(link.sent().size() == 1);
     CHECK(link.sent()[0].op == FakeCommLink::Op::Xid);
     CHECK(link.sent()[0].response);
@@ -308,7 +322,7 @@ TEST_CASE("mlca: over a link the model is the secondary's primary: XID, SNRM, I-
     r.completions.clear();
     // A repeated N(S) is not sent again; an RR from the guest carries nothing.
     REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0x30, 0x2D})) == CommLines::Outcome::Completed);
-    REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0x31})) == CommLines::Outcome::Completed);
+    REQUIRE(r.issue(r.transmitWhole(0x6000, 0x82, {0x31})) == CommLines::Outcome::Completed);
     CHECK(link.sent().empty());
 
     // The call ends: DISC to the guest, which must have a receive IOB first.
@@ -393,4 +407,22 @@ TEST_CASE("mlca: the held IOBs survive a snapshot")
     prefix.resize(prefix.size() - 6);
     MlcaRig old;
     CHECK(old.lines.restore(prefix, failure));
+}
+
+TEST_CASE("mlca: a PIU that comes with the partner's link ready waits for the guest's UA")
+{
+    MlcaRig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable();
+    for (int i = 0; i < 3; i++) r.issue(r.receive(0x5000 + i * 0x200, i == 0 ? 0x83 : 0x87));
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    link.inject(CommLinkEvent{CommLinkEventKind::PiuReceived, {0x2D, 0x00, 0x01}, false, false, ""});
+    r.service();
+    REQUIRE(r.completions == std::vector<int>{0x5000});
+    CHECK(r.received(0x5000) == std::vector<uint8_t>{0x93});
+    r.completions.clear();
+    REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0x73})) == CommLines::Outcome::Completed);
+    r.service();
+    REQUIRE(r.completions == std::vector<int>{0x5200});
+    CHECK(r.received(0x5200) == std::vector<uint8_t>{0x10, 0x2D, 0x00, 0x01});
 }

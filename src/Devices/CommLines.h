@@ -146,6 +146,8 @@ public:
     static constexpr int kOffMlcaReceived = 0x14;   // 2 bytes
     static constexpr int kOffMlcaLineCode = 0x18;   // 16 for line 1
     static constexpr int kOffMlcaResidual = 0x1E;   // 2 bytes
+    static constexpr int kOffMlcaPrefixLength = 0x3F;   // a transmit's bytes at +40, sent before the buffer
+    static constexpr int kOffMlcaPrefix = 0x40;         // a transmit's control byte
     static constexpr int kMlcaLineCodeBase = 0x15;
     // Status byte 0 (SY31-9017 30-523).
     enum MlcaStatus : uint8_t {
@@ -294,6 +296,7 @@ private:
         // the guest has yet to receive, and the SDLC counts of the primary
         // this model plays.
         std::deque<std::vector<uint8_t>> mlcaToGuest;
+        std::deque<std::vector<uint8_t>> mlcaEarlyPius;   // PIUs that came before the guest's UA
         MlcaPeer mlcaPeer = MlcaPeer::Idle;
         uint8_t mlcaVs = 0;                   // N(S) of the next I-frame to the guest
         uint8_t mlcaVr = 0;                   // N(S) expected from the guest
@@ -336,6 +339,7 @@ private:
     bool mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std::string& why);
     void mlcaFromGuest(Line& l, const std::vector<uint8_t>& frame);
     void mlcaToGuestFrame(Line& l, std::vector<uint8_t> frame, const char* what);
+    void mlcaPiuToGuest(Line& l, const std::vector<uint8_t>& piu);
     bool mlcaDeliver(Line& l);
     bool mlcaTakeEvent(Line& l, const CommLinkEvent& e);
     bool mlcaService(Line& l);

@@ -31,9 +31,16 @@
 //   buffer; +10..11 its length; +12 status byte 0, +13 status byte 1;
 //   +14..15 the bytes stored, set on completion as +10..11 less the residual
 //   count at +1E..1F; +18 the line, 16 for line 1 ($MLIN 00C4: SI 15).
-// A frame in a buffer is the control byte and the information field; the
-// adapter adds the address, the flags and the frame check [S/34 Figs 12-14,
-// 12-15; code: #SDLC reads a received control byte at buffer+0].
+// A received frame fills the buffer: the control byte, then the
+// information field [S/34 Fig 12-15; code: #SDLC reads the control byte at
+// buffer+0, and points its receive buffers at IOB+40].  A transmitted
+// frame is in two parts: +3F holds a count of bytes at IOB+40 sent first,
+// and the buffer at +0D..0F, +10..11 bytes, follows [code: #SDLC 16D4-16DB
+// and 1AD2-1AF4 move the control byte to IOB+40, set +3F to 1 and point
+// +0D at the information field; $MLIN 0322-0326 reads +3F and offset 40].
+// The S/34 adapter took the control byte in the buffer [S/34 Fig 12-14]:
+// a buffer with +3F zero is sent as it is.  The adapter adds the address,
+// the flags and the frame check.
 #include <algorithm>
 
 #include <fmt/format.h>
@@ -130,6 +137,7 @@ void CommLines::mlcaReset(Line& l)
     l.mlcaReceiving = false;
     l.mlcaIdleDeadline = -1;
     l.mlcaToGuest.clear();
+    l.mlcaEarlyPius.clear();
     l.mlcaPeer = MlcaPeer::Idle;
     l.mlcaVs = l.mlcaVr = l.mlcaAcked = 0;
 }
@@ -304,6 +312,8 @@ bool CommLines::mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std:
 {
     completeNow = false;
     std::vector<uint8_t> frame;
+    const int prefix = m_.readByte(h.iob + kOffMlcaPrefixLength);
+    for (int i = 0; i < prefix; i++) frame.push_back(m_.readByte(h.iob + kOffMlcaPrefix + i));
     if (h.buffer != 0)
         for (int i = 0; i < h.length; i++) frame.push_back(m_.readByte(h.buffer + i));
     if (l.primary) {
@@ -405,6 +415,10 @@ void CommLines::mlcaFromGuest(Line& l, const std::vector<uint8_t>& frame)
             l.backend->contact();
             trace_.comm("line {}: the guest accepted SNRM: normal response mode, link ready sent to the partner",
                         l.number);
+            while (!l.mlcaEarlyPius.empty()) {
+                mlcaPiuToGuest(l, l.mlcaEarlyPius.front());
+                l.mlcaEarlyPius.pop_front();
+            }
         } else if (l.mlcaPeer == MlcaPeer::DiscSent) {
             l.mlcaPeer = MlcaPeer::Idle;
             l.station = Station::AwaitingContact;
@@ -490,6 +504,17 @@ bool CommLines::mlcaRetryHeldTransmits(Line& l)
     return posted;
 }
 
+// A PIU from the partner, as the primary's next I-frame: N(R) acknowledges
+// what the guest sent, P asks it to answer.
+void CommLines::mlcaPiuToGuest(Line& l, const std::vector<uint8_t>& piu)
+{
+    std::vector<uint8_t> f{static_cast<uint8_t>((l.mlcaVr << 5) | kPollFinal | (l.mlcaVs << 1))};
+    l.mlcaAcked = l.mlcaVr;
+    l.mlcaVs = static_cast<uint8_t>((l.mlcaVs + 1) & 7);
+    f.insert(f.end(), piu.begin(), piu.end());
+    mlcaToGuestFrame(l, std::move(f), "a PIU from the partner");
+}
+
 // A link event, for a secondary guest.  False for one the common code
 // handles (link up and down, circuits).
 bool CommLines::mlcaTakeEvent(Line& l, const CommLinkEvent& e)
@@ -528,17 +553,19 @@ bool CommLines::mlcaTakeEvent(Line& l, const CommLinkEvent& e)
         }
         return true;
     case CommLinkEventKind::PiuReceived:
+        if (l.mlcaPeer == MlcaPeer::SnrmSent) {
+            // The partner's link ready and its first PIU travel together;
+            // the guest has not answered SNRM yet.  A primary sends no
+            // I-frame before UA: the PIU waits for it.
+            trace_.comm("line {}: PIU from the partner before the guest's UA; held", l.number);
+            l.mlcaEarlyPius.push_back(e.data);
+            return true;
+        }
         if (l.mlcaPeer != MlcaPeer::Normal) {
             trace_.comm("line {}: PIU from the partner before contact; discarded", l.number);
             return true;
         }
-        {
-            std::vector<uint8_t> f{static_cast<uint8_t>((l.mlcaVr << 5) | kPollFinal | (l.mlcaVs << 1))};
-            l.mlcaAcked = l.mlcaVr;
-            l.mlcaVs = static_cast<uint8_t>((l.mlcaVs + 1) & 7);
-            f.insert(f.end(), e.data.begin(), e.data.end());
-            mlcaToGuestFrame(l, std::move(f), "a PIU from the partner");
-        }
+        mlcaPiuToGuest(l, e.data);
         return true;
     case CommLinkEventKind::Disconnected:
         if (l.mlcaPeer == MlcaPeer::Normal || l.mlcaPeer == MlcaPeer::SnrmSent) {
