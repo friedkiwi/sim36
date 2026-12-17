@@ -16,11 +16,5 @@
     { "name": "curl", "default-features": false, "features": [ "ssl", "websockets" ] },
     "protobuf",
     { "name": "protobuf", "host": true }
-  ],
-  "overrides": [
-    {
-      "$comment": "abseil 20260817.0 and later refuse compilers older than Visual Studio 2022; the Windows build uses the v142 (VS 2019) toolset. protobuf 7 needs abseil 20250814 or later.",
-      "name": "abseil", "version": "20260107.1", "port-version": 4
-    }
   ]
 }

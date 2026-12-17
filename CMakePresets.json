@@ -54,9 +54,9 @@
       "inherits": "base",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
-      "toolset": "v142",
+      "toolset": "v143",
       "cacheVariables": {
-        "VCPKG_TARGET_TRIPLET": "x64-windows-static-v142",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-v143",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets"
       }
     }
