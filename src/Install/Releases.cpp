@@ -289,10 +289,14 @@ void installPrograms(ReleaseDefinition& d, const std::string& user, const std::s
 
 // The end state: STOP SYSTEM ends the job queue and the subsystems, and the
 // machine is powered off.  SSP answers SYS-5676 "STOP SYSTEM command in
-// progress" at once (SC21-8297 6.2); the SYS-5677 that should follow "after a
-// few minutes" does not appear here on any release yet (open: the console
-// session, the spool writer or a timer may hold it), so the shutdown waits
-// for SYS-5676 only.  R1's damaged SSPMRI lacks the text and shows SYS-5542
+// progress" at once (SC21-8297 6.2).  SYS-5677 "STOP SYSTEM command has
+// completed" is issued too (traced on R3: #CCRT, #MGRE and #HFPU log it and
+// only the system task is left), but the command is typed in the QSECOFR
+// menu session, so SSP queues 5677 to the console message log and stages
+// the message-waiting indicator (#CMCI, SVC 0B action 2D) instead of
+// putting it on the screen; it appears only in console mode (SysReq), which
+// the monitor console has no key for.  The shutdown therefore waits for
+// SYS-5676 only.  R1's damaged SSPMRI lacks the text and shows SYS-5542
 // "MIC number 5676 not found" instead, which also names 5676.
 void powerDown(ReleaseDefinition& d)
 {
@@ -586,14 +590,10 @@ std::vector<ReleaseDefinition> build()
             skipped("Additional SSP support and tape support (features 6101, 6102)",
                     "no Release 4 feature diskettes on bitsavers"),
         };
-        // At "Press the ENTER key in order to IPL from disk" R4's #IPLPROC
-        // answers SYS-2847 "Other tasks are running..."; STATUS USERS then
-        // shows no user job, and which task it counts is not established.
-        // Option 2 ends the step and SSP returns to the MAIN menu, as R1-R3
-        // do at this point; the IPL follows from there.
-        d.expectedMessages.push_back("SYS-2847");
-        d.responders.push_back({"SYS-2847  Options", "Enter", "2"});
-        installPrograms(d, "QSECOFR", "Ready for option number or command");
+        // At "Press the ENTER key in order to IPL from disk" R4's #MSIPL
+        // reads the control processor's task table (transient 03, +0 = 88)
+        // and finds no other task, as R5 does, so it goes on to the IPL.
+        installPrograms(d, "QSECOFR", "IPL from disk");
         checkWithStatusUsers(d);
         powerDown(d);
         all.push_back(d);

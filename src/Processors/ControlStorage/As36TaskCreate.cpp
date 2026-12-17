@@ -13,6 +13,7 @@
 
 #include <fmt/format.h>
 
+#include "Processors/ControlStorage/CspControlStorage.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/ProgramBlock.h"
 #include "Processors/ControlStorage/TaskBlock.h"
@@ -1823,6 +1824,11 @@ bool As36ControlStorageProcessor::transientLoadControl(int xr2)
 
     uint8_t control = m_.readByte(block + 0);
 
+    // Bits 08 and 80 together: a control storage read, which only a System/36
+    // control processor answers (SLIC never receives one) and which leaves +1
+    // alone.
+    if ((control & kNulcControlStorageRead) == kNulcControlStorageRead) return readControlStorage(block, control);
+
     // +1 is cleared before anything is decided.
     m_.writeByte(block + 1, 0);
 
@@ -1873,6 +1879,47 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
     trace_.csp("transient 03 (nulc): chained walk from block {:06X} passed {} entries with no terminator - refusing (guard has "
                "no SLIC counterpart)",
                block, kNulcChainMaxEntries);
+    return true;
+}
+
+// The control storage loader on a System/36 ($NULC, module 0003, which is
+// transient 03) treats a block with +0 bit 08 as a move of control storage
+// words rather than a load: +2..3 is the word count, +4..5 the control
+// storage word address, +6..8 the main storage buffer.  Bit 80 reads the
+// words into the buffer, high byte first; bit 80 clear would write the
+// buffer into control storage, and bit 10 chains a further 9-byte block.
+// SSP R4 and R5 #MSIPL read the task table this way before "IPL from disk"
+// (CspControlStorage.h).  Only that table is modelled: a read reaching
+// outside it is refused before any byte is written, and a chained block is
+// not followed (no SSP sets bit 10 here).
+bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
+{
+    const int words = m_.readHalf(block + 2);
+    const int address = m_.readHalf(block + 4);
+    const int pointer = m_.readAddr24(block + 6);
+
+    for (int i = 0; i < words; i++) {
+        if (!CspTaskTable::word(address + i)) {
+            return refuse("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X}, but word {:04X} "
+                          "is outside the one table modelled ({:04X}..{:04X}); buffer {:06X} UNCHANGED",
+                          control, words, address, address + i, CspTaskTable::kFirstWord, CspTaskTable::kEndWord - 1,
+                          pointer);
+        }
+    }
+
+    for (int i = 0; i < words * 2; i++) {
+        const uint16_t value = *CspTaskTable::word(address + i / 2);
+        const uint8_t byte = static_cast<uint8_t>((i % 2) == 0 ? value >> 8 : value & 0xFF);
+        int real;
+        if (!resolveThreeByteAddress((pointer & 0xFF0000) | ((pointer + i) & 0xFFFF), real)) return false;
+        m_.writeByte(real, byte);
+    }
+
+    trace_.csp("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X} into buffer {:06X} (the task "
+               "table: no other task)",
+               control, words, address, pointer);
+    if ((control & kNulcResolve) != 0)
+        trace_.csp("transient 03 ($NULC): +0 bit 10 chains a further block; not followed (not modelled)");
     return true;
 }
 

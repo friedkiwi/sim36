@@ -184,6 +184,7 @@ private:
     bool transientTimeOfDay(int xr1);
     bool transientLoadControl(int xr2);
     bool loadControlChain(int block, uint8_t control);
+    bool readControlStorage(int block, uint8_t control);
     void resolveArea(int entry, uint8_t control);
     static bool loadControlArea(int key, int& sector, int& plus8);
     bool transientControlStorageModule(uint8_t id);
@@ -194,6 +195,9 @@ private:
     // Transient 03's block: bit 0x08 the block is a chain of 90-byte
     // entries, bit 0x10 resolve this entry.
     static constexpr uint8_t kNulcChained = 0x08, kNulcResolve = 0x10;
+    // Bits 0x08 and 0x80 together are a control storage read on a System/36
+    // (#MSIPL's task table query, SSP R4 and R5 only).
+    static constexpr uint8_t kNulcControlStorageRead = 0x88;
     static constexpr int kNulcNotFound = 0xFF0000;
     static constexpr int kNulcChainStride = 90;
     // A bound the machine does not have: the links are guest data.
