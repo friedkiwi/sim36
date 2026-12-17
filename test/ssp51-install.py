@@ -198,6 +198,21 @@ def main():
             emu.stdin.write(line + "\n")
             emu.stdin.flush()
 
+        # The monitor reads its input on its own thread, so a key pressed on
+        # W1 right after a bare "diskette insert" can reach SSP first, and
+        # SSP then reads the diskette still in the drive (SYS-3904).  Wait
+        # for the monitor's report of the new medium before going on.
+        def insert(path, timeout=60):
+            at = len(transcript)
+            command("diskette insert %s" % path)
+            deadline = time.time() + timeout
+            with changed:
+                while "diskette drive: " not in "".join(transcript[at:]):
+                    left = deadline - time.time()
+                    if left <= 0:
+                        raise TimeoutError("the monitor did not report the inserted diskette %s" % path)
+                    changed.wait(left)
+
         def monitor_text(after=0):
             with changed:
                 return "".join(transcript[after:])
@@ -279,7 +294,7 @@ def main():
             step("SSP asks for volume %s" % wanted)
             if wanted not in BASE_VOLUMES:
                 break
-            command("diskette insert %s" % image("SSP51-" + wanted))
+            insert(image("SSP51-" + wanted))
             w1.press("Enter", wait_invite=60)
         check("SSP asks for volumes 02, 05, 06 and 07", requests == EXPECTED_REQUESTS, repr(requests))
 
@@ -425,7 +440,7 @@ def main():
                 step("SSP asks for %s" % wanted)
                 if wanted not in product_images:
                     break
-                command("diskette insert %s" % product_images[wanted])
+                insert(product_images[wanted])
                 w1.type_at(23, 3, "0")
                 w1.press("Enter", wait_invite=60)
                 continue
@@ -598,10 +613,11 @@ def main():
         w1.press("Enter", wait_invite=120)
 
         # STUP runs past the end of volume 07: SSP asks for the next volume
-        # with SYS-1485, and the diskette's media-change check reports the
-        # new one not ready once (SYS-2176, the stamp of 07 is still kept);
-        # the operator's retry goes on.  Anything else that stops the
-        # install, SYS-9101 from RESTFLDR among them, fails the gate.
+        # with SYS-1485 and goes on with 08 once it is in the drive.  The
+        # change makes the drive not ready until SSP recalibrates it, which
+        # SSP does itself, so no SYS-2176 reaches the operator.  Anything
+        # else that stops the install, SYS-2176 and SYS-9101 from RESTFLDR
+        # among them, fails the gate.
         step("applying the configuration")
         iddu_requests = []
         seen = set()
@@ -628,26 +644,23 @@ def main():
                 if wanted not in EXPECTED_IDDU_REQUESTS:
                     break
                 last_volume = int(wanted.split(", ")[1])
-                command("diskette insert %s" % image("SSP51-%02d" % last_volume))
+                insert(image("SSP51-%02d" % last_volume))
                 w1.type_at(23, 3, "0")
                 w1.press("Enter", wait_invite=60)
                 continue
             if options and "SYS-1485" in options[-1] and last_volume == 7:
                 step("SSP asks for the next volume, 08")
                 last_volume = 8
-                command("diskette insert %s" % image("SSP51-08"))
+                insert(image("SSP51-08"))
                 w1.type_at(23, 3, "0")
-                w1.press("Enter", wait_invite=60)
-                continue
-            if options and "SYS-2176" in options[-1] and last_volume == 8:
-                step("SYS-2176 after the volume change, retrying")
-                w1.type_at(23, 3, "1")
                 w1.press("Enter", wait_invite=60)
                 continue
             if options or "Do you want a printout" in "\n".join(rows):
                 break
         screen = "\n".join(visible_rows(w1.screen))
         check("SSP asks for SSP volumes 07, 09, 04 and 10", iddu_requests == EXPECTED_IDDU_REQUESTS, repr(iddu_requests))
+        check("no diskette is reported not ready after the volume change",
+              not any("SYS-2176" in r for r in seen), screen)
         check("RESTFLDR restores the compressed files", not any("SYS-9101" in r for r in seen), screen)
         for message in IDDU_MESSAGES:
             check("CNFIGSSP reports '%s'" % message, message in seen, screen)

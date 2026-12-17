@@ -197,7 +197,7 @@ SVC 44 comes in two forms, chosen by the machine model:
   and `8700` receive, `82`-`86` transmit, `88`/`8F` autoresponse, `8080`
   disable) and the line in byte `+18`; SSP builds every SDLC frame itself.
 
-On R5 and R5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
+On R3, R5 and R5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
 `line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held`,
 `STATUS SUBSYS` shows the subsystem `Enabled`, and `DISABLE` turns the line
 off.  Only SDLC is modelled; a BSC, X.21, X.25 or autocall line's enable
@@ -208,10 +208,13 @@ the partner, the partner's link ready arrives as SNRM, and once the guest
 answers UA its I-frames and the partner's PIUs pass both ways.  A primary
 (`+7` = 03) over a link is not modelled yet; with nothing connected it sends
 into the void and sees idle detect after 3 seconds.
-R4 needs a diskette that is damaged on bitsavers (below).  On R3 the
-communications install does not finish yet: after the OLPD volume,
-CNFIGSSP's apply asks for `COMMBASE` and answers SYS-1493 ("Volume ID PPOLPD
-is not equal to PACK param") with `S36_047` (volume `PPCOMM`) in the drive.
+R4 needs a diskette that is damaged on bitsavers (below).
+
+On R3, CNFIGSSP's storage panel (6.0) accepts 0128 to 1024 K only, so type
+1024 over the 5360's default.  The apply then asks, in order, for the OLPD
+volume (`5727-SS1, 14`), for `BCPD` (on none of the R3 diskettes: answer 0
+again and it goes on), for `COMMBASE` (`5727-SS1/FEAT-6001, 01`, `S36_047`)
+and for `CICFMRI` (`5727-SS1, 6`, `S36_036`).
 
 With nothing connected the adapter answers as a nonswitched modem with no
 station behind it does:
@@ -235,7 +238,7 @@ on separate program-product diskettes in the same bitsavers sets:
 
 | Release | Base and extended communications (5727-SS1/FEAT-6001) | Online problem determination (5727-SS1 volume holding `PD3.COMM`) |
 | --- | --- | --- |
-| R3 | `S36_047` (one volume: `COMMBASE`, `COMMICF`) | `S36_021` or `S36_044` (volume 14) |
+| R3 | `S36_047` (one volume: `COMMBASE`, `COMMICF`); `CICFMRI` from `S36_036` (5727-SS1 volume 6) | `S36_021` or `S36_044` (volume 14) |
 | R4 | `S36_102` or `S36_107` (volume 1), `S36_103` or `S36_108` (volume 2) | `S36_121` (volume 13); the copy on bitsavers is damaged (tracks 60-76 unreadable) and CNFIGSSP stops on `#ONLPD` with SYS-2520 |
 | R5 | `S36_190` or `S36_200` (volume 1), `S36_191` or `S36_201` (volume 2) | `S36_171` or `S36_216` (volume 14) |
 | R5.1 | `S36_006` or `S36_240` (volume 1), `S36_007` or `S36_241` (volume 2) | `S36_154` or `S36_252` (volume 11) |
