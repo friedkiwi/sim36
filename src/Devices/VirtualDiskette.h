@@ -155,6 +155,8 @@ public:
     // sequential sector address of hexadecimal FFFF or a CHRNX cylinder byte
     // of hexadecimal FF".
     static constexpr int kSequentialRecalibrate = 0xFFFF;
+    // A CHRNX seek whose cylinder byte is FF is the recalibrate (SA21-9243-4 8-12).
+    static constexpr int kChrnxRecalibrate = 0xFF;
 
     // Completion codes, SA21-9243-4 8-7, the diskette's own: 40 successful,
     // 41 permanent I/O error, 42 end of volume, 43 not ready or empty slot,
@@ -226,11 +228,28 @@ public:
     // acknowledged successfully.
     long long virtualCspOperations() const { return virtualCspOperations_; }
 
-    // Swapping media under a running machine is a CHANGE, which the next
-    // request to the medium reports (see checkStamp); the power-on load into
-    // an empty drive is not.
+    // Swapping media under a running machine is a CHANGE; the power-on load
+    // into an empty drive is not.  How the change reaches the guest depends
+    // on the machine (see ChangeDetection).
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
     bool eject();
+
+    // How a media change is reported.
+    //  - HostStamp: the Advanced/36.  The host tells SLIC's NuRdDskt that
+    //    the diskette changed, and the driver compares the label record 3
+    //    stamp SSP wrote (see checkStamp).
+    //  - ReadyLatch: a System/36 with its own diskette attachment (5360,
+    //    5362, 5363, 5364).  Taking the diskette out stops it turning, and
+    //    the attachment turns its 'diskette ready' latch off.  Only a
+    //    recalibrate turns it on again.  Until then every other command to
+    //    the medium is rejected not ready, completion 43 (see
+    //    readyLatchRejects).
+    enum class ChangeDetection { HostStamp, ReadyLatch };
+    void setChangeDetection(ChangeDetection mode) { changeDetection_ = mode; }
+    ChangeDetection changeDetection() const { return changeDetection_; }
+    // ReadyLatch only: the drive is not ready since a change and has not
+    // been recalibrated.
+    bool notReadyLatched() const { return changeDetection_ == ChangeDetection::ReadyLatch && mediaChanged_; }
 
     // The byte written into the guest structure for a device this
     // configuration does not provide: the machine's own decline.
@@ -261,6 +280,9 @@ private:
     bool formatTrack(int iob, int modifier);
     void keepStamp(int bufferField);
     bool checkStamp(int iob);
+    bool dispatch(int iob, int command, int modifier, int bufferField);
+    bool readyLatchRejects(int iob, int command, int modifier);
+    bool isRecalibrate(int iob, int command, int modifier) const;
     bool pastLastIndex(int iob, int c, int h, int r, int n, int records);
     // The first byte of a deleted label, EBCDIC 'D'.
     static constexpr uint8_t kDeletedLabelMarker = 0xC4;
@@ -276,7 +298,9 @@ private:
     machine::MachineState& m_;
     monitor::Tracer& trace_;
     std::unique_ptr<storage::DisketteBackend> medium_;
-    // The medium was changed and no request has gone to it since.
+    ChangeDetection changeDetection_ = ChangeDetection::HostStamp;
+    // The medium was changed.  HostStamp: no request has gone to it since.
+    // ReadyLatch: the 'diskette ready' latch is off, until a recalibrate.
     bool mediaChanged_ = false;
     // NuRdDskt's media-change stamp (r28+0x148 and r28+120): Off after DF,
     // Armed after DE or DA, Saving while a record 3 write is in flight,

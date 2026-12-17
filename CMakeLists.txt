@@ -394,7 +394,7 @@ set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient
     program_block_svcs work_area_svcs task_creation task_dispatcher action_controller resource_svcs
     relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex
     station_power_cycle machine_lifecycle multi_session_signon ipl_main_session ipl_unattended_main_session
-    ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer history_regression
+    ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer call_transfer_registers history_regression
     catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression compress_condense_regression
     diskette_round_trip create_media_volume)
 if(Python3_Interpreter_FOUND)
