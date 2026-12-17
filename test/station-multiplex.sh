@@ -156,5 +156,15 @@ check "the shipped topology initially prefills W1" \
 check "the next selector skips attached W1 and printer 0.1" \
       "phase 6 second prefilled station after W1 and printer: 0.2"
 
+# --- a display SSP was never configured with -------------------------------
+check "a client on a display SSP has no work station for is told so" \
+      "phase 7 unconfigured station's client was told: yes"
+check "and the operator sees why on the monitor" \
+      "station 1.0: client attached, but SSP has no display station configured at unit 10"
+check "a configured station beside it still signs on" \
+      "phase 7 configured station still reached SIGN ON: yes"
+check "and is never shown the notice" \
+      "phase 7 configured station was told it is unconfigured: no"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

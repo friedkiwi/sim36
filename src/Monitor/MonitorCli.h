@@ -187,6 +187,11 @@ private:
     bool deliverPendingAttentions(processors::controlstorage::As36ControlStorageProcessor& csp);
     bool deliverPendingInputStatuses(processors::controlstorage::As36ControlStorageProcessor& csp);
     bool powerOffStation(processors::controlstorage::As36ControlStorageProcessor& csp, devices::VirtualWorkstation& s);
+    // A display client is attached at an address the guest's own work-station
+    // configuration does not have: say so, once, to the client and the
+    // operator, instead of leaving the client on a screen nothing will write.
+    void noteUnconfiguredStation(processors::controlstorage::As36ControlStorageProcessor& csp,
+                                 devices::VirtualWorkstation& s);
     void resetHostEventState();
 
     mutable std::mutex liveLock_;
@@ -213,6 +218,9 @@ private:
     // EXPERIMENTAL (ws_interactive): which non-console stations have already
     // had a per-station device-present delivered, keyed by station id.
     std::set<std::string> wsPresented_;
+    // Stations whose current client has been told the guest has no work
+    // station at its address.  Cleared when that client powers off.
+    std::set<std::string> unconfiguredNoticed_;
     // The controller retains a busy scan for a later action retry; retain
     // input-driven scans by unit for the same reason.
     std::deque<int> pendingWsEntryUnits_;

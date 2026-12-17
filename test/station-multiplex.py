@@ -18,6 +18,8 @@ shows from the machine it is attached to rather than from a constant:
            connects, sees `Machine status: stopped`, accepts the prefilled
            0.1 with Enter - and is still on 0.1, on the same socket, after IPL
            constructs the machine.
+  phase 7  a display the emulator defines but SSP was never configured with:
+           its client is told so instead of being left on a stale screen.
 
 Every byte the client sends here is a real terminal response to a real
 invitation on the wire.  No monitor command injects input, and nothing in this
@@ -407,6 +409,47 @@ second.close()
 send(proc, "quit")
 proc.wait(timeout=20)
 out.append("=== phase 6 monitor ===")
+out.append("".join(lines).rstrip())
+
+
+# ---------------------------------------------------------------- phase 7 ---
+# A display defined on the emulator side that SSP was never configured with:
+# the guest builds no terminal unit block for it, so nothing will ever write to
+# it.  Its client must be told so, while a configured station alongside it
+# still binds and signs on as usual.
+MUX7 = int(os.environ.get("S36_MUX_PORT7", "3995"))
+proc, lines = emulator()
+define(proc, 3996, [(0, a) for a in range(7)] + [(1, 0)], MUX7)
+send(proc, "set machine ipl-type unattend")
+send(proc, "ipl")
+send(proc, "wait idle 180")
+if not wait_for(lines, "guest is idle after", 180):
+    send(proc, "quit")
+    print("".join(lines))
+    raise SystemExit("phase 7: the machine never reached its idle park")
+unconfigured = tn.Session(MUX7, name="unconfigured", device_name="1.0").connect()
+told = True
+try:
+    unconfigured.wait_for_text("not configured in SSP", timeout=30)
+except TimeoutError:
+    told = False
+out.append("phase 7 unconfigured station's client was told: %s" % ("yes" if told else "no"))
+out.append(unconfigured.screen.render())
+configured = tn.Session(MUX7, name="configured", device_name="0.1").connect()
+signed_on = True
+try:
+    configured.wait_for_text("SIGN ON", timeout=60)
+except TimeoutError:
+    signed_on = False
+out.append("phase 7 configured station still reached SIGN ON: %s" % ("yes" if signed_on else "no"))
+out.append("phase 7 configured station was told it is unconfigured: %s"
+           % ("yes" if configured.screen.contains("not configured in SSP") else "no"))
+unconfigured.close()
+configured.close()
+send(proc, "stop")
+send(proc, "quit")
+proc.wait(timeout=20)
+out.append("=== phase 7 monitor ===")
 out.append("".join(lines).rstrip())
 
 print("\n".join(out))

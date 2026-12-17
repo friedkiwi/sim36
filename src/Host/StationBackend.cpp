@@ -426,6 +426,38 @@ void WorkstationBackend::endSession(const std::string& why)
     trace_->ws("{}: session ended ({}) - display cleared, keyboard locked, stale input discarded", label(), why);
 }
 
+bool WorkstationBackend::presentHostNotice(const std::vector<std::string>& lines)
+{
+    if (isConsoleAttachment()) return false;
+    auto s = session();
+    if (s == nullptr || !s->connected() || !s->ready()) return false;
+    // Clear Unit, then Write To Display with CC1/CC2 zero: the keyboard
+    // stays locked because there is no panel to answer.
+    std::vector<uint8_t> stream = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00};
+    int row = 2;
+    for (const std::string& line : lines) {
+        if (row > 24) break;
+        std::string text = line.size() > 78 ? line.substr(0, 78) : line;
+        if (!text.empty()) {
+            stream.insert(stream.end(), {0x11, static_cast<uint8_t>(row), 0x02});
+            std::vector<uint8_t> e = storage::Ebcdic::fromAscii(text);
+            stream.insert(stream.end(), e.begin(), e.end());
+        }
+        row++;
+    }
+    if (!send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, stream.data(), 0,
+              static_cast<int>(stream.size())))
+        return false;
+    // send() took this for guest output; it is not, so whatever the client
+    // types on it answers no panel.
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        staleScreen_ = true;
+    }
+    trace_->ws("{}: host notice sent to the client ({} line(s))", label(), lines.size());
+    return true;
+}
+
 // The console's screen image, plus the operator error line as a Write Error
 // Code when one is showing: the error overlay is terminal state, not screen
 // content, so it follows the image as its own command.
