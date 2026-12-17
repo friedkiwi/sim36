@@ -176,7 +176,7 @@ bool VirtualTape::initializeStandard(int iob, int modifier, int length, int buff
         return false;
     }
     std::vector<uint8_t> label(80);
-    if (!m_.readGuest24Range(bufferField, label.data(), static_cast<int>(label.size()))) {
+    if (!m_.readDeviceBuffer(bufferField, label.data(), static_cast<int>(label.size()))) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
     }
@@ -250,7 +250,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         int destination = addressBits | (workAddress - total);
         const int firstDestination = destination;
         for (const auto& block : blocks) {
-            if (!m_.writeGuest24Range(destination, block.data(), static_cast<int>(block.size()))) {
+            if (!m_.writeDeviceBuffer(destination, block.data(), static_cast<int>(block.size()))) {
                 postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
                 return false;
             }
@@ -270,7 +270,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         return false;
     }
     std::vector<std::pair<int, int>> extents;
-    if (!m_.guest24Extents(bufferField, 80, true, extents)) {
+    if (!m_.deviceBufferExtents(bufferField, 80, true, extents)) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
     }
@@ -288,7 +288,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicTapeMark);
         return false;
     }
-    if (!m_.writeGuest24Range(bufferField, label.data(), 80)) {
+    if (!m_.writeDeviceBuffer(bufferField, label.data(), 80)) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
     }
@@ -320,7 +320,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
     }
 
     std::vector<uint8_t> labels(static_cast<std::size_t>(length));
-    if (!m_.readGuest24Range(bufferField, labels.data(), length)) {
+    if (!m_.readDeviceBuffer(bufferField, labels.data(), length)) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
     }
@@ -561,7 +561,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
     }
 
     std::vector<uint8_t> wanted(17);
-    if (!m_.readGuest24Range(bufferField, wanted.data(), static_cast<int>(wanted.size()))) {
+    if (!m_.readDeviceBuffer(bufferField, wanted.data(), static_cast<int>(wanted.size()))) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
     }
@@ -591,7 +591,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
         if (r == TapeResult::TapeMark) {
             if (matched) {
                 if (labels.size() > static_cast<std::size_t>(length) ||
-                    !m_.writeGuest24Range(bufferField, labels.data(), static_cast<int>(labels.size()))) {
+                    !m_.writeDeviceBuffer(bufferField, labels.data(), static_cast<int>(labels.size()))) {
                     postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
                     return false;
                 }
@@ -738,11 +738,11 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
 
     int n = static_cast<int>(block.size());
     std::vector<std::pair<int, int>> extents;
-    if (!m_.guest24Extents(bufferField, n, true, extents)) {
+    if (!m_.deviceBufferExtents(bufferField, n, true, extents)) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
     }
-    if (!m_.writeGuest24Range(bufferField, block.data(), n)) {
+    if (!m_.writeDeviceBuffer(bufferField, block.data(), n)) {
         trace_.diskIo("  buffer {:06X} + {} is not fully mapped", bufferField, n);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
@@ -779,13 +779,13 @@ bool VirtualTape::write(int iob, int command, int length, int bufferField)
     if (!validLength(iob, length)) return false;
 
     std::vector<std::pair<int, int>> extents;
-    if (!m_.guest24Extents(bufferField, length, false, extents)) {
+    if (!m_.deviceBufferExtents(bufferField, length, false, extents)) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
         return false;
     }
 
     std::vector<uint8_t> data(static_cast<std::size_t>(length));
-    if (!m_.readGuest24Range(bufferField, data.data(), length)) {
+    if (!m_.readDeviceBuffer(bufferField, data.data(), length)) {
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
     }

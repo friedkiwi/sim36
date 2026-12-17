@@ -1393,6 +1393,151 @@ const std::vector<int>* As36ControlStorageProcessor::workSpaceResidentPages(int 
     return &frames;
 }
 
+// ---- nusvpta: the device path's translated buffers ----------------------------------------
+
+// NuEmul::nusvpta (c18e4a10..c18e4cf4) and nusvptb (c18e35a0): a buffer
+// field with bit 800000 on names logical page (field >> 11) & 1F of the
+// issuing request block's address space, and the machine resolves it from
+// the block's own description, not from the live registers:
+//
+// - the map table, searched from its last entry back (c18e4b40..c18e4ba0):
+//   the first entry whose pages cover the page gives the block (+5..7) and
+//   the byte displacement ((+2..3 + page - +0) << 11) | (field & 7FF);
+// - otherwise the module's pages, pb+12 for pb+18 (c18e4bc4..c18e4c08):
+//   the program block, at (field & FFFF) - pb+12 * 2048;
+// - otherwise, below logical 1000 for a privileged request block whose
+//   module starts at page 2 or later, the field is a real address
+//   (c18e4c1c..c18e4c44); anything else is -1, which nusvptb turns into
+//   nuerio code 81.
+//
+// nusvptb then adds the displacement to the block's own storage
+// (nutwbsss on +24..26), so a transfer runs on through the block whatever
+// the next logical page maps to, and no sb+18 bound applies.
+bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int length,
+                                                      std::vector<std::pair<int, int>>& extents, std::string& why)
+{
+    extents.clear();
+    const int pb = m_.readAddr24(rb + RequestBlock::kOffProgramBlock);
+    if (pb == 0) {
+        why = fmt::format("request block {:06X} names no program block at +41..43, which nusvpta reads for the map "
+                          "table (nucfmapm) and the module's pages",
+                          rb);
+        return false;
+    }
+    const int page = (field >> machine::MachineState::kPageShift) & 0x1F;
+    int block = 0, displacement = 0;
+    const int entries = MapTable::count(m_, rb);
+    const int table = MapTable::base(m_, rb, pb);
+    for (int i = entries - 1; i >= 0; i--) {
+        const int e = table + i * MapTable::kEntryBytes;
+        const int start = m_.readByte(e + MapTable::kOffStartPage);
+        const int pages = m_.readByte(e + MapTable::kOffPages);
+        if (page < start || page >= start + pages) continue;
+        block = m_.readAddr24(e + MapTable::kOffBlock);
+        displacement = ((m_.readHalf(e + MapTable::kOffDisplacement) + page - start) << machine::MachineState::kPageShift) |
+                       (field & (machine::MachineState::kPageBytes - 1));
+        break;
+    }
+    if (block == 0) {
+        // The module's pages are the ones nucratr gives the module: pb+18
+        // resident pages, and here also an ATASK region's task-work-area
+        // tail to pb+16, which this model maps with the module.
+        const int loadPage = ProgramBlock::loadPage(m_, pb);
+        int modulePages = ProgramBlock::pageCount(m_, pb);
+        const int regionPages = m_.readHalf(pb + StorageBlock::kOffSizePages);
+        if (m_.readAddr24(pb + StorageBlock::kOffDiskAddress) != 0 && regionPages > modulePages) modulePages = regionPages;
+        if (page >= loadPage && page < loadPage + modulePages) {
+            block = pb;
+            displacement = (field & 0xFFFF) - (loadPage << machine::MachineState::kPageShift);
+        } else if ((field & 0x80FFFF) < kTranslatedBit + 0x1000 && loadPage >= 2 && RequestBlock::isPrivileged(m_, rb)) {
+            const int real = field & 0xFFFF;
+            if (!m_.inRange(real, length)) {
+                why = fmt::format("real {:04X}+{} is outside main storage", real, length);
+                return false;
+            }
+            if (length != 0) extents.emplace_back(real, length);
+            return true;
+        } else {
+            why = fmt::format("logical page {} is in no map entry of request block {:06X} and outside its module's pages "
+                              "{}..{} - nusvpta answers -1 and nusvptb raises nuerio code 81",
+                              page, rb, loadPage, loadPage + modulePages - 1);
+            return false;
+        }
+    }
+    return blockStorageExtents(block, displacement, length, extents, why);
+}
+
+// The real extents of `length` bytes from `displacement` in a block's own
+// storage: a storage block's pages from the task work area, a program
+// block's module and its region tail, a request block's own pages.
+bool As36ControlStorageProcessor::blockStorageExtents(int block, int displacement, int length,
+                                                      std::vector<std::pair<int, int>>& extents, std::string& why)
+{
+    extents.clear();
+    if (displacement < 0) {
+        why = fmt::format("displacement {} into block {:06X} is negative", displacement, block);
+        return false;
+    }
+    const uint16_t eye = m_.readHalf(block + StorageBlock::kOffEyecatcher);
+    auto add = [&](int real, int n) {
+        if (!extents.empty() && extents.back().first + extents.back().second == real)
+            extents.back().second += n;
+        else
+            extents.emplace_back(real, n);
+    };
+    int at = displacement, left = length;
+    while (left > 0) {
+        const int page = at >> machine::MachineState::kPageShift;
+        const int offset = at & (machine::MachineState::kPageBytes - 1);
+        const int n = std::min(left, machine::MachineState::kPageBytes - offset);
+        int frame = -1;
+        if (eye == GuestLowStorage::kEyeSystemBlock) {
+            const std::vector<int>* frames = workSpaceResidentPages(block, "nusvpta", page, 1);
+            if (frames != nullptr && page < static_cast<int>(frames->size())) frame = (*frames)[static_cast<std::size_t>(page)];
+            if (frame <= 0) {
+                why = fmt::format("storage block {:06X} page {} is past its {} page(s) or has no task work area backing",
+                                  block, page, m_.readHalf(block + StorageBlock::kOffSizePages));
+                return false;
+            }
+        } else if (eye == GuestLowStorage::kEyeProgramBlock) {
+            const int resident = ProgramBlock::pageCount(m_, block);
+            if (page < resident) {
+                frame = moduleBytes(block) + (page << machine::MachineState::kPageShift);
+            } else {
+                const int regionPages = m_.readHalf(block + StorageBlock::kOffSizePages);
+                const std::vector<int>* frames =
+                    page < regionPages ? workSpaceResidentPages(block, "nusvpta", page, 1) : nullptr;
+                if (frames != nullptr && page < static_cast<int>(frames->size()))
+                    frame = (*frames)[static_cast<std::size_t>(page)];
+                if (frame <= 0) {
+                    why = fmt::format("program block {:06X} page {} is past its {} resident and {} region page(s)", block,
+                                      page, resident, regionPages);
+                    return false;
+                }
+            }
+        } else if (eye == GuestLowStorage::kEyeRequestBlock) {
+            const int last = (MapTable::blockEnd(m_, block) - 1) >> machine::MachineState::kPageShift;
+            const int real = (block >> machine::MachineState::kPageShift) + page;
+            if (real > last) {
+                why = fmt::format("request block {:06X} page {} is past the block", block, page);
+                return false;
+            }
+            frame = real << machine::MachineState::kPageShift;
+        } else {
+            why = fmt::format("{:06X} (eyecatcher {:04X}) is neither a storage, program nor request block", block, eye);
+            return false;
+        }
+        if (!m_.inRange(frame + offset, n)) {
+            why = fmt::format("block {:06X} page {} resolves outside main storage", block, page);
+            return false;
+        }
+        add(frame + offset, n);
+        at += n;
+        left -= n;
+    }
+    return true;
+}
+
 // ---- the module storage arena --------------------------------------------------------------
 
 // Translated real-page frames in the machine's wider backing, above the
@@ -2008,35 +2153,33 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
                       type, address, req.inline2, sector, sector + sectors - 1, disk_.sectorCount());
 
     int bytes = sectors * storage::DiskBackend::kSectorBytes;
+    // nutwa -> nunread -> nusvpta: the buffer is resolved through this
+    // request block, like any device buffer.
     std::vector<std::pair<int, int>> bufferExtents;
-    if (!m_.guest24Extents(buffer, bytes, !put, bufferExtents)) {
+    const int outerBufferRequestBlock = deviceBufferRequestBlock_;
+    deviceBufferRequestBlock_ = rb;
+    deviceBufferRefusal_.clear();
+    const bool resolved = m_.deviceBufferExtents(buffer, bytes, !put, bufferExtents);
+    deviceBufferRequestBlock_ = outerBufferRequestBlock;
+    if (!resolved) {
         if ((buffer & kTranslatedBit) == 0)
             return refuse("SVC 51: {} {} sector(s): {} bytes at guest {:06X} run past the end of main storage",
                           put ? "put" : "get", sectors, bytes, buffer);
-        // Name the first logical page of the transfer that has no frame, and
-        // what its translation register holds, so the stop says which part
-        // of the task's address space was missing.
         int first = (buffer & 0xFFFF) >> machine::MachineState::kPageShift;
         int last = ((buffer & 0xFFFF) + bytes - 1) >> machine::MachineState::kPageShift;
-        int missing = first;
-        for (int page = first; page <= last; page++) {
-            int real = 0;
-            if (!m_.translate(static_cast<uint16_t>((page & 0x1F) << machine::MachineState::kPageShift),
-                              machine::MachineState::kAtrTaskGroup0, !put, real)) {
-                missing = page & 0x1F;
-                break;
-            }
-        }
         return refuse("SVC 51: {} {} sector(s) at {} (type {:02X}): the data address XR2 = {:06X} is translated and the "
-                      "{} bytes span logical pages {}..{}; page {} is not mapped (ATR {:04X}) in the task's translation "
-                      "registers",
-                      put ? "put" : "get", sectors, sector, type, buffer, bytes, first, last & 0x1F, missing,
-                      m_.atr[machine::MachineState::kAtrTaskGroup0 + missing]);
+                      "{} bytes span logical pages {}..{}; nusvpta through request block {:06X}: {}",
+                      put ? "put" : "get", sectors, sector, type, buffer, bytes, first, last & 0x1F, rb,
+                      deviceBufferRefusal_);
     }
 
     std::vector<uint8_t> image(static_cast<std::size_t>(bytes));
     if (put) {
-        m_.readGuest24Range(buffer, image.data(), bytes);
+        int at = 0;
+        for (const auto& e : bufferExtents) {
+            m_.read(e.first, image.data() + at, e.second);
+            at += e.second;
+        }
         // An overlay volume accepts writes and holds them in memory, so it is
         // writable as far as the guest is concerned; only a true read-only
         // volume refuses here.
@@ -2049,7 +2192,11 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
     } else {
         for (int i = 0; i < sectors; i++)
             diskRead(sector + i, image.data() + static_cast<std::ptrdiff_t>(i) * storage::DiskBackend::kSectorBytes, "SVC 51 get");
-        m_.writeGuest24Range(buffer, image.data(), bytes);
+        int at = 0;
+        for (const auto& e : bufferExtents) {
+            m_.write(e.first, image.data() + at, e.second);
+            at += e.second;
+        }
     }
 
     trace_.csp("SVC 51: {} {} sector(s) at {} (address {:06X} + key {:02X}) {} guest {:06X}; type {:02X}, {} physical "

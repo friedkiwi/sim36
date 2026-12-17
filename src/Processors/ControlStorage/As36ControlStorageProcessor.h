@@ -242,6 +242,16 @@ private:
     // request cannot be honoured; the pages then stay protected.
     const std::vector<int>* workSpaceResidentPages(int sb, const std::string& call, int firstPage, int pageCount);
     int moduleBytes(int pb);
+    // NuEmul::nusvpta and nusvptb: where a translated device buffer lands,
+    // through request block `rb`'s map table and its module's pages, as
+    // real extents of the block that holds it.
+    bool resolveDeviceBuffer(int rb, int field, int length, std::vector<std::pair<int, int>>& extents, std::string& why);
+    bool blockStorageExtents(int block, int displacement, int length, std::vector<std::pair<int, int>>& extents,
+                             std::string& why);
+    // The request block whose device call is being serviced, or 0.
+    int deviceBufferRequestBlock_ = 0;
+    std::string deviceBufferRefusal_;
+    friend struct WorkSpaceTestAccess;
 
     // ---- the module storage arena -------------------------------------------
     static constexpr int kModuleStorageLow = 0x700000, kModuleStorageHigh = 0x800000;

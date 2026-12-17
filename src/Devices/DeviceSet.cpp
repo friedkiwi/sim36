@@ -971,7 +971,13 @@ bool DeviceSet::communications(int iob, const processors::controlstorage::SvcReq
                                                                     : req.sourceMember,
                                            req.sourceIar);
     const CommLines::Outcome outcome =
-        comm.request(iob, req.q, source, [this](int field, int& real) { return resolveBuffer(field, real); });
+        comm.request(iob, req.q, source, [this](int field, int& real) {
+            // nusvpta resolves the buffer's first byte; the line reads on from there.
+            std::vector<std::pair<int, int>> extents;
+            if (!m_.deviceBufferExtents(field, 1, false, extents) || extents.empty()) return false;
+            real = extents.front().first;
+            return true;
+        });
     if (outcome == CommLines::Outcome::NoCompletion) releaseWithoutCompletion_.insert(iob);
     return true;
 }
@@ -1831,16 +1837,20 @@ bool DeviceSet::captureBuffer(int bufferField, int length, bool forWrite, std::v
 {
     addresses.clear();
     if (length < 0) return false;
-    std::vector<int> captured(static_cast<std::size_t>(length));
+    std::vector<int> captured;
+    captured.reserve(static_cast<std::size_t>(length));
     bool translated = (bufferField & IoBlock::kDataBufferTranslated) != 0;
-    for (int n = 0; n < length; n++) {
-        int field = translated ? IoBlock::kDataBufferTranslated | ((bufferField + n) & 0xFFFF) : bufferField + n;
-        int real;
-        if (!m_.resolveGuest24(field, forWrite, real) || real < 0 || real >= m_.backingBytes()) {
-            trace_.ws("  buffer {:06X}+{} is not mapped for {}", bufferField, n, forWrite ? "write" : "read");
+    std::vector<std::pair<int, int>> extents;
+    if (!m_.deviceBufferExtents(bufferField, length, forWrite, extents)) {
+        trace_.ws("  buffer {:06X}+{} is not mapped for {}", bufferField, length, forWrite ? "write" : "read");
+        return false;
+    }
+    for (const auto& e : extents) {
+        if (e.first < 0 || !m_.inRange(e.first, e.second)) {
+            trace_.ws("  buffer {:06X}+{} reaches outside main storage at {:06X}", bufferField, length, e.first);
             return false;
         }
-        captured[static_cast<std::size_t>(n)] = real;
+        for (int n = 0; n < e.second; n++) captured.push_back(e.first + n);
     }
     addresses = std::move(captured);
     if (translated && length != 0) {

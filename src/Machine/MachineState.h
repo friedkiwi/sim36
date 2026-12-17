@@ -145,6 +145,18 @@ public:
                            StorageProtection* fault = nullptr) const;
     bool guest24Extents(int field, int length, bool forWrite,
                         std::vector<std::pair<int, int>>& extents) const;
+    // A device-path data buffer (an IOB's buffer field, SVC 51's XR2).  On
+    // the machine NuEmul::nusvpta resolves a translated one through the
+    // issuing request block - its map table, then its module's pages - and
+    // not through the live translation registers.  The control storage
+    // processor installs that resolution here; without it, and for a real
+    // field, this is guest24Extents.
+    std::function<bool(int field, int length, bool forWrite, std::vector<std::pair<int, int>>& extents)>
+        deviceBufferResolver;
+    bool deviceBufferExtents(int field, int length, bool forWrite,
+                             std::vector<std::pair<int, int>>& extents) const;
+    bool readDeviceBuffer(int field, uint8_t* destination, int length);
+    bool writeDeviceBuffer(int field, const uint8_t* source, int length);
     // Copy into a logical range backed by independently allocated 2 KiB
     // page frames. Zero frame entries are absent. The whole range is
     // validated before any byte is changed.
