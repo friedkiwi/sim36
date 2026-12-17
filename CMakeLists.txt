@@ -259,6 +259,7 @@ add_executable(sim36_tests
     tests/StationBackendTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
+    tests/WorkSpaceTests.cpp
     tests/VtocTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
