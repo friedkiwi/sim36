@@ -77,6 +77,15 @@ message RouteExport {
   // session activates its own at once (SC30-3422-04 2.5.4.5, Figure 5-22).
   // Cleared once the node binds its CP-CP session again.
   bool cp_cp_rebind = 7;
+
+  // Set when the route's node accepts only CIRCUIT_PROFILE_NATIVE_DLC
+  // circuits (for example an SDLC LEN node behind a client that relays its
+  // XID3 end to end). Unset means the route also accepts
+  // CIRCUIT_PROFILE_SESSION_V1, as every route of an earlier publisher
+  // does. A router then opens a native circuit to it and terminates XID3
+  // and the BINDs itself (docs/websocket-protocol.md, "Native-only
+  // routes"). The concentrator relays the field unchanged.
+  bool native_only = 8;
 }
 
 // Network-qualified SNA name: each component is 1-8 SNA name characters.

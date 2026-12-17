@@ -158,6 +158,39 @@ Xid3Identity parseXid3(const std::vector<uint8_t>& info)
     return id;
 }
 
+Xid3LinkRewrite adaptXid3ForSdlc(std::vector<uint8_t>& info, std::size_t maxBtu)
+{
+    Xid3LinkRewrite r;
+    // Format 3, its length in byte 1, the 29 fixed bytes, and DLC type
+    // X'01' (non-channel DLC: SDLC, token ring, Ethernet, frame relay),
+    // whose DLC-dependent section carries bytes 19-28.
+    if (info.size() < 29 || info[0] != 0x32 || info[1] != info.size() || info[17] != 0x01 || info[18] < 0x0B)
+        return r;
+    if (info[19] & 0x40) {
+        info[19] = static_cast<uint8_t>(info[19] & ~0x40);
+        r.abmCleared = true;
+    }
+    // Bit 0 of byte 21 is the format flag; only 0 (a length) is defined.
+    if ((info[21] & 0x80) == 0) {
+        const unsigned btu = static_cast<unsigned>(info[21]) << 8 | info[22];
+        const unsigned cap = static_cast<unsigned>(std::min<std::size_t>(maxBtu, 0x7FFF));
+        r.maxBtuFrom = r.maxBtuTo = btu;
+        if (cap != 0 && btu > cap) {
+            info[21] = static_cast<uint8_t>(cap >> 8);
+            info[22] = static_cast<uint8_t>(cap & 0xFF);
+            r.maxBtuTo = cap;
+        }
+    }
+    // Bit 0 of byte 27 is reserved and kept; 0 means no I-frames on the TG.
+    const unsigned window = info[27] & 0x7F;
+    r.windowFrom = r.windowTo = window;
+    if (window > kSdlcMaxIFrames) {
+        info[27] = static_cast<uint8_t>((info[27] & 0x80) | kSdlcMaxIFrames);
+        r.windowTo = kSdlcMaxIFrames;
+    }
+    return r;
+}
+
 uint64_t SnusnuProtocol::cpRouteId(const SnaName& cp)
 {
     std::vector<uint8_t> b{'C'};
@@ -518,6 +551,15 @@ void SnusnuProtocol::onMessage(const std::string& bytes, Clock::time_point now)
             else if (t.kind() == wire::TYPE1_KIND_TEST) out.kind = CommLinkEventKind::TestReceived;
             else return;
             out.data.assign(t.information().begin(), t.information().end());
+            if (out.kind == CommLinkEventKind::XidReceived) {
+                // The partner's link fields become this SDLC line's.
+                const Xid3LinkRewrite r = adaptXid3ForSdlc(out.data, maxInformation_);
+                if (r.changed())
+                    log(fmt::format("partner XID3 link fields rewritten for SDLC: ABM {}, max BTU {} -> {}, "
+                                    "window {} -> {}",
+                                    r.abmCleared ? "cleared" : "off", r.maxBtuFrom, r.maxBtuTo, r.windowFrom,
+                                    r.windowTo));
+            }
             out.response = t.response();
             out.pollFinal = t.poll_final();
             events_.push_back(std::move(out));
@@ -625,6 +667,11 @@ void SnusnuProtocol::publishIfChanged(Clock::time_point now, bool force)
         const uint64_t cpId = cpRouteId(localCp_);
         cp->set_id(cpId);
         cp->set_generation(1);
+        // The S/36 takes only the native circuit profile: its SDLC LEN node
+        // relays XID3 end to end and has no SessionV1 path.  Every route of
+        // the node says so, so a router opens a native circuit to it
+        // (snusnu docs/websocket-protocol.md, "Native-only routes").
+        cp->set_native_only(true);
         cp->mutable_control_point()->set_netid(localCp_.netid);
         cp->mutable_control_point()->set_name(localCp_.name);
         ids.insert(cpId);
@@ -638,6 +685,7 @@ void SnusnuProtocol::publishIfChanged(Clock::time_point now, bool force)
             wire::RouteExport* r = s->add_routes();
             r->set_id(id);
             r->set_generation(1);
+            r->set_native_only(true);
             wire::LuReachability* l = r->mutable_logical_unit();
             l->mutable_lu()->set_netid(lu.netid);
             l->mutable_lu()->set_name(lu.name);

@@ -225,6 +225,11 @@ message SessionPacingCredit {
   uint32 expedited = 2;
 }
 
+// On the native profile an XID3 information field describes the sender's
+// link: ABM (byte 19 bit 1), max BTU (bytes 21-22) and receive window
+// (byte 27). The adapter that delivers it to its own station rewrites
+// those for its own link; everything else crosses unchanged. The
+// concentrator relays it opaquely. See docs/websocket-protocol.md.
 message DlcType1 {
   Type1Kind kind = 1;
   bool response = 2;

@@ -2,8 +2,8 @@
 
 `snusnu_ws_v1.proto` and `snusnu_routes_v1.proto` are unmodified copies of
 `proto/` in the snusnu repository (github.com/friedkiwi/snusnu), taken at
-commit `2ff8daf29b8b4b8f44674cd8ce88f26ae5d952a9`.  The files themselves last
-changed in snusnu commit `dad615a356307123caf322d9a07f5c24807da268`.
+commit `5b2fa8aba3343330365150988f3627b90461df63`.  The files themselves last
+changed in snusnu commit `dffd3200617bb299737287699d80c43eafdd0cee`.
 
 They define the router-to-concentrator WebSocket protocol (`snusnu.v1` and
 `snusnu.v2`).  CMake compiles them with `protobuf_generate` into the
