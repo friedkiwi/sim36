@@ -208,8 +208,12 @@ TEST_CASE("console put types the text the monitor's lexer leaves, quotes inside 
     CHECK(typed(R"(console put 23 2 "PRINT 'X'")") == "PRINT 'X'");
     CHECK(typed(R"(console put 23 2 '"QUOTED"')") == R"("QUOTED")");
     // A quote at either end needs no outer pair when escaped.
-    CHECK(typed(R"(console put 23 2 \"X\")") == R"("X")");
-    CHECK(typed(R"(console put 23 2 "say \"hi\"")") == R"(say "hi")");
+    // MSVC's preprocessor misreads a raw string holding \" inside a macro
+    // argument (C2017), so these inputs are built outside CHECK.
+    const std::string escapedEnds = R"(console put 23 2 \"X\")";
+    const std::string escapedInner = R"(console put 23 2 "say \"hi\"")";
+    CHECK(typed(escapedEnds) == R"("X")");
+    CHECK(typed(escapedInner) == R"(say "hi")");
     // Unquoted words are joined by one blank; quoting keeps the spacing and
     // a `;`, which otherwise starts a comment.
     CHECK(typed("console put 22 3 ENABLE  APPCSUBS,#CNFGLIB,1") == "ENABLE APPCSUBS,#CNFGLIB,1");
