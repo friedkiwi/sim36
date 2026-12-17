@@ -570,6 +570,10 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         // the attended-IPL console sign-on wants User ID, Date and Time in
         // the same transmitted record.
         host::ConsoleField* f = console.typeInto(row, col, text);
+        if (f == nullptr && console.typeText(row, col, text)) {
+            fmt::print("console: typed '{}' at {},{} on a text line (send a key to submit)\n", text, row, col);
+            return;
+        }
         if (f == nullptr) {
             fmt::print("console: no input field covers {},{} - `console fields` lists the format table\n", row, col);
             return;
@@ -595,6 +599,14 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         fmt::print("console: sent {} with {}\n", upper(a[2]), typed.empty() ? std::string("no typed field") : list);
     } else if (sub == "fields") {
         const std::vector<host::ConsoleField> table = console.inputFields();
+        if (console.textMode()) {
+            const std::vector<host::ConsoleTextLine>& lines = console.textLines();
+            for (std::size_t r = 0; r < lines.size(); r++)
+                if (lines[r].defined)
+                    fmt::print("console: text line {:2}{}{}\n", r + 1, lines[r].inputInhibited() ? " input inhibited" : "",
+                               lines[r].modified() ? " modified" : "");
+            if (table.empty()) return;
+        }
         if (table.empty()) { fmt::print("console: no format table\n"); return; }
         int at = 0;
         for (const host::ConsoleField& g : table) {

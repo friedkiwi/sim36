@@ -51,7 +51,9 @@ public:
     //     protocol and the primary's idle detect).
     // 39: a communications line's #CARW line descriptor, and the release
     //     #CARW runs for it after a detach.
-    static constexpr int kVersion = 39;
+    // 40: a display's text (WP) mode: the text format, home position and
+    //     text line descriptions.
+    static constexpr int kVersion = 40;
 
     struct StationState {
         std::string id;

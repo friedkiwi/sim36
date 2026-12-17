@@ -64,6 +64,23 @@ struct ConsoleField {
     bool covers(int r, int c) const;
 };
 
+// One row of a text (WP mode) screen, as the last WRITE TEXT SCREEN line
+// data for that row described it (SC30-3533 15.27.4.7, table 101).  Only a
+// defined row is text the operator can key into and a READ TEXT SCREEN
+// can return.
+struct ConsoleTextLine {
+    bool defined = false;
+    uint8_t f1 = 0, f2 = 0, f3 = 0;
+    uint16_t page = 0;
+    uint32_t lineId = 0;          // three bytes
+    uint8_t leftMarginOffset = 0, indentOffset = 0, scaleLineId = 0;
+
+    // F1 bit 1 inhibits changes to the text, bit 2 all input.
+    bool inputInhibited() const { return (f1 & 0x60) != 0; }
+    // F1 bit 3: the operator modified the line.
+    bool modified() const { return (f1 & 0x10) != 0; }
+};
+
 class ConsoleDisplay {
 public:
     static constexpr int kRows = 24, kCols = 80;
@@ -77,6 +94,12 @@ public:
         int firstInputField = 0;
         bool icSet = false;
         int icRow = 1, icCol = 1;
+        // Text (WP) mode: the DEFINE TEXT SCREEN FORMAT that entered it,
+        // the home position and each row's line description.
+        bool textMode = false;
+        std::vector<uint8_t> textFormat;
+        int textHomeRow = 1, textHomeCol = 1;
+        std::vector<ConsoleTextLine> textLines;
     };
 
     explicit ConsoleDisplay(int limit = 500, bool writeLog = true);
@@ -117,12 +140,16 @@ public:
     // shared length-aware tokenizer (DataStream5250.h): Clear Unit (and
     // Alternate), Clear Format Table, Write To Display with its CC1, Write
     // Error Code, Roll, and the WTD orders SOH, SBA, IC, MC, SF, RA, EA, TD
-    // and data cells.  Write Structured Field payloads and the bytes after a
-    // read command are taken by their lengths and paint nothing.
+    // and data cells.  A Write Structured Field's fields are taken by their
+    // lengths; of them the text support fields DEFINE TEXT SCREEN FORMAT and
+    // WRITE TEXT SCREEN paint (WP mode), the rest paint nothing.  The bytes
+    // after a read command paint nothing.
     void apply(const uint8_t* data, int offset, int length);
     void apply(const std::vector<uint8_t>& data) { apply(data.data(), 0, static_cast<int>(data.size())); }
 
-    // A full-screen data stream that reproduces this display: ESC Clear
+    // A full-screen data stream that reproduces this display (in WP mode,
+    // in its own terms: Clear Unit and a Write Structured Field with the
+    // text format and every text line).  Otherwise: ESC Clear
     // Unit, then one Write To Display with SOH (when resequencing), SBA, SF
     // orders carrying each field's FFW/FCW/attribute/length, every cell's
     // byte (nulls stay nulls) and an Insert Cursor at the current cursor.
@@ -135,6 +162,19 @@ public:
     // the nearest attribute byte before it on the screen.
     bool nonDisplayAt(int row, int col) const;
     static bool isNonDisplayAttribute(uint8_t attribute);
+
+    // Text support (SC30-3533 15.27.4, the 5250 text support data streams
+    // DisplayWrite/36 writes).  DEFINE TEXT SCREEN FORMAT enters WP mode;
+    // a Write To Display leaves it.
+    bool textMode() const { return textMode_; }
+    const std::vector<ConsoleTextLine>& textLines() const { return textLines_; }
+    int textHomeRow() const { return textHomeRow_; }
+    int textHomeCol() const { return textHomeCol_; }
+    // Key text onto a text line in WP mode, as an operator would: the cells
+    // from (row, col) take the text up to the end of the row and the line is
+    // marked modified for the next READ TEXT SCREEN.  False when not in WP
+    // mode, the row is not a text line, or the line inhibits input.
+    bool typeText(int row, int col, const std::string& text);
 
     // Place the cursor, as `console put` does before typing.
     void setCursor(int row, int col) { cursorRow_ = row; cursorCol_ = col; }
@@ -155,7 +195,9 @@ public:
     std::vector<uint8_t> expandModifiedInput(const std::vector<uint8_t>& response);
     // The 5250 input record the guest expects: cursor row, cursor column,
     // AID, then EVERY input field's data in format-table return order with no
-    // SBA orders.
+    // SBA orders.  In WP mode it is instead the READ TEXT SCREEN response:
+    // cursor, AID, then a D932 structured field with the home position and
+    // each line the operator modified.
     std::vector<uint8_t> buildInput(uint8_t aid) const;
     // Drop the typed values and the MDTs after a record is sent, exactly as
     // a display does when it transmits.
@@ -177,6 +219,13 @@ private:
     static char ebcdicChar(uint8_t b);
     static uint8_t ebcdicByte(char ch);
     std::vector<uint8_t> screenContent(const ConsoleField& f) const;
+    void applyStructuredField(const uint8_t* data, int start, int end);
+    void defineTextScreenFormat(const uint8_t* data, int start, int end);
+    void writeTextScreen(const uint8_t* data, int start, int end);
+    void paintTextLine(int row, const uint8_t* image, int length);
+    void leaveTextMode();
+    std::vector<uint8_t> textScreenImage(bool keyboardUnlocked) const;
+    std::vector<uint8_t> readTextScreen(uint8_t aid) const;
 
     int row_ = 1, col_ = 1;
     int cursorRow_ = 1, cursorCol_ = 1;
@@ -187,6 +236,10 @@ private:
     std::vector<uint8_t> operatorError_;
     std::vector<ConsoleField> fields_;
     std::vector<std::string> log_;
+    bool textMode_ = false;
+    std::vector<uint8_t> textFormat_;   // the whole D934 field, LL to its end
+    int textHomeRow_ = 1, textHomeCol_ = 1;
+    std::vector<ConsoleTextLine> textLines_;
     int limit_;
     bool writeLog_;
     bool messageWaiting_ = false;

@@ -702,4 +702,65 @@ TEST_CASE("station backend: the message-waiting indicator is RFC 1205 opcode 0B/
     second->waitForReader();
 }
 
+TEST_CASE("snapshot: a display in text (WP) mode keeps its text lines across a save and load")
+{
+    namespace fs = std::filesystem;
+    monitor::Tracer trace;
+    const fs::path dir = fs::temp_directory_path() /
+                         ("sim36-text-restore-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+    fs::create_directories(dir);
+    {
+        std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
+        std::ofstream out(dir / "volume.img", std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = (dir / "volume.img").string();
+    cfg.volumeReadOnly = true;
+    cfg.volumeOverlay = true;
+    cfg.stationMultiplex = false;
+    configuration::StationConfig console;
+    console.role = "console";
+    cfg.stations = {console};
+
+    // DEFINE TEXT SCREEN FORMAT, then WRITE TEXT SCREEN with home 3,2 and
+    // one text line at row 3 holding "AB" (SC30-3533 tables 98, 100, 101).
+    const std::vector<uint8_t> screen = {0x04, 0x40, 0x04, 0xF3,
+                                         0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x50, 0x00, 0x10,
+                                         0x00, 0x1E, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x40, 0x00, 0x03, 0x00, 0x02,
+                                         0x12, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x00, 0x01,
+                                         0x00, 0x00, 0xC1, 0xC2};
+    std::string text;
+    {
+        machine::Machine first(cfg);
+        devices::VirtualWorkstation* w1 = first.findStation("0.0");
+        REQUIRE(w1 != nullptr);
+        REQUIRE(w1->outputData(screen.data(), 0, static_cast<int>(screen.size())));
+        REQUIRE(w1->deviceDisplay().textMode());
+        text = w1->deviceDisplay().renderText();
+        REQUIRE_NOTHROW(monitor::MachineSnapshot::save((dir / "text.s36").string(), cfg, &first, 0));
+    }
+    monitor::MachineSnapshot::Loaded loaded = monitor::MachineSnapshot::load((dir / "text.s36").string());
+    REQUIRE(loaded.runtime != nullptr);
+    {
+        machine::Machine second(loaded.config);
+        std::string failure;
+        REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+        devices::VirtualWorkstation* w1 = second.findStation("0.0");
+        REQUIRE(w1 != nullptr);
+        const host::ConsoleDisplay& d = w1->deviceDisplay();
+        CHECK(d.textMode());
+        CHECK(d.renderText() == text);
+        CHECK(d.textHomeRow() == 3);
+        CHECK(d.textHomeCol() == 2);
+        REQUIRE(d.textLines().size() == static_cast<std::size_t>(host::ConsoleDisplay::kRows));
+        CHECK(d.textLines()[2].defined);
+        CHECK(d.textLines()[2].lineId == 7);
+        CHECK(d.textLines()[2].page == 1);
+        CHECK(d.textLines()[2].scaleLineId == 1);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 #endif
