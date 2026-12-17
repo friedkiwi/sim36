@@ -74,7 +74,7 @@ jobs:
       - name: Collect coverage
         if: ${{ !cancelled() }}
         run: |
-          python3 -m pip install --user gcovr==8.9
+          python3 -m pip install --user --only-binary :all: gcovr==8.9
           python3 -m gcovr --gcov-executable gcov-10 --root . --filter 'src/' \
             --sonarqube coverage.xml build/linux-coverage
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
