@@ -396,7 +396,7 @@ set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient
     station_power_cycle machine_lifecycle multi_session_signon ipl_main_session ipl_unattended_main_session
     ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer call_transfer_registers history_regression
     catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression compress_condense_regression
-    diskette_round_trip create_media_volume)
+    diskette_round_trip diskette_write_protect create_media_volume)
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
 else()
@@ -413,7 +413,7 @@ if(Python3_Interpreter_FOUND)
         station_multiplex station_power_cycle machine_lifecycle multi_session_signon ipl_main_session
         ipl_unattended_main_session ipl_printer_rebuild list_all_regression history_regression
         catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression
-        compress_condense_regression diskette_round_trip create_media_volume)
+        compress_condense_regression diskette_round_trip diskette_write_protect create_media_volume)
 endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})

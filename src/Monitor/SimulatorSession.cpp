@@ -659,7 +659,11 @@ void SimulatorSession::setDevice(const Args& a)
         definition_.volumeReadOnly = ro;
         definition_.volumeOverlay = overlay;
     } else if (eq(a[1], "diskette0")) {
+        // The write-protect tab of the next diskette inserted: like a real
+        // tab it cannot be moved while the diskette is in the drive, so the
+        // one inserted now keeps its mode until it is ejected.
         definition_.disketteReadOnly = ro;
+        if (machine_) machine_->config.disketteReadOnly = ro;
     } else {
         if (!definition_.tape) definition_.tape = std::make_unique<TapeConfig>();
         definition_.tape->readOnly = ro;

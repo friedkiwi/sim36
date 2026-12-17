@@ -145,7 +145,8 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
         return;
     }
     const auto& g = drive.medium()->geometry();
-    fmt::print("diskette drive: {}{}\n", drive.medium()->path(), drive.medium()->readOnly() ? " (read-only)" : "");
+    fmt::print("diskette drive: {}{}\n", drive.medium()->path(),
+               drive.medium()->readOnly() ? " (read-only: the guest sees a write-protected diskette)" : "");
     if (!drive.medium()->formatted())
         fmt::print("  volume      UNFORMATTED (every record reads 'not found' until SSP's INIT ...,FORMAT formats it)\n");
     else
@@ -156,6 +157,8 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     fmt::print("  geometry    {} cylinders x {} head(s) = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
     fmt::print("  reads {} ({} record(s))   writes {} ({} record(s))\n", drive.readsIssued(), drive.recordsRead(),
                drive.writesIssued(), drive.recordsWritten());
+    if (drive.protectedWrites() > 0)
+        fmt::print("  write-protected: {} write request(s) answered 45, nothing written\n", drive.protectedWrites());
 }
 
 void MonitorCli::disketteRead(const std::vector<std::string>& a)

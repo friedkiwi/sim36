@@ -173,6 +173,31 @@ the machine cannot open (`ENABLE` then reports `SYS-1916 DLC open failure`).
 Fixed disks and diskettes are attached read-write when the mode is omitted.
 Use `ro` for media that must not be changed.
 
+**Write-protected diskettes.** A diskette attached `ro` is a write-protected
+diskette, as if its write-protect tab were set. It reads normally, so
+`RESTORE`, `TOLIBR` and installs from it work. Every write that reaches the
+drive (data, label, delete and format requests, and the compressed writes
+of SVC 45) writes nothing and ends with completion code 45, the
+drive's write-protect status. The machine keeps running, and SSP handles the
+code with its own messages:
+
+| command           | SSP 7.5 message                                     |
+|-------------------|-----------------------------------------------------|
+| `SAVE`            | SYS-1468 Cannot output to a write protected diskette |
+| `DELETE`          | SYS-2042 Cannot delete from a write protected diskette |
+| `INIT`            | SYS-2081, its write-protect message for `INIT`      |
+
+Each message offers option 1 (retry), option 2 (end the job step) and
+option 3 (cancel the job). To retry on the same diskette, make it writable
+first: `attach diskette0 <image> rw` (or `diskette eject`,
+`set diskette0 writable`, `diskette insert <image>`), then answer 1. A job
+started on another display station sends its message to the system console.
+
+`set diskette0 readonly|writable` sets the tab for the next diskette
+inserted. As on a real drive, the tab cannot be moved while the diskette is
+in the drive. `diskette` shows the mode and how many writes the drive
+refused.
+
 ### Blank media: `create`
 
 ```
