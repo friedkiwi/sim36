@@ -1,7 +1,7 @@
 // A client WebSocket, reduced to what the snusnu link needs: an upgrade with
 // headers, whole binary messages in and out, Ping, and Close.  CurlWebSocket
-// is the real one; the tests use a scripted one.  All calls come from one
-// thread (the link's network thread).
+// is the real one; the tests use a scripted one.  All calls but interrupt()
+// come from one thread (the link's network thread).
 #pragma once
 
 #include <chrono>
@@ -50,10 +50,17 @@ public:
     // Open the connection and complete the upgrade.  `bearer` goes in an
     // Authorization header and nowhere else.
     virtual Result connect(const Request& request, const std::string& bearer) = 0;
-    // Wait up to `wait` for one whole message.  Ping/Pong frames are handled
-    // here and only refresh lastFrameAt().  On Closed, closeCode/closeReason
-    // hold the peer's Close frame (code 0 when it had none).
+    // Wait up to `wait` for one whole message, or until interrupt().  A
+    // message already received is returned without waiting.  Ping/Pong
+    // frames are handled here and only refresh lastFrameAt().  On Closed,
+    // closeCode/closeReason hold the peer's Close frame (code 0 when it had
+    // none).
     virtual Receive receive(std::string& message, std::chrono::milliseconds wait) = 0;
+    // The one call that may come from another thread, at any time between
+    // construction and destruction: a receive() waiting now returns Nothing
+    // promptly, and with none waiting the next one does not block.  The
+    // link calls it when the emulator queues work or the line is stopped.
+    virtual void interrupt() = 0;
     virtual bool sendBinary(const std::string& message) = 0;
     virtual bool sendPing() = 0;
     // Best-effort Close frame, then release the connection.

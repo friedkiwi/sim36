@@ -98,6 +98,9 @@ public:
     void onMessage(const std::string& bytes, Clock::time_point now);
     // Timers: deferred opens and retries.
     void tick(Clock::time_point now);
+    // When tick() next has something to do; Clock::time_point::max() when
+    // nothing is waiting on time.
+    Clock::time_point nextTimer() const;
     // Set when the peer broke the protocol and the connection must be
     // closed; the reason is returned once.
     bool takeFatal(std::string& why);

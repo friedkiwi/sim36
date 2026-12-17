@@ -1,5 +1,6 @@
 #include "Host/SnusnuLink.h"
 
+#include <algorithm>
 #include <cctype>
 #include <iterator>
 #include <cstdlib>
@@ -258,7 +259,14 @@ void SnusnuLink::ring()
     if (doorbell) doorbell();
 }
 
-void SnusnuLink::wake() { wake_.notify_all(); }
+// Wakes the network thread: out of a reconnect wait, or out of the
+// transport's receive() while connected.
+void SnusnuLink::wake()
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    if (active_ != nullptr) active_->interrupt();
+    wake_.notify_all();
+}
 
 void SnusnuLink::log(const std::string& raw)
 {
@@ -461,6 +469,20 @@ void SnusnuLink::run()
         std::chrono::milliseconds delay = retry;
         if (r.ok()) {
             log("connected; WebSocket subprotocol " + std::string(SnusnuProtocol::kSubprotocol));
+            {
+                // From here wake() interrupts the socket's waits; a wake that
+                // came earlier is seen by the first pump.
+                std::lock_guard<std::mutex> lock(gate_);
+                active_ = socket.get();
+            }
+            struct Inactive {
+                SnusnuLink* link;
+                ~Inactive()
+                {
+                    std::lock_guard<std::mutex> lock(link->gate_);
+                    link->active_ = nullptr;
+                }
+            } inactive{this};
             runConnected(*socket, token);
             reportedDown = true;   // the protocol reported LineUnusable itself
             const int code = socket->closeCode();
@@ -542,8 +564,20 @@ void SnusnuLink::runConnected(WebSocketTransport& socket, const std::string&)
             why = "no frame from the concentrator for 15 seconds";
             break;
         }
+        // Sleep until a frame arrives, wake() interrupts, or the earliest
+        // timer is due: the next ping, the read deadline, the welcome
+        // deadline, or the protocol's deferred open.  The deadlines above
+        // are strict (">"), so they are due a millisecond after the limit.
+        constexpr auto kPastLimit = std::chrono::milliseconds(1);
+        Clock::time_point due = std::min(lastPing + settings_.pingInterval,
+                                         socket.lastFrameAt() + settings_.idleTimeout + kPastLimit);
+        if (!protocol.welcomed()) due = std::min(due, connectedAt + settings_.welcomeTimeout + kPastLimit);
+        due = std::min(due, protocol.nextTimer());
+        const Clock::time_point waitFrom = Clock::now();
+        const auto wait = due <= waitFrom ? std::chrono::milliseconds(0)
+                                          : std::chrono::ceil<std::chrono::milliseconds>(due - waitFrom);
         std::string message;
-        const WebSocketTransport::Receive got = socket.receive(message, std::chrono::milliseconds(20));
+        const WebSocketTransport::Receive got = socket.receive(message, wait);
         if (got == WebSocketTransport::Receive::Message) {
             frame(false, message);
             protocol.onMessage(message, Clock::now());

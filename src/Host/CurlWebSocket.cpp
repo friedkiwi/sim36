@@ -1,5 +1,14 @@
 // The libcurl WebSocket client (curl_ws_* in CONNECT_ONLY mode).
 //
+// Waiting.  receive() blocks in curl_multi_poll on the connection's socket,
+// for as long as the caller asks, on a multi handle that carries no
+// transfer: its only job is the wakeup curl_multi_wakeup gives another
+// thread (a socket pair, and a WSA event on Windows).  interrupt() uses it,
+// so the network thread sleeps until the socket is readable, the caller's
+// next timer is due, or the emulator has queued something to send.
+// curl_multi_poll and curl_multi_wakeup date from curl 7.66 and 7.68; the
+// WebSocket calls from 7.86 (stable in 8.11).
+//
 // Trust.  Peer and host name verification are always on; there is no option
 // to turn them off and no CA bundle is shipped.  A configured CA file
 // replaces the platform's trust store.  Otherwise:
@@ -13,8 +22,9 @@
 //     them OpenSSL's own default paths (openssldir /etc/ssl).
 #include "Host/WebSocketTransport.h"
 
-#include <cctype>
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -108,9 +118,17 @@ class CurlWebSocket : public WebSocketTransport {
     }
 
 public:
-    CurlWebSocket() { globalInit(); }
-    ~CurlWebSocket() override { release(); }
-    // Owns the curl handle and the header list: a copy would free both twice.
+    CurlWebSocket()
+    {
+        globalInit();
+        multi_ = curl_multi_init();
+    }
+    ~CurlWebSocket() override
+    {
+        release();
+        if (multi_ != nullptr) curl_multi_cleanup(multi_);
+    }
+    // Owns the curl handles and the header list: a copy would free them twice.
     CurlWebSocket(const CurlWebSocket&) = delete;
     CurlWebSocket& operator=(const CurlWebSocket&) = delete;
 
@@ -234,11 +252,27 @@ public:
             const struct curl_ws_frame* meta = nullptr;
             const CURLcode rc = curl_ws_recv(handle_, buffer, sizeof buffer, &got, &meta);
             if (rc == CURLE_AGAIN) {
+                // Nothing buffered in curl or TLS: wait on the socket.
                 const auto now = std::chrono::steady_clock::now();
                 if (now >= deadline) return Receive::Nothing;
-                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-                if (!Sockets::waitReadable(socket_, static_cast<int>(left.count()) + 1)) return Receive::Nothing;
-                continue;
+                const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - now);
+                const int ms = static_cast<int>(std::min<long long>(left.count(), 1LL << 30));
+                if (multi_ == nullptr) {
+                    // No wakeup channel: wait in short steps so that queued
+                    // work is still picked up.
+                    if (!Sockets::waitReadable(socket_, std::min(ms, 20))) return Receive::Nothing;
+                    continue;
+                }
+                curl_waitfd fd{};
+                fd.fd = socket_ == kInvalidSocket ? CURL_SOCKET_BAD : static_cast<curl_socket_t>(socket_);
+                fd.events = CURL_WAIT_POLLIN;
+                int ready = 0;
+                if (curl_multi_poll(multi_, &fd, 1, ms, &ready) != CURLM_OK) {
+                    error_ = "curl_multi_poll failed";
+                    return Receive::Error;
+                }
+                if (interrupted_.exchange(false)) return Receive::Nothing;
+                continue;   // readable, or the time is up: curl_ws_recv says which
             }
             if (rc == CURLE_GOT_NOTHING) {
                 error_ = "connection closed by the server";
@@ -274,6 +308,13 @@ public:
                 return Receive::Message;
             }
         }
+    }
+
+    void interrupt() override
+    {
+        interrupted_.store(true);
+        // Sticky: with no curl_multi_poll running, the next one returns at once.
+        if (multi_ != nullptr) curl_multi_wakeup(multi_);
     }
 
     bool sendBinary(const std::string& message) override { return send(message.data(), message.size(), CURLWS_BINARY); }
@@ -356,6 +397,8 @@ private:
     }
 
     CURL* handle_ = nullptr;
+    CURLM* multi_ = nullptr;   // only for curl_multi_poll and its wakeup
+    std::atomic<bool> interrupted_{false};
     std::function<bool()> abandon_;
     curl_slist* headers_ = nullptr;
     std::string selectedProtocol_;
