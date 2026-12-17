@@ -207,6 +207,15 @@ private:
     // ---- SVC 2C, 2D, 2F: work spaces and translation ----------------------
     bool translatedAssignOrFree(SvcRequest& req);
     WorkSpaceHeap* workSpaceFor(int block);
+    // getHeap's two failure answers: the search found no run, or extendTwa
+    // could not grow the space to the run it found.
+    static constexpr int kWorkSpaceSearchFailed = 0x14000, kWorkSpaceExtendFailed = 0x4000;
+    bool workSpaceAssignFailed(SvcRequest& req, int block, int code);
+    void postSpaceWaiters(int block, const std::string& call);
+    void completeWholeSpaceAssign(int block, const std::string& call);
+    bool extendWorkSpace(int block, int pages, const std::string& call);
+    int markOuterFramesStale(int rb);
+    void rebuildTaskTranslationRegisters(int tb);
     // NuEmul::nuxfreec(sb, area, length) (c18e9b40): a free the controller
     // makes on its own behalf, not through an SVC.  The area is a virtual
     // work-space address as SVC 2C returned it.
