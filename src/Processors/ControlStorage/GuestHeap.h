@@ -234,9 +234,18 @@ public:
 
     // First fit unless SVC 2C Q bit 2 requests the placement that spans the
     // fewest 2 KB main-storage pages.  Returns the displacement, or -1 when
-    // the work space has no run that long, which is the PSR Low the manual
-    // specifies.
+    // the work space has no run that long.
     int allocate(int bytes, bool fewestPages = false);
+    // The same choice without taking it, over a space that may run on past
+    // the current capacity up to `limit` bytes: NuXlateHeap::search treats
+    // everything past the bitmap's last element as free, so a run can end
+    // beyond the work space's pages and getHeap then grows the space
+    // (extendTwa) before it takes the run.  -1 when even that finds nothing.
+    int place(int bytes, bool fewestPages, int limit) const;
+    // Take a run place() chose; it must lie inside the capacity.
+    bool take(int at, int bytes);
+    // Extend the space to `bytes`, the new tail free.
+    void grow(int bytes);
     // Give a range back, coalescing with its neighbours: "merged to one of
     // the current free areas (if adjacent)".  False, with nothing changed,
     // when any part of the range is outside the space or already free.
