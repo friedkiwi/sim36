@@ -173,6 +173,8 @@ public:
     static constexpr int kMlcaControllerCheck = 4;
     // The primary's idle detect timer (SA21-9243-4 12-46: 3 s +- 30 %).
     static constexpr long long kMlcaIdleDetectNs = 3000LL * 1000 * 1000;
+    static constexpr long long kMlcaPollPassNs = 131LL * 1000 * 1000;
+    static constexpr int kMlcaPollEntry = 0x18;   // poll list entry stride
 
     // What deviceSvc does with the request's ACE.
     enum class Outcome {
@@ -330,6 +332,25 @@ private:
         uint8_t mlcaVs = 0;                   // N(S) of the next I-frame to the guest
         uint8_t mlcaVr = 0;                   // N(S) expected from the guest
         uint8_t mlcaAcked = 0;                // the last N(R) the guest was given
+        // A primary guest (CommLinesMlca.cpp, "autopoll"): the adapter's
+        // walk of SSP's poll list, and the secondary station this model
+        // plays at the far end of the cable.
+        int mlcaPollIob = 0;                  // the start-autopoll IOB while autopoll runs
+        int mlcaPollStart = 0;                // poll list entry the pass starts at (real)
+        int mlcaPollNext = 0;                 // the next entry to fetch (real)
+        int mlcaPollChain = 0;                // the current group's chain (real)
+        uint8_t mlcaPollStation = 0;          // the station of the entry last processed
+        bool mlcaPollStationSet = false;
+        bool mlcaPollWaitsIdle = false;       // a normal poll went unanswered: idle detect ends autopoll
+        long long mlcaPollDeadline = -1;      // the next pass of the poll list
+        int mlcaPollPasses = 0;               // posted in the start IOB +14..15
+        int mlcaPollRrs = 0;                  // ... and +16..17
+        uint8_t mlcaIdleStation = 0;          // the station an idle detect is posted for
+        uint8_t mlcaRemote = 0x01;            // the address the remote secondary answers with
+        uint8_t mlcaGuestNr = 0;              // the guest's last N(R): our I-frames it has acknowledged
+        enum class Await : uint8_t { None, Xid, Ua, Test } mlcaAwait = Await::None;
+        bool mlcaRdPending = false;           // the partner ended the call: RD at the next poll
+        std::deque<std::vector<uint8_t>> mlcaPartnerPius;   // PIUs waiting for the guest's poll
     };
 
     Line* line(int number);
@@ -379,6 +400,13 @@ private:
     bool mlcaTakeEvent(Line& l, const CommLinkEvent& e);
     bool mlcaService(Line& l);
     bool mlcaRetryHeldTransmits(Line& l);
+    void mlcaPrimaryFrame(Line& l, const std::vector<uint8_t>& frame, uint8_t address);
+    int mlcaAnswerPoll(Line& l, uint8_t nr);
+    void mlcaAckFromGuest(Line& l, uint8_t c);
+    bool mlcaPollPass(Line& l);
+    void mlcaEndAutopoll(Line& l, uint8_t status0, const std::string& why);
+    bool mlcaPrimaryEvent(Line& l, const CommLinkEvent& e);
+    long long mlcaNextDeadline(const Line& l) const;
     int mlcaFreeReceives(const Line& l) const;
     std::string mlcaDescribe(const Line& l) const;
     void mlcaCapture(std::vector<int>& v) const;

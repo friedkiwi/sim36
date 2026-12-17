@@ -1150,7 +1150,9 @@ bool CommLines::service()
                 for (;;) {
                     // Hold the partner's PIUs off while no receive IOB is
                     // free for them.
-                    const bool room = mlcaFreeReceives(l) > static_cast<int>(l.mlcaToGuest.size());
+                    // A primary guest takes them when it polls.
+                    const bool room = l.primary ? l.mlcaPartnerPius.size() < 8
+                                                : mlcaFreeReceives(l) > static_cast<int>(l.mlcaToGuest.size());
                     CommLinkEvent e;
                     if (!l.backend->pollEvent(e, room)) break;
                     if (!mlcaTakeEvent(l, e)) takeEvent(l, e, posted);
@@ -1187,7 +1189,8 @@ bool CommLines::workPending() const
     const long long t = now();
     for (const auto& [number, l] : lines_) {
         if (l->carwReturned || l->carwReleaseReturned) return true;
-        if (l->mlcaIdleDeadline >= 0 && l->mlcaIdleDeadline <= t) return true;
+        const long long m = mlcaNextDeadline(*l);
+        if (m >= 0 && m <= t) return true;
         for (const MlcaHeld& h : l->mlcaQueue)
             if (h.due >= 0 && h.due <= t) return true;
         for (const Pending& p : l->pending)
@@ -1202,7 +1205,8 @@ int CommLines::millisecondsUntilNextTimer() const
     for (const auto& [number, l] : lines_) {
         for (const Pending& p : l->pending)
             if (!p.waitsForever && p.deadline >= 0 && (next < 0 || p.deadline < next)) next = p.deadline;
-        if (l->mlcaIdleDeadline >= 0 && (next < 0 || l->mlcaIdleDeadline < next)) next = l->mlcaIdleDeadline;
+        const long long m = mlcaNextDeadline(*l);
+        if (m >= 0 && (next < 0 || m < next)) next = m;
         for (const MlcaHeld& h : l->mlcaQueue)
             if (h.due >= 0 && (next < 0 || h.due < next)) next = h.due;
     }
