@@ -20,6 +20,8 @@ option(SIM36_WARNINGS_AS_ERRORS
        "Treat compiler warnings as errors (-Werror, /WX); the presets and CI turn it on" OFF)
 set(SIM36_SANITIZE "" CACHE STRING
     "Comma-separated -fsanitize= list for GCC/Clang builds, e.g. address,undefined (empty: none)")
+option(SIM36_COVERAGE
+       "Instrument GCC/Clang builds for gcov line coverage (--coverage); the SonarQube workflow turns it on" OFF)
 
 # Single-config generators leave CMAKE_BUILD_TYPE empty, which compiles without
 # any -O flag and makes vcpkg resolve its imported targets to the debug
@@ -86,6 +88,10 @@ else()
         target_compile_options(sim36_policy INTERFACE
             -fsanitize=${SIM36_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=all)
         target_link_options(sim36_policy INTERFACE -fsanitize=${SIM36_SANITIZE})
+    endif()
+    if(SIM36_COVERAGE)
+        target_compile_options(sim36_policy INTERFACE --coverage)
+        target_link_options(sim36_policy INTERFACE --coverage)
     endif()
 endif()
 
