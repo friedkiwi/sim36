@@ -30,7 +30,15 @@
 #                     APPCSUBS, as test/comm-enable.sh describes;
 #                     unset -> the gate is skipped
 # SNUSNU_DIR          snusnu checkout (default: a sibling ../snusnu)
-# SNUSNU_QA_PORT      the QA concentrator's listen port (default 18083)
+# SNUSNU_QA_PORT      the QA concentrator's listen port (default: a free
+#                     port the gate picks)
+#
+# The gate runs on the host network (it is labelled `network`), so another
+# suite's copy of this gate may be running on the same machine.  A fixed port
+# would let the second concentrator fail to bind while its guests log in to
+# the first one: two QAALICE and two QABOB routers on one concentrator, and
+# A's XID3 reaches the other suite's B.  The gate therefore takes a free port,
+# and checks that its own concentrator is the one listening there.
 #
 # Exits 77 (skipped) without Go, a snusnu checkout or the volume.  The two
 # tokens are published QA fixture values (snusnu concentrator/QA.md).  They
@@ -52,22 +60,54 @@ if [ ! -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ]; then
 fi
 SIM36_VOLUME=$SIM36_COMMS_VOLUME
 . test/gate-common.sh
-port=${SNUSNU_QA_PORT:-18083}
+py=${PYTHON:-python3}
+free_port() {
+  "$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+# Exit 0 once something accepts on 127.0.0.1:<port>.
+accepts() {
+  "$py" -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.5).close()' "$1" 2>/dev/null
+}
 
 if ! (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
   cat "$TMP/build.log"
   echo "SKIP: the QA concentrator does not build here"
   exit 77
 fi
-(cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
-    >"$TMP/qa.log" 2>&1 &
-qa=$!
+# Our concentrator is running.  An exited one stays a zombie that kill -0
+# still finds, so its log is read too: a failed listen is logged there.
+qa_alive() {
+  kill -0 $qa 2>/dev/null && ! grep -q 'listen tcp' "$TMP/qa.log"
+}
+qa=
 guest_b=
 trap 'kill $qa $guest_b 2>/dev/null; wait $qa $guest_b 2>/dev/null; rm -rf "$TMP"' EXIT
-for _ in $(seq 1 100); do
-  grep -q "QA database" "$TMP/qa.log" 2>/dev/null && break
-  sleep 0.1
+# Start the concentrator; it is ours once it is alive and its port accepts.
+# A port taken between free_port and the bind makes it exit: take another.
+for _ in 1 2 3; do
+  port=${SNUSNU_QA_PORT:-$(free_port)}
+  (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
+      >"$TMP/qa.log" 2>&1 &
+  qa=$!
+  for _ in $(seq 1 100); do
+    qa_alive || break
+    accepts "$port" && break
+    sleep 0.1
+  done
+  # Another server on the port also accepts; ours then exits on the bind.
+  sleep 0.5
+  if qa_alive && accepts "$port"; then
+    break
+  fi
+  kill $qa 2>/dev/null || true; wait $qa 2>/dev/null || true
+  qa=
+  [ -n "${SNUSNU_QA_PORT:-}" ] && break
 done
+if [ -z "$qa" ]; then
+  cat "$TMP/qa.log"
+  echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$port"
+  exit 1
+fi
 umask 077
 printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"
 printf '%s\n' "qa-bob-router-token-1234567890" >"$TMP/bob.token"
