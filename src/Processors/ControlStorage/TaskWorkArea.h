@@ -82,6 +82,12 @@ struct TaskWorkAreaElement {
 // maximum, and a reference is architecturally RELATIVE (SA21-9436 3-127).
 // The extent size is emulator policy and exists only so that exhaustion is
 // reachable and testable.
+//
+// On the machine a swap area comes from the guest's task work area heap, the
+// one SVC 33 takes from (nutwl is a tail call into NuTwaHeap::getHeap).
+// This extent is only the stand-in for the time before SSP has registered
+// any free space on that heap: getHeap's IPL arm and extendHeap are not
+// modelled.  See As36ControlStorageProcessor::allocateSwapArea.
 class TaskWorkArea {
 public:
     static constexpr int kSectors = 8192;
@@ -125,6 +131,17 @@ public:
     {
         free_.clear();
         free_.emplace_back(0, kSectors);
+    }
+
+    // True when this extent handed out every sector of [at, at + sectors)
+    // and has not had any of them back: no free run touches the range, and
+    // the range lies inside the extent.
+    bool allocated(int at, int sectors) const
+    {
+        if (sectors <= 0 || at < 0 || at + sectors > kSectors) return false;
+        for (const auto& r : free_)
+            if (r.first < at + sectors && at < r.first + r.second) return false;
+        return true;
     }
 
     int available() const

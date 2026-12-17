@@ -436,15 +436,16 @@ int As36ControlStorageProcessor::buildControlBlock(uint8_t type, uint8_t flags, 
     int swapArea = 0, swapSectors = 0;
     if ((flags & ControlBlock::kFlagSwapArea) != 0) {
         swapSectors = swapAreaSectors(flags, arg3);
-        swapArea = twa_.allocate(swapSectors);
+        std::string swapWhy;
+        swapArea = allocateSwapArea(swapSectors, swapWhy);
         if (swapArea < 0) {
             // The block is given back and the caller gets 0x800000 | the
             // allocator's code.
             heap_.free(block, bytes);
             failureCode = kTranslatedBit | ControlBlock::kTaskWorkAreaFullCode;
-            trace_.csp("{}: no {} sector(s) of task work area for a swap area; nucbldsb frees the block and returns 0x800000 "
-                       "| code = {:06X} (c18bc0cc)",
-                       call, swapSectors, failureCode);
+            trace_.csp("{}: no {} sector(s) of task work area for a swap area ({}); nucbldsb frees the block and returns "
+                       "0x800000 | code = {:06X} (c18bc0cc)",
+                       call, swapSectors, swapWhy, failureCode);
             return 0;
         }
         trace_.csp("{}: swap area of {} sector(s) at task work area relative sector {} (nutwl, c18bbfb8); pb+24..26 takes "
@@ -637,8 +638,17 @@ const char* As36ControlStorageProcessor::userAreaFunction(uint8_t f)
 // emulator policy.
 int As36ControlStorageProcessor::allocateTaskWorkArea(int sectors, std::string& why)
 {
+    int relative = 0;
+    return takeTaskWorkArea(sectors, relative, why) ? relative : 0;
+}
+
+// The same walk, with the answer apart from the success flag: relative 0
+// (base 0, displacement 0) is a real address.
+bool As36ControlStorageProcessor::takeTaskWorkArea(int sectors, int& relative, std::string& why)
+{
     ensureTaskWorkArea();
     why.clear();
+    relative = 0;
     int at = m_.readAddr24(GuestLowStorage::queueHeader(TaskWorkAreaQueue::kAnchorHeader));
     int bestLink = 0, bestSize = 0x10000;
 
@@ -648,7 +658,7 @@ int As36ControlStorageProcessor::allocateTaskWorkArea(int sectors, std::string& 
             why = fmt::format("QH {:04X} has +6 bit 0x80 set, which makes findElement call NuTwaHeap::checkExtent (c18b8b98) "
                               "before it searches; checkExtent is not decoded",
                               at);
-            return 0;
+            return false;
         }
 
         // The cursor starts at header + 5, so the chain head at +7..9 and
@@ -675,20 +685,20 @@ int As36ControlStorageProcessor::allocateTaskWorkArea(int sectors, std::string& 
                   "excludes, and the ordinary extents are created later by NuTwaHeap::extendHeap - which attaches an SSP "
                   "task through nuptaskc (c18b8ab4), gated on guest 0x08AB bit 0x40 and 0x08B1 bit 0x80, and so needs the "
                   "task dispatcher";
-        return 0;
+        return false;
     }
 
     int best = m_.readAddr24(bestLink + TaskWorkAreaElement::kOffNext);
     int remaining = bestSize - sectors;
-    int answer = (m_.readByte(best + TaskWorkAreaElement::kOffBaseIdentifier) << 16) |
-                 ((m_.readHalf(best + TaskWorkAreaElement::kOffDisplacement) + remaining) & 0xFFFF);
+    relative = (m_.readByte(best + TaskWorkAreaElement::kOffBaseIdentifier) << 16) |
+               ((m_.readHalf(best + TaskWorkAreaElement::kOffDisplacement) + remaining) & 0xFFFF);
 
     if (remaining == 0)
         m_.writeAddr24(bestLink + TaskWorkAreaElement::kOffNext, m_.readAddr24(best + TaskWorkAreaElement::kOffNext));
     else
         m_.writeHalf(best + TaskWorkAreaElement::kOffSectors, static_cast<uint16_t>(remaining));
 
-    return answer;
+    return true;
 }
 
 // Give a run of sectors back to the header its base identifier names,
@@ -702,15 +712,13 @@ int As36ControlStorageProcessor::allocateTaskWorkArea(int sectors, std::string& 
 bool As36ControlStorageProcessor::freeTaskWorkArea(int relative, int sectors, std::string& why)
 {
     int key = (relative >> 16) & 0xFF;
-    int displacement = relative & 0xFFFF;
     why.clear();
 
     if (sectors == 0) {
         why = "a zero sector count - putHeap returns without touching the chain (c18b8e14, c18b8e30)";
         return false;
     }
-    int header = taskWorkAreaHeader(key);
-    if (header == 0) {
+    if (taskWorkAreaHeader(key) == 0) {
         why = fmt::format("no QH block carries base identifier {:02X}; putHeap returns without touching the chain when "
                           "findHeader answers null (c18b8e5c)",
                           key);
@@ -718,6 +726,21 @@ bool As36ControlStorageProcessor::freeTaskWorkArea(int relative, int sectors, st
     }
 
     if (!clearTaskWorkArea(relative, sectors, why)) return false;
+    return returnTaskWorkArea(relative, sectors, why);
+}
+
+// putHeap's chain update alone: the run goes back on its header's free
+// chain, merged with a neighbour that abuts it.  The caller has cleared it.
+bool As36ControlStorageProcessor::returnTaskWorkArea(int relative, int sectors, std::string& why)
+{
+    int key = (relative >> 16) & 0xFF;
+    int displacement = relative & 0xFFFF;
+    why.clear();
+    int header = taskWorkAreaHeader(key);
+    if (header == 0 || sectors <= 0) {
+        why = fmt::format("no QH block carries base identifier {:02X}, or the count is zero", key);
+        return false;
+    }
 
     int link = header + TaskWorkAreaElement::kHeaderAsElement;
     int before = 0, after = 0;
@@ -774,6 +797,67 @@ void As36ControlStorageProcessor::unchainTaskWorkAreaElement(int header, int ele
         }
         link = at;
     }
+}
+
+// True once SSP has put free space on an allocatable header of the task work
+// area heap: a header the walk reaches before the first base of 254 or more
+// whose free chain is not empty.  Read-only, and it does not build the IPL's
+// own headers when the anchor is still empty.
+bool As36ControlStorageProcessor::taskWorkAreaHeapHasSpace()
+{
+    int at = m_.readAddr24(GuestLowStorage::queueHeader(TaskWorkAreaQueue::kAnchorHeader));
+    for (int steps = 0; at != 0 && steps < 256; steps++) {
+        if (m_.readByte(at + TaskWorkAreaQueue::kOffBaseIdentifier) >= TaskWorkAreaQueue::kFirstReservedBase) return false;
+        if (m_.readAddr24(at + TaskWorkAreaQueue::kOffFreeChain) != 0) return true;
+        at = m_.readAddr24(at + TaskWorkAreaQueue::kOffNext);
+    }
+    return false;
+}
+
+// A swap area: nucbldsb's nutwl (c18bbfb8).  nutwl is a tail call into
+// NuTwaHeap::getHeap (c18924f0..c18924fc: r3 = NuEmul+0x360, B getHeap+4),
+// so a swap area comes from the same heap as an SVC 33 allocation, and the
+// two can never be handed the same sector.  SSP keeps records of its own in
+// that extent - on SSP 5.1 the system's copy of the communications line
+// configuration sits at base 0 displacement 07D8, the record STATUS COMM
+// reads with SVC 51 - so a swap area placed over them, then cleared by
+// NuTwaClearAction when it is freed, wipes them.
+//
+// Before SSP has put any free space on the heap - early in the IPL - the
+// machine takes getHeap's IPL arm (the FE extent, c18b8754..c18b8918) or
+// extendHeap, neither of which is modelled; the swap area then comes from
+// the emulator's own extent (twa_), at base 0 displacements SSP leaves out
+// of its free list.  The relative address, or -1.
+int As36ControlStorageProcessor::allocateSwapArea(int sectors, std::string& why)
+{
+    why.clear();
+    if (!taskWorkAreaHeapHasSpace()) {
+        int at = twa_.allocate(sectors);
+        if (at < 0)
+            why = fmt::format("the stand-in extent has no {} free sector(s)", sectors);
+        else
+            trace_.csp("nutwl: the task work area heap has no free space yet; {} sector(s) from the stand-in extent at "
+                       "relative {:06X}",
+                       sectors, at);
+        return at;
+    }
+    int relative = 0;
+    if (!takeTaskWorkArea(sectors, relative, why)) return -1;
+    return relative;
+}
+
+// nudtwl's give-back, after the area has been cleared: to the stand-in
+// extent when that is where the area came from, otherwise to the heap.
+void As36ControlStorageProcessor::freeSwapArea(int relative, int sectors, const std::string& call)
+{
+    if (twa_.allocated(relative, sectors)) {
+        twa_.free(relative, sectors);
+        return;
+    }
+    std::string why;
+    if (!returnTaskWorkArea(relative, sectors, why))
+        trace_.csp("{}: the swap area of {} sector(s) at relative {:06X} was not put back on the task work area heap: {}",
+                   call, sectors, relative, why);
 }
 
 // SVC 33, TWAL: "allocates a task work area.  The value returned in XR2 is

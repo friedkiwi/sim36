@@ -47,6 +47,47 @@ if command -v cygpath >/dev/null 2>&1; then
     disk=$(cygpath -m "$disk")
 fi
 
+# The line type SETCOMM set holds across IPLs and Query/36: two more
+# sessions each IPL the disk, sign on, run QRY, and require STATUS COMM to
+# show line 1 NONSWITCHED.  SSP keeps that setting in the task work area,
+# where a swap area once overwrote it.
+line_type_holds() {
+    cat > "$TMP/comm.sim" <<SIM
+attach disk0 $disk
+ipl
+wait idle 300
+console send Enter
+wait idle 120
+console put 6 56 QSECOFR
+console put 18 56 120000
+console send Enter
+wait idle 120
+console send Enter
+wait idle 120
+console put 22 3 QRY
+console send Enter
+wait idle 300
+console send F7
+wait idle 120
+console put 22 3 STATUS COMM
+console send Enter
+wait idle 120
+console send F7
+wait idle 120
+quit
+SIM
+    for n in 1 2; do
+        "$SIM36" -c "$TMP/list.sim" -s "$TMP/comm.sim" > "$TMP/comm$n.txt" 2>&1
+        if ! grep -q "^console: PUT 4,34 'NONSWITCHED" "$TMP/comm$n.txt"; then
+            grep -e "^console: PUT 4,34" -e "SYS-" "$TMP/comm$n.txt" | head -5
+            echo "FAIL: after IPL $n and QRY, STATUS COMM does not show line 1 NONSWITCHED"
+            return 1
+        fi
+    done
+    echo "PASS: line 1 is still NONSWITCHED after two more IPLs, each with QRY"
+    return 0
+}
+
 echo "set terminal multiplex off" > "$TMP/list.sim"
 printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" > "$TMP/list.txt" 2>&1
 status=$(awk -F' [|] ' -v r="$RELEASE" '{ sub(/^sim36> /, "", $1) } $1 ~ "^"r" *$" { gsub(/ +$/, "", $3); print $3 }' "$TMP/list.txt")
@@ -83,6 +124,9 @@ SIM
     "$SIM36" -c "$TMP/list.sim" -s "$TMP/ipl.sim" > "$TMP/ipl.txt" 2>&1
     if grep -q "machine model $model:" "$TMP/ipl.txt" && grep -q "chosen by *disk:" "$TMP/ipl.txt"; then
         echo "PASS: a plain 'ipl' of the disk runs as a $model, chosen from the disk"
+        if grep -q "(SETCOMM)" "$TMP/out.txt"; then
+            line_type_holds || exit 1
+        fi
         exit 0
     fi
     grep -e "machine model" -e "chosen by" "$TMP/ipl.txt"

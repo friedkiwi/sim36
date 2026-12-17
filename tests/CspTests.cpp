@@ -1035,6 +1035,21 @@ TEST_CASE("task work area: first fit, exact fit removal and coalescing")
     CHECK(twa.allocate(0) == -1);
 }
 
+TEST_CASE("task work area: allocated answers for a range the extent handed out and still holds")
+{
+    TaskWorkArea twa;
+    CHECK_FALSE(twa.allocated(0, 10));
+    REQUIRE(twa.allocate(10) == 0);
+    CHECK(twa.allocated(0, 10));
+    CHECK(twa.allocated(2, 3));
+    CHECK_FALSE(twa.allocated(5, 10));   // runs into free space
+    CHECK_FALSE(twa.allocated(0, 0));
+    CHECK_FALSE(twa.allocated(-1, 2));
+    CHECK_FALSE(twa.allocated(TaskWorkArea::kSectors - 1, 2));
+    twa.free(0, 10);
+    CHECK_FALSE(twa.allocated(0, 10));
+}
+
 TEST_CASE("direct area: word addressing and the range the access call honours")
 {
     CHECK(DirectArea::word(0x40, 0x32) == 1074);

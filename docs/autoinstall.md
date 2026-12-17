@@ -207,6 +207,9 @@ It opens a session to remote location `PING`, starts `APINGD` there and
 echoes a record. A working link prints `PING OK`; a failure prints
 `ERROR` with the return code. The program is ours (SIM/36's), not IBM's.
 
+`STATUS COMM` shows line 1 as NONSWITCHED; `--check` confirms that it still
+does after Query/36 and DisplayWrite/36 have run.
+
 ## What it needs
 
 - **A fixed disk on disk0.** `autoinstall` installs on the disk you attach.
