@@ -575,10 +575,10 @@ TEST_CASE("svc44 over a link: a primary's XID, TEST and SNRM are answered by the
     CHECK(link.sent().back().op == FakeCommLink::Op::Test);
     CHECK(link.sent().back().response);
 
-    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Retained);
+    // SNRM: the link's adapter answers UA at once on the open circuit and
+    // tells the partner its link is ready; the partner sends nothing back.
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Completed);
     CHECK(link.sent().back().op == FakeCommLink::Op::Contact);
-    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
-    r.service();
     CHECK(r.status(0x4500) == 0x10);
 
     // Busy: the write waits for room, then completes.
@@ -595,6 +595,21 @@ TEST_CASE("svc44 over a link: a primary's XID, TEST and SNRM are answered by the
     link.inject(CommLinkEvent{CommLinkEventKind::Disconnected, {}, false, false, ""});
     r.service();
     CHECK(r.m.readByte(r.posts.back().second + 39) == 0x14);
+}
+
+TEST_CASE("svc44 over a link: a primary's SNRM without a circuit is not answered")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(3);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    // No XID went out, so no circuit is open: nothing answers the SNRM and
+    // the IOP's retries run out.
+    CHECK_FALSE(link.status().circuitOpen);
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Retained);
+    r.now += CommLines::kNoResponseNs;
+    r.service();
+    CHECK(r.status(0x4500) == 0x21);
 }
 
 TEST_CASE("svc44: inbound traffic waits for a free read block; a lost owner is traced")
