@@ -194,6 +194,44 @@ add `--offline`. `autoinstall media <release>` lists each file's name,
 SHA-256, size and URL. `--download-only` fills the cache and installs
 nothing.
 
+## Volume gates
+
+Many of SIM/36's own tests (the `volume` label) need a System/36 volume.
+Those that do not depend on what a particular SSP has on disk run on a
+volume `autoinstall` builds, so they need no licensed image:
+
+```sh
+SIM36_AUTOINSTALL_MEDIA=<folder with the bitsavers files> ctest --preset linux -L autoinstall
+```
+
+- The fixture `autoinstall_volume_r5` installs release `r5` with its licensed
+  programs into `<build>/autoinstall-volumes/r5.img`, offline, from the files
+  in `SIM36_AUTOINSTALL_MEDIA`. That takes about five to seven minutes. The volume is
+  kept for later runs; delete it to build it again. For `r5` the fixture
+  then uses CNFIGSSP to add display stations at 0.1 to 0.6 and moves the
+  system printer to 1.0 (`test/autoinstall-volume-setup.py`), because the
+  sign-on gates need those displays. Without the media the
+  fixture is skipped, and so are the gates, unless `SIM36_VOLUME` names a
+  volume they can use instead.
+- Each such gate names the releases it runs on, best first
+  (`sim36_autoinstall_gates` in `CMakeLists.txt`). `test/gate-volume.sh`
+  picks the first one whose volume exists, else falls back to
+  `SIM36_VOLUME`. The gate prints the choice as `volume: r5` or
+  `volume: licensed`.
+- `SIM36_VOLUME_SOURCE=licensed` makes the gates use `SIM36_VOLUME` even when
+  an autoinstall volume exists. `SIM36_VOLUME_SOURCE=autoinstall` makes them
+  use only autoinstall volumes.
+- The CMake cache variables `SIM36_GATE_VOLUME_RELEASES` (default `r5`) and
+  `SIM36_AUTOINSTALL_VOLUMES` choose which releases the fixtures build and
+  where the volumes go.
+
+The other volume gates still need the licensed SSP 7.5 volume. They check
+7.5's own tables, sign-on configuration or communications setup.
+
+The ci workflow runs these gates on every pull request. It caches only the
+downloaded media and builds the volume afresh each run. The volume is
+deleted at the end of the job and never uploaded.
+
 ## TLS
 
 Downloads use libcurl with the host's own certificate trust: Schannel and

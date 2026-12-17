@@ -286,8 +286,10 @@ enable_testing()
 include(cmake/TestIsolation.cmake)
 # Labels select a tier: `ctest -L unit` runs the doctest suite, `-L gate` the
 # self-contained gates (no licensed media), `-L volume` the gates that need
-# SIM36_VOLUME (each exits 77 and reports "skipped" without it), and
-# `-L media` the STARTREK gates that need FUNLIB_DIR and/or a volume.
+# SIM36_VOLUME (each exits 77 and reports "skipped" without it), `-L media`
+# the gates that need IBM media (FUNLIB_DIR, bitsavers files, a volume), and
+# `-L autoinstall` the volume gates that run on a volume autoinstall builds
+# from SIM36_AUTOINSTALL_MEDIA, with the fixture that builds it.
 sim36_add_test(NAME unit BINDS_PORTS COMMAND sim36_tests)
 set_tests_properties(unit PROPERTIES LABELS unit)
 sim36_add_test(NAME empty_command_file BINDS_PORTS
@@ -435,6 +437,65 @@ if(Python3_Interpreter_FOUND)
     # default watchdog.
     set_tests_properties(station_multiplex PROPERTIES TIMEOUT 300)
 endif()
+
+# Volume gates on volumes built by autoinstall from the bitsavers media, so
+# they run without the licensed SSP 7.5 volume (docs/autoinstall.md, "Volume
+# gates").  The fixture autoinstall_volume_<release> builds
+# SIM36_AUTOINSTALL_VOLUMES/<release>.img once (kept between runs) from
+# SIM36_AUTOINSTALL_MEDIA, or skips without it.  A gate listed below names the
+# releases it runs on, best first; test/gate-volume.sh picks the first whose
+# volume exists, else falls back to SIM36_VOLUME.  The others need SSP 7.5
+# itself.  `ctest -L autoinstall` runs the fixtures and these gates.
+set(SIM36_GATE_VOLUME_RELEASES "r5" CACHE STRING
+    "autoinstall releases the volume-gate fixtures build (autoinstall_volume_<release>)")
+set(SIM36_AUTOINSTALL_VOLUMES "${CMAKE_BINARY_DIR}/autoinstall-volumes" CACHE PATH
+    "where the autoinstall_volume_<release> fixtures keep the volumes they build")
+foreach(release IN LISTS SIM36_GATE_VOLUME_RELEASES)
+    string(MAKE_C_IDENTIFIER "${release}" id)
+    # BINDS_PORTS: the r5 setup step signs on through the multiplexer.
+    sim36_add_test(NAME autoinstall_volume_${id} BINDS_PORTS
+                   COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-volume.sh ${release})
+    set_tests_properties(autoinstall_volume_${id} PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 2400
+        FIXTURES_SETUP autoinstall_volume_${id}
+        LABELS "media;autoinstall"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE};SIM36_AUTOINSTALL_VOLUMES=${SIM36_AUTOINSTALL_VOLUMES}")
+endforeach()
+function(sim36_autoinstall_gates)
+    cmake_parse_arguments(PARSE_ARGV 0 G "" "" "RELEASES;GATES")
+    string(JOIN " " releases ${G_RELEASES})
+    foreach(gate IN LISTS G_GATES)
+        if(NOT TEST ${gate})
+            continue()
+        endif()
+        set_property(TEST ${gate} APPEND PROPERTY ENVIRONMENT
+            "SIM36_GATE_RELEASES=${releases}" "SIM36_AUTOINSTALL_VOLUMES=${SIM36_AUTOINSTALL_VOLUMES}")
+        set_property(TEST ${gate} APPEND PROPERTY LABELS autoinstall)
+        foreach(release IN LISTS G_RELEASES)
+            if(release IN_LIST SIM36_GATE_VOLUME_RELEASES)
+                string(MAKE_C_IDENTIFIER "${release}" id)
+                set_property(TEST ${gate} APPEND PROPERTY FIXTURES_REQUIRED autoinstall_volume_${id})
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+# Probes that stop the IPL early (`ipl pause`, a few steps) and drive SSP's
+# nucleus with synthetic requests, plus the monitor's volume surface: any
+# release's #SYSWORK, VTOC and nucleus serve.  Checked on r3, r4, r5, r5.1
+# and 51 volumes.
+sim36_autoinstall_gates(RELEASES r5 r5.1 51 r4 r3 GATES
+    action_controller call_transfer_registers command_files config_volume disk_write_wrap
+    ipl_command no_return_transfer nupterm_probes panic_command print_buffer printer_seam
+    program_block_svcs relocating_loader resource_svcs system_queue_ownership system_queue_space
+    tape tape_operator tape_svc task_creation task_dispatcher timer_expiry timer_op20 timer_op38
+    timer_transient work_area_svcs workstation_actions workstation_seam)
+
+# Sign-on gates: W1..W3 to MAIN and SSP's INIT on a created diskette.  They
+# need display stations at 0.1 and 0.2, which only the r5 fixture configures
+# (test/autoinstall-volume-setup.py), and answer the IPL sign-on's date and
+# time the way a fresh volume asks for them.
+sim36_autoinstall_gates(RELEASES r5 GATES multi_session_signon create_media_volume)
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the

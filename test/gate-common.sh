@@ -2,13 +2,20 @@
 #
 # SIM36         the sim36 executable (default: build/linux-make/sim36)
 # SIM36_VOLUME  a System/36 volume image; unset -> the gate is skipped
+#               (test/gate-volume.sh may replace it with a volume built by
+#               autoinstall: see SIM36_GATE_RELEASES there)
 #
 # Nothing from the volume is stored in the repository: the expected values
 # below are byte offsets and trace texts, computed against the volume the
 # user supplies at run time.
 SIM36=${SIM36:-build/linux-make/sim36}
+. test/gate-volume.sh
 if [ -z "${SIM36_VOLUME:-}" ]; then
-  echo "SKIP: no volume (set SIM36_VOLUME to a System/36 volume image)"
+  if [ -n "${SIM36_GATE_RELEASES:-}" ]; then
+    echo "SKIP: no volume (set SIM36_AUTOINSTALL_MEDIA to build one for ${SIM36_GATE_RELEASES}, or SIM36_VOLUME)"
+  else
+    echo "SKIP: no volume (set SIM36_VOLUME to a System/36 volume image)"
+  fi
   exit 77
 fi
 if [ ! -x "$SIM36" ]; then
