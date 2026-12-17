@@ -153,6 +153,19 @@ TEST_CASE("config: every machine model carries a complete, distinct identity")
     CHECK(ModelTable::get("5364").microcodeSelectors == std::vector<uint8_t>{0x0F, 0x44});
 }
 
+TEST_CASE("config: every System/36 model answers the MLCA form of SVC 44; an Advanced/36 does not")
+{
+    // 5363/5364 SSP 5.1 has the same #SDIT/#SDLC as R5.1, so the same IOBs.
+    for (const char* name : {"5360", "5360-s1", "5360-s3", "5362", "5363", "5364"}) {
+        CAPTURE(name);
+        CHECK(ModelTable::hasMlca(name));
+    }
+    for (const char* name : {"advanced36", "9402-236", "436", "5361"}) {
+        CAPTURE(name);
+        CHECK_FALSE(ModelTable::hasMlca(name));
+    }
+}
+
 TEST_CASE("config: set machine model selects the identity and its host defaults")
 {
     sim36::monitor::SimulatorSession session;

@@ -374,6 +374,15 @@ if(Python3_Interpreter_FOUND)
         TIMEOUT 600
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
+    # The same on a 5364: SSP 5.1 (5727-SS6) drives its lines with the same
+    # SVC 44 requests.  Needs SIM36_MLCA_5364_VOLUME, a 5.1 volume configured
+    # the same way.
+    sim36_add_test(NAME mlca_enable_5364 BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/mlca-enable.sh)
+    set_tests_properties(mlca_enable_5364 PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 600
+        LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>;SIM36_MLCA_MODEL=5364")
     # docs/microcode.md end to end: R3, R4 and SSP 5.1 generated with the
     # functional microcode.  Needs SIM36_RELEASE_MEDIA, the directory holding
     # the bitsavers release files.
