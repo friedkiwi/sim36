@@ -29,7 +29,7 @@ answers.
 ```text
 sim36> autoinstall list
 id   | title                                                    | status  | programs
-r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 3 installed, 4 skipped
+r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 4 installed, 3 skipped
 ...
 51   | System/36 SSP 5.1 (5727-SS6 R5 M1, 5.25-inch, 5363/5364) | works   | 14 installed, 6 skipped
 ```
@@ -45,10 +45,10 @@ add `--force`: the installation stops where it fails and reports the step.
 
 | id | Release | Media (bitsavers) | Machine model | Install time |
 |---|---|---|---|---|
-| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | 3.5 min |
-| `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `advanced36` | 3.2 min |
-| `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 1.3 min (SSP only) |
-| `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 1.2 min (SSP only) |
+| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `5360` | 3.4 min |
+| `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `5362` | 3.9 min |
+| `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 4.8 min |
+| `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 4.1 min |
 | `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.2 min |
 | `r5.1` | SSP R5 M1 (1987), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.5 min |
 | `51` | SSP 5.1 (5727-SS6), 5.25-inch | `5363/S36-5.25.zip`, `5_inch/IBM_System_36_5.1_Software1.zip`, `5_inch/IBM_System_36_5.1_Software2.zip` | `5364` | 7.3 min |
@@ -80,10 +80,10 @@ and `autoinstall` IPLs from the disk and signs on again.
 | `51` | additional help text, online information, IDDU, external disk support, DFU/WSU/SEU/SDA, RPG II, COBOL, BASIC, DisplayWrite/36 with the English dictionary, Query/36, PC Support/36, tape support, communications (feature 6047) | FORTRAN, Assembler and DSU (bitsavers has only their R7.5 diskettes), BGU/36 (no product label), Personal Services/36, SSP-ICF, 3270 emulation, MSRJE, DSPT and the LAN features (no 5.25-inch diskettes), POP and VASP (their own install procedures) |
 | `r5` | as `51`, from the 8-inch R5 M0 set, plus additional SSP support and tape (features 6101, 6102), DSPT and MSRJE | 3270 emulation (the only capture has an unreadable sector), BASIC, FORTRAN, Assembler, DSU, BGU/36, PS/36, SSP-ICF (no diskettes) |
 | `r5.1` | as `r5`, with the R5 M1 utilities, RPG, PC Support and communications and the R5 M0 COBOL, Query/36, DSPT and MSRJE | DisplayWrite/36 (only R5 M0 diskettes exist; on R5 M1 SSP stops with SYS-1305 "Procedure WPOPMRI not found"), and as `r5` |
-| `r4` | nothing yet | everything: with the right diskette in the drive SSP reports SYS-1494 "File STUPMRI is not on the inserted diskette"; under investigation. Communications also needs SSP volume 13, whose only capture is damaged |
-| `r3` | nothing yet | everything: SYS-1494 "File DFU is not on the inserted diskette" with the right diskette; under investigation |
-| `r2` | RPG II | additional help text and DFU/WSU/SEU/SDA: their MRI data sets run on from one SSP diskette onto the next, and with the next one inserted SSP reports SYS-1486 "Incorrect diskette--diskette out of sequence"; extended SSP and tape (feature 6000) and communications (feature 6001): SYS-1493, then SYS-1494, with the feature diskette in the drive. In both cases SSP does not see the diskette change, as on `r3` and `r4`. COBOL, BASIC, FORTRAN, Assembler (no diskettes); SSP-ICF (no CNFIGSSP item) |
-| `r1` | additional help text, DFU/WSU/SEU/SDA (with the SEU format members), RPG II | extended SSP (feature 6000): SYS-1493 and SYS-1494 with the feature diskette in the drive, as on `r2`; COBOL, BASIC, FORTRAN, Assembler and communications (no Release 1 diskettes); the PC file support PRPQ (not installed through CNFIGSSP) |
+| `r4` | additional SSP help text, online information (reading and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, PC Support/36 | communications (feature 6001): it needs online problem determination from SSP volume 13, whose only capture is damaged (the apply also tries #ONLPD from that volume for SSP itself; SYS-2520 is answered 2 and the step is left out. At the end SSP reports SYS-2847 "Other tasks are running..." at the IPL and is answered 2); COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36 and features 6101/6102 (no R4 diskettes) |
+| `r3` | additional SSP help text, online information (viewing and printing), IDDU and its online information, DFU/WSU/SEU/SDA with the SEU source formats, RPG II, COBOL, DisplayWrite/36 with the English dictionary, Query/36, communications (base, X.25, extended; feature 6001) | extended SSP and tape (feature 6000), BASIC, FORTRAN, Assembler, Personal Services/36, PC Support/36 (no R3 diskettes); 3270 emulation (no CNFIGSSP item) |
+| `r2` | additional help text, DFU/WSU/SEU/SDA, RPG II, extended SSP and tape (feature 6000), communications, X.25 and extended communications (feature 6001) | COBOL, BASIC, FORTRAN, Assembler (no diskettes); SSP-ICF (no CNFIGSSP item) |
+| `r1` | additional help text, DFU/WSU/SEU/SDA (with the SEU format members), RPG II, extended SSP (feature 6000) | COBOL, BASIC, FORTRAN, Assembler and communications (no Release 1 diskettes); the PC file support PRPQ (not installed through CNFIGSSP) |
 
 `autoinstall programs <release>` on your build is the authority.
 
@@ -93,9 +93,12 @@ Some diskettes survive only as damaged captures. A definition names each
 one and why its damage is acceptable; a damaged diskette it does not name
 stops the installation. Where the damage removes something SSP shows later,
 the definition also names that one symptom (message and text), and the
-installation goes past exactly that and nothing else. R1's volume 2 is the
-case today: its lost sectors hold the text of SYS-5676, so STOP SYSTEM shows
-SYS-5542 "MIC number 5676 not found". The end of the run lists every such
+installation goes past exactly that and nothing else. R1's volume 2 is one
+case: its lost sectors hold the text of SYS-5676, so STOP SYSTEM shows
+SYS-5542 "MIC number 5676 not found". R4's volume 13 is the other: its lost
+sectors are inside #ONLPD, so the apply reports SYS-2520 "#ONLPD --Invalid
+directory entry in this file", and option 2 leaves online problem
+determination out. The end of the run lists every such
 workaround. A licensed program whose only diskette is damaged is skipped,
 with the reason.
 

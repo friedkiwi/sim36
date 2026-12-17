@@ -205,14 +205,6 @@ void addRange(ReleaseDefinition& d, const std::string& label, const std::string&
                              fmt::format("{}/S36_{:03}.IMD", dir, n), ""});
 }
 
-// A release whose licensed programs cannot be installed yet keeps their
-// definitions (items, volumes) for the work that will enable them.
-void skipAll(ReleaseDefinition& d, const std::string& why)
-{
-    for (LicensedProgram& p : d.programs)
-        if (p.skipped.empty()) p.skipped = why;
-}
-
 void addMessages(ReleaseDefinition& d, std::initializer_list<const char*> messages)
 {
     for (const char* m : messages)
@@ -320,7 +312,13 @@ std::vector<ReleaseDefinition> build()
         d.title = "System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)";
         d.release = "1";
         d.modification = "0";
-        d.model = "advanced36";   // R1 has no machine-identity test
+        // R1 ran on the 5360: its microcode is the DIAG24 set, which links
+        // with the 5360's attachments (0F 41 51, ModelTable.cpp).  R1 has no
+        // machine-identity test, but the model also decides how the diskette
+        // reports a change: on a System/36 the drive is not ready until a
+        // recalibrate, which SSP needs to see a new diskette (an Advanced/36
+        // reports it through the SLIC stamp, which a DA or DE drops).
+        d.model = "5360";
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "R1 stops the IPL with SYS-5902 when there is no system printer"}};
         d.status = ReleaseStatus::Works;
@@ -375,12 +373,7 @@ std::vector<ReleaseDefinition> build()
             program("Additional help text", {"Additional help text?"}, {}),
             program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)?", "(WSU)?", "(SEU)?", "(SDA)?"}, {}),
             program("RPG II (5727-RG1)", {"RPG II?"}, {}),
-            // As on R2: SYS-1493 "Volume ID PPRPG is not equal to PACK param",
-            // then SYS-1494, with the feature diskette in the drive.
-            skipped("Extended SSP (feature 6000)",
-                    "with the feature diskette inserted after RPG II, SSP reports SYS-1493 (the previous diskette's "
-                    "volume ID) and SYS-1494 'File XSSPLOAD is not on the inserted diskette': the diskette change is "
-                    "not seen (diskette media-change detection, under investigation as on R3 and R4)"),
+            program("Extended SSP (feature 6000)", {"Extended SSP"}, {}),
             skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 1 diskettes on bitsavers"),
             skipped("Communications and extended communications (feature 6001)",
                     "no Release 1 communications diskette on bitsavers"),
@@ -404,7 +397,12 @@ std::vector<ReleaseDefinition> build()
         d.title = "System/36 SSP Release 2 (5727-SS1 R2 M0, 8-inch)";
         d.release = "2";
         d.modification = "0";
-        d.model = "advanced36";   // R2 uses the identity only for panel defaults
+        // R2's microcode diskette is DSKT02, the 5362's 8F set (ModelTable.cpp:
+        // R2 links with 0F 42 8F), so R2 runs as a 5362.  On a System/36 a
+        // changed diskette is not ready until a recalibrate, which is how
+        // SSP sees the next volume of a continued data set or a feature
+        // diskette (see the R1 note).
+        d.model = "5362";
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
         d.status = ReleaseStatus::Works;
@@ -433,32 +431,17 @@ std::vector<ReleaseDefinition> build()
         addRange(d, "5727-RG1", "S36_R02.zip", "S36_R02", 92, 92);
         addRange(d, "5727-SS1/FEAT-6000", "S36_R02.zip", "S36_R02", 88, 88);
         addRange(d, "5727-SS1/FEAT-6001", "S36_R02.zip", "S36_R02", 89, 89);
-        // SSP asks for the feature diskette after SSP volume 11.  With it in
-        // the drive SSP still holds volume 11's label: SYS-1493 "Volume ID
-        // PPBCPD is not equal to PACK param", then SYS-1494 "File XSSPLOAD is
-        // not on the inserted diskette".  The diskette change goes unseen,
-        // as on R3 and R4.
-        const std::string r2Feature =
-            "with the feature diskette inserted after SSP volume 11, SSP reports SYS-1493 'Volume ID PPBCPD is not "
-            "equal to PACK param' and SYS-1494 'File XSSPLOAD is not on the inserted diskette': the diskette change "
-            "is not seen (diskette media-change detection, under investigation as on R3 and R4)";
-        const std::string r2Continued =
-            "its MRI data set runs on onto a second SSP diskette, and with that diskette inserted after SYS-1485 SSP "
-            "reports SYS-1486 'Incorrect diskette--diskette out of sequence': the diskette change is not seen "
-            "(diskette media-change detection, as for the features)";
         d.programs = {
-            // A data set that runs on from one SSP diskette onto the next
-            // (HELPMRI from volume 2 onto 3, WSUMRI from 5 onto 6) cannot be
-            // read yet: after SYS-1485 and the next volume SSP reads only its
-            // VOL1 label, gets completion 40 instead of 43 because the DA it
-            // issued while reading the first volume dropped the media-change
-            // stamp, keeps the first volume's HDR1 (sequence 01) and reports
-            // SYS-1486.  RPGMRI lies wholly on volume 5.
-            skipped("Additional help text", r2Continued),
-            skipped("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", r2Continued),
+            // HELPMRI runs on from SSP volume 2 onto 3 and WSUMRI from 5 onto 6:
+            // SSP sees the next volume because the drive reports the change.
+            program("Additional help text", {"Additional help text"}, {}),
+            program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)", "(WSU)", "(SEU)", "(SDA)"}, {}),
             program("RPG II (5727-RG1)", {"RPG II"}, {}),
-            skipped("Extended SSP and tape support (feature 6000)", r2Feature),
-            skipped("Communications, X.25 and extended communications (feature 6001)", r2Feature),
+            program("Extended SSP and tape support (feature 6000)", {"Extended SSP"}, {}),
+            // Release 2's 21.0 panel calls base communications "Communications
+            // feature".
+            program("Communications, X.25 and extended communications (feature 6001)",
+                    {"Communications feature", "X.25", "Extended communications"}, {}),
             skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 2 diskettes on bitsavers"),
             skipped("SSP-ICF (S36_090)", "Release 2's CNFIGSSP panels offer no SSP-ICF item to install it with"),
         };
@@ -530,12 +513,10 @@ std::vector<ReleaseDefinition> build()
                     "no Release 3 diskettes on bitsavers"),
             skipped("3270 device emulation (feature 6003)", "Release 3's CNFIGSSP panels offer no item for it"),
         };
-        // CNFIGSSP's apply stops here: with the right diskette in the drive SSP
-        // says the file is not on it (SYS-1494, DFU on 5727-UT1 volume 1).
-        // Under investigation (the diskette media-change detection); until
-        // then these programs are not installed.
-        skipAll(d, "with the right diskette inserted SSP reports SYS-1494 'File DFU is not on the inserted "
-                   "diskette' during the CNFIGSSP apply; under investigation");
+        // 6.0's main storage size takes 0128-1024 on Release 3; the 5360's
+        // 7168K is refused.  As on R1 and R2, SSP returns to the MAIN menu
+        // after "IPL from disk" instead of stopping.
+        installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
         checkWithStatusUsers(d);
         powerDown(d);
         all.push_back(d);
@@ -569,9 +550,19 @@ std::vector<ReleaseDefinition> build()
         d.responders = {{"SYS-3913", "Enter"}, {"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
         d.steps = generationStart(true);
         finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        // Volume 13 (S36_121, online problem determination) is left out;
-        // see the communications entry below.
-        addRange(d, "5727-SS1", "S36_R04.zip", "S36_R04", 109, 120);
+        addRange(d, "5727-SS1", "S36_R04.zip", "S36_R04", 109, 121);
+        // Volume 13 (S36_121) holds online problem determination, which the
+        // first CNFIGSSP apply installs whatever is marked (the apply procedure's
+        // "IF ?L'71,1'?/Y INSTNCOP #ONLPD,OLPDILOD,5727-SS1,...,03").  Its
+        // only capture has 30 unreadable sectors inside #ONLPD and PD3.COMM:
+        // SSP reports SYS-2520 "#ONLPD --Invalid directory entry in this
+        // file" and option 2 ends that step, after which the apply goes on
+        // with the next program.
+        d.volumes.back().allowBadReason =
+            "the only capture of SSP volume 13 (S36_121) has 30 unreadable sectors, inside #ONLPD and PD3.COMM";
+        d.knownDamage = {{"5727-SS1, 13", "SYS-2520", "#ONLPD  --Invalid directory entry",
+                          "online problem determination (#ONLPD) is not installed"}};
+        d.responders.push_back({"#ONLPD  --Invalid directory entry", "Enter", "2"});
         addRange(d, "5727-UT1", "S36_R04.zip", "S36_R04", 24, 25);
         addRange(d, "5727-RG1", "S36_R04.zip", "S36_R04", 100, 100);
         addRange(d, "5727-WS1", "S36_R04.zip", "S36_R04", 99, 99);
@@ -588,16 +579,21 @@ std::vector<ReleaseDefinition> build()
             program("RPG II (5727-RG1)", {"RPG II"}, {}),
             program("PC Support/36 (5727-WS1)", {"PC Support/36  ."}, {}),
             skipped("Communications (feature 6001)",
-                    "it installs online problem determination for communications from SSP volume 13 (S36_121), "
-                    "whose only capture has unreadable sectors inside #ONLPD and PD3.COMM"),
+                    "it needs online problem determination for communications (PD3.COMM) from SSP volume 13 "
+                    "(S36_121), whose only capture has unreadable sectors inside #ONLPD and PD3.COMM"),
             skipped("COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36",
                     "no Release 4 diskettes on bitsavers"),
             skipped("Additional SSP support and tape support (features 6101, 6102)",
                     "no Release 4 feature diskettes on bitsavers"),
         };
-        // As on R3: SYS-1494 for STUPMRI with SSP volume 6 in the drive.
-        skipAll(d, "with the right diskette inserted SSP reports SYS-1494 'File STUPMRI is not on the inserted "
-                   "diskette' during the CNFIGSSP apply; under investigation");
+        // At "Press the ENTER key in order to IPL from disk" R4's #IPLPROC
+        // answers SYS-2847 "Other tasks are running..."; STATUS USERS then
+        // shows no user job, and which task it counts is not established.
+        // Option 2 ends the step and SSP returns to the MAIN menu, as R1-R3
+        // do at this point; the IPL follows from there.
+        d.expectedMessages.push_back("SYS-2847");
+        d.responders.push_back({"SYS-2847  Options", "Enter", "2"});
+        installPrograms(d, "QSECOFR", "Ready for option number or command");
         checkWithStatusUsers(d);
         powerDown(d);
         all.push_back(d);
