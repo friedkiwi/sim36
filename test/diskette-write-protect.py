@@ -129,9 +129,10 @@ def gate(floppy):
         session.press("Enter")
         session.wait_for_text("SIGN ON", timeout=60)
         session.type_into("User ID", "YVANJ")
+        session.fill_ipl_date_time()
         idle(30)
         session.press("Enter")
-        session.wait_for_text("Main System/36 help menu", timeout=90)
+        session.wait_for_main(timeout=90)
         idle(30)
 
         def settle():

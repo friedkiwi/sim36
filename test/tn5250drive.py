@@ -51,6 +51,7 @@ this module sends is a real terminal response to a real guest invitation.
 
 import argparse
 import copy
+import os
 import re
 import socket
 import sys
@@ -398,7 +399,11 @@ class Screen(object):
         pool = self.input_fields() if input_only else self.fields
         exact = [f for f in pool if f.label.upper() == want]
         loose = [f for f in pool if want in f.label.upper()]
-        hits = exact or loose
+        # Releases space their captions differently ("Overrides?" and
+        # "Overrides ?"): compare without blanks last.
+        squeezed = want.replace(" ", "")
+        blank_free = [f for f in pool if squeezed in f.label.upper().replace(" ", "")]
+        hits = exact or loose or blank_free
         if not hits:
             raise LookupError(
                 "no %sfield labelled %r; labels seen: %s"
@@ -980,6 +985,58 @@ class Session(object):
             time.sleep(poll)
         raise TimeoutError("%s: %r never appeared. Screen was:\n%s"
                            % (self.name, text, self.screen.text()))
+
+    MAIN_MENU = "Main System/36 help menu"
+
+    def fill_ipl_date_time(self, time_of_day=None):
+        """Give the IPL sign-on a time of day when it asks for one.
+
+        Call after typing the user ID.  A volume fresh from autoinstall shows
+        the system console the IPL SIGN ON display with an empty Time field
+        (SSP refuses it with SYS-5524); an SSP 7.5 volume shows plain SIGN ON
+        there, and this does nothing.  The date is left as shown: SSP then
+        warns SYS-5519, which wait_for_main() answers.
+        """
+        with self.lock:
+            if not self.screen.contains("IPL SIGN ON"):
+                return False
+            try:
+                field = self.screen.field_by_label("Time")
+            except LookupError:
+                return False
+            if self.screen.field_value(field).strip():
+                return False
+            self._type(field, time_of_day or os.environ.get("S36_IPL_TIME", "120000"))
+            return True
+
+    def wait_for_main(self, timeout=90.0, poll=0.05):
+        """Wait for the MAIN menu after a sign-on's Enter.
+
+        The IPL sign-on of a system whose date was never set (a volume fresh
+        from autoinstall) answers an unchanged date with SYS-5519 "Date not
+        changed--Press Enter to continue": Enter goes on, as an operator
+        would.  An SSP 7.5 volume never shows it here.
+        """
+        deadline = time.monotonic() + timeout
+        answered = 0
+        while time.monotonic() < deadline:
+            with self.lock:
+                if self.screen.contains(self.MAIN_MENU):
+                    return True
+                warned = (self.screen.contains("SYS-5519") and
+                          self.screen.contains("Press Enter to continue"))
+            if warned and answered < 3:
+                answered += 1
+                mark = self.generation
+                self.press("Enter")
+                try:
+                    self.wait_for_change(timeout=max(0.1, deadline - time.monotonic()), since=mark)
+                except TimeoutError:
+                    pass
+                continue
+            time.sleep(poll)
+        raise TimeoutError("%s: %r never appeared. Screen was:\n%s"
+                           % (self.name, self.MAIN_MENU, self.screen.text()))
 
     def wait_for_invite(self, timeout=30.0):
         if not self.invited.wait(timeout):

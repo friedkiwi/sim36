@@ -10,7 +10,9 @@
 #
 # A volume already there is kept: delete it (or the folder) to rebuild.  The
 # build is `autoinstall <release> --offline --yes`: SSP and every licensed
-# program the release installs, then STOP SYSTEM and power off.  The gates
+# program the release installs, then STOP SYSTEM and power off.  On r5,
+# test/autoinstall-volume-setup.py then configures display stations at
+# 0.1..0.6 with CNFIGSSP (needs Python; S36_PORT_BASE moves its port).  The gates
 # attach it overlay or read-only, or copy it, so it stays as installed.
 #
 # The volume is IBM software installed from licensed media: it stays on this
@@ -63,6 +65,15 @@ seconds=$(( $(date +%s) - start ))
 # The installation's own progress lines only: no guest screens.
 grep '^autoinstall: ' "$TMP/out.txt" | tail -40
 if grep -q '^autoinstall: done: ' "$TMP/out.txt"; then
+    # The display stations the gates' machines have, where the release's
+    # configuration lacks them (test/autoinstall-volume-setup.py).
+    case $release in
+        r5)
+            if ! "${PYTHON:-python3}" "$(dirname "$0")/autoinstall-volume-setup.py" "$part"; then
+                echo "FAIL: configuring the display stations on the $release volume"
+                exit 1
+            fi ;;
+    esac
     mv "$volume.part" "$volume"
     echo "PASS: autoinstall $release built $volume in ${seconds} s"
     exit 0

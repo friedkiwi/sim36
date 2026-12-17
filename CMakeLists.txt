@@ -452,14 +452,15 @@ set(SIM36_AUTOINSTALL_VOLUMES "${CMAKE_BINARY_DIR}/autoinstall-volumes" CACHE PA
     "where the autoinstall_volume_<release> fixtures keep the volumes they build")
 foreach(release IN LISTS SIM36_GATE_VOLUME_RELEASES)
     string(MAKE_C_IDENTIFIER "${release}" id)
-    add_test(NAME autoinstall_volume_${id}
-             COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-volume.sh ${release})
+    # BINDS_PORTS: the r5 setup step signs on through the multiplexer.
+    sim36_add_test(NAME autoinstall_volume_${id} BINDS_PORTS
+                   COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-volume.sh ${release})
     set_tests_properties(autoinstall_volume_${id} PROPERTIES
         SKIP_RETURN_CODE 77
         TIMEOUT 2400
         FIXTURES_SETUP autoinstall_volume_${id}
         LABELS "media;autoinstall"
-        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_AUTOINSTALL_VOLUMES=${SIM36_AUTOINSTALL_VOLUMES}")
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE};SIM36_AUTOINSTALL_VOLUMES=${SIM36_AUTOINSTALL_VOLUMES}")
 endforeach()
 function(sim36_autoinstall_gates)
     cmake_parse_arguments(PARSE_ARGV 0 G "" "" "RELEASES;GATES")
@@ -489,6 +490,12 @@ sim36_autoinstall_gates(RELEASES r5 r5.1 51 r4 r3 GATES
     program_block_svcs relocating_loader resource_svcs system_queue_ownership system_queue_space
     tape tape_operator tape_svc task_creation task_dispatcher timer_expiry timer_op20 timer_op38
     timer_transient work_area_svcs workstation_actions workstation_seam)
+
+# Sign-on gates: W1..W3 to MAIN and SSP's INIT on a created diskette.  They
+# need display stations at 0.1 and 0.2, which only the r5 fixture configures
+# (test/autoinstall-volume-setup.py), and answer the IPL sign-on's date and
+# time the way a fresh volume asks for them.
+sim36_autoinstall_gates(RELEASES r5 GATES multi_session_signon create_media_volume)
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the

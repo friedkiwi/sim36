@@ -113,11 +113,12 @@ def main():
             session.press("Enter")
             session.wait_for_text("SIGN ON", timeout=60)
             session.type_into("User ID", user)
+            session.fill_ipl_date_time()
             mark = len(transcript)
             command("wait idle 30")
             wait_monitor("wait: guest is idle after", timeout=35, after=mark)
             session.press("Enter")
-            session.wait_for_text("Main System/36 help menu", timeout=90)
+            session.wait_for_main(timeout=90)
 
         target = os.environ.get("S36_LIST_STATION", "W2").upper()
         session = sessions[target]
