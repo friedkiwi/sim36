@@ -672,7 +672,20 @@ void SimulatorSession::setDevice(const Args& a)
 
 void SimulatorSession::setStation(const Args& a)
 {
-    need(a, 5, "set station <port.address> <role|device-code|listen|output|paper|signon-at-ipl> <value>");
+    // `set station default` replaces the whole station set with the
+    // built-in seven-station controller.  `save config` starts its station
+    // lines with it, so that the lines after it say only what differs.
+    if (a.size() == 3 && eq(a[2], "default")) {
+        requireConfigurable();
+        if (multiplexer_)
+            for (const StationConfig& s : definition_.stations)
+                if (s.isPrinter()) multiplexer_->disconnectStation(s.id());
+        definition_.stations = EmulatorConfig::defaultStations();
+        reconcileListeners();
+        return;
+    }
+    need(a, 5, "set station <port.address> <role|device-code|listen|output|paper|signon-at-ipl> <value> | "
+               "set station default");
     requireConfigurable();
     StationConfig& s = findOrCreateStation(a[2]);
     const std::string key = normal(a[3]);
@@ -971,7 +984,9 @@ void SimulatorSession::reconcileListeners()
     for (const StationConfig& s : definition_.stations) {
         wanted.insert(s.id());
         bool printer = s.isPrinter();
-        bool console = s.isConsole();
+        // 0.0 made a printer is refused at IPL; until then it gets a printer
+        // backend, which has no console attachment.
+        bool console = s.isConsole() && !printer;
         bool shouldListen = !console && (!printer || s.printerOutput == "tn5250") &&
                             (printer || !definition_.stationMultiplex) && s.listenPort != 0;
         std::string endpoint = s.listenHost + ":" + std::to_string(s.listenPort);

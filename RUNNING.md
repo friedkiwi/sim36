@@ -125,7 +125,56 @@ with the listeners open, no volume attached and no machine constructed.
 `attach disk0 var/as36.img overlay` attaches the volume (writes stay in
 memory and never reach the file); the appliance file does that for you.  `show config`
 prints the machine as configured; `save config stdout` prints it back as a
-replayable command file.
+replayable command file, and `save config <file> [--force]` writes it.
+
+`save config` writes only what differs from a fresh session: replayed as a
+startup file (`sim36 -c saved.sim`) or with `do` in a fresh session, the file
+rebuilds the same machine definition.  A machine left entirely at its
+defaults saves the single line `# all settings are at their defaults`.  For
+example, after
+
+```
+set machine model 9402-236
+set machine ipl-type attend
+attach disk0 var/as36.img overlay
+set station 0.3 signon-at-ipl on
+set station 1.0 role display
+remove station 0.6
+```
+
+`save config stdout` prints
+
+```
+set machine model 9402-236
+set machine ipl-type attend
+attach disk0 /path/to/var/as36.img overlay
+set station default
+remove station 0.6
+set station 0.3 signon-at-ipl on
+set station 1.0 role display
+```
+
+The rules behind it:
+
+- Settings that follow the model are compared with what the model gives.
+  `set machine model` installs a hosted model's host description (host-model,
+  host-processor-feature, host-processor-model), so a 9402-236 with its own
+  236/2100/440 saves only the model line; a host value is written when it
+  differs from what the saved model line will install.  A model detected at
+  IPL is not saved (it is detected again), and a storage size the default
+  model does not take is saved as the model that takes it, the size, and
+  `set machine model auto`.
+- An attached medium is always written (`attach ...` with its mode); without
+  one, `set disk0|diskette0|tape0` is written only for a non-default mode.
+- `set terminal multiplex listen` comes before `set terminal multiplex`, and
+  `set line1 none` before the line definitions.
+- Stations come after the machine settings, as changes to the default
+  seven-station set: `set station default` (which replaces the station set
+  with the built-in one), a `remove station` for each default station that
+  is gone, then only the station settings that differ.  A machine whose
+  stations are the default set writes no station lines.
+- A snusnu line saves its settings and an `env:` or `file:` credential
+  source; a credential typed at the prompt is never saved.
 
 > Use `overlay`, or a private copy, and never share an image or a port
 > between concurrent runs.  A read-write attach takes an exclusive lock
@@ -353,7 +402,12 @@ station when the guest IPLs, on the same socket.
 set terminal multiplex off                     # one listener per station instead
 set terminal multiplex listen 127.0.0.1:2400   # move the multiplexer
 set station 0.3 listen 127.0.0.1:2403          # a per-station listener
+remove station 0.6                             # drop a station
+set station default                            # back to the built-in seven stations
 ```
+
+A command file that declares any station defines the whole station set;
+one that declares none gets the built-in seven.
 
 Printers have one output attachment. They can keep their own TN5250 listener,
 write decoded output to the monitor console, or append the exact guest byte

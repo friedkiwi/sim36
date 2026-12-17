@@ -14,7 +14,12 @@ namespace sim36::monitor {
 class ConfigurationRenderer {
 public:
     static std::string renderHuman(const configuration::EmulatorConfig& config, bool latched);
+    // Only the commands whose values differ from a fresh session's: replayed
+    // as a startup file, or into a fresh interactive session, they rebuild
+    // the same definition.  A definition entirely at its defaults renders as
+    // the single line kAllDefaultsComment.
     static std::string renderReplay(const configuration::EmulatorConfig& config);
+    static constexpr const char* kAllDefaultsComment = "# all settings are at their defaults";
     // The machine's devices only: media and communications lines.
     static std::string renderDevices(const configuration::EmulatorConfig& config);
 

@@ -164,87 +164,230 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
     return w;
 }
 
+namespace {
+
+bool pathOutput(const std::string& output)
+{
+    return output == "file" || output == "txtout" || output == "pdfout";
+}
+
+// The `set station` lines that turn `from` into `to`, applying each line's
+// effect to `from` as SimulatorSession::setStation does, so that a later
+// line is chosen against what the earlier ones left behind.
+// A station `from` does not have yet is created by its first line, so it
+// gets at least one.
+void renderStationChanges(StationConfig from, const StationConfig& to, bool create, std::vector<std::string>& out)
+{
+    const std::size_t before = out.size();
+    const std::string id = to.id();
+    auto setRole = [&](const std::string& role) {
+        out.push_back(fmt::format("set station {} role {}", id, ConfigurationRenderer::quoteArgument(role)));
+        const bool wasPrinter = from.isPrinter();
+        from.role = role;
+        if (from.isPrinter()) {
+            from.deviceCode = "PB";
+            from.deviceCodeGiven = false;
+        } else {
+            if (wasPrinter) {
+                from.deviceCode = "11";
+                from.deviceCodeGiven = false;
+            }
+            from.printerOutput = "tn5250";
+            from.printerOutputPath.clear();
+        }
+    };
+    auto setOutput = [&](const std::string& output, const std::string& path) {
+        if (pathOutput(output))
+            out.push_back(fmt::format("set station {} output {} {}", id, output,
+                                      ConfigurationRenderer::quoteArgument(absolutePath(path))));
+        else
+            out.push_back(fmt::format("set station {} output {}", id, output));
+        from.printerOutput = output;
+        from.printerOutputPath = pathOutput(output) ? path : std::string();
+        if (output != "tn5250") from.listenPort = 0;
+    };
+
+    // Paper is a printer setting, but a printer turned display keeps it.
+    if (to.printerPaper != from.printerPaper && !from.isPrinter()) setRole("printer");
+    if (to.printerPaper != from.printerPaper) {
+        out.push_back(fmt::format("set station {} paper {}", id, to.printerPaper));
+        from.printerPaper = to.printerPaper;
+    }
+    if (to.role != from.role) setRole(to.role);
+
+    // A printer takes a listener only while its output is tn5250.
+    if (to.listenPort != from.listenPort || to.listenHost != from.listenHost) {
+        if (from.isPrinter() && from.printerOutput != "tn5250") setOutput("tn5250", std::string());
+        if (to.listenPort == 0 && to.listenHost == from.listenHost)
+            out.push_back(fmt::format("set station {} listen off", id));
+        else
+            out.push_back(fmt::format("set station {} listen {}", id,
+                                      ConfigurationRenderer::quoteArgument(to.listenHost + ":" +
+                                                                           std::to_string(to.listenPort))));
+        from.listenHost = to.listenHost;
+        from.listenPort = to.listenPort;
+    }
+    if (from.isPrinter() &&
+        (to.printerOutput != from.printerOutput || to.printerOutputPath != from.printerOutputPath))
+        setOutput(to.printerOutput, to.printerOutputPath);
+
+    if (to.deviceCode != from.deviceCode)
+        out.push_back(fmt::format("set station {} device-code {}", id,
+                                  ConfigurationRenderer::quoteArgument(to.deviceCode)));
+    if (to.signOnAtIpl != from.signOnAtIpl)
+        out.push_back(fmt::format("set station {} signon-at-ipl {}", id, onOff(to.signOnAtIpl)));
+    if (create && out.size() == before)
+        out.push_back(fmt::format("set station {} role {}", id, ConfigurationRenderer::quoteArgument(to.role)));
+}
+
+// An empty station set is the default one: the IPL applies it.
+std::vector<std::string> renderStations(const EmulatorConfig& c)
+{
+    std::vector<std::string> out;
+    const std::vector<StationConfig> defaults = EmulatorConfig::defaultStations();
+    const std::vector<StationConfig> stations = sorted(c);
+    if (stations.empty() || stations == defaults) return out;
+    // From a known start: a startup file begins with no stations at all,
+    // an interactive session with the default ones.
+    out.emplace_back("set station default");
+    for (const StationConfig& d : defaults)
+        if (c.findStation(d.port, d.address) == nullptr) out.push_back("remove station " + d.id());
+    for (const StationConfig& s : stations) {
+        StationConfig from;
+        from.port = s.port;
+        from.address = s.address;
+        bool create = true;
+        for (const StationConfig& d : defaults)
+            if (d.port == s.port && d.address == s.address) {
+                from = d;
+                create = false;
+            }
+        renderStationChanges(from, s, create, out);
+    }
+    return out;
+}
+
+}  // namespace
+
+// Only what differs from a fresh session's definition, in an order that
+// replays: the model first (it installs a hosted model's host description,
+// and storage is checked against it), the multiplex endpoint before the
+// multiplex switch, `set line1 none` before the line definitions, and the
+// stations after the machine.
 std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
 {
+    const EmulatorConfig fresh;
     std::string w;
     auto line = [&](const std::string& s) { w += s; w += '\n'; };
+
     // Only a model the operator chose is configuration; a detected one is
-    // detected again from whatever media the next IPL finds.
-    if (c.modelExplicit()) line(fmt::format("set machine model {}", quoteArgument(c.model)));
-    line(fmt::format("set machine csp-type {}", quoteArgument(c.cspType)));
-    if (c.mainStorageKb != 0) line(fmt::format("set machine storage {}K", c.mainStorageKb));
-    line(fmt::format("set machine task-work-area-sectors {}", c.taskWorkAreaSectors));
-    line(fmt::format("set machine host-model {}", quoteArgument(c.hostModel)));
-    line(fmt::format("set machine host-processor-feature {:04X}", c.hostProcessorFeature));
-    line(fmt::format("set machine host-processor-model {}", quoteArgument(c.hostProcessorModel)));
-    line(fmt::format("set machine ipl-type {}", quoteArgument(c.iplType)));
-    line(fmt::format("set machine ipl-source {}", quoteArgument(c.iplSourceName)));
-    line(fmt::format("set machine listener-auto-signon {}", onOff(c.listenerAutoSignOn)));
-    line(fmt::format("set machine signon-use-router {}", onOff(c.consoleSignOnUseRouter)));
-    line(fmt::format("set machine signon-statement {}", onOff(c.consoleSignOnStatement)));
-    line(fmt::format("set machine signon-request {}", onOff(c.consoleSignOnRequest)));
-    line(fmt::format("set machine signon-router-key {:X}", c.consoleSignOnRouterKey));
-    line(fmt::format("set machine ws-interactive {}", onOff(c.wsInteractive)));
+    // detected again from whatever media the next IPL finds, so the replay
+    // runs with a fresh session's model.
+    EmulatorConfig replayModel;
+    if (c.modelExplicit()) {
+        line(fmt::format("set machine model {}", quoteArgument(c.model)));
+        replayModel.model = c.model;
+        replayModel.applyModelHostDefaults();
+    }
+    if (c.cspType != fresh.cspType) line(fmt::format("set machine csp-type {}", quoteArgument(c.cspType)));
+    if (c.mainStorageKb != 0) {
+        if (configuration::ModelTable::isStorageSize(replayModel.model, c.mainStorageKb)) {
+            line(fmt::format("set machine storage {}K", c.mainStorageKb));
+        } else {
+            // A size chosen with a model and kept through `set machine model
+            // auto` (or chosen for a detected model): the default model does
+            // not take it, so choose it with a model that does, then go back
+            // to detection.  Only unhosted models take such sizes, and they
+            // leave the host description alone.
+            std::string carrier;
+            if (configuration::ModelTable::isStorageSize(c.model, c.mainStorageKb)) carrier = c.model;
+            for (const configuration::MachineModel& m : configuration::ModelTable::all())
+                if (carrier.empty() && !m.hostedM36 && configuration::ModelTable::isStorageSize(m.name, c.mainStorageKb))
+                    carrier = m.name;
+            if (carrier.empty() || configuration::ModelTable::get(carrier).hostedM36) {
+                line(fmt::format("# main storage {}K is not a size any model takes; it is not saved", c.mainStorageKb));
+            } else {
+                line(fmt::format("set machine model {}", quoteArgument(carrier)));
+                line(fmt::format("set machine storage {}K", c.mainStorageKb));
+                line("set machine model auto");
+            }
+        }
+    }
+    if (c.taskWorkAreaSectors != fresh.taskWorkAreaSectors)
+        line(fmt::format("set machine task-work-area-sectors {}", c.taskWorkAreaSectors));
+    // The host description follows a hosted model: compare against what
+    // the model line above installs, not against a model-less session.
+    if (c.hostModel != replayModel.hostModel)
+        line(fmt::format("set machine host-model {}", quoteArgument(c.hostModel)));
+    if (c.hostProcessorFeature != replayModel.hostProcessorFeature)
+        line(fmt::format("set machine host-processor-feature {:04X}", c.hostProcessorFeature));
+    if (c.hostProcessorModel != replayModel.hostProcessorModel)
+        line(fmt::format("set machine host-processor-model {}", quoteArgument(c.hostProcessorModel)));
+    if (c.iplType != fresh.iplType) line(fmt::format("set machine ipl-type {}", quoteArgument(c.iplType)));
+    if (c.iplSourceName != fresh.iplSourceName)
+        line(fmt::format("set machine ipl-source {}", quoteArgument(c.iplSourceName)));
+    if (c.listenerAutoSignOn != fresh.listenerAutoSignOn)
+        line(fmt::format("set machine listener-auto-signon {}", onOff(c.listenerAutoSignOn)));
+    if (c.consoleSignOnUseRouter != fresh.consoleSignOnUseRouter)
+        line(fmt::format("set machine signon-use-router {}", onOff(c.consoleSignOnUseRouter)));
+    if (c.consoleSignOnStatement != fresh.consoleSignOnStatement)
+        line(fmt::format("set machine signon-statement {}", onOff(c.consoleSignOnStatement)));
+    if (c.consoleSignOnRequest != fresh.consoleSignOnRequest)
+        line(fmt::format("set machine signon-request {}", onOff(c.consoleSignOnRequest)));
+    if (c.consoleSignOnRouterKey != fresh.consoleSignOnRouterKey)
+        line(fmt::format("set machine signon-router-key {:X}", c.consoleSignOnRouterKey));
+    if (c.wsInteractive != fresh.wsInteractive) line(fmt::format("set machine ws-interactive {}", onOff(c.wsInteractive)));
 
     // Set the endpoint before enabling the listener: the opposite order
     // transiently binds the default port.
-    line(fmt::format("set terminal multiplex listen {}",
-                     quoteArgument(c.multiplexHost + ":" + std::to_string(c.multiplexPort))));
-    line(fmt::format("set terminal multiplex {}", onOff(c.stationMultiplex)));
+    if (c.multiplexHost != fresh.multiplexHost || c.multiplexPort != fresh.multiplexPort)
+        line(fmt::format("set terminal multiplex listen {}",
+                         quoteArgument(c.multiplexHost + ":" + std::to_string(c.multiplexPort))));
+    if (c.stationMultiplex != fresh.stationMultiplex)
+        line(fmt::format("set terminal multiplex {}", onOff(c.stationMultiplex)));
 
+    // A path is never a default, so an attached medium is always written.
     const std::string diskMode = fixedDiskMode(c);
     if (!c.volumePath.empty())
         line(fmt::format("attach disk0 {} {}", quoteArgument(absolutePath(c.volumePath)), diskMode));
-    else
+    else if (diskMode != fixedDiskMode(fresh))
         line(fmt::format("set disk0 {}", diskMode));
 
     if (!c.diskettePath.empty())
         line(fmt::format("attach diskette0 {} {}", quoteArgument(absolutePath(c.diskettePath)),
                          c.disketteReadOnly ? "ro" : "rw"));
-    else
+    else if (c.disketteReadOnly != fresh.disketteReadOnly)
         line(fmt::format("set diskette0 {}", c.disketteReadOnly ? "readonly" : "writable"));
 
-    if (c.tape) {
-        if (!c.tape->path.empty())
-            line(fmt::format("attach tape0 {} {}", quoteArgument(absolutePath(c.tape->path)),
-                             c.tape->readOnly ? "ro" : "rw"));
-        else
-            line(fmt::format("set tape0 {}", c.tape->readOnly ? "readonly" : "writable"));
-    }
+    // No tape configuration and an empty writable drive are the same drive.
+    if (c.tape && !c.tape->path.empty())
+        line(fmt::format("attach tape0 {} {}", quoteArgument(absolutePath(c.tape->path)),
+                         c.tape->readOnly ? "ro" : "rw"));
+    else if (c.tape && c.tape->readOnly != configuration::TapeConfig().readOnly)
+        line(fmt::format("set tape0 {}", c.tape->readOnly ? "readonly" : "writable"));
 
     // The machine has line 1 unless told otherwise, so a definition without
     // it says so first.
+    const configuration::CommLineConfig defaultLine;
     if (c.findCommLine(configuration::CommLineConfig::kDefaultLine) == nullptr)
         line(fmt::format("set line{} none", configuration::CommLineConfig::kDefaultLine));
     for (const configuration::CommLineConfig& l : c.commLines)
-        line(fmt::format("set line{} {}", l.line, quoteArgument(l.protocol)));
+        if (l.line != configuration::CommLineConfig::kDefaultLine || l.protocol != defaultLine.protocol)
+            line(fmt::format("set line{} {}", l.line, quoteArgument(l.protocol)));
 
     if (!c.autoinstallCache.empty())
         line(fmt::format("set autoinstall cache {}", quoteArgument(absolutePath(c.autoinstallCache))));
 
-    for (const StationConfig& s : sorted(c)) {
-        line(fmt::format("set station {} role {}", s.id(), quoteArgument(s.role)));
-        if (!s.isPrinter())
-            line(fmt::format("set station {} device-code {}", s.id(), quoteArgument(s.deviceCode)));
-        line(fmt::format("set station {} signon-at-ipl {}", s.id(), onOff(s.signOnAtIpl)));
-        if (s.isPrinter()) {
-            if (s.printerOutput == "file" || s.printerOutput == "txtout" || s.printerOutput == "pdfout")
-                line(fmt::format("set station {} output {} {}", s.id(), s.printerOutput,
-                                 quoteArgument(absolutePath(s.printerOutputPath))));
-            else
-                line(fmt::format("set station {} output {}", s.id(), s.printerOutput));
-            if (s.printerPaper != "green")
-                line(fmt::format("set station {} paper {}", s.id(), s.printerPaper));
-        }
-        if (s.listenPort != 0)
-            line(fmt::format("set station {} listen {}", s.id(),
-                             quoteArgument(s.listenHost + ":" + std::to_string(s.listenPort))));
-    }
+    for (const std::string& s : renderStations(c)) line(s);
 
     // Communications lines.  A credential source (env:/file:) is a reference
-    // and is saved; a credential typed at the prompt never is.
+    // and is saved; a credential typed at the prompt never is.  A line whose
+    // snusnu link was switched off keeps its settings, so they are written
+    // and the link is then switched off again.
     for (const configuration::CommLineConfig& l : c.commLines) {
-        if (!l.snusnu) continue;
+        const bool settings = !l.snusnuUrl.empty() || !l.snusnuTokenSource.empty() || !l.snusnuCaFile.empty() ||
+                              !l.snusnuLocalCp.empty() || !l.snusnuPartner.empty();
+        if (!l.snusnu && !settings) continue;
         line(fmt::format("set {} snusnu {}", l.id(), l.snusnuUrl.empty() ? std::string("on")
                                                                         : quoteArgument(l.snusnuUrl)));
         if (!l.snusnuTokenSource.empty())
@@ -255,7 +398,10 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
             line(fmt::format("set {} snusnu-ca-file {}", l.id(), quoteArgument(absolutePath(l.snusnuCaFile))));
         if (!l.snusnuLocalCp.empty()) line(fmt::format("set {} snusnu-cp {}", l.id(), l.snusnuLocalCp));
         if (!l.snusnuPartner.empty()) line(fmt::format("set {} snusnu-partner {}", l.id(), l.snusnuPartner));
+        if (!l.snusnu) line(fmt::format("set {} snusnu off", l.id()));
     }
+
+    if (w.empty()) line(std::string(kAllDefaultsComment));
     return w;
 }
 

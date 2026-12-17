@@ -94,6 +94,17 @@ std::string stripComment(const std::string& v)
 
 bool StationConfig::isPrinter() const { return equalsIgnoreCase(role, "printer"); }
 
+bool operator==(const StationConfig& a, const StationConfig& b)
+{
+    // deviceCodeGiven is left out: it only tells a printer's explicit code
+    // from the PB its role implies, and deviceCode already says which.
+    return a.port == b.port && a.address == b.address && a.role == b.role && a.deviceCode == b.deviceCode &&
+           a.listenPort == b.listenPort &&
+           a.listenHost == b.listenHost && a.printerOutput == b.printerOutput &&
+           a.printerOutputPath == b.printerOutputPath && a.printerPaper == b.printerPaper &&
+           a.signOnAtIpl == b.signOnAtIpl;
+}
+
 const std::vector<std::string>& StationConfig::roles()
 {
     static const std::vector<std::string> r = {"console", "display", "printer"};
@@ -126,6 +137,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     volumeOverlay = other.volumeOverlay;
     diskettePath = other.diskettePath;
     disketteReadOnly = other.disketteReadOnly;
+    autoinstallCache = other.autoinstallCache;
     taskWorkAreaSectors = other.taskWorkAreaSectors;
     hostModel = other.hostModel;
     hostProcessorFeature = other.hostProcessorFeature;
@@ -261,9 +273,9 @@ const StationConfig* EmulatorConfig::findStation(int port, int address) const
     return nullptr;
 }
 
-void EmulatorConfig::applyDefaultStationsIfNoneDeclared()
+std::vector<StationConfig> EmulatorConfig::defaultStations()
 {
-    if (!stations.empty()) return;
+    std::vector<StationConfig> stations;
     StationConfig console;
     console.port = 0;
     console.address = 0;
@@ -283,6 +295,12 @@ void EmulatorConfig::applyDefaultStationsIfNoneDeclared()
         }
         stations.push_back(s);
     }
+    return stations;
+}
+
+void EmulatorConfig::applyDefaultStationsIfNoneDeclared()
+{
+    if (stations.empty()) stations = defaultStations();
 }
 
 EmulatorConfig EmulatorConfig::load(const std::string& path)

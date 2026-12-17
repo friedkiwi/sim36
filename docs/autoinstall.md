@@ -172,8 +172,8 @@ text on W1 and a hint. It stops on any of these:
 The machine is left as it was, so you can inspect it or `panic`.
 
 What remains afterwards is ordinary configuration: the machine model, disk0
-and the stations. `save config` writes those lines and not the
-`autoinstall` command.
+and the stations. `save config` writes those lines that differ from a fresh
+session (the `attach disk0` line always) and not the `autoinstall` command.
 
 ## The cache
 

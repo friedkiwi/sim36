@@ -15,7 +15,10 @@ returns to detection.
 
 `show machine` prints the model, where it came from, every value it presents
 to the guest, and the list of models. `save config` writes the model only if
-you set it; a detected model is detected again at the next IPL. Snapshots
+you set it; a detected model is detected again at the next IPL. It writes a
+host-* value only when it differs from what the saved model installs: a
+9402-236 with its own host description saves just `set machine model
+9402-236`. Snapshots
 store the model and where it came from, and a restored machine keeps it.
 
 The model replaces earlier `poke 0850 ..` and `poke 08BD ..` workarounds. No
@@ -110,7 +113,9 @@ Each model presents the main storage it was sold with. By default that is the
 model's largest size; `set machine storage <n>K` installs a smaller one the
 model was also sold with, and `set machine storage default` goes back to the
 largest. `show machine` lists the sizes. `save config` and snapshots keep a
-chosen size. Changing the model keeps a chosen size only if the new model was
+chosen size (one the default model does not take, kept through `set machine
+model auto`, is saved as a model that takes it, the size, and `set machine
+model auto`). Changing the model keeps a chosen size only if the new model was
 sold with it.
 
 | Model | Sizes (K) | Default |

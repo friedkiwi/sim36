@@ -53,7 +53,10 @@ set line1 snusnu-partner NETID.PARTNER
 `show devices` (and `show config`) lists each line with what is connected to
 it and, for a snusnu line, its settings; `save config` writes them back as
 `set line<n>` commands (and `set line1 none` when the default line was
-removed).  `set line<n> snusnu off` keeps the line, with nothing connected.
+removed), leaving out what is at its default: the default line 1 with
+nothing connected writes nothing.  `set line<n> snusnu off` keeps the line,
+with nothing connected, and its snusnu settings; `save config` writes those
+settings followed by `set line<n> snusnu off`.
 A snapshot keeps the lines but not their snusnu settings: a loaded
 snapshot's lines take this session's settings for the same line numbers.
 

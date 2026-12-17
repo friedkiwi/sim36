@@ -47,7 +47,13 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 [ -n "$VERBOSE" ] && echo "$out"
 
 check "show devices lists line 1            " 'line1                  sdlc  2609 CMN01 EIA-232/V.24  nothing connected'
-check "save config replays the line         " 'set line1 sdlc'
+# Line 1 is every machine's default line, so `save config` leaves it out.
+if printf '%s\n' "$out" | grep -q '^set line1 '; then
+    echo "  save config leaves the default line out FAIL"; fail=$((fail + 1))
+else
+    echo "  save config leaves the default line out PASS"; pass=$((pass + 1))
+fi
+check "save config writes what differs       " 'set machine ipl-type attend'
 check "power-on replaces the volume's lines  " 'its line records were replaced by the configured line(s) [1]'
 check "walk: line 1 record, bits filed      " '0820/0821/0822 |= 80 (unit bit), interface code EC -> 086F |= 80'
 check "STATUS COMM shows line 1             " "console: PUT 1,75 ' 1'"
