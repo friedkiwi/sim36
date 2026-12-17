@@ -15,7 +15,9 @@ Asserted on the TN5250 client of station 0.0 and on the monitor:
   - `console show` says the indicator is on;
   - the trace shows wsdcbchk issuing command 33 for the console's unit.
 
-SIM36_VOLUME  an SSP volume with a signed-on user YVANJ (skipped when unset)
+SIM36_VOLUME  an SSP volume that signs on user YVANJ at the console (skipped
+              when unset); CMake runs it on an autoinstall r5 volume when
+              there is one (test/gate-volume.sh)
 """
 
 import os
@@ -89,11 +91,12 @@ def main():
         session.press("Enter")
         session.wait_for_text("SIGN ON", timeout=60)
         session.type_into("User ID", "YVANJ")
+        session.fill_ipl_date_time()
         mark = len(transcript)
         command("wait idle 30")
         wait_monitor("wait: guest is idle after", timeout=35, after=mark)
         session.press("Enter")
-        session.wait_for_text("Main System/36 help menu", timeout=90)
+        session.wait_for_main(timeout=90)
         check("console signed on to MAIN", True)
         # The indicator may already be on: SSP lights it for the messages the
         # IPL queued for the console.  Only what the stop sends counts here.

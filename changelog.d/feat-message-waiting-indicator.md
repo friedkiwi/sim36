@@ -18,7 +18,8 @@
 
 ### Testing
 - New `stop_system_message_waiting` volume gate. On the console's MAIN menu, STOP SYSTEM lights the 5250 client's
-  message-waiting light, `console show` reports it, and Sys Req shows SYS-5677.
+  message-waiting light, the `csp` trace shows `wsdcbchk` issuing command 33, and `console show` reports it. It runs on
+  an autoinstall r5 volume when there is one, else on `SIM36_VOLUME`.
 - `action_controller` also checks the 2D consumer's trace. New unit tests cover the console and TN5250 indicator,
   re-sending it to a client that attaches later, the console's Sys Req and Attn keys, and the release definitions'
   shutdown.

@@ -498,6 +498,10 @@ sim36_autoinstall_gates(RELEASES r5 r5.1 51 r4 r3 GATES
 # time the way a fresh volume asks for them.
 sim36_autoinstall_gates(RELEASES r5 GATES multi_session_signon create_media_volume)
 
+# STOP SYSTEM from the console's MAIN menu: the console (0.0) signs on, so any
+# volume fresh from autoinstall serves; checked on r5.
+sim36_autoinstall_gates(RELEASES r5 GATES stop_system_message_waiting)
+
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the
 # dependency closure at build time.
