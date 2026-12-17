@@ -6,7 +6,13 @@
 //
 //   sim36_snusnu_probe [--url URL] [--token env:NAME|file:PATH]
 //                      --cp NETID.CP|CP [--partner SNUSNU.PING]
-//                      [--idle-seconds N]
+//                      [--idle-seconds N] [--test-echoes N]
+//
+// --test-echoes N times N TEST round trips (which the concentrator's service
+// echoes before link ready) and prints the link's added latency: from
+// sendTest() to the frame going out, and from a frame coming in to the
+// doorbell.  --idle-seconds also reports how often the link's network
+// thread woke while idle (Linux only).
 //
 // The URL defaults to the public concentrator.  A bare CP name is placed in
 // the NETID the concentrator assigns, learned from a first connection.
@@ -14,12 +20,17 @@
 // Exit status 0 when the whole conversation completes, 1 otherwise.  The
 // script follows the concentrator's own local-service test (the session
 // bytes there are the concentrator's, not IBM's).
+#include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +40,10 @@
 #include "Host/SnusnuLink.h"
 #include "Host/SnusnuProtocol.h"
 #include "Host/WebSocketTransport.h"
+
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 
 using namespace sim36;
 using devices::CommLinkEvent;
@@ -150,8 +165,69 @@ Bytes fqpcid(const std::string& plu, uint8_t fqFill)
     return v;
 }
 
+// When the link rang the doorbell and when circuit events crossed the
+// WebSocket, for --test-echoes; the doorbell also wakes the probe's waits.
+struct Timing {
+    std::mutex gate;
+    std::condition_variable rang;
+    bool pending = false;
+    std::vector<Clock::time_point> rings, sent, received;
+
+    void ring()
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        rings.push_back(Clock::now());
+        pending = true;
+        rang.notify_all();
+    }
+    void frame(const std::string& line)
+    {
+        if (line.find(" circuit_event,") == std::string::npos) return;
+        const auto now = Clock::now();
+        std::lock_guard<std::mutex> lock(gate);
+        (line.find(": -> ") != std::string::npos ? sent : received).push_back(now);
+    }
+    void clear()
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        rings.clear();
+        sent.clear();
+        received.clear();
+    }
+    // Waits for the doorbell, at most `limit`.
+    void wait(std::chrono::milliseconds limit)
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        rang.wait_for(lock, limit, [this] { return pending; });
+        pending = false;
+    }
+};
+
+// Context switches of every thread but the main one: the link's network
+// thread, and any resolver thread libcurl starts.  -1 where unknown.
+long long otherThreadSwitches()
+{
+#if defined(__linux__)
+    long long total = 0;
+    std::error_code ec;
+    const std::string self = std::to_string(::getpid());
+    for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task", ec)) {
+        if (entry.path().filename().string() == self) continue;
+        std::ifstream in(entry.path() / "status");
+        std::string line;
+        while (std::getline(in, line))
+            if (line.rfind("voluntary_ctxt_switches:", 0) == 0 || line.rfind("nonvoluntary_ctxt_switches:", 0) == 0)
+                total += std::atoll(line.substr(line.find(':') + 1).c_str());
+    }
+    return ec ? -1 : total;
+#else
+    return -1;
+#endif
+}
+
 struct Probe {
     host::SnusnuLink& link;
+    Timing& timing;
     int failures = 0;
 
     bool next(CommLinkEvent& e, std::chrono::seconds limit = std::chrono::seconds(15))
@@ -159,7 +235,7 @@ struct Probe {
         const auto deadline = Clock::now() + limit;
         while (Clock::now() < deadline) {
             if (link.pollEvent(e)) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            timing.wait(std::chrono::milliseconds(100));
         }
         return false;
     }
@@ -212,7 +288,7 @@ struct Probe {
 {
     std::fprintf(stderr,
                  "usage: sim36_snusnu_probe [--url URL] [--token env:NAME|file:PATH] --cp NETID.CP|CP "
-                 "[--partner NETID.NAME] [--ca-file PATH] [--idle-seconds N]\n");
+                 "[--partner NETID.NAME] [--ca-file PATH] [--idle-seconds N] [--test-echoes N]\n");
     std::exit(2);
 }
 
@@ -221,7 +297,7 @@ struct Probe {
 int main(int argc, char** argv)
 {
     std::string url, tokenSource, cp, partner = "SNUSNU.PING", caFile;
-    int idleSeconds = 0;
+    int idleSeconds = 0, testEchoes = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto value = [&]() -> std::string {
@@ -234,6 +310,7 @@ int main(int argc, char** argv)
         else if (a == "--partner") partner = value();
         else if (a == "--ca-file") caFile = value();
         else if (a == "--idle-seconds") idleSeconds = std::atoi(value().c_str());
+        else if (a == "--test-echoes") testEchoes = std::atoi(value().c_str());
         else usage();
     }
     if (url.empty()) url = configuration::CommLineConfig::kDefaultSnusnuUrl;
@@ -248,6 +325,7 @@ int main(int argc, char** argv)
     std::printf("probe: %s\n", host::curlVersionText().c_str());
     std::printf("probe: trust: %s\n", host::describePlatformTrust().c_str());
 
+    Timing timing;
     auto makeLink = [&](const std::string& localCp) {
         host::SnusnuLinkSettings settings;
         settings.name = "probe";
@@ -265,6 +343,8 @@ int main(int argc, char** argv)
         };
         auto link = std::make_unique<host::SnusnuLink>(settings);
         link->setLogSink([](const std::string& line) { std::printf("link: %s\n", line.c_str()); });
+        link->setFrameSink([&timing](const std::string& line) { timing.frame(line); });
+        link->setDoorbell([&timing] { timing.ring(); });
         link->enable();
         return link;
     };
@@ -299,7 +379,7 @@ int main(int argc, char** argv)
     }
     std::unique_ptr<host::SnusnuLink> owned = makeLink(cpName.qualified());
     host::SnusnuLink& link = *owned;
-    Probe probe{link};
+    Probe probe{link, timing};
     CommLinkEvent e;
     if (!probe.check(welcome(link), "welcome received; line ready")) return 1;
     std::printf("probe: %s\n", link.identity().c_str());
@@ -308,7 +388,9 @@ int main(int argc, char** argv)
         // The connection must survive an idle spell longer than the 15 s
         // read deadline: pings keep it alive in both directions.
         std::printf("probe: idling %d s\n", idleSeconds);
-        const auto until = Clock::now() + std::chrono::seconds(idleSeconds);
+        const auto from = Clock::now();
+        const auto until = from + std::chrono::seconds(idleSeconds);
+        const long long switchesBefore = otherThreadSwitches();
         bool dropped = false;
         while (Clock::now() < until) {
             if (link.pollEvent(e) && (e.kind == CommLinkEventKind::LineUnusable ||
@@ -317,6 +399,12 @@ int main(int argc, char** argv)
                 std::printf("probe: dropped while idle: %s\n", e.detail.c_str());
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        const long long switchesAfter = otherThreadSwitches();
+        if (switchesBefore >= 0 && switchesAfter >= 0) {
+            const double seconds = std::chrono::duration<double>(Clock::now() - from).count();
+            std::printf("probe: idle: %lld network-thread wakeups in %.1f s (%.1f/s)\n", switchesAfter - switchesBefore,
+                        seconds, static_cast<double>(switchesAfter - switchesBefore) / seconds);
         }
         probe.check(!dropped && link.status().lineReady, "connection survived the idle spell");
     }
@@ -339,6 +427,49 @@ int main(int argc, char** argv)
                         state == (round == 0 ? 0x08 : 0x04),
                     std::string("XID3 response ") + std::to_string(round + 1) + " (" + id.cp.qualified() + ", " +
                         states[round] + ")");
+    }
+    if (testEchoes > 0) {
+        // TEST round trips: the service echoes a TEST command until link
+        // ready.  Outbound: sendTest() to the frame leaving; inbound: the
+        // answering frame arriving to the doorbell; RTT: sendTest() to the
+        // probe holding the TestReceived event.
+        std::vector<long long> outbound, inbound, rtt, wire;
+        for (int i = 0; i < testEchoes; ++i) {
+            // The concentrator allows a circuit 32 TEST/XID events a second
+            // (burst 64) and resets it beyond that: pace at 20 a second.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            timing.clear();
+            const Bytes info = ebcdic("ECHO" + std::to_string(i));
+            const auto t0 = Clock::now();
+            link.sendTest(info, false, true);
+            if (!probe.expect(CommLinkEventKind::TestReceived, e) || e.data != info)
+                return probe.check(false, "TEST echo " + std::to_string(i)), 1;
+            const auto t4 = Clock::now();
+            std::lock_guard<std::mutex> lock(timing.gate);
+            if (timing.sent.empty() || timing.received.empty()) continue;
+            const auto in = timing.received.front();
+            auto ring = std::find_if(timing.rings.begin(), timing.rings.end(), [in](Clock::time_point r) { return r >= in; });
+            if (ring == timing.rings.end()) continue;
+            auto us = [](Clock::duration d) { return static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(d).count()); };
+            outbound.push_back(us(timing.sent.front() - t0));
+            inbound.push_back(us(*ring - in));
+            wire.push_back(us(in - timing.sent.front()));
+            rtt.push_back(us(t4 - t0));
+        }
+        auto report = [](const char* what, std::vector<long long> v) {
+            if (v.empty()) return;
+            std::sort(v.begin(), v.end());
+            long long sum = 0;
+            for (long long x : v) sum += x;
+            std::printf("probe: %-34s n=%zu min %lld us, median %lld us, mean %lld us, p90 %lld us, max %lld us\n", what,
+                        v.size(), v.front(), v[v.size() / 2], sum / static_cast<long long>(v.size()),
+                        v[v.size() * 9 / 10], v.back());
+        };
+        report("outbound (sendTest -> wire)", outbound);
+        report("inbound (wire -> doorbell)", inbound);
+        report("concentrator turnaround (wire)", wire);
+        report("TEST round trip (probe)", rtt);
+        probe.check(rtt.size() == static_cast<std::size_t>(testEchoes), std::to_string(testEchoes) + " TEST echoes timed");
     }
     if (!probe.check(link.contact(), "link ready sent")) return 1;
 
