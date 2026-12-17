@@ -3,13 +3,20 @@ name: SonarQube
 # CI-based SonarQube Cloud analysis.  The C/C++ analyser reads the
 # compilation database of a real build (the linux-coverage preset: g++ 10,
 # -std=c++17, gcov instrumentation) instead of the configuration automatic
-# analysis guesses, and gets line coverage from the unit and self-contained
-# gate tests.  Settings: sonar-project.properties.  Automatic analysis must
-# stay off for the project, or this scan fails.
+# analysis guesses, and gets line coverage from the tests.  Settings:
+# sonar-project.properties.  Automatic analysis must stay off for the
+# project, or this scan fails.
 #
-# The quality gate's new-code coverage condition is expected to fail for now:
-# the volume tests skip here (CI gets no licensed media) until they run on
-# images that autoinstall builds.
+# On pushes to main the volume tests run too, on the private AS/36 volume,
+# guarded as in the ci workflow: fetched only for main, unpacked outside the
+# workspace, its checkout deleted at once, the image removed at the end, and
+# no test output in this public log.  Nothing derived from the image may
+# leave the runner; the scan sends sources and line counts only.
+# startrek_acceptance (about 25 minutes under gcov) and diskette_round_trip
+# (fails in the slower coverage build; a fix follows) are left out.
+#
+# The quality gate's new-code coverage condition (80%) may still fail; that
+# is accepted for now.
 
 on:
   push:
@@ -37,7 +44,7 @@ jobs:
   analyze:
     name: Build and analyze
     runs-on: ubuntu-22.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -68,14 +75,64 @@ jobs:
           CC: gcc-10
       - name: Build
         run: cmake --build --preset linux-coverage
+      - name: Checkout private AS/36 test media
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: friedkiwi/as36_media_repo
+          token: ${{ secrets.AS36_MEDIA_PAT }}
+          path: .ci-as36-media
+          persist-credentials: false
+          fetch-depth: 1
+      # The image goes to $RUNNER_TEMP, outside the workspace the scan reads,
+      # and the checkout is deleted straight away.
+      - name: Expand AS/36 test volume
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          gzip -dc .ci-as36-media/as36_cicd.img.gz > "$RUNNER_TEMP/as36_cicd.img"
+          rm -rf .ci-as36-media
+          echo "SIM36_VOLUME=$RUNNER_TEMP/as36_cicd.img" >> "$GITHUB_ENV"
+      - name: Checkout pinned FUNLIB input
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: jgeorge44/FUNLIB
+          ref: 1d0d2ea221cdb7b22d611d8cef474ebd518fb70f
+          path: .ci-funlib
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Select pinned FUNLIB input
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "FUNLIB_DIR=$GITHUB_WORKSPACE/.ci-funlib" >> "$GITHUB_ENV"
       # A failing test fails the job, but the analysis below still runs.
-      - name: Unit tests and self-contained gates
-        run: ctest --preset linux-coverage -L 'unit|gate' --timeout 600
+      # With the private volume attached, only the pass/fail summary is
+      # printed: a failing test's output could show guest screens or
+      # listings from the image.  Its details stay in LastTest.log on the
+      # runner; reproduce a failure locally.
+      - name: Tests
+        run: |
+          if [ -n "${SIM36_VOLUME:-}" ]; then
+            ctest --test-dir build/linux-coverage --parallel 4 --timeout 900 \
+              -E '^(startrek_acceptance|diskette_round_trip)$'
+          else
+            ctest --preset linux-coverage -L 'unit|gate' --timeout 600
+          fi
+      - name: Remove non-vendored FUNLIB input
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          find .ci-funlib -depth -type f -delete 2>/dev/null || true
+          find .ci-funlib -depth -type d -empty -delete 2>/dev/null || true
+      - name: Remove AS/36 test volume
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: rm -rf "$RUNNER_TEMP/as36_cicd.img" .ci-as36-media
+      # The emulator's inner loops run billions of times: those hit counts
+      # are real, so gcovr's suspicious-hits check is off.
       - name: Collect coverage
         if: ${{ !cancelled() }}
         run: |
           python3 -m pip install --user --only-binary :all: gcovr==8.9
-          python3 -m gcovr --gcov-executable gcov-10 --root . --filter 'src/' \
+          python3 -m gcovr --gcov-executable gcov-10 --gcov-suspicious-hits-threshold 0 \
+            --root . --filter 'src/' \
             --sonarqube coverage.xml build/linux-coverage
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
         if: ${{ !cancelled() }}
