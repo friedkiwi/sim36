@@ -241,9 +241,25 @@ ends with a controller check (completion 44).  Over a snusnu link the line
 model plays the primary station for the System/36's secondary: the
 partner's XID reaches `#SDLC` as an XID command, the guest's answer goes to
 the partner, the partner's link ready arrives as SNRM, and once the guest
-answers UA its I-frames and the partner's PIUs pass both ways.  A primary
-(`+7` = 03) over a link is not modelled yet; with nothing connected it sends
-into the void and sees idle detect after 3 seconds.
+answers UA its I-frames and the partner's PIUs pass both ways.
+
+A primary System/36 (`+7` = 03, the role `autoinstall r5.1` configures for
+`SNUSNU.PING`) works over a link too.  SSP's `#SDLC` sends nothing while
+MLCA autopoll (`8800`) runs: it queues each XID, SNRM and I-frame on its
+station's entry in a poll list in main storage and waits for the adapter to
+end autopoll.  The line model walks that list as the MLCA does: a station
+with a transmit queued ends autopoll (the `8800` IOB is posted with the
+station at `+0C`), a station in normal response mode is polled with RR and
+stays polled while it answers the RR expected, any other answer is posted
+in the next receive IOB and ends autopoll, and a station not yet contacted
+is slow polled with TEST.  The station at the far end of the line is the
+link's own: it takes XID and TEST to the partner and back, answers SNRM
+with UA once the circuit is open, answers polls with the partner's PIUs as
+I-frames (or RR), and asks to be disconnected (RD) when the partner ends
+the call.  `ENABLE APPCSUBS,#CNFGLIB,1` then `STRTGRP PING` starts the
+session group: `STATUS APPC,PING` shows `*BLANK Started` with one active
+local session.  With nothing connected a primary's polls go unanswered and
+idle detect is posted after 3 seconds.
 R4 needs a diskette that is damaged on bitsavers (below).
 
 On R3, CNFIGSSP's storage panel (6.0) accepts 0128 to 1024 K only, so type
@@ -262,8 +278,9 @@ station behind it does:
 | `8300`/`8700` receive (secondary) | held: a nonswitched receive has no inactivity timer |
 | `82`, `84`, `85` transmit (secondary) | held: no primary polls the station |
 | `82`/`86` transmit (primary) | completion 40; 3 s later the next receive is posted 41 with status 01 (idle) |
-| `88`/`89` start autoresponse or autopoll | held |
-| `8F` stop | completion 40, then the start it stops |
+| `88` start autoresponse (secondary) | held |
+| `88`/`89` start autopoll (primary) | the poll list is walked every pass (131 ms): a queued transmit ends it (40, station at `+0C`); a station in normal response mode is polled and, unanswered, idle detect is posted in the next receive and then the start |
+| `8F` stop | completion 40, then the start it stops (a primary's stop with autopoll off: completion 40 alone) |
 | `8E` DSR wait | completion 40 |
 | a line the machine lacks, a line not enabled, another protocol | completion 44 (controller check) |
 

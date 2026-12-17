@@ -9,9 +9,11 @@
 // @MLCP primary).  This file is that pair for SDLC, with the far end of the
 // line either:
 //   - absent: a modem on a nonswitched line with no station behind it; or
-//   - a CommLinkBackend (snusnu), for a secondary guest: this model plays
-//     the primary station at the other end of the cable and turns the
-//     guest's frames into the link's XIDs, contact, PIUs and disconnects.
+//   - a CommLinkBackend (snusnu).  For a secondary guest this model plays
+//     the primary station at the other end of the cable; for a primary
+//     guest it runs the adapter's autopoll over SSP's poll list and plays
+//     the secondary station.  Either way it turns the guest's frames into
+//     the link's XIDs, contact, PIUs and disconnects.
 //
 // Evidence tags in the comments:
 //   [code] read from the MLCA microcode (SSP R5.1 DIAG24 $MLIN, @MLCS,
@@ -42,6 +44,7 @@
 // a buffer with +3F zero is sent as it is.  The adapter adds the address,
 // the flags and the frame check.
 #include <algorithm>
+#include <array>
 
 #include <fmt/format.h>
 
@@ -140,6 +143,17 @@ void CommLines::mlcaReset(Line& l)
     l.mlcaEarlyPius.clear();
     l.mlcaPeer = MlcaPeer::Idle;
     l.mlcaVs = l.mlcaVr = l.mlcaAcked = 0;
+    l.mlcaPollIob = l.mlcaPollStart = l.mlcaPollNext = l.mlcaPollChain = 0;
+    l.mlcaPollStation = 0;
+    l.mlcaPollStationSet = l.mlcaPollWaitsIdle = false;
+    l.mlcaPollDeadline = -1;
+    l.mlcaPollPasses = l.mlcaPollRrs = 0;
+    l.mlcaIdleStation = 0;
+    l.mlcaRemote = 0x01;
+    l.mlcaGuestNr = 0;
+    l.mlcaAwait = Line::Await::None;
+    l.mlcaRdPending = false;
+    l.mlcaPartnerPius.clear();
 }
 
 int CommLines::mlcaFreeReceives(const Line& l) const
@@ -177,9 +191,14 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
                             fmt::format("line {} is not one of this machine's lines (SIM/36: controller check)", number));
 
     MlcaHeld held{iob, command, 0, length, -1};
-    if (field != 0 && length > 0 && !resolve(field, held.buffer)) {
+    if (field != 0 && (length > 0 || command == 0x88 || command == 0x89) && !resolve(field, held.buffer)) {
         trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped", iob, field);
         held.buffer = 0;
+    }
+    if ((command == 0x88 || command == 0x89) && held.buffer != 0 && trace_.on(monitor::TraceCommData)) {
+        std::vector<uint8_t> bytes;
+        for (int i = 0; i < 0x40; i++) bytes.push_back(m_.readByte(held.buffer + i));
+        trace_.commData("SVC 44 iob={:06X} poll list at {:06X} (real {:06X}): {}", iob, field, held.buffer, hex(bytes));
     }
 
     // Control: 80C0 enable (loads the protocol's microcode), 80D0 reenable,
@@ -263,6 +282,34 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
         return Outcome::Retained;
     case 0x88:
     case 0x89:
+        if (l->primary) {
+            if (l->mlcaPollIob != 0)
+                return mlcaComplete(iob, kMlcaControllerCheck, 0,
+                                    "a start autopoll is already active on the line (SIM/36: controller check)");
+            if (held.buffer == 0)
+                return mlcaComplete(iob, kMlcaControllerCheck, 0,
+                                    "start autopoll without a poll list (SIM/36: controller check)");
+            // [code: $MLIN 0090/00C3 hands the MLCA IOB+0D..0F untranslated;
+            // @MLCP 0303 keeps it as the start and the next fetch, and
+            // clears the pass and RR counts.]  The first pass runs at the
+            // next service.
+            l->mlcaQueue.push_back(held);
+            l->mlcaReceiving = true;
+            l->mlcaPollIob = iob;
+            l->mlcaPollStart = l->mlcaPollNext = held.buffer;
+            // A start at a station entry goes on in the group it stopped
+            // in: the chain saved from that group's control entry stays
+            // [code: @MLCP keeps [4E]/[37] across starts; S/34 12-43].
+            if (l->mlcaPollChain == 0) l->mlcaPollChain = held.buffer;
+            l->mlcaPollStationSet = false;
+            l->mlcaPollWaitsIdle = false;
+            l->mlcaPollPasses = l->mlcaPollRrs = 0;
+            l->mlcaPollDeadline = now();
+            rung_->store(true);
+            trace_.comm("SVC 44 iob={:06X}: {} active on line {}, poll list at {:06X}", iob,
+                        mlcaCommandName(command, l->mlcaProtocol), number, held.buffer);
+            return Outcome::Retained;
+        }
         // Start autoresponse (secondary) / autopoll (primary): held until
         // the stop [S/36: TOC 12-64/65; S/34 12-43].  Autopoll's polls of
         // the poll list's stations go unanswered with nothing connected;
@@ -272,6 +319,9 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
         trace_.comm("SVC 44 iob={:06X}: {} active on line {}", iob, mlcaCommandName(command, l->mlcaProtocol), number);
         return Outcome::Retained;
     case 0x8F: {
+        // A primary's stop with autopoll off is posted as a no-op [code:
+        // @MLCP 02B4].
+        if (l->primary && l->mlcaPollIob == 0) return mlcaComplete(iob, 0, 0, "stop autopoll: autopoll is not active");
         // Stop: posted, then the start it stops [S/34 12-43: "If the stop
         // poll IOB is in the queue, it is posted ... The start poll is
         // posted"].  Both are posted at the next service, in that order.
@@ -314,19 +364,50 @@ bool CommLines::mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std:
     std::vector<uint8_t> frame;
     const int prefix = m_.readByte(h.iob + kOffMlcaPrefixLength);
     for (int i = 0; i < prefix; i++) frame.push_back(m_.readByte(h.iob + kOffMlcaPrefix + i));
-    if (h.buffer != 0)
+    if ((m_.readByte(h.iob + 5) & 0x40) != 0 && h.length > 0) {
+        // The buffer is an offset into the work area of the storage block
+        // at +38..3A, as on the A/36 form (guestBytes): #SDRI takes an SNA
+        // task's write and #SDLC issues it from its own task, so the task
+        // translation of the issuer does not reach the data.
+        const int field = m_.readAddr24(h.iob + kOffMlcaBuffer);
+        if (!guestBytes(h.iob, field, h.length, [](int, int&) { return false; }, frame))
+            trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} byte(s) not sent", h.iob, field, h.length);
+    } else if (h.buffer != 0) {
         for (int i = 0; i < h.length; i++) frame.push_back(m_.readByte(h.buffer + i));
+    }
     if (l.primary) {
-        // A primary sends when it likes: the frame goes to the modem.  With
-        // P on (82, 86) the idle detect timer starts; with nothing behind
-        // the modem the line stays idle and, when it runs out, the next
-        // receive IOB is posted with idle detected [S/34 12-46].
-        trace_.commData("SVC 44 iob={:06X} frame out: {}", h.iob, hex(frame));
-        if (h.command == 0x82 || h.command == 0x86) l.mlcaIdleDeadline = now() + kMlcaIdleDetectNs;
+        // A primary sends when it likes [code: @MLCP 043B-044B: the
+        // address is IOB+0C, the frame the +3F bytes at +40 and then the
+        // buffer; the MLCA keeps no N(S)/N(R) of its own].  The IOB is
+        // posted when the frame is out; an 82, or an 86 with P, turns the
+        // line round to receive, and what the station answers fills the
+        // next receive IOB.
+        const uint8_t address = m_.readByte(h.iob + kOffMlcaStation);
+        trace_.commData("SVC 44 iob={:06X} frame out to station {:02X}: {}", h.iob, address, hex(frame));
+        if (!frame.empty() && isIFrame(frame[0]) && l.backend && l.mlcaPeer == MlcaPeer::Normal && l.writeBlocked) {
+            why = "the link's send queue is full";
+            return false;
+        }
+        const bool turn = h.command == 0x82 || (h.command == 0x86 && !frame.empty() && (frame[0] & kPollFinal) != 0);
         l.mlcaReceiving = true;
-        why = fmt::format("{} sent to the modem; {}", frame.empty() ? std::string("frame") : frameName(frame),
-                          l.backend ? "a primary over a link is not modelled: nothing answers"
-                                    : "nothing connected: nothing answers");
+        mlcaPrimaryFrame(l, frame, address);
+        if (l.writeBlocked && !frame.empty() && isIFrame(frame[0]) && l.mlcaPeer == MlcaPeer::Normal &&
+            ((frame[0] >> 1) & 7) == l.mlcaVr) {
+            why = "the link's send queue is full";
+            return false;
+        }
+        if (turn && l.mlcaToGuest.empty() && l.mlcaAwait == Line::Await::None) {
+            // Nothing will answer: idle detect [S/34 12-46, 3 s].
+            l.mlcaIdleDeadline = now() + kMlcaIdleDetectNs;
+            l.mlcaIdleStation = address;
+        } else if (turn && l.mlcaAwait != Line::Await::None) {
+            // The answer comes from the partner; idle detect if it does not.
+            l.mlcaIdleDeadline = now() + kMlcaIdleDetectNs;
+            l.mlcaIdleStation = address;
+        }
+        if (!l.mlcaToGuest.empty()) rung_->store(true);
+        why = fmt::format("{} sent to station {:02X}{}", frame.empty() ? std::string("frame") : frameName(frame), address,
+                          !l.backend ? "; nothing connected: nothing answers" : "");
         completeNow = true;
         return true;
     }
@@ -480,6 +561,9 @@ bool CommLines::mlcaDeliver(Line& l)
         // 02B9-02C6]; the residual is written to match.
         m_.writeHalf(h.iob + kOffMlcaResidual, static_cast<uint16_t>(h.length - stored));
         m_.writeHalf(h.iob + kOffMlcaReceived, static_cast<uint16_t>(stored));
+        // A primary's receive carries the sending station [S/34 12-42 note
+        // 2; code: @MLCP posts the received address, [62], at +0C].
+        if (l.primary) m_.writeByte(h.iob + kOffMlcaStation, l.mlcaRemote);
         trace_.commData("line {}: receive IOB {:06X} filled, {} byte(s): {}", l.number, h.iob, stored,
                         hex(std::vector<uint8_t>(frame.begin(), frame.begin() + stored)));
         mlcaPostLater(l, h.iob, status != 0 ? kMlcaError : 0, status,
@@ -519,11 +603,7 @@ void CommLines::mlcaPiuToGuest(Line& l, const std::vector<uint8_t>& piu)
 // handles (link up and down, circuits).
 bool CommLines::mlcaTakeEvent(Line& l, const CommLinkEvent& e)
 {
-    if (l.primary) {
-        trace_.comm("line {}: {} from the link ignored: a primary over a link is not modelled", l.number,
-                    commLinkEventName(e.kind));
-        return true;
-    }
+    if (l.primary) return mlcaPrimaryEvent(l, e);
     switch (e.kind) {
     case CommLinkEventKind::XidReceived:
         if (e.response) {
@@ -595,36 +675,436 @@ bool CommLines::mlcaService(Line& l)
 {
     bool posted = false;
     const long long t = now();
-    // Stops, in order, each followed by the start it stops.
+    // A secondary's stops, in order, each followed by the start it stops.
+    // A primary's stop waits for the entry in process [code: @MLCP
+    // 05C4-05C9: the stop is honoured at an entry boundary]; the pass runs
+    // whole here, so only an unanswered poll holds it back.
     std::vector<MlcaHeld> held = l.mlcaQueue;
     for (const MlcaHeld& h : held) {
         if (h.command != 0x8F || h.due < 0 || h.due > t) continue;
+        if (l.primary && l.mlcaPollWaitsIdle) continue;
         mlcaPostLater(l, h.iob, 0, 0, fmt::format("{} posted", mlcaCommandName(0x8F, l.mlcaProtocol)));
-        auto start = std::find_if(l.mlcaQueue.begin(), l.mlcaQueue.end(),
-                                  [](const MlcaHeld& s) { return s.command == 0x88 || s.command == 0x89; });
-        if (start != l.mlcaQueue.end())
-            mlcaPostLater(l, start->iob, 0, 0,
-                          fmt::format("{} ended by the stop", mlcaCommandName(start->command, l.mlcaProtocol)));
+        if (l.primary && l.mlcaPollIob != 0) {
+            mlcaEndAutopoll(l, 0, "autopoll ended by the stop");
+        } else {
+            auto start = std::find_if(l.mlcaQueue.begin(), l.mlcaQueue.end(),
+                                      [](const MlcaHeld& s) { return s.command == 0x88 || s.command == 0x89; });
+            if (start != l.mlcaQueue.end())
+                mlcaPostLater(l, start->iob, 0, 0,
+                              fmt::format("{} ended by the stop", mlcaCommandName(start->command, l.mlcaProtocol)));
+        }
         posted = true;
     }
-    // A primary's idle detect ran out with nothing on the line.
+    if (l.primary) posted = mlcaDeliver(l) || posted;
+    // A primary's idle detect ran out with nothing on the line: the next
+    // receive IOB is posted 41, status 01, with the station that was polled
+    // [code: @MLCP 0A29, 0516; #SDLC 265A reads +0C].
     if (l.mlcaIdleDeadline >= 0 && l.mlcaIdleDeadline <= t) {
         l.mlcaIdleDeadline = -1;
+        l.mlcaAwait = Line::Await::None;
         auto it = std::find_if(l.mlcaQueue.begin(), l.mlcaQueue.end(),
                                [](const MlcaHeld& h) { return isReceive(h.command); });
         if (it != l.mlcaQueue.end()) {
             m_.writeHalf(it->iob + kOffMlcaResidual, static_cast<uint16_t>(it->length));
             m_.writeHalf(it->iob + kOffMlcaReceived, 0);
+            if (l.primary) m_.writeByte(it->iob + kOffMlcaStation, l.mlcaIdleStation);
             mlcaPostLater(l, it->iob, kMlcaError, kMlcaIdle,
-                          "idle detected: no station answered the poll (S/34 12-46 idle detect, 3 s)");
+                          fmt::format("idle detected: station {:02X} did not answer (S/34 12-46 idle detect, 3 s)",
+                                      l.mlcaIdleStation));
+            posted = true;
+        }
+        if (l.primary && l.mlcaPollWaitsIdle) {
+            l.mlcaPollWaitsIdle = false;
+            mlcaEndAutopoll(l, 0, "a polled station did not answer");
             posted = true;
         }
     }
-    if (l.backend && !l.primary) {
+    if (l.primary) {
+        if (l.backend && !l.writeBlocked) posted = mlcaRetryHeldTransmits(l) || posted;
+        if (l.mlcaPollIob != 0 && !l.mlcaPollWaitsIdle && l.mlcaPollDeadline >= 0 && l.mlcaPollDeadline <= t)
+            posted = mlcaPollPass(l) || posted;
+        return posted;
+    }
+    if (l.backend) {
         if (!l.writeBlocked) posted = mlcaRetryHeldTransmits(l) || posted;
         posted = mlcaDeliver(l) || posted;
     }
     return posted;
+}
+
+long long CommLines::mlcaNextDeadline(const Line& l) const
+{
+    long long next = l.mlcaIdleDeadline;
+    if (l.mlcaPollIob != 0 && !l.mlcaPollWaitsIdle && l.mlcaPollDeadline >= 0 &&
+        (next < 0 || l.mlcaPollDeadline < next))
+        next = l.mlcaPollDeadline;
+    for (const MlcaHeld& h : l.mlcaQueue)
+        if (h.due >= 0 && (next < 0 || h.due < next)) next = h.due;
+    return next;
+}
+
+// ---- a primary guest: autopoll ------------------------------------------------
+//
+// SSP's #SDLC starts autopoll (8800) whenever it has nothing to send, and
+// sends nothing while it runs: #SDRI puts every transmit (XID, SNRM, data)
+// on its station's intermediate transmit queue in the poll list, and only
+// the start-autopoll IOB's post makes #SDLC look at the queue [code: #SDLC
+// 1657 returns while LCB+15 bit 80 is on; 1587 -> 2AA4 -> 16F2 on the 8800
+// completion].  The MLCA walks the poll list [code: @MLCP 0303, 05C4-05E9,
+// 0389-03C8, 0570-05C3, 049E-04E5]:
+//
+//   group control entry: +02 bit 10 group, 20 stop polling (go to the
+//     chain), +03..05 the chain to the next group;
+//   station entry (0x18 bytes; the MLCA reads the first 12): +00 address,
+//     +01 N(R) in bits 70 and N(S) in bits 07, +02 bit 40 last entry, 08
+//     operational, +03 bit 80 normal response mode, 40 RNR expected, 01
+//     timeout ERP, +06..07 the intermediate transmit queue (tested for
+//     zero), +08..09 the slow poll interval, +0A..0B the slow poll counter
+//     (the only field written back).
+//
+// For each operational station: timeout ERP ends autopoll (start IOB 41,
+// status 01); a queued transmit ends it (40) unless an RNR is expected; a
+// station in normal response mode is sent RR (RNR for 8900) with P and
+// stays polled while it answers exactly the RR expected, with N(R) equal
+// to the station's N(S); any other answer goes to the next receive IOB and
+// ends autopoll; a station not in normal response mode is slow polled
+// (TEST with P when its counter runs out; an answer ends autopoll and is
+// discarded).  At the end of a pass the MLCA waits for its pass timer and
+// starts again [S/34 12-52: 131 ms; the S/36 timer's units are not
+// decoded].  The start IOB is posted last: +0C the station of the entry in
+// process, +14..15 the passes, +16..17 the RRs that matched.
+
+bool CommLines::mlcaPollPass(Line& l)
+{
+    const int limit = m_.backingBytes() - kMlcaPollEntry;
+    auto entryAt = [&](int at, std::array<uint8_t, 12>& e) {
+        if (at <= 0 || at > limit) return false;
+        for (int i = 0; i < 12; i++) e[static_cast<std::size_t>(i)] = m_.readByte(at + i);
+        return true;
+    };
+    auto chainOf = [](const std::array<uint8_t, 12>& e) { return (e[3] << 16) | (e[4] << 8) | e[5]; };
+    const int before = mlcaFreeReceives(l);
+    for (int steps = 0; steps < 256; steps++) {
+        const int at = l.mlcaPollNext;
+        std::array<uint8_t, 12> e{};
+        if (!entryAt(at, e)) {
+            mlcaEndAutopoll(l, kMlcaAdapterCheck,
+                            fmt::format("poll list entry {:06X} is outside storage (SIM/36: adapter check)", at));
+            return true;
+        }
+        if ((e[2] & 0x10) != 0) {   // group control
+            l.mlcaPollChain = chainOf(e);
+            l.mlcaPollNext = (e[2] & 0x20) != 0 ? l.mlcaPollChain : at + kMlcaPollEntry;
+        } else {
+            l.mlcaPollStation = e[0];
+            l.mlcaPollStationSet = true;
+            l.mlcaPollNext = (e[2] & 0x40) != 0 ? l.mlcaPollChain : at + kMlcaPollEntry;
+            if ((e[2] & 0x08) != 0) {
+                const uint8_t ctl2 = e[3];
+                const bool queued = ((e[6] << 8) | e[7]) != 0;
+                const bool erp = (ctl2 & 0x01) != 0;
+                const bool nrm = (ctl2 & 0x80) != 0;
+                // [code: @MLCP 03A2-03B8] a station in normal response
+                // mode: timeout ERP ends autopoll (41, status 01); a queued
+                // transmit ends it (40) unless an RNR is expected.  A
+                // station that is not: with nothing queued it is passed
+                // over (timeout ERP ends autopoll); with a transmit queued,
+                // a slow poll interval of 0 ends autopoll (40), the
+                // timeout ERP bit ends it 41.
+                if (nrm || !queued) {
+                    if (erp) {
+                        mlcaEndAutopoll(l, kMlcaIdle, fmt::format("station {:02X} has its timeout ERP bit on", e[0]));
+                        return true;
+                    }
+                } else if (((e[8] << 8) | e[9]) == 0) {
+                    mlcaEndAutopoll(l, 0, fmt::format("station {:02X} has a transmit queued", e[0]));
+                    return true;
+                } else if (erp) {
+                    mlcaEndAutopoll(l, kMlcaIdle, fmt::format("station {:02X} has its timeout ERP bit on", e[0]));
+                    return true;
+                }
+                if (nrm && queued && (ctl2 & 0x40) == 0) {
+                    mlcaEndAutopoll(l, 0, fmt::format("station {:02X} has a transmit queued", e[0]));
+                    return true;
+                }
+                if ((ctl2 & 0x80) != 0) {
+                    // Normal poll.
+                    const bool rnr = m_.readByte(l.mlcaPollIob + kOffMlcaCommand) == 0x89;
+                    const uint8_t nr = static_cast<uint8_t>((e[1] >> 4) & 7);
+                    const uint8_t poll = static_cast<uint8_t>((rnr ? 0x15 : 0x11) | (nr << 5));
+                    const uint8_t expected = static_cast<uint8_t>(((ctl2 & 0x40) != 0 ? 0x15 : 0x11) | ((e[1] & 7) << 5));
+                    trace_.commData("line {}: autopoll: {} to station {:02X}", l.number,
+                                    frameName({poll}), e[0]);
+                    const std::size_t had = l.mlcaToGuest.size();
+                    mlcaPrimaryFrame(l, {poll}, e[0]);
+                    if (l.mlcaToGuest.size() == had) {
+                        // Nothing answers: idle detect, then autopoll ends.
+                        l.mlcaPollWaitsIdle = true;
+                        l.mlcaIdleDeadline = now() + kMlcaIdleDetectNs;
+                        l.mlcaIdleStation = e[0];
+                        l.mlcaAwait = Line::Await::None;
+                        return false;
+                    }
+                    if (l.mlcaToGuest.size() == had + 1 && l.mlcaToGuest.back().size() == 1 &&
+                        l.mlcaToGuest.back()[0] == expected) {
+                        // The RR expected: nonproductive, keep polling.
+                        l.mlcaToGuest.pop_back();
+                        l.mlcaPollRrs = std::min(l.mlcaPollRrs + 1, 0xFFFF);
+                    } else {
+                        mlcaDeliver(l);
+                        mlcaEndAutopoll(l, 0, fmt::format("station {:02X} answered {}", e[0],
+                                                          l.mlcaToGuest.empty() ? std::string("a frame") : "frames"));
+                        return true;
+                    }
+                } else if (queued) {
+                    // Slow poll [code: @MLCP 03B3-03C6].
+                    const int interval = (e[8] << 8) | e[9];
+                    // The counter counts passes down to the slow poll
+                    // [code: @MLCP 03B4-03C3 decrements it and polls at 0,
+                    // writing it back].  A counter already 0 is taken as
+                    // "poll now", the S/34 rule [S/34 Fig 12-21 byte 7: "If
+                    // zero, the station is polled"]: #SDIT opens a station
+                    // with it 0 [code: #SDIT 1551-159F] and #SDLC clears it
+                    // on every frame [code: #SDLC 1D1B], and read as a
+                    // 16-bit wrap the first XID would wait 65535 passes.
+                    // [inferred]
+                    const int was = (e[10] << 8) | e[11];
+                    int counter = was == 0 ? 0 : was - 1;
+                    if (counter == 0) {
+                        const bool answers = l.backend && l.linkReady;
+                        trace_.commData("line {}: autopoll: TEST P/F (slow poll) to station {:02X}: {}", l.number,
+                                        e[0], answers ? "answered" : "no answer");
+                        if (answers) {
+                            // Any answer ends autopoll; the frame is not
+                            // stored [code: @MLCP 05B0 -> 049E].
+                            mlcaEndAutopoll(l, 0, fmt::format("station {:02X} answered the slow poll", e[0]));
+                            return true;
+                        }
+                        counter = interval;
+                    }
+                    m_.writeHalf(at + 0x0A, static_cast<uint16_t>(counter));
+                }
+            }
+        }
+        if (l.mlcaPollNext == l.mlcaPollStart) {
+            l.mlcaPollPasses = std::min(l.mlcaPollPasses + 1, 0xFFFF);
+            l.mlcaPollDeadline = now() + kMlcaPollPassNs;
+            return mlcaFreeReceives(l) != before;
+        }
+    }
+    mlcaEndAutopoll(l, kMlcaAdapterCheck, "the poll list does not come back to its start (SIM/36: adapter check)");
+    return true;
+}
+
+void CommLines::mlcaEndAutopoll(Line& l, uint8_t status0, const std::string& why)
+{
+    const int iob = l.mlcaPollIob;
+    if (iob == 0) return;
+    l.mlcaPollIob = 0;
+    l.mlcaPollDeadline = -1;
+    l.mlcaPollWaitsIdle = false;
+    // A stop still queued is posted first [code: @MLCP 049E].
+    std::vector<MlcaHeld> held = l.mlcaQueue;
+    for (const MlcaHeld& h : held)
+        if (h.command == 0x8F) mlcaPostLater(l, h.iob, 0, 0, "stop autopoll posted");
+    if (l.mlcaPollStationSet) m_.writeByte(iob + kOffMlcaStation, l.mlcaPollStation);
+    m_.writeHalf(iob + kOffMlcaReceived, static_cast<uint16_t>(l.mlcaPollPasses));
+    m_.writeHalf(iob + kOffMlcaReceived + 2, static_cast<uint16_t>(l.mlcaPollRrs));
+    mlcaPostLater(l, iob, status0 != 0 ? kMlcaError : 0, status0,
+                  fmt::format("autopoll ended: {} (station {:02X}, {} pass(es), {} RR(s))", why, l.mlcaPollStation,
+                              l.mlcaPollPasses, l.mlcaPollRrs));
+}
+
+// ---- a primary guest: the secondary at the far end of the cable ---------------
+//
+// Over a link the secondary station is the link's adapter, as on the A/36
+// form (CommLines.cpp, kOpSnrm): it answers polls itself, takes XID and
+// TEST to the partner and back, answers SNRM with UA when the partner's
+// circuit is open, and turns I-frames into PIUs.  Answers go to the guest
+// through the receive IOBs, addressed from mlcaRemote.
+
+// The N(R) of a guest frame acknowledges the I-frames this side sent.
+void CommLines::mlcaAckFromGuest(Line& l, uint8_t c)
+{
+    l.mlcaGuestNr = static_cast<uint8_t>((c >> 5) & 7);
+}
+
+// The guest's P bit gives this side the turn: the partner's PIUs as
+// I-frames, the last with F, or RR with F.  Returns the frames queued.
+int CommLines::mlcaAnswerPoll(Line& l, uint8_t nr)
+{
+    (void)nr;
+    if (l.mlcaRdPending) {
+        l.mlcaRdPending = false;
+        l.mlcaPeer = MlcaPeer::DiscSent;
+        mlcaToGuestFrame(l, {static_cast<uint8_t>(kCtlDisc | kPollFinal)}, "RD: the partner ended the call");
+        return 1;
+    }
+    const int outstanding = (l.mlcaVs - l.mlcaGuestNr) & 7;
+    const int room = mlcaFreeReceives(l) - static_cast<int>(l.mlcaToGuest.size());
+    const int n = std::min({static_cast<int>(l.mlcaPartnerPius.size()), 7 - outstanding, room});
+    for (int i = 0; i < n; i++) {
+        const bool last = i == n - 1;
+        std::vector<uint8_t> f{static_cast<uint8_t>((l.mlcaVr << 5) | (last ? kPollFinal : 0) | (l.mlcaVs << 1))};
+        l.mlcaVs = static_cast<uint8_t>((l.mlcaVs + 1) & 7);
+        const std::vector<uint8_t>& piu = l.mlcaPartnerPius.front();
+        f.insert(f.end(), piu.begin(), piu.end());
+        l.mlcaPartnerPius.pop_front();
+        mlcaToGuestFrame(l, std::move(f), "a PIU from the partner");
+    }
+    if (n > 0) return n;
+    mlcaToGuestFrame(l, {static_cast<uint8_t>(0x01 | kPollFinal | (l.mlcaVr << 5))}, "RR: nothing to send");
+    return 1;
+}
+
+// A frame from a primary guest to the station at `address`.  Answers are
+// queued for the guest; an answer the partner gives later is awaited.
+void CommLines::mlcaPrimaryFrame(Line& l, const std::vector<uint8_t>& frame, uint8_t address)
+{
+    if (frame.empty()) return;
+    trace_.comm("line {}: guest -> station {:02X}: {}", l.number, address, frameName(frame));
+    if (!l.backend) return;   // nothing connected
+    if (address != 0xFF && address != 0x00) l.mlcaRemote = address;
+    const uint8_t c = frame[0];
+    const bool p = (c & kPollFinal) != 0;
+    std::vector<uint8_t> info(frame.begin() + 1, frame.end());
+    if (isIFrame(c) || isSFrame(c)) {
+        if (l.mlcaPeer != MlcaPeer::Normal) {
+            trace_.comm("line {}: {} before the station is in normal response mode; not answered", l.number,
+                        frameName(frame));
+            return;
+        }
+        mlcaAckFromGuest(l, c);
+        if (isIFrame(c)) {
+            const uint8_t ns = static_cast<uint8_t>((c >> 1) & 7);
+            if (ns != l.mlcaVr) {
+                trace_.comm("line {}: I-frame N(S)={} out of sequence (expected {}); dropped", l.number, ns, l.mlcaVr);
+            } else {
+                const CommLinkSend sent = l.backend->sendPiu(info);
+                if (sent == CommLinkSend::Busy) {
+                    l.writeBlocked = true;   // the IOB is held and sent again
+                    return;
+                }
+                l.mlcaVr = static_cast<uint8_t>((l.mlcaVr + 1) & 7);
+                trace_.comm("line {}: PIU of {} byte(s) to the link: {}", l.number, info.size(), commLinkSendName(sent));
+            }
+        }
+        if (p) mlcaAnswerPoll(l, static_cast<uint8_t>((c >> 5) & 7));
+        return;
+    }
+    switch (unnumbered(c)) {
+    case kCtlXid:
+        l.backend->sendXid(info, false, p);
+        if (p) l.mlcaAwait = Line::Await::Xid;
+        break;
+    case kCtlTest:
+        l.backend->sendTest(info, false, p);
+        if (p) l.mlcaAwait = Line::Await::Test;
+        break;
+    case kCtlSnrm:
+        l.backend->contact();
+        l.mlcaVs = l.mlcaVr = l.mlcaAcked = l.mlcaGuestNr = 0;
+        l.mlcaRdPending = false;
+        if (l.backend->status().circuitOpen || l.partnerReady) {
+            l.mlcaPeer = MlcaPeer::Normal;
+            l.station = Station::Contacted;
+            mlcaToGuestFrame(l, {static_cast<uint8_t>(kCtlUa | kPollFinal)},
+                             "UA: the circuit is open, link ready sent to the partner");
+            while (!l.mlcaEarlyPius.empty()) {
+                l.mlcaPartnerPius.push_back(std::move(l.mlcaEarlyPius.front()));
+                l.mlcaEarlyPius.pop_front();
+            }
+        } else {
+            l.mlcaPeer = MlcaPeer::SnrmSent;
+            l.mlcaAwait = Line::Await::Ua;
+        }
+        break;
+    case kCtlDisc:
+        if (l.mlcaPeer == MlcaPeer::Normal || l.mlcaPeer == MlcaPeer::SnrmSent) l.backend->disconnect();
+        l.mlcaPeer = MlcaPeer::Idle;
+        l.station = Station::AwaitingContact;
+        l.mlcaPartnerPius.clear();
+        l.mlcaRdPending = false;
+        mlcaToGuestFrame(l, {static_cast<uint8_t>(kCtlUa | kPollFinal)}, "UA to DISC");
+        break;
+    default:
+        trace_.comm("line {}: frame {:02X} from the guest is not carried", l.number, c);
+        break;
+    }
+}
+
+bool CommLines::mlcaPrimaryEvent(Line& l, const CommLinkEvent& e)
+{
+    auto answered = [&](std::vector<uint8_t> f, const char* what) {
+        l.mlcaAwait = Line::Await::None;
+        l.mlcaIdleDeadline = -1;
+        mlcaToGuestFrame(l, std::move(f), what);
+    };
+    switch (e.kind) {
+    case CommLinkEventKind::XidReceived:
+        if (e.response && l.mlcaAwait == Line::Await::Xid) {
+            std::vector<uint8_t> f{static_cast<uint8_t>(kCtlXid | kPollFinal)};
+            f.insert(f.end(), e.data.begin(), e.data.end());
+            answered(std::move(f), "the partner's XID response");
+        } else {
+            trace_.comm("line {}: XID {} from the partner not awaited by a primary; dropped", l.number,
+                        e.response ? "response" : "command");
+        }
+        return true;
+    case CommLinkEventKind::TestReceived:
+        if (!e.response) {
+            l.backend->sendTest(e.data, true, e.pollFinal);
+        } else if (l.mlcaAwait == Line::Await::Test) {
+            std::vector<uint8_t> f{static_cast<uint8_t>(kCtlTest | kPollFinal)};
+            f.insert(f.end(), e.data.begin(), e.data.end());
+            answered(std::move(f), "the partner's TEST response");
+        }
+        return true;
+    case CommLinkEventKind::ContactReceived:
+        l.partnerReady = true;
+        if (l.mlcaAwait == Line::Await::Ua && l.mlcaPeer == MlcaPeer::SnrmSent) {
+            l.mlcaPeer = MlcaPeer::Normal;
+            l.station = Station::Contacted;
+            answered({static_cast<uint8_t>(kCtlUa | kPollFinal)}, "UA: the partner's link is ready");
+            while (!l.mlcaEarlyPius.empty()) {
+                l.mlcaPartnerPius.push_back(std::move(l.mlcaEarlyPius.front()));
+                l.mlcaEarlyPius.pop_front();
+            }
+        }
+        return true;
+    case CommLinkEventKind::PiuReceived:
+        if (l.mlcaPeer == MlcaPeer::Normal) {
+            l.mlcaPartnerPius.push_back(e.data);
+        } else if (l.mlcaPeer == MlcaPeer::SnrmSent || l.partnerReady) {
+            trace_.comm("line {}: PIU from the partner before UA; held", l.number);
+            l.mlcaEarlyPius.push_back(e.data);
+        } else {
+            trace_.comm("line {}: PIU from the partner before contact; discarded", l.number);
+        }
+        return true;
+    case CommLinkEventKind::Disconnected:
+        if (l.mlcaPeer == MlcaPeer::Normal) l.mlcaRdPending = true;
+        if (l.mlcaPeer == MlcaPeer::SnrmSent) l.mlcaPeer = MlcaPeer::Idle;
+        l.partnerReady = false;
+        l.mlcaEarlyPius.clear();
+        announce(l, "ended", "call ended" + (e.detail.empty() ? std::string() : ": " + e.detail));
+        return true;
+    case CommLinkEventKind::Timeout:
+        return true;   // the guest's idle detect reports it
+    case CommLinkEventKind::LineUnusable:
+    case CommLinkEventKind::PermanentError:
+        // The far station is gone with the concentrator: nothing answers.
+        if (l.mlcaPeer != MlcaPeer::Idle) l.mlcaPeer = MlcaPeer::DiscSent;
+        l.mlcaAwait = Line::Await::None;
+        l.mlcaPartnerPius.clear();
+        l.mlcaEarlyPius.clear();
+        return false;
+    case CommLinkEventKind::Writable:
+        l.writeBlocked = false;
+        return true;
+    default:
+        return false;
+    }
 }
 
 // ---- show and snapshot -------------------------------------------------------
