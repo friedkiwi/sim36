@@ -1,6 +1,6 @@
 {
   "name": "sim36",
-  "version-string": "0.4.0",
+  "version-string": "0.5.0",
   "description": "SIM/36 - a portable System/36 emulator",
   "license": "MIT",
   "builtin-baseline": "128b6e2fda15c95abecae4d5185bdb97510e2903",

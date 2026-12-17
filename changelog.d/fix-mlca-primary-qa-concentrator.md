@@ -1,2 +1,0 @@
-### Testing
-- The `mlca_primary` gate picks a free port for its QA concentrator and checks that its own concentrator is the one listening there, instead of a fixed 18085, as `snusnu_s36_pair` does. When the concentrator it is given resets the circuit at the System/36's XID3 (a build older than snusnu's support for back-level LEN nodes), the gate now says so instead of failing only on "SNUSNU.PING's XID comes back".
