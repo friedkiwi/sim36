@@ -187,6 +187,40 @@ bool MachineState::guest24Extents(int field, int length, bool forWrite,
     return true;
 }
 
+bool MachineState::deviceBufferExtents(int field, int length, bool forWrite,
+                                       std::vector<std::pair<int, int>>& extents) const
+{
+    if ((field & 0x800000) != 0 && deviceBufferResolver) {
+        extents.clear();
+        return length >= 0 && deviceBufferResolver(field, length, forWrite, extents);
+    }
+    return guest24Extents(field, length, forWrite, extents);
+}
+
+bool MachineState::readDeviceBuffer(int field, uint8_t* destination, int length)
+{
+    std::vector<std::pair<int, int>> extents;
+    if (!deviceBufferExtents(field, length, false, extents)) return false;
+    int at = 0;
+    for (const auto& e : extents) {
+        read(e.first, destination + at, e.second);
+        at += e.second;
+    }
+    return true;
+}
+
+bool MachineState::writeDeviceBuffer(int field, const uint8_t* source, int length)
+{
+    std::vector<std::pair<int, int>> extents;
+    if (!deviceBufferExtents(field, length, true, extents)) return false;
+    int at = 0;
+    for (const auto& e : extents) {
+        write(e.first, source + at, e.second);
+        at += e.second;
+    }
+    return true;
+}
+
 bool MachineState::writePageFrames(const std::vector<int>& frames, int displacement,
                                    const uint8_t* source, int length)
 {

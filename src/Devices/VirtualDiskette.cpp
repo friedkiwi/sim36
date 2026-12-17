@@ -265,7 +265,7 @@ void VirtualDiskette::keepStamp(int bufferField)
     if (host_ != nullptr && host_->data != nullptr) {
         if (host_->capacity < 4) return;
         std::memcpy(word, host_->data, 4);
-    } else if (!m_.readGuest24Range(bufferField, word, 4)) {
+    } else if (!m_.readDeviceBuffer(bufferField, word, 4)) {
         return;
     }
     std::copy(std::begin(word), std::end(word), stamp_.begin());
@@ -526,7 +526,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         return true;
     }
     std::vector<std::pair<int, int>> extents;
-    if (!hostBuffer && !m_.guest24Extents(bufferField, length, !writing, extents)) {
+    if (!hostBuffer && !m_.deviceBufferExtents(bufferField, length, !writing, extents)) {
         post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
@@ -542,7 +542,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
 
     std::vector<uint8_t> buffer(static_cast<std::size_t>(length));
     if (writing && hostBuffer) std::memcpy(buffer.data(), host_->data, static_cast<std::size_t>(length));
-    else if (writing && !m_.readGuest24Range(bufferField, buffer.data(), length)) {
+    else if (writing && !m_.readDeviceBuffer(bufferField, buffer.data(), length)) {
         post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
@@ -588,7 +588,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                           declared, addr, c, h, r, cc, hh, rr);
     } else {
         if (hostBuffer) std::memcpy(host_->data, buffer.data(), static_cast<std::size_t>(length));
-        else if (!m_.writeGuest24Range(bufferField, buffer.data(), length)) {
+        else if (!m_.writeDeviceBuffer(bufferField, buffer.data(), length)) {
             post(iob, DisketteIoBlock::kPermanentError);
             return false;
         }
@@ -734,7 +734,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         return false;
     }
     std::vector<uint8_t> record(static_cast<std::size_t>(declared));
-    if (!m_.readGuest24Range(bufferField, record.data(), declared)) {
+    if (!m_.readDeviceBuffer(bufferField, record.data(), declared)) {
         post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }

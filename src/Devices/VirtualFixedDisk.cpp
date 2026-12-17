@@ -374,7 +374,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
 
 // Resolve the data buffer field, honouring the translated flag.  A real
 // buffer is one extent; a task-translated buffer is resolved page by page
-// through the task's translation registers.
+// the way nusvpta resolves it (MachineState::deviceBufferExtents).
 bool VirtualFixedDisk::resolveBufferExtents(int bufferField, int length, Extents& extents)
 {
     extents.clear();
@@ -382,8 +382,7 @@ bool VirtualFixedDisk::resolveBufferExtents(int bufferField, int length, Extents
         extents.emplace_back(bufferField & 0x7FFFFF, length);
         return true;
     }
-    if (!m_.translatedExtents(static_cast<uint16_t>(bufferField), machine::MachineState::kAtrTaskGroup0, length, true,
-                              extents)) {
+    if (!m_.deviceBufferExtents(bufferField, length, true, extents)) {
         trace_.diskIo("  buffer {:06X} is task-translated and a page of the {}-byte transfer is not mapped",
                       bufferField, length);
         return false;

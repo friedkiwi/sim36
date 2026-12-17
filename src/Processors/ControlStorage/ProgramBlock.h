@@ -299,8 +299,17 @@ struct StorageBlock {
     // mapped.
     static constexpr int kOffDomainUseCount = 40; // 2 bytes, 0x28
 
-    // The block records its own assign failure.
-    static constexpr uint8_t kFlagAssignFailed = 0x01;
+    // +8 bit 0x01: the whole space went to one assign before its allocation
+    // table existed.  getHeap takes that short cut when nothing is mapped
+    // (+18 zero), there is no table (+13..15 zero) and the length is exactly
+    // +16 pages (c18cb060..c18cb0b0); the next getHeap or putHeap turns the
+    // whole table on and clears the bit (init, c18cba3c..c18cbaa8).  A failed
+    // assign does NOT set it: nuxasgn's Low path writes only the PSR.
+    static constexpr uint8_t kFlagWholeSpaceAssigned = 0x01;
+    // +8 bit 0x20: a task waits for space in this work space.  nuxasgn sets
+    // it before the wait (c18e9900, c18e99c0); putHeap posts general-wait
+    // condition 4000 when it is on and then clears it (c18cada4..c18cadd0).
+    static constexpr uint8_t kFlagSpaceWaiter = 0x20;
 
     // The arena SVC 2C assigns from, in bytes.
     static int sizeBytes(machine::MachineState& m, int sb)

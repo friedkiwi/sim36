@@ -557,13 +557,29 @@ void GuestHeap::enqueue(int off, int size)
 
 int WorkSpaceHeap::allocate(int bytes, bool fewestPages)
 {
+    int at = place(bytes, fewestPages, capacity_);
+    if (at < 0 || !take(at, bytes)) return -1;
+    return at;
+}
+
+int WorkSpaceHeap::place(int bytes, bool fewestPages, int limit) const
+{
     if (bytes <= 0) return -1;
     int size = round(bytes);
-    size_t selected = free_.size();
+
+    // The free runs, with the space past the capacity (up to the limit)
+    // joined to the run that reaches the end, or as a run of its own.
+    std::vector<Range> runs = free_;
+    if (limit > capacity_) {
+        if (!runs.empty() && runs.back().at + runs.back().length == capacity_)
+            runs.back().length = limit - runs.back().at;
+        else
+            runs.push_back({capacity_, limit - capacity_});
+    }
+
     int at = -1;
     int bestPages = 0;
-    for (size_t i = 0; i < free_.size(); i++) {
-        const Range& range = free_[i];
+    for (const Range& range : runs) {
         if (range.length < size) continue;
 
         int candidate = range.at;
@@ -581,24 +597,41 @@ int WorkSpaceHeap::allocate(int bytes, bool fewestPages)
                 pagesSpanned(pageAligned) < pagesSpanned(candidate))
                 candidate = pageAligned;
             int pages = pagesSpanned(candidate);
-            if (selected != free_.size() && pages >= bestPages) continue;
+            if (at >= 0 && pages >= bestPages) continue;
             bestPages = pages;
         }
-        selected = i;
         at = candidate;
         if (!fewestPages || bestPages == (size + machine::MachineState::kPageBytes - 1) >>
                                              machine::MachineState::kPageShift)
             break;
     }
-    if (selected == free_.size()) return -1;
-
-    Range range = free_[selected];
-    free_.erase(free_.begin() + static_cast<std::ptrdiff_t>(selected));
-    if (range.at < at)
-        free_.insert(free_.begin() + static_cast<std::ptrdiff_t>(selected++), {range.at, at - range.at});
-    int tail = range.at + range.length - (at + size);
-    if (tail > 0) free_.insert(free_.begin() + static_cast<std::ptrdiff_t>(selected), {at + size, tail});
     return at;
+}
+
+bool WorkSpaceHeap::take(int at, int bytes)
+{
+    int size = round(bytes);
+    if (at < 0 || size <= 0 || at > capacity_ - size) return false;
+    for (size_t i = 0; i < free_.size(); i++) {
+        Range range = free_[i];
+        if (range.at > at || range.at + range.length < at + size) continue;
+        free_.erase(free_.begin() + static_cast<std::ptrdiff_t>(i));
+        if (range.at < at) free_.insert(free_.begin() + static_cast<std::ptrdiff_t>(i++), {range.at, at - range.at});
+        int tail = range.at + range.length - (at + size);
+        if (tail > 0) free_.insert(free_.begin() + static_cast<std::ptrdiff_t>(i), {at + size, tail});
+        return true;
+    }
+    return false;
+}
+
+void WorkSpaceHeap::grow(int bytes)
+{
+    if (bytes <= capacity_) return;
+    if (!free_.empty() && free_.back().at + free_.back().length == capacity_)
+        free_.back().length = bytes - free_.back().at;
+    else
+        free_.push_back({capacity_, bytes - capacity_});
+    capacity_ = bytes;
 }
 
 bool WorkSpaceHeap::free(int at, int bytes)

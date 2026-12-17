@@ -207,6 +207,16 @@ private:
     // ---- SVC 2C, 2D, 2F: work spaces and translation ----------------------
     bool translatedAssignOrFree(SvcRequest& req);
     WorkSpaceHeap* workSpaceFor(int block);
+    // getHeap's two failure answers: the search found no run, or extendTwa
+    // could not grow the space to the run it found.
+    static constexpr int kWorkSpaceSearchFailed = 0x14000;
+    static constexpr int kWorkSpaceExtendFailed = 0x4000;
+    bool workSpaceAssignFailed(SvcRequest& req, int block, int code);
+    void postSpaceWaiters(int block, const std::string& call);
+    void completeWholeSpaceAssign(int block, const std::string& call);
+    bool extendWorkSpace(int block, int pages, const std::string& call);
+    int markOuterFramesStale(int rb);
+    void rebuildTaskTranslationRegisters(int tb);
     // NuEmul::nuxfreec(sb, area, length) (c18e9b40): a free the controller
     // makes on its own behalf, not through an SVC.  The area is a virtual
     // work-space address as SVC 2C returned it.
@@ -233,6 +243,16 @@ private:
     // request cannot be honoured; the pages then stay protected.
     const std::vector<int>* workSpaceResidentPages(int sb, const std::string& call, int firstPage, int pageCount);
     int moduleBytes(int pb);
+    // NuEmul::nusvpta and nusvptb: where a translated device buffer lands,
+    // through request block `rb`'s map table and its module's pages, as
+    // real extents of the block that holds it.
+    bool resolveDeviceBuffer(int rb, int field, int length, std::vector<std::pair<int, int>>& extents, std::string& why);
+    bool blockStorageExtents(int block, int displacement, int length, std::vector<std::pair<int, int>>& extents,
+                             std::string& why);
+    // The request block whose device call is being serviced, or 0.
+    int deviceBufferRequestBlock_ = 0;
+    std::string deviceBufferRefusal_;
+    friend struct WorkSpaceTestAccess;
 
     // ---- the module storage arena -------------------------------------------
     static constexpr int kModuleStorageLow = 0x700000, kModuleStorageHigh = 0x800000;

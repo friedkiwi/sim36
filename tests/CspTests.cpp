@@ -23,6 +23,7 @@
 #include "Processors/ControlStorage/DirectArea.h"
 #include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
+#include "Processors/ControlStorage/MapParameterList.h"
 #include "Processors/ControlStorage/NuPtt.h"
 #include "Processors/ControlStorage/ProgramBlock.h"
 #include "Processors/ControlStorage/SvcTable.h"
@@ -213,12 +214,14 @@ TEST_CASE("SVC 52 reads and relocates logical ranges through nonadjacent page fr
 }
 
 // SEU's work file reads: SVC 51 with an indirect disk address and a
-// translated buffer that crosses into the next logical page.  Each page is
-// reached through its own translation register; when the second page has no
-// frame the call is refused, and the refusal itself says which page and ATR
-// were missing - "handler returned false without a diagnostic" is not an
-// answer a stop may give.
-TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and names an unmapped page")
+// translated buffer that crosses into the next logical page.  nunread
+// resolves the buffer the way nusvpta resolves any device buffer: the
+// first page through the request block's map table, and the transfer runs
+// on through the block that page lands in, whatever the live registers
+// say.  When the block ends before the transfer does the call is refused,
+// and the refusal says why - "handler returned false without a diagnostic"
+// is not an answer a stop may give.
+TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and names a buffer it cannot place")
 {
     CspEmptyVolume volume(16);
     configuration::EmulatorConfig config;
@@ -237,12 +240,30 @@ TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and name
         REQUIRE(disk.writeSector(2 + sector, data.data()));
     }
 
+    // The request block's program block, and a block of two resident pages
+    // at real page 10 that the map table puts at logical pages 9 and 10.
+    constexpr int programBlock = 0x1800;
+    constexpr int mapped = 0x1A00;
+    constexpr int frame = 0x10;
+    state.writeHalf(requestBlock, GuestLowStorage::kEyeRequestBlock);
+    state.writeByte(requestBlock + RequestBlock::kOffLengthUnits, 0x10);
+    state.writeAddr24(requestBlock + RequestBlock::kOffProgramBlock, programBlock);
+    state.writeHalf(programBlock, GuestLowStorage::kEyeProgramBlock);
+    state.writeByte(programBlock + ProgramBlock::kOffLoadPage, 0x1E);
+    state.writeHalf(programBlock + ProgramBlock::kOffPageCount, 1);
+    state.writeHalf(mapped, GuestLowStorage::kEyeProgramBlock);
+    state.writeByte(mapped + ProgramBlock::kOffLoadPage, frame);
+    state.writeHalf(mapped + ProgramBlock::kOffPageCount, 2);
+    MapTable::write(state, MapTable::base(state, requestBlock, programBlock), 9, 2, 0, mapped);
+    MapTable::setCount(state, requestBlock, 1);
+    // The live registers are not what the transfer reads.
+    for (int page = 0; page < 32; ++page)
+        state.atr[machine::MachineState::kAtrTaskGroup0 + page] = machine::MachineState::kAtrProtect;
+
     // The indirect disk address: three bytes ENDING at XR1, real storage.
     constexpr int pointer = 0x3000;
     state.writeAddr24(pointer - 2, 3);   // one-based sector 3, zero-based 2
     constexpr int buffer = 0x804FB0;     // logical pages 9 and 10
-    constexpr int frame9 = 0x10;
-    constexpr int frame10 = 0x30;
     auto request = [&]() {
         state.msp.pactXr1 = 0x00;
         state.msp.xr1 = static_cast<uint16_t>(pointer);
@@ -256,27 +277,27 @@ TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and name
         return r;
     };
 
-    state.atr[machine::MachineState::kAtrTaskGroup0 + 9] = frame9;
-    state.atr[machine::MachineState::kAtrTaskGroup0 + 10] = frame10;
     SvcRequest get = request();
     REQUIRE(csp.svc(get));
-    // The first 80 bytes land at the end of page 9's frame, the rest at the
-    // start of page 10's - two nonadjacent frames.
-    CHECK(state.readByte((frame9 << 11) + 0x7B0) == 0xC0);
-    CHECK(state.readByte((frame9 << 11) + 0x7FF) == 0xC0);
-    CHECK(state.readByte(frame10 << 11) == 0xC0);
-    CHECK(state.readByte((frame10 << 11) + 0xAF) == 0xC0);
-    CHECK(state.readByte((frame10 << 11) + 0xB0) == 0xC1);
-    CHECK(state.readByte((frame10 << 11) + 0x6AF) == 0xC6);
-    CHECK(state.readByte((frame9 + 1) << 11) == 0x00);
+    // The first 80 bytes land at the end of the block's first page, the
+    // rest at the start of its second.
+    CHECK(state.readByte((frame << 11) + 0x7B0) == 0xC0);
+    CHECK(state.readByte((frame << 11) + 0x7FF) == 0xC0);
+    CHECK(state.readByte((frame + 1) << 11) == 0xC0);
+    CHECK(state.readByte(((frame + 1) << 11) + 0xAF) == 0xC0);
+    CHECK(state.readByte(((frame + 1) << 11) + 0xB0) == 0xC1);
+    CHECK(state.readByte(((frame + 1) << 11) + 0x6AF) == 0xC6);
+    CHECK(state.readByte(((frame + 1) << 11) + 0x6B0) == 0x00);
 
-    state.atr[machine::MachineState::kAtrTaskGroup0 + 10] = machine::MachineState::kAtrProtect;
+    // A one-page block: the transfer would run past its end.
+    state.writeHalf(mapped + ProgramBlock::kOffPageCount, 1);
     SvcRequest refused = request();
     CHECK_FALSE(csp.svc(refused));
     const std::string why = csp.lastRefusal();
     CHECK(why.find("SVC 51: get 7 sector(s) at 2 (type 08)") == 0);
     CHECK(why.find("XR2 = 804FB0 is translated") != std::string::npos);
-    CHECK(why.find("logical pages 9..10; page 10 is not mapped (ATR FFFF)") != std::string::npos);
+    CHECK(why.find("logical pages 9..10; nusvpta through request block 001000") != std::string::npos);
+    CHECK(why.find("program block 001A00 page 1 is past its 1 resident") != std::string::npos);
     CHECK(why.find("without a diagnostic") == std::string::npos);
 }
 

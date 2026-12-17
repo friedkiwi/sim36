@@ -65,6 +65,16 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
     // blocks (nuasgncs), nupostic for inbound traffic, the completion of a
     // request a line retained, and the native SSP call a line open makes
     // (NuCarw runs #CARW).
+    // NuEmul::nusvpta: a translated device buffer is resolved through the
+    // request block that issued the call, while that call is in progress.
+    m_.deviceBufferResolver = [this](int field, int length, bool forWrite, std::vector<std::pair<int, int>>& extents) {
+        if (deviceBufferRequestBlock_ == 0) return m_.guest24Extents(field, length, forWrite, extents);
+        std::string why;
+        if (resolveDeviceBuffer(deviceBufferRequestBlock_, field, length, extents, why)) return true;
+        deviceBufferRefusal_ = why;
+        trace_.csp("nusvpta: buffer {:06X}+{} from request block {:06X}: {}", field, length, deviceBufferRequestBlock_, why);
+        return false;
+    };
     devices::CommLineHost host;
     host.assignSystemStorage = [this](int bytes) { return heap_.allocate(bytes, "communications read block"); };
     host.freeSystemStorage = [this](int at, int bytes) { heap_.free(at, bytes, "communications read block"); };
@@ -82,7 +92,11 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
     });
 }
 
-As36ControlStorageProcessor::~As36ControlStorageProcessor() { devices_.setWorkSpaceFree(nullptr); }
+As36ControlStorageProcessor::~As36ControlStorageProcessor()
+{
+    devices_.setWorkSpaceFree(nullptr);
+    m_.deviceBufferResolver = nullptr;
+}
 
 // Record a refusal reason, trace it, and return false, so a refusing step
 // reads as one statement.  Refusals nest, and the inner reason is the one
@@ -1351,7 +1365,10 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
     if (!m_.resolveGuest24(submittedField, false, submittedBlock)) submittedBlock = 0;
     int submittedCommand = submittedBlock != 0 ? devices::WorkStationIob::command(m_, submittedBlock) : -1;
 
+    const int outerBufferRequestBlock = deviceBufferRequestBlock_;
+    deviceBufferRequestBlock_ = req.requestBlock;
     bool ok = devices_.deviceSvc(req);
+    deviceBufferRequestBlock_ = outerBufferRequestBlock;
     const bool releaseOnly = submittedBlock != 0 && devices_.takeReleaseWithoutCompletion(submittedBlock);
     if (releaseOnly && ace != 0) {
         // nusvc c18e4338: a read block handed back is not a request; its
