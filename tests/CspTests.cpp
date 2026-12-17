@@ -964,6 +964,58 @@ TEST_CASE("guest heap: 16-byte granularity, power-of-two classes, contains")
     CHECK(heap.allocate(32) == a);
 }
 
+TEST_CASE("guest heap: the per-operation invariant check agrees with the full check")
+{
+    // The check after each assign and free looks only at what the operation
+    // touched when the heap was consistent before it.  Over a long random
+    // run, including partial frees, the heap stays consistent and nothing
+    // is reported; a free of space nobody owns is reported exactly as the
+    // full check words it.
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestHeap heap(m, 0x2000, 0x10000 - 0x2000, 0x40000, trace);
+    heap.reset();
+    std::vector<std::pair<int, int>> live;
+    unsigned seed = 12345;
+    auto next = [&]() { return seed = seed * 1103515245u + 12345u, static_cast<int>((seed >> 16) & 0x7FFF); };
+    for (int i = 0; i < 4000; i++) {
+        if (live.empty() || next() % 3 != 0) {
+            const int bytes = 16 * (1 + next() % 40);
+            const int at = heap.allocate(bytes);
+            if (at != 0) live.push_back({at, GuestHeap::roundedSize(bytes)});
+        } else {
+            const std::size_t k = static_cast<std::size_t>(next()) % live.size();
+            const auto [at, size] = live[k];
+            live.erase(live.begin() + static_cast<std::ptrdiff_t>(k));
+            if (size >= 64 && next() % 2 == 0) {
+                // Hand back the upper half first, then the rest.
+                heap.free(at + size / 2, size / 2);
+                heap.free(at, size / 2);
+            } else {
+                heap.free(at, size);
+            }
+        }
+        std::vector<std::string> failures;
+        REQUIRE(heap.checkInvariants(failures));
+    }
+    CHECK(heap.invariantFailures().empty());
+
+    // Free space that no allocation holds: the full check's own failures
+    // land in the history.
+    int b = heap.allocate(32);
+    REQUIRE(b != 0);
+    heap.free(b, 64);   // twice what was assigned
+    std::vector<std::string> failures;
+    CHECK_FALSE(heap.checkInvariants(failures));
+    CHECK_FALSE(heap.invariantFailures().empty());
+    for (const std::string& failure : failures) {
+        bool found = false;
+        for (const std::string& h : heap.invariantFailures())
+            found = found || h.find(failure) != std::string::npos;
+        CHECK_MESSAGE(found, failure);
+    }
+}
+
 TEST_CASE("task work area: first fit, exact fit removal and coalescing")
 {
     TaskWorkArea twa;

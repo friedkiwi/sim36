@@ -182,6 +182,15 @@ private:
     void dequeue(int k, int off);
     void insert(int off, int size);
     void enqueue(int off, int size);
+    // The invariant check after each assign and free.  A full check reads
+    // every list; when the heap was consistent after the previous operation,
+    // only the extents this one touched, their neighbours and the running
+    // totals can have changed, so checking those finds exactly what a full
+    // check would.  Any doubt (a failure, an unsorted journal, a reset,
+    // restore or extension) falls back to the full check.
+    bool localInvariantsHold() const;
+    void touch(int lo, int hi);
+    void journalAdd(const LiveExtent& e);
     static bool isPowerOfTwo(int v) { return v > 0 && (v & (v - 1)) == 0; }
 
     machine::MachineState& m_;
@@ -202,6 +211,11 @@ private:
     long long operationSequence_ = 0, allocationSequence_ = 0;
     int used_ = 0, peak_ = 0;
     std::string lastRefusal_;
+    // Running totals of free_ and allocated_ lengths, and the pool-offset
+    // span the current operation changed, for localInvariantsHold.
+    long long freeSum_ = 0, allocatedSum_ = 0;
+    int touchedLo_ = 0, touchedHi_ = -1;
+    bool lastCheckClean_ = false;
 };
 
 // The allocator behind SVC 2C Translated Assign and SVC 2D Translated Free:
