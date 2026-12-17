@@ -46,7 +46,8 @@ public:
     //     model's largest).
     // 36: the communications lines' state (open, enabled, read blocks,
     //     retained requests, queued inbound traffic).
-    static constexpr int kVersion = 36;
+    // 37: an unfinished SVC 45 (diskette data compression) request's state.
+    static constexpr int kVersion = 37;
 
     struct StationState {
         std::string id;

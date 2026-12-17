@@ -135,16 +135,40 @@ bool VirtualDiskette::eject()
     return true;
 }
 
+void VirtualDiskette::post(int iob, int code)
+{
+    if (host_ != nullptr) host_->code = code;
+    else IoBlock::complete(m_, iob, code);
+}
+
+bool VirtualDiskette::executeForCompression(int iob, int command, uint8_t* data, int capacity, int& code)
+{
+    HostRequest request;
+    request.command = command;
+    request.data = data;
+    request.capacity = capacity;
+    host_ = &request;
+    const bool accepted = execute(iob, 0);
+    host_ = nullptr;
+    code = request.code;
+    return accepted;
+}
+
 bool VirtualDiskette::execute(int iob, uint8_t qByte)
 {
-    int command = m_.readByte(iob + DisketteIoBlock::kOffCommand);
+    int command = host_ != nullptr ? host_->command : m_.readByte(iob + DisketteIoBlock::kOffCommand);
     int modifier = m_.readByte(iob + DisketteIoBlock::kOffCommandModifier);
     int bufferField = m_.readAddr24(iob + DisketteIoBlock::kOffDataBuffer);
     uint16_t eye = m_.readHalf(iob);
 
-    trace_.diskIo("SVC 41 iob={:06X} eye={:04X} cmd={:02X} ({}) mod={:02X} [{}] buffer={:06X} Q={:02X}", iob, eye, command,
-                  DisketteIoBlock::commandName(command), modifier, DisketteIoBlock::modifierText(modifier), bufferField,
-                  qByte);
+    if (host_ == nullptr)
+        trace_.diskIo("SVC 41 iob={:06X} eye={:04X} cmd={:02X} ({}) mod={:02X} [{}] buffer={:06X} Q={:02X}", iob, eye,
+                      command, DisketteIoBlock::commandName(command), modifier, DisketteIoBlock::modifierText(modifier),
+                      bufferField, qByte);
+    else
+        trace_.diskIo("  SVC 45 diskette leg iob={:06X} cmd={:02X} ({}) mod={:02X} [{}] buffer={}", iob, command,
+                      DisketteIoBlock::commandName(command), modifier, DisketteIoBlock::modifierText(modifier),
+                      host_->data != nullptr ? std::string("the assist's own") : fmt::format("{:06X}", bufferField));
 
     // These operate on the control processor, not on the removable medium.
     // Dispatch them before the ready/change checks so the virtual CSP's
@@ -161,7 +185,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         // phase 1's diskette wrapper tests the posted byte for hex 43 by
         // name with a distinct arm for it.
         m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
-        IoBlock::complete(m_, iob, DisketteIoBlock::kNotReady);
+        post(iob, DisketteIoBlock::kNotReady);
         trace_.diskIo("  no diskette in the drive - iob+{} = {:02X}, completion {:02X} (SA21-9243-4 8-7: 43 = not ready or "
                       "empty slot). `diskette insert <image>` puts one in",
                       kOffDeviceStatus, kNotInThisConfiguration, 0x40 | DisketteIoBlock::kNotReady);
@@ -206,7 +230,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
                           "lists the device's commands; this model implements the ones MSIPL phase 1 issues plus read "
                           "and write",
                           command, DisketteIoBlock::commandName(command), DisketteIoBlock::knownCommands());
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            post(iob, DisketteIoBlock::kPermanentError);
             return false;
     }
 }
@@ -238,7 +262,12 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
 void VirtualDiskette::keepStamp(int bufferField)
 {
     uint8_t word[4] = {};
-    if (!m_.readGuest24Range(bufferField, word, 4)) return;
+    if (host_ != nullptr && host_->data != nullptr) {
+        if (host_->capacity < 4) return;
+        std::memcpy(word, host_->data, 4);
+    } else if (!m_.readGuest24Range(bufferField, word, 4)) {
+        return;
+    }
     std::copy(std::begin(word), std::end(word), stamp_.begin());
     stampState_ = StampState::Saving;
     trace_.diskIo("  record 3 write: media-change stamp {:02X}{:02X}{:02X}{:02X} kept (ffffffffc1715d48)", word[0], word[1],
@@ -250,14 +279,14 @@ bool VirtualDiskette::checkStamp(int iob)
     std::vector<uint8_t> rec;
     if (!medium_->formatted() || !medium_->readRecord(0, 0, kStampRecord, rec) || rec.size() < 4) {
         trace_.diskIo("  the diskette was changed and its record 3 cannot be read - completion 41");
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
     if (!std::equal(stamp_.begin(), stamp_.end(), rec.begin())) {
         trace_.diskIo("  the diskette was changed: record 3 holds {:02X}{:02X}{:02X}{:02X}, not the kept stamp "
                       "{:02X}{:02X}{:02X}{:02X} - completion 43 (ffffffffc1715bc0, ffffffffc1716f4c)",
                       rec[0], rec[1], rec[2], rec[3], stamp_[0], stamp_[1], stamp_[2], stamp_[3]);
-        IoBlock::complete(m_, iob, DisketteIoBlock::kNotReady);
+        post(iob, DisketteIoBlock::kNotReady);
         stampState_ = StampState::Changed;
         return false;
     }
@@ -282,20 +311,20 @@ bool VirtualDiskette::seek(int iob, int modifier)
             // is the only seek phase 1 and the reload module ever issue.
             trace_.diskIo("  seek: sequential sector address FFFF is a RECALIBRATE (SA21-9243-4 8-13). No carriage to move "
                           "on a flat image");
-            IoBlock::complete(m_, iob, 0);
+            post(iob, 0);
             return true;
         }
 
         int sc, sh, sr;
         if (!medium_->geometry().sequentialToRecord(ss, sc, sh, sr)) {
             trace_.diskIo("  seek: sequential sector {} is not on this volume ({})", ss, medium_->geometry().toString());
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            post(iob, DisketteIoBlock::kPermanentError);
             return true;
         }
         trace_.diskIo("  seek: sequential sector {} = C/H/R {}/{}/{}. A flat image has no carriage to move, so there is "
                       "nothing to do",
                       ss, sc, sh, sr);
-        IoBlock::complete(m_, iob, 0);
+        post(iob, 0);
         return true;
     }
 
@@ -303,7 +332,7 @@ bool VirtualDiskette::seek(int iob, int modifier)
     const DisketteGeometry& g = medium_->geometry();
     if (c >= g.cylinders()) {
         trace_.diskIo("  seek to cylinder {}: this volume has {}", c, g.cylinders());
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
     if (pastLastIndex(iob, c, m_.readByte(iob + DisketteIoBlock::kOffHead), m_.readByte(iob + DisketteIoBlock::kOffRecord),
@@ -314,7 +343,7 @@ bool VirtualDiskette::seek(int iob, int modifier)
     writeBackChrnx(iob, c, m_.readByte(iob + DisketteIoBlock::kOffHead), m_.readByte(iob + DisketteIoBlock::kOffRecord),
                    m_.readByte(iob + DisketteIoBlock::kOffRecordLength),
                    m_.readByte(iob + DisketteIoBlock::kOffRecordCount) + 1);
-    IoBlock::complete(m_, iob, 0);
+    post(iob, 0);
     return true;
 }
 
@@ -382,7 +411,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                           "volume; residual FF, nothing transferred",
                           ss, ss + records - 1, g.lastSequentialSector());
             m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, 0xFF);
-            IoBlock::complete(m_, iob, 0);
+            post(iob, 0);
             return true;
         }
 
@@ -400,7 +429,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                               "count, not from an error",
                               ss, g.toString(), records - 1);
                 m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, static_cast<uint8_t>(records - 1));
-                IoBlock::complete(m_, iob, 0);
+                post(iob, 0);
                 return true;
             }
             // Address zero, the only way to get here.  Cylinder 0 is outside
@@ -408,7 +437,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
             trace_.diskIo("  sequential sector {:04X} is not a data address on this volume ({}); SA21-9243-4 8-12 starts "
                           "at 0001 = cylinder 1 head 0 record 1 and cylinder 0 cannot be addressed this way",
                           ss, g.toString());
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            post(iob, DisketteIoBlock::kPermanentError);
             return true;
         }
         trace_.diskIo("  sequential sector {} ({} record(s) of {} B) = C/H/R {}/{}/{}; count from iob+11..12, and the "
@@ -429,19 +458,19 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
 
     if (declared == 0) {
         trace_.diskIo("  the record length code is not one of 0=128 1=256 2=512 3=1024 (SA21-9243-4 8-11)");
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
     if (!g.isValid(c, h, r)) {
         trace_.diskIo("  C/H/R {}/{}/{} is not on this volume ({})", c, h, r, g.toString());
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
     if (!medium_->formatted()) {
         trace_.diskIo("  C/H/R {}/{}/{}: NO RECORD FOUND - the diskette is not formatted, so no sector has an ID to "
                       "match. Completion 41; SSP's INIT ...,FORMAT formats it",
                       c, h, r);
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
 
@@ -458,7 +487,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                       "sector, which cannot hold one. The volume declares its own geometry (VOL1+75) and this model "
                       "believes the volume.",
                       declared, c, h, actual);
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
     if (actual != declared)
@@ -477,20 +506,28 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                           "has a 'return control on end of track' modifier bit for callers that care, and nothing in this "
                           "corpus exercises it",
                           i + 1, records, cc, hh, g.trackSectorBytes(cc, hh), declared);
-            IoBlock::complete(m_, iob, DisketteIoBlock::kEndOfTrack);
+            post(iob, DisketteIoBlock::kEndOfTrack);
             return true;
         }
         if (i + 1 < records && !medium_->next(cc, hh, rr)) {
             trace_.diskIo("  {} record(s) from C/H/R {}/{}/{} runs past the end of the volume", records, c, h, r);
-            IoBlock::complete(m_, iob, DisketteIoBlock::kEndOfVolume);
+            post(iob, DisketteIoBlock::kEndOfVolume);
             return true;
         }
     }
 
     int length = records * declared;
+    // The SVC 45 leg may name one of the assist's own buffers instead.
+    const bool hostBuffer = host_ != nullptr && host_->data != nullptr;
+    if (hostBuffer && length > host_->capacity) {
+        trace_.diskIo("  {} record(s) of {} B do not fit the assist's {}-byte buffer", records, declared,
+                      host_->capacity);
+        post(iob, DisketteIoBlock::kPermanentError);
+        return true;
+    }
     std::vector<std::pair<int, int>> extents;
-    if (!m_.guest24Extents(bufferField, length, !writing, extents)) {
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+    if (!hostBuffer && !m_.guest24Extents(bufferField, length, !writing, extents)) {
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
     const int addr = extents.empty() ? 0 : extents.front().first;
@@ -499,13 +536,14 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         trace_.diskIo("  REFUSED - {} is read-only. Set `diskette_readonly = no`, or insert a writable copy of "
                       "the image",
                       medium_->path());
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
 
     std::vector<uint8_t> buffer(static_cast<std::size_t>(length));
-    if (writing && !m_.readGuest24Range(bufferField, buffer.data(), length)) {
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+    if (writing && hostBuffer) std::memcpy(buffer.data(), host_->data, static_cast<std::size_t>(length));
+    else if (writing && !m_.readGuest24Range(bufferField, buffer.data(), length)) {
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
 
@@ -519,7 +557,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                 // The host image could not be written; the medium answers a
                 // permanent error rather than the guest running on.
                 trace_.diskIo("  write of C/H/R {}/{}/{} failed on the host: {}", cc, hh, rr, why);
-                IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+                post(iob, DisketteIoBlock::kPermanentError);
                 return false;
             }
         } else {
@@ -527,7 +565,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
             if (!medium_->readRecord(cc, hh, rr, rec)) {
                 trace_.diskIo("  read of C/H/R {}/{}/{} failed on the host: the image is shorter than its geometry declares",
                               cc, hh, rr);
-                IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+                post(iob, DisketteIoBlock::kPermanentError);
                 return false;
             }
             std::memcpy(buffer.data() + static_cast<std::ptrdiff_t>(i) * declared, rec.data(),
@@ -542,19 +580,28 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         // A write that completes while the stamp is being saved makes it the
         // one the drive compares against (ffffffffc1715d94..da4).
         if (stampState_ == StampState::Saving) stampState_ = StampState::Kept;
-        trace_.diskIo("  wrote {} record(s) of {} B from guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared,
-                      addr, c, h, r, cc, hh, rr);
+        if (hostBuffer)
+            trace_.diskIo("  wrote {} record(s) of {} B from the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
+                          declared, c, h, r, cc, hh, rr);
+        else
+            trace_.diskIo("  wrote {} record(s) of {} B from guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records,
+                          declared, addr, c, h, r, cc, hh, rr);
     } else {
-        if (!m_.writeGuest24Range(bufferField, buffer.data(), length)) {
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        if (hostBuffer) std::memcpy(host_->data, buffer.data(), static_cast<std::size_t>(length));
+        else if (!m_.writeGuest24Range(bufferField, buffer.data(), length)) {
+            post(iob, DisketteIoBlock::kPermanentError);
             return false;
         }
         lastRead_ = buffer;
         hasLastRead_ = true;
         readsIssued_++;
         recordsRead_ += records;
-        trace_.diskIo("  read {} record(s) of {} B to guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared, addr,
-                      c, h, r, cc, hh, rr);
+        if (hostBuffer)
+            trace_.diskIo("  read {} record(s) of {} B to the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
+                          declared, c, h, r, cc, hh, rr);
+        else
+            trace_.diskIo("  read {} record(s) of {} B to guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared,
+                          addr, c, h, r, cc, hh, rr);
         if (command == DisketteIoBlock::kCommandReadData)
             trace_.diskIo("  note: command D1 bypasses DELETED control records and D2 does not (SA21-9243-4 8-8). A flat "
                           "sector image has no address-mark distinction, so the two read identically here - the "
@@ -578,7 +625,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     } else {
         writeBackChrnx(iob, c, h, r, m_.readByte(iob + DisketteIoBlock::kOffRecordLength), records);
     }
-    IoBlock::complete(m_, iob, 0);
+    post(iob, 0);
     return true;
 }
 
@@ -599,7 +646,7 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
         trace_.diskIo("  cylinder {} is an alternate cylinder: the driver completes the request 40 without doing it "
                       "(NuRdDskt ffffffffc1715910) - nothing transferred, completion fields left as they were",
                       c);
-        IoBlock::complete(m_, iob, 0);
+        post(iob, 0);
         return true;
     }
     if (n != 3 || formatState_ != FormatState::Idle) return false;
@@ -610,7 +657,7 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
                   "cylinder 74): END OF VOLUME, completion 42, nothing transferred (NuRdDskt ffffffffc1715ab0)",
                   c, h, r, records, next, DisketteIoBlock::kLastIndex1024);
     writeBackChrnx(iob, c, h, r, n, records);
-    IoBlock::complete(m_, iob, DisketteIoBlock::kEndOfVolume);
+    post(iob, DisketteIoBlock::kEndOfVolume);
     return true;
 }
 
@@ -631,7 +678,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
         trace_.diskIo("  write control records with sequential-sector addressing: the driver's record loop runs only "
                       "on the label cylinder, which sequential addressing cannot reach - nothing written, completion 40");
-        IoBlock::complete(m_, iob, 0);
+        post(iob, 0);
         return true;
     }
     const int c = m_.readByte(iob + DisketteIoBlock::kOffCylinder);
@@ -648,7 +695,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         trace_.diskIo("  off the label cylinder the driver writes no control record (its loop needs C = 0 and iob+07 bit "
                       "6) - nothing written, completion 40");
         writeBackChrnx(iob, c, h, r, n, x + 1);
-        IoBlock::complete(m_, iob, 0);
+        post(iob, 0);
         return true;
     }
 
@@ -659,7 +706,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     const int completion = x == DisketteIoBlock::kRecordCountToEndOfTrack ? DisketteIoBlock::kEndOfTrack : 0;
     auto finish = [&]() {
         writeBackChrnx(iob, 0, h, r, n, count, x - count);
-        IoBlock::complete(m_, iob, completion);
+        post(iob, completion);
     };
 
     if ((flags & DisketteIoBlock::kFlagRepeatToEndOfTrack) == 0) {
@@ -673,29 +720,29 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     const DisketteGeometry& g = medium_->geometry();
     if (declared == 0 || !g.isValid(0, h, r) || g.trackSectorBytes(0, h) < declared) {
         trace_.diskIo("  C/H/R 0/{}/{} with {}-byte records is not on this volume ({})", h, r, declared, g.toString());
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
     if (!medium_->formatted()) {
         trace_.diskIo("  NO RECORD FOUND - the diskette is not formatted. Completion 41");
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
     if (medium_->readOnly()) {
         trace_.diskIo("  REFUSED - {} is read-only", medium_->path());
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
     std::vector<uint8_t> record(static_cast<std::size_t>(declared));
     if (!m_.readGuest24Range(bufferField, record.data(), declared)) {
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
     for (int rr = r; rr < r + count; rr++) {
         std::string why;
         if (!medium_->writeRecord(0, h, rr, record.data(), declared, why)) {
             trace_.diskIo("  write of C/H/R 0/{}/{} failed on the host: {}", h, rr, why);
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            post(iob, DisketteIoBlock::kPermanentError);
             return false;
         }
     }
@@ -747,19 +794,19 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
                   x + 1, mfm ? "MFM" : "FM");
     if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
         trace_.diskIo("  a format request without a CHRNX field names no track - nothing formatted, completion 40");
-        IoBlock::complete(m_, iob, 0);
+        post(iob, 0);
         return true;
     }
     if (pastLastIndex(iob, c, h, r, n, x + 1)) return true;
     if (medium_->readOnly()) {
         trace_.diskIo("  REFUSED - {} is read-only", medium_->path());
-        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
 
     auto done = [&]() {
         writeBackChrnx(iob, c, h, r, n, x + 1);
-        IoBlock::complete(m_, iob, 0);
+        post(iob, 0);
         return true;
     };
 
@@ -783,13 +830,13 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
         const int heads = mfm ? 2 : 1;
         if (!DisketteGeometry::forLayout(old.labelSectorBytes(), bytes, heads, g)) {
             trace_.diskIo("  no {}-sided layout of {}-byte sectors", heads == 2 ? "two" : "one", bytes);
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            post(iob, DisketteIoBlock::kPermanentError);
             return true;
         }
         std::string why;
         if (!medium_->reformat(g, why)) {
             trace_.diskIo("  the whole-diskette format failed on the host: {}", why);
-            IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+            post(iob, DisketteIoBlock::kPermanentError);
             return false;
         }
         formatState_ = FormatState::Formatted;
@@ -828,11 +875,11 @@ bool VirtualDiskette::select(int iob)
         trace_.diskIo("  select slot {:02X}: this model is a single-slot drive, so only slot 01 (I/O slot 1, SA21-9243-4 "
                       "8-10) exists. Slots 02 and up are the 72MD magazine's and there is no magazine here",
                       slot);
-        IoBlock::complete(m_, iob, DisketteIoBlock::kNotReady);
+        post(iob, DisketteIoBlock::kNotReady);
         return true;
     }
     trace_.diskIo("  select slot {:02X} -> {} ({})", slot, medium_->path(), medium_->geometry().toString());
-    IoBlock::complete(m_, iob, 0);
+    post(iob, 0);
     return true;
 }
 
@@ -842,7 +889,7 @@ bool VirtualDiskette::ejectCommand(int iob)
 {
     trace_.diskIo("  eject {}", medium_->path());
     eject();
-    IoBlock::complete(m_, iob, 0);
+    post(iob, 0);
     return true;
 }
 
@@ -857,7 +904,7 @@ bool VirtualDiskette::autoloader(int iob, int command)
     trace_.diskIo("  {} ({:02X}) is a 72MD autoloader command (SA21-9243-4 8-8); this drive has one slot and no picker, so "
                   "there is nothing to move. Completed 40; that answer on real hardware without a magazine is not certain",
                   DisketteIoBlock::commandName(command), command);
-    IoBlock::complete(m_, iob, 0);
+    post(iob, 0);
     return true;
 }
 
@@ -879,7 +926,7 @@ bool VirtualDiskette::acknowledgeVirtualCspOperation(int iob, int command)
     trace_.csp("virtual Advanced/36 CSP: control-storage operation {:02X} acknowledged successfully; no physical "
                "microcode is loaded or retained (acknowledgement {})",
                command, virtualCspOperations_);
-    IoBlock::complete(m_, iob, 0);
+    post(iob, 0);
     return true;
 }
 

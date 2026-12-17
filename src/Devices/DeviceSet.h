@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "Devices/CommLines.h"
+#include "Devices/DisketteCompression.h"
 #include "Devices/VirtualDiskette.h"
 #include "Devices/VirtualFixedDisk.h"
 #include "Devices/VirtualTape.h"
@@ -155,6 +157,8 @@ public:
         std::vector<int> internalRendererUnits;
         std::vector<int> transferRendererUnits;
         std::vector<int> commLines;   // CommLines::capture()
+        // An unfinished SVC 45 request's assist state (empty when none).
+        std::vector<uint8_t> diskCompression;
     };
 
     DeviceSet(machine::MachineState& m, storage::DiskBackend& volume, monitor::Tracer& trace);
@@ -271,6 +275,10 @@ public:
     void setWorkSpaceFree(WorkSpaceFree free) { workSpaceFree_ = std::move(free); }
 
     long long unmodelledRequests() const { return unmodelledRequests_; }
+    long long compressionRequests() const { return compressionRequests_; }
+    // The SVC 45 state carried to the next request (empty when none is
+    // unfinished), for a checkpoint.
+    std::vector<uint8_t> captureCompression() const;
     long long dataStorageControllerRequests() const { return dataStorageControllerRequests_; }
 
     static std::string commandName(int cmd);
@@ -315,6 +323,10 @@ private:
     // SVC 44: the line model, or the generic decline for BSC/async blocks.
     bool communications(int iob, const processors::controlstorage::SvcRequest& req);
     bool declineNoDataStorageController(int iob);
+    // SVC 45, diskette data compression (DisketteCompression.h).
+    bool disketteCompression(int iob);
+    bool restoreCompression(const std::vector<uint8_t>& state);
+    class CompressionPort;
     bool workStationIoch(int iob, uint8_t r);
     void recordUnitBlock(int unitAddress, int unitBlock);
     bool request(int iob, uint8_t r, int cmd, int unitBlock);
@@ -381,6 +393,10 @@ private:
     std::set<int> releaseWithoutCompletion_;
     long long unmodelledRequests_ = 0;
     long long dataStorageControllerRequests_ = 0;
+    long long compressionRequests_ = 0;
+    // NuEmul+208: the assist's state, kept only while a request is
+    // unfinished.
+    std::unique_ptr<DisketteCompression> compression_;
 };
 
 }  // namespace sim36::devices

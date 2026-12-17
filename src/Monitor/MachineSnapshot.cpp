@@ -840,6 +840,7 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(d.internalRendererUnits);
     w.ints(d.transferRendererUnits);
     w.ints(d.commLines);
+    w.bytes(d.diskCompression);
 
     bool tape = m.devices().tape.medium() != nullptr;
     w.boolean(tape);
@@ -989,6 +990,8 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     d.internalRendererUnits = r.ints("internal renderer units");
     d.transferRendererUnits = r.ints("transfer renderer units");
     d.commLines = r.ints("communications line state");
+    if (!r.bytes(d.diskCompression, devices::DisketteCompression::kStateBytes, "SVC 45 compression state"))
+        invalid("SVC 45 compression state is absent");
 
     s.hasTapePosition = r.boolean();
     if (s.hasTapePosition) {

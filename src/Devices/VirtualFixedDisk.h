@@ -40,6 +40,13 @@ public:
     // completion code has been posted to the ECM either way.
     bool execute(int iob, uint8_t qByte);
 
+    // NuDiskIo::execute(iob, buffer, 0) (ffffffffc1810c80), the disk leg of
+    // SVC 45: the IOB's command, count and sector, with a host buffer of
+    // `capacity` bytes in place of the data address at +0D.  Nothing is
+    // posted; the status byte the request ends with (0x40 | code) comes back
+    // in `status`.  False when the request was refused.
+    bool executeForCompression(int iob, uint8_t* data, int capacity, int& status);
+
     long long readsIssued() const { return readsIssued_; }
     long long sectorsRead() const { return sectorsRead_; }
     long long writesIssued() const { return writesIssued_; }
@@ -52,6 +59,15 @@ public:
 
 private:
     using Extents = std::vector<std::pair<int, int>>;
+    // Complete a request: posted through the IOB's event control mask, or,
+    // for the SVC 45 leg, held for the caller.
+    void finish(int iob, int code);
+    struct HostRequest {
+        uint8_t* data = nullptr;
+        int capacity = 0;
+        int status = 0;
+    };
+    HostRequest* host_ = nullptr;
     void advanceWorkSector(int iob, int sector, int sectors);
     void dataCheck(int iob, int sector, const char* operation);
     bool scan(int iob, int sector, int sectors, int relation, int bufferField);

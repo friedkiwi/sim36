@@ -115,6 +115,7 @@ add_library(sim36core STATIC
     src/Devices/DeviceCodes.cpp
     src/Devices/CommLines.cpp
     src/Devices/DeviceSet.cpp
+    src/Devices/DisketteCompression.cpp
     src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
     src/Devices/VirtualDiskette.cpp
@@ -239,6 +240,7 @@ add_executable(sim36_tests
     tests/CspTests.cpp
     tests/DecodeTests.cpp
     tests/DeviceSetTests.cpp
+    tests/DisketteCompressionTests.cpp
     tests/DisketteFormatTests.cpp
     tests/EbcdicTests.cpp
     tests/BlankMediaTests.cpp

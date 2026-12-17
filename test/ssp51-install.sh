@@ -12,5 +12,5 @@ trap 'rm -f "$log" "$log.rc"' EXIT
 { "${PYTHON:-python3}" -u test/ssp51-install.py && echo 0 >"$log.rc" || echo $? >"$log.rc"; } 2>&1 | tee "$log"
 rc=$(cat "$log.rc")
 [ "$rc" -eq 77 ] && exit 77
-grep -F "PASS: SSP 5.1 generated from the install media, installed the utilities and RPG II, and ran an RPG program" \
+grep -F "PASS: SSP 5.1 generated from the install media, installed the utilities and RPG II, ran an RPG program, and installed and ran IDDU" \
     "$log" >/dev/null

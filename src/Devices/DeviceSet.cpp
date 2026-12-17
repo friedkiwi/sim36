@@ -193,6 +193,7 @@ DeviceSet::PendingCheckpoint DeviceSet::capturePendingCheckpoint() const
     s.pendingActivationUnits.assign(pendingAction0ActivationUnits_.begin(), pendingAction0ActivationUnits_.end());
     s.activatedUnits.assign(action0ActivatedUnits_.begin(), action0ActivatedUnits_.end());
     s.commLines = comm.capture();
+    s.diskCompression = captureCompression();
     return s;
 }
 
@@ -277,6 +278,10 @@ bool DeviceSet::restorePendingCheckpoint(const PendingCheckpoint& s, std::string
                                  internalRenderers.count(slot->unitAddress()) != 0,
                                  transferRenderers.count(slot->unitAddress()) != 0);
     if (!comm.restore(s.commLines, failure)) return false;
+    if (!restoreCompression(s.diskCompression)) {
+        failure = "the SVC 45 compression state is malformed";
+        return false;
+    }
     return true;
 }
 
@@ -793,11 +798,10 @@ bool DeviceSet::deviceSvc(processors::controlstorage::SvcRequest& req)
         // driving a live line to a remote endpoint, a backend this emulator
         // does not have and cannot fake.  So it is DECLINED, not guessed.
         case 0x44: return communications(iob, req);
-        // SVC 45, Diskette Data Compression (SA21-9436 3-138): the whole SVC
-        // IS the hardware data-compression assist, a genuinely unmodelled
-        // host device; the machine's own default arm for an unconfigured
-        // device class writes the same 0x20 this decline does.
-        case 0x45: return declineUnmodelled(iob, req.r, "diskette data compression assist (5360 hardware feature)");
+        // SVC 45, Diskette Data Compression (SA21-9436 3-138): a diskette
+        // file restored to the disk with expansion, or written from it with
+        // compression, by the machine itself (DisketteCompression.h).
+        case 0x45: return disketteCompression(iob);
         case 0x46: return tape.execute(iob, req.q);
         case 0x48: return declineNoDataStorageController(iob);
         default:
@@ -807,6 +811,127 @@ bool DeviceSet::deviceSvc(processors::controlstorage::SvcRequest& req)
             m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
             return false;
     }
+}
+
+// The two devices SVC 45 drives for the assist: the diskette driver on the
+// caller's own diskette IOB and NuDiskIo on the chained disk IOB.
+class DeviceSet::CompressionPort : public CompressionIo {
+public:
+    CompressionPort(DeviceSet& devices, int iob, int diskIob) : d_(devices), iob_(iob), diskIob_(diskIob) {}
+
+    bool refused = false;
+    int disketteRequests = 0, diskRequests = 0;
+
+    int diskette(const DisketteRequest& r) override
+    {
+        // The driver reads the action's copy of the IOB, which the assist
+        // has changed; nurdback then copies the count (+11..12) and the
+        // sequential sector (+1E..1F) of that copy into the IOB.  Putting
+        // them in first is the same end state, and it is where this
+        // driver reads them.  The command (+0A) and the data address are
+        // never copied back, so they are passed beside the IOB.
+        machine::MachineState& m = d_.m_;
+        m.writeByte(iob_ + DisketteIoBlock::kOffSequentialSectorCount, static_cast<uint8_t>(r.countHigh & 0xFF));
+        m.writeByte(iob_ + DisketteIoBlock::kOffSequentialSectorCount + 1, static_cast<uint8_t>(r.countLow & 0xFF));
+        m.writeHalf(iob_ + DisketteIoBlock::kOffSequentialSector, static_cast<uint16_t>(r.sequentialSector & 0xFFFF));
+        int code = 0;
+        if (!d_.diskette.executeForCompression(iob_, r.command, r.data, r.capacity, code)) refused = true;
+        disketteRequests++;
+        return code;
+    }
+    int disk(uint8_t* data, int capacity) override
+    {
+        int status = 0;
+        if (!d_.disk.executeForCompression(diskIob_, data, capacity, status)) refused = true;
+        diskRequests++;
+        return status;
+    }
+    int diskField24(int offset) override { return d_.m_.readAddr24(diskIob_ + offset); }
+    void setDiskField24(int offset, int value) override { d_.m_.writeAddr24(diskIob_ + offset, value & 0xFFFFFF); }
+    void setDiskByte(int offset, uint8_t value) override { d_.m_.writeByte(diskIob_ + offset, value); }
+
+private:
+    DeviceSet& d_;
+    int iob_, diskIob_;
+};
+
+// SVC 45 (DisketteCompression.h).  NuCompIoAction::scheduleRequest
+// (ffffffffc183f910) copies the diskette IOB with nurdsetup and answers 41
+// at once when iob+08 bit 0x02 is off; the request then runs to the end on
+// the assist, and executeResponse (ffffffffc183f790) posts the low byte of
+// its result through the diskette IOB: 40, 41 for a device error, 42 when
+// the diskette filled up first.  whenDone (ffffffffc183f6b0) keeps the
+// assist's state only for an unfinished request.
+bool DeviceSet::disketteCompression(int iob)
+{
+    compressionRequests_++;
+    const uint8_t flags = m_.readByte(iob + 0x08);
+    // The chain field: the disk IOB's real address (SA21-9436 3-138 note 2),
+    // which nurdsetup takes from iob+15..17 (ffffffffc186f300).
+    const int diskIob = m_.readAddr24(iob + DisketteIoBlock::kOffChain);
+    const int command = m_.readByte(iob + DisketteIoBlock::kOffCommand);
+    const int modifier = m_.readByte(iob + DisketteIoBlock::kOffCommandModifier);
+    if ((flags & DisketteCompression::kFlagValid) == 0) {
+        // The SLIC posts 41 and releases the action here, then goes on with
+        // the released action (ffffffffc183f9c8..f9f0); only the 41 is
+        // reproduced.
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        trace_.diskIo("SVC 45 iob={:06X} cmd={:02X}/{:02X} flags {:02X}: bit 02 is off - completion 41 (ffffffffc183f9c8)",
+                      iob, command, modifier, flags);
+        return true;
+    }
+    if (!m_.inRange(diskIob, 32)) {
+        trace_.diskIo("SVC 45 iob={:06X}: the chained disk IOB {:06X} is outside main storage - refused", iob, diskIob);
+        IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
+        return false;
+    }
+
+    CompressionIo::DisketteRequest request;
+    request.command = command;
+    request.sequentialSector = m_.readHalf(iob + DisketteIoBlock::kOffSequentialSector);
+    request.countHigh = m_.readByte(iob + DisketteIoBlock::kOffSequentialSectorCount);
+    request.countLow = m_.readByte(iob + DisketteIoBlock::kOffSequentialSectorCount + 1);
+    request.flags = flags;
+    const bool expand = (flags & DisketteCompression::kFlagExpand) != 0;
+    const bool continued = compression_ != nullptr;
+    trace_.diskIo("SVC 45 iob={:06X} cmd={:02X}/{:02X} flags {:02X}: {} diskette sequential sector {} ({} sector(s)), disk "
+                  "IOB {:06X} sector {} count-1 {}{}",
+                  iob, command, modifier, flags, expand ? "EXPAND from" : "COMPRESS to", request.sequentialSector,
+                  ((request.countHigh << 8) | request.countLow) + 1, diskIob,
+                  m_.readAddr24(diskIob + DisketteCompression::kDiskOffSector),
+                  m_.readAddr24(diskIob + DisketteCompression::kDiskOffCount),
+                  continued ? ", continuing the unfinished request" : "");
+
+    if (!compression_) compression_ = std::make_unique<DisketteCompression>();
+    CompressionPort port(*this, iob, diskIob);
+    const int result = expand ? compression_->decompress(port, request) : compression_->compress(port, request);
+    const bool keep = compression_->unfinished();
+    if (!keep) compression_.reset();
+    IoBlock::complete(m_, iob, result & 0xFF);
+    trace_.diskIo("  SVC 45 COMPLETE: {} diskette and {} disk request(s), result {:04X}, completion {:02X}; disk IOB now "
+                  "sector {} status {:02X}{}",
+                  port.disketteRequests, port.diskRequests, result & 0xFFFF, 0x40 | (result & 0x0F),
+                  m_.readAddr24(diskIob + DisketteCompression::kDiskOffSector),
+                  m_.readByte(diskIob + DisketteCompression::kDiskOffStatus),
+                  keep ? "; the request is unfinished and its state is kept for the next SVC 45" : "");
+    return !port.refused;
+}
+
+std::vector<uint8_t> DeviceSet::captureCompression() const
+{
+    return compression_ ? compression_->serialize() : std::vector<uint8_t>{};
+}
+
+bool DeviceSet::restoreCompression(const std::vector<uint8_t>& state)
+{
+    if (state.empty()) {
+        compression_.reset();
+        return true;
+    }
+    auto restored = std::make_unique<DisketteCompression>();
+    if (!DisketteCompression::deserialize(state, *restored)) return false;
+    compression_ = std::move(restored);
+    return true;
 }
 
 // Answer for a device the machine has but this emulator does not model.  It
