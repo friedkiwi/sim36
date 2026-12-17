@@ -308,7 +308,7 @@ line 1.  `ENABLE` opens the line as above; `trace comm` shows each adapter
 command and its completion.  The `mlca_enable` gate checks this on such a
 volume (`SIM36_MLCA_VOLUME`).
 
-On SSP 5.1 (`51`, a `5364`), `autoinstall` already installs base and
+On SSP 5.1 (`r5.1`, a `5364`), `autoinstall` already installs base and
 extended communications (feature 6047).  The line is not configured there
 until `SETCOMM 1,NONSWTCH,NOCLOCK` and an IPL (`ENABLE` otherwise answers
 SYS-7914 "Line is not configured on the system"); CNFIGICF is then the
