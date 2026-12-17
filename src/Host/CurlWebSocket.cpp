@@ -110,6 +110,9 @@ class CurlWebSocket : public WebSocketTransport {
 public:
     CurlWebSocket() { globalInit(); }
     ~CurlWebSocket() override { release(); }
+    // Owns the curl handle and the header list: a copy would free both twice.
+    CurlWebSocket(const CurlWebSocket&) = delete;
+    CurlWebSocket& operator=(const CurlWebSocket&) = delete;
 
     Result connect(const Request& request, const std::string& bearer) override
     {
