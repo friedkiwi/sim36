@@ -13,6 +13,11 @@ cmake --build --preset linux
 ctest --preset linux           # the volume gates skip until a volume is given
 ```
 
+The `windows-static` preset needs Visual Studio 2022 with its v143 C++
+toolset.  It builds a statically linked `sim36.exe` that runs on 64-bit
+Windows 8 or Windows Server 2012 and later; the oldest API it imports is
+`CreateFile2`, which minizip-ng uses.
+
 The traditional out-of-source flow works as well:
 
 ```sh

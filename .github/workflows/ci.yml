@@ -365,7 +365,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           {
-            echo "SIM/36 ${GITHUB_REF_NAME}: static builds for Linux x64 (g++ 10), Windows x64 (MSVC v142, Windows 7 and later) and macOS arm64. See README.md and RUNNING.md inside each archive; THIRD_PARTY_NOTICES lists the statically linked libraries."
+            echo "SIM/36 ${GITHUB_REF_NAME}: static builds for Linux x64 (g++ 10), Windows x64 (MSVC v143, Windows 8 or Windows Server 2012 and later) and macOS arm64. See README.md and RUNNING.md inside each archive; THIRD_PARTY_NOTICES lists the statically linked libraries."
             if [ -f CHANGELOG.md ]; then
               awk -v v="$version" '
                 /^## / { if (found) exit; if (index($0, "## " v) == 1) { found = 1; next } }
