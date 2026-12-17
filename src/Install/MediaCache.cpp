@@ -40,7 +40,7 @@ void writeReplacing(const fs::path& target, const std::vector<uint8_t>& bytes)
 {
     const fs::path temporary = fs::u8path(target.u8string() + "." + host::HostFile::randomHex(8) + ".tmp");
     {
-        std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(std::fopen(temporary.u8string().c_str(), "wb"), &std::fclose);
+        host::UniqueFile f(std::fopen(temporary.u8string().c_str(), "wb"));
         if (!f || (!bytes.empty() && std::fwrite(bytes.data(), 1, bytes.size(), f.get()) != bytes.size()) ||
             std::fclose(f.release()) != 0) {
             std::error_code ignored;

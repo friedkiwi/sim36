@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "Host/HostFile.h"
+
 namespace sim36::install {
 
 namespace {
@@ -130,7 +132,7 @@ std::string Sha256::hex(const std::string& text)
 
 std::string Sha256::fileHex(const std::string& path)
 {
-    std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(std::fopen(path.c_str(), "rb"), &std::fclose);
+    host::UniqueFile f(std::fopen(path.c_str(), "rb"));
     if (!f) throw std::runtime_error("cannot read " + path);
     Sha256 h;
     std::vector<char> chunk(1 << 16);

@@ -7,10 +7,19 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <system_error>
 
 namespace sim36::host {
+
+// Closes a std::FILE held by a std::unique_ptr.  A named deleter, because a
+// program may not take the address of a standard library function such as
+// std::fclose.
+struct FileCloser {
+    void operator()(std::FILE* f) const noexcept { std::fclose(f); }
+};
+using UniqueFile = std::unique_ptr<std::FILE, FileCloser>;
 
 class HostFile {
 public:

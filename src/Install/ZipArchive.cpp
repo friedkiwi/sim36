@@ -10,6 +10,8 @@
 #include <mz_zip.h>
 #include <mz_zip_rw.h>
 
+#include "Host/HostFile.h"
+
 namespace sim36::install {
 
 ZipArchive::ZipArchive(const std::string& path) : path_(path)
@@ -92,7 +94,7 @@ std::string ZipArchive::extract(const std::string& name, const std::string& fold
     std::error_code ec;
     std::filesystem::create_directories(target.parent_path(), ec);
     if (ec) throw ZipError(fmt::format("cannot create {}: {}", target.parent_path().u8string(), ec.message()));
-    std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(std::fopen(target.u8string().c_str(), "wb"), &std::fclose);
+    host::UniqueFile f(std::fopen(target.u8string().c_str(), "wb"));
     if (!f || (!bytes.empty() && std::fwrite(bytes.data(), 1, bytes.size(), f.get()) != bytes.size()))
         throw ZipError("cannot write " + target.u8string());
     if (std::fclose(f.release()) != 0) throw ZipError("cannot write " + target.u8string());
