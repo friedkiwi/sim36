@@ -79,7 +79,14 @@ private:
 
     // ---- the task work area allocator: SVC 33, 34, 35 ---------------------------
     int allocateTaskWorkArea(int sectors, std::string& why);
+    bool takeTaskWorkArea(int sectors, int& relative, std::string& why);
     bool freeTaskWorkArea(int relative, int sectors, std::string& why);
+    bool returnTaskWorkArea(int relative, int sectors, std::string& why);
+    bool taskWorkAreaHeapHasSpace();
+    // nutwl / nudtwl: a swap area from the task work area heap, or from the
+    // stand-in extent before SSP has given the heap any free space.
+    int allocateSwapArea(int sectors, std::string& why);
+    void freeSwapArea(int relative, int sectors, const std::string& call);
     void unchainTaskWorkAreaElement(int header, int element);
     bool taskWorkAreaAllocate(SvcRequest& req);
     bool taskWorkAreaFree(SvcRequest& req);

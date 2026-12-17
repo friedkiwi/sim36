@@ -314,6 +314,22 @@ void addOlderProgramChecks(ReleaseDefinition& d, const OlderChecks& p)
     d.programChecks = s;
 }
 
+// After the licensed program checks: STATUS COMM still shows the line type
+// SETCOMM set.  SSP keeps its copy of the line configuration in the task
+// work area, where a swap area once overwrote it - QRY's was the one that
+// did - so this follows QRY.
+void addLineTypeCheck(ReleaseDefinition& d)
+{
+    const std::vector<Step> s = {
+        command("STATUS COMM", "checking that line 1 is still nonswitched (STATUS COMM)"),
+        press("Enter"),
+        wait("NONSWITCHED", 120),
+        press("F7"),
+        wait("Ready for option number or command", 120),
+    };
+    d.programChecks.insert(d.programChecks.end(), s.begin(), s.end());
+}
+
 LicensedProgram program(const std::string& name, std::vector<std::string> items,
                         std::vector<std::string> installed)
 {
@@ -446,7 +462,9 @@ void addSnusnuMembers(ReleaseDefinition& d, const std::string& user)
     // answers SYS-7914 "Line is not configured on the system".  SETCOMM
     // sets it (EIA/CCITT, nonswitched, modem clocking), and takes effect at
     // the IPL below (syspass_research docs/s36/comms/mlca-ssp-interface.md
-    // section 9).
+    // section 9).  --check does not run ENABLE (it needs a snusnu
+    // concentrator); addLineTypeCheck shows the line type still holds after
+    // the licensed programs have run.
     const std::vector<Step> setcomm = {
         command("SETCOMM 1,NONSWTCH,NOCLOCK", "setting line 1 nonswitched (SETCOMM)"),
         press("Enter"),
@@ -1146,6 +1164,7 @@ std::vector<ReleaseDefinition> build()
         addApingMember(d);
         checkWithStatusUsers(d);
         addProgramChecks(d, true, true, true);
+        addLineTypeCheck(d);
         powerDown(d);
         all.push_back(d);
     }

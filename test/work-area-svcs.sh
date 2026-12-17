@@ -178,7 +178,10 @@ check "35  the manual's list decodes       " 'command 2 (unconditional create), 
 check "35  creates the work space          " 'SVC 35: created a 2-page task work space of type 81'
 # Re-derived: the create now goes through the one nucbldsb, whose nutwl trace is
 # the allocation evidence; the old text pinned the duplicate builder's wording.
-check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 0 (nutwl, c18bbfb8)'
+# nutwl is a tail call into NuTwaHeap::getHeap (c18924f0..c18924fc), so the
+# swap area comes off base 01's 64-sector element, from its end like SVC 33:
+# base 01 displacement 46 (64 - 18), relative 01002E = 65582.
+check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582 (nutwl, c18bbfb8)'
 check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  XR2 2000  PSR 01'
 # Re-derived: conditional create is IMPLEMENTED (the search is SVC 2F action 4's
 # own settled walk). In this sandbox task id 0002 does not exist, so the create

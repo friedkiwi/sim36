@@ -6,10 +6,12 @@
 // storage here is synthetic.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
@@ -138,6 +140,57 @@ struct WorkSpaceCsp {
         REQUIRE(ok);
         REQUIRE(state.msp.psr() == 0x01);
         return (state.msp.pactXr1 << 16) | state.msp.xr1;
+    }
+
+    // SVC 35 delete of the system work space of `type`.
+    void deleteWorkSpace(uint8_t type = 0x02)
+    {
+        state.writeByte(kList + WrkParameterList::kOffCommand, WrkParameterList::kDelete);
+        state.writeByte(kList + WrkParameterList::kOffType, type);
+        state.writeAddr24(kList + WrkParameterList::kOffSizeBytes, 0);
+        state.writeByte(kList + WrkParameterList::kOffFlags, 0x00);
+        state.msp.pactXr1 = 0x00;
+        state.msp.xr1 = static_cast<uint16_t>(kList);
+        SvcRequest r;
+        r.r = 0x35;
+        REQUIRE(csp.svc(r));
+        REQUIRE(state.msp.psr() == 0x01);
+    }
+
+    // Put a free run of `sectors` at displacement `at` on the base 0
+    // header's free chain, as SSP does when it gives the heap its extent.
+    void freeRun(int element, int at, int sectors)
+    {
+        for (int i = 0; i < TaskWorkAreaElement::kBytes; i++) state.writeByte(element + i, 0);
+        state.writeByte(element + TaskWorkAreaElement::kOffBaseIdentifier, 0);
+        state.writeHalf(element + TaskWorkAreaElement::kOffDisplacement, static_cast<uint16_t>(at));
+        state.writeHalf(element + TaskWorkAreaElement::kOffSectors, static_cast<uint16_t>(sectors));
+        state.writeAddr24(element + TaskWorkAreaElement::kOffNext, state.readAddr24(kQh + TaskWorkAreaQueue::kOffFreeChain));
+        state.writeAddr24(kQh + TaskWorkAreaQueue::kOffFreeChain, element);
+    }
+
+    // The base 0 header's free chain as (displacement, sectors) pairs.
+    std::vector<std::pair<int, int>> freeChain()
+    {
+        std::vector<std::pair<int, int>> runs;
+        int e = state.readAddr24(kQh + TaskWorkAreaQueue::kOffFreeChain);
+        for (int n = 0; e != 0 && n < 64; n++) {
+            runs.emplace_back(state.readHalf(e + TaskWorkAreaElement::kOffDisplacement),
+                              state.readHalf(e + TaskWorkAreaElement::kOffSectors));
+            e = state.readAddr24(e + TaskWorkAreaElement::kOffNext);
+        }
+        return runs;
+    }
+
+    // SVC 33 for `sectors`: the relative address in XR2, or -1 on High.
+    int taskWorkArea(int sectors)
+    {
+        state.msp.wr[6] = static_cast<uint16_t>(sectors);
+        SvcRequest r;
+        r.r = 0x33;
+        REQUIRE(csp.svc(r));
+        if (state.msp.psr() != 0x01) return -1;
+        return (state.msp.pactXr2 << 16) | state.msp.xr2;
     }
 
     // Map logical pages start..start+pages-1 of `rb` onto `block` from page
@@ -468,4 +521,72 @@ TEST_CASE("SVC 35 deletes the work space its list names, not the newest of that 
     CHECK(wrk(WrkParameterList::kDelete, kType, 0).first == 0x01);
     CHECK(wrk(WrkParameterList::kDelete, kType, newer).first == 0x02);
     CHECK(wrk(WrkParameterList::kDelete, kType, 0).first == 0x02);
+}
+
+// nutwl is a tail call into NuTwaHeap::getHeap (c18924f0..c18924fc), the
+// allocator behind SVC 33: a swap area comes off the same free chain, so
+// SVC 33 can never be handed sectors a swap area holds.  Two allocators
+// over one extent let a swap area's clear wipe SSP's own records there (the
+// communications line configuration STATUS COMM reads).
+TEST_CASE("a swap area comes from the task work area heap SVC 33 allocates from")
+{
+    WorkSpaceCsp m;
+    m.freeRun(0x31100, 10, 100);
+
+    const int sb = m.createWorkSpace(1);   // 1 page: 8 + 2 sectors
+    // getHeap takes the run's top end, as SVC 33 does.
+    CHECK(m.state.readAddr24(sb + StorageBlock::kOffDiskAddress) == 100 + 1);
+    CHECK(m.freeChain() == std::vector<std::pair<int, int>>{{10, 90}});
+
+    // SVC 33 gets what is left, and nothing the swap area holds.
+    CHECK(m.taskWorkArea(90) == 10);
+    CHECK(m.freeChain().empty());
+    CHECK(m.taskWorkArea(1) == -1);
+
+    // Deleting the space clears its sectors and puts them back on the chain.
+    std::vector<uint8_t> marked(storage::DiskBackend::kSectorBytes, 0xEE), back(storage::DiskBackend::kSectorBytes, 0);
+    REQUIRE(m.disk.writeSector(WorkSpaceCsp::kBaseSector + 100 - 1, marked.data()));
+    m.deleteWorkSpace();
+    CHECK(m.freeChain() == std::vector<std::pair<int, int>>{{100, 10}});
+    REQUIRE(m.disk.readSector(WorkSpaceCsp::kBaseSector + 100 - 1, back.data()));
+    CHECK(back[0] == 0);
+    CHECK(m.taskWorkArea(10) == 100);
+}
+
+// extendTwa's nutwl and nudtwl go through the same heap.
+TEST_CASE("extendTwa moves a work space within the task work area heap")
+{
+    WorkSpaceCsp m;
+    m.freeRun(0x31100, 10, 100);
+    const int sb = m.createWorkSpace(1);
+    REQUIRE(m.state.readAddr24(sb + StorageBlock::kOffDiskAddress) == 101);
+    m.map(WorkSpaceCsp::kRbA, WorkSpaceCsp::kPbA, 0, 8, 4, 0, sb);
+    REQUIRE(m.assign(sb, kPage) == 0x800000);
+    REQUIRE(m.assign(sb, 0x400) == 0x800800);   // grows to 2 pages: 18 sectors
+    CHECK(m.state.readHalf(sb + StorageBlock::kOffSizePages) == 2);
+    CHECK(m.state.readAddr24(sb + StorageBlock::kOffDiskAddress) == 82 + 1);
+    // The run at 10 shrank by 18; the old 10 sectors at 100 came back.
+    auto chain = m.freeChain();
+    std::sort(chain.begin(), chain.end());
+    CHECK(chain == std::vector<std::pair<int, int>>{{10, 72}, {100, 10}});
+}
+
+// Before SSP has given the heap any free space the swap area comes from the
+// emulator's stand-in extent, and goes back there.
+TEST_CASE("a swap area falls back to the stand-in extent while the heap has no free space")
+{
+    WorkSpaceCsp m;
+    const int sb = m.createWorkSpace(1);
+    CHECK(m.state.readAddr24(sb + StorageBlock::kOffDiskAddress) == 0 + 1);
+    m.deleteWorkSpace();
+
+    // Now SSP gives the heap a run.  A stand-in area freed later still
+    // goes back to the stand-in extent, not onto the chain.
+    const int first = m.createWorkSpace(1);
+    CHECK(m.state.readAddr24(first + StorageBlock::kOffDiskAddress) == 0 + 1);
+    m.freeRun(0x31100, 50, 40);
+    m.deleteWorkSpace();
+    CHECK(m.freeChain() == std::vector<std::pair<int, int>>{{50, 40}});
+    const int second = m.createWorkSpace(1);
+    CHECK(m.state.readAddr24(second + StorageBlock::kOffDiskAddress) == 80 + 1);
 }

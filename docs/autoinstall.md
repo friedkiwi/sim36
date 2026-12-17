@@ -207,6 +207,9 @@ not allowed"): mapped conversations need SSP-ICF base (its overlay
 `$IRMAP`), and no bitsavers 5.1 set carries it, so this installation does
 not have it. The session group itself works.
 
+`STATUS COMM` shows line 1 as NONSWITCHED; `--check` confirms that it still
+does after Query/36 and DisplayWrite/36 have run.
+
 ## What it needs
 
 - **A fixed disk on disk0.** `autoinstall` installs on the disk you attach.

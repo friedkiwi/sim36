@@ -360,10 +360,11 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
         return false;
     }
     const int sectors = ((pages << 3) + 2) & 0xFFFF;
-    const int at = twa_.allocate(sectors);
+    std::string allocateWhy;
+    const int at = allocateSwapArea(sectors, allocateWhy);
     if (at < 0) {
-        trace_.csp("{}: extendTwa: nutwl has no {} sector(s) of task work area for a {}-page work space at {:06X}", call,
-                   sectors, pages, block);
+        trace_.csp("{}: extendTwa: nutwl has no {} sector(s) of task work area for a {}-page work space at {:06X}: {}",
+                   call, sectors, pages, block, allocateWhy);
         return false;
     }
     const int newDisk = at + 1;
@@ -390,7 +391,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     std::string clearWhy;
     if (!clearTaskWorkArea(oldDisk - 1, oldSectors, clearWhy))
         trace_.csp("{}: extendTwa: NuTwaClearAction could not clear the old {} sector(s): {}", call, oldSectors, clearWhy);
-    twa_.free(oldDisk - 1, oldSectors);
+    freeSwapArea(oldDisk - 1, oldSectors, call);
 
     m_.writeAddr24(block + StorageBlock::kOffDiskAddress, newDisk);
     m_.writeHalf(block + StorageBlock::kOffSizePages, static_cast<uint16_t>(pages));
@@ -1894,7 +1895,7 @@ void As36ControlStorageProcessor::deleteControlBlock(int block, const std::strin
         if (!cleared)
             trace_.csp("{}: NuTwaClearAction could not clear {} sector(s) at relative sector {}: {}", call, sectors,
                        swap - 1, clearWhy);
-        twa_.free(swap - 1, sectors);
+        freeSwapArea(swap - 1, sectors, call);
         m_.writeAddr24(block + StorageBlock::kOffDiskAddress, 0);
         trace_.csp("{}: swap area of {} sector(s) at relative sector {} {} and deallocated (nudtwl -> NuTwaClearAction, "
                    "c189258c / c18b81e8)",
