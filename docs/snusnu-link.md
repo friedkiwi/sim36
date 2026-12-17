@@ -186,6 +186,21 @@ Without `--url` it uses the public concentrator.  A `--cp` without a NETID
 is placed in the NETID the concentrator assigns to the token, learned from
 a first short connection.
 
+Two options measure the link itself.  `--test-echoes N` times N TEST round
+trips (the service echoes TEST commands before link ready) and prints the
+link's added latency each way: from the call to the frame leaving, and from a
+frame arriving to the doorbell.  `--idle-seconds N` idles past the read
+deadline and, on Linux, reports how often the network thread woke.
+
+The link's network thread is event-driven.  It sleeps in `curl_multi_poll` on
+the WebSocket until a frame arrives, the next timer is due (the 5-second
+Ping, the 15-second read deadline, the welcome deadline, or a deferred
+circuit open), or the emulator wakes it with `curl_multi_wakeup` because it
+queued a frame or credit or stopped the line.  An idle link wakes about once
+every two seconds (Pings and Pongs), and a frame the guest sends goes out
+within tens of microseconds.  What arrives rings the machine's doorbell; the
+emulator takes it at its next preemption point, or at once when idle.
+
 `test/snusnu-qa.sh` (ctest `snusnu_qa`) builds the snusnu QA concentrator
 from a snusnu checkout (`SNUSNU_DIR`, default `../snusnu`), runs it on
 `127.0.0.1:18081` and runs the probe against it with the published QA
