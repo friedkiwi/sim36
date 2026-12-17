@@ -16,7 +16,7 @@
 # The probe is not an APPC partner the configuration names, so SSP then
 # ends the connection; the gate checks the link level only.
 #
-# SIM36_MLCA_VOLUME  an SSP R5 or R5.1 volume (5360) with base and extended
+# SIM36_MLCA_VOLUME  an SSP R3, R5 or R5.1 volume (5360) with base and extended
 #                    communications installed and, in #CNFGLIB, an APPC
 #                    subsystem member APPCSUBS on a nonswitched SDLC line
 #                    member (CNFIGICF; docs/snusnu-link.md says how);
