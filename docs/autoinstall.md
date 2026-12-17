@@ -29,7 +29,7 @@ answers.
 ```text
 sim36> autoinstall list
 id   | title                                                    | status  | programs
-r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 0 installed, 7 skipped
+r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 3 installed, 4 skipped
 ...
 51   | System/36 SSP 5.1 (5727-SS6 R5 M1, 5.25-inch, 5363/5364) | works   | 14 installed, 6 skipped
 ```
@@ -45,8 +45,8 @@ add `--force`: the installation stops where it fails and reports the step.
 
 | id | Release | Media (bitsavers) | Machine model | Install time |
 |---|---|---|---|---|
-| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | 1.2 min (SSP only) |
-| `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `advanced36` | 1.4 min (SSP only) |
+| `r1` | SSP R1 M0 (1983), 8-inch | `System/S36_R01.zip` | `advanced36` | 3.5 min |
+| `r2` | SSP R2 M0 (1984), 8-inch | `System/S36_R02.zip`, `System/DSKT/S36_1013.IMD` | `advanced36` | 3.2 min |
 | `r3` | SSP R3 M0 (1985), 8-inch | `System/S36_R03.zip`, `System/R03M00_Features/S36_MCODE_DISKT24.IMD` | `5360` | 1.3 min (SSP only) |
 | `r4` | SSP R4 M0 (1985), 8-inch | `System/S36_R04.zip` | `5362` | 1.2 min (SSP only) |
 | `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.2 min |
@@ -82,8 +82,8 @@ and `autoinstall` IPLs from the disk and signs on again.
 | `r5.1` | as `r5`, with the R5 M1 utilities, RPG, PC Support and communications and the R5 M0 COBOL, Query/36, DSPT and MSRJE | DisplayWrite/36 (only R5 M0 diskettes exist; on R5 M1 SSP stops with SYS-1305 "Procedure WPOPMRI not found"), and as `r5` |
 | `r4` | nothing yet | everything: with the right diskette in the drive SSP reports SYS-1494 "File STUPMRI is not on the inserted diskette"; under investigation. Communications also needs SSP volume 13, whose only capture is damaged |
 | `r3` | nothing yet | everything: SYS-1494 "File DFU is not on the inserted diskette" with the right diskette; under investigation |
-| `r2` | nothing yet | everything: CNFIGSSP refuses the Release 2 diskettes, its own SSP volume 9 included, with SYS-2038 "Incorrect diskette vol label for this system"; not yet explained |
-| `r1` | nothing yet | everything: SYS-2038 on the Release 1 utilities diskette, as on `r2`; there are no Release 1 COBOL or communications diskettes |
+| `r2` | RPG II | additional help text and DFU/WSU/SEU/SDA: their MRI data sets run on from one SSP diskette onto the next, and with the next one inserted SSP reports SYS-1486 "Incorrect diskette--diskette out of sequence"; extended SSP and tape (feature 6000) and communications (feature 6001): SYS-1493, then SYS-1494, with the feature diskette in the drive. In both cases SSP does not see the diskette change, as on `r3` and `r4`. COBOL, BASIC, FORTRAN, Assembler (no diskettes); SSP-ICF (no CNFIGSSP item) |
+| `r1` | additional help text, DFU/WSU/SEU/SDA (with the SEU format members), RPG II | extended SSP (feature 6000): SYS-1493 and SYS-1494 with the feature diskette in the drive, as on `r2`; COBOL, BASIC, FORTRAN, Assembler and communications (no Release 1 diskettes); the PC file support PRPQ (not installed through CNFIGSSP) |
 
 `autoinstall programs <release>` on your build is the authority.
 

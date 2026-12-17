@@ -881,3 +881,32 @@ TEST_CASE("step engine: only a declared damage symptom is gone past, and it is r
         CHECK(f.failed);
     }
 }
+
+TEST_CASE("step engine: a question in the rolling display is answered once, while it is the last line written")
+{
+    // Release 1 and 2 BLDLIBR ask "Do you wish to install the SEU format
+    // source members?" in the Input-Output display.  The answered line stays
+    // on the screen as later output rolls it up; it must not be answered
+    // again.
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    d.steps = {{StepKind::WaitScreen, "BLDLIBR", "", 60, ""}, {StepKind::WaitScreen, "RPG --Insert", "", 60, ""}};
+    d.successCheck.clear();
+    d.responders = {{"install the SEU format source members", "Enter", "Y", true}};
+    const std::string q = " Do you wish to install the SEU format source members? Enter 'Y' or 'N'.";
+    c.panels["q"] = {{" BLDLIBR procedure is running", q}, {{23, 3, 60}}, [](FakeConsole& f) {
+                         if (f.typed[{23, 3}] == "Y") f.show("rolled");
+                     }, 23, 3};
+    c.panels["rolled"] = {{" BLDLIBR procedure is running", q, " BLDLIBR procedure is running",
+                           "RPG --Insert diskette containing this program product."},
+                          {{23, 3, 60}},
+                          nullptr,
+                          23,
+                          3};
+    c.show("q");
+    const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+    INFO(f.step << ": " << f.reason << "\n" << f.screen);
+    CHECK_FALSE(f.failed);
+    CHECK(std::count(c.log.begin(), c.log.end(), "type Y") == 1);
+    CHECK(c.current == "rolled");
+}

@@ -255,6 +255,14 @@ namespace {
 
 // The first input field after `label` on the screen (on its row after it,
 // or on a later row), or nullptr.  The label is matched as whole words.
+// Whether the last non-blank row of the screen holds `text`.
+bool lastLineHolds(const ScreenSnapshot& snap, const std::string& text)
+{
+    for (auto row = snap.visible.rbegin(); row != snap.visible.rend(); ++row)
+        if (row->find_first_not_of(' ') != std::string::npos) return contains(*row, text);
+    return false;
+}
+
 const ScreenField* fieldAfter(const ScreenSnapshot& snap, const std::string& label)
 {
     const std::string wanted = upper(label);
@@ -482,6 +490,7 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
             const ScreenSnapshot settled = settledScreen();
             const std::string now = settled.visibleText();
             if (!contains(now, r.when)) return true;
+            if (r.onlyLatest && !lastLineHolds(settled, r.when)) continue;
             t_.progress("W1 shows " + r.when + (r.type.empty() ? "" : "; typing " + r.type) + "; pressing " + r.key);
             answeredScreen_ = now;
             if (!r.type.empty()) typeAtCursor(r.type);
