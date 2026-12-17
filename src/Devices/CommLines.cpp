@@ -167,18 +167,18 @@ CommLines::Outcome CommLines::request(int iob, uint8_t q, const std::string& sou
     const uint16_t eye = m_.readHalf(iob);
     if (eye == kEyeRequest) {
         trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: IS op +38={:02X} ({}) line +42={} type +7={:02X} station "
-                    "+12={:02X} task +44={:04X} buffer +13={:06X} length +16={} prefix +63={}",
+                    "+12={:02X} task +44={:04X} buffer +13={:06X} length +16={} prefix +63={} flags +5={:02X}",
                     iob, q, source, m_.readByte(iob + kOffOperation), opName(m_.readByte(iob + kOffOperation)),
                     m_.readByte(iob + kOffLine), m_.readByte(iob + kOffLineType), m_.readByte(iob + kOffStation),
                     m_.readHalf(iob + kOffTask), m_.readAddr24(iob + kOffBuffer), m_.readHalf(iob + kOffBufferLength),
-                    m_.readByte(iob + kOffPrefixLength));
+                    m_.readByte(iob + kOffPrefixLength), m_.readByte(iob + 5));
     } else if (eye == kEyeLineOpen) {
         trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: PL line open, line +9={} kind +7={:02X} params +10..16={:02X} "
-                    "{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} node +19={:04X} data +25={:06X} length +28={}",
+                    "{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} node +19={:04X} station +24={:02X} data +25={:06X} length +28={}",
                     iob, q, source, m_.readByte(iob + kOffLineOpenLine), m_.readByte(iob + kOffLineType),
                     m_.readByte(iob + 10), m_.readByte(iob + 11), m_.readByte(iob + 12), m_.readByte(iob + 13),
                     m_.readByte(iob + 14), m_.readByte(iob + 15), m_.readByte(iob + 16), m_.readHalf(iob + 19),
-                    m_.readAddr24(iob + 25), m_.readHalf(iob + 28));
+                    m_.readByte(iob + 24), m_.readAddr24(iob + 25), m_.readHalf(iob + 28));
     } else {
         trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: eyecatcher {:04X}", iob, q, source, eye);
     }
@@ -238,6 +238,12 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
             result = 0x10;
             why = "the native call of #CARW could not be posted";
         } else {
+            l->localXid = lineOpenXid(iob, resolve);
+            // RecorLd (c175ddc4) keeps PL+24 at lineCB+216 for an SDLC PL,
+            // and enable (PrcEnab c176514c) makes it the secondary station's
+            // address (stationCB+58), which every read completion carries at
+            // +12 (SnsXidr c17664e8, SnsSnrm c1761d58).
+            l->stationAddress = kind == 0x90 ? m_.readByte(iob + 24) : 0;
             l->carwLineOpen = iob;
             l->carwBlock = block;
             l->carwReturned = false;
@@ -372,6 +378,25 @@ bool CommLines::finishCarw(Line& l)
     return true;
 }
 
+// The station's own XID, from the PL's data block (+25 address, +28..29
+// length).  The SLL task's PL handler (c1721e30) points the line's XID
+// buffer (lineCB+0xE8) at the block when PL+7 is 90, and RecorLd (c175ddb8)
+// takes its length; enable's SnhActs (c17627ac) copies it into the activate-
+// station message, which keeps at most 222 bytes (stationCb+204), and the
+// IOP answers a primary's XID commands with it.  Change XID (op 0A,
+// UpdXidbf c175bd68) replaces it.  The block is read here, while the PL's
+// requester is the current task, rather than at enable.  Any other PL+7
+// leaves a null XID.
+std::vector<uint8_t> CommLines::lineOpenXid(int iob, const std::function<bool(int, int&)>& resolve)
+{
+    std::vector<uint8_t> xid;
+    if (m_.readByte(iob + kOffLineType) != 0x90) return xid;
+    const int field = m_.readAddr24(iob + 25);
+    const int length = std::min<int>(m_.readHalf(iob + 28), 222);
+    if (field != 0 && length > 0 && !guestBytes(iob, field, length, resolve, xid)) xid.clear();
+    return xid;
+}
+
 // NuS36dlcLineAllocateSDLC: the port is allocated.  A link connects now,
 // as a modem comes ready, and stays up until the line is detached; calls
 // (XID, contact) wait for the guest's enable.
@@ -398,15 +423,41 @@ std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(i
     }
     const int field = m_.readAddr24(iob + kOffBuffer);
     const int length = m_.readHalf(iob + kOffBufferLength);
-    int real = 0;
-    if (field != 0 && length > 0) {
-        if (!resolve(field, real)) {
-            trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} byte(s) not sent", iob, field, length);
-            return data;
-        }
-        for (int i = 0; i < length; i++) data.push_back(m_.readByte(real + i));
-    }
+    if (field != 0 && length > 0 && !guestBytes(iob, field, length, resolve, data))
+        trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} byte(s) not sent", iob, field, length);
     return data;
+}
+
+// The bytes a block's buffer field names, as NuCommSNAIoAction's
+// constructor finds them (c183d97c..c183d9fc).  With +5 bit 40 set the
+// field is a byte offset into the task work area behind the storage block
+// whose address an SVC 44 block carries at +56..58: the data is at
+// nutwbsss(block+24..26) + (field & 7FFFFF) - block+12 * 2048.  Otherwise
+// the field is real below 800000 and task-translated above.
+bool CommLines::guestBytes(int iob, int field, int length, const std::function<bool(int, int&)>& resolve,
+                           std::vector<uint8_t>& out)
+{
+    if ((m_.readByte(iob + 5) & 0x40) == 0) {
+        int real = 0;
+        if (!resolve(field, real)) return false;
+        for (int i = 0; i < length; i++) out.push_back(m_.readByte(real + i));
+        return true;
+    }
+    constexpr int kPage = machine::MachineState::kPageBytes;
+    const int block = m_.readAddr24(iob + 56);
+    const int offset = (field & 0x7FFFFF) - m_.readByte(block + 12) * kPage;
+    trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is relative (+5 bit 40) to storage block {:06X} at +56: work area "
+                "offset {:X} (c183d98c)",
+                iob, field, block, offset);
+    if (block == 0 || offset < 0 || !host_.workAreaPage) return false;
+    for (int at = offset; at < offset + length;) {
+        int real = 0;
+        if (!host_.workAreaPage(block, at / kPage, real)) return false;
+        const int n = std::min(kPage - at % kPage, offset + length - at);
+        for (int i = 0; i < n; i++) out.push_back(m_.readByte(real + at % kPage + i));
+        at += n;
+    }
+    return true;
 }
 
 void CommLines::retain(Line& l, int iob, uint8_t op, long long deadline, bool forever)
@@ -479,7 +530,9 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         // (SlRtsEnabGd) as soon as the line is up: the cable and modem are.
         if (!l->enabled) {
             l->owner = m_.readHalf(iob + kOffTask);
-            l->stationAddress = m_.readByte(iob + kOffStation);
+            // A primary's station is the one op 07 opens; a secondary's is
+            // the line open's (above).
+            if (primary) l->stationAddress = m_.readByte(iob + kOffStation);
             l->primary = primary;
             l->templateBytes = {m_.readByte(iob + 7),  m_.readByte(iob + 25), m_.readByte(iob + 26),
                                 m_.readByte(iob + 27), m_.readByte(iob + 28), m_.readByte(iob + 29)};
@@ -807,6 +860,7 @@ void CommLines::terminate(Line& l, bool detach)
     l.writeBlocked = false;
     l.station = Station::Inactive;
     l.inbound.clear();
+    l.receivedXid.clear();
     if (detach) {
         l.open = false;
         freePool(l);
@@ -899,12 +953,12 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
                 posted = true;
             }
             queueInbound(l, kXidBuffer, kXidNull, e.data);
-        } else {
-            // The IOP answers a primary's XID with the station's own
-            // (ActivateStationPendingSLSActivateStationRspGood: CpyRxid,
-            // SnsXidr, which reports 18 on a type-2 line).
+        } else if (l.station == Station::AwaitingContact) {
+            // The IOP answers a primary's XID commands with the station's
+            // own XID, without the guest.  The guest sees the primary's
+            // last XID only once contact completes (below).
             if (!e.response) l.backend->sendXid(l.localXid, true, e.pollFinal);
-            queueInbound(l, kXidBuffer, kXidFormat, e.data);
+            l.receivedXid = e.data;
         }
         break;
     case CommLinkEventKind::TestReceived:
@@ -929,9 +983,16 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
                 posted = true;
             }
         } else if (l.station == Station::AwaitingContact) {
-            // ActivateStationRspGood -> SnsSnrm (16); the IOP answers UA.
+            // The activate-station response comes after contact, carrying
+            // the primary's XID (ContactPendingContactRspGood c17c0e40,
+            // CopyContactRspData): ActivateStationPendingSLSActivate-
+            // StationRspGood (c174cce0) runs CpyRxid, SnsXidr (an XID read
+            // block, 18 on a type-2 line, c17664e0), then SnsSnrm (16).
+            // The IOP answers UA.
             l.backend->contact();
             l.station = Station::Contacted;
+            queueInbound(l, kXidBuffer, kXidFormat, l.receivedXid);
+            l.receivedXid.clear();
             queueInbound(l, kNoBuffer, kSnrmReceived, {});
         }
         break;
@@ -940,6 +1001,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
         else trace_.comm("line {}: PIU from the partner before contact; discarded", l.number);
         break;
     case CommLinkEventKind::Disconnected:
+        l.receivedXid.clear();
         if (l.station == Station::Contacted) {
             // SnsDisc (15) on a secondary, SnsRdiscr (14) on a primary.
             l.station = l.primary ? Station::Open : Station::AwaitingContact;

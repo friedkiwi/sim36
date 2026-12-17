@@ -149,6 +149,40 @@ station's SABME: the station is contacted and the partner is told the link
 is ready.  The partner sends nothing back.  Without an open circuit the SNRM
 gets 21 after the 24 seconds.
 
+### A secondary station over a link
+
+These rules are taken from the SLIC SDLC line code (`NuS36dlc*`). The
+decodes are in the research notes
+(`docs/s36/comms/sdlc-secondary-and-appc-buffers.md`).
+
+- **The station's XID comes from the line open.** It is the line-open data
+  block, at `PL+25..27` with its length at `PL+28..29`, when `PL+7` is 90
+  (`RecorLd`).
+  - It is taken when the line is opened, and capped at 222 bytes.
+  - Change XID (0A) replaces it for the next enable.
+  - The link answers the partner's XIDs with it. The guest is not
+    involved, as with the IOP.
+- **The station address is `PL+24`.** It is not the enable request's `+12`,
+  which SSP leaves 00. `RecorLd` files it on the line, `PrcEnab` gives it
+  to the station, and every read block the station returns carries it at
+  `+12`.
+  - SSP matches that byte against its configured station. With 00, no
+    station matches, and SSP ends the line task with MIC 2115.
+- **On contact the guest gets two reads.** First a read with status 18,
+  holding the partner's last XID (`SnsXidr`). Then a read with status 16,
+  SNRM received (`SnsSnrm`). SSP checks the XID against the remote system's
+  block ID and XID before it accepts the contact.
+  - Every System/36 sends block 03E. A remote System/36 must be configured
+    with that block ID.
+
+### Buffers in a storage block's work area
+
+A write whose request has `+5` bit 40 set does not name a guest address at
+`+13..15`. That field is a byte offset into the task work area of the
+storage block at `+56..58`, counted from the block's page `+12`
+(`NuCommSNAIoAction`'s constructor). SSP's APPC data manager sends this
+way.
+
 ## Which releases can use a line
 
 SVC 44 comes in two forms, chosen by the machine model:
@@ -292,3 +326,15 @@ emulator takes it at its next preemption point, or at once when idle.
 from a snusnu checkout (`SNUSNU_DIR`, default `../snusnu`), runs it on
 `127.0.0.1:18081` and runs the probe against it with the published QA
 fixture token.  It is skipped without Go or the checkout.
+
+`test/snusnu-s36-pair.sh` (ctest `snusnu_s36_pair`) runs two System/36
+guests from `SIM36_COMMS_VOLUME` against a QA concentrator on
+`127.0.0.1:18083`.
+- It reconfigures one guest as the primary with CNFIGICF.
+- It enables both guests, and starts the APPC session group from the
+  primary.
+- It checks that the following cross the concentrator:
+  - the SNASVCMG BIND and its response;
+  - CNOS;
+  - the user sessions.
+- It is skipped without Go, the checkout or the volume.

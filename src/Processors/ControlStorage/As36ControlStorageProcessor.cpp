@@ -86,6 +86,12 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
         int cf = 0;
         return postNativeSspCall(program, parameterBlock, "communications line open", cf, token);
     };
+    host.workAreaPage = [this](int block, int page, int& real) {
+        const std::vector<int>* pages = workSpaceResidentPages(block, "SVC 44", page, 1);
+        if (pages == nullptr) return false;
+        real = (*pages)[static_cast<std::size_t>(page)];
+        return real != 0;
+    };
     devices_.comm.setHost(std::move(host));
     devices_.setWorkSpaceFree([this](int block, int area, int length, const char* call) {
         freeWorkSpaceArea(block, area, length, call);

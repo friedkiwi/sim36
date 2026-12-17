@@ -2688,3 +2688,27 @@ TEST_CASE("SVC 2C areas named by a display unit block are freed when the output 
     CHECK(assign(512) == 0x800000);
     CHECK(assign(512) == 0x800400);
 }
+
+// NuXlateHeap::getHeap does not bound an assign by sb+16: it grows the
+// space through extendTwa (c18cb270), which needs the block's swap area.  A
+// block without one cannot grow, so the assign is Low, and sb+8 is left
+// alone: bit 0 means "whole space assigned" (c18cb064..c18cb0b0), not
+// failure.
+TEST_CASE("SVC 2C longer than a storage block without a swap area is Low and leaves sb+8 alone")
+{
+    BareCsp m;
+    constexpr int storageBlock = 0x6800;
+    m.state.writeHalf(storageBlock + StorageBlock::kOffEyecatcher, GuestLowStorage::kEyeSystemBlock);
+    m.state.writeByte(storageBlock + StorageBlock::kOffType, 0xFF);
+    m.state.writeHalf(storageBlock + StorageBlock::kOffSizePages, 1);
+    m.state.msp.pactXr1 = 0x00;
+    m.state.msp.xr1 = static_cast<uint16_t>(storageBlock);
+    m.state.msp.wr[6] = 4096;
+    SvcRequest r;
+    r.r = 0x2C;
+    REQUIRE(m.csp.svc(r));
+    CHECK(m.state.msp.psr() == 0x02);
+    CHECK(m.state.readByte(storageBlock + StorageBlock::kOffFlags) == 0x00);
+    CHECK(m.state.msp.xr1 == storageBlock);
+    CHECK(m.state.readHalf(storageBlock + StorageBlock::kOffSizePages) == 1);
+}
