@@ -1,0 +1,68 @@
+name: SonarQube
+
+# CI-based SonarQube Cloud analysis.  The C/C++ analyser reads the
+# compilation database of a real linux-preset build, so it sees g++ 10 and
+# -std=c++17 instead of the configuration automatic analysis guesses.
+# Settings: sonar-project.properties.  Automatic analysis must stay off for
+# the project, or this scan fails.
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'changelog.d/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Read only: the ci workflow saves the cache this restores.
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,read"
+
+jobs:
+  analyze:
+    name: Build and analyze
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0  # blame and new-code detection need the full history
+      - name: Install g++ 10 and ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-10 ninja-build
+      - name: Restore the vcpkg binary cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-gcc10-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-gcc10-x64-linux-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      # Configuring writes build/linux/compile_commands.json; the build makes
+      # sure every file it names compiles in this environment.
+      - name: Configure
+        run: cmake --preset linux
+        env:
+          CXX: g++-10
+          CC: gcc-10
+      - name: Build
+        run: cmake --build --preset linux
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
