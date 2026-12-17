@@ -470,6 +470,11 @@ public:
         running = true;
         show("signon");
     }
+    void powerOff() override
+    {
+        log.push_back("power off");
+        running = false;
+    }
     MachineCondition condition() override
     {
         MachineCondition c;
@@ -653,4 +658,226 @@ TEST_CASE("step engine: a generation that ends waiting at its last panel instead
     CHECK_FALSE(f.failed);
     CHECK(c2.current == "status");
     CHECK(c2.clock - before >= InstallEngine::kQuietSeconds);
+}
+
+TEST_CASE("licensed-program volume keys, requests and pending messages")
+{
+    CHECK(sameVolumeKey("5727-UT6, 1", "5727-UT6, 01"));
+    CHECK(sameVolumeKey("5727-wp7/feat-6067, 2", "5727-WP7/FEAT-6067,2"));
+    CHECK_FALSE(sameVolumeKey("5727-UT6, 1", "5727-UT6, 2"));
+    CHECK_FALSE(sameVolumeKey("5727-UT6, 1", "1"));
+    CHECK(nextVolumeKey("5727-SS6, 2") == "5727-SS6, 3");
+    CHECK(nextVolumeKey("07") == "08");
+    CHECK(nextVolumeKey("DSKT12").empty());
+    const std::string screen = "HELPMRI --Insert the diskette containing this file.\n"
+                               "Diskette label and volume number are ............. 5727-SS6, 2\n"
+                               "ENGMRI --Insert the diskette containing this file.\n"
+                               "Diskette label and volume number are ............. 5727-WP7/FEAT-6067, 1\n"
+                               "SYS-2176  Options ( 12  )\n"
+                               "SYS-3725  Options (0    )\n"
+                               "Pause--when ready, enter 0 to continue\n";
+    CHECK(InstallEngine::requestedProgramVolume(screen) == "5727-WP7/FEAT-6067, 1");
+    CHECK(InstallEngine::pendingMessage(screen) == "SYS-3725");
+    CHECK(InstallEngine::pendingMessage("SYS-3725 Pause").empty());
+    CHECK(InstallEngine::requestedVolumes(screen).empty());
+}
+
+namespace {
+
+// After the base installation: CNFIGSSP's programming support panels, then
+// the apply asking for diskettes.
+void scriptPrograms(FakeConsole& c, ReleaseDefinition& d)
+{
+    d.volumes.push_back({"5727-UT6, 1", "F.zip", "u1.IMD", ""});
+    d.volumes.push_back({"5727-UT6, 2", "F.zip", "u2.IMD", ""});
+    d.expectedMessages.insert(d.expectedMessages.end(), {"SYS-3725", "SYS-1485", "SYS-2176", "SYS-5677"});
+    d.responders.push_back({"SYS-2176  Options", "Enter", "1"});
+    d.programs = {{"Utilities", {"Source entry utility"}, {"SEU has been installed"}, ""},
+                  {"FORTRAN", {}, {}, "no diskette"}};
+    d.steps = {{StepKind::WaitScreen, "19.0", "", 60, ""},
+               {StepKind::SelectPrograms, "MEMBER MENU", "", 0, ""},
+               {StepKind::WaitScreen, "Do you want a printout", "", 600, ""}};
+    d.successCheck.clear();
+    d.shutdown = {{StepKind::TypeAtCursor, "STOP SYSTEM", "", 0, ""},
+                  {StepKind::Send, "Enter", "", 0, ""},
+                  {StepKind::WaitScreen, "SYS-5677", "", 60, ""},
+                  {StepKind::PowerOff, "", "", 0, ""}};
+    // The indicator columns are bypass fields; the '+' goes in the last one.
+    c.panels["19.0"] = {{"19.0  PROGRAMMING SUPPORT", "  3. Source entry utility (SEU) . . .", "  6. FORTRAN . . . ."},
+                        {{2, 50, 1, true}, {2, 60, 1, false}, {3, 50, 1, true}, {3, 60, 1, false}},
+                        [](FakeConsole& f) {
+                            if (f.typed[{2, 60}] == "+" && f.typed.count({3, 60}) == 0) f.show("menu");
+                        }};
+    c.panels["menu"] = {{"CONFIGURATION MEMBER MENU"}, {}, nullptr};
+    // The apply: volume 1 by label, its end of volume, a not-ready, done.
+    const std::vector<std::string> ask = {"DFU --Insert the diskette containing this file.",
+                                          "Diskette label and volume number are ..... 5727-UT6, 1"};
+    c.panels["ask1"] = {{ask[0], ask[1], "SYS-3725  Options (0    )"}, {{20, 3, 60}}, [](FakeConsole& f) {
+                            if (f.inserted == "/m/u1.img" && f.typed[{20, 3}] == "0") f.show("eov");
+                        }, 20, 3};
+    c.panels["eov"] = {{ask[0], ask[1], "SEU has been installed", "SYS-1485  Options (0123 )"}, {{20, 3, 60}},
+                       [](FakeConsole& f) {
+                           if (f.inserted == "/m/u2.img" && f.typed[{20, 3}] == "0") f.show("notready");
+                       }, 20, 3};
+    c.panels["notready"] = {{ask[0], ask[1], "SYS-2176  Options ( 12  )"}, {{20, 3, 60}}, [](FakeConsole& f) {
+                                if (f.typed[{20, 3}] == "1") f.show("printout");
+                            }, 20, 3};
+    // (The shutdown types STOP SYSTEM on the panel the last step waited for.)
+    c.panels["printout"] = {{"Do you want a printout of this configuration?"}, {{20, 3, 60}},
+                            [](FakeConsole& f) {
+                                if (f.typed[{20, 3}] == "STOP SYSTEM") f.show("stopped");
+                            }, 20, 3};
+    c.panels["stopped"] = {{"SYS-5677 STOP SYSTEM command has completed."}, {}, nullptr};
+    c.panels.at("menu").enter = nullptr;
+    c.show("19.0");
+}
+
+}  // namespace
+
+TEST_CASE("step engine: licensed programs are marked, their diskettes inserted, and the machine powered off")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    scriptPrograms(c, d);
+    // Leaving the member menu starts the apply.
+    c.panels["menu"].rows.push_back("x");
+    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
+    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
+    const std::map<std::string, std::string> volumes = {
+        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
+    InstallEngine engine(d, c, volumes);
+    const InstallFailure f = engine.run();
+    INFO(f.step << ": " << f.reason << "\n" << f.screen);
+    CHECK_FALSE(f.failed);
+    const std::vector<std::string> want = {"type +",          "key Enter", "key Enter", "insert /m/u1.img",
+                                           "type 0",          "key Enter", "insert /m/u2.img", "type 0",
+                                           "key Enter",       "type 1",    "key Enter", "type STOP SYSTEM",
+                                           "key Enter",       "power off"};
+    CHECK(c.log == want);
+    CHECK(engine.installedPrograms() == std::vector<std::string>{"Utilities"});
+}
+
+TEST_CASE("step engine: a licensed program SSP never reports installed fails the installation")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    scriptPrograms(c, d);
+    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
+    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
+    c.panels["eov"].rows[2] = "";
+    const std::map<std::string, std::string> volumes = {
+        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
+    const InstallFailure f = InstallEngine(d, c, volumes).run();
+    REQUIRE(f.failed);
+    CHECK(f.reason == "Utilities: SSP never reported 'SEU has been installed'");
+}
+
+TEST_CASE("step engine: SSP trying the wrong diskette first (SYS-1493) gets the requested one and option 0")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    scriptPrograms(c, d);
+    d.expectedMessages.push_back("SYS-1493");
+    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
+    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
+    c.panels["ask1"].rows[2] = "SYS-1493  Options (0123 )";
+    const std::map<std::string, std::string> volumes = {
+        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
+    const InstallFailure f = InstallEngine(d, c, volumes).run();
+    INFO(f.step << ": " << f.reason);
+    CHECK_FALSE(f.failed);
+    REQUIRE(c.log.size() > 4);
+    CHECK(c.log[3] == "insert /m/u1.img");
+    CHECK(c.log[4] == "type 0");
+}
+
+TEST_CASE("step engine: a diskette SSP keeps refusing stops the installation")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    scriptPrograms(c, d);
+    d.expectedMessages.push_back("SYS-1494");
+    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
+    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
+    // Every answer brings the same refusal back, on a fresh screen.
+    c.panels["ask1"].rows[2] = "SYS-1494  Options ( 123 )";
+    c.panels["ask1"].enter = [](FakeConsole& f) {
+        f.panels["ask1"].rows.push_back("again");
+        f.show("ask1");
+    };
+    const std::map<std::string, std::string> volumes = {
+        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
+    const InstallFailure f = InstallEngine(d, c, volumes).run();
+    REQUIRE(f.failed);
+    CHECK(f.reason == "SSP still refuses volume 5727-UT6, 1 after 4 answers (SYS-1494)");
+}
+
+TEST_CASE("step engine: a release's licensed program CNFIGSSP never offers stops the installation")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    scriptPrograms(c, d);
+    d.programs.push_back({"Query", {"Query/36 ."}, {}, ""});
+    const std::map<std::string, std::string> volumes = {{"01", "/m/01.img"}};
+    const InstallFailure f = InstallEngine(d, c, volumes).run();
+    REQUIRE(f.failed);
+    CHECK(f.reason == "CNFIGSSP never offered Query");
+}
+
+TEST_CASE("step engine: SSP sitting on an answered diskette request stops the installation")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    scriptPrograms(c, d);
+    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
+    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
+    c.panels["ask1"].enter = nullptr;   // the answer changes nothing
+    const std::map<std::string, std::string> volumes = {
+        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
+    const InstallFailure f = InstallEngine(d, c, volumes).run();
+    REQUIRE(f.failed);
+    CHECK(f.reason == "SSP did not go on after SYS-3725 was answered for volume 5727-UT6, 1 (300 s)");
+}
+
+TEST_CASE("step engine: only a declared damage symptom is gone past, and it is reported")
+{
+    auto build = [](FakeConsole& c, ReleaseDefinition& d) {
+        d = engineRelease();
+        scriptPrograms(c, d);
+        d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
+        c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
+        c.panels["ask1"].rows.push_back("SYS-5542 #CPML--MIC number 5676 not found in MSG1");
+    };
+    const std::map<std::string, std::string> volumes = {
+        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
+    {
+        FakeConsole c;
+        ReleaseDefinition d;
+        build(c, d);
+        const InstallFailure f = InstallEngine(d, c, volumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "SSP reported SYS-5542, which this installation does not expect");
+    }
+    {
+        FakeConsole c;
+        ReleaseDefinition d;
+        build(c, d);
+        d.knownDamage = {{"01", "SYS-5542", "MIC number 5676 not found", "its text is lost"}};
+        InstallEngine engine(d, c, volumes);
+        const InstallFailure f = engine.run();
+        INFO(f.reason);
+        CHECK_FALSE(f.failed);
+        REQUIRE(engine.workarounds().size() == 1);
+        CHECK(engine.workarounds()[0] ==
+              "SYS-5542 (MIC number 5676 not found) went past: volume 01 is damaged; its text is lost");
+    }
+    {
+        // The same message with another text is still an error.
+        FakeConsole c;
+        ReleaseDefinition d;
+        build(c, d);
+        d.knownDamage = {{"01", "SYS-5542", "MIC number 1234 not found", "its text is lost"}};
+        const InstallFailure f = InstallEngine(d, c, volumes).run();
+        CHECK(f.failed);
+    }
 }

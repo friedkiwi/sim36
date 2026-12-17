@@ -13,6 +13,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sim36::install {
@@ -55,6 +56,11 @@ enum class StepKind {
     InsertVolume,    // insert the volume whose key is `text`
     EjectDiskette,   // remove the diskette
     IplFromDisk,     // reset the machine and IPL from the fixed disk
+    // On each CNFIGSSP programming-support panel, type '+' after every item
+    // of every licensed program the definition installs, then press Enter;
+    // done when W1 shows `text` (the configuration member menu).
+    SelectPrograms,
+    PowerOff,        // stop the machine, as the operator powers it off after STOP SYSTEM
 };
 
 struct Step {
@@ -68,8 +74,36 @@ struct Step {
 // A key the engine presses whenever W1 shows `when`, whatever step is
 // running (e.g. Enter on a date warning).
 struct Responder {
+    Responder(std::string w, std::string k, std::string t = "") : when(std::move(w)), key(std::move(k)), type(std::move(t)) {}
     std::string when;
     std::string key;
+    std::string type;   // typed into the field under the cursor first ("1" = retry); empty for none
+};
+
+// A licensed program, optional part of SSP or SSP feature that the
+// installation adds after the base SSP, through CNFIGSSP.
+// Known damage on a diskette the release cannot do without, and the one
+// symptom it causes.  When no other bitsavers copy of the volume exists, the
+// installation goes past exactly that symptom (message and text both on W1)
+// and says so in its summary; any other message still stops it.
+struct KnownDamage {
+    std::string volume;    // VolumeSource::key of the damaged diskette
+    std::string message;   // the SYS-nnnn it causes
+    std::string text;      // text on W1 that identifies the symptom
+    std::string consequence;
+};
+
+struct LicensedProgram {
+    std::string name;                 // "Utilities: DFU, WSU, SEU, SDA (5727-UT6)"
+    // The CNFIGSSP item texts to mark with '+' ("Source entry utility").
+    std::vector<std::string> items;
+    // What SSP reports when it has installed the program ("SEU has been
+    // installed"); the installation fails if one never shows.
+    std::vector<std::string> installedMessages;
+    // Empty: installed.  Else why it is not (missing or damaged media, a
+    // feature diskette no bitsavers set holds, a dependency), shown to the
+    // operator by `autoinstall list` and at the end of the installation.
+    std::string skipped;
 };
 
 struct StationRequirement {
@@ -100,9 +134,18 @@ struct ReleaseDefinition {
     std::vector<std::string> expectedMessages;
     std::vector<Responder> responders;
     std::vector<Step> steps;
+    // The licensed programs the steps install (and those they skip).
+    std::vector<LicensedProgram> programs;
     // Run after the steps; the release works when these pass.
     std::vector<Step> successCheck;
     std::string successDescription;   // "MAIN menu; STATUS USERS answers SYS-5590"
+    // Run after the success check: stop SSP and power the machine off, so
+    // the disk is left consistent and ready for an IPL.
+    // `autoinstall --check` only, after the success check: each installed
+    // licensed program is started (SEU edits a member, RPG compiles, ...).
+    std::vector<Step> programChecks;
+    std::vector<KnownDamage> knownDamage;
+    std::vector<Step> shutdown;
 
     const VolumeSource* volume(const std::string& key) const;
     const MediaFile* file(const std::string& name) const;
@@ -116,8 +159,12 @@ const char* statusName(ReleaseStatus s);
 const std::vector<std::string>& definitionModels();
 
 // Whether two volume keys name the same volume: numbers compare as numbers
-// ("2" and "02"), labels exactly (case-insensitively).
+// ("2" and "02"), labels exactly (case-insensitively), and a licensed
+// program volume ("5727-UT6, 1") by its label and number ("5727-UT6, 01").
 bool sameVolumeKey(const std::string& a, const std::string& b);
+// The volume after `key` in the same set ("5727-SS6, 2" -> "5727-SS6, 3",
+// "07" -> "08"); empty when the key has no number.
+std::string nextVolumeKey(const std::string& key);
 
 // Problems with a definition: a step or the IPL naming a volume with no
 // source, a volume naming an unknown file, a bad hash, an unknown model, an

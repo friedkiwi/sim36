@@ -23,6 +23,9 @@ namespace sim36::install {
 
 struct ScreenField {
     int row = 0, col = 0, length = 0;
+    // Keyboard entry bypassed (FFW x'20'): an input field the operator
+    // cannot type into, such as CNFIGSSP's '*' and '&' indicator columns.
+    bool bypass = false;
 };
 
 struct ScreenSnapshot {
@@ -55,7 +58,11 @@ public:
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;
     // Stop and release the machine and IPL it again from the fixed disk.
+    // From then on the diskette drive is writable: SSP writes to the
+    // licensed-program diskettes it reads.
     virtual void iplFromDisk() = 0;
+    // Stop the machine: the operator powers it off after STOP SYSTEM.
+    virtual void powerOff() = 0;
     virtual MachineCondition condition() = 0;
     // Monotonic seconds, and a pause; the fake console advances its clock.
     virtual double now() = 0;
@@ -78,11 +85,18 @@ public:
     InstallEngine(const ReleaseDefinition& definition, InstallTarget& target,
                   std::map<std::string, std::string> volumes);
 
-    // Runs the steps and the success check.  The machine must already be
-    // IPLing from the definition's IPL volume.
+    // Runs the steps, the success check and the shutdown.  The machine must
+    // already be IPLing from the definition's IPL volume.
     InstallFailure run();
+    // The licensed programs whose installed messages W1 showed.
+    std::vector<std::string> installedPrograms() const;
     // Report every key, typed field and volume answer as a progress line.
     void setVerbose(bool on) { verbose_ = on; }
+    // Also run the definition's licensed-program checks (SEU, RPG, ...)
+    // before the shutdown: `autoinstall --check`, which CI uses.
+    // The declared damage the installation went past, one line each.
+    const std::vector<std::string>& workarounds() const { return workarounds_; }
+    void setCheckPrograms(bool on) { checkPrograms_ = on; }
 
     // How long a screen must stay unchanged before a step acts on it.
     static constexpr int kSettleMilliseconds = 1500;
@@ -101,6 +115,12 @@ public:
     // and their volume ID is shared), a microcode volume by its label
     // ("Insert diskette: 1 of 1  Label - DIAG24").
     static std::vector<std::string> requestedVolumes(const std::string& text);
+    // The SYS-nnnn message whose options W1 waits on ("SYS-3725  Options
+    // (0    )"): the last such line; empty when none.
+    static std::string pendingMessage(const std::string& text);
+    // The licensed-program volume the last "Diskette label and volume
+    // number are ..... 5727-UT6, 1" line asks for; empty when none.
+    static std::string requestedProgramVolume(const std::string& text);
 
 private:
     struct Abort {
@@ -113,6 +133,9 @@ private:
     void send(const std::string& key);
     void answer(const std::string& label, const std::string& value);
     void insert(const std::string& key);
+    void typeAtCursor(const std::string& text);
+    void selectPrograms(const Step& s);
+    void noteInstalled(const std::string& text);
     ScreenSnapshot settledScreen();
     std::string expand(const std::string& value) const;
     std::string describe(const Step& s) const;
@@ -125,6 +148,17 @@ private:
     int checkBaseline_ = 0;
     std::string currentStep_;
     bool verbose_ = false;
+    std::string endOfVolumeAnswered_;
+    // The licensed-program volume last asked for, and how often it was
+    // answered in a row: SSP refusing the diskette must not loop forever.
+    bool checkPrograms_ = false;
+    std::vector<std::string> workarounds_;
+    std::string lastRequest_;
+    int requestAnswers_ = 0;
+    static constexpr int kMaxVolumeAnswers = 4;
+    double answeredAt_ = 0;
+    static constexpr int kStalledSeconds = 300;   // the volume whose SYS-1485 was answered
+    std::vector<std::string> seenInstalled_;   // installed messages W1 has shown
 };
 
 }  // namespace sim36::install

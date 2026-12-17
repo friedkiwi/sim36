@@ -120,7 +120,7 @@ public:
             snap.visible.push_back(visible);
             snap.all.push_back(all);
         }
-        for (const host::ConsoleField& f : fields) snap.inputFields.push_back({f.row, f.col, f.length});
+        for (const host::ConsoleField& f : fields) snap.inputFields.push_back({f.row, f.col, f.length, f.bypass()});
         snap.cursorRow = row;
         snap.cursorCol = col;
         return snap;
@@ -158,8 +158,22 @@ public:
         if (s_.monitor_ && s_.monitor_->executionActive()) s_.executeTokens({"stop"});
         s_.executeTokens({"reset", "--yes"});
         s_.executeTokens({"set", "machine", "ipl-source", "disk"});
+        // SSP writes label record 3 of every diskette a licensed-program
+        // install reads, so from this IPL on the drive is writable.  The
+        // flat images are the cache's own conversions, rewritten from the
+        // downloads by every installation.
+        s_.executeTokens({"set", "diskette0", "writable"});
         if (!s_.definition_.diskettePath.empty()) s_.executeTokens({"detach", "diskette0"});
         s_.executeTokens({"ipl"});
+    }
+
+    void powerOff() override
+    {
+        // Power off: the machine stops, the drive is emptied and the
+        // constructed machine is released, so the next `ipl` is a cold one.
+        if (s_.monitor_ && s_.monitor_->executionActive()) s_.executeTokens({"stop"});
+        if (s_.machine_) s_.executeTokens({"diskette", "eject"});
+        s_.executeTokens({"reset", "--yes"});
     }
 
     install::MachineCondition condition() override
@@ -249,15 +263,16 @@ void SimulatorSession::setAutoinstall(const Args& a)
 
 void SimulatorSession::autoinstall(const Args& a)
 {
-    const char* usage = "autoinstall list | autoinstall media <release> | autoinstall <release> [--yes] [--force] [--offline] "
-                        "[--download-only] [--verbose]";
+    const char* usage = "autoinstall list | autoinstall media <release> | autoinstall programs <release> | "
+                        "autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]";
     Args words;
-    bool yes = false, force = false, offline = false, verbose = false, downloadOnly = false;
+    bool yes = false, force = false, offline = false, verbose = false, downloadOnly = false, check = false;
     for (std::size_t i = 1; i < a.size(); ++i) {
         if (eq(a[i], "--yes")) yes = true;
         else if (eq(a[i], "--force")) force = true;
         else if (eq(a[i], "--offline")) offline = true;
         else if (eq(a[i], "--verbose")) verbose = true;
+        else if (eq(a[i], "--check")) check = true;
         else if (eq(a[i], "--download-only")) downloadOnly = true;
         else if (a[i].rfind("--", 0) == 0) throw MonitorError("unknown option '" + a[i] + "'; " + usage);
         else words.push_back(a[i]);
@@ -271,6 +286,18 @@ void SimulatorSession::autoinstall(const Args& a)
         fmt::print("cache folder: {}\n", (fs::u8path(autoinstallCacheFolder()) / "downloads").u8string());
         return;
     }
+    if (words.size() == 2 && eq(words[0], "programs")) {
+        // The licensed programs the release installs after SSP, and the
+        // ones it cannot, with the reason.
+        const install::ReleaseDefinition* d = install::findRelease(words[1]);
+        if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
+        if (d->programs.empty()) fmt::print("{} installs the base SSP only\n", d->id);
+        for (const install::LicensedProgram& p : d->programs)
+            if (p.skipped.empty()) fmt::print("installs  {}\n", p.name);
+        for (const install::LicensedProgram& p : d->programs)
+            if (!p.skipped.empty()) fmt::print("skips     {}: {}\n", p.name, p.skipped);
+        return;
+    }
     if (words.size() != 1) throw MonitorError(usage);
 
     if (eq(words[0], "list")) {
@@ -279,10 +306,16 @@ void SimulatorSession::autoinstall(const Args& a)
             idWidth = std::max(idWidth, d.id.size());
             titleWidth = std::max(titleWidth, d.title.size());
         }
-        fmt::print("{:<{}} | {:<{}} | {}\n", "id", idWidth, "title", titleWidth, "status");
-        for (const install::ReleaseDefinition& d : install::releases())
-            fmt::print("{:<{}} | {:<{}} | {}\n", d.id, idWidth, d.title, titleWidth,
-                       d.status == install::ReleaseStatus::Works ? std::string("works") : "blocked: " + d.blockedBy);
+        fmt::print("{:<{}} | {:<{}} | {:<7} | {}\n", "id", idWidth, "title", titleWidth, "status", "programs");
+        for (const install::ReleaseDefinition& d : install::releases()) {
+            std::size_t skipped = 0;
+            for (const install::LicensedProgram& p : d.programs) skipped += p.skipped.empty() ? 0 : 1;
+            fmt::print("{:<{}} | {:<{}} | {:<7} | {} installed, {} skipped\n", d.id, idWidth, d.title, titleWidth,
+                       d.status == install::ReleaseStatus::Works ? std::string("works") : "blocked: " + d.blockedBy,
+                       d.programs.size() - skipped, skipped);
+        }
+        fmt::print("programs: the licensed programs installed after SSP; 'autoinstall programs <release>' names "
+                   "them, and why each skipped one is skipped\n");
         fmt::print("media cache: {}\n", autoinstallCacheFolder());
         return;
     }
@@ -424,6 +457,7 @@ void SimulatorSession::autoinstall(const Args& a)
     const auto started = std::chrono::steady_clock::now();
     install::InstallEngine engine(*d, target, volumes);
     engine.setVerbose(verbose);
+    engine.setCheckPrograms(check);
     const install::InstallFailure failure = engine.run();
     const auto minutes =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count() / 60.0;
@@ -440,7 +474,21 @@ void SimulatorSession::autoinstall(const Args& a)
     }
     target.progress(fmt::format("{} installed on {} in {:.1f} minutes: {}", d->title, disk, minutes,
                                 d->successDescription));
-    target.progress("the machine is running and W1 is signed on; 'save config <file>' keeps this setup");
+    if (d->shutdown.empty()) {
+        target.progress("the machine is running and W1 is signed on; 'save config <file>' keeps this setup");
+        return;
+    }
+    for (const install::VolumeSource& v : d->volumes)
+        if (!v.allowBadReason.empty()) target.progress("workaround: volume " + v.key + " used with damaged sectors: " + v.allowBadReason);
+    for (const std::string& w : engine.workarounds()) target.progress("workaround: " + w);
+    const std::vector<std::string> installed = engine.installedPrograms();
+    for (const std::string& name : installed) target.progress("installed: " + name);
+    for (const install::LicensedProgram& p : d->programs)
+        if (!p.skipped.empty()) target.progress("skipped: " + p.name + " (" + p.skipped + ")");
+    target.progress(fmt::format("done: {} licensed programs installed, the system was stopped with STOP SYSTEM and "
+                                "powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps "
+                                "this setup",
+                                installed.size()));
 }
 
 }  // namespace sim36::monitor
