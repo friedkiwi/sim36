@@ -449,13 +449,16 @@ std::vector<uint8_t> ConsoleDisplay::screenImage(bool keyboardUnlocked) const
         else
             s.push_back(b);
     };
-    sba(0);
+    // The format table first, each field addressed by its own SBA and
+    // carrying no data, as the guest builds its panels.  A stream that runs
+    // the screen's text straight through each SF depends on how a station
+    // advances the write address over data that follows a field, and a 3477
+    // (em34xx's firmware) does not advance it the way the decoder here does:
+    // every later field landed packed after the one before it.
     for (int p = 0; p < span; p++) {
         const ConsoleField* f = byAttr[static_cast<std::size_t>(p)];
-        if (f == nullptr) {
-            cell(p, screen_[static_cast<std::size_t>(p)]);
-            continue;
-        }
+        if (f == nullptr) continue;
+        sba(p);
         s.push_back(ds5250::kStartOfField);
         if (f->ffw >= 0) {
             int ffw = (f->ffw & ~0x0800) | (f->mdt ? 0x0800 : 0);
@@ -469,6 +472,21 @@ std::vector<uint8_t> ConsoleDisplay::screenImage(bool keyboardUnlocked) const
         s.push_back(f->attribute);
         s.push_back(static_cast<uint8_t>(f->length >> 8));
         s.push_back(static_cast<uint8_t>(f->length & 0xFF));
+    }
+    // Then the content: every run of non-null cells, each behind its own SBA.
+    // Clear Unit already left every other cell null, and a field's attribute
+    // cell belongs to its SF.
+    for (int p = 0; p < span;) {
+        const bool skip = byAttr[static_cast<std::size_t>(p)] != nullptr || screen_[static_cast<std::size_t>(p)] == 0x00;
+        if (skip) {
+            p++;
+            continue;
+        }
+        sba(p);
+        while (p < span && byAttr[static_cast<std::size_t>(p)] == nullptr && screen_[static_cast<std::size_t>(p)] != 0x00) {
+            cell(p, screen_[static_cast<std::size_t>(p)]);
+            p++;
+        }
     }
     // Replay what was built and patch every cell it does not reproduce: an
     // attribute cell overwritten after its SF, or an ending attribute that
