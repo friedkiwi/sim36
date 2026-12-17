@@ -532,6 +532,29 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
+    if (writing && medium_->readOnly()) {
+        // WRITE PROTECTED.  Nothing is written and the request completes 45;
+        // the driver leaves the IOB's completion fields as for a write that
+        // worked, because NuRdDskt::EatTheAction goes from the write error
+        // routine (ffffffffc1715d88) to the same completion code
+        // (ffffffffc1716358) as a successful write (ffffffffc1715da8), and
+        // that code posts the address after the request (r28+0x180, formed
+        // before the write) with the residual FF set at ffffffffc1715a90.
+        // A record 3 write keeps its stamp unsaved (r28+0x148 stays 2: the
+        // 2 -> 3 step at ffffffffc1715d94 is on the success path only).
+        // The drive senses the tab before it searches for a sector, so this
+        // comes before the formatted check; which of the two a protected
+        // unformatted diskette reports is not decoded.
+        traceWriteProtected(usesHostBuffer() ? "SVC 45 write" : "write");
+        if (sequential) {
+            m_.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, static_cast<uint16_t>(ss + records));
+            m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, 0xFF);
+        } else {
+            writeBackChrnx(iob, c, h, r, m_.readByte(iob + DisketteIoBlock::kOffRecordLength), records);
+        }
+        post(iob, DisketteIoBlock::kWriteProtected);
+        return true;
+    }
     if (!medium_->formatted()) {
         trace_.diskIo("  C/H/R {}/{}/{}: NO RECORD FOUND - the diskette is not formatted, so no sector has an ID to "
                       "match. Completion 41; SSP's INIT ...,FORMAT formats it",
@@ -595,7 +618,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
 
     int length = records * declared;
     // The SVC 45 leg may name one of the assist's own buffers instead.
-    const bool hostBuffer = host_ != nullptr && host_->data != nullptr;
+    const bool hostBuffer = usesHostBuffer();
     if (hostBuffer && length > host_->capacity) {
         trace_.diskIo("  {} record(s) of {} B do not fit the assist's {}-byte buffer", records, declared,
                       host_->capacity);
@@ -608,14 +631,6 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         return false;
     }
     const int addr = extents.empty() ? 0 : extents.front().first;
-
-    if (writing && medium_->readOnly()) {
-        trace_.diskIo("  REFUSED - {} is read-only. Set `diskette_readonly = no`, or insert a writable copy of "
-                      "the image",
-                      medium_->path());
-        post(iob, DisketteIoBlock::kPermanentError);
-        return false;
-    }
 
     std::vector<uint8_t> buffer(static_cast<std::size_t>(length));
     if (writing && hostBuffer) std::memcpy(buffer.data(), host_->data, static_cast<std::size_t>(length));
@@ -824,6 +839,19 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
     return true;
 }
 
+// A write that reaches a write-protected diskette: SIM/36's read-only
+// attach is the write-protect tab.  The guest is answered 45 and decides;
+// SSP shows its own message: SSP 7.5 reports an output file to such a
+// diskette with SYS-1468, "Cannot output to a write protected diskette".
+void VirtualDiskette::traceWriteProtected(const char* what)
+{
+    protectedWrites_++;
+    trace_.diskIo("  WRITE PROTECTED - {} is attached read-only, which the drive presents as a write-protected "
+                  "diskette: {} refused by the drive, nothing written, completion 45 (the IOP's 02/88, NuRdERP "
+                  "ffffffffc1716914). `attach diskette0 <image> rw` makes it writable",
+                  medium_->path(), what);
+}
+
 // Command D6, write data with a control (deleted-data) address mark.  The
 // Advanced/36's driver gives it one meaning, the one SSP uses it for:
 // deleting the unused data-set labels on the label cylinder.  With iob+07
@@ -886,15 +914,21 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
+    if (medium_->readOnly()) {
+        // The record loop runs on regardless: NuRdERP::writecn posts 45 for
+        // each record (ffffffffc1716b30..b4c) and nothing ends the loop
+        // early (ffffffffc1715ce4..d2c), so the request completes 45 with
+        // the completion address and residual the driver formed before the
+        // loop, and nothing written.
+        traceWriteProtected("write control records");
+        writeBackChrnx(iob, 0, h, r, n, count, x - count);
+        post(iob, DisketteIoBlock::kWriteProtected);
+        return true;
+    }
     if (!medium_->formatted()) {
         trace_.diskIo("  NO RECORD FOUND - the diskette is not formatted. Completion 41");
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
-    }
-    if (medium_->readOnly()) {
-        trace_.diskIo("  REFUSED - {} is read-only", medium_->path());
-        post(iob, DisketteIoBlock::kPermanentError);
-        return false;
     }
     std::vector<uint8_t> record(static_cast<std::size_t>(declared));
     if (!m_.readDeviceBuffer(bufferField, record.data(), declared)) {
@@ -961,11 +995,6 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
         return true;
     }
     if (pastLastIndex(iob, c, h, r, n, x + 1)) return true;
-    if (medium_->readOnly()) {
-        trace_.diskIo("  REFUSED - {} is read-only", medium_->path());
-        post(iob, DisketteIoBlock::kPermanentError);
-        return false;
-    }
 
     auto done = [&]() {
         writeBackChrnx(iob, c, h, r, n, x + 1);
@@ -987,6 +1016,19 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
     if (c == 1 && h == 0 &&
         ((formatState_ == FormatState::LabelHead1 && mfm && (n == 3 || n == 1)) ||
          (formatState_ == FormatState::LabelHead0 && !mfm && (n == 2 || n == 0)))) {
+        if (medium_->readOnly()) {
+            // The one step that reaches the drive (NuRdDskt::format,
+            // ffffffffc1716028 / ffffffffc1716304); the label-track steps
+            // before it only move the sequence on, so a protected diskette
+            // answers them 40.  NuRdERP::format posts 45 for the IOP's
+            // 02/88 and adds 256 to the format state (ffffffffc1716694),
+            // which no later track request matches.
+            traceWriteProtected("whole-diskette format");
+            formatState_ = FormatState::Failed;
+            writeBackChrnx(iob, c, h, r, n, x + 1);
+            post(iob, DisketteIoBlock::kWriteProtected);
+            return true;
+        }
         const DisketteGeometry& old = medium_->geometry();
         DisketteGeometry g;
         const int bytes = DisketteIoBlock::sectorBytesOf(n);

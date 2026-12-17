@@ -166,6 +166,18 @@ public:
     static constexpr int kEndOfVolume = 2;
     static constexpr int kNotReady = 3;
     static constexpr int kEndOfTrack = 4;
+    // 45, write protected: the Advanced/36's own addition to the System/34
+    // set.  The diskette IOP reports a write to a protected diskette as
+    // error class 02, code 88, and every write-side error routine of the
+    // driver turns that into 45 and nothing else does: NuRdERP::write
+    // (ffffffffc1716914..ffffffffc1716934), ::writecn (D6,
+    // ffffffffc1716b2c..ffffffffc1716b4c), ::format (D7,
+    // ffffffffc17166f8..ffffffffc1716710) and ::allwrtprm (the drive's
+    // write-protect status bit, ffffffffc1717528..ffffffffc171754c).
+    // NuRdERP::read never produces it.  SSP tests for it by name: #CSVJ's
+    // record 3 write at the start of a diskette job, #CSVI's data write
+    // (CLI X'45',6(XR1) after SVC 41).
+    static constexpr int kWriteProtected = 5;
     static constexpr int kUnsupportedControlRecord = 9;
 
     // The last linear record index a request on 1024-byte media may end
@@ -221,6 +233,9 @@ public:
     long long writesIssued() const { return writesIssued_; }
     long long formatsIssued() const { return formatsIssued_; }
     long long recordsWritten() const { return recordsWritten_; }
+    // Write, write-control-record and format requests answered 45 because
+    // the diskette in the drive is write-protected (attached read-only).
+    long long protectedWrites() const { return protectedWrites_; }
     // The most recent transfer, so the monitor can show what a read produced.
     const std::vector<uint8_t>& lastRead() const { return lastRead_; }
     bool hasLastRead() const { return hasLastRead_; }
@@ -289,6 +304,8 @@ private:
     bool deletedLabelRecord(int h, int r);
     int firstDeletedLabelRecord(int h, int r, int records);
     bool readToDeletedLabel(int iob, int bufferField, int h, int r, int n, int records, int stop, int declared);
+    void traceWriteProtected(const char* what);
+    bool usesHostBuffer() const { return host_ != nullptr && host_->data != nullptr; }
     void writeBackChrnx(int iob, int c, int h, int r, int n, int records, int residual = 0xFF);
     bool select(int iob);
     bool ejectCommand(int iob);
@@ -314,11 +331,16 @@ private:
     // a format is the label cylinder's two tracks and then the first data
     // track, which formats the whole diskette; the tracks after it are
     // checked and counted until the last primary track ends the sequence.
-    enum class FormatState { Idle, LabelHead0, LabelHead1, Formatted };
+    // Failed is the state a refused whole-diskette format leaves: the
+    // driver's format error routine adds 256 to r28+0x138
+    // (ffffffffc1716694), so no later track request fits a step of the
+    // sequence until a new one starts.
+    enum class FormatState { Idle, LabelHead0, LabelHead1, Formatted, Failed };
     FormatState formatState_ = FormatState::Idle;
     long long readsIssued_ = 0, recordsRead_ = 0, writesIssued_ = 0, recordsWritten_ = 0;
     long long virtualCspOperations_ = 0;
     long long formatsIssued_ = 0;
+    long long protectedWrites_ = 0;
     std::vector<uint8_t> lastRead_;
     bool hasLastRead_ = false;
     // The SVC 45 leg in progress, if any.

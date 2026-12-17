@@ -78,10 +78,10 @@ struct Drive
     static constexpr int iob = 0x1000;
     static constexpr int buffer = 0x2000;
 
-    explicit Drive(const ImageFile& image)
+    explicit Drive(const ImageFile& image, bool readOnly = false)
     {
         std::string why;
-        auto medium = DisketteBackend::open(image.path.string(), false, why);
+        auto medium = DisketteBackend::open(image.path.string(), readOnly, why);
         REQUIRE_MESSAGE(medium != nullptr, why);
         diskette.insert(std::move(medium));
     }
@@ -102,9 +102,13 @@ struct Drive
         state.writeByte(iob + DisketteIoBlock::kOffRecord, static_cast<uint8_t>(r));
         state.writeByte(iob + DisketteIoBlock::kOffRecordLength, static_cast<uint8_t>(n));
         state.writeByte(iob + DisketteIoBlock::kOffRecordCount, static_cast<uint8_t>(x));
-        diskette.execute(iob, 0);
+        accepted = diskette.execute(iob, 0);
         return state.readByte(iob + 6);
     }
+
+    // Whether the last request was answered (true) or refused (false: the
+    // machine would stop).
+    bool accepted = false;
 
     std::vector<int> next()
     {
@@ -499,4 +503,105 @@ TEST_CASE("diskette: on a System/36 a changed diskette is not ready until a reca
     CHECK(readVol1() == 0x43);
     CHECK(drive.request(DisketteIoBlock::kCommandSeek, 0x60, 0xFF, 0, 1, 0, 0) == 0x40);
     CHECK(readVol1() == 0x40);
+}
+
+// A read-only attach is a write-protected diskette.  The Advanced/36's
+// driver answers every write that reaches a protected diskette with 45
+// (NuRdERP::write/writecn/format: the IOP's 02/88), never with a machine
+// stop; reads are unaffected.
+TEST_CASE("diskette write protect: a write completes 45 and changes nothing; reads still work")
+{
+    std::vector<uint8_t> original = labelledImage();
+    for (int i = 0; i < 1024; ++i) original[static_cast<std::size_t>(26 * 128 + 26 * 256 + i)] = static_cast<uint8_t>(i & 0xFF);
+    ImageFile file(original);
+    Drive drive(file, true);
+    for (int i = 0; i < 2048; ++i) drive.state.writeByte(Drive::buffer + i, 0x5C);
+
+    // A CHRNX data write, two 1024-byte records from C1 H0 R1.
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteData, 0x23, 1, 0, 1, 3, 1) == 0x45);
+    CHECK(drive.accepted);
+    // The completion fields are posted as for a write that worked: the
+    // address after the request and residual FF.
+    CHECK(drive.next() == std::vector<int>{1, 0, 3});
+    CHECK(drive.state.readByte(Drive::iob + DisketteIoBlock::kOffResidualSectorCount) == 0xFF);
+    CHECK(drive.diskette.protectedWrites() == 1);
+    CHECK(drive.diskette.writesIssued() == 0);
+
+    // A sequential-sector write (modifier bit 2 clear): 45, and the next
+    // sequential sector posted at iob+1C.
+    for (int i = 0; i < 0x29; ++i) drive.state.writeByte(Drive::iob + i, 0);
+    drive.state.writeByte(Drive::iob + DisketteIoBlock::kOffCommand, DisketteIoBlock::kCommandWriteData);
+    drive.state.writeByte(Drive::iob + DisketteIoBlock::kOffCommandModifier, 0x03);
+    drive.state.writeAddr24(Drive::iob + DisketteIoBlock::kOffDataBuffer, Drive::buffer);
+    drive.state.writeHalf(Drive::iob + DisketteIoBlock::kOffSequentialSectorCount, 1);
+    drive.state.writeHalf(Drive::iob + DisketteIoBlock::kOffSequentialSector, 5);
+    CHECK(drive.diskette.execute(Drive::iob, 0));
+    CHECK(drive.state.readByte(Drive::iob + 6) == 0x45);
+    CHECK(drive.state.readHalf(Drive::iob + DisketteIoBlock::kOffNextSequentialSector) == 7);
+    CHECK(drive.state.readByte(Drive::iob + DisketteIoBlock::kOffResidualSectorCount) == 0xFF);
+
+    CHECK(file.bytes() == original);
+
+    // The data reads back unchanged.
+    CHECK(drive.request(DisketteIoBlock::kCommandReadData, 0x23, 1, 0, 1, 3, 0) == 0x40);
+    CHECK(drive.state.readByte(Drive::buffer + 1) == 0x01);
+    CHECK(drive.state.readByte(Drive::buffer + 255) == 0xFF);
+}
+
+TEST_CASE("diskette write protect: SSP's job-start record 3 write is answered 45 and record 3 reads back")
+{
+    // #CSVJ writes label record 3 at the start of every diskette job and,
+    // on 45, reads record 3 back and carries on with the stamp already on
+    // the diskette (it sets the write-protected bit in 08B5 for the job).
+    std::vector<uint8_t> original = labelledImage();
+    const uint8_t stamp[] = {0x00, 0x5C, 0x48, 0x16};
+    std::copy(std::begin(stamp), std::end(stamp), original.begin() + 2 * 128);
+    ImageFile file(original);
+    Drive drive(file, true);
+    for (int i = 0; i < 128; ++i) drive.state.writeByte(Drive::buffer + i, 0x11);
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteData, 0x60, 0, 0, 3, 0, 0) == 0x45);
+    CHECK(drive.accepted);
+    CHECK(drive.next() == std::vector<int>{0, 0, 4});
+    CHECK(drive.request(DisketteIoBlock::kCommandReadData, 0x60, 0, 0, 3, 0, 0) == 0x40);
+    for (int i = 0; i < 4; ++i) CHECK(drive.state.readByte(Drive::buffer + i) == stamp[i]);
+    CHECK(file.bytes() == original);
+}
+
+TEST_CASE("diskette write protect: D6 runs its record loop to the end and completes 45 with nothing written")
+{
+    ImageFile file(labelledImage());
+    const auto original = file.bytes();
+    Drive drive(file, true);
+    for (int i = 0; i < 128; ++i) drive.state.writeByte(Drive::buffer + i, static_cast<uint8_t>(i == 0 ? 0xC4 : 0x40));
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteDataControlAm, 0x2C, 0, 0, 10, 0, 26,
+                        DisketteIoBlock::kFlagRepeatToEndOfTrack) == 0x45);
+    CHECK(drive.accepted);
+    // The completion address and residual the driver forms before the loop.
+    CHECK(drive.next() == std::vector<int>{0, 1, 1});
+    CHECK(drive.state.readByte(Drive::iob + DisketteIoBlock::kOffResidualSectorCount) == 9);
+    // Without iob+07 bit 6 the loop does not run, so nothing reaches the drive.
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteDataControlAm, 0x2C, 0, 0, 9, 0, 26) == 0x44);
+    CHECK(drive.diskette.protectedWrites() == 1);
+    CHECK(file.bytes() == original);
+}
+
+TEST_CASE("diskette write protect: INIT's format fails 45 at the first data track and formats nothing")
+{
+    ImageFile file(labelledImage());
+    const auto original = file.bytes();
+    Drive drive(file, true);
+    // The label-track steps only move the driver's sequence on.
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteId, 0x64, 0, 0, 0xB7, 0, 25) == 0x40);
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteId, 0xEC, 0, 1, 0xB7, 1, 25) == 0x40);
+    // The whole-diskette format is the step that reaches the drive.
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteId, 0xEC, 1, 0, 0xB7, 3, 7) == 0x45);
+    CHECK(drive.accepted);
+    CHECK(drive.diskette.formatsIssued() == 0);
+    // The failed sequence matches no later track: 40 and nothing formatted.
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteId, 0xEC, 1, 1, 0xB7, 3, 7) == 0x40);
+    CHECK(drive.request(DisketteIoBlock::kCommandWriteId, 0xEC, 2, 0, 0xB7, 3, 7) == 0x40);
+    CHECK(drive.diskette.formatsIssued() == 0);
+    CHECK(drive.diskette.protectedWrites() == 1);
+    CHECK(file.bytes() == original);
+    CHECK(drive.diskette.medium()->formatted());
 }

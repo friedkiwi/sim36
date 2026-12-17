@@ -4,6 +4,8 @@
 // diskette.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -422,10 +424,10 @@ struct Rig
     static constexpr int diskIob = 0x1100;
     static constexpr int buffer = 0x2000;
 
-    Rig()
+    explicit Rig(bool readOnly = false)
     {
         std::string why;
-        auto medium = storage::DisketteBackend::open(floppy.path.string(), false, why);
+        auto medium = storage::DisketteBackend::open(floppy.path.string(), readOnly, why);
         REQUIRE_MESSAGE(medium != nullptr, why);
         devices.diskette.insert(std::move(medium));
     }
@@ -501,6 +503,25 @@ TEST_CASE("SVC 45 through the device set: compress a disk file to the diskette a
     CHECK(rig.state.readHalf(Rig::iob + DisketteIoBlock::kOffSequentialSector) == 2);
     CHECK(rig.devices.compressionRequests() == 2);
     CHECK(rig.devices.captureCompression().empty());
+}
+
+TEST_CASE("SVC 45 through the device set: compressing to a write-protected diskette completes 45")
+{
+    // The assist's diskette write goes through the same driver, which
+    // answers 45 for a protected diskette; the assist ends the request with
+    // that code (NuCompress::compress, ffffffffc184ad80..ad88), and the
+    // machine does not stop.
+    Rig rig(true);
+    std::vector<uint8_t> sector(256, 0xC1);
+    for (int s = 0; s < 4; ++s) REQUIRE(rig.disk.writeSector(10 + s, sector.data()));
+    for (int i = 0; i < 1024; ++i) rig.state.writeByte(Rig::buffer + i, static_cast<uint8_t>(i & 0xFF));
+    CHECK(rig.svc45(DisketteCompression::kFlagValid, 1, 1, 11, 4) == 0x45);
+    CHECK(rig.devices.diskette.protectedWrites() >= 1);
+    std::vector<uint8_t> rec;
+    REQUIRE(rig.devices.diskette.medium()->readRecord(1, 0, 1, rec));
+    CHECK(std::all_of(rec.begin(), rec.end(), [](uint8_t b) { return b == 0x00; }));
+    // Restoring from it still works: expansion only reads.
+    CHECK(rig.svc45(DisketteCompression::kFlagValid | DisketteCompression::kFlagExpand, 1, 1, 21) != 0x45);
 }
 
 TEST_CASE("SVC 45 through the device set: iob+08 bit 02 off answers 41; an empty drive answers 43")
