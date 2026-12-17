@@ -273,6 +273,10 @@ TEST_CASE("snusnu: welcome, route snapshot, circuit, XID, link ready, PIU and cl
     CHECK(snap.routes(1).logical_unit().hosting_cp().name() == "S36");
     REQUIRE(snap.routes(1).logical_unit().supported_types_size() == 1);
     CHECK(snap.routes(1).logical_unit().supported_types(0) == wire::LU_TYPE_6_2);
+    // The S/36 takes only native circuits: the CP route and its LU routes
+    // all say so.
+    CHECK(snap.routes(0).native_only());
+    CHECK(snap.routes(1).native_only());
     const uint64_t sourceLu = snap.routes(1).id();
 
     // The concentrator's route snapshot is accepted into the directory.
@@ -364,6 +368,154 @@ TEST_CASE("snusnu: welcome, route snapshot, circuit, XID, link ready, PIU and cl
     CHECK(p.sendPiu(piu) == CommLinkSend::NoCircuit);
     std::string why;
     CHECK_FALSE(p.takeFatal(why));
+}
+
+TEST_CASE("snusnu: every published route, registered LUs included, is native-only")
+{
+    const Clock::time_point now = Clock::now();
+    SnusnuProtocol p = makeProtocol("", "QAALICE.S36");
+    p.onConnected(now);
+    p.onMessage(welcome(), now);
+    std::vector<wire::WsEnvelope> sent = out(p);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].publish_routes().routes_size() == 2);
+    for (const wire::RouteExport& r : sent[0].publish_routes().routes()) CHECK(r.native_only());
+    // The field survives the wire: an older reader keeps it as an unknown
+    // field, a current one reads it back.
+    wire::WsEnvelope again;
+    REQUIRE(again.ParseFromString(encode(sent[0])));
+    CHECK(again.publish_routes().routes(0).native_only());
+}
+
+namespace {
+
+// The partner's XID3 as the line receives it through an open circuit.
+std::vector<uint8_t> receivedXid(SnusnuProtocol& p, const std::vector<uint8_t>& info, Clock::time_point now)
+{
+    wire::WsEnvelope e;
+    e.mutable_circuit_event()->set_circuit_id(bytes16('C'));
+    e.mutable_circuit_event()->mutable_type1()->set_kind(wire::TYPE1_KIND_XID);
+    e.mutable_circuit_event()->mutable_type1()->set_poll_final(true);
+    e.mutable_circuit_event()->mutable_type1()->set_information(std::string(info.begin(), info.end()));
+    p.onMessage(encode(e), now);
+    std::vector<CommLinkEvent> ev = p.takeEvents();
+    REQUIRE(ev.size() == 1);
+    REQUIRE(ev[0].kind == CommLinkEventKind::XidReceived);
+    return ev[0].data;
+}
+
+// SSP 7.5 APPC's own XID3 on a primary SDLC line (the syspass_research note
+// comms/appn-vs-len-on-the-wire-2026-12-17.md, decoded field by field
+// there; protocol field values, no program bytes): NRM, max BTU 265,
+// window 7, product set ID vector, no CP name.
+std::vector<uint8_t> s36Xid3()
+{
+    return {0x32, 0x33, 0x03, 0xE0, 0x5D, 0x01, 0x00, 0x00, 0xA0, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x01, 0x0B, 0x10, 0x00, 0x01, 0x09, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x10, 0x14, 0x00, 0x13, 0x11,
+            0x01, 0x10, 0x00, 0x10, 0xF5, 0xF3, 0xF6, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF5, 0xF9, 0xF0, 0xD4, 0xC7};
+}
+
+}  // namespace
+
+TEST_CASE("snusnu: a relayed XID3's link fields are rewritten for the SDLC line")
+{
+    const Clock::time_point now = Clock::now();
+
+    SUBCASE("an LLC2 partner's ABM XID3: ABM cleared, BTU and window clamped, nothing else changed")
+    {
+        SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+        const std::string circuit = openCircuit(p, now);
+        CHECK(circuit == bytes16('C'));
+        // An IBM i-style XID3 on an ABM LLC2 link: ABM on, negotiable role,
+        // TWS; max BTU 32000 (beyond the circuit's 16384) and window 127
+        // (modulo 128), with the reserved bits of bytes 21 and 27 as sent.
+        std::vector<uint8_t> x = xid3("QAALICE.IBMI");
+        x[9] = 0x84;              // exchange state: negotiation proceeding
+        x[17] = 0x01; x[18] = 0x0B;
+        x[19] = 0x71;             // ABM, negotiable, TWS
+        x[21] = 0x7D; x[22] = 0x00;   // 32000
+        x[27] = 0x7F;
+        const std::vector<uint8_t> got = receivedXid(p, x, now);
+        REQUIRE(got.size() == x.size());
+        CHECK(got[19] == 0x31);                         // ABM off; role and TWS kept
+        CHECK(((got[21] << 8) | got[22]) == 16384);     // the welcome's max information
+        CHECK(got[27] == 0x07);
+        for (std::size_t i = 0; i < x.size(); ++i)
+            if (i != 19 && i != 21 && i != 22 && i != 27) CHECK_MESSAGE(got[i] == x[i], "byte ", i);
+        CHECK(host::parseXid3(got).cp.qualified() == "QAALICE.IBMI");
+
+        // The router's own LLC2 values (1496, window 1) fit: only ABM changes.
+        x[21] = 0x05; x[22] = 0xD8; x[27] = 0x01;
+        std::vector<uint8_t> want = x;
+        want[19] = 0x31;
+        CHECK(receivedXid(p, x, now) == want);
+
+        // Reserved bit 0 of byte 27 is kept; a BTU with the undefined format
+        // flag is left as sent.
+        x[21] = 0x85; x[22] = 0x00; x[27] = 0x8C;
+        want = x;
+        want[19] = 0x31;
+        want[27] = 0x87;
+        CHECK(receivedXid(p, x, now) == want);
+    }
+
+    SUBCASE("another S/36's XID3 crosses byte for byte")
+    {
+        SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+        openCircuit(p, now);
+        const std::vector<uint8_t> x = s36Xid3();
+        REQUIRE(x.size() == 0x33);
+        CHECK(receivedXid(p, x, now) == x);
+        std::vector<uint8_t> secondary = x;
+        secondary[19] = 0x00;
+        CHECK(receivedXid(p, secondary, now) == secondary);
+    }
+
+    SUBCASE("the cap is the circuit's information limit from the welcome")
+    {
+        std::vector<uint8_t> x = s36Xid3();
+        x[21] = 0x10; x[22] = 0x09;   // 4105
+        std::vector<uint8_t> y = x;
+        CHECK_FALSE(host::adaptXid3ForSdlc(y, 16384).changed());
+        CHECK(y == x);
+        const host::Xid3LinkRewrite r = host::adaptXid3ForSdlc(y, 1496);
+        CHECK(r.changed());
+        CHECK_FALSE(r.abmCleared);
+        CHECK(r.maxBtuFrom == 4105);
+        CHECK(r.maxBtuTo == 1496);
+        CHECK(((y[21] << 8) | y[22]) == 1496);
+    }
+
+    SUBCASE("null, short, malformed and other-format XIDs pass unchanged")
+    {
+        const std::vector<std::vector<uint8_t>> cases{
+            {},
+            {0x32, 0x05, 0x00, 0x00, 0x00},
+            [] { std::vector<uint8_t> v = s36Xid3(); v[1] = 0x20; v[19] = 0x50; v[27] = 0x7F; return v; }(),
+            [] { std::vector<uint8_t> v = s36Xid3(); v[0] = 0x12; v[19] = 0x50; return v; }(),
+            [] { std::vector<uint8_t> v = s36Xid3(); v[17] = 0x02; v[19] = 0x50; return v; }(),
+        };
+        for (const std::vector<uint8_t>& c : cases) {
+            std::vector<uint8_t> v = c;
+            CHECK_FALSE(host::adaptXid3ForSdlc(v, 16384).changed());
+            CHECK(v == c);
+        }
+        // A TEST field is never treated as an XID.
+        SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+        openCircuit(p, now);
+        std::vector<uint8_t> x = xid3("QAALICE.IBMI");
+        x[19] = 0x71;
+        x[27] = 0x7F;
+        wire::WsEnvelope e;
+        e.mutable_circuit_event()->set_circuit_id(bytes16('C'));
+        e.mutable_circuit_event()->mutable_type1()->set_kind(wire::TYPE1_KIND_TEST);
+        e.mutable_circuit_event()->mutable_type1()->set_information(std::string(x.begin(), x.end()));
+        p.onMessage(encode(e), now);
+        std::vector<CommLinkEvent> ev = p.takeEvents();
+        REQUIRE(ev.size() == 1);
+        CHECK(ev[0].kind == CommLinkEventKind::TestReceived);
+        CHECK(ev[0].data == x);
+    }
 }
 
 TEST_CASE("snusnu: the guest's XID3 names the published CP")

@@ -58,6 +58,36 @@ struct Xid3Identity {
 // Reads the CP name from a format-3 XID; tolerant of everything else.
 Xid3Identity parseXid3(const std::vector<uint8_t>& info);
 
+// On the native circuit profile an XID3 crosses from the sender's link to
+// ours, and its DLC-dependent link fields describe the sender's link
+// (snusnu docs/websocket-protocol.md, "Link fields in a relayed XID3"; SNA
+// Formats GA27-3136-20, 3.2, XID format 3, non-channel DLC):
+//   byte 19 bit 1 (X'40')   ABM: "XID sender is using ABM on this link";
+//   bytes 21-22             maximum BTU the XID sender can receive (bit 0
+//                           of byte 21 is a format flag, 0 = length);
+//   byte 27 bits 1-7        I-frames the XID sender receives before an
+//                           acknowledgment; on NRM "less than 8 implies a
+//                           modulus of 8; 8 or greater ... 128".
+// The station behind this client is on an SDLC line in NRM with modulo-8
+// sequence counts, so before it sees a relayed XID3 the client rewrites
+// those fields for its own link: ABM cleared, the receive window clamped
+// to kSdlcMaxIFrames, the maximum BTU clamped to `maxBtu` (the largest
+// information field the circuit carries from this station).  Only a field
+// beyond those limits changes; everything else (node identity, exchange
+// state, link station role, control vectors, the length) crosses
+// unchanged, so an XID3 from another NRM SDLC station is untouched.  Not a
+// well-formed format-3 XID (byte 0 X'32', byte 1 the length, 29 fixed
+// bytes), or a DLC type other than X'01' (non-channel DLC) with its
+// 11-byte section: returned unchanged.
+struct Xid3LinkRewrite {
+    bool abmCleared = false;
+    unsigned maxBtuFrom = 0, maxBtuTo = 0;       // equal when unchanged
+    unsigned windowFrom = 0, windowTo = 0;       // equal when unchanged
+    bool changed() const { return abmCleared || maxBtuFrom != maxBtuTo || windowFrom != windowTo; }
+};
+constexpr unsigned kSdlcMaxIFrames = 7;
+Xid3LinkRewrite adaptXid3ForSdlc(std::vector<uint8_t>& info, std::size_t maxBtu);
+
 struct SnusnuOptions {
     // NETID.NAME of the route to open when the guest calls (empty: the line
     // only answers).

@@ -88,6 +88,35 @@ concentrator refuses routes outside the assigned NETID.  The CP name comes
 from the XID3 the System/36 sends; `snusnu-cp` supplies it before then, and
 must be set for a guest that starts with a null XID.
 
+Every route SIM/36 publishes, the CP route and each LU route, is marked
+`native_only`.  The System/36 takes only the native circuit profile (XID3
+end to end, link activation local), so a snusnu router opens a native
+circuit to it: an LLC guest that dials the System/36 gets its whole link on
+one native circuit instead of the session profile, which SIM/36 refuses
+(snusnu `docs/websocket-protocol.md`, "Native-only routes", and
+`docs/automatic-routing.md`, "Native-only CPs").
+
+### A partner's XID3 on the SDLC line
+
+On the native profile a partner's XID3 arrives with the link fields of the
+partner's own link.  SIM/36 rewrites them for the System/36's SDLC line
+before the guest sees the XID (snusnu `docs/websocket-protocol.md`, "Link
+fields in a relayed XID3"; byte numbers and meanings from *SNA Formats*,
+GA27-3136-20, 3.2, XID format 3):
+
+| Byte | Field | On the SDLC line |
+| --- | --- | --- |
+| 19 bit 1 (X'40') | ABM | Cleared: SDLC runs in NRM. An LLC2 partner sets it. |
+| 21-22 | Maximum BTU the partner receives | Clamped to the largest information field the circuit carries from the System/36: the concentrator's `max_information_bytes`, at most 16384. |
+| 27 bits 1-7 | Partner's receive window | Clamped to 7. On NRM a value of 8 or more implies modulo-128 sequence counts, and the line runs modulo 8. Bit 0 is kept. |
+
+Only a field beyond the line's limit changes.  Node identity, exchange
+state, the link station role and the control vectors cross unchanged.  A
+System/36 sends NRM, a maximum BTU of 265 and a window of 7, so an XID3
+from another System/36 reaches the guest byte for byte.  A null XID, a
+malformed one, or one with a DLC type other than X'01' (non-channel DLC)
+is passed through as received.  The `snusnu` trace notes each rewrite.
+
 ## Certificates
 
 The connection is always verified: the server's certificate must chain to a
