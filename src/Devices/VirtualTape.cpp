@@ -137,14 +137,9 @@ bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int b
 bool VirtualTape::activate(int iob, int modifier)
 {
     // Commands below 0x10 bypass NuTapeIo's jump table.  Command 01 runs the
-    // tapeRemoved/readyTape activation path before completing.  FROMLIBR's
-    // observed request is modifier 00; other variants remain unsupported.
-    if (modifier != 0) {
-        trace_.diskIo("  command 01 modifier {:02X} has not been established - refused", modifier);
-        postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicInvalidCommand);
-        return false;
-    }
-    trace_.diskIo("  command 01/00 activates the already-loaded tape session (V4R4 NuTapeIo c23e21e8)");
+    // tapeRemoved/readyTape activation path before completing.  That path
+    // does not read the modifier (see NuTaIob::kModifierReadingCommands).
+    trace_.diskIo("  command 01/{:02X} activates the already-loaded tape session (V4R4 NuTapeIo c23e21e8)", modifier);
     IoBlock::complete(m_, iob, NuTaIob::kCompletionOk);
     return true;
 }
@@ -211,16 +206,24 @@ bool VirtualTape::initializeStandard(int iob, int modifier, int length, int buff
 bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int bufferField)
 {
     // V4R4 command 13 is arm c23e359c and uses a 0x370-byte work area.  The
-    // ordinary modifier-03 form rewinds and returns VOL1.  Tape phase 1 uses
-    // modifier 00 after command 19 has opened #IPLBOOT: the first call loads
-    // all data blocks contiguously immediately below the supplied work-area
-    // address; the second validates and consumes the EOF label file.
-    // The retained two-label group and reload phase distinguish those two
-    // calls from the verified 13/03 behavior below.
-    if (modifier == 0 && length == 0x370 && activeHeaderLabels_.size() == 160 && reloadDataRead_)
+    // arm never reads the IOB modifier (iob+0x0B): it tests only the length
+    // and the session state it keeps for the drive.  The modifier SSP leaves
+    // there is whatever its preceding command 02 used.  SSP 7.5's #CATM
+    // chooses 02/03 or 02/00 by a flag and issues 13 with that byte; R5's
+    // #CATM always issues 02/00 and then 13/00 (BLDLIBR from tape).  Both
+    // then read the volume serial from VOL1+4 in the work area, so both
+    // forms are the same request.
+    //
+    // In the ordinary state the request rewinds and returns VOL1.  Tape
+    // phase 1 issues 13 after command 19 has opened #IPLBOOT: the first call
+    // loads all data blocks contiguously immediately below the supplied
+    // work-area address; the second validates and consumes the EOF label
+    // file.  The retained two-label group and reload phase select those two
+    // calls.
+    if (length == 0x370 && activeHeaderLabels_.size() == 160 && reloadDataRead_)
         return finishReadDataSet(iob, NuTaIob::kCompletionOk);
 
-    if (modifier == 0 && length == 0x370 && activeHeaderLabels_.size() == 160) {
+    if (length == 0x370 && activeHeaderLabels_.size() == 160) {
         std::vector<std::vector<uint8_t>> blocks;
         int total = 0;
         for (;;) {
@@ -264,8 +267,8 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         IoBlock::complete(m_, iob, NuTaIob::kCompletionOk);
         return true;
     }
-    if (modifier != 3 || length != 0x370) {
-        trace_.diskIo("  command 13 requires modifier 03 and length 880; got {:02X}/{}", modifier, length);
+    if (length != 0x370) {
+        trace_.diskIo("  command 13 requires length 880; got {}", length);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
     }
@@ -295,7 +298,8 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
     lastRead_ = label;
     hasLastRead_ = true;
     readsIssued_++;
-    trace_.diskIo("  command 13 rewound and returned the 80-byte VOL1 label; {}", medium_->readPosition().toString());
+    trace_.diskIo("  command 13/{:02X} rewound and returned the 80-byte VOL1 label; {}", modifier,
+                  medium_->readPosition().toString());
     IoBlock::complete(m_, iob, NuTaIob::kCompletionOk);
     return true;
 }
@@ -307,9 +311,10 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
     // c23e2ad0 validates the label count and calls tapWrLbls1, which writes
     // the individual labels and the closing filemark.  The observed request
     // is four standard 80-byte labels.  Expose precisely that form; other
-    // label counts and modifiers remain unsupported until established.
-    if (modifier != 3 || length != 320) {
-        trace_.diskIo("  command 14 requires modifier 03 and four 80-byte labels; got {:02X}/{}", modifier, length);
+    // label counts remain unsupported until established.  The arm does not
+    // read the modifier (see NuTaIob::kModifierReadingCommands).
+    if (length != 320) {
+        trace_.diskIo("  command 14 requires four 80-byte labels; got {:02X}/{}", modifier, length);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
     }
@@ -383,11 +388,8 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
     // writes those 80-byte records through tapWrtLbls, and writes a closing
     // mark.  Preserve the header fields while changing the standard label
     // identifiers HDR->EOF and UHL->UTL.
-    if (modifier != 0) {
-        trace_.diskIo("  command 19 requires modifier 00; got {:02X}/{}", modifier, length);
-        postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
-        return false;
-    }
+    // The arm does not read the modifier (see NuTaIob::kModifierReadingCommands).
+    trace_.diskIo("  command 19/{:02X}, work area {}", modifier, length);
 
     // The SSP tape-reload path uses the same command in the opposite
     // session state.  It first reads VOL1 and HDR1 with command 22, then
@@ -498,8 +500,9 @@ bool VirtualTape::finalizeVolume(int iob, int modifier, int length)
     // c23e3cb4; its first media operation is the proxy-vtable tape-mark
     // method.  This supplies the second consecutive mark required at logical
     // end of tape, after which the arm only finalizes the driver/session.
-    if (modifier != 0 || activeHeaderLabels_.size() != 320) {
-        trace_.diskIo("  command 1B requires modifier 00 and an active completed data set; got {:02X}/{}", modifier,
+    // The arm does not read the modifier (see NuTaIob::kModifierReadingCommands).
+    if (activeHeaderLabels_.size() != 320) {
+        trace_.diskIo("  command 1B requires an active completed data set; got {:02X}/{}", modifier,
                       length);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
@@ -528,12 +531,8 @@ bool VirtualTape::unloadCommand(int iob, int modifier, int length)
     // FROMLIBR supplies its retained 256-, 512-, or 768-byte work area;
     // BLDLIBR supplies the 4096-byte input buffer.  Neither is transferred by
     // the unload arm.
-    if (modifier != 0) {
-        trace_.diskIo("  command 27 requires modifier 00; got {:02X}/{}", modifier,
-                      length);
-        postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
-        return false;
-    }
+    // The arm does not read the modifier (see NuTaIob::kModifierReadingCommands).
+    trace_.diskIo("  command 27/{:02X}, work area {}", modifier, length);
     const std::string path = medium_->path();
     medium_->unload();
     activeHeaderLabels_.clear();
@@ -554,8 +553,10 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
     // closing mark, leaving the drive at the first data block.  tapLbls2
     // stores the accumulated byte count at IOB+0x12 and moves the contiguous
     // HDR1-onward label group into the guest work area.
-    if (modifier != 3 || length != 0x1E0) {
-        trace_.diskIo("  command 16 requires modifier 03 and length 480; got {:02X}/{}", modifier, length);
+    // The arm (c23e3958) calls tapFind and neither reads the modifier (see
+    // kModifierReadingCommands): R5's #CATM leaves 00 there, 7.5's 03 or 00.
+    if (length != 0x1E0) {
+        trace_.diskIo("  command 16 requires length 480; got {:02X}/{}", modifier, length);
         postError(iob, NuTaIob::kCompletionError, NuTaIob::kMicLength);
         return false;
     }

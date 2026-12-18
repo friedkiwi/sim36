@@ -72,6 +72,18 @@ public:
     static constexpr int kControlModifier = 0x10;
     static constexpr int kMaxBlockLength = 0x7FFF;
 
+    // kModifierReadingCommands: which commands read the modifier at iob+0x0B.
+    // V4R4 NuTapeIo dispatches commands below 0x10 itself and the rest
+    // through its jump table (command - 0x10).  Only these read iob+0x0B:
+    //   02 (c23e33fc: 00, 01 or 03), 10 (c23e34d4: 10), 11/12 and 30
+    //   (through c23e49d4's modifier switch), 1A (c23e3edc: 00 or 01) and 26
+    //   (through c23e4704).
+    // Commands 01, 13, 14, 16, 19, 1B, 21, 22 and 27 never read it, so the
+    // byte SSP leaves there (often the previous command's) does not select
+    // anything: R5's BLDLIBR and FROMLIBR issue 13/00, 14/00 and 16/00
+    // where 7.5's issue 13/03, 14/03 and 16/03.
+    static constexpr int kModifierReadingCommands[] = {0x02, 0x10, 0x11, 0x12, 0x1A, 0x26, 0x30};
+
     // ---- completion low nibbles (posted at iob+0x06 with the 0x40 bit) ----
     static constexpr int kCompletionOk = 0;          // VERIFIED
     static constexpr int kCompletionEndOfDataSet = 2; // VERIFIED: command 22/tapEofHan after valid trailer labels

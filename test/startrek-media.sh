@@ -53,4 +53,22 @@ first=$(sed -n 's/^media tree SHA-256: //p' "$tmp/first.log")
 second=$(sed -n 's/^media tree SHA-256: //p' "$tmp/second.log")
 [ -n "$first" ] && [ "$first" = "$second" ]
 test "$(find "$tmp/first" -maxdepth 1 -name '*.dat' -type f | wc -l)" -eq 5
+
+# The form for SSP before release 6 (the r5 gate): the same cards without
+# RECL on the // COPY statements.
+"${PYTHON:-python3}" tools/build-startrek-tape.py "$tmp/norecl" --funlib-dir "$FUNLIB_DIR" \
+    --without-recl >/dev/null
+tools/tape-folder.py extract "$tmp/norecl" "$tmp/norecl-extract" --file 3 >/dev/null
+"${PYTHON:-python3}" - "$tmp/extract/0003/joined.bin" "$tmp/norecl-extract/0003/joined.bin" <<'PY'
+import sys
+def cards(path):
+    data = open(path, "rb").read()
+    return [data[o:o + 120].decode("cp037").rstrip() for o in range(0, len(data), 256)]
+with_recl, without = cards(sys.argv[1]), cards(sys.argv[2])
+assert len(with_recl) == len(without) == 2788
+copies = [c for c in without if c.startswith("// COPY ")]
+assert copies == ["// COPY LIBRARY-P,NAME-STREK", "// COPY LIBRARY-S,NAME-STREK",
+                  "// COPY LIBRARY-S,NAME-STREKFM"], copies
+assert [c.split(",RECL-")[0] for c in with_recl] == without
+PY
 echo "PASS: deterministic STARTREK library tape $first"
