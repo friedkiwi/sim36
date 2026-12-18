@@ -85,6 +85,9 @@ public:
     void signalNativeEvent();
     // False when the wait timed out; a negative count waits indefinitely.
     bool waitForNativeEvent(int milliseconds);
+    // True when the doorbell has rung and the driver loop has not yet woken
+    // to consume it: a parked guest is about to run.
+    bool nativeEventPending();
 
     // Power-on order, as IBM performs it: the control processor comes up
     // first (stage A), then performs the main storage IPL (stage B).
