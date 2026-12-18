@@ -65,21 +65,14 @@ BASIC = [
 ]
 
 
-def type_at_cursor(s, text):
-    with s.lock:
-        field = s.screen.field_at(*s.screen.cursor)
-        if field is None:
-            raise LookupError("%s: no input field under the cursor. Screen was:\n%s" % (s.name, s.screen.text()))
-        s._type(field, text)
-
-
 def seu_member(m, member, kind, lines):
     s = m.session
     e2e.enter_command(s, "SEU %s,%s,,,%s" % (member, kind, LIBRARY))
     s.wait_for_text("Enter or update statement number", timeout=300)
     for n, line in enumerate(lines, 2):
-        s.wait_for_invite(60)
-        type_at_cursor(s, line)
+        # SEU paints its status line and prompt before the entry line's
+        # fields and cursor: type once the field under the cursor is input.
+        s.type_at_cursor(line, wait=60)
         s.press("Enter")
         s.wait_for_text("%04d.00" % n, timeout=60)
     s.wait_for_invite(60)

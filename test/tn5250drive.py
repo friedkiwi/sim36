@@ -1146,22 +1146,65 @@ class Session(object):
         return False
 
     # -- typing -------------------------------------------------------------
-    def type_into(self, label, text, occurrence=0):
-        """Type into the input field whose caption matches ``label``."""
-        with self.lock:
-            field = self.screen.field_by_label(label, occurrence)
-            return self._type(field, text)
+    # How long a type_* call waits for its field to be ready, by default.
+    TYPE_WAIT = 30.0
 
-    def type_at(self, row, col, text):
+    def wait_for_field(self, locate, timeout=None, poll=0.05):
+        """Wait until ``locate(screen)`` names an input field the guest invites.
+
+        A guest paints a panel in several records: SEU writes its status line
+        and prompt, unlocking the keyboard, before the record with the entry
+        line's input fields and the cursor.  Typing on the first record finds
+        a bypass field (or none) under the label or cursor.  So wait for the
+        screen state that proves the panel is ready: the field resolves, it
+        is an input field, and the guest has invited input.  Returns the
+        field; on timeout returns whatever ``locate`` gives then (None when
+        it raised), so the caller's own check reports what the screen shows.
+        Call with the lock NOT held.
+        """
+        deadline = time.monotonic() + (self.TYPE_WAIT if timeout is None else timeout)
+        while True:
+            with self.lock:
+                try:
+                    field = locate(self.screen)
+                except (LookupError, IndexError):
+                    field = None
+                if field is not None and field.is_input and self.invited.is_set():
+                    return field
+            if time.monotonic() >= deadline:
+                return field
+            time.sleep(poll)
+
+    def _type_located(self, locate, text, wait, missing):
+        self.wait_for_field(locate, wait)
         with self.lock:
-            field = self.screen.field_at(row, col)
+            field = locate(self.screen)
             if field is None:
-                raise LookupError("no field covers r%d c%d" % (row, col))
+                raise LookupError(missing())
             return self._type(field, text)
 
-    def type_field(self, index, text):
-        with self.lock:
-            return self._type(self.screen.fields[index], text)
+    def type_into(self, label, text, occurrence=0, wait=None):
+        """Type into the input field whose caption matches ``label``.
+
+        Waits (``wait`` seconds, TYPE_WAIT by default) for that field to be
+        an input field the guest invites: see wait_for_field.
+        """
+        return self._type_located(lambda screen: screen.field_by_label(label, occurrence), text, wait, lambda: label)
+
+    def type_at(self, row, col, text, wait=None):
+        return self._type_located(lambda screen: screen.field_at(row, col), text, wait,
+                                  lambda: "no field covers r%d c%d" % (row, col))
+
+    def type_at_cursor(self, text, wait=None):
+        """Type into the field under the cursor, once it is a ready input field."""
+        return self._type_located(lambda screen: screen.field_at(*screen.cursor), text, wait,
+                                  lambda: "%s: no field under the cursor r%d c%d. Screen was:\n%s"
+                                  % ((self.name,) + tuple(self.screen.cursor) + (self.screen.text(),)))
+
+    def type_field(self, index, text, wait=None):
+        def locate(screen):
+            return screen.fields[index] if index < len(screen.fields) else None
+        return self._type_located(locate, text, wait, lambda: "no field #%d" % index)
 
     def _type(self, field, text):
         if not field.is_input:

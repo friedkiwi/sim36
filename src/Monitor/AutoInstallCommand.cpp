@@ -169,6 +169,16 @@ public:
         });
     }
 
+    bool inputInvited() override
+    {
+        bool invited = false;
+        onGuest([this, &invited] {
+            const host::WorkstationBackend* b = console();
+            invited = b != nullptr && b->awaitingInput();
+        });
+        return invited;
+    }
+
     void insertDiskette(const std::string& path) override { s_.executeTokens({"diskette", "insert", path}); }
 
     void ejectDiskette() override

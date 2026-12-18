@@ -215,17 +215,19 @@ def run_command(m, text, timeout=600):
     wait_ready(s, timeout)
 
 
-def command_field(s):
-    with s.lock:
-        fields = [f for f in s.screen.input_fields() if f.row >= 20]
-    if not fields:
+def command_field(s, timeout=60):
+    """The command line (the first input field on rows 20-24), once the guest
+    invites input on it: a panel can arrive in several records."""
+    def locate(screen):
+        return next((f for f in screen.input_fields() if f.row >= 20), None)
+    field = s.wait_for_field(locate, timeout)
+    if field is None:
         raise LookupError("%s: no command line. Screen was:\n%s" % (s.name, s.screen.text()))
-    return fields[0]
+    return field
 
 
 def enter_command(s, text):
     """Type `text` on the command line (or the input line) and press Enter."""
-    s.wait_for_invite(60)
     field = command_field(s)
     with s.lock:
         s._type(field, text)

@@ -279,6 +279,11 @@ public:
     // it Output Only (RFC 1205 section 4).
     bool inputEnabled() const { return inputEnabled_; }
     bool setInputEnabled(bool enabled);
+    // Whether the guest waits for an operator's answer: input is enabled and
+    // no input record has arrived since the guest's last record.  A display
+    // locks its keyboard when it sends an AID; until the guest writes again
+    // a key pressed is type-ahead, taken by whatever reads next.
+    bool awaitingInput() const { return inputEnabled_ && !answered_; }
     // Inject one operator response from the monitor, through the SAME
     // inbound path a telnet reader uses.
     bool injectConsoleInput(uint8_t aid);
@@ -391,6 +396,8 @@ private:
     // first output of the next one.  gate_ held.
     bool staleScreen_ = false;
     std::atomic<bool> inputEnabled_{false};
+    // An input record arrived after the guest's last record (awaitingInput).
+    std::atomic<bool> answered_{false};
     std::atomic<bool> messageWaiting_{false};
     std::atomic<long long> wideToNarrow_{0};
     // The session already told about a 27x132 request.  gate_ held.
