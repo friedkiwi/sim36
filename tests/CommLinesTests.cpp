@@ -634,6 +634,93 @@ TEST_CASE("svc44 over a link: a primary's XID, TEST and SNRM are answered by the
     CHECK(r.m.readByte(r.posts.back().second + 39) == 0x14);
 }
 
+namespace {
+int xidReads(Rig& r, std::size_t from)
+{
+    int n = 0;
+    for (std::size_t i = from; i < r.posts.size(); i++)
+        if (r.m.readByte(r.posts[i].second + 39) == 0x11) n++;
+    return n;
+}
+}
+
+TEST_CASE("svc44 over a link: a primary answers a combined partner's XID command and holds it for the next XID")
+{
+    // An LLC partner (OS/400 behind a router) answers the guest's XID with
+    // a null XID, then sends its own XID3 as a command.  Read as a second
+    // XID, that made SSP send two XIDs at once; the partner answered one,
+    // and the other timed out (21) after the station was contacted.  The
+    // line answers the command itself and keeps it as the answer to the
+    // guest's next XID: one read per XID the guest sends, and nothing goes
+    // out that the partner has no reason to answer.
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(3);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    r.m.writeByte(0x5000, 0x32);
+    r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1));
+    const std::size_t sentAfterFirst = link.sent().size();
+    const std::size_t postsBefore = r.posts.size();
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {}, true, true, ""});
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x48}, false, true, ""});
+    r.service();
+    CHECK(r.completions == std::vector<int>{0x4300});
+    CHECK(xidReads(r, postsBefore) == 1);   // the null XID only
+    // The partner's command is answered by the line with the station's XID.
+    REQUIRE(link.sent().size() == sentAfterFirst + 1);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Xid);
+    CHECK(link.sent().back().response);
+    const std::size_t reads = r.posts.size();
+
+    // SSP's next XID is answered by the held XID3; nothing goes out.
+    CHECK(r.issue(r.request(0x4310, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    CHECK(link.sent().size() == sentAfterFirst + 1);
+    r.service();
+    CHECK(r.completions.back() == 0x4310);
+    CHECK(r.status(0x4310) == 0x10);
+    REQUIRE(r.posts.size() == reads + 1);
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x11);
+    CHECK(r.m.readByte(r.posts.back().second + 66) == 0x48);
+
+    // A later XID goes to the partner again.
+    r.issue(r.request(0x4320, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1));
+    CHECK(link.sent().size() == sentAfterFirst + 2);
+    CHECK_FALSE(link.sent().back().response);
+
+    // Nothing is held across contact: a command after it reaches the guest.
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x48}, true, true, ""});
+    r.service();
+    CHECK(r.status(0x4320) == 0x10);
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Completed);
+    const std::size_t sentAtContact = link.sent().size();
+    const std::size_t postsAtContact = r.posts.size();
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x50}, false, true, ""});
+    r.service();
+    CHECK(link.sent().size() == sentAtContact);
+    CHECK(xidReads(r, postsAtContact) == 1);
+}
+
+TEST_CASE("svc44 over a link: a partner's XID command before the primary's first XID reaches the guest")
+{
+    // The partner has not had the station's XID: the guest reads the
+    // partner's XID and its own XID then goes out as a command.
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(3);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    const std::size_t sent = link.sent().size();
+    const std::size_t postsBefore = r.posts.size();
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x48}, false, true, ""});
+    r.service();
+    CHECK(link.sent().size() == sent);
+    CHECK(xidReads(r, postsBefore) == 1);
+    r.m.writeByte(0x5000, 0x32);
+    CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    REQUIRE(link.sent().size() == sent + 1);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Xid);
+    CHECK_FALSE(link.sent().back().response);
+}
+
 TEST_CASE("svc44 over a link: a primary's SNRM without a circuit is not answered")
 {
     Rig r;

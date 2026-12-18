@@ -179,7 +179,13 @@ secondary, 21 on a primary).  A primary's SNRM is answered by the link
 itself once a circuit is open, the way a snusnu router answers its own
 station's SABME: the station is contacted and the partner is told the link
 is ready.  The partner sends nothing back.  Without an open circuit the SNRM
-gets 21 after the 24 seconds.
+gets 21 after the 24 seconds.  A partner on an LLC (combined) station, such
+as OS/400 behind a snusnu router, also sends an XID command of its own after
+it has answered the guest's XID.  The link answers that command with the
+station's XID and holds the partner's XID as the answer to the guest's next
+XID, which does not go out: the guest gets one read per XID it sends.  A
+partner XID command that comes before the guest's first XID reaches the
+guest as a read.
 
 ### A secondary station over a link
 
