@@ -55,6 +55,11 @@ public:
     // Type into the input field covering (row, col); false when none does.
     virtual bool typeInto(int row, int col, const std::string& text) = 0;
     virtual void sendKey(const std::string& key) = 0;
+    // Whether the guest waits for input on W1: its last record invited
+    // input and no key has answered it since.  A key pressed otherwise is
+    // type-ahead, which whatever reads next takes: a command the guest is
+    // still busy with when the next one is typed can swallow it.
+    virtual bool inputInvited() = 0;
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;
     // Stop and release the machine and IPL it again from the fixed disk.
@@ -108,6 +113,9 @@ public:
     // How long a WaitStopped step's end-of-generation panel must stay
     // unchanged before the step counts as done without a machine stop.
     static constexpr int kQuietSeconds = 30;
+    // How long a step that types or presses a key waits for W1 to invite
+    // input (a compile under a slow, instrumented build takes minutes).
+    static constexpr int kInviteSeconds = 900;
 
     // Exposed for the tests.
     static std::vector<std::string> sysMessages(const std::string& text);
@@ -137,9 +145,13 @@ private:
     // One poll while waiting: false when nothing was done.  Throws Abort.
     bool service(const ScreenSnapshot& snap, bool expectRunning);
     void send(const std::string& key);
+    // A settled W1 the guest invites input on.  Throws Abort.
+    ScreenSnapshot invitedScreen();
     void answer(const std::string& label, const std::string& value);
     void insert(const std::string& key);
-    void typeAtCursor(const std::string& text);
+    // `invited`: a step's own typing, which waits for W1 to invite input
+    // (invitedScreen); a responder answers a message already on W1.
+    void typeAtCursor(const std::string& text, bool invited = false);
     void selectPrograms(const Step& s);
     void noteInstalled(const std::string& text);
     ScreenSnapshot settledScreen();

@@ -744,6 +744,7 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
         REQUIRE(w1->outputDataWithInvite(panel.data(), 0, static_cast<int>(panel.size())));
         REQUIRE(w1->inviteOutstanding());
         REQUIRE(w1->backend().inputEnabled());
+        CHECK(w1->backend().awaitingInput());
         screen = w1->backend().console()->copyScreenBytes();
         // The guest's side of that wait: the controller holds the
         // PUT-with-invite IOB until the operator answers.  It is saved.
@@ -780,6 +781,10 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
         // And the operator's answer is built from the restored format table.
         w1->backend().console()->typeInto(4, 6, "Y");
         REQUIRE(w1->backend().injectConsoleInput(0xF1));
+        // Answered: the keyboard locks with the AID, though the guest has
+        // not written since.  A key now would be type-ahead.
+        CHECK(w1->backend().inputEnabled());
+        CHECK_FALSE(w1->backend().awaitingInput());
         uint16_t cursor = 0;
         uint8_t aid = 0;
         REQUIRE(w1->tryTakeInputStatus(cursor, aid));
@@ -789,6 +794,9 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
         REQUIRE(input.size() == 4);
         CHECK(input[2] == 0xF1);
         CHECK(input[3] == 0xE8);
+        // The guest's next panel with an invite waits for the operator again.
+        REQUIRE(w1->outputDataWithInvite(panel.data(), 0, static_cast<int>(panel.size())));
+        CHECK(w1->backend().awaitingInput());
     }
     std::error_code ec;
     fs::remove_all(dir, ec);

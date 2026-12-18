@@ -723,6 +723,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
                 overran = true;
             }
             inbound_.push_back(r);
+            answered_ = true;
             appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::ReadScreenResponse) {
@@ -1094,6 +1095,9 @@ void WorkstationBackend::noteOutput(WorkstationOpcode opcode)
 {
     if (opcode == WorkstationOpcode::OutputOnly || opcode == WorkstationOpcode::PutGet ||
         opcode == WorkstationOpcode::RestoreScreen || opcode == WorkstationOpcode::Invite) {
+        // The guest has written since the last input: what comes next
+        // answers this output, not type-ahead (awaitingInput).
+        answered_ = false;
         std::lock_guard<std::mutex> lock(gate_);
         staleScreen_ = false;
     }

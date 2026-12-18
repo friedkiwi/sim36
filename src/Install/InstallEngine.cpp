@@ -217,14 +217,18 @@ void InstallEngine::runStep(const Step& s)
         waitFor(s);
         return;
     case StepKind::Send:
-        settledScreen();
+        // Sys Req and Attn are out of band: they need no invitation.
+        if (s.text == "SysReq" || s.text == "Attn")
+            settledScreen();
+        else
+            invitedScreen();
         send(s.text);
         return;
     case StepKind::Answer:
         answer(s.text, expand(s.value));
         return;
     case StepKind::TypeAtCursor:
-        typeAtCursor(expand(s.text));
+        typeAtCursor(expand(s.text), true);
         return;
     case StepKind::SelectPrograms:
         selectPrograms(s);
@@ -248,9 +252,9 @@ void InstallEngine::runStep(const Step& s)
     }
 }
 
-void InstallEngine::typeAtCursor(const std::string& text)
+void InstallEngine::typeAtCursor(const std::string& text, bool invited)
 {
-    const ScreenSnapshot snap = settledScreen();
+    const ScreenSnapshot snap = invited ? invitedScreen() : settledScreen();
     const ScreenField* target = nullptr;
     for (const ScreenField& f : snap.inputFields)
         if (f.row == snap.cursorRow && snap.cursorCol >= f.col && snap.cursorCol < f.col + f.length) target = &f;
@@ -359,6 +363,25 @@ ScreenSnapshot InstallEngine::settledScreen()
     }
 }
 
+ScreenSnapshot InstallEngine::invitedScreen()
+{
+    // A screen that is quiet is not yet one the guest reads: a compile shows
+    // its "procedure is running" panel with the keyboard locked for minutes,
+    // and a panel can arrive in several records.  Act once the screen has
+    // settled AND the guest invites input, before and after the settling.
+    const double deadline = t_.now() + kInviteSeconds;
+    for (;;) {
+        const bool before = t_.inputInvited();
+        ScreenSnapshot snap = settledScreen();
+        if (before && t_.inputInvited()) return snap;
+        if (!t_.condition().running)
+            throw Abort{"the machine stopped while W1 waited for input", "the previous step ended the system"};
+        if (t_.now() > deadline)
+            throw Abort{fmt::format("W1 never invited input in {} s", kInviteSeconds),
+                        "the guest is still busy with the previous step, or waits on another station"};
+    }
+}
+
 void InstallEngine::send(const std::string& key)
 {
     const std::string before = t_.screen().visibleText();
@@ -376,7 +399,7 @@ void InstallEngine::send(const std::string& key)
 
 void InstallEngine::answer(const std::string& label, const std::string& value)
 {
-    const ScreenSnapshot snap = settledScreen();
+    const ScreenSnapshot snap = invitedScreen();
     if (!contains(upper(snap.allText()), upper(label)))
         throw Abort{"W1 does not show the prompt '" + label + "'", "the panel is not the one the definition expects"};
     const ScreenField* f = fieldAfter(snap, label);

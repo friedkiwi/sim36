@@ -529,6 +529,7 @@ public:
     bool running = true;
     int checks = 0;
     double clock = 0;
+    double busyUntil = 0;                          // the keyboard is locked until then
     std::vector<std::string> log;                  // keys, inserts, typing, IPLs
     std::map<std::pair<int, int>, std::string> typed;
     std::string inserted;
@@ -564,6 +565,7 @@ public:
             }
         return false;
     }
+    bool inputInvited() override { return clock >= busyUntil; }
     void sendKey(const std::string& key) override
     {
         log.push_back("key " + key);
@@ -711,6 +713,46 @@ TEST_CASE("step engine: autoinstall check signs an installed system on and runs 
                                            "key Enter"};
     CHECK(c.log == want);
     CHECK(c.current == "status");
+}
+
+TEST_CASE("step engine: a step types only once W1 invites input, not when the screen is merely quiet")
+{
+    // RPGC shows its panel with the keyboard locked for minutes; the next
+    // command typed then is type-ahead that the compile's own read can take.
+    ReleaseDefinition d = engineRelease();
+    d.signOn.assign(d.steps.end() - 5, d.steps.end());
+    d.successCheck.clear();
+    d.programChecks = {{StepKind::TypeAtCursor, "RPGC HELLO", "", 0, ""},
+                       {StepKind::Send, "Enter", "", 0, ""},
+                       {StepKind::TypeAtCursor, "// LOAD HELLO", "", 0, ""},
+                       {StepKind::Send, "Enter", "", 0, ""},
+                       {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
+    for (const double compile : {300.0, 1e9}) {
+        FakeConsole c;
+        scriptInstallation(c);
+        double loadTypedAt = -1;
+        c.panels["main"].enter = [compile, &loadTypedAt](FakeConsole& f) {
+            if (f.typed[{20, 2}] == "RPGC HELLO") {
+                f.busyUntil = f.clock + compile;
+                f.typed.clear();
+            } else if (f.typed[{20, 2}] == "// LOAD HELLO") {
+                loadTypedAt = f.clock;
+                f.show("status");
+            }
+        };
+        c.show("signon");
+        const InstallFailure f = InstallEngine(d, c, {}).runChecks();
+        INFO(f.step << ": " << f.reason << "\n" << f.screen);
+        if (compile < 1e6) {
+            CHECK_FALSE(f.failed);
+            CHECK(loadTypedAt >= c.busyUntil);
+        } else {
+            REQUIRE(f.failed);
+            CHECK(f.reason == "W1 never invited input in 900 s");
+            CHECK(f.step.find("type '// LOAD HELLO'") != std::string::npos);
+            CHECK(loadTypedAt < 0);
+        }
+    }
 }
 
 TEST_CASE("release definitions: every release can sign its installed system on")

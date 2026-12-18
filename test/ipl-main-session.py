@@ -548,7 +548,7 @@ def main():
                 # controller defect that produced KBD-0099 first.
                 generation = w2.generation
                 try:
-                    w2.type_at(22, 13, "3")
+                    w2.type_at(22, 13, "3", wait=0)
                 except LookupError:
                     # Some SSP paths present the response line as the first
                     # writable field on rows 22-24 rather than the one-byte
