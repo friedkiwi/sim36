@@ -290,6 +290,12 @@ bool Machine::waitForNativeEvent(int milliseconds)
     return true;
 }
 
+bool Machine::nativeEventPending()
+{
+    std::lock_guard<std::mutex> lock(nativeEventGate_);
+    return nativeEventSet_;
+}
+
 void Machine::readVtocs()
 {
     systemVtoc_ = storage::Vtoc::readSystem(*disk_);

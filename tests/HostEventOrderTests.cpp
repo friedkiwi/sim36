@@ -270,3 +270,16 @@ TEST_CASE("host events: with ws_interactive, a presented display's held keystrok
     c.terminal->injectInput(enter());
     holdThenReport(c, cli, csp);
 }
+
+TEST_CASE("host events: a rung doorbell stays pending until the driver loop consumes it")
+{
+    // `wait idle` reads this: a parked guest whose doorbell has rung is
+    // about to run, so it is not idle yet.
+    StationMachine c;
+    CHECK_FALSE(c.m->nativeEventPending());
+    c.m->signalNativeEvent();
+    CHECK(c.m->nativeEventPending());
+    CHECK(c.m->waitForNativeEvent(0));
+    CHECK_FALSE(c.m->nativeEventPending());
+    CHECK_FALSE(c.m->waitForNativeEvent(0));
+}

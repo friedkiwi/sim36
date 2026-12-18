@@ -113,14 +113,26 @@ def round_trip(floppy, volid, do_format):
         w2 = sessions[1]
         idle(30)
 
+        def enter(timeout):
+            """Press Enter and wait until SSP has taken the input: the
+            keyboard stays locked from the Enter until the host sends its next
+            read, and until then the screen is the one from before the Enter
+            ('wait idle' can answer before the guest has seen the key)."""
+            w2.press("Enter")
+            try:
+                return w2.wait_for_invite(timeout)
+            except TimeoutError:
+                return False
+
         def run(line, answers=None, timeout=300):
             """Type a command and wait for its end; answer the messages in
             `answers` (id -> option); any other SYS- message is the
             result."""
             answers = answers or {}
             w2.type_at(22, 3, line)
-            w2.press("Enter")
             deadline = time.time() + timeout
+            if not enter(timeout):
+                return "TIMEOUT", w2.screen.text()
             while time.time() < deadline:
                 idle(30)
                 w2.settle(0.5, 5)
@@ -129,7 +141,8 @@ def round_trip(floppy, volid, do_format):
                 if message in answers:
                     field = w2.screen.input_fields()[0]
                     w2._type(field, answers.pop(message))
-                    w2.press("Enter")
+                    if not enter(max(1, deadline - time.time())):
+                        return "TIMEOUT", w2.screen.text()
                     continue
                 if message is not None:
                     return message, screen
@@ -185,17 +198,15 @@ def round_trip(floppy, volid, do_format):
             head0, _ = labels(second)
             check("the changed diskette got its own volume label", head0[6].startswith("VOL1SECOND"), head0[6])
         w2.type_at(22, 3, "LISTFILE EDITPROF")
-        w2.press("Enter")
-        idle(30)
-        # "wait idle" can return while LISTFILE is still putting its display
-        # ("LISTFILE procedure is running" on W2), most often on a loaded
-        # host: wait for the listing or a message instead of a fixed settle.
         deadline = time.time() + 60
-        while True:
-            w2.settle(0.5, 5)
-            shown = w2.screen.text()
-            if "Filename - EDITPROF" in shown or "SYS-" in shown or time.time() > deadline:
-                break
+        if enter(60):
+            # The procedure's status display ("LISTFILE procedure is running")
+            # can come before the listing: wait past it.
+            while time.time() < deadline:
+                idle(30)
+                w2.settle(0.5, 5)
+                if "procedure is running" not in w2.screen.text():
+                    break
         check("the restored file is on disk", "Filename - EDITPROF" in w2.screen.text(), w2.screen.text())
         text = "".join(transcript)
         check("no processor check", "CHECK [" not in text, "".join(transcript[-40:]))

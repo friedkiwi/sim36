@@ -153,15 +153,25 @@ def gate(floppy):
                     break
             return "TIMEOUT", session.screen.text()
 
+        def enter(timeout=300):
+            # The keyboard stays locked from the Enter until SSP has taken
+            # the input and sends its next read.  Until then the screen is the
+            # one from before the Enter, and 'wait idle' can answer before
+            # the guest has even seen the key.
+            session.press("Enter")
+            try:
+                session.wait_for_invite(timeout)
+            except TimeoutError:
+                return "TIMEOUT", session.screen.text()
+            return wait_end(timeout)
+
         def run(line):
             session.type_at(22, 3, line)
-            session.press("Enter")
-            return wait_end()
+            return enter()
 
         def answer(option):
             session._type(session.screen.input_fields()[0], option)
-            session.press("Enter")
-            return wait_end()
+            return enter()
 
         out = monitor("create diskette0 %s 8 1024 --yes" % sim36env.monitor_path(floppy))
         out += monitor("diskette")

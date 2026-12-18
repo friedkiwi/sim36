@@ -284,7 +284,11 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
                 fmt::print("wait: no execution in progress\n");
                 return;
             }
-            if (liveIdle_.load() && livePending_.load() == 0) {
+            // Parked is not idle while the doorbell is ringing: a station
+            // that has taken a key (or any other host event) has rung it, and
+            // the guest is about to wake and run.  Answering then would let a
+            // command file read the screen from before the key.
+            if (liveIdle_.load() && livePending_.load() == 0 && !m_.nativeEventPending()) {
                 fmt::print("wait: guest is idle after {} instruction(s)\n", liveIdleInstructions_.load());
                 return;
             }
