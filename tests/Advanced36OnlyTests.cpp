@@ -61,6 +61,11 @@ struct Trace {
         char buffer[4096];
         std::size_t n;
         while ((n = std::fread(buffer, 1, sizeof buffer, file)) > 0) s.append(buffer, n);
+        // The tracer goes on writing to this stream.  C (7.21.5.3) does not
+        // allow output directly after input on an update stream without a
+        // positioning call in between: glibc lets it through, macOS's libc
+        // drops the later lines.  Position at the end before writing resumes.
+        std::fseek(file, 0, SEEK_END);
         return s;
     }
     bool has(const std::string& needle) const { return text().find(needle) != std::string::npos; }
