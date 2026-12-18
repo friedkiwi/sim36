@@ -234,12 +234,30 @@ endif()
 # lose counts.  Over a long run, such as the autoinstall that builds a gate
 # volume, a call then outnumbers the loop it sits in, and gcovr refuses the
 # negative branch count it derives.  Atomic updates keep the host code's counts
-# consistent.  The emulator core runs on the one guest thread and keeps the
-# cheaper plain counters.
-if(SIM36_COVERAGE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    get_target_property(sim36_host_sources sim36core SOURCES)
-    list(FILTER sim36_host_sources INCLUDE REGEX "^src/Host/")
-    set_source_files_properties(${sim36_host_sources} PROPERTIES COMPILE_OPTIONS -fprofile-update=atomic)
+# consistent.  Three files outside src/Host are called from those threads too,
+# and get the same:
+#   src/Machine/Machine.cpp            the doorbell (signalNativeEvent), rung by
+#                                      every host thread and by the monitor
+#   src/Monitor/SimulatorSession.cpp   the listeners' doorbell callback
+#                                      (signalConstructedMachine)
+#   src/Monitor/Tracer.cpp             the tracer (emit, write), used by the
+#                                      reader and accept threads and the guest
+# The rest of the emulator core runs on the one guest thread and keeps the
+# cheaper plain counters: measured on the autoinstall that builds the R5 gate
+# volume, atomic counters everywhere made the coverage build about 4x slower
+# (past the fixture's timeout), and these files alone cost a few percent.
+if(SIM36_COVERAGE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-fprofile-update=atomic SIM36_HAVE_PROFILE_UPDATE_ATOMIC)
+    if(SIM36_HAVE_PROFILE_UPDATE_ATOMIC)
+        get_target_property(sim36_threaded_sources sim36core SOURCES)
+        list(FILTER sim36_threaded_sources INCLUDE REGEX "^src/Host/")
+        list(APPEND sim36_threaded_sources
+            src/Machine/Machine.cpp
+            src/Monitor/SimulatorSession.cpp
+            src/Monitor/Tracer.cpp)
+        set_property(SOURCE ${sim36_threaded_sources} APPEND PROPERTY COMPILE_OPTIONS -fprofile-update=atomic)
+    endif()
 endif()
 
 add_executable(sim36 src/main.cpp)
