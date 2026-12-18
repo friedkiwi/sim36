@@ -462,6 +462,27 @@ TEST_CASE("autoinstall --check uses the licensed programs Releases 1-4 install")
     }
 }
 
+TEST_CASE("autoinstall --check on R5 and 5.1 compiles COBOL and opens DisplayWrite/36")
+{
+    auto typed = [](const ReleaseDefinition& d) {
+        std::vector<std::string> c;
+        for (const Step& s : d.programChecks)
+            if (s.kind == StepKind::TypeAtCursor) c.push_back(s.text);
+        return c;
+    };
+    for (const char* id : {"r5", "r5.1"}) {
+        INFO(id);
+        REQUIRE(findRelease(id) != nullptr);
+        const std::vector<std::string> c = typed(*findRelease(id));
+        auto at = [&c](const std::string& t) { return std::find(c.begin(), c.end(), t) - c.begin(); };
+        // COBOLC's members need the larger library.
+        CHECK(c.front() == "BLDLIBR SIM36CHK,40,4");
+        CHECK(at("RPGC HELLO,SIM36CHK") < at("COBOLC HELLOC,SIM36CHK"));
+        CHECK(at("COBOLC HELLOC,SIM36CHK") < at("QRY"));
+        CHECK(at("HELP TEXT") < static_cast<std::ptrdiff_t>(c.size()));
+    }
+}
+
 TEST_CASE("the consistency check finds a step naming a volume with no source")
 {
     ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
