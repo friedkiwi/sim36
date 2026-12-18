@@ -23,6 +23,7 @@
 #include "Processors/ControlStorage/ProgramBlock.h"
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Storage/Ebcdic.h"
+#include "Storage/WorkStationConfiguration.h"
 
 namespace sim36::monitor {
 
@@ -1257,22 +1258,22 @@ void MonitorCli::wsConfig(const std::vector<std::string>& a)
     }
 }
 
-// Change one of the seven 64-byte SSP work-station configuration records
-// beginning at volume sector 8234 byte 0x40.  This is configuration input
-// consumed by the IPL's unit-block builder, not a fabricated runtime OC or
-// session object: it selects cfg+11..12 as its queue-53 key when cfg+4 is
-// 0x80 and builds the OC itself.  The operation is deliberately an explicit
-// monitor command and requires a writable volume.
+// Change one 64-byte SSP work-station configuration (WSC) record on the
+// volume, found through the system configuration record as IPL finds it
+// (storage::WorkStationConfiguration), not at one release's sector.  This is
+// configuration input consumed by the IPL's unit-block builder, not a
+// fabricated runtime OC or session object: it selects cfg+11..12 as its
+// queue-53 key when cfg+4 is 0x80 and builds the OC itself.  The operation is
+// deliberately an explicit monitor command and requires a writable volume.
 void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string>& a)
 {
     if (a.size() < 4 || !equalsIgnoreCase(a[1], "set")) {
-        fmt::print("usage: wsconfig set W1..W7 message-session [key-hex] | physical\n");
+        fmt::print("usage: wsconfig set <work-station-id> message-session [key-hex] | physical\n");
         return;
     }
     const std::string name = upper(a[2]);
-    int number = 0;
-    if (name.size() != 2 || name[0] != 'W' || !tryDigits(name.substr(1), number) || number < 1 || number > 7) {
-        fmt::print("station record must be W1 through W7\n");
+    if (name.empty() || name.size() > 2 || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c); })) {
+        fmt::print("a work station ID is one or two letters or digits, such as W1\n");
         return;
     }
     const bool message = equalsIgnoreCase(a[3], "message-session");
@@ -1284,27 +1285,27 @@ void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string
     const int key = message && a.size() > 4 ? hexArgument(a[4], "routing key") : message ? 0x0002 : 0;
     if (key < 0 || key > 0xFFFF) throw MonitorError("key must fit in 16 bits (Parameter 'key')");
 
-    constexpr int tableSector = 8234;
-    constexpr int firstRecordOffset = 0x40;
-    constexpr int recordBytes = 64;
-    const int absolute = firstRecordOffset + (number - 1) * recordBytes;
-    const int sector = tableSector + absolute / DiskBackend::kSectorBytes;
-    const int offset = absolute % DiskBackend::kSectorBytes;
+    std::string why;
+    const auto at = storage::WorkStationConfiguration::findRecord(m_.diskBackend(), name, &why);
+    if (!at) throw MonitorError(fmt::format("no WSC record for {}: {}", name, why));
     std::vector<uint8_t> data(DiskBackend::kSectorBytes);
-    m_.diskBackend().readSector(sector, data.data());
+    m_.diskBackend().readSector(at->sector, data.data());
+    const int offset = at->offset;
 
-    // Refuse to edit an unexpected object.  +1..2 is EBCDIC Wn and +3 is
-    // the terminal discriminator; cfg+4 is the independent OC selector.
-    const auto ebcdicDigit = static_cast<uint8_t>(0xF0 + number);
-    if (data[offset + 1] != 0xE6 || data[offset + 2] != ebcdicDigit || data[offset + 3] != 0xC0)
-        throw MonitorError(fmt::format("volume sector {} offset {:02X} is not the expected {} WSC record", sector, offset, name));
+    // Refuse to edit an unexpected object: +3 is the terminal discriminator,
+    // C0 for a display station; cfg+4 is the independent OC selector.
+    if (data[offset + 3] != 0xC0)
+        throw MonitorError(fmt::format("volume sector {} offset {:02X}: {} is not a display station record (+3={:02X})",
+                                       at->sector, offset, name, data[offset + 3]));
 
     data[offset + 4] = message ? static_cast<uint8_t>(0x80) : static_cast<uint8_t>(0xC0);
     data[offset + 11] = static_cast<uint8_t>(key >> 8);
     data[offset + 12] = static_cast<uint8_t>(key);
-    m_.diskBackend().writeSector(sector, data.data());
-    fmt::print("volume WSC {}: cfg+4={:02X}, alternate QH53 key={:04X}; issue `ipl` for #SVTUB to rebuild the guest OC chain\n",
-               name, data[offset + 4], key);
+    if (!m_.diskBackend().writeSector(at->sector, data.data()))
+        throw MonitorError(fmt::format("volume sector {} could not be written (attach the volume rw)", at->sector));
+    fmt::print("volume WSC {} at sector {} offset {:02X}: cfg+4={:02X}, alternate QH53 key={:04X}; issue `ipl` for "
+               "#SVTUB to rebuild the guest OC chain\n",
+               name, at->sector, offset, data[offset + 4], key);
 }
 
 // Build an IOB and issue SVC 42 or SVC 43 through the control processor.

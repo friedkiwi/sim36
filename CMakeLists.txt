@@ -215,6 +215,7 @@ add_library(sim36core STATIC
     src/Storage/Ebcdic.cpp
     src/Storage/Library.cpp
     src/Storage/Vtoc.cpp
+    src/Storage/WorkStationConfiguration.cpp
 )
 target_include_directories(sim36core PUBLIC src)
 target_link_libraries(sim36core
@@ -272,6 +273,7 @@ add_executable(sim36_tests
     tests/LiveOwnerTests.cpp
     tests/WorkSpaceTests.cpp
     tests/VtocTests.cpp
+    tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
 target_link_libraries(sim36_tests PRIVATE sim36core sim36_snusnu_wire doctest::doctest)
@@ -521,6 +523,12 @@ sim36_autoinstall_gates(RELEASES r5 GATES multi_session_signon create_media_volu
 # STOP SYSTEM from the console's MAIN menu: the console (0.0) signs on, so any
 # volume fresh from autoinstall serves; checked on r5.
 sim36_autoinstall_gates(RELEASES r5 GATES stop_system_message_waiting)
+
+# Monitor gates: live_monitor and snapshot read the console's SIGN ON fields
+# off the panel and compare runs with each other, never with counts pinned
+# to one volume; wsc_config finds the WSC table through the volume's system
+# configuration record, and every release builds W1's record.
+sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES live_monitor snapshot wsc_config)
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the
