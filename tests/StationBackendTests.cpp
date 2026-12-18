@@ -143,6 +143,49 @@ TEST_CASE("station backend: console Save Screen is answered without a client")
     CHECK(text.substr(3 * 81 + 5, 1) == "X");
 }
 
+TEST_CASE("station backend: the console answers Read Screen with its regen buffer")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace);
+
+    // C1 C2 at 2,3; an input field (attribute 20) at 4,6 holding E7.
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x03, 0xC1, 0xC2,
+                                        0x11, 0x04, 0x05, 0x1D, 0x48, 0x00, 0x20, 0x00, 0x01, 0xE7};
+    REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
+    REQUIRE_FALSE(terminal.consoleClientAttached());
+    REQUIRE(station.beginReadScreen());
+    REQUIRE(terminal.pendingReadScreens() == 1);
+    // Not input, and not a Save Screen answer.
+    CHECK(terminal.pendingInput() == 0);
+    CHECK(terminal.pendingSaveScreens() == 0);
+    std::vector<uint8_t> image;
+    REQUIRE(station.tryTakeReadScreen(image));
+    CHECK(terminal.pendingReadScreens() == 0);
+    // One byte per position, attribute bytes included: no cursor, no AID.
+    REQUIRE(image.size() == 24u * 80u);
+    CHECK(image == terminal.console()->copyScreenBytes());
+    CHECK(image[80 + 2] == 0xC1);
+    CHECK(image[80 + 3] == 0xC2);
+    CHECK(image[3 * 80 + 4] == 0x20);
+    CHECK(image[3 * 80 + 5] == 0xE7);
+    CHECK_FALSE(station.tryTakeReadScreen(image));
+}
+
+TEST_CASE("station backend: Read Screen cannot be sent to a display with no client")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    CHECK_FALSE(terminal.sendReadScreen());
+    CHECK(terminal.pendingReadScreens() == 0);
+    // Nothing is outstanding, so a Print key is still input.
+    terminal.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::None, {0x01, 0x01, 0xF6}));
+    CHECK(terminal.pendingInput() == 1);
+    CHECK(terminal.pendingReadScreens() == 0);
+}
+
 TEST_CASE("station backend: the console's Save Screen response is ESC 12 and the image of its own buffer")
 {
     monitor::Tracer trace;
@@ -400,6 +443,51 @@ TEST_CASE("station backend: a client attaching to the console receives one image
     REQUIRE(terminal.sendDataStream(more.data(), 0, static_cast<int>(more.size())));
     r.feed(p);
     REQUIRE(r.records.size() == 2);
+    session->dispose();
+    session->waitForReader();
+}
+
+TEST_CASE("station backend: a TN5250 client's Read Screen answer is claimed by the outstanding request")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    Pair p;
+    auto session = readySession(p, trace);
+    REQUIRE(terminal.adoptSession(session));
+    Records r;
+    r.feed(p, 200);
+    r.records.clear();
+
+    // Print: lib5250 sends cursor and AID as a No-op record.  It is input.
+    p.write(clientRecord(WorkstationOpcode::NoOperation, {0x16, 0x03, 0xF6}));
+    REQUIRE(waitFor([&] { return terminal.pendingInput() == 1; }));
+    std::vector<uint8_t> stream;
+    REQUIRE(terminal.tryTakeInput(stream));
+
+    // ESC 62 as RFC 1205 opcode 08.
+    REQUIRE(terminal.sendReadScreen());
+    r.feed(p);
+    REQUIRE(r.records.size() == 1);
+    CHECK(r.records[0][9] == static_cast<uint8_t>(WorkstationOpcode::ReadScreen));
+    CHECK(std::vector<uint8_t>(r.records[0].begin() + 10, r.records[0].end()) == std::vector<uint8_t>{0x04, 0x62});
+
+    // lib5250 answers with the regen buffer in a No-op record.  However
+    // short, while the read is outstanding it is the answer, not a keystroke.
+    std::vector<uint8_t> regen(24 * 80, 0x40);
+    regen[0] = 0x20;
+    regen[1] = 0xC1;
+    regen[2] = 0xF6;   // looks like an AID; it is a screen character here
+    p.write(clientRecord(WorkstationOpcode::NoOperation, regen));
+    REQUIRE(waitFor([&] { return terminal.pendingReadScreens() == 1; }));
+    CHECK(terminal.pendingInput() == 0);
+    std::vector<uint8_t> image;
+    REQUIRE(terminal.tryTakeReadScreen(image));
+    CHECK(image == regen);
+
+    // Answered: the next No-op with cursor and AID is input again.
+    p.write(clientRecord(WorkstationOpcode::NoOperation, {0x01, 0x01, 0xF6}));
+    REQUIRE(waitFor([&] { return terminal.pendingInput() == 1; }));
+    CHECK(terminal.pendingReadScreens() == 0);
     session->dispose();
     session->waitForReader();
 }

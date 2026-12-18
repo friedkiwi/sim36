@@ -87,7 +87,7 @@ std::vector<VirtualPrinter*> DeviceSet::printers()
 bool DeviceSet::isPending(int iob) const
 {
     return pendingInputReads_.contains(iob) || pendingC1Completions_.contains(iob) || pendingPutWithInvites_.contains(iob) ||
-           pendingScreenSaves_.contains(iob) || pendingControllerInvites_.count(iob) != 0 || comm.isRetained(iob) ||
+           pendingScreenSaves_.contains(iob) || pendingScreenReads_.contains(iob) || pendingControllerInvites_.count(iob) != 0 || comm.isRetained(iob) ||
            std::find(pendingPrinterOutputs_.begin(), pendingPrinterOutputs_.end(), iob) != pendingPrinterOutputs_.end();
 }
 
@@ -98,6 +98,7 @@ bool DeviceSet::cancelPendingOperation(int iob)
     removed = pendingC1Completions_.erase(iob) || removed;
     removed = pendingPutWithInvites_.erase(iob) || removed;
     removed = pendingScreenSaves_.erase(iob) || removed;
+    removed = pendingScreenReads_.erase(iob) || removed;
     removed = pendingControllerInvites_.erase(iob) != 0 || removed;
     removed = comm.cancel(iob) || removed;
     auto printer = std::find(pendingPrinterOutputs_.begin(), pendingPrinterOutputs_.end(), iob);
@@ -118,6 +119,7 @@ void DeviceSet::resetPendingIo()
     pendingC1Completions_.clear();
     pendingPutWithInvites_.clear();
     pendingScreenSaves_.clear();
+    pendingScreenReads_.clear();
     pendingControllerInvites_.clear();
     pendingPrinterOutputs_.clear();
     pendingAction0ActivationUnits_.clear();
@@ -406,6 +408,12 @@ bool DeviceSet::tryTakeAction0Activation(int& unitAddress)
 
 bool DeviceSet::tryFindPendingInput(int& iob)
 {
+    for (auto& p : pendingScreenReads_.items()) {
+        if (p.second->slot->backend()->pendingReadScreens() > 0) {
+            iob = p.first;
+            return true;
+        }
+    }
     for (auto& p : pendingScreenSaves_.items()) {
         if (p.second->slot->backend()->pendingSaveScreens() > 0) {
             iob = p.first;
@@ -541,6 +549,14 @@ bool DeviceSet::tryFailPendingOperationForUnit(int unitAddress, int& failedIob, 
             pendingScreenSaves_.erase(p.first);
             break;
         }
+    if (failedIob == 0)
+        for (auto& p : pendingScreenReads_.items()) {
+            if (p.second->slot->unitAddress() != unitAddress) continue;
+            failedIob = p.first;
+            what = "Read Screen";
+            pendingScreenReads_.erase(p.first);
+            break;
+        }
     if (failedIob == 0) return false;
 
     inputResponseStatus_.erase(unitAddress);
@@ -597,6 +613,14 @@ void DeviceSet::writeDeviceNotAttached(int iob)
 bool DeviceSet::tryCompletePendingInput(int& completedIob)
 {
     completedIob = 0;
+    for (auto& p : pendingScreenReads_.items()) {
+        std::vector<uint8_t> image;
+        if (!p.second->slot->backend()->tryTakeReadScreen(image)) continue;
+        completeScreenRead(p.first, p.second->destination, p.second->capacity, image);
+        pendingScreenReads_.erase(p.first);
+        completedIob = p.first;
+        return true;
+    }
     for (auto& p : pendingScreenSaves_.items()) {
         if (p.second->slot->backend()->pendingSaveScreens() == 0) continue;
         completeScreenSave(p.first, *p.second);
@@ -1203,6 +1227,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
         case WsAction::CancelInvite: return cancelInvite(iob, *slot);
         case WsAction::ReadInputFields: return readInputFields(iob, *slot);
         case WsAction::SaveScreen: return saveScreen(iob, *slot);
+        case WsAction::ReadScreen: return readScreen(iob, *slot);
         case WsAction::RestoreScreen: return restoreScreen(iob, *slot);
 
         default:
@@ -1545,6 +1570,78 @@ bool DeviceSet::saveScreen(int iob, WorkStationSlot& slot)
               "opcode-04/0412 terminal image, saved read mode {:02X}",
               oldCompletion, armedCompletion, iob, slot.unitAddress(), mode);
     return true;
+}
+
+// Command 62, action code 7, NuDsp5250::readScreen (V4R4 c27f3810, vtable
+// +0x38).  It first runs the device's internal operation 8 (vtable +0x108,
+// c27f2900, case 8 at c27f2f7c): Display::getScreenImage (vtable +0x88,
+// f21a8dd0) reads the screen from the terminal and the image is retained at
+// NuDsp5250+0xF0 with its length at +0x100.  readScreen then copies
+// min(retained length, action length) bytes to the action's buffer (the
+// guest's IOB buffer), or, when no image came back, fills the whole buffer
+// with 40 (blanks); either way it zeroes the retained length and returns
+// through the ordinary executeRequestComplete path, so the action completes
+// successfully.  The image is the terminal's own answer to the 5250 Read
+// Screen command (ESC 62, the constant at f49bb579): its regen buffer, one
+// byte per position, characters and attribute bytes, no cursor, no AID.
+bool DeviceSet::readScreen(int iob, WorkStationSlot& slot)
+{
+    if (slot.isPrinter) {
+        trace_.ws("  Read Screen on a printer slot: a printer has no screen to read (NuPrt5250 does not override "
+                  "readScreen) - refusing");
+        IoBlock::complete(m_, iob, 4);
+        return false;
+    }
+    if (pendingScreenReads_.contains(iob)) {
+        trace_.ws("  Read Screen: IOB {:06X} is already owned by the controller", iob);
+        return true;
+    }
+
+    // As for Save Screen, the action keeps a resolved pointer and length,
+    // not the task-relative IOB field: resolve it now, under the issuing
+    // task's ATRs.
+    int bufferField = m_.readAddr24(iob + WorkStationIob::kOffDataBuffer);
+    std::vector<int> destination;
+    int capacity = WorkStationIob::length(m_, iob);
+    if (!captureBuffer(bufferField, capacity, true, destination)) {
+        trace_.ws("  Read Screen IOB {:06X}: invalid action buffer {:06X}+{}", iob, bufferField, capacity);
+        IoBlock::complete(m_, iob, 4);
+        return false;
+    }
+
+    if (!slot.backend()->beginReadScreen()) {
+        // getScreenImage returned no image: readScreen's blank-fill arm.
+        trace_.ws("  Read Screen: no terminal answered the RFC-1205 request on {}; getScreenImage returns no image",
+                  slot.backendName());
+        completeScreenRead(iob, destination, capacity, {});
+        return true;
+    }
+    uint8_t oldCompletion = m_.readByte(iob + Ecm::kOffCompletion);
+    m_.writeByte(iob + Ecm::kOffCompletion, Ecm::arm(oldCompletion));
+    PendingScreenRead pending;
+    pending.slot = &slot;
+    pending.destination = std::move(destination);
+    pending.capacity = capacity;
+    pendingScreenReads_.set(iob, std::move(pending));
+    trace_.ws("  Read Screen PENDING: controller retained IOB {:06X} for unit {:02X}, buffer {:06X}+{}; awaiting the "
+              "terminal's regen buffer",
+              iob, slot.unitAddress(), bufferField, capacity);
+    return true;
+}
+
+void DeviceSet::completeScreenRead(int iob, const std::vector<int>& destination, int capacity,
+                                   const std::vector<uint8_t>& image)
+{
+    const int usable = std::min(capacity, static_cast<int>(destination.size()));
+    const int copied = std::min(static_cast<int>(image.size()), usable);
+    if (copied == 0) {
+        for (int n = 0; n < usable; n++) m_.writeByte(destination[static_cast<std::size_t>(n)], 0x40);
+    } else {
+        writeCaptured(destination, 0, image.data(), 0, copied);
+    }
+    IoBlock::complete(m_, iob, 0);
+    trace_.ws("  Read Screen COMPLETE: IOB {:06X}, terminal image {} byte(s), {} byte(s) to the guest buffer{}", iob,
+              image.size(), copied == 0 ? usable : copied, copied == 0 ? " (no image: blank-filled)" : "");
 }
 
 bool DeviceSet::restoreScreen(int iob, WorkStationSlot& slot)

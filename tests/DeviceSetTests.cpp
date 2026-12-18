@@ -640,3 +640,95 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C0 output frees the unit block
         CHECK(state.readByte(tub + 6) == 0x04);
     }
 }
+
+namespace {
+
+// Command 62 on unit 01, buffer at `data` of `capacity` bytes, the buffer
+// preset to EE so what the read writes is visible.
+void issueReadScreen(machine::MachineState& state, devices::DeviceSet& devices, int capacity)
+{
+    constexpr int tub = 0x1000;
+    constexpr int data = 0x4000;
+    constexpr int iob = 0x3000;
+    constexpr int requestBlock = 0x3800;
+    state.writeHalf(tub, devices::WorkStationIob::kUnitBlockEyecatcher);
+    state.writeByte(tub + devices::WorkStationIob::kOffUnitAddress, 0x01);
+    state.writeByte(iob + devices::WorkStationIob::kOffClass, devices::WorkStationIob::kClassWorkStation);
+    state.writeByte(iob + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdReadScreen);
+    state.writeByte(iob + devices::WorkStationIob::kOffUnitAddress, 0x01);
+    state.writeAddr24(iob + devices::WorkStationIob::kOffDataBuffer, data);
+    state.writeHalf(iob + devices::WorkStationIob::kOffLength, static_cast<uint16_t>(capacity));
+    state.writeAddr24(iob + devices::WorkStationIob::kOffUnitBlock, tub);
+    for (int n = 0; n < 2100; n++) state.writeByte(data + n, 0xEE);
+    processors::controlstorage::RequestBlock::writeXr1(state, requestBlock, iob);
+    processors::controlstorage::SvcRequest request;
+    request.r = 0x43;
+    request.requestBlock = requestBlock;
+    REQUIRE(devices.deviceSvc(request));
+}
+
+}  // namespace
+
+// NuDsp5250::readScreen (V4R4 c27f3810): the terminal's screen image, copied
+// up to the action's length, then an ordinary successful completion.
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 62 Read Screen copies the display's regen buffer to the IOB buffer")
+{
+    constexpr int iob = 0x3000;
+    constexpr int data = 0x4000;
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xD4, 0xC1, 0xC9, 0xD5,
+                                        0x11, 0x18, 0x50, 0xC5};
+    REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
+    const std::vector<uint8_t> regen = terminal.console()->copyScreenBytes();
+    REQUIRE(regen.size() == 1920u);
+
+    issueReadScreen(state, devices, 2048);
+    CHECK(devices.isPending(iob));
+    int completedIob = 0;
+    REQUIRE(devices.tryCompletePendingInput(completedIob));
+    CHECK(completedIob == iob);
+    CHECK_FALSE(devices.isPending(iob));
+    CHECK(state.readByte(iob + 6) == 0x40);
+    for (int n = 0; n < 1920; n++) REQUIRE(state.readByte(data + n) == regen[static_cast<std::size_t>(n)]);
+    CHECK(state.readByte(data + 0) == 0xD4);
+    CHECK(state.readByte(data + 1919) == 0xC5);
+    // The image is shorter than the buffer: the rest is left alone.
+    CHECK(state.readByte(data + 1920) == 0xEE);
+    CHECK(state.readByte(data + 2047) == 0xEE);
+}
+
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 62 copies no more of the image than the IOB length")
+{
+    constexpr int data = 0x4000;
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xD4, 0xC1, 0xC9, 0xD5};
+    REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
+    issueReadScreen(state, devices, 3);
+    int completedIob = 0;
+    REQUIRE(devices.tryCompletePendingInput(completedIob));
+    CHECK(state.readByte(data + 0) == 0xD4);
+    CHECK(state.readByte(data + 2) == 0xC9);
+    CHECK(state.readByte(data + 3) == 0xEE);
+}
+
+TEST_CASE("workstation: command 62 with no terminal attached blank-fills the IOB buffer and completes")
+{
+    EmptyVolume volume;
+    machine::MachineState state{64 * 1024};
+    monitor::Tracer trace;
+    storage::DiskBackend disk{volume.path.string(), storage::VolumeMode::ReadOnly};
+    devices::DeviceSet devices{state, disk, trace};
+    host::WorkstationBackend terminal{"127.0.0.1", 0, "test station", &trace, [] {}};
+    configuration::StationConfig config;
+    config.address = 1;
+    devices::VirtualWorkstation station{config, terminal, trace};
+    devices.addStation(station);
+
+    constexpr int iob = 0x3000;
+    constexpr int data = 0x4000;
+    issueReadScreen(state, devices, 100);
+    // getScreenImage returned no image: readScreen fills the whole buffer
+    // with blanks and the action still completes normally.
+    CHECK_FALSE(devices.isPending(iob));
+    CHECK(state.readByte(iob + 6) == 0x40);
+    for (int n = 0; n < 100; n++) REQUIRE(state.readByte(data + n) == 0x40);
+    CHECK(state.readByte(data + 100) == 0xEE);
+}

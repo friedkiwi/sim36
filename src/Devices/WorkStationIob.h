@@ -94,6 +94,8 @@ public:
     static constexpr int kCmdGetPrinterStatus = 0x47;
     // 0xC3 cancelInvite.
     static constexpr int kCmdCancelInvite = 0xC3;
+    // 0x62 readScreen: the terminal's regen buffer into the IOB's buffer.
+    static constexpr int kCmdReadScreen = 0x62;
 
     // SA21-9436 chapter 11's Invite code, and it is NOT a command byte: the
     // controller routes on the UNIT ADDRESS, and FF there means all stations

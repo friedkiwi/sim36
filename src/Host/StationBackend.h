@@ -248,6 +248,7 @@ public:
         Input,              // Put/Get or No-op carrying cursor + AID
         Control,            // ATN / SRQ
         SaveResponse,       // opcode 04
+        ReadScreenResponse, // the regen buffer answering an outstanding Read Screen
         NegativeResponse,   // ERR flag: sense data for rejected output
         TestRequest,        // TRQ flag
         HelpInError,        // HLP flag
@@ -267,6 +268,7 @@ public:
 
     int pendingInput() const;
     int pendingSaveScreens() const;
+    int pendingReadScreens() const;
     // A bounded, non-consuming record of the wire-level terminal exchange.
     std::vector<DiagnosticRecord> captureDiagnosticHistory() const;
     // Non-consuming deep copy of both wire queues for a panic dump.
@@ -302,6 +304,12 @@ public:
     // record.
     bool sendPut(const uint8_t* data, int offset, int length, bool withInvite);
     bool sendSaveScreen();
+    // The 5250 Read Screen command (ESC 62), sent as RFC 1205 opcode 08.  A
+    // terminal answers with its regen buffer, one byte per screen position
+    // and nothing else (lib5250 session.c tn5250_session_read_screen_immediate
+    // sends it as a No-op record).  The console answers from its own decoded
+    // buffer at once.  False when no terminal can be asked.
+    bool sendReadScreen();
     bool sendRestoreScreen(const uint8_t* data, int offset, int length);
     bool sendSavedReadMode(uint8_t mode);
     // Take the next data stream the station sent, verbatim, or false.
@@ -320,6 +328,7 @@ public:
     bool tryTakeUnsolicitedRequest(WorkstationRecordFlags& flags);
     bool tryReceive(WorkstationRecord& record);
     bool tryTakeSaveScreen(std::vector<uint8_t>& body);
+    bool tryTakeReadScreen(std::vector<uint8_t>& image);
     // Harness entry point: the monitor's `wsinput` exercises the receive
     // path without a client attached, by the same route a client's records
     // take.
@@ -349,6 +358,12 @@ private:
     mutable std::mutex gate_;
     std::deque<WorkstationRecord> inbound_;
     std::deque<WorkstationRecord> saveResponses_;
+    // Read Screen: requests sent and not yet answered, and the answers not
+    // yet taken.  A No-op record is input or a Read Screen answer depending
+    // only on whether a Read Screen is outstanding, so the count is what
+    // tells them apart.  gate_ held.
+    int readScreensOutstanding_ = 0;
+    std::deque<std::vector<uint8_t>> readScreenResponses_;
     std::deque<DiagnosticRecord> history_;
     WorkstationRecordFlags unsolicitedRequest_ = WorkstationRecordFlags::None;
     bool headStatusTaken_ = false;
