@@ -228,6 +228,19 @@ target_compile_definitions(sim36core PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_link_libraries(sim36core PUBLIC ws2_32)
 endif()
+# gcov's counters are plain memory adds by default.  The host code in
+# src/Host runs on several threads at once (each station's accept and reader
+# threads, the multiplexer, the snusnu link), and adds made at the same moment
+# lose counts.  Over a long run, such as the autoinstall that builds a gate
+# volume, a call then outnumbers the loop it sits in, and gcovr refuses the
+# negative branch count it derives.  Atomic updates keep the host code's counts
+# consistent.  The emulator core runs on the one guest thread and keeps the
+# cheaper plain counters.
+if(SIM36_COVERAGE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    get_target_property(sim36_host_sources sim36core SOURCES)
+    list(FILTER sim36_host_sources INCLUDE REGEX "^src/Host/")
+    set_source_files_properties(${sim36_host_sources} PROPERTIES COMPILE_OPTIONS -fprofile-update=atomic)
+endif()
 
 add_executable(sim36 src/main.cpp)
 target_link_libraries(sim36 PRIVATE sim36core cxxopts::cxxopts)
