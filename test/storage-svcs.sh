@@ -145,8 +145,17 @@ check "2C  success is PSR Equal              " 'IAR 100C  ARR 0000  XR1 0000  XR
 check "2D  free returns the space            " 'freed 256 bytes at displacement 0000'
 check "2C  the freed space is reused         " 'assigned 64 bytes at displacement 0000'
 check "51  get reads two sectors             " 'get 2 sector(s) at 26 (address 00001B + key 00) to guest 002000'
-check "51  and they are sector 26            " '002000  01 ff ff ff ff 00 01 00 01 26 0f 89 10 80 10 00'
 check "51  indirect XR1                      " 'get 1 sector(s) at 26 (address 00001B + key 00) to guest 002200'
+# What each get placed must be the volume's own sector 26 as the monitor's
+# `sector 26` reads it from the attached volume (its first sixteen bytes):
+# the table differs between volumes, so it is not pinned here.
+sector26=$(echo "$out" | sed -n '/^-- sector 26 --$/{n;s/^000000  \(.\{47\}\).*/\1/p;}' | head -1)
+if [ -n "$sector26" ]; then
+  check "51  and they are sector 26            " "002000  $sector26"
+  check "51  the indirect get is sector 26 too " "002200  $sector26"
+else
+  echo "  51  the monitor dumps sector 26       FAIL  (no '-- sector 26 --' dump)"; fail=$((fail + 1))
+fi
 check "51  relative is refused               " 'RELATIVE task work area address'
 check "51  JCBWSWA without a JCB             " 'nuerr code 106'
 check "51  put to a read-only volume         " 'put REFUSED'

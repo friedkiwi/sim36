@@ -104,11 +104,32 @@ checkre "SVC 11 releases the callee's file" \
 checkre "nupexit skips nucratr as written" \
   'SVC 11: nupexit skips nucratr - program block [0-9A-F]+ is ready and rb\+44 bit 40 is clear' "$ipl"
 
-# ...and the caller resumes at the address that used to fault.
-checkre "phase 2 resumes at 1C26         " \
-  'SVC 11: returned to request block [0-9A-F]+, program block [0-9A-F]+, 1C26 with prefix 80' "$ipl"
-checkno "no protection violation at 1C26   " \
-  'storage protection violation at 1C26' "$ipl"
+# ...and the caller resumes, translated, where it called.  Return addresses
+# are the volume's own (SSP 7.5's MSIPL phase 2 comes back to 1C26, the
+# address that used to fault; other releases' code is laid out differently),
+# so the first return's address is taken from the run rather than pinned.
+checkre "the caller resumes translated   " \
+  'SVC 11: returned to request block [0-9A-F]+, program block [0-9A-F]+, [0-9A-F]+ with prefix 80' "$ipl"
+resume=$(echo "$ipl" | sed -n 's/.*SVC 11: returned to request block [0-9A-F]*, program block [0-9A-F]*, \([0-9A-F]*\) with prefix 80.*/\1/p' | head -1)
+resume=${resume:-none}
+checkno "no protection violation at resume" \
+  "storage protection violation at $resume" "$ipl"
+
+# The first return is the case this suite is about: the caller's file and the
+# file the callee just released are different files.  Under one shared file
+# per task group they were the same, and the callee's build clobbered it.
+files=$(echo "$ipl" | awk '
+  { for (i = 1; i <= NF; i++) {
+      if ($i == "owns" && $(i + 1) == "ATR") owner[$(i - 1)] = $(i + 3)
+      if ($i == "released" && $(i - 2) == "file") released = $(i - 1)
+      if ($i == "returned" && $(i - 1) == "11:" && $(i + 1) == "to") { caller = $(i + 4); sub(/,$/, "", caller)
+        print owner[caller] " " released; exit } } }')
+set -- $files
+if [ $# -eq 2 ] && [ "$1" != "$2" ]; then
+  echo "  caller and callee own different files PASS  (caller $1, callee $2)"; pass=$((pass + 1))
+else
+  echo "  caller and callee own different files FAIL  (${files:-no SVC 11 return})"; fail=$((fail + 1))
+fi
 
 # Re-derived 2026-08: these four used to pin the END STATE of a run that
 # stopped mid-phase-2 - which files existed at the stop and which pages the
@@ -166,7 +187,7 @@ fi
 # processor abnormally terminates it. That is a
 # different, correctly handled event, not the clobbered-ATR regression this
 # assertion guards.
-checkno "no clobbered-ATR fault at 1C26     " 'storage protection violation at 1C26' "$ipl"
+checkno "no clobbered-ATR fault at resume   " "storage protection violation at $resume" "$ipl"
 # The count was once read from a `stopped after N` line; `step` now reports
 # `stepped N instruction(s)`, and an empty grep under `set -e` would abort the
 # gate before its last check.  Both phrasings are accepted here.

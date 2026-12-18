@@ -570,6 +570,23 @@ sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES live_monitor snapshot wsc_c
 # Needs FUNLIB_DIR.  startrek_media builds the tape alone and needs no volume.
 sim36_autoinstall_gates(RELEASES r5 GATES startrek_acceptance)
 
+# Volume probes that take what differs between releases from the volume
+# itself (a #RPGLIB member, the #LIBRARY extent, sector 26, the UDT walk's
+# own record count) instead of SSP 7.5's values.  The UDT records only an
+# Advanced/36's own table has are unit tests (tests/Advanced36OnlyTests.cpp).
+# ipl_source and atr_ownership need SSP 5.1's IPL to run as far as r3..r5's on the
+# advanced36 machine, which it does not, so they leave r5.1 out.
+sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES
+    csp_query_transient storage_svcs udt_walk volume_inspection)
+sim36_autoinstall_gates(RELEASES r5 r4 r3 GATES atr_ownership ipl_source)
+# CNFIGSSP's print, to a console and to a TN5250 printer: the system printer
+# is at 0.1 on r3, r4 and r5.1 and at 1.0 on r5, whose setup moved it, and
+# each gate gives its machine the printer where the volume has it.  CATALOG
+# signs on W1 and W2 (displays at 0.1) and on r5 also prints to 1.0.
+sim36_autoinstall_gates(RELEASES r5 r4 r3 r5.1 GATES
+    cnfigssp_print_regression cnfigssp_tn5250_printer_regression)
+sim36_autoinstall_gates(RELEASES r5 GATES catalog_regression)
+
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the
 # dependency closure at build time.

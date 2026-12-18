@@ -73,8 +73,17 @@ def main():
         printer_station = os.environ.get("S36_LIST_PRINTER_CLIENT", "")
         paused = os.environ.get("S36_LIST_PRINTER_CLIENT_AT", "before-ipl") == "paused"
 
+        def station_port(station):
+            # Station c.a listens on port base + 10c + a: 0.1..0.6 on the
+            # base's 1..6, a printer at 1.0 on its 10.
+            controller, address = (int(part) for part in station.split("."))
+            return port_base + 10 * controller + address
+
+        if printer_station and port_base != 2300 and printer_station.split(".")[0] != "0":
+            command("set station %s listen 127.0.0.1:%d" % (printer_station, station_port(printer_station)))
+
         def attach_printer():
-            port = port_base + int(printer_station.split(".")[1])
+            port = station_port(printer_station)
             client = PrinterClient(port, name="printer " + printer_station).connect(timeout=25)
             # The startup response (RFC 2877 section 9) is sent the moment
             # negotiation completes, so its arrival means the printer is in
@@ -276,7 +285,10 @@ def main():
                     command(debug_command.strip())
             check_mark = len(transcript)
             session.press("Enter")
-            expected_monitor = "printer 0.1:"
+            # The system printer: 0.1 in the shipped topology, 1.0 where the
+            # volume's configuration moved it (the r5 fixture).
+            printer_address = os.environ.get("S36_LIST_EXPECT_PRINTER_DRAIN", "") or "0.1"
+            expected_monitor = "printer %s:" % printer_address
             deadline = time.monotonic() + float(
                 os.environ.get("S36_LIST_TIMEOUT", "120"))
             while time.monotonic() < deadline:
@@ -331,8 +343,8 @@ def main():
                     if os.environ.get("S36_LIST_TRACE_FULL") == "1":
                         print("".join(transcript), file=sys.stderr)
                 raise TimeoutError(
-                    "CNFIGSSP print did not reach printer 0.1\n%s\n%s\n%s" %
-                    (session.screen.render(fields=True),
+                    "CNFIGSSP print did not reach printer %s\n%s\n%s\n%s" %
+                    (printer_address, session.screen.render(fields=True),
                      workstation_trace[-200000:], tail))
 
             after_printer_trace = os.environ.get("S36_LIST_AFTER_PRINTER_TRACE_COMMAND", "")
@@ -414,13 +426,16 @@ def main():
         # the reported form shape: the first Enter returns ALL/F1 as modified
         # fields while the empty output-file field is omitted; the second
         # returns NAME. The controller must expand that omitted null-filled
-        # field as EBCDIC blanks.
+        # field as EBCDIC blanks.  The fields are found by their captions:
+        # releases lay the panel out differently (SSP 7.5's order field is a
+        # row higher than R5's, which also offers diskette).
         if os.environ.get("S36_LIST_CATALOG_FORM") == "1":
-            session.type_at(8, 58, "ALL")
-            session.type_at(10, 67, "F1")
+            session.type_into("to list all entries", "ALL")
+            session.type_into("Location of file", "F1")
             session.press("Enter")
             session.wait_for_text("To list entries alphabetically", timeout=30)
-            session.type_at(14, 67, "NAME")
+            session.settle(quiet=0.3, timeout=5)
+            session.type_into("enter LOCATION", "NAME")
             check_mark = len(transcript)
             session.press("Enter")
             mark = len(transcript)
