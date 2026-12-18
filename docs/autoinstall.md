@@ -287,41 +287,120 @@ nothing.
 
 ## Volume gates
 
-Many of SIM/36's own tests (the `volume` label) need a System/36 volume.
-Those that do not depend on what a particular SSP has on disk run on a
-volume `autoinstall` builds, so they need no licensed image:
+Most of SIM/36's own tests that need a System/36 volume run on volumes
+`autoinstall` builds from the bitsavers media, so they need no licensed
+image:
 
 ```sh
 SIM36_AUTOINSTALL_MEDIA=<folder with the bitsavers files> ctest --preset linux -L autoinstall
 ```
 
-- The fixture `autoinstall_volume_r5` installs release `r5` with its licensed
-  programs into `<build>/autoinstall-volumes/r5.img`, offline, from the files
-  in `SIM36_AUTOINSTALL_MEDIA`. That takes about five to seven minutes. The volume is
-  kept for later runs; delete it to build it again. For `r5` the fixture
-  then uses CNFIGSSP to add display stations at 0.1 to 0.6 and moves the
-  system printer to 1.0 (`test/autoinstall-volume-setup.py`), because the
-  sign-on gates need those displays. Without the media the
-  fixture is skipped, and so are the gates, unless `SIM36_VOLUME` names a
-  volume they can use instead.
-- Each such gate names the releases it runs on, best first
-  (`sim36_autoinstall_gates` in `CMakeLists.txt`). `test/gate-volume.sh`
-  picks the first one whose volume exists, else falls back to
-  `SIM36_VOLUME`. The gate prints the choice as `volume: r5` or
-  `volume: licensed`.
+### How a gate gets its volume
+
+- The fixture `autoinstall_volume_<release>` installs a release with its
+  licensed programs into `<build>/autoinstall-volumes/<release>.img`,
+  offline, from the files in `SIM36_AUTOINSTALL_MEDIA`. For `r5` that takes
+  about five to seven minutes. The volume is kept for later runs; delete it
+  to build it again. Without the media the fixture is skipped, and so are
+  the gates, unless `SIM36_VOLUME` names a volume they can use instead.
+- For `r5` the fixture then uses CNFIGSSP to add display stations at 0.1 to
+  0.6 and to move the system printer to 1.0
+  (`test/autoinstall-volume-setup.py`): the sign-on gates need those
+  displays. The other releases keep SSP's own configuration: the console at
+  0.0 and the system printer at 0.1.
+- The fixture `autoinstall_volume_r5p` (`test/autoinstall-volume-variant.sh`)
+  derives a variant from `r5.img` instead of installing again: a copy that
+  CNFIGSSP gives the shipped printer topology, the system printer at 0.1
+  and displays at 0.2 to 0.6 (`etc/sim36.sim`). It takes about 15 seconds.
+  The gates pick `r5p` like a release.
+- The CMake cache variables `SIM36_GATE_VOLUME_RELEASES` (default `r5`) and
+  `SIM36_AUTOINSTALL_VOLUMES` choose which releases the fixtures build and
+  where the volumes go. `r5p` is built whenever `r5` is.
+- Each gate names the releases it runs on, best first
+  (`sim36_autoinstall_gates` in `CMakeLists.txt`). `test/gate-volume.sh` and
+  `test/sim36env.py` pick the first one whose volume exists, else fall back
+  to `SIM36_VOLUME`. The gate prints the choice as `volume: r5` or
+  `volume: licensed`. ctest runs a gate once, on that first volume; the other
+  releases it lists are ones it has been checked on. To run it on one of
+  those, run its script by hand with `SIM36_GATE_RELEASES=<release>`, and
+  `SIM36` and `SIM36_AUTOINSTALL_VOLUMES` set.
 - `SIM36_VOLUME_SOURCE=licensed` makes the gates use `SIM36_VOLUME` even when
   an autoinstall volume exists. `SIM36_VOLUME_SOURCE=autoinstall` makes them
   use only autoinstall volumes.
-- The CMake cache variables `SIM36_GATE_VOLUME_RELEASES` (default `r5`) and
-  `SIM36_AUTOINSTALL_VOLUMES` choose which releases the fixtures build and
-  where the volumes go.
 
-The other volume gates still need the licensed SSP 7.5 volume. They check
-7.5's own tables, sign-on configuration or communications setup.
+Two helpers keep the gates independent of what one SSP has on disk:
 
-The ci workflow runs these gates on every pull request. It caches only the
-downloaded media and builds the volume afresh each run. The volume is
-deleted at the end of the job and never uploaded.
+- `test/s36signon.py` holds the sign-on dialogues for every volume the
+  gates run on. A fresh volume's date was never set, so even an unattended
+  IPL stops at the console's IPL SIGN ON. SSP 7.5 asks nothing. The
+  messages, the IPL OVERRIDES MENU and the field rows also differ between
+  them.
+- `test/gate_content.py` makes the user content a gate needs on the guest
+  through SSP's own commands: a library, a source member and a procedure
+  member entered with SEU, and a disk file made with FROMLIBR. A volume
+  fresh from autoinstall has none. The volume is attached as an overlay, so
+  nothing reaches the image.
+
+### The gates and their releases
+
+| Releases, best first | Gates |
+|---|---|
+| `r5`, `r5.1`, `r4`, `r3` | `action_controller`, `call_transfer_registers`, `command_files`, `config_volume`, `csp_query_transient`, `disk_write_wrap`, `ipl_command`, `live_monitor`, `no_return_transfer`, `nupterm_probes`, `panic_command`, `print_buffer`, `printer_seam`, `program_block_svcs`, `relocating_loader`, `resource_svcs`, `snapshot`, `storage_svcs`, `system_queue_ownership`, `system_queue_space`, `tape`, `tape_operator`, `tape_svc`, `task_creation`, `task_dispatcher`, `timer_expiry`, `timer_op20`, `timer_op38`, `timer_transient`, `udt_walk`, `volume_inspection`, `work_area_svcs`, `workstation_actions`, `workstation_seam`, `wsc_config` |
+| `r5`, `r4`, `r3`, `r5.1` | `cnfigssp_print_regression`, `cnfigssp_tn5250_printer_regression` |
+| `r5`, `r4`, `r3` | `atr_ownership`, `ipl_source`: they follow the IPL on the `advanced36` machine, where SSP 5.1 stops at once (MIC 0239) |
+| `r5` | `catalog_regression`, `compress_condense_regression`, `create_media_volume`, `diskette_round_trip`, `diskette_write_protect`, `ipl_main_session`, `ipl_unattended_main_session`, `list_all_regression`, `machine_lifecycle`, `multi_session_signon`, `print_key_screen`, `startrek_acceptance` (also needs `FUNLIB_DIR`), `station_multiplex`, `station_power_cycle`, `stop_system_message_waiting`, `wide_listing_regression`: they sign on displays at 0.1 and up, or print to 1.0, which only the `r5` fixture configures |
+| `r5p` | `history_regression`, `ipl_printer_rebuild`, `printer_topology` |
+
+### End-to-end gates
+
+The end-to-end gates (`test/e2e-*`, the label `e2e`) drive the guest as an
+operator would, on autoinstall volumes only. They never use the licensed
+volume. Each one belongs to one tier:
+
+| Tier | Runs | Gates |
+|---|---|---|
+| `e2e-pr` | every CI run, pull requests included | `e2e_compile_run_print` (`r5`: SEU, RPGC and the RPG II report read back from the printer), `e2e_panic_under_load` (`r5`: `panic` during an RPGC compile) |
+| `e2e-main` | pushes to main and the nightly run | `e2e_lpp_smoke` (`r5`: `autoinstall check`) |
+| `e2e-nightly` | `.github/workflows/nightly.yml` only | `e2e_compile_run_print_basic` (`r5.1`: BASIC's PRINT to the printer), `e2e_lpp_smoke_r5_1`, `e2e_release_matrix_r3`, `e2e_release_matrix_r4`, `e2e_release_matrix_r5` and `e2e_release_matrix_r5_1` (sign on, STATUS USERS, STOP SYSTEM), `e2e_mlca_link_r51` (`r5.1`: the MLCA link to a snusnu QA concentrator) |
+
+### Gates that still need the licensed SSP 7.5 volume
+
+These gates have the label `volume` but not `autoinstall`
+(`ctest -L volume -LE autoinstall`):
+
+- `comm_line` drives the Advanced/36's IOP form of SVC 44: power-on
+  describes line 1 in the unit definition table and SSP's STATUS COMM
+  shows it. That code runs only under SSP 7.5 on an Advanced/36. SSP 5.1
+  reaches a communications line only as a 5364, through the MLCA form,
+  which `mlca_enable` and `e2e_mlca_link_r51` cover.
+- `comm_enable` and `snusnu_s36_pair` need `SIM36_COMMS_VOLUME`: an SSP 7.5
+  volume whose `#CNFGLIB` has an APPC subsystem on an SDLC line, made with
+  CNFIGICF. SSP-ICF APPC needs `$IRMAP`, which the bitsavers media do not
+  have, so no autoinstall volume can enable an APPC subsystem. Without that
+  volume these gates are skipped.
+
+The A/36-only paths that no autoinstall volume reaches, such as the unit
+definition table records only an Advanced/36 writes, transient 3E and the
+date and time an attended SSP 7.5 IPL sets, are unit tests on synthetic
+input (`tests/Advanced36OnlyTests.cpp`). They need no volume.
+
+### In CI
+
+- The ci workflow builds the `r5` volume (and `r5p` from it) on every run,
+  pull requests included, and runs the `autoinstall` gates and the `e2e-pr`
+  tier; pushes to main add the `e2e-main` tier, and on Linux and Windows
+  also attach the licensed volume for the gates that need it, printing no
+  test output then. It caches only the downloaded media and builds the
+  volumes afresh each run. The volumes are deleted at the end of the job and
+  never uploaded.
+- The nightly workflow (`.github/workflows/nightly.yml`) builds `r3`, `r4`,
+  `r5` and `r5.1` and runs every `autoinstall` and `e2e` gate, the
+  `e2e-nightly` tier included. It never fetches the licensed volume.
+- The SonarQube workflow (`.github/workflows/sq.yml`) runs the same gates
+  for coverage. On pushes to main only, a separate job runs the gates that
+  still need the licensed volume, with no test output in the log, deletes
+  the image and hands over only its line counts, which are merged into the
+  coverage report.
 
 ## TLS
 
