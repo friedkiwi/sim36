@@ -7,17 +7,23 @@ Three phases, one emulator each:
   2  station multiplexer:  the same through the menu
   3  signed-on session:    sign on to MAIN, hang up, reconnect -> SIGN ON
                            (the session was terminated, not resumed)
+
+On a volume fresh from autoinstall the system console's IPL sign-on is
+answered first (test/s36signon.py): until it is, the other displays show
+"IPL is in progress".
 """
-import atexit, importlib.util, os, signal, subprocess, sys, threading, time
+import atexit
 import os
+import signal
 import sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import sim36env  # noqa: E402
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 os.chdir(os.path.join(HERE, ".."))
-spec = importlib.util.spec_from_file_location("tn5250drive", os.path.join(HERE, "tn5250drive.py"))
-tn = importlib.util.module_from_spec(spec); spec.loader.exec_module(tn)
+import sim36env  # noqa: E402
+import s36signon  # noqa: E402
+import tn5250drive as tn  # noqa: E402
 
 VOLUME = sim36env.volume()
 BASE = int(os.environ.get("S36_POWER_PORT", "4000"))   # 4000..4019 by default
@@ -46,16 +52,9 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
 
 def emulator():
-    proc = subprocess.Popen([sim36env.exe()],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, bufsize=1)
-    _spawned.append(proc)
-    lines = []
-    def reader():
-        for line in iter(proc.stdout.readline, ""):
-            lines.append(line)
-    threading.Thread(target=reader, daemon=True).start()
-    return proc, lines
+    emu = s36signon.Emulator(argv=[sim36env.exe()])
+    _spawned.append(emu.proc)
+    return emu, emu.transcript
 
 
 def send(proc, cmd, settle=0.3):
@@ -78,7 +77,8 @@ def soft(s, text, timeout):
 
 
 def machine(mux_port, station_port):
-    proc, lines = emulator()
+    emu, lines = emulator()
+    proc = emu.proc
     send(proc, "attach disk0 %s overlay" % VOLUME)
     send(proc, "set station 0.0 role console")
     for n in (1, 2, 3):
@@ -90,11 +90,11 @@ def machine(mux_port, station_port):
         send(proc, "set terminal multiplex on")
     else:
         send(proc, "set terminal multiplex off")
-    send(proc, "set machine ipl-type unattend")
-    send(proc, "ipl")
-    send(proc, "wait idle 180")
-    if not wait_for(lines, "guest is idle after", 200):
-        raise SystemExit("IPL never reached idle\n" + "".join(lines))
+    try:
+        mark = emu.ipl(idle=180)
+        emu.console_ipl_sign_on("OPER", after=mark)
+    except TimeoutError as e:
+        raise SystemExit("IPL never reached idle\n%s\n%s" % (e, "".join(lines)))
     send(proc, "trace ws")
     return proc, lines
 

@@ -130,9 +130,14 @@ check "W1 can be selected and parked before machine construction" \
 check "that same socket receives the real attended SIGN ON panel after IPL" \
       "phase 4 preconnected W1 received attended SIGN ON: yes"
 check "Overrides Y is accepted through the TN5250 console" \
-      "phase 4 Overrides Y reached date/time confirmation: yes"
-check "a bare confirmation Enter retains fields and opens IPL OVERRIDES MENU" \
-      "phase 4 bare confirmation Enter reached IPL OVERRIDES MENU: yes"
+      "phase 4 Overrides Y reached IPL OVERRIDES MENU: yes"
+# SSP 7.5 confirms the changed date/time first (SYS-5519); the bare Enter
+# that answers it must be expanded from retained device state by command 42.
+# R5 asks no confirmation.
+if printf '%s\n' "$out" | grep -qF "phase 4 changed date/time confirmation: asked"; then
+    check "a bare confirmation Enter retains fields and opens IPL OVERRIDES MENU" \
+          "phase 4 bare confirmation Enter reached IPL OVERRIDES MENU: yes"
+fi
 check "override option 2 displays the programs selected for IPL" \
       "phase 4 option 2 displayed the IPL programs: yes"
 check "the programs panel leaves the terminal keyboard usable" \

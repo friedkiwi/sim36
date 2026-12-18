@@ -530,8 +530,9 @@ function(sim36_autoinstall_gates)
             "SIM36_GATE_RELEASES=${releases}" "SIM36_AUTOINSTALL_VOLUMES=${SIM36_AUTOINSTALL_VOLUMES}")
         set_property(TEST ${gate} APPEND PROPERTY LABELS autoinstall)
         foreach(release IN LISTS G_RELEASES)
-            if(release IN_LIST SIM36_GATE_VOLUME_RELEASES)
-                string(MAKE_C_IDENTIFIER "${release}" id)
+            string(MAKE_C_IDENTIFIER "${release}" id)
+            # A release the fixtures build, or a variant derived from one.
+            if(release IN_LIST SIM36_GATE_VOLUME_RELEASES OR TEST autoinstall_volume_${id})
                 set_property(TEST ${gate} APPEND PROPERTY FIXTURES_REQUIRED autoinstall_volume_${id})
             endif()
         endforeach()
@@ -587,6 +588,37 @@ sim36_autoinstall_gates(RELEASES r5 r4 r3 GATES atr_ownership ipl_source)
 sim36_autoinstall_gates(RELEASES r5 r4 r3 r5.1 GATES
     cnfigssp_print_regression cnfigssp_tn5250_printer_regression)
 sim36_autoinstall_gates(RELEASES r5 GATES catalog_regression)
+
+# The IPL and sign-on gates: attended and unattended IPLs, the system
+# console's IPL sign-on (a fresh volume asks for the date and time even on an
+# unattended IPL), R5's IPL OVERRIDES MENU and display stations signing on,
+# all through test/s36signon.py.  They need displays at 0.1.., which the r5
+# fixture configures.
+sim36_autoinstall_gates(RELEASES r5 GATES
+    machine_lifecycle station_power_cycle station_multiplex ipl_main_session ipl_unattended_main_session)
+
+# The shipped printer topology (printer 0.1, displays 0.2..0.6) needs SSP
+# configured the same way: the r5p fixture reconfigures a copy of r5 with
+# CNFIGSSP (test/autoinstall-volume-variant.sh) instead of installing again.
+if("r5" IN_LIST SIM36_GATE_VOLUME_RELEASES AND Python3_Interpreter_FOUND)
+    sim36_add_test(NAME autoinstall_volume_r5p BINDS_PORTS
+                   COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-volume-variant.sh r5p)
+    set_tests_properties(autoinstall_volume_r5p PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 600
+        FIXTURES_SETUP autoinstall_volume_r5p
+        FIXTURES_REQUIRED autoinstall_volume_r5
+        LABELS "media;autoinstall"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE};SIM36_AUTOINSTALL_VOLUMES=${SIM36_AUTOINSTALL_VOLUMES}")
+endif()
+if(Python3_Interpreter_FOUND)
+    sim36_add_test(NAME printer_topology BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/printer-topology.sh)
+    set_tests_properties(printer_topology PROPERTIES
+        SKIP_RETURN_CODE 77
+        LABELS volume
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
+endif()
+sim36_autoinstall_gates(RELEASES r5p GATES ipl_printer_rebuild history_regression printer_topology)
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the

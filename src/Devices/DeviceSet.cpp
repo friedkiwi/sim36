@@ -1121,9 +1121,21 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
 
     WorkStationSlot* slot = workStations_.find(unitAddress);
     if (slot == nullptr) {
-        trace_.ws("  unit {:02X} is not attached to this controller", unitAddress);
-        IoBlock::complete(m_, iob, 4);
-        return false;
+        // SSP's configuration names a device the cable does not have: a
+        // printer CNFIGSSP put at an address where this machine has none, or
+        // a display that was never installed.  On the machine nothing answers
+        // the poll, and the controller reports that in the request's own
+        // status - SY31-9004's program status 02/03, "the device address was
+        // not valid" - rather than stopping the processor.  So it is the same
+        // answer as a printer switched off (printerNotReady): +13=28,
+        // +17/18=02 03, completion 41, and SSP's error handling takes it
+        // from there (the spool writer keeps the spool file for a printer
+        // that needs the operator).
+        trace_.ws("  unit {:02X} is not attached to this controller: no device at that address answers, so the request "
+                  "completes as device not attached (+13=28 +17/18=02 03, completion 41)",
+                  unitAddress);
+        writeDeviceNotAttached(iob);
+        return true;
     }
     if (slot->displayDetached) {
         // The active object was cleared by the session's end, so the command

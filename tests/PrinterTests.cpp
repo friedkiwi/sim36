@@ -227,16 +227,16 @@ struct PrinterAtFour {
     PrinterAtFour() { devices.addPrinter(printer); }
 };
 
-// Lay one Output Data IOB for unit 04 and issue SVC 42.
-void issuePrinterPut(machine::MachineState& state, devices::DeviceSet& devices, int iob, int tub)
+// Lay one Output Data IOB for a unit (04 unless given) and issue SVC 42.
+void issuePrinterPut(machine::MachineState& state, devices::DeviceSet& devices, int iob, int tub, uint8_t unit = 0x04)
 {
     constexpr int data = 0x2000;
     constexpr int requestBlock = 0x3800;
     state.writeHalf(tub, devices::WorkStationIob::kUnitBlockEyecatcher);
-    state.writeByte(tub + devices::WorkStationIob::kOffUnitAddress, 0x04);
+    state.writeByte(tub + devices::WorkStationIob::kOffUnitAddress, unit);
     state.writeByte(iob + devices::WorkStationIob::kOffClass, devices::WorkStationIob::kClassWorkStation);
     state.writeByte(iob + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdPut);
-    state.writeByte(iob + devices::WorkStationIob::kOffUnitAddress, 0x04);
+    state.writeByte(iob + devices::WorkStationIob::kOffUnitAddress, unit);
     state.writeAddr24(iob + devices::WorkStationIob::kOffDataBuffer, data);
     state.writeHalf(iob + devices::WorkStationIob::kOffLength, 3);
     state.writeAddr24(iob + devices::WorkStationIob::kOffUnitBlock, tub);
@@ -265,6 +265,23 @@ TEST_CASE_FIXTURE(PrinterAtFour, "printer: with no TN5250 client, Output Data an
     CHECK(backend->recordsSent() == 0);
     int completed = 0;
     CHECK_FALSE(devices.tryCompletePendingPrinterOutput(completed));
+}
+
+// SSP's configuration has a printer where the machine has no device (CNFIGSSP
+// put it at 1.0, the machine's printer is at 0.4): nothing answers on the
+// cable, and the controller says so in the request's status - program status
+// 02/03, completion 41 - instead of refusing the SVC, which would stop the
+// processor with a CHECK.
+TEST_CASE_FIXTURE(PrinterAtFour, "printer: Output Data for a unit the machine does not have completes as not attached")
+{
+    constexpr int iob = 0x3000;
+    constexpr int tub = 0x1000;
+    issuePrinterPut(state, devices, iob, tub, 0x10);   // REQUIREs deviceSvc() to service it
+    CHECK(state.readByte(tub + 0x13) == 0x28);
+    CHECK(state.readByte(tub + 0x17) == 0x02);
+    CHECK(state.readByte(tub + 0x18) == 0x03);
+    CHECK(state.readByte(iob + 6) == 0x41);
+    CHECK(backend->recordsSent() == 0);
 }
 
 TEST_CASE("printer: a directory output prints with no client attached")
