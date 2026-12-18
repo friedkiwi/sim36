@@ -456,6 +456,8 @@ set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient
     ipl_printer_rebuild atr_ownership list_all_regression no_return_transfer call_transfer_registers history_regression
     catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression compress_condense_regression
     diskette_round_trip diskette_write_protect create_media_volume stop_system_message_waiting)
+# The Print key at MAIN: SVC 43 command 62 (Read Screen) to the printer.
+list(APPEND SIM36_PYTHON_VOLUME_GATES print_key_screen)
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
 else()
@@ -474,6 +476,7 @@ if(Python3_Interpreter_FOUND)
         catalog_regression cnfigssp_print_regression cnfigssp_tn5250_printer_regression
         compress_condense_regression diskette_round_trip diskette_write_protect create_media_volume
         stop_system_message_waiting)
+    list(APPEND SIM36_STATION_PORT_GATES print_key_screen)
 endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})
@@ -588,6 +591,11 @@ sim36_autoinstall_gates(RELEASES r5 r4 r3 GATES atr_ownership ipl_source)
 sim36_autoinstall_gates(RELEASES r5 r4 r3 r5.1 GATES
     cnfigssp_print_regression cnfigssp_tn5250_printer_regression)
 sim36_autoinstall_gates(RELEASES r5 GATES catalog_regression)
+
+# The Print key at MAIN prints the screen (SVC 43 command 62, Read Screen):
+# display 0.1 signs on and the system printer is at 1.0, which is the r5
+# fixture's layout (test/autoinstall-volume-setup.py).
+sim36_autoinstall_gates(RELEASES r5 GATES print_key_screen)
 
 # The IPL and sign-on gates: attended and unattended IPLs, the system
 # console's IPL sign-on (a fresh volume asks for the date and time even on an

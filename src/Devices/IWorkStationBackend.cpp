@@ -16,6 +16,9 @@ bool VirtualWorkstationBackend::putWithInvite(const uint8_t* data, int offset, i
 bool VirtualWorkstationBackend::beginSaveScreen() { return ws_.beginSaveScreen(); }
 bool VirtualWorkstationBackend::tryTakeSaveScreen(std::vector<uint8_t>& body) { return ws_.tryTakeSaveScreen(body); }
 int VirtualWorkstationBackend::pendingSaveScreens() const { return ws_.pendingSaveScreens(); }
+bool VirtualWorkstationBackend::beginReadScreen() { return ws_.beginReadScreen(); }
+bool VirtualWorkstationBackend::tryTakeReadScreen(std::vector<uint8_t>& image) { return ws_.tryTakeReadScreen(image); }
+int VirtualWorkstationBackend::pendingReadScreens() const { return ws_.pendingReadScreens(); }
 bool VirtualWorkstationBackend::restoreScreen(const uint8_t* data, int offset, int length)
 {
     return ws_.restoreScreen(data, offset, length);

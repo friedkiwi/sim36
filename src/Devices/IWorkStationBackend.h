@@ -28,6 +28,11 @@ public:
     virtual bool beginSaveScreen() = 0;
     virtual bool tryTakeSaveScreen(std::vector<uint8_t>& body) = 0;
     virtual int pendingSaveScreens() const = 0;
+    // Work station command 62, Read Screen: ask the terminal for its regen
+    // buffer, then take the answer once it has arrived.
+    virtual bool beginReadScreen() = 0;
+    virtual bool tryTakeReadScreen(std::vector<uint8_t>& image) = 0;
+    virtual int pendingReadScreens() const = 0;
     virtual bool restoreScreen(const uint8_t* data, int offset, int length) = 0;
     virtual bool resumeSavedReadMode(uint8_t mode) = 0;
 
@@ -88,6 +93,9 @@ public:
     bool beginSaveScreen() override;
     bool tryTakeSaveScreen(std::vector<uint8_t>& body) override;
     int pendingSaveScreens() const override;
+    bool beginReadScreen() override;
+    bool tryTakeReadScreen(std::vector<uint8_t>& image) override;
+    int pendingReadScreens() const override;
     bool restoreScreen(const uint8_t* data, int offset, int length) override;
     bool resumeSavedReadMode(uint8_t mode) override;
     void setInputEnabled(bool enabled) override;

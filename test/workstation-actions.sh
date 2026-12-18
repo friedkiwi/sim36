@@ -105,9 +105,10 @@ check "clear on a DISPLAY is refused, not faked" \
 check "cancel invite stops the station reporting input" \
       "Cancel Invite -> 0.0 will not report input"
 
-# --- What is decoded but has no host operation. Refusing beats inventing.
-check "readScreen is decoded and refused rather than answered" \
-      "action ReadScreen is decoded but not implemented"
+# --- readScreen asks the display for its regen buffer; the console answers
+#     from its own (24x80 = 1920 bytes) and the IOB's 8 bytes take the head.
+check "readScreen copies the display's image up to the IOB length" \
+      "terminal image 1920 byte(s), 8 byte(s) to the guest buffer"
 
 # --- The read-back a filled sign-on screen needs. 22 dispatches to action 6.
 #     The IOB and its ACE remain pending.  A raw TN5250 reply must never be

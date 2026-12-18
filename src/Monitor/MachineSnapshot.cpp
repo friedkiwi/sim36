@@ -388,6 +388,8 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             throw std::runtime_error("snapshot save requires an empty scheduler queue; run to a device boundary first");
         if (machine->devices().pendingScreenSaveCount() != 0)
             throw std::runtime_error("snapshot save cannot cross an outstanding terminal Save Screen round trip");
+        if (machine->devices().pendingScreenReadCount() != 0)
+            throw std::runtime_error("snapshot save cannot cross an outstanding terminal Read Screen round trip");
         // An outstanding PUT-with-invite is carried: the device set saves
         // each one's IOB, unit and unit block, the station its read mode,
         // and the console its screen and read command, so the operator's

@@ -843,6 +843,19 @@ class Session(object):
         self.trace.append("[%s] answered Save Screen with %d image bytes"
                           % (self.name, len(image)))
 
+    def _answer_read_screen(self):
+        """Answer the 5250 Read Screen command with the regen buffer.
+
+        As libtn5250 session.c tn5250_session_read_screen_immediate does: one
+        byte per screen position, row by row, attribute bytes included, no
+        cursor address and no AID, in a No-op record.
+        """
+        with self.lock:
+            image = bytes(self.screen.buf)
+        record, wire = self.frame(0x00, image)
+        self.send_record(record, wire)
+        self.trace.append("[%s] answered Read Screen with %d bytes" % (self.name, len(image)))
+
     def _saved_screen_wtd(self):
         """Encode the current display like libtn5250 ``wtd.c``.
 
@@ -950,11 +963,15 @@ class Session(object):
                 self.updated.set()
                 return
             save_request = opcode == 0x04 and body == b"\x04\x02"
+            # 5250 Read Screen (ESC 62), sent as RFC 1205 opcode 08.  It is
+            # a command to the terminal, not display data, and invites
+            # nothing: the terminal answers with its regen buffer.
+            read_screen = opcode == 0x08 or body == b"\x04\x62"
             restore_request = (opcode == 0x05 and
                                body.startswith(b"\x04\x12"))
-            if save_request:
-                # Save Screen is a command to the terminal, not display data.
-                # Answer after releasing the model lock below.
+            if save_request or read_screen:
+                # Save Screen and Read Screen are commands to the terminal,
+                # not display data.  Answer after releasing the lock below.
                 pass
             elif restore_request:
                 self._restore_screen(body)
@@ -962,7 +979,7 @@ class Session(object):
                 Parser(self.screen, self.trace).apply(body)
             self.generation += 1
             self.updated.set()
-            if not (save_request or restore_request) and (
+            if not (save_request or restore_request or read_screen) and (
                     self.screen.last_command in READ_COMMANDS or
                     self.screen.keyboard_unlocked):
                 self.invited.set()
@@ -972,6 +989,8 @@ class Session(object):
                                                          len(self.records) - 1)))
         if save_request:
             self._answer_save_screen()
+        if read_screen:
+            self._answer_read_screen()
         # Answer inside the reader callback: the emulator's IPL stall makes the
         # W7 Put/Get window a fraction of a second wide.
         if auto is not None and self.screen.last_command in READ_COMMANDS:
@@ -1122,8 +1141,13 @@ class Session(object):
         """
         s = self.screen
         row, col = cursor or s.cursor
-        body = bytearray([row & 0xFF, col & 0xFF, aid_code(aid)])
+        code = aid_code(aid)
+        body = bytearray([row & 0xFF, col & 0xFF, code])
         read = s.last_read
+        if code in (AID["PRINT"], AID["RECORDBACKSPACE"]):
+            # lib5250 session.c tn5250_session_handle_aidkey: Print and
+            # Record Backspace send the cursor and the AID alone, as a No-op.
+            return self.frame(0x00, bytes(body))
         if read in READ_ALL_FIELDS:
             for f in s.read_fields():
                 body += (f._pending if f._pending is not None

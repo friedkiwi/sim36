@@ -145,6 +145,9 @@ public:
     bool beginSaveScreen();
     bool tryTakeSaveScreen(std::vector<uint8_t>& body);
     int pendingSaveScreens() const;
+    bool beginReadScreen();
+    bool tryTakeReadScreen(std::vector<uint8_t>& image);
+    int pendingReadScreens() const;
     bool restoreScreen(const uint8_t* data, int offset, int length);
     bool resumeSavedReadMode(uint8_t mode);
     // Detach the session without destroying the station: a slot persists

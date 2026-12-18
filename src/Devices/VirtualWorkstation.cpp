@@ -399,6 +399,15 @@ bool VirtualWorkstation::tryTakeSaveScreen(std::vector<uint8_t>& body)
 }
 int VirtualWorkstation::pendingSaveScreens() const { return backend_->pendingSaveScreens(); }
 
+bool VirtualWorkstation::beginReadScreen()
+{
+    trace_.ws("station {}: RFC-1205 Read Screen request 08/0462", id());
+    return backend_->sendReadScreen();
+}
+
+bool VirtualWorkstation::tryTakeReadScreen(std::vector<uint8_t>& image) { return backend_->tryTakeReadScreen(image); }
+int VirtualWorkstation::pendingReadScreens() const { return backend_->pendingReadScreens(); }
+
 bool VirtualWorkstation::restoreScreen(const uint8_t* data, int offset, int length)
 {
     trace_.ws("station {}: RFC-1205 Restore Screen, {} terminal-returned byte(s)", id(), length);

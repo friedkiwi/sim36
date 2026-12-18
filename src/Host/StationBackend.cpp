@@ -386,6 +386,8 @@ void WorkstationBackend::clearForPowerOff()
     std::lock_guard<std::mutex> lock(gate_);
     inbound_.clear();
     saveResponses_.clear();
+    readScreensOutstanding_ = 0;
+    readScreenResponses_.clear();
     unsolicitedRequest_ = WorkstationRecordFlags::None;
     headStatusTaken_ = false;
     inputEnabled_ = false;
@@ -561,6 +563,12 @@ int WorkstationBackend::pendingSaveScreens() const
     return static_cast<int>(saveResponses_.size());
 }
 
+int WorkstationBackend::pendingReadScreens() const
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    return static_cast<int>(readScreenResponses_.size());
+}
+
 std::vector<WorkstationBackend::DiagnosticRecord> WorkstationBackend::captureDiagnosticHistory() const
 {
     std::lock_guard<std::mutex> lock(gate_);
@@ -600,6 +608,8 @@ void WorkstationBackend::resetForMachine()
         std::lock_guard<std::mutex> lock(gate_);
         inbound_.clear();
         saveResponses_.clear();
+        readScreensOutstanding_ = 0;
+        readScreenResponses_.clear();
         unsolicitedRequest_ = WorkstationRecordFlags::None;
         history_.clear();
         historySequence_ = 0;
@@ -628,6 +638,7 @@ const char* WorkstationBackend::classificationName(InboundClass c)
         case InboundClass::Input: return "input";
         case InboundClass::Control: return "control";
         case InboundClass::SaveResponse: return "save-response";
+        case InboundClass::ReadScreenResponse: return "read-screen-response";
         case InboundClass::NegativeResponse: return "negative-response";
         case InboundClass::TestRequest: return "test-request";
         case InboundClass::HelpInError: return "help-in-error";
@@ -672,13 +683,20 @@ WorkstationBackend::InboundClass WorkstationBackend::classify(const WorkstationR
 
 void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
 {
-    const InboundClass kind = classify(r);
+    InboundClass kind = classify(r);
     const int size = static_cast<int>(r.data.size());
     bool overran = false;
     bool queued = false;
     bool stale = false;
     {
         std::lock_guard<std::mutex> lock(gate_);
+        // An outstanding Read Screen claims the next data-bearing No-op (or
+        // opcode 08) record without flags: that is how lib5250 answers ESC 62,
+        // and the keyboard is locked while the host reads the screen, so no
+        // keystroke can arrive in between.
+        if (readScreensOutstanding_ > 0 && r.flags == WorkstationRecordFlags::None && !r.data.empty() &&
+            (r.opcode == WorkstationOpcode::NoOperation || r.opcode == WorkstationOpcode::ReadScreen))
+            kind = InboundClass::ReadScreenResponse;
         recordsReceived_++;
         bytesReceived_ += static_cast<long long>(r.data.size());
         // A client still showing the previous session's screen answers a
@@ -704,6 +722,11 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             }
             inbound_.push_back(r);
             appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
+            queued = true;
+        } else if (kind == InboundClass::ReadScreenResponse) {
+            readScreensOutstanding_--;
+            readScreenResponses_.push_back(r.data);
+            appendDiagnosticLocked("in", "accepted-read-screen", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::SaveResponse && !isConsoleAttachment()) {
             while (static_cast<int>(saveResponses_.size()) >= kSaveResponseLimit) {
@@ -769,7 +792,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
     // first lets it observe and discard an attention whose control is not yet
     // visible.  Save-Screen responses do not raise input attention but still
     // wake their pending native operation.
-    if (kind == InboundClass::SaveResponse)
+    if (kind == InboundClass::SaveResponse || kind == InboundClass::ReadScreenResponse)
         signalMachine();
     else
         raiseAttention();
@@ -879,6 +902,42 @@ bool WorkstationBackend::sendSaveScreen()
     trace_->ws("{}: console Save Screen answered from the console display ({} byte(s))", label(), body.size());
     signalMachine();
     return true;
+}
+
+bool WorkstationBackend::sendReadScreen()
+{
+    const uint8_t request[] = {0x04, 0x62};
+    if (isConsoleAttachment()) {
+        // The console is the display: its regen buffer is the decoder's own,
+        // one byte per position, attribute bytes where fields start, nulls
+        // where nothing was written - what a terminal returns for ESC 62.
+        std::vector<uint8_t> image;
+        {
+            std::lock_guard<std::mutex> lock(consoleGate_);
+            image = console_->copyScreenBytes();
+        }
+        {
+            std::lock_guard<std::mutex> lock(gate_);
+            appendDiagnosticLocked("out", "console", WorkstationOpcode::ReadScreen, WorkstationRecordFlags::None, request,
+                                   0, 2);
+            appendDiagnosticLocked("in", "console-read-screen", WorkstationOpcode::NoOperation,
+                                   WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
+            readScreenResponses_.push_back(std::move(image));
+        }
+        trace_->ws("{}: console Read Screen answered from the console display", label());
+        signalMachine();
+        return true;
+    }
+    {
+        // Counted before the send: a fast client can answer before send()
+        // returns.
+        std::lock_guard<std::mutex> lock(gate_);
+        readScreensOutstanding_++;
+    }
+    if (send(WorkstationOpcode::ReadScreen, WorkstationRecordFlags::None, request, 0, 2)) return true;
+    std::lock_guard<std::mutex> lock(gate_);
+    readScreensOutstanding_--;
+    return false;
 }
 
 bool WorkstationBackend::sendRestoreScreen(const uint8_t* data, int offset, int length)
@@ -1051,6 +1110,18 @@ bool WorkstationBackend::tryTakeSaveScreen(std::vector<uint8_t>& body)
     }
     body = std::move(saveResponses_.front().data);
     saveResponses_.pop_front();
+    return true;
+}
+
+bool WorkstationBackend::tryTakeReadScreen(std::vector<uint8_t>& image)
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    if (readScreenResponses_.empty()) {
+        image.clear();
+        return false;
+    }
+    image = std::move(readScreenResponses_.front());
+    readScreenResponses_.pop_front();
     return true;
 }
 

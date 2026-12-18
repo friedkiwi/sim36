@@ -221,6 +221,7 @@ public:
     bool hasPendingInputForUnit(int unitAddress) const;
     bool hasPendingInputForUnitBlock(int unitBlock) const;
     int pendingScreenSaveCount() const { return pendingScreenSaves_.size(); }
+    int pendingScreenReadCount() const { return pendingScreenReads_.size(); }
     int pendingAction0ActivationCount() const { return static_cast<int>(pendingAction0ActivationUnits_.size()); }
 
     // Record the native one-shot produced by the successful code-0 bind's
@@ -311,6 +312,11 @@ private:
         std::vector<int> destination;
         int capacity = 0;
     };
+    struct PendingScreenRead {
+        WorkStationSlot* slot = nullptr;
+        std::vector<int> destination;
+        int capacity = 0;
+    };
     struct InputResponseStatus {
         int unitBlock = 0;
         std::vector<uint8_t> bytes;
@@ -363,6 +369,12 @@ private:
     void writeDisplayPoweredOff(int iob);
     void printerNotReady(int iob, WorkStationSlot& slot, const char* what);
     void completeScreenSave(int iob, PendingScreenSave& pending);
+    bool readScreen(int iob, WorkStationSlot& slot);
+    // Copy a Read Screen image into the guest buffer the way
+    // NuDsp5250::readScreen does and post the completion.  An empty image
+    // blank-fills the whole buffer.
+    void completeScreenRead(int iob, const std::vector<int>& destination, int capacity,
+                            const std::vector<uint8_t>& image);
     static std::string hexPreview(const std::vector<uint8_t>& d, int len, int max);
     static std::string ebcdicPreview(const std::vector<uint8_t>& d, int len, int max);
 
@@ -391,6 +403,7 @@ private:
     SlotMap<int, PendingPutWithInvite> pendingPutWithInvites_;
     std::vector<int> pendingPrinterOutputs_;   // IOBs, in order of issue
     SlotMap<int, PendingScreenSave> pendingScreenSaves_;
+    SlotMap<int, PendingScreenRead> pendingScreenReads_;
     // Guest unit-FF requests remain pending while their all-stations invite
     // has no completion.
     std::set<int> pendingControllerInvites_;
