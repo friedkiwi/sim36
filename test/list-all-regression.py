@@ -13,6 +13,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import sim36env  # noqa: E402
 from tn5250drive import PrinterClient, Session  # noqa: E402
+import gate_content  # noqa: E402
 
 
 def main():
@@ -132,19 +133,29 @@ def main():
         target = os.environ.get("S36_LIST_STATION", "W2").upper()
         session = sessions[target]
 
+        def idle(seconds=30):
+            mark = len(transcript)
+            command("wait idle %d" % seconds)
+            wait_monitor("wait: guest is idle after", timeout=seconds + 5, after=mark)
+
+        operator = gate_content.Operator(session, idle)
+        make_library = os.environ.get("S36_LIST_MAKE_LIBRARY") == "1"
+        if make_library:
+            # The listing is of a library the gate makes for itself (no
+            # volume has it), shown on the display: SYSLIST CRT.
+            gate_content.make_library(operator, procedure=False, disk_file=False)
+            message, screen = operator.run("SYSLIST CRT")
+            if message is not None:
+                raise AssertionError("SYSLIST CRT ended with %s\n%s" % (message, screen))
+
         if os.environ.get("S36_LIST_STOP_SYSTEM") == "1":
             # STOP SYSTEM is a system-console command, not a MAIN procedure.
             # Enter console mode first, just as an operator on a real 5250
             # does, so the stop is not owned by the interactive job which is
-            # about to run the maintenance procedure.
-            session.attention(system_request=True)
-            session.wait_for_text("SYSTEM", timeout=30)
-            session.type_at(23, 6, "STOP SYSTEM")
-            session.press("Enter")
-            session.wait_for_text("STOP SYSTEM command has completed", timeout=180)
-            session.attention(system_request=True)
-            session.press("Enter")
-            session.wait_for_text("Main System/36 help menu", timeout=30)
+            # about to run the maintenance procedure.  The sequence is
+            # autoinstall's own (gate_content.Operator.stop_system).
+            operator.stop_system(timeout=180)
+            operator.leave_console_mode(timeout=30)
 
         mark = len(transcript)
         command("wait idle 30")
@@ -155,8 +166,13 @@ def main():
             for watch in os.environ.get("S36_LIST_WATCH", "").split(","):
                 if watch.strip():
                     command("watch " + watch.strip())
-        statement = os.environ.get("S36_LIST_COMMAND", "LISTLIBR ALL,SOURCE,#LIBRARY,USER,NOPAGE")
-        expected_screen = os.environ.get("S36_LIST_EXPECT_SCREEN", "BASICSMP")
+        if make_library:
+            default_statement = "LISTLIBR ALL,SOURCE,%s,USER,NOPAGE" % gate_content.LIBRARY
+            default_screen = gate_content.SOURCE_LINES[-1]
+        else:
+            default_statement, default_screen = "LISTLIBR ALL,SOURCE,#LIBRARY,USER,NOPAGE", "BASICSMP"
+        statement = os.environ.get("S36_LIST_COMMAND", default_statement)
+        expected_screen = os.environ.get("S36_LIST_EXPECT_SCREEN", default_screen)
         expected_after = os.environ.get("S36_LIST_EXPECT_AFTER", "")
         expected_monitor = os.environ.get("S36_LIST_EXPECT_MONITOR", "")
         rejected = tuple(value for value in os.environ.get("S36_LIST_REJECT", "").split("|") if value)

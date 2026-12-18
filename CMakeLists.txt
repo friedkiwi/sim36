@@ -670,6 +670,14 @@ if(Python3_Interpreter_FOUND)
     sim36_e2e_gate(e2e_mlca_link_r51 nightly 1800 r5.1 sh ${CMAKE_SOURCE_DIR}/test/e2e-mlca-link-r51.sh)
 endif()
 
+# Gates that make their own user content on the guest (test/gate_content.py):
+# a library, a source and a procedure member entered with SEU, and a disk
+# file, then LISTLIBR, the diskette round trip and write protection; and
+# COMPRESS/CONDENSE after STOP SYSTEM typed autoinstall's way.  r5 has the
+# display at 0.1 the two-station gates sign on.
+sim36_autoinstall_gates(RELEASES r5 GATES
+    list_all_regression diskette_round_trip diskette_write_protect compress_condense_regression)
+
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the
 # dependency closure at build time.

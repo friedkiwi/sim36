@@ -1,8 +1,11 @@
 #!/bin/sh
 # COMPRESS and CONDENSE both cross the configured-TU/System-Request-TU alias
-# boundary after STOP SYSTEM.  Enter each real SSP 7.5 procedure and require
-# its first procedure panel: the historical failure left the MAIN command
-# input parked forever and never launched either real procedure.
+# boundary after STOP SYSTEM.  Enter each real SSP procedure and require its
+# first procedure panel: the historical failure left the MAIN command input
+# parked forever and never launched either real procedure.  STOP SYSTEM is
+# typed the way autoinstall powers a volume down (test/gate_content.py,
+# Operator.stop_system), so it does not depend on one release's console
+# layout.
 set -eu
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
