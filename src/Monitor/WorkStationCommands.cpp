@@ -301,12 +301,15 @@ void MonitorCli::stations()
                    s.inviteOutstanding() ? "outstanding" : "none");
         if (!b.terminalType().empty() || !b.deviceName().empty() || !b.userName().empty())
             fmt::print("        terminal {}  devname {}  user {}\n",
-                       b.terminalType().empty() ? "-" : b.terminalType(),
+                       b.terminalType().empty() ? "-" : b.terminalDescription(),
                        b.deviceName().empty() ? "-" : b.deviceName(),
                        b.userName().empty() ? "-" : b.userName());
         fmt::print("        out {} record(s) {} byte(s), {} dropped; in {} record(s) {} byte(s), {} waiting; {} session(s)\n",
                    b.recordsSent(), b.bytesSent(), b.recordsDropped(), b.recordsReceived(), b.bytesReceived(),
                    b.pendingInput(), b.sessionsAccepted());
+        if (b.wideRequestsToNarrowClient() > 0)
+            fmt::print("        27x132 (Clear Unit Alternate) sent {} time(s) to a 24x80 terminal type\n",
+                       b.wideRequestsToNarrowClient());
         if (b.sessionsRejected() > 0)
             fmt::print("        {} session(s) REFUSED for announcing a printer terminal type at a display slot\n",
                        b.sessionsRejected());

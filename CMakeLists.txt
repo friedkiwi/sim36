@@ -147,6 +147,7 @@ add_library(sim36core STATIC
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
+    src/Host/TerminalTypes.cpp
     src/Install/ImageDisk.cpp
     src/Install/InstallEngine.cpp
     src/Install/MediaCache.cpp
@@ -459,6 +460,9 @@ set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient
     diskette_round_trip diskette_write_protect create_media_volume stop_system_message_waiting)
 # The Print key at MAIN: SVC 43 command 62 (Read Screen) to the printer.
 list(APPEND SIM36_PYTHON_VOLUME_GATES print_key_screen)
+
+# A 27x132 listing on a 3180 Model 2 station (test/wide-listing-regression.py).
+list(APPEND SIM36_PYTHON_VOLUME_GATES wide_listing_regression)
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
 else()
@@ -478,6 +482,8 @@ if(Python3_Interpreter_FOUND)
         compress_condense_regression diskette_round_trip diskette_write_protect create_media_volume
         stop_system_message_waiting)
     list(APPEND SIM36_STATION_PORT_GATES print_key_screen)
+
+    list(APPEND SIM36_STATION_PORT_GATES wide_listing_regression)
 endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})
@@ -677,6 +683,12 @@ endif()
 # display at 0.1 the two-station gates sign on.
 sim36_autoinstall_gates(RELEASES r5 GATES
     list_all_regression diskette_round_trip diskette_write_protect compress_condense_regression)
+
+# A 27x132 listing: SSP switches a station to 27x132 only when its own
+# configuration names a 27x132 display, and the r5 setup configures 0.1..0.6
+# as 3180 Model 2s.  W2 negotiates IBM-3477-FC and shows the listing; W3
+# negotiates IBM-3179-2 (24x80) and the operator is told.
+sim36_autoinstall_gates(RELEASES r5 GATES wide_listing_regression)
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the
