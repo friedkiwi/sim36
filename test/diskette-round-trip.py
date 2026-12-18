@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """SSP formats a blank diskette, writes data sets to it and reads them back.
 
-Needs SIM36_VOLUME (an SSP 7.5 volume, attached overlay); exits 77 without
-it.  The diskette is a zero-filled 8-inch image made here, so nothing from
-IBM media is involved.  With SIM36_DISKETTE set to an IBM-written diskette
+Needs an SSP volume (test/gate-volume.sh: a volume built by autoinstall, or
+SIM36_VOLUME; attached overlay); exits 77 without one.  The diskette is a
+zero-filled 8-inch image made here, and the library, procedure and disk file
+it carries are made on the guest first (test/gate_content.py), so nothing
+from IBM media is involved.  With SIM36_DISKETTE set to an IBM-written diskette
 image the round trip is repeated on a private copy of it as well (without
 the format step, so the copy keeps its own files).
 
 On SSP's own command line (W2):
+  BLDLIBR, SEU, FROMLIBR ...,F1         the library SIM36LIB, its procedure
+                                        SIM36PRC and the disk file SIM36FIL
   INIT NEWVOL,SIM36GT,FORMAT2           the drive formats the blank image
-  FROMLIBR SAV,PROC,SAVPRC,I1,1,...     a library member to diskette
-  SAVE EDITPROF,1,,...                  a disk file to diskette
-  TOLIBR SAVPRC,I1,,REPLACE,#BUSYBUG    back to the library
-  DELETE EDITPROF,F1 / RESTORE EDITPROF the disk file back from diskette
+  FROMLIBR SIM36PRC,PROC,SIM36SAV,I1,1,...
+                                        a library member to diskette
+  SAVE SIM36FIL,1,,...                  a disk file to diskette
+  TOLIBR SIM36SAV,I1,,REPLACE,SIM36LIB  back to the library
+  DELETE SIM36FIL,F1 / RESTORE SIM36FIL the disk file back from diskette
 Every step must end without a SYS- message (SYS-2038, "Incorrect diskette
 vol label for this system", was the symptom of the label-track overwrite),
 and the label track must hold the volume label, the two HDR1 labels and
@@ -30,9 +35,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import sim36env  # noqa: E402
+import gate_content  # noqa: E402
 
 failures = []
 EIGHT_INCH_2D_1024 = 1255168
+SAVED = "SIM36SAV"   # the diskette file FROMLIBR writes the procedure to
 
 
 def check(name, condition, detail=""):
@@ -113,42 +120,15 @@ def round_trip(floppy, volid, do_format):
         w2 = sessions[1]
         idle(30)
 
-        def enter(timeout):
-            """Press Enter and wait until SSP has taken the input: the
-            keyboard stays locked from the Enter until the host sends its next
-            read, and until then the screen is the one from before the Enter
-            ('wait idle' can answer before the guest has seen the key)."""
-            w2.press("Enter")
-            try:
-                return w2.wait_for_invite(timeout)
-            except TimeoutError:
-                return False
-
-        def run(line, answers=None, timeout=300):
-            """Type a command and wait for its end; answer the messages in
-            `answers` (id -> option); any other SYS- message is the
-            result."""
-            answers = answers or {}
-            w2.type_at(22, 3, line)
-            deadline = time.time() + timeout
-            if not enter(timeout):
-                return "TIMEOUT", w2.screen.text()
-            while time.time() < deadline:
-                idle(30)
-                w2.settle(0.5, 5)
-                screen = w2.screen.text()
-                message = next((word for word in screen.split() if word.startswith("SYS-")), None)
-                if message in answers:
-                    field = w2.screen.input_fields()[0]
-                    w2._type(field, answers.pop(message))
-                    if not enter(max(1, deadline - time.time())):
-                        return "TIMEOUT", w2.screen.text()
-                    continue
-                if message is not None:
-                    return message, screen
-                if "Ready for option number or command" in screen and "procedure is running" not in screen:
-                    return None, screen
-            return "TIMEOUT", w2.screen.text()
+        operator = gate_content.Operator(w2, idle)
+        enter = operator.enter
+        run = operator.run
+        gate_content.make_library(operator)
+        # LISTFILE at the end lists on the system list device: the display,
+        # as on the console (a volume from autoinstall prints from the other
+        # stations, on the system printer at 1.0).
+        message, screen = run("SYSLIST CRT")
+        check("SYSLIST CRT ends without a message", message is None, screen)
 
         if do_format:
             message, screen = run("INIT %s,SIM36GT,FORMAT2" % volid, {"SYS-1675": "0"})
@@ -165,23 +145,25 @@ def round_trip(floppy, volid, do_format):
             check("the drive formatted the image (cylinder 76 holds the format fill F6)",
                   alternate == b"\xf6" * len(alternate))
 
-        message, screen = run("FROMLIBR SAV,PROC,SAVPRC,I1,1,%s,#BUSYBUG" % volid)
+        message, screen = run("FROMLIBR %s,PROC,%s,I1,1,%s,%s" % (gate_content.PROCEDURE, SAVED, volid,
+                                                                  gate_content.LIBRARY))
         check("FROMLIBR ends without a message", message is None, screen)
-        message, screen = run("SAVE EDITPROF,1,,%s" % volid)
+        message, screen = run("SAVE %s,1,,%s" % (gate_content.FILE, volid))
         check("SAVE ends without a message", message is None, screen)
 
         head0, head1 = labels(floppy)
         names = [label[5:22].strip() for label in head0[7:] if label.startswith("HDR1")]
-        check("the label track names SAVPRC and EDITPROF", "SAVPRC" in names and "EDITPROF" in names, repr(names))
+        check("the label track names %s and %s" % (SAVED, gate_content.FILE),
+              SAVED in names and gate_content.FILE in names, repr(names))
         rest = [label for label in head0[7:] + head1 if not label.startswith("HDR1")]
         check("every other label slot is a deleted label",
               all(label.startswith("D") for label in rest), "\n".join(repr(x[:40]) for x in rest if x[0] != "D"))
 
-        message, screen = run("TOLIBR SAVPRC,I1,,REPLACE,#BUSYBUG")
+        message, screen = run("TOLIBR %s,I1,,REPLACE,%s" % (SAVED, gate_content.LIBRARY))
         check("TOLIBR ends without a message (no SYS-2038)", message is None, screen)
-        message, screen = run("DELETE EDITPROF,F1")
+        message, screen = run("DELETE %s,F1" % gate_content.FILE)
         check("DELETE ends without a message", message is None, screen)
-        message, screen = run("RESTORE EDITPROF")
+        message, screen = run("RESTORE %s" % gate_content.FILE)
         check("RESTORE ends without a message (no SYS-2038)", message is None, screen)
         if do_format:
             # The operator changes diskettes between jobs: SSP rewrites
@@ -197,7 +179,7 @@ def round_trip(floppy, volid, do_format):
             check("INIT on a diskette changed between jobs ends without a message", message is None, screen)
             head0, _ = labels(second)
             check("the changed diskette got its own volume label", head0[6].startswith("VOL1SECOND"), head0[6])
-        w2.type_at(22, 3, "LISTFILE EDITPROF")
+        operator.type_at_cursor("LISTFILE %s" % gate_content.FILE)
         deadline = time.time() + 60
         if enter(60):
             # The procedure's status display ("LISTFILE procedure is running")
@@ -207,7 +189,8 @@ def round_trip(floppy, volid, do_format):
                 w2.settle(0.5, 5)
                 if "procedure is running" not in w2.screen.text():
                     break
-        check("the restored file is on disk", "Filename - EDITPROF" in w2.screen.text(), w2.screen.text())
+        check("the restored file is on disk", "Filename - " + gate_content.FILE in w2.screen.text(),
+              w2.screen.text())
         text = "".join(transcript)
         check("no processor check", "CHECK [" not in text, "".join(transcript[-40:]))
     finally:
