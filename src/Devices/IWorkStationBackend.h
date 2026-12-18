@@ -55,6 +55,10 @@ public:
     // Input a read may consume now: retained, or on the wire with its status
     // already reported.
     virtual bool inputReadable() const = 0;
+    // The display's 27x132 mode as the controller tracks it (NuDsp5250
+    // +0x110): set by an output that begins with Clear Unit Alternate,
+    // cleared by one that begins with Clear Unit.
+    virtual bool wideScreen() const = 0;
 };
 
 // The printer's side of the seam.  Hand a data stream over verbatim, and
@@ -111,6 +115,7 @@ public:
     bool tryTakeInputFields(uint8_t command, std::vector<uint8_t>& stream) override;
     int pendingInput() const override;
     bool inputReadable() const override;
+    bool wideScreen() const override;
 
 private:
     VirtualWorkstation& ws_;

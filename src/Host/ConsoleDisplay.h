@@ -100,6 +100,8 @@ public:
         std::vector<uint8_t> textFormat;
         int textHomeRow = 1, textHomeCol = 1;
         std::vector<ConsoleTextLine> textLines;
+        // The display's 27x132 mode, as the controller tracks it.
+        bool wideScreen = false;
     };
 
     explicit ConsoleDisplay(int limit = 500, bool writeLog = true);
@@ -176,6 +178,26 @@ public:
     // mode, the row is not a text line, or the line inhibits input.
     bool typeText(int row, int col, const std::string& text);
 
+    // The controller's record of the display's screen size: true after an
+    // output stream that begins with Clear Unit Alternate (27x132), false
+    // after one that begins with Clear Unit (24x80).  The controller, not
+    // this decoder, decides when it changes (VirtualWorkstation); the image
+    // here stays 24x80 either way.  Work station command 22 converts
+    // addresses with it.
+    bool wideScreen() const { return wideScreen_; }
+    void setWideScreen(bool wide) { wideScreen_ = wide; }
+
+    // The record a Read MDT Fields reply has: cursor row, cursor column,
+    // AID, then SBA(row, column) and the data of each modified input field,
+    // the address naming the field's first data position.  This is what
+    // work station command 22 (Read modified fields) reads.  A record that
+    // is already in that shape (a TN5250 client's reply to Read MDT Fields)
+    // is merged into the screen image and returned unchanged.  The monitor
+    // console sends every input field positionally instead; that record is
+    // cut into fields in format-table return order, and a field is modified
+    // when its MDT is on or its content differs from the screen image.
+    std::vector<uint8_t> modifiedFieldsResponse(const std::vector<uint8_t>& response);
+
     // Place the cursor, as `console put` does before typing.
     void setCursor(int row, int col) { cursorRow_ = row; cursorCol_ = col; }
     // The input field covering a screen position, or nullptr.
@@ -243,6 +265,7 @@ private:
     int limit_;
     bool writeLog_;
     bool messageWaiting_ = false;
+    bool wideScreen_ = false;
 };
 
 }  // namespace sim36::host

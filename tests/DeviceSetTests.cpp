@@ -726,3 +726,156 @@ TEST_CASE("workstation: command 62 with no terminal attached blank-fills the IOB
     for (int n = 0; n < 100; n++) REQUIRE(state.readByte(data + n) == 0x40);
     CHECK(state.readByte(data + 100) == 0xEE);
 }
+
+// NuDsp5250::readInputFields, command 22 arm (V4R4 c1870568..c1870680).
+TEST_CASE("workstation: command 22 turns the cursor and SBA addresses into screen offsets")
+{
+    // The S/36 -> OS/400 sign-on that wedged: cursor 7,53, Enter, the User
+    // field at 6,53 and the Password field at 7,53.
+    std::vector<uint8_t> record = {0x07, 0x35, 0xF1, 0x11, 0x06, 0x35, 0xD8, 0xE2, 0x11, 0x07, 0x35, 0xD7};
+    // cursor: 6 * 80 + 52 = 532; SBA 6,53: 5 * 80 + 52 - 1 = 451; SBA 7,53: 531.
+    const std::vector<uint8_t> expected = {0x02, 0x14, 0x11, 0x01, 0xC3, 0xD8, 0xE2, 0x11, 0x02, 0x13, 0xD7, 0x04};
+    CHECK(devices::DeviceSet::readModifiedFieldsResult(record, 100, 80) == expected);
+    // Exactly as long as the record: the AID's byte becomes the closing 04.
+    CHECK(devices::DeviceSet::readModifiedFieldsResult(record, static_cast<int>(record.size()), 80) == expected);
+
+    // 27x132: the same rows are 132 wide (844, 711, 843).
+    const std::vector<uint8_t> wide = {0x03, 0x4C, 0x11, 0x02, 0xC7, 0xD8, 0xE2, 0x11, 0x03, 0x4B, 0xD7, 0x04};
+    CHECK(devices::DeviceSet::readModifiedFieldsResult(record, 100, 132) == wide);
+
+    // A short action: min(record, requested) bytes, the 04 last; an SBA in
+    // the copied part is still converted.
+    CHECK(devices::DeviceSet::readModifiedFieldsResult(record, 7, 80) ==
+          std::vector<uint8_t>{0x02, 0x14, 0x11, 0x01, 0xC3, 0xD8, 0x04});
+
+    // No field data, or no room for it: cursor and 04.
+    CHECK(devices::DeviceSet::readModifiedFieldsResult({0x01, 0x01, 0xF1}, 100, 80) ==
+          std::vector<uint8_t>{0x00, 0x00, 0x04});
+    CHECK(devices::DeviceSet::readModifiedFieldsResult(record, 3, 80) == std::vector<uint8_t>{0x02, 0x14, 0x04});
+
+    // An address at the screen's first position wraps at 16 bits, as the
+    // halfword store does.
+    CHECK(devices::DeviceSet::readModifiedFieldsResult({0x01, 0x02, 0xF1, 0x11, 0x01, 0x01, 0xC1}, 100, 80) ==
+          std::vector<uint8_t>{0x00, 0x01, 0x11, 0xFF, 0xFF, 0xC1, 0x04});
+}
+
+namespace {
+
+// One SVC 43 request on unit 1 through `iob`, against the unit block at
+// 0x1000.
+void issueWorkStation(machine::MachineState& state, devices::DeviceSet& devices, int iob, uint8_t classByte, uint8_t command,
+                      int data, int length)
+{
+    constexpr int tub = 0x1000;
+    constexpr int requestBlock = 0x3800;
+    state.writeByte(iob + devices::WorkStationIob::kOffClass, classByte);
+    state.writeByte(iob + devices::WorkStationIob::kOffCommand, command);
+    state.writeByte(iob + devices::WorkStationIob::kOffUnitAddress, 0x01);
+    state.writeAddr24(iob + devices::WorkStationIob::kOffDataBuffer, data);
+    state.writeHalf(iob + devices::WorkStationIob::kOffLength, static_cast<uint16_t>(length));
+    state.writeAddr24(iob + devices::WorkStationIob::kOffUnitBlock, tub);
+    processors::controlstorage::RequestBlock::writeXr1(state, requestBlock, iob);
+    processors::controlstorage::SvcRequest request;
+    request.r = 0x43;
+    request.requestBlock = requestBlock;
+    REQUIRE(devices.deviceSvc(request));
+}
+
+// The sequence SSP's display station pass-through runs toward an IBM i:
+// an A7 put with invite, the operator's Enter, then command 22.
+void runCommand22(ConsoleStation& s, const std::vector<uint8_t>& panel, const std::vector<uint8_t>& reply, int readLength)
+{
+    constexpr int tub = 0x1000;
+    constexpr int putData = 0x2000;
+    constexpr int putIob = 0x3000;
+    constexpr int readIob = 0x3100;
+    constexpr int readData = 0x4000;
+    s.state.writeHalf(tub, devices::WorkStationIob::kUnitBlockEyecatcher);
+    s.state.writeByte(tub + devices::WorkStationIob::kOffUnitAddress, 0x01);
+    s.state.writeByte(tub + devices::WorkStationIob::kOffClass, 0xC1);
+    for (std::size_t n = 0; n < panel.size(); n++) s.state.writeByte(putData + static_cast<int>(n), panel[n]);
+    issueWorkStation(s.state, s.devices, putIob, devices::WorkStationIob::kClassWorkStation,
+                     devices::WorkStationIob::kCmdPutWithInvite, putData, static_cast<int>(panel.size()));
+    REQUIRE(s.devices.pendingPutWithInviteCount() == 1);
+
+    s.terminal.injectInput(host::WorkstationRecord(host::WorkstationOpcode::PutGet, host::WorkstationRecordFlags::None, reply));
+    REQUIRE(s.devices.tryDeliverInputStatus(tub));
+    int completedIob = 0;
+    REQUIRE(s.devices.tryCompletePendingInput(completedIob));
+    REQUIRE(completedIob == putIob);
+    CHECK(s.state.readByte(tub + 0x14) == reply[2]);
+
+    for (int n = 0; n < 64; n++) s.state.writeByte(readData + n, 0xEE);
+    issueWorkStation(s.state, s.devices, readIob, devices::WorkStationIob::kClassWorkStation, 0x22, readData, readLength);
+    REQUIRE(s.devices.tryCompletePendingInput(completedIob));
+    CHECK(completedIob == readIob);
+    CHECK_FALSE(s.devices.isPending(readIob));
+    CHECK(s.state.readByte(readIob + 6) == 0x40);
+}
+
+std::vector<uint8_t> guestBytes(machine::MachineState& state, int at, int length)
+{
+    std::vector<uint8_t> bytes;
+    for (int n = 0; n < length; n++) bytes.push_back(static_cast<uint8_t>(state.readByte(at + n)));
+    return bytes;
+}
+
+}  // namespace
+
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 22 completes from the Enter's record with offsets and a closing 04")
+{
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00};
+    const std::vector<uint8_t> reply = {0x07, 0x35, 0xF1, 0x11, 0x06, 0x35, 0xD8, 0xE2, 0x11, 0x07, 0x35, 0xD7};
+    runCommand22(*this, panel, reply, 2048);
+    CHECK(guestBytes(state, 0x4000, 13) ==
+          std::vector<uint8_t>{0x02, 0x14, 0x11, 0x01, 0xC3, 0xD8, 0xE2, 0x11, 0x02, 0x13, 0xD7, 0x04, 0xEE});
+    // The read's own status: command complete with modified data, the AID
+    // cleared, the record's cursor as the terminal sent it, 24x80.
+    CHECK(state.readByte(0x1000 + 0x13) == 0xC0);
+    CHECK(state.readByte(0x1000 + 0x14) == 0x00);
+    CHECK(state.readByte(0x1000 + 0x15) == 0x07);
+    CHECK(state.readByte(0x1000 + 0x16) == 0x35);
+    CHECK(state.readByte(0x1000 + 0x1D) == 0x00);
+    // The record was consumed: a second command 22 waits for a new one.
+    issueWorkStation(state, devices, 0x3200, devices::WorkStationIob::kClassWorkStation, 0x22, 0x4100, 64);
+    CHECK(devices.isPending(0x3200));
+}
+
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 22 after Clear Unit Alternate counts 132 columns")
+{
+    // 04 20 00: Clear Unit Alternate, 27x132.
+    const std::vector<uint8_t> panel = {0x04, 0x20, 0x00, 0x04, 0x11, 0x00, 0x00};
+    const std::vector<uint8_t> reply = {0x07, 0x35, 0xF1, 0x11, 0x06, 0x35, 0xD8};
+    runCommand22(*this, panel, reply, 2048);
+    CHECK(guestBytes(state, 0x4000, 7) == std::vector<uint8_t>{0x03, 0x4C, 0x11, 0x02, 0xC7, 0xD8, 0x04});
+    CHECK(state.readByte(0x1000 + 0x1D) == 0x08);
+    CHECK(station.deviceDisplay().wideScreen());
+
+    // A later output that begins with Clear Unit is 24x80 again.
+    const std::vector<uint8_t> narrow = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00};
+    REQUIRE(station.outputData(narrow.data(), 0, static_cast<int>(narrow.size())));
+    CHECK_FALSE(station.deviceDisplay().wideScreen());
+}
+
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 22 writes no more than the IOB length")
+{
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00};
+    const std::vector<uint8_t> reply = {0x07, 0x35, 0xF1, 0x11, 0x06, 0x35, 0xD8, 0xE2, 0xC3};
+    runCommand22(*this, panel, reply, 6);
+    CHECK(guestBytes(state, 0x4000, 7) == std::vector<uint8_t>{0x02, 0x14, 0x11, 0x01, 0xC3, 0x04, 0xEE});
+}
+
+// The monitor console answers with every input field in place; command 22
+// gets only the typed one, behind its SBA.
+TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 22 on the console returns only the modified fields")
+{
+    const std::vector<uint8_t> panel = {
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x00,
+        0x11, 0x06, 0x34, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03,
+        0x11, 0x07, 0x34, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03,
+    };
+    const std::vector<uint8_t> reply = {0x07, 0x35, 0xF1, 0x40, 0x40, 0x40, 0xC1, 0xC2, 0x40};
+    runCommand22(*this, panel, reply, 2048);
+    CHECK(guestBytes(state, 0x4000, 10) ==
+          std::vector<uint8_t>{0x02, 0x14, 0x11, 0x02, 0x13, 0xC1, 0xC2, 0x40, 0x04, 0xEE});
+}

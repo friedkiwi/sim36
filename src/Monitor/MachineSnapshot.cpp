@@ -719,6 +719,7 @@ void MachineSnapshot::writeDisplay(Writer& w, const host::ConsoleDisplay::Retain
         w.u8(l.indentOffset);
         w.u8(l.scaleLineId);
     }
+    w.boolean(d.wideScreen);
 }
 
 host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
@@ -769,6 +770,7 @@ host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
         l.scaleLineId = r.u8();
         d.textLines.push_back(l);
     }
+    d.wideScreen = r.boolean();
     return d;
 }
 
