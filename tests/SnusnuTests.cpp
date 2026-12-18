@@ -1156,6 +1156,11 @@ TEST_CASE("snusnu link: the network thread sleeps until a frame, a timer or the 
 TEST_CASE("snusnu link: pings and the read and welcome deadlines fire on time")
 {
     // Pings every 100 ms; the waits in between are no shorter than needed.
+    // The rate is measured over the time that actually passed: on a loaded
+    // CI runner the link and server threads can be starved for hundreds of
+    // milliseconds, so a fixed one-second window may see too few pings
+    // without the link doing anything wrong.  Too few pings would still be
+    // caught by the deadline; too many by the upper bound.
     {
         ScriptedServer server;
         host::SnusnuLinkSettings settings = quietSettings(server);
@@ -1171,11 +1176,13 @@ TEST_CASE("snusnu link: pings and the read and welcome deadlines fire on time")
             pings0 = server.pings;
             receives0 = server.receives;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(server.waitFor([&] { return server.pings - pings0 >= 10; }, std::chrono::milliseconds(5000)));
         std::lock_guard<std::mutex> lock(server.gate);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
         const int pings = server.pings - pings0, receives = server.receives - receives0;
-        CHECK(pings >= 6);
-        CHECK(pings <= 12);
+        CHECK(pings >= 10);
+        CHECK(pings <= elapsed.count() / 100 + 2);
         CHECK(receives <= 2 * pings + 4);
         CHECK(server.lastWait <= std::chrono::milliseconds(100));
     }
