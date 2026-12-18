@@ -205,6 +205,19 @@ struct TaskBlock {
     // the last of the three bytes at 45..47.
     static constexpr int kCompleteQueueLast = kOffCompleteQueue + 2;
 
+    // tb+40 - the termination exit flags task termination reads (nupterm
+    // c18a4480, c18a4510).  Bit 0x01 says tb+61..63 holds the address of a
+    // termination exit block rather than only the MIC halfword at tb+62.
+    // Bit 0x02 restricts the exit to abnormal termination (tb+32 bit 0x10).
+    // Bits 0x20 and 0x40 only shape the copy saved at block+0x1A.
+    static constexpr int kOffExitFlags = 40;
+    static constexpr uint8_t kExitBlockPresent = 0x01;
+    static constexpr uint8_t kExitOnlyOnAbnormal = 0x02;
+
+    // 3 bytes at tb+61..63: the termination exit block, when tb+40 bit 0x01
+    // is on.  It overlaps the MIC halfword at tb+62.
+    static constexpr int kOffExitBlock = 61;
+
     static bool isTaskBlock(machine::MachineState& m, int tb)
     {
         return tb != 0 && tb + 2 <= m.backingBytes() && m.readHalf(tb) == kEyecatcher;
@@ -217,6 +230,30 @@ struct TaskBlock {
     {
         return (m.readByte(tb + kOffState) & 0x80) != 0;
     }
+};
+
+// The 45-byte termination exit block that tb+61..63 addresses when tb+40 bit
+// 0x01 is on.  An SSP program arms it by storing a five-byte transfer entry
+// at +2 and setting +14 bit 0x80; the pass-through program #WPTS arms #WPAS
+// this way, the program that ends the pass-through display state.  When the
+// task terminates, nupterm saves the task's registers in the block and
+// transfers to that entry instead of ending the task (c18a4510..c18a4710).
+struct TerminationExitBlock {
+    static constexpr int kOffEntry = 2;          // 5 bytes: a transfer control entry
+    static constexpr int kOffMic = 10;           // halfword: SVC 22 stores the MIC here
+    static constexpr int kOffArr = 12;           // halfword: the saved ARR
+    static constexpr int kOffFlags = 14;
+    static constexpr uint8_t kArmed = 0x80;      // the exit is to be taken
+    static constexpr uint8_t kStatusBits = 0x30; // tb+32 bits 0x02 and 0x01, as 0x20 and 0x10
+    static constexpr uint8_t kActive = 0x02;     // the exit is running
+    static constexpr int kOffIar = 15;           // 3 bytes: instruction prefix and IAR
+    static constexpr int kOffPrivilege = 18;     // rb+19
+    static constexpr int kOffXr1 = 19;           // 3 bytes
+    static constexpr int kOffPsr = 22;
+    static constexpr int kOffXr2 = 23;           // 3 bytes
+    static constexpr int kOffExitFlags = 26;     // tb+40, adjusted
+    static constexpr int kOffTaskByte10 = 28;    // tb+10
+    static constexpr int kBytes = 45;            // nufree's length (c18a4748); it frees the size class
 };
 
 static_assert(TaskBlock::kChainLastQueue39 == 27, "queue 39 chain field ends at tb+27");
