@@ -54,6 +54,7 @@ bool VirtualPrinterBackend::sendDataStream(const uint8_t* data, int offset, int 
 {
     return p_.outputData(data, offset, length);
 }
-bool VirtualPrinterBackend::endJob() { return p_.endJob(); }
+// The controller calls this for one command only: Clear Printer.
+bool VirtualPrinterBackend::endJob() { return p_.endJob("the guest's Clear Printer"); }
 
 }  // namespace sim36::devices
