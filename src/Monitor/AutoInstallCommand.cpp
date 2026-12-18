@@ -69,6 +69,19 @@ bool holdsData(const std::string& path)
     return false;
 }
 
+// W1's text in a failure report: each non-empty row, indented and marked.
+std::string quotedScreen(const std::string& text)
+{
+    std::string screen;
+    for (std::size_t at = 0, next; at < text.size(); at = next + 1) {
+        next = text.find('\n', at);
+        if (next == std::string::npos) next = text.size();
+        const std::string row = text.substr(at, next - at);
+        if (!row.empty()) screen += "  | " + row + "\n";
+    }
+    return screen;
+}
+
 std::string megabytes(long long bytes)
 {
     return fmt::format("{}M", (bytes + 1024 * 1024 - 1) / (1024 * 1024));
@@ -274,6 +287,7 @@ void SimulatorSession::setAutoinstall(const Args& a)
 void SimulatorSession::autoinstall(const Args& a)
 {
     const char* usage = "autoinstall list | autoinstall media <release> | autoinstall programs <release> | "
+                        "autoinstall check <release> [--verbose] | "
                         "autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]";
     Args words;
     bool yes = false, force = false, offline = false, verbose = false, downloadOnly = false, check = false;
@@ -307,6 +321,10 @@ void SimulatorSession::autoinstall(const Args& a)
                 fmt::print("installs  {}{}\n", p.name, p.substitution.empty() ? "" : ": " + p.substitution);
         for (const install::LicensedProgram& p : d->programs)
             if (!p.skipped.empty()) fmt::print("skips     {}: {}\n", p.name, p.skipped);
+        return;
+    }
+    if (words.size() == 2 && eq(words[0], "check")) {
+        checkInstalled(words[1], verbose);
         return;
     }
     if (words.size() != 1) throw MonitorError(usage);
@@ -473,13 +491,7 @@ void SimulatorSession::autoinstall(const Args& a)
     const auto minutes =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count() / 60.0;
     if (failure.failed) {
-        std::string screen;
-        for (std::size_t at = 0, next; at < failure.screen.size(); at = next + 1) {
-            next = failure.screen.find('\n', at);
-            if (next == std::string::npos) next = failure.screen.size();
-            const std::string row = failure.screen.substr(at, next - at);
-            if (!row.empty()) screen += "  | " + row + "\n";
-        }
+        const std::string screen = quotedScreen(failure.screen);
         throw MonitorError(fmt::format("autoinstall {} stopped after {:.1f} minutes at {}\n  {}\n  W1:\n{}  hint: {}",
                                        d->id, minutes, failure.step, failure.reason, screen, failure.hint));
     }
@@ -503,6 +515,43 @@ void SimulatorSession::autoinstall(const Args& a)
                                 "powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps "
                                 "this setup",
                                 installed.size()));
+}
+
+// `autoinstall check <release>`: the licensed-program checks of
+// `autoinstall --check`, on a system the release already installed (the
+// disk attached in any mode; an overlay keeps the check's library off the
+// image).  The machine IPLs from the disk attended, the console answers the
+// IPL sign-on as the installation's last one did, and the engine runs the
+// success check, the program checks and the shutdown: the same steps, the
+// same expected messages, the same failure report.
+void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
+{
+    const install::ReleaseDefinition* d = install::findRelease(id);
+    if (d == nullptr) throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them");
+    if (definition_.volumePath.empty())
+        throw MonitorError("autoinstall check signs on to the system on disk0, and no fixed disk is attached");
+    if (machineConstructed()) {
+        if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
+        executeTokens({"reset", "--yes"});
+    }
+    AutoInstallTarget target(*this);
+    executeTokens({"set", "machine", "ipl-source", "disk"});
+    executeTokens({"set", "machine", "ipl-type", "attend"});
+    target.progress(fmt::format("checking the licensed programs of {} on {}", d->title, definition_.volumePath));
+    executeTokens({"ipl"});
+    const auto started = std::chrono::steady_clock::now();
+    install::InstallEngine engine(*d, target, {});
+    engine.setVerbose(verbose);
+    const install::InstallFailure failure = engine.runChecks();
+    const auto seconds =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+    if (failure.failed) {
+        const std::string screen = quotedScreen(failure.screen);
+        throw MonitorError(fmt::format("autoinstall check {} failed after {} s at {}\n  {}\n  W1:\n{}  hint: {}", d->id,
+                                       seconds, failure.step, failure.reason, screen, failure.hint));
+    }
+    target.progress(fmt::format("check passed: {} in {} s; the system was stopped with STOP SYSTEM and powered off",
+                                d->successDescription, seconds));
 }
 
 }  // namespace sim36::monitor

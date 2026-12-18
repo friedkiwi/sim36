@@ -122,6 +122,7 @@ private:
     // autoinstall list|<release> [--yes] [--force] [--offline]
     // (AutoInstallCommand.cpp)
     void autoinstall(const Args& a);
+    void checkInstalled(const std::string& id, bool verbose);
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
     friend class AutoInstallTarget;

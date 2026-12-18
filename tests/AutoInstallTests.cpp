@@ -462,6 +462,27 @@ TEST_CASE("autoinstall --check uses the licensed programs Releases 1-4 install")
     }
 }
 
+TEST_CASE("autoinstall --check on R5 and 5.1 compiles COBOL and opens DisplayWrite/36")
+{
+    auto typed = [](const ReleaseDefinition& d) {
+        std::vector<std::string> c;
+        for (const Step& s : d.programChecks)
+            if (s.kind == StepKind::TypeAtCursor) c.push_back(s.text);
+        return c;
+    };
+    for (const char* id : {"r5", "r5.1"}) {
+        INFO(id);
+        REQUIRE(findRelease(id) != nullptr);
+        const std::vector<std::string> c = typed(*findRelease(id));
+        auto at = [&c](const std::string& t) { return std::find(c.begin(), c.end(), t) - c.begin(); };
+        // COBOLC's members need the larger library.
+        CHECK(c.front() == "BLDLIBR SIM36CHK,40,4");
+        CHECK(at("RPGC HELLO,SIM36CHK") < at("COBOLC HELLOC,SIM36CHK"));
+        CHECK(at("COBOLC HELLOC,SIM36CHK") < at("QRY"));
+        CHECK(at("HELP TEXT") < static_cast<std::ptrdiff_t>(c.size()));
+    }
+}
+
 TEST_CASE("the consistency check finds a step naming a volume with no source")
 {
     ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
@@ -667,6 +688,44 @@ TEST_CASE("step engine: a scripted installation from the sign-on to the success 
         "key Enter",     "type STATUS USERS",      "key Enter"};
     CHECK(c.log == want);
     CHECK(c.current == "status");
+}
+
+TEST_CASE("step engine: autoinstall check signs an installed system on and runs only the checks")
+{
+    FakeConsole c;
+    scriptInstallation(c);
+    c.show("signon");
+    ReleaseDefinition d = engineRelease();
+    // The sign-on is the end of the steps, after the IPL from disk.
+    d.signOn.assign(d.steps.end() - 5, d.steps.end());
+    d.programChecks = {{StepKind::TypeAtCursor, "STATUS USERS", "", 0, ""},
+                       {StepKind::Send, "Enter", "", 0, ""},
+                       {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
+    d.successCheck.clear();
+    InstallEngine engine(d, c, {});
+    const InstallFailure f = engine.runChecks();
+    INFO(f.step << ": " << f.reason << "\n" << f.screen);
+    CHECK_FALSE(f.failed);
+    // No generation, diskette or IPL: the sign-on, then the program check.
+    const std::vector<std::string> want = {"type OPER", "type 121687", "key Enter", "key Enter", "type STATUS USERS",
+                                           "key Enter"};
+    CHECK(c.log == want);
+    CHECK(c.current == "status");
+}
+
+TEST_CASE("release definitions: every release can sign its installed system on")
+{
+    for (const ReleaseDefinition& d : releases()) {
+        INFO(d.id);
+        REQUIRE(d.signOn.size() >= 4);
+        CHECK(d.signOn.front().text == "IPL SIGN ON");
+        CHECK(d.signOn.back().text == "Ready for option number or command");
+        // The installation itself ends with the same sign-on.
+        CHECK(std::search(d.steps.begin(), d.steps.end(), d.signOn.begin(), d.signOn.end(),
+                          [](const Step& a, const Step& b) {
+                              return a.kind == b.kind && a.text == b.text && a.value == b.value;
+                          }) != d.steps.end());
+    }
 }
 
 TEST_CASE("step engine: an unexpected SYS message stops with the step and the screen")

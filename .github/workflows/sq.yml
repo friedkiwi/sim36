@@ -147,9 +147,9 @@ jobs:
         run: |
           if [ -n "${SIM36_VOLUME:-}" ]; then
             ctest --test-dir build/linux-coverage --parallel 4 --timeout 900 \
-              -E '^(startrek_acceptance|autoinstall_offline)$'
+              -E '^(startrek_acceptance|autoinstall_offline)$' -LE e2e-nightly
           else
-            ctest --preset linux-coverage -L 'unit|gate|autoinstall' --timeout 600
+            ctest --preset linux-coverage -L 'unit|gate|autoinstall' -LE e2e-nightly --timeout 600
           fi
       - name: Remove the volume-gate media and volumes
         if: always()

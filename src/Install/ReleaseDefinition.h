@@ -146,6 +146,9 @@ struct ReleaseDefinition {
     std::vector<Step> steps;
     // The licensed programs the steps install (and those they skip).
     std::vector<LicensedProgram> programs;
+    // The IPL sign-on of the installed system (the end of `steps`, after
+    // its last IPL from disk): what `autoinstall check` answers first.
+    std::vector<Step> signOn;
     // Run after the steps; the release works when these pass.
     std::vector<Step> successCheck;
     std::string successDescription;   // "MAIN menu; STATUS USERS answers SYS-5590"

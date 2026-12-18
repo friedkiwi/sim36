@@ -628,6 +628,47 @@ if(Python3_Interpreter_FOUND)
 endif()
 sim36_autoinstall_gates(RELEASES r5p GATES ipl_printer_rebuild history_regression printer_topology)
 
+# End-to-end gates (test/e2e-*): the guest driven as an operator drives it,
+# on autoinstall volumes only (never the licensed SSP 7.5 one).  Each carries
+# the label e2e and one tier, which the workflows select by:
+#   e2e-pr       every run, pull requests included (r5, the PR fixture)
+#   e2e-main     pushes to main and the nightly run, not pull requests
+#   e2e-nightly  .github/workflows/nightly.yml: the r3, r4 and r5.1 fixtures
+#                (SIM36_GATE_VOLUME_RELEASES) and the long gates
+# Without their volume they skip, like every autoinstall gate.
+if(Python3_Interpreter_FOUND)
+    set(SIM36_E2E_ENV "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE};SIM36_VOLUME_SOURCE=autoinstall")
+    function(sim36_e2e_gate name tier timeout release)
+        sim36_add_test(NAME ${name} BINDS_PORTS COMMAND ${ARGN})
+        set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT ${timeout} ENVIRONMENT "${SIM36_E2E_ENV}")
+        sim36_autoinstall_gates(RELEASES ${release} GATES ${name})
+        set_property(TEST ${name} APPEND PROPERTY LABELS e2e e2e-${tier})
+    endfunction()
+    # SEU, RPGC, OCL and the RPG II report read back from the printer at 1.0;
+    # BASIC's PRINT #255 on 5.1, the release that has BASIC.
+    sim36_e2e_gate(e2e_compile_run_print pr 600 r5
+        ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/e2e-compile-run-print.py rpg)
+    sim36_e2e_gate(e2e_compile_run_print_basic nightly 600 r5.1
+        ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/e2e-compile-run-print.py basic)
+    # `panic` during an RPGC compile: the dump is complete, SIM/36 leaves.
+    sim36_e2e_gate(e2e_panic_under_load pr 600 r5
+        ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/e2e-panic-under-load.py)
+    # `autoinstall check`: the licensed-program checks of `autoinstall
+    # --check`, on the installed volume.
+    sim36_e2e_gate(e2e_lpp_smoke main 900 r5 sh ${CMAKE_SOURCE_DIR}/test/e2e-lpp-smoke.sh)
+    sim36_e2e_gate(e2e_lpp_smoke_r5_1 nightly 1200 r5.1 sh ${CMAKE_SOURCE_DIR}/test/e2e-lpp-smoke.sh)
+    # Sign on, STATUS USERS and STOP SYSTEM on each release.
+    foreach(release r3 r4 r5 r5.1)
+        string(MAKE_C_IDENTIFIER "${release}" id)
+        sim36_e2e_gate(e2e_release_matrix_${id} nightly 600 ${release}
+            ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/e2e-release-matrix.py)
+    endforeach()
+    # mlca_primary (ENABLE, XID, SNRM/UA, BIND, session group) on the r5.1
+    # fixture's volume; needs a QA concentrator, else skipped.  The
+    # concentrator's port is loopback inside the gate's namespace.
+    sim36_e2e_gate(e2e_mlca_link_r51 nightly 1800 r5.1 sh ${CMAKE_SOURCE_DIR}/test/e2e-mlca-link-r51.sh)
+endif()
+
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the
 # dependency closure at build time.

@@ -88,6 +88,10 @@ public:
     // Runs the steps, the success check and the shutdown.  The machine must
     // already be IPLing from the definition's IPL volume.
     InstallFailure run();
+    // `autoinstall check`: on an installed system whose console shows the
+    // IPL sign-on, answer it (the definition's signOn steps), then run the
+    // success check, the licensed-program checks and the shutdown.
+    InstallFailure runChecks();
     // The licensed programs whose installed messages W1 showed.
     std::vector<std::string> installedPrograms() const;
     // Report every key, typed field and volume answer as a progress line.
@@ -126,6 +130,8 @@ private:
     struct Abort {
         std::string reason, hint;
     };
+    InstallFailure runSteps(const std::vector<Step>& first, const char* firstLabel, bool programChecks,
+                            bool verifyInstalled);
     void runStep(const Step& s);
     void waitFor(const Step& s);
     // One poll while waiting: false when nothing was done.  Throws Abort.

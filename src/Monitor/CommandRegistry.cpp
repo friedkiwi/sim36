@@ -50,7 +50,7 @@ const std::vector<Command>& table()
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
         {"snapshot", L::Any, "session", "snapshot save|load <file>", "save or restore a native checkpoint", {}},
-        {"autoinstall", L::Any, "session", "autoinstall list|media <release>|<release> [--yes] [--force] ...",
+        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
@@ -293,9 +293,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"station"});
     } else if (verb == "autoinstall") {
         if (pos == 1) {
-            words({"list", "media"});
+            words({"list", "media", "check"});
             for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
-        } else if (at(1, "media")) {
+        } else if (at(1, "media") || at(1, "check")) {
             if (pos == 2)
                 for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
         } else if (!at(1, "list")) {

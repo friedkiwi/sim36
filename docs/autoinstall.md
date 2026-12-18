@@ -336,6 +336,7 @@ option to skip certificate verification.
 autoinstall list
 autoinstall media <release>
 autoinstall programs <release>
+autoinstall check <release> [--verbose]
 autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]
 set autoinstall cache <dir>|default
 ```
@@ -347,7 +348,16 @@ set autoinstall cache <dir>|default
 | `--offline` | Never download; the cache must already hold the files. |
 | `--download-only` | Download and verify the media, and stop. |
 | `--verbose` | Report every key, typed field and inserted volume. |
-| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5.1`, BASIC prints 6*7 and loads APING, and DisplayWrite/36 shows Work with documents and opens the editor on a new document SIM36CHK, which it ends without saving. On `r1` to `r4` the checks follow what each release installs: SEU, RPGC and SDA on all four; on `r3` also a COBOL member compiled with COBOLC and run, Query/36, IDDU (`IDDUDFN`) and DisplayWrite/36 (`TEXTDOC`); on `r4` also IDDU. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
+| `--check` | Before the shutdown, use the main licensed programs: SEU enters an RPG II member HELLO in a new library SIM36CHK, RPGC compiles it and OCL runs it, then Query/36 and IDDU start. On `r5` and `r5.1`, SEU also enters a COBOL member HELLOC that COBOLC compiles and OCL runs (SIM36CHK then gets 40 blocks), and DisplayWrite/36 shows Work with documents and opens the editor on a new document SIM36CHK, which it ends without saving; on `r5.1` BASIC also prints 6*7 and loads APING. On `r1` to `r4` the checks follow what each release installs: SEU, RPGC and SDA on all four; on `r3` also a COBOL member compiled with COBOLC and run, Query/36, IDDU (`IDDUDFN`) and DisplayWrite/36 (`TEXTDOC`); on `r4` also IDDU. Any SSP message on the way fails the run. The library stays on the disk. CI uses this. |
+
+`autoinstall check <release>` runs the same licensed-program checks on a
+system that release already installed, without installing anything: disk0
+(attached in any mode; `overlay` keeps the check's library off the image)
+is IPLed attended, the console answers the IPL sign-on as the installation's
+last sign-on did, and the success check, the `--check` steps and the STOP
+SYSTEM shutdown follow. It fails the same way the installation would, with
+the step and W1's screen. The `e2e_lpp_smoke` gate runs it on the gate
+volumes.
 
 ## Adding a release
 

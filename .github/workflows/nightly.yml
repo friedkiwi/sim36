@@ -1,0 +1,123 @@
+name: nightly
+
+# The end-to-end gates pull requests do not run: the release matrix on r3,
+# r4, r5 and r5.1, the 5.1 gates (BASIC, the licensed programs, the MLCA
+# link) and the e2e-main ones, plus every autoinstall gate on every release
+# it lists.  The autoinstall_volume_<release> fixtures build the four
+# volumes from the bitsavers media (docs/autoinstall.md), as ci.yml builds r5.
+#
+# Media policy, as in ci.yml: the media come only from bitsavers, through
+# `autoinstall --download-only`, into a cache of the downloads alone.  No
+# disk, diskette, volume or media file is ever uploaded, as an artifact or
+# anywhere else; they are deleted at the end of the job.  The licensed SSP
+# 7.5 volume is never fetched here.
+
+on:
+  schedule:
+    # Daily, 03:41 UTC.  The media cache is shared with nothing else and
+    # refetched only when a release's pins change.
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Read only: the ci workflow saves the cache this restores.
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,read"
+
+jobs:
+  e2e:
+    runs-on: ubuntu-22.04
+    # Build ~10 min, the four volumes ~12 min (r5.1 is the longest, in
+    # parallel with the others), the gates ~25 min.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install g++ 10 and ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-10 ninja-build
+      - name: Restore the vcpkg binary cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-gcc10-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-gcc10-x64-linux-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Configure
+        # The four fixtures, their volumes outside the workspace.
+        run: >
+          cmake --preset linux
+          -DSIM36_GATE_VOLUME_RELEASES="r5;r5.1;r4;r3"
+          -DSIM36_AUTOINSTALL_VOLUMES="$RUNNER_TEMP/autoinstall-volumes"
+        env:
+          CXX: g++-10
+          CC: gcc-10
+      - name: Build
+        run: cmake --build --preset linux
+      - name: Plan the volume-gate media
+        id: gate-media
+        run: |
+          echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
+          releases=$(sed -n 's/^SIM36_GATE_VOLUME_RELEASES:STRING=//p' build/linux/CMakeCache.txt | tr ';' ' ')
+          : > "$RUNNER_TEMP/gate-pins.txt"
+          for id in $releases; do
+            printf 'autoinstall media %s\nquit\n' "$id" | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" |
+              sed 's/^sim36> //' | awk '$2 ~ /^[0-9a-f]{64}$/ { print $1, $2 }' >> "$RUNNER_TEMP/gate-pins.txt"
+          done
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
+          echo "key=gate-media-$(sort -u "$RUNNER_TEMP/gate-pins.txt" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore the volume-gate media
+        id: gate-media-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.gate-media.outputs.key }}
+      - name: Download the volume-gate media from bitsavers (serially)
+        if: steps.gate-media-cache.outputs.cache-hit != 'true'
+        run: |
+          for id in ${{ steps.gate-media.outputs.releases }}; do
+            printf 'set autoinstall cache %s\nautoinstall %s --download-only\nquit\n' "$RUNNER_TEMP/autoinstall-cache" "$id" > "$RUNNER_TEMP/dl.sim"
+            ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" -s "$RUNNER_TEMP/dl.sim" | tee "$RUNNER_TEMP/dl.txt"
+            grep -q 'the media are in the cache' "$RUNNER_TEMP/dl.txt"
+          done
+      - name: Save the volume-gate media
+        if: steps.gate-media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/autoinstall-cache/downloads
+          key: ${{ steps.gate-media.outputs.key }}
+      - name: Select the volume-gate media
+        run: echo "SIM36_AUTOINSTALL_MEDIA=$RUNNER_TEMP/autoinstall-cache/downloads" >> "$GITHUB_ENV"
+      # The QA concentrator for e2e_mlca_link_r51: snusnu's public test
+      # concentrator, built with the runner's Go.  A local process on
+      # loopback with the published QA fixture token; no production
+      # concentrator and no real token.  Without Go the gate skips.
+      - name: Build the snusnu QA concentrator
+        run: |
+          if command -v go >/dev/null 2>&1; then
+            git clone --depth 1 https://github.com/friedkiwi/snusnu.git "$RUNNER_TEMP/snusnu"
+            (cd "$RUNNER_TEMP/snusnu/concentrator" && go build -o "$RUNNER_TEMP/snusnu-concentrator-qa" ./cmd/snusnu-concentrator-qa)
+            echo "SNUSNU_QA_CONCENTRATOR=$RUNNER_TEMP/snusnu-concentrator-qa" >> "$GITHUB_ENV"
+          else
+            echo "no Go on the runner: e2e_mlca_link_r51 skips"
+          fi
+      - name: Test
+        # The fixtures first (FIXTURES_SETUP), then every autoinstall gate on
+        # the releases it lists and every e2e gate.  Pull requests run the
+        # e2e-pr tier, pushes to main the e2e-main one too (ci.yml).
+        run: ctest --preset linux -L 'autoinstall|e2e' -E '^autoinstall_offline$' --timeout 300
+      - name: Remove the media and the volumes
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/autoinstall-volumes" "$RUNNER_TEMP/snusnu"

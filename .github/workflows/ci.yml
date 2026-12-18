@@ -152,12 +152,19 @@ jobs:
         # The autoinstall_volume_<release> fixture (TIMEOUT 2400) builds the
         # volume first; autoinstall_offline is left out: it installs SSP 5.1,
         # whose media this job does not fetch (the autoinstall workflow
-        # covers every release's installation).
+        # covers every release's installation).  The end-to-end gates run by
+        # tier (CMakeLists.txt): e2e-pr always, e2e-main on pushes, e2e-nightly
+        # only in the nightly workflow.
         run: |
-          if [ -n "${SIM36_VOLUME:-}" ]; then
-            ctest --test-dir build/linux --parallel 4 --timeout 120 -E '^autoinstall_offline$'
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            skip='e2e-main|e2e-nightly'
           else
-            ctest --preset linux --timeout 120 -E '^autoinstall_offline$'
+            skip='e2e-nightly'
+          fi
+          if [ -n "${SIM36_VOLUME:-}" ]; then
+            ctest --test-dir build/linux --parallel 4 --timeout 120 -E '^autoinstall_offline$' -LE "$skip"
+          else
+            ctest --preset linux --timeout 120 -E '^autoinstall_offline$' -LE "$skip"
           fi
       - name: Remove the volume-gate media and volumes
         if: always()
