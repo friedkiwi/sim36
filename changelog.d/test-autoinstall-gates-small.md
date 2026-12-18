@@ -1,8 +1,8 @@
 ### Testing
 - Nine more volume gates run on the volumes autoinstall builds, so they no
-  longer need the licensed SSP 7.5 volume: csp_query_transient, ipl_source,
+  longer need the licensed SSP 7.5 volume: csp_query_transient,
   storage_svcs, udt_walk and volume_inspection (r5, r5.1, r4, r3),
-  atr_ownership (r5, r4, r3), cnfigssp_print_regression and
+  atr_ownership and ipl_source (r5, r4, r3), cnfigssp_print_regression and
   cnfigssp_tn5250_printer_regression (r5, r4, r3, r5.1) and
   catalog_regression (r5).  They take the values that differ between
   releases from the volume at run time (a #RPGLIB member, the #LIBRARY

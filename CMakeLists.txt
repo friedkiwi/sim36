@@ -574,8 +574,9 @@ sim36_autoinstall_gates(RELEASES r5 GATES startrek_acceptance)
 # itself (a #RPGLIB member, the #LIBRARY extent, sector 26, the UDT walk's
 # own record count) instead of SSP 7.5's values.  The UDT records only an
 # Advanced/36's own table has are unit tests (tests/Advanced36OnlyTests.cpp).
-# ipl_source and atr_ownership need SSP 5.1's IPL to run as far as r3..r5's on the
-# advanced36 machine, which it does not, so they leave r5.1 out.
+# atr_ownership and ipl_source follow the IPL into phase 1 and 2 on the
+# advanced36 machine, where SSP 5.1 ends at once (MIC 0239: it does not run
+# on an Advanced/36), so they leave r5.1 out.
 sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES
     csp_query_transient storage_svcs udt_walk volume_inspection)
 sim36_autoinstall_gates(RELEASES r5 r4 r3 GATES atr_ownership ipl_source)
