@@ -7,15 +7,24 @@ name: SonarQube
 # sonar-project.properties.  Automatic analysis must stay off for the
 # project, or this scan fails.
 #
-# On pushes to main the volume tests run too, on the private AS/36 volume,
-# guarded as in the ci workflow: fetched only for main, unpacked outside the
-# workspace, its checkout deleted at once, the image removed at the end, and
-# no test output in this public log.  Nothing derived from the image may
-# leave the runner; the scan sends sources and line counts only.
-# startrek_acceptance (about 25 minutes under gcov) is left out.
+# Two jobs feed one scan:
 #
-# The volume gates labelled `autoinstall` run on every run, on a volume
-# built by autoinstall from the bitsavers media (see the ci workflow).
+# - analyze builds, runs the tests on volumes autoinstall builds from the
+#   bitsavers media (the gates labelled `autoinstall`, every run), collects
+#   coverage and scans.  It never sees the licensed volume.
+# - licensed (pushes to main of this repository only) runs the few gates
+#   that still need the private AS/36 volume (ctest -L volume -LE
+#   autoinstall: comm_line, and comm_enable and snusnu_s36_pair, which skip
+#   here without SIM36_COMMS_VOLUME), guarded as in the ci workflow: fetched
+#   only for main, unpacked outside the workspace, its checkout deleted at
+#   once, the image removed at the end, and no test output in this public
+#   log.  It hands analyze its gcov line counts for src/ as a gcovr JSON
+#   file, which gcovr merges with analyze's own before the scan; no disk,
+#   diskette, media or test output is uploaded.  Nothing derived from the
+#   image leaves the runner but those line counts, which the scan sends to
+#   SonarQube anyway.
+#
+# startrek_acceptance (about 25 minutes under gcov) is left out.
 
 on:
   push:
@@ -40,8 +49,92 @@ env:
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,read"
 
 jobs:
+  # The gates that need the licensed SSP 7.5 volume, on pushes to main only:
+  # never on pull requests, a workflow_dispatch run or a fork (the secret is
+  # not there, and the repository check keeps the job from even starting).
+  licensed:
+    name: Licensed-volume gates
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'friedkiwi/sim36'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install g++ 10 and ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-10 ninja-build
+      - name: Restore the vcpkg binary cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-gcc10-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-gcc10-x64-linux-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake --preset linux-coverage
+        env:
+          CXX: g++-10
+          CC: gcc-10
+      - name: Build
+        run: cmake --build --preset linux-coverage --target sim36 sim36_snusnu_probe
+      - name: Checkout private AS/36 test media
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: friedkiwi/as36_media_repo
+          token: ${{ secrets.AS36_MEDIA_PAT }}
+          path: .ci-as36-media
+          persist-credentials: false
+          fetch-depth: 1
+      # The image goes to $RUNNER_TEMP, outside the workspace, and the
+      # checkout is deleted straight away.
+      - name: Expand AS/36 test volume
+        run: |
+          gzip -dc .ci-as36-media/as36_cicd.img.gz > "$RUNNER_TEMP/as36_cicd.img"
+          rm -rf .ci-as36-media
+          echo "SIM36_VOLUME=$RUNNER_TEMP/as36_cicd.img" >> "$GITHUB_ENV"
+      # The licensed volume is attached: only the pass/fail summary is
+      # printed (no --output-on-failure, not the preset, which turns it on),
+      # since a failing test's output could show guest screens or listings
+      # from the image.  Its details stay in LastTest.log on the runner;
+      # reproduce a failure locally.  -L volume -LE autoinstall is exactly
+      # the gates no autoinstall volume serves (CMakeLists.txt).
+      - name: Tests
+        run: |
+          ctest --test-dir build/linux-coverage --parallel 4 --timeout 900 -L volume -LE autoinstall
+        env:
+          SIM36_VOLUME_SOURCE: licensed
+      - name: Remove AS/36 test volume
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/as36_cicd.img" .ci-as36-media
+      # Line counts for src/ only, as JSON: no test output, no guest data.
+      # The suspicious-hits check is off, as in analyze.
+      - name: Collect coverage
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m pip install --user --only-binary :all: gcovr==8.9
+          python3 -m gcovr --gcov-executable gcov-10 --gcov-suspicious-hits-threshold 0 \
+            --root . --filter 'src/' \
+            --json "$RUNNER_TEMP/coverage-licensed.json" build/linux-coverage
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-licensed
+          path: ${{ runner.temp }}/coverage-licensed.json
+          if-no-files-found: ignore
+          retention-days: 1
+
   analyze:
     name: Build and analyze
+    # After the licensed job, whose coverage the scan merges; it runs when
+    # that job was skipped or failed too, never when the run was cancelled.
+    needs: licensed
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
@@ -109,23 +202,6 @@ jobs:
       - name: Select the volume-gate media
         run: |
           echo "SIM36_AUTOINSTALL_MEDIA=$RUNNER_TEMP/autoinstall-cache/downloads" >> "$GITHUB_ENV"
-      - name: Checkout private AS/36 test media
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          repository: friedkiwi/as36_media_repo
-          token: ${{ secrets.AS36_MEDIA_PAT }}
-          path: .ci-as36-media
-          persist-credentials: false
-          fetch-depth: 1
-      # The image goes to $RUNNER_TEMP, outside the workspace the scan reads,
-      # and the checkout is deleted straight away.
-      - name: Expand AS/36 test volume
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          gzip -dc .ci-as36-media/as36_cicd.img.gz > "$RUNNER_TEMP/as36_cicd.img"
-          rm -rf .ci-as36-media
-          echo "SIM36_VOLUME=$RUNNER_TEMP/as36_cicd.img" >> "$GITHUB_ENV"
       - name: Checkout pinned FUNLIB input
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -138,19 +214,20 @@ jobs:
       - name: Select pinned FUNLIB input
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: echo "FUNLIB_DIR=$GITHUB_WORKSPACE/.ci-funlib" >> "$GITHUB_ENV"
-      # A failing test fails the job, but the analysis below still runs.
-      # With the private volume attached, only the pass/fail summary is
-      # printed: a failing test's output could show guest screens or
-      # listings from the image.  Its details stay in LastTest.log on the
-      # runner; reproduce a failure locally.
+      # A failing test fails the job, but the analysis below still runs.  No
+      # licensed volume here: the gates run on autoinstall volumes, so a
+      # failing test's output may be printed.  Pushes to main also run the
+      # e2e-main tier and the FUNLIB gates.
       - name: Tests
         run: |
-          if [ -n "${SIM36_VOLUME:-}" ]; then
-            ctest --test-dir build/linux-coverage --parallel 4 --timeout 900 \
+          if [ "${{ github.event_name }}" = push ]; then
+            ctest --preset linux-coverage --timeout 900 \
               -E '^(startrek_acceptance|autoinstall_offline)$' -LE e2e-nightly
           else
             ctest --preset linux-coverage -L 'unit|gate|autoinstall' -LE e2e-nightly --timeout 600
           fi
+        env:
+          SIM36_VOLUME_SOURCE: autoinstall
       - name: Remove the volume-gate media and volumes
         if: always()
         run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/autoinstall-volumes"
@@ -159,18 +236,28 @@ jobs:
         run: |
           find .ci-funlib -depth -type f -delete 2>/dev/null || true
           find .ci-funlib -depth -type d -empty -delete 2>/dev/null || true
-      - name: Remove AS/36 test volume
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: rm -rf "$RUNNER_TEMP/as36_cicd.img" .ci-as36-media
-      # The emulator's inner loops run billions of times: those hit counts
-      # are real, so gcovr's suspicious-hits check is off.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        if: ${{ !cancelled() && needs.licensed.result != 'skipped' }}
+        continue-on-error: true
+        with:
+          name: coverage-licensed
+          path: ${{ runner.temp }}/coverage-licensed
+      # The licensed job's line counts, when there are any, are merged with
+      # this job's own (gcovr --add-tracefile).  The emulator's inner loops
+      # run billions of times: those hit counts are real, so gcovr's
+      # suspicious-hits check is off.
       - name: Collect coverage
         if: ${{ !cancelled() }}
         run: |
           python3 -m pip install --user --only-binary :all: gcovr==8.9
           python3 -m gcovr --gcov-executable gcov-10 --gcov-suspicious-hits-threshold 0 \
             --root . --filter 'src/' \
-            --sonarqube coverage.xml build/linux-coverage
+            --json "$RUNNER_TEMP/coverage-analyze.json" build/linux-coverage
+          set -- --add-tracefile "$RUNNER_TEMP/coverage-analyze.json"
+          if [ -f "$RUNNER_TEMP/coverage-licensed/coverage-licensed.json" ]; then
+            set -- "$@" --add-tracefile "$RUNNER_TEMP/coverage-licensed/coverage-licensed.json"
+          fi
+          python3 -m gcovr --root . --sonarqube coverage.xml "$@"
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079  # v9.0.0
         if: ${{ !cancelled() }}
         env:
