@@ -46,6 +46,7 @@ ConsoleDisplay::RetainedState ConsoleDisplay::captureState() const
     state.textHomeRow = textHomeRow_;
     state.textHomeCol = textHomeCol_;
     state.textLines = textLines_;
+    state.wideScreen = wideScreen_;
     return state;
 }
 
@@ -68,6 +69,7 @@ void ConsoleDisplay::restoreState(const RetainedState& state)
     textHomeCol_ = state.textHomeCol;
     textLines_ = state.textLines;
     textLines_.resize(static_cast<std::size_t>(kRows));
+    wideScreen_ = state.wideScreen;
 }
 
 std::string ConsoleDisplay::renderText() const
@@ -914,6 +916,34 @@ std::vector<uint8_t> ConsoleDisplay::expandModifiedInput(const std::vector<uint8
     for (const ConsoleField& f : inputFields()) {
         std::vector<uint8_t> c = screenContent(f);
         result.insert(result.end(), c.begin(), c.end());
+    }
+    return result;
+}
+
+std::vector<uint8_t> ConsoleDisplay::modifiedFieldsResponse(const std::vector<uint8_t>& response)
+{
+    if (response.size() <= 3) return response;
+    if (response[3] == ds5250::kSetBufferAddress) {
+        // Already SBA + data per modified field: keep the image current, as
+        // a Read Input Fields would, and hand the record on unchanged.
+        (void)expandModifiedInput(response);
+        return response;
+    }
+    std::vector<uint8_t> result = {response[0], response[1], response[2]};
+    std::size_t at = 3;
+    for (const ConsoleField& f : inputFields()) {
+        if (at >= response.size()) break;
+        const std::size_t take = std::min(static_cast<std::size_t>(std::max(0, f.length)), response.size() - at);
+        std::vector<uint8_t> sent(response.begin() + static_cast<std::ptrdiff_t>(at),
+                                  response.begin() + static_cast<std::ptrdiff_t>(at + take));
+        at += take;
+        std::vector<uint8_t> shown = screenContent(f);
+        shown.resize(take);
+        if (!f.mdt && sent == shown) continue;
+        result.push_back(ds5250::kSetBufferAddress);
+        result.push_back(static_cast<uint8_t>(f.row));
+        result.push_back(static_cast<uint8_t>(f.col));
+        result.insert(result.end(), sent.begin(), sent.end());
     }
     return result;
 }

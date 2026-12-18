@@ -293,6 +293,19 @@ public:
 
     static std::string commandName(int cmd);
 
+    // Work station command 22, Read modified fields: what
+    // NuDsp5250::readInputFields (V4R4 c1870568..c1870680) makes of the
+    // display's record (cursor row, cursor column, AID, then SBA row column
+    // + data per modified field) for an action of `requested` bytes on a
+    // screen `columns` wide.  The result is min(record length, requested)
+    // bytes, or three when that is not more than three: the cursor as a
+    // screen offset, (row - 1) * columns + (column - 1); the field bytes
+    // with every SBA order's address turned into that offset minus one; and
+    // a closing 04.  The AID is dropped (it was reported through the unit
+    // block's status).  An empty result when the record is shorter than
+    // two bytes.
+    static std::vector<uint8_t> readModifiedFieldsResult(const std::vector<uint8_t>& record, int requested, int columns);
+
 private:
     struct PendingInputRead {
         WorkStationSlot* slot = nullptr;

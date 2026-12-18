@@ -605,11 +605,53 @@ void DeviceSet::writeDeviceNotAttached(int iob)
     IoBlock::complete(m_, iob, 1);
 }
 
+// NuDsp5250::readInputFields, the command 22 arm (V4R4 c1870568..c1870680).
+// Two PowerPC-AS select instructions (primary opcode 30, extended opcode
+// 15) are all that is not in the standard ISA, and both are pinned by their
+// use: 0x7B5DEA1E after `cmpd rawLength, requested` gives the smaller of the
+// two (the command 42 arm's identical 0x78FDEA1E bounds a memcpy into the
+// guest's buffer), and 0x79004B1E / 0x7800531E after `cmpdi +0x110, 0` give
+// 80 when NuDsp5250+0x110 is zero and 132 otherwise.  +0x110 is set from the
+// guest's output: 04 40 -> 0, 04 20 -> 1 (internalPut c27f3d90..c27f3ddc).
+// The conversions are done in the device's buffer and the stores are
+// halfwords, so an address wraps at 16 bits; the SBA scan covers only the
+// bytes that are copied.
+std::vector<uint8_t> DeviceSet::readModifiedFieldsResult(const std::vector<uint8_t>& record, int requested, int columns)
+{
+    if (record.size() < 2) return {};
+    std::vector<uint8_t> raw = record;
+    auto offsetOf = [columns](int row, int column) {
+        return static_cast<uint16_t>((row - 1) * columns + (column - 1));
+    };
+    const int n = std::min(static_cast<int>(raw.size()), requested);
+    const uint16_t cursor = offsetOf(raw[0], raw[1]);
+    std::vector<uint8_t> out = {static_cast<uint8_t>(cursor >> 8), static_cast<uint8_t>(cursor)};
+    if (n <= 3) {
+        out.push_back(0x04);
+        return out;
+    }
+    const int copy = n - 3;
+    for (int i = 0; i < copy;) {
+        const std::size_t at = static_cast<std::size_t>(3 + i);
+        if (raw[at] == 0x11 && at + 2 < raw.size()) {
+            const uint16_t address = static_cast<uint16_t>(offsetOf(raw[at + 1], raw[at + 2]) - 1);
+            raw[at + 1] = static_cast<uint8_t>(address >> 8);
+            raw[at + 2] = static_cast<uint8_t>(address);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    out.insert(out.end(), raw.begin() + 3, raw.begin() + 3 + copy);
+    out.push_back(0x04);
+    return out;
+}
+
 // Complete one retained Read Input Fields whose real response has arrived.
 // Commands 42 and ordinary 32 copy fields after the three-byte cursor/AID
 // prefix; the special 0x18xx form of command 32 emits its six-EE/length
-// prefix; command 22 remains retained because its cursor/SBA relocation
-// contains two undecoded operations.
+// prefix; command 22 returns the cursor and the modified fields with their
+// addresses as screen offsets (readModifiedFieldsResult).
 bool DeviceSet::tryCompletePendingInput(int& completedIob)
 {
     completedIob = 0;
@@ -672,13 +714,6 @@ bool DeviceSet::tryCompletePendingInput(int& completedIob)
         const InputResponseStatus* status = inputResponseStatus_.find(p.second->slot->unitAddress());
         if (status == nullptr || status->unitBlock != p.second->unitBlock) continue;
         if (!p.second->slot->backend()->inputReadable()) continue;
-        int cmd = p.second->command;
-        if (cmd != 0x32 && cmd != 0x42) {
-            trace_.ws("  pending Read Input Fields IOB {:06X} command {:02X}: response retained; command 22 cursor/SBA "
-                      "relocation is not fully decoded",
-                      p.first, cmd);
-            continue;
-        }
         selected = p.first;
         pending = p.second;
         break;
@@ -704,7 +739,13 @@ bool DeviceSet::tryCompletePendingInput(int& completedIob)
 
     int available = static_cast<int>(raw.size()) - 3;
     int copied;
-    if (cmdByte == 0x32 && (requested & 0xFF00) == 0x1800) {
+    const bool wide = pending->slot->backend()->wideScreen();
+    if (cmdByte == 0x22) {
+        std::vector<uint8_t> result = readModifiedFieldsResult(raw, requested, wide ? 132 : 80);
+        const int length = std::min(static_cast<int>(result.size()), static_cast<int>(destination.size()));
+        writeCaptured(destination, 0, result.data(), 0, length);
+        copied = length;
+    } else if (cmdByte == 0x32 && (requested & 0xFF00) == 0x1800) {
         copied = std::min(available, std::max(0, requested - 8));
         for (int n = 0; n < 6 && n < requested; n++) m_.writeByte(destination[static_cast<std::size_t>(n)], 0xEE);
         if (requested >= 8) {
@@ -755,6 +796,13 @@ bool DeviceSet::tryCompletePendingInput(int& completedIob)
         m_.writeByte(readUnitBlock + kOffStatus + 2, raw[0]);
         m_.writeByte(readUnitBlock + kOffStatus + 3, raw[1]);
         for (int n = 4; n < 12; n++) m_.writeByte(readUnitBlock + kOffStatus + n, 0);
+        // readInputFields stores 8 at action+0xB4 when the display is in
+        // 27x132 mode and 0 otherwise (c18704bc..c18704d4), for every read
+        // command.  That it lands at TU+1D follows the action+A8+n ->
+        // WSCF+n -> TU+11+n map the AID (+AB -> TU+14) and cursor
+        // (+AC..AD -> TU+15..16) take; this byte's own copy is not decoded.
+        constexpr int kOffScreenSize = 0x1D;
+        m_.writeByte(readUnitBlock + kOffScreenSize, static_cast<uint8_t>(wide ? 0x08 : 0x00));
         m_.writeByte(readUnitBlock + kOffInputRead,
                      static_cast<uint8_t>(m_.readByte(readUnitBlock + kOffInputRead) & ~kInputFieldsAvailable));
         trace_.ws("  Read Input Fields status: TUB {:06X}+13={:02X}, +14 AID cleared, +8D preserved for #WDDG consumption, "
@@ -769,9 +817,15 @@ bool DeviceSet::tryCompletePendingInput(int& completedIob)
     IoBlock::complete(m_, selected, 0);
     pendingInputReads_.erase(selected);
     completedIob = selected;
-    trace_.ws("  Read Input Fields COMPLETE: IOB {:06X}, command {:02X}, copied {} real field byte(s) from response+3 to guest "
-              "{:06X}; AID was already reported through TUB status and no returned length was invented",
-              selected, cmdByte, copied, firstDestination);
+    if (cmdByte == 0x22)
+        trace_.ws("  Read Input Fields COMPLETE: IOB {:06X}, command 22, wrote {} byte(s) to guest {:06X}: cursor and SBA "
+                  "addresses as {}-column screen offsets, the modified fields, closing 04; AID was already reported "
+                  "through TUB status",
+                  selected, copied, firstDestination, wide ? 132 : 80);
+    else
+        trace_.ws("  Read Input Fields COMPLETE: IOB {:06X}, command {:02X}, copied {} real field byte(s) from response+3 to "
+                  "guest {:06X}; AID was already reported through TUB status and no returned length was invented",
+                  selected, cmdByte, copied, firstDestination);
     return true;
 }
 

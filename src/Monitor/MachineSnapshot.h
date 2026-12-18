@@ -53,7 +53,9 @@ public:
     //     #CARW runs for it after a detach.
     // 40: a display's text (WP) mode: the text format, home position and
     //     text line descriptions.
-    static constexpr int kVersion = 40;
+    // 41: a display's 27x132 mode, as the controller tracks it for work
+    //     station command 22's address conversion.
+    static constexpr int kVersion = 41;
 
     struct StationState {
         std::string id;

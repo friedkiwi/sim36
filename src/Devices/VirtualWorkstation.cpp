@@ -129,6 +129,16 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
         trace_.ws("station {}: DP-mode WRITE TO DISPLAY selected ordinary read mode 0x20", id());
     }
 
+    // NuDsp5250::internalPut (V4R4 c27f3d90..c27f3ddc) keeps the display's
+    // screen size from the guest's own buffer: one that begins 04 40 (Clear
+    // Unit) sets NuDsp5250+0x110 to 0, one that begins 04 20 (Clear Unit
+    // Alternate) sets it to 1.  Nothing else is looked at.  Command 22 and
+    // the read status use it (DeviceSet::tryCompletePendingInput).
+    if (length > 1 && dataStream[offset] == 0x04) {
+        if (dataStream[offset + 1] == 0x40) deviceDisplay_.setWideScreen(false);
+        else if (dataStream[offset + 1] == 0x20) deviceDisplay_.setWideScreen(true);
+    }
+
     std::vector<uint8_t> wrapped;
     const uint8_t* wire = dataStream;
     int wireOffset = offset, wireLength = length;
@@ -330,7 +340,19 @@ bool VirtualWorkstation::tryTakeInputFields(uint8_t command, std::vector<uint8_t
     if (!hasRetainedInput_ && backend_->inputStatusPending()) return false;
     if (!tryTakeInput(stream)) return false;
     retainedReadMode_ = 0;
-    if (command == 0x42 && responseMode != 0x21) {
+    if (command == 0x22 && responseMode != 0x21) {
+        // Command 22, Read modified fields: NuDsp5250::readInputFields
+        // (c1870440) has the display answer a 5250 Read Modified Immediate
+        // Alternate (04 83, through readImmed c27f3610), so the record is
+        // cursor, AID and SBA + data per modified field.  The keyboard has
+        // been locked since the AID this record carries, so its fields are
+        // what that read returns.  The cursor/SBA conversion is the
+        // controller's, in DeviceSet.
+        int wireLength = static_cast<int>(stream.size());
+        stream = deviceDisplay_.modifiedFieldsResponse(stream);
+        trace_.ws("station {}: command 22 device record {} wire byte(s) -> {} cursor/AID + SBA/modified-field byte(s)",
+                  id(), wireLength, stream.size());
+    } else if (command == 0x42 && responseMode != 0x21) {
         int wireLength = static_cast<int>(stream.size());
         stream = deviceDisplay_.expandModifiedInput(stream);
         trace_.ws("station {}: command 42 device transform {} wire byte(s) -> {} cursor/AID + contiguous input-field byte(s)",

@@ -37,6 +37,8 @@ bool VirtualWorkstationBackend::inviteResponsePending() const { return ws_.invit
 bool VirtualWorkstationBackend::retainedInputHasFields() const { return ws_.retainedInputHasFields(); }
 bool VirtualWorkstationBackend::pendingInputHasFields() const { return ws_.pendingInputHasFields(); }
 bool VirtualWorkstationBackend::tryTakeInput(std::vector<uint8_t>& stream) { return ws_.tryTakeInput(stream); }
+bool VirtualWorkstationBackend::wideScreen() const { return ws_.deviceDisplay().wideScreen(); }
+
 bool VirtualWorkstationBackend::tryTakeInputFields(uint8_t command, std::vector<uint8_t>& stream)
 {
     return ws_.tryTakeInputFields(command, stream);

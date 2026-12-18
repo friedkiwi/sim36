@@ -647,3 +647,55 @@ TEST_CASE("console display: an input field with a nondisplay attribute reports i
     CHECK(f->nonDisplay());
     CHECK(display.nonDisplayAt(8, 56));
 }
+
+// Work station command 22 reads the modified fields in the Read MDT Fields
+// shape.  The monitor console sends every input field positionally; only
+// the fields that differ from the screen image (or carry an MDT) come back,
+// each behind an SBA naming its first data position.
+TEST_CASE("console display: a positional record becomes SBA + data per modified field")
+{
+    host::ConsoleDisplay display(0, false);
+    const std::vector<uint8_t> format = {
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x00,
+        0x11, 0x06, 0x34, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x0A,   // 6,53 length 10
+        0x11, 0x07, 0x34, 0x1D, 0x40, 0x00, 0x27, 0x00, 0x0A,   // 7,53 length 10, nondisplay
+    };
+    display.apply(format.data(), 0, static_cast<int>(format.size()));
+
+    std::vector<uint8_t> user = storage::Ebcdic::fromAscii("QSECOFR   ");
+    std::vector<uint8_t> blanks(10, 0x40);
+    std::vector<uint8_t> record = {0x07, 0x35, 0xF1};
+    record.insert(record.end(), user.begin(), user.end());
+    record.insert(record.end(), blanks.begin(), blanks.end());
+
+    std::vector<uint8_t> expected = {0x07, 0x35, 0xF1, 0x11, 0x06, 0x35};
+    expected.insert(expected.end(), user.begin(), user.end());
+    CHECK(display.modifiedFieldsResponse(record) == expected);
+
+    // Both typed: both come back, in format-table order.
+    std::vector<uint8_t> password = storage::Ebcdic::fromAscii("PASSWORD  ");
+    record.resize(3 + 10);
+    record.insert(record.end(), password.begin(), password.end());
+    expected.push_back(0x11);
+    expected.push_back(0x07);
+    expected.push_back(0x35);
+    expected.insert(expected.end(), password.begin(), password.end());
+    CHECK(display.modifiedFieldsResponse(record) == expected);
+
+    // Nothing typed: cursor and AID only.
+    CHECK(display.modifiedFieldsResponse({0x07, 0x35, 0xF1}) == std::vector<uint8_t>{0x07, 0x35, 0xF1});
+    std::vector<uint8_t> unchanged = {0x06, 0x35, 0xF1};
+    unchanged.insert(unchanged.end(), 20, 0x40);
+    CHECK(display.modifiedFieldsResponse(unchanged) == std::vector<uint8_t>{0x06, 0x35, 0xF1});
+}
+
+TEST_CASE("console display: a Read MDT reply is already the command 22 shape")
+{
+    host::ConsoleDisplay display(0, false);
+    const std::vector<uint8_t> format = {
+        0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x06, 0x34, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x0A,
+    };
+    display.apply(format.data(), 0, static_cast<int>(format.size()));
+    const std::vector<uint8_t> reply = {0x06, 0x37, 0xF1, 0x11, 0x06, 0x35, 0xC1, 0xC2};
+    CHECK(display.modifiedFieldsResponse(reply) == reply);
+}
