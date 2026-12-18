@@ -36,6 +36,7 @@ import time
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim36env  # noqa: E402
+import s36signon  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("tn5250drive", "test/tn5250drive.py")
 tn = importlib.util.module_from_spec(spec)
@@ -68,18 +69,14 @@ atexit.register(_reap)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
 
-def emulator():
-    proc = subprocess.Popen([sim36env.exe()],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, bufsize=1)
-    _spawned.append(proc)
-    lines = []
+_emulators = {}
 
-    def reader():
-        for line in iter(proc.stdout.readline, ""):
-            lines.append(line)
-    threading.Thread(target=reader, daemon=True).start()
-    return proc, lines
+
+def emulator():
+    emu = s36signon.Emulator(argv=[sim36env.exe()])
+    _spawned.append(emu.proc)
+    _emulators[emu.proc] = emu
+    return emu.proc, emu.transcript
 
 
 def send(proc, command):
@@ -95,6 +92,16 @@ def wait_for(lines, needle, timeout):
             return True
         time.sleep(0.1)
     return False
+
+
+def answer_console(proc):
+    """The system console's IPL sign-on, where the volume asks for one.
+
+    A volume fresh from autoinstall stops every unattended IPL there until
+    the date and time are answered; the other displays wait on "IPL is in
+    progress".  SSP 7.5 asks nothing and this does nothing.
+    """
+    _emulators[proc].console_ipl_sign_on("OPER")
 
 
 def show(title, session):
@@ -301,40 +308,38 @@ out.append("phase 4 preconnected W1 received attended SIGN ON: %s" %
            ("yes" if preipl_console.screen.contains("IPL SIGN ON") else "no"))
 
 # Drive the optional Overrides branch through real TN5250 Read-MDT responses.
-# The changed date/time first requires SSP's confirmation; the following bare
-# Enter has no newly modified fields and must be expanded from retained device
-# state by command 42 before SSP can reach its IPL OVERRIDES MENU.
+# SSP 7.5 first asks to confirm the changed date/time (SYS-5519); the
+# following bare Enter has no newly modified fields and must be expanded from
+# retained device state by command 42 before SSP can reach its IPL OVERRIDES
+# MENU.  R5 accepts the date and goes to the menu at once.
+preipl_console.settle(quiet=0.75, timeout=10)
 preipl_console.type_into("User ID", "YVANJ")
 preipl_console.type_into("Date", "090896")
 preipl_console.type_into("Time", "120000")
 preipl_console.type_into("Overrides?", "Y")
 preipl_console.press("Enter")
-preipl_console.wait_for_text("SYS-5519", timeout=30)
-out.append("phase 4 Overrides Y reached date/time confirmation: yes")
-preipl_console.press("Enter")
-preipl_console.wait_for_text("IPL OVERRIDES MENU", timeout=30)
-out.append("phase 4 bare confirmation Enter reached IPL OVERRIDES MENU: %s" %
-           ("yes" if preipl_console.screen.contains("IPL OVERRIDES MENU") else "no"))
-preipl_console.settle(quiet=0.75, timeout=10)
-preipl_console.type_into("Option", "2")
-preipl_console.press("Enter")
-preipl_console.wait_for_text("PROGRAMS TO BE RUN DURING IPL", timeout=30)
+deadline = time.monotonic() + 30
+while time.monotonic() < deadline and not (preipl_console.screen.contains("SYS-5519") or
+                                           preipl_console.screen.contains(s36signon.OVERRIDES_MENU)):
+    time.sleep(0.05)
+confirmation = preipl_console.screen.contains("SYS-5519")
+out.append("phase 4 changed date/time confirmation: %s" % ("asked" if confirmation else "not asked"))
+if confirmation:
+    preipl_console.press("Enter")
+    preipl_console.wait_for_text(s36signon.OVERRIDES_MENU, timeout=30)
+    out.append("phase 4 bare confirmation Enter reached IPL OVERRIDES MENU: %s" %
+               ("yes" if preipl_console.screen.contains(s36signon.OVERRIDES_MENU) else "no"))
+out.append("phase 4 Overrides Y reached IPL OVERRIDES MENU: %s" %
+           ("yes" if preipl_console.screen.contains(s36signon.OVERRIDES_MENU) else "no"))
+seen = s36signon.ipl_overrides(preipl_console)
 out.append("phase 4 option 2 displayed the IPL programs: %s" %
-           ("yes" if preipl_console.screen.contains(
-               "PROGRAMS TO BE RUN DURING IPL") else "no"))
+           ("yes" if s36signon.PROGRAMS_PANEL in seen else "no"))
 out.append("phase 4 programs panel left keyboard usable: %s" %
            ("yes" if not preipl_console.screen.error else "no"))
 # The programs panel is informational with the shipped defaults.  Enter
 # accepts it and returns to the overrides menu; option 1 then exits overrides
 # and lets the attended IPL continue.
-preipl_console.settle(quiet=0.75, timeout=10)
-preipl_console.press("Enter")
-preipl_console.wait_for_text("IPL OVERRIDES MENU", timeout=30)
-preipl_console.settle(quiet=0.75, timeout=10)
-preipl_console.type_into("Option", "1")
-preipl_console.press("Enter")
-preipl_console.wait_for_text("Main System/36 help menu", timeout=30)
-out.append("phase 4 option 1 completed attended IPL: yes")
+out.append("phase 4 option 1 completed attended IPL: %s" % ("yes" if seen[-1] == s36signon.MAIN_MENU else "no"))
 show("phase 4 completed attended IPL", preipl_console)
 preipl_console.press("Cmd3")
 preipl_console.wait_for_change(timeout=30)
@@ -427,6 +432,7 @@ if not wait_for(lines, "guest is idle after", 180):
     send(proc, "quit")
     print("".join(lines))
     raise SystemExit("phase 7: the machine never reached its idle park")
+answer_console(proc)
 unconfigured = tn.Session(MUX7, name="unconfigured", device_name="1.0").connect()
 told = True
 try:

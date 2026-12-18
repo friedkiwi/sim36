@@ -1,50 +1,35 @@
 #!/usr/bin/env python3
-"""Boot the shipped printer topology through SSP's file-rebuild completion."""
+"""Boot the shipped printer topology through SSP's file-rebuild completion.
+
+The machine is test/default-printer-machine.sim.in: the console at 0.0, a
+printer at 0.1, displays at 0.2..0.6.  W3 (0.2) binds while the unattended
+IPL, and SSP's file rebuild, are still running; it must reach SIGN ON without a
+processor check, and SLIC's printer-unit chain must then name the printer's
+unit block.  The volume's SSP configuration must have the printer at 0.1:
+the licensed SSP 7.5 volume, or the r5p fixture.  A volume fresh from
+autoinstall stops even an unattended IPL at the console's IPL SIGN ON; the
+monitor answers it (test/s36signon.py).
+"""
 
 import os
 import re
-import subprocess
 import sys
-import threading
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import sim36env  # noqa: E402
+from s36signon import Emulator  # noqa: E402
 from tn5250drive import Session  # noqa: E402
 
 
 def main():
     config = sim36env.default_config("default-printer-machine.sim.in",
                                      attach_mode=os.environ.get("S36_ATTACH_MODE", "overlay"))
-    emu = subprocess.Popen(
-        sim36env.command(config), cwd=ROOT, stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-    transcript = []
-    changed = threading.Condition()
-
-    def collect():
-        for line in iter(emu.stdout.readline, ""):
-            with changed:
-                transcript.append(line)
-                changed.notify_all()
-
-    threading.Thread(target=collect, daemon=True).start()
-
-    def command(line):
-        emu.stdin.write(line + "\n")
-        emu.stdin.flush()
-
-    def wait_monitor(text, timeout=90, after=0):
-        deadline = time.time() + timeout
-        with changed:
-            while text not in "".join(transcript[after:]):
-                left = deadline - time.time()
-                if left <= 0:
-                    raise TimeoutError("monitor did not report %r\n%s" %
-                                       (text, "".join(transcript[-160:])))
-                changed.wait(min(left, 0.25))
+    sim = Emulator(config)
+    transcript = sim.transcript
+    command = sim.command
+    wait_monitor = sim.wait_monitor
 
     w3 = None
     try:
@@ -77,6 +62,10 @@ def main():
         w3.wait_for_text("Connect to workstation", timeout=20)
         w3.type_into("Connect to workstation", "0.2")
         w3.press("Enter")
+        idle = sim.mark()
+        command("wait idle 180")
+        wait_monitor("wait: guest is idle after", timeout=200, after=idle)
+        sim.console_ipl_sign_on("OPER", after=mark)
         w3.wait_for_text("SIGN ON", timeout=int(os.environ.get("S36_PRINTER_IPL_TIMEOUT", "180")))
         if "CHECK [" in "".join(transcript[mark:]):
             raise AssertionError("SSP stopped on a processor check during printer rebuild")
@@ -91,9 +80,21 @@ def main():
         qh51 = re.search(r"000bcd\s+([0-9a-f]{2})\s+([0-9a-f]{2})\s+([0-9a-f]{2})", printer_report, re.I)
         if qh51 is None or qh51.groups() == ("00", "00", "00"):
             raise AssertionError("SSP reached SIGN ON without a printer on QH51\n" + printer_report)
+        # ... and the block it names is the printer's: "PU" (D7E4), unit 01.
+        block = int("".join(qh51.groups()), 16)
+        printer_mark = len(transcript)
+        command("dump %06X 16" % block)
+        wait_monitor("%06x" % block, timeout=10, after=printer_mark)
+        row = re.search(r"%06x\s+((?:[0-9a-f]{2}\s+){13})" % block, "".join(transcript[printer_mark:]), re.I)
+        if row is None:
+            raise AssertionError("could not read the QH51 block at %06X" % block)
+        head = row.group(1).split()
+        if head[0:2] != ["d7", "e4"] or head[12] != "01":
+            raise AssertionError("QH51 names %06X, which is not printer 0.1's PU block: %s" % (block, " ".join(head)))
         if os.environ.get("S36_PRINTER_IPL_TRACE_FULL"):
             print("".join(transcript))
-        print("PASS: shipped PB-printer topology completed SSP 7.5 file rebuild and W3 reached SIGN ON")
+        print("PASS: shipped PB-printer topology completed its IPL and W3 reached SIGN ON; "
+              "QH51 names printer 0.1's PU block %06X" % block)
         return 0
     except Exception:
         print("=== printer IPL monitor tail ===", file=sys.stderr)
@@ -105,13 +106,7 @@ def main():
     finally:
         if w3 is not None:
             w3.close()
-        if emu.poll() is None:
-            try:
-                command("quit")
-                emu.wait(timeout=10)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
-                emu.kill()
-                emu.wait()
+        sim.quit()
         try:
             os.unlink(config)
         except OSError:

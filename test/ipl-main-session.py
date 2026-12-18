@@ -8,15 +8,13 @@ SIGN ON, MAIN, and menu option 1.
 
 import os
 import re
-import subprocess
 import sys
-import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-import sim36env  # noqa: E402
+from s36signon import Emulator  # noqa: E402
 from tn5250drive import Session  # noqa: E402
 
 
@@ -27,24 +25,11 @@ def main():
     # SSP image that has no DisplayWrite product installed.
     dw_research = "--dw36-research" in sys.argv[1:]
     basic_research = "--basic-research" in sys.argv[1:]
-    emu = subprocess.Popen(
-        sim36env.command(),
-        cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, bufsize=1)
-    transcript = []
-    changed = threading.Condition()
-
-    def collect():
-        for line in iter(emu.stdout.readline, ""):
-            with changed:
-                transcript.append(line)
-                changed.notify_all()
-
-    threading.Thread(target=collect, daemon=True).start()
-
-    def command(line):
-        emu.stdin.write(line + "\n")
-        emu.stdin.flush()
+    sim = Emulator()
+    emu = sim.proc
+    transcript = sim.transcript
+    changed = sim.changed
+    command = sim.command
 
     def wait_monitor(text, timeout=90, after=0):
         deadline = time.time() + timeout
@@ -58,38 +43,28 @@ def main():
 
     w2 = None
     try:
-        command("set machine ipl-type attend")
         # S36_PORT_BASE moves every listener (multiplexer = base, stations
         # 0.1..0.6 = base+1..base+6) so several emulators can run on one host.
         port_base = int(os.environ.get("S36_PORT_BASE", "2300"))
-        if port_base != 2300:
-            command("set terminal multiplex listen 127.0.0.1:%d" % port_base)
-            for station in range(1, 7):
-                command("set station 0.%d listen 127.0.0.1:%d" % (station, port_base + station))
+        sim.listen(port_base)
         if os.environ.get("S36_IPL_TRACE_CLASSES"):
             # Research knob: trace from the IPL itself (e.g. "csp flow").
             command("trace " + os.environ["S36_IPL_TRACE_CLASSES"])
-        mark = len(transcript)
-        command("ipl")
-        command("wait idle 90")
-        wait_monitor("wait: guest is idle after", after=mark)
+        mark = sim.ipl(attended=True)
 
-        command("console put 6 56 YVANJ")
-        command("console put 16 56 %s" % os.environ.get("S36_IPL_DATE", "090896"))
-        command("console put 17 56 %s" % os.environ.get("S36_IPL_TIME", "120000"))
+        # The attended IPL's sign-on on the monitor's own console: user,
+        # date and time.  SSP 7.5 confirms the changed date with SYS-5519
+        # "Date or Time changed", a fresh volume does not; the helper answers
+        # what is asked and waits for MAIN on the console.
         if os.environ.get("S36_IPL_TRACE") == "1":
             command("trace ws")
+        if not sim.console_ipl_sign_on("YVANJ", date=os.environ.get("S36_IPL_DATE", "090896"),
+                                       time_of_day=os.environ.get("S36_IPL_TIME", "120000"), after=mark):
+            raise AssertionError("the attended IPL did not ask the console to sign on")
+        sim.idle(90)
+        # 08AB is the sign-on mode byte #MSNIP/#MSCPR keep; 55 once the IPL
+        # has finished and display stations may sign on.
         mark = len(transcript)
-        command("console send Enter")
-        wait_monitor("SYS-5519 Date or Time changed", after=mark)
-        mark = len(transcript)
-        command("wait idle 90")
-        wait_monitor("wait: guest is idle after", after=mark)
-
-        mark = len(transcript)
-        command("console send Enter")
-        command("wait idle 90")
-        wait_monitor("wait: guest is idle after", after=mark)
         command("dump 08AB 1")
         wait_monitor("0008ab  55", after=mark)
 
@@ -656,13 +631,7 @@ def main():
     finally:
         if w2 is not None:
             w2.close()
-        if emu.poll() is None:
-            command("stop")
-            command("quit")
-            try:
-                emu.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                emu.kill()
+        sim.quit()
         if emu.returncode not in (None, 0):
             print("=== monitor tail ===", file=sys.stderr)
             print("".join(transcript[-100:]), file=sys.stderr)

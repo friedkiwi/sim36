@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Configure display stations on a volume fresh from autoinstall.
 
-    autoinstall-volume-setup.py <volume>
+    autoinstall-volume-setup.py [--layout r5|r5p] <volume>
 
 autoinstall leaves the 8-inch releases with SSP's own work-station
 configuration: the console at 0.0 and the system printer at 0.1.  The volume
 gates' machines (test/default-machine.sim.in) have displays at 0.1..0.6, and
 SSP 5 signs on only the stations its configuration names.  This runs CNFIGSSP
-the way an operator would: display stations (device code 11, the emulator's
-default 3180 Model 2) at 0.1..0.6, the system printer moved to 1.0, applied to
-the master configuration ("display stations and printers").  SSP then stops
-for an IPL from disk; the volume is left there.  It is attached read-write and
-changed in place.
+the way an operator would and applies the result to the master configuration
+("display stations and printers").  SSP then stops for an IPL from disk; the
+volume is left there.  It is attached read-write and changed in place.
+
+Layouts (display stations are device code 11, the emulator's default 3180
+Model 2; the printer is AA):
+
+  r5   (default) displays at 0.1..0.6, the system printer moved to 1.0: the
+       r5 fixture, built on the volume autoinstall just made
+  r5p  the printer topology of etc/sim36.sim and
+       test/default-printer-machine.sim.in: the system printer at 0.1,
+       displays at 0.2..0.6, nothing at 1.0.  The r5p fixture runs this on a
+       copy of the r5 volume, so it starts from the r5 layout.
 
 Checked on R5; nothing from the volume is kept in the repository.
 
@@ -27,11 +35,24 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import s36signon  # noqa: E402
 import sim36env  # noqa: E402
 from tn5250drive import Session  # noqa: E402
 
 DISPLAY_CODE = "11"
 PRINTER_CODE = "AA"
+NONE = "  "
+
+# (port, address) -> device code on CNFIGSSP's WORK STATION DEFINITION, and
+# the system printer's address, per layout.
+LAYOUTS = {
+    "r5": ({(0, 1): DISPLAY_CODE, (0, 2): DISPLAY_CODE, (0, 3): DISPLAY_CODE, (0, 4): DISPLAY_CODE,
+            (0, 5): DISPLAY_CODE, (0, 6): DISPLAY_CODE, (1, 0): PRINTER_CODE},
+           "display stations at 0.1..0.6, the system printer at 1.0"),
+    "r5p": ({(0, 1): PRINTER_CODE, (0, 2): DISPLAY_CODE, (0, 3): DISPLAY_CODE, (0, 4): DISPLAY_CODE,
+             (0, 5): DISPLAY_CODE, (0, 6): DISPLAY_CODE, (1, 0): NONE},
+            "the system printer at 0.1, display stations at 0.2..0.6"),
+}
 
 
 class Machine(object):
@@ -83,12 +104,7 @@ class Machine(object):
         session.wait_for_text("Connect to workstation", timeout=20)
         session.type_into("Connect to workstation", "0.0")
         session.press("Enter")
-        session.wait_for_text("SIGN ON", timeout=120)
-        session.type_into("User ID", "SETUP")
-        session.fill_ipl_date_time()
-        self.idle()
-        session.press("Enter")
-        session.wait_for_main(timeout=120)
+        s36signon.sign_on(session, "SETUP", emu=self, timeout=120)
         return session
 
     def tail(self):
@@ -134,7 +150,8 @@ def type_at(session, row, col, text):
     session.type_at(row, col, text)
 
 
-def configure_stations(w1):
+def configure_stations(w1, layout):
+    codes, _ = LAYOUTS[layout]
     command_line(w1, "CNFIGSSP")
     option(w1, "CNFIGSSP  -  MAIN MENU", "2")
     option(w1, "CONFIGURATION MEMBER DEFINITION", "1")   # change SYSCNFIG
@@ -145,15 +162,16 @@ def configure_stations(w1):
     w1.wait_for_text("3262 PRINTER DEFINITION", timeout=120)
     w1.press("Enter")
     w1.wait_for_text("WORK STATION DEFINITION", timeout=120)
+    w1.settle(quiet=0.75, timeout=10)
     console = field_holding(w1, "30")      # port 0, address 0
-    for address in range(1, 7):
-        type_at(w1, console.row, console.col + 6 * address, DISPLAY_CODE)
-    type_at(w1, console.row + 1, console.col, PRINTER_CODE)
+    for (port, address), code in sorted(codes.items()):
+        type_at(w1, console.row + port, console.col + 6 * address, code)
     w1.press("Enter")
     w1.wait_for_text("12.1", timeout=120)  # addresses 6..11: as they are
     w1.press("Enter")
     option(w1, "DISPLAY STATION AND PRINTER MENU", "8")  # the system printer
     w1.wait_for_text("SYSTEM PRINTER ASSIGNMENT", timeout=120)
+    w1.settle(quiet=0.75, timeout=10)
     with w1.lock:
         at = w1.screen.find("P1")
     if at is None:
@@ -199,11 +217,18 @@ def phase(volume, port, what, work):
 
 
 def main():
-    volume = sim36env.monitor_path(sys.argv[1])
+    args = sys.argv[1:]
+    layout = "r5"
+    if len(args) == 3 and args[0] == "--layout" and args[1] in LAYOUTS:
+        layout, args = args[1], args[2:]
+    if len(args) != 1:
+        print("usage: autoinstall-volume-setup.py [--layout %s] <volume>" % "|".join(sorted(LAYOUTS)))
+        return 2
+    volume = sim36env.monitor_path(args[0])
     port = int(os.environ.get("S36_PORT_BASE", "2300"))
 
     def apply(w1, machine):
-        configure_stations(w1)
+        configure_stations(w1, layout)
         # SSP now stops the machine for an IPL from disk, with the
         # configuration on disk: the volume is left there, ready for the
         # gates' IPLs.  (An IPL and STOP SYSTEM here, in a second process,
@@ -211,7 +236,7 @@ def main():
         time.sleep(10)
 
     try:
-        phase(volume, port, "CNFIGSSP: display stations at 0.1..0.6, the system printer at 1.0", apply)
+        phase(volume, port, "CNFIGSSP: " + LAYOUTS[layout][1], apply)
     except Exception:  # noqa: BLE001 - phase() reported it
         return 1
     print("setup: done", flush=True)

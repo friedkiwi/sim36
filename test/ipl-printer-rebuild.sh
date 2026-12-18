@@ -1,29 +1,18 @@
 #!/bin/sh
+# IPL the shipped printer topology (console 0.0, printer 0.1, displays
+# 0.2..0.6) through SSP's IPL-time file rebuild and printer discovery: W3
+# reaches SIGN ON with no processor check and SLIC's printer-unit chain names
+# a printer unit block.  The volume comes from test/gate-volume.sh: the r5p
+# fixture (a copy of r5 whose SSP configuration has the printer at 0.1), else
+# SIM36_VOLUME.  SIM36_SSP75_VOLUME still names a pristine SSP 7.5 volume to
+# use instead of SIM36_VOLUME.
 set -eu
-
 cd "$(dirname "$0")/.."
-printer_tmp=
-trap 'test -z "$printer_tmp" || rm -rf "$printer_tmp"' EXIT
 if [ -n "${SIM36_SSP75_VOLUME:-}" ]; then
     SIM36_VOLUME=$SIM36_SSP75_VOLUME
-elif [ -f images/volumes/ssp75.img ]; then
-    SIM36_VOLUME=$PWD/images/volumes/ssp75.img
-elif [ -f images/volumes/ssp75.img.gz ]; then
-    printer_tmp=$(mktemp -d)
-    gzip -dc images/volumes/ssp75.img.gz > "$printer_tmp/ssp75.img"
-    SIM36_VOLUME=$printer_tmp/ssp75.img
-elif [ -z "${SIM36_VOLUME:-}" ]; then
-    echo "SKIP: no pristine SSP 7.5 volume (set SIM36_SSP75_VOLUME)"
-    exit 77
 fi
-export SIM36_VOLUME
-SIM36=${SIM36:-build/linux-make/sim36}
-export SIM36
-if [ ! -x "$SIM36" ]; then
-    echo "SKIP: no sim36 executable at $SIM36 (set SIM36)"
-    exit 77
-fi
+. test/gate-common.sh
 out=$("${PYTHON:-python3}" test/ipl-printer-rebuild.py)
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -F \
-    "PASS: shipped PB-printer topology completed SSP 7.5 file rebuild and W3 reached SIGN ON"
+    "PASS: shipped PB-printer topology completed its IPL and W3 reached SIGN ON"

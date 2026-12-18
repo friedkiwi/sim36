@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 """Boot unattended SSP and prove multiplexed W2 reaches a usable program.
 
-The client selects station 0.1 through the default multiplexer on port 2300. It
-never stimulates the unattended CLI console: the SSP/native workstation
-lifecycle must complete IPL and arm sign-on by itself.
+The client selects station 0.1 through the default multiplexer on port 2300.
+On SSP 7.5 it never stimulates the unattended CLI console: the SSP/native
+workstation lifecycle must complete IPL and arm sign-on by itself.  A volume
+fresh from autoinstall has no date yet, so SSP stops even an unattended IPL at
+the console's IPL SIGN ON; the monitor answers that one display, as an
+operator would (test/s36signon.py), and the rest is the same.
 """
 
 import os
 import re
-import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import sim36env  # noqa: E402
+from s36signon import Emulator  # noqa: E402
 from tn5250drive import Session  # noqa: E402
 
 
@@ -48,24 +50,11 @@ def main():
         temporary_config.write(definition)
         temporary_config.close()
         config = temporary_config.name
-    emu = subprocess.Popen(
-        sim36env.command(config),
-        cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, bufsize=1)
-    transcript = []
-    changed = threading.Condition()
-
-    def collect():
-        for line in iter(emu.stdout.readline, ""):
-            with changed:
-                transcript.append(line)
-                changed.notify_all()
-
-    threading.Thread(target=collect, daemon=True).start()
-
-    def command(line):
-        emu.stdin.write(line + "\n")
-        emu.stdin.flush()
+    sim = Emulator(config)
+    emu = sim.proc
+    transcript = sim.transcript
+    changed = sim.changed
+    command = sim.command
 
     def wait_monitor(text, timeout=90, after=0):
         deadline = time.time() + timeout
@@ -96,6 +85,13 @@ def main():
         command("ipl")
         command("wait idle 90")
         wait_monitor("wait: guest is idle after", after=mark)
+        # A volume fresh from autoinstall has never had its date set, so even
+        # the unattended IPL stops at the system console's IPL SIGN ON, and
+        # the other displays show "IPL is in progress" until an operator
+        # answers it.  SSP 7.5 asks nothing here, and nothing is typed.
+        if sim.console_ipl_sign_on("OPER", after=mark):
+            sim.idle(30)
+            mark = len(transcript)
         command("dump 08AB 1")
         initial_08ab = os.environ.get("S36_INITIAL_08AB", "55").lower()
         wait_monitor("0008ab  %s" % initial_08ab, after=mark)
@@ -567,13 +563,7 @@ def main():
     finally:
         if w2 is not None:
             w2.close()
-        if emu.poll() is None:
-            command("stop")
-            command("quit")
-            try:
-                emu.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                emu.kill()
+        sim.quit()
         if emu.returncode not in (None, 0):
             print("=== monitor tail ===", file=sys.stderr)
             print("".join(transcript[-120:]), file=sys.stderr)
