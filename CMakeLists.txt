@@ -268,6 +268,7 @@ target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 # Unit tests (doctest).
 # ---------------------------------------------------------------------------
 add_executable(sim36_tests
+    tests/Advanced36OnlyTests.cpp
     tests/AssistTests.cpp
     tests/AutoInstallTests.cpp
     tests/BasicNumberTests.cpp
