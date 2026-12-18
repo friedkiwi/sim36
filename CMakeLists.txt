@@ -297,6 +297,7 @@ add_executable(sim36_tests
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
+    tests/PrinterJobTests.cpp
     tests/CommLinesTests.cpp
     tests/CommLinesMlcaTests.cpp
     tests/SnusnuTests.cpp

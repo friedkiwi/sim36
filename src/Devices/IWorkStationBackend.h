@@ -59,7 +59,8 @@ public:
 
 // The printer's side of the seam.  Hand a data stream over verbatim, and
 // tell the printer a job is finished: the guest's Clear Printer (command
-// 40) drives the latter, and the monitor's prtend can too.
+// 40) drives the latter.  The device below also ends a job at the spool
+// writer's end-of-queue sequence, and the monitor's prtend can end one too.
 class IPrinterBackend {
 public:
     virtual ~IPrinterBackend() = default;

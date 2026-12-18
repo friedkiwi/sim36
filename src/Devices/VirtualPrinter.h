@@ -65,9 +65,23 @@ public:
     // printer output data stream commands the IOB contains an address of a
     // data stream in main or control storage" (SA21-9436 5-50).
     bool outputData(const uint8_t* dataStream, int offset, int length);
-    // End of job: the guest's Clear Printer (command 40) ends each spool
-    // file, and the monitor's prtend can end one by hand.
-    bool endJob();
+    // End of job.  SSP's spool writer marks its files two ways, and both
+    // end the job here (see writerQueueEmpty below):
+    //   - Clear Printer (command 40) BEFORE each spool file, so it ends the
+    //     file printed before it;
+    //   - when its queue is empty, a data stream of its own after the last
+    //     file's closing form feed: AVPP to line 1, 34 C4 01.
+    // The monitor's prtend ends one by hand.  A job that printed nothing -
+    // the writer's AVPP to line 1 as it starts, ahead of the first Clear -
+    // is not a job: the backend makes no file and sends no end record.
+    bool endJob(const char* reason = "by hand");
+    // The writer's end-of-queue sequence, recognised in `stream` given the
+    // stream that preceded it: exactly AVPP to line 1, right after a stream
+    // that ended in a form feed.  Inside a spool file the writer sends the
+    // data in blocks and the closing form feed as a one-byte stream of its
+    // own, so the three bytes never arrive alone after a form feed there.
+    static bool writerQueueEmpty(const std::vector<uint8_t>& previous, bool hasPrevious, const uint8_t* stream,
+                                 int length);
     void detach();
     void restoreCheckpoint(int pub, long long outputStreams, long long outputBytes, const std::vector<uint8_t>* lastOutput);
 

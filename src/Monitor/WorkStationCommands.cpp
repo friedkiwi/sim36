@@ -503,16 +503,20 @@ bool MonitorCli::printerDataStream(const std::vector<std::string>& a, std::size_
     return true;
 }
 
-// End the print job: RFC 2877 section 10.3's null print record, which is
-// what makes a client close its output command and actually print.
-// Operator policy, not a guest event: nothing recovered from the System/36
-// side means "end of spool file".
+// End the print job by hand: RFC 2877 section 10.3's null print record for
+// a TN5250 client, the job file for txtout and pdfout.  The guest ends its
+// own jobs (Clear Printer before each spool file, the spool writer's AVPP
+// to line 1 when its queue is empty); this is for output that ends neither
+// way.  A job that printed nothing is not ended: there is nothing to end.
 void MonitorCli::printerEndJob(const std::vector<std::string>& a)
 {
     if (a.size() < 2) { fmt::print("prtend <id>\n"); return; }
     VirtualPrinter* printer = findPrinter(a[1]);
     if (printer == nullptr) return;
-    fmt::print("printer {}: end of job {}\n", printer->id(), printer->endJob() ? "sent" : "dropped");
+    const bool printed = printer->backend().jobHasOutput();
+    const bool ended = printer->endJob("the monitor's prtend");
+    fmt::print("printer {}: {}\n", printer->id(),
+               !ended ? "end of job dropped" : printed ? "end of job sent" : "nothing printed since the last job; no job to end");
 }
 
 // Operator access to the console attachment.  Address 0.0 is the console on

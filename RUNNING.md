@@ -457,8 +457,40 @@ set station 0.4 paper green
 `file` is the legacy raw-byte output and appends every job to one file.
 `txtout` decodes EBCDIC/SCS and atomically publishes one file per completed
 job as `job-000001.txt`, `job-000002.txt`, and so on. Existing numbers are
-never reused across emulator restarts. A guest Clear Printer command ends a
-job; `prtend 0.4` provides the same boundary from the monitor.
+never reused across emulator restarts.
+
+A job is one SSP spool file. The emulator ends a job when SSP says so, at
+the first of:
+
+- **Clear Printer** (work station command 40). SSP's spool writer sends it
+  *before* each spool file, so it ends the file printed before it.
+- **The spool writer's end of queue.** When the writer has no more files
+  for the printer, it closes the last one with a form feed (`0C`), then
+  sends AVPP to line 1 (`34 C4 01`) as a data stream of its own. That stream,
+  right after a stream that ended in a form feed, ends the job. So the last
+  report appears as soon as it has printed, not when the next one starts.
+- **`prtend 0.4`** from the monitor, for output that ends neither way.
+
+A job that prints nothing is not written: no empty `job-NNNNNN.txt` or PDF
+is created, and a TN5250 client gets no end-of-job record for it. For example,
+when the writer starts, it sends AVPP to line 1 before its first Clear
+Printer, and that is not a job.
+
+This is what the writer sends, traced with `trace ws` on the r5 autoinstall
+volume and on SSP 7.5 (CATALOG printed twice, and twice more while
+`STOP PRT` held the queue):
+
+```
+writer starts      Put  34 C4 01                     AVPP to line 1
+each spool file    Clear Printer (command 40)
+                   Put  2B C8 03 40 01 34 C4 01 2B C2 02 42   set-up
+                   Put  ...                         the file, in blocks
+                   Put  0C                           form feed, alone
+queue empty        Put  34 C4 01                     AVPP to line 1, alone
+```
+
+If two files are queued back to back, only Clear Printer comes between
+them. The AVPP comes once, after the last one.
 
 `pdfout` uses the same job boundaries and numbering to produce wide,
 66-line fanfold forms with an embedded IBM Plex Mono font. Paper can be
@@ -470,7 +502,8 @@ Selecting console, file, txtout, or pdfout output clears the listener; assigning
 refused until output is switched back to `tn5250`. Printer slots are never
 offered by the display multiplexer. A 5250 printer client such as `lp5250d`
 receives RFC 2877 print records.
-`prtwrite` and `prtend` drive a printer from the monitor.
+`prtwrite` and `prtend` drive a printer from the monitor. `prtend` reports
+"nothing printed since the last job" when there is nothing to end.
 
 `stations` shows which port each station is reached through and what is on
 it.  Hanging up a client powers its display off: whatever the guest had

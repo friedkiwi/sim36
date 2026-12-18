@@ -1406,7 +1406,8 @@ PrinterBackend::~PrinterBackend()
     // A destructor cannot throw: a job that cannot be finished is reported,
     // and the session is still closed and its reader joined below.
     try {
-        if ((output_ == "txtout" || output_ == "pdfout") && !jobBytes_.empty()) finishDirectoryJob();
+        bool published = false;
+        if ((output_ == "txtout" || output_ == "pdfout") && !jobBytes_.empty()) finishDirectoryJob(published);
         outputFile_.close();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s: pending print job could not be saved: %s\n", label().c_str(), e.what());
@@ -1460,8 +1461,17 @@ std::vector<uint8_t> PrinterBackend::startupResponse(const std::string& code, co
     return r;
 }
 
+bool PrinterBackend::jobHasOutput() const
+{
+    if (output_ == "txtout" || output_ == "pdfout")
+        return !renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size())).empty();
+    return streamPrinted_;
+}
+
 bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
 {
+    if (output_ != "txtout" && output_ != "pdfout" && length > 0 && !streamPrinted_)
+        streamPrinted_ = !renderTextBytes(data + offset, length).empty();
     if (output_ == "console") {
         for (const std::string& line : renderConsoleBytes(data, offset, length, console_, false))
             fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
@@ -1586,9 +1596,17 @@ void PrinterBackend::preserveFailedJob(const std::string& reason, const std::str
     jobBytes_.clear();
 }
 
-bool PrinterBackend::finishDirectoryJob()
+bool PrinterBackend::finishDirectoryJob(bool& published)
 {
+    published = false;
     if (jobBytes_.empty()) return true;
+    const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
+    if (text.empty()) {
+        trace_->ws("{}: end of job, but its {} byte(s) of data stream print nothing - no job file", label(),
+                   jobBytes_.size());
+        jobBytes_.clear();
+        return true;
+    }
     namespace fs = std::filesystem;
     std::error_code error;
     fs::create_directories(outputPath_, error);
@@ -1634,7 +1652,6 @@ bool PrinterBackend::finishDirectoryJob()
         return false;
     };
 
-    const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
     if (output_ == "pdfout") {
         std::string pdfError;
         int truncatedLines = 0;
@@ -1660,6 +1677,7 @@ bool PrinterBackend::finishDirectoryJob()
                    label(), reservationPath.string(), error.message());
     trace_->ws("{}: completed printer job {}", label(), finalPath.string());
     jobBytes_.clear();
+    published = true;
     return true;
 }
 
@@ -1669,18 +1687,26 @@ bool PrinterBackend::endJob()
         for (const std::string& line : renderConsoleBytes(nullptr, 0, 0, console_, true))
             fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
         console_.ideographic = false;
+        if (!streamPrinted_) return true;
+        streamPrinted_ = false;
         fmt::print("{}: [end of job]\n", label());
         jobsEnded_++;
         return true;
     }
     if (output_ == "file") {
         if (outputFile_.is_open()) outputFile_.close();
+        streamPrinted_ = false;
         jobsEnded_++;
         return true;
     }
     if (output_ == "txtout" || output_ == "pdfout") {
-        if (!finishDirectoryJob()) return false;
-        jobsEnded_++;
+        bool published = false;
+        if (!finishDirectoryJob(published)) return false;
+        if (published) jobsEnded_++;
+        return true;
+    }
+    if (!streamPrinted_) {
+        trace_->ws("{}: end of job, but nothing has printed since the last one - no null print record", label());
         return true;
     }
     const uint8_t nul[] = {0x00};
@@ -1689,6 +1715,7 @@ bool PrinterBackend::endJob()
     if (sent) {
         jobsEnded_++;
         recordsSent_--;
+        streamPrinted_ = false;
     }
     return sent;
 }

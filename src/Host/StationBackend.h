@@ -461,10 +461,16 @@ public:
     static constexpr int kMaxPrintDataPerRecord = 0xFFFF - kPrintRecordHeaderBytes;
     // The chain of print records sendDataStream puts on the wire.
     static std::vector<std::vector<uint8_t>> printRecords(const uint8_t* data, int offset, int length);
-    // RFC 2877 section 10.3's null print record, "the last print command
-    // the server sends to the client for a print job".  Nothing on the
-    // guest path calls this; the monitor drives it, as policy.
+    // End the job: RFC 2877 section 10.3's null print record, "the last
+    // print command the server sends to the client for a print job", or
+    // the txtout/pdfout job file.  A job that printed nothing is not a job:
+    // no file, no null record, no "[end of job]", and false is not returned
+    // for it - there was nothing to fail.  The bytes such a job held (SCS
+    // positioning, say) are dropped for a local output and, for a client,
+    // simply lead the next job, where they have been sent already.
     bool endJob();
+    // Has anything printed since the last job ended?
+    bool jobHasOutput() const;
     std::string name() const { return label(); }
 
     // What a local (non-network) output holds between two Output Data
@@ -481,6 +487,9 @@ public:
     {
         console_ = state.console;
         jobBytes_ = state.job;
+        // The checkpoint does not say whether a console or client job had
+        // printed; assuming it had costs at most one extra end of job.
+        streamPrinted_ = true;
     }
     // A live client session: the one printer state a checkpoint cannot
     // carry, because the client is on the other end of a socket.
@@ -500,7 +509,14 @@ private:
     std::string paper_;
     std::ofstream outputFile_;
     std::vector<uint8_t> jobBytes_;
-    bool finishDirectoryJob();
+    // Publish the txtout/pdfout job.  `published` says whether a file was
+    // made: a job whose text is empty makes none.
+    bool finishDirectoryJob(bool& published);
+    // For console, file and TN5250 output, whose bytes are not kept: did a stream
+    // since the last end of job render any text?  A stream is judged on its
+    // own, so a control sequence split across two streams can only make
+    // this true too early, never hide a printed job.
+    bool streamPrinted_ = false;
     // A job that could not be written is kept, raw, as job-N.failed beside
     // the output, and the buffer is emptied so the next job starts clean.
     void preserveFailedJob(const std::string& reason, const std::string& preferredName);
