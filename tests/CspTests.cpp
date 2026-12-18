@@ -2457,6 +2457,136 @@ TEST_CASE("task end purges the task's queued elements whose +28 bit 80 is set an
 
 namespace {
 
+// A task whose tb+40 bit 01 names a termination exit block at tb+61..63, the
+// way #WPTS arms #WPAS: the block's +2 entry is a resident transfer to a
+// one-instruction module at 0x2000, and +14 bit 80 arms it.
+struct ExitCsp : BareCsp {
+    static constexpr int kProgram = 0x1C00;   // a resident program block
+    static constexpr int kModule = 0x2000;
+    int block = 0;
+
+    explicit ExitCsp(uint8_t exitFlags = TaskBlock::kExitBlockPresent, uint8_t status = 0x60)
+    {
+        block = csp.heap().allocate(TerminationExitBlock::kBytes);
+        REQUIRE(block != 0);
+        for (int i = 0; i < TerminationExitBlock::kBytes; i++) state.writeByte(block + i, 0);
+        state.writeByte(kTask + TaskBlock::kOffExitFlags, exitFlags);
+        state.writeByte(kTask + TaskBlock::kOffStatus, status);
+        state.writeAddr24(kTask + TaskBlock::kOffExitBlock, block);
+
+        state.writeHalf(kProgram, 0xD7C2);
+        state.writeHalf(kProgram + ProgramBlock::kOffPageCount, 1);
+        state.writeHalf(kProgram + ProgramBlock::kOffPagesReady, 1);
+        state.writeAddr24(kProgram + ProgramBlock::kOffSector, kModule);   // resident: the module's address
+        state.writeByte(kProgram + ProgramBlock::kOffAttribute, 0x10);
+        state.writeByte(kProgram + ProgramBlock::kOffRequestBlockUnits, 1);
+
+        // The block's transfer entry: resident program block, attribute 10.
+        state.writeAddr24(block + TerminationExitBlock::kOffEntry, kProgram);
+        state.writeByte(block + TerminationExitBlock::kOffEntry + 3, 1);
+        state.writeByte(block + TerminationExitBlock::kOffEntry + 4, 0x10);
+        state.writeHalf(block + TerminationExitBlock::kOffMic, 0x0123);
+
+        // The terminating program's saved registers.
+        state.writeHalf(kRequest, 0xD9C2);
+        state.msp.iar = 0x1F45;
+        state.msp.arr = 0x1234;
+        state.msp.xr1 = 0x2AF0;
+        state.msp.xr2 = 0x23B4;
+    }
+
+    void arm() { state.writeByte(block + TerminationExitBlock::kOffFlags, TerminationExitBlock::kArmed); }
+
+    bool terminate()
+    {
+        SvcRequest end;
+        end.r = 0x04;
+        end.q = 0x01;
+        end.inline1 = 0x04;   // identifier 4: terminate this task
+        return csp.svc(end);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("task termination transfers to an armed termination exit instead of ending the task (nupterm c18a4510)")
+{
+    ExitCsp m;
+    m.arm();
+    REQUIRE(m.terminate());
+
+    // The exit program runs in the same task, in a frame above the
+    // terminating one, entered at its load address.
+    const int rb = m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffRequestBlock);
+    REQUIRE(rb != BareCsp::kRequest);
+    CHECK(m.state.readAddr24(rb + RequestBlock::kOffPrevious) == BareCsp::kRequest);
+    CHECK(m.state.readHalf(rb + RequestBlock::kOffIar) == ExitCsp::kModule);
+    CHECK(m.state.readAddr24(rb + RequestBlock::kOffProgramBlock) == ExitCsp::kProgram);
+
+    // XR1 addresses the exit block and XR2 the task block.
+    CHECK(m.state.readHalf(rb + RequestBlock::kOffXr1Low) == m.block);
+    CHECK(m.state.readHalf(rb + RequestBlock::kOffXr2Low) == BareCsp::kTask);
+
+    // The block records the interrupted registers and that its exit runs;
+    // termination is no longer active, and nothing has been released.
+    const int b = m.block;
+    CHECK(m.state.readByte(b + TerminationExitBlock::kOffFlags) == (TerminationExitBlock::kArmed | TerminationExitBlock::kActive));
+    CHECK(m.state.readHalf(b + TerminationExitBlock::kOffIar + 1) == 0x1F45);
+    CHECK(m.state.readHalf(b + TerminationExitBlock::kOffArr) == 0x1234);
+    CHECK(m.state.readHalf(b + TerminationExitBlock::kOffXr1 + 1) == 0x2AF0);
+    CHECK(m.state.readHalf(b + TerminationExitBlock::kOffXr2 + 1) == 0x23B4);
+    CHECK(m.state.readByte(b + TerminationExitBlock::kOffPsr) == 0x04);
+    CHECK(m.state.readByte(b + TerminationExitBlock::kOffExitFlags) == TaskBlock::kExitBlockPresent);
+    CHECK((m.state.readByte(BareCsp::kTask + TaskBlock::kOffTerminationState) & TaskBlock::kTerminationActive) == 0);
+    CHECK(m.state.readByte(BareCsp::kTask + TaskBlock::kOffExitFlags) == TaskBlock::kExitBlockPresent);
+    CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffExitBlock) == b);
+}
+
+TEST_CASE("a disarmed termination exit block is given back and its MIC moves to the task block (nupterm c18a472c)")
+{
+    // The exit program has cleared +14 bit 80, as #WPAS does on entry, and
+    // ends the task again: the block is freed and the task ends normally.
+    ExitCsp m;
+    m.state.writeByte(m.block + TerminationExitBlock::kOffFlags, TerminationExitBlock::kActive);
+    const int used = m.csp.heap().used();
+    m.terminate();   // the minimal fixture has no transfer table for slot 4
+
+    CHECK(m.state.readByte(BareCsp::kTask + TaskBlock::kOffExitFlags) == 0x00);
+    CHECK(m.state.readHalf(BareCsp::kTask + TaskBlock::kOffMic) == 0x0123);
+    CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffRequestBlock) == BareCsp::kRequest);
+    // nufree gives the block's storage back.
+    CHECK(m.csp.heap().used() == used - GuestHeap::roundedSize(TerminationExitBlock::kBytes));
+}
+
+TEST_CASE("a termination exit limited to abnormal termination is not taken when the task ends normally")
+{
+    ExitCsp normal(TaskBlock::kExitBlockPresent | TaskBlock::kExitOnlyOnAbnormal);
+    normal.arm();
+    normal.terminate();
+    CHECK(normal.state.readAddr24(BareCsp::kTask + TaskBlock::kOffRequestBlock) == BareCsp::kRequest);
+    CHECK(normal.state.readByte(BareCsp::kTask + TaskBlock::kOffExitFlags) == TaskBlock::kExitOnlyOnAbnormal);
+
+    ExitCsp abnormal(TaskBlock::kExitBlockPresent | TaskBlock::kExitOnlyOnAbnormal,
+                     0x60 | TaskBlock::kStatusAbnormalTermination);
+    abnormal.arm();
+    REQUIRE(abnormal.terminate());
+    CHECK(abnormal.state.readAddr24(BareCsp::kTask + TaskBlock::kOffRequestBlock) != BareCsp::kRequest);
+    // The block's copy of tb+40 records the abnormal end.
+    CHECK(abnormal.state.readByte(abnormal.block + TerminationExitBlock::kOffExitFlags) ==
+          (TaskBlock::kExitBlockPresent | TaskBlock::kExitOnlyOnAbnormal | 0x10));
+}
+
+TEST_CASE("a task that ends again inside its running termination exit is refused, not looped")
+{
+    ExitCsp m;
+    m.state.writeByte(m.block + TerminationExitBlock::kOffFlags, TerminationExitBlock::kArmed | TerminationExitBlock::kActive);
+    CHECK_FALSE(m.terminate());
+    CHECK(m.csp.lastRefusal().find("code 235") != std::string::npos);
+    CHECK(m.state.readByte(m.block + TerminationExitBlock::kOffFlags) == 0x00);
+}
+
+namespace {
+
 // A BareCsp with its machine clock held at `now` nanoseconds and the timer
 // request block at 0x2000 + `slot` x 0x20.
 struct TimerCsp : BareCsp {

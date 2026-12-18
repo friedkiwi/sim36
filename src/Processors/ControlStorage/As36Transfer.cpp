@@ -925,6 +925,119 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
     return true;
 }
 
+// nupterm's termination exit (c18a4510..c18a4780).  A task whose tb+40 bit
+// 0x01 is on has a 45-byte exit block at tb+61..63.  When the block's +14
+// bit 0x80 is on, termination is suspended: the task's registers are saved in
+// the block and the task transfers, as SVC 10 with Q=01 would, to the transfer
+// entry at block+2, with XR1 the block and XR2 the task block.  The exit
+// program disarms the block and ends the task again; this second pass finds
+// the block disarmed, gives it back and ends the task in the ordinary way.
+// SSP's pass-through program #WPTS arms #WPAS so, which takes the display out
+// of the pass-through state (TU+7E bit 0x01 among it) however the session
+// ends.
+As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTerminationExit(SvcRequest& req, int tb,
+                                                                                             int rb)
+{
+    using Exit = TerminationExitBlock;
+    uint8_t exitFlags = m_.readByte(tb + TaskBlock::kOffExitFlags);
+    int block = m_.readAddr24(tb + TaskBlock::kOffExitBlock);
+    if ((exitFlags & TaskBlock::kExitBlockPresent) == 0 || block == 0 || rb == 0) return TerminationExit::None;
+
+    uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus);
+    uint8_t flags = m_.readByte(block + Exit::kOffFlags);
+    bool armed = (flags & Exit::kArmed) != 0;
+    bool eligible = (exitFlags & TaskBlock::kExitOnlyOnAbnormal) == 0 ||
+                    (status & TaskBlock::kStatusAbnormalTermination) != 0;
+
+    if (!armed || !eligible) {
+        // c18a472c: the exit is not taken.  The cleanup arm also gives the
+        // block back, moving its MIC to tb+62 where the block address was.
+        m_.writeByte(block + Exit::kOffFlags, static_cast<uint8_t>(flags & ~Exit::kActive));
+        if ((status & TaskBlock::kStatusTerminationScanEligible) != 0) {
+            uint16_t mic = m_.readHalf(block + Exit::kOffMic);
+            m_.writeByte(tb + TaskBlock::kOffExitFlags, static_cast<uint8_t>(exitFlags & ~TaskBlock::kExitBlockPresent));
+            m_.writeHalf(tb + TaskBlock::kOffMic, mic);
+            heap_.free(block, GuestHeap::roundedSize(Exit::kBytes), "nupterm termination exit block");
+            trace_.csp("nupterm: task {:04X} exit block {:06X} is {} - cleared +14 bit 02, tb+40 bit 01, MIC {:04X} to "
+                       "tb+62, and freed the block (c18a472c..c18a4768)",
+                       tb, block, armed ? "armed only for abnormal termination" : "not armed", mic);
+        } else {
+            trace_.csp("nupterm: task {:04X} exit block {:06X} is not taken; +14 bit 02 cleared, tb+32 bit 40 is off "
+                       "so the block stays (c18a472c..c18a473c)",
+                       tb, block);
+        }
+        return TerminationExit::None;
+    }
+
+    if ((flags & Exit::kActive) != 0) {
+        // The exit program ended without disarming its block.  nupterm
+        // raises code 235 here: nuerabt in an abnormally ending task,
+        // NuProgramMgmt (c18a6514) otherwise.  Neither is modelled.
+        m_.writeByte(block + Exit::kOffFlags, static_cast<uint8_t>(flags & ~(Exit::kArmed | Exit::kActive)));
+        refuse("nupterm: task {:04X} ended again inside its termination exit (block {:06X} +14 = {:02X}); nupterm "
+               "raises code 235 through {} (c18a4558..c18a459c), which is not modelled",
+               tb, block, flags, (status & TaskBlock::kStatusAbnormalTermination) != 0 ? "nuerabt" : "c18a6514");
+        return TerminationExit::Refused;
+    }
+
+    // c18a45b4..c18a45f4: the copy of tb+40 the block keeps.
+    uint8_t savedExitFlags = exitFlags;
+    if ((exitFlags & 0x20) != 0) {
+        savedExitFlags |= 0x10;
+    } else {
+        if ((exitFlags & 0x40) != 0) savedExitFlags |= 0x08;
+        if ((status & TaskBlock::kStatusAbnormalTermination) != 0)
+            savedExitFlags = static_cast<uint8_t>((savedExitFlags & ~0x08) | 0x10);
+    }
+
+    // c18a45f8..c18a4640: termination is no longer active, and the block
+    // records two status bits and that its exit is running.
+    m_.writeByte(tb + TaskBlock::kOffTerminationState,
+                 static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationState) & ~TaskBlock::kTerminationActive));
+    uint8_t newFlags = static_cast<uint8_t>(flags & ~Exit::kStatusBits);
+    if ((status & 0x02) != 0) newFlags |= 0x20;
+    if ((status & 0x01) != 0) newFlags |= 0x10;
+    m_.writeByte(block + Exit::kOffExitFlags, savedExitFlags);
+    m_.writeByte(block + Exit::kOffFlags, static_cast<uint8_t>(newFlags | Exit::kActive));
+    m_.writeByte(block + Exit::kOffTaskByte10, m_.readByte(tb + 10));
+
+    // c18a465c..c18a46b8: the PSR becomes 04, and the interrupted registers
+    // are saved in the block.
+    m_.writeByte(rb + RequestBlock::kOffPsr, 0x04);
+    m_.writeHalf(block + Exit::kOffArr, m_.readHalf(rb + RequestBlock::kOffArr));
+    m_.writeByte(block + Exit::kOffIar, m_.readByte(rb + RequestBlock::kOffPiar));
+    m_.writeHalf(block + Exit::kOffIar + 1, m_.readHalf(rb + RequestBlock::kOffIar));
+    m_.writeByte(block + Exit::kOffPrivilege, m_.readByte(rb + RequestBlock::kOffPrivilege));
+    m_.writeByte(block + Exit::kOffPsr, m_.readByte(rb + RequestBlock::kOffPsr));
+    m_.writeByte(block + Exit::kOffXr1, m_.readByte(rb + RequestBlock::kOffXr1High));
+    m_.writeHalf(block + Exit::kOffXr1 + 1, m_.readHalf(rb + RequestBlock::kOffXr1Low));
+    m_.writeByte(block + Exit::kOffXr2, m_.readByte(rb + RequestBlock::kOffXr2High));
+    m_.writeHalf(block + Exit::kOffXr2 + 1, m_.readHalf(rb + RequestBlock::kOffXr2Low));
+
+    // c18a46d4..c18a470c: XR1 addresses the block and XR2 the task block.
+    m_.writeByte(rb + RequestBlock::kOffXr1High, static_cast<uint8_t>(block >> 16));
+    m_.writeHalf(rb + RequestBlock::kOffXr1Low, static_cast<uint16_t>(block));
+    m_.writeByte(rb + RequestBlock::kOffXr2High, static_cast<uint8_t>(tb >> 16));
+    m_.writeHalf(rb + RequestBlock::kOffXr2Low, static_cast<uint16_t>(tb));
+    // nuprbbld builds the callee's frame from this one; the live registers
+    // the transfer hands on are loaded from it.
+    if (!enterSavedContext(tb, rb, "nupterm termination exit")) return TerminationExit::Refused;
+
+    trace_.csp("nupterm: task {:04X} takes its termination exit - block {:06X} +14 {:02X} -> {:02X}, +26 = {:02X}; "
+               "XR1 = block, XR2 = task block, and nup1000 transfers through the entry at block+2 with R=10 Q=01 "
+               "(c18a4510..c18a4710)",
+               tb, block, flags, m_.readByte(block + Exit::kOffFlags), savedExitFlags);
+
+    // c18a4658 stores R=10 Q=01 for nup1000 (NuEmul+944..945); entry point 0.
+    SvcRequest exit = req;
+    exit.r = 0x10;
+    exit.q = 0x01;
+    exit.requestBlock = rb;
+    exit.taskBlock = tb;
+    return transferControl(exit, "nupterm termination exit", block + Exit::kOffEntry, 0) ? TerminationExit::Transferred
+                                                                                         : TerminationExit::Refused;
+}
+
 // The task-root arm the exit reaches when the exiting request block is a
 // task's root: post the "return control to the requesting program" element
 // to the task named at ace+19, run the cleanup the status byte selects, and
@@ -954,6 +1067,14 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     m_.writeByte(tb + TaskBlock::kOffTerminationPass, static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationPass) + 1));
     m_.writeByte(tb + TaskBlock::kOffTerminationState,
                  static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationState) | TaskBlock::kTerminationActive));
+
+    // An armed termination exit runs before anything is released, and the
+    // task does not end yet (nupterm returns at c18a4714).
+    switch (takeTerminationExit(req, tb, terminatingRb)) {
+    case TerminationExit::Transferred: return true;
+    case TerminationExit::Refused: return false;
+    case TerminationExit::None: break;
+    }
 
     int ace = m_.readAddr24(tb + TaskBlock::kOffReturnAce);
     bool aceIsElement = ace != 0 && m_.readHalf(ace + ActionControlElement::kOffEyecatcher) == ActionControlElement::kEyecatcher;
