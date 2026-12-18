@@ -336,14 +336,15 @@ add_test(NAME parse_check
 # Golden transcripts of the configuration surface (test/expected/config).
 sim36_add_test(NAME config_transcripts BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/config-transcripts.sh)
 set_tests_properties(config_transcripts PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
-# The snusnu link against a local QA concentrator on 127.0.0.1:18081 (needs Go
-# and a snusnu checkout; SNUSNU_DIR names it, else a sibling ../snusnu).
-# The QA concentrator listens on loopback port 18081 (BINDS_PORTS); building
-# and running it with Go needs the host as it is, not a private namespace
-# (NEEDS_NETWORK), and a Go module fetch may need the real network.
-sim36_add_test(NAME snusnu_qa BINDS_PORTS NEEDS_NETWORK COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-qa.sh)
+# The snusnu link against a local QA concentrator on 127.0.0.1 (needs a built
+# one in SNUSNU_QA_CONCENTRATOR, or Go and a snusnu checkout: SNUSNU_DIR names
+# it, else a sibling ../snusnu).  Building it with Go needs the host as it is,
+# not a private namespace, and a Go module fetch may need the real network
+# (NEEDS_NETWORK).  On the host network another suite may hold any fixed
+# port, so the gate picks a free one and binds no fixed port.
+sim36_add_test(NAME snusnu_qa NEEDS_NETWORK COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-qa.sh)
 set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
-    ENVIRONMENT "SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
+    ENVIRONMENT "SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>;PYTHON=${Python3_EXECUTABLE}")
 # Two System/36 guests (SIM36_COMMS_VOLUME, each in its own overlay) start an
 # APPC session group with each other through a local QA concentrator on
 # 127.0.0.1:18083.  Skipped without Go, a snusnu checkout or the volume.
