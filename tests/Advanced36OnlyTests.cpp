@@ -12,10 +12,12 @@
 // an IBM volume or module.
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,11 +41,23 @@ namespace {
 
 // What the tracer wrote, read back from a temporary file.
 struct Trace {
-    std::FILE* file = std::tmpfile();
+    // The tracer writes with fmt::print, which on glibc and Apple libc writes
+    // straight into the FILE's buffer.  Reading back through the same FILE
+    // and then writing again is not reliable there (macOS dropped every line
+    // written after the first read), so the tracer gets a write-only stream
+    // and text() reads the file through a separate handle.
+    std::filesystem::path path;
+    std::FILE* file = nullptr;
     monitor::Tracer tracer;
 
     Trace()
     {
+        static std::atomic<int> serial{0};
+        path = std::filesystem::temp_directory_path() /
+               ("sim36-a36only-" + std::to_string(serial++) + "-" +
+                std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".trace");
+        file = std::fopen(path.string().c_str(), "wb");
+        REQUIRE(file != nullptr);
         tracer.to(file);
         tracer.flags = monitor::TraceCsp;
     }
@@ -52,21 +66,14 @@ struct Trace {
     ~Trace()
     {
         if (file != nullptr) std::fclose(file);
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
     }
     std::string text() const
     {
         std::fflush(file);
-        std::rewind(file);
-        std::string s;
-        char buffer[4096];
-        std::size_t n;
-        while ((n = std::fread(buffer, 1, sizeof buffer, file)) > 0) s.append(buffer, n);
-        // The tracer goes on writing to this stream.  C (7.21.5.3) does not
-        // allow output directly after input on an update stream without a
-        // positioning call in between: glibc lets it through, macOS's libc
-        // drops the later lines.  Position at the end before writing resumes.
-        std::fseek(file, 0, SEEK_END);
-        return s;
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     bool has(const std::string& needle) const { return text().find(needle) != std::string::npos; }
 };
