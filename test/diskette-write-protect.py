@@ -141,8 +141,18 @@ def gate(floppy):
             return session.screen.text()
 
         def wait_end(timeout=300):
+            # Judge the screen only once the guest has asked for input again
+            # after the AID: until then the old screen, still showing "Ready
+            # for option number or command", is on the client, and `wait
+            # idle` can answer before the Enter even reaches the guest (or
+            # while the job waits on diskette I/O).  On a loaded machine
+            # that read the old screen as the command's end.
             deadline = time.time() + timeout
             while time.time() < deadline:
+                if not session.invited.wait(min(5.0, max(0.0, deadline - time.time()))):
+                    if proc.poll() is not None:
+                        break
+                    continue
                 screen = settle()
                 message = message_of(screen)
                 if message is not None:

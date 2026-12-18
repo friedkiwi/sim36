@@ -120,8 +120,18 @@ def round_trip(floppy, volid, do_format):
             answers = answers or {}
             w2.type_at(22, 3, line)
             w2.press("Enter")
+            # Judge the screen only once the guest has asked for input again
+            # after the AID: until then the old screen, still showing "Ready
+            # for option number or command", is on the client, and `wait
+            # idle` can answer before the Enter even reaches the guest.  A
+            # slow (coverage) build or a loaded machine read the old screen
+            # as the command's end.
             deadline = time.time() + timeout
             while time.time() < deadline:
+                if not w2.invited.wait(min(5.0, max(0.0, deadline - time.time()))):
+                    if proc.poll() is not None:
+                        break
+                    continue
                 idle(30)
                 w2.settle(0.5, 5)
                 screen = w2.screen.text()

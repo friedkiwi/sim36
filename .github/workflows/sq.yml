@@ -12,8 +12,7 @@ name: SonarQube
 # workspace, its checkout deleted at once, the image removed at the end, and
 # no test output in this public log.  Nothing derived from the image may
 # leave the runner; the scan sends sources and line counts only.
-# startrek_acceptance (about 25 minutes under gcov) and diskette_round_trip
-# (fails in the slower coverage build; a fix follows) are left out.
+# startrek_acceptance (about 25 minutes under gcov) is left out.
 #
 # The volume gates labelled `autoinstall` run on every run, on a volume
 # built by autoinstall from the bitsavers media (see the ci workflow).
@@ -148,7 +147,7 @@ jobs:
         run: |
           if [ -n "${SIM36_VOLUME:-}" ]; then
             ctest --test-dir build/linux-coverage --parallel 4 --timeout 900 \
-              -E '^(startrek_acceptance|diskette_round_trip|autoinstall_offline)$'
+              -E '^(startrek_acceptance|autoinstall_offline)$'
           else
             ctest --preset linux-coverage -L 'unit|gate|autoinstall' --timeout 600
           fi

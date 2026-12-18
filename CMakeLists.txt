@@ -227,6 +227,22 @@ target_compile_definitions(sim36core PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_link_libraries(sim36core PUBLIC ws2_32)
 endif()
+# Coverage: the host's station, session and snusnu threads (src/Host) run
+# the same functions at once.  gcov's default counter updates are plain
+# read-modify-writes, so concurrent increments are lost and the arc counts
+# gcov derives from them come out inconsistent, even negative, which gcovr
+# rejects (NegativeHitsError).  Atomic updates keep those counts exact.  The
+# rest stays on plain updates: the guest thread runs it alone, and atomic
+# counters in the guest's inner loops make the build several times slower.
+if(SIM36_COVERAGE AND NOT MSVC)
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-fprofile-update=atomic SIM36_HAVE_PROFILE_UPDATE_ATOMIC)
+    if(SIM36_HAVE_PROFILE_UPDATE_ATOMIC)
+        get_target_property(sim36_core_sources sim36core SOURCES)
+        list(FILTER sim36_core_sources INCLUDE REGEX "^src/Host/.*\\.cpp$")
+        set_property(SOURCE ${sim36_core_sources} APPEND PROPERTY COMPILE_OPTIONS -fprofile-update=atomic)
+    endif()
+endif()
 
 add_executable(sim36 src/main.cpp)
 target_link_libraries(sim36 PRIVATE sim36core cxxopts::cxxopts)
