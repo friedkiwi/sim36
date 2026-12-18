@@ -310,12 +310,15 @@ private:
         std::vector<uint8_t> templateBytes;   // +7, +25..29 of the enable block
         std::vector<ReadBlock> pool;
         std::vector<uint8_t> localXid;        // the station's XID: PL data block, op 0A, op 04
-        std::vector<uint8_t> receivedXid;     // a secondary's last XID from the primary (call state)
+        // A secondary's last XID from the primary; a primary's partner XID
+        // command the link answered, held as the answer to the next XID.
+        std::vector<uint8_t> receivedXid;
         std::deque<Inbound> inbound;
         std::vector<Pending> pending;
         std::unique_ptr<CommLinkBackend> backend;
         bool linkReady = false;
         bool partnerReady = false;   // the partner signalled its link ready
+        bool xidSent = false;        // primary: the guest's XID went to the partner on this call
         bool writeBlocked = false;
         OperatorLog log;
         // The MLCA form (CommLinesMlca.cpp).

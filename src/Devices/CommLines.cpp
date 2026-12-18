@@ -691,6 +691,8 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         if (l->backend) l->backend->disconnect();
         l->station = l->primary ? Station::Open : Station::AwaitingContact;
         l->partnerReady = false;
+        l->xidSent = false;
+        l->receivedXid.clear();
         return complete(iob, kGood, 0, "station disconnected (CrtsDiscgd)");
     case kOpChangeXid:
         if (primary) break;   // PLL ignores 0A
@@ -718,7 +720,12 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             // (PrcActsrbd c1765fbc).
             l->localXid = outboundData(iob, resolve, false);
             trace_.commData("SVC 44 iob={:06X} XID out, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
-            if (l->backend) l->backend->sendXid(l->localXid, false, true);
+            // A partner XID command the link already answered is this
+            // XID's answer (service() completes it); nothing goes out.
+            if (l->backend && l->receivedXid.empty()) {
+                l->backend->sendXid(l->localXid, false, true);
+                l->xidSent = true;
+            }
         } else if (op == kOpSnrm) {
             // WaitingForSendSnrmPLSSendSnrmIOB: PndSnrm, SnhDse.  No UA:
             // DataStatePendingPLSStationInop -> RtsSnrm(21).
@@ -734,6 +741,8 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             if (l->backend) l->backend->contact();
             if (circuit || l->partnerReady) {
                 l->station = Station::Contacted;
+                l->receivedXid.clear();   // no XID exchange after contact
+                l->xidSent = false;
                 return complete(iob, kGood, 0,
                                 circuit ? "SNRM answered: UA from the link, link ready sent to the partner (station "
                                           "contacted)"
@@ -968,6 +977,7 @@ void CommLines::terminate(Line& l, bool detach)
     l.station = Station::Inactive;
     l.inbound.clear();
     l.receivedXid.clear();
+    l.xidSent = false;
     if (detach) {
         l.open = false;
         freePool(l);
@@ -983,6 +993,8 @@ void CommLines::stationLost(Line& l, const std::string& why)
     // DataStatePLSStationInop -> SnsRiobto (21) on a primary.
     l.station = l.primary ? Station::Open : Station::AwaitingContact;
     l.partnerReady = false;
+    l.xidSent = false;
+    l.receivedXid.clear();
     trace_.comm("line {}: station {:02X} inoperative: {}", l.number, l.stationAddress, why);
     if (l.primary) {
         queueInbound(l, kNoBuffer, kTimeout, {});
@@ -1057,7 +1069,24 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
             // PrcActsrgd: RtsXid (10) on the pending XID, SnsXidr posts it.
             if (Pending* p = findPending(l, kOpXid)) {
                 completeLater(l, p->iob, kGood, "XID answered (RtsXid)");
+                l.receivedXid.clear();   // a newer XID answers it
                 posted = true;
+            } else if (!e.response && l.xidSent && l.station != Station::Contacted) {
+                // An SDLC secondary only ever answers, but a partner on a
+                // combined (LLC) station sends its own XID command too,
+                // after it has answered the guest's.  The link answers it
+                // with the station's XID, as it does for a secondary, and
+                // keeps it as the answer to the guest's next XID: one read
+                // per XID the guest sends, and no second XID command on
+                // the circuit that the partner has no reason to answer.
+                // A partner that speaks first has not had the station's
+                // XID yet: its command reaches the guest, whose XID then
+                // goes out.
+                l.backend->sendXid(l.localXid, true, e.pollFinal);
+                l.receivedXid = e.data;
+                trace_.comm("line {}: the partner's XID command answered by the link; held for the next send XID",
+                            l.number);
+                break;
             }
             queueInbound(l, kXidBuffer, kXidNull, e.data);
         } else if (l.station == Station::AwaitingContact) {
@@ -1109,6 +1138,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
         break;
     case CommLinkEventKind::Disconnected:
         l.receivedXid.clear();
+        l.xidSent = false;
         if (l.station == Station::Contacted) {
             // SnsDisc (15) on a secondary, SnsRdiscr (14) on a primary.
             l.station = l.primary ? Station::Open : Station::AwaitingContact;
@@ -1175,6 +1205,13 @@ bool CommLines::service()
                 takeEvent(l, e, posted);
             }
         }
+        if (l.primary && !l.receivedXid.empty())
+            if (Pending* p = findPending(l, kOpXid)) {
+                completeLater(l, p->iob, kGood, "XID answered by the partner's held XID command (RtsXid)");
+                queueInbound(l, kXidBuffer, kXidNull, l.receivedXid);
+                l.receivedXid.clear();
+                posted = true;
+            }
         if (l.carwReleaseReturned) posted = finishCarwRelease(l) || posted;
         if (l.carwReturned) posted = finishCarw(l) || posted;
         posted = expireTimers(l) || posted;
