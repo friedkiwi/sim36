@@ -7,20 +7,26 @@
 # (command 82) like a console or file printer.  When it was left out, SSP
 # never learned of it and CNFIGSSP answered "SYSTEM PRINTER does not exist on
 # system".  The report must reach the client, closed by its form feed.
+# The printer is at 0.1, or at 1.0 on the r5 autoinstall volume, whose
+# configuration moved it there (test/cnfigssp-print-regression.sh).
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
+case $SIM36_VOLUME_RELEASE in
+  r5) config=tn5250-printer-1-0-machine.sim.in; printer=1.0 ;;
+  *)  config=default-tn5250-printer-machine.sim.in; printer=0.1 ;;
+esac
 
 S36_PORT_BASE=23900 \
-S36_LIST_CONFIG='default-tn5250-printer-machine.sim.in' \
-S36_LIST_PRINTER_CLIENT='0.1' \
+S36_LIST_CONFIG=$config \
+S36_LIST_PRINTER_CLIENT=$printer \
 S36_LIST_PRINTER_CLIENT_AT='paused' \
 S36_LIST_STATIONS='0' \
 S36_LIST_COMMAND='CNFIGSSP' \
 S36_LIST_STATION='W1' \
 S36_LIST_EXPECT_SCREEN='CONFIGURATION' \
 S36_LIST_CNFIG_PRINT=1 \
-S36_LIST_EXPECT_PRINTER_DRAIN='0.1' \
+S36_LIST_EXPECT_PRINTER_DRAIN=$printer \
 S36_LIST_EXPECT_PRINTER_TEXT='S/36 CONFIGURATION' \
 S36_LIST_SETTLE=1 \
 S36_LIST_TIMEOUT=240 \

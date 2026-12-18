@@ -1,0 +1,16 @@
+# The r5 autoinstall fixture's topology (test/printer-1-0-machine.sim.in)
+# with its system printer at 1.0 served to a TN5250 printer client instead
+# of the monitor console.  The volume is test-supplied and attached with
+# overlay writes.
+attach disk0 @VOLUME@ @ATTACH_MODE@
+set station 0.0 role console
+set station 0.1 role display
+set station 0.1 device-code 11
+set station 0.1 listen 127.0.0.1:2301
+set station 0.2 listen 127.0.0.1:2302
+set station 0.3 listen 127.0.0.1:2303
+set station 0.4 listen 127.0.0.1:2304
+set station 0.5 listen 127.0.0.1:2305
+set station 0.6 listen 127.0.0.1:2306
+set station 1.0 role printer
+set station 1.0 listen 127.0.0.1:2310

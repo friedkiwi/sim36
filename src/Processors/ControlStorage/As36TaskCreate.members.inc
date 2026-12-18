@@ -52,6 +52,13 @@
     bool systemMeasurementEnabled_ = false;
 
 public:
+    // Transient 3E's 80-byte guest copy of a display's TFRM36 transfer
+    // plist: +0 the auto-sign-on byte, +1 the ideographic flag, +8 the S/36
+    // user, +16 menu, +24 library, +32 procedure, +40 the OS/400 user, all
+    // EBCDIC blank-filled, then thirty binary zeros.  `user` is the name the
+    // station's session announced; blanks are dropped and it is upper-cased.
+    static std::vector<uint8_t> tfrm36GuestPayload(const std::string& user, bool autoSignOn);
+
     bool systemMeasurementEnabled() const { return systemMeasurementEnabled_; }
     // Apply the state-changing half of native action 0x1A (the system
     // measurement facility's size/stop actions).

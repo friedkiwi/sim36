@@ -1493,19 +1493,23 @@ bool As36ControlStorageProcessor::transientTransferM36(uint8_t function, uint8_t
     return true;
 }
 
-// The 80-byte guest copy of the transfer plist: +0 the auto-sign-on byte,
-// +1 the ideographic flag, +8 the S/36 user, +16 menu, +24 library, +32
-// procedure, +40 the OS/400 user, all EBCDIC blank-filled, then thirty
-// binary zeros.  The user name is the one the station's session announced.
+// The 80-byte guest copy of the transfer plist for the display at `unit`,
+// with the user name its session announced (none for a printer or an
+// absent station).
 std::vector<uint8_t> As36ControlStorageProcessor::buildTfrm36GuestPayload(int unit, bool autoSignOn)
+{
+    devices::WorkStationSlot* slot = devices_.workStations().find(unit);
+    std::string user = slot == nullptr || slot->isPrinter ? std::string() : slot->backend()->userName();
+    return tfrm36GuestPayload(user, autoSignOn);
+}
+
+std::vector<uint8_t> As36ControlStorageProcessor::tfrm36GuestPayload(const std::string& user, bool autoSignOn)
 {
     std::vector<uint8_t> payload(80, 0);
     payload[0] = autoSignOn ? 1 : 0;
     payload[1] = 1;
     for (int i = 8; i < 50; i++) payload[static_cast<std::size_t>(i)] = 0x40;
 
-    devices::WorkStationSlot* slot = devices_.workStations().find(unit);
-    std::string user = slot == nullptr || slot->isPrinter ? std::string() : slot->backend()->userName();
     std::string trimmed;
     for (char c : user)
         if (!std::isspace(static_cast<unsigned char>(c))) trimmed += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));

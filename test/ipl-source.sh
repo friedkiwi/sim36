@@ -44,6 +44,16 @@ EOF
   return 0
 }
 
+# The #LIBRARY extent of this volume, from its boot record: where phase 1's
+# library scan has to start.  It differs between SSP releases and volumes.
+printf 'do %s/test/advanced36-nolisten.sim\nattach disk0 %s overlay\nipl pause\nboot\nquit\n' \
+  "$ROOT" "$SIM36_VOLUME" > "$TMP/boot.sim"
+library=$("$SIM36" -c "$TMP/boot.sim" 2>&1 | sed -n 's/^#LIBRARY extent \([0-9][0-9]*\),.*/\1/p' | head -1)
+if [ -z "$library" ]; then
+  echo "  boot record names the #LIBRARY extent FAIL"; fail=$((fail + 1))
+  library=unknown
+fi
+
 # --- disk: no reload, so the IPL-source byte is never consulted --------------
 # The phase-1 gate performs its two stores when the IPL parameter byte's bit 01
 # is SET.  A disk IPL is the absence of a request, so the byte's bit 01 is clear
@@ -57,8 +67,9 @@ absent "disk      never asks for a diskette     " 'SVC 41 iob='
 absent "disk      never asks for a tape         " 'SVC 46 iob='
 # With the module's bytes in storage of their own, real 0x1000 is free, the
 # volume-geometry compare passes, and phase 1 reaches the #LIBRARY work and
-# asks the disk to SCAN sector 75441 through a translated buffer.
-check  "disk      reaches the LIBRARY scan      " 'sector=75441'
+# asks the disk to SCAN (A3/02) the #LIBRARY extent through a translated
+# buffer.
+check  "disk      reaches the LIBRARY scan      " "cmd=A3/02 sector=$library "
 check  "disk      through a translated buffer   " 'buffer=806000'
 
 # --- diskette: bits 1C clear -> SVC 41 ---------------------------------------

@@ -11,6 +11,23 @@ cd "$(dirname "$0")/.."
 prelude="do $ROOT/test/advanced36-nolisten.sim
 attach disk0 \"$SIM36_VOLUME\" overlay
 ipl pause"
+
+# The member to load is the volume's own: the first load module the #RPGLIB
+# listing shows, with the size and link address that listing gives.  Every
+# SSP release has #RPGLIB, but which members it holds, and their sizes,
+# differ between releases.
+printf '%s\nlib #RPGLIB 5\nquit\n' "$prelude" > "$TMP/lib.sim"
+listing=$("$SIM36" -c "$TMP/lib.sim" 2>&1) || true
+member=$(echo "$listing" | sed -n 's/^  O \([^ ]*\) *sector [0-9]* *\([0-9]*\) sectors *link \([0-9A-F]*\) .*/\1 \2 \3/p' | head -1)
+set -- $member
+if [ $# -ne 3 ]; then
+  echo "  #RPGLIB lists a load module            FAIL  (no 'O' member in the first five)"
+  echo "0 passed, 1 failed"
+  exit 1
+fi
+name=$1; sectors=$2; link=$3
+dumpat=$(echo "$link" | tr 'A-F' 'a-f')
+
 cat > "$TMP/run.sim" <<EOS
 $prelude
 show storage
@@ -27,8 +44,8 @@ set pxr1 80
 set psr 03
 set wr6 0029
 show cpu
-load #RPGLIB #AU002
-dump 0800 10
+load #RPGLIB $name
+dump $link 10
 load #RPGLIB NOSUCH
 load NOSUCH X
 show status
@@ -46,7 +63,7 @@ check "vtoc system: the system-area VTOC      " '-- system-area VTOC (block '
 check "vtoc system: the #LIBRARY extent       " '  LIBRARY   Library '
 check "vtoc user: the user VTOC               " '-- user VTOC (block '
 check "lib: directory header                  " '#RPGLIB: extent '
-check "lib: a member line                     " '  O #AU002    sector '
+check "lib: a member line                     " "  O $name "
 check "lib: unknown library                   " 'no such entry'
 check "boot: the boot record                  " 'boot record at sector 8191:'
 check "boot: the #LIBRARY extent              " '#LIBRARY extent '
@@ -54,8 +71,8 @@ check "sector: the boot sector                " '-- sector 8191 --'
 check "set/show cpu: registers                " 'IAR 1000  ARR 0000  XR1 0800  XR2 FFFF  PSR '
 check "set/show cpu: PXR1                     " 'xr1 80  xr2 00'
 check "set/show cpu: work register 6          " 'WR6 0029'
-check "load: a member at its link address     " 'loaded #AU002 (12 sectors) at 0800; IAR set'
-check "dump: one line at 0800                 " '000800  '
+check "load: a member at its link address     " "loaded $name ($sectors sectors) at $link; IAR set"
+check "dump: one line at the link address     " "00$dumpat  "
 check "load: unknown member                   " 'no member NOSUCH in #RPGLIB'
 check "load: unknown library                  " 'no such library'
 check "reset: the machine is released         " 'reset complete; machine stopped and configuration editable'
