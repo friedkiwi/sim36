@@ -437,6 +437,48 @@ set station default                            # back to the built-in seven stat
 A command file that declares any station defines the whole station set;
 one that declares none gets the built-in seven.
 
+### Screen size: 24x80 or 27x132
+
+SSP decides how big a display station's screen is from the device code
+**its own configuration** (CNFIGSSP) gives the station, not from the
+terminal.  For a station configured as a 3180 Model 2 (device code `11`),
+SSP shows listings (`SYSLIST CRT`) and some displays on 27 rows of 132
+columns: it sends Clear Unit Alternate, and Clear Unit to go back to 24x80.
+Real hardware works the same way: SSP does not ask the display what it can
+do, so the configured device code has to match the display on the cable.
+
+The TN5250 client says what it is in the terminal type it negotiates (RFC
+1205 section 2).  `IBM-3477-FC`, `IBM-3477-FG` and `IBM-3180-2` are 27x132
+displays.  `IBM-3179-2` (the `tn5250` default), `IBM-3196-A1`, `IBM-5292-2`,
+`IBM-5291-1`, `IBM-5251-11`, `IBM-5555-B01` and `IBM-5555-C01` are 24x80.
+Match the two:
+
+- on a station SSP configures as a 3180 Model 2, use a 27x132 terminal type:
+  `tn5250 env.TERM=IBM-3477-FC telnet://127.0.0.1:2300`;
+- or, for a 24x80 client, give the station a 24x80 device code in CNFIGSSP
+  (for example `15`, a 3196, or `25`, a 3179 Model 2).
+
+SIM/36 passes SSP's data stream to the client unchanged whichever terminal
+type it negotiated.  Changing the stream would lose columns 81 to 132 and
+rows 25 to 27, and SIM/36 cannot change the size SSP chose.  Some 24x80
+clients switch to 27x132 anyway; `tn5250` does.  When SSP sends Clear Unit
+Alternate to a client that negotiated a 24x80 terminal type, the monitor
+says so once per session:
+
+```
+station 0.2: SSP switched this station to 27x132 (Clear Unit Alternate), but the client negotiated IBM-3179-2, a 24x80 display. ...
+```
+
+`stations` shows each client's terminal type with its screen size
+(`terminal IBM-3179-2 (24x80)`) and counts these requests.
+
+The emulator's own `device-code` for a display (`set station 0.1
+device-code 11`, the default) does not change this.  It is what the work
+station controller reports when SSP reads the current configuration, but
+SSP configures each station from its own record: with `device-code 25` on
+0.1 of the r5 volume, SSP still configures 0.1 as a 3180 Model 2 and still
+sends it Clear Unit Alternate.
+
 Printers have one output attachment. They can keep their own TN5250 listener,
 write decoded output to the monitor console, or append the exact guest byte
 stream to a file. The `printer` role implies the emulator's PB printer

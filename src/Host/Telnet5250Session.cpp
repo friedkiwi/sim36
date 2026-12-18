@@ -1,5 +1,7 @@
 #include "Host/Telnet5250Session.h"
 
+#include "Host/TerminalTypes.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -48,13 +50,12 @@ const char* const kUserVar = "USER";
 // or "IBM-5553-B01" (double-byte).  Those two are the whole printer set.
 const char* const kPrinterTerminalTypes[] = {"IBM-3812-1", "IBM-5553-B01"};
 
-// The display terminal types, from RFC 1205 section 2's own list.  Kept
-// separate from the printer set rather than derived as "not a printer", so
-// that a type in NEITHER list can be told apart from a type that contradicts
-// the endpoint: the first is a client this emulator has not met, the second
-// a misconfiguration.
-const char* const kDisplayTerminalTypes[] = {"IBM-3179-2", "IBM-3180-2", "IBM-3196-A1", "IBM-5251-11",
-                                             "IBM-5291-1", "IBM-5292-2", "IBM-5555-B01", "IBM-5555-C01"};
+// The display terminal types are RFC 1205 section 2's own list, held with
+// the screen each one is in Host/TerminalTypes.  They are kept separate from
+// the printer set rather than derived as "not a printer", so that a type in
+// NEITHER list can be told apart from a type that contradicts the endpoint:
+// the first is a client this emulator has not met, the second a
+// misconfiguration.
 
 bool equalsIgnoreCase(const std::string& a, const std::string& b)
 {
@@ -560,7 +561,7 @@ void Telnet5250Session::handleSubnegotiation(const std::vector<uint8_t>& sb)
 
 // Is this client's announced type one this endpoint can serve?  A type in
 // neither published list is ALLOWED, with a trace: RFC 1205 and RFC 2877
-// between them name ten types and clients emulate more than ten devices, so
+// between them name twelve types and clients emulate more devices than that, so
 // refusing an unrecognised one would break working clients to catch a
 // misconfiguration.  A type positively identified as the OTHER family is
 // refused, because that is not an unknown, it is a contradiction.
@@ -588,11 +589,10 @@ bool Telnet5250Session::classifyTerminalType(const std::string& type, StationKin
             kind = StationKind::Printer;
             return true;
         }
-    for (const char* t : kDisplayTerminalTypes)
-        if (equalsIgnoreCase(t, type)) {
-            kind = StationKind::Display;
-            return true;
-        }
+    if (TerminalTypes::isDisplay(type)) {
+        kind = StationKind::Display;
+        return true;
+    }
     return false;
 }
 

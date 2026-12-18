@@ -10,6 +10,8 @@
 
 #include "Storage/Ebcdic.h"
 #include "Host/PrinterPdf.h"
+#include "Host/DataStream5250.h"
+#include "Host/TerminalTypes.h"
 
 namespace sim36::host {
 
@@ -1035,7 +1037,55 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         appendDiagnosticLocked("out", "sent", opcode, flags, data, offset, length);
     }
     trace_->ws("{}: record out {} flags={} {} byte(s)", label(), opcodeName(opcode), flagsName(flags), length);
+    if (opcode != WorkstationOpcode::SaveScreen) noteScreenSize(s, data, offset, length);
     return true;
+}
+
+// Clear Unit Alternate is a command, so only a reader that takes the stream
+// command by command can find it: x'04 20' is also an SBA to row 4 column
+// 32, or two characters of a field.
+bool WorkstationBackend::requestsWideScreen(const uint8_t* data, int offset, int length)
+{
+    if (data == nullptr || length < 2) return false;
+    ds5250::Tokenizer tokens(data, offset, offset + length);
+    ds5250::Token t;
+    while (tokens.next(t))
+        if (t.kind == ds5250::Kind::Command && t.code == ds5250::kClearUnitAlternate) return true;
+    return false;
+}
+
+std::string WorkstationBackend::terminalDescription() const
+{
+    const std::string type = terminalType();
+    if (type.empty()) return type;
+    return type + " (" + TerminalTypes::describe(TerminalTypes::displayScreen(type)) + ")";
+}
+
+void WorkstationBackend::noteScreenSize(const std::shared_ptr<Telnet5250Session>& session, const uint8_t* data,
+                                        int offset, int length)
+{
+    if (!requestsWideScreen(data, offset, length)) return;
+    const std::string type = session->terminalType();
+    const DisplayScreen screen = TerminalTypes::displayScreen(type);
+    // A 27x132 type can show it.  A type RFC 1205 does not name may be one
+    // that can, so only a type known to be 24x80 is a mismatch.
+    if (!screen.known() || screen.wide()) {
+        trace_->ws("{}: Clear Unit Alternate (27x132) to a {} client", label(), type);
+        return;
+    }
+    wideToNarrow_++;
+    trace_->ws("{}: Clear Unit Alternate (27x132) to {}, a {} display", label(), type, TerminalTypes::describe(screen));
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        if (wideWarned_.lock() == session) return;
+        wideWarned_ = session;
+    }
+    fmt::print("{}: SSP switched this station to 27x132 (Clear Unit Alternate), but the client negotiated {}, "
+               "a {} display. SSP takes the screen size from the station's device code in its own configuration "
+               "(CNFIGSSP), not from the terminal: connect with a 27x132 terminal type (IBM-3477-FC, IBM-3477-FG or "
+               "IBM-3180-2), or give the station a 24x80 device code in CNFIGSSP.\n",
+               label(), type, TerminalTypes::describe(screen));
+    std::fflush(stdout);
 }
 
 // The guest has written to the display: whatever the client types from now

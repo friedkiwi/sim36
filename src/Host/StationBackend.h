@@ -312,6 +312,22 @@ public:
     bool sendReadScreen();
     bool sendRestoreScreen(const uint8_t* data, int offset, int length);
     bool sendSavedReadMode(uint8_t mode);
+
+    // The screen size SSP asks for and the screen the client said it is.
+    // SSP decides whether a station is 27x132 from the device code its own
+    // configuration (CNFIGSSP) gives the station, never from the terminal,
+    // and switches it with Clear Unit Alternate (ESC 20).  A client that
+    // negotiated a 24x80 terminal type (RFC 1205 section 2: IBM-3179-2 and
+    // the rest) has said it cannot show that.  The record still goes to the
+    // client unchanged, because it is what the guest wrote and many clients
+    // switch to 27x132 anyway; the operator is told once per session.
+    static bool requestsWideScreen(const uint8_t* data, int offset, int length);
+    // Clear Unit Alternate records sent to a client that negotiated a 24x80
+    // display terminal type.
+    long long wideRequestsToNarrowClient() const { return wideToNarrow_; }
+    // The client's display terminal type, with the screen it is ("IBM-3179-2
+    // (24x80)"); empty with no client.
+    std::string terminalDescription() const;
     // Take the next data stream the station sent, verbatim, or false.
     bool tryTakeInput(std::vector<uint8_t>& stream);
     // True when the record whose status is about to be reported carries
@@ -353,6 +369,9 @@ private:
     void appendDiagnosticLocked(const char* direction, const char* disposition, WorkstationOpcode opcode,
                                 WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
     bool send(WorkstationOpcode opcode, WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
+    // After a record went to the client: count and report a 27x132 request
+    // the client's terminal type cannot show.
+    void noteScreenSize(const std::shared_ptr<Telnet5250Session>& session, const uint8_t* data, int offset, int length);
 
     static constexpr int kDiagnosticHistoryLimit = 64;
     mutable std::mutex gate_;
@@ -373,6 +392,9 @@ private:
     bool staleScreen_ = false;
     std::atomic<bool> inputEnabled_{false};
     std::atomic<bool> messageWaiting_{false};
+    std::atomic<long long> wideToNarrow_{0};
+    // The session already told about a 27x132 request.  gate_ held.
+    std::weak_ptr<Telnet5250Session> wideWarned_;
     // Console only, consoleGate_ held: the read command the last Put/Get
     // ended with.
     std::vector<uint8_t> lastReadCommand_;

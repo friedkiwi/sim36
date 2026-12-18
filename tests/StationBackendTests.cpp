@@ -12,6 +12,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
+#include "Host/TerminalTypes.h"
 #include "Machine/Machine.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Storage/DiskBackend.h"
@@ -302,6 +303,48 @@ TEST_CASE("station backend: the console's Sys Req and Attn keys arrive as the cl
     CHECK_FALSE(display.injectConsoleControl(WorkstationRecordFlags::SystemRequest));
 }
 
+TEST_CASE("terminal types: RFC 1205 section 2's display types and the screen each one is")
+{
+    using host::TerminalTypes;
+    // The three 27x132 displays.
+    for (const char* wide : {"IBM-3477-FC", "IBM-3477-FG", "IBM-3180-2"}) {
+        CAPTURE(wide);
+        CHECK(TerminalTypes::displayScreen(wide).wide());
+        CHECK(TerminalTypes::describe(TerminalTypes::displayScreen(wide)) == "27x132");
+    }
+    // The seven 24x80 ones.
+    for (const char* narrow : {"IBM-3179-2", "IBM-3196-A1", "IBM-5292-2", "IBM-5291-1", "IBM-5251-11", "IBM-5555-B01",
+                               "IBM-5555-C01"}) {
+        CAPTURE(narrow);
+        const host::DisplayScreen screen = TerminalTypes::displayScreen(narrow);
+        CHECK(screen.known());
+        CHECK_FALSE(screen.wide());
+        CHECK(TerminalTypes::describe(screen) == "24x80");
+    }
+    // Telnet compares terminal types without regard to case (RFC 1091).
+    CHECK(TerminalTypes::displayScreen("ibm-3477-fc").wide());
+    // A printer, or a type RFC 1205 does not list, is no display it knows.
+    CHECK_FALSE(TerminalTypes::isDisplay("IBM-3812-1"));
+    CHECK_FALSE(TerminalTypes::isDisplay("IBM-3477-FC-X"));
+    CHECK_FALSE(TerminalTypes::isDisplay(""));
+    CHECK(TerminalTypes::describe(TerminalTypes::displayScreen("XTERM")) == "unknown size");
+}
+
+TEST_CASE("station backend: Clear Unit Alternate is found as a command, not as bytes")
+{
+    // ESC 20 00: Clear Unit Alternate, then a Write To Display.
+    const std::vector<uint8_t> wide = {0x04, 0x20, 0x00, 0x04, 0x11, 0x00, 0x08, 0x11, 0x1B, 0x84, 0xC1};
+    CHECK(WorkstationBackend::requestsWideScreen(wide.data(), 0, static_cast<int>(wide.size())));
+    // The same command after a Clear Format Table, at an offset.
+    const std::vector<uint8_t> later = {0xEE, 0xEE, 0x04, 0x50, 0x04, 0x20, 0x00};
+    CHECK(WorkstationBackend::requestsWideScreen(later.data(), 2, 5));
+    CHECK_FALSE(WorkstationBackend::requestsWideScreen(later.data(), 0, 4));
+    // x'04 20' as an SBA to row 4 column 32, and as field data: no command.
+    const std::vector<uint8_t> sba = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x04, 0x20, 0xC1, 0x04, 0x20};
+    CHECK_FALSE(WorkstationBackend::requestsWideScreen(sba.data(), 0, 10));
+    CHECK_FALSE(WorkstationBackend::requestsWideScreen(nullptr, 0, 0));
+}
+
 #ifndef _WIN32
 
 namespace {
@@ -328,10 +371,10 @@ struct Pair {
 };
 
 // Answer the server's opening exactly as a 5250 client does.
-void negotiate(const Pair& p)
+void negotiate(const Pair& p, const std::string& terminalType = "IBM-3179-2")
 {
     std::vector<uint8_t> b = {IAC, WILL, OPT_TTYPE, IAC, SB, OPT_TTYPE, 0};
-    for (char c : std::string("IBM-3179-2")) b.push_back(static_cast<uint8_t>(c));
+    for (char c : terminalType) b.push_back(static_cast<uint8_t>(c));
     b.insert(b.end(), {IAC, SE, IAC, WILL, OPT_EOR, IAC, DO, OPT_EOR, IAC, WILL, OPT_BINARY, IAC, DO, OPT_BINARY});
     p.write(b);
 }
@@ -382,13 +425,14 @@ struct Records {
     }
 };
 
-std::shared_ptr<host::Telnet5250Session> readySession(const Pair& p, monitor::Tracer& trace)
+std::shared_ptr<host::Telnet5250Session> readySession(const Pair& p, monitor::Tracer& trace,
+                                                     const std::string& terminalType = "IBM-3179-2")
 {
     auto session = std::make_shared<host::Telnet5250Session>(
         p.server, "test peer", "test session", host::StationKind::Display, &trace, [](const WorkstationRecord&) {},
         [] {}, [](const std::string&, host::StationKind) {});
     session->start();
-    negotiate(p);
+    negotiate(p, terminalType);
     REQUIRE(waitFor([&] { return session->ready(); }));
     return session;
 }
@@ -849,6 +893,62 @@ TEST_CASE("snapshot: a display in text (WP) mode keeps its text lines across a s
     }
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+TEST_CASE("station backend: 27x132 goes to every client unchanged, and a 24x80 terminal type is reported")
+{
+    monitor::Tracer trace;
+    const std::vector<uint8_t> wide = {0x04, 0x20, 0x00, 0x04, 0x11, 0x00, 0x08, 0x11, 0x1B, 0x84, 0xC1};
+    const std::vector<uint8_t> narrow = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x18, 0x50, 0xC1};
+
+    for (const char* type : {"IBM-3179-2", "IBM-3477-FC", "IBM-3180-2", "NOT-A-5250-TYPE"}) {
+        CAPTURE(type);
+        const bool mismatch = std::string(type) == "IBM-3179-2";
+        WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+        Pair p;
+        auto session = readySession(p, trace, type);
+        REQUIRE(terminal.adoptSession(session));
+        Records r;
+        r.feed(p, 200);
+        r.records.clear();
+
+        REQUIRE(terminal.sendPut(wide.data(), 0, static_cast<int>(wide.size()), false));
+        REQUIRE(terminal.sendPut(narrow.data(), 0, static_cast<int>(narrow.size()), false));
+        REQUIRE(terminal.sendPut(wide.data(), 0, static_cast<int>(wide.size()), true));
+        r.feed(p);
+        // What SSP wrote is what the client gets, whatever it negotiated.
+        REQUIRE(r.records.size() == 3);
+        CHECK(std::vector<uint8_t>(r.records[0].begin() + 10, r.records[0].end()) == wide);
+        CHECK(std::vector<uint8_t>(r.records[1].begin() + 10, r.records[1].end()) == narrow);
+        CHECK(std::vector<uint8_t>(r.records[2].begin() + 10, r.records[2].end()) == wide);
+        // Only a client that said it is a 24x80 display counts the requests.
+        CHECK(terminal.wideRequestsToNarrowClient() == (mismatch ? 2 : 0));
+        CHECK(terminal.terminalDescription() ==
+              std::string(type) + " (" + host::TerminalTypes::describe(host::TerminalTypes::displayScreen(type)) + ")");
+        session->dispose();
+        session->waitForReader();
+    }
+}
+
+TEST_CASE("telnet session: a 27x132 display type on a printer endpoint is a contradiction, not an unknown")
+{
+    monitor::Tracer trace;
+    Pair p;
+    std::string mismatchType;
+    host::StationKind announced = host::StationKind::Printer;
+    auto session = std::make_shared<host::Telnet5250Session>(
+        p.server, "test peer", "test session", host::StationKind::Printer, &trace, [](const WorkstationRecord&) {},
+        [] {}, [&](const std::string& type, host::StationKind kind) {
+            mismatchType = type;
+            announced = kind;
+        });
+    session->start();
+    negotiate(p, "IBM-3477-FC");
+    REQUIRE(waitFor([&] { return !mismatchType.empty(); }));
+    CHECK(mismatchType == "IBM-3477-FC");
+    CHECK(announced == host::StationKind::Display);
+    session->dispose();
+    session->waitForReader();
 }
 
 #endif

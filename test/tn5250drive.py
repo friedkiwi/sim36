@@ -10,7 +10,9 @@ WHY THIS EXISTS
 ---------------
 ``test/tn5250-capture.py`` proves records cross the wire but has no screen
 model, so driving a panel means hand-computing SBA addresses and FFW field
-lengths out of a hex dump.  This module gives the session a 24x80 buffer, a
+lengths out of a hex dump.  This module gives the session a 24x80 buffer
+(27x132 after Clear Unit Alternate, when it negotiated a 27x132 terminal
+type: IBM-3477-FC, IBM-3477-FG or IBM-3180-2), a
 field table derived from the guest's own Start-of-Field orders, and
 label-addressed input, so a test can say:
 
@@ -27,7 +29,7 @@ WHAT IT MODELS
 Output (guest -> display), inside a WTD command:
     SOH 01, RA 02, EA 03, TD 10, SBA 11, WEA 12, IC 13, MC 14, WDSF 15, SF 1D
 Commands (after ESC 04):
-    40 Clear Unit, 4F Clear Unit Alternate, 50 Clear Format Table,
+    40 Clear Unit, 20 Clear Unit Alternate, 50 Clear Format Table,
     11 Write To Display, 21/22 Write Error Code, 02/03 Save, 12/13 Restore,
     23 Roll, F3 Write Structured Field,
     42 Read Input Fields, 52 Read MDT Fields, 82 Read MDT Alternate,
@@ -71,7 +73,8 @@ CMD_NAMES = {
     0x02: "SaveScreen", 0x03: "SavePartialScreen",
     0x11: "WriteToDisplay", 0x12: "RestoreScreen", 0x13: "RestorePartialScreen",
     0x21: "WriteErrorCode", 0x22: "WriteErrorCodeToWindow", 0x23: "Roll",
-    0x40: "ClearUnit", 0x4F: "ClearUnitAlternate", 0x50: "ClearFormatTable",
+    0x40: "ClearUnit", 0x20: "ClearUnitAlternate", 0x4F: "Clear(4F)",
+    0x50: "ClearFormatTable",
     0x42: "ReadInputFields", 0x52: "ReadMdtFields", 0x82: "ReadMdtFieldsAlt",
     0x62: "ReadScreenImmediate", 0x66: "ReadScreenPrint", 0x72: "ReadImmediate",
     0xF3: "WriteStructuredField",
@@ -99,7 +102,11 @@ for _n in range(13, 25):
     AID["F%d" % _n] = 0xB0 + (_n - 12)     # F13..F24 -> 0xB1..0xBC
     AID["CMD%d" % _n] = 0xB0 + (_n - 12)
 
-ROWS, COLS = 24, 80
+ROWS, COLS = 24, 80                         # every display's base size
+WIDE_ROWS, WIDE_COLS = 27, 132              # after Clear Unit Alternate
+# RFC 1205 section 2's 27x132 displays: the terminal types that take Clear
+# Unit Alternate.  Every other display type there is 24x80.
+WIDE_TERMINAL_TYPES = {"IBM-3477-FC", "IBM-3477-FG", "IBM-3180-2"}
 BLANK = 0x40                                # EBCDIC space
 
 
@@ -138,8 +145,9 @@ class Field(object):
     an input record must point at.
     """
 
-    def __init__(self, row, col, length, attr, ffw, fcws, index):
+    def __init__(self, row, col, length, attr, ffw, fcws, index, rows=ROWS, cols=COLS):
         self.row, self.col, self.length = row, col, length
+        self.rows, self.cols = rows, cols   # the screen the field is on
         self.attr, self.ffw, self.fcws = attr, ffw, fcws
         self.index = index
         self.mdt = bool(ffw is not None and (ffw >> 8) & 0x08)
@@ -181,10 +189,10 @@ class Field(object):
 
     def positions(self):
         """Yield (row, col) for each data position, wrapping at the margin."""
-        offset = (self.row - 1) * COLS + (self.col - 1)
+        offset = (self.row - 1) * self.cols + (self.col - 1)
         for i in range(self.length):
-            p = (offset + i) % (ROWS * COLS)
-            yield p // COLS + 1, p % COLS + 1
+            p = (offset + i) % (self.rows * self.cols)
+            yield p // self.cols + 1, p % self.cols + 1
 
     def __repr__(self):
         kind = "input" if self.is_input else ("bypass" if self.bypass else "out")
@@ -195,10 +203,19 @@ class Field(object):
 
 
 class Screen(object):
-    """A 24x80 display image plus its format table."""
+    """A display image plus its format table.
 
-    def __init__(self):
-        self.buf = bytearray([BLANK] * (ROWS * COLS))
+    24x80, or 27x132 between a Clear Unit Alternate and the next Clear Unit
+    when ``wide`` (the terminal type is one of WIDE_TERMINAL_TYPES).  A 24x80
+    display does not take Clear Unit Alternate: it is counted in
+    ``alternate_refused`` and the screen stays 24x80.
+    """
+
+    def __init__(self, wide=False):
+        self.wide = wide
+        self.rows, self.cols = ROWS, COLS
+        self.alternate_refused = 0
+        self.buf = bytearray([BLANK] * (self.rows * self.cols))
         self.attr_pos = set()               # offsets occupied by attribute bytes
         self.fields = []
         self.cursor = (1, 1)                # 1-based (row, col)
@@ -211,10 +228,13 @@ class Screen(object):
 
     # -- raw buffer ---------------------------------------------------------
     def _off(self, row, col):
-        return ((row - 1) % ROWS) * COLS + ((col - 1) % COLS)
+        return ((row - 1) % self.rows) * self.cols + ((col - 1) % self.cols)
 
-    def clear(self):
-        self.buf = bytearray([BLANK] * (ROWS * COLS))
+    def clear(self, rows=ROWS, cols=COLS):
+        """Clear Unit: blank, and back to 24x80 (Clear Unit Alternate passes
+        27x132)."""
+        self.rows, self.cols = rows, cols
+        self.buf = bytearray([BLANK] * (self.rows * self.cols))
         self.attr_pos = set()
         self.fields = []
         self.cursor = (1, 1)
@@ -222,18 +242,27 @@ class Screen(object):
         self.keyboard_unlocked = False
         self.first_input_field = 0
 
+    def clear_alternate(self):
+        """Clear Unit Alternate: the 27x132 screen, on a display that has one."""
+        if self.wide:
+            self.clear(WIDE_ROWS, WIDE_COLS)
+            return True
+        self.alternate_refused += 1
+        self.clear()
+        return False
+
     def clear_format_table(self):
         self.fields = []
         self.first_input_field = 0
 
     def put(self, off, byte):
-        self.buf[off % (ROWS * COLS)] = byte
+        self.buf[off % (self.rows * self.cols)] = byte
 
     # -- reading ------------------------------------------------------------
     def row_text(self, row):
-        start = (row - 1) * COLS
+        start = (row - 1) * self.cols
         out = []
-        for i in range(start, start + COLS):
+        for i in range(start, start + self.cols):
             b = self.buf[i]
             # Anything below x'40' on a 5250 buffer is a field attribute or a
             # control, not text: it occupies a position and displays as blank.
@@ -242,24 +271,24 @@ class Screen(object):
         # Write Error Code uses the terminal's operator-message overlay.  It
         # temporarily covers the configured message row; it is not written
         # into the display buffer that Read Input Fields subsequently returns.
-        if row == ROWS and self.error:
+        if row == self.rows and self.error:
             message = to_ascii(self.error)
-            out[:min(COLS, len(message))] = message[:COLS]
+            out[:min(self.cols, len(message))] = message[:self.cols]
         return "".join(out)
 
     def text(self):
-        return "\n".join(self.row_text(r) for r in range(1, ROWS + 1))
+        return "\n".join(self.row_text(r) for r in range(1, self.rows + 1))
 
     def render(self, title=None, fields=False):
-        bar = "     +" + "-" * COLS + "+"
+        bar = "     +" + "-" * self.cols + "+"
         head = "          " + "".join(str((c // 10) % 10) or " "
-                                      for c in range(1, COLS + 1))
-        ruler = "          " + "".join(str(c % 10) for c in range(1, COLS + 1))
+                                      for c in range(1, self.cols + 1))
+        ruler = "          " + "".join(str(c % 10) for c in range(1, self.cols + 1))
         lines = []
         if title:
             lines.append(title)
         lines += [head, ruler, bar]
-        for r in range(1, ROWS + 1):
+        for r in range(1, self.rows + 1):
             lines.append("%4d |%s|" % (r, self.row_text(r)))
         lines.append(bar)
         lines.append("     cursor r%d c%d   last command: %s" % (
@@ -291,7 +320,7 @@ class Screen(object):
     def find(self, needle, ignore_case=True):
         """Return (row, col) of the first occurrence of ``needle``, or None."""
         hay = needle.upper() if ignore_case else needle
-        for r in range(1, ROWS + 1):
+        for r in range(1, self.rows + 1):
             line = self.row_text(r)
             if ignore_case:
                 line = line.upper()
@@ -356,7 +385,7 @@ class Screen(object):
                 stop = max(start, f.col - 2)        # -1 for 1-based, -1 for attr
                 text = line[start:stop]
                 f.label = self._clean_label(text)
-                prev_end = min(COLS, f.col - 1 + f.length)
+                prev_end = min(self.cols, f.col - 1 + f.length)
             # A field with no caption to its left may still be captioned by the
             # nearest text above it in the same column band; only used as a
             # fallback so ordinary panels keep their real captions.
@@ -367,7 +396,7 @@ class Screen(object):
     def _label_from_above(self, field):
         for r in range(field.row - 1, 0, -1):
             line = self.row_text(r)
-            seg = line[max(0, field.col - 6):min(COLS, field.col + field.length + 4)]
+            seg = line[max(0, field.col - 6):min(self.cols, field.col + field.length + 4)]
             cleaned = self._clean_label(seg)
             if cleaned:
                 return cleaned
@@ -445,6 +474,14 @@ class Parser(object):
                 if cmd in (0x40, 0x4F):
                     s.clear()
                     off = 0
+                elif cmd == 0x20:               # Clear Unit Alternate
+                    parameter = body[i] if i < n else None
+                    i += 1                      # x'00' or x'80'
+                    wide = s.clear_alternate()
+                    off = 0
+                    self._log("  parameter %s, %s" % (
+                        "missing" if parameter is None else "%02X" % parameter,
+                        "27x132" if wide else "refused: a 24x80 display"))
                 elif cmd == 0x50:
                     s.clear_format_table()
                 elif cmd == 0x11:               # Write To Display
@@ -489,16 +526,16 @@ class Parser(object):
                     # nothing.  (lib5250's dbuffer.c reads them as 0-based
                     # row indexes, one line off.)  Vacated lines are left
                     # for the following WTD to fill.
-                    if lines and 0 < top < bottom <= ROWS and abs(lines) <= bottom - top:
+                    if lines and 0 < top < bottom <= s.rows and abs(lines) <= bottom - top:
                         first, last = top - 1, bottom - 1
                         rows = range(first, last + 1) if lines < 0 \
                             else range(last, first - 1, -1)
                         for row in rows:
                             target = row + lines
                             if first <= target <= last:
-                                src = row * COLS
-                                dst = target * COLS
-                                s.buf[dst:dst + COLS] = s.buf[src:src + COLS]
+                                src = row * s.cols
+                                dst = target * s.cols
+                                s.buf[dst:dst + s.cols] = s.buf[src:src + s.cols]
                     self._log("  roll top=%d bottom=%d lines=%d" %
                               (top, bottom, lines))
                 elif cmd in READ_COMMANDS:
@@ -532,12 +569,12 @@ class Parser(object):
                     i += 4
                     target = s._off(max(1, row), max(1, col))
                     guard = 0
-                    while off != target and guard <= ROWS * COLS:
+                    while off != target and guard <= s.rows * s.cols:
                         s.put(off, ch)
-                        off = (off + 1) % (ROWS * COLS)
+                        off = (off + 1) % (s.rows * s.cols)
                         guard += 1
                     s.put(off, ch)
-                    off = (off + 1) % (ROWS * COLS)
+                    off = (off + 1) % (s.rows * s.cols)
                     self._log("RA to r%d c%d char %02X" % (row, col, ch))
                     continue
                 if b == 0x03 and i + 3 < n:                     # EA
@@ -546,10 +583,10 @@ class Parser(object):
                     i += max(0, count - 1)      # attribute-type list
                     target = s._off(max(1, row), max(1, col))
                     guard = 0
-                    while off != target and guard <= ROWS * COLS:
+                    while off != target and guard <= s.rows * s.cols:
                         s.put(off, BLANK)
                         s.attr_pos.discard(off)
-                        off = (off + 1) % (ROWS * COLS)
+                        off = (off + 1) % (s.rows * s.cols)
                         guard += 1
                     self._log("EA to r%d c%d" % (row, col))
                     continue
@@ -559,7 +596,7 @@ class Parser(object):
                     for k in range(ln):
                         if i + k < n:
                             s.put(off, body[i + k])
-                            off = (off + 1) % (ROWS * COLS)
+                            off = (off + 1) % (s.rows * s.cols)
                     i += ln
                     continue
                 if b == 0x12:                                   # WEA
@@ -585,7 +622,7 @@ class Parser(object):
 
             s.put(off, b)
             s.attr_pos.discard(off)
-            off = (off + 1) % (ROWS * COLS)
+            off = (off + 1) % (s.rows * s.cols)
             i += 1
 
         s.derive_labels()
@@ -622,9 +659,9 @@ class Parser(object):
         # starts at the next one.
         s.put(off, attr)
         s.attr_pos.add(off)
-        off = (off + 1) % (ROWS * COLS)
-        row, col = off // COLS + 1, off % COLS + 1
-        field = Field(row, col, length, attr, ffw, fcws, len(s.fields))
+        off = (off + 1) % (s.rows * s.cols)
+        row, col = off // s.cols + 1, off % s.cols + 1
+        field = Field(row, col, length, attr, ffw, fcws, len(s.fields), s.rows, s.cols)
         s.add_field(field)
         self._log("SF r%d c%d len=%d attr=%02X ffw=%s" % (
             row, col, length, attr, "----" if ffw is None else "%04X" % ffw))
@@ -634,7 +671,7 @@ class Parser(object):
         # they do not begin after it.  This is the exact cursor sequence in
         # lib5250 session.c:1759..1805.
         if ffw is not None:
-            end = (off + length) % (ROWS * COLS)
+            end = (off + length) % (s.rows * s.cols)
             s.put(end, 0x20)
             s.attr_pos.add(end)
         return i, off
@@ -659,7 +696,7 @@ class Session(object):
         self.device_name = device_name
         self.verbose = verbose
         self.sock = None
-        self.screen = Screen()
+        self.screen = Screen(wide=device_type.upper() in WIDE_TERMINAL_TYPES)
         self.records = []                   # raw logical records, guest -> here
         self.sent = []                      # raw logical records, here -> guest
         self.trace = []
@@ -821,8 +858,21 @@ class Session(object):
     def _is_query(self, body):
         return self.QUERY in body
 
+    def _query_reply(self):
+        """The transcribed reply, with the device type and model in it
+        replaced the way lib5250 writes them (session.c: the digits after
+        "IBM-" as %04d and after the next "-" as %02d, in EBCDIC)."""
+        reply = self.QUERY_REPLY
+        stock = "3179".encode("cp037") + b"\x00" + "02".encode("cp037")
+        parts = self.device_type.split("-")
+        digits = lambda text: int(re.match(r"\d*", text).group() or 0)
+        kind = digits(parts[1]) if len(parts) > 1 else 0
+        model = digits(parts[2]) if len(parts) > 2 else 1
+        ours = ("%04d" % kind).encode("cp037") + b"\x00" + ("%02d" % model).encode("cp037")
+        return reply.replace(stock, ours, 1)
+
     def _answer_query(self):
-        self.sock.sendall(self.QUERY_REPLY + bytes([IAC, EOR]))
+        self.sock.sendall(self._query_reply() + bytes([IAC, EOR]))
         self.trace.append("[%s] answered the 5250 Query (%d bytes)"
                           % (self.name, len(self.QUERY_REPLY)))
 
@@ -867,8 +917,11 @@ class Session(object):
         """
         s = self.screen
         row, col = s.cursor
-        out = bytearray([ESC, 0x12, ESC, 0x40, ESC, 0x11, 0x00, 0x00,
-                         0x13, row, col])
+        # A 27x132 image is restored onto a 27x132 screen (wtd.c starts it
+        # with Clear Unit Alternate when the display is that size).
+        clear = [ESC, 0x20, 0x00] if (s.rows, s.cols) == (WIDE_ROWS, WIDE_COLS) else [ESC, 0x40]
+        out = bytearray([ESC, 0x12] + clear + [ESC, 0x11, 0x00, 0x00,
+                                               0x13, row, col])
 
         # libtn5250 detects a field while visiting the attribute cell: the
         # field itself starts at the following display position.
@@ -891,12 +944,12 @@ class Session(object):
                 # Clear Unit already made this run NUL; move the buffer address
                 # to the first cell after it.  A final run is intentionally not
                 # flushed below, exactly as wtd.c behaves.
-                out.extend([0x11, next_off // COLS + 1,
-                            next_off % COLS + 1])
+                out.extend([0x11, next_off // s.cols + 1,
+                            next_off % s.cols + 1])
             else:
                 target = next_off - 1
-                out.extend([0x02, target // COLS + 1,
-                            target % COLS + 1, run_char])
+                out.extend([0x02, target // s.cols + 1,
+                            target % s.cols + 1, run_char])
             run_char = None
             run_count = 0
 
