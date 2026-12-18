@@ -876,3 +876,111 @@ TEST_CASE("folder tape manifests are bounded and confined to the folder")
         fs::remove_all(outside, ec);
     }
 }
+
+namespace {
+
+// A standard-labeled tape with one dataset, DISCFILE, holding one data block
+// "DATA": VOL1 | mark | HDR1 HDR2 UHL1 UHL2 | mark | data | mark | ...
+void writeDiscfile(const TapeFolder& tape)
+{
+    std::string reason;
+    auto back = storage::FolderTapeBackend::open(tape.path.string(), false, reason);
+    REQUIRE_MESSAGE(back != nullptr, reason);
+    back->load();
+    std::vector<uint8_t> vol1;
+    REQUIRE(back->readBlock(vol1) == storage::TapeResult::Ok);
+    const uint8_t ids[4][4] = {
+        {0xC8, 0xC4, 0xD9, 0xF1}, {0xC8, 0xC4, 0xD9, 0xF2}, {0xE4, 0xC8, 0xD3, 0xF1}, {0xE4, 0xC8, 0xD3, 0xF2}};
+    const uint8_t discfile[] = {0xC4, 0xC9, 0xE2, 0xC3, 0xC6, 0xC9, 0xD3, 0xC5};
+    for (const auto& id : ids) {
+        std::vector<uint8_t> label(80, 0x40);
+        std::copy(std::begin(id), std::end(id), label.begin());
+        if (id[3] == 0xF1 && id[0] == 0xC8) std::copy(std::begin(discfile), std::end(discfile), label.begin() + 4);
+        REQUIRE(back->writeBlock(label.data(), 0, 80) == storage::TapeResult::Ok);
+    }
+    REQUIRE(back->writeTapeMark() == storage::TapeResult::Ok);
+    const uint8_t data[] = {'D', 'A', 'T', 'A'};
+    REQUIRE(back->writeBlock(data, 0, 4) == storage::TapeResult::Ok);
+    REQUIRE(back->writeTapeMark() == storage::TapeResult::Ok);
+    REQUIRE(back->writeTapeMark() == storage::TapeResult::Ok);
+    back->unload();
+}
+
+void putDiscfileKey(TapeDrive& drive)
+{
+    const uint8_t discfile[] = {0xC4, 0xC9, 0xE2, 0xC3, 0xC6, 0xC9, 0xD3, 0xC5};
+    for (int i = 0; i < 17; i++)
+        drive.state.writeByte(TapeDrive::kBuffer + i, i < 8 ? discfile[i] : 0x40);
+}
+
+}  // namespace
+
+// V4R4 NuTapeIo's arms for 13 (c23e359c) and 16 (c23e3958, tapFind) never
+// read iob+0x0B.  R5's #CATM issues BLDLIBR's open as 01/00, 02/00, 13/00,
+// 16/00; 7.5's as 01/00, 02/03, 13/03, 16/03.  Both must reach the data.
+TEST_CASE("command 13 ignores the modifier: 13/00 rewinds and returns VOL1 like 13/03")
+{
+    for (int modifier : {0x00, 0x03, 0x01, 0xFF}) {
+        INFO("modifier " << modifier);
+        TapeFolder tape;
+        writeDiscfile(tape);
+        std::string reason;
+        auto medium = tape.open(reason);
+        REQUIRE(medium != nullptr);
+        TapeDrive drive;
+        drive.tape.load(std::move(medium));
+        int spaced = 0;
+        REQUIRE(drive.tape.medium()->spaceFiles(2, spaced) == storage::TapeResult::Ok);
+
+        CHECK(drive.issue(devices::NuTaIob::kCommandReadVolumeLabels, modifier, 0x370) == 0x40);
+        CHECK(drive.state.readByte(TapeDrive::kBuffer) == 0xE5);
+        CHECK(drive.state.readByte(TapeDrive::kBuffer + 3) == 0xF1);
+        const storage::TapePosition at = drive.tape.medium()->readPosition();
+        CHECK(at.fileNumber == 0);
+        CHECK(at.blockNumber == 1);
+    }
+}
+
+TEST_CASE("command 13 still refuses a work area other than 880 bytes")
+{
+    TapeFolder tape;
+    std::string reason;
+    TapeDrive drive;
+    drive.tape.load(tape.open(reason));
+    CHECK(drive.issue(devices::NuTaIob::kCommandReadVolumeLabels, 0, 0x36F) == 0x44);
+}
+
+TEST_CASE("R5's BLDLIBR open (01/00, 02/00, 13/00, 16/00) finds the dataset and reads its data")
+{
+    for (int modifier : {0x00, 0x03}) {
+        INFO("modifier " << modifier);
+        TapeFolder tape;
+        writeDiscfile(tape);
+        std::string reason;
+        TapeDrive drive;
+        drive.tape.load(tape.open(reason));
+
+        CHECK(drive.issue(devices::NuTaIob::kCommandActivate, 0, 0x370) == 0x40);
+        CHECK(drive.issue(devices::NuTaIob::kCommandSetSession, modifier, 0x370) == 0x40);
+        CHECK(drive.issue(devices::NuTaIob::kCommandReadVolumeLabels, modifier, 0x370) == 0x40);
+        putDiscfileKey(drive);
+        CHECK(drive.issue(devices::NuTaIob::kCommandFindDataSet, modifier, 0x1E0) == 0x40);
+        CHECK(drive.state.readHalf(TapeDrive::kIob + devices::NuTaIob::kOffReturnedLength) == 320);
+        CHECK(drive.state.readByte(TapeDrive::kBuffer) == 0xC8);
+        CHECK(drive.issue(devices::NuTaIob::kCommandReadDataAlt, 0, 0x1000) == 0x40);
+        CHECK(drive.state.readByte(TapeDrive::kBuffer) == 'D');
+        CHECK(drive.state.readByte(TapeDrive::kBuffer + 3) == 'A');
+    }
+}
+
+TEST_CASE("commands that read the modifier still refuse values their arms reject")
+{
+    TapeFolder tape;
+    std::string reason;
+    TapeDrive drive;
+    drive.tape.load(tape.open(reason));
+    // 02 (c23e33fc) takes 00, 01 or 03; 10 (c23e34d4) only 10.
+    CHECK(drive.issue(devices::NuTaIob::kCommandSetSession, 0x02, 0x370) == 0x44);
+    CHECK(drive.issue(devices::NuTaIob::kCommandControl, 0x00, 0x370) == 0x44);
+    CHECK(drive.issue(devices::NuTaIob::kCommandControl, devices::NuTaIob::kControlModifier, 0x370) == 0x40);
+}

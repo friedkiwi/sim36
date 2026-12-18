@@ -39,6 +39,20 @@ def main():
     if not (requested_volume and os.environ.get("STARTREK_REUSE_VOLUME") and
             os.path.exists(private_volume)):
         shutil.copyfile(sim36env.volume(), private_volume)
+    # The licensed volume's SSP has the system printer at 0.1; the
+    # autoinstall fixtures (test/autoinstall-volume-setup.py) have a display
+    # at 0.1 and the printer at 1.0.  The machine must match SSP's
+    # configuration, or SSP's printer requests reach a display.
+    _, release = sim36env.gate_volume()
+    if release == "licensed":
+        printer_stations = ("set station 0.1 role printer\n"
+                            "set station 0.1 output console")
+    else:
+        printer_stations = ("set station 0.1 role display\n"
+                            "set station 0.1 device-code 11\n"
+                            "set station 0.1 listen 127.0.0.1:2301\n"
+                            "set station 1.0 role printer\n"
+                            "set station 1.0 output console")
     configs = []
     transcript = []
     changed = threading.Condition()
@@ -54,7 +68,8 @@ def main():
     def launch():
         machine_config = sim36env.default_config(
             "startrek-machine.sim.in", tape=os.path.abspath(current_tape),
-            tape_mode=current_tape_mode, volume=private_volume, disk_mode="rw")
+            tape_mode=current_tape_mode, volume=private_volume, disk_mode="rw",
+            printer_stations=printer_stations)
         configs.append(machine_config)
         child = subprocess.Popen(sim36env.command(machine_config), cwd=ROOT,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -88,7 +103,7 @@ def main():
         def boot():
             monitor("set machine ipl-type unattend")
             monitor("set terminal multiplex listen 127.0.0.1:%d" % port)
-            for station in range(2, 7):
+            for station in range(1 if release != "licensed" else 2, 7):
                 monitor("set station 0.%d listen 127.0.0.1:%d" %
                         (station, port + station))
             if os.environ.get("STARTREK_TRACE"):

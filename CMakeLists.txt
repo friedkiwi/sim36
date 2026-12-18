@@ -382,12 +382,14 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
     sim36_add_test(NAME startrek_acceptance BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-acceptance.sh)
-    # The longest test by far (about four minutes): under ctest -j the whole
+    # The longest test by far (about 2.7 minutes on r5, 4.6 on the licensed
+    # volume, two to three times that under gcov): under ctest -j the whole
     # run takes about as long as it does, so a high COST starts it first even
-    # before CTest has timings of its own.
+    # before CTest has timings of its own.  The script's own limit (24 min)
+    # stops it first and prints the screens.
     set_tests_properties(startrek_acceptance PROPERTIES
         SKIP_RETURN_CODE 77
-        TIMEOUT 2500
+        TIMEOUT 1500
         COST 1000
         LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
@@ -560,6 +562,12 @@ sim36_autoinstall_gates(RELEASES r5 GATES stop_system_message_waiting)
 # to one volume; wsc_config finds the WSC table through the volume's system
 # configuration record, and every release builds W1's record.
 sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES live_monitor snapshot wsc_config)
+
+# STARTREK from tape: BLDLIBR, FORMAT, RPGC, play, FROMLIBR to a new tape and
+# BLDLIBR back.  R5 has RPG II, SDA and tape support (TAPESUP); the r5
+# fixture's display at 0.1 and printer at 1.0 are what the gate configures.
+# Needs FUNLIB_DIR.  startrek_media builds the tape alone and needs no volume.
+sim36_autoinstall_gates(RELEASES r5 GATES startrek_acceptance)
 
 # ---------------------------------------------------------------------------
 # THIRD_PARTY_NOTICES, generated from the vcpkg copyright files of the

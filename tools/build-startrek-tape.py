@@ -95,7 +95,7 @@ def member_lines(source, name, record_length):
     return lines, warnings
 
 
-def reader_cards(source):
+def reader_cards(source, recl=True):
     cards = []
     warnings = []
     for member_type, member_name, record_length, filename in MEMBERS:
@@ -112,6 +112,12 @@ def reader_cards(source):
                           for line in historical[2:]]
     if historical[:2] != ["// LOAD $MAINT", "// RUN"] or historical_payload != cards:
         raise BuildError("constructed library stream does not match the pinned TREKLOAD payload")
+    if not recl:
+        # SSP before release 6 knows no RECL keyword on // COPY (R5 answers
+        # SYS-2487 "Keyword RECL-120 invalid"): members take its default
+        # record length instead.
+        cards = [card.split(",RECL-")[0] if card.startswith("// COPY LIBRARY-") else card
+                 for card in cards]
     return cards, warnings
 
 
@@ -147,7 +153,7 @@ def media_digest(folder):
 
 def build(args):
     source = locate_sources(args.funlib_dir)
-    cards, warnings = reader_cards(source)
+    cards, warnings = reader_cards(source, recl=not args.without_recl)
     stream = encode_stream(cards)
     root = Path(__file__).resolve().parents[1]
     tool = root / "tools" / "tape-folder.py"
@@ -191,6 +197,9 @@ def parser():
     result.add_argument("--data-set-id", default="DISCFILE")
     result.add_argument("--creation-date", default="26001", metavar="YYDDD")
     result.add_argument("--expiration-date", default="99365", metavar="YYDDD")
+    result.add_argument("--without-recl", action="store_true",
+                        help="leave RECL off the // COPY statements, for SSP releases "
+                             "before 6 (R5 refuses the keyword)")
     result.add_argument("--force", action="store_true")
     return result
 

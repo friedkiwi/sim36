@@ -1,12 +1,16 @@
 #!/bin/sh
-# Complete, private-volume-gated STARTREK acceptance path.  FUNLIB remains in
-# a caller/CI-owned checkout and both tapes and the writable AS/36 copy live in
-# a private temporary directory.
+# Complete STARTREK acceptance path: restore from tape, FORMAT, RPGC, play,
+# FROMLIBR to a new tape, BLDLIBR it back, recompile and play again.  It runs
+# on an autoinstall volume (SIM36_GATE_RELEASES, see test/gate-volume.sh) or
+# on the licensed SSP 7.5 volume.  FUNLIB remains in a caller/CI-owned
+# checkout and both tapes and the writable volume copy live in a private
+# temporary directory.
 set -eu
 
 cd "$(dirname "$0")/.."
+. test/gate-volume.sh
 if [ -z "${SIM36_VOLUME:-}" ] || [ ! -f "$SIM36_VOLUME" ]; then
-    echo "SKIP: no private AS/36 volume (set SIM36_VOLUME)"
+    echo "SKIP: no volume (set SIM36_VOLUME, or SIM36_AUTOINSTALL_MEDIA for an autoinstall one)"
     exit 77
 fi
 if [ -z "${FUNLIB_DIR:-}" ] || [ ! -d "$FUNLIB_DIR" ]; then
@@ -21,8 +25,14 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
+# SSP before release 6 refuses RECL on // COPY.
+recl=
+case $SIM36_VOLUME_RELEASE in
+    licensed) ;;
+    *) recl=--without-recl ;;
+esac
 "${PYTHON:-python3}" tools/build-startrek-tape.py "$work/install-tape" \
-    --funlib-dir "$FUNLIB_DIR"
+    --funlib-dir "$FUNLIB_DIR" $recl
 
 # Each run gets distinct library names even if several runners share a host.
 suffix=$(printf '%05d' "$$" | tail -c 6)
@@ -38,7 +48,7 @@ export S36_PORT_BASE="${S36_PORT_BASE:-26300}"
 runner="${SIM36:-$PWD/build/linux-make/sim36}"
 export SIM36="$runner"
 if command -v timeout >/dev/null 2>&1; then
-    timeout 40m "${PYTHON:-python3}" test/startrek-acceptance.py
+    timeout 24m "${PYTHON:-python3}" test/startrek-acceptance.py
 else
     "${PYTHON:-python3}" test/startrek-acceptance.py
 fi
