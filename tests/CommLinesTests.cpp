@@ -3,7 +3,6 @@
 // guest's completions and read blocks.
 #include <doctest/doctest.h>
 
-#include <cstdio>
 #include <map>
 #include <memory>
 #include <string>
@@ -14,6 +13,7 @@
 #include "Devices/FakeCommLink.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
+#include "TraceFile.h"
 
 using namespace sim36;
 using devices::CommLines;
@@ -25,32 +25,10 @@ namespace {
 
 constexpr long long kSecond = 1000LL * 1000 * 1000;
 
-// Reads what the tracer wrote to a temporary file.
-struct TraceCapture {
-    std::FILE* file = std::tmpfile();
-    ~TraceCapture()
-    {
-        if (file != nullptr) std::fclose(file);
-    }
-    TraceCapture() = default;
-    TraceCapture(const TraceCapture&) = delete;
-    TraceCapture& operator=(const TraceCapture&) = delete;
-    std::string text() const
-    {
-        std::fflush(file);
-        std::rewind(file);
-        std::string s;
-        char buffer[4096];
-        std::size_t n;
-        while ((n = std::fread(buffer, 1, sizeof buffer, file)) > 0) s.append(buffer, n);
-        return s;
-    }
-};
-
 struct Rig {
     machine::MachineState m{1024 * 1024};
     monitor::Tracer trace;
-    TraceCapture capture;
+    tests::TraceFile capture;
     CommLines lines{m, trace};
     long long now = 0;
     int nextStorage = 0x80000;
@@ -66,7 +44,7 @@ struct Rig {
 
     explicit Rig(std::vector<int> numbers = {1})
     {
-        trace.to(capture.file);
+        trace.to(capture.file());
         trace.flags = monitor::TraceComm | monitor::TraceCommData | monitor::TraceSnusnu;
         lines.configure(numbers);
         lines.setClock([this] { return now; });
@@ -196,13 +174,10 @@ TEST_CASE("svc44: the trace decodes PL and IS blocks, and dumps data only at the
     CHECK(text.find("complete: status +39=10 (good), code 0") != std::string::npos);
     CHECK(text.find("local XID") == std::string::npos);   // a data dump needs the data level
 
-    // A fresh file for the data level: the first is not written after it
-    // has been read.
-    TraceCapture data;
-    r.trace.to(data.file);
+    // The same file goes on taking lines after it has been read.
     r.trace.flags = monitor::TraceComm | monitor::TraceCommData;
     r.issue(r.request(0x4300, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 1));
-    CHECK(data.text().find("local XID, 1 byte(s): AB") != std::string::npos);
+    CHECK(r.capture.text().find("local XID, 1 byte(s): AB") != std::string::npos);
 }
 
 TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when already open, and 10 for no line")

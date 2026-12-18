@@ -12,12 +12,8 @@
 // an IBM volume or module.
 #include <doctest/doctest.h>
 
-#include <atomic>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,48 +29,24 @@
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
+#include "TraceFile.h"
 
 using namespace sim36;
 using namespace sim36::processors::controlstorage;
 
 namespace {
 
-// What the tracer wrote, read back from a temporary file.
+// What the tracer wrote, read back from a temporary file (see TraceFile.h).
 struct Trace {
-    // The tracer writes with fmt::print, which on glibc and Apple libc writes
-    // straight into the FILE's buffer.  Reading back through the same FILE
-    // and then writing again is not reliable there (macOS dropped every line
-    // written after the first read), so the tracer gets a write-only stream
-    // and text() reads the file through a separate handle.
-    std::filesystem::path path;
-    std::FILE* file = nullptr;
+    tests::TraceFile file;
     monitor::Tracer tracer;
 
     Trace()
     {
-        static std::atomic<int> serial{0};
-        path = std::filesystem::temp_directory_path() /
-               ("sim36-a36only-" + std::to_string(serial++) + "-" +
-                std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".trace");
-        file = std::fopen(path.string().c_str(), "wb");
-        REQUIRE(file != nullptr);
-        tracer.to(file);
+        tracer.to(file.file());
         tracer.flags = monitor::TraceCsp;
     }
-    Trace(const Trace&) = delete;
-    Trace& operator=(const Trace&) = delete;
-    ~Trace()
-    {
-        if (file != nullptr) std::fclose(file);
-        std::error_code ignored;
-        std::filesystem::remove(path, ignored);
-    }
-    std::string text() const
-    {
-        std::fflush(file);
-        std::ifstream in(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    }
+    std::string text() const { return file.text(); }
     bool has(const std::string& needle) const { return text().find(needle) != std::string::npos; }
 };
 
