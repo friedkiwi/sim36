@@ -82,12 +82,12 @@ void iplAndSignOn(ReleaseDefinition& d, const std::string& user)
 {
     d.steps.push_back(eject());
     d.steps.push_back(iplFromDisk());
-    d.steps.push_back(wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"));
-    d.steps.push_back(answer("User ID", user));
-    if (!d.iplDate.empty()) d.steps.push_back(answer("Date", "{date}"));
-    d.steps.push_back(answer("Time", "120000"));
-    d.steps.push_back(press("Enter"));
-    d.steps.push_back(wait("Ready for option number or command", 600, "signing on"));
+    d.signOn = {wait("IPL SIGN ON", 600, "waiting for the IPL sign-on"), answer("User ID", user)};
+    if (!d.iplDate.empty()) d.signOn.push_back(answer("Date", "{date}"));
+    d.signOn.push_back(answer("Time", "120000"));
+    d.signOn.push_back(press("Enter"));
+    d.signOn.push_back(wait("Ready for option number or command", 600, "signing on"));
+    d.steps.insert(d.steps.end(), d.signOn.begin(), d.signOn.end());
 }
 
 // The end of every installation: SSP has finished the reload (it stops the
@@ -116,6 +116,56 @@ void checkWithStatusUsers(ReleaseDefinition& d)
     d.successDescription = "MAIN menu; STATUS USERS answers SYS-5590 No user jobs currently active";
 }
 
+// One source member through SEU: `lines` entered at the cursor one by one,
+// then F7, "End of job with no additional options", and the member saved
+// with `subtype` ("" keeps the one SEU proposes).
+void addSeuMember(std::vector<Step>& s, const std::string& member, const std::string& type,
+                  const std::vector<std::string>& lines, const std::string& subtype, const std::string& what)
+{
+    const std::string ready = "Ready for option number or command";
+    s.push_back(command(fmt::format("SEU {},{},,,SIM36CHK", member, type), what));
+    s.push_back(press("Enter"));
+    s.push_back(wait("Enter or update statement number", 300));
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        s.push_back(command(lines[i], ""));
+        s.push_back(press("Enter"));
+        s.push_back(wait(fmt::format("{:04}.00", i + 2), 60));
+    }
+    s.push_back(press("F7"));
+    s.push_back(wait("END OF JOB OPTION MENU", 60));
+    s.push_back(answer("Specify the option you want", "1"));
+    s.push_back(press("Enter"));
+    s.push_back(wait("Library member subtype", 60));
+    if (!subtype.empty()) s.push_back(answer("Library member subtype", subtype));
+    s.push_back(press("Enter"));
+    s.push_back(wait(ready, 120));
+}
+
+// With COBOL, SEU enters a COBOL source member HELLOC (type S, subtype 33
+// COB: SEU has no COBOL member type) that COBOLC compiles without
+// diagnostics, and OCL runs it.  Release 3's COBOL wants SOURCE-COMPUTER
+// and OBJECT-COMPUTER, a DATA DIVISION and a paragraph name.  COBOLC's
+// members need SIM36CHK's 40 blocks and 4-sector directory.
+void addCobolCheck(std::vector<Step>& s)
+{
+    addSeuMember(s, "HELLOC", "S",
+                 {"       IDENTIFICATION DIVISION.", "       PROGRAM-ID. HELLOC.", "       ENVIRONMENT DIVISION.",
+                  "       CONFIGURATION SECTION.", "       SOURCE-COMPUTER. IBM-S36.",
+                  "       OBJECT-COMPUTER. IBM-S36.", "       DATA DIVISION.", "       PROCEDURE DIVISION.",
+                  "       MAIN-PARA.", "           STOP RUN."},
+                 "33", "checking COBOL: a COBOL member HELLOC, compiled with COBOLC, loaded and run");
+    const std::vector<Step> cobol = {
+        command("COBOLC HELLOC,SIM36CHK", ""),
+        press("Enter"),
+        command("// LOAD HELLOC,SIM36CHK", ""),
+        press("Enter"),
+        command("// RUN", ""),
+        press("Enter"),
+        wait("Ready for option number or command", 600),
+    };
+    s.insert(s.end(), cobol.begin(), cobol.end());
+}
+
 // `autoinstall --check`: start the main licensed programs the way an
 // operator would.  SEU enters a two-statement RPG II member (an H
 // specification naming the program, and SETON LR) in a new library
@@ -125,13 +175,14 @@ void checkWithStatusUsers(ReleaseDefinition& d)
 // document ended unsaved) are started and left.  An error on the way is an
 // SSP message the definition does not expect, which stops the check.  The
 // library stays on the disk.
-void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool aping = false)
+void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool aping = false, bool cobol = false)
 {
     const std::string ready = "Ready for option number or command";
     const std::string h = fmt::format("{:5}H{:68}HELLO", "", "");
     const std::string c = fmt::format("{:5}C{:21}SETON{:21}LR", "", "", "");
     d.programChecks = {
-        command("BLDLIBR SIM36CHK,20", "checking SEU: an RPG II member HELLO in a new library SIM36CHK"),
+        command(cobol ? "BLDLIBR SIM36CHK,40,4" : "BLDLIBR SIM36CHK,20",
+                "checking SEU: an RPG II member HELLO in a new library SIM36CHK"),
         press("Enter"),
         wait(ready, 120),
         command("SEU HELLO,R,,,SIM36CHK", ""),
@@ -157,6 +208,9 @@ void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool 
         command("// RUN", ""),
         press("Enter"),
         wait(ready, 600),
+    };
+    if (cobol) addCobolCheck(d.programChecks);
+    const std::vector<Step> query = {
         command("QRY", "checking Query/36"),
         press("Enter"),
         wait("WORK WITH QUERIES", 300),
@@ -166,6 +220,7 @@ void addProgramChecks(ReleaseDefinition& d, bool basic, bool displayWrite, bool 
         press("Enter"),
         wait("Use the interactive data definition utility", 300),
     };
+    d.programChecks.insert(d.programChecks.end(), query.begin(), query.end());
     if (basic) {
         const std::vector<Step> b = {
             command("BASIC", "checking BASIC"),
@@ -233,31 +288,6 @@ struct OlderChecks {
     bool dw36 = false;    // DisplayWrite/36 (R3)
 };
 
-// One source member through SEU: `lines` entered at the cursor one by one,
-// then F7, "End of job with no additional options", and the member saved
-// with `subtype` ("" keeps the one SEU proposes).
-void addSeuMember(std::vector<Step>& s, const std::string& member, const std::string& type,
-                  const std::vector<std::string>& lines, const std::string& subtype, const std::string& what)
-{
-    const std::string ready = "Ready for option number or command";
-    s.push_back(command(fmt::format("SEU {},{},,,SIM36CHK", member, type), what));
-    s.push_back(press("Enter"));
-    s.push_back(wait("Enter or update statement number", 300));
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        s.push_back(command(lines[i], ""));
-        s.push_back(press("Enter"));
-        s.push_back(wait(fmt::format("{:04}.00", i + 2), 60));
-    }
-    s.push_back(press("F7"));
-    s.push_back(wait("END OF JOB OPTION MENU", 60));
-    s.push_back(answer("Specify the option you want", "1"));
-    s.push_back(press("Enter"));
-    s.push_back(wait("Library member subtype", 60));
-    if (!subtype.empty()) s.push_back(answer("Library member subtype", subtype));
-    s.push_back(press("Enter"));
-    s.push_back(wait(ready, 120));
-}
-
 // `autoinstall --check` on Releases 1-4, as an operator of those releases
 // starts the programs (each form taken from the release's own panels; see
 // docs/autoinstall.md):
@@ -298,24 +328,7 @@ void addOlderProgramChecks(ReleaseDefinition& d, const OlderChecks& p)
         wait(ready, 600),
     };
     s.insert(s.end(), rpg.begin(), rpg.end());
-    if (p.cobol) {
-        addSeuMember(s, "HELLOC", "S",
-                     {"       IDENTIFICATION DIVISION.", "       PROGRAM-ID. HELLOC.", "       ENVIRONMENT DIVISION.",
-                      "       CONFIGURATION SECTION.", "       SOURCE-COMPUTER. IBM-S36.",
-                      "       OBJECT-COMPUTER. IBM-S36.", "       DATA DIVISION.", "       PROCEDURE DIVISION.",
-                      "       MAIN-PARA.", "           STOP RUN."},
-                     "33", "checking COBOL: a COBOL member HELLOC, compiled with COBOLC, loaded and run");
-        const std::vector<Step> cobol = {
-            command("COBOLC HELLOC,SIM36CHK", ""),
-            press("Enter"),
-            command("// LOAD HELLOC,SIM36CHK", ""),
-            press("Enter"),
-            command("// RUN", ""),
-            press("Enter"),
-            wait(ready, 600),
-        };
-        s.insert(s.end(), cobol.begin(), cobol.end());
-    }
+    if (p.cobol) addCobolCheck(s);
     // A program started from the command line and ended with Cmd7.
     auto start = [&s, &ready](const std::string& cmd, const std::string& shows, const std::string& what) {
         const std::vector<Step> run = {command(cmd, what), press("Enter"), wait(shows, 300), press("F7"),
@@ -1036,7 +1049,7 @@ std::vector<ReleaseDefinition> build()
         };
         installPrograms(d, "QSECOFR", "IPL from disk");
         checkWithStatusUsers(d);
-        addProgramChecks(d, false, false);
+        addProgramChecks(d, false, true, false, true);
         powerDown(d);
         all.push_back(d);
 
@@ -1178,7 +1191,7 @@ std::vector<ReleaseDefinition> build()
         addSnusnuMembers(d, "OPER");
         addApingMember(d);
         checkWithStatusUsers(d);
-        addProgramChecks(d, true, true, true);
+        addProgramChecks(d, true, true, true, true);
         addLineTypeCheck(d);
         powerDown(d);
         all.push_back(d);
@@ -1324,6 +1337,7 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
     };
     checkSteps(d.steps, "a step");
     checkSteps(d.successCheck, "the success check");
+    checkSteps(d.signOn, "the sign-on");
     checkSteps(d.programChecks, "the licensed program checks");
     for (const KnownDamage& k : d.knownDamage) {
         const VolumeSource* v = d.volume(k.volume);

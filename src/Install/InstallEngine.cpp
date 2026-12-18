@@ -147,20 +147,32 @@ std::string InstallEngine::describe(const Step& s) const
 
 InstallFailure InstallEngine::run()
 {
+    inserted_ = d_.iplVolume;
+    return runSteps(d_.steps, "", checkPrograms_, true);
+}
+
+InstallFailure InstallEngine::runChecks()
+{
+    inserted_.clear();
+    return runSteps(d_.signOn, " (sign-on)", true, false);
+}
+
+InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const char* firstLabel, bool programChecks,
+                                       bool verifyInstalled)
+{
     InstallFailure failure;
     checkBaseline_ = t_.condition().checks;
-    inserted_ = d_.iplVolume;
     std::vector<std::pair<const Step*, std::string>> all;
-    const std::size_t total = d_.steps.size() + d_.successCheck.size() +
-                              (checkPrograms_ ? d_.programChecks.size() : 0) + d_.shutdown.size();
+    const std::size_t total = first.size() + d_.successCheck.size() +
+                              (programChecks ? d_.programChecks.size() : 0) + d_.shutdown.size();
     std::size_t index = 0;
-    for (const Step& s : d_.steps) all.push_back({&s, fmt::format("step {} of {}", ++index, total)});
+    for (const Step& s : first) all.push_back({&s, fmt::format("step {} of {}{}", ++index, total, firstLabel)});
     for (const Step& s : d_.successCheck) all.push_back({&s, fmt::format("step {} of {} (success check)", ++index, total)});
-    if (checkPrograms_)
+    if (programChecks)
         for (const Step& s : d_.programChecks)
             all.push_back({&s, fmt::format("step {} of {} (licensed program check)", ++index, total)});
     for (const Step& s : d_.shutdown) all.push_back({&s, fmt::format("step {} of {} (shutdown)", ++index, total)});
-    const Step* firstShutdown = d_.shutdown.empty() ? nullptr : &d_.shutdown.front();
+    const Step* firstShutdown = d_.shutdown.empty() || !verifyInstalled ? nullptr : &d_.shutdown.front();
     for (const auto& entry : all) {
         if (entry.first == firstShutdown) {
             // Every program the definition installs must have said so.

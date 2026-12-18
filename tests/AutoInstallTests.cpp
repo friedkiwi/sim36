@@ -669,6 +669,44 @@ TEST_CASE("step engine: a scripted installation from the sign-on to the success 
     CHECK(c.current == "status");
 }
 
+TEST_CASE("step engine: autoinstall check signs an installed system on and runs only the checks")
+{
+    FakeConsole c;
+    scriptInstallation(c);
+    c.show("signon");
+    ReleaseDefinition d = engineRelease();
+    // The sign-on is the end of the steps, after the IPL from disk.
+    d.signOn.assign(d.steps.end() - 5, d.steps.end());
+    d.programChecks = {{StepKind::TypeAtCursor, "STATUS USERS", "", 0, ""},
+                       {StepKind::Send, "Enter", "", 0, ""},
+                       {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
+    d.successCheck.clear();
+    InstallEngine engine(d, c, {});
+    const InstallFailure f = engine.runChecks();
+    INFO(f.step << ": " << f.reason << "\n" << f.screen);
+    CHECK_FALSE(f.failed);
+    // No generation, diskette or IPL: the sign-on, then the program check.
+    const std::vector<std::string> want = {"type OPER", "type 121687", "key Enter", "key Enter", "type STATUS USERS",
+                                           "key Enter"};
+    CHECK(c.log == want);
+    CHECK(c.current == "status");
+}
+
+TEST_CASE("release definitions: every release can sign its installed system on")
+{
+    for (const ReleaseDefinition& d : releases()) {
+        INFO(d.id);
+        REQUIRE(d.signOn.size() >= 4);
+        CHECK(d.signOn.front().text == "IPL SIGN ON");
+        CHECK(d.signOn.back().text == "Ready for option number or command");
+        // The installation itself ends with the same sign-on.
+        CHECK(std::search(d.steps.begin(), d.steps.end(), d.signOn.begin(), d.signOn.end(),
+                          [](const Step& a, const Step& b) {
+                              return a.kind == b.kind && a.text == b.text && a.value == b.value;
+                          }) != d.steps.end());
+    }
+}
+
 TEST_CASE("step engine: an unexpected SYS message stops with the step and the screen")
 {
     FakeConsole c;
