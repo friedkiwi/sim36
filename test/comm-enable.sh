@@ -17,7 +17,13 @@
 #                     subsystem member APPCSUBS on an SDLC line member, as
 #                     CNFIGICF creates them; unset -> the gate is skipped
 # SNUSNU_DIR          snusnu checkout for the QA concentrator (optional)
+# SNUSNU_QA_CONCENTRATOR  a QA concentrator already built from it, for a
+#                     sandbox where Go cannot run, such as the private network
+#                     namespace with a snap-packaged Go (optional)
 # SNUSNU_QA_PORT      its listen port (default 18082)
+#
+# The port is fixed, so ctest runs the gate in a private network namespace
+# (BINDS_PORTS) where it can, else on the shared port lock.
 #
 # The volume is attached as an overlay, so nothing reaches the image.  The
 # console is driven from the monitor; no 5250 listener is opened.
@@ -124,8 +130,17 @@ fi
 # SSP opens the line.
 snusnu=${SNUSNU_DIR:-$PWD/../snusnu}
 port=${SNUSNU_QA_PORT:-18082}
-if command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ] &&
-   (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
+built=
+if [ -n "${SNUSNU_QA_CONCENTRATOR:-}" ] && [ -x "$SNUSNU_QA_CONCENTRATOR" ]; then
+  cp "$SNUSNU_QA_CONCENTRATOR" "$TMP/qa" && built=1
+elif command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ]; then
+  if (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
+    built=1
+  else
+    echo "  (the QA concentrator did not build: $(tail -1 "$TMP/build.log"); SNUSNU_QA_CONCENTRATOR can name a built one)"
+  fi
+fi
+if [ -n "$built" ]; then
   (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
       >"$TMP/qa.log" 2>&1 &
   qa=$!
@@ -141,6 +156,16 @@ if command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concen
 set line1 snusnu-token file:$TMP/alice.token
 set line1 snusnu-cp QAALICE.SIM36")
   [ -n "$VERBOSE" ] && echo "$out"
+  # The port is fixed, so the concentrator must be this run's own: another
+  # one on the port (a second run of this gate outside a private network
+  # namespace) makes ours exit, and both guests then sign on as QAALICE to
+  # the survivor, which drops one of them (close 4002, replaced by a newer
+  # connection).
+  if kill -0 "$qa" 2>/dev/null; then
+    echo "  the QA concentrator is this run's     PASS"; pass=$((pass + 1))
+  else
+    echo "  the QA concentrator is this run's     FAIL ($(tail -1 "$TMP/qa.log"))"; fail=$((fail + 1))
+  fi
   check "the line is carried by snusnu        " 'line1: SDLC line opened by the system (2609 CMN01), carried by line1 snusnu'
   check "the link comes up                    " 'line1: link up (line1 snusnu)'
   check "comm shows the link ready             " 'line1 snusnu: ready'
@@ -150,7 +175,7 @@ set line1 snusnu-cp QAALICE.SIM36")
     echo "  the token never appears PASS"; pass=$((pass + 1))
   fi
 else
-  echo "  (no Go or snusnu checkout: the QA concentrator part is skipped)"
+  echo "  (no QA concentrator: the snusnu part is skipped)"
 fi
 
 echo "$pass passed, $fail failed"
