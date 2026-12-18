@@ -396,9 +396,11 @@ within tens of microseconds.  What arrives rings the machine's doorbell; the
 emulator takes it at its next preemption point, or at once when idle.
 
 `test/snusnu-qa.sh` (ctest `snusnu_qa`) builds the snusnu QA concentrator
-from a snusnu checkout (`SNUSNU_DIR`, default `../snusnu`), runs it on
-`127.0.0.1:18081` and runs the probe against it with the published QA
-fixture token.  It is skipped without Go or the checkout.
+from a snusnu checkout (`SNUSNU_DIR`, default `../snusnu`), or takes one
+already built from `SNUSNU_QA_CONCENTRATOR`, runs it on `127.0.0.1` at a free
+port (`SNUSNU_QA_PORT` fixes one) and runs the probe against it with the
+published QA fixture token.  It is skipped without a QA concentrator (no
+prebuilt one, and no Go or checkout to build it).
 
 `test/snusnu-s36-pair.sh` (ctest `snusnu_s36_pair`) runs two System/36
 guests from `SIM36_COMMS_VOLUME` against a QA concentrator on
