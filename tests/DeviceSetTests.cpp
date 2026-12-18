@@ -18,6 +18,7 @@
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/DisketteBackend.h"
+#include "TraceFile.h"
 
 using namespace sim36;
 
@@ -71,9 +72,8 @@ TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
     trace.flags = monitor::TraceCsp;
-    std::FILE* log = std::tmpfile();
-    REQUIRE(log != nullptr);
-    trace.to(log);
+    tests::TraceFile log;
+    trace.to(log.file());
     devices::VirtualDiskette diskette(state, trace);
 
     constexpr int iob = 0x1000;
@@ -87,13 +87,9 @@ TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
     }
     CHECK(diskette.virtualCspOperations() == 2);
 
-    std::rewind(log);
-    std::string output;
-    char buffer[512];
-    while (std::fgets(buffer, sizeof buffer, log) != nullptr) output += buffer;
+    const std::string output = log.text();
     CHECK(output.find("control-storage operation DE acknowledged successfully") != std::string::npos);
     CHECK(output.find("control-storage operation DF acknowledged successfully") != std::string::npos);
-    std::fclose(log);
 }
 
 TEST_CASE("diskette: the CHRNX completion address follows NuRdDskt's arithmetic")

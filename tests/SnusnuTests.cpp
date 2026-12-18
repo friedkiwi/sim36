@@ -27,6 +27,7 @@
 #include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/SimulatorSession.h"
 #include "Monitor/Tracer.h"
+#include "TraceFile.h"
 
 using namespace sim36;
 using devices::CommLinkEvent;
@@ -1259,10 +1260,9 @@ TEST_CASE("snusnu link: terminate wakes an idle network thread at once")
 
 TEST_CASE("snusnu link: the trace shows state and frames, never the credential")
 {
-    std::FILE* out = std::tmpfile();
-    REQUIRE(out != nullptr);
+    tests::TraceFile out;
     monitor::Tracer trace;
-    trace.to(out);
+    trace.to(out.file());
     trace.flags = monitor::parseTraceFlags("snusnu-frames");
     ScriptedServer server;
     host::WebSocketTransport::Result refused;
@@ -1280,13 +1280,7 @@ TEST_CASE("snusnu link: the trace shows state and frames, never the credential")
     REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
     link.terminate();
 
-    std::fflush(out);
-    std::rewind(out);
-    std::string text;
-    char buffer[4096];
-    std::size_t n;
-    while ((n = std::fread(buffer, 1, sizeof buffer, out)) > 0) text.append(buffer, n);
-    std::fclose(out);
+    const std::string text = out.text();
     CHECK(text.find("snusnu line1 snusnu: ") != std::string::npos);
     CHECK(text.find("snusnuf line1 snusnu: <- welcome, ") != std::string::npos);
     CHECK(text.find("welcome: router") != std::string::npos);

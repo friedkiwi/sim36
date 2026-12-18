@@ -2,9 +2,10 @@ name: nightly
 
 # The end-to-end gates pull requests do not run: the release matrix on r3,
 # r4, r5 and r5.1, the 5.1 gates (BASIC, the licensed programs, the MLCA
-# link) and the e2e-main ones, plus every autoinstall gate on every release
-# it lists.  The autoinstall_volume_<release> fixtures build the four
-# volumes from the bitsavers media (docs/autoinstall.md), as ci.yml builds r5.
+# link) and the e2e-main ones, plus every autoinstall gate, each on the first
+# release it lists whose volume is there (docs/autoinstall.md, "Volume
+# gates").  The autoinstall_volume_<release> fixtures build the four volumes
+# from the bitsavers media, as ci.yml builds r5.
 #
 # Media policy, as in ci.yml: the media come only from bitsavers, through
 # `autoinstall --download-only`, into a cache of the downloads alone.  No
@@ -115,7 +116,7 @@ jobs:
           fi
       - name: Test
         # The fixtures first (FIXTURES_SETUP), then every autoinstall gate on
-        # the releases it lists and every e2e gate.  Pull requests run the
+        # the first release it lists and every e2e gate.  Pull requests run the
         # e2e-pr tier, pushes to main the e2e-main one too (ci.yml).
         run: ctest --preset linux -L 'autoinstall|e2e' -E '^autoinstall_offline$' --timeout 300
       - name: Remove the media and the volumes

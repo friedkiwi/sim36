@@ -118,7 +118,6 @@ def rpg(m, check):
     e2e.enter_command(s, "// LOAD %s,%s" % (MEMBER, LIBRARY))
     m.idle(60)
     e2e.run_command(m, "// RUN")
-    m.end_print_job()
     # The listing and the report are two spool files, two printer jobs.
     job = wait_for_job(m, r"^\s*ANSWER IS\s+\d+\s*$", timeout=180)
     listing = wait_for_job(m, r"SOURCE PROGRAM NAME-+ %s\b" % MEMBER, timeout=60)
@@ -148,7 +147,6 @@ def basic(m, check):
     m.idle(60)
     e2e.enter_command(s, "OFF")
     e2e.wait_ready(s, 120)
-    m.end_print_job()
     job = wait_for_job(m, r"^SIM36 E2E BASIC", timeout=180)
     check("the BASIC program's output was printed", job is not None)
     if job is None:

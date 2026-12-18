@@ -23,6 +23,7 @@
 #include "Processors/ControlStorage/MicrocodeDirectory.h"
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Storage/DiskBackend.h"
+#include "TraceFile.h"
 
 using namespace sim36;
 using namespace sim36::processors::controlstorage;
@@ -318,10 +319,9 @@ TEST_CASE("transient 18 finds module 8084 from a two-byte or SSP 5.1's three-byt
     for (bool three : {false, true}) {
         CAPTURE(three);
         Calls c(0x8D, d);
-        std::FILE* log = std::tmpfile();
-        REQUIRE(log != nullptr);
+        tests::TraceFile log;
         c.trace.flags = monitor::TraceCsp;
-        c.trace.to(log);
+        c.trace.to(log.file());
         // R4 puts the sector with two bytes; SSP 5.1 puts it with three,
         // 80 in the high byte.
         c.state.msp.pactXr2 = three ? 0x80 : 0x00;
@@ -330,11 +330,7 @@ TEST_CASE("transient 18 finds module 8084 from a two-byte or SSP 5.1's three-byt
         REQUIRE(c.svc(0x50, 0x18));
         CHECK_FALSE(c.csp.transients().busy());
 
-        std::rewind(log);
-        std::string output;
-        char buffer[512];
-        while (std::fgets(buffer, sizeof buffer, log) != nullptr) output += buffer;
-        std::fclose(log);
+        const std::string output = log.text();
         CHECK(output.find("control storage module 8084") != std::string::npos);
     }
 }

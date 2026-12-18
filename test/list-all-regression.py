@@ -114,9 +114,13 @@ def main():
         # W2 first can legitimately leave it on "IPL is in progress".
         station_numbers = [int(value) for value in
                            os.environ.get("S36_LIST_STATIONS", "0,1").split(",")]
+        # The display stations (0.1 and up) negotiate S36_LIST_TERMINAL,
+        # default IBM-3179-2 (24x80); the console stays IBM-3179-2.
+        terminal = os.environ.get("S36_LIST_TERMINAL", "IBM-3179-2")
         for station, user in zip(station_numbers, ("YVANJ", "YVANJ2")):
             workstation = "W%d" % (station + 1)
-            session = Session(port_base, name=workstation).connect(timeout=25)
+            session = Session(port_base, name=workstation,
+                              device_type=terminal if station else "IBM-3179-2").connect(timeout=25)
             sessions[workstation] = session
             session.wait_for_text("Connect to workstation", timeout=20)
             session.type_into("Connect to workstation", "0.%d" % station)

@@ -3,7 +3,6 @@
 // $MLIN reads, never copied from a guest.
 #include <doctest/doctest.h>
 
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,6 +11,7 @@
 #include "Devices/FakeCommLink.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
+#include "TraceFile.h"
 
 using namespace sim36;
 using devices::CommLines;
@@ -26,7 +26,7 @@ constexpr long long kSecond = 1000LL * 1000 * 1000;
 struct MlcaRig {
     machine::MachineState m{1024 * 1024};
     monitor::Tracer trace;
-    std::FILE* file = std::tmpfile();
+    tests::TraceFile file;
     CommLines lines{m, trace};
     long long now = 0;
     std::vector<int> completions;   // IOBs posted after the request returned
@@ -35,7 +35,7 @@ struct MlcaRig {
 
     explicit MlcaRig(std::vector<int> numbers = {1})
     {
-        trace.to(file);
+        trace.to(file.file());
         trace.flags = monitor::TraceComm | monitor::TraceCommData;
         lines.configure(numbers);
         lines.setAdapter(CommLines::Adapter::Mlca);
@@ -47,10 +47,6 @@ struct MlcaRig {
         };
         lines.setHost(std::move(host));
         lines.setOperatorSink([this](const std::string& s) { operatorLines.push_back(s); });
-    }
-    ~MlcaRig()
-    {
-        if (file != nullptr) std::fclose(file);
     }
     MlcaRig(const MlcaRig&) = delete;
     MlcaRig& operator=(const MlcaRig&) = delete;
@@ -133,16 +129,7 @@ struct MlcaRig {
     uint8_t status0(int at) { return m.readByte(at + CommLines::kOffMlcaStatus0); }
     void service() { lines.service(); }
 
-    std::string traced()
-    {
-        std::fflush(file);
-        std::rewind(file);
-        std::string s;
-        char buffer[4096];
-        std::size_t n;
-        while ((n = std::fread(buffer, 1, sizeof buffer, file)) > 0) s.append(buffer, n);
-        return s;
-    }
+    std::string traced() const { return file.text(); }
 };
 
 }  // namespace

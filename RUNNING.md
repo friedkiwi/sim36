@@ -43,9 +43,11 @@ The tests are labelled, so one tier can be run on its own:
 ```sh
 ctest --preset linux -L unit     # the doctest suite
 ctest --preset linux -L gate     # self-contained gates: no licensed media
-ctest --preset linux -L volume   # needs SIM36_VOLUME=<volume image>; skipped without it
+ctest --preset linux -L volume   # needs a volume: an autoinstall one, else SIM36_VOLUME; skipped without
 ctest --preset linux -L autoinstall  # the volume gates that run on a volume autoinstall
                                      # builds: needs SIM36_AUTOINSTALL_MEDIA (docs/autoinstall.md)
+ctest --preset linux -L volume -LE autoinstall  # the few that still need the licensed SSP 7.5
+                                     # volume (SIM36_VOLUME, SIM36_COMMS_VOLUME)
 ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume
 ```
 
@@ -558,7 +560,9 @@ next client on that station is a new power-on with its own sign-on.
 guide: it starts the emulator on private ports, IPLs unattended, connects
 a headless 5250 client (`test/tn5250drive.py`), picks `0.1`, signs on, walks
 MAIN to MENU COMMAND and PROGRAM and starts SEU.  `test/ipl-main-session.py`
-does the attended form through the console.  Both need `SIM36_VOLUME`.
+does the attended form through the console.  Both run on the `r5` volume
+`autoinstall` builds (docs/autoinstall.md, "Volume gates"), or on
+`SIM36_VOLUME`.
 
 ## 6. Snapshots and panic dumps
 

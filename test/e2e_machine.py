@@ -152,20 +152,14 @@ class Machine(object):
         enter_command(self.session, "STOP SYSTEM")
         self.idle(timeout)
 
-    def end_print_job(self):
-        """End the printer job the spool writer left open.
-
-        SIM/36 cuts printer jobs at the guest's Clear Printer, which SSP's
-        spool writer sends before each spool file: the last file printed
-        stays open until the next one starts.  `prtend` ends it, as the
-        operator tears the paper off.
-        """
-        self.idle(60)
-        self.command("prtend %s" % printer_station(self.release))
-        self.idle(30)
-
     def printed_jobs(self):
-        """The completed printer jobs, in order: (name, text)."""
+        """The completed printer jobs, in order: (name, text).
+
+        A job is complete, and its file appears, once SSP's spool writer has
+        ended it: at the Clear Printer before the next spool file, or at the
+        writer's end of queue (a form feed, then AVPP to line 1 on its own)
+        once no file is left.  No `prtend` is needed.
+        """
         jobs = []
         for name in sorted(os.listdir(self.printed)):
             if name.endswith(".txt"):
