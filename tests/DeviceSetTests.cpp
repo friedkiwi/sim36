@@ -681,12 +681,12 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 62 Read Screen copies th
     const std::vector<uint8_t> regen = terminal.console()->copyScreenBytes();
     REQUIRE(regen.size() == 1920u);
 
+    // The console answers from its own buffer, so the action completes at
+    // once, as readScreen's synchronous getScreenImage call does.
     issueReadScreen(state, devices, 2048);
-    CHECK(devices.isPending(iob));
-    int completedIob = 0;
-    REQUIRE(devices.tryCompletePendingInput(completedIob));
-    CHECK(completedIob == iob);
     CHECK_FALSE(devices.isPending(iob));
+    int completedIob = 0;
+    CHECK_FALSE(devices.tryCompletePendingInput(completedIob));
     CHECK(state.readByte(iob + 6) == 0x40);
     for (int n = 0; n < 1920; n++) REQUIRE(state.readByte(data + n) == regen[static_cast<std::size_t>(n)]);
     CHECK(state.readByte(data + 0) == 0xD4);
@@ -702,8 +702,6 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 62 copies no more of the
     const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01, 0xD4, 0xC1, 0xC9, 0xD5};
     REQUIRE(station.outputData(panel.data(), 0, static_cast<int>(panel.size())));
     issueReadScreen(state, devices, 3);
-    int completedIob = 0;
-    REQUIRE(devices.tryCompletePendingInput(completedIob));
     CHECK(state.readByte(data + 0) == 0xD4);
     CHECK(state.readByte(data + 2) == 0xC9);
     CHECK(state.readByte(data + 3) == 0xEE);

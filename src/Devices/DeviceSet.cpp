@@ -1616,6 +1616,13 @@ bool DeviceSet::readScreen(int iob, WorkStationSlot& slot)
         completeScreenRead(iob, destination, capacity, {});
         return true;
     }
+    // readScreen itself is synchronous: when the display answered at once
+    // (the console answers from its own buffer) the action completes now.
+    std::vector<uint8_t> image;
+    if (slot.backend()->tryTakeReadScreen(image)) {
+        completeScreenRead(iob, destination, capacity, image);
+        return true;
+    }
     uint8_t oldCompletion = m_.readByte(iob + Ecm::kOffCompletion);
     m_.writeByte(iob + Ecm::kOffCompletion, Ecm::arm(oldCompletion));
     PendingScreenRead pending;
