@@ -140,9 +140,12 @@ either check, and SIM/36 ships no certificate bundle of its own.
   itself as `sim36` with the emulator's version.
 - It pings every 5 seconds and treats 15 seconds without any frame from
   the concentrator as a lost connection.
-- A lost connection ends any call in progress (the guest sees a disconnect)
-  and the link reconnects by itself, backing off from 1 to 30 seconds.  A
-  reconnection is a new session: calls are never resumed.
+- A lost connection ends any call in progress the way a modem drop ends a
+  leased line's: the guest is told nothing at once (see
+  [A lost connection](#a-lost-connection) below).  The link reconnects by
+  itself, backing off from 1 to 30 seconds.  A reconnection is a new
+  session: calls are never resumed, the guest's own recovery places a new
+  one.
 - A refused token (HTTP 401 or 403), a failed certificate check or an
   administrative close by the concentrator is reported as a permanent error;
   the link waits 5 to 10 minutes before trying again.
@@ -174,8 +177,8 @@ Nothing is ever posted to the guest: no remote station sends anything.
 Over a snusnu link the same requests go to the partner instead: an XID or
 TEST completes when the partner answers (or with 21 after the same 24
 seconds), contact and PIUs from the partner arrive in the line's read
-blocks, and a lost link inoperates a contacted station (status 81 on a
-secondary, 21 on a primary).  A primary's SNRM is answered by the link
+blocks, and a lost link inoperates a contacted station after the station's
+own timers (status 81, see below).  A primary's SNRM is answered by the link
 itself once a circuit is open, the way a snusnu router answers its own
 station's SABME: the station is contacted and the partner is told the link
 is ready.  The partner sends nothing back.  Without an open circuit the SNRM
@@ -338,6 +341,59 @@ SYS-7914 "Line is not configured on the system"); CNFIGICF is then the
 same.  The `mlca_enable_5364` gate checks such a volume
 (`SIM36_MLCA_5364_VOLUME`).
 
+## A lost connection
+
+A leased SDLC line can lose its modem or its circuit at any time.  Neither
+end receives a DISC or an RD: the primary's polls go unanswered and the
+secondary is not polled any more.  The primary gives up after its retries,
+the secondary after its inactivity timer, and both report the line
+inoperative to the system, which asks the operator whether to retry.  A
+lost snusnu connection (a concentrator restart, a network outage, a timed
+out WebSocket) and a circuit the concentrator resets because a link on the
+way went (reset reasons local link, remote link and route gone) are treated
+the same way.  A partner that ends the call (a circuit close, or any other
+reset) is still a disconnect: DISC to a secondary, RD to a primary.
+
+On the `advanced36` model:
+
+- The station hears nothing more.  PIUs the guest writes are taken and never
+  acknowledged.
+- A primary station is inoperative 24 seconds later (the IOP's 8 tries at
+  3 seconds); a secondary 30 seconds later (its inactivity timer).  Its read
+  completes with status 81 and `+18` = FF, line inoperative, and pending
+  writes end with 81.  SSP 7.5 answers with `SYS-8457` "Connection failure"
+  on the system console, options 0 (retry) and 2 (cancel), and keeps the
+  line allocated and the SSP-ICF subsystem enabled.  It no longer ends the
+  line and disables the subsystem (`SYS-5649 No SSP-ICF subsystems
+  enabled`).
+- If a new call arrives before the timer (the link came back and the
+  partner called again), the old station is inoperative at once: the new
+  call is a new station activation.
+- Answering 0 makes SSP enable the line again.  A primary then sends its
+  XID, which places the call to `snusnu-partner`; a secondary waits for the
+  partner's call.  Answer the secondary's message first, so that it is
+  ready for the call.  Sessions do not survive: start the session group
+  again (`STRTGRP`), or let the application's own retry start new ones.
+- While the link is not connected, an XID or TEST the guest sends goes
+  nowhere and is retried every 3 seconds, like the IOP's retries, so the
+  call is placed as soon as the link comes back.  If the retries run out
+  first, the XID completes with status 81 (line inoperative) instead of 21,
+  and SSP shows `SYS-8457` again.  This is also what happens when the
+  concentrator is unreachable at `ENABLE`: the subsystem stays enabled, and
+  the operator retries once the link is up.  An XID that runs out while the
+  link is up (no route to the partner, or the partner not answering) still
+  completes with 21.
+
+On the 5360 and 5362 (MLCA) models the line model plays the other end's
+station and simply falls silent.  For a secondary guest it stops polling and
+sends no DISC, so the guest's own inactivity timer ends the session; the
+next call contacts it again with SNRM.  For a primary guest its polls meet
+idle detect, never RD, and the guest's error recovery reports the line.
+
+The research behind this, with the SLIC routines it follows, is in
+`docs/s36/comms/snusnu-redial-line-failure-2026-12-19.md` in the research
+notes.
+
 ## Messages and tracing
 
 The console always shows, once per change of state:
@@ -347,7 +403,9 @@ The console always shows, once per change of state:
 - `line<n>: link up (...)` and `line<n>: link down: <why>; reconnecting`;
 - `line<n>: link refused: <why>` for a rejected token, a failed certificate
   check (with the TLS library's message) or an administrative close;
-- `line<n>: call connected to <partner>` and `line<n>: call ended`.
+- `line<n>: call connected to <partner>` and `line<n>: call ended`;
+- `line<n>: call lost: <why>; the station hears nothing more` when the link
+  drops under a call (see [A lost connection](#a-lost-connection)).
 
 A state that repeats (a reconnect loop) is not printed again; at most once
 a minute a line says how many times it recurred.  `comm` shows each line's
@@ -416,3 +474,14 @@ sure the server listening there is its own (`test/snusnu-qa-listen.sh`).
   - CNOS;
   - the user sessions.
 - It is skipped without Go, the checkout or the volume.
+
+`test/snusnu-redial.py` (ctest `snusnu_redial`) sets up the same pair and
+takes their concentrator away (see [A lost connection](#a-lost-connection)).
+- The primary enables with the concentrator down, gets `SYS-8457`, and
+  recovers through option 0 once it is up.
+- The concentrator is killed under a started session group and restarted.
+- A long outage, with an operator retry while it is still down.
+- After each one, both subsystems are still enabled, and the group is
+  started again with an active session.
+- It is skipped without the volume or a QA concentrator.  It never prints a
+  guest screen; on failure it shows only SIM/36's own trace lines.

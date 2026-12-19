@@ -653,6 +653,19 @@ bool CommLines::mlcaTakeEvent(Line& l, const CommLinkEvent& e)
         l.station = Station::AwaitingContact;
         announce(l, "ended", "call ended" + (e.detail.empty() ? std::string() : ": " + e.detail));
         return true;
+    case CommLinkEventKind::CarrierLost:
+        // The line dropped under the call: the primary this model plays
+        // stops polling, and no DISC is sent.  A contacted guest hears
+        // nothing more; its own inactivity timer ends the session, and
+        // the partner's next call contacts it again.
+        trace_.comm("line {}: the primary is gone with the line ({}); no more polls", l.number, e.detail);
+        l.mlcaPeer = MlcaPeer::Idle;
+        l.station = Station::AwaitingContact;
+        l.partnerReady = false;
+        l.mlcaEarlyPius.clear();
+        announce(l, "lost", "call lost" + (e.detail.empty() ? std::string() : ": " + e.detail) +
+                                "; the station hears nothing more");
+        return true;
     case CommLinkEventKind::LineUnusable:
     case CommLinkEventKind::PermanentError:
         // The concentrator is gone: so is the primary.  A contacted guest
@@ -1088,6 +1101,22 @@ bool CommLines::mlcaPrimaryEvent(Line& l, const CommLinkEvent& e)
         return true;
     case CommLinkEventKind::Timeout:
         return true;   // the guest's idle detect reports it
+    case CommLinkEventKind::CarrierLost:
+        // The line dropped under the call: the far station stops
+        // answering, with no RD.  The guest's polls meet idle detect, its
+        // ERP retries run out, and SSP's recovery sends XID and SNRM
+        // again, which places a new call.
+        trace_.comm("line {}: the far station is gone with the line ({}); polls go unanswered", l.number, e.detail);
+        l.mlcaPeer = MlcaPeer::Idle;
+        l.mlcaAwait = Line::Await::None;
+        l.mlcaRdPending = false;
+        l.partnerReady = false;
+        l.mlcaPartnerPius.clear();
+        l.mlcaEarlyPius.clear();
+        if (l.station == Station::Contacted) l.station = Station::Open;
+        announce(l, "lost", "call lost" + (e.detail.empty() ? std::string() : ": " + e.detail) +
+                                "; the station hears nothing more");
+        return true;
     case CommLinkEventKind::LineUnusable:
     case CommLinkEventKind::PermanentError:
         // The far station is gone with the concentrator: nothing answers.

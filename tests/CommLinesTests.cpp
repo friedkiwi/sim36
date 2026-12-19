@@ -557,12 +557,22 @@ TEST_CASE("svc44 over a link: losing the link inoperates a contacted station")
     r.enable(2);
     link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
     r.service();
+    const std::size_t contacted = r.posts.size();
+    // The link down is a lost carrier: nothing at once, as on a real line
+    // whose modem dropped.  The secondary stops being polled, and its
+    // inactivity timer reports the line inoperative: 81, +18 = FF.
     link.inject(CommLinkEvent{CommLinkEventKind::LineUnusable, {}, false, false, "connection closed (1006)"});
     r.service();
+    CHECK(r.posts.size() == contacted);
+    CHECK(r.operatorLines.back() == "line1: link down: connection closed (1006); reconnecting");
+    CHECK(r.lines.millisecondsUntilNextTimer() == CommLines::kInactivityNs / 1000000);
+    r.now += CommLines::kInactivityNs;
+    CHECK(r.lines.workPending());
+    r.service();
+    REQUIRE(r.posts.size() == contacted + 1);
     const int block = r.posts.back().second;
     CHECK(r.m.readByte(block + 39) == 0x81);
     CHECK(r.m.readByte(block + 18) == 0xFF);
-    CHECK(r.operatorLines.back() == "line1: link down: connection closed (1006); reconnecting");
 
     // A refusal is printed once; the same refusal again is held back.
     link.inject(CommLinkEvent{CommLinkEventKind::PermanentError, {}, false, false, "HTTP 401"});
@@ -580,6 +590,146 @@ TEST_CASE("svc44 over a link: losing the link inoperates a contacted station")
     CHECK(link.sent().back().op != FakeCommLink::Op::Terminate);
     r.issue(r.request(0x4100, CommLines::kOpTerminateDetach));
     CHECK(link.sent().back().op == FakeCommLink::Op::Terminate);
+}
+
+// A lost carrier (the concentrator restarted, the network went) is a modem
+// drop, not a partner's disconnect: no RD or DISC reaches the guest.  The
+// station hears nothing more, writes are taken and never acknowledged, and
+// after the IOP's retries (a primary) or its inactivity timer (a
+// secondary) the line is inoperative: 81 on either role, which SSP answers
+// with its "connection failure" message and keeps the subsystem enabled.
+TEST_CASE("svc44 over a link: a lost carrier is silence, then the line inoperative, never RD or DISC")
+{
+    for (const uint8_t type : {uint8_t{2}, uint8_t{3}}) {
+        CAPTURE(type);
+        Rig r;
+        FakeCommLink& link = r.attachFake();
+        r.enable(type);
+        if (type == 3) {
+            r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+            link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+            r.service();
+            r.issue(r.request(0x4300, CommLines::kOpSnrm, 3));
+            REQUIRE(r.status(0x4300) == 0x10);
+        } else {
+            link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+            r.service();
+        }
+        const std::size_t contacted = r.posts.size();
+        link.inject(CommLinkEvent{CommLinkEventKind::CarrierLost, {}, false, false, "connection lost: 1006"});
+        link.inject(CommLinkEvent{CommLinkEventKind::LineUnusable, {}, false, false, "1006"});
+        r.service();
+        CHECK(r.posts.size() == contacted);
+        CHECK(r.operatorLines.back() == "line1: link down: 1006; reconnecting");
+        // A write while silent is taken: the IOP queues it, nobody acks it.
+        r.issue(r.request(0x4400, CommLines::kOpWrite, type, 1, 0xC1, 0x5000, 2));
+        CHECK(r.status(0x4400) == 0x10);
+        CHECK(r.posts.size() == contacted);
+        const long long wait = type == 3 ? CommLines::kNoResponseNs : CommLines::kInactivityNs;
+        r.now += wait - 1;
+        r.service();
+        CHECK(r.posts.size() == contacted);
+        r.now += 1;
+        r.service();
+        REQUIRE(r.posts.size() == contacted + 1);
+        CHECK(r.m.readByte(r.posts.back().second + 39) == 0x81);
+        CHECK(r.m.readByte(r.posts.back().second + 18) == 0xFF);
+        CHECK(r.capture.text().find("the line or modem is gone") != std::string::npos);
+        // Nothing more: the station is no longer contacted.
+        r.now += wait;
+        r.service();
+        CHECK(r.posts.size() == contacted + 1);
+    }
+}
+
+// A new call while the old one is still silent ends the old station at
+// once: the line inoperative, then the new call from the beginning.
+TEST_CASE("svc44 over a link: a new call during the silence inoperates the old station at once")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(2);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    const std::size_t contacted = r.posts.size();
+    link.inject(CommLinkEvent{CommLinkEventKind::CarrierLost, {}, false, false, "circuit reset: remote link"});
+    r.service();
+    CHECK(r.posts.size() == contacted);
+    CHECK(r.operatorLines.back().find("line1: call lost: circuit reset: remote link") == 0);
+    link.inject(CommLinkEvent{CommLinkEventKind::CircuitUp, {}, false, false, "QAALICE.S36"});
+    r.service();
+    REQUIRE(r.posts.size() == contacted + 1);
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x81);
+    CHECK(r.lines.millisecondsUntilNextTimer() < 0);
+}
+
+// An XID the link could not deliver (no connection, no route) is sent
+// again after the IOP's reply timer, as the IOP retries an unanswered
+// XID: a link that comes back within the retries places the call.  The
+// retries still end with 21 after 8 tries at 3 s.
+TEST_CASE("svc44 over a link: an undelivered XID is retried every reply timer until the retries run out")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(3);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    r.m.writeByte(0x5000, 0x32);
+    CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    std::size_t xids = 0;
+    auto countXids = [&] {
+        xids = 0;
+        for (const auto& op : link.sent())
+            if (op.op == FakeCommLink::Op::Xid) xids++;
+    };
+    countXids();
+    CHECK(xids == 1);
+    // Nothing comes back by itself: no retry is due.
+    r.now += CommLines::kReplyTimerNs;
+    r.service();
+    countXids();
+    CHECK(xids == 1);
+    // The link says the XID went nowhere: the next retry sends it again.
+    link.inject(CommLinkEvent{CommLinkEventKind::Timeout, {}, false, false, "the line is not connected"});
+    r.service();
+    countXids();
+    CHECK(xids == 1);
+    r.now += CommLines::kReplyTimerNs;
+    CHECK(r.lines.workPending());
+    r.service();
+    countXids();
+    CHECK(xids == 2);
+    CHECK(link.sent().back().data == std::vector<uint8_t>{0x32});
+    CHECK_FALSE(link.sent().back().response);
+    // This time it is answered: the XID completes good.
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x09}, true, true, ""});
+    r.service();
+    CHECK(r.status(0x4300) == 0x10);
+
+    // Undelivered every time with the link up (no route to the partner):
+    // retried until the IOP's retries run out, then 21 as before.
+    link.inject(CommLinkEvent{CommLinkEventKind::LineReady, {}, false, false, "welcome"});
+    r.service();
+    auto exhaust = [&] {
+        r.m.writeByte(0x4300 + 39, 0);
+        r.m.writeByte(0x4300 + 18, 0);
+        CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+        const long long start = r.now;
+        while (r.now < start + CommLines::kNoResponseNs) {
+            link.inject(CommLinkEvent{CommLinkEventKind::Timeout, {}, false, false, "no route"});
+            r.service();
+            r.now += CommLines::kReplyTimerNs;
+            r.service();
+        }
+    };
+    exhaust();
+    CHECK(r.status(0x4300) == 0x21);
+    // With the link to the concentrator down they run out on a dead line:
+    // the line is inoperative, 81 with +18 = FF, which SSP offers to retry.
+    link.inject(CommLinkEvent{CommLinkEventKind::LineUnusable, {}, false, false, "connection refused"});
+    r.service();
+    exhaust();
+    CHECK(r.status(0x4300) == 0x81);
+    CHECK(r.m.readByte(0x4300 + 18) == 0xFF);
 }
 
 TEST_CASE("svc44 over a link: a primary's XID, TEST and SNRM are answered by the partner")

@@ -22,7 +22,10 @@
 //     reported as PermanentError and retried after 5 to 10 minutes;
 //   - a configuration error (bad URL, no credential) is reported as
 //     PermanentError and not retried until the line is enabled again;
-//   - every reconnect starts a new epoch: circuits are never resumed.
+//   - every reconnect starts a new epoch: circuits are never resumed;
+//   - a lost connection ends a circuit as a dropped line does (CarrierLost),
+//     not as a partner's disconnect, and while the link is down the line's
+//     XIDs and TESTs go unanswered; the line model's own retries redial.
 //
 // The router credential is read when the line is enabled and kept only in
 // this object; it goes into the upgrade's Authorization header and nowhere
@@ -124,7 +127,12 @@ private:
     void run();
     void runConnected(WebSocketTransport& socket, const std::string& token);
     bool stopping() const { return stop_.load(); }
-    void waitFor(std::chrono::milliseconds delay);
+    // Waits out a reconnect delay.  What the line sends meanwhile has no
+    // carrier: an XID or TEST is reported unanswered at once (Timeout), so
+    // the line model's retries, not a stale replay after the reconnect,
+    // place the next call; contact, disconnect and PIUs are dropped.
+    void waitOffline(std::chrono::milliseconds delay);
+    void drainOffline();
     void pump(SnusnuProtocol& protocol, WebSocketTransport* socket, std::chrono::steady_clock::time_point now);
     void log(const std::string& line);
     void frame(bool outbound, const std::string& message);

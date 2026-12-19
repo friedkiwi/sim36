@@ -416,10 +416,37 @@ devices::CommLinkStatus SnusnuLink::status() const
     return status_;
 }
 
-void SnusnuLink::waitFor(std::chrono::milliseconds delay)
+void SnusnuLink::waitOffline(std::chrono::milliseconds delay)
 {
-    std::unique_lock<std::mutex> lock(gate_);
-    wake_.wait_for(lock, delay, [this] { return stop_.load(); });
+    const Clock::time_point until = Clock::now() + delay;
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lock(gate_);
+            if (!wake_.wait_until(lock, until, [this] { return stop_.load() || !commands_.empty(); })) return;
+            if (stop_.load()) return;
+        }
+        drainOffline();
+    }
+}
+
+void SnusnuLink::drainOffline()
+{
+    std::deque<Command> commands;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        commands.swap(commands_);
+    }
+    std::size_t rejectedBytes = 0;
+    bool unanswered = false;
+    for (const Command& c : commands) {
+        if ((c.kind == Command::Xid || c.kind == Command::Test) && !c.response) unanswered = true;
+        if (c.kind == Command::Piu) rejectedBytes += c.data.size();
+    }
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        outstandingSend_ = rejectedBytes >= outstandingSend_ ? 0 : outstandingSend_ - rejectedBytes;
+    }
+    if (unanswered) queueEvent(CommLinkEventKind::Timeout, "the line is not connected to the concentrator");
 }
 
 // ---------------------------------------------------------------------------
@@ -532,7 +559,7 @@ void SnusnuLink::run()
             circuitOpen_ = false;
         }
         log(fmt::format("reconnecting in {} ms", delay.count()));
-        waitFor(delay);
+        waitOffline(delay);
     }
     std::fill(token.begin(), token.end(), '\0');
 }

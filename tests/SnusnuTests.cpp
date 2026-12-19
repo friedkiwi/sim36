@@ -679,9 +679,11 @@ TEST_CASE("snusnu: a reconnect starts a new epoch and never resumes a circuit")
     const std::string c = openCircuit(p, now);
     CHECK(p.revision() == 1);
 
+    // A lost connection drops the line under the circuit: CarrierLost, not
+    // a partner's disconnect.
     p.onDisconnected("network unreachable");
     std::vector<CommLinkEvent> ev = p.takeEvents();
-    CHECK(kinds(ev) == std::vector<CommLinkEventKind>{CommLinkEventKind::Disconnected, CommLinkEventKind::LineUnusable});
+    CHECK(kinds(ev) == std::vector<CommLinkEventKind>{CommLinkEventKind::CarrierLost, CommLinkEventKind::LineUnusable});
     CHECK_FALSE(p.circuitOpen());
     CHECK_FALSE(p.welcomed());
 
@@ -747,6 +749,45 @@ TEST_CASE("snusnu: a reconnect starts a new epoch and never resumes a circuit")
     sent = out(p);
     REQUIRE(sent.size() == 1);
     CHECK(sent[0].open_decision().reason() == wire::OPEN_FAILURE_BUSY);
+}
+
+// How a circuit ends decides what the guest is shown.  The partner closing
+// it is a disconnect (DISC or RD on the line); the partner's link going
+// (its station, its router's link, its route) is a carrier loss, which
+// the line shows as silence; a reset for a protocol, credit or queue
+// fault is a disconnect.
+TEST_CASE("snusnu: a circuit that ends without the partner ending it is a carrier loss")
+{
+    const Clock::time_point now = Clock::now();
+    struct Case {
+        int reset;   // -1 for a close
+        CommLinkEventKind kind;
+    };
+    const Case cases[] = {
+        {-1, CommLinkEventKind::Disconnected},
+        {wire::RESET_REASON_LOCAL_LINK, CommLinkEventKind::CarrierLost},
+        {wire::RESET_REASON_REMOTE_LINK, CommLinkEventKind::CarrierLost},
+        {wire::RESET_REASON_ROUTE_GONE, CommLinkEventKind::CarrierLost},
+        {wire::RESET_REASON_PROTOCOL, CommLinkEventKind::Disconnected},
+        {wire::RESET_REASON_IDLE, CommLinkEventKind::Disconnected},
+        {wire::RESET_REASON_UNSPECIFIED, CommLinkEventKind::Disconnected},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.reset);
+        SnusnuProtocol p = makeProtocol("SNUSNU.PING", "QAALICE.S36");
+        const std::string id = openCircuit(p, now);
+        wire::WsEnvelope end;
+        if (c.reset < 0) {
+            end.mutable_circuit_close()->set_circuit_id(id);
+        } else {
+            end.mutable_circuit_reset()->set_circuit_id(id);
+            end.mutable_circuit_reset()->set_reason(static_cast<wire::ResetReason>(c.reset));
+        }
+        p.onMessage(encode(end), now);
+        CHECK(kinds(p.takeEvents()) == std::vector<CommLinkEventKind>{c.kind});
+        CHECK_FALSE(p.circuitOpen());
+        CHECK(p.welcomed());
+    }
 }
 
 TEST_CASE("snusnu: a refused or unroutable open is a timeout to the guest")
@@ -1289,6 +1330,70 @@ TEST_CASE("snusnu link: the trace shows state and frames, never the credential")
     CHECK(text.find("Bearer qa") == std::string::npos);
     CHECK(host::snusnuEnvelopeName(std::string("\x52\x00", 2)) == "circuit_event");
     CHECK(host::snusnuEnvelopeName(std::string()) == "envelope");
+}
+
+// While the concentrator is unreachable the line has no carrier: an XID
+// the guest sends is unanswered at once (Timeout), so the line model's
+// retries go on; nothing queued meanwhile is replayed into the next
+// connection, where the guest's next retry places the call.
+TEST_CASE("snusnu link: while reconnecting, XIDs go unanswered and nothing stale is replayed")
+{
+    ScriptedServer server;
+    host::SnusnuLinkSettings s = scriptedSettings(server);
+    s.firstRetry = std::chrono::milliseconds(600);
+    s.maxRetry = std::chrono::milliseconds(600);
+    host::SnusnuLink link(s);
+    link.enable();
+    REQUIRE(server.waitFor([&] { return server.connects == 1; }));
+    server.push(welcome());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    host::WebSocketTransport::Result down;
+    down.failure = host::WebSocketTransport::Failure::Transient;
+    down.message = "Could not connect to server";
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        server.connectResults.push_back(down);
+        server.closeCode = 1006;
+        server.closeNow = true;
+        server.changed.notify_all();
+    }
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineUnusable));
+    REQUIRE(server.waitFor([&] { return server.connects == 2; }));
+    // Offline: the XID is answered with Timeout well before the next
+    // attempt, and the contact and PIU are dropped.
+    const auto sentAt = Clock::now();
+    CHECK(link.sendXid(xid3("QAALICE.S36"), false, true));
+    CHECK(link.contact());
+    CHECK(link.sendPiu(std::vector<uint8_t>(8, 1)) == CommLinkSend::NoCircuit);
+    CommLinkEvent e;
+    REQUIRE(waitEvent(link, CommLinkEventKind::Timeout, &e, std::chrono::milliseconds(400)));
+    CHECK(Clock::now() - sentAt < std::chrono::milliseconds(400));
+    CHECK(e.detail.find("not connected") != std::string::npos);
+
+    // Back: welcomed into a new epoch, and nothing from the outage goes out.
+    REQUIRE(server.waitFor([&] { return server.connects == 3; }));
+    const std::size_t before = server.received().size();
+    server.push(welcome('R', 'F'));
+    server.push(serviceRoutes());
+    REQUIRE(waitEvent(link, CommLinkEventKind::LineReady));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // Called with server.gate held (inside waitFor) or not (once, below).
+    auto opensLocked = [&] {
+        int n = 0;
+        for (std::size_t i = before; i < server.fromClient.size(); i++) {
+            wire::WsEnvelope e;
+            if (e.ParseFromString(server.fromClient[i]) && (e.has_open_request() || e.has_circuit_event())) n++;
+        }
+        return n;
+    };
+    {
+        std::lock_guard<std::mutex> lock(server.gate);
+        CHECK(opensLocked() == 0);
+    }
+    // The guest's next retry redials.
+    CHECK(link.sendXid(xid3("QAALICE.S36"), false, true));
+    REQUIRE(server.waitFor([&] { return opensLocked() >= 1; }));
+    link.terminate();
 }
 
 TEST_CASE("snusnu link: refusals are permanent errors; a bad configuration is not retried")

@@ -206,7 +206,10 @@ private:
     void log(const std::string& line);
     void event(devices::CommLinkEventKind kind, std::string detail = {});
     void fatal(const std::string& why);
-    void endCircuit(const std::string& why, bool notify);
+    // Forgets the circuit; with `notify`, reports `kind` (Disconnected, or
+    // CarrierLost when the circuit ended without the partner ending it).
+    void endCircuit(const std::string& why, bool notify,
+                    devices::CommLinkEventKind kind = devices::CommLinkEventKind::Disconnected);
     void publishIfChanged(Clock::time_point now, bool force);
     void startOpen(Clock::time_point now);
     void trySendOpen(Clock::time_point now);

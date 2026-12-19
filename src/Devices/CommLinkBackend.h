@@ -19,6 +19,8 @@
 //   ContactReceived    -> N-class read, SNRM received (secondary)
 //   PiuReceived        -> D-class read, one PIU per read
 //   Disconnected       -> N-class read, DISC (guest secondary) or RD (guest primary)
+//   CarrierLost        -> nothing at once: the station hears no more frames,
+//                         and its retry or inactivity timer reports it inop
 //   Timeout            -> timeout status
 //   LineUnusable       -> line not available
 //   PermanentError     -> permanent error
@@ -65,6 +67,14 @@ enum class CommLinkEventKind : uint8_t {
     Timeout,
     // sendPiu() returned Busy earlier and there is room again.
     Writable,
+    // The circuit ended without the partner ending it: the host transport
+    // dropped (a concentrator restart, a lost network), or the concentrator
+    // reset the circuit because the partner's own link went (remote link,
+    // route gone).  On a real line this is a modem or line drop: no DISC is
+    // ever received, the station simply hears nothing more.  `detail` says
+    // why.  Nothing more arrives for that circuit; the next XID places a
+    // new call.
+    CarrierLost,
 };
 
 const char* commLinkEventName(CommLinkEventKind kind);

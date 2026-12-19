@@ -352,6 +352,17 @@ set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
 sim36_add_test(NAME snusnu_s36_pair BINDS_PORTS NEEDS_NETWORK COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-s36-pair.sh)
 set_tests_properties(snusnu_s36_pair PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS volume
     ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
+# The pair's line survives its concentrator: ENABLE with it down, a restart
+# under a started session group and a long outage, each recovered through
+# SSP's own SYS-8457 retry (test/snusnu-redial.py).  Needs SIM36_COMMS_VOLUME
+# and a QA concentrator (SNUSNU_QA_CONCENTRATOR, or Go and SNUSNU_DIR); it
+# binds a loopback port, so it runs in its own network namespace.
+if(Python3_Interpreter_FOUND)
+    sim36_add_test(NAME snusnu_redial BINDS_PORTS
+                   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/snusnu-redial.py)
+    set_tests_properties(snusnu_redial PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS volume
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+endif()
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)
 set_tests_properties(version PROPERTIES
