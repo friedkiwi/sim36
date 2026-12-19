@@ -40,9 +40,14 @@ on:
 permissions:
   contents: read
 
+# A running analysis is allowed to finish.  It takes about 40 minutes, and main
+# often gets merges more often than that: cancelling in progress meant a new
+# merge killed every run and no analysis finished for most of a day.  GitHub
+# still keeps only the newest waiting run, which then covers every merge made
+# in the meantime.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   # Read only: the ci workflow saves the cache this restores.
