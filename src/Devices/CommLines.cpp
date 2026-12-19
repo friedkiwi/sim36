@@ -1249,10 +1249,15 @@ bool CommLines::expireTimers(Line& l)
             // MsInact).  That code is taken to be 81, as SnsPhe's
             // [inferred]; SSP answers it with SYS-8457, "Connection
             // failure", and may be told to retry.
+            const char* frame = "TEST";
+            if (p.op == kOpXid)
+                frame = "XID";
+            else if (p.op == kOpSnrm)
+                frame = "SNRM";
             completeLater(l, p.iob, kPermanentError,
                           fmt::format("no {} delivered: the link to the concentrator is down; line inoperative "
                                       "(ActivateStationPendingPLSInopLineSnaFsm)",
-                                      p.op == kOpXid ? "XID" : p.op == kOpSnrm ? "SNRM" : "TEST"));
+                                      frame));
             posted = true;
             continue;
         }
