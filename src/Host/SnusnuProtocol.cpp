@@ -277,7 +277,8 @@ void SnusnuProtocol::onConnected(Clock::time_point)
 void SnusnuProtocol::onDisconnected(const std::string& why)
 {
     const bool wasWelcomed = welcomed_;
-    endCircuit("connection lost: " + why, true);
+    // A lost connection is a dropped line, not a partner's DISC.
+    endCircuit("connection lost: " + why, true, CommLinkEventKind::CarrierLost);
     if (open_) {
         if (!open_->type1.empty()) event(CommLinkEventKind::Timeout, "connection lost before the circuit opened");
         open_.reset();
@@ -635,8 +636,15 @@ void SnusnuProtocol::onMessage(const std::string& bytes, Clock::time_point now)
             endCircuit("partner closed the circuit", true);
         return;
     case wire::WsEnvelope::kCircuitReset:
-        if (circuit_ && circuit_->id == envelope.circuit_reset().circuit_id())
-            endCircuit(std::string("circuit reset: ") + resetReasonName(envelope.circuit_reset().reason()), true);
+        if (circuit_ && circuit_->id == envelope.circuit_reset().circuit_id()) {
+            // The partner's link went (its station, its router's link or its
+            // route): to this station that is a carrier loss, not a DISC.
+            const int reason = envelope.circuit_reset().reason();
+            const bool carrier = reason == wire::RESET_REASON_LOCAL_LINK || reason == wire::RESET_REASON_REMOTE_LINK ||
+                                 reason == wire::RESET_REASON_ROUTE_GONE;
+            endCircuit(std::string("circuit reset: ") + resetReasonName(reason), true,
+                       carrier ? CommLinkEventKind::CarrierLost : CommLinkEventKind::Disconnected);
+        }
         return;
     case wire::WsEnvelope::kPublishRoutes:
     case wire::WsEnvelope::kOpenRequest:
@@ -820,7 +828,7 @@ SnusnuProtocol::Clock::time_point SnusnuProtocol::nextTimer() const
     return at;
 }
 
-void SnusnuProtocol::endCircuit(const std::string& why, bool notify)
+void SnusnuProtocol::endCircuit(const std::string& why, bool notify, CommLinkEventKind kind)
 {
     if (!circuit_) return;
     log("circuit " + shortId(circuit_->id) + " ended: " + why);
@@ -830,7 +838,7 @@ void SnusnuProtocol::endCircuit(const std::string& why, bool notify)
     drainedBytes_ += queuedBytes_;
     queuedBytes_ = 0;
     sendQueue_.clear();
-    if (notify) event(CommLinkEventKind::Disconnected, why);
+    if (notify) event(kind, why);
 }
 
 void SnusnuProtocol::resetCircuit(int reason, const std::string& why)

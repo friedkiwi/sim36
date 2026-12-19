@@ -257,7 +257,8 @@ struct Probe {
             if (!next(e, std::chrono::seconds(1))) continue;
             if (e.kind == kind) return true;
             std::printf("probe: (event %s %s)\n", devices::commLinkEventName(e.kind), e.detail.c_str());
-            if (e.kind == CommLinkEventKind::Disconnected || e.kind == CommLinkEventKind::LineUnusable ||
+            if (e.kind == CommLinkEventKind::Disconnected || e.kind == CommLinkEventKind::CarrierLost ||
+                e.kind == CommLinkEventKind::LineUnusable ||
                 e.kind == CommLinkEventKind::PermanentError || e.kind == CommLinkEventKind::Timeout)
                 return false;
         }

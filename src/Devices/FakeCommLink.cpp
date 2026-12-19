@@ -30,6 +30,7 @@ const char* commLinkEventName(CommLinkEventKind kind)
     case CommLinkEventKind::Disconnected: return "disconnected";
     case CommLinkEventKind::Timeout: return "timeout";
     case CommLinkEventKind::Writable: return "writable";
+    case CommLinkEventKind::CarrierLost: return "carrier-lost";
     }
     return "unknown";
 }
@@ -286,6 +287,7 @@ bool FakeCommLink::pollEvent(CommLinkEvent& out, bool canTakePiu)
         circuit_ = true;
         break;
     case CommLinkEventKind::Disconnected:
+    case CommLinkEventKind::CarrierLost:
     case CommLinkEventKind::LineUnusable:
     case CommLinkEventKind::PermanentError:
         circuit_ = false;

@@ -112,6 +112,12 @@ public:
     static constexpr int kRetries = 7;
     static constexpr long long kReplyTimerNs = 3000LL * 1000 * 1000;
     static constexpr long long kNoResponseNs = (kRetries + 1) * kReplyTimerNs;
+    // A secondary that stops being polled reports its station inoperative
+    // when its inactivity timer runs out.  OS/400's SDLC line default
+    // (INACTTMR 300 tenths) is taken for the IOP's [inferred: the value
+    // NucdlcSetNdParmsSDLC gives is not decoded]; SSP's own SETCOMM
+    // "secondary SDLC inactivity time-out" is 0-20 (SC21-8386-00 1.4.5).
+    static constexpr long long kInactivityNs = 30000LL * 1000 * 1000;
 
     // Block layouts and codes.
     static constexpr uint16_t kEyeRequest = 0xC9E2;    // "IS"
@@ -275,6 +281,12 @@ private:
         uint8_t op = 0;
         long long deadline = -1;  // machine ns; -1 waits for the partner
         bool waitsForever = false;   // an operation the line task ignores
+        // An XID or TEST the link could not deliver (no connection, no
+        // route, the call refused) goes out again at this time, as the
+        // IOP's next retry would: a call is placed again as soon as the
+        // link is back, within the same retry budget.  -1 when none is due.
+        long long retryAt = -1;
+        std::vector<uint8_t> data;   // a TEST's information field, for the retry
     };
     struct Inbound {
         uint8_t cls = kNoBuffer;
@@ -320,6 +332,11 @@ private:
         bool partnerReady = false;   // the partner signalled its link ready
         bool xidSent = false;        // primary: the guest's XID went to the partner on this call
         bool writeBlocked = false;
+        // The carrier is gone (CarrierLost, or the link down) under a
+        // contacted station: the station hears nothing more, and at this
+        // time (machine ns) its retries or inactivity timer report it
+        // inoperative.  -1 when the line is not silent.
+        long long silentUntil = -1;
         OperatorLog log;
         // The MLCA form (CommLinesMlca.cpp).
         uint8_t mlcaProtocol = 0;             // IOB+07 of the enable: 02 secondary, 03 primary
@@ -383,7 +400,13 @@ private:
     bool deliverInbound(Line& l);
     void terminate(Line& l, bool detach);
     void takeEvent(Line& l, const CommLinkEvent& e, bool& posted);
-    void stationLost(Line& l, const std::string& why);
+    // A contacted station is inoperative: 21 on a primary's read, 81 on a
+    // secondary's; with `lineDown` the line failed under it (a lost
+    // carrier), which is 81 on either role.
+    void stationLost(Line& l, const std::string& why, bool lineDown = false);
+    // The far station went silent under a contacted station: start the
+    // retry or inactivity timer that reports it inoperative.
+    void carrierLost(Line& l, const std::string& why);
     bool expireTimers(Line& l);
     std::vector<uint8_t> outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix);
     bool guestBytes(int iob, int field, int length, const std::function<bool(int, int&)>& resolve,

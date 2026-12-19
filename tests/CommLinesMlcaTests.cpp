@@ -324,6 +324,43 @@ TEST_CASE("mlca: over a link the model is the secondary's primary: XID, SNRM, I-
     CHECK(r.received(0x5000) == std::vector<uint8_t>{0x53});
 }
 
+// A lost carrier under a contacted secondary: the primary this model plays
+// stops polling and sends no DISC.  The guest hears nothing more (its own
+// inactivity timer ends the session), and the partner's next call
+// contacts it again with SNRM.
+TEST_CASE("mlca: a lost carrier stops the primary's polls without a DISC; the next call contacts again")
+{
+    MlcaRig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable();
+    for (int i = 0; i < 3; i++) REQUIRE(r.issue(r.receive(0x5000 + i * 0x200, i == 0 ? 0x83 : 0x87)) ==
+                                        CommLines::Outcome::Retained);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    REQUIRE(r.completions == std::vector<int>{0x5000});
+    REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0x73})) == CommLines::Outcome::Completed);
+    CHECK(r.lines.describe().find("link in normal response mode") != std::string::npos);
+    r.completions.clear();
+
+    link.inject(CommLinkEvent{CommLinkEventKind::CarrierLost, {}, false, false, "connection lost"});
+    link.inject(CommLinkEvent{CommLinkEventKind::LineUnusable, {}, false, false, "connection lost"});
+    r.service();
+    CHECK(r.completions.empty());
+    CHECK(r.lines.describe().find("DISC sent") == std::string::npos);
+    CHECK(r.lines.describe().find("normal response mode") == std::string::npos);
+    CHECK(r.lines.millisecondsUntilNextTimer() < 0);
+    // A frame the guest sends now waits: nobody polls it.
+    CHECK(r.issue(r.transmit(0x6000, 0x82, {0x31})) == CommLines::Outcome::Retained);
+
+    // The partner calls again: SNRM.
+    link.inject(CommLinkEvent{CommLinkEventKind::LineReady, {}, false, false, "welcome"});
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    bool snrm = false;
+    for (int iob : r.completions) snrm |= iob >= 0x5000 && iob < 0x6000 && r.received(iob) == std::vector<uint8_t>{0x93};
+    CHECK(snrm);
+}
+
 TEST_CASE("mlca: a frame longer than the receive buffer is an overrun (41, status 10)")
 {
     MlcaRig r;
@@ -680,6 +717,38 @@ TEST_CASE("mlca primary: SNRM before the circuit waits for the partner's link re
     r.service();
     REQUIRE(r.completions == std::vector<int>{0x5400});
     CHECK(r.status0(0x5400) == CommLines::kMlcaIdle);
+}
+
+// A lost carrier under a primary guest: the far station stops answering,
+// with no RD.  The guest's next poll meets idle detect, as on a line whose
+// modem dropped; its ERP then sends XID and SNRM again, which redials.
+TEST_CASE("mlca primary: a lost carrier is unanswered polls, not RD")
+{
+    MlcaRig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(3);
+    for (int i = 0; i < 3; i++) REQUIRE(r.issue(r.receive(0x5000 + i * 0x200)) == CommLines::Outcome::Retained);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0x93}, 3)) == CommLines::Outcome::Completed);
+    r.service();
+    REQUIRE(r.completions == std::vector<int>{0x5000});
+    CHECK(r.received(0x5000) == std::vector<uint8_t>{0x73});
+    r.completions.clear();
+
+    link.inject(CommLinkEvent{CommLinkEventKind::CarrierLost, {}, false, false, "connection lost"});
+    link.inject(CommLinkEvent{CommLinkEventKind::LineUnusable, {}, false, false, "connection lost"});
+    r.service();
+    CHECK(r.completions.empty());
+    // A poll: nothing answers, idle detect after 3 s, never RD.
+    REQUIRE(r.issue(r.transmit(0x6000, 0x82, {0x11}, 3)) == CommLines::Outcome::Completed);
+    r.service();
+    CHECK(r.completions.empty());
+    r.now += 3 * kSecond;
+    r.service();
+    REQUIRE(r.completions == std::vector<int>{0x5200});
+    CHECK(r.completion(0x5200) == 0x41);
+    CHECK(r.status0(0x5200) == CommLines::kMlcaIdle);
 }
 
 TEST_CASE("mlca primary: a buffer relative to a storage block's work area (+5 bit 40) is read through it")

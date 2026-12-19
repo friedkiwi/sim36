@@ -566,7 +566,7 @@ bool CommLines::guestBytes(int iob, int field, int length, const std::function<b
 void CommLines::retain(Line& l, int iob, uint8_t op, long long deadline, bool forever)
 {
     removePending(l, iob);
-    l.pending.push_back(Pending{iob, op, deadline, forever});
+    l.pending.push_back(Pending{iob, op, deadline, forever, -1, {}});
 }
 
 CommLines::Pending* CommLines::findPending(Line& l, uint8_t op)
@@ -679,6 +679,12 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         case CommLinkSend::Invalid:
             return complete(iob, kRejected, 0, "PIU empty or larger than the link carries (RtsWiobri)");
         case CommLinkSend::NoCircuit:
+            if (l->silentUntil >= 0)
+                // The IOP takes the frame; it is never acknowledged, and
+                // the station's retries end it (silentUntil).
+                return complete(iob, kGood, 0,
+                                fmt::format("PIU of {} byte(s) taken; the line is silent, it is never acknowledged "
+                                            "(RtsWiobgd)", piu.size()));
             stationLost(*l, "the circuit is gone");
             return complete(iob, kLineNotAvailable, 0, "no circuit to the partner (RtsIs)");
         }
@@ -689,6 +695,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             return complete(iob, kLineNotAvailable, 0,
                             "disconnect before the station is contacted (ActivateStationPending*DisconnectIOB: RtsIs)");
         if (l->backend) l->backend->disconnect();
+        l->silentUntil = -1;
         l->station = l->primary ? Station::Open : Station::AwaitingContact;
         l->partnerReady = false;
         l->xidSent = false;
@@ -754,6 +761,11 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             std::vector<uint8_t> info = outboundData(iob, resolve, false);
             trace_.commData("SVC 44 iob={:06X} TEST out, {} byte(s): {}", iob, info.size(), hex(info));
             if (l->backend) l->backend->sendTest(info, false, true);
+            retain(*l, iob, op, deadline);
+            l->pending.back().data = std::move(info);
+            trace_.comm("SVC 44 iob={:06X}: {} sent; the IOP retries {} time(s) at {} ms before reporting no response",
+                        iob, opName(op), kRetries, kReplyTimerNs / 1000000);
+            return Outcome::Retained;
         }
         retain(*l, iob, op, deadline);
         trace_.comm("SVC 44 iob={:06X}: {} sent; the IOP retries {} time(s) at {} ms before reporting no response", iob,
@@ -972,6 +984,7 @@ void CommLines::terminate(Line& l, bool detach)
     }
     l.enabled = false;
     if (detach) l.linkReady = false;
+    l.silentUntil = -1;
     l.partnerReady = false;
     l.writeBlocked = false;
     l.station = Station::Inactive;
@@ -984,8 +997,27 @@ void CommLines::terminate(Line& l, bool detach)
     }
 }
 
-void CommLines::stationLost(Line& l, const std::string& why)
+void CommLines::carrierLost(Line& l, const std::string& why)
 {
+    l.partnerReady = false;
+    l.receivedXid.clear();
+    l.xidSent = false;
+    // The MLCA form's own model handles the silence (CommLinesMlca.cpp).
+    if (adapter_ == Adapter::Mlca || l.station != Station::Contacted || l.silentUntil >= 0) return;
+    // A modem or line drop under a contacted station: no DISC arrives, the
+    // frames simply stop.  A primary's polls go unanswered until the IOP's
+    // retries run out; a secondary stops being polled until its inactivity
+    // timer runs out.  Either way the station is then inoperative
+    // (stationLost), and SSP's own recovery takes over.
+    const long long wait = l.primary ? kNoResponseNs : kInactivityNs;
+    l.silentUntil = now() + wait;
+    trace_.comm("line {}: station {:02X} hears nothing more ({}); inoperative in {} ms unless the line task ends it first",
+                l.number, l.stationAddress, why, wait / 1000000);
+}
+
+void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
+{
+    l.silentUntil = -1;
     if (l.station != Station::Contacted) return;
     // A contacted station whose partner is gone is an inop station:
     // DataStateSLSStationInop -> NotlInops -> SnsPhe (81, +18 = FF) on a
@@ -996,7 +1028,21 @@ void CommLines::stationLost(Line& l, const std::string& why)
     l.xidSent = false;
     l.receivedXid.clear();
     trace_.comm("line {}: station {:02X} inoperative: {}", l.number, l.stationAddress, why);
-    if (l.primary) {
+    if (lineDown) {
+        // The line itself failed under the station (the modem's carrier is
+        // gone), not just the station: SnsPhe (81, +18 = FF) on either
+        // role, which SSP answers with SYS-8457 "Connection failure" (0
+        // retry, 2 cancel), the line terminated but still allocated and
+        // the subsystem enabled.  A secondary's inop is reported so by
+        // SLIC itself (NotlInops -> SnsPhe); a primary's line inop reaches
+        // SLIC's station machine instead (DataStatePLSInopLineSnaFsm:
+        // RtsPwiob with the IOP's code, MsInact), which no SIM/36 request
+        // is waiting on, so it is posted as a read here [inferred].
+        std::vector<Pending> pending = l.pending;
+        for (const Pending& p : pending)
+            if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "line inoperative (RtsPwiob)");
+        queueInbound(l, kNoBuffer, kPermanentError, {}, 0xFF);
+    } else if (l.primary) {
         queueInbound(l, kNoBuffer, kTimeout, {});
     } else {
         std::vector<Pending> pending = l.pending;
@@ -1021,18 +1067,33 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
     case CommLinkEventKind::LineUnusable:
         l.linkReady = false;
         announce(l, "down:" + e.detail, "link down: " + e.detail + "; reconnecting");
-        stationLost(l, "the link to the concentrator is down");
+        carrierLost(l, "the link to the concentrator is down");
         return;
     case CommLinkEventKind::PermanentError:
         l.linkReady = false;
         announce(l, "refused:" + e.detail, "link refused: " + e.detail);
-        stationLost(l, "the concentrator refused the link");
+        carrierLost(l, "the concentrator refused the link");
         return;
     case CommLinkEventKind::CircuitUp:
+        // A new call while the old one is still silent: the old station is
+        // inoperative now, and the new call starts from the beginning.
+        if (l.silentUntil >= 0) stationLost(l, "a new call replaced the lost one", true);
         announce(l, "circuit", "call connected" + (e.detail.empty() ? std::string() : " to " + e.detail));
         return;
+    case CommLinkEventKind::CarrierLost:
+        announce(l, "lost", "call lost" + (e.detail.empty() ? std::string() : ": " + e.detail) +
+                                "; the station hears nothing more");
+        carrierLost(l, e.detail);
+        return;
     case CommLinkEventKind::Timeout:
-        // An unanswered command: the IOP keeps retrying until its timer.
+        // The command went nowhere (the link is down, the partner has no
+        // route, or it refused the call): to the guest it is unanswered.
+        // The IOP sends it again after its reply timer, until its retries
+        // run out (expireTimers), so a link that comes back within them
+        // carries the retry: the call is placed again.
+        for (Pending& p : l.pending)
+            if ((p.op == kOpXid || p.op == kOpTest) && !p.waitsForever && p.retryAt < 0 && p.deadline > now())
+                p.retryAt = std::min(now() + kReplyTimerNs, p.deadline);
         return;
     case CommLinkEventKind::Writable: {
         l.writeBlocked = false;
@@ -1157,9 +1218,44 @@ bool CommLines::expireTimers(Line& l)
 {
     const long long t = now();
     bool posted = false;
+    for (Pending& p : l.pending) {
+        if (p.retryAt < 0 || p.retryAt > t || p.deadline <= t || !l.backend) continue;
+        p.retryAt = -1;
+        if (p.op == kOpXid && l.receivedXid.empty()) {
+            trace_.comm("line {}: XID not delivered; the IOP sends it again", l.number);
+            l.backend->sendXid(l.localXid, false, true);
+            l.xidSent = true;
+        } else if (p.op == kOpTest) {
+            trace_.comm("line {}: TEST not delivered; the IOP sends it again", l.number);
+            l.backend->sendTest(p.data, false, true);
+        }
+    }
+    if (l.silentUntil >= 0 && l.silentUntil <= t) {
+        stationLost(l, l.primary ? "no answer to the polls after the IOP's retries: the line or modem is gone"
+                                 : "not polled within the inactivity timer: the line or modem is gone",
+                    true);
+        posted = true;
+    }
     std::vector<Pending> pending = l.pending;
     for (const Pending& p : pending) {
         if (p.waitsForever || p.deadline < 0 || p.deadline > t) continue;
+        if (l.backend && !l.linkReady) {
+            // The retries ran out with no connection to the concentrator at
+            // all: the line, not the partner, is down, as with a modem
+            // that has no carrier.  A line inop while the station is being
+            // activated completes the XID or SNRM with the IOP's line-inop
+            // code, not 21 (ActivateStationPendingPLSInopLineSnaFsm
+            // c1748010: RtsSnrm, RtsXidcc with the message's +91, then
+            // MsInact).  That code is taken to be 81, as SnsPhe's
+            // [inferred]; SSP answers it with SYS-8457, "Connection
+            // failure", and may be told to retry.
+            completeLater(l, p.iob, kPermanentError,
+                          fmt::format("no {} delivered: the link to the concentrator is down; line inoperative "
+                                      "(ActivateStationPendingPLSInopLineSnaFsm)",
+                                      p.op == kOpXid ? "XID" : p.op == kOpSnrm ? "SNRM" : "TEST"));
+            posted = true;
+            continue;
+        }
         const char* why = p.op == kOpXid    ? "no XID response after the IOP's retries (PrcActsrbd -> RtsXidcc)"
                           : p.op == kOpSnrm ? "no UA after the IOP's retries (DataStatePendingPLSStationInop -> RtsSnrm)"
                                             : "no TEST response after the IOP's retries (RtsTestMsg)";
@@ -1232,6 +1328,9 @@ bool CommLines::workPending() const
             if (h.due >= 0 && h.due <= t) return true;
         for (const Pending& p : l->pending)
             if (!p.waitsForever && p.deadline >= 0 && p.deadline <= t) return true;
+        if (l->silentUntil >= 0 && l->silentUntil <= t) return true;
+        for (const Pending& p : l->pending)
+            if (p.retryAt >= 0 && p.retryAt <= t) return true;
     }
     return false;
 }
@@ -1242,6 +1341,9 @@ int CommLines::millisecondsUntilNextTimer() const
     for (const auto& [number, l] : lines_) {
         for (const Pending& p : l->pending)
             if (!p.waitsForever && p.deadline >= 0 && (next < 0 || p.deadline < next)) next = p.deadline;
+        if (l->silentUntil >= 0 && (next < 0 || l->silentUntil < next)) next = l->silentUntil;
+        for (const Pending& p : l->pending)
+            if (p.retryAt >= 0 && (next < 0 || p.retryAt < next)) next = p.retryAt;
         const long long m = mlcaNextDeadline(*l);
         if (m >= 0 && (next < 0 || m < next)) next = m;
         for (const MlcaHeld& h : l->mlcaQueue)
