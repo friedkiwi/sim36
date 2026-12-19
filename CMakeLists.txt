@@ -371,12 +371,16 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tape_folder.py)
     add_test(NAME imd2flat_tool
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_imd2flat.py)
+    # The input records the gates' 5250 client (test/tn5250drive.py) sends
+    # for each read command, against a synthetic data stream.
+    add_test(NAME tn5250drive_replies
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/tn5250drive-replies.py)
     # The create command through the executable: sizes, attach, save config
     # and the confirmation on a command file, a pipe and a terminal.
     sim36_add_test(NAME create_media BINDS_PORTS
                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/create-media.py)
     set_tests_properties(create_media PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
-    list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool create_media)
+    list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool tn5250drive_replies create_media)
     # A whole installation from a local copy of the bitsavers media, with
     # downloads off; skipped without SIM36_AUTOINSTALL_MEDIA.
     sim36_add_test(NAME autoinstall_offline BINDS_PORTS

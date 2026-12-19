@@ -35,10 +35,18 @@ Commands (after ESC 04):
     42 Read Input Fields, 52 Read MDT Fields, 82 Read MDT Alternate,
     62 Read Screen Immediate, 72 Read Immediate.
 
-Input (display -> guest): cursor address, AID byte, and then either every input
-field in the SOH/FCW return order (answering Read Input Fields) or SBA+data for
-each modified field (answering Read MDT Fields).  Which one is used is decided
-by the read command the guest actually issued, not by a guess.
+Input (display -> guest): cursor address, AID byte, and then the field data in
+the form the read command the guest actually issued asks for (5494 Functions
+Reference SC30-3533 15.10 and 15.11, as lib5250 session.c does it):
+    Read Input Fields (42): every format-table field, full length, in the
+        SOH/FCW return order, with no SBA orders; nulls are sent as blanks.
+    Read MDT Fields (52) / Read MDT Alternate (82): SBA, the field's address
+        and its data, for each field whose MDT is on; trailing nulls are not
+        sent, and for 52 other nulls are sent as blanks.
+    Field data goes only with Enter, Roll Up/Down, auto-enter or a PF key the
+    SOH does not mask, and for 42 only while some field's MDT is on;
+    otherwise the record is the cursor and the AID alone.  MDT flags are set by
+    the FFW and by typing, and reset only by a control character's CC1.
 
 TIMING
 ------
@@ -84,6 +92,8 @@ CMD_NAMES = {
 READ_COMMANDS = {0x42, 0x52, 0x82, 0x62, 0x72}
 # Reads whose response carries every input field, with no SBA orders.
 READ_ALL_FIELDS = {0x42}
+# Reads answered with SBA + data for each field whose MDT is on.
+READ_MDT_FIELDS = {0x52, 0x82}
 
 ORDER_NAMES = {
     0x01: "SOH", 0x02: "RA", 0x03: "EA", 0x10: "TD", 0x11: "SBA",
@@ -101,6 +111,12 @@ for _n in range(1, 13):
 for _n in range(13, 25):
     AID["F%d" % _n] = 0xB0 + (_n - 12)     # F13..F24 -> 0xB1..0xBC
     AID["CMD%d" % _n] = 0xB0 + (_n - 12)
+
+# AIDs that carry field data (SC30-3533 15.10: Enter, Roll Up/Down, PF1-24
+# unless the SOH masks them, auto-enter).  Help, Clear and the rest carry only
+# the cursor and the AID.
+DATA_AIDS = {AID["ENTER"], AID["ROLLUP"], AID["ROLLDOWN"], AID["AUTOENTER"]}
+PF_AIDS = {AID["F%d" % _n]: _n for _n in range(1, 25)}
 
 ROWS, COLS = 24, 80                         # every display's base size
 WIDE_ROWS, WIDE_COLS = 27, 132              # after Clear Unit Alternate
@@ -182,6 +198,10 @@ class Field(object):
         return self.shift in (3, 5, 7)
 
     @property
+    def signed_numeric(self):
+        return self.shift == 7
+
+    @property
     def right_adjust(self):
         # FFW byte 2 bits 5-7 select right adjustment.  Numeric shift/type in
         # byte 1 does not itself right-adjust a value (SA21-9247, FFW table).
@@ -225,6 +245,8 @@ class Screen(object):
         self.error = ""
         self.keyboard_unlocked = False
         self.first_input_field = 0
+        self.header = b""                   # SOH data, after its length byte
+        self.read_cc1 = None                # CC1 of the outstanding read
 
     # -- raw buffer ---------------------------------------------------------
     def _off(self, row, col):
@@ -241,6 +263,7 @@ class Screen(object):
         self.error = b""
         self.keyboard_unlocked = False
         self.first_input_field = 0
+        self.header = b""
 
     def clear_alternate(self):
         """Clear Unit Alternate: the 27x132 screen, on a display that has one."""
@@ -254,6 +277,43 @@ class Screen(object):
     def clear_format_table(self):
         self.fields = []
         self.first_input_field = 0
+        self.header = b""
+
+    def apply_cc1(self, cc1):
+        """Carry out byte 0 of a control character (SC30-3533 15.6.1, table
+        43; lib5250 session.c tn5250_session_handle_cc1): reset MDT flags and
+        null fields.  Locking the keyboard is the caller's business."""
+        mode = cc1 & 0xE0
+        reset_non_bypass = mode in (0x40, 0xA0, 0xC0)
+        reset_all = mode in (0x60, 0xE0)
+        null_mdt = mode in (0x80, 0xC0)
+        null_all = mode in (0xA0, 0xE0)
+        for f in self.fields:
+            if f.ffw is None:
+                continue
+            if not f.bypass and (null_all or (null_mdt and f.mdt)):
+                for r, c in f.positions():
+                    self.put(self._off(r, c), 0x00)
+                f._pending = None
+            if reset_all or (reset_non_bypass and not f.bypass):
+                f.mdt = False
+
+    def master_mdt(self):
+        """Some format-table field has its MDT on."""
+        return any(f.mdt for f in self.fields if f.ffw is not None)
+
+    def aid_sends_data(self, code):
+        """Whether field data goes with this AID (SC30-3533 15.10, 15.6.9)."""
+        number = PF_AIDS.get(code)
+        if number is None:
+            return code in DATA_AIDS
+        # SOH bytes 5-7 (data bytes 4-6) are the PF keys' "data included"
+        # switches: byte 5 bits 0-7 are PF24-PF17, byte 7 bits 0-7 PF8-PF1.
+        # A set bit masks the key.  A shorter SOH masks none.
+        if len(self.header) < 7:
+            return True
+        byte = 6 - (number - 1) // 8
+        return not self.header[byte] & (1 << ((number - 1) % 8))
 
     def put(self, off, byte):
         self.buf[off % (self.rows * self.cols)] = byte
@@ -313,7 +373,7 @@ class Screen(object):
 
     def field_value(self, field):
         if field._pending is not None:
-            return to_ascii(field._pending)
+            return to_ascii(field._pending.replace(b"\x00", b"\x40"))
         data = bytes(self.buf[self._off(r, c)] for r, c in field.positions())
         return to_ascii(data.replace(b"\x00", b"\x40"))
 
@@ -488,6 +548,8 @@ class Parser(object):
                     if i + 1 < n:
                         cc1, cc2 = body[i], body[i + 1]
                         i += 2
+                        # CC1 acts at the start of the command.
+                        s.apply_cc1(cc1)
                         s.alarm = bool(cc2 & 0x04)
                         if cc2 & 0x08:            # clear X-system/inhibit
                             s.error = b""
@@ -541,6 +603,9 @@ class Parser(object):
                 elif cmd in READ_COMMANDS:
                     if cmd in (0x42, 0x52, 0x82) and i + 1 < n:
                         self._log("  read CC1=%02X CC2=%02X" % (body[i], body[i + 1]))
+                        # A read's CC1 acts after the read is serviced
+                        # (SC30-3533 15.10): Session.press applies it.
+                        s.read_cc1 = body[i]
                         i += 2
                     s.last_read = cmd
                 elif cmd == 0xF3:               # Write Structured Field
@@ -610,6 +675,7 @@ class Parser(object):
                     ln = body[i + 1]
                     if ln >= 3 and i + 4 < n:
                         s.first_input_field = body[i + 4]
+                    s.header = bytes(body[i + 2:i + 2 + ln])
                     i += 2 + ln
                     self._log("SOH %d byte(s)" % ln)
                     continue
@@ -1215,7 +1281,8 @@ class Session(object):
         if field.right_adjust:
             data = to_ebcdic(text.rjust(field.length))
         else:
-            data = data + bytes([BLANK]) * (field.length - len(data))
+            # Typed, then Field Exit: the rest of the field becomes nulls.
+            data = data + bytes(field.length - len(data))
         field._pending = data
         field.mdt = True
         # Reflect it locally so render()/find() show what the operator sees.
@@ -1228,12 +1295,29 @@ class Session(object):
         return self.type_into(label, "", occurrence)
 
     # -- sending ------------------------------------------------------------
+    def _field_data(self, f):
+        s = self.screen
+        return (f._pending if f._pending is not None
+                else bytes(s.buf[s._off(r, c)] for r, c in f.positions()))
+
     def build_input_record(self, aid, cursor=None):
         """RFC 1205 input record: cursor address, AID, then the field data.
 
-        Read Input Fields is answered with every format-table input field in
-        SOH/FCW return order, with no SBA orders.  Read MDT Fields is answered
-        with SBA + data for each modified field in that same order.
+        As a 5250 display answers (5494 Functions Reference SC30-3533 15.10,
+        15.11; lib5250 session.c tn5250_session_send_fields):
+          - Read Input Fields: every format-table field at full length, in the
+            SOH/FCW return order, with no SBA orders.  Nulls go as blanks.  A
+            signed numeric field ending in '-' has the zone of the digit
+            before it set to D and the sign position left off.
+          - Read MDT Fields / Read MDT Alternate: for each field whose MDT is
+            on, SBA, its address and its data, with the sign position left
+            off a signed numeric field and its trailing nulls not sent.  For
+            Read MDT Fields the other nulls go as blanks; Alternate sends
+            them as they are.
+          - Field data only goes with an AID that carries it (Enter, Roll,
+            auto-enter, a PF key the SOH does not mask), and for Read Input
+            Fields only while some field's MDT is on.  Otherwise the record is
+            the cursor and the AID alone.
         """
         s = self.screen
         row, col = cursor or s.cursor
@@ -1244,19 +1328,33 @@ class Session(object):
             # lib5250 session.c tn5250_session_handle_aidkey: Print and
             # Record Backspace send the cursor and the AID alone, as a No-op.
             return self.frame(0x00, bytes(body))
-        if read in READ_ALL_FIELDS:
-            for f in s.read_fields():
-                body += (f._pending if f._pending is not None
-                         else bytes(s.buf[s._off(r, c)] for r, c in f.positions()))
-        elif read in (0x62, 0x72):
-            pass                            # Read Immediate / Screen: AID only
-        else:
+        if not s.aid_sends_data(code):
+            pass
+        elif read in READ_ALL_FIELDS:
+            if s.master_mdt():
+                for f in s.read_fields():
+                    data = self._field_data(f).replace(b"\x00", b"\x40")
+                    if f.signed_numeric and len(data) >= 2 and data[-1] == 0x60:
+                        data = data[:-2] + bytes([0xD0 | (data[-2] & 0x0F)])
+                    body += data
+        elif read in READ_MDT_FIELDS or read is None:
+            # No read outstanding (the guest only unlocked the keyboard): a
+            # display would hold the key until the next read; this driver
+            # sends it now, in the Read MDT Fields form.
             for f in s.read_fields():
                 if not f.mdt:
                     continue
-                data = (f._pending if f._pending is not None
-                        else bytes(s.buf[s._off(r, c)] for r, c in f.positions()))
+                data = self._field_data(f)
+                if f.signed_numeric and data:
+                    negative = data[-1] == 0x60
+                    data = data[:-1]
+                    if negative and data and 0xF0 <= data[-1] <= 0xF9:
+                        data = data[:-1] + bytes([0xD0 | (data[-1] & 0x0F)])
+                data = data.rstrip(b"\x00")
+                if read != 0x82:
+                    data = data.replace(b"\x00", b"\x40")
                 body += bytes([0x11, f.row & 0xFF, f.col & 0xFF]) + data
+        # Read Immediate / Read Screen (62, 72): the AID alone.
         return self.frame(0x00, bytes(body))
 
     @staticmethod
@@ -1286,10 +1384,14 @@ class Session(object):
             self.send_record(record, wire)
             # libtn5250 session.c ends the outstanding read after transmitting
             # its input record.  A later Save Screen must not resurrect it.
+            # The read's control character acts now that it is serviced.
+            # MDT flags stay on until a CC1 resets them.
+            if self.screen.last_read is not None and self.screen.read_cc1 is not None:
+                self.screen.apply_cc1(self.screen.read_cc1)
             self.screen.last_read = None
+            self.screen.read_cc1 = None
             for f in self.screen.read_fields():
                 f._pending = None
-                f.mdt = False
         return record
 
     def attention(self, system_request=False):
