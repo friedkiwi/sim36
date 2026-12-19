@@ -518,8 +518,12 @@ void MonitorCli::printerEndJob(const std::vector<std::string>& a)
     if (printer == nullptr) return;
     const bool printed = printer->backend().jobHasOutput();
     const bool ended = printer->endJob("the monitor's prtend");
-    fmt::print("printer {}: {}\n", printer->id(),
-               !ended ? "end of job dropped" : printed ? "end of job sent" : "nothing printed since the last job; no job to end");
+    const char* outcome = "nothing printed since the last job; no job to end";
+    if (!ended)
+        outcome = "end of job dropped";
+    else if (printed)
+        outcome = "end of job sent";
+    fmt::print("printer {}: {}\n", printer->id(), outcome);
 }
 
 // Operator access to the console attachment.  Address 0.0 is the console on
