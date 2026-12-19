@@ -396,12 +396,9 @@ bool CommLines::mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std:
             why = "the link's send queue is full";
             return false;
         }
-        if (turn && l.mlcaToGuest.empty() && l.mlcaAwait == Line::Await::None) {
-            // Nothing will answer: idle detect [S/34 12-46, 3 s].
-            l.mlcaIdleDeadline = now() + kMlcaIdleDetectNs;
-            l.mlcaIdleStation = address;
-        } else if (turn && l.mlcaAwait != Line::Await::None) {
-            // The answer comes from the partner; idle detect if it does not.
+        // Idle detect [S/34 12-46, 3 s] when nothing will answer, or when the
+        // answer must come from the partner and it does not.
+        if (turn && (l.mlcaAwait != Line::Await::None || l.mlcaToGuest.empty())) {
             l.mlcaIdleDeadline = now() + kMlcaIdleDetectNs;
             l.mlcaIdleStation = address;
         }

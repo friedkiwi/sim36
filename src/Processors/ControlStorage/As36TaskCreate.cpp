@@ -1981,7 +1981,7 @@ bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
     const int pointer = m_.readAddr24(block + 6);
 
     for (int i = 0; i < words; i++) {
-        if (!CspTaskTable::word(address + i)) {
+        if (!CspTaskTable::word(address + i).has_value()) {
             return refuse("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X}, but word {:04X} "
                           "is outside the one table modelled ({:04X}..{:04X}); buffer {:06X} UNCHANGED",
                           control, words, address, address + i, CspTaskTable::kFirstWord, CspTaskTable::kEndWord - 1,
