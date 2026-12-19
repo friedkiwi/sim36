@@ -388,19 +388,23 @@ input (`tests/Advanced36OnlyTests.cpp`). They need no volume.
 
 - The ci workflow builds the `r5` volume (and `r5p` from it) on every run,
   pull requests included, and runs the `autoinstall` gates and the `e2e-pr`
-  tier; pushes to main add the `e2e-main` tier, and on Linux and Windows
-  also attach the licensed volume for the gates that need it, printing no
-  test output then. It caches only the downloaded media and builds the
-  volumes afresh each run. The volumes are deleted at the end of the job and
-  never uploaded.
+  tier; pushes to main add the `e2e-main` tier. Its Linux job never fetches
+  the licensed volume, so the gates that need it skip there. Its Windows job,
+  on pushes to main in this repository only, attaches the licensed volume and
+  runs every volume gate on it (Windows builds no autoinstall volume), prints
+  no test output then, deletes the media checkout as soon as the image is
+  expanded and the image itself at the end of the job, whatever the result.
+  It caches only the downloaded media and builds the volumes afresh each run.
+  The volumes are deleted at the end of the job and never uploaded.
 - The nightly workflow (`.github/workflows/nightly.yml`) builds `r3`, `r4`,
   `r5` and `r5.1` and runs every `autoinstall` and `e2e` gate, the
   `e2e-nightly` tier included. It never fetches the licensed volume.
 - The SonarQube workflow (`.github/workflows/sq.yml`) runs the same gates
-  for coverage. On pushes to main only, a separate job runs the gates that
-  still need the licensed volume, with no test output in the log, deletes
-  the image and hands over only its line counts, which are merged into the
-  coverage report.
+  for coverage. On pushes to main in this repository only, its separate
+  `licensed` job is the one place on Linux that fetches the licensed volume:
+  it runs the gates that still need it (`ctest -L volume -LE autoinstall`),
+  with no test output in the log, deletes the image and hands over only its
+  line counts, which are merged into the coverage report.
 
 ## TLS
 
