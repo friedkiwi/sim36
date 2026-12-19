@@ -403,8 +403,11 @@ published QA fixture token.  It is skipped without a QA concentrator (no
 prebuilt one, and no Go or checkout to build it).
 
 `test/snusnu-s36-pair.sh` (ctest `snusnu_s36_pair`) runs two System/36
-guests from `SIM36_COMMS_VOLUME` against a QA concentrator on
-`127.0.0.1:18083`.
+guests from `SIM36_COMMS_VOLUME` against a QA concentrator (built from
+`SNUSNU_DIR`, or taken from `SNUSNU_QA_CONCENTRATOR`) on `127.0.0.1` at a free
+port (`SNUSNU_QA_PORT` fixes one).  Like `snusnu_qa`, it waits for the
+concentrator's "QA accounts" log line before it looks at the port, and makes
+sure the server listening there is its own (`test/snusnu-qa-listen.sh`).
 - It reconfigures one guest as the primary with CNFIGICF.
 - It enables both guests, and starts the APPC session group from the
   primary.
