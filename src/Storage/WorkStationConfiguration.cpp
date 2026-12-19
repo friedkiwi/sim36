@@ -48,7 +48,7 @@ std::optional<long long> WorkStationConfiguration::configurationRecordSector(con
 std::optional<long long> WorkStationConfiguration::tableSector(const DiskBackend& v, std::string* why)
 {
     const auto record = configurationRecordSector(v, why);
-    if (!record) return std::nullopt;
+    if (!record.has_value()) return std::nullopt;
     std::vector<uint8_t> data(DiskBackend::kSectorBytes);
     v.readSector(*record, data.data());
     const long long relative = be24(data.data() + kOffTableOffset);
@@ -84,7 +84,7 @@ std::optional<WorkStationConfiguration::Location> WorkStationConfiguration::find
     const std::vector<uint8_t> key = Ebcdic::fromAscii(padded);
 
     const auto table = tableSector(v, why);
-    if (!table) return std::nullopt;
+    if (!table.has_value()) return std::nullopt;
     std::vector<uint8_t> data(DiskBackend::kSectorBytes);
     for (int slot = 1; slot < kMaxTableSectors * kRecordsPerSector; slot++) {
         const long long sector = *table + slot / kRecordsPerSector;
