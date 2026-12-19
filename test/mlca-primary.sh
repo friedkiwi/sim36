@@ -42,8 +42,8 @@ if [ -z "$VOLUME" ] && { [ -z "$MEDIA" ] || [ ! -d "$MEDIA" ]; }; then
   exit 77
 fi
 TMP=$(mktemp -d)
-qa=
-trap '[ -n "$qa" ] && kill $qa 2>/dev/null; wait $qa 2>/dev/null; rm -rf "$TMP"' EXIT
+qa_pid=
+trap '[ -n "$qa_pid" ] && kill $qa_pid 2>/dev/null; wait $qa_pid 2>/dev/null; rm -rf "$TMP"' EXIT
 pass=0; fail=0
 check() {   # check <name> <fixed-string pattern>
   if echo "$out" | grep -qF -- "$2"; then
@@ -55,18 +55,7 @@ check() {   # check <name> <fixed-string pattern>
 
 snusnu=${SNUSNU_DIR:-$PWD/../snusnu}
 py=${PYTHON:-python3}
-free_port() {
-  "$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
-}
-# Exit 0 once something accepts on 127.0.0.1:<port>.
-accepts() {
-  "$py" -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.5).close()' "$1" 2>/dev/null
-}
-# Our concentrator is running.  An exited one stays a zombie that kill -0
-# still finds, so its log is read too: a failed listen is logged there.
-qa_alive() {
-  kill -0 $qa 2>/dev/null && ! grep -q 'listen tcp' "$TMP/qa.log"
-}
+. test/snusnu-qa-listen.sh
 if [ -n "${SNUSNU_QA_CONCENTRATOR:-}" ] && [ -x "$SNUSNU_QA_CONCENTRATOR" ]; then
   cp "$SNUSNU_QA_CONCENTRATOR" "$TMP/qa"
 elif command -v go >/dev/null 2>&1 && [ -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ] &&
@@ -100,35 +89,17 @@ SIM
   fi
 fi
 
-# Start the concentrator; it is ours once it is alive and its port accepts.
-# Without a network namespace (the suite gives the gate one on Linux) another
-# gate's concentrator may hold a fixed port: this one would then fail to bind
-# while the guest logs in to the other.  A port taken between free_port and
-# the bind makes it exit: take another.
-for _ in 1 2 3; do
-  port=${SNUSNU_QA_PORT:-$(free_port)}
-  (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
-      >"$TMP/qa.log" 2>&1 &
-  qa=$!
-  for _ in $(seq 1 100); do
-    qa_alive || break
-    accepts "$port" && break
-    sleep 0.1
-  done
-  # Another server on the port also accepts; ours then exits on the bind.
-  sleep 0.5
-  if qa_alive && accepts "$port"; then
-    break
-  fi
-  kill $qa 2>/dev/null; wait $qa 2>/dev/null
-  qa=
-  [ -n "${SNUSNU_QA_PORT:-}" ] && break
-done
-if [ -z "$qa" ]; then
+# Start the concentrator and make sure it is the one listening on the port
+# (test/snusnu-qa-listen.sh says how).  Without a network namespace (the
+# suite gives the gate one on Linux) another gate's concentrator may hold a
+# fixed port: this one would then fail to bind while the guest logs in to the
+# other.
+if ! qa_listen "$TMP/qa" "$TMP" "$TMP/qa.log"; then
   cat "$TMP/qa.log"
-  echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$port"
+  echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$qa_port"
   exit 1
 fi
+port=$qa_port
 umask 077
 # The published QA fixture token, passed through a file.
 printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"

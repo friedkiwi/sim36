@@ -55,20 +55,13 @@ if [ -z "$probe" ] || [ ! -x "$probe" ]; then
     exit 1
 fi
 
-free_port() {
-    "$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
-}
-# Exit 0 once something accepts on 127.0.0.1:<port>.
-accepts() {
-    "$py" -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.5).close()' "$1" 2>/dev/null
-}
+. "$here/test/snusnu-qa-listen.sh"
 
 tmp=$(mktemp -d)
-server=
 cleanup() {
-    if [ -n "$server" ]; then
-        kill "$server" 2>/dev/null || true
-        wait "$server" 2>/dev/null || true
+    if [ -n "$qa_pid" ]; then
+        kill "$qa_pid" 2>/dev/null || true
+        wait "$qa_pid" 2>/dev/null || true
     fi
     rm -rf "$tmp"
 }
@@ -89,44 +82,13 @@ else
     }
 fi
 
-# Our concentrator is running.  An exited one stays a zombie that kill -0
-# still finds, so its log is read too: a failed listen is logged there.
-server_alive() {
-    kill -0 "$server" 2>/dev/null && ! grep -q 'listen tcp' "$tmp/concentrator.log"
-}
-# Start the concentrator; it is ours once it is alive and its port accepts.
-# It sets up its database before it binds, and logs "QA accounts" just before
-# the bind, so the port is only checked after that line: another server on
-# the port accepts too.  A port taken between free_port and the bind makes it
-# exit: take another.  Its fresh fixture database goes under $tmp too, and is
-# removed with it.
-for _ in 1 2 3; do
-    port=${SNUSNU_QA_PORT:-$(free_port)}
-    (cd "$tmp" && export TMPDIR="$tmp" && exec "$tmp/snusnu-concentrator-qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
-        >"$tmp/concentrator.log" 2>&1 &
-    server=$!
-    for _ in $(seq 1 300); do
-        server_alive || break
-        if grep -q "QA accounts" "$tmp/concentrator.log" && accepts "$port"; then
-            break
-        fi
-        sleep 0.1
-    done
-    # Another server on the port also accepts; ours then exits on the bind.
-    sleep 0.5
-    if server_alive && accepts "$port"; then
-        break
-    fi
-    kill "$server" 2>/dev/null || true
-    wait "$server" 2>/dev/null || true
-    server=
-    if [ -n "${SNUSNU_QA_PORT:-}" ]; then
-        break
-    fi
-done
-if [ -z "$server" ]; then
+# Start the concentrator and make sure it is the one listening on the port
+# (test/snusnu-qa-listen.sh says how).
+if qa_listen "$tmp/snusnu-concentrator-qa" "$tmp" "$tmp/concentrator.log"; then
+    port=$qa_port
+else
     cat "$tmp/concentrator.log" >&2
-    echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$port" >&2
+    echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$qa_port" >&2
     exit 1
 fi
 echo "the QA concentrator listens on 127.0.0.1:$port"

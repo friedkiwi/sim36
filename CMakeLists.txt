@@ -347,10 +347,11 @@ set_tests_properties(snusnu_qa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
     ENVIRONMENT "SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>;PYTHON=${Python3_EXECUTABLE}")
 # Two System/36 guests (SIM36_COMMS_VOLUME, each in its own overlay) start an
 # APPC session group with each other through a local QA concentrator on
-# 127.0.0.1:18083.  Skipped without Go, a snusnu checkout or the volume.
+# 127.0.0.1 at a free port.  Skipped without the volume or a QA concentrator
+# (SNUSNU_QA_CONCENTRATOR, or Go and a snusnu checkout).
 sim36_add_test(NAME snusnu_s36_pair BINDS_PORTS NEEDS_NETWORK COMMAND sh ${CMAKE_SOURCE_DIR}/test/snusnu-s36-pair.sh)
 set_tests_properties(snusnu_s36_pair PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS volume
-    ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)
 set_tests_properties(version PROPERTIES

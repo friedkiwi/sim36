@@ -30,6 +30,8 @@
 #                     APPCSUBS, as test/comm-enable.sh describes;
 #                     unset -> the gate is skipped
 # SNUSNU_DIR          snusnu checkout (default: a sibling ../snusnu)
+# SNUSNU_QA_CONCENTRATOR  a QA concentrator already built from it; then
+#                     neither Go nor the checkout is needed (optional)
 # SNUSNU_QA_PORT      the QA concentrator's listen port (default: a free
 #                     port the gate picks)
 #
@@ -38,9 +40,11 @@
 # would let the second concentrator fail to bind while its guests log in to
 # the first one: two QAALICE and two QABOB routers on one concentrator, and
 # A's XID3 reaches the other suite's B.  The gate therefore takes a free port,
-# and checks that its own concentrator is the one listening there.
+# and checks that its own concentrator is the one listening there
+# (test/snusnu-qa-listen.sh).
 #
-# Exits 77 (skipped) without Go, a snusnu checkout or the volume.  The two
+# Exits 77 (skipped) without the volume or a QA concentrator (no prebuilt
+# one, and no Go or snusnu checkout to build it).  The two
 # tokens are published QA fixture values (snusnu concentrator/QA.md).  They
 # are passed through files.
 set -e
@@ -49,65 +53,50 @@ if [ -z "${SIM36_COMMS_VOLUME:-}" ]; then
   echo "SKIP: no communications volume (set SIM36_COMMS_VOLUME)"
   exit 77
 fi
-if ! command -v go >/dev/null 2>&1; then
-  echo "SKIP: Go is not installed"
-  exit 77
-fi
 snusnu=${SNUSNU_DIR:-$PWD/../snusnu}
-if [ ! -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ]; then
-  echo "SKIP: no snusnu checkout at $snusnu (set SNUSNU_DIR)"
-  exit 77
+prebuilt=${SNUSNU_QA_CONCENTRATOR:-}
+if [ -n "$prebuilt" ] && [ ! -x "$prebuilt" ]; then
+  echo "FAIL: SNUSNU_QA_CONCENTRATOR ($prebuilt) is not an executable"
+  exit 1
+fi
+if [ -z "$prebuilt" ]; then
+  if ! command -v go >/dev/null 2>&1; then
+    echo "SKIP: Go is not installed (SNUSNU_QA_CONCENTRATOR can name a built QA concentrator)"
+    exit 77
+  fi
+  if [ ! -d "$snusnu/concentrator/cmd/snusnu-concentrator-qa" ]; then
+    echo "SKIP: no snusnu checkout at $snusnu (set SNUSNU_DIR)"
+    exit 77
+  fi
 fi
 SIM36_VOLUME=$SIM36_COMMS_VOLUME
 . test/gate-common.sh
 py=${PYTHON:-python3}
-free_port() {
-  "$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
-}
-# Exit 0 once something accepts on 127.0.0.1:<port>.
-accepts() {
-  "$py" -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.5).close()' "$1" 2>/dev/null
-}
+if ! "$py" -c 'import socket' >/dev/null 2>&1; then
+  echo "SKIP: no Python 3 to pick a free port (set PYTHON)"
+  exit 77
+fi
+. test/snusnu-qa-listen.sh
 
-if ! (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
+if [ -n "$prebuilt" ]; then
+  cp "$prebuilt" "$TMP/qa"
+elif ! (cd "$snusnu/concentrator" && go build -o "$TMP/qa" ./cmd/snusnu-concentrator-qa) >"$TMP/build.log" 2>&1; then
   cat "$TMP/build.log"
   echo "SKIP: the QA concentrator does not build here"
   exit 77
 fi
-# Our concentrator is running.  An exited one stays a zombie that kill -0
-# still finds, so its log is read too: a failed listen is logged there.
-qa_alive() {
-  kill -0 $qa 2>/dev/null && ! grep -q 'listen tcp' "$TMP/qa.log"
-}
-qa=
 guest_b=
-trap 'kill $qa $guest_b 2>/dev/null; wait $qa $guest_b 2>/dev/null; rm -rf "$TMP"' EXIT
-# Start the concentrator; it is ours once it is alive and its port accepts.
-# A port taken between free_port and the bind makes it exit: take another.
-for _ in 1 2 3; do
-  port=${SNUSNU_QA_PORT:-$(free_port)}
-  (cd "$TMP" && export TMPDIR="$TMP" && exec "$TMP/qa" -listen "127.0.0.1:$port" -origin "http://localhost:$port") \
-      >"$TMP/qa.log" 2>&1 &
-  qa=$!
-  for _ in $(seq 1 100); do
-    qa_alive || break
-    accepts "$port" && break
-    sleep 0.1
-  done
-  # Another server on the port also accepts; ours then exits on the bind.
-  sleep 0.5
-  if qa_alive && accepts "$port"; then
-    break
-  fi
-  kill $qa 2>/dev/null || true; wait $qa 2>/dev/null || true
-  qa=
-  [ -n "${SNUSNU_QA_PORT:-}" ] && break
-done
-if [ -z "$qa" ]; then
+# set -e is still on in the trap: a failing kill (nothing left to kill) must
+# not end it before the temporary directory is removed.
+trap 'for p in $qa_pid $guest_b; do kill $p 2>/dev/null || true; wait $p 2>/dev/null || true; done; rm -rf "$TMP"' EXIT
+# Start the concentrator and make sure it is the one listening on the port
+# (test/snusnu-qa-listen.sh says how).
+if ! qa_listen "$TMP/qa" "$TMP" "$TMP/qa.log"; then
   cat "$TMP/qa.log"
-  echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$port"
+  echo "FAIL: the QA concentrator does not listen on 127.0.0.1:$qa_port"
   exit 1
 fi
+port=$qa_port
 umask 077
 printf '%s\n' "qa-alice-router-token-1234567890" >"$TMP/alice.token"
 printf '%s\n' "qa-bob-router-token-1234567890" >"$TMP/bob.token"
