@@ -935,7 +935,7 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
 // SSP's pass-through program #WPTS arms #WPAS so, which takes the display out
 // of the pass-through state (TU+7E bit 0x01 among it) however the session
 // ends.
-As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTerminationExit(SvcRequest& req, int tb,
+As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTerminationExit(const SvcRequest& req, int tb,
                                                                                              int rb)
 {
     using Exit = TerminationExitBlock;

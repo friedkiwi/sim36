@@ -95,7 +95,7 @@ private:
     bool mainStorageExit(SvcRequest& req);
     bool terminateTaskRoot(SvcRequest& req);
     enum class TerminationExit { None, Transferred, Refused };
-    TerminationExit takeTerminationExit(SvcRequest& req, int tb, int rb);
+    TerminationExit takeTerminationExit(const SvcRequest& req, int tb, int rb);
     int scanTerminationDependents(int terminatingTb, int& immediate, const std::string& call);
     bool freeSecondRequestBlock(SvcRequest& req);
     int findProgramBlock(int bucket, int sector, const std::string& call);
