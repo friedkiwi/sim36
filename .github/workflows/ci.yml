@@ -112,20 +112,6 @@ jobs:
           key: ${{ steps.gate-media.outputs.key }}
       - name: Select the volume-gate media
         run: echo "SIM36_AUTOINSTALL_MEDIA=$RUNNER_TEMP/autoinstall-cache/downloads" >> "$GITHUB_ENV"
-      - name: Checkout private AS/36 test media
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          repository: friedkiwi/as36_media_repo
-          token: ${{ secrets.AS36_MEDIA_PAT }}
-          path: .ci-as36-media
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Expand AS/36 test volume
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          gzip -dc .ci-as36-media/as36_cicd.img.gz > "$RUNNER_TEMP/as36_cicd.img"
-          echo "SIM36_VOLUME=$RUNNER_TEMP/as36_cicd.img" >> "$GITHUB_ENV"
       - name: Checkout pinned FUNLIB input
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -144,11 +130,9 @@ jobs:
         # The preset runs four tests at a time; configuring printed whether
         # the fixed-port gates are isolated in network namespaces or
         # serialised on their resource lock (both are safe under -j).
-        # With the private AS/36 volume attached (main only), a failing
-        # test's output could show guest screens or listings from it, and
-        # this log is public: only the pass/fail summary is printed then.
-        # The details stay in Testing/Temporary/LastTest.log on the runner;
-        # reproduce a failure locally.
+        # This job never attaches the licensed AS/36 volume: the gates that
+        # need it (ctest -L volume -LE autoinstall) run only in sq.yml's
+        # main-only `licensed` job, so here they skip (exit 77).
         # The autoinstall_volume_<release> fixture (TIMEOUT 2400) builds the
         # volume first; autoinstall_offline is left out: it installs SSP 5.1,
         # whose media this job does not fetch (the autoinstall workflow
@@ -161,11 +145,7 @@ jobs:
           else
             skip='e2e-nightly'
           fi
-          if [ -n "${SIM36_VOLUME:-}" ]; then
-            ctest --test-dir build/linux --parallel 4 --timeout 120 -E '^autoinstall_offline$' -LE "$skip"
-          else
-            ctest --preset linux --timeout 120 -E '^autoinstall_offline$' -LE "$skip"
-          fi
+          ctest --preset linux --timeout 120 -E '^autoinstall_offline$' -LE "$skip"
       - name: Remove the volume-gate media and volumes
         if: always()
         run: rm -rf "$RUNNER_TEMP/autoinstall-cache" build/linux/autoinstall-volumes
@@ -174,9 +154,6 @@ jobs:
         run: |
           find .ci-funlib -depth -type f -delete 2>/dev/null || true
           find .ci-funlib -depth -type d -empty -delete 2>/dev/null || true
-      - name: Remove AS/36 test volume
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: rm -f "$RUNNER_TEMP/as36_cicd.img"
       - name: Empty command file exits 0
         run: ./build/linux/sim36 -s test/empty.sim
       - name: Package
@@ -261,8 +238,12 @@ jobs:
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build
         run: cmake --build --preset windows-static
+      # The one licensed-volume use left in this workflow: sq.yml's
+      # `licensed` job covers these gates on Linux only, and this is their
+      # only run on Windows.  The checkout is deleted once the image is
+      # expanded to $RUNNER_TEMP, and the image in an always() step.
       - name: Checkout private AS/36 test media
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'friedkiwi/sim36'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: friedkiwi/as36_media_repo
@@ -271,7 +252,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Expand AS/36 test volume
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'friedkiwi/sim36'
         shell: pwsh
         run: |
           $source = Join-Path $env:GITHUB_WORKSPACE '.ci-as36-media\as36_cicd.img.gz'
@@ -287,6 +268,7 @@ jobs:
             $output.Dispose()
             $input.Dispose()
           }
+          Remove-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE '.ci-as36-media') -Recurse -Force
           $volume = $destination.Replace('\', '/')
           "SIM36_VOLUME=$volume" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Test
@@ -307,7 +289,9 @@ jobs:
       - name: Remove AS/36 test volume
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
-        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP\as36_cicd.img" -Force -ErrorAction SilentlyContinue
+        run: |
+          Remove-Item -LiteralPath "$env:RUNNER_TEMP\as36_cicd.img" -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "$env:GITHUB_WORKSPACE\.ci-as36-media" -Recurse -Force -ErrorAction SilentlyContinue
       - name: Empty command file exits 0
         shell: pwsh
         run: |
