@@ -1101,10 +1101,12 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
         return false;
     }
 
-    // Word 41 is the load-module directory's sector, a constant of nuscb's
-    // (c1894a38: word - 40 == 1 -> ADDI r6,0,48) that a write may not
-    // change (nuerr 79).  The Advanced/36 has no directory and SSP 7.5
-    // never reads it; every earlier SSP does after the microcode link.
+    // Word 41 is the load-module directory's sector, which a write may not
+    // change (nuerr 79).  On a System/36 system unit it is the control
+    // storage microcode's word 0029, 0x0041 (MicrocodeDirectory.h); every
+    // SSP before 7.5 reads it after the microcode link.  The Advanced/36's
+    // SLIC answers its own constant (c1894a38: word - 40 == 1 -> ADDI
+    // r6,0,48), and SSP 7.5 never reads it.
     if (word == MicrocodeDirectory::kDirectoryWord) {
         if ((req.inline1 & kWrite) != 0) {
             trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, which nuscb does not let a "
@@ -1112,11 +1114,14 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
                        word);
             return false;
         }
+        const bool microcode = microcodeIdentity();
+        const int sector = microcode ? MicrocodeDirectory::kFirstSector : MicrocodeDirectory::kAdvanced36Word41;
         bool three = (req.inline1 & kThreeBytes) != 0;
-        writeIndexRegister(req.requestBlock, xr1, MicrocodeDirectory::kFirstSector, three);
+        writeIndexRegister(req.requestBlock, xr1, sector, three);
         trace_.csp("SVC 0F: direct area word {} (area 0, displacement {:02X}) = {:06X} -> {}, {} byte(s) - the "
-                   "load-module directory's sector (nuscb's constant)",
-                   word, word & 0xFF, MicrocodeDirectory::kFirstSector, xr1 ? "XR1" : "XR2", three ? 3 : 2);
+                   "load-module directory's sector ({})",
+                   word, word & 0xFF, sector, xr1 ? "XR1" : "XR2", three ? 3 : 2,
+                   microcode ? "the control storage microcode's word 0029" : "nuscb's constant");
         return true;
     }
 

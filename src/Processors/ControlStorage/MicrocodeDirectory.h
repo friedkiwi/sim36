@@ -2,12 +2,26 @@
 // disk structure a pre-Advanced/36 control storage processor IPLs from, and
 // the one SSP generation rewrites when it loads the functional microcode.
 //
-// Where it is: SVC 0F direct area word 41 holds its first sector.  SLIC's
-// nuscb answers that word with the constant 0x0030 (48) and refuses a write
-// to it, and every SSP release we hold (R1 to R5, 5.1) reads 30 or 40
-// sectors from there after linking the microcode diskette.  Sector numbers
-// in the directory and in the nulc answers are 1-based, so the directory
-// starts at 0-based sector 47.
+// Where it is: SVC 0F direct area word 41 holds its first sector.  On a
+// System/36 system unit that word is control storage word 0029, which the
+// control storage microcode assembles as 0x0041 and the IPL bootstrap sets
+// from word 12 of the unit definition table (0x0041 on every UDT on IBM
+// media, 0x0041 again when the word is zero); the microcode's loader and
+// IPL bootstrap both read the directory there (microcode analysis).  Every
+// SSP release we hold (R1 to R5, 5.1) reads 30 or 40 sectors from there
+// after linking the microcode diskette.  The Advanced/36 has no control
+// storage microcode: its SLIC answers word 41 with the constant 0x0030 and
+// SSP 7.5 never reads it, so that answer is kept for the Advanced/36.
+//
+// Numbering: the word, the directory's sector fields and the nulc answers
+// are disk IOB sector addresses, which are 1-based (VirtualFixedDisk: the
+// IOB sector minus one is the image sector).  SSP passes word 41 straight
+// into an SVC 40 IOB to read and rewrite the directory, and the microcode
+// reads the directory and the modules its entries name through one disk
+// routine, so the word and the entries count sectors alike.  The directory
+// therefore starts at 0-based image sector 64.  The sectors below it,
+// 1-based 1 to 64, are where SSP's generation places the CE diagnostics
+// and the other modules it allocates low on a 5362 or 5363.
 //
 // What it holds: 8-byte entries in insertion order,
 //   +0..1 module ID, +2..3 1-based sector, +4 length in sectors,
@@ -45,9 +59,13 @@ struct MicrocodeEntry {
 
 class MicrocodeDirectory {
 public:
-    // SVC 0F direct area word 41: nuscb's constant (c1894c3c ADDI r6,0,48).
+    // SVC 0F direct area word 41, control storage word 0029.
     static constexpr int kDirectoryWord = 41;
-    static constexpr int kFirstSector = 0x0030;      // 1-based
+    // Its value on a System/36 system unit: the microcode's 0x0041, 1-based.
+    static constexpr int kFirstSector = 0x0041;
+    // Its value on an Advanced/36: SLIC nuscb's constant (c1894c3c ADDI
+    // r6,0,48).  No directory is kept there.
+    static constexpr int kAdvanced36Word41 = 0x0030;
     // R4 and 5.1 read 40 sectors from there (R1-R3 read 30); the baseline
     // is written over all 40.
     static constexpr int kSectors = 40;
