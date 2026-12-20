@@ -387,7 +387,7 @@ bool As36ControlStorageProcessor::resumeSupervisorCall(int tb, int rb, const std
     again.inline1 = m_.readByte(rb + RequestBlock::kOffInline1);
     again.inline2 = m_.readByte(rb + RequestBlock::kOffInline2);
     again.inline3 = m_.readByte(rb + RequestBlock::kOffInline3);
-    again.dispatch = SvcTable::classify(r);
+    again.dispatch = classify(r);
     again.taskBlock = tb;
     again.requestBlock = rb;
 

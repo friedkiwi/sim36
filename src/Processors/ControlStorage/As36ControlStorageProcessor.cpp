@@ -712,9 +712,36 @@ void As36ControlStorageProcessor::postInitialTask()
 
 // ---- the supervisor call path ---------------------------------------------------
 
-DispatchClass As36ControlStorageProcessor::classify(uint8_t rByte) const { return SvcTable::classify(rByte); }
+// A System/36 system unit dispatches by its microcode's SVC table, an
+// Advanced/36 by NuEmul's (SvcTable.h has both).
+DispatchClass As36ControlStorageProcessor::classify(uint8_t rByte) const
+{
+    return microcodeIdentity() ? SvcTable::classifyOnSystemUnit(rByte) : SvcTable::classify(rByte);
+}
 
-bool As36ControlStorageProcessor::isImplemented(uint8_t rByte) const { return SvcTable::isImplemented(rByte); }
+bool As36ControlStorageProcessor::isImplemented(uint8_t rByte) const
+{
+    return microcodeIdentity() ? SvcTable::isImplementedOnSystemUnit(rByte) : SvcTable::isImplemented(rByte);
+}
+
+// The microcode's dispatcher tests the privilege flag of the R byte's slot
+// against the issuing task's PMR bit 01 before it copies the inline bytes
+// or reaches a handler: a privileged call from a task that is not
+// privileged is error 06.  The request block holds the same bit at +19
+// (publishRegisters spills it), which is what is read here.  The monitor's
+// own call at the idle park is not a guest's and is not tested.
+bool As36ControlStorageProcessor::privilegeRefused(SvcRequest& req, bool& ok)
+{
+    if (!microcodeIdentity() || monitorCallAtPark_ || req.requestBlock == 0) return false;
+    if (!SvcTable::isPrivilegedOnSystemUnit(req.r) || RequestBlock::isPrivileged(m_, req.requestBlock))
+        return false;
+    const std::string who = fmt::format("SVC {:02X}", req.r);
+    trace_.csp("{}: privileged call from a task that is not privileged (rb+19 = {:02X}) - the SVC table's flag 8000 "
+               "and PMR bit 01 give error {:02X}",
+               who, m_.readByte(req.requestBlock + RequestBlock::kOffPrivilege), SvcTable::kErrorPrivileged);
+    ok = supervisorCallError(req, SvcTable::kErrorPrivileged, who.c_str());
+    return true;
+}
 
 bool As36ControlStorageProcessor::svc(SvcRequest& req)
 {
@@ -722,7 +749,7 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     // reports belongs to THIS call.
     lastRefusal_.clear();
 
-    if (!SvcTable::isImplemented(req.r)) {
+    if (!isImplemented(req.r)) {
         refuse("SVC {:02X} is not an implemented R-byte (SvcTable): nuerr code 6", req.r);
         return false;
     }
@@ -751,7 +778,8 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     bool wasInSvc = inSupervisorCall_;
     inSupervisorCall_ = true;
     pendingMachineCheck_.clear();
-    bool ok = service(req);
+    bool ok = true;
+    if (!privilegeRefused(req, ok)) ok = service(req);
     inSupervisorCall_ = wasInSvc;
     if (!pendingMachineCheck_.empty()) {
         std::string check;
@@ -871,7 +899,10 @@ bool As36ControlStorageProcessor::extendedControlStore(uint8_t q, uint8_t r, uin
 bool As36ControlStorageProcessor::service(SvcRequest& req)
 {
     switch (req.r) {
-        case 0x09:   // Sense Data Switches - no switches on an A/36
+        // Sense Data Switches.  No switches on an A/36; a System/36 unit
+        // returns its control panel's data switches, and the emulated
+        // panel has every switch at 0.
+        case 0x09:
             m_.writeHalf(req.requestBlock + RequestBlock::kOffXr1Low, 0);
             return true;
 
@@ -905,6 +936,17 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
             return taskWorkAreaAccess(req);
 
         case 0x50:   // Control Storage Transient Scheduler (SA21-9436 3-142)
+            // On a System/36 unit the call itself is open to any task, but
+            // the transient executor answers a request from a task that is
+            // not privileged with error 37 unless the transient is 0A.
+            if (microcodeIdentity() && !RequestBlock::isPrivileged(m_, req.requestBlock) &&
+                req.inline1 != SvcTable::kUnprivilegedTransient) {
+                trace_.csp("SVC 50: transient {:02X} requested by a task that is not privileged (rb+19 = {:02X}) - "
+                           "the transient executor gives error {:02X}",
+                           req.inline1, m_.readByte(req.requestBlock + RequestBlock::kOffPrivilege),
+                           SvcTable::kErrorTransientPrivileged);
+                return supervisorCallError(req, SvcTable::kErrorTransientPrivileged, "SVC 50");
+            }
             if (!transients_.schedule(req.inline1, req.inline2, req.inline3, RequestBlock::readXr1Field(m_, req.requestBlock),
                                       RequestBlock::readXr2Field(m_, req.requestBlock), req.taskBlock, req.requestBlock))
                 return refuse("SVC 50: {}", transients_.lastFailure());
@@ -941,13 +983,10 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
                 // completion belongs to the TB supplied in XR2, applied after
                 // build has captured XR2.
                 ActionControlElement::applyTaskAssociation(m_, ace, req.q);
-                // The event type at ace+22 is set per SVC: 42 -> 0x2000, 43 ->
-                // 0x1000, 44 -> 0x0800 (nusvc c18e40f0; WR6 instead when Q
-                // bit 5 is on, c18e4810).  The other device SVCs' types are
-                // not decoded and keep the built-in zero.
-                int eventType = req.r == 0x43 ? 0x1000 : req.r == 0x42 ? 0x2000 : 0;
-                if (req.r == 0x44)
-                    eventType = (req.q & 0x04) != 0 ? RequestBlock::readWr(m_, req.requestBlock, 6) : 0x0800;
+                // The event type at ace+22 is set per SVC, by the machine's
+                // own rule (SvcTable::deviceEventType).
+                const int eventType = SvcTable::deviceEventType(microcodeIdentity(), req.r, req.q,
+                                                                RequestBlock::readWr(m_, req.requestBlock, 6));
                 if (eventType != 0)
                     m_.writeHalf(ace + ActionControlElement::kOffEventType, static_cast<uint16_t>(eventType));
                 trace_.ace("device SVC {:02X} -> ace {:04X}{}", req.r, ace,
@@ -998,7 +1037,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
 
         default:
             return refuse("SVC {:02X} ({}) is dispatched but not yet implemented - there is no handler for this R-byte",
-                          req.r, svcClassName(SvcTable::classify(req.r)));
+                          req.r, svcClassName(classify(req.r)));
     }
 }
 
@@ -1049,6 +1088,13 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
 
     int word = DirectArea::word(req.inline1, req.inline2);
     if (!DirectArea::inRange(word)) {
+        // The System/36 microcode's NUSCB has no such test: it reaches any
+        // control storage word, and nothing outside the direct area is
+        // modelled here, so the call stops rather than answer a guess.
+        if (microcodeIdentity())
+            return refuse("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the modelled direct "
+                          "area {}..{}; the microcode does not bound it, but the control storage there is not modelled",
+                          word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside nuscb's own range {}..{}; it "
                    "raises nuerr code 79",
                    word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);

@@ -2421,6 +2421,151 @@ TEST_CASE("SVC 3F, SSP R2's spool-writer call, returns to the caller with nothin
     CHECK(csp.lastRefusal().find("SVC 3E is not an implemented R-byte") != std::string::npos);
 }
 
+TEST_CASE("the System/36 unit's SVC table: privilege, validity, class and device event types")
+{
+    // The R bytes whose table flag word has 8000 (privileged).  1A and 22
+    // sit inside the runs but are immediate calls open to any task.
+    const std::vector<std::pair<int, int>> privilegedRanges = {
+        {0x00, 0x03}, {0x05, 0x08}, {0x0B, 0x0B}, {0x0D, 0x11}, {0x13, 0x14}, {0x17, 0x19}, {0x1B, 0x1E},
+        {0x20, 0x21}, {0x23, 0x26}, {0x2B, 0x36}, {0x40, 0x4C}, {0x51, 0x51}};
+    auto inRanges = [&](int r) {
+        for (const auto& range : privilegedRanges)
+            if (r >= range.first && r <= range.second) return true;
+        return false;
+    };
+    for (int r = 0; r <= 0xFF; ++r) {
+        CAPTURE(r);
+        const auto rb = static_cast<uint8_t>(r);
+        // Only the slots that reach the test matter: the error-06 slots
+        // refuse first.
+        if (!SvcTable::isImplementedOnSystemUnit(rb)) continue;
+        CHECK(SvcTable::isPrivilegedOnSystemUnit(rb) == inRanges(r));
+    }
+    // 09, 0A, 0C, 12, 1A, 22, 3F and the queued 50 and 52 are open to any task.
+    for (uint8_t r : {0x04, 0x09, 0x0A, 0x0C, 0x12, 0x1A, 0x22, 0x3F, 0x50, 0x52})
+        CHECK_FALSE(SvcTable::isPrivilegedOnSystemUnit(r));
+
+    // 53 is invalid on the microcode; the Advanced/36 table is unchanged.
+    CHECK_FALSE(SvcTable::isImplementedOnSystemUnit(0x53));
+    CHECK(SvcTable::isImplemented(0x53));
+    for (int r = 0; r <= 0xFF; ++r) {
+        if (r == 0x53) continue;
+        CAPTURE(r);
+        CHECK(SvcTable::isImplementedOnSystemUnit(static_cast<uint8_t>(r)) == SvcTable::isImplemented(static_cast<uint8_t>(r)));
+    }
+
+    // Flag 2000: 09 is overlapped, 0F and 3F immediate.  The A/36 keeps its own.
+    CHECK(SvcTable::classifyOnSystemUnit(0x09) == DispatchClass::Overlapped);
+    CHECK(SvcTable::classifyOnSystemUnit(0x0F) == DispatchClass::Immediate);
+    CHECK(SvcTable::classifyOnSystemUnit(0x3F) == DispatchClass::Immediate);
+    for (uint8_t r : {0x0A, 0x0C, 0x0D, 0x0E, 0x1A, 0x1B, 0x22})
+        CHECK(SvcTable::classifyOnSystemUnit(r) == DispatchClass::Immediate);
+    for (int r = 0x40; r <= 0x52; ++r) CHECK(SvcTable::classifyOnSystemUnit(static_cast<uint8_t>(r)) == DispatchClass::Delayed);
+    CHECK(SvcTable::classify(0x09) == DispatchClass::Immediate);
+    CHECK(SvcTable::classify(0x0F) == DispatchClass::Overlapped);
+    CHECK(SvcTable::classify(0x3F) == DispatchClass::Overlapped);
+
+    // Device event types: the table byte as the type's high byte, or WR6
+    // whenever Q bit 5 (04) is on.
+    const std::vector<std::pair<uint8_t, uint16_t>> types = {{0x40, 0x8000}, {0x41, 0x4000}, {0x42, 0x2000},
+                                                             {0x43, 0x1000}, {0x44, 0x0800}, {0x45, 0x0000},
+                                                             {0x46, 0x0200}, {0x48, 0x0000}};
+    for (const auto& [r, type] : types) {
+        CAPTURE(r);
+        CHECK(SvcTable::deviceEventType(true, r, 0x00, 0xBEEF) == type);
+        CHECK(SvcTable::deviceEventType(true, r, 0x04, 0xBEEF) == 0xBEEF);
+    }
+    // The Advanced/36's rule is as it was: 42/43/44 only, WR6 for 44 only.
+    for (const auto& [r, type] : types) {
+        CAPTURE(r);
+        const uint16_t a36 = r == 0x42 ? 0x2000 : r == 0x43 ? 0x1000 : r == 0x44 ? 0x0800 : 0x0000;
+        CHECK(SvcTable::deviceEventType(false, r, 0x00, 0xBEEF) == a36);
+        CHECK(SvcTable::deviceEventType(false, r, 0x04, 0xBEEF) == (r == 0x44 ? 0xBEEF : a36));
+    }
+}
+
+TEST_CASE("a System/36 unit refuses a privileged SVC from an unprivileged task with error 06; an Advanced/36 does not")
+{
+    const int tb = BareCsp::kTask;
+    auto unprivileged = [](BareCsp& m) {
+        m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
+    };
+    // SVC 2E, Time of Day: privileged on the microcode, harmless here.
+    auto timeOfDay = [](BareCsp& m) {
+        SvcRequest request;
+        request.r = 0x2E;
+        return m.csp.svc(request);
+    };
+
+    // System/36 unit (08BD is not 89), user task 0002: the task ends with
+    // MIC 0006 before the handler runs.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK(m.csp.classify(0x09) == DispatchClass::Overlapped);
+        CHECK_FALSE(m.csp.isImplemented(0x53));
+        unprivileged(m);
+        timeOfDay(m);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0006);
+    }
+    // The same call from a privileged task is serviced.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        CHECK_MESSAGE(timeOfDay(m), m.csp.lastRefusal());
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+    // An unprivileged call that is not privileged in the table is serviced.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        unprivileged(m);
+        SvcRequest sense;
+        sense.r = 0x09;
+        CHECK_MESSAGE(m.csp.svc(sense), m.csp.lastRefusal());
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+    // SVC 50 is open, but the transient executor answers an unprivileged
+    // request for anything but transient 0A with error 37 (MIC 0055).
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        unprivileged(m);
+        m.transient(0x37);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0055);
+    }
+    // SVC 53 is refused before any handler.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
+        SvcRequest r53;
+        r53.r = 0x53;
+        CHECK_FALSE(m.csp.svc(r53));
+        CHECK(m.csp.lastRefusal().find("SVC 53 is not an implemented R-byte") != std::string::npos);
+    }
+
+    // Advanced/36 (08BD = 89): no privilege test, 53 and the classes as before.
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {0x08BD, 0x89}});
+        CHECK(m.csp.classify(0x09) == DispatchClass::Immediate);
+        CHECK(m.csp.classify(0x0F) == DispatchClass::Overlapped);
+        CHECK(m.csp.isImplemented(0x53));
+        unprivileged(m);
+        CHECK_MESSAGE(timeOfDay(m), m.csp.lastRefusal());
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) == 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+        // 53 reaches the dispatcher, which has no handler for it.
+        SvcRequest r53;
+        r53.r = 0x53;
+        CHECK_FALSE(m.csp.svc(r53));
+        CHECK_MESSAGE(m.csp.lastRefusal().find("SVC 53 (Overlapped) is dispatched but not yet implemented") != std::string::npos, m.csp.lastRefusal());
+    }
+    {
+        BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {0x08BD, 0x89}});
+        unprivileged(m);
+        m.transient(0x37);
+        CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) == 0);
+        CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
+    }
+}
+
 TEST_CASE("task end purges the task's queued elements whose +28 bit 80 is set and keeps the others (nuteiopg)")
 {
     // nuteiopg (c18a50f4..50fc): `rlwinm. r8,r30,0,24,24` keeps only bit 80

@@ -179,6 +179,9 @@ private:
     // ---- the supervisor call path ----------------------------------------
     void stampRequest(int rb, const SvcRequest& req);
     bool service(SvcRequest& req);
+    // True when the call is refused for privilege before a handler runs;
+    // ok then carries the refusal's outcome.
+    bool privilegeRefused(SvcRequest& req, bool& ok);
     void setCondition(SvcRequest& req, uint8_t bits);
     // SVC 3F: SSP R2's spool-writer call, which completes with no effect.
     bool releaseTwoSpoolWriterCall(const SvcRequest& req);

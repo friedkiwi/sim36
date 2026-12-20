@@ -39,6 +39,44 @@ public:
     // instruction stream desynchronises.
     static int inlineParameters(uint8_t r);
     static int instructionLength(uint8_t r) { return 3 + inlineParameters(r); }
+
+    // ---- the System/36 system unit (5360, 5362, 5363, 5364; SSP R1-5.1) ----
+    // The functions above describe the Advanced/36 and stay as they are.
+    // These describe the CSP microcode's own SVC table, which is the same
+    // in every release and model from R1 to 5.1 except where an SVC was
+    // added: two words per R byte, a flag word and a handler.  The machine
+    // dispatches by those flags, not by R-byte ranges.  The control
+    // processor uses them when guest 08BD says it is a System/36 unit.
+
+    // R bytes whose slot is the error-06 stub.  Everything isImplemented
+    // refuses, and also 53: on the Advanced/36 it reaches the dispatcher,
+    // on the microcode it is invalid in every release.
+    static bool isImplementedOnSystemUnit(uint8_t r);
+    // Flag 8000: issued by a task that is not privileged (request block
+    // +19 bit 01 set, the saved PMR bit), the call fails with error 06
+    // before any handler runs.  0D is privileged from R3 on; R1's table
+    // leaves it open, which the control processor cannot tell apart, so
+    // it follows R3-5.1.
+    static bool isPrivilegedOnSystemUnit(uint8_t r);
+    // Flag 2000 is immediate; the device and queued calls (40-52) are
+    // delayed; the rest are overlapped.  Unlike the Advanced/36, 09 is
+    // overlapped and 0F and 3F are immediate.
+    static DispatchClass classifyOnSystemUnit(uint8_t r);
+    // The action control element event type (ace+22) a device SVC's
+    // element starts with: the flag word's low byte, as the high byte of
+    // the type.  Zero for a device call whose table byte is zero.
+    static uint16_t deviceEventTypeOnSystemUnit(uint8_t r);
+    // The type a device SVC's element is given, on either machine.  The
+    // Advanced/36 (nusvc c18e40f0, c18e4810) sets 42 -> 2000, 43 -> 1000
+    // and 44 -> 0800, or WR6 for 44 alone when Q bit 5 (04) is on; its
+    // other device calls keep zero.  A System/36 unit takes WR6 for every
+    // device call when Q bit 5 is on, otherwise the table's type.
+    static uint16_t deviceEventType(bool systemUnit, uint8_t r, uint8_t q, uint16_t wr6);
+    // SVC 50's transient executor raises error 37 for a request from a
+    // task that is not privileged, except for transient 0A.
+    static constexpr uint8_t kUnprivilegedTransient = 0x0A;
+    static constexpr int kErrorPrivileged = 0x06;
+    static constexpr int kErrorTransientPrivileged = 0x37;
 };
 
 }  // namespace sim36::processors::controlstorage
