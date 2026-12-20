@@ -1425,12 +1425,18 @@ std::string CommLines::describe() const
 {
     std::string s;
     if (lines_.empty()) return "communications: no lines\n";
+    const auto stationName = [](const auto& line) -> const char* {
+        switch (line.station) {
+        case Station::Inactive: return "inactive";
+        case Station::AwaitingContact: return line.primary ? "not opened" : "awaiting contact";
+        case Station::Open: return "open, not contacted";
+        case Station::WaitingForDisconnect: return "waiting for disconnect";
+        case Station::Contacted: break;
+        }
+        return "contacted";
+    };
     for (const auto& [number, l] : lines_) {
-        const char* station = l->station == Station::Inactive          ? "inactive"
-                              : l->station == Station::AwaitingContact ? (l->primary ? "not opened" : "awaiting contact")
-                              : l->station == Station::Open            ? "open, not contacted"
-                              : l->station == Station::WaitingForDisconnect ? "waiting for disconnect"
-                                                                       : "contacted";
+        const char* station = stationName(*l);
         int held = 0;
         for (const ReadBlock& r : l->pool) held += r.held ? 1 : 0;
         if (adapter_ == Adapter::Mlca) {
