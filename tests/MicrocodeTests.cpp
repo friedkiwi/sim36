@@ -259,8 +259,10 @@ TEST_CASE("SVC 0F word 41 is the directory's sector, constant and read-only")
 {
     // The control storage microcode's 0x0041 on every System/36 system unit;
     // the Advanced/36 (89) keeps its SLIC's 0x0030.
-    for (auto [identity, sector] : {std::pair<uint8_t, int>{0x89, 0x0030}, {0x8E, 0x0041}, {0x8F, 0x0041},
-                                    {0x8B, 0x0041}, {0x8D, 0x0041}}) {
+    for (const std::pair<uint8_t, int>& expected : {std::pair<uint8_t, int>{0x89, 0x0030}, {0x8E, 0x0041},
+                                                     {0x8F, 0x0041}, {0x8B, 0x0041}, {0x8D, 0x0041}}) {
+        const uint8_t identity = expected.first;
+        const int sector = expected.second;
         CAPTURE(identity);
         Calls c(identity);
         c.state.msp.xr2 = 0x1234;
