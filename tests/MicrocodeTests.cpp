@@ -31,7 +31,7 @@ using namespace sim36::processors::controlstorage;
 namespace {
 
 constexpr int kSectorBytes = storage::DiskBackend::kSectorBytes;
-// 0-based backend sector of the directory's first (1-based 48) sector.
+// 0-based backend sector of the directory's first (1-based 0x41 = 65) sector.
 constexpr int kDirectory0 = MicrocodeDirectory::kFirstSector - 1;
 
 struct Volume {
@@ -246,7 +246,7 @@ TEST_CASE("the IPL keeps a generated directory and sets the transient words from
     CHECK(ipl.csp->directArea().read(664) == 0xA9B6);
 }
 
-TEST_CASE("the IPL leaves sectors 48.. alone when they hold other data")
+TEST_CASE("the IPL leaves sectors 65.. alone when they hold other data")
 {
     std::vector<uint8_t> other(MicrocodeDirectory::kBytes, 0);
     other[100] = 0x5A;
@@ -257,14 +257,34 @@ TEST_CASE("the IPL leaves sectors 48.. alone when they hold other data")
 
 TEST_CASE("SVC 0F word 41 is the directory's sector, constant and read-only")
 {
-    for (uint8_t identity : {uint8_t{0x89}, uint8_t{0x8F}}) {
+    // The control storage microcode's 0x0041 on every System/36 system unit;
+    // the Advanced/36 (89) keeps its SLIC's 0x0030.
+    for (const std::pair<uint8_t, int>& expected : {std::pair<uint8_t, int>{0x89, 0x0030}, {0x8E, 0x0041},
+                                                     {0x8F, 0x0041}, {0x8B, 0x0041}, {0x8D, 0x0041}}) {
+        const uint8_t identity = expected.first;
+        const int sector = expected.second;
         CAPTURE(identity);
         Calls c(identity);
         c.state.msp.xr2 = 0x1234;
         REQUIRE(c.svc(0x0F, 0x00, 0x29));   // area 0, displacement 29: word 41
-        CHECK(c.state.msp.xr2 == 0x0030);
+        CHECK(c.state.msp.xr2 == sector);
         CHECK_FALSE(c.svc(0x0F, 0x01, 0x29));   // a write is nuerr 79
     }
+}
+
+TEST_CASE("the baseline directory lies at 1-based sector 0x41, image sector 64")
+{
+    // Word 41 is a 1-based disk IOB sector address: SSP reads the directory
+    // with an SVC 40 IOB whose sector is the word, which lands on image
+    // sector word - 1.  The baseline must be where that read finds it.
+    CHECK(MicrocodeDirectory::kFirstSector == 0x41);
+    CHECK(kDirectory0 == 64);
+    Ipl ipl("5362", {});
+    CHECK(readDirectory(ipl.disk) == MicrocodeDirectory::baseline());
+    // Sector 48 (1-based), the old place, is left blank.
+    uint8_t s[kSectorBytes];
+    REQUIRE(ipl.disk.readSector(47, s));
+    CHECK(std::all_of(s, s + kSectorBytes, [](uint8_t b) { return b == 0; }));
 }
 
 TEST_CASE("nulc on a System/36 system unit answers from the load-module directory")

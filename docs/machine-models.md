@@ -156,7 +156,7 @@ On a System/36 model (`5360`, `5360-s3`, `5362`, `5363`, `5364`), generation
 loads the functional microcode from the microcode diskette with no
 `SYS-3913`, and the generated disk IPLs. We have run R1 and R3 as a `5360`, R2
 and R4 as a `5362`, and SSP 5.1 as a `5364`. [microcode.md](microcode.md)
-describes what SIM/36 keeps for it: the load-module directory at sector 48,
+describes what SIM/36 keeps for it: the load-module directory at sector 65,
 the attachment map at 0E00, and direct area 2.
 
 The 8-inch releases are detected as a `5360`. To load a 5362 microcode

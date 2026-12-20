@@ -52,13 +52,28 @@ prompt and accepts `N`, which skips the microcode diskette.
 
 ## What SIM/36 keeps for SSP
 
-### The load-module directory (disk sectors 48 to 87)
+### The load-module directory (disk sectors 65 to 104)
 
 SSP finds the directory through control storage direct area word 41, which
-holds its first sector: 48 (hex 30). This is a constant, and SIM/36 refuses a
-write to it, as the Advanced/36's own code does. Every release we hold reads
-this word after linking the microcode, reads 30 or 40 sectors there, and
-searches them for module `8080`, the base of the control storage image.
+holds its first sector: 65 (hex 41). On a System/36 system unit this is word
+0029 of control storage: the microcode assembles `0041` there, and its IPL
+bootstrap sets the word from the unit definition table, where every IBM
+diskette holds `0041` too. The microcode's loader and IPL read the directory
+from that sector (microcode analysis). SIM/36 answers `0041` and refuses a
+write to the word. Every release we hold reads this word after linking the
+microcode, reads 30 or 40 sectors there, and searches them for module `8080`,
+the base of the control storage image.
+
+The sector is a disk IOB sector address, counted from 1, like the sector
+fields of the directory entries: SSP puts the word straight into the IOB of
+the read that fetches the directory, and writes each module at the sector its
+entry names. So the directory starts at sector 64 of the image, counted from
+0. SSP places the CE diagnostic modules and others it allocates low in sectors
+1 to 64, below the directory, and the transients from sector 76.
+
+The Advanced/36 has no control storage microcode. Its own code answers word 41
+with `0030` (48), and SSP 7.5 never reads it, so SIM/36 keeps that answer on
+the Advanced/36 models.
 
 Each entry is 8 bytes:
 
@@ -76,7 +91,7 @@ The directory ends with module ID `FEFE`. Its sector field holds the limit
 
 A real machine already has a directory before SSP is ever installed on it. So
 the first IPL of a System/36 model writes a baseline directory, on a volume
-whose sectors 48 to 87 are blank:
+whose sectors 65 to 104 are blank:
 
 | Module | Sector | Length | Meaning |
 |---|---|---|---|
@@ -171,10 +186,10 @@ control storage logging tables, which the native processor does not keep.
 `trace csp` shows each step, for example:
 
 ```text
-csp   microcode: identity 8F and no load-module directory at sector 48 -> wrote the baseline ...
+csp   microcode: identity 8F and no load-module directory at sector 65 -> wrote the baseline ...
 csp   microcode: attachment map 0E00: FF at selector(s) [0F 42 8F] (model 5362, identity 8F)
-csp   SVC 0F: direct area word 41 (area 0, displacement 29) = 000030 -> XR2, 2 byte(s) - the load-module directory's sector (nuscb's constant)
-csp   microcode: identity 8F; load-module directory at sector 48 has 109 entries
+csp   SVC 0F: direct area word 41 (area 0, displacement 29) = 000041 -> XR2, 2 byte(s) - the load-module directory's sector (the control storage microcode's word 0029)
+csp   microcode: identity 8F; load-module directory at sector 65 has 109 entries
 csp   transient 03 (nulc): area 8084 (a control storage module) -> sector 1610, +8 = 8, from the load-module directory
 csp   transient 18: direct area word 664 = 00064A -> control storage module 8084 (a control storage module) at sector 1610, 8 sector(s); ...
 ```

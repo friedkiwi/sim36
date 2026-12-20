@@ -302,7 +302,7 @@ private:
     // A System/36 system unit rather than an Advanced/36: guest 08BD, the
     // identity SSP itself tests, is not 89.
     bool microcodeIdentity() const;
-    // The load-module directory at sector 48, read from the disk.
+    // The load-module directory at 1-based sector 0x41 (65), read from the disk.
     std::optional<std::vector<MicrocodeEntry>> readMicrocodeDirectory(const std::string& what);
     // At the control storage IPL: the baseline directory on a blank volume,
     // the attachment map at 0E00 and the transient words in area 2.
