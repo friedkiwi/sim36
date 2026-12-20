@@ -299,6 +299,10 @@ private:
         AwaitingContact,   // enabled; a secondary waits for the primary
         Open,              // primary: station opened (op 07)
         Contacted,         // data state
+        // Primary: the partner ended the call (RD) or the station went
+        // inoperative in data state.  The station still exists, and waits
+        // for the guest's disconnect (SLIC's PLS state WaitingForDisconnect).
+        WaitingForDisconnect,
     };
     struct Line {
         int number = 0;

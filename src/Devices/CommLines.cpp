@@ -642,6 +642,12 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             if (l->pool.empty()) buildPool(*l, iob);
             l->enabled = true;
             l->station = Station::AwaitingContact;
+        } else if (!primary && l->station == Station::Inactive) {
+            // LineActiveSLLEnableIOB (c172e9d0): NotsEnabl gives the
+            // station machine its enable, and an inactive secondary station
+            // (after a DISC, an inop, or its own disconnect) is activated
+            // again (InactiveSLSEnableLineFsm: SnhActs); RtsGd.
+            l->station = Station::AwaitingContact;
         }
         return complete(iob, kGood, 0,
                         fmt::format("line {} enabled as {} station {:02X}, read blocks posted to task {:04X}; {}", number,
@@ -660,6 +666,10 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     }
     case kOpWrite: {
         if (!l->enabled) return complete(iob, kRejected, 0, "write on a line that is not enabled (RtsRi)");
+        if (l->station == Station::WaitingForDisconnect)
+            return complete(iob, kRejected, 0,
+                            "write after the call ended; the station waits for disconnect "
+                            "(WaitingForDisconnectPLSWriteIOBData c1747220: RtsRi)");
         if (l->station != Station::Contacted)
             return complete(iob, kLineNotAvailable, 0,
                             "write before the station is contacted (ActivateStationPending*WriteIOBData: RtsIs)");
@@ -691,15 +701,41 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         return complete(iob, kRejected, 0, "write refused");
     }
     case kOpDisconnect:
+        if (l->station == Station::WaitingForDisconnect) {
+            // The partner ended the call (RD) or the station went
+            // inoperative: SLIC's station machine is in WaitingForDisconnect,
+            // and the guest's disconnect completes at once and frees the
+            // station (WaitingForDisconnectPLSSendDisconnectIOB c1747110:
+            // RtsGd, MsInact; next state Limbo).  The next open station is
+            // good again.
+            l->station = Station::AwaitingContact;
+            l->silentUntil = -1;
+            return complete(iob, kGood, 0, "station disconnected after the call ended (RtsGd, MsInact)");
+        }
+        if (!primary && l->enabled && l->station == Station::Inactive)
+            // A secondary whose station a DISC (or an inop) made inactive:
+            // InactiveSLSRequestDisconnectIOB (c174ced0) is RtsRi.
+            return complete(iob, kRejected, 0, "request disconnect on an inactive station (RtsRi)");
         if (l->station != Station::Contacted)
             return complete(iob, kLineNotAvailable, 0,
                             "disconnect before the station is contacted (ActivateStationPending*DisconnectIOB: RtsIs)");
         if (l->backend) l->backend->disconnect();
         l->silentUntil = -1;
-        l->station = l->primary ? Station::Open : Station::AwaitingContact;
+        // DataStatePLSSendDisconnectIOB / DataStateSLSRequestDisconnectIOB:
+        // PndDisc (or PndRdiob), SnhDacs; the IOP's deactivate-station
+        // response completes it (DisconnectingPLSDeactivateStationRsp
+        // c1746c40: CrtsDiscgd, RtsPwiob(41) on the writes, MsInact).  A
+        // primary's station is then gone (Limbo: open it again before the
+        // next XID); a secondary's is inactive until the next enable.
+        l->station = l->primary ? Station::AwaitingContact : Station::Inactive;
         l->partnerReady = false;
         l->xidSent = false;
         l->receivedXid.clear();
+        {
+            std::vector<Pending> pending = l->pending;
+            for (const Pending& p : pending)
+                if (p.op == kOpWrite) completeLater(*l, p.iob, kRejected, "station disconnected (RtsPwiob)");
+        }
         return complete(iob, kGood, 0, "station disconnected (CrtsDiscgd)");
     case kOpChangeXid:
         if (primary) break;   // PLL ignores 0A
@@ -709,7 +745,11 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     case kOpOpenStation:
         if (!primary) break;   // SLL ignores 07
         if (!l->enabled) return complete(iob, kRejected, 0, "open station on a line that is not enabled (RtsOstaRi)");
-        if (l->station == Station::Open || l->station == Station::Contacted)
+        // NuS36OsiobSdlc (c175de40): 23 when the line already has its
+        // stations (lineCB+92); a station that waits for its disconnect
+        // still counts.
+        if (l->station == Station::Open || l->station == Station::Contacted ||
+            l->station == Station::WaitingForDisconnect)
             return complete(iob, kStationInUse, 0, "station already open (RtsOstaSAIU)");
         l->station = Station::Open;
         l->stationAddress = m_.readByte(iob + kOffStation);
@@ -1023,7 +1063,13 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
     // DataStateSLSStationInop -> NotlInops -> SnsPhe (81, +18 = FF) on a
     // secondary, and the pending writes get RtsPwiob(81);
     // DataStatePLSStationInop -> SnsRiobto (21) on a primary.
-    l.station = l.primary ? Station::Open : Station::AwaitingContact;
+    // The station machines' next states (the PLSStateMachine and
+    // SLSStateMachine tables, built at c17496c0 and c174dc00): a primary's
+    // station inop in data state waits for the guest's disconnect
+    // (WaitingForDisconnect), a line inop frees it (Limbo); a secondary's
+    // station is inactive either way, until the next enable.
+    if (l.primary) l.station = lineDown ? Station::AwaitingContact : Station::WaitingForDisconnect;
+    else l.station = Station::Inactive;
     l.partnerReady = false;
     l.xidSent = false;
     l.receivedXid.clear();
@@ -1201,10 +1247,25 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
         l.receivedXid.clear();
         l.xidSent = false;
         if (l.station == Station::Contacted) {
-            // SnsDisc (15) on a secondary, SnsRdiscr (14) on a primary.
-            l.station = l.primary ? Station::Open : Station::AwaitingContact;
+            // The partner ended the call.  A primary:
+            // DataStatePLSStationDisconnected (c1747380) posts SnsRdiscr
+            // (14) and the station waits for the guest's disconnect
+            // (WaitingForDisconnect), which is then good at once.  A
+            // secondary: DataStateSLSStationDisconnected (c174bd00) posts
+            // SnsDisc (15), ends the pending writes with RtsPwiob(41),
+            // cleans the station (ClnStn) and makes it inactive until the
+            // next enable.
             l.partnerReady = false;
-            queueInbound(l, kNoBuffer, l.primary ? kRequestDisconnect : kDisc, {});
+            if (l.primary) {
+                l.station = Station::WaitingForDisconnect;
+                queueInbound(l, kNoBuffer, kRequestDisconnect, {});
+            } else {
+                l.station = Station::Inactive;
+                std::vector<Pending> pending = l.pending;
+                for (const Pending& p : pending)
+                    if (p.op == kOpWrite) completeLater(l, p.iob, kRejected, "DISC received (RtsPwiob)");
+                queueInbound(l, kNoBuffer, kDisc, {});
+            }
         }
         l.partnerReady = false;
         announce(l, "ended", "call ended" + (e.detail.empty() ? std::string() : ": " + e.detail));
@@ -1368,6 +1429,7 @@ std::string CommLines::describe() const
         const char* station = l->station == Station::Inactive          ? "inactive"
                               : l->station == Station::AwaitingContact ? (l->primary ? "not opened" : "awaiting contact")
                               : l->station == Station::Open            ? "open, not contacted"
+                              : l->station == Station::WaitingForDisconnect ? "waiting for disconnect"
                                                                        : "contacted";
         int held = 0;
         for (const ReadBlock& r : l->pool) held += r.held ? 1 : 0;
@@ -1489,7 +1551,7 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
         int number = 0, open = 0, enabled = 0, primary = 0, station = 0, address = 0, owner = 0, n = 0;
         int carwLineOpen = 0, carwBlock = 0, carwReturned = 0, descriptor = 0, carwRelease = 0, releaseReturned = 0;
         if (!next(1, 15, number) || !next(0, 1, open) || !next(0, 1, enabled) || !next(0, 1, primary) ||
-            !next(0, 3, station) || !next(0, 255, address) || !next(0, 0xFFFF, owner) ||
+            !next(0, 4, station) || !next(0, 255, address) || !next(0, 0xFFFF, owner) ||
             !next(0, m_.backingBytes() - 1, carwLineOpen) || !next(0, m_.backingBytes() - 1, carwBlock) ||
             !next(0, 1, carwReturned) || !next(0, m_.backingBytes() - 1, descriptor) ||
             !next(0, m_.backingBytes() - 1, carwRelease) || !next(0, 1, releaseReturned))
