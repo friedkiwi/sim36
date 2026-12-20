@@ -2442,8 +2442,8 @@ TEST_CASE("the System/36 unit's SVC table: privilege, validity, class and device
         CHECK(SvcTable::isPrivilegedOnSystemUnit(rb) == inRanges(r));
     }
     // 09, 0A, 0C, 12, 1A, 22, 3F and the queued 50 and 52 are open to any task.
-    for (uint8_t r : {0x04, 0x09, 0x0A, 0x0C, 0x12, 0x1A, 0x22, 0x3F, 0x50, 0x52})
-        CHECK_FALSE(SvcTable::isPrivilegedOnSystemUnit(r));
+    for (const int r : {0x04, 0x09, 0x0A, 0x0C, 0x12, 0x1A, 0x22, 0x3F, 0x50, 0x52})
+        CHECK_FALSE(SvcTable::isPrivilegedOnSystemUnit(static_cast<uint8_t>(r)));
 
     // 53 is invalid on the microcode; the Advanced/36 table is unchanged.
     CHECK_FALSE(SvcTable::isImplementedOnSystemUnit(0x53));
@@ -2458,8 +2458,8 @@ TEST_CASE("the System/36 unit's SVC table: privilege, validity, class and device
     CHECK(SvcTable::classifyOnSystemUnit(0x09) == DispatchClass::Overlapped);
     CHECK(SvcTable::classifyOnSystemUnit(0x0F) == DispatchClass::Immediate);
     CHECK(SvcTable::classifyOnSystemUnit(0x3F) == DispatchClass::Immediate);
-    for (uint8_t r : {0x0A, 0x0C, 0x0D, 0x0E, 0x1A, 0x1B, 0x22})
-        CHECK(SvcTable::classifyOnSystemUnit(r) == DispatchClass::Immediate);
+    for (const int r : {0x0A, 0x0C, 0x0D, 0x0E, 0x1A, 0x1B, 0x22})
+        CHECK(SvcTable::classifyOnSystemUnit(static_cast<uint8_t>(r)) == DispatchClass::Immediate);
     for (int r = 0x40; r <= 0x52; ++r) CHECK(SvcTable::classifyOnSystemUnit(static_cast<uint8_t>(r)) == DispatchClass::Delayed);
     CHECK(SvcTable::classify(0x09) == DispatchClass::Immediate);
     CHECK(SvcTable::classify(0x0F) == DispatchClass::Overlapped);
@@ -2470,13 +2470,16 @@ TEST_CASE("the System/36 unit's SVC table: privilege, validity, class and device
     const std::vector<std::pair<uint8_t, uint16_t>> types = {{0x40, 0x8000}, {0x41, 0x4000}, {0x42, 0x2000},
                                                              {0x43, 0x1000}, {0x44, 0x0800}, {0x45, 0x0000},
                                                              {0x46, 0x0200}, {0x48, 0x0000}};
-    for (const auto& [r, type] : types) {
+    for (const auto& entry : types) {
+        const uint8_t r = entry.first;
+        const uint16_t type = entry.second;
         CAPTURE(r);
         CHECK(SvcTable::deviceEventType(true, r, 0x00, 0xBEEF) == type);
         CHECK(SvcTable::deviceEventType(true, r, 0x04, 0xBEEF) == 0xBEEF);
     }
     // The Advanced/36's rule is as it was: 42/43/44 only, WR6 for 44 only.
-    for (const auto& [r, type] : types) {
+    for (const auto& entry : types) {
+        const uint8_t r = entry.first;
         CAPTURE(r);
         const uint16_t a36 = r == 0x42 ? 0x2000 : r == 0x43 ? 0x1000 : r == 0x44 ? 0x0800 : 0x0000;
         CHECK(SvcTable::deviceEventType(false, r, 0x00, 0xBEEF) == a36);
