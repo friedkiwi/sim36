@@ -316,6 +316,10 @@ target_link_libraries(sim36_tests PRIVATE sim36core sim36_snusnu_wire doctest::d
 # (test/snusnu-qa.sh runs it against a local QA concentrator).
 add_executable(sim36_snusnu_probe tests/SnusnuPingProbe.cpp)
 target_link_libraries(sim36_snusnu_probe PRIVATE sim36core)
+# A scripted secondary partner that hangs up and answers the next call
+# (test/snusnu-partner-close.py).
+add_executable(sim36_snusnu_partner tests/SnusnuScriptedPartner.cpp)
+target_link_libraries(sim36_snusnu_partner PRIVATE sim36core)
 
 enable_testing()
 # Fixed-port tests run in private network namespaces where Linux allows it,
@@ -362,6 +366,14 @@ if(Python3_Interpreter_FOUND)
                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/snusnu-redial.py)
     set_tests_properties(snusnu_redial PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS volume
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # A partner that hangs up on purpose (an RD to the primary guest), as
+    # OS/400's switched disconnect does: SSP keeps the line and calls the
+    # partner back (test/snusnu-partner-close.py, with sim36_snusnu_partner
+    # as the partner).  Same requirements as snusnu_redial.
+    sim36_add_test(NAME snusnu_partner_close BINDS_PORTS
+                   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/snusnu-partner-close.py)
+    set_tests_properties(snusnu_partner_close PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS volume
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_SNUSNU_PARTNER=$<TARGET_FILE:sim36_snusnu_partner>")
 endif()
 # The version comes from vcpkg.json through project(); the binary must agree.
 add_test(NAME version COMMAND sim36 --version)

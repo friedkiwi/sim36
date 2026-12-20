@@ -1137,3 +1137,139 @@ TEST_CASE("svc44: operator messages are printed on a change and summarised once 
     CHECK(out.back() == "link up");
 }
 
+
+// A partner that ends the call on purpose (OS/400's switched disconnect
+// after its last session) is an orderly disconnect, which the station
+// machines of the V4R4 NuS36dlc code take without giving up the line:
+//   primary   DataStatePLSStationDisconnected posts RD (14) and the station
+//             waits for the guest's disconnect (WaitingForDisconnect);
+//             that disconnect is good at once (RtsGd, MsInact) and frees
+//             the station, so the next open station is good;
+//   secondary DataStateSLSStationDisconnected posts DISC (15) and makes the
+//             station inactive; a disconnect on it is RtsRi (41), and the
+//             next enable activates it again.
+namespace {
+void contactPrimary(Rig& r, FakeCommLink& link)
+{
+    r.enable(3);
+    REQUIRE(r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3)) == CommLines::Outcome::Completed);
+    REQUIRE(r.status(0x4200) == 0x10);
+    r.m.writeByte(0x5000, 0x32);
+    REQUIRE(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x09}, true, true, ""});
+    r.service();
+    REQUIRE(r.status(0x4300) == 0x10);
+    REQUIRE(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Completed);
+    REQUIRE(r.status(0x4500) == 0x10);
+}
+}  // namespace
+
+TEST_CASE("svc44 over a link: after a partner's RD the primary's disconnect and open station are good")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    contactPrimary(r, link);
+
+    link.inject(CommLinkEvent{CommLinkEventKind::Disconnected, {}, false, false, "closed by the partner"});
+    r.service();
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x14);
+    CHECK(r.lines.describe().find("waiting for disconnect") != std::string::npos);
+
+    // In WaitingForDisconnect a write is RtsRi, a second open station
+    // still finds the station there (23).
+    r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
+    CHECK(r.status(0x4600) == 0x41);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    CHECK(r.status(0x4200) == 0x23);
+
+    // The guest's disconnect: good at once, not 42.
+    const std::size_t sent = link.sent().size();
+    CHECK(r.issue(r.request(0x4700, CommLines::kOpDisconnect, 3)) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4700) == 0x10);
+    CHECK(link.sent().size() == sent);   // the call is already gone
+
+    // The station is free: open station is good, and the next XID places
+    // the call again.
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    CHECK(r.status(0x4200) == 0x10);
+    CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Xid);
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x09}, true, true, ""});
+    r.service();
+    CHECK(r.status(0x4300) == 0x10);
+    CHECK(r.issue(r.request(0x4500, CommLines::kOpSnrm, 3)) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4500) == 0x10);
+    CHECK(r.lines.describe().find("contacted") != std::string::npos);
+}
+
+TEST_CASE("svc44 over a link: a primary's own disconnect frees the station for the next open station")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    contactPrimary(r, link);
+    CHECK(r.issue(r.request(0x4700, CommLines::kOpDisconnect, 3)) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4700) == 0x10);
+    CHECK(link.sent().back().op == FakeCommLink::Op::Disconnect);
+    // DisconnectingPLSDeactivateStationRsp -> Limbo: open station is good.
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    CHECK(r.status(0x4200) == 0x10);
+}
+
+TEST_CASE("svc44 over a link: after an unanswered station the primary waits for its disconnect")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    contactPrimary(r, link);
+    // A write with no circuit: the station is inoperative (21 read), and
+    // DataStatePLSStationInop leads to WaitingForDisconnect.
+    link.disconnect();   // the circuit is gone under the line, unannounced
+    r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
+    r.service();
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x21);
+    r.issue(r.request(0x4700, CommLines::kOpDisconnect, 3));
+    CHECK(r.status(0x4700) == 0x10);
+    r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
+    CHECK(r.status(0x4200) == 0x10);
+}
+
+TEST_CASE("svc44 over a link: after a partner's DISC the secondary is inactive until the next enable")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    r.enable(2);
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    // A write the link holds (its send queue is full) ends with the DISC.
+    link.setSendLimit(1);
+    r.issue(r.request(0x4500, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 1));
+    CHECK(r.status(0x4500) == 0x10);
+    CHECK(r.issue(r.request(0x4600, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    link.inject(CommLinkEvent{CommLinkEventKind::Disconnected, {}, false, false, "closed by the partner"});
+    r.service();
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x15);
+    CHECK(r.status(0x4600) == 0x41);
+    CHECK(r.completions.back() == 0x4600);
+
+    // The station is inactive: a disconnect is RtsRi, and the primary's
+    // XIDs go unanswered.
+    r.issue(r.request(0x4700, CommLines::kOpDisconnect, 2));
+    CHECK(r.status(0x4700) == 0x41);
+    const std::size_t sent = link.sent().size();
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x00}, false, true, ""});
+    r.service();
+    CHECK(link.sent().size() == sent);
+
+    // The next enable activates the station again: the primary's XID is
+    // answered and its contact reaches the guest.
+    CHECK(r.issue(r.request(0x4100, CommLines::kOpEnable, 2)) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4100) == 0x10);
+    link.inject(CommLinkEvent{CommLinkEventKind::XidReceived, {0x32, 0x00}, false, true, ""});
+    r.service();
+    CHECK(link.sent().back().op == FakeCommLink::Op::Xid);
+    CHECK(link.sent().back().response);
+    const std::size_t posted = r.posts.size();
+    link.inject(CommLinkEvent{CommLinkEventKind::ContactReceived, {}, false, false, ""});
+    r.service();
+    REQUIRE(r.posts.size() == posted + 2);
+    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x16);
+}

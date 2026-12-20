@@ -352,7 +352,8 @@ lost snusnu connection (a concentrator restart, a network outage, a timed
 out WebSocket) and a circuit the concentrator resets because a link on the
 way went (reset reasons local link, remote link and route gone) are treated
 the same way.  A partner that ends the call (a circuit close, or any other
-reset) is still a disconnect: DISC to a secondary, RD to a primary.
+reset) is still a disconnect: DISC to a secondary, RD to a primary (see
+[A partner that hangs up](#a-partner-that-hangs-up)).
 
 On the `advanced36` model:
 
@@ -393,6 +394,38 @@ idle detect, never RD, and the guest's error recovery reports the line.
 The research behind this, with the SLIC routines it follows, is in
 `docs/s36/comms/snusnu-redial-line-failure-2026-12-19.md` in the research
 notes.
+
+## A partner that hangs up
+
+A partner may end the call on purpose.  OS/400 does so on a switched or LAN
+connection when the last session on it ends (`SWTDSC(*YES)`), and it still
+accepts the next call.  The concentrator passes that on as a circuit close,
+and the line model gives the guest what the Advanced/36's line code gives
+it for a received RD or DISC:
+
+- A primary gets RD received (14).  Its station waits for the guest's
+  disconnect: writes are rejected (41), the disconnect is good at once
+  (10), and the station is then free, so the next open station is good
+  (10), not "station in use" (23).  SSP 7.5 then opens the station and
+  sends its XID at once: it calls the partner back.  If the partner
+  answers, the station is contacted again and the line and the SSP-ICF
+  subsystem stay as they were; start the session group again when it is
+  needed.  If nobody answers, the XID ends with 21 after the IOP's retries
+  and SSP ends the line, as on a leased line whose partner is down.
+- A secondary gets DISC received (15); its pending writes end with 41 and
+  its station is inactive until the next enable (a disconnect on it is 41).
+  SSP 7.5 then ends the line, as it does on real hardware.
+- A primary's own disconnect frees the station the same way, so open
+  station after it is good.
+
+Before, the disconnect after RD was answered 42 and the open station 23, and
+SSP ended the line and the subsystem (`SYS-5649`) even though the partner
+would have taken the call.  The `snusnu_partner_close` gate checks the
+primary's path against a scripted partner (`sim36_snusnu_partner`) that
+hangs up and answers the next call.
+
+The station tables this follows are decoded in
+`docs/s36/comms/snusnu-partner-close-2026-12-20.md` in the research notes.
 
 ## Messages and tracing
 
@@ -485,3 +518,14 @@ takes their concentrator away (see [A lost connection](#a-lost-connection)).
   started again with an active session.
 - It is skipped without the volume or a QA concentrator.  It never prints a
   guest screen; on failure it shows only SIM/36's own trace lines.
+
+`test/snusnu-partner-close.py` (ctest `snusnu_partner_close`) sets up the
+pair's primary alone and calls `sim36_snusnu_partner`, a scripted secondary
+on the same QA concentrator (see [A partner that hangs up](#a-partner-that-hangs-up)).
+- The partner hangs up twice.  Each time the guest gets RD, its disconnect
+  and open station are good, its XID calls the partner back, the station is
+  contacted again, the line is never detached and the subsystem stays
+  enabled.
+- The partner hangs up and stops answering: the XID ends with 21 and SSP
+  ends the line.
+- It skips like `snusnu_redial`, and prints only PASS and FAIL lines.
