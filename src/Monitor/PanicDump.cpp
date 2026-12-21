@@ -226,7 +226,7 @@ std::string renderCheckpointFields(const As36ControlStorageProcessor::Checkpoint
     o += "TaskWorkAreaFree=" + intsText(s.taskWorkAreaFree) + "\n";
     o += "WorkSpaces=" + intsText(s.workSpaces) + "\n";
     o += "Heap=" + intsText(s.heap) + "\n";
-    o += "Ptt=" + intsText(s.ptt) + "\n";
+    o += "AtrFiles=" + intsText(s.atrFiles) + "\n";
     o += "ModuleStorageNext=" + std::to_string(s.moduleStorageNext) + "\n";
     o += "CurrentTransientProgramBlock=" + std::to_string(s.currentTransientProgramBlock) + "\n";
     o += "ModuleStoragePairs=" + intsText(s.moduleStoragePairs) + "\n";

@@ -132,15 +132,15 @@ struct TapeDrive
     int issue(int command, int modifier, int length)
     {
         for (int i = 0; i < 0x40; i++) state.writeByte(kIob + i, 0);
-        state.writeByte(kIob + devices::NuTaIob::kOffCommand, static_cast<uint8_t>(command));
-        state.writeByte(kIob + devices::NuTaIob::kOffModifier, static_cast<uint8_t>(modifier));
-        state.writeHalf(kIob + devices::NuTaIob::kOffBlockLength, static_cast<uint16_t>(length));
-        state.writeByte(kIob + devices::NuTaIob::kOffDataFlag, 1);
-        state.writeAddr24(kIob + devices::NuTaIob::kOffDataBuffer, kBuffer);
+        state.writeByte(kIob + devices::TapeIob::kOffCommand, static_cast<uint8_t>(command));
+        state.writeByte(kIob + devices::TapeIob::kOffModifier, static_cast<uint8_t>(modifier));
+        state.writeHalf(kIob + devices::TapeIob::kOffBlockLength, static_cast<uint16_t>(length));
+        state.writeByte(kIob + devices::TapeIob::kOffDataFlag, 1);
+        state.writeAddr24(kIob + devices::TapeIob::kOffDataBuffer, kBuffer);
         tape.execute(kIob, 0);
-        return state.readByte(kIob + devices::NuTaIob::kOffCompletion);
+        return state.readByte(kIob + devices::TapeIob::kOffCompletion);
     }
-    int mic() { return state.readHalf(kIob + devices::NuTaIob::kOffMic); }
+    int mic() { return state.readHalf(kIob + devices::TapeIob::kOffMic); }
 };
 
 // A backend whose host fails: reads and flushes throw, writes answer an
@@ -549,17 +549,17 @@ TEST_CASE("a SIMH record with the error flag reaches the guest as a data check o
     TapeDrive drive;
     drive.tape.load(std::move(medium));
 
-    const int completion = drive.issue(devices::NuTaIob::kCommandReadData, 0, 0x100);
+    const int completion = drive.issue(devices::TapeIob::kCommandReadData, 0, 0x100);
     // Completion 4 (error), not 5 (the tape-mark class).
     CHECK(completion == 0x44);
-    CHECK(drive.mic() == devices::NuTaIob::kMicDataCheck);
+    CHECK(drive.mic() == devices::TapeIob::kMicDataCheck);
     const storage::TapePosition at = drive.tape.medium()->readPosition();
     CHECK(at.fileNumber == 0);
     CHECK(at.blockNumber == 0);
     CHECK(at.beginningOfTape);
 }
 
-// The data-check tail is not recovered (see NuTaIob::kMicDataCheck): pin the
+// The data-check tail is not recovered (see TapeIob::kMicDataCheck): pin the
 // literal halfwords the guest sees today, so a change to them is deliberate.
 TEST_CASE("a tape data check posts completion 44, MIC 000A at iob+1E and leaves iob+1C alone")
 {
@@ -574,15 +574,15 @@ TEST_CASE("a tape data check posts completion 44, MIC 000A at iob+1E and leaves 
 
     TapeDrive flagged;
     flagged.tape.load(std::move(medium));
-    CHECK(flagged.issue(devices::NuTaIob::kCommandReadData, 0, 0x100) == 0x44);
+    CHECK(flagged.issue(devices::TapeIob::kCommandReadData, 0, 0x100) == 0x44);
     CHECK(flagged.mic() == 0x000A);
-    CHECK(flagged.state.readHalf(TapeDrive::kIob + devices::NuTaIob::kOffMicSource) == 0x0000);
+    CHECK(flagged.state.readHalf(TapeDrive::kIob + devices::TapeIob::kOffMicSource) == 0x0000);
 
     TapeDrive host;
     host.tape.load(std::make_unique<FailingTape>());
-    CHECK(host.issue(devices::NuTaIob::kCommandReadData, 0, 0x100) == 0x44);
+    CHECK(host.issue(devices::TapeIob::kCommandReadData, 0, 0x100) == 0x44);
     CHECK(host.mic() == 0x000A);
-    CHECK(host.state.readHalf(TapeDrive::kIob + devices::NuTaIob::kOffMicSource) == 0x0000);
+    CHECK(host.state.readHalf(TapeDrive::kIob + devices::TapeIob::kOffMicSource) == 0x0000);
 }
 
 TEST_CASE("AWSTAPE images are chosen by name, written and read")
@@ -664,8 +664,8 @@ TEST_CASE("media the host will not write is mounted write-protected")
 
         TapeDrive drive;
         drive.tape.load(std::move(medium));
-        CHECK(drive.issue(devices::NuTaIob::kCommandWriteData, 0, 4) == 0x44);
-        CHECK(drive.mic() == devices::NuTaIob::kMicWriteProtected);
+        CHECK(drive.issue(devices::TapeIob::kCommandWriteData, 0, 4) == 0x44);
+        CHECK(drive.mic() == devices::TapeIob::kMicWriteProtected);
     }
 
     SUBCASE("a tape folder")
@@ -693,7 +693,7 @@ TEST_CASE("host I/O failures and unexpected write answers complete the IOB with 
     drive.tape.load(std::move(failing));
 
     // A read that throws is answered, not propagated.
-    CHECK(drive.issue(devices::NuTaIob::kCommandReadData, 0, 0x100) == 0x44);
+    CHECK(drive.issue(devices::TapeIob::kCommandReadData, 0, 0x100) == 0x44);
     CHECK(drive.state.readByte(TapeDrive::kIob + devices::VirtualTape::kOffDeviceStatus) ==
           devices::VirtualTape::kNotInThisConfiguration);
 
@@ -702,13 +702,13 @@ TEST_CASE("host I/O failures and unexpected write answers complete the IOB with 
                         storage::TapeResult::EndOfData, storage::TapeResult::RecordError}) {
         INFO(storage::tapeResultName(answer));
         backend->writeAnswer = answer;
-        CHECK(drive.issue(devices::NuTaIob::kCommandWriteData, 0, 4) == 0x44);
+        CHECK(drive.issue(devices::TapeIob::kCommandWriteData, 0, 4) == 0x44);
     }
     CHECK(drive.tape.writesIssued() == 0);
 
     // An unload whose flush fails is answered and keeps the cartridge.
     backend->failUnload = true;
-    CHECK(drive.issue(devices::NuTaIob::kCommandUnload, 0, 0) == 0x44);
+    CHECK(drive.issue(devices::TapeIob::kCommandUnload, 0, 0) == 0x44);
     CHECK(drive.tape.medium() == backend);
     backend->failUnload = false;
 }
@@ -932,7 +932,7 @@ TEST_CASE("command 13 ignores the modifier: 13/00 rewinds and returns VOL1 like 
         int spaced = 0;
         REQUIRE(drive.tape.medium()->spaceFiles(2, spaced) == storage::TapeResult::Ok);
 
-        CHECK(drive.issue(devices::NuTaIob::kCommandReadVolumeLabels, modifier, 0x370) == 0x40);
+        CHECK(drive.issue(devices::TapeIob::kCommandReadVolumeLabels, modifier, 0x370) == 0x40);
         CHECK(drive.state.readByte(TapeDrive::kBuffer) == 0xE5);
         CHECK(drive.state.readByte(TapeDrive::kBuffer + 3) == 0xF1);
         const storage::TapePosition at = drive.tape.medium()->readPosition();
@@ -947,7 +947,7 @@ TEST_CASE("command 13 still refuses a work area other than 880 bytes")
     std::string reason;
     TapeDrive drive;
     drive.tape.load(tape.open(reason));
-    CHECK(drive.issue(devices::NuTaIob::kCommandReadVolumeLabels, 0, 0x36F) == 0x44);
+    CHECK(drive.issue(devices::TapeIob::kCommandReadVolumeLabels, 0, 0x36F) == 0x44);
 }
 
 TEST_CASE("R5's BLDLIBR open (01/00, 02/00, 13/00, 16/00) finds the dataset and reads its data")
@@ -960,14 +960,14 @@ TEST_CASE("R5's BLDLIBR open (01/00, 02/00, 13/00, 16/00) finds the dataset and 
         TapeDrive drive;
         drive.tape.load(tape.open(reason));
 
-        CHECK(drive.issue(devices::NuTaIob::kCommandActivate, 0, 0x370) == 0x40);
-        CHECK(drive.issue(devices::NuTaIob::kCommandSetSession, modifier, 0x370) == 0x40);
-        CHECK(drive.issue(devices::NuTaIob::kCommandReadVolumeLabels, modifier, 0x370) == 0x40);
+        CHECK(drive.issue(devices::TapeIob::kCommandActivate, 0, 0x370) == 0x40);
+        CHECK(drive.issue(devices::TapeIob::kCommandSetSession, modifier, 0x370) == 0x40);
+        CHECK(drive.issue(devices::TapeIob::kCommandReadVolumeLabels, modifier, 0x370) == 0x40);
         putDiscfileKey(drive);
-        CHECK(drive.issue(devices::NuTaIob::kCommandFindDataSet, modifier, 0x1E0) == 0x40);
-        CHECK(drive.state.readHalf(TapeDrive::kIob + devices::NuTaIob::kOffReturnedLength) == 320);
+        CHECK(drive.issue(devices::TapeIob::kCommandFindDataSet, modifier, 0x1E0) == 0x40);
+        CHECK(drive.state.readHalf(TapeDrive::kIob + devices::TapeIob::kOffReturnedLength) == 320);
         CHECK(drive.state.readByte(TapeDrive::kBuffer) == 0xC8);
-        CHECK(drive.issue(devices::NuTaIob::kCommandReadDataAlt, 0, 0x1000) == 0x40);
+        CHECK(drive.issue(devices::TapeIob::kCommandReadDataAlt, 0, 0x1000) == 0x40);
         CHECK(drive.state.readByte(TapeDrive::kBuffer) == 'D');
         CHECK(drive.state.readByte(TapeDrive::kBuffer + 3) == 'A');
     }
@@ -980,7 +980,7 @@ TEST_CASE("commands that read the modifier still refuse values their arms reject
     TapeDrive drive;
     drive.tape.load(tape.open(reason));
     // 02 (c23e33fc) takes 00, 01 or 03; 10 (c23e34d4) only 10.
-    CHECK(drive.issue(devices::NuTaIob::kCommandSetSession, 0x02, 0x370) == 0x44);
-    CHECK(drive.issue(devices::NuTaIob::kCommandControl, 0x00, 0x370) == 0x44);
-    CHECK(drive.issue(devices::NuTaIob::kCommandControl, devices::NuTaIob::kControlModifier, 0x370) == 0x40);
+    CHECK(drive.issue(devices::TapeIob::kCommandSetSession, 0x02, 0x370) == 0x44);
+    CHECK(drive.issue(devices::TapeIob::kCommandControl, 0x00, 0x370) == 0x44);
+    CHECK(drive.issue(devices::TapeIob::kCommandControl, devices::TapeIob::kControlModifier, 0x370) == 0x40);
 }

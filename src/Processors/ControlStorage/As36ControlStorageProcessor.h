@@ -40,7 +40,7 @@
 #include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/IControlStorageProcessor.h"
 #include "Processors/ControlStorage/MicrocodeDirectory.h"
-#include "Processors/ControlStorage/NuPtt.h"
+#include "Processors/ControlStorage/AtrFile.h"
 #include "Processors/ControlStorage/TaskWorkArea.h"
 #include "Processors/ControlStorage/TransientArea.h"
 #include "Processors/MainStorageProcessor.h"
@@ -98,7 +98,7 @@ public:
     static constexpr uint8_t kPsrHigh = 0x04, kPsrLow = 0x02, kPsrEqual = 0x01;
     static constexpr uint8_t kPsrClearForEqual = kPsrHigh | kPsrLow, kPsrClearForLow = kPsrHigh | kPsrEqual;
 
-    static constexpr int kAtrCount = NuPtt::kAtrCount;
+    static constexpr int kAtrCount = AtrFile::kAtrCount;
 
     As36ControlStorageProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
                                 devices::DeviceSet& devices, storage::DiskBackend& disk, monitor::Tracer& trace);
@@ -135,7 +135,7 @@ public:
     int currentTaskBlock() const { return currentTaskBlock_; }
     int currentRequestBlock() const { return currentRequestBlock_; }
     GuestHeap& heap() { return heap_; }
-    const NuPttPool& translationFiles() const { return ptt_; }
+    const AtrFilePool& translationFiles() const { return atrFiles_; }
     ActionControlElementQueue& aces() { return aces_; }
     std::string describeSrcState() const;
     std::string describeCheckState() const;
@@ -342,7 +342,7 @@ private:
     FortranAssist fortranAssist_;
     ActionControlElementQueue aces_;
     TransientArea transients_;
-    NuPttPool ptt_;
+    AtrFilePool atrFiles_;
     TaskWorkArea twa_;
     std::unique_ptr<MainStorageProcessor> msp_;
     std::string lastRefusal_;

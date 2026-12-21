@@ -1,17 +1,17 @@
-#include "Processors/ControlStorage/NuPtt.h"
+#include "Processors/ControlStorage/AtrFile.h"
 
 #include <algorithm>
 
 namespace sim36::processors::controlstorage {
 
-void NuPttPool::reset()
+void AtrFilePool::reset()
 {
     all_.clear();
     byHandle_.clear();
     free_.clear();
 }
 
-std::vector<int> NuPttPool::captureCheckpoint() const
+std::vector<int> AtrFilePool::captureCheckpoint() const
 {
     std::vector<int> v;
     v.push_back(static_cast<int>(all_.size()));
@@ -25,17 +25,17 @@ std::vector<int> NuPttPool::captureCheckpoint() const
     return v;
 }
 
-bool NuPttPool::restoreCheckpoint(const std::vector<int>& v)
+bool AtrFilePool::restoreCheckpoint(const std::vector<int>& v)
 {
     reset();
     if (v.empty()) return false;
     size_t at = 0;
     int count = v[at++];
-    if (count < 0 || count > 65536 || at + static_cast<size_t>(count) * (1 + NuPtt::kAtrCount) >= v.size()) return false;
+    if (count < 0 || count > 65536 || at + static_cast<size_t>(count) * (1 + AtrFile::kAtrCount) >= v.size()) return false;
     for (int i = 0; i < count; i++) {
-        auto p = std::make_unique<NuPtt>(i * NuPtt::kBytes);
+        auto p = std::make_unique<AtrFile>(i * AtrFile::kBytes);
         p->owner = v[at++];
-        for (int n = 0; n < NuPtt::kAtrCount; n++) p->atr[n] = static_cast<uint16_t>(v[at++]);
+        for (int n = 0; n < AtrFile::kAtrCount; n++) p->atr[n] = static_cast<uint16_t>(v[at++]);
         byHandle_[p->handle()] = p.get();
         all_.push_back(std::move(p));
     }
@@ -50,9 +50,9 @@ bool NuPttPool::restoreCheckpoint(const std::vector<int>& v)
     return true;
 }
 
-NuPtt* NuPttPool::allocate(int rb)
+AtrFile* AtrFilePool::allocate(int rb)
 {
-    NuPtt* p;
+    AtrFile* p;
     if (!free_.empty()) {
         // Pop the head, stamp the owner, clear the image.
         p = free_.back();
@@ -60,7 +60,7 @@ NuPtt* NuPttPool::allocate(int rb)
         std::fill(std::begin(p->atr), std::end(p->atr), static_cast<uint16_t>(0));
     } else {
         // Construct a new object; the handle is the offset from the pool base.
-        auto made = std::make_unique<NuPtt>(static_cast<int>(all_.size()) * NuPtt::kBytes);
+        auto made = std::make_unique<AtrFile>(static_cast<int>(all_.size()) * AtrFile::kBytes);
         p = made.get();
         byHandle_[p->handle()] = p;
         all_.push_back(std::move(made));
@@ -69,16 +69,16 @@ NuPtt* NuPttPool::allocate(int rb)
     return p;
 }
 
-bool NuPttPool::free(int handle, int rb)
+bool AtrFilePool::free(int handle, int rb)
 {
-    NuPtt* p = owned(handle, rb);
+    AtrFile* p = owned(handle, rb);
     if (p == nullptr) return false;
     p->owner = 0;
     free_.push_back(p);
     return true;
 }
 
-void NuPttPool::rebaseFrames(uint16_t oldFrame, uint16_t newFrame, int pages)
+void AtrFilePool::rebaseFrames(uint16_t oldFrame, uint16_t newFrame, int pages)
 {
     const uint16_t limit = static_cast<uint16_t>(oldFrame + pages);
     for (const auto& p : all_) {
@@ -91,7 +91,7 @@ void NuPttPool::rebaseFrames(uint16_t oldFrame, uint16_t newFrame, int pages)
     }
 }
 
-NuPtt* NuPttPool::owned(int handle, int rb)
+AtrFile* AtrFilePool::owned(int handle, int rb)
 {
     auto it = byHandle_.find(handle);
     if (it == byHandle_.end()) return nullptr;

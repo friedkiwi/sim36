@@ -35,7 +35,7 @@ namespace sim36::devices {
 // and work-station blocks; the fields beyond that are tape's own.  Offsets
 // are in hex.  Each field is VERIFIED (read at that offset by a decoded
 // routine) or INFERRED (present and bounded, exact role not confirmed).
-class NuTaIob {
+class TapeIob {
 public:
     // ---- shared device-IOB header (VERIFIED) ----
     static constexpr int kOffCompletion = 0x06;   // the 0x40 bit is "complete", the low nibble the code
@@ -174,7 +174,7 @@ private:
     bool readVolumeLabels(int iob, int modifier, int length, int bufferField);
     bool writeHeaderLabels(int iob, int modifier, int length, int bufferField);
     bool findDataSet(int iob, int modifier, int length, int bufferField);
-    bool finishReadDataSet(int iob, int completion = NuTaIob::kCompletionEndOfDataSet);
+    bool finishReadDataSet(int iob, int completion = TapeIob::kCompletionEndOfDataSet);
     bool finishDataSet(int iob, int modifier, int length);
     bool finalizeVolume(int iob, int modifier, int length);
     bool unloadCommand(int iob, int modifier, int length);

@@ -94,7 +94,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "allocchain") allocationChain(a);
     else if (verb == "xferid") transferById(a);
     else if (verb == "xferterm") transferTerminationContinuation(a);
-    else if (verb == "nuptermscan") terminationDependencyScan(a);
+    else if (verb == "termscan") terminationDependencyScan(a);
     else if (verb == "actions") actions();
     else if (verb == "timers") timers(a);
     else if (verb == "comm") commLines(a);
@@ -183,14 +183,14 @@ void MonitorCli::show(const std::vector<std::string>& a)
             for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", m_.state.atr[machine::MachineState::kAtrTaskGroup0 + i + j]);
             fmt::print("{}\n", line);
         }
-    } else if (what == "ptt") {
-        showPtt();
+    } else if (what == "atrfiles") {
+        showAtrFiles();
     } else if (what == "csp") {
         fmt::print("model {}\n", m_.controlStorage().modelName());
         fmt::print("transient area busy={} queue={}\n", boolText(m_.controlStorage().transients().busy()),
                    m_.controlStorage().transients().queueDepth());
     } else {
-        fmt::print("show what? config|status|terminal|cpu|storage|csp|atr|ptt|workstation\n");
+        fmt::print("show what? config|status|terminal|cpu|storage|csp|atr|atrfiles|workstation\n");
     }
 }
 

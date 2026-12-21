@@ -3,7 +3,7 @@
 #
 # `nucratr` does not address the translation registers directly. It takes the
 # handle at `rb+56..58`, adds the pool base `NuEmul[0x1160]`, loads
-# `NuPtt[0x128]` and compares it against the request block it was called for,
+# `AtrFile[0x128]` and compares it against the request block it was called for,
 # and only then does it have an array to fill (c189716c..c1897198). `nuprbbld`
 # (c18a62d8) and `csipl` (c1831968) give every request block one of its own;
 # `nuprbf2` (c18a5c2c) hands it back. `nup2000`, `nupexit` and `nudspchA` run
@@ -37,7 +37,7 @@ attach disk0 $SIM36_VOLUME overlay
 trace csp
 ipl pause
 step 400000
-show ptt
+show atrfiles
 show atr
 quit
 EOF
@@ -148,7 +148,7 @@ else
   fail=$((fail + 1))
 fi
 
-# The live registers are exactly some constructed file's registers - the ptt
+# The live registers are exactly some constructed file's registers - the ATR file pool
 # and the live ATR agree, whichever file is current at the stop.
 live=$(echo "$ipl" | grep -E '^ATR  0:' | head -1 | sed 's/^ATR  0: //')
 if [ -n "$live" ] && echo "$ipl" | grep -E '^  file [0-9A-F]+  owner' | grep -qF "$live"; then
@@ -202,7 +202,7 @@ fi
 # ---------------------------------------------------------------------------
 # Part 2: the ownership check refuses a block that does not own the file it names
 # ---------------------------------------------------------------------------
-# `NuPtt[0x128]` is not decoration. Point the live request block's rb+56..58 at
+# `AtrFile[0x128]` is not decoration. Point the live request block's rb+56..58 at
 # a file it does not own and the check has to fail closed: on the machine
 # `nucratr` would fill through a null pointer, so the only honest answer is to
 # build nothing and leave every register protected.
@@ -224,7 +224,7 @@ set xr2 0D48
 set iar 1003
 step 1
 show atr
-show ptt
+show atrfiles
 quit
 EOF
 

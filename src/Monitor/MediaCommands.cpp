@@ -31,7 +31,7 @@
 namespace sim36::monitor {
 
 using devices::DisketteIoBlock;
-using devices::NuTaIob;
+using devices::TapeIob;
 using processors::controlstorage::Ecm;
 using storage::FolderTapeBackend;
 using storage::TapeManifest;
@@ -572,13 +572,13 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
 
     auto issue = [&](int command, int modifier, int length) -> int {
         for (int i = 0; i < 64; i++) st.writeByte(iob + i, 0);
-        st.writeByte(iob + NuTaIob::kOffCommand, static_cast<uint8_t>(command));
-        st.writeByte(iob + NuTaIob::kOffModifier, static_cast<uint8_t>(modifier));
-        st.writeHalf(iob + NuTaIob::kOffBlockLength, static_cast<uint16_t>(length));
-        st.writeByte(iob + NuTaIob::kOffDataFlag, 1);
-        st.writeAddr24(iob + NuTaIob::kOffDataBuffer, buffer);
+        st.writeByte(iob + TapeIob::kOffCommand, static_cast<uint8_t>(command));
+        st.writeByte(iob + TapeIob::kOffModifier, static_cast<uint8_t>(modifier));
+        st.writeHalf(iob + TapeIob::kOffBlockLength, static_cast<uint16_t>(length));
+        st.writeByte(iob + TapeIob::kOffDataFlag, 1);
+        st.writeAddr24(iob + TapeIob::kOffDataBuffer, buffer);
         if (issueDeviceSvc(0x46, iob) < 0) return -1;
-        return st.readByte(iob + NuTaIob::kOffCompletion);
+        return st.readByte(iob + TapeIob::kOffCompletion);
     };
 
     try {
@@ -653,27 +653,27 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                 requireTape(back->writeTapeMark(), TapeResult::Ok, "write logical end mark");
 
                 back->rewind();
-                int c = issue(NuTaIob::kCommandReadData, 0, 0x100);
+                int c = issue(TapeIob::kCommandReadData, 0, 0x100);
                 if (c < 0) {
                     fmt::print("  not booted - the CSP has no request block\n");
                 } else {
-                    c = issue(NuTaIob::kCommandActivate, 0, 0x370);
-                    report("native command 01 activates the loaded tape", (c & 0x0F) == NuTaIob::kCompletionOk, sc);
+                    c = issue(TapeIob::kCommandActivate, 0, 0x370);
+                    report("native command 01 activates the loaded tape", (c & 0x0F) == TapeIob::kCompletionOk, sc);
                     storage::TapePosition beforeSession = back->readPosition();
-                    c = issue(NuTaIob::kCommandSetSession, 3, 0x370);
+                    c = issue(TapeIob::kCommandSetSession, 3, 0x370);
                     report("native command 02/03 establishes its session without movement",
-                           (c & 0x0F) == NuTaIob::kCompletionOk &&
+                           (c & 0x0F) == TapeIob::kCompletionOk &&
                                beforeSession.toString() == back->readPosition().toString(),
                            sc);
                     back->spaceFiles(1, c);
-                    c = issue(NuTaIob::kCommandReadVolumeLabels, 3, 0x370);
+                    c = issue(TapeIob::kCommandReadVolumeLabels, 3, 0x370);
                     report("native command 13 rewinds and reads VOL1",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 0 &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 0 &&
                                back->readPosition().blockNumber == 1 && st.readByte(buffer) == 0xE5,
                            sc);
 
                     report("SVC 46 read posts complete (iob+0x06 bit 0x40)",
-                           (c & Ecm::kComplete) != 0 && (c & 0x0F) == NuTaIob::kCompletionOk, sc);
+                           (c & Ecm::kComplete) != 0 && (c & 0x0F) == TapeIob::kCompletionOk, sc);
                     report("...the block reached guest storage (LastRead 80 bytes)",
                            drive.hasLastRead() && drive.lastRead().size() == 80, sc);
                     report("...it is the EBCDIC VOL1 label in the guest buffer",
@@ -683,47 +683,47 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
 
                     for (int i = 0; i < 17; i++)
                         st.writeByte(buffer + i, i < static_cast<int>(std::size(dataSetId)) ? dataSetId[i] : 0x40);
-                    c = issue(NuTaIob::kCommandFindDataSet, 3, 0x1E0);
+                    c = issue(TapeIob::kCommandFindDataSet, 3, 0x1E0);
                     report("native command 16 finds HDR1 and positions at the data file",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 1 &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 1 &&
                                back->readPosition().blockNumber == 0 &&
-                               st.readHalf(iob + NuTaIob::kOffReturnedLength) == 320 &&
+                               st.readHalf(iob + TapeIob::kOffReturnedLength) == 320 &&
                                st.readByte(buffer) == 0xC8 && st.readByte(buffer + 3) == 0xF1,
                            sc);
-                    c = issue(NuTaIob::kCommandReadData, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadData, 0, 0x100);
                     report("...the next guest read returns the selected dataset's first block",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && st.readByte(buffer) == 'D' &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && st.readByte(buffer) == 'D' &&
                                st.readByte(buffer + 3) == 'A',
                            sc);
 
                     int spaced = 0;
                     back->spaceRecords(-1, spaced);
-                    c = issue(NuTaIob::kCommandReadDataAlt, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadDataAlt, 0, 0x100);
                     report("native command 22 returns the actual transferred byte count",
-                           (c & 0x0F) == NuTaIob::kCompletionOk &&
-                               st.readHalf(iob + NuTaIob::kOffReturnedLength) == data.size(),
+                           (c & 0x0F) == TapeIob::kCompletionOk &&
+                               st.readHalf(iob + TapeIob::kOffReturnedLength) == data.size(),
                            sc);
 
-                    c = issue(NuTaIob::kCommandReadDataAlt, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadDataAlt, 0, 0x100);
                     report("native command 22 validates and consumes the trailer-label file",
-                           (c & 0x0F) == NuTaIob::kCompletionEndOfDataSet &&
-                               st.readHalf(iob + NuTaIob::kOffReturnedLength) == 0 &&
+                           (c & 0x0F) == TapeIob::kCompletionEndOfDataSet &&
+                               st.readHalf(iob + TapeIob::kOffReturnedLength) == 0 &&
                                back->readPosition().fileNumber == 3 && back->readPosition().blockNumber == 0 &&
                                back->readPosition().atTapeMark,
                            sc);
 
-                    c = issue(NuTaIob::kCommandReadData, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadData, 0, 0x100);
                     report("SVC 46 read on the tape mark posts non-success",
-                           (c & Ecm::kComplete) != 0 && (c & 0x0F) != NuTaIob::kCompletionOk, sc);
+                           (c & Ecm::kComplete) != 0 && (c & 0x0F) != TapeIob::kCompletionOk, sc);
 
                     const uint8_t missingId[] = {0xD4, 0xC9, 0xE2, 0xE2, 0xC9, 0xD5, 0xC7}; // MISSING
                     for (int i = 0; i < 17; i++)
                         st.writeByte(buffer + i, i < static_cast<int>(std::size(missingId)) ? missingId[i] : 0x40);
-                    c = issue(NuTaIob::kCommandFindDataSet, 3, 0x1E0);
+                    c = issue(TapeIob::kCommandFindDataSet, 3, 0x1E0);
                     report("native command 16 reports the #CATP dataset-not-found status",
-                           (c & 0x0F) == NuTaIob::kCompletionEndOfFile &&
-                               st.readHalf(iob + NuTaIob::kOffMicSource) == 0x7462 &&
-                               st.readHalf(iob + NuTaIob::kOffMic) == 0x1B36,
+                           (c & 0x0F) == TapeIob::kCompletionEndOfFile &&
+                               st.readHalf(iob + TapeIob::kOffMicSource) == 0x7462 &&
+                               st.readHalf(iob + TapeIob::kOffMic) == 0x1B36,
                            sc);
 
                     back->rewind();
@@ -731,15 +731,15 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     const std::string payloadText = "STAGE2-SVC46-TAPE";
                     std::vector<uint8_t> payload(payloadText.begin(), payloadText.end());
                     for (std::size_t i = 0; i < payload.size(); i++) st.writeByte(buffer + static_cast<int>(i), payload[i]);
-                    c = issue(NuTaIob::kCommandWriteData, 0, static_cast<int>(payload.size()));
-                    report("SVC 46 write posts complete", (c & Ecm::kComplete) != 0 && (c & 0x0F) == NuTaIob::kCompletionOk, sc);
+                    c = issue(TapeIob::kCommandWriteData, 0, static_cast<int>(payload.size()));
+                    report("SVC 46 write posts complete", (c & Ecm::kComplete) != 0 && (c & 0x0F) == TapeIob::kCompletionOk, sc);
                     back->writeTapeMark();
 
                     back->rewind();
                     back->spaceFiles(1, spaced);
                     for (std::size_t i = 0; i < payload.size(); i++) st.writeByte(buffer + static_cast<int>(i), 0);
-                    c = issue(NuTaIob::kCommandReadData, 0, 0x100);
-                    bool same = (c & Ecm::kComplete) != 0 && (c & 0x0F) == NuTaIob::kCompletionOk;
+                    c = issue(TapeIob::kCommandReadData, 0, 0x100);
+                    bool same = (c & Ecm::kComplete) != 0 && (c & 0x0F) == TapeIob::kCompletionOk;
                     for (std::size_t i = 0; i < payload.size() && same; i++)
                         if (st.readByte(buffer + static_cast<int>(i)) != payload[i]) same = false;
                     report("SVC 46 read back returns the written record verbatim", same, sc);
@@ -748,19 +748,19 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     back->spaceFiles(1, spaced);
                     for (std::size_t i = 0; i < payload.size(); i++) st.writeByte(buffer + static_cast<int>(i), 0xA5);
                     storage::TapePosition beforeLong = back->readPosition();
-                    c = issue(NuTaIob::kCommandReadData, 0, static_cast<int>(payload.size() - 1));
+                    c = issue(TapeIob::kCommandReadData, 0, static_cast<int>(payload.size() - 1));
                     storage::TapePosition afterLong = back->readPosition();
                     report("an overlength block is rejected without changing guest data",
-                           (c & 0x0F) == NuTaIob::kCompletionError && st.readByte(buffer) == 0xA5, sc);
+                           (c & 0x0F) == TapeIob::kCompletionError && st.readByte(buffer) == 0xA5, sc);
                     report("...and remains positioned for a retry", beforeLong.toString() == afterLong.toString(), sc);
 
                     c = issue(0x32, 0, 0x100);
-                    report("SVC 46 with an invalid command is refused", (c & 0x0F) == NuTaIob::kCompletionError, sc);
+                    report("SVC 46 with an invalid command is refused", (c & 0x0F) == TapeIob::kCompletionError, sc);
 
                     for (std::size_t i = 0; i < vol1.size(); i++) st.writeByte(buffer + static_cast<int>(i), vol1[i]);
-                    c = issue(NuTaIob::kCommandInitializeStandard, 0, 80);
+                    c = issue(TapeIob::kCommandInitializeStandard, 0, 80);
                     report("native command 12 writes VOL1, two marks, and rewinds",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().beginningOfTape,
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().beginningOfTape,
                            sc);
                     std::vector<uint8_t> initializedLabel;
                     TapeResult initializedRead = back->readBlock(initializedLabel);
@@ -782,9 +782,9 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     }
                     for (std::size_t i = 0; i < guestLabels.size(); i++)
                         st.writeByte(buffer + static_cast<int>(i), guestLabels[i]);
-                    c = issue(NuTaIob::kCommandWriteHeaderLabels, 3, static_cast<int>(guestLabels.size()));
+                    c = issue(TapeIob::kCommandWriteHeaderLabels, 3, static_cast<int>(guestLabels.size()));
                     report("native command 14 replaces the terminal mark with four header labels and a mark",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 2 &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 2 &&
                                back->readPosition().blockNumber == 0,
                            sc);
                     back->rewind();
@@ -802,9 +802,9 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     const std::vector<uint8_t> memberData = {'M', 'E', 'M', 'B', 'E', 'R'};
                     requireTape(back->writeBlock(memberData.data(), 0, static_cast<int>(memberData.size())), TapeResult::Ok,
                                 "write synthetic member data");
-                    c = issue(NuTaIob::kCommandFinishDataSet, 0, 768);
+                    c = issue(TapeIob::kCommandFinishDataSet, 0, 768);
                     report("native command 19 ignores the retained short-block length",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 4, sc);
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 4, sc);
                     back->rewind();
                     back->spaceFiles(2, spaced);
                     std::vector<uint8_t> actualMember;
@@ -820,9 +820,9 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     }
                     report("...the data and four trailer labels retain their tape-file boundaries",
                            trailerRoundTrip && back->readBlock(initializedLabel) == TapeResult::TapeMark, sc);
-                    c = issue(NuTaIob::kCommandFinalizeVolume, 0, 768);
+                    c = issue(TapeIob::kCommandFinalizeVolume, 0, 768);
                     report("native command 1B ignores the retained short-block length",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 5 &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 5 &&
                                back->readPosition().endOfData,
                            sc);
                     back->rewind();
@@ -863,39 +863,39 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     requireTape(back->writeTapeMark(), TapeResult::Ok, "terminate reload tape");
                     back->rewind();
 
-                    c = issue(NuTaIob::kCommandReadDataAlt, 0, 0x100);
-                    c = issue(NuTaIob::kCommandReadDataAlt, 0, 0x100);
-                    c = issue(NuTaIob::kCommandFinishDataSet, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadDataAlt, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadDataAlt, 0, 0x100);
+                    c = issue(TapeIob::kCommandFinishDataSet, 0, 0x100);
                     report("read-side command 19 opens a two-label IPL dataset",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 1 &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 1 &&
                                back->readPosition().blockNumber == 0, sc);
-                    c = issue(NuTaIob::kCommandReadVolumeLabels, 0, 0x370);
+                    c = issue(TapeIob::kCommandReadVolumeLabels, 0, 0x370);
                     const int reloadAt = buffer - static_cast<int>(reload1.size() + reload2.size());
-                    bool loadedReload = (c & 0x0F) == NuTaIob::kCompletionOk;
+                    bool loadedReload = (c & 0x0F) == TapeIob::kCompletionOk;
                     for (std::size_t i = 0; i < reload1.size() && loadedReload; ++i)
                         loadedReload = st.readByte(reloadAt + static_cast<int>(i)) == reload1[i];
                     for (std::size_t i = 0; i < reload2.size() && loadedReload; ++i)
                         loadedReload = st.readByte(reloadAt + static_cast<int>(reload1.size() + i)) == reload2[i];
                     report("command 13/00 loads all IPL blocks below its work area", loadedReload, sc);
-                    c = issue(NuTaIob::kCommandReadVolumeLabels, 0, 0x370);
+                    c = issue(TapeIob::kCommandReadVolumeLabels, 0, 0x370);
                     report("command 13/00 accepts EOF1's final block count and closes reload",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && back->readPosition().fileNumber == 3 &&
+                           (c & 0x0F) == TapeIob::kCompletionOk && back->readPosition().fileNumber == 3 &&
                                back->readPosition().blockNumber == 0 && back->readPosition().atTapeMark,
                            sc);
 
                     // Reload solely to exercise the native unload command;
                     // the positioning checks above deliberately moved it.
                     back->load();
-                    c = issue(NuTaIob::kCommandUnload, 0, 768);
+                    c = issue(TapeIob::kCommandUnload, 0, 768);
                     report("native command 27 ignores the retained short-block length",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && !back->loaded(), sc);
+                           (c & 0x0F) == TapeIob::kCompletionOk && !back->loaded(), sc);
                     back->load();
-                    c = issue(NuTaIob::kCommandUnload, 0, 4096);
+                    c = issue(TapeIob::kCommandUnload, 0, 4096);
                     report("native command 27 accepts BLDLIBR's 4096-byte work area",
-                           (c & 0x0F) == NuTaIob::kCompletionOk && !back->loaded(), sc);
+                           (c & 0x0F) == TapeIob::kCompletionOk && !back->loaded(), sc);
 
                     drive.unload();
-                    c = issue(NuTaIob::kCommandReadData, 0, 0x100);
+                    c = issue(TapeIob::kCommandReadData, 0, 0x100);
                     report("SVC 46 read on an empty drive answers not-ready",
                            (c & Ecm::kComplete) != 0 &&
                                st.readByte(iob + devices::DeviceSet::kOffDeviceStatus) == devices::DeviceSet::kNotInThisConfiguration,

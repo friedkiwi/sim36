@@ -1162,15 +1162,15 @@ void As36ControlStorageProcessor::buildTranslationRegisters(int tb)
     // The ownership check.  A mismatch has no decoded behaviour past it, so
     // this refuses to build instead.
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
-    NuPtt* ptt = ptt_.owned(handle, rb);
-    if (ptt == nullptr) {
-        trace_.csp("nucratr: request block {:04X} does not own ATR file {:04X} (NuPtt[0x128] mismatch at c189717c). SLIC "
+    AtrFile* file = atrFiles_.owned(handle, rb);
+    if (file == nullptr) {
+        trace_.csp("nucratr: request block {:04X} does not own ATR file {:04X} (AtrFile[0x128] mismatch at c189717c). SLIC "
                    "would fill through a null pointer here; nothing is decoded past that, so no registers are built",
                    rb, handle);
         selectTranslationFile(rb, "nucratr");
         return;
     }
-    uint16_t* atr = ptt->atr;
+    uint16_t* atr = file->atr;
 
     for (int i = 0; i < kAtrCount; i++) atr[i] = machine::MachineState::kAtrProtect;
 
@@ -1667,7 +1667,7 @@ bool As36ControlStorageProcessor::ensureModuleStoragePages(int block, int pages,
     const uint16_t oldFrame = static_cast<uint16_t>(oldAt >> machine::MachineState::kPageShift);
     const uint16_t newFrame = static_cast<uint16_t>(newAt >> machine::MachineState::kPageShift);
     const int oldPages = oldBytes >> machine::MachineState::kPageShift;
-    ptt_.rebaseFrames(oldFrame, newFrame, oldPages);
+    atrFiles_.rebaseFrames(oldFrame, newFrame, oldPages);
     const int liveBase = machine::MachineState::kAtrTaskGroup0;
     for (int i = 0; i < kAtrCount; i++) {
         uint16_t& a = m_.atr[liveBase + i];

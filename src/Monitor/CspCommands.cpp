@@ -1,7 +1,7 @@
 // Monitor commands over the control storage processor's task, module and
 // allocation state: whereis, tasklist, mapstate, sqsstate, modules,
 // modstorage, residency, smf, allocchain, breakm, xferid, xferterm,
-// nuptermscan, actions, timers and `show ptt`.  All of them read guest
+// termscan, actions, timers and `show atrfiles`.  All of them read guest
 // storage and the processor's own bookkeeping; none writes guest state.
 #include "Monitor/MonitorCli.h"
 
@@ -806,7 +806,7 @@ void MonitorCli::transferTerminationContinuation(const std::vector<std::string>&
 void MonitorCli::terminationDependencyScan(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
-        fmt::print("nuptermscan\n");
+        fmt::print("termscan\n");
         return;
     }
     auto& csp = m_.nativeControlStorage();
@@ -817,7 +817,7 @@ void MonitorCli::terminationDependencyScan(const std::vector<std::string>& a)
     int dying = csp.currentTaskBlock();
     int immediate = 0;
     int selected = csp.scanTerminationDependentsExperiment(immediate);
-    fmt::print("EXPERIMENT nuptermscan: dying task {:04X}; selected {}, immediate {}, deferred {}\n", dying, selected, immediate,
+    fmt::print("EXPERIMENT termscan: dying task {:04X}; selected {}, immediate {}, deferred {}\n", dying, selected, immediate,
                selected - immediate);
 }
 
@@ -861,16 +861,16 @@ void MonitorCli::timers(const std::vector<std::string>& a)
 
 // The per-request-block ATR files: `show atr` prints the live registers;
 // this prints who OWNS what.
-void MonitorCli::showPtt()
+void MonitorCli::showAtrFiles()
 {
     auto& csp = m_.nativeControlStorage();
     auto& pool = csp.translationFiles();
     fmt::print("ATR files: {} constructed, {} free\n", pool.constructed(), pool.freeCount());
     for (const auto& f : pool.files()) {
-        for (int first = 0; first < processors::controlstorage::NuPtt::kAtrCount; first += 8) {
+        for (int first = 0; first < processors::controlstorage::AtrFile::kAtrCount; first += 8) {
             std::string line = first == 0 ? fmt::format("  file {:04X}  owner {:04X} ", f->handle(), f->owner)
                                           : fmt::format("                    +{:02X} ", first);
-            for (int i = first; i < std::min(first + 8, processors::controlstorage::NuPtt::kAtrCount); i++)
+            for (int i = first; i < std::min(first + 8, processors::controlstorage::AtrFile::kAtrCount); i++)
                 line += fmt::format(" {:04X}", f->atr[i]);
             fmt::print("{}\n", line);
         }

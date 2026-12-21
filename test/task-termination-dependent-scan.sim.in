@@ -14,7 +14,7 @@ poke 090020 40
 # ACE chain: one element targeting the current/dying IPL task 000F00.
 poke 090100 C1 C3
 poke 090113 00 0F 00
-nuptermscan
+termscan
 dump 090000 40
 show csp
 quit

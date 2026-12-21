@@ -35,7 +35,7 @@ public:
         std::vector<int> taskWorkAreaFree;
         std::vector<int> workSpaces;
         std::vector<int> heap;
-        std::vector<int> ptt;
+        std::vector<int> atrFiles;
         int moduleStorageNext = 0;
         int currentTransientProgramBlock = 0;
         // Per displaced block: pb, sector, sectors, byte count, bytes.

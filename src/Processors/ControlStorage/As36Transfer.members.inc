@@ -66,7 +66,7 @@ public:
     // A native caller of the transfer routine that stays suspended while
     // guest code runs: the machine keeps this call stack outside guest
     // storage, so a per-task stack is the equivalent identity.
-    enum class NativeTransferContinuation { NuptermSlot4, NuabSlot1D };
+    enum class NativeTransferContinuation { TaskTermination, AbnormalEnd };
 
 private:
     std::map<int, std::vector<NativeTransferContinuation>> nativeTransferContinuations_;

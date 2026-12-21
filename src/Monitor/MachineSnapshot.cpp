@@ -843,7 +843,7 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(s.taskWorkAreaFree);
     w.ints(s.workSpaces);
     w.ints(s.heap);
-    w.ints(s.ptt);
+    w.ints(s.atrFiles);
     w.i32(s.moduleStorageNext);
     w.ints(s.moduleStoragePairs);
     w.ints(s.workSpaceStoragePairs);
@@ -993,7 +993,7 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
     c.taskWorkAreaFree = r.ints("task work area");
     c.workSpaces = r.ints("work spaces");
     c.heap = r.ints("system queue heap");
-    c.ptt = r.ints("PTT pool");
+    c.atrFiles = r.ints("ATR file pool");
     c.moduleStorageNext = r.i32();
     c.moduleStoragePairs = r.ints("module storage map");
     c.workSpaceStoragePairs = r.ints("workspace storage map");

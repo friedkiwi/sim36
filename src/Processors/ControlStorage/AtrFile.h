@@ -25,7 +25,7 @@
 
 namespace sim36::processors::controlstorage {
 
-class NuPtt {
+class AtrFile {
 public:
     // 32 program-level ATRs.
     static constexpr int kAtrCount = 32;
@@ -40,7 +40,7 @@ public:
 
     static_assert(kOffAtrArray + kAtrCount * 8 == kOffOwner, "the owner word follows the 32 slots");
 
-    explicit NuPtt(int handle) : handle_(handle) {}
+    explicit AtrFile(int handle) : handle_(handle) {}
 
     // The value of rb+56..58: this object's byte offset from the pool base.
     int handle() const { return handle_; }
@@ -60,14 +60,14 @@ private:
 // block in existence has its own file; there is no shared one and no
 // unowned block.  Freeing is the exact inverse: clear the owner, push onto
 // the free list, then free the request block itself.
-class NuPttPool {
+class AtrFilePool {
 public:
     // How many objects have ever been constructed; the rest is free-list reuse.
     int constructed() const { return static_cast<int>(all_.size()); }
     int freeCount() const { return static_cast<int>(free_.size()); }
     // Every object the pool has ever constructed, in handle order, for the
     // monitor.  Nothing in the machine reads it.
-    const std::vector<std::unique_ptr<NuPtt>>& files() const { return all_; }
+    const std::vector<std::unique_ptr<AtrFile>>& files() const { return all_; }
 
     // A power-on IPL constructs a fresh control processor, so the pool comes
     // up empty and no file outlives the machine.
@@ -79,7 +79,7 @@ public:
 
     // Give this request block its own ATR file and return it; its handle goes
     // to rb+56..58.
-    NuPtt* allocate(int rb);
+    AtrFile* allocate(int rb);
     // Clear the ownership word and push the object onto the free list.  Called
     // with the handle out of rb+56..58, so a block whose handle names someone
     // else's file cannot free it.
@@ -90,12 +90,12 @@ public:
     void rebaseFrames(uint16_t oldFrame, uint16_t newFrame, int pages);
     // The ownership check itself: resolve the handle against the pool and hand
     // back the object only when its owner is the request block asked about.
-    NuPtt* owned(int handle, int rb);
+    AtrFile* owned(int handle, int rb);
 
 private:
-    std::vector<std::unique_ptr<NuPtt>> all_;
-    std::map<int, NuPtt*> byHandle_;
-    std::vector<NuPtt*> free_;   // back() is the head
+    std::vector<std::unique_ptr<AtrFile>> all_;
+    std::map<int, AtrFile*> byHandle_;
+    std::vector<AtrFile*> free_;   // back() is the head
 };
 
 }  // namespace sim36::processors::controlstorage
