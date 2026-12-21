@@ -205,7 +205,7 @@ void MonitorCli::taskDetail(int tb, int current)
     fmt::print("  +48 dependency  {:02X}; +52/+60 depth/pass {:02X}/{:02X}; +62 MIC {:04X}\n",
                st.readByte(tb + TaskBlock::kOffTerminationDependencyFlags), st.readByte(tb + TaskBlock::kOffTerminationDepth),
                st.readByte(tb + TaskBlock::kOffTerminationPass), st.readHalf(tb + TaskBlock::kOffMic));
-    fmt::print("  +130/+150 nupterm wait halfwords {:04X}/{:04X}\n", st.readHalf(tb + TaskBlock::kOffTerminationWait130),
+    fmt::print("  +130/+150 task termination wait halfwords {:04X}/{:04X}\n", st.readHalf(tb + TaskBlock::kOffTerminationWait130),
                st.readHalf(tb + TaskBlock::kOffTerminationWait150));
     fmt::print("  +65 request blk {:06X}\n", st.readAddr24(tb + TaskBlock::kOffRequestBlock));
     int jcb = st.readAddr24(tb + TaskBlock::kOffJobControlBlock);
@@ -549,7 +549,7 @@ void MonitorCli::printSystemMeasurementStatus(int selector)
     uint8_t action = st.readByte(0x08B4);
     fmt::print("system measurement state (read-only)\n");
     fmt::print("  guest 08B4={:02X}; 08B4.80={} (SSP-owned smfSize/smfStop input)\n", action, (action & 0x80) != 0 ? "set" : "clear");
-    fmt::print("  emulator NuEmul+03D5.80 analogue={} (native nuptask allocation gate)\n",
+    fmt::print("  emulator measurement bit={} (native task-creation allocation gate)\n",
                csp.systemMeasurementEnabled() ? "set" : "clear");
     fmt::print("  tb     id    tb+49   base    eye  length result\n");
 
@@ -799,7 +799,7 @@ void MonitorCli::transferTerminationContinuation(const std::vector<std::string>&
         return;
     }
     bool ok = csp.enterTerminationContinuationExperiment();
-    fmt::print("EXPERIMENT xferterm: nupterm internal slot 4 -> {}; no CTE request object was synthesized\n",
+    fmt::print("EXPERIMENT xferterm: task termination continuation -> {}; no CTE request object was synthesized\n",
                ok ? "transferred" : "rejected");
 }
 

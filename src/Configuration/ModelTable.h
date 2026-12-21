@@ -32,8 +32,9 @@ struct MachineModel {
     // types apart.
     uint8_t systemIdentity;
 
-    // Guest 0x08E0 bit 0x80: set by csipl when NuMach::is36Pers() is false,
-    // i.e. on an Advanced/36 (an M36 hosted by an AS/400).
+    // Guest 0x08E0 bit 0x80: set by csipl when the A/36 machine object does
+    // not have the System/36 personality, i.e. on an Advanced/36 (an M36
+    // hosted by an AS/400).
     bool hostedM36;
 
     // The host processor description at 0x08E2..0x08E7 and 0x0A88..0x0A8A.

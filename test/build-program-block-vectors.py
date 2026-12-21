@@ -42,7 +42,7 @@ put(0x0C3F, 0)                 # +63 request block units floor -> map table at r
 # --- a task work space, for SVC 2F action 4 ---------------------------------
 # Type hex 81 is SA21-9436 3-125's own "task work space type", and 0x81 >= 128 is
 # what puts it on the OWNING TASK's chain at tb+43 rather than on queue header 42
-# (nucwsbsq c18bc154).  Load page 0, so the displacement action 4 computes is
+# (the storage-block queue placement).  Load page 0, so the displacement action 4 computes is
 # zero and the manual's answer is reproduced exactly.
 put16(0x0D00, EYE_SB)
 put(0x0D04, 0x81)              # +4 type

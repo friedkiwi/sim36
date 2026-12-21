@@ -36,7 +36,7 @@ struct CspEntry {
 //   7.5 tests 08BD against 89 (and 8A) to recognise an Advanced/36; #MSTWA
 //                          issues its pre-A/36 control-storage call
 //                          (transient 18) only when 08BD is not 89.
-//   A/36 SLIC NuMach::powerOn (c188d118..c188d13c) copies the 65-byte system
+//   The A/36 machine object's power-on copies the 65-byte system
 //                          entry from a constant template, so every
 //                          Advanced/36, whatever its host, presents 89; a DUMP
 //                          MAIN of a running machine reads 08BD = 89.

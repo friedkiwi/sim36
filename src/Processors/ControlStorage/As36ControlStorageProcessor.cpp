@@ -62,25 +62,25 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
       msp_(std::make_unique<MainStorageProcessor>(m, *this, trace))
 {
     // The communications lines' services: system queue space for their read
-    // blocks (nuasgncs), nupostic for inbound traffic, the completion of a
-    // request a line retained, and the native SSP call a line open makes
-    // (NuCarw runs #CARW).
-    // NuEmul::nusvpta: a translated device buffer is resolved through the
+    // blocks, the comm read-completion post for inbound traffic, the
+    // completion of a request a line retained, and the native SSP call a line
+    // open makes (the #CARW request runs #CARW).
+    // Device buffer translation: a translated device buffer is resolved through the
     // request block that issued the call, while that call is in progress.
     m_.deviceBufferResolver = [this](int field, int length, bool forWrite, std::vector<std::pair<int, int>>& extents) {
         if (deviceBufferRequestBlock_ == 0) return m_.guest24Extents(field, length, forWrite, extents);
         std::string why;
         if (resolveDeviceBuffer(deviceBufferRequestBlock_, field, length, extents, why)) return true;
         deviceBufferRefusal_ = why;
-        trace_.csp("nusvpta: buffer {:06X}+{} from request block {:06X}: {}", field, length, deviceBufferRequestBlock_, why);
+        trace_.csp("device buffer translation: buffer {:06X}+{} from request block {:06X}: {}", field, length, deviceBufferRequestBlock_, why);
         return false;
     };
     devices::CommLineHost host;
     host.assignSystemStorage = [this](int bytes) { return heap_.allocate(bytes, "communications read block"); };
     // The line model frees with the length it asked for, but the assign
-    // carved out GuestHeap::roundedSize of it (a 19-byte NuCarw block takes
-    // 32 bytes, a 620-byte read block 768).  The free has to give back that
-    // whole carve, as operator delete does for NuCarw (c16c7934); freeing the
+    // carved out GuestHeap::roundedSize of it (a 19-byte #CARW request block
+    // takes 32 bytes, a 620-byte read block 768).  The free has to give back
+    // that whole carve, as the A/36 host does for a #CARW request; freeing the
     // raw length left an odd-sized element on a free list and a stranded tail,
     // which later handed overlapping storage to two owners.
     host.freeSystemStorage = [this](int at, int bytes) {
@@ -316,7 +316,7 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
     if (cfg_.iplRequestsReload()) {
         m_.writeByte(0x8B2, static_cast<uint8_t>(m_.readByte(0x8B2) | kB2ParameterBit));
         trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 SET -> a reload is requested -> 08B2 |= {:02X} "
-                   "(csipl c1832b14)",
+                   "(csipl)",
                    cfg_.iplSourceName, kB2ParameterBit);
     } else {
         trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 CLEAR -> no reload requested, csipl skips the "
@@ -417,7 +417,7 @@ std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::ensureMi
         disk_.readSector(first + i, bytes.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes);
     if (!MicrocodeDirectory::blank(bytes)) {
         trace_.csp("microcode: identity {:02X}; sectors {}..{} hold data that is not a load-module directory, so "
-                   "none is written and nulc keeps the constant answers",
+                   "none is written and the loader keeps the constant answers",
                    identity, MicrocodeDirectory::kFirstSector,
                    MicrocodeDirectory::kFirstSector + MicrocodeDirectory::kSectors - 1);
         return std::nullopt;
@@ -713,7 +713,7 @@ void As36ControlStorageProcessor::postInitialTask()
 // ---- the supervisor call path ---------------------------------------------------
 
 // A System/36 system unit dispatches by its microcode's SVC table, an
-// Advanced/36 by NuEmul's (SvcTable.h has both).
+// Advanced/36 by the emulator layer's (SvcTable.h has both).
 DispatchClass As36ControlStorageProcessor::classify(uint8_t rByte) const
 {
     return microcodeIdentity() ? SvcTable::classifyOnSystemUnit(rByte) : SvcTable::classify(rByte);
@@ -750,7 +750,7 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     lastRefusal_.clear();
 
     if (!isImplemented(req.r)) {
-        refuse("SVC {:02X} is not an implemented R-byte (SvcTable): nuerr code 6", req.r);
+        refuse("SVC {:02X} is not an implemented R-byte (SvcTable): machine check, error code 6", req.r);
         return false;
     }
 
@@ -837,14 +837,14 @@ void As36ControlStorageProcessor::stampRequest(int rb, const SvcRequest& req)
     m_.writeByte(rb + RequestBlock::kOffInline3, req.inline3);
 }
 
-// NuEmul::nudspchA c180def0..c180df30 distinguishes a genuine invalid-opcode
+// The A/36 dispatcher distinguishes a genuine invalid-opcode
 // check from an interpreter burst exit with request-block byte +0x30 bit 0.
 // BASIC deliberately executes unassigned 00 encodings as burst boundaries;
 // treating every such escape as a check stops in BLGTE's generated code.
 bool As36ControlStorageProcessor::consumeInvalidOpcodeCheck(uint16_t resumeIar)
 {
     if (currentRequestBlock_ == 0) return true;
-    // emmsp's common escape at c1841974 stores the opcode-advanced IAR and
+    // The interpreter's common escape stores the opcode-advanced IAR and
     // the complete register image before returning.  Publishing only the
     // live IAR lets the next native dispatch restore a stale continuation.
     m_.msp.iar = resumeIar;
@@ -857,8 +857,8 @@ bool As36ControlStorageProcessor::consumeInvalidOpcodeCheck(uint16_t resumeIar)
 }
 
 // F5 leaves the MSP interpreter through the same state-save path as F4/FC.
-// Advanced/36 SLIC's NuEmul::nuecs accepts Q=01 for NuFortran and Q=02,R=00
-// for NuBasic.  Keep that boundary explicit: an XFER is a synchronous CSP
+// The Advanced/36's extended-control-store call accepts Q=01 for the
+// FORTRAN runtime and Q=02,R=00 for the BASIC runtime.  Keep that boundary explicit: an XFER is a synchronous CSP
 // call, never a permanent machine halt or a scheduler event.  The native
 // language assists are deliberately not faked here; resuming without running
 // one leaves its private stack and instruction pointer stale and corrupts the
@@ -959,7 +959,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
         case 0x4C: {   // Action Control Element Build and Queue
             int ace = aces_.buildAndQueue(req.requestBlock, req.taskBlock, req.q, req.inline1);
             if (ace == 0)
-                return refuse("SVC 4C: nubldace could not build and queue an action control element (queue header {})",
+                return refuse("SVC 4C: the element builder could not build and queue an action control element (queue header {})",
                               req.inline1);
             return true;
         }
@@ -1095,22 +1095,22 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
             return refuse("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the modelled direct "
                           "area {}..{}; the microcode does not bound it, but the control storage there is not modelled",
                           word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
-        trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside nuscb's own range {}..{}; it "
-                   "raises nuerr code 79",
+        trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the SVC's own range {}..{}; it "
+                   "raises a machine check, error code 79",
                    word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         return false;
     }
 
     // Word 41 is the load-module directory's sector, which a write may not
-    // change (nuerr 79).  On a System/36 system unit it is the control
+    // change (machine check, error code 79).  On a System/36 system unit it is the control
     // storage microcode's word 0029, 0x0041 (MicrocodeDirectory.h); every
     // SSP before 7.5 reads it after the microcode link.  The Advanced/36's
-    // SLIC answers its own constant (c1894a38: word - 40 == 1 -> ADDI
-    // r6,0,48), and SSP 7.5 never reads it.
+    // internal code answers its own constant (48 for word 41), and SSP 7.5
+    // never reads it.
     if (word == MicrocodeDirectory::kDirectoryWord) {
         if ((req.inline1 & kWrite) != 0) {
-            trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, which nuscb does not let a "
-                       "caller change; it raises nuerr code 79",
+            trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, which the SVC does not let a "
+                       "caller change; it raises a machine check, error code 79",
                        word);
             return false;
         }
@@ -1121,7 +1121,7 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
         trace_.csp("SVC 0F: direct area word {} (area 0, displacement {:02X}) = {:06X} -> {}, {} byte(s) - the "
                    "load-module directory's sector ({})",
                    word, word & 0xFF, sector, xr1 ? "XR1" : "XR2", three ? 3 : 2,
-                   microcode ? "the control storage microcode's word 0029" : "nuscb's constant");
+                   microcode ? "the control storage microcode's word 0029" : "the A/36 host's constant");
         return true;
     }
 
@@ -1144,7 +1144,7 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
                word >> 8, word & 0xFF, read, xr1 ? "XR1" : "XR2", three ? 3 : 2, DirectArea::describe(word),
                directArea_.wasWritten(word)
                    ? ""
-                   : "; NOTHING HAS WRITTEN IT - its initial contents are a property of the NuEmul object and are not "
+                   : "; NOTHING HAS WRITTEN IT - its initial contents are a property of the emulator layer and are not "
                      "established");
     return true;
 }
@@ -1328,8 +1328,8 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
     constexpr int kMaxLength = 0xFFF0;
     int lengthCeiling = (req.q & kWaitForSpace) != 0 ? kMaxWaitLength : kMaxLength;
     if (length == 0 || length > lengthCeiling) {
-        trace_.csp("SVC 06: length {} is invalid for a {} request (allowed 1..{:04X}) - nuasgnms calls nuersvc (c18e29fc "
-                   "/ c18e2a4c / c18e2a70), the task-terminating error path",
+        trace_.csp("SVC 06: length {} is invalid for a {} request (allowed 1..{:04X}) - the storage assign takes the SVC "
+                   "error return, the task-terminating error path",
                    length, (req.q & kWaitForSpace) != 0 ? "wait" : "no-wait", lengthCeiling);
         return supervisorCallError(req, kAssignStorageLengthError, "SVC 06");
     }
@@ -1354,7 +1354,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
         queueOperation(anchorTb + TaskBlock::kOffMeasurementBlock, queueElement, 0, 0);
         m_.writeHalf(chained + total - 2, static_cast<uint16_t>(total));
         trace_.csp("SVC 06: assign {}+5 -> {} bytes at guest {:04X}, chained on tb {:04X}+49..51 as queue element {:04X} "
-                   "(nuasgnms c18e2b78..c18e2bb4); the trailing halfword = total size is INFERRED, not decoded",
+                   "(the chained assign); the trailing halfword = total size is INFERRED, not decoded",
                    length, total, chained, anchorTb, queueElement);
         RequestBlock::writeXr1(m_, req.requestBlock, chained);
         return true;
@@ -1391,7 +1391,7 @@ bool As36ControlStorageProcessor::freeAssigned(SvcRequest& req)
         queueOperation(anchorTb + TaskBlock::kOffMeasurementBlock, queueElement, 0, ControlBlock::kQueueDequeue);
         heap_.free(at, total);
         trace_.csp("SVC 07: free {}+5 -> {} bytes at {:06X}, dequeued from tb {:04X}+49..51 as queue element {:06X} "
-                   "(nufreems c18e2e58, the undo of nuasgnms' chain)",
+                   "(the chained free, the undo of the chained assign)",
                    length, total, at, anchorTb, queueElement);
         return true;
     }
@@ -1404,11 +1404,11 @@ bool As36ControlStorageProcessor::freeAssigned(SvcRequest& req)
 
 // ---- the device path ------------------------------------------------------------
 
-// The common tail of every delayed call (nusvc c18e480c..c18e4834): after
-// the device arm has run, Q bit 7 ("wait on this event", SA21-9436 3-132)
-// calls nuwait for the issuing task with the request's own Q byte and XR1.
+// The common tail of every delayed call in the SVC handler: after the
+// device arm has run, Q bit 7 ("wait on this event", SA21-9436 3-132) enters
+// the event wait for the issuing task with the request's own Q byte and XR1.
 // So a request that has already completed has its element taken straight
-// back off tb+45..47 by nuevt's specific match on ace+29..31 = XR1, and one
+// back off tb+45..47 by the event wait's specific match on ace+29..31 = XR1, and one
 // still in flight suspends the task until the post readies it.  Without Q
 // bit 7 the burst ends and the element waits for the task's own SVC 02.
 bool As36ControlStorageProcessor::deviceSvcThenWait(SvcRequest& req, int ace)
@@ -1417,7 +1417,8 @@ bool As36ControlStorageProcessor::deviceSvcThenWait(SvcRequest& req, int ace)
 
     if (bool ok = deviceSvc(req, ace); !ok || (req.q & kWaitOnThisEvent) == 0) return ok;
     std::string call = fmt::format("SVC {:02X} Q bit 7", req.r);
-    trace_.csp("{}: wait on this event - nusvc calls nuwait with the request's Q byte {:02X} and XR1 {:06X} (c18e4834)",
+    trace_.csp("{}: wait on this event - the SVC handler enters the event wait with the request's Q byte {:02X} and XR1 "
+               "{:06X}",
                call, req.q, RequestBlock::readXr1Field(m_, req.requestBlock));
     return eventWait(req, call);
 }
@@ -1436,7 +1437,7 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
     deviceBufferRequestBlock_ = outerBufferRequestBlock;
     const bool releaseOnly = submittedBlock != 0 && devices_.takeReleaseWithoutCompletion(submittedBlock);
     if (releaseOnly && ace != 0) {
-        // nusvc c18e4338: a read block handed back is not a request; its
+        // The SVC handler: a read block handed back is not a request; its
         // element is freed and nothing is posted.
         trace_.ace("device SVC {:02X}: ace {:04X} freed without a completion (IOB {:06X})", req.r, ace, submittedBlock);
         aces_.release(ace);
@@ -1550,7 +1551,7 @@ void As36ControlStorageProcessor::createTranslationFile(int rb, const std::strin
 {
     AtrFile* p = atrFiles_.allocate(rb);
     m_.writeAddr24(rb + RequestBlock::kOffTranslationHandle, p->handle());
-    trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; nuprbbld c18a62d8, csipl c1831968)", call, rb,
+    trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; request block build, csipl)", call, rb,
                p->handle());
 }
 
@@ -1558,10 +1559,10 @@ void As36ControlStorageProcessor::releaseTranslationFile(int rb, const std::stri
 {
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
     if (atrFiles_.free(handle, rb))
-        trace_.csp("{}: ATR file {:04X} released by request block {:04X} (nuprbf2 c18a5c2c)", call, handle, rb);
+        trace_.csp("{}: ATR file {:04X} released by request block {:04X} (request block free)", call, handle, rb);
     else
         trace_.csp("{}: request block {:04X} has no ATR file of its own to release - rb+56..58 = {:04X} names one owned "
-                   "by another block, or none. Nothing freed (nuprbf2 c18a5c2c)",
+                   "by another block, or none. Nothing freed (request block free)",
                    call, rb, handle);
 }
 
@@ -1578,8 +1579,8 @@ void As36ControlStorageProcessor::selectTranslationFile(int rb, const std::strin
     AtrFile* p = atrFiles_.owned(handle, rb);
     if (p == nullptr) {
         for (int i = 0; i < kAtrCount; i++) m_.atr[b + i] = machine::MachineState::kAtrProtect;
-        trace_.csp("{}: request block {:04X} does not own ATR file {:04X} - AtrFile[0x128] names another block, so SLIC "
-                   "would make the live file NULL (NuEmul[0x1170] = 0). No decoded behaviour follows that; all 32 "
+        trace_.csp("{}: request block {:04X} does not own ATR file {:04X} - AtrFile[0x128] names another block, so the A/36 "
+                   "host would make the live file NULL. No decoded behaviour follows that; all 32 "
                    "registers are left protected so a translated access stops rather than using someone else's mapping",
                    call, rb, handle);
         return;

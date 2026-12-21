@@ -170,8 +170,8 @@ bool As36ControlStorageProcessor::postRetainedWorkStationCompletion(
         bool posted = completeToTask(ace, static_cast<uint8_t>(indicators), call);
         if (!posted)
             trace_.csp("work-station device response: task block {:04X} is not in an event wait; the completed element "
-                       "stays on its complete queue for the task's own release/wait code (nupo0024 nuqstd, nupotkck "
-                       "c18b5d50)",
+                       "stays on its complete queue for the task's own release/wait code (the post's standard "
+                       "enqueue, then the task-check post)",
                        target);
         // A stopped machine crosses back into the dispatcher to deliver the
         // completion; the interrupted program may have left task switching
@@ -277,7 +277,8 @@ bool As36ControlStorageProcessor::beginM36WorkStationTransfer(int tub, bool auto
     if (controllerWorkPending) {
         pendingTransferredWorkStationTub_ = tub;
         pendingTransferAutoSignOn_ = autoSignOn;
-        trace_.csp("{}: NuFsEmXferMach bind for TU {:06X} pended behind work-station controller work (NuEmul+1118 analogue)",
+        trace_.csp("{}: transfer-machine bind for TU {:06X} pended behind work-station controller work (emulator-layer "
+                   "pending-bind analogue)",
                    call, tub);
         pending = true;
         return true;
@@ -296,7 +297,7 @@ void As36ControlStorageProcessor::completeM36WorkStationTransfer(int tub, bool a
     transferredWorkStations_[tub] = autoSignOn;
     pendingTransferredWorkStationTub_ = 0;
     pendingTransferAutoSignOn_ = false;
-    trace_.csp("{}: NuFsEmXferMach/NuWsIoAction(0) bound configured TU {:06X}, W-id {:04X}, OC {:06X}; AUTOSIGNON {}", call,
+    trace_.csp("{}: transfer-machine bind/work-station I/O action 0 bound configured TU {:06X}, W-id {:04X}, OC {:06X}; AUTOSIGNON {}", call,
                tub, m_.readHalf(tub + 0x4E), m_.readAddr24(tub + 0x53), autoSignOn ? "*YES" : "*NO");
 
     uint8_t oldTransferState = m_.readByte(tub + 0x87);
@@ -308,7 +309,7 @@ void As36ControlStorageProcessor::completeM36WorkStationTransfer(int tub, bool a
         m_.writeByte(tub + 0x13, static_cast<uint8_t>(oldStatus & ~0x2F));
         trace_.csp("{}: returnDeviceToSSP cleared TU {:06X}+13 {:02X}->{:02X}", call, tub, oldStatus, oldStatus & ~0x2F);
     }
-    trace_.csp("{}: NuPersistWs published TU {:06X}+87 {:02X}->{:02X} (set transfer-new 08, clear autoConfig 04)", call, tub,
+    trace_.csp("{}: persistent work station published TU {:06X}+87 {:02X}->{:02X} (set transfer-new 08, clear autoConfig 04)", call, tub,
                oldTransferState, newTransferState);
 
     int unit = m_.readByte(tub + WorkStationIob::kOffUnitAddress);
@@ -348,11 +349,11 @@ bool As36ControlStorageProcessor::reportWorkStationHriReady(int unit, const std:
 {
     WorkStationSlot* slot = devices_.workStations().find(unit);
     if (slot == nullptr || slot->isPrinter || !slot->nativeActive() || !slot->internalRendererBound()) {
-        trace_.csp("{}: HRI report for unit {:02X} has no mapped, auto-configured native workstation (NuWs+F8 null)", call,
+        trace_.csp("{}: HRI report for unit {:02X} has no mapped, auto-configured native workstation (no native renderer)", call,
                    unit);
         return false;
     }
-    devices_.recordPowerOnActivation(unit, "000D0502/NuWsIoAction(20)");
+    devices_.recordPowerOnActivation(unit, "000D0502/work-station I/O action 20");
     tryDeliverAction0ActivationStatus(call + " action-20 response", true);
     return true;
 }
@@ -367,8 +368,8 @@ bool As36ControlStorageProcessor::completePendingM36WorkStationTransfer(const st
 // The lent display has gone away: the unit block and its OC persist, the
 // transfer binding does not, so the next client on this unit is a new lend.
 //
-// NuXpfDsp5250::handlePoweredOff (V4R4 c17943c0) clears NuActiveWs+F8 and
-// +F0 after returning sense 081C0100.  In the hosted machine the surrounding
+// The transferred 5250 display's powered-off handler clears the active work
+// station's renderer links after returning sense 081C0100.  In the hosted machine the surrounding
 // OS/400 transfer/session path also ends the old M36 workstation session.  We
 // have no OS/400 WSDM between the TN5250 socket and SSP, so reflect that
 // boundary in SSP's existing session-mode latch.  This is deliberately not a
@@ -425,7 +426,7 @@ bool As36ControlStorageProcessor::postPowerOnInternalCondition(const std::string
     constexpr int kPowerOnInternalCondition = 0x000014;
     int tb = findTaskById(kIplCommandTaskId, 0);
     if (tb == 0) {
-        trace_.csp("{}: nupoic00 target task id {:04X} is not on queue 39", call, kIplCommandTaskId);
+        trace_.csp("{}: internal-condition post target task id {:04X} is not on queue 39", call, kIplCommandTaskId);
         return false;
     }
 
@@ -440,14 +441,14 @@ bool As36ControlStorageProcessor::postPowerOnInternalCondition(const std::string
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsInternalCondition |
                                       ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, kPowerOnInternalCondition);
-    trace_.csp("{}: nupoic00 ACE {:04X} -> task {:04X}; condition {:06X}, event 0000, flags C8, returned XR1 {:06X}, saved "
+    trace_.csp("{}: internal-condition post ACE {:04X} -> task {:04X}; condition {:06X}, event 0000, flags C8, returned XR1 {:06X}, saved "
                "XR2 000000",
                call, ace, tb, kPowerOnInternalCondition, kPowerOnInternalCondition);
     // This is an asynchronous controller interrupt, not a supervisor call
     // made by the currently dispatched task.  The interrupted program may
     // have task switching disabled in its PMR (BASIC does while it emits a
-    // display stream).  SLIC crosses back into the dispatcher before it
-    // posts nupoic00; model that boundary before completeToTask tries to run
+    // display stream).  The A/36 host crosses back into the dispatcher before
+    // it posts the internal condition; model that boundary before completeToTask tries to run
     // the newly readied, higher-priority command router.
     enableDispatching(call, "power-on internal-condition interrupt");
     // From the monitor as from the host pump, the post only readies the
@@ -472,7 +473,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     }
     if (!postInterrupt) return true;
 
-    // nupoic00 is also legal while task 0009 is running: in that case the
+    // The internal-condition post is also legal while task 0009 is running: in that case the
     // ACE stays on its complete queue until its next event wait.  Distinguish
     // that accepted-but-deferred post from one which actually made guest work
     // runnable, so the host event pump does not force a dispatch from the
@@ -485,7 +486,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
                               liveOwner_.state == LiveOwnerState::Idle && currentRequestBlock_ != 0;
     const int parkedRb = currentRequestBlock_;
     const SaveAreaImage parkedImage = routerParked ? saveAreaImage(parkedRb) : SaveAreaImage{};
-    const bool accepted = postPowerOnInternalCondition(call + " nupoic00", resumeFromMonitor);
+    const bool accepted = postPowerOnInternalCondition(call + " internal-condition post", resumeFromMonitor);
     const bool woke = accepted && wasWaiting && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) == 0;
     if (postedGuestWork != nullptr) *postedGuestWork = woke;
     // Waking task 0009 readies it; the switch to it, and the load of its
@@ -494,7 +495,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     //
     // When the router was itself the last task to run before the no-task
     // exit, it resumes with the registers its wait left, NOT with the XR1 /
-    // XR2 / WR6 the post's nuevt returned (condition 000014).  This keeps
+    // XR2 / WR6 the post's event wait returned (condition 000014).  This keeps
     // the behaviour of 01ac4e4, where the live registers were kept for this
     // case: given condition 000014 here, the router opens a SUB CONSOLE
     // session on the system console and a following STOP SYSTEM never
@@ -504,7 +505,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     if (routerParked && woke) {
         putSaveAreaImage(parkedRb, parkedImage);
         trace_.csp("{}: task 0009 was the last task to run before the no-task exit; it resumes from request block "
-                   "{:06X} with the registers its wait left, not the condition nuevt returned",
+                   "{:06X} with the registers its wait left, not the condition the event wait returned",
                    call, parkedRb);
     }
     return accepted;
@@ -903,9 +904,9 @@ bool As36ControlStorageProcessor::postRouterElement(int taskId, int routingKey, 
 // The guest-visible half of a native SSP call request: the command router
 // receives XR2 pointing at a CF/9F00 request whose +24 names a second,
 // producer-owned request block and whose +48 names the eight-byte program.
-// The 16 bytes in front of the CF are SLIC's: 'C1C1' and, at +8, the native
-// caller (c18367b8, c18367bc), which nupterm looks for when the worker that
-// ran the program ends.
+// The 16 bytes in front of the CF are the A/36 host's: 'C1C1' and, at +8, the
+// native caller, which task termination looks for when the worker that ran
+// the program ends.
 bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, int requestBlock, const std::string& call,
                                                     int& cf, uint64_t token)
 {
@@ -918,7 +919,7 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
 
     int tb = findTaskById(kRouterTaskId, 0);
     if (tb == 0) {
-        trace_.csp("{}: NuCallSSP target task id {:04X} is not on queue 39", call, kRouterTaskId);
+        trace_.csp("{}: SSP call request target task id {:04X} is not on queue 39", call, kRouterTaskId);
         return false;
     }
 
@@ -960,7 +961,7 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
                                       ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, kRouterKey);
 
-    trace_.csp("{}: NuCallSSP CF {:06X} ('{}', request {:06X}) via ACE {:04X} -> task {:04X}; XR1 00001C, XR2 {:06X}, event "
+    trace_.csp("{}: SSP call request CF {:06X} ('{}', request {:06X}) via ACE {:04X} -> task {:04X}; XR1 00001C, XR2 {:06X}, event "
                "0000, flags C8",
                call, cf, name, requestBlock & 0xFFFFFF, ace, tb, cf);
     bool ok = completeToTask(ace, 0, call, true);
@@ -968,11 +969,11 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
     return ok;
 }
 
-// nupterm c18a4770..c18a4818.  #CPSI, the worker the router starts for a
+// Task termination, native SSP call arm.  #CPSI, the worker the router starts for a
 // CF, sets its task id to FF09 (#CPSI 1123) and keeps the CF at its root
 // request block's +64..66.  When such a task ends and the 16 bytes before
-// that address carry 'C1C1', SLIC schedules the native caller named at +8
-// (vtbl+0x18) and frees the prefix.  Here the caller is a token, and the
+// that address carry 'C1C1', the A/36 host schedules the native caller
+// named at +8 and frees the prefix.  Here the caller is a token, and the
 // communications lines are the only native caller that waits for one.
 void As36ControlStorageProcessor::returnNativeSspCall(int taskBlock, int requestBlock)
 {
@@ -988,16 +989,16 @@ void As36ControlStorageProcessor::returnNativeSspCall(int taskBlock, int request
     if (m_.readHalf(prefix) != kNativeCallPrefix) return;
     uint64_t token = 0;
     for (int i = 0; i < 8; i++) token = (token << 8) | m_.readByte(prefix + 8 + i);
-    // c18a47cc..c18a47e0: a caller SLIC does not recognise is left alone,
+    // A caller the A/36 host does not recognise is left alone,
     // prefix and all.
     if (!devices_.comm.sspCallReturned(token)) {
-        trace_.csp("SVC 11: nupterm - native call worker {:04X} ended with CF {:06X}, whose caller {:016X} is not "
+        trace_.csp("SVC 11: task termination - native call worker {:04X} ended with CF {:06X}, whose caller {:016X} is not "
                    "waiting",
                    taskBlock, cf, token);
         return;
     }
-    trace_.csp("SVC 11: nupterm - native call worker {:04X} ended with CF {:06X}; its caller {:016X} is scheduled and "
-               "the 16-byte prefix at {:06X} is freed (c18a47e4..c18a4814)",
+    trace_.csp("SVC 11: task termination - native call worker {:04X} ended with CF {:06X}; its caller {:016X} is scheduled and "
+               "the 16-byte prefix at {:06X} is freed",
                taskBlock, cf, token, prefix);
     heap_.free(prefix, kPrefixBytes, "native SSP call prefix");
 }
@@ -1021,7 +1022,7 @@ bool As36ControlStorageProcessor::postNativeS36ConsoleCall(uint16_t messageId, u
     m_.writeByte(request + 16, line408);
     m_.writeAddr24(request + 17, request + 32);
     m_.writeHalf(request + 30, messageId);
-    trace_.csp("{}: NuS36ConsoleMsg request {:06X}: message {:04X}, line+410 {:02X}, line+408 {:02X}, tags {:02X}/{:02X}; "
+    trace_.csp("{}: console message request {:06X}: message {:04X}, line+410 {:02X}, line+408 {:02X}, tags {:02X}/{:02X}; "
                "LI/C, tail {:06X}",
                call, request, messageId, line410, line408, tag0, tag1, request + 32);
     return postNativeSspCall("#CLSG", request, call, cf);
@@ -1098,17 +1099,18 @@ bool As36ControlStorageProcessor::postTypedEventToTask(int taskBlock, uint16_t e
     return ok;
 }
 
-// nupostic (c18b54c0), as the communications lines use it: a new 32-byte
-// ACE whose XR1 is the read block, event type 0800 and flags 68, posted to
-// the task nuidfind finds for the id in the block's +44..45.  No task with
-// that id is nuerr(105) on the machine; here it is refused and traced.
+// The comm read-completion post, as the communications lines use it: a new
+// 32-byte ACE whose XR1 is the read block, event type 0800 and flags 68,
+// posted to the task the task-id lookup finds for the id in the block's
+// +44..45.  No task with that id is a machine check, error code 105, on the
+// machine; here it is refused and traced.
 bool As36ControlStorageProcessor::postCommReadBlock(int taskId, int iob)
 {
     constexpr uint16_t kCommEvent = 0x0800;
     constexpr uint8_t kCommFlags = 0x68;
     const int taskBlock = taskId == 0 ? 0 : findTaskById(taskId, 0);
     if (taskBlock == 0 || !TaskBlock::isTaskBlock(m_, taskBlock)) {
-        trace_.comm("nupostic: no task with id {:04X} for read block {:06X}", taskId, iob);
+        trace_.comm("comm read post: no task with id {:04X} for read block {:06X}", taskId, iob);
         return false;
     }
     int ace = aces_.allocate();
@@ -1120,10 +1122,10 @@ bool As36ControlStorageProcessor::postCommReadBlock(int taskId, int iob)
     m_.writeHalf(ace + ActionControlElement::kOffEventType, kCommEvent);
     m_.writeByte(ace + ActionControlElement::kOffFlags, kCommFlags);
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, iob);
-    trace_.comm("nupostic: ACE {:04X} -> task {:04X} (tb {:04X}), read block {:06X}, event {:04X}, flags {:02X}", ace,
+    trace_.comm("comm read post: ACE {:04X} -> task {:04X} (tb {:04X}), read block {:06X}, event {:04X}, flags {:02X}", ace,
                 taskId, taskBlock, iob, kCommEvent, kCommFlags);
     const bool ok = completeToTask(ace, 0, "communications read block");
-    if (ok) enableDispatching("communications read block", "nupostic resume");
+    if (ok) enableDispatching("communications read block", "comm read post resume");
     return ok;
 }
 
@@ -1198,7 +1200,7 @@ bool As36ControlStorageProcessor::postConsoleMessage(int taskBlock, int type, in
     m_.writeByte(ace + ActionControlElement::kOffFlags,
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, type & 0xFFFFFF);
-    trace_.csp("{}: injected console message ACE {:04X} -> task {:04X} (type {:X}, p1 {:06X}, p2 {:04X}); nuevt delivers "
+    trace_.csp("{}: injected console message ACE {:04X} -> task {:04X} (type {:X}, p1 {:06X}, p2 {:04X}); the event wait delivers "
                "XR1=type, XR2=p1, WR6=p2",
                call, ace, taskBlock, type, p1, p2);
     return completeToTask(ace, 0, call);
@@ -1235,7 +1237,7 @@ void As36ControlStorageProcessor::deliverDeferredWorkStationInput(int taskBlock,
     // onto the work-space's own backing pages.  Publish every page the replay
     // writes before asking the ordinary pager for them.  This is deliberately
     // local to a completed device write; MAP itself must continue to obey
-    // SB+18, as nucratr does.
+    // SB+18, as the task-work-area page mapping does.
     int capacity = m_.readHalf(block + StorageBlock::kOffSizePages);
     int requiredPages = lastPage + 1;
     int oldHighWater = m_.readHalf(block + StorageBlock::kOffPagesMapped);

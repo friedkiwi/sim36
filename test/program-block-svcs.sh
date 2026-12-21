@@ -64,7 +64,7 @@ set iar 1013
 step 1
 show cpu
 dump 0E40 8
-# --- SVC 32 on a block with no references: nucdactv's underflow ------------
+# --- SVC 32 on a block with no references: the deactivation's underflow ----
 set pxr1 00
 set xr1 0C00
 set iar 1006
@@ -91,13 +91,13 @@ check "31  eyecatcher, type and flags       " '00ff70  d7 c2 00 00 01 00 00 00 4
 check "31  +16, +18, +20, +22, +24, +27     " '00ff80  00 04 00 02 00 02 ff ff 00 00 01 01 00 00 00 00'
 # +37..39 = 000f00, the IPL task block; +42..43 = 0002, the main storage size again.
 check "31  +37..39 tb, +42 the size again   " '00ff90  00 00 00 00 00 00 0f 00 00 00 00 02 00 00 00 00'
-# (region 4 pages x 8 sectors) + 2 = 34 sectors, nucbldsb c18bbfa0.
+# (region 4 pages x 8 sectors) + 2 = 34 sectors, the storage-block builder's rule.
 check "31  swap area is region x 8 + 2      " 'swap area of 34 sector(s) at task work area relative sector 0'
 check "31  backing covers resident pages    " 'has 2 initially resident page(s) at real'
 check "31  virtual region stays distinct    " 'its 4-page virtual region can acquire more backing through SVC 12'
-# Q bit 3 replaces that with nucbldsb's flat 256 + 2, c18bbfa8, whatever WR6 says.
+# Q bit 3 replaces that with the storage-block builder's flat 256 + 2, whatever WR6 says.
 check "31  Q bit 3 is the maximum swap area " 'swap area of 258 sector(s) at task work area relative sector 34'
-check "31  Q bit 3 reaches the flags byte   " 'nucbldsb flags 50 (Q bit 3, maximum swap area)'
+check "31  Q bit 3 reaches the flags byte   " 'storage-block builder flags 50 (Q bit 3, maximum swap area)'
 
 # SA21-9436 3-127: "dequeues and frees the program block and deallocates any
 # associated swap area".  The 258 sectors go back, and so do the 64 bytes.
@@ -115,12 +115,12 @@ check "32  the freed 64 bytes are reused    " 'XR1 FFB0'
 check "32  the freed swap sectors reused    " 'swap area of 34 sector(s) at task work area relative sector 34'
 
 # SVC 2E: the unit is sourced (SC21-7908-3, LY21-0590-04) and the two halves go
-# to XR1 and XR2 - nutitod c197deb4/c197debc.
+# to XR1 and XR2 by the time-of-day read.
 check "2E  the unit is 8.192 ms and cited   " 'timer unit(s) of 8.192 ms (SC21-7908-3, LY21-0590-04)'
 check "2E  the clock is named as policy     " "the CLOCK is the guest clock, whose epoch starting at the host's local time is emulator policy"
 
-# SVC 0E put the work space on tb+43, which is where nucwsbsq would have queued
-# it and where nucm1000's action 4 looks for it.
+# SVC 0E put the work space on tb+43, which is where the storage-block queue
+# placement would have queued it and where SVC 2F's action 4 looks for it.
 check "2F  the work space is on tb+43       " '000f29  00 0d 00'
 # SA21-9436 3-125, printed: "At the end of the SVC, XR1 contains hex 805000 and
 # the program is able to address data from hex 5000 through hex 57FF."  This is
@@ -131,8 +131,8 @@ check "2F  manual 3-125: XR1 prefix is 80   " 'PACT iar 00  dir 00  xr1 80'
 # One page at region page 10 (hex 5000), displacement 0, of the block at 000D00.
 check "2F  action 4 map entry               " '000e40  0a 01 00 00 00 00 0d 00'
 
-# nucdactv c18bb6a4: releasing a block that has no references leaves +27 at FF
-# and raises nuerr 111 unless flags bit 0x80 says not to.
+# The control-block deactivation: releasing a block that has no references
+# leaves +27 at FF and raises machine check 111 unless flags bit 0x80 says not to.
 check "32  underflow is reported, not hidden" 'was already at zero references - control-block deactivation raises machine check code 111'
 check "32  and the block is NOT deleted     " '000c1b  ff'
 

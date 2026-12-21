@@ -344,14 +344,15 @@ bool MainStorageProcessor::step()
         const uint16_t atr = m_.atr[MachineState::kAtrTaskGroup0 + logicalPage];
         trace_.msp(iar, "unassigned opcode {:02X}; PIAR {:02X}, logical page {:02X}, ATR {:04X}, physical fetch {:06X}",
                    insn.opcode, m_.msp.pactIar, logicalPage, atr, fetch);
-        // emmsp has already decoded the high-nibble addressing modes before
-        // the low-nibble operation dispatch reaches the unassigned slot at
-        // c1840000/c1840934.  Its r19 therefore names the next encoded
-        // instruction, just as it does after a valid operation.  BASIC uses
-        // unassigned encodings in generated fragments as SLIC burst exits;
+        // The A/36 interpreter has already decoded the high-nibble
+        // addressing modes before the low-nibble operation dispatch reaches
+        // the unassigned slot.  Its next-instruction register therefore names
+        // the next encoded instruction, just as it does after a valid
+        // operation.  BASIC uses unassigned encodings in generated fragments
+        // as burst exits to the A/36 host;
         // advancing by the encoded length is what carries 0475 -> 047B and
         // then 047B -> 0480 in BLPAE's execution slot.
-        // nudspchA turns the escape into error 15 only when rb+0x30 bit 0 is
+        // The A/36 dispatcher turns the escape into error 15 only when rb+0x30 bit 0 is
         // set; otherwise it re-enters the interpreter at that next byte.
         const uint16_t resumeIar = static_cast<uint16_t>((iar + insn.length) & 0xFFFF);
         m_.msp.iar = resumeIar;
@@ -713,7 +714,7 @@ void MainStorageProcessor::zeroAndAddZoned(uint8_t q)
 {
     int dlen, slen;
     decimalLengths(q, dlen, slen);
-    // emmsp c1840100 implements ZAZ as a zoned digit move: each source low
+    // The A/36 interpreter implements ZAZ as a zoned digit move: each source low
     // nibble is ORed with F0 and stored, without converting the field to an
     // integer.  This distinction is observable for A..F nibbles and BASIC
     // deliberately uses such fields while building its execution fragments.

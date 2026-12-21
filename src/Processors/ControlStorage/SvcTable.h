@@ -17,9 +17,10 @@ public:
     // carry (47, the magnetic character reader; 49, LAN/X.21).  An emulator
     // modelling decision, not "error 6 from the machine".
     static bool isRejected(uint8_t r);
-    // SVC 3F.  The Advanced/36 has no call here: NuEmul::nusvc compares
-    // R > 0x36 at c18e3730 and sends 37-3F to nuerio(6) at c18e3760, which
-    // abends the issuing task through nuerr2/nuab.  SSP R2 (5727-SS1 R02)
+    // SVC 3F.  The Advanced/36 has no call here: its SVC handler compares
+    // R > 0x36 and sends 37-3F to the I/O error stop with code 6, which
+    // abends the issuing task through the invalid-state machine check and
+    // abnormal end.  SSP R2 (5727-SS1 R02)
     // issues it exactly once, `F4 40 3F` with no inline bytes at SPWRT+09C5,
     // and the spool writer runs straight on to an SVC 04 without testing a
     // condition, register or storage byte.  SSP R1 and R3 through R5.1 carry
@@ -67,7 +68,7 @@ public:
     // the type.  Zero for a device call whose table byte is zero.
     static uint16_t deviceEventTypeOnSystemUnit(uint8_t r);
     // The type a device SVC's element is given, on either machine.  The
-    // Advanced/36 (nusvc c18e40f0, c18e4810) sets 42 -> 2000, 43 -> 1000
+    // Advanced/36 (its SVC handler) sets 42 -> 2000, 43 -> 1000
     // and 44 -> 0800, or WR6 for 44 alone when Q bit 5 (04) is on; its
     // other device calls keep zero.  A System/36 unit takes WR6 for every
     // device call when Q bit 5 is on, otherwise the table's type.

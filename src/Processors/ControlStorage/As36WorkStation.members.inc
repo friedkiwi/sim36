@@ -94,14 +94,15 @@ public:
     // A multiple-wait element on a task's complete queue with a 3-byte
     // routing key in ace+29, the field the command router loads on wake.
     bool postRouterElement(int taskId, int routingKey, int unitBlock, const std::string& call);
-    // NuCallSSP::scheduleRequest (c18366d0): a CF naming `program` and the
+    // The SSP call request's scheduling: a CF naming `program` and the
     // caller's request block, posted to the command router.  `token` is the
-    // native caller, kept in the CF's 16-byte prefix as SLIC keeps its action
-    // object there; nupterm hands it back when the call's worker ends.  The
+    // native caller, kept in the CF's 16-byte prefix as the A/36 host keeps
+    // its action object there; task termination hands it back when the
+    // call's worker ends.  The
     // monitor's experiments pass 0, which nothing answers.
     bool postNativeSspCall(const std::string& program, int requestBlock, const std::string& call, int& cf,
                            uint64_t token = 0);
-    // nupterm c18a4770..c18a4818: the worker of a native SSP call ended.
+    // Task termination: the worker of a native SSP call ended.
     void returnNativeSspCall(int taskBlock, int requestBlock);
     bool postNativeS36ConsoleCall(uint16_t messageId, uint8_t line410, uint8_t line408, uint8_t tag0, uint8_t tag1,
                                   const std::string& call, int& request, int& cf);
@@ -113,7 +114,7 @@ public:
     bool serviceCommLines(const std::string& call);
     bool commLineWorkPending() const { return devices_.comm.workPending(); }
     int millisecondsUntilNextCommTimer() const { return devices_.comm.millisecondsUntilNextTimer(); }
-    // nupostic (c18b54c0): a new ACE for a read block, to the task whose id
+    // The comm read-completion post: a new ACE for a read block, to the task whose id
     // the block names.
     bool postCommReadBlock(int taskId, int iob);
     int installMessageSessionOc(int key, const std::string& call);
@@ -138,8 +139,8 @@ private:
     void deliverDeferredWorkStationInput(int taskBlock, int block, uint8_t type);
 
     static constexpr int kConsoleOwnerTaskId = 0x0009;
-    // The first halfword of the 16 bytes SLIC puts in front of a native SSP
-    // call's CF (c1836738, compared by nupterm at c18a47c0).
+    // The first halfword of the 16 bytes the A/36 host puts in front of a
+    // native SSP call's CF (compared by task termination).
     static constexpr uint16_t kNativeCallPrefix = 0xC1C1;
     static constexpr uint16_t kWorkStationDeviceStatusEvent = 0x002D;
     static constexpr int kConsoleActiveSessionField = 0x8F;

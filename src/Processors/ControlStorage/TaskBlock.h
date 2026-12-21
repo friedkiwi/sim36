@@ -205,9 +205,9 @@ struct TaskBlock {
     // the last of the three bytes at 45..47.
     static constexpr int kCompleteQueueLast = kOffCompleteQueue + 2;
 
-    // tb+40 - the termination exit flags task termination reads (nupterm
-    // c18a4480, c18a4510).  Bit 0x01 says tb+61..63 holds the address of a
-    // termination exit block rather than only the MIC halfword at tb+62.
+    // tb+40 - the termination exit flags task termination reads.  Bit 0x01
+    // says tb+61..63 holds the address of a termination exit block rather
+    // than only the MIC halfword at tb+62.
     // Bit 0x02 restricts the exit to abnormal termination (tb+32 bit 0x10).
     // Bits 0x20 and 0x40 only shape the copy saved at block+0x1A.
     static constexpr int kOffExitFlags = 40;
@@ -236,8 +236,8 @@ struct TaskBlock {
 // 0x01 is on.  An SSP program arms it by storing a five-byte transfer entry
 // at +2 and setting +14 bit 0x80; the pass-through program #WPTS arms #WPAS
 // this way, the program that ends the pass-through display state.  When the
-// task terminates, nupterm saves the task's registers in the block and
-// transfers to that entry instead of ending the task (c18a4510..c18a4710).
+// task terminates, task termination saves the task's registers in the block
+// and transfers to that entry instead of ending the task.
 struct TerminationExitBlock {
     static constexpr int kOffEntry = 2;          // 5 bytes: a transfer control entry
     static constexpr int kOffMic = 10;           // halfword: SVC 22 stores the MIC here
@@ -253,7 +253,7 @@ struct TerminationExitBlock {
     static constexpr int kOffXr2 = 23;           // 3 bytes
     static constexpr int kOffExitFlags = 26;     // tb+40, adjusted
     static constexpr int kOffTaskByte10 = 28;    // tb+10
-    static constexpr int kBytes = 45;            // nufree's length (c18a4748); it frees the size class
+    static constexpr int kBytes = 45;            // the free's length; it frees the size class
 };
 
 static_assert(TaskBlock::kChainLastQueue39 == 27, "queue 39 chain field ends at tb+27");

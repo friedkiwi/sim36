@@ -404,7 +404,7 @@ TEST_CASE("transient 3E answers no station, no transfer list, then the bound dis
     // A function other than 01 and 02 is refused.
     m.transferM36(0x03, 0x00, 0x01, destination, ok);
     CHECK_FALSE(ok);
-    CHECK(m.csp.lastRefusal().find("function 03 is neither 01 (nuRtvTfrM36) nor 02 (nuEndTfrM36)") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("function 03 is neither 01 (retrieve) nor 02 (end)") != std::string::npos);
 
     // No configured display at the unit: WR5 = 00FE.
     CHECK(m.transferM36(0x01, 0x02, 0x01, destination, ok) == 0x00FE);
@@ -438,7 +438,7 @@ TEST_CASE("transient 3E answers no station, no transfer list, then the bound dis
     CHECK(m.transferM36(0x02, 0x00, 0x01, destination, ok) == 0x0003);
     CHECK(m.transferM36(0x01, 0x01, 0x01, destination, ok) == 0x0003);
     CHECK(m.state.readByte(destination) == 0x5A);
-    CHECK(m.trace.has("nuEndTfrM36 station 01"));
+    CHECK(m.trace.has("end transfer station 01"));
 
     // The lent display goes away: the next answer is "no list" again.
     REQUIRE(m.csp.endM36WorkStationTransfer(tub, "test"));

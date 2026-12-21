@@ -382,7 +382,7 @@ SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProc
     // of three would desynchronise the caller at the descriptor bytes.
     pokeBytes(m, 0x1000, {0xF4, 0x00, 0x14, 0x12, 0x34, 0x02});
     const processors::Instruction axfer = msp.decode(0x1000);
-    report("SVC 14 nuaxfer is six bytes",
+    report("SVC 14 array transfer is six bytes",
            axfer.length == 6 && axfer.raw.size() == 6 && axfer.raw[3] == 0x12 && axfer.raw[4] == 0x34 && axfer.raw[5] == 0x02, sc);
 
     fmt::print("{} passed, {} failed\n", sc.pass, sc.fail);

@@ -4,7 +4,7 @@ its line.
 
 OS/400 drops a switched or LAN connection when the last session on it ends
 (SWTDSC(*YES)) and still accepts the next call.  To the System/36 that is an
-orderly disconnect: an RD to a primary.  The V4R4 NuS36dlc station machine
+orderly disconnect: an RD to a primary.  V4R4's SDLC station state machine
 keeps the station in WaitingForDisconnect; the guest's disconnect is then
 good at once and frees the station, and the next open station is good.  SSP
 7.5 then opens the station again and sends its XID: it calls the partner

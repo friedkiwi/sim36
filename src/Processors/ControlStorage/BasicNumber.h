@@ -9,7 +9,7 @@
 
 namespace sim36::processors::controlstorage {
 
-// NuBasic's decimal floating-point value.  The guest encoding is an
+// The BASIC runtime's decimal floating-point value.  The guest encoding is an
 // exponent/sign byte followed by four (SPREC) or eight (LPREC) base-100
 // mantissa digits.  Arithmetic is deliberately implemented without host
 // floating point.

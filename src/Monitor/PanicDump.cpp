@@ -411,7 +411,8 @@ void writeStations(Archive& archive, machine::Machine& m)
         auto& b = ws->backend();
         archive.text(root + "state.txt",
                      fmt::format("id={}\nport={}\naddress={}\nrole={}\ndevice-code={}\nTUB={:06X}\nattached={}\nready={}\n"
-                                 "listening={}\nendpoint={}\nterminal-type={}\ndevice-name={}\nuser-name={}\n"
+                                 "listening={}\nendpoint={}\nterminal-type={}\ndevice-name={}\n"
+                                 "user-name={}\n"
                                  "attention-pending={}\npending-input={}\npending-save-screen={}\ninput-enabled={}\n"
                                  "invite-outstanding={}\noutput-mode={}\ninvite-read-mode={}\nactive-read-mode={:02X}\n"
                                  "saved-read-mode={:02X}\nrecords-sent={}\nbytes-sent={}\nrecords-received={}\n"
@@ -472,7 +473,8 @@ void writePrinters(Archive& archive, machine::Machine& m)
         auto& b = printer->backend();
         archive.text(root + "state.txt",
                      fmt::format("id={}\nport={}\naddress={}\nrole={}\ndevice-code={}\nPUB={:06X}\nattached={}\nready={}\n"
-                                 "listening={}\nendpoint={}\nterminal-type={}\ndevice-name={}\nuser-name={}\n"
+                                 "listening={}\nendpoint={}\nterminal-type={}\ndevice-name={}\n"
+                                 "user-name={}\n"
                                  "attention-pending={}\nrecords-sent={}\nbytes-sent={}\nrecords-received={}\n"
                                  "bytes-received={}\nrecords-dropped={}\noutput-streams={}\noutput-bytes={}\n",
                                  printer->id(), printer->port(), printer->address(), printer->role(), printer->deviceCode(),

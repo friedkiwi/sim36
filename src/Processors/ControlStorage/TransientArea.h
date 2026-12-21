@@ -36,8 +36,8 @@ public:
     // The four IDs whose table entry is the error stub.
     static bool isErrorStub(uint8_t id) { return id == 0x1D || id == 0x1E || id == 0x31 || id == 0x36; }
     // The eight IDs whose table entry only releases the 32-byte action control
-    // element and returns (nucx's thunk calls nufree(ace, 32) and nothing
-    // else).  The call completes and leaves guest storage untouched.  SSP
+    // element and returns (the transient dispatcher's entry frees the
+    // 32-byte element and does nothing else).  The call completes and leaves guest storage untouched.  SSP
     // R5 and 5.1 #MSTWA call 18 after a work-station configuration change;
     // 7.5's #MSTWA skips the same block when guest 08BD is 89.
     static bool isReleaseOnly(uint8_t id)

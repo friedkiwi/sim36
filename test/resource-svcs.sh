@@ -57,8 +57,8 @@ set xr2 0C03
 set iar 1010
 step 1
 show cpu
-# --- the device bit on a plain header is the architected enqueue (nursenqc
-# c18929ac -> nursenqc2 c1892e38, bit stripped at c1892ed0); dequeue it again
+# --- the device bit on a plain header is the architected enqueue (resource
+# enqueue -> its plain-header arm, bit stripped); dequeue it again
 # so the queue is empty for what follows ------------------------------------
 set xr2 0C03
 set iar 1014
@@ -76,7 +76,7 @@ set xr2 0C03
 set iar 1018
 step 1
 # 1018 (Q bit 2, critical system resource) now ENQUEUES rather than refusing. On
-# this uncontended queue nuprtup finds no owner above the caller, so no priority
+# this uncontended queue the priority raise finds no owner above the caller, so no priority
 # is raised. Dequeue the element it left (100C is the matching dequeue) so the
 # nested tests below see an empty 0C03, the way the old no-op refusal left it.
 set iar 100C
@@ -169,9 +169,9 @@ ipl pause
 loadfile $TMP/blocks.bin 0B00
 loadfile $TMP/code.bin 1000
 trace csp
-# A owns the manual's resource, then ends at its root.  nupterm must use the
-# ordinary dequeue path: both chains become empty even though this focused
-# vector has no transfer table and cannot run nupterm's later slot-4 continuation.
+# A owns the manual's resource, then ends at its root.  Task termination must use
+# the ordinary dequeue path: both chains become empty even though this focused
+# vector has no transfer table and cannot run task termination's later continuation.
 set xr2 0C03
 set iar 1000
 step 1
@@ -212,7 +212,7 @@ check "21  ...and so is the task block chain      " '000f35  00 00 00'
 check "21  dequeue is Equal when it found one     " "dequeue removed the caller's element - condition 01"
 check "21  ...and nonequal when it did not        " 'found no element for this caller - condition 02'
 
-# --- the device bit: dispatch on the eyecatcher at XR2 (nursenqc c1892998) ----
+# --- the device bit: dispatch on the eyecatcher at XR2 (resource enqueue) ----
 check "21  device bit on a plain header proceeds  " 'has the device bit (0x04) but the halfword at XR2 000C03 is 0000, neither PU (D7E4) nor DA (C4C1): the resource enqueue hands it to the architected resource enqueue'
 check "21  ...as an architected enqueue           " 'SVC 21: enqueue on resource queue 000C03 - inline 1 80 (level 0), Q 00, owner task block 000F00'
 check "21  device bit with DA at XR2 refuses      " 'the halfword at XR2 000C60 is C4C1 ("DA"): the resource enqueue switches on DA type 01'
@@ -222,7 +222,7 @@ check "21  critical system resource now enqueues   " 'inline 1 83 (level 3), Q 2
 check "20  the JCB AQE queue is jcb+211..213      " '000bd3  00 ff 70'
 check "21  a nested enqueue displaces the first   " 'takes the head of the queue'
 check "20  it walks the job's chain               " 'rebuild the active share levels of JCB 000B00'
-# nurscomp takes its FLAGS from the element's own requested byte, so the 0x80
+# The share-level computation takes its FLAGS from the element's own requested byte, so the 0x80
 # the evaluation walk left there comes back as the ownership bit - which is why
 # both elements end 94 and the manual can say the LAST one is the owner.
 check "20  ...rewrites the element it nested over " 'SVC 20: AQE 00FF70 active level 34 -> 94'
@@ -250,7 +250,7 @@ check "21  ...and its dequeue then succeeds       " "SVC 21: dequeue removed the
 check "--  everything waits -> the MSP halts      " 'the ready list (system queue 40) is empty'
 check "--  ...at the dispatcher's no-task exit    " "the dispatcher takes its no-task exit"
 
-# --- nupterm cleanup ---------------------------------------------------------
+# --- task-termination cleanup ------------------------------------------------
 check "11  termination walks the task's AQE queue " 'SVC 11: task termination releases task 0F00 AQE 00FFF0 from resource queue 000C03'
 check "11  ...and releases its allocation element " 'SVC 11: task termination resource cleanup released 1 AQE(s) for task 0F00; tb+53..55=000000'
 check "11  ...leaving the resource queue empty     " '000c01  00 00 00'
