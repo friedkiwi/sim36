@@ -489,7 +489,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                         "unknown role '{}'; a slot is one of {}. The role is not "
                         "cosmetic: it sets the device class in the configuration "
                         "record `82` reports (record byte 1 bits 0x30, which "
-                        "Nudev5250::isaPrinter reads) and it decides which kind of "
+                        "the A/36 host's 5250 printer test reads) and it decides which kind of "
                         "5250 client this endpoint will serve", v, "console, display, printer"));
                 station->role = v;
             } else if (k == "device_code") { station->deviceCode = v; station->deviceCodeGiven = true; }
