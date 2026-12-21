@@ -92,10 +92,10 @@ public:
     // valid and means that the action deliberately has no mask.
     //
     // A delayed device call (R 40..4B, not 4C) given a translated IOB does
-    // not keep the IOB as its mask: nusvc assigns a system-storage copy of
-    // the IOB's head, memcpys it and points ace+13 at the copy (c18e3bb8 ->
-    // c18e3bf8 nuasgncs, c18e3c08, c18e3da8).  Every later mask read is a
-    // real read of that copy (nupostac c18b5974, nuevt c18b5e14..e3c), so
+    // not keep the IOB as its mask: the SVC handler assigns a system-storage
+    // copy of the IOB's head from system queue space, memcpys it and points
+    // ace+13 at the copy.  Every later mask read is a real read of that copy
+    // (by the ACE post and by the event-wait check), so
     // the multiple-wait attribute the wait sees is the one the IOB had at
     // issue.  `deviceRequest` records that; SVC 4C keeps the raw field.
     bool rememberEcm(int ace, int ecmField, bool deviceRequest = false);

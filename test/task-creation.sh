@@ -159,7 +159,7 @@ check "rb  the new TASK is relinked, not us" "SVC 10: transferred to 2000 - modu
 # The child is now built WAITING and readied later by nucready (deferred), so the
 # caller keeps the processor and resumes at 1006 (the next check). This asserts the
 # deferral itself; "keeps the processor" is what 1006 proves.
-check "10  the child is deferred, caller runs " 'waiting on TB_STAT2 40 until nucready posts it'
+check "10  the child is deferred, caller runs " 'waiting on TB_STAT2 40 until async transfer completion posts it'
 check "10  ...and resumes at 1006          " 'IAR 1006'
 
 # --- the second call: Q bit 7 buys an action control element ------------------
@@ -174,15 +174,15 @@ check "tb  ...and it is in tb+2..3         " "$task2l  e3 c2 12 34 80 40 00 fc"
 
 # --- SVC 1D posts TB_STAT2 bit 40, which is what nucready does ---------------
 check "1D  the program-not-ready wait ends " "SVC 1D: task block $TASK1 posted 40 - tb+6 = 00, TB_STAT2 (tb+5) = 00"
-check "1D  nupotb readies the new task     " "SVC 1D: nupotb readies task block $TASK1 - tb+4 80 -> 00"
+check "1D  the task post readies the task  " "SVC 1D: the task post readies task block $TASK1 - tb+4 80 -> 00"
 check "tb  no longer waiting               " "$task1l  e3 c2 00 02 00 00 00 fc"
 
 # --- SVC 31's failure arm, and the wait it takes -----------------------------
 check "31  the task work area runs out     " 'no 2042 sector(s) of task work area'
 check "31  ...with getHeap's own code 4000 " 'returns 0x800000 | code = 804000'
 check "31  Q bit 7 takes nuatask to nugwaitc" 'bit 7 is set, which takes nuatask to nugwaitc (c18bb5c4) with the mask 4000'
-check "31  nugwaitc sets tb+4 bit 0C       " 'nugwaitc - tb+4 |= 0C and TB_WMASK at tb+8..9 is now 4000'
-check "31  the wait code is the general 20 " 'SVC 31: nuwartn - task block 0F00 waits on TB_STAT2 (tb+5) = 20'
+check "31  the general wait sets tb+4 0C   " 'the general wait - tb+4 |= 0C and TB_WMASK at tb+8..9 is now 4000'
+check "31  the wait code is the general 20 " 'SVC 31: the task wait - task block 0F00 waits on TB_STAT2 (tb+5) = 20'
 check "31  ...and dispatching is enabled   " 'task dispatching was disabled and is now enabled'
 # The IPL task's own bytes: tb+4 = 8C (waiting | nugwaitc's 0C), tb+5 = 20 the
 # general wait, tb+8..9 = 4000 - "task work area allocate failure", SA21-9436 3-69.
@@ -193,7 +193,7 @@ check "31  the IPL task carries 8C 20 4000 " '000f00  e3 c2 00 09 8c 20 00 fc 40
 # queue services on), and the dispatcher hands the processor to it. It enters its
 # own module at 2000. The specific child depends on ready-queue order, so assert the
 # readied dispatch and the entry, not a pinned task id.
-check "31  a readied child gets the processor" 'nucready c1897760 (deferred async transfer completion): nupotb readies task block'
+check "31  a readied child gets the processor" 'deferred async transfer completion: the task post readies task block'
 check "31  ...which enters ITS OWN module  " 'IAR 2000'
 
 # A terminated child retained in the 0F1D directory but absent from queue 39

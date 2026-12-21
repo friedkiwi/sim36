@@ -3,7 +3,7 @@
     // The MSP has one register set and every task's save area is its request
     // block.  Exactly one of three things is true at any moment, and every
     // transition says which:
-    //   Idle         nothing is live: nudspchA's no-task park, the MSP is
+    //   Idle         nothing is live: the dispatcher's no-task park, the MSP is
     //                stopped and its registers belong to no task;
     //   Running(rb)  rb's task owns the live registers, which are newer than
     //                rb's save area;
@@ -24,7 +24,7 @@ public:
     LiveOwner liveOwner() const { return liveOwner_; }
     static const char* liveOwnerName(LiveOwnerState s);
     std::string describeLiveOwner() const;
-    // The MSP is parked at nudspchA's no-task exit: derived from the owner.
+    // The MSP is parked at the dispatcher's no-task exit: derived from the owner.
     bool idleEventWait() const { return liveOwner_.state == LiveOwnerState::Idle && !ownerCheckStopped_; }
     // A post outside a supervisor call readied a task and asked for the
     // dispatcher; the host driver honours it at its next boundary.
@@ -95,7 +95,7 @@ private:
     // Repoint the current request block inside a supervisor context, with no
     // register image to move (a transfer's new frame, a return, an attach).
     void repointSavedContext(int tb, int rb, const std::string& why);
-    // nudspchA's no-task exit: stop the MSP and park when the context closes.
+    // The dispatcher's no-task exit: stop the MSP and park when the context closes.
     void parkAtNoTaskExit(const std::string& reason);
     // Take the owner the IPL or a checkpoint establishes.
     void setLiveOwner(LiveOwnerState state, int rb);

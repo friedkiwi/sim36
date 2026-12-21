@@ -63,7 +63,7 @@ check "replacement frees the first element   " \
 check "0x82 takes immediate post             " \
   'immediate post(TB 000F00, 08)'
 check "post clears wait and readies task      " \
-  'readies task block 0F00 - tb+4 80 -> 00'
+  'the task post readies task block 0F00 - tb+4 80 -> 00'
 check "no synthetic expiry callback           " 'now = 0, 0 pending'
 check "first live interval remains guest-owned" '000c00  82 01 00 00 00 00 01 e8'
 check "second interval remains guest-owned    " '000d00  82 01 00 00 00 00 00 f4'

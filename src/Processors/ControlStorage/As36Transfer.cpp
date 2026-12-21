@@ -68,29 +68,29 @@ bool As36ControlStorageProcessor::arrayTransfer(SvcRequest& req)
 {
     int descriptor = (req.inline1 << 8) | req.inline2;
     if (descriptor < 0 || descriptor + 3 >= m_.backingBytes())
-        return refuse("SVC 14: nuaxfer descriptor {:04X} is outside main storage (inline {:02X} {:02X} {:02X})",
+        return refuse("SVC 14: array transfer descriptor {:04X} is outside main storage (inline {:02X} {:02X} {:02X})",
                       descriptor, req.inline1, req.inline2, req.inline3);
 
     uint8_t selector = req.inline3;
     uint8_t lastSelector = m_.readByte(descriptor);
     // Only selector > last is invalid: equality selects the last entry.
     if (lastSelector < selector)
-        return refuse("SVC 14: nuaxfer descriptor {:04X} last selector {:02X} is below requested selector {:02X}; nuaxfer "
-                      "raises nuersvc code 6 (c18a42ac..c18a42b8)",
+        return refuse("SVC 14: array transfer descriptor {:04X} last selector {:02X} is below requested selector {:02X}; "
+                      "the array transfer takes the SVC error exit with code 6",
                       descriptor, lastSelector, selector);
 
     int table = m_.readAddr24(descriptor + 1);
     long long entryLong = static_cast<long long>(table) + 5LL * selector;
     if (entryLong < 0 || entryLong + 4 >= m_.backingBytes())
-        return refuse("SVC 14: nuaxfer descriptor {:04X} selects entry {:06X} (table {:06X} + 5 * {:02X}), outside main "
+        return refuse("SVC 14: array transfer descriptor {:04X} selects entry {:06X} (table {:06X} + 5 * {:02X}), outside main "
                       "storage",
                       descriptor, entryLong, table, selector);
     int entry = static_cast<int>(entryLong);
 
-    trace_.csp("SVC 14: nuaxfer descriptor {:04X} last selector {:02X}, table {:06X} + 5 * selector {:02X} -> entry "
-               "{:06X}; nup1000 entry point 0 (c18a42cc..c18a42f0)",
+    trace_.csp("SVC 14: array transfer descriptor {:04X} last selector {:02X}, table {:06X} + 5 * selector {:02X} -> "
+               "entry {:06X}; the transfer entry, entry point 0",
                descriptor, lastSelector, table, selector, entry);
-    return transferControl(req, "SVC 14 nuaxfer", entry, 0);
+    return transferControl(req, "SVC 14 array transfer", entry, 0);
 }
 
 // SVC 04, Transfer Control by ID: the same operation as SVC 10 reached by
@@ -102,20 +102,22 @@ bool As36ControlStorageProcessor::transferControlById(SvcRequest& req)
     uint8_t id = req.inline1;
 
     if (id == kTransferControlTerminate) {
-        trace_.csp("SVC 04: identifier 4 is nupxfer's reserved 'terminate this task' (c18a4348 -> nupterm)");
+        trace_.csp("SVC 04: identifier 4 is the transfer by identifier's reserved 'terminate this task' (it goes to "
+                   "task termination)");
         return terminateTaskRoot(req);
     }
 
     if (id > kTransferControlLastId) {
-        trace_.csp("SVC 04: identifier {} is past the transfer control table's last entry ({}); nupxfer raises nuersvc "
-                   "code 6 (c18a4378)",
+        trace_.csp("SVC 04: identifier {} is past the transfer control table's last entry ({}); the transfer by identifier "
+                   "takes the SVC error exit with code 6",
                    id, kTransferControlLastId);
         return supervisorCallError(req, 6, "SVC 04");
     }
 
     int table = directArea_.read(DirectArea::kTransferControlTable);
     if (table == 0) {
-        trace_.csp("SVC 04: the system transfer control table's base is zero. nupxfer takes it from NuEmul[0x448], which "
+        trace_.csp("SVC 04: the system transfer control table's base is zero. The transfer by identifier takes it from the "
+                   "emulator layer, which "
                    "is control storage direct area word {} (area {}, displacement {:02X}) and is written by SVC 0F; "
                    "nothing has written it yet",
                    DirectArea::kTransferControlTable, DirectArea::kTransferControlTable >> 8,
@@ -148,8 +150,8 @@ bool As36ControlStorageProcessor::enterTerminationContinuationExperiment()
     req.taskBlock = tb;
     stampRequest(rb, req);
     int entry = table + kTransferControlEntryBytes * kTransferControlTerminate;
-    trace_.csp("EXPERIMENT xferterm: nupterm internal continuation -> transfer table {:04X} + 5 x 4 = {:04X}; current "
-               "task {:04X}, request block {:04X}",
+    trace_.csp("EXPERIMENT xferterm: task termination internal continuation -> transfer table {:04X} + 5 x 4 = {:04X}; "
+               "current task {:04X}, request block {:04X}",
                table, entry, tb, rb);
     bool ok = transferControl(req, "EXPERIMENT xferterm slot 4", entry, 0);
     return leaveSupervisorContext("EXPERIMENT xferterm") && ok;
@@ -177,7 +179,7 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
     bool waived = (m_.readByte(req.requestBlock + RequestBlock::kOffTransferFlags) & RequestBlock::kTransferFromFastExit) != 0;
     if (!RequestBlock::isPrivileged(m_, req.requestBlock) && !waived && (attribute & kAttributePrivileged) != 0) {
         return refuse("{}: entry {:04X} attribute {:02X} has bit 20 - the target is privileged and the caller is not "
-                      "(rb+19 bit 0 set, rb+48 bit 40 clear); nup1000 raises nuerr code 6",
+                      "(rb+19 bit 0 set, rb+48 bit 40 clear); the transfer entry raises machine check 6",
                       call, entry, attribute);
     }
 
@@ -191,14 +193,14 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
         // emulator does not model on this path.
         if ((sector & kTranslatedBit) != 0) {
             return refuse("{}: entry {:06X}{} attribute {:02X} is resident and its program block address {:06X} is "
-                          "translated (>= 800000); nup1000 waits on it through nugwaitc (c18a55a4), and there is no "
-                          "dispatcher to wait on",
+                          "translated (>= 800000); the transfer entry waits on it through the general wait, and there "
+                          "is no dispatcher to wait on",
                           call, entry, tagSuffix(entry), attribute, sector);
         }
 
         int residentPb = sector;
         trace_.csp("{}: entry {:06X}{} attribute {:02X} ({}) is RESIDENT - bytes 0-2 are program block {:04X} directly, "
-                   "no hash lookup and no disk read (nup1000 c18a5518)",
+                   "no hash lookup and no disk read (the transfer entry)",
                    call, entry, tagSuffix(entry), attribute, describeAttribute(attribute), residentPb);
 
         int residentNeed = ProgramBlock::pageCount(m_, residentPb);
@@ -211,9 +213,10 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
         }
 
         // The direct resident arm and the hash/disk arm converge on the same
-        // request-frame lifetime: nupexit drops one program-block reference
-        // when it releases that frame.  nup1000 activates the already-known
-        // block before nup2000 just as it activates a hash hit.  Omitting the
+        // request-frame lifetime: program exit drops one program-block
+        // reference when it releases that frame.  The transfer entry activates
+        // the already-known block before transfer activation just as it
+        // activates a hash hit.  Omitting the
         // matching increment made repeated resident fast transfers count
         // down through zero and wrap the guest-owned use count.
         activateControlBlock(residentPb, call);
@@ -236,8 +239,8 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
         int swapped = buildControlBlock(ControlBlock::kTypeProgramBlock, flags, pages, pages, req.taskBlock, entry, call,
                                         failure);
         if (swapped == 0) {
-            return refuse("{}: entry {:06X}{} is the swapped form and nucbldsb refused it (code {:06X})", call, entry,
-                          tagSuffix(entry), failure);
+            return refuse("{}: entry {:06X}{} is the swapped form and the storage-block build refused it (code {:06X})",
+                          call, entry, tagSuffix(entry), failure);
         }
 
         trace_.csp("{}: entry {:06X}{} attribute {:02X} ({}) is the SWAPPED form - program block {:04X} built with flags "
@@ -266,8 +269,8 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
         if (hashable)
             chainProgramBlock(bucket, pb, call);
         else
-            trace_.csp("{}: program block {:04X} attribute {:02X} bit 40 is not hashable; nucwsbsq gives it no resident "
-                       "queue",
+            trace_.csp("{}: program block {:04X} attribute {:02X} bit 40 is not hashable; the workspace-chain search "
+                       "gives it no resident queue",
                        call, pb, attribute);
     } else {
         trace_.csp("{}: sector {} is already resident, program block {:04X}", call, sector, pb);
@@ -371,14 +374,16 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         // as ONE chunk, built, and the NEW task is relinked and made current.
         taskBlock = attachNewTask(pb, req.taskBlock, req.requestBlock, req.q, call, rb);
         if (taskBlock == 0)
-            return refuse("{}: nuptask could not attach a task for the asynchronous transfer to program block {:04X}", call,
-                          pb);
+            return refuse("{}: task allocation could not attach a task for the asynchronous transfer to program block "
+                          "{:04X}",
+                          call, pb);
     } else {
         // The size is in 16-byte units and pb+63 is a floor rather than the
         // answer.
         rb = heap_.allocate(units * GuestHeap::kGranularity, call + " request block");
         if (rb == 0) {
-            return refuse("{}: nuprba could not assign a {}-byte request block ({} units) for program block {:04X} - {}",
+            return refuse("{}: the request-block assign could not assign a {}-byte request block ({} units) for program "
+                          "block {:04X} - {}",
                           call, units * 16, units, pb,
                           heap_.lastRefusal().empty() ? std::string("no reason recorded") : heap_.lastRefusal());
         }
@@ -399,8 +404,9 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         // request area therefore survives the replacement.  This is the
         // pb+63-sized area following the 64-byte supervisor portion of the
         // request block; map entries begin after it and are copied separately
-        // by nucmclr below.  Copy only the common part when the two programs
-        // request different-sized areas, leaving any larger callee tail zero.
+        // by the common area copy below.  Copy only the common part when the two
+        // programs request different-sized areas, leaving any larger callee
+        // tail zero.
         if ((req.q & kKeepCallersBlock) == 0 && req.requestBlock != 0) {
             int callerPb = m_.readAddr24(req.requestBlock + RequestBlock::kOffProgramBlock);
             int callerUnits = callerPb == 0 ? 0 : m_.readByte(callerPb + ProgramBlock::kOffRequestBlockUnits);
@@ -433,8 +439,8 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     int tableOffset = m_.readHalf(moduleAt + kEntryPointTableOffset);
     if (entryPoint == 0 || tableOffset == 0) {
         target = residentInPlace ? moduleAt : ProgramBlock::moduleAddress(m_, pb);
-        trace_.csp("{}: entry point {} with table offset {:04X} - nup2000 skips the lookup and enters the module at its "
-                   "load address {:04X} (c18a57c8, c18a57dc)",
+        trace_.csp("{}: entry point {} with table offset {:04X} - transfer activation skips the lookup and enters the "
+                   "module at its load address {:04X}",
                    call, entryPoint, tableOffset, target);
     }
 
@@ -452,18 +458,17 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     m_.writeHalf(rb + RequestBlock::kOffXr2Low, m_.msp.xr2);
     for (int n = 4; n <= 7; n++) RequestBlock::writeWr(m_, rb, n, m_.msp.wr[n]);
     trace_.csp("{}: the callee inherits XR1 {:02X}{:04X}, XR2 {:02X}{:04X}, and WR4..WR7 {:04X}/{:04X}/{:04X}/{:04X} "
-               "(nucm1000 c1891494/c18914f8; its 2 KB relocation at c1891470 is passed verbatim - faithful where caller "
-               "and callee address the same storage the same way, which is every reached transfer)",
+               "(the common-area map; its 2 KB relocation is passed verbatim - faithful where caller and callee "
+               "address the same storage the same way, which is every reached transfer)",
                call, m_.msp.pactXr1, m_.msp.xr1, m_.msp.pactXr2, m_.msp.xr2, m_.msp.wr[4], m_.msp.wr[5], m_.msp.wr[6],
                m_.msp.wr[7]);
 
     // On a call in the caller's own task the callee also inherits the ARR
-    // and the PSR.  nuprbbld does not build the new block from zeros: it
-    // COPIES the caller's request block into it (c18a6224..c18a626c: r3 the
-    // new block, r4 the current block NuEmul+0x3A0 that c18a6108 passes in,
-    // r5 the new length x 16, then BLA 0xff040f80, the memcpy transfer
-    // vector) and only then writes the fields a new frame owns.  Neither
-    // nuprbbld nor nup2000 writes rb+23 or rb+30, so the callee starts with
+    // and the PSR.  The request-block build does not build the new block
+    // from zeros: it COPIES the caller's current request block into it (a
+    // memcpy of the new length x 16) and only then writes the fields a new
+    // frame owns.  Neither the request-block build nor transfer activation
+    // writes rb+23 or rb+30, so the callee starts with
     // the caller's PSR and ARR - the ARR still holding the address after the
     // caller's last branch.  R3 SSP relies on it: #IANZ, entered by SVC 10
     // from #IAN4+22BB, saves the ARR on its stack and branches back to it
@@ -471,8 +476,8 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     if (!asynchronous) {
         m_.writeByte(rb + RequestBlock::kOffPsr, m_.msp.psr());
         m_.writeHalf(rb + RequestBlock::kOffArr, m_.msp.arr);
-        trace_.csp("{}: the callee inherits ARR {:04X} and PSR {:02X} (nuprbbld copies the caller's request block, "
-                   "c18a626c)",
+        trace_.csp("{}: the callee inherits ARR {:04X} and PSR {:02X} (the request-block build copies the caller's "
+                   "request block)",
                    call, m_.msp.arr, m_.msp.psr());
     }
 
@@ -509,8 +514,8 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         transferMap.requestBlock = rb;
         transferMap.taskBlock = taskBlock;
         if (!mapParameterListCore(transferMap, rb, pb, moduleAt + transferMapOffset, call + " transfer MAP"))
-            return refuse("{}: the callee's header MAP list at {:04X}+{:04X} was refused, so nup2000 cannot complete the "
-                          "transfer (this is NOT a missing SVC variant - see the reason above)",
+            return refuse("{}: the callee's header MAP list at {:04X}+{:04X} was refused, so transfer activation cannot "
+                          "complete the transfer (this is NOT a missing SVC variant - see the reason above)",
                           call, moduleAt, transferMapOffset);
     } else if (inheritedMap) {
         // The final register rebuild is conditional on either the copy or
@@ -536,8 +541,8 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         // asked, so the asynchronous arm asks.
         redispatch_ = true;
         pendingAsyncChildren_.push_back(taskBlock);
-        trace_.csp("{}: ASYNCHRONOUS transfer - task {:04X} built, entry {:04X}; waiting on TB_STAT2 40 until nucready "
-                   "posts it (deferred)",
+        trace_.csp("{}: ASYNCHRONOUS transfer - task {:04X} built, entry {:04X}; waiting on TB_STAT2 40 until async "
+                   "transfer completion posts it (deferred)",
                    call, taskBlock, target);
 
         // Console sign-on phase ordering: an asynchronous transfer into the
@@ -640,12 +645,12 @@ void As36ControlStorageProcessor::freeTerminatedTaskBlock(int tb, const std::str
 {
     if (!heap_.contains(tb)) {
         trace_.csp("{}: task block {:04X} is outside the system queue space - csipl's own task block is not an assignment "
-                   "and nufree would abort on it (c18e2fa0)",
+                   "and the storage free would abort on it",
                    call, tb);
         return;
     }
-    heap_.free(tb, kTaskBlockBytes, call + " nupterm task block");
-    trace_.csp("{}: task block {:04X} freed, {} bytes - nupterm c18a4ee4-c18a4ef8", call, tb, kTaskBlockBytes);
+    heap_.free(tb, kTaskBlockBytes, call + " terminated task block");
+    trace_.csp("{}: task block {:04X} freed, {} bytes - task termination", call, tb, kTaskBlockBytes);
 }
 
 // The termination routine's repeated frame releases, restricted to the
@@ -657,8 +662,8 @@ int As36ControlStorageProcessor::releaseTerminatingTaskProgramState(int tb, cons
     int rb = m_.readAddr24(tb + TaskBlock::kOffRequestBlock);
     int released = releaseRequestChainProgramState(rb, call);
     m_.writeAddr24(tb + TaskBlock::kOffRequestBlock, 0);
-    trace_.csp("{}: nupterm released translation/program state for {} request block(s) on task {:04X}; retained their "
-               "composite nuptask bytes",
+    trace_.csp("{}: task termination released translation/program state for {} request block(s) on task {:04X}; "
+               "retained their composite task allocation bytes",
                call, released, tb);
     return released;
 }
@@ -699,13 +704,15 @@ void As36ControlStorageProcessor::releaseRequestMappedBlocks(int rb, int pb, con
         int block = m_.readAddr24(table + i * MapTable::kEntryBytes + MapTable::kOffBlock);
         if (block == 0xFFFFFF) continue;
         if (!heap_.contains(block)) {
-            trace_.csp("{}: nucmdsbq map entry {} in rb {:04X} names out-of-pool block {:06X}; not deactivated", call, i,
-                       rb, block);
+            trace_.csp("{}: mapped-block release: map entry {} in rb {:04X} names out-of-pool block {:06X}; not "
+                       "deactivated",
+                       call, i, rb, block);
             continue;
         }
         uint16_t eye = m_.readHalf(block);
         if (eye != GuestLowStorage::kEyeProgramBlock && eye != GuestLowStorage::kEyeSystemBlock) {
-            trace_.csp("{}: nucmdsbq map entry {} in rb {:04X} names block {:06X} with eyecatcher {:04X}; not deactivated",
+            trace_.csp("{}: mapped-block release: map entry {} in rb {:04X} names block {:06X} with eyecatcher {:04X}; "
+                       "not deactivated",
                        call, i, rb, block, eye);
             continue;
         }
@@ -713,7 +720,7 @@ void As36ControlStorageProcessor::releaseRequestMappedBlocks(int rb, int pb, con
         released++;
     }
     if (released != 0)
-        trace_.csp("{}: nucmdsbq released {} mapped control-block reference(s) from rb {:04X} (c1897094-c18970cc)", call,
+        trace_.csp("{}: mapped-block release: released {} mapped control-block reference(s) from rb {:04X}", call,
                    released, rb);
 }
 
@@ -729,24 +736,25 @@ int As36ControlStorageProcessor::releaseTaskWorkSpaces(int tb, const std::string
         int block = m_.readAddr24(headField);
         if (block == 0) break;
         if (!heap_.contains(block) || m_.readHalf(block) != GuestLowStorage::kEyeSystemBlock) {
-            trace_.csp("{}: nupterm workspace cleanup stops at malformed tb+41 head {:06X}", call, block);
+            trace_.csp("{}: task termination workspace cleanup stops at malformed tb+41 head {:06X}", call, block);
             break;
         }
 
         uint8_t references = m_.readByte(block + ControlBlock::kOffUseCount);
         if (references == 0) {
-            trace_.csp("{}: nupterm nucwdel deletes unused task workspace {:06X}", call, block);
+            trace_.csp("{}: task termination deletes unused task workspace {:06X}", call, block);
             deleteControlBlock(block, call);
         } else {
             uint8_t flags = m_.readByte(block + StorageBlock::kOffFlags);
             m_.writeByte(block + StorageBlock::kOffFlags, static_cast<uint8_t>(flags & ~ControlBlock::kFlagPinned));
             dequeueControlBlock(block, call);
             m_.writeAddr24(block + ProgramBlock::kOffOwningTask, 0);
-            trace_.csp("{}: nupterm nucwdel detaches referenced task workspace {:06X} (+27={})", call, block, references);
+            trace_.csp("{}: task termination detaches referenced task workspace {:06X} (+27={})", call, block,
+                       references);
         }
         released++;
     }
-    trace_.csp("{}: nupterm released/detached {} task workspace(s); tb+41..43={:06X} (c18a4d44-c18a4d7c)", call, released,
+    trace_.csp("{}: task termination released/detached {} task workspace(s); tb+41..43={:06X}", call, released,
                m_.readAddr24(headField));
     return released;
 }
@@ -767,24 +775,24 @@ void As36ControlStorageProcessor::retireTerminatingTaskFromScheduler(int tb, con
         queueOperation(GuestLowStorage::queueHeader(kTaskReadyQueue), tb, TaskBlock::kChainLastQueue40, kDequeueSystem);
     bool wasOnCreatedTaskChain =
         queueOperation(GuestLowStorage::kTaskBlock + kTbChildChainLast - 2, tb, kTbChildChainLast, kDequeueSystem);
-    trace_.csp("{}: nupterm scheduling retirement removed task {:04X} from queue 39={}, queue 40={}, created-task "
-               "chain={} (nudeqsys c18a4d94/c18a4db0 and the task-directory unlink before nufree)",
+    trace_.csp("{}: task termination scheduling retirement removed task {:04X} from queue 39={}, queue 40={}, "
+               "created-task chain={} (the system dequeue and the task-directory unlink before the storage free)",
                call, tb, wasOnTaskQueue ? "True" : "False", wasOnReadyQueue ? "True" : "False",
                wasOnCreatedTaskChain ? "True" : "False");
 }
 
 // Remove the dying task's timer and termination-I/O registrations: queue 54
-// with the task field ending at element+7 and the chain at +11 (nutetqdq),
-// then queues 32, 30 and 29 with the task field ending at +21 and the chain
-// at +4 (nuteiopg).  nuteiopg purges only elements whose +28 bit 80 is set
-// (c18a50f4..50fc: `rlwinm.` keeps that bit and `bc 4,1` skips the element
+// with the task field ending at element+7 and the chain at +11 (the
+// timer-queue purge), then queues 32, 30 and 29 with the task field ending
+// at +21 and the chain at +4 (the I/O-queue purge).  The I/O-queue purge
+// purges only elements whose +28 bit 80 is set (it keeps that bit and skips the element
 // when the result is not greater than zero); the others stay queued.
 int As36ControlStorageProcessor::releaseTaskTerminationIoQueues(int tb, const std::string& call)
 {
     int released = 0;
-    released += releaseTaskQueueMatches(kTimerQueue, tb, 7, 11, false, "nutetqdq", call);
+    released += releaseTaskQueueMatches(kTimerQueue, tb, 7, 11, false, "timer-queue purge", call);
     for (uint8_t q : {static_cast<uint8_t>(32), static_cast<uint8_t>(30), static_cast<uint8_t>(29)})
-        released += releaseTaskQueueMatches(q, tb, 21, 4, true, "nuteiopg", call);
+        released += releaseTaskQueueMatches(q, tb, 21, 4, true, "I/O-queue purge", call);
 
     // Retained workstation and printer requests have left the guest system
     // queues but are still owned by the device controller.  They must not
@@ -805,8 +813,8 @@ int As36ControlStorageProcessor::releaseTaskTerminationIoQueues(int tb, const st
     }
     deferredWsInput_.erase(tb);
     released += retainedReleased;
-    trace_.csp("{}: nupterm timer/I-O queue cleanup removed {} element(s) for task {:04X} from Q54/Q32/Q30/Q29 and "
-               "{} retained device operation(s) (nutetqdq/nuteiopg c18a48c8-c18a49e4)",
+    trace_.csp("{}: task termination timer/I-O queue cleanup removed {} element(s) for task {:04X} from "
+               "Q54/Q32/Q30/Q29 and {} retained device operation(s) (the timer-queue and I/O-queue purges)",
                call, queuedReleased, tb, retainedReleased);
     return released;
 }
@@ -824,28 +832,33 @@ int As36ControlStorageProcessor::releaseTaskQueueMatches(uint8_t queue, int tb, 
         bool matches = m_.readAddr24(at + keyLastByte - 2) == tb;
         bool retained = honorRetainFlag && (m_.readByte(at + ActionControlElement::kOffFlags) & 0x80) == 0;
         if (matches && !retained && queue == kTimerQueue) {
-            // nutetqdq: nutid, then nufree 16 when +3 is zero.
-            trace_.csp("{}: nupterm {} dequeued task {:04X} element {:06X} from queue {} (key +{}, chain +{})", call, routine,
-                       tb, at, queue, keyLastByte, chainLastByte);
-            releaseTimerEntryAtTaskEnd(at, call + ": nupterm nutetqdq");
+            // The timer-queue purge: the timer delete, then a 16-byte storage
+            // free when +3 is zero.
+            trace_.csp("{}: task termination: {} dequeued task {:04X} element {:06X} from queue {} (key +{}, chain +{})",
+                       call, routine, tb, at, queue, keyLastByte, chainLastByte);
+            releaseTimerEntryAtTaskEnd(at, call + ": task termination timer-queue purge");
             released++;
         } else if (matches && !retained) {
-            // nuteiopg: an element whose event control mask is a timer
-            // entry ('TQ' at ace+13..15) takes the entry off queue 54 first
-            // (c18a5100..5154), so the timer cannot outlive the task.
+            // The I/O-queue purge: an element whose event control mask is a
+            // timer entry ('TQ' at ace+13..15) takes the entry off queue 54
+            // first, so the timer cannot outlive the task.
             const int ecm = m_.readAddr24(at + ActionControlElement::kOffXr1);
             if (ecm > 0 && ecm + kTimerEntryBytes <= m_.backingBytes() && m_.readHalf(ecm) == kTimerEntryEyecatcher)
-                releaseTimerEntryAtTaskEnd(ecm, fmt::format("{}: nupterm {} task {:04X} element {:06X}", call, routine, tb, at));
+                releaseTimerEntryAtTaskEnd(ecm,
+                                           fmt::format("{}: task termination: {} task {:04X} element {:06X}", call,
+                                                       routine, tb, at));
             bool dequeued = queueOperation(header, at, chainLastByte, 0x20);
-            trace_.csp("{}: nupterm {} {} task {:04X} element {:06X} from queue {} (key +{}, chain +{})", call, routine,
-                       dequeued ? "dequeued" : "could not dequeue", tb, at, queue, keyLastByte, chainLastByte);
+            trace_.csp("{}: task termination: {} {} task {:04X} element {:06X} from queue {} (key +{}, chain +{})", call,
+                       routine, dequeued ? "dequeued" : "could not dequeue", tb, at, queue, keyLastByte,
+                       chainLastByte);
             if (dequeued) {
                 releaseQueueSpaceElement(at);
                 released++;
             }
         } else if (matches) {
-            trace_.csp("{}: nupterm {} retains task {:04X} element {:06X} on queue {}: element+28 bit 80 is clear", call,
-                       routine, tb, at, queue);
+            trace_.csp("{}: task termination: {} retains task {:04X} element {:06X} on queue {}: element+28 bit 80 is "
+                       "clear",
+                       call, routine, tb, at, queue);
         }
         at = next;
     }
@@ -876,9 +889,10 @@ void As36ControlStorageProcessor::saveTaskWorkBase(int taskBlock, const std::str
     }
     m_.writeAddr24(taskBlock + TaskBlock::kOffWorkBase, found);
     m_.writeAddr24(GuestLowStorage::queueHeader(kTaskWorkBaseQueue), found);
-    trace_.csp("{}: task work base tb+69..71 = {:06X}, queue header {} (nupsavwb c18a63b0)", call, found,
+    trace_.csp("{}: task work base tb+69..71 = {:06X}, queue header {} (the work-base save)", call, found,
                kTaskWorkBaseQueue);
-    if (firstRb != 0 && found == 0) trace_.csp("{}: nupsavwb found no scratch-bearing frame: {}", call, inspected);
+    if (firstRb != 0 && found == 0)
+        trace_.csp("{}: the work-base save found no scratch-bearing frame: {}", call, inspected);
 }
 
 // ---- SVC 11 ----------------------------------------------------------------------
@@ -892,7 +906,8 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
     int prev = m_.readAddr24(req.requestBlock + RequestBlock::kOffPrevious);
     if (prev == 0) return terminateTaskRoot(req);
 
-    freeChainedRequestBlock(req.taskBlock + TaskBlock::kOffRequestBlock, "SVC 11", "nuprbf, the exiting routine's own frame");
+    freeChainedRequestBlock(req.taskBlock + TaskBlock::kOffRequestBlock, "SVC 11",
+                            "the request-block free, the exiting routine's own frame");
     repointSavedContext(currentTaskBlock_, prev, "SVC 11");
 
     // The caller's registers are RESTORED by repointing its own ATR file;
@@ -906,8 +921,8 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
     bool ready = pb != 0 && ProgramBlock::pageCount(m_, pb) == ProgramBlock::pagesReady(m_, pb);
     if (pb != 0) {
         if (ready && (stale & kAtrStaleFlag) == 0) {
-            trace_.csp("SVC 11: nupexit skips nucratr - program block {:04X} is ready and rb+44 bit 40 is clear, and the "
-                       "caller's own ATR file was never touched (c18a4184)",
+            trace_.csp("SVC 11: program exit skips the ATR-file rebuild - program block {:04X} is ready and rb+44 bit 40 "
+                       "is clear, and the caller's own ATR file was never touched",
                        pb);
         } else {
             m_.writeByte(prev + RequestBlock::kOffAtrStale, static_cast<uint8_t>(stale & ~kAtrStaleFlag));
@@ -921,11 +936,11 @@ bool As36ControlStorageProcessor::mainStorageExit(SvcRequest& req)
     // The callee's transfer set queue header 38 to ITS scratch base; the
     // resumed caller re-derives its continuation through it, so it is
     // republished as the caller's.
-    saveTaskWorkBase(req.taskBlock, "SVC 11 nupexit");
+    saveTaskWorkBase(req.taskBlock, "SVC 11 program exit");
     return true;
 }
 
-// nupterm's termination exit (c18a4510..c18a4780).  A task whose tb+40 bit
+// Task termination's termination exit.  A task whose tb+40 bit
 // 0x01 is on has a 45-byte exit block at tb+61..63.  When the block's +14
 // bit 0x80 is on, termination is suspended: the task's registers are saved in
 // the block and the task transfers, as SVC 10 with Q=01 would, to the transfer
@@ -950,37 +965,39 @@ As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTe
                     (status & TaskBlock::kStatusAbnormalTermination) != 0;
 
     if (!armed || !eligible) {
-        // c18a472c: the exit is not taken.  The cleanup arm also gives the
+        // The exit is not taken.  The cleanup arm also gives the
         // block back, moving its MIC to tb+62 where the block address was.
         m_.writeByte(block + Exit::kOffFlags, static_cast<uint8_t>(flags & ~Exit::kActive));
         if ((status & TaskBlock::kStatusTerminationScanEligible) != 0) {
             uint16_t mic = m_.readHalf(block + Exit::kOffMic);
             m_.writeByte(tb + TaskBlock::kOffExitFlags, static_cast<uint8_t>(exitFlags & ~TaskBlock::kExitBlockPresent));
             m_.writeHalf(tb + TaskBlock::kOffMic, mic);
-            heap_.free(block, GuestHeap::roundedSize(Exit::kBytes), "nupterm termination exit block");
-            trace_.csp("nupterm: task {:04X} exit block {:06X} is {} - cleared +14 bit 02, tb+40 bit 01, MIC {:04X} to "
-                       "tb+62, and freed the block (c18a472c..c18a4768)",
+            heap_.free(block, GuestHeap::roundedSize(Exit::kBytes), "task termination exit block");
+            trace_.csp("task termination: task {:04X} exit block {:06X} is {} - cleared +14 bit 02, tb+40 bit 01, MIC "
+                       "{:04X} to tb+62, and freed the block",
                        tb, block, armed ? "armed only for abnormal termination" : "not armed", mic);
         } else {
-            trace_.csp("nupterm: task {:04X} exit block {:06X} is not taken; +14 bit 02 cleared, tb+32 bit 40 is off "
-                       "so the block stays (c18a472c..c18a473c)",
+            trace_.csp("task termination: task {:04X} exit block {:06X} is not taken; +14 bit 02 cleared, tb+32 bit 40 "
+                       "is off so the block stays",
                        tb, block);
         }
         return TerminationExit::None;
     }
 
     if ((flags & Exit::kActive) != 0) {
-        // The exit program ended without disarming its block.  nupterm
-        // raises code 235 here: nuerabt in an abnormally ending task,
-        // NuProgramMgmt (c18a6514) otherwise.  Neither is modelled.
+        // The exit program ended without disarming its block.  Task
+        // termination raises code 235 here: the invalid-request abend in an
+        // abnormally ending task, the program manager otherwise.  Neither is
+        // modelled.
         m_.writeByte(block + Exit::kOffFlags, static_cast<uint8_t>(flags & ~(Exit::kArmed | Exit::kActive)));
-        refuse("nupterm: task {:04X} ended again inside its termination exit (block {:06X} +14 = {:02X}); nupterm "
-               "raises code 235 through {} (c18a4558..c18a459c), which is not modelled",
-               tb, block, flags, (status & TaskBlock::kStatusAbnormalTermination) != 0 ? "nuerabt" : "c18a6514");
+        refuse("task termination: task {:04X} ended again inside its termination exit (block {:06X} +14 = {:02X}); "
+               "task termination raises code 235 through {}, which is not modelled",
+               tb, block, flags,
+               (status & TaskBlock::kStatusAbnormalTermination) != 0 ? "the invalid-request abend" : "the program manager");
         return TerminationExit::Refused;
     }
 
-    // c18a45b4..c18a45f4: the copy of tb+40 the block keeps.
+    // The copy of tb+40 the block keeps.
     uint8_t savedExitFlags = exitFlags;
     if ((exitFlags & 0x20) != 0) {
         savedExitFlags |= 0x10;
@@ -990,7 +1007,7 @@ As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTe
             savedExitFlags = static_cast<uint8_t>((savedExitFlags & ~0x08) | 0x10);
     }
 
-    // c18a45f8..c18a4640: termination is no longer active, and the block
+    // Termination is no longer active, and the block
     // records two status bits and that its exit is running.
     m_.writeByte(tb + TaskBlock::kOffTerminationState,
                  static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationState) & ~TaskBlock::kTerminationActive));
@@ -1001,7 +1018,7 @@ As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTe
     m_.writeByte(block + Exit::kOffFlags, static_cast<uint8_t>(newFlags | Exit::kActive));
     m_.writeByte(block + Exit::kOffTaskByte10, m_.readByte(tb + 10));
 
-    // c18a465c..c18a46b8: the PSR becomes 04, and the interrupted registers
+    // The PSR becomes 04, and the interrupted registers
     // are saved in the block.
     m_.writeByte(rb + RequestBlock::kOffPsr, 0x04);
     m_.writeHalf(block + Exit::kOffArr, m_.readHalf(rb + RequestBlock::kOffArr));
@@ -1014,28 +1031,28 @@ As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTe
     m_.writeByte(block + Exit::kOffXr2, m_.readByte(rb + RequestBlock::kOffXr2High));
     m_.writeHalf(block + Exit::kOffXr2 + 1, m_.readHalf(rb + RequestBlock::kOffXr2Low));
 
-    // c18a46d4..c18a470c: XR1 addresses the block and XR2 the task block.
+    // XR1 addresses the block and XR2 the task block.
     m_.writeByte(rb + RequestBlock::kOffXr1High, static_cast<uint8_t>(block >> 16));
     m_.writeHalf(rb + RequestBlock::kOffXr1Low, static_cast<uint16_t>(block));
     m_.writeByte(rb + RequestBlock::kOffXr2High, static_cast<uint8_t>(tb >> 16));
     m_.writeHalf(rb + RequestBlock::kOffXr2Low, static_cast<uint16_t>(tb));
-    // nuprbbld builds the callee's frame from this one; the live registers
-    // the transfer hands on are loaded from it.
-    if (!enterSavedContext(tb, rb, "nupterm termination exit")) return TerminationExit::Refused;
+    // The request-block build builds the callee's frame from this one; the
+    // live registers the transfer hands on are loaded from it.
+    if (!enterSavedContext(tb, rb, "task termination exit")) return TerminationExit::Refused;
 
-    trace_.csp("nupterm: task {:04X} takes its termination exit - block {:06X} +14 {:02X} -> {:02X}, +26 = {:02X}; "
-               "XR1 = block, XR2 = task block, and nup1000 transfers through the entry at block+2 with R=10 Q=01 "
-               "(c18a4510..c18a4710)",
+    trace_.csp("task termination: task {:04X} takes its termination exit - block {:06X} +14 {:02X} -> {:02X}, +26 = "
+               "{:02X}; XR1 = block, XR2 = task block, and the transfer entry transfers through the entry at block+2 "
+               "with R=10 Q=01",
                tb, block, flags, m_.readByte(block + Exit::kOffFlags), savedExitFlags);
 
-    // c18a4658 stores R=10 Q=01 for nup1000 (NuEmul+944..945); entry point 0.
+    // Task termination stores R=10 Q=01 for the transfer entry; entry point 0.
     SvcRequest exit = req;
     exit.r = 0x10;
     exit.q = 0x01;
     exit.requestBlock = rb;
     exit.taskBlock = tb;
-    return transferControl(exit, "nupterm termination exit", block + Exit::kOffEntry, 0) ? TerminationExit::Transferred
-                                                                                         : TerminationExit::Refused;
+    return transferControl(exit, "task termination exit", block + Exit::kOffEntry, 0) ? TerminationExit::Transferred
+                                                                                     : TerminationExit::Refused;
 }
 
 // The task-root arm the exit reaches when the exiting request block is a
@@ -1053,8 +1070,8 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
             ? fmt::format("{} extent {}", terminatingMember->second.name, terminatingMember->second.extentSector)
             : std::string("unattributed");
 
-    trace_.csp("SVC 11: nupterm entry task {:04X}, rb {:06X}, pb {:06X} ({}): +24={:02X} +32={:02X} +40={:02X} +48={:02X} "
-               "+52/+60={:02X}/{:02X} MIC={:04X} +130/+150={:04X}/{:04X}",
+    trace_.csp("SVC 11: task termination entry task {:04X}, rb {:06X}, pb {:06X} ({}): +24={:02X} +32={:02X} "
+               "+40={:02X} +48={:02X} +52/+60={:02X}/{:02X} MIC={:04X} +130/+150={:04X}/{:04X}",
                tb, terminatingRb, terminatingPb, terminatingIdentity, m_.readByte(tb + TaskBlock::kOffTerminationState),
                m_.readByte(tb + TaskBlock::kOffStatus), m_.readByte(tb + 40),
                m_.readByte(tb + TaskBlock::kOffTerminationDependencyFlags), m_.readByte(tb + TaskBlock::kOffTerminationDepth),
@@ -1069,7 +1086,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
                  static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationState) | TaskBlock::kTerminationActive));
 
     // An armed termination exit runs before anything is released, and the
-    // task does not end yet (nupterm returns at c18a4714).
+    // task does not end yet (task termination returns early).
     switch (takeTerminationExit(req, tb, terminatingRb)) {
     case TerminationExit::Transferred: return true;
     case TerminationExit::Refused: return false;
@@ -1084,14 +1101,14 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         // A nonzero malformed return ACE is not a context in which it is
         // safe to approximate the post.  A zero ACE is valid: only the post
         // is skipped and the routine still reaches its slot-4 continuation.
-        trace_.csp("SVC 11: request block {:04X} is a task root (rb+3..5 = 0), so nupexit reaches nupterm (c18a405c), but "
-                   "task block {:04X} carries a malformed return ACE at tb+17..19 ({:04X})",
+        trace_.csp("SVC 11: request block {:04X} is a task root (rb+3..5 = 0), so program exit reaches task "
+                   "termination, but task block {:04X} carries a malformed return ACE at tb+17..19 ({:04X})",
                    req.requestBlock, tb, ace);
         return false;
     }
 
-    // c18a4770: the worker of a native SSP call hands the call back to its
-    // native caller before its resources are released (c18a481c).
+    // The worker of a native SSP call hands the call back to its
+    // native caller before its resources are released.
     returnNativeSspCall(tb, terminatingRb);
 
     // Drain tb+53..55 through the ordinary resource dequeue path, then
@@ -1101,7 +1118,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     releaseTaskTerminationIoQueues(tb, "SVC 11");
 
     int immediateDependents;
-    int dependents = scanTerminationDependents(tb, immediateDependents, "SVC 11 nupterm");
+    int dependents = scanTerminationDependents(tb, immediateDependents, "SVC 11 task termination");
 
     bool posted = true;
     if (aceIsElement) {
@@ -1112,10 +1129,10 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         // and enter slot 4.
         m_.writeHalf(ace + ActionControlElement::kOffEventType, kReturnAceEventType);
         m_.writeAddr24(tb + TaskBlock::kOffReturnAce, 0);
-        posted = completeToTask(ace, 0, "SVC 11 nupterm", true, true);
+        posted = completeToTask(ace, 0, "SVC 11 task termination", true, true);
     } else {
-        trace_.csp("SVC 11: nupterm task {:04X} has no return ACE; c18a4c34 skips the post but retains the "
-                   "terminating-task slot-4 continuation",
+        trace_.csp("SVC 11: task termination: task {:04X} has no return ACE; the post is skipped but the "
+                   "terminating-task slot-4 continuation is retained",
                    tb);
     }
 
@@ -1126,15 +1143,15 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     bool cleanupFromStatus = (terminationStatus & 0x40) != 0;
     bool cleanupTaskEnvironment = cleanupFromStatus;
     if (cleanupTaskEnvironment) {
-        trace_.csp("SVC 11: nupterm cleanup for task {:04X}: tb+32={:02X} supplies nonzero status-derived r31; c18a4cf4 "
-                   "does not take the zero branch{}",
+        trace_.csp("SVC 11: task termination cleanup for task {:04X}: tb+32={:02X} supplies a nonzero status-derived "
+                   "value; the zero branch is not taken{}",
                    tb, terminationStatus,
                    aceIsElement ? "; the posted-return-ACE path later replaces r31 with tb+65..67" : "");
-        releaseTaskWorkSpaces(tb, "SVC 11 nupterm cleanup");
-        retireTerminatingTaskFromScheduler(tb, "SVC 11 nupterm cleanup");
+        releaseTaskWorkSpaces(tb, "SVC 11 task termination cleanup");
+        retireTerminatingTaskFromScheduler(tb, "SVC 11 task termination cleanup");
     } else {
-        trace_.csp("SVC 11: nupterm {} task {:04X} has tb+32={:02X}, so status-derived r31=0; BC 4,1 at c18a4cf4 branches "
-                   "to c18a4fa0 and retains its workspaces and Q39/Q40 membership",
+        trace_.csp("SVC 11: task termination: {} task {:04X} has tb+32={:02X}, so the status-derived value is 0; the "
+                   "retain arm keeps its workspaces and Q39/Q40 membership",
                    aceIsElement ? "return-ACE" : "no-return-ACE", tb, terminationStatus);
 
         // The retained-context arm is conditional on the status byte's bit
@@ -1144,13 +1161,13 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         if ((statusAtRetain & 0x80) != 0) {
             uint8_t retainedStatus = static_cast<uint8_t>(statusAtRetain & 0x7F);
             m_.writeByte(tb + TaskBlock::kOffStatus, retainedStatus);
-            postTaskConditionsDirect(tb, 0x08, "SVC 11 nupterm retained-context nupotb");
-            trace_.csp("SVC 11: nupterm retained context: tb+32 bit 80 was set, so c18a4fbc stores tb+32 = {:02X} & 7F = "
-                       "{:02X} and calls nupotb(tb,08) (c18a4fa0-c18a4fcc)",
+            postTaskConditionsDirect(tb, 0x08, "SVC 11 task termination retained-context task post");
+            trace_.csp("SVC 11: task termination retained context: tb+32 bit 80 was set, so it stores tb+32 = {:02X} & "
+                       "7F = {:02X} and posts the task block with 08",
                        statusAtRetain, retainedStatus);
         } else {
-            trace_.csp("SVC 11: nupterm retained context: tb+32 = {:02X} has bit 80 clear, so c18a4fa8 branches to c18a4fd0 "
-                       "- no status store and no nupotb (c18a4fa0-c18a4fa8)",
+            trace_.csp("SVC 11: task termination retained context: tb+32 = {:02X} has bit 80 clear - no status "
+                       "store and no task post",
                        statusAtRetain);
         }
     }
@@ -1161,10 +1178,10 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     // invokes termination again; the machine observes the outstanding
     // native state and unwinds to its native caller.  No host call stack
     // survives across guest execution, so that frame is per-task state.
-    // The native-state escape at c18a4f00 is reached only through the
-    // cleanup arm.  A retained job step branches from c18a4cf4 straight to
-    // c18a4fa0, balances its counters, and enters slot 4 again; its older
-    // synchronous nup1000 frames remain suspended until the guest marks the
+    // The native-state escape is reached only through the cleanup arm.  A
+    // retained job step branches straight to the retain arm, balances its
+    // counters, and enters slot 4 again; its older synchronous transfer-entry
+    // frames remain suspended until the guest marks the
     // actual end of job with TB_STAT bit 0x40.  Unwinding one here resumes
     // the supposedly terminated MSP frame after its root SVC 11 (on SSP
     // 7.5, $FREX's fatal ID-0011 path).
@@ -1179,16 +1196,15 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         // been read.
         if (cleanupTaskEnvironment) releaseTerminatingTaskProgramState(tb, "SVC 11 native continuation return after cleanup");
         redispatch_ = true;
-        enableDispatching("SVC 11 native continuation return", "guest termination returned to native nup1000 caller");
+        enableDispatching("SVC 11 native continuation return", "guest termination returned to the native transfer-entry caller");
         std::string nativeReturn =
             innermost == NativeTransferContinuation::AbnormalEnd
-                ? "SLIC nuab resumes at c18cdc90, requeues its 32-byte native context at c18cdc98-c18cdcd8, and clears "
-                  "NuEmul's direct current fields at c18cdce0-c18cdd00 (the context payload is not represented by this host "
-                  "continuation)"
-                : "the outer nupterm resumes after its c18a502c nup1000 call and immediately returns through c18a5030 into "
-                  "nupexit";
-        trace_.csp("SVC 11: task {:04X} completes {} pending native nup1000 continuation(s), innermost {}; nested nupterm "
-                   "returns at c18a5030 and {}; slot 4 is not entered again; request state was {}",
+                ? "the A/36 host's abnormal end resumes, requeues its 32-byte native context, and clears the emulator "
+                  "layer's direct current fields (the context payload is not represented by this host continuation)"
+                : "the outer task termination resumes after its transfer-entry call and immediately returns into "
+                  "program exit";
+        trace_.csp("SVC 11: task {:04X} completes {} pending native transfer-entry continuation(s), innermost {}; nested "
+                   "task termination returns and {}; slot 4 is not entered again; request state was {}",
                    tb, nativeDepth, continuationName(innermost), nativeReturn,
                    cleanupTaskEnvironment ? "released by the cleanup arm" : "retained by tb+32.40 clear");
         if (!dispatch("SVC 11 native continuation return")) {
@@ -1196,10 +1212,10 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
             // queue: the ordinary external-event idle, exactly as after a
             // guest wait, not a refused SVC.
             parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} completed its native termination continuation and no "
-                                         "task is ready - nudspchA's no-task exit (c180e04c){}",
+                                         "task is ready - the dispatcher's no-task exit{}",
                                          tb, undischargedActionsSuffix()));
-            trace_.csp("SVC 11: task {:04X} completed its native nup1000 continuation; no runnable task remains, so nudspchA "
-                       "takes its normal no-task exit and waits for external work",
+            trace_.csp("SVC 11: task {:04X} completed its native transfer-entry continuation; no runnable task remains, so "
+                       "the dispatcher takes its normal no-task exit and waits for external work",
                        tb);
             return posted;
         }
@@ -1207,8 +1223,8 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     }
 
     // An ordinary asynchronous task returns through its ACE.  Once that
-    // post and the cleanup above have completed, nupterm returns to the
-    // dispatcher; transfer slot 4 is the CTE termination continuation for
+    // post and the cleanup above have completed, task termination returns to
+    // the dispatcher; transfer slot 4 is the CTE termination continuation for
     // tasks which have no requester to return to.  Entering #CTEI for every
     // successful child task made its initial guard reject the task: normal
     // allocated IDs are neither the IPL/CTE IDs it admits, nor do they carry
@@ -1224,7 +1240,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
                    tb, ace);
         if (!dispatch("SVC 11 return-ACE termination"))
             parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} returned through its ACE and no task is ready - "
-                                         "nudspchA's no-task exit (c180e04c){}",
+                                         "the dispatcher's no-task exit{}",
                                          tb, undischargedActionsSuffix()));
         return posted;
     }
@@ -1240,12 +1256,12 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         // the termination program.
         m_.writeByte(tb + TaskBlock::kOffTerminationDepth, static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationDepth) - 1));
         m_.writeByte(tb + TaskBlock::kOffTerminationPass, static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffTerminationPass) - 1));
-        trace_.csp("SVC 11: nupterm final handoff decremented +52/+60 to {:02X}/{:02X} (c18a4fd0-c18a4ff0)",
+        trace_.csp("SVC 11: task termination final handoff decremented +52/+60 to {:02X}/{:02X}",
                    m_.readByte(tb + TaskBlock::kOffTerminationDepth), m_.readByte(tb + TaskBlock::kOffTerminationPass));
 
         // The terminating task's own frame becomes the context the
         // continuation runs in: its register image is what slot 4 inherits.
-        enterSavedContext(tb, terminatingRb, "SVC 11 nupterm slot 4");
+        enterSavedContext(tb, terminatingRb, "SVC 11 task termination slot 4");
 
         SvcRequest continuation;
         continuation.r = 0x04;
@@ -1254,10 +1270,10 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         continuation.taskBlock = tb;
         stampRequest(terminatingRb, continuation);
         int entry = table + kTransferControlEntryBytes * kTransferControlTerminate;
-        trace_.csp("SVC 11: nupterm internal continuation -> transfer table {:04X} + 5 x 4 = {:04X}; terminating task "
-                   "{:04X}, request block {:04X} (c18a4ff8..c18a502c)",
+        trace_.csp("SVC 11: task termination internal continuation -> transfer table {:04X} + 5 x 4 = {:04X}; "
+                   "terminating task {:04X}, request block {:04X}",
                    table, entry, tb, terminatingRb);
-        continued = transferControl(continuation, "SVC 11 nupterm slot 4", entry, 0);
+        continued = transferControl(continuation, "SVC 11 task termination slot 4", entry, 0);
         if (continued) {
             pushNativeTransferContinuation(tb, NativeTransferContinuation::TaskTermination);
             // The native continuation keeps using the terminating frame's
@@ -1268,23 +1284,26 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
             // The cleanup arm releases the chain when the native continuation
             // returns.  With tb+32.40 clear, SLIC deliberately retains the
             // whole context and so do we.
-            trace_.csp("SVC 11: nupterm slot-4 retained old request frame addressability through the native continuation; "
-                       "current rb is {:04X}", currentRequestBlock_);
+            trace_.csp("SVC 11: task termination slot-4 retained old request frame addressability through the native "
+                       "continuation; current rb is {:04X}",
+                       currentRequestBlock_);
         }
         // The post may have requested a dispatch when the return target was
         // waiting; the termination program is nevertheless entered at once
         // in the terminating task and decides its own disposition.
         if (continued) redispatch_ = false;
     } else {
-        trace_.csp("SVC 11: nupterm cannot enter internal transfer slot 4: posted={}, terminating rb={:04X}, table={:04X}",
+        trace_.csp("SVC 11: task termination cannot enter internal transfer slot 4: posted={}, terminating rb={:04X}, "
+                   "table={:04X}",
                    posted ? "True" : "False", terminatingRb, table);
     }
 
-    trace_.csp("SVC 11: nupterm - task block {:04X} root-exits; return ACE {:04X} post target {:04X} (zero means no post); "
-               "slot-4 continuation entered in the terminating task={} (c18a4c70 nupo0024 + c18a5010 nup1000)",
+    trace_.csp("SVC 11: task termination - task block {:04X} root-exits; return ACE {:04X} post target {:04X} (zero "
+               "means no post); slot-4 continuation entered in the terminating task={} (the ACE post, then the transfer "
+               "entry)",
                tb, ace, target, continued ? "True" : "False");
-    trace_.csp("SVC 11: nupterm dependency scan selected {} task(s), {} entered CTEI immediately and {} were armed for "
-               "deferred termination",
+    trace_.csp("SVC 11: task termination dependency scan selected {} task(s), {} entered CTEI immediately and {} were "
+               "armed for deferred termination",
                dependents, immediateDependents, dependents - immediateDependents);
     return posted && continued;
 }
@@ -1305,7 +1324,7 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
     while (task != 0) {
         if (!chainStepValid(task, taskSteps++, header) || task + TaskBlock::kOffRequestBlock + 3 > m_.backingBytes() ||
             !TaskBlock::isTaskBlock(m_, task)) {
-            trace_.csp("{}: nupterm dependency scan stops at malformed Queue-39 task {:06X}", call, task);
+            trace_.csp("{}: task termination dependency scan stops at malformed Queue-39 task {:06X}", call, task);
             break;
         }
 
@@ -1317,8 +1336,8 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
             if (!chainStepValid(ace, aceSteps++, task + TaskBlock::kOffReturnAce) ||
                 ace + ActionControlElement::kSize > m_.backingBytes() ||
                 m_.readHalf(ace + ActionControlElement::kOffEyecatcher) != ActionControlElement::kEyecatcher) {
-                trace_.csp("{}: nupterm dependency scan stops malformed ACE chain {:06X} owned by task {:04X}", call, ace,
-                           task);
+                trace_.csp("{}: task termination dependency scan stops malformed ACE chain {:06X} owned by task {:04X}",
+                           call, ace, task);
                 break;
             }
 
@@ -1339,8 +1358,8 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
                 if (!enterNow) {
                     m_.writeByte(task + TaskBlock::kOffDeferredWait, 0xFF);
                     m_.writeByte(task + TaskBlock::kOffStatus, static_cast<uint8_t>(status | TaskBlock::kStatusDeferredTermination));
-                    trace_.csp("{}: nupterm dependency ACE {:04X} selects task {:04X} for dying task {:04X}; deferred: "
-                               "tb+6=FF, tb+32 {:02X}->{:02X} (c18a4b74..c18a4b80)",
+                    trace_.csp("{}: task termination dependency ACE {:04X} selects task {:04X} for dying task {:04X}; "
+                               "deferred: tb+6=FF, tb+32 {:02X}->{:02X}",
                                call, ace, task, terminatingTb, status, m_.readByte(task + TaskBlock::kOffStatus));
                 } else {
                     int rb = m_.readAddr24(task + TaskBlock::kOffRequestBlock);
@@ -1353,7 +1372,7 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
                         continuation.requestBlock = rb;
                         continuation.taskBlock = task;
                         stampRequest(rb, continuation);
-                        postTaskConditionsDirect(task, 0xFF, call + " scan nupotb");
+                        postTaskConditionsDirect(task, 0xFF, call + " scan task post");
                         int entry = table + kTransferControlEntryBytes * kTransferControlTerminate;
                         entered = transferControl(continuation, call + " dependency slot 4", entry, 0);
                     }
@@ -1361,15 +1380,15 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
                     if (entered) {
                         pushNativeTransferContinuation(task, NativeTransferContinuation::TaskTermination);
                         immediate++;
-                        trace_.csp("{}: nupterm dependency ACE {:04X} selects task {:04X} for dying task {:04X}; immediate "
-                                   "CTEI (c18a4b8c..c18a4bcc)",
+                        trace_.csp("{}: task termination dependency ACE {:04X} selects task {:04X} for dying task "
+                                   "{:04X}; immediate CTEI",
                                    call, ace, task, terminatingTb);
                     } else {
                         m_.writeByte(task + TaskBlock::kOffDeferredWait, 0xFF);
                         m_.writeByte(task + TaskBlock::kOffStatus,
                                      static_cast<uint8_t>(status | TaskBlock::kStatusDeferredTermination));
-                        trace_.csp("{}: nupterm could not enter dependency task {:04X} immediately (rb={:04X}, table={:04X}); "
-                                   "armed deferred termination instead",
+                        trace_.csp("{}: task termination could not enter dependency task {:04X} immediately (rb={:04X}, "
+                                   "table={:04X}); armed deferred termination instead",
                                    call, task, rb, table);
                     }
                 }
@@ -1404,7 +1423,7 @@ int As36ControlStorageProcessor::scanTerminationDependentsExperiment(int& immedi
 bool As36ControlStorageProcessor::freeSecondRequestBlock(SvcRequest& req)
 {
     freeChainedRequestBlock(req.requestBlock + RequestBlock::kOffPrevious, "SVC 05",
-                            "nupunstk, the second block on the task's stack");
+                            "the unstack: the second block on the task's stack");
     return true;
 }
 
@@ -1498,8 +1517,9 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
 {
     uint8_t mode = ProgramBlock::mode(m_, calleePb);
     if ((mode & 0xA0) == 0xA0) {
-        // nuprblen (c18a64d8..c18a64e4) reserves no caller-map room for an
-        // A0-class callee and nup2000 does not call nucmclr for it: such a
+        // The request-block length calculation reserves no caller-map room for
+        // an A0-class callee and transfer activation does not call the
+        // common area copy for it: such a
         // program sees SLIC low storage through ATR 1 and its own module,
         // plus whatever its header MAP list and SVC 2F build.  Copying the
         // caller's map here hid real page 1 behind the caller's region and
@@ -1521,8 +1541,8 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
     bool skipCallerProgram = (mode & 0x80) != 0 || (ProgramBlock::attribute(m_, callerPb) & 0x12) != 0;
     int required = sourceCount + (skipCallerProgram ? 0 : 1);
     if (destinationTable + required * MapTable::kEntryBytes > MapTable::blockEnd(m_, calleeRb)) {
-        trace_.csp("{}: nucmclr needs {} map entries copied from rb {:06X}, past the end of destination rb {:06X} - nuersvc "
-                   "code 83",
+        trace_.csp("{}: the common area copy needs {} map entries copied from rb {:06X}, past the end of destination rb "
+                   "{:06X} - the SVC error exit with code 83",
                    call, required, callerRb, calleeRb);
         return false;
     }
@@ -1534,7 +1554,7 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
         int disk = m_.readAddr24(callerPb + StorageBlock::kOffDiskAddress);
         if (disk != 0 && regionPages > pages) pages = regionPages;
         MapTable::write(m_, destinationTable, ProgramBlock::loadPage(m_, callerPb), pages, 0, callerPb);
-        referenceInheritedMapObject(callerPb, call + " nucmclr caller program");
+        referenceInheritedMapObject(callerPb, call + " common area copy, caller program");
         destinationCount++;
     }
 
@@ -1544,13 +1564,12 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
         for (int b = 0; b < MapTable::kEntryBytes; b++) m_.writeByte(destination + b, m_.readByte(source + b));
 
         int block = m_.readAddr24(destination + MapTable::kOffBlock);
-        referenceInheritedMapObject(block, call + " nucmclr map");
+        referenceInheritedMapObject(block, call + " common area copy, map");
         destinationCount++;
     }
 
     MapTable::setCount(m_, calleeRb, destinationCount);
-    trace_.csp("{}: nucmclr copied {} caller map entr{} from rb {:06X} to rb {:06X}{} (callee mode {:02X}; "
-               "c1891178..c189123C)",
+    trace_.csp("{}: the common area copy copied {} caller map entr{} from rb {:06X} to rb {:06X}{} (callee mode {:02X})",
                call, sourceCount, sourceCount == 1 ? "y" : "ies", callerRb, calleeRb,
                skipCallerProgram ? "" : " and prepended the caller program", mode);
     return destinationCount != 0;
@@ -1627,8 +1646,8 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
     // A swapped program whose transfer entry says its core size differs
     // owns the header-sized private core, including its zero-filled tail.
     // ProgramBlock::applyHeader publishes that larger logical page count;
-    // reserve the matching physical frames first so nucratr cannot map an
-    // unowned arena tail later reused by another module/workspace.  Do not
+    // reserve the matching physical frames first so the ATR-file rebuild
+    // cannot map an unowned arena tail later reused by another module/workspace.  Do not
     // apply this to ordinary core-size-differs overlays (including early IPL
     // modules): their extra logical pages are intentionally supplied by the
     // caller, and expanding them changes the transfer relocation contract.
@@ -1679,7 +1698,8 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
     // reading; a different block first invalidates the old owner.
     if (inPlace && currentTransientProgramBlock_ == pb) {
         m_.writeHalf(pb + ProgramBlock::kOffPagesReady, static_cast<uint16_t>(ProgramBlock::pageCount(m_, pb)));
-        trace_.csp("{}: PB {:04X} still owns system-transient storage at {:04X}; NuMsContentsMgmt returns 0 without a read",
+        trace_.csp("{}: PB {:04X} still owns system-transient storage at {:04X}; the main-storage contents manager "
+                   "returns 0 without a read",
                    call, pb, at);
     } else {
         if (inPlace) invalidateSystemTransientOwner(call + " transient replacement");
@@ -1869,7 +1889,7 @@ bool As36ControlStorageProcessor::fastTransfer(SvcRequest& req)
     applyTransferVector(req.requestBlock, vector);
 
     trace_.csp("SVC 0C: entry {:02X} -> {:04X} prefix {:02X}; saved {:04X} prefix {:02X} mode {:02X} at guest {:04X}. "
-               "Dispatching would be disabled (NuEmul[0x671] = 1) but there is no dispatcher to disable",
+               "Dispatching would be disabled but there is no dispatcher to disable",
                offset, vector & 0xFFFF, (vector >> 16) & 0xFF, m_.readHalf(kFastTransferSaveArea + 2),
                m_.readByte(kFastTransferSaveArea + 1), m_.readByte(kFastTransferSaveArea), kFastTransferSaveArea);
     return true;
@@ -1925,12 +1945,12 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
     int raw = (req.inline1 << 8) | req.inline2;
     int mic = raw >= 0x8000 ? raw - 0x8000 : raw;
 
-    // nuerdump (c18d8b50) tests tb+32 bit 10 first: a dump request on a task
+    // The dump request tests tb+32 bit 10 first: a dump request on a task
     // already in abnormal termination is a recursive abend and goes directly
-    // to nuerabt code 2D (c18d8b8c).
+    // to the invalid-request abend code 2D.
     if (uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus); (status & TaskBlock::kStatusAbnormalTermination) != 0)
-        return refuse("SVC 22: recursive abnormal termination in task block {:04X} (tb+32={:02X}); nuerdump goes directly to "
-                      "nuerabt code 2D at c18d8b8c - NuEmul::abTermSys, system termination: the machine stops",
+        return refuse("SVC 22: recursive abnormal termination in task block {:04X} (tb+32={:02X}); the dump request goes "
+                      "directly to the invalid-request abend with code 2D - system termination: the machine stops",
                       tb, status);
 
     if (mic == 0) {
@@ -1939,7 +1959,8 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
         return true;
     }
 
-    // The DECIMAL MIC is what a human sees (nuhexdec), not the hex one.
+    // The DECIMAL MIC is what a human sees (the hex-to-decimal conversion),
+    // not the hex one.
     int shown = hexToDecimal(mic);
     std::string source = req.sourceIar == 0
                              ? std::string()
@@ -1951,20 +1972,20 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
         m_.writeHalf(GuestLowStorage::kLowStorage, static_cast<uint16_t>(shown));
         m_.writeHalf(tb + TaskBlock::kOffMic, static_cast<uint16_t>(shown));
         trace_.csp("SVC 22: task block {:04X} MIC 0038 - a task dump is taken but the task is NOT terminated (SA21-9436 "
-                   "3-109; nuab's r20 = 65 arm at c18cc810 leaves tb+32 bit 10 clear). tb+62 = 0x0800 = {:04X}, control "
+                   "3-109; abnormal end's code-65 arm leaves tb+32 bit 10 clear). tb+62 = 0x0800 = {:04X}, control "
                    "continues at {:04X}",
                    tb, shown, m_.readHalf(req.requestBlock + RequestBlock::kOffIar));
         return true;
     }
 
-    // nuerdump calls nuab(tb, 0, 10, MIC).  nuab's code-10 arm
-    // (c18cc7d4..c18cc828) sends a MIC of 0100 or more, or 0010, to the
-    // general arm every abnormal end shares; any other MIC below 0100 is a
-    // system program check, passed straight to nuerabt and so to
-    // NuEmul::abTermSys, whichever task issued it.
+    // The dump request calls abnormal end with (tb, 0, 10, MIC).  Abnormal
+    // end's code-10 arm sends a MIC of 0100 or more, or 0010, to the general
+    // arm every abnormal end shares; any other MIC below 0100 is a system
+    // program check, passed straight to the invalid-request abend and so to
+    // system termination, whichever task issued it.
     if (mic < 0x0100 && mic != 0x0010)
         return refuse("SVC 22: task block {:04X} ends abnormally with MIC {:04X}{}{} (decimal {:04X}), which is below 0100 - "
-                      "nuab passes it to nuerabt at c18cc828, NuEmul::abTermSys: system termination with MIC {:04X}, the "
+                      "abnormal end passes it to the invalid-request abend: system termination with MIC {:04X}, the "
                       "machine stops",
                       tb, mic, from, source, shown, shown);
 
@@ -1972,17 +1993,17 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
                        fmt::format("MIC {:04X}{}{} is 0100 or greater (or 0010)", mic, from, source));
 }
 
-// nuab's general arm (c18cc678..c18cc764), shared by every abnormal end
-// that does not go straight to nuerabt - SVC 22 with a MIC of 0100 or
+// Abnormal end's general arm, shared by every abnormal end that does not go
+// straight to the invalid-request abend - SVC 22 with a MIC of 0100 or
 // more, and the supervisor call error exit:
-//   - no task block, or task id (tb+2) 0009 or 0019, a system task: nuerabt
-//     with the MIC - NuEmul::abTermSys, the system terminates and the
-//     machine stops (c18cc67c..c18cc75c);
-//   - a task already ending abnormally (tb+32 bit 10): nuerabt again
-//     (c18cc764..c18cc85c);
+//   - no task block, or task id (tb+2) 0009 or 0019, a system task: the
+//     invalid-request abend with the MIC - system termination, the system
+//     terminates and the machine stops;
+//   - a task already ending abnormally (tb+32 bit 10): the invalid-request
+//     abend again;
 //   - any other task: it ends abnormally with the MIC, shown in decimal
-//     (nuhexdec, c18cc9dc), and continues through system transfer slot 1D
-//     (c18cdc3c..c18cdc88).
+//     (the hex-to-decimal conversion), and continues through system
+//     transfer slot 1D.
 // False when the machine stops, with the reason as the refusal.
 bool As36ControlStorageProcessor::abnormalEnd(int tb, int mic, const char* who, const std::string& cause)
 {
@@ -1990,20 +2011,20 @@ bool As36ControlStorageProcessor::abnormalEnd(int tb, int mic, const char* who, 
     constexpr uint16_t kSystemTaskId = 0x0019;
     const int shown = hexToDecimal(mic);
     if (!TaskBlock::isTaskBlock(m_, tb))
-        return refuse("{}: {} with no task block ({:06X}) - nuab reaches nuerabt with MIC {:04X}: system termination, the "
-                      "machine stops",
+        return refuse("{}: {} with no task block ({:06X}) - abnormal end reaches the invalid-request abend with MIC "
+                      "{:04X}: system termination, the machine stops",
                       who, cause, tb, shown);
 
     const uint16_t taskId = m_.readHalf(tb + TaskBlock::kOffTaskId);
     if (taskId == kIplTaskId || taskId == kSystemTaskId)
-        return refuse("{}: {} in system task {:04X} (task block {:06X}) - nuab's task-id test (c18cc67c..c18cc6ac) reaches "
-                      "nuerabt with MIC {:04X}: system termination, the machine stops",
+        return refuse("{}: {} in system task {:04X} (task block {:06X}) - abnormal end's task-id test reaches "
+                      "the invalid-request abend with MIC {:04X}: system termination, the machine stops",
                       who, cause, taskId, tb, shown);
 
     const uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus);
     if ((status & TaskBlock::kStatusAbnormalTermination) != 0)
-        return refuse("{}: {} in task {:04X}, which is already ending abnormally (tb+32 = {:02X}) - nuab reaches nuerabt "
-                      "with MIC {:04X} (c18cc840..c18cc85c): the machine stops",
+        return refuse("{}: {} in task {:04X}, which is already ending abnormally (tb+32 = {:02X}) - abnormal end "
+                      "reaches the invalid-request abend with MIC {:04X}: the machine stops",
                       who, cause, taskId, status, shown);
 
     m_.writeHalf(GuestLowStorage::kLowStorage, static_cast<uint16_t>(shown));
@@ -2015,18 +2036,18 @@ bool As36ControlStorageProcessor::abnormalEnd(int tb, int mic, const char* who, 
     return enterAbnormalTermination(tb, who);
 }
 
-// nuab's task-ending tail, shared by SVC 22 and the supervisor call error
+// Abnormal end's task-ending tail, shared by SVC 22 and the supervisor call error
 // path: the abending task and its live request block stay current, the
 // supervisor call is stamped, and table+145 is entered directly.
 bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* who)
 {
-    const std::string label = fmt::format("{} nuab slot 1D", who);
+    const std::string label = fmt::format("{} abnormal end slot 1D", who);
     // The dump, message and resource cleanup before this tail are not
     // modelled; reaching the guest termination program is the disposition.
     int table = directArea_.read(DirectArea::kTransferControlTable);
     int rb = m_.readAddr24(tb + TaskBlock::kOffRequestBlock);
     if (table == 0 || rb == 0) {
-        trace_.csp("{}: nuab cannot enter slot 1D: table={:04X}, rb={:04X}", who, table, rb);
+        trace_.csp("{}: abnormal end cannot enter slot 1D: table={:04X}, rb={:04X}", who, table, rb);
         return false;
     }
 
@@ -2047,8 +2068,8 @@ bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* w
     m_.writeHalf(tb + TaskBlock::kOffState, 0);
     m_.writeByte(tb + 52, static_cast<uint8_t>(m_.readByte(tb + 52) + 1));
     int entry = table + kTransferControlEntryBytes * kAbnormalTerminationTransferId;
-    trace_.csp("{}: nuab internal continuation -> transfer table {:04X} + 5 x 1D = {:04X}; task {:04X}, request block "
-               "{:04X} (c18cdc6c..c18cdc88)",
+    trace_.csp("{}: abnormal end internal continuation -> transfer table {:04X} + 5 x 1D = {:04X}; task {:04X}, "
+               "request block {:04X}",
                who, table, entry, tb, rb);
     bool continued = transferControl(continuation, label, entry, 0);
     if (continued) {
@@ -2058,23 +2079,23 @@ bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* w
         uint8_t liveStatus = m_.readByte(tb + TaskBlock::kOffStatus);
         m_.writeByte(tb + TaskBlock::kOffStatus, static_cast<uint8_t>(liveStatus | TaskBlock::kStatusNuabContextAssigned));
         pushNativeTransferContinuation(tb, NativeTransferContinuation::AbnormalEnd);
-        trace_.csp("{}: nuab slot 1D is active for task {:04X}; tb+32 {:02X}->{:02X} (nuasgncs success and OR 01 at "
-                   "c18cc884-c18cc8b4); its nested nupterm will return to the native continuation instead of re-entering "
-                   "slot 4",
+        trace_.csp("{}: abnormal end slot 1D is active for task {:04X}; tb+32 {:02X}->{:02X} (the system-queue-space "
+                   "assign succeeded, then OR 01); its nested task termination will return to the native continuation "
+                   "instead of re-entering slot 4",
                    who, tb, liveStatus, m_.readByte(tb + TaskBlock::kOffStatus));
         redispatch_ = false;
     }
     return continued;
 }
 
-// NuEmul::nuersvc (c18d8890), the supervisor call error exit every SVC
-// handler that finds an invalid request calls with its own code: it calls
-// nuab(current task, 0, code, 0), which takes the general arm with the
+// The supervisor call error exit, which every SVC handler that finds an
+// invalid request calls with its own code: it calls abnormal end with
+// (current task, 0, code, 0), which takes the general arm with the
 // code as the MIC, and, for any code but 4, unwinds the supervisor call,
 // which therefore never completes.
 bool As36ControlStorageProcessor::supervisorCallError(const SvcRequest& req, int code, const char* who)
 {
-    return abnormalEnd(req.taskBlock, code, who, fmt::format("nuersvc code {} (c18d8890)", code));
+    return abnormalEnd(req.taskBlock, code, who, fmt::format("the SVC error exit code {}", code));
 }
 
 // Binary to packed decimal: everything that shows a MIC to a human runs
@@ -2158,9 +2179,9 @@ bool As36ControlStorageProcessor::mainStorageRelocatingLoader(SvcRequest& req)
         // This arm resolves the relative address and hands off to the
         // memory resident overlay pool, which is the machine's own native
         // state and not a guest control block; no pool can be sourced.
-        trace_.csp("SVC 52: request type {:02X} bit 10 is 'load a memory resident overlay by relative address'. nuLdr "
-                   "resolves the address and calls nupmro/nupstma (c1894194, c18941b4) - the overlay POOL, which lives in "
-                   "SLIC's own object and not in guest storage. No pool can be sourced",
+        trace_.csp("SVC 52: request type {:02X} bit 10 is 'load a memory resident overlay by relative address'. The "
+                   "loader resolves the address and calls the overlay-pool routines - the overlay POOL, which lives in "
+                   "the A/36 host's own object and not in guest storage. No pool can be sourced",
                    type);
         return false;
     }
@@ -2243,7 +2264,7 @@ bool As36ControlStorageProcessor::mainStorageRelocatingLoader(SvcRequest& req)
         startControl = (startControl + delta) & 0xFFFFFF;
     } else {
         trace_.csp("SVC 52: load address {:06X} equals link address {:06X}, so no relocation is required (3-146, and "
-                   "nuLdrPostProcess c1893d5c)",
+                   "the loader's post-processing)",
                    loadAddress, relocationBase);
     }
 
@@ -2332,7 +2353,10 @@ bool As36ControlStorageProcessor::relocateModule(std::vector<uint8_t>& image, in
 
         cursor += b;
         if (b == kRldInvalid) {
-            trace_.csp("SVC 52: relocation directory byte FD at sector {}+{} - nulx raises nuerr (c1893f2c)", sector, offset);
+            trace_.csp("SVC 52: relocation directory byte FD at sector {}+{} - the relocation loader raises a machine "
+                       "check",
+                       sector, offset);
+
             return false;
         }
 

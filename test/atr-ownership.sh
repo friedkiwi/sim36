@@ -102,7 +102,7 @@ checkre "SVC 11 releases the callee's file" \
 # so program exit returns WITHOUT calling the ATR rebuild - which is
 # only sound because the caller's own file was never touched.
 checkre "program exit skips the ATR rebuild" \
-  'SVC 11: .* - program block [0-9A-F]+ is ready and rb\+44 bit 40 is clear' "$ipl"
+  'SVC 11: program exit skips the ATR-file rebuild - program block [0-9A-F]+ is ready and rb\+44 bit 40 is clear' "$ipl"
 
 # ...and the caller resumes, translated, where it called.  Return addresses
 # are the volume's own (SSP 7.5's MSIPL phase 2 comes back to 1C26, the

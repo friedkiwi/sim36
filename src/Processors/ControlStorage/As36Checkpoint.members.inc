@@ -47,7 +47,7 @@ public:
         std::vector<std::string> loadedMemberNames;
         ActionControlElementQueue::CheckpointState aces;
         // Who owns the MSP's registers (LiveOwnerState: 0 idle, 1 running,
-        // 2 saved) and the owner's request block.  Idle is nudspchA's
+        // 2 saved) and the owner's request block.  Idle is the dispatcher's
         // no-task park: a restored machine resumes through it, not from
         // registers that belong to no task.  A dispatch a host post asked
         // for and the driver has not yet honoured is carried with it.

@@ -3,10 +3,10 @@
 
 Nothing here is guest state: it is one program, run as the IPL task (task
 block 0F00, request block 0E00, both left by `ipl pause`), issuing SVC 0B once
-per mask that NuSetAction::executeRequest (c18ab2f0) switches on, plus the two
-that are not in that switch (0x79, inline in nusvc; 0x29, SSP R3's device-status
+per mask that the set-action executor switches on, plus the two that are not
+in that switch (0x79, inline in the SVC handler; 0x29, SSP R3's device-status
 equate), plus one the switch defaults on (0x33).  The program ends in SVC 1E so
-the only task waits and nudspchA takes its no-task exit, which is where the
+the only task waits and the dispatcher takes its no-task exit, which is where the
 model reports the posts it could not run.
 """
 import sys

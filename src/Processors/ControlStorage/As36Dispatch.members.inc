@@ -110,8 +110,7 @@
     bool taskWait(SvcRequest& req);
     bool asynchronousTaskWait(SvcRequest& req);
     bool canSuspendAsynchronously(int tb, const std::string& call);
-    bool refuseField(const std::string& call, int tb, int field, bool refused, const std::string& why,
-                     const std::string& site);
+    bool refuseField(const std::string& call, int tb, int field, bool refused, const std::string& why);
     bool asynchronousTaskReadyCheck(SvcRequest& req);
     bool postTaskCheckDispatch(int tb, const std::string& call, bool returnXr2OnPost = true,
                                bool deferDispatch = false);
@@ -133,8 +132,8 @@
                         bool deferDispatch = false);
     bool postTaskCheck(int tb, const std::string& call, bool returnXr2OnPost = true, bool deferDispatch = false);
     bool postTaskByTaskId(SvcRequest& req);
-    // SVC 02, and nuwait as the delayed device calls reach it under Q bit 7;
-    // `call` labels the trace.
+    // SVC 02, and the event wait as the delayed device calls reach it under Q
+    // bit 7; `call` labels the trace.
     bool eventWait(SvcRequest& req, const std::string& call = "SVC 02");
     static bool waitEventTypeMatches(uint16_t wr6, uint16_t type);
     bool completedEventForTask(SvcRequest& req);
@@ -171,7 +170,7 @@
     // Action 2D's consumer past the scan-all arm: wsexit -> wsdcbchk walks
     // QH50 and issues each display's staged message-waiting command.
     void wsDeviceStatusCheck(const std::string& call);
-    // wspostts (c18c8fe0): release the wsquelck lock and general-post 2000.
+    // wspostts: release the wsquelck lock and general-post 2000.
     void wsPostTaskStatus(const std::string& call);
 
     // ---- SVC 20 and 21: resource allocation ----------------------------------
