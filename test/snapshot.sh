@@ -26,9 +26,22 @@ same() {     # same <name> <a> <b>: the two values agree and are not empty
     fi
 }
 
+# The machine: the shared definition, which presents an Advanced/36.  On an
+# autoinstall volume the model is the one the volume's own table records
+# instead: SSP 5.1 (r5.1) refuses to run on an Advanced/36 identity and stops
+# with MIC 0239 before its SIGN ON panel.
+machine="$TMP/machine.sim"
+{
+    printf '%s\n' "do $ROOT/test/advanced36-nolisten.sim"
+    case ${SIM36_VOLUME_RELEASE:-licensed} in
+      licensed) ;;
+      *) printf '%s\n' "set machine model auto" ;;
+    esac
+} > "$machine"
+
 snapshot="$TMP/machine.s36"
 cat >"$TMP/snapshot.sim" <<EOF
-do $ROOT/test/advanced36-nolisten.sim
+do $machine
 attach disk0 $SIM36_VOLUME ro
 ipl
 wait idle 30
@@ -71,7 +84,7 @@ rcheck "the load reports the saved IAR and count" \
 # All three must follow one instruction stream.  (A checkpoint cannot be
 # taken at the panel itself: its PUT-with-invite is outstanding.)
 cat >"$TMP/probe.sim" <<SIM
-do $ROOT/test/advanced36-nolisten.sim
+do $machine
 set machine ipl-type attend
 attach disk0 $SIM36_VOLUME overlay
 ipl
@@ -101,7 +114,7 @@ continue_to_answer() {
     echo "quit"
 }
 run_from() {   # run_from <how the machine reaches the checkpoint>
-    { printf '%s\n' "do $ROOT/test/advanced36-nolisten.sim"; printf '%s\n' "$1"; continue_to_answer; } > "$TMP/resume.sim"
+    { printf '%s\n' "do $machine"; printf '%s\n' "$1"; continue_to_answer; } > "$TMP/resume.sim"
     "$SIM36" -c "$TMP/resume.sim" 2>&1
 }
 part=$((panel * 3 / 4))

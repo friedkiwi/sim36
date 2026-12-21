@@ -32,6 +32,8 @@ Options for investigation (the gate uses none of them):
     --model=MODEL     generate on another machine model
     --disk-mb=N       generate on an N MB disk instead of 200 MB (30 gives a
                       5362 its 30 MB drive's unit definition records)
+    --disk-bytes=N    generate on an N-byte disk (67558400 gives a 5364 its
+                      Solar II drive's disk record)
     --force-bypass    send the answer even when SSP shows the prompt as a
                       non-display bypass field, which a real display cannot
                       type into (Release 1 to 4 on a blank disk)
@@ -59,6 +61,8 @@ DISK_BYTES = 209715200
 for _a in sys.argv[1:]:
     if _a.startswith("--disk-mb="):
         DISK_BYTES = int(_a.split("=", 1)[1]) * 1024 * 1024
+    elif _a.startswith("--disk-bytes="):
+        DISK_BYTES = int(_a.split("=", 1)[1])
 VERBOSE = "--verbose" in sys.argv
 FORCE_BYPASS = "--force-bypass" in sys.argv
 

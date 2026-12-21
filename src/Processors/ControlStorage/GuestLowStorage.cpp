@@ -302,15 +302,16 @@ std::optional<GuestLowStorage::DiskRecords> GuestLowStorage::emulatorDiskRecords
     if (length < kUdtPersistedBytes) return std::nullopt;
     // The communications lines are configuration, so a table that differs
     // from ours only in its line records is still ours.  Any identity will
-    // do for the template: the comparison skips that byte.
+    // do for the template: the comparison skips that byte, and the storage
+    // word, which follows the machine type.
     const std::vector<uint8_t> table = withoutCommLines(std::vector<uint8_t>(udt, udt + length));
-    for (DiskRecords drive :
-         {DiskRecords::Advanced36, DiskRecords::ThirtyMegabyteR2toR4, DiskRecords::ThirtyMegabyteR5}) {
+    for (DiskRecords drive : {DiskRecords::Advanced36, DiskRecords::ThirtyMegabyteR2toR4,
+                              DiskRecords::ThirtyMegabyteR5, DiskRecords::SolarII}) {
         const std::vector<uint8_t> generated = withoutCommLines(synthesizeUnitDefinitionTable(0, {}, drive));
         if (generated.size() < static_cast<std::size_t>(kUdtPersistedBytes)) continue;
         bool same = true;
         for (int i = 0; same && i < kUdtPersistedBytes; i++)
-            same = i == kUdtSystemCustomize1 ||
+            same = i == kUdtSystemCustomize1 || i == kSystemStorageWord || i == kSystemStorageWord + 1 ||
                    table[static_cast<std::size_t>(i)] == generated[static_cast<std::size_t>(i)];
         if (same) return drive;
     }
@@ -478,10 +479,55 @@ constexpr uint8_t kFirstUnit = 0x01;
 
 }  // namespace
 
-std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDiskSelectors(DiskRecords drive)
+std::vector<uint8_t> GuestLowStorage::diskRecordSelectors(DiskRecords drive)
 {
-    if (drive == DiskRecords::Advanced36) return {};
-    return {static_cast<uint8_t>(drive == DiskRecords::ThirtyMegabyteR5 ? 0x41 : 0x44), 0x42, 0x45};
+    switch (drive) {
+    case DiskRecords::ThirtyMegabyteR2toR4: return {0x44, 0x42, 0x45};
+    case DiskRecords::ThirtyMegabyteR5: return {0x41, 0x42, 0x45};
+    // The disk support every drive shares (41 in R5 and 5.1) and the
+    // Solar II's own disk support, which drives it through its task file.
+    case DiskRecords::SolarII: return {0x41, 0x44};
+    case DiskRecords::Advanced36: break;
+    }
+    return {};
+}
+
+// The fixed-disk record of a 5364 with its Solar II drive (an ESDI drive
+// behind the 5364's disk attachment).  30 bytes: the drive's disk support
+// copies the record whole, as 15 words, into its drive table and reads the
+// geometry out of it.
+std::vector<uint8_t> GuestLowStorage::solarDiskRecord()
+{
+    RecordFields f;
+    f.type = kAdvanced36DiskId;     // the same record type as the Advanced/36's disk
+    f.cls = kNoClass;
+    f.channel = kStorageAdapter1;   // the 5364's disk attachment, B0
+    f.device = 0x01;                // drive 1
+    f.unit = kFirstUnit;            // disk A
+    // Level fields: 64, the code IBM's disk records carry, and the level the
+    // 5364's R5.10 install table gives its records.  Nothing SIM/36 models
+    // reads them.
+    f.level[0] = 0x64;
+    f.level[1] = 0x01;
+    f.level[2] = 0x11;
+    f.customize = diskRecordSelectors(DiskRecords::SolarII);
+    // Configure: the size code (31, as the system entry has it), the
+    // capacity in sectors (three bytes), the data cylinders (two), heads,
+    // data sectors per track and data sectors per cylinder (two).  The
+    // drive-private cylinder 0 and each track's spare sector are outside
+    // these counts, so the capacity is exactly the volume's sector count.
+    const int capacity = kSolarCylinders * kSolarHeads * kSolarSectorsPerTrack;
+    const int perCylinder = kSolarHeads * kSolarSectorsPerTrack;
+    f.configure = {0x31,
+                   static_cast<uint8_t>(capacity >> 16), static_cast<uint8_t>(capacity >> 8),
+                   static_cast<uint8_t>(capacity & 0xFF),
+                   static_cast<uint8_t>(kSolarCylinders >> 8), static_cast<uint8_t>(kSolarCylinders & 0xFF),
+                   static_cast<uint8_t>(kSolarHeads), static_cast<uint8_t>(kSolarSectorsPerTrack),
+                   static_cast<uint8_t>(perCylinder >> 8), static_cast<uint8_t>(perCylinder & 0xFF)};
+    // The description: as short as the 30-byte length allows, a blank and
+    // which disk.
+    f.name = " DISK A";
+    return buildRecord(f);
 }
 
 // The fixed-disk record of a 5362 with its 30 MB drive.
@@ -508,7 +554,7 @@ std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDiskRecord(DiskRecords drive
     // blocks that tell that support which device the drive is and how many
     // sectors it holds.  Without 45 they stay zero and the disk support
     // addresses device 0.
-    f.customize = thirtyMegabyteDiskSelectors(drive);
+    f.customize = diskRecordSelectors(drive);
     // Configure: the drive's size code (82; the system entry of a real
     // 30 MB machine repeats it), its cylinder count, in R5 and later its
     // serial number (zeros, as on the install media: SIM/36's drive has
@@ -575,7 +621,7 @@ std::optional<GuestLowStorage::DiskRecords> GuestLowStorage::thirtyMegabyteRecor
 
 std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
                                                                     const std::vector<int>& commLines,
-                                                                    DiskRecords drive)
+                                                                    DiskRecords drive, int storageKb)
 {
     // These records are the power-on descriptions of hardware SIM/36 really
     // implements: system, work-station controller, fixed disk, diskette,
@@ -615,22 +661,11 @@ std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t syst
         0xC1,0x40,0xC3,0xD6,0xD5,0xE3,0xD9,0xD6,0xD3,0xD3,0xC5,0xD9
     };
     records[11] = systemCustomize1;
-    if (drive != DiskRecords::Advanced36) {
+    if (drive == DiskRecords::ThirtyMegabyteR2toR4 || drive == DiskRecords::ThirtyMegabyteR5) {
         // A 5362 with its 30 MB drive: that drive's and the diskette's own
-        // records in place of the Advanced/36's, and the system entry's
-        // storage word as a 5362 gives it.
+        // records in place of the Advanced/36's.
         replaceRecord(records, kAdvanced36DiskId, thirtyMegabyteDiskRecord(drive));
         replaceRecord(records, kDisketteId, thirtyMegabyteDisketteRecord(drive));
-        // The system entry's configure[2..3] (record bytes +0E/+0F), the
-        // main storage the record describes in 2K pages.  The Advanced/36
-        // record gives its host's literal 8192K (1000 pages, the size block's
-        // 0841 on every Advanced/36).  IBM's 5362 install media give the
-        // 5362's standard 128K (64 pages) whatever storage the machine has:
-        // every 5362 IPLs its installation from that table.  So it is not the
-        // installed storage, which the size block at 0841/0843/0852 carries
-        // on its own, and the walk below never reads this word.  The 5362's
-        // control storage IPL places its free pages from it, and the R4 IPL
-        // loops when 1000 puts them above the first 64K.
         // The system entry's configure[6..7] (record bytes +12/+13): the
         // fixed disk's record type and size code, which a real system entry
         // repeats from the disk record (the Advanced/36's gives A7 and 31).
@@ -638,12 +673,28 @@ std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t syst
         constexpr int kSystemDiskType = kUdtHeaderBytes + 1 + 6;
         records[kSystemDiskType] = kThirtyMegabyteDiskId;
         records[kSystemDiskType + 1] = kThirtyMegabyteSizeCode;
-        constexpr int kStorageWord = kUdtHeaderBytes + 1 + 2;
-        constexpr int kFiveThreeSixTwoStandardStorageKb = 128;
-        const int pages = kFiveThreeSixTwoStandardStorageKb / kStoragePageKb;
-        records[kStorageWord] = static_cast<uint8_t>(pages >> 8);
-        records[kStorageWord + 1] = static_cast<uint8_t>(pages & 0xFF);
+    } else if (drive == DiskRecords::SolarII) {
+        // A 5364 with its Solar II drive: the same record type, now carrying
+        // the drive's geometry.  The system entry's A7 and 31 already match.
+        replaceRecord(records, kAdvanced36DiskId, solarDiskRecord());
     }
+    // The system entry's configure[2..3] (record bytes +0E/+0F), the main
+    // storage the record describes in 2K pages.  The Advanced/36 record
+    // gives its host's literal 8192K (1000 pages, the size block's 0841 on
+    // every Advanced/36).  IBM's install media give a machine type's
+    // standard storage whatever storage the machine has - the 5362's 128K,
+    // the 5364's 1024K - and every machine of that type IPLs its
+    // installation from that table.  So it is not the installed storage,
+    // which the size block at 0841/0843/0852 carries on its own, and the
+    // walk below never reads this word.  A machine's own control storage
+    // IPL places its free pages from it: the 5362's R4 IPL loops, and the
+    // 5364's free-page chain overwrites the main storage processor's first
+    // request block, when 1000 puts them where that machine has none.
+    if (storageKb == 0) storageKb = isThirtyMegabyte(drive) ? kStandardStorageKb5362 : kAdvanced36StorageKb;
+    constexpr int kStorageWord = kUdtHeaderBytes + 1 + 2;
+    const int pages = storageKb / kStoragePageKb;
+    records[kStorageWord] = static_cast<uint8_t>(pages >> 8);
+    records[kStorageWord + 1] = static_cast<uint8_t>(pages & 0xFF);
     // Communications lines follow the system entry, as the machine's power-on
     // builds them ahead of the controllers' records on a real machine.  The
     // walk does not depend on the order.

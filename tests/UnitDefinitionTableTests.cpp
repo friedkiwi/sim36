@@ -259,7 +259,8 @@ TEST_CASE("30 MB 5362: only a 5362 with a 30 MB volume gets the 30 MB records")
     // Other sizes, and other models on 30 MB, keep the Advanced/36 records.
     CHECK(tableAfterIpl("5362", thirty + 10 * 2048) == a36);
     CHECK(tableAfterIpl("5362", 9000) == a36);
-    std::vector<uint8_t> a36as5364 = persisted(GuestLowStorage::synthesizeUnitDefinitionTable(0x8D));
+    std::vector<uint8_t> a36as5364 = persisted(GuestLowStorage::synthesizeUnitDefinitionTable(
+        0x8D, {}, DiskRecords::Advanced36, GuestLowStorage::kStandardStorageKb5364));
     CHECK(tableAfterIpl("5364", thirty) == a36as5364);
     // A 30 MB table on a volume a 5364 now IPLs goes back to the Advanced/36's.
     CHECK(tableAfterIpl("5364", thirty, GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {}, DiskRecords::ThirtyMegabyteR5)) ==
@@ -319,5 +320,139 @@ TEST_CASE("30 MB 5362: the attachment map marks the disk record's selectors")
         csp.iplMainProcessor();
         for (uint8_t s : c.marked) CHECK(state.readByte(0x0E00 + s) == 0xFF);
         for (uint8_t s : c.unmarked) CHECK(state.readByte(0x0E00 + s) == 0x00);
+    }
+}
+
+// ---- the 5364: its standard storage, and its Solar II drive ----------------
+
+TEST_CASE("5364: the system entry describes the 5364's standard 1024K on every 5364")
+{
+    const std::vector<uint8_t> t = GuestLowStorage::synthesizeUnitDefinitionTable(
+        0x8D, {}, DiskRecords::Advanced36, GuestLowStorage::kStandardStorageKb5364);
+    CHECK((t[0x0E] << 8 | t[0x0F]) == 1024 / 2);
+    CHECK(t[0x0E] == 0x02);
+    CHECK(t[0x0F] == 0x00);
+    // Whatever disk and whatever installed storage: the word is the type's
+    // standard storage, not the installed amount.
+    for (long long sectors : {9000LL, GuestLowStorage::kThirtyMegabyteSectors, GuestLowStorage::kSolarSectors,
+                              200LL * 1024 * 1024 / 256}) {
+        for (int kb : {256, 1024}) {
+            CAPTURE(sectors);
+            CAPTURE(kb);
+            SparseVolume volume(sectors);
+            configuration::EmulatorConfig config;
+            config.model = "5364";
+            config.applyModelHostDefaults();
+            config.mainStorageKb = kb;
+            config.commLines.clear();
+            machine::MachineState state(1024 * 1024);
+            monitor::Tracer trace;
+            storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
+            devices::DeviceSet devices(state, disk, trace);
+            As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+            csp.bringUpControlProcessor();
+            csp.iplMainProcessor();
+            std::vector<uint8_t> udt(256);
+            REQUIRE(disk.readSector(As36ControlStorageProcessor::kUdtSector, udt.data()));
+            CHECK(udt[0x0E] == 0x02);
+            CHECK(udt[0x0F] == 0x00);
+            // The size block still describes the installed storage.
+            CHECK(state.readHalf(0x0841) == kb / 2);
+        }
+    }
+    // Other models keep the Advanced/36's 8192K, the 30 MB 5362 its 128K.
+    CHECK(persisted(tableAfterIpl("5362", 9000))[0x0E] == 0x10);
+    CHECK(persisted(tableAfterIpl("5360", 9000))[0x0E] == 0x10);
+    CHECK(persisted(tableAfterIpl("advanced36", 9000))[0x0E] == 0x10);
+}
+
+TEST_CASE("5364 Solar II: the 30-byte disk record, field by field")
+{
+    CHECK(GuestLowStorage::kSolarSectors == 263900);
+    const std::vector<uint8_t> udt = GuestLowStorage::synthesizeUnitDefinitionTable(
+        0x8D, {}, DiskRecords::SolarII, GuestLowStorage::kStandardStorageKb5364);
+    const int at = findRecord(udt, 0xA7);
+    REQUIRE(at > 0);
+    const std::vector<uint8_t> r = GuestLowStorage::solarDiskRecord();
+    REQUIRE(r.size() == 30);
+    CHECK(bytesAt(udt, at, 30) == r);
+    CHECK(r[0] == 0xA7);
+    CHECK(r[1] == 0xFF);                  // no class
+    CHECK(r[2] == 0xB0);                  // the disk attachment
+    CHECK(r[3] == 0x01);                  // drive 1
+    CHECK(r[4] == 0x01);                  // disk A
+    CHECK(bytesAt(udt, at + 5, 3) == std::vector<uint8_t>{0x64, 0x01, 0x11});
+    CHECK(r[8] == 2);
+    CHECK(r[9] == 10);
+    CHECK(r[10] == 7);
+    CHECK(r[11] == 0x41);                 // selectors
+    CHECK(r[12] == 0x44);
+    CHECK(r[13] == 0x31);                 // size code
+    CHECK((r[14] << 16 | r[15] << 8 | r[16]) == 263900);   // capacity
+    CHECK((r[17] << 8 | r[18]) == 580);   // data cylinders
+    CHECK(r[19] == 7);                    // heads
+    CHECK(r[20] == 65);                   // data sectors per track
+    CHECK((r[21] << 8 | r[22]) == 455);   // data sectors per cylinder
+    CHECK(storage::Ebcdic::toAscii(r, 23, 7) == " DISK A");
+    // Only the disk record differs from the Advanced/36 table.
+    const std::vector<uint8_t> a36 = GuestLowStorage::synthesizeUnitDefinitionTable(
+        0x8D, {}, DiskRecords::Advanced36, GuestLowStorage::kStandardStorageKb5364);
+    const int old = findRecord(a36, 0xA7);
+    CHECK(old == at);
+    CHECK(bytesAt(a36, 0, at) == bytesAt(udt, 0, at));
+    const int oldLength = 11 + a36[old + 8] + a36[old + 9] + a36[old + 10];
+    CHECK(oldLength == 43);
+    CHECK(std::vector<uint8_t>(a36.begin() + old + oldLength, a36.begin() + 600) ==
+          std::vector<uint8_t>(udt.begin() + at + 30, udt.begin() + 600 - 13));
+    // SIM/36 recognises it as its own.
+    const auto found = GuestLowStorage::emulatorDiskRecords(udt.data(), static_cast<int>(udt.size()));
+    REQUIRE(found.has_value());
+    CHECK(*found == DiskRecords::SolarII);
+    // The walk counts it as the fixed disk; the system entry's disk byte is 31.
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestLowStorage::walkUnitDefinitionTable(m, trace, udt.data(), static_cast<int>(udt.size()), false);
+    CHECK(m.readByte(0x0851) == 0x01);
+    CHECK(m.readByte(0x084A) == 0x31);
+}
+
+TEST_CASE("5364 Solar II: only a 5364 with a Solar II-sized volume gets the record")
+{
+    const long long solar = GuestLowStorage::kSolarSectors;
+    const std::vector<uint8_t> withSolar = persisted(GuestLowStorage::synthesizeUnitDefinitionTable(
+        0x8D, {}, DiskRecords::SolarII, GuestLowStorage::kStandardStorageKb5364));
+    const std::vector<uint8_t> without = persisted(GuestLowStorage::synthesizeUnitDefinitionTable(
+        0x8D, {}, DiskRecords::Advanced36, GuestLowStorage::kStandardStorageKb5364));
+    CHECK(tableAfterIpl("5364", solar) == withSolar);
+    CHECK(tableAfterIpl("5364", solar + 10) == without);
+    CHECK(tableAfterIpl("5364", solar - 10) == without);
+    CHECK(tableAfterIpl("5364", 200LL * 1024 * 1024 / 256) == without);
+    // A Solar II-sized volume on another model keeps that model's table.
+    CHECK(tableAfterIpl("5362", solar) == persisted(GuestLowStorage::synthesizeUnitDefinitionTable(0x8F)));
+    // A 5364 table on a volume a 5362 now IPLs, and the reverse, are SIM/36's
+    // and are rewritten.
+    CHECK(tableAfterIpl("5362", solar, GuestLowStorage::synthesizeUnitDefinitionTable(
+                                           0x8D, {}, DiskRecords::SolarII, GuestLowStorage::kStandardStorageKb5364)) ==
+          persisted(GuestLowStorage::synthesizeUnitDefinitionTable(0x8F)));
+    CHECK(tableAfterIpl("5364", solar, GuestLowStorage::synthesizeUnitDefinitionTable(0x8F)) == withSolar);
+}
+
+TEST_CASE("5364 Solar II: the attachment map marks the disk record's selectors")
+{
+    for (long long sectors : {GuestLowStorage::kSolarSectors, GuestLowStorage::kSolarSectors + 10}) {
+        CAPTURE(sectors);
+        SparseVolume volume(sectors);
+        configuration::EmulatorConfig config;
+        config.model = "5364";
+        config.applyModelHostDefaults();
+        machine::MachineState state(1024 * 1024);
+        monitor::Tracer trace;
+        storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
+        devices::DeviceSet devices(state, disk, trace);
+        As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+        csp.bringUpControlProcessor();
+        csp.iplMainProcessor();
+        CHECK(state.readByte(0x0E00 + 0x44) == 0xFF);   // the model's own disk support
+        CHECK(state.readByte(0x0E00 + 0x41) == (sectors == GuestLowStorage::kSolarSectors ? 0xFF : 0x00));
     }
 }
