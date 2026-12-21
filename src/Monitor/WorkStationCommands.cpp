@@ -1081,7 +1081,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
         const bool consoleOk = csp.postNativeS36ConsoleCall(messageId, line410, line408, tag0, tag1, "callssp syslog",
                                                             request, consoleCf);
         if (consoleOk)
-            fmt::print("posted NuS36 DLC system-log request {:06X} as CF {:06X}; run/step to trace #CPSI -> #MASF -> #CLSG\n",
+            fmt::print("posted S/36 DLC system-log request {:06X} as CF {:06X}; run/step to trace #CPSI -> #MASF -> #CLSG\n",
                        request, consoleCf);
         else
             fmt::print("native S/36 system-log call post failed\n");
@@ -1709,8 +1709,8 @@ void MonitorCli::workstationPipeline(const std::string& requestedId)
     fmt::print("  native: ownership={} configured={} renderer={}\n",
                station->signOnAtIpl() ? "STRM36/QNUACQDP IPL-acquired" : "OS/400-owned until TFRM36",
                boolText(nativeSlot != nullptr && nativeSlot->configured()),
-               nativeSlot != nullptr && nativeSlot->transferRendererBound() ? "NuXpfDsp5250 transfer"
-               : nativeSlot != nullptr && nativeSlot->internalRendererBound() ? "NuDsp5250 internal" : "unbound");
+               nativeSlot != nullptr && nativeSlot->transferRendererBound() ? "transferred 5250 display"
+               : nativeSlot != nullptr && nativeSlot->internalRendererBound() ? "internal 5250 display" : "unbound");
     const host::WorkstationBackend& b = station->backend();
     fmt::print("  transport: endpoint={} listening={} attached={} ready={} terminal={} device={} user={}\n", b.endpoint(),
                boolText(b.listening()), boolText(station->attached()), boolText(station->ready()),
@@ -1847,7 +1847,7 @@ void MonitorCli::observeWorkstationControllerBoundary(const std::string& kind, i
         addWorkstationTraceEvent(*trace, "lifecycle",
                                  kind == "cnfws-f7-target"
                                      ? fmt::format("SLIC cnfws success tail targets submitted command-81 IOB {:06X}, unit={:02X}; {}; "
-                                                   "writes +8E=F7 then nupoic00", exactTub, unit, identity)
+                                                   "writes +8E=F7 then the internal-condition post", exactTub, unit, identity)
                                      : fmt::format("SLIC wsentry wsfstdub70 first QH50 match for unit {:02X} is {:06X}; {}", unit,
                                                    exactTub, identity));
     }
@@ -2468,7 +2468,7 @@ void MonitorCli::wsEntry(const std::vector<std::string>& a)
     }
     const int unit = (station->port() << 4) | station->address();
     pendingWsEntryUnits_.push_back(unit);
-    fmt::print("WSENTRY scheduled NuSetAction 0x17 station {}, unit {:02X}; depth {}\n", station->id(), unit, pendingWsEntryUnits_.size());
+    fmt::print("WSENTRY scheduled set action 0x17 station {}, unit {:02X}; depth {}\n", station->id(), unit, pendingWsEntryUnits_.size());
     if (operation == "full") drainWsEntry(csp, mode);
 }
 
@@ -2490,8 +2490,8 @@ void MonitorCli::workStationHriReport(const std::vector<std::string>& a)
     }
     const int unit = (station->port() << 4) | station->address();
     const bool delivered = csp.reportWorkStationHriReady(unit, "monitor wshri " + station->id());
-    if (delivered) fmt::print("wshri {}: reported HRI ran NuWsIoAction(20) for unit {:02X}\n", station->id(), unit);
-    else fmt::print("wshri {}: native HRI/NuWs prerequisites not satisfied\n", station->id());
+    if (delivered) fmt::print("wshri {}: reported HRI ran work-station I/O action 20 for unit {:02X}\n", station->id(), unit);
+    else fmt::print("wshri {}: native HRI/work-station prerequisites not satisfied\n", station->id());
 }
 
 void MonitorCli::drainWsEntry(As36ControlStorageProcessor& csp, const std::string& terminal)
@@ -2504,7 +2504,7 @@ void MonitorCli::drainWsEntry(As36ControlStorageProcessor& csp, const std::strin
     const int unit = pendingWsEntryUnits_.front();
     pendingWsEntryUnits_.pop_front();
     const int tub = csp.resolveWsEntryTubByUnit(unit);
-    fmt::print("WSENTRY drain NuSetAction 0x17: unit {:02X}, wsfstdub70 -> {:06X}, terminal {}\n", unit, tub, upper(terminal));
+    fmt::print("WSENTRY drain set action 0x17: unit {:02X}, wsfstdub70 -> {:06X}, terminal {}\n", unit, tub, upper(terminal));
     if (pendingWsEntryUnits_.empty() && csp.completePendingM36WorkStationTransfer("wsentry drain -> schedulePendedXferMachActions"))
         fmt::print("WSENTRY queue drained; pending TFRM36 action-0 bind completed ({})\n", csp.m36WorkStationTransferState());
     if (tub == 0 || terminal == "scan") return;

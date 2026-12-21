@@ -13,7 +13,7 @@
 // storage microcode: its SLIC answers word 41 with the constant 0x0030 and
 // SSP 7.5 never reads it, so that answer is kept for the Advanced/36.
 //
-// Numbering: the word, the directory's sector fields and the nulc answers
+// Numbering: the word, the directory's sector fields and the loader's answers
 // are disk IOB sector addresses, which are 1-based (VirtualFixedDisk: the
 // IOB sector minus one is the image sector).  SSP passes word 41 straight
 // into an SVC 40 IOB to read and rewrite the directory, and the microcode
@@ -63,8 +63,8 @@ public:
     static constexpr int kDirectoryWord = 41;
     // Its value on a System/36 system unit: the microcode's 0x0041, 1-based.
     static constexpr int kFirstSector = 0x0041;
-    // Its value on an Advanced/36: SLIC nuscb's constant (c1894c3c ADDI
-    // r6,0,48).  No directory is kept there.
+    // Its value on an Advanced/36: the internal code's constant, 48.  No
+    // directory is kept there.
     static constexpr int kAdvanced36Word41 = 0x0030;
     // R4 and 5.1 read 40 sectors from there (R1-R3 read 30); the baseline
     // is written over all 40.
@@ -81,7 +81,7 @@ public:
     // The baseline values.  The image base clears the directory and leaves
     // base + 256 below sector 4096, where the transients must lie (their
     // area-2 words keep 12 bits of sector); FEFE's limit is the value SSP
-    // writes back and SLIC's nulc FEFE answer (8191); the control record
+    // writes back and the A/36 loader's FEFE answer (8191); the control record
     // is sector 1, which SSP reads and rewrites there.
     static constexpr uint16_t kBaselineImageBase = 0x0100;
     static constexpr uint16_t kBaselineUdtSector = 27;

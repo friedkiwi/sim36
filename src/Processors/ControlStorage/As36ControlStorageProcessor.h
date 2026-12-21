@@ -220,7 +220,7 @@ private:
     bool extendWorkSpace(int block, int pages, const std::string& call);
     int markOuterFramesStale(int rb);
     void rebuildTaskTranslationRegisters(int tb);
-    // NuEmul::nuxfreec(sb, area, length) (c18e9b40): a free the controller
+    // Free system queue space (sb, area, length): a free the controller
     // makes on its own behalf, not through an SVC.  The area is a virtual
     // work-space address as SVC 2C returned it.
     bool freeWorkSpaceArea(int block, int area, int length, const std::string& call);
@@ -236,8 +236,8 @@ private:
                                 int& entries, int& lastEntry);
     bool mapByTypeAndId(SvcRequest& req, const uint8_t* entry, int pb, int sourcePage, int startPage, int pages, bool whole,
                         int& entries, int& lastEntry);
-    // With a nonzero `candidate` the walk is nuqscan's membership test for
-    // that block instead of nuquscs's search by type.
+    // With a nonzero `candidate` the walk is the queue scan's membership test
+    // for that block instead of the queue search by type.
     int findWorkSpace(int taskBlock, uint8_t type, int id, std::string& why, int candidate = 0);
     int findTaskById(int id, int currentTaskBlock);
     bool resolveTranslated(int address, int& real);
@@ -248,7 +248,7 @@ private:
     // request cannot be honoured; the pages then stay protected.
     const std::vector<int>* workSpaceResidentPages(int sb, const std::string& call, int firstPage, int pageCount);
     int moduleBytes(int pb);
-    // NuEmul::nusvpta and nusvptb: where a translated device buffer lands,
+    // Device buffer translation: where a translated device buffer lands,
     // through request block `rb`'s map table and its module's pages, as
     // real extents of the block that holds it.
     bool resolveDeviceBuffer(int rb, int field, int length, std::vector<std::pair<int, int>>& extents, std::string& why);

@@ -92,12 +92,12 @@ TEST_CASE("FORTRAN assist stub remains callable and identifies its ABI")
     AssistContext fortranContext(state, trace, 0x0F00, 0x1000, 0x01, 0x05, 0x2000);
     const AssistResult fortranResult = fortran.execute(fortranContext);
     CHECK(fortranResult.status == AssistStatus::NotImplemented);
-    CHECK(fortranResult.detail.find("NuFortran") != std::string::npos);
+    CHECK(fortranResult.detail.find("FORTRAN runtime") != std::string::npos);
     CHECK(fortranResult.detail.find("01,05") != std::string::npos);
-    CHECK(std::string(fortran.name()) == "NuFortran");
+    CHECK(std::string(fortran.name()) == "FORTRAN runtime");
 }
 
-TEST_CASE("NuBasic decodes class operands, advances its IP, and performs decimal arithmetic")
+TEST_CASE("BASIC runtime: decodes class operands, advances its IP, and performs decimal arithmetic")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -136,7 +136,7 @@ TEST_CASE("NuBasic decodes class operands, advances its IP, and performs decimal
     CHECK(state.readByte(0x310C) == 0);
 }
 
-TEST_CASE("NuBasic class 31 pushes a guest control record and selects its packed target")
+TEST_CASE("BASIC runtime: class 31 pushes a guest control record and selects its packed target")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -163,7 +163,7 @@ TEST_CASE("NuBasic class 31 pushes a guest control record and selects its packed
     CHECK(state.readHalf(0x4206) == 0x40F0);
 }
 
-TEST_CASE("NuBasic comparison table uses the SSP relational opcode order")
+TEST_CASE("BASIC runtime: comparison table uses the SSP relational opcode order")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -192,7 +192,7 @@ TEST_CASE("NuBasic comparison table uses the SSP relational opcode order")
     for (int i = 0; i < 6; ++i) CHECK(state.readByte(0x4000 + i) == 1);
 }
 
-TEST_CASE("NuBasic cached and unresolved transfers preserve resumable state")
+TEST_CASE("BASIC runtime: cached and unresolved transfers preserve resumable state")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -220,7 +220,7 @@ TEST_CASE("NuBasic cached and unresolved transfers preserve resumable state")
     CHECK(state.readHalf(request + RequestBlock::kOffXr2Low) == 0x3456);
 }
 
-TEST_CASE("NuBasic tight loops yield at an interruptible XFER burst boundary")
+TEST_CASE("BASIC runtime: tight loops yield at an interruptible XFER burst boundary")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -247,7 +247,7 @@ TEST_CASE("NuBasic tight loops yield at an interruptible XFER burst boundary")
     CHECK(state.readByte(task + 4) == 0x05);
 }
 
-TEST_CASE("NuBasic control return uses the displacement-mode unresolved continuation")
+TEST_CASE("BASIC runtime: control return uses the displacement-mode unresolved continuation")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -273,7 +273,7 @@ TEST_CASE("NuBasic control return uses the displacement-mode unresolved continua
     CHECK(state.readHalf(request + RequestBlock::kOffXr2Low) == 0x2222);
 }
 
-TEST_CASE("NuBasic FOR control selects its active transfer and keeps gate handling separate")
+TEST_CASE("BASIC runtime: FOR control selects its active transfer and keeps gate handling separate")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -309,7 +309,7 @@ TEST_CASE("NuBasic FOR control selects its active transfer and keeps gate handli
     CHECK(state.readHalf(control + 19) == 0x3151);
 }
 
-TEST_CASE("NuBasic routes stack faults and rejects invalid opcodes without stale state")
+TEST_CASE("BASIC runtime: routes stack faults and rejects invalid opcodes without stale state")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -342,7 +342,7 @@ TEST_CASE("NuBasic routes stack faults and rejects invalid opcodes without stale
     CHECK(state.readByte(task + 4) == 0x05);
 }
 
-TEST_CASE("NuBasic expands, concatenates, assigns, measures, and compares guest strings")
+TEST_CASE("BASIC runtime: expands, concatenates, assigns, measures, and compares guest strings")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -387,7 +387,7 @@ TEST_CASE("NuBasic expands, concatenates, assigns, measures, and compares guest 
     CHECK(state.readHalf(control + 25) == 0x4006);
 }
 
-TEST_CASE("NuBasic negate pushes a value without changing its source and integer conversion rounds")
+TEST_CASE("BASIC runtime: negate pushes a value without changing its source and integer conversion rounds")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -410,7 +410,7 @@ TEST_CASE("NuBasic negate pushes a value without changing its source and integer
     CHECK(state.readHalf(control + 25) == 0x4007);
 }
 
-TEST_CASE("NuBasic opcode 52 truncates its numeric stack value without changing SP")
+TEST_CASE("BASIC runtime: opcode 52 truncates its numeric stack value without changing SP")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -433,7 +433,7 @@ TEST_CASE("NuBasic opcode 52 truncates its numeric stack value without changing 
     CHECK(state.readByte(0x4004) == 0);
 }
 
-TEST_CASE("NuBasic arithmetic conditions obey substitution and guest-continuation modes")
+TEST_CASE("BASIC runtime: arithmetic conditions obey substitution and guest-continuation modes")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;
@@ -468,7 +468,7 @@ TEST_CASE("NuBasic arithmetic conditions obey substitution and guest-continuatio
     CHECK(state.readHalf(request + RequestBlock::kOffXr2Low) == 0x6789);
 }
 
-TEST_CASE("NuBasic numeric array modes round indices and apply descriptor strides")
+TEST_CASE("BASIC runtime: numeric array modes round indices and apply descriptor strides")
 {
     machine::MachineState state(64 * 1024);
     monitor::Tracer trace;

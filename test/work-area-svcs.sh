@@ -156,7 +156,7 @@ check "33  the answer is in XR2, Equal     " 'IAR 1003  ARR 0000  XR1 0000  XR2 
 check "33  the base identifier is XR2 prefix" 'PACT iar 00  dir 00  xr1 00  xr2 01'
 check "33  a failure leaves XR2 alone, High" 'IAR 1009  ARR 0000  XR1 0000  XR2 0030  PSR 04'
 check "33  the free element shrank to 48   " '000c20  00 00 00 00 00 01 00 00 00 30 00 00 00 00 00 00'
-checkre "33  WR6 = 0 is SVC error code 109  " 'SVC 33: WR6 is zero, and .*code 109'
+check "33  WR6 = 0 is SVC error code 109   " 'SVC 33: WR6 is zero, and TWAL takes the SVC error return with code 109'
 check "33  not available is High           " 'SVC 33: 1000 sector(s) NOT allocated - High.'
 check "33  ...and says why it is empty     " 'no free element of that many sectors on any allocatable QH block'
 
@@ -191,7 +191,7 @@ check "35  creates the work space          " 'SVC 35: created a 2-page task work
 # task-work-area heap's getHeap, so the
 # swap area comes off base 01's 64-sector element, from its end like SVC 33:
 # base 01 displacement 46 (64 - 18), relative 01002E = 65582.
-check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582'
+check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582 (task-work-area allocation)'
 check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  XR2 2000  PSR 01'
 # Re-derived: conditional create is IMPLEMENTED (the search is SVC 2F action 4's
 # own settled walk). In this sandbox task id 0002 does not exist, so the create
@@ -199,7 +199,7 @@ check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  X
 check "35  conditional create implemented " 'command 1 (conditional create), type 81'
 check "35  translated-zero anchor searches " 'raw anchor 800000 is translated zero'
 check "35  a missing task id is said aloud " 'names no task block on queue header 39'
-checkre "35  an invalid command is 998       " 'is not 1, 2 or 3 - .*code 998'
+check "35  an invalid command is 998       " 'is not 1, 2 or 3 - the SVC error return with code 998'
 check "35  deletes exhausted workspace     " 'deleted the task work space of type 82'
 check "2C  rebuilt workspace is empty again" 'IAR 1045  ARR 0000  XR1 0000  XR2 2000  PSR 01'
 check "35  flag 01 maps the initial page    " 'type 83, flags 42, +16 = 1, +18 = +42 = 1'
@@ -210,7 +210,7 @@ check "35  flag 01 maps the initial page    " 'type 83, flags 42, +16 = 1, +18 =
 # which this machine does not model - so the wait can never end. High, the
 # manual's own "not available", is answered instead of deadlocking. The trace
 # names the mask and the extendHeap dependency, so the refusal is precise.
-checkre "33  Q bit 7's wait is named, not faked" 'Q bit 7 set takes .*unconditional wait arm.* - .*general-wait mask 4000'
+check "33  Q bit 7's wait is named, not faked" 'Q bit 7 set takes TWAL'"'"'s unconditional wait arm - the event wait with general-wait mask 4000'
 check "33  ...and cites the extendHeap poster" 'the only poster is extendHeap'"'"'s SSP task'
 
 # ---------------------------------------------------------------------------

@@ -161,7 +161,7 @@ tables resolve, and the runs confirm them. This is what is known:
 
 ### The system disk area locator (transient 03)
 
-On a System/36 model, transient 03 (nulc) answers from the directory: the
+On a System/36 model, transient 03 (loader) answers from the directory: the
 area's sector and its length. For example, after a generation `F010`
 (`$LEVEL`) is the level table SSP wrote, and `8083` and `8084` are the
 modules SSP's work station setup asks for. An area the directory does not
@@ -190,7 +190,7 @@ csp   microcode: identity 8F and no load-module directory at sector 65 -> wrote 
 csp   microcode: attachment map 0E00: FF at selector(s) [0F 42 8F] (model 5362, identity 8F)
 csp   SVC 0F: direct area word 41 (area 0, displacement 29) = 000041 -> XR2, 2 byte(s) - the load-module directory's sector (the control storage microcode's word 0029)
 csp   microcode: identity 8F; load-module directory at sector 65 has 109 entries
-csp   transient 03 (nulc): area 8084 (a control storage module) -> sector 1610, +8 = 8, from the load-module directory
+csp   transient 03 (loader): area 8084 (a control storage module) -> sector 1610, +8 = 8, from the load-module directory
 csp   transient 18: direct area word 664 = 00064A -> control storage module 8084 (a control storage module) at sector 1610, 8 sector(s); ...
 ```
 

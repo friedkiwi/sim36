@@ -1,7 +1,7 @@
 // The control storage microcode area of a System/36 system unit: the
 // load-module directory SSP generation searches and rewrites, the
 // attachment map its microcode link tests, the area-2 transient words, and
-// how nulc, SVC 0F word 41 and transient 18 answer from them.  None of it
+// how the loader (transient 03), SVC 0F word 41 and transient 18 answer from them.  None of it
 // applies to an Advanced/36.
 #include <doctest/doctest.h>
 
@@ -145,8 +145,8 @@ struct Calls {
         return csp.svc(q);
     }
 
-    // nulc on a single block: +0 = 10 (resolve), +2..3 the area.
-    std::pair<int, int> nulc(uint16_t area)
+    // The loader on a single block: +0 = 10 (resolve), +2..3 the area.
+    std::pair<int, int> locate(uint16_t area)
     {
         for (int i = 0; i < 10; i++) state.writeByte(kBlock + i, 0);
         state.writeByte(kBlock, 0x10);
@@ -268,7 +268,7 @@ TEST_CASE("SVC 0F word 41 is the directory's sector, constant and read-only")
         c.state.msp.xr2 = 0x1234;
         REQUIRE(c.svc(0x0F, 0x00, 0x29));   // area 0, displacement 29: word 41
         CHECK(c.state.msp.xr2 == sector);
-        CHECK_FALSE(c.svc(0x0F, 0x01, 0x29));   // a write is nuerr 79
+        CHECK_FALSE(c.svc(0x0F, 0x01, 0x29));   // a write is machine check 79
     }
 }
 
@@ -287,38 +287,38 @@ TEST_CASE("the baseline directory lies at 1-based sector 0x41, image sector 64")
     CHECK(std::all_of(s, s + kSectorBytes, [](uint8_t b) { return b == 0; }));
 }
 
-TEST_CASE("nulc on a System/36 system unit answers from the load-module directory")
+TEST_CASE("the loader on a System/36 system unit answers from the load-module directory")
 {
     Calls c(0x8F, generatedDirectory());
-    CHECK(c.nulc(0xC104) == std::make_pair(27, 4));
-    CHECK(c.nulc(0xF010) == std::make_pair(1623, 2));
-    CHECK(c.nulc(0x8084) == std::make_pair(1610, 8));
-    CHECK(c.nulc(0xFEFE) == std::make_pair(0x1FFF, 0));
-    CHECK(c.nulc(0xC180).first == 0xFF0000);
-    CHECK(c.nulc(0x8083).first == 0xFF0000);
+    CHECK(c.locate(0xC104) == std::make_pair(27, 4));
+    CHECK(c.locate(0xF010) == std::make_pair(1623, 2));
+    CHECK(c.locate(0x8084) == std::make_pair(1610, 8));
+    CHECK(c.locate(0xFEFE) == std::make_pair(0x1FFF, 0));
+    CHECK(c.locate(0xC180).first == 0xFF0000);
+    CHECK(c.locate(0x8083).first == 0xFF0000);
     // An area the directory lacks gets the constant answer.
-    CHECK(c.nulc(0xF020) == std::make_pair(580, 1));
+    CHECK(c.locate(0xF020) == std::make_pair(580, 1));
 
     // The baseline names only the UDT; $LEVEL keeps the blank volume's
     // constant sector, so a fresh generation reads level 00.
     Calls b(0x8F, MicrocodeDirectory::baseline());
-    CHECK(b.nulc(0xC104) == std::make_pair(27, 4));
-    CHECK(b.nulc(0xF010) == std::make_pair(580, 1));
-    CHECK(b.nulc(0x8084).first == 0xFF0000);
+    CHECK(b.locate(0xC104) == std::make_pair(27, 4));
+    CHECK(b.locate(0xF010) == std::make_pair(580, 1));
+    CHECK(b.locate(0x8084).first == 0xFF0000);
 
     // With no directory, and on the Advanced/36 always, the SLIC constants.
     Calls none(0x8F);
-    CHECK(none.nulc(0xF010) == std::make_pair(580, 1));
+    CHECK(none.locate(0xF010) == std::make_pair(580, 1));
     Calls a36(0x89, generatedDirectory());
-    CHECK(a36.nulc(0xF010) == std::make_pair(580, 1));
-    CHECK(a36.nulc(0x8084).first == 0xFF0000);
+    CHECK(a36.locate(0xF010) == std::make_pair(580, 1));
+    CHECK(a36.locate(0x8084).first == 0xFF0000);
 }
 
 TEST_CASE("transient 18 runs the module its direct area word names and completes")
 {
     Calls c(0x8F, generatedDirectory());
     c.state.writeByte(0x3000, 0x5A);
-    // #MSTWA: nulc 8084, PUT word 664 := its sector, SVC 50 18.
+    // #MSTWA: the loader for 8084, PUT word 664 := its sector, SVC 50 18.
     c.state.msp.xr2 = static_cast<uint16_t>(1610);
     REQUIRE(c.svc(0x0F, 0x21, 0x98));   // write, area 2, displacement 98: word 664
     REQUIRE(c.svc(0x50, 0x18));

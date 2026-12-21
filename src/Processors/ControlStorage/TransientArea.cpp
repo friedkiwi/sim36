@@ -82,32 +82,32 @@ void TransientArea::reset()
 std::string TransientArea::name(uint8_t id)
 {
     switch (id) {
-    case 0x03: return "nulc";
-    case 0x04: return "nurderp";
-    case 0x08: return "nuwe";
-    case 0x0A: return "nutix (timer)";
-    case 0x0E: return "nutr1svc";
+    case 0x03: return "control-storage loader";
+    case 0x04: return "diskette error recovery";
+    case 0x08: return "work-station error transient";
+    case 0x0A: return "interval timer";
+    case 0x0E: return "set trace";
     case 0x0F: case 0x10: case 0x18: case 0x1F: case 0x23: case 0x29: case 0x2B: case 0x35:
-        return "nufree only";
-    case 0x15: return "nupd";
-    case 0x19: return "nuacdump";
-    case 0x1B: return "nuwkert";
-    case 0x26: return "nuTaMsg";
-    case 0x37: return "nutod";
-    case 0x38: return "nuApplyPTF";
-    case 0x39: case 0x3A: return "nuchgsysvl";
-    case 0x3B: return "nucmutil";
-    case 0x3C: return "nuavmstg";
-    case 0x3D: return "nuwasvtb";
+        return "release only";
+    case 0x15: return "printer/display error router";
+    case 0x19: return "address-compare dump";
+    case 0x1B: return "A/36 handler 1B";
+    case 0x26: return "tape message handler";
+    case 0x37: return "time of day";
+    case 0x38: return "apply PTF";
+    case 0x39: case 0x3A: return "change system value";
+    case 0x3B: return "common-area utility";
+    case 0x3C: return "available main storage";
+    case 0x3D: return "SVC wait table";
     // The host-transfer parameter-list service, selected on SVC inline
     // parameter 2: 01 retrieves, 02 ends, anything else is error 79.  It is
     // not a sign-on prompt and has no disk member.  SSP guards the call with
     // "am I a hosted M36?" by testing guest 08E0 against 0x80, which the IPL
     // sets for this personality.
-    case 0x3E: return "nuRtvTfrM36/nuEndTfrM36 (TFRM36 plist)";
-    case 0x3F: return "nuoqi";
-    case 0x40: return "nurun400";
-    default: return "nuerio";
+    case 0x3E: return "TFRM36 plist: retrieve or end";
+    case 0x3F: return "device inquiry";
+    case 0x40: return "run OS/400";
+    default: return "I/O error stop";
     }
 }
 

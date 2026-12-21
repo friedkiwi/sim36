@@ -109,7 +109,7 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
         fmt::print("execution: system is powered off; use 'ipl' to power it on again\n");
         return;
     }
-    // Stopped at nudspchA's no-task exit (a `stop` while parked, or a
+    // Stopped at the dispatcher's no-task exit (a `stop` while parked, or a
     // checkpoint taken there) the MSP holds no runnable registers: the
     // driver re-enters the idle park and resumes only when host work
     // dispatches a task, exactly as if it had never been stopped.
@@ -543,7 +543,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                        function, delivered ? "delivered" : "not delivered");
             // completeToTask readies task 0009 when it was waiting, and its
             // dispatch follows at the next host boundary.  When it was
-            // already running, nupoic00 merely queues the condition for its
+            // already running, the internal-condition post merely queues the condition for its
             // next wait.  Only a machine whose no-task exit left the MSP
             // stopped needs the outer event pump to clear that host stop
             // latch.

@@ -62,7 +62,7 @@ struct TapeConfig {
 // The line itself is hardware: on an Advanced/36 a line is a port of a 2609
 // communications IOP that OS/400 has given to the System/36 environment;
 // power-on describes it to SSP as one unit definition table record
-// (NuComm::buildUdtEntry), and SSP's CNFIGSSP, STATUS COMM and ENABLE all see
+// (built by the A/36 communications layer), and SSP's CNFIGSSP, STATUS COMM and ENABLE all see
 // the line through that record.  Line speed, station address, XID and the
 // like are SSP's own (CNFIGICF line members), carried later in the line-open
 // block.

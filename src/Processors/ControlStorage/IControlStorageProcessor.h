@@ -102,7 +102,7 @@ public:
     // unassigned opcode.  On the Advanced/36 rb+0x30 bit 0 decides whether
     // that escape is a program check; when clear it is a deliberate burst
     // boundary and execution resumes after the one-byte opcode fetch.
-    // Consume the bit when it requests a check, as NuEmul::nudspchA does.
+    // Consume the bit when it requests a check, as the A/36 dispatcher does.
     virtual bool consumeInvalidOpcodeCheck(uint16_t resumeIar) = 0;
 
     // F5 transfers the saved MSP state to the emulated-control-storage

@@ -146,9 +146,9 @@ public:
     bool guest24Extents(int field, int length, bool forWrite,
                         std::vector<std::pair<int, int>>& extents) const;
     // A device-path data buffer (an IOB's buffer field, SVC 51's XR2).  On
-    // the machine NuEmul::nusvpta resolves a translated one through the
-    // issuing request block - its map table, then its module's pages - and
-    // not through the live translation registers.  The control storage
+    // the machine the device buffer translation resolves a translated one
+    // through the issuing request block - its map table, then its module's
+    // pages - and not through the live translation registers.  The control storage
     // processor installs that resolution here; without it, and for a real
     // field, this is guest24Extents.
     std::function<bool(int field, int length, bool forWrite, std::vector<std::pair<int, int>>& extents)>

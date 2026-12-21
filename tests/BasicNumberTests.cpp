@@ -20,7 +20,7 @@ BasicNumber number(std::initializer_list<std::uint8_t> bytes, BasicNumber::Preci
 
 }  // namespace
 
-TEST_CASE("NuBasic decimal floating encodings are validated")
+TEST_CASE("BASIC runtime: decimal floating encodings are validated")
 {
     using P = BasicNumber::Precision;
     CHECK(number({0x41, 1, 0, 0, 0}, P::Short).encode()
@@ -37,7 +37,7 @@ TEST_CASE("NuBasic decimal floating encodings are validated")
     CHECK_FALSE(BasicNumber::decode(negativeZero.data(), negativeZero.size(), P::Short));
 }
 
-TEST_CASE("NuBasic integer conversion and comparison use decimal values")
+TEST_CASE("BASIC runtime: integer conversion and comparison use decimal values")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;
@@ -53,7 +53,7 @@ TEST_CASE("NuBasic integer conversion and comparison use decimal values")
     CHECK(one.compare(hundred) < 0);
 }
 
-TEST_CASE("NuBasic SPREC rounds to six significant decimal digits half away from zero")
+TEST_CASE("BASIC runtime: SPREC rounds to six significant decimal digits half away from zero")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;
@@ -69,7 +69,7 @@ TEST_CASE("NuBasic SPREC rounds to six significant decimal digits half away from
           == std::vector<std::uint8_t>{0xC1, 1, 0, 0, 10});
 }
 
-TEST_CASE("NuBasic LPREC retains fourteen significant digits")
+TEST_CASE("BASIC runtime: LPREC retains fourteen significant digits")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;
@@ -80,7 +80,7 @@ TEST_CASE("NuBasic LPREC retains fourteen significant digits")
           == std::vector<std::uint8_t>{0x41, 1, 0, 0, 0, 0, 0, 0, 10});
 }
 
-TEST_CASE("NuBasic arithmetic normalizes base-100 carries and cancellation")
+TEST_CASE("BASIC runtime: arithmetic normalizes base-100 carries and cancellation")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;
@@ -98,7 +98,7 @@ TEST_CASE("NuBasic arithmetic normalizes base-100 carries and cancellation")
           == std::vector<std::uint8_t>{0x41, 1, 50, 0, 0});
 }
 
-TEST_CASE("NuBasic arithmetic reports divide by zero overflow and underflow")
+TEST_CASE("BASIC runtime: arithmetic reports divide by zero overflow and underflow")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;
@@ -118,7 +118,7 @@ TEST_CASE("NuBasic arithmetic reports divide by zero overflow and underflow")
     CHECK(condition == C::Underflow);
 }
 
-TEST_CASE("NuBasic blstrnd integer conversion rounds indices and returns its range sentinel")
+TEST_CASE("BASIC runtime: blstrnd integer conversion rounds indices and returns its range sentinel")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;

@@ -13,7 +13,7 @@ struct BasicDecodedOpcode {
 // System/36 BASIC's internal bytecode/evaluation engine (XFER 02,00).
 class BasicAssist final : public IExtendedControlStoreAssist {
 public:
-    const char* name() const override { return "NuBasic"; }
+    const char* name() const override { return "BASIC runtime"; }
     AssistResult execute(AssistContext& context) override;
     static BasicDecodedOpcode decodeOpcode(uint8_t byte)
     {

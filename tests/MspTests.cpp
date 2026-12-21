@@ -195,7 +195,7 @@ TEST_CASE("msp: Advanced/36 invalid-opcode escape obeys the request flag")
     CHECK_FALSE(msp.step());
     CHECK(msp.stopped());
     CHECK(m.msp.iar == 0x1006);       // emmsp saves the decoded next IAR even on error 15
-    CHECK_FALSE(csp.invalidOpcodeCheck);  // nudspchA consumes rb+0x30 bit 0
+    CHECK_FALSE(csp.invalidOpcodeCheck);  // the dispatcher consumes rb+0x30 bit 0
     CHECK(csp.lastInvalidResume == 0x1006);
 }
 

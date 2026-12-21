@@ -90,7 +90,7 @@ private:
     bool freeTaskWorkArea(int relative, int sectors, std::string& why);
     bool returnTaskWorkArea(int relative, int sectors, std::string& why);
     bool taskWorkAreaHeapHasSpace();
-    // nutwl / nudtwl: a swap area from the task work area heap, or from the
+    // Task-work-area allocate / release: a swap area from the heap, or from the
     // stand-in extent before SSP has given the heap any free space.
     int allocateSwapArea(int sectors, std::string& why);
     void freeSwapArea(int relative, int sectors, const std::string& call);
@@ -274,8 +274,8 @@ public:
     // empty, 0 when it is due now.
     int millisecondsUntilNextNativeTimer() const;
     std::vector<NativeTimerInfo> nativeTimerState() const;
-    // Run every due timer entry through nutislih's expiry; true when it made
-    // an SSP task runnable.
+    // Run every due timer entry through the timer interrupt's expiry; true
+    // when it made an SSP task runnable.
     bool serviceDueNativeTimers(int& expired);
 
     // Set when the guest has asked for a pseudo IPL, with the source its
@@ -284,23 +284,23 @@ public:
     bool pseudoIplRequested() const { return pseudoIplRequested_; }
     const std::string& pseudoIplSource() const { return pseudoIplSource_; }
 
-    // The native system trace that transient 0E (nutr1svc) drives and SVC 1A
-    // (nulogsvc) logs into.  Each field is the NuEmul member it models, all
+    // The native system trace that transient 0E (set trace) drives and SVC 1A
+    // (the log SVC) logs into.  Each field is an emulator-layer member, all
     // zero until a trace request sets them (only the trace routines write
     // them).  The trace control area itself is the #SYSTRAC disk sector
     // whose 1-based address is in low storage 0A0F.
     struct NativeTrace {
-        uint8_t status = 0;               // NuEmul+0x422
-        uint8_t options = 0;              // NuEmul+0x423: block +02 & F8, low 3 bits kept
-        uint8_t flags = 0;                // NuEmul+0x5F0 bits 01/02/04: block +02 bits 08/80/20
-        std::array<uint8_t, 96> svcFlags{};   // NuEmul+0x5F8: one byte per SVC, bit 01
-        int next = 0;                     // NuEmul+0x3FA: the next table entry (real address)
-        int end = 0;                      // NuEmul+0x3FD: the last byte of the table
-        int start = 0;                    // NuEmul+0x41F: where the table wraps to
-        int tableSectors = 0;         // NuEmul+0x410: block +12, the table size in sectors
-        int diskSector = 0;               // NuEmul+0x411: block +37..39
-        int diskSpan = 0;                 // NuEmul+0x414
-        int diskWritten = 0;              // NuEmul+0x418
+        uint8_t status = 0;
+        uint8_t options = 0;              // block +02 & F8, low 3 bits kept
+        uint8_t flags = 0;                // bits 01/02/04: block +02 bits 08/80/20
+        std::array<uint8_t, 96> svcFlags{};   // one byte per SVC, bit 01
+        int next = 0;                     // the next table entry (real address)
+        int end = 0;                      // the last byte of the table
+        int start = 0;                    // where the table wraps to
+        int tableSectors = 0;         // block +12, the table size in sectors
+        int diskSector = 0;               // block +37..39
+        int diskSpan = 0;
+        int diskWritten = 0;
     };
     const NativeTrace& nativeTrace() const { return nativeTrace_; }
     // The checkpoint record of NativeTrace, as integers.

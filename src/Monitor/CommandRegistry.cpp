@@ -127,7 +127,7 @@ const std::vector<Command>& table()
         {"wspresentws", L::Machine, "research", "wspresentws ...", "exercise workstation-present path", {}},
         {"wspost", L::Machine, "research", "wspost ...", "exercise SLIC workstation posting", {}},
         {"postrk", L::Machine, "research", "postrk ...", "post a router-key element", {}},
-        {"callssp", L::Machine, "research", "callssp ...", "exercise NuCallSSP", {}},
+        {"callssp", L::Machine, "research", "callssp ...", "exercise the native SSP call request", {}},
         {"signonstmt", L::Machine, "research", "signonstmt ...", "post a sign-on statement", {}},
         {"signoncmd", L::Machine, "research", "signoncmd ...", "post a sign-on command", {}},
         {"signonreq", L::Machine, "research", "signonreq ...", "exercise sign-on request state", {}},

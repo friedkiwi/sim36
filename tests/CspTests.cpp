@@ -215,8 +215,9 @@ TEST_CASE("SVC 52 reads and relocates logical ranges through nonadjacent page fr
 }
 
 // SEU's work file reads: SVC 51 with an indirect disk address and a
-// translated buffer that crosses into the next logical page.  nunread
-// resolves the buffer the way nusvpta resolves any device buffer: the
+// translated buffer that crosses into the next logical page.  The disk
+// read resolves the buffer the way device buffer translation resolves any
+// device buffer: the
 // first page through the request block's map table, and the transfer runs
 // on through the block that page lands in, whatever the live registers
 // say.  When the block ends before the transfer does the call is refused,
@@ -341,7 +342,7 @@ TEST_CASE("Advanced/36 dispatches BASIC XFER and preserves the FORTRAN stub")
     CHECK(state.msp.xr2 == 0x2468);
 
     CHECK_FALSE(csp.extendedControlStore(0x01, 0x05, 0x2000));
-    CHECK(csp.lastRefusal().find("NuFortran") != std::string::npos);
+    CHECK(csp.lastRefusal().find("FORTRAN runtime") != std::string::npos);
     CHECK(state.readByte(request + RequestBlock::kOffQByte) == 0x01);
     CHECK(state.readByte(request + RequestBlock::kOffRByte) == 0x05);
 }
@@ -615,7 +616,7 @@ TEST_CASE("a translated ECM remains eligible for multiple wait after its ATR map
 
     // Model its completion, then switch to a program in which the old ECM
     // logical page is invalid. The panic regression accumulated hundreds of
-    // such completions because nuevt could no longer rediscover ECM+5.
+    // such completions because the event wait could no longer rediscover ECM+5.
     state.writeAddr24(queue30, 0);
     state.writeAddr24(task + TaskBlock::kOffCompleteQueue, ace);
     state.atr[machine::MachineState::kAtrTaskGroup0 + (logicalEcm >> machine::MachineState::kPageShift)] =
@@ -824,9 +825,9 @@ struct DiskRequestFixture {
 
 TEST_CASE("a device request with Q bit 7 waits on its own event and leaves no element on the task")
 {
-    // SA21-9436 3-132: Q bit 7 is "wait on this event".  nusvc's delayed
-    // tail calls nuwait with the request's Q byte and XR1 (c18e4824,
-    // c18e4834), and nuevt's specific match on ace+29..31 takes the element
+    // SA21-9436 3-132: Q bit 7 is "wait on this event".  The SVC handler's
+    // delayed tail enters the event wait with the request's Q byte and XR1,
+    // and the event wait's specific match on ace+29..31 takes the element
     // back off tb+45..47.  SSP R2's #MSTWA issues SVC 40 Q=03 this way.
     DiskRequestFixture f;
     f.issue(0x03);
@@ -845,9 +846,9 @@ TEST_CASE("a device request with Q bit 7 waits on its own event and leaves no el
 
 TEST_CASE("a device request's translated IOB is a multiple-wait candidate only by its issue-time attribute")
 {
-    // nuevt reads mask+5 as a real address from ace+13 (c18b5e14..c18b5e3c);
-    // for a translated device IOB, nusvc made ace+13 a system copy of the IOB
-    // taken at issue (c18e3bb8, c18e3c08, c18e3da8).  A later program that
+    // The event wait reads mask+5 as a real address from ace+13; for a
+    // translated device IOB, the SVC handler made ace+13 a system copy of the
+    // IOB taken at issue.  A later program that
     // maps the same logical page to storage whose byte 5 has bit 0 on must
     // not turn the stale element into a candidate: that is how SSP R2's
     // #MSIPL received #MSTWA's disk element with key 802164.
@@ -1331,7 +1332,7 @@ TEST_CASE("SVC 50 refuses a transient that has no body, is the error stub, or is
 {
     BareCsp m;
     CHECK_FALSE(m.transient(0x04));
-    CHECK(m.csp.lastRefusal().find("SVC 50: transient 04 (nurderp): no body here") == 0);
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 04 (diskette error recovery): no body here") == 0);
     CHECK_FALSE(m.transient(0x1D));
     CHECK(m.csp.lastRefusal().find("SVC 50: transient 1D: its table entry is the error stub") == 0);
     CHECK_FALSE(m.transient(0x41));
@@ -1385,7 +1386,7 @@ TEST_CASE("the release-only transients complete and leave guest storage and regi
         m.state.msp.xr2 = 0x0000;
         m.state.msp.wr[4] = 0x1234;
         CHECK(TransientArea::hasEmulatedBody(id));
-        CHECK(TransientArea::name(id) == "nufree only");
+        CHECK(TransientArea::name(id) == "release only");
         CHECK(m.transient(id));
         CHECK(m.state.readByte(0x2000) == 0x5A);
         CHECK(m.state.msp.xr1 == 0x000000);
@@ -1401,14 +1402,14 @@ TEST_CASE("the release-only transients complete and leave guest storage and regi
 TEST_CASE("SVC 50 refuses when a transient body refuses, and names the inner reason")
 {
     BareCsp m;
-    // Transient 37, operation 03: a valid nutod operation whose body is not
+    // Transient 37, operation 03: a valid time-of-day operation whose body is not
     // modelled.  XR1 is the untranslated block at 2000.
     m.state.writeByte(0x2000, 0x03);
     m.state.msp.pactXr1 = 0x00;
     m.state.msp.xr1 = 0x2000;
     CHECK_FALSE(m.transient(0x37));
-    CHECK(m.csp.lastRefusal().find("SVC 50: transient 37 (nutod): the body did not complete") == 0);
-    CHECK(m.csp.lastRefusal().find("caused by: transient 37 (nutod): XR1 block 002000, operation 03 is valid but") !=
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 37 (time of day): the body did not complete") == 0);
+    CHECK(m.csp.lastRefusal().find("caused by: transient 37 (time of day): XR1 block 002000, operation 03 is valid but") !=
           std::string::npos);
 
     // Operation 05 is modelled: status 00 at +1 and the call completes.
@@ -1667,7 +1668,7 @@ TEST_CASE("transient 3F takes the no-native-device exit: WR4 = 0000, blocks unch
 
     m.state.msp.wr[4] = 0x1234;
     CHECK_FALSE(m.transient(0x3F, 0x01, 0x00));
-    CHECK(m.csp.lastRefusal().find("transient 3F (nuoqi): inline 01 00 is not the modelled 00 00 shape") !=
+    CHECK(m.csp.lastRefusal().find("transient 3F (device inquiry): inline 01 00 is not the modelled 00 00 shape") !=
           std::string::npos);
     CHECK(m.state.msp.wr[4] == 0x1234);
 }
@@ -1686,8 +1687,9 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
     CHECK(m.state.readByte(0x2009) == 0xF0 + now.month % 10);
     for (int i = 8; i < 14; i++) CHECK((m.state.readByte(0x2000 + i) & 0xF0) == 0xF0);
 
-    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is nuerr 23,
-    // which nutix reaches only after the pre-dispatch date (c197d6c0..d6f8).
+    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is a machine
+    // check, error code 23, which the interval timer reaches only after the
+    // pre-dispatch date.
     for (int i = 0; i < 14; i++) m.state.writeByte(0x2000 + i, buffer[i]);
     m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
     CHECK_FALSE(m.transient(0x0A, 0x00));
@@ -1698,7 +1700,7 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
 
 TEST_CASE("the supervisor call error exit stops the machine in a system task and ends any other task")
 {
-    // SVC 06 with length 0 is nuasgnms's nuersvc code 52 (c18e2a04).
+    // SVC 06 with length 0 is the storage assign's SVC error return, code 52.
     auto assignZero = [](BareCsp& m) {
         m.state.msp.pactXr1 = 0x00;
         m.state.msp.xr1 = 0x0000;
@@ -1708,8 +1710,8 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
     };
     const int tb = BareCsp::kTask;
 
-    // Task ids 0009 (the IPL task) and 0019 are system tasks: nuab's
-    // task-id test reaches nuerabt, so the machine stops and the task block
+    // Task ids 0009 (the IPL task) and 0019 are system tasks: the abnormal
+    // end's task-id test reaches the invalid-request abend, so the machine stops and the task block
     // is untouched.
     for (uint8_t id : {uint8_t{0x09}, uint8_t{0x19}}) {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, id}});
@@ -1722,7 +1724,7 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
     }
 
-    // A task already ending abnormally is a recursive abend: nuerabt again.
+    // A task already ending abnormally is a recursive abend: the invalid-request abend again.
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {tb + TaskBlock::kOffStatus, TaskBlock::kStatusAbnormalTermination}});
         CHECK_FALSE(assignZero(m));
@@ -1732,7 +1734,7 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
 
     // Any other task ends abnormally with MIC 0052 (the code in decimal) and
     // heads for transfer slot 1D; with no transfer control table here the
-    // continuation itself cannot be entered, which is not a nuerabt.
+    // continuation itself cannot be entered, which is not an invalid-request abend.
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
         CHECK_FALSE(assignZero(m));
@@ -1769,7 +1771,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
     };
     const int tb = BareCsp::kTask;
 
-    // MIC 00EF (SYS-0239) is below 0100: nuerabt, whatever the task.
+    // MIC 00EF (SYS-0239) is below 0100: the invalid-request abend, whatever the task.
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
         CHECK_FALSE(dump(m, 0x00EF));
@@ -1797,7 +1799,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0500);
     }
 
-    // A dump of a task already ending abnormally is nuerdump's nuerabt 2D.
+    // A dump of a task already ending abnormally is the error dump's invalid-request abend 2D.
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {tb + TaskBlock::kOffStatus, TaskBlock::kStatusAbnormalTermination}});
         CHECK_FALSE(dump(m, 0x01F4));
@@ -1808,7 +1810,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
 TEST_CASE("transient 0A operation 40 formats the time of day by the TRB representation")
 {
     // 2026-12-16 12:34:56.789: 45 296 789 ms is 5 529 393 (00545F31) timer
-    // units of 8.192 ms, which nutitts turns back into 45 296 (0000B0F0)
+    // units of 8.192 ms, which the timer-units-to-seconds conversion turns back into 45 296 (0000B0F0)
     // whole seconds.
     machine::GuestClock::Civil when;
     when.year = 2026;
@@ -1859,7 +1861,7 @@ TEST_CASE("transient 0A operation 40 formats the time of day by the TRB represen
         CHECK(bytes(8, 6) == date);
     }
 
-    // Any other representation is nutittr's nuerr 18: refused, with only
+    // Any other representation is the timer formatter's machine check 18: refused, with only
     // the pre-dispatch date written.
     CHECK_FALSE(run(0x03));
     CHECK(m.csp.lastRefusal().find("representation 3 is machine check 18") != std::string::npos);
@@ -1885,7 +1887,7 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     CHECK(timers[0].key == 0x02);
     CHECK(timers[0].remainingUnits == 5u * 15625u / 128u);
 
-    // Representation 3 is none of nutirtt's (nuerr 24), so it is refused.
+    // Representation 3 is none of the remaining-time conversion's (machine check 24), so it is refused.
     m.state.msp.xr2 = 0x2100;
     m.state.writeByte(0x2100, 0x83);
     m.state.writeByte(0x2101, 0x03);
@@ -1972,7 +1974,7 @@ TEST_CASE("transient 0A operation 20 takes a zoned HHMMSS interval: 8 relative, 
 
     // Representation 1 is a time of day.  At 12:00:00, 12:00:30 is thirty
     // seconds away; 11:59:30 has passed, so it is the next day's, a day
-    // less thirty seconds away, counted in whole units as nutirtt does.
+    // less thirty seconds away, counted in whole units as the machine does.
     const uint32_t noon = 12u * 3600u * 15625u / 128u;
     trb(0x2200, 0x11, 0x03, "120030");
     CHECK(m.transient(0x0A, 0x20));
@@ -2138,7 +2140,7 @@ TEST_CASE("a control-80 timer whose Q has bit 3 on belongs to the task named in 
     CHECK(m.state.readAddr24(ace + ActionControlElement::kOffTaskBlock) == other);
     CHECK(m.state.readAddr24(ace + ActionControlElement::kOffXr1Copy) == 0x000103);
 
-    // XR1 naming no task block: nutidtt answers zero, nothing is registered.
+    // XR1 naming no task block: the timer inquiry answers zero, nothing is registered.
     m.state.msp.xr1 = 0x2400;
     m.state.writeByte(0x2001, 0x04);
     CHECK(m.csp.svc(r));
@@ -2286,7 +2288,7 @@ TEST_CASE("a task dispatched back into a displaced system transient resumes in i
 
 TEST_CASE("a Test and Set waiter that is posted re-issues its call once and resumes past it holding the bit")
 {
-    // nudspchtb backs rb+24 up over the call and nusvc adds the length back
+    // The dispatcher backs rb+24 up over the call and the SVC handler adds the length back
     // on entry, so the re-driven call leaves the task after its SVC.  A task
     // that resumed AT the SVC issued it a second time and, having just taken
     // the bit, waited on itself for ever (SSP's #WDDG lock at 08B2).
@@ -2570,11 +2572,10 @@ TEST_CASE("a System/36 unit refuses a privileged SVC from an unprivileged task w
     }
 }
 
-TEST_CASE("task end purges the task's queued elements whose +28 bit 80 is set and keeps the others (nuteiopg)")
+TEST_CASE("task end purges the task's queued elements whose +28 bit 80 is set and keeps the others")
 {
-    // nuteiopg (c18a50f4..50fc): `rlwinm. r8,r30,0,24,24` keeps only bit 80
-    // of ace+28 and sets CR0 from it; `bc 4,1` (branch if not GT) skips the
-    // element when the bit is clear.  An element with the bit set is
+    // The timer end-of-task cleanup keeps only bit 80 of ace+28 and skips
+    // the element when the bit is clear.  An element with the bit set is
     // dequeued and freed.
     BareCsp m;
     const int header = GuestLowStorage::queueHeader(30);
@@ -2658,7 +2659,7 @@ struct ExitCsp : BareCsp {
 
 }  // namespace
 
-TEST_CASE("task termination transfers to an armed termination exit instead of ending the task (nupterm c18a4510)")
+TEST_CASE("task termination transfers to an armed termination exit instead of ending the task")
 {
     ExitCsp m;
     m.arm();
@@ -2691,7 +2692,7 @@ TEST_CASE("task termination transfers to an armed termination exit instead of en
     CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffExitBlock) == b);
 }
 
-TEST_CASE("a disarmed termination exit block is given back and its MIC moves to the task block (nupterm c18a472c)")
+TEST_CASE("a disarmed termination exit block is given back and its MIC moves to the task block")
 {
     // The exit program has cleared +14 bit 80, as #WPAS does on entry, and
     // ends the task again: the block is freed and the task ends normally.
@@ -2703,7 +2704,7 @@ TEST_CASE("a disarmed termination exit block is given back and its MIC moves to 
     CHECK(m.state.readByte(BareCsp::kTask + TaskBlock::kOffExitFlags) == 0x00);
     CHECK(m.state.readHalf(BareCsp::kTask + TaskBlock::kOffMic) == 0x0123);
     CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffRequestBlock) == BareCsp::kRequest);
-    // nufree gives the block's storage back.
+    // The free gives the block's storage back.
     CHECK(m.csp.heap().used() == used - GuestHeap::roundedSize(TerminationExitBlock::kBytes));
 }
 
@@ -2817,7 +2818,7 @@ TEST_CASE("a guest timer is a 'TQ' entry on system queue 54 in due order, and a 
     CHECK(m.state.readByte(ace + ActionControlElement::kOffFlags) == 0xC8);
     CHECK(m.state.readAddr24(ace + ActionControlElement::kOffTaskBlock) == BareCsp::kTask);
 
-    // nutislih takes the head only once it is due: the entry is unlinked
+    // The timer interrupt takes the head only once it is due: the entry is unlinked
     // and the element completes to the task.
     m.advance(15);
     CHECK(m.expire() == 0);
@@ -2827,7 +2828,7 @@ TEST_CASE("a guest timer is a 'TQ' entry on system queue 54 in due order, and a 
     CHECK(m.state.readAddr24(queue29) == 0);
     CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffCompleteQueue) == ace);
 
-    // A posting timer from an unprivileged request is nuerr 25.
+    // A posting timer from an unprivileged request is machine check 25.
     m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
     CHECK_FALSE(m.timer(3, 0x82, 0x04, 0x10, 0x20));
     CHECK(m.csp.lastRefusal().find("machine check 25") != std::string::npos);
@@ -2916,7 +2917,7 @@ TEST_CASE("transient 0A operation 34 marks the entry for a 04 post and waits the
     CHECK(m.queue54().empty());
 }
 
-TEST_CASE("nutifind discards a timer completion already on the task's complete queue")
+TEST_CASE("the timer search discards a timer completion already on the task's complete queue")
 {
     TimerCsp m;
     const int complete = BareCsp::kTask + TaskBlock::kOffCompleteQueue;
@@ -2932,7 +2933,7 @@ TEST_CASE("nutifind discards a timer completion already on the task's complete q
     REQUIRE(m.transient(0x0A, 0x30));
     CHECK(m.state.readAddr24(complete) == ace);
 
-    // The same key finds no entry, so nutifind discards the completion and
+    // The same key finds no entry, so the timer search discards the completion and
     // the inquiry answers zero.
     at = m.request(2, 0x02, 0x09, 0xFFFFFFFFu);
     REQUIRE(m.transient(0x0A, 0x30));
@@ -2945,8 +2946,8 @@ TEST_CASE("task end takes the task's timer entries off queue 54, its own and tho
     constexpr int other = 0x1400;
     TimerCsp m({{other, 0xE3}, {other + 1, 0xC2}});
     const int queue29 = GuestLowStorage::queueHeader(29);
-    REQUIRE(m.timer(0, 0x12, 0x01, 500, 0x20));   // nutetqdq: entry+5..7 is the task
-    REQUIRE(m.timer(1, 0x82, 0x02, 400, 0x20));   // nuteiopg: through the element's ECM
+    REQUIRE(m.timer(0, 0x12, 0x01, 500, 0x20));   // timer dequeue: entry+5..7 is the task
+    REQUIRE(m.timer(1, 0x82, 0x02, 400, 0x20));   // end-of-task cleanup: through the element's ECM
     // A posting timer that belongs to another task (Q bit 10, XR1) stays.
     m.state.msp.pactXr1 = 0x00;
     m.state.msp.xr1 = other;
@@ -2973,7 +2974,7 @@ TEST_CASE("task end takes the task's timer entries off queue 54, its own and tho
     CHECK(timers[0].taskBlock == other);
 }
 
-// setBitsOff (c18caf0c..c18caff4) frees only elements that are all
+// setBitsOff frees only elements that are all
 // assigned; otherwise it restores what it turned off and raises handleError,
 // so nothing changes.
 TEST_CASE("work space: a free must name assigned elements inside the space")
@@ -2997,7 +2998,7 @@ TEST_CASE("work space: a free must name assigned elements inside the space")
 
 // The display manager assigns an output area with SVC 2C, records it in
 // the unit block (+0x43, length +0x46) and never frees it; the controller's
-// wsopend gives it back through nuxfreec when the output starts.  Before
+// wsopend gives it back through the system-queue-space free when the output starts.  Before
 // that path existed every display output leaked its area until SVC 2C
 // answered Low.
 TEST_CASE("SVC 2C areas named by a display unit block are freed when the output starts")
@@ -3068,10 +3069,10 @@ TEST_CASE("SVC 2C areas named by a display unit block are freed when the output 
     CHECK(assign(512) == 0x800400);
 }
 
-// NuXlateHeap::getHeap does not bound an assign by sb+16: it grows the
-// space through extendTwa (c18cb270), which needs the block's swap area.  A
-// block without one cannot grow, so the assign is Low, and sb+8 is left
-// alone: bit 0 means "whole space assigned" (c18cb064..c18cb0b0), not
+// The translation heap's getHeap does not bound an assign by sb+16: it grows
+// the space through extendTwa, which needs the block's swap area.  A block
+// without one cannot grow, so the assign is Low, and sb+8 is left alone:
+// bit 0 means "whole space assigned", not
 // failure.
 TEST_CASE("SVC 2C longer than a storage block without a swap area is Low and leaves sb+8 alone")
 {

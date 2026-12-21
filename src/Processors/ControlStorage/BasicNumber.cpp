@@ -83,7 +83,7 @@ BasicNumber quantize(cpp_int numerator, cpp_int denominator, bool negative,
 
     cpp_int coefficient = scaledNumerator / scaledDenominator;
     const cpp_int remainder = scaledNumerator % scaledDenominator;
-    // NuBasic rounds a discarded 5/50 upward in magnitude, including ties.
+    // The BASIC runtime rounds a discarded 5/50 upward in magnitude, including ties.
     if (remainder * 2 >= scaledDenominator) ++coefficient;
     const cpp_int limit = power10(static_cast<unsigned>(precisionDigits));
     if (coefficient == limit) {
