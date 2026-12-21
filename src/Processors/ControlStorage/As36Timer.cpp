@@ -647,10 +647,12 @@ std::vector<As36ControlStorageProcessor::NativeTimerInfo> As36ControlStorageProc
             const long long value = (delta + 999999LL) / 1000000LL;
             info.millisecondsUntilDue = value >= static_cast<long long>(INT32_MAX) ? INT32_MAX : static_cast<int>(value);
         }
-        info.expiryDisposition = (info.control & kControlPost) != 0
-                                     ? "one shot: ACE post, the kept element to the task"
-                                     : (info.control & kControlWait) != 0 ? "one shot: post(TB, 04) ends the timer wait"
-                                                                          : "one shot: unlinked, nothing posted";
+        if ((info.control & kControlPost) != 0)
+            info.expiryDisposition = "one shot: ACE post, the kept element to the task";
+        else if ((info.control & kControlWait) != 0)
+            info.expiryDisposition = "one shot: post(TB, 04) ends the timer wait";
+        else
+            info.expiryDisposition = "one shot: unlinked, nothing posted";
         result.push_back(info);
         entry = m_.readAddr24(entry + kTimerEntryChainLast - 2);
     }
