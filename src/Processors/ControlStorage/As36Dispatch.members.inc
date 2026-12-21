@@ -161,16 +161,16 @@
         std::string verdict;
     };
     bool wsSurveyReadable(int addr, int len) const;
-    int wsIobGet(int dub, int& queueHead);
+    int wsFindQueuedIob(int dub, int& queueHead);
     std::string wsSearchVerdict(const WsScanEntry& r);
     WsScanEntry wsScanRead(int a);
     std::vector<WsScanEntry> wsScanQueue(int queue, int linkOffset);
     void wsEntryScanSurvey(const std::string& call, const std::function<void(const std::string&)>& sink);
     static void wsScanPrint(const std::function<void(const std::string&)>& sink, const WsScanEntry& r);
-    // Action 2D's consumer past the scan-all arm: wsexit -> wsdcbchk walks
-    // QH50 and issues each display's staged message-waiting command.
+    // Action 2D's consumer past the scan-all arm: the work-station exit's
+    // display check walks QH50 and issues each display's staged message-waiting command.
     void wsDeviceStatusCheck(const std::string& call);
-    // wspostts: release the wsquelck lock and general-post 2000.
+    // The task-status post: release the controller lock and general-post 2000.
     void wsPostTaskStatus(const std::string& call);
 
     // ---- SVC 20 and 21: resource allocation ----------------------------------

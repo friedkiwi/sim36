@@ -257,8 +257,8 @@ bool As36ControlStorageProcessor::flushDeferredCnfwsPowerOnAid()
     int tub = pendingCnfwsPowerOnTub_;
     if (tub == 0) return false;
     pendingCnfwsPowerOnTub_ = 0;
-    trace_.csp("cnfws power-on AID for TU {:06X} delivered at the idle boundary", tub);
-    deliverWorkStationControllerFunction(tub, 0xF7, true, true, "SVC 43 cnfws success tail (deferred)", false);
+    trace_.csp("SVC 43 configure power-on AID for TU {:06X} delivered at the idle boundary", tub);
+    deliverWorkStationControllerFunction(tub, 0xF7, true, true, "SVC 43 configure success tail (deferred)", false);
     return true;
 }
 
@@ -307,9 +307,9 @@ void As36ControlStorageProcessor::completeM36WorkStationTransfer(int tub, bool a
     uint8_t oldStatus = m_.readByte(tub + 0x13);
     if ((oldStatus & 0x2F) != 0) {
         m_.writeByte(tub + 0x13, static_cast<uint8_t>(oldStatus & ~0x2F));
-        trace_.csp("{}: returnDeviceToSSP cleared TU {:06X}+13 {:02X}->{:02X}", call, tub, oldStatus, oldStatus & ~0x2F);
+        trace_.csp("{}: returning the device to SSP cleared TU {:06X}+13 {:02X}->{:02X}", call, tub, oldStatus, oldStatus & ~0x2F);
     }
-    trace_.csp("{}: persistent work station published TU {:06X}+87 {:02X}->{:02X} (set transfer-new 08, clear autoConfig 04)", call, tub,
+    trace_.csp("{}: persistent work station published TU {:06X}+87 {:02X}->{:02X} (set transfer-new 08, clear auto-configure 04)", call, tub,
                oldTransferState, newTransferState);
 
     int unit = m_.readByte(tub + WorkStationIob::kOffUnitAddress);
@@ -328,18 +328,18 @@ bool As36ControlStorageProcessor::tryDeliverAction0ActivationStatus(const std::s
 
     int tub = resolveWsEntryTubByUnit(unit);
     int configuredTub = resolveConfiguredTubByUnit(unit);
-    if (workStationDiagnosticObserver) workStationDiagnosticObserver("wsentry-first-match", unit, tub, configuredTub);
+    if (workStationDiagnosticObserver) workStationDiagnosticObserver("work-station-entry-first-match", unit, tub, configuredTub);
     if (tub == 0) {
-        trace_.csp("{}: checkForInviteComplete selected unit {:02X} from native BA.20 status, but wsfstdub70 found no guest "
+        trace_.csp("{}: the invite-complete check selected unit {:02X} from native BA.20 status, but the unit fetch found no guest "
                    "QH50 TUB",
                    call, unit);
         return false;
     }
 
-    trace_.csp("{}: action response checkForInviteComplete -> activation F7 for unit {:02X}, wsfstdub70 TUB {:06X}; no guest "
+    trace_.csp("{}: action response: the invite-complete check -> activation F7 for unit {:02X}, unit-fetch TUB {:06X}; no guest "
                "unit-FF IOB required",
                call, unit, tub);
-    return deliverWorkStationControllerFunction(tub, 0xF7, true, true, call + " wspostcp", resumeFromMonitor);
+    return deliverWorkStationControllerFunction(tub, 0xF7, true, true, call + " controller post", resumeFromMonitor);
 }
 
 // A physical work station reporting in: the native active object must
@@ -385,7 +385,7 @@ bool As36ControlStorageProcessor::endM36WorkStationTransfer(int tub, const std::
     uint8_t oldSessionFlags = m_.readByte(tub + UnitBlock::kOffSessionFlags);
     uint8_t newSessionFlags = static_cast<uint8_t>(oldSessionFlags & ~UnitBlock::kFlagSessionActive);
     m_.writeByte(tub + UnitBlock::kOffSessionFlags, newSessionFlags);
-    trace_.csp("{}: allowXpfToUseDevice - TU {:06X} transfer binding released; the next session is a new TFRM36 lend", call,
+    trace_.csp("{}: device released - TU {:06X} transfer binding released; the next session is a new TFRM36 lend", call,
                tub);
     if (newSessionFlags != oldSessionFlags)
         trace_.csp("{}: powered-off M36 session ended - TU {:06X}+75 {:02X}->{:02X}; the next F7 takes #CPT3's fresh-session "
@@ -469,7 +469,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     }
     if (storeByte) {
         m_.writeByte(tub + UnitBlock::kOffConfigured, function);
-        trace_.csp("{}: wspostcp controller response {:02X} -> TU {:06X}+8E", call, function, tub);
+        trace_.csp("{}: controller post response {:02X} -> TU {:06X}+8E", call, function, tub);
     }
     if (!postInterrupt) return true;
 

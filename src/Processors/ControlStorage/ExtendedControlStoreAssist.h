@@ -45,7 +45,7 @@ struct AssistResult {
 };
 
 // Everything the two assists need from the surrounding emulator, without
-// handing either one the CSP itself.  The SLIC implementations consume the
+// handing either one the CSP itself.  The A/36 host's implementations consume the
 // current task/request blocks, follow translated 24-bit guest pointers, move
 // byte strings across page boundaries, update the saved MSP register image,
 // and trace failures.  Numeric and bytecode state belongs to the individual
