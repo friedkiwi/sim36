@@ -197,6 +197,18 @@ from disk gets the R2-R4 records. Larger 5362 disks keep the Advanced/36
 records, because a real 5362 addresses its larger drives differently and those
 records aren't known yet.
 
+A `5364` whose disk is exactly the Solar II drive's 263,900 sectors
+(`create disk0 <file> 67558400`) gets a disk record that carries the drive's
+geometry: 580 data cylinders, 7 heads, 65 data sectors per track. The 5364's
+own disk support reads the geometry from that record. Every other 5364 disk
+size keeps the Advanced/36 record.
+
+On every `5364`, the table's system entry describes the 5364's standard 1024K
+of main storage, as IBM's 5364 install media do. On a 30 MB `5362` it describes
+the 5362's standard 128K. On other models it describes the Advanced/36's
+8192K. This value is separate from the installed storage, which SIM/36 reports
+to SSP elsewhere.
+
 A table written by IBM, such as the one on an Advanced/36 volume, is never
 changed. Its identity applies whatever model you select. The hosted-M36 bit
 and the host processor bytes still follow the model.

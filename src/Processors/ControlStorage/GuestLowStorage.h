@@ -169,7 +169,27 @@ public:
     // that drive on channel B0 only; its larger drives use selector 43 on
     // A0, and their records are not known yet, so a larger 5362 volume keeps
     // the Advanced/36 records.
-    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyteR2toR4, ThirtyMegabyteR5 };
+    //
+    // SolarII: a 5364 whose volume is its Solar II drive (an ESDI drive of
+    // 580 data cylinders, 7 heads and 65 data sectors per track) keeps the
+    // Advanced/36's record type, but with the drive's geometry, which the
+    // 5364's own disk support reads out of the record.  Every other 5364
+    // size keeps the Advanced/36 record: the older ST-506 drives' disk
+    // support reads a different, 40-byte record.
+    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyteR2toR4, ThirtyMegabyteR5, SolarII };
+    static constexpr bool isThirtyMegabyte(DiskRecords d)
+    {
+        return d == DiskRecords::ThirtyMegabyteR2toR4 || d == DiskRecords::ThirtyMegabyteR5;
+    }
+
+    // Standard main storage of the machine types whose system entry
+    // describes it (see synthesizeUnitDefinitionTable), and the
+    // Advanced/36's fixed 8192K.
+    static constexpr int kStandardStorageKb5362 = 128;
+    static constexpr int kStandardStorageKb5364 = 1024;
+    static constexpr int kAdvanced36StorageKb = 8192;
+    // The system entry's storage word: record bytes +0E/+0F.
+    static constexpr int kSystemStorageWord = 0x0E;
 
     // Build the hardware description which Advanced/36 power-on places in
     // the disk UDT area before starting the SSP IPL.  The returned buffer has
@@ -181,9 +201,24 @@ public:
     // list gives exactly the table of a machine without lines.
     //
     // drive picks the fixed-disk and diskette records (see DiskRecords).
+    // storageKb is the main storage the system entry describes; 0 gives the
+    // 30 MB 5362's standard 128K for its records and the Advanced/36's 8192K
+    // otherwise.
     static std::vector<uint8_t> synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
                                                               const std::vector<int>& commLines = {},
-                                                              DiskRecords drive = DiskRecords::Advanced36);
+                                                              DiskRecords drive = DiskRecords::Advanced36,
+                                                              int storageKb = 0);
+
+    // The 5364's Solar II drive: its data geometry, and the volume size that
+    // selects it, one 256-byte image sector per data sector (the drive's
+    // private cylinder 0 and spare sectors are not in the image).
+    static constexpr int kSolarCylinders = 580;
+    static constexpr int kSolarHeads = 7;
+    static constexpr int kSolarSectorsPerTrack = 65;
+    static constexpr long long kSolarSectors = static_cast<long long>(kSolarCylinders) * kSolarHeads *
+                                               kSolarSectorsPerTrack;
+    static bool isSolarDisk(long long volumeSectors) { return volumeSectors == kSolarSectors; }
+    static std::vector<uint8_t> solarDiskRecord();
 
     // The 5362's 30 MB drive: the volume size that selects it (`create disk0
     // <file> 30M`; the volume is a flat array of sectors, so its size is all
@@ -205,9 +240,9 @@ public:
     // The 30 MB 5362's fixed-disk and diskette records, built from their
     // fields (GuestLowStorage.cpp says what each one is).
     static std::vector<uint8_t> thirtyMegabyteDiskRecord(DiskRecords drive);
-    // The microcode selectors that disk record names (its customize area);
-    // empty for the Advanced/36 records.
-    static std::vector<uint8_t> thirtyMegabyteDiskSelectors(DiskRecords drive);
+    // The microcode selectors the fixed-disk record names (its customize
+    // area); empty for the Advanced/36 records.
+    static std::vector<uint8_t> diskRecordSelectors(DiskRecords drive);
     static std::vector<uint8_t> thirtyMegabyteDisketteRecord(DiskRecords drive);
 
     // One communications line's UDT record, as the communications layer builds
