@@ -1,5 +1,5 @@
 // The diskette drive's write and format semantics, decoded from the
-// Advanced/36's diskette driver (NuRdDskt::EatTheAction): write control
+// Advanced/36's diskette driver (its request handler): write control
 // records (D6), format (D7), the alternate cylinders and the end-of-volume
 // test, and unformatted media.
 #include <doctest/doctest.h>
@@ -275,7 +275,7 @@ TEST_CASE("diskette D7: INIT FORMAT2 formats a blank diskette whole, at the firs
     CHECK(drive.request(DisketteIoBlock::kCommandWriteId, 0xEC, 1, 0, 0xB7, 3, 7) == 0x40);
     CHECK(drive.diskette.formatsIssued() == 1);
     CHECK(drive.diskette.medium()->formatted());
-    // The completion address is NuRdDskt's arithmetic on R = B7, as posted.
+    // The completion address is the diskette driver's arithmetic on R = B7, as posted.
     CHECK(drive.next() == std::vector<int>{12, 1, 7});
     {
         const auto img = file.bytes();
@@ -507,7 +507,8 @@ TEST_CASE("diskette: on a System/36 a changed diskette is not ready until a reca
 
 // A read-only attach is a write-protected diskette.  The Advanced/36's
 // driver answers every write that reaches a protected diskette with 45
-// (NuRdERP::write/writecn/format: the IOP's 02/88), never with a machine
+// (the error-recovery write, control-record write and format: the IOP's
+// 02/88), never with a machine
 // stop; reads are unaffected.
 TEST_CASE("diskette write protect: a write completes 45 and changes nothing; reads still work")
 {

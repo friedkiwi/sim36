@@ -98,12 +98,12 @@ echo "$out" | grep -qF '08B0 |= 08' && b0=$((b0 | 8))
 echo "$out" | grep -qF '08B0 bit 40 SET' && b0=$((b0 | 64))
 check "class arms: 08B0 08B1 08B2            " "$(printf '0008b0  %02x 30 c0' "$b0")"
 check "comm: 0870..0879, units 1 and 2       " '000870  01 4a ec 00 15 01 4a ec 00 15'
-checkre "disk: 0851 = 1 unit                   " 'UDT: record [0-9]+ at \+[0-9]+, id A7 class [0-9A-F]{2} unit [0-9A-F]{2}, [0-9]+ bytes -> disk \(c18324e4\): 0851 -> 1;'
+checkre "disk: 0851 = 1 unit                   " 'UDT: record [0-9]+ at \+[0-9]+, id A7 class [0-9A-F]{2} unit [0-9A-F]{2}, [0-9]+ bytes -> disk[^:]*: 0851 -> 1;'
 check "disk: record+3 = 01 selects no slot   " 'record+3 = 01 -> no address slot'
 check "disk: 0A7B..0A83 stay zero            " '000a7b  00 00 00 00 00 00 00 00 00'
 check "tape: 08BC = 0A (08 | 02)             " '0008bc  0a 89'
 check "tape: 08B6 stays zero, one unit only  " '0008b6  00'
-check "diskette: 08B0 bit 04 cleared         " 'diskette (c1832008): 08B0 &= ~04'
+check "diskette: 08B0 bit 04 cleared         " '08B0 &= ~04'
 check "ignored: 3487 console (id C2)         " 'id C2 class C0, 43 bytes -> ignored (B3..D1 have no arm)'
 check "08C3 = getMaxDevices, and IS written  " 'UDT: 08C3 = 64'
 check "08C3 holds 40 hex in low storage      " '0008bf  e2 d5 61 f1 40 00 00 00'

@@ -40,7 +40,7 @@ public:
     // completion code has been posted to the ECM either way.
     bool execute(int iob, uint8_t qByte);
 
-    // NuDiskIo::execute(iob, buffer, 0) (ffffffffc1810c80), the disk leg of
+    // The disk I/O routine on (iob, buffer, 0), the disk leg of
     // SVC 45: the IOB's command, count and sector, with a host buffer of
     // `capacity` bytes in place of the data address at +0D.  Nothing is
     // posted; the status byte the request ends with (0x40 | code) comes back

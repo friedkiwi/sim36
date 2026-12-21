@@ -4,7 +4,7 @@
 Pressing Print at the MAIN menu sends AID F6 (cursor and AID only, as lib5250
 does).  SSP then issues SVC 43 command 62, Read Screen: the controller asks
 the terminal for its regen buffer (5250 ESC 62, RFC 1205 opcode 08) and
-copies it to SSP's buffer (NuDsp5250::readScreen).  SSP prints the image on
+copies it to SSP's buffer (the 5250 display's read-screen action).  SSP prints the image on
 the session's printer and tells the operator the print is scheduled.
 
 Asserted:

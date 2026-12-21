@@ -125,7 +125,7 @@ public:
     bool outputDataWithInvite(const uint8_t* dataStream, int offset, int length);
     bool invite();
     bool cancelInvite();
-    // NuActiveWs+0x330, the message-waiting indicator: it belongs to the
+    // The active station's +0x330, the message-waiting indicator: it belongs to the
     // active station, so it survives a client leaving and is shown again to
     // the next one.  The host end holds it.
     bool messageWaiting() const;

@@ -218,8 +218,8 @@ def main():
                 if os.environ.get("S36_LIST_TRACE") == "1":
                     trace_member = os.environ.get("S36_LIST_TRACE_MEMBER", "$MAIN")
                     print("".join(line for line in lines
-                                  if "nucmclr" in line or trace_member in line or
-                                  "SVC 22" in line or "nupterm" in line),
+                                  if "common area" in line or trace_member in line or
+                                  "SVC 22" in line or "task termination" in line),
                           file=sys.stderr)
                 hit = next((n for n, line in enumerate(lines)
                             if "LEVEL 5: main-storage-program" in line), len(lines))

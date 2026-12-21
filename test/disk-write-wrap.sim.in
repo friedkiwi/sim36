@@ -3,9 +3,9 @@ attach disk0 @VOLUME@ overlay
 ipl pause
 trace disk
 
-# SVC 40 command A2 with modifier 80: DATA FIELD WRAP. NuDiskIo::executeInternal
-# tests the modifier for exactly 0x80 (c1864f38) and copies the SAME 256 bytes
-# from the guest buffer into every sector of the transfer (c1864f7c..c1864ff0);
+# SVC 40 command A2 with modifier 80: DATA FIELD WRAP. The A/36's disk I/O routine
+# tests the modifier for exactly 0x80 and copies the SAME 256 bytes
+# from the guest buffer into every sector of the transfer;
 # SA21-9243-4 figure 6-4 part 6 bit 0. Only one sector of guest storage is read.
 #
 # Buffer at real 2000: a signature in the first 8 bytes. The NEXT 256 bytes at

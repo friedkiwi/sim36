@@ -129,9 +129,9 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
         trace_.ws("station {}: DP-mode WRITE TO DISPLAY selected ordinary read mode 0x20", id());
     }
 
-    // NuDsp5250::internalPut (V4R4 c27f3d90..c27f3ddc) keeps the display's
+    // The 5250 display's internal put keeps the display's
     // screen size from the guest's own buffer: one that begins 04 40 (Clear
-    // Unit) sets NuDsp5250+0x110 to 0, one that begins 04 20 (Clear Unit
+    // Unit) sets the display object's +0x110 to 0, one that begins 04 20 (Clear Unit
     // Alternate) sets it to 1.  Nothing else is looked at.  Command 22 and
     // the read status use it (DeviceSet::tryCompletePendingInput).
     if (length > 1 && dataStream[offset] == 0x04) {
@@ -341,9 +341,9 @@ bool VirtualWorkstation::tryTakeInputFields(uint8_t command, std::vector<uint8_t
     if (!tryTakeInput(stream)) return false;
     retainedReadMode_ = 0;
     if (command == 0x22 && responseMode != 0x21) {
-        // Command 22, Read modified fields: NuDsp5250::readInputFields
-        // (c1870440) has the display answer a 5250 Read Modified Immediate
-        // Alternate (04 83, through readImmed c27f3610), so the record is
+        // Command 22, Read modified fields: the 5250 display's
+        // read-input-fields action has the display answer a 5250 Read
+        // Modified Immediate Alternate (04 83, through readImmed), so the record is
         // cursor, AID and SBA + data per modified field.  The keyboard has
         // been locked since the AID this record carries, so its fields are
         // what that read returns.  The cursor/SBA conversion is the

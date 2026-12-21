@@ -78,8 +78,8 @@ def main():
         # worker issues the SIGN ON Put-with-Invite and then does more work
         # before it terminates and its retained request is handed to the
         # command router; an Enter that lands inside that window is queued on
-        # the worker's own complete queue and dies with it (SLIC nupterm
-        # c18a49f0 frees a terminating task's complete-queue elements).  A
+        # the worker's own complete queue and dies with it (the A/36's task
+        # termination frees a terminating task's complete-queue elements).  A
         # human at a real terminal cannot answer within that window; the
         # headless driver can, so wait for the guest to go idle first.
         mark = len(transcript)

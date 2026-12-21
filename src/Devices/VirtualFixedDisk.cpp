@@ -72,9 +72,8 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
 
     if (command == kCommandCompleteDefault || command == kCommandComplete ||
         command == kCommandCompleteAlt) {
-        // NuDiskIo::executeInternal (V4R4 c1864a4c..c1865478) seeds its
-        // return value with 0x40.  A1/A2/A3 replace it through their transfer
-        // arms; an observed RPGC #MGRE request with command 00 reaches the
+        // The disk I/O routine seeds its return value with 0x40.  A1/A2/A3
+        // replace it through their transfer arms; an observed RPGC #MGRE request with command 00 reaches the
         // common return unchanged, just like the explicit A0/A4 early arm.
         // Keep this deliberately limited to the observed 00 default form.
         trace_.diskIo("  command {:02X} completes immediately, no transfer", command);
@@ -335,8 +334,8 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
             std::memcpy(buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes, one.data(),
                         DiskBackend::kSectorBytes);
         trace_.diskIo("  write {} sector(s) at {}, data field WRAP: the one 256-byte "
-                      "area at guest {:06X} is written to every sector (executeInternal "
-                      "c1864f38/c1864f7c; SA21-9243-4 6-4 part 6 bit 0)", sectors, sector, src[0].first);
+                      "area at guest {:06X} is written to every sector "
+                      "(SA21-9243-4 6-4 part 6 bit 0)", sectors, sector, src[0].first);
     } else {
         Extents src;
         if (!resolveBufferExtents(bufferField, static_cast<int>(buffer.size()), src) || !extentsInStorage(src, bufferField)) {
@@ -374,7 +373,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
 
 // Resolve the data buffer field, honouring the translated flag.  A real
 // buffer is one extent; a task-translated buffer is resolved page by page
-// the way nusvpta resolves it (MachineState::deviceBufferExtents).
+// the way the device-buffer translation resolves it (MachineState::deviceBufferExtents).
 bool VirtualFixedDisk::resolveBufferExtents(int bufferField, int length, Extents& extents)
 {
     extents.clear();

@@ -15,7 +15,7 @@
 // MIC/status tail at iob+0x1D..0x1F.  What is INFERRED: the exact per-condition
 // completion nibble and MIC for a tape mark, end of data and write-protect;
 // Command 0x16's labeled-dataset search and position are also verified from
-// NuTapeIo::tapFind.  The remaining positioning command mappings and exact
+// the tape find (tapFind).  The remaining positioning command mappings and exact
 // condition completions are still unsupported rather than inferred.
 #pragma once
 
@@ -53,7 +53,7 @@ public:
     static constexpr int kOffDataFlag = 0x21;      // required non-zero for a data command; role INFERRED
 
     // ---- commands ----
-    static constexpr int kCommandMin = 0x01;   // NuTapeIo::entry subtracts one before its unsigned range check
+    static constexpr int kCommandMin = 0x01;   // the tape I/O entry subtracts one before its unsigned range check
     static constexpr int kCommandMax = 0x31;   // VERIFIED: (command - 1) must be <= 48 decimal
     static constexpr int kCommandActivate = 0x01;
     static constexpr int kCommandSetSession = 0x02;
@@ -73,11 +73,10 @@ public:
     static constexpr int kMaxBlockLength = 0x7FFF;
 
     // kModifierReadingCommands: which commands read the modifier at iob+0x0B.
-    // V4R4 NuTapeIo dispatches commands below 0x10 itself and the rest
+    // The tape I/O code dispatches commands below 0x10 itself and the rest
     // through its jump table (command - 0x10).  Only these read iob+0x0B:
-    //   02 (c23e33fc: 00, 01 or 03), 10 (c23e34d4: 10), 11/12 and 30
-    //   (through c23e49d4's modifier switch), 1A (c23e3edc: 00 or 01) and 26
-    //   (through c23e4704).
+    //   02 (00, 01 or 03), 10 (10), 11/12 and 30 (through a shared modifier
+    //   switch), 1A (00 or 01) and 26.
     // Commands 01, 13, 14, 16, 19, 1B, 21, 22 and 27 never read it, so the
     // byte SSP leaves there (often the previous command's) does not select
     // anything: R5's BLDLIBR and FROMLIBR issue 13/00, 14/00 and 16/00

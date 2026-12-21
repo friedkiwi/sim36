@@ -21,7 +21,7 @@ loadfile $TMP/blocks.bin 4540
 loadfile $TMP/buffers.bin 6000
 loadfile $TMP/program.bin 1000
 # The SSP Ideographic feature indicator, SCADSSPF bit SCAMKKKF at guest 0808
-# (nuptscan c18df258).  The non-ideographic data below has no SO/SI, so turning
+# (read by the A/36's print-buffer scan).  The non-ideographic data below has no SO/SI, so turning
 # it on changes none of those results; the ideographic run at the end needs it.
 poke 808 80
 trace csp
@@ -118,21 +118,21 @@ check "26  the second buffer matches        " \
 # Ideographic (2-byte) data, spooled.  Reading the buffer left to right:
 #
 #   0c              form feed, skip-before to line 1 from line 10
-#   0e              SO, copied - it enters 2-byte mode (nuptscan c18df318)
+#   0e              SO, copied - it enters 2-byte mode
 #   42 43 44 45     two ward/point pairs, copied verbatim (the point byte is
-#                   never turned into FF - c18df388's dedicated loop)
-#   0f              SI, copied - it leaves 2-byte mode (c18df34c)
+#                   never turned into FF - the scan's dedicated loop)
+#   0f              SI, copied - it leaves 2-byte mode
 #   34 c4 02        position to line 2, the space-after having moved the printer
 #   0d              the carriage return that ends the record
 check "26  ideographic buffer, byte for byte " \
       '006200  0c 0e 42 43 44 45 0f 34 c4 02 0d'
 
 # $IOBPLNG = 000b (eleven), PUB 004700, forms 66, current line 2, and $IOBPCTL
-# back to 40 - the 2-byte mode bit (08) cleared by the SI (nuptscan c18df368).
+# back to 40 - the 2-byte mode bit (08) cleared by the SI.
 check "26  ideographic length, line, mode off " \
       '004690  00 0b 00 00 00 00 47 00 42 02 40 01 00 00 01 01'
 
-# Direct (not spooled) ideographic is refused: nuptckpt (c18df834) would rewrite
+# Direct (not spooled) ideographic is refused: the print-buffer check would rewrite
 # bytes from a printer-capability bit this corpus does not place.
 check "26  ideographic direct is refused      " \
       'ideographic 2-byte data with the output direct (not spooled)'

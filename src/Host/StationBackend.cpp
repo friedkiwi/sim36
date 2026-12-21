@@ -511,9 +511,9 @@ void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const 
     session.send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
     trace_->ws("{}: console image sent to {} ({} byte(s), keyboard {})", label(), why, image.size(),
                reading ? "unlocked" : "locked");
-    // The indicator is not in the image.  SLIC re-applies it to a display it
-    // creates for a station whose NuActiveWs+0x330 is set
-    // (NuWsIoAction::executeRequest c18c2588..c18c25ac).
+    // The indicator is not in the image.  The A/36 host re-applies it to a
+    // display it creates for a station whose active-station +0x330 is set
+    // (in the work-station I/O action).
     if (messageWaiting_) {
         session.send(WorkstationOpcode::TurnOnMessageLight, WorkstationRecordFlags::None, nullptr, 0, 0);
         trace_->ws("{}: message-waiting indicator re-sent to {}", label(), why);

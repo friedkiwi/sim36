@@ -78,7 +78,7 @@ check "typing into a running machine's field works" \
 check "the operator response is submitted to the running guest" \
       "console: sent ENTER with $user_row,$user_col='QSECOFR'"
 check "and the machine stops at the guest's own idle wait" \
-      "nudspchA's no-task exit (c180e04c)"
+      "no-task exit"
 
 # The running guest consumed the answer: it wrote to the console after the
 # ENTER and before it went idle again.  Not an emulator-side echo.

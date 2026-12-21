@@ -9,8 +9,8 @@ namespace {
 
 // The first sector after the 8-sector diskette track that holds sequential
 // sector ss (sequential sectors are 1-based; a 1024-byte track holds 8),
-// as NuCompress computes it: ((ss - 1) / 8) * 8 + 8, signed and truncating
-// (ffffffffc184a3f0..a408, ffffffffc184b4ec..b4fc).
+// as the compressor computes it: ((ss - 1) / 8) * 8 + 8, signed and
+// truncating.
 int trackEnd(int ss)
 {
     const int prior = ss - 1;
@@ -26,9 +26,9 @@ DisketteCompression::DisketteCompression()
 
 // ---- the disk legs ---------------------------------------------------------------
 //
-// dasdread (ffffffffc184b040) and dasdwrite (ffffffffc184ab90): the disk IOB
+// dasdread and dasdwrite: the disk IOB
 // gets command A1 or A2 at +10, the sector count - 1 at +16..18 and the
-// 1-based sector at +19..21, and NuDiskIo::execute runs it with the assist's
+// 1-based sector at +19..21, and the disk I/O routine runs it with the assist's
 // own buffer.  The status it returns is stored at +06 as it is, 40 included:
 // the disk IOB is a parameter block here and nothing is posted through it.
 // Any status but 40 makes the leg fail with 1.
@@ -54,7 +54,7 @@ int DisketteCompression::dasdWrite(CompressionIo& io)
 }
 
 // What is left in large_ after `pending_` bytes went to the disk in whole
-// sectors moves to the front (ffffffffc184aa28..aa80, ab00..ab5c).
+// sectors moves to the front.
 void DisketteCompression::keepCarry()
 {
     const int rest = (pending_ - chunk_ * kDiskSectorBytes) & 0xFFFF;
@@ -71,7 +71,7 @@ void DisketteCompression::keepCarry()
 
 // ---- expansion -----------------------------------------------------------------
 //
-// NuCompress::decompress (ffffffffc184a360).  The request names the first
+// Decompression.  The request names the first
 // sequential sector of the compressed data at iob+1E and the number of
 // sectors - 1 at iob+11..12; the disk IOB names the first disk sector.  The
 // diskette is read a track at a time (8 sectors of 1024 bytes, or what is
@@ -119,7 +119,7 @@ int DisketteCompression::decompress(CompressionIo& io, CompressionIo::DisketteRe
     return 0;
 }
 
-// NuCompress::bigger (ffffffffc184a710): expand small_[0, length_) into
+// The expander: expand small_[0, length_) into
 // large_, writing 0x8000 bytes to the disk whenever that many are waiting
 // and every whole sector at the end.  An incomplete record (a literal whose
 // bytes are not all here, or a repeat whose byte is not) moves to the front
@@ -171,8 +171,8 @@ int DisketteCompression::bigger(CompressionIo& io)
                 outPos_ += n;
             } else {
                 // 01: one byte, copied once.  When that byte is the next to
-                // last one in the piece, the last byte is copied too
-                // (ffffffffc184a9c8..aa08).  Nothing bounds the read of the
+                // last one in the piece, the last byte is copied too.
+                // Nothing bounds the read of the
                 // byte itself.
                 large_[static_cast<std::size_t>(outPos_)] = small_[static_cast<std::size_t>(p) + 1];
                 index_ += 1;
@@ -216,7 +216,7 @@ int DisketteCompression::bigger(CompressionIo& io)
 
 // ---- compression ---------------------------------------------------------------
 //
-// NuCompress::compress (ffffffffc184ace0).  The disk IOB names the first
+// Compression.  The disk IOB names the first
 // disk sector and the number of sectors - 1; the request names the first
 // sequential sector of the diskette file.  Unless iob+08 bit 0x08 is on, the
 // IOB's own data buffer is written first as one sector.  Then the disk is
@@ -244,7 +244,7 @@ int DisketteCompression::compress(CompressionIo& io, CompressionIo::DisketteRequ
     request.command = kWriteData;
 
     auto unfinished = [&](int code) {
-        // ffffffffc184ae3c / ffffffffc184af68: the diskette is full.  The
+        // The diskette is full.  The
         // disk IOB is left naming what is still to be read.
         if (state_ != kUnfinished) return code;
         result_ = kEndOfVolume;
@@ -294,13 +294,13 @@ int DisketteCompression::disketteWrite(CompressionIo& io, CompressionIo::Diskett
     return io.diskette(request);
 }
 
-// NuCompress::smaller (ffffffffc184b230).
+// The compressor.
 int DisketteCompression::smaller(CompressionIo& io, CompressionIo::DisketteRequest& request)
 {
     if (state_ == kUnfinished) {
         // The request that found the diskette full is being continued on
-        // the next diskette (ffffffffc184b248..b4a0).  The write goes from
-        // wherever THIS request's data address points: nurdsetup set it to
+        // the next diskette.  The write goes from
+        // wherever THIS request's data address points: the diskette read setup set it to
         // the IOB's own buffer, and smaller() runs before compress() points
         // it at the output.
         state_ = 0;
@@ -370,7 +370,7 @@ int DisketteCompression::smaller(CompressionIo& io, CompressionIo::DisketteReque
     if (full + request.sequentialSector > kLastSequentialSector) mode_ = Mode::Middle;
     else if (mode_ == Mode::Last) {
         // The last piece: every sector that holds output, the partial one
-        // too (ffffffffc184b854..b930).
+        // too.
         int sectors = full + 1;
         int countMinusOne = full;
         if (full + request.sequentialSector > kLastSequentialSector) {
@@ -391,8 +391,7 @@ int DisketteCompression::smaller(CompressionIo& io, CompressionIo::DisketteReque
         return 0;
     }
 
-    // A middle piece: the whole sectors go, the rest moves to the front
-    // (ffffffffc184b94c..ba60).
+    // A middle piece: the whole sectors go, the rest moves to the front.
     int sectors = outLength_ >> 10;
     written_ = sectors;
     if (sectors > 0) {
@@ -417,7 +416,7 @@ int DisketteCompression::smaller(CompressionIo& io, CompressionIo::DisketteReque
     return state_ == kUnfinished ? 2 : 0;
 }
 
-// The compressor's loop over one piece (ffffffffc184b530..b81c).  budget_
+// The compressor's loop over one piece.  budget_
 // counts toward 63, the largest record; it starts above 0 within 63 bytes
 // of the end of the piece so that no record reaches past it.
 void DisketteCompression::scan()

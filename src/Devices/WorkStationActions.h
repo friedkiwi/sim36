@@ -62,8 +62,6 @@ public:
         // The action code the controller passes to the action's constructor.
         int code = 0;
         WsAction action = WsAction::None;
-        // The controller switch address that selects this arm.
-        const char* site = "";
     };
 
     static bool tryLookup(int command, Arm& arm);

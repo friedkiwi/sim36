@@ -82,13 +82,13 @@ bool VirtualTape::execute(int iob, uint8_t qByte)
         return true;
     }
 
-    // NuTapeIo::entry accepts 1..0x31.  Its compare is against decimal 48
+    // The tape I/O entry accepts 1..0x31.  Its compare is against decimal 48
     // after subtracting one; the earlier 0x40 ceiling confused that decimal
     // bound with a hexadecimal command value.  Anything else is malformed
     // and refused rather than answered, the way disk refuses an undecodable
     // command.
     if (command < TapeIob::kCommandMin || command > TapeIob::kCommandMax) {
-        trace_.diskIo("  command {:02X} is outside NuTapeIobCheck's accepted range {:02X}..{:02X} - refused (the A/36 "
+        trace_.diskIo("  command {:02X} is outside the tape IOB check's accepted range {:02X}..{:02X} - refused (the A/36 "
                       "returns its error code 9 here).",
                       command, TapeIob::kCommandMin, TapeIob::kCommandMax);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
@@ -123,10 +123,10 @@ bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int b
         case TapeIob::kCommandControl: return control(iob, modifier);
         default:
             // A command accepted as well-formed but whose operation this
-            // model has not pinned from NuTapeIo.  Refused and counted loudly.
+            // model has not pinned from the A/36's tape I/O code.  Refused and counted loudly.
             unmappedCommands_++;
             trace_.diskIo("  command {:02X} is a valid tape IOB command but its operation is NOT MAPPED in this model - "
-                          "its NuTapeIo arm has not yet been established. Refused rather than guessed. "
+                          "its tape I/O arm has not yet been established. Refused rather than guessed. "
                           "Request {} of its kind.",
                           command, unmappedCommands_);
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
@@ -136,20 +136,20 @@ bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int b
 
 bool VirtualTape::activate(int iob, int modifier)
 {
-    // Commands below 0x10 bypass NuTapeIo's jump table.  Command 01 runs the
+    // Commands below 0x10 bypass the tape I/O jump table.  Command 01 runs the
     // tapeRemoved/readyTape activation path before completing.  That path
     // does not read the modifier (see TapeIob::kModifierReadingCommands).
-    trace_.diskIo("  command 01/{:02X} activates the already-loaded tape session (V4R4 NuTapeIo c23e21e8)", modifier);
+    trace_.diskIo("  command 01/{:02X} activates the already-loaded tape session", modifier);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
 
 bool VirtualTape::setSession(int iob, int modifier)
 {
-    // V4R4 NuTapeIo c23e33fc accepts 00, 01 and 03.  The native FROMLIBR
+    // The tape I/O code accepts 00, 01 and 03.  The native FROMLIBR
     // path uses 03 and calls readiness/session handling, not a data mover.
     if (modifier != 0 && modifier != 1 && modifier != 3) {
-        trace_.diskIo("  command 02 modifier {:02X} is not one of 00, 01, 03 - NuTapeIo error arm", modifier);
+        trace_.diskIo("  command 02 modifier {:02X} is not one of 00, 01, 03 - tape I/O error arm", modifier);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
     }
@@ -160,8 +160,8 @@ bool VirtualTape::setSession(int iob, int modifier)
 
 bool VirtualTape::initializeStandard(int iob, int modifier, int length, int bufferField)
 {
-    // TAPEINIT's observed 12/00 request reaches the shared 11/12 arm at
-    // V4R4 c23e3a30.  That arm requires an 80-byte buffer, copies the label,
+    // TAPEINIT's observed 12/00 request reaches the shared 11/12 arm.
+    // That arm requires an 80-byte buffer, copies the label,
     // writes it at load point, writes two filemarks through vtable 0x188,
     // and rewinds through vtable 0x190.  Only command 12/00 is observed and
     // exposed here; command 11 remains refused.
@@ -307,8 +307,8 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
 bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int bufferField)
 {
     // The native FROMLIBR create path reaches command 14 after tapFind has
-    // stopped beyond the two terminal marks.  Its V4R4 jump-table arm at
-    // c23e2ad0 validates the label count and calls tapWrLbls1, which writes
+    // stopped beyond the two terminal marks.  Its jump-table arm
+    // validates the label count and calls tapWrLbls1, which writes
     // the individual labels and the closing filemark.  The observed request
     // is four standard 80-byte labels.  Expose precisely that form; other
     // label counts remain unsupported until established.  The arm does not
@@ -378,7 +378,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
 
 bool VirtualTape::finishDataSet(int iob, int modifier, int length)
 {
-    // Command 19 dispatches to the V4R4 c23e2784 arm.  In the observed
+    // Command 19 dispatches to its own arm.  In the observed
     // FROMLIBR write sequence it follows the last command-21 data block with
     // modifier 00 and a work-buffer length that follows the final physical
     // data block: 512 bytes for the probe member, 256 bytes for STARTREK's
@@ -496,8 +496,8 @@ bool VirtualTape::finalizeVolume(int iob, int modifier, int length)
     // The observed FROMLIBR export follows command 19 with 1B/00 and the
     // the same retained work-area length (512 in the procedure probe, 256 in
     // the STARTREK source export, and 768 in the complete-library export).
-    // The local command jump table selects
-    // c23e3cb4; its first media operation is the proxy-vtable tape-mark
+    // The local command jump table selects its arm, whose first media
+    // operation is the proxy-vtable tape-mark
     // method.  This supplies the second consecutive mark required at logical
     // end of tape, after which the arm only finalizes the driver/session.
     // The arm does not read the modifier (see TapeIob::kModifierReadingCommands).
@@ -526,7 +526,7 @@ bool VirtualTape::unloadCommand(int iob, int modifier, int length)
 {
     // After finalizing the exported volume, FROMLIBR reactivates the session
     // and issues 27/00 with its 512-byte work area and a null data pointer.
-    // The V4R4 jump table maps command 27 to c23e3964; its accepted branch
+    // The jump table maps command 27 to its unload arm; its accepted branch
     // calls driver-vtable slot 0x198, the IoTapeProxy unload operation.
     // FROMLIBR supplies its retained 256-, 512-, or 768-byte work area;
     // BLDLIBR supplies the 4096-byte input buffer.  Neither is transferred by
@@ -545,7 +545,7 @@ bool VirtualTape::unloadCommand(int iob, int modifier, int length)
 
 bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField)
 {
-    // V4R4 NuTapeIo::tapFind (c23e4d60) accepts the FROMLIBR 16/03 request
+    // The tape find (tapFind) accepts the FROMLIBR 16/03 request
     // with a 0x1e0-byte work area.  It copies 17 bytes from the beginning of
     // that area, rewinds, reads 80-byte label records, compares that key with
     // HDR1+4, and spaces over label files until it finds the requested data
@@ -553,7 +553,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
     // closing mark, leaving the drive at the first data block.  tapLbls2
     // stores the accumulated byte count at IOB+0x12 and moves the contiguous
     // HDR1-onward label group into the guest work area.
-    // The arm (c23e3958) calls tapFind and neither reads the modifier (see
+    // The arm calls tapFind and neither reads the modifier (see
     // kModifierReadingCommands): R5's #CATM leaves 00 there, 7.5's 03 or 00.
     if (length != 0x1E0) {
         trace_.diskIo("  command 16 requires length 480; got {:02X}/{}", modifier, length);
@@ -610,8 +610,8 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
 
         trace_.diskIo("  command 16 did not find the requested HDR1 identifier: {} after {} record(s); {}",
                       storage::tapeResultName(r), records, medium_->readPosition().toString());
-        // NuTapeIo::tapFind returns internal condition 0x001b.  The decoded
-        // NuTapeMicSrcGenS routine maps it through the local SLIC table entry
+        // tapFind returns internal condition 0x001b.  The decoded MIC/source
+        // generation routine maps it through the local table entry
         // 0x6236 and generates the complete guest status below.  A real
         // #CATP/FROMLIBR run accepts it and proceeds to command 0x14.
         m_.writeHalf(iob + TapeIob::kOffMicSource, 0x7462);
@@ -623,7 +623,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
 
 bool VirtualTape::finishReadDataSet(int iob, int completion)
 {
-    // Command 22's c23e23ec arm maps the driver's filemark condition 1C to
+    // Command 22's arm maps the driver's filemark condition 1C to
     // tapRdLbls and then tapEofHan.  The latter compares the trailer group
     // with the header group saved by tapFind and, for command 22, writes
     // completion nibble 2 at IOB+06.  A native BLDLIBR trace establishes
@@ -754,7 +754,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
     hasLastRead_ = true;
     readsIssued_++;
 
-    // Command 22's c23e23ec arm writes the requested length here for a full
+    // Command 22's arm writes the requested length here for a full
     // block, or requested length minus the driver's residual for a short
     // block.  $MAINT consumes this count; leaving the cleared field at zero
     // makes a successful transfer look empty.  Command 17 has a different
@@ -830,13 +830,13 @@ bool VirtualTape::control(int iob, int modifier)
 {
     controlOps_++;
     if (modifier != TapeIob::kControlModifier) {
-        trace_.diskIo("  control command 10 with modifier {:02X}: NuTapeIos requires modifier 10 (both bytes 0x10) and sends "
+        trace_.diskIo("  control command 10 with modifier {:02X}: the tape control routine requires modifier 10 (both bytes 0x10) and sends "
                       "anything else to its error arm - refused.",
                       modifier);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
     }
-    trace_.diskIo("  control command 10/10 -> NuTapeIos clears completion and returns, no transfer (exact semantics "
+    trace_.diskIo("  control command 10/10 -> the tape control routine clears completion and returns, no transfer (exact semantics "
                   "INFERRED). Request {} of its kind.",
                   controlOps_);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
@@ -848,7 +848,7 @@ bool VirtualTape::control(int iob, int modifier)
 bool VirtualTape::validLength(int iob, int length)
 {
     if (length >= 1 && length <= TapeIob::kMaxBlockLength) return true;
-    trace_.diskIo("  block length {} at iob+0x10 is not 1..{} - NuTapeIobCheck rejects this.",
+    trace_.diskIo("  block length {} at iob+0x10 is not 1..{} - the tape IOB check rejects this.",
                   length, TapeIob::kMaxBlockLength);
     postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
     return false;

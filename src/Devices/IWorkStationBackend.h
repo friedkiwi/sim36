@@ -55,8 +55,8 @@ public:
     // Input a read may consume now: retained, or on the wire with its status
     // already reported.
     virtual bool inputReadable() const = 0;
-    // The display's 27x132 mode as the controller tracks it (NuDsp5250
-    // +0x110): set by an output that begins with Clear Unit Alternate,
+    // The display's 27x132 mode as the controller tracks it (the display
+    // object's +0x110): set by an output that begins with Clear Unit Alternate,
     // cleared by one that begins with Clear Unit.
     virtual bool wideScreen() const = 0;
 };

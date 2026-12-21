@@ -343,7 +343,7 @@ bool DeviceSet::hasPendingInputForUnitBlock(int unitBlock) const
     return false;
 }
 
-void DeviceSet::recordAction0Activation(int unitAddress) { recordPowerOnActivation(unitAddress, "NuWsIoAction(0)"); }
+void DeviceSet::recordAction0Activation(int unitAddress) { recordPowerOnActivation(unitAddress, "work-station action 0"); }
 
 void DeviceSet::recordPowerOnActivation(int unitAddress, const std::string& producer)
 {
@@ -352,10 +352,10 @@ void DeviceSet::recordPowerOnActivation(int unitAddress, const std::string& prod
     if (bound != nullptr) bound->displayDetached = false;
     if (action0ActivatedUnits_.insert(unit).second) {
         pendingAction0ActivationUnits_.insert(unit);
-        trace_.ws("  {} powerOn/activate: unit {:02X} has one-shot NuActiveWs+BA.20 status; no guest state changed", producer,
+        trace_.ws("  {} powerOn/activate: unit {:02X} has one-shot active-station +BA.20 status; no guest state changed", producer,
                   unit);
     } else {
-        trace_.ws("  {} powerOn: unit {:02X} is already active; NuDsp5250::activate supplies no new BA.20 status", producer,
+        trace_.ws("  {} powerOn: unit {:02X} is already active; the display's activate supplies no new BA.20 status", producer,
                   unit);
     }
 }
@@ -368,7 +368,7 @@ bool DeviceSet::deactivateUnit(int unitAddress)
     pendingAction0ActivationUnits_.erase(unit);
     if (action0ActivatedUnits_.erase(unit) == 0) return false;
     trace_.ws("  unit {:02X} powered off: native active display deactivated; the next powerOn/activate supplies a new "
-              "NuActiveWs+BA.20 status",
+              "active-station +BA.20 status",
               unit);
     return true;
 }
@@ -388,9 +388,9 @@ bool DeviceSet::setMessageWaiting(int unitAddress, bool on)
     }
     WorkStationSlot* slot = workStations_.find(unit);
     bool sent = slot->backend()->setMessageWaiting(on);
-    trace_.ws("  command {:02X} -> wscmd {} -> action code {} -> {} on {}: indicator {}{}", on ? 0x33 : 0x43,
-              on ? "c18becd8" : "c18bed10", on ? 10 : 11, on ? "SetOnMsgWaiting" : "SetOffMsgWaiting", slot->backendName(),
-              on ? "ON" : "OFF", sent ? "" : " (no client to show it now; a client that attaches is told)");
+    trace_.ws("  command {:02X} -> action code {} -> {} on {}: indicator {}{}", on ? 0x33 : 0x43, on ? 10 : 11,
+              on ? "SetOnMsgWaiting" : "SetOffMsgWaiting", slot->backendName(), on ? "ON" : "OFF",
+              sent ? "" : " (no client to show it now; a client that attaches is told)");
     return true;
 }
 
@@ -400,7 +400,8 @@ bool DeviceSet::tryTakeAction0Activation(int& unitAddress)
     if (pendingAction0ActivationUnits_.empty()) return false;
     unitAddress = *pendingAction0ActivationUnits_.begin();
     pendingAction0ActivationUnits_.erase(pendingAction0ActivationUnits_.begin());
-    trace_.ws("  NuWsIoAction response -> checkForInviteComplete: consumes unit {:02X} NuActiveWs+BA.20 without a guest "
+    trace_.ws("  work-station I/O action response -> checkForInviteComplete: consumes unit {:02X} active-station +BA.20 "
+              "without a guest "
               "unit-FF IOB predicate",
               unitAddress);
     return true;
@@ -568,13 +569,15 @@ bool DeviceSet::tryFailPendingOperationForUnit(int unitAddress, int& failedIob, 
     return true;
 }
 
-// NuXpfDsp5250::handlePoweredOff (V4R4 c17943c0) maps sense 081C0100
-// through NuWsMap::getSense.  The switch selects map+0828, whose seven-byte
-// record is 22 00 00 00 80 00 00.  NuDev5250 installs that record at
+// The pass-through display's powered-off handler maps sense 081C0100
+// through the work-station map's sense lookup.  The switch selects map+0828,
+// whose seven-byte record is 22 00 00 00 80 00 00.  The 5250 device installs
+// that record at
 // WSCF+02, +06..09 and +0B..0C; wsavstat then copies WSCF+02..0D to
 // TU+13..1E.  This is the response to the operation which was live when the
 // physical display went away.  It is distinct from the 28/02/03 response
-// wscmd gives a later command after NuActiveWs+F8 has been cleared.
+// wscmd gives a later command after the active station's +F8 has been
+// cleared.
 void DeviceSet::writeDisplayPoweredOff(int iob)
 {
     int tub = WorkStationIob::resolveUnitBlock(m_, iob);
@@ -605,14 +608,14 @@ void DeviceSet::writeDeviceNotAttached(int iob)
     IoBlock::complete(m_, iob, 1);
 }
 
-// NuDsp5250::readInputFields, the command 22 arm (V4R4 c1870568..c1870680).
+// The 5250 display's read-input-fields action, the command 22 arm.
 // Two PowerPC-AS select instructions (primary opcode 30, extended opcode
 // 15) are all that is not in the standard ISA, and both are pinned by their
 // use: 0x7B5DEA1E after `cmpd rawLength, requested` gives the smaller of the
 // two (the command 42 arm's identical 0x78FDEA1E bounds a memcpy into the
 // guest's buffer), and 0x79004B1E / 0x7800531E after `cmpdi +0x110, 0` give
-// 80 when NuDsp5250+0x110 is zero and 132 otherwise.  +0x110 is set from the
-// guest's output: 04 40 -> 0, 04 20 -> 1 (internalPut c27f3d90..c27f3ddc).
+// 80 when the display object's +0x110 is zero and 132 otherwise.  +0x110 is
+// set from the guest's output: 04 40 -> 0, 04 20 -> 1 (internalPut).
 // The conversions are done in the device's buffer and the stores are
 // halfwords, so an address wraps at 16 bits; the SBA scan covers only the
 // bytes that are copied.
@@ -797,7 +800,7 @@ bool DeviceSet::tryCompletePendingInput(int& completedIob)
         m_.writeByte(readUnitBlock + kOffStatus + 3, raw[1]);
         for (int n = 4; n < 12; n++) m_.writeByte(readUnitBlock + kOffStatus + n, 0);
         // readInputFields stores 8 at action+0xB4 when the display is in
-        // 27x132 mode and 0 otherwise (c18704bc..c18704d4), for every read
+        // 27x132 mode and 0 otherwise, for every read
         // command.  That it lands at TU+1D follows the action+A8+n ->
         // WSCF+n -> TU+11+n map the AID (+AB -> TU+14) and cursor
         // (+AC..AD -> TU+15..16) take; this byte's own copy is not decoded.
@@ -879,8 +882,8 @@ bool DeviceSet::deviceSvc(processors::controlstorage::SvcRequest& req)
     int iobField = RequestBlock::readXr1Field(m_, req.requestBlock);
     int iob;
     if (!resolveBuffer(iobField, iob)) {
-        trace_.diskIo("SVC {:02X}: IOB address {:06X} is task-translated and its page is not mapped - refused (nusvpta would "
-                      "fault here too)",
+        trace_.diskIo("SVC {:02X}: IOB address {:06X} is task-translated and its page is not mapped - refused (the device "
+                      "buffer translation would fault here too)",
                       req.r, iobField);
         return false;
     }
@@ -913,7 +916,7 @@ bool DeviceSet::deviceSvc(processors::controlstorage::SvcRequest& req)
 }
 
 // The two devices SVC 45 drives for the assist: the diskette driver on the
-// caller's own diskette IOB and NuDiskIo on the chained disk IOB.
+// caller's own diskette IOB and the disk I/O routine on the chained disk IOB.
 class DeviceSet::CompressionPort : public CompressionIo {
 public:
     CompressionPort(DeviceSet& devices, int iob, int diskIob) : d_(devices), iob_(iob), diskIob_(diskIob) {}
@@ -924,7 +927,7 @@ public:
     int diskette(const DisketteRequest& r) override
     {
         // The driver reads the action's copy of the IOB, which the assist
-        // has changed; nurdback then copies the count (+11..12) and the
+        // has changed; the diskette read-back then copies the count (+11..12) and the
         // sequential sector (+1E..1F) of that copy into the IOB.  Putting
         // them in first is the same end state, and it is where this
         // driver reads them.  The command (+0A) and the data address are
@@ -954,28 +957,27 @@ private:
     int iob_, diskIob_;
 };
 
-// SVC 45 (DisketteCompression.h).  NuCompIoAction::scheduleRequest
-// (ffffffffc183f910) copies the diskette IOB with nurdsetup and answers 41
+// SVC 45 (DisketteCompression.h).  The compression I/O action, as it is
+// scheduled, copies the diskette IOB with the diskette read setup and answers 41
 // at once when iob+08 bit 0x02 is off; the request then runs to the end on
-// the assist, and executeResponse (ffffffffc183f790) posts the low byte of
+// the assist, and executeResponse posts the low byte of
 // its result through the diskette IOB: 40, 41 for a device error, 42 when
-// the diskette filled up first.  whenDone (ffffffffc183f6b0) keeps the
+// the diskette filled up first.  whenDone keeps the
 // assist's state only for an unfinished request.
 bool DeviceSet::disketteCompression(int iob)
 {
     compressionRequests_++;
     const uint8_t flags = m_.readByte(iob + 0x08);
     // The chain field: the disk IOB's real address (SA21-9436 3-138 note 2),
-    // which nurdsetup takes from iob+15..17 (ffffffffc186f300).
+    // which the diskette read setup takes from iob+15..17.
     const int diskIob = m_.readAddr24(iob + DisketteIoBlock::kOffChain);
     const int command = m_.readByte(iob + DisketteIoBlock::kOffCommand);
     const int modifier = m_.readByte(iob + DisketteIoBlock::kOffCommandModifier);
     if ((flags & DisketteCompression::kFlagValid) == 0) {
-        // The SLIC posts 41 and releases the action here, then goes on with
-        // the released action (ffffffffc183f9c8..f9f0); only the 41 is
-        // reproduced.
+        // The A/36 host posts 41 and releases the action here, then goes on
+        // with the released action; only the 41 is reproduced.
         IoBlock::complete(m_, iob, DisketteIoBlock::kPermanentError);
-        trace_.diskIo("SVC 45 iob={:06X} cmd={:02X}/{:02X} flags {:02X}: bit 02 is off - completion 41 (ffffffffc183f9c8)",
+        trace_.diskIo("SVC 45 iob={:06X} cmd={:02X}/{:02X} flags {:02X}: bit 02 is off - completion 41",
                       iob, command, modifier, flags);
         return true;
     }
@@ -1054,7 +1056,7 @@ bool DeviceSet::declineUnmodelled(int iob, uint8_t r, const char* what)
 // SVC 44, Data Communications IOCH (SA21-9436 3-138): a delayed,
 // privileged device call whose block names a communications line.  SDLC
 // line opens (PL) and requests (IS) go to the line model (CommLines), which
-// answers them as the A/36's NuS36dlc line tasks do.  BSC (IB) and async
+// answers them as the A/36's SDLC line tasks do.  BSC (IB) and async
 // (AI) blocks keep the generic unmodelled-device decline: this machine's
 // lines are SDLC ports and their no-line result has not been decoded.
 bool DeviceSet::communications(int iob, const processors::controlstorage::SvcRequest& req)
@@ -1071,7 +1073,7 @@ bool DeviceSet::communications(int iob, const processors::controlstorage::SvcReq
                                            req.sourceIar);
     const CommLines::Outcome outcome =
         comm.request(iob, req.q, source, [this](int field, int& real) {
-            // nusvpta resolves the buffer's first byte; the line reads on from there.
+            // The device-buffer translation resolves the buffer's first byte; the line reads on from there.
             std::vector<std::pair<int, int>> extents;
             if (!m_.deviceBufferExtents(field, 1, false, extents) || extents.empty()) return false;
             real = extents.front().first;
@@ -1097,8 +1099,8 @@ bool DeviceSet::declineNoDataStorageController(int iob)
     int modifier = m_.readByte(iob + IoBlock::kOffCommandModifier);
     m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
     IoBlock::complete(m_, iob, kDeviceNotAvailable);
-    trace_.diskIo("SVC 48 iob={:06X} cmd={:02X}/{:02X}: DSC I/O - the A/36 has no data storage controller. nusvc's own "
-                  "R=48 arm (c18e3d74) writes device status {:02X} = not-in-this-configuration and completes with no "
+    trace_.diskIo("SVC 48 iob={:06X} cmd={:02X}/{:02X}: DSC I/O - the A/36 has no data storage controller. The SVC "
+                  "handler's own R=48 arm writes device status {:02X} = not-in-this-configuration and completes with no "
                   "device call; this matches it byte for byte. Request {} of its kind.",
                   iob, command, modifier, kNotInThisConfiguration, dataStorageControllerRequests_);
     return true;
@@ -1123,7 +1125,7 @@ bool DeviceSet::workStationIoch(int iob, uint8_t r)
     // Finding the controller comes before anything else in both SVC arms,
     // and a miss is error 58 rather than a completion code.
     if (workStations_.count() == 0) {
-        trace_.ws("  no work station controller configured - nusvc reports error 58 here");
+        trace_.ws("  no work station controller configured - the SVC handler reports error 58 here");
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -1177,7 +1179,7 @@ void DeviceSet::recordUnitBlock(int unitAddress, int unitBlock)
 bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
 {
     if (!WorkStationIob::isWorkStationClass(m_, iob)) {
-        trace_.ws("  class byte {:02X} is not 0xCn - wsprintr rejects this through wsifptr -> nuerr 58 without looking at "
+        trace_.ws("  class byte {:02X} is not 0xCn - wsprintr rejects this through wsifptr -> machine check 58 without looking at "
                   "the command",
                   WorkStationIob::classByte(m_, iob));
         IoBlock::complete(m_, iob, 4);
@@ -1241,8 +1243,8 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
         // The controller's own answer to a byte it does not know is a log
         // entry and no device call at all.  Refusing here is the same
         // outcome, said out loud.
-        trace_.ws("  command {:02X} ({}) REFUSED: it is not one of NuActiveCtl::wscmd's decoded commands ({}). wscmd sends an "
-                  "unknown byte to NuEmul::vlogNote (c18bea24) and calls no device method. Note that SA21-9436 chapter 11's "
+        trace_.ws("  command {:02X} ({}) REFUSED: it is not one of the controller's decoded commands ({}). The "
+                  "controller logs an unknown byte and calls no device method. Note that SA21-9436 chapter 11's "
                   "`21` Output Data and `41` Get Printer Status are NOT in the decoded set - the operations are there as `27` "
                   "and `47` - and nothing here maps one onto the other.",
                   cmd, WorkStationIob::commandName(cmd), WorkStationActions::knownCommands());
@@ -1253,7 +1255,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     // The two tables are independent decodes, so the model says when they
     // disagree rather than trusting either alone.
     WsAction viaCode = WorkStationActions::actionOf(arm.code);
-    trace_.ws("  command {:02X} -> wscmd {} -> action code {} -> {}", cmd, arm.site, arm.code, wsActionName(viaCode));
+    trace_.ws("  command {:02X} -> action code {} -> {}", cmd, arm.code, wsActionName(viaCode));
     if (viaCode != arm.action) {
         trace_.ws("  the two decoded tables disagree: wscmd says {}, executeRequest's jump table says {} - refusing",
                   wsActionName(arm.action), wsActionName(viaCode));
@@ -1264,9 +1266,9 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     bool phaseResult = false;
     switch (arm.action) {
         case WsAction::Put:
-            // Displays reach NuActiveCtl::wsopend before NuDsp5250::put, and
+            // Displays reach the controller's output end before the display's put, and
             // its C0/C1 byte is controller phase.  Printers do not: command
-            // 27 dispatches to the independent NuPrt5250::put override.  A
+            // 27 dispatches to the 5250 printer's own put override.  A
             // printer IOB legitimately carries C2 here (the HISTORY LIST
             // path does), so applying the display phase gate rejects real
             // printer output before the printer method can see it.
@@ -1370,17 +1372,17 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
     return false;
 }
 
-// wsopend's first act on a C0 27/A7 (c18c59a8..c18c59f4): when the unit
+// wsopend's first act on a C0 27/A7: when the unit
 // block's +0x46 length is nonzero, the area at +0x43..0x45 goes back to the
 // work station work space (the storage block whose address is at guest
-// 0x0915) through nuxfreec, then the length is zeroed and +6 bit 04 cleared.
-// Those are TERMINAL UNIT BLOCK fields (nupdasgl reads the same two from its
-// tub argument), so an output issued through an IOB is resolved to its unit
+// 0x0915) through the free-system-queue-space routine, then the length is zeroed and +6 bit 04 cleared.
+// Those are TERMINAL UNIT BLOCK fields (the error-posting path reads the
+// same two from its tub argument), so an output issued through an IOB is resolved to its unit
 // block first; reading them out of the IOB would free and zero whatever lies
 // at IOB+0x43.  The display manager assigns the area with SVC 2C before the
 // output and the controller is what frees it.  On the machine wsrspnse
-// schedules wsopend when the response to the output arrives (c18c8568,
-// c18c8654); this model runs wsopend's work as it starts the output, which
+// schedules wsopend when the response to the output arrives; this model
+// runs wsopend's work as it starts the output, which
 // the guest cannot tell apart: the free changes no byte of the area, and the
 // put's data is taken before the guest runs again.
 void DeviceSet::releaseWorkSpaceArea(int iob)
@@ -1391,7 +1393,7 @@ void DeviceSet::releaseWorkSpaceArea(int iob)
     if (length == 0) return;
     const int storageBlock = m_.readAddr24(processors::controlstorage::GuestLowStorage::kWorkStationWorkSpacePointer);
     const int area = m_.readAddr24(tub + UnitBlock::kOffInputWorkspacePointer);
-    trace_.ws("  wsopend: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; nuxfreec gives it back",
+    trace_.ws("  wsopend: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; freed back to the work space",
               tub, length, area, storageBlock);
     if (workSpaceFree_) workSpaceFree_(storageBlock, area, length, "wsopend");
     m_.writeHalf(tub + UnitBlock::kOffWorkSpaceAreaLength, 0);
@@ -1406,7 +1408,7 @@ void DeviceSet::releaseWorkSpaceArea(int iob)
 bool DeviceSet::invite(int iob)
 {
     if (pendingControllerInvites_.count(iob) != 0) {
-        trace_.ws("  unit address FF Invite IOB {:06X} remains owned by NuActiveCtl::invit", iob);
+        trace_.ws("  unit address FF Invite IOB {:06X} remains owned by the controller's invite", iob);
         return true;
     }
 
@@ -1416,7 +1418,7 @@ bool DeviceSet::invite(int iob)
         s->backend()->setInputEnabled(true);
         invited++;
     }
-    trace_.ws("  unit address FF -> NuActiveCtl::invit (dcdwscf c18be7c8): {} display slot(s) invited; IOB {:06X} and its ACE "
+    trace_.ws("  unit address FF -> the controller's invite: {} display slot(s) invited; IOB {:06X} and its ACE "
               "remain owned by the controller",
               invited, iob);
     pendingControllerInvites_.insert(iob);
@@ -1431,7 +1433,7 @@ bool DeviceSet::invite(int iob)
 bool DeviceSet::clear(int iob, WorkStationSlot& slot)
 {
     if (!slot.isPrinter) {
-        trace_.ws("  Clear on a display slot: Nudev5250::clear is a screen operation and IWorkStationBackend has no equivalent "
+        trace_.ws("  Clear on a display slot: the 5250 device's clear is a screen operation and IWorkStationBackend has no equivalent "
                   "- refusing rather than guessing");
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -1523,8 +1525,8 @@ bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
         int unitBlock = WorkStationIob::resolveUnitBlock(m_, iob);
         int workspace = unitBlock > 0 ? m_.readAddr24(unitBlock + UnitBlock::kOffInputWorkspacePointer) : 0;
         // TUB+0x43 names an area only while +0x46 holds its length.  Once
-        // wsopend has given the area back (c18c59d0..c18c59e4 zero the
-        // length), the pointer is stale: the space may already belong to
+        // wsopend has given the area back (and zeroed the length), the
+        // pointer is stale: the space may already belong to
         // another SVC 2C caller, so nothing is replayed onto it and the read
         // lands only at the IOB's own destination.
         const bool areaHeld = unitBlock > 0 && m_.readHalf(unitBlock + UnitBlock::kOffWorkSpaceAreaLength) != 0;
@@ -1564,7 +1566,7 @@ bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
     pendingInputReads_.set(iob, std::move(pending));
     trace_.ws("  Read Input Fields PENDING: controller retained IOB {:06X} for unit {:02X}, issue-time buffer {:06X} -> "
               "{:06X}, capacity {}; no ECM completion is posted until a real terminal record has been parsed. Raw RFC-1205 "
-              "pass-through is forbidden: NuDsp5250 strips cursor/AID for command 42 and reports AID through controller "
+              "pass-through is forbidden: the 5250 display strips cursor/AID for command 42 and reports AID through controller "
               "status.",
               iob, slot.unitAddress(), bufferField, destination.empty() ? 0 : destination[0], capacity);
     return true;
@@ -1626,22 +1628,22 @@ bool DeviceSet::saveScreen(int iob, WorkStationSlot& slot)
     return true;
 }
 
-// Command 62, action code 7, NuDsp5250::readScreen (V4R4 c27f3810, vtable
+// Command 62, action code 7, the 5250 display's read-screen action (vtable
 // +0x38).  It first runs the device's internal operation 8 (vtable +0x108,
-// c27f2900, case 8 at c27f2f7c): Display::getScreenImage (vtable +0x88,
-// f21a8dd0) reads the screen from the terminal and the image is retained at
-// NuDsp5250+0xF0 with its length at +0x100.  readScreen then copies
+// case 8): Display::getScreenImage (vtable +0x88) reads the screen from the
+// terminal and the image is retained at the display object's +0xF0 with its
+// length at +0x100.  readScreen then copies
 // min(retained length, action length) bytes to the action's buffer (the
 // guest's IOB buffer), or, when no image came back, fills the whole buffer
 // with 40 (blanks); either way it zeroes the retained length and returns
 // through the ordinary executeRequestComplete path, so the action completes
 // successfully.  The image is the terminal's own answer to the 5250 Read
-// Screen command (ESC 62, the constant at f49bb579): its regen buffer, one
+// Screen command (ESC 62): its regen buffer, one
 // byte per position, characters and attribute bytes, no cursor, no AID.
 bool DeviceSet::readScreen(int iob, WorkStationSlot& slot)
 {
     if (slot.isPrinter) {
-        trace_.ws("  Read Screen on a printer slot: a printer has no screen to read (NuPrt5250 does not override "
+        trace_.ws("  Read Screen on a printer slot: a printer has no screen to read (the 5250 printer does not override "
                   "readScreen) - refusing");
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -2007,8 +2009,8 @@ bool DeviceSet::configureNewWorkStations(int iob)
         m_.writeByte(iob + 0x17, 0x05);
         m_.writeByte(iob + 0x2A, 0x87);
         m_.writeByte(iob + 0x2C, static_cast<uint8_t>(m_.readByte(iob + 0x2C) | 0x01));
-        trace_.ws("  rejected: cnerr reason {}; iob+13=28 +17=05 +18={:02X} +2A=87 +2C|=01; nupd/nupdpiob completion 41 and "
-                  "nuset 2D",
+        trace_.ws("  rejected: cnerr reason {}; iob+13=28 +17=05 +18={:02X} +2A=87 +2C|=01; completion 41 posted through "
+                  "the IOB, and set action 2D",
                   reason, reason);
         IoBlock::complete(m_, iob, 1);
         // The controller rejected the command, but SVC 43 itself was

@@ -1,7 +1,7 @@
 // D1 and the deleted-data address mark on the label cylinder.  D1 does not
 // read a record that carries the mark (SA21-9243-4 8-8); the Advanced/36's
 // driver ends such a read on the label cylinder with completion 44, end of
-// track (NuRdERP::read, ffffffffc1716dd4).  A flat image has no marks: on
+// track (the error-recovery read).  A flat image has no marks: on
 // 8-inch media the record's leading EBCDIC 'D' is the mark.
 #include <doctest/doctest.h>
 

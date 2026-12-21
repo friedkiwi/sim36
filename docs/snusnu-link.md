@@ -192,7 +192,7 @@ guest as a read.
 
 ### A secondary station over a link
 
-These rules are taken from the SLIC SDLC line code (`NuS36dlc*`). The
+These rules are taken from the Advanced/36's internal SDLC line code. The
 decodes are in the research notes
 (`docs/s36/comms/sdlc-secondary-and-appc-buffers.md`).
 
@@ -221,7 +221,7 @@ decodes are in the research notes
 A write whose request has `+5` bit 40 set does not name a guest address at
 `+13..15`. That field is a byte offset into the task work area of the
 storage block at `+56..58`, counted from the block's page `+12`
-(`NuCommSNAIoAction`'s constructor). SSP's APPC data manager sends this
+(the SNA communications I/O action's constructor). SSP's APPC data manager sends this
 way.
 
 ## Which releases can use a line
