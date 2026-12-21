@@ -33,21 +33,21 @@ public:
     int resolveConfiguredTubByUnit(int unitAddress);
     // The first eligible unit block on the shared queue whose +0x0C equals
     // the requested unit, in chain order.
-    int resolveWsEntryTubByUnit(int unitAddress);
+    int resolveScanTubByUnit(int unitAddress);
 
     // The most recently completed action-0 response consumed native
     // activation status and made SSP work runnable.
     bool lastM36WorkStationTransferPostedGuestWork() const { return lastM36WorkStationTransferPostedGuestWork_; }
     // The recovered configure success tail is normal controller behaviour;
     // the monitor may suppress or redirect it for differential experiments.
-    bool cnfwsPowerOnAidExperiment = true;
+    bool configurePowerOnAidExperiment = true;
     // Hold the power-on aid until the guest's next all-tasks-waiting boundary
     // (a deterministic stand-in for device latency).  Off by default.
-    bool deferCnfwsPowerOnAid = false;
-    bool cnfwsPowerOnAidConfiguredTargetExperiment = false;
+    bool deferConfigurePowerOnAid = false;
+    bool configurePowerOnAidConfiguredTargetExperiment = false;
     // Deliver a deferred power-on aid, if one is held; true when it posted
     // guest work.
-    bool flushDeferredCnfwsPowerOnAid();
+    bool flushDeferredConfigurePowerOnAid();
 
     // The control-plane state of the M36 display transfer: which configured
     // unit block's display is being lent to SSP, and prompt versus automatic
@@ -159,7 +159,7 @@ private:
     bool lastM36WorkStationTransferPostedGuestWork_ = false;
     // The TU whose type-ahead is being held, so the hold is traced once.
     int typeAheadHeldTub_ = 0;
-    int pendingCnfwsPowerOnTub_ = 0;
+    int pendingConfigurePowerOnTub_ = 0;
     // Retained for checkpoint compatibility; new runs leave them zero.
     int wsDeviceStatusPending_ = 0;
     int wsDeviceStatusDelivered_ = 0;

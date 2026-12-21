@@ -446,7 +446,7 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
         // Each arm below resumes only through resumeAfterHostWork(): work
         // that dispatched nothing falls through to the next arm and, in the
         // end, to the native-event wait.
-        if (csp->flushDeferredCnfwsPowerOnAid() && resumeAfterHostWork("deferred configure power-on AID")) continue;
+        if (csp->flushDeferredConfigurePowerOnAid() && resumeAfterHostWork("deferred configure power-on AID")) continue;
         int expiredTimers = 0;
         if (csp->serviceDueNativeTimers(expiredTimers)) {
             csp->signalNewWork("native timer expiry");

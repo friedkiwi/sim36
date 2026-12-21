@@ -1497,13 +1497,13 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
     // list the controller stores the power-on response through the unit
     // block supplied as the command's IOB and raises the internal condition
     // of the IPL/command task.  This is the legitimate power-on-aid producer.
-    if (configurePowerOn && cnfwsPowerOnAidExperiment) {
+    if (configurePowerOn && configurePowerOnAidExperiment) {
         int tub = submittedBlock;
         if (tub != 0) {
             int configuredTub = resolveConfiguredTubByUnit(m_.readByte(tub + 12));
             if (workStationDiagnosticObserver)
-                workStationDiagnosticObserver("cnfws-f7-target", m_.readByte(tub + 12), tub, configuredTub);
-            if (cnfwsPowerOnAidConfiguredTargetExperiment) {
+                workStationDiagnosticObserver("configure-f7-target", m_.readByte(tub + 12), tub, configuredTub);
+            if (configurePowerOnAidConfiguredTargetExperiment) {
                 int configured = configuredTub;
                 if (configured != 0) {
                     trace_.csp("SVC 43 Configure experiment: redirect bootstrap TU {:06X} power-on aid to configured TU {:06X}",
@@ -1511,11 +1511,11 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
                     tub = configured;
                 }
             }
-            if (deferCnfwsPowerOnAid) {
+            if (deferConfigurePowerOnAid) {
                 // A real twinax device cannot answer instantly; deferring to
                 // the next all-tasks-waiting boundary is a deterministic
                 // stand-in for that latency, with no host clock.
-                pendingCnfwsPowerOnTub_ = tub;
+                pendingConfigurePowerOnTub_ = tub;
                 trace_.csp("SVC 43 Configure success tail: power-on AID for TU {:06X} deferred to the next idle boundary "
                            "(device-latency experiment)",
                            tub);

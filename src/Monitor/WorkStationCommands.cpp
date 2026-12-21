@@ -938,9 +938,9 @@ void MonitorCli::wsAid(const std::vector<std::string>& a)
             fmt::print("wsaid configure <exact|configured|deferred|off>\n");
             return;
         }
-        csp.cnfwsPowerOnAidExperiment = setting != "off";
-        csp.deferCnfwsPowerOnAid = setting == "deferred";
-        csp.cnfwsPowerOnAidConfiguredTargetExperiment = setting == "configured";
+        csp.configurePowerOnAidExperiment = setting != "off";
+        csp.deferConfigurePowerOnAid = setting == "deferred";
+        csp.configurePowerOnAidConfiguredTargetExperiment = setting == "configured";
         fmt::print("WSAID configure success-tail experiment {}\n", upper(setting));
         return;
     }
@@ -1845,7 +1845,7 @@ void MonitorCli::observeWorkstationControllerBoundary(const std::string& kind, i
                                      : exactTub == configuredTub ? "same as configured TU"
                                      : fmt::format("SPLIT from configured TU {:06X}", configuredTub);
         addWorkstationTraceEvent(*trace, "lifecycle",
-                                 kind == "cnfws-f7-target"
+                                 kind == "configure-f7-target"
                                      ? fmt::format("configure success tail targets submitted command-81 IOB {:06X}, unit={:02X}; {}; "
                                                    "writes +8E=F7 then the internal-condition post", exactTub, unit, identity)
                                      : fmt::format("controller scan first QH50 match for unit {:02X} is {:06X}; {}", unit,
@@ -2351,7 +2351,7 @@ void MonitorCli::wsContractSnapshot(const std::string& stationId, const char* bo
     }
     const int unit = (station->port() << 4) | station->address();
     const int q50 = st.readAddr24(GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue));
-    const int scanTub = csp.resolveWsEntryTubByUnit(unit);
+    const int scanTub = csp.resolveScanTubByUnit(unit);
     const int configuredTub = csp.resolveConfiguredTubByUnit(unit);
     const int published = st.readAddr24(GuestLowStorage::kSystemConsoleUnitBlockPointer);
     const int activation = st.readAddr24(GuestLowStorage::queueHeader(GuestLowStorage::kWorkStationActivationQueue));
@@ -2503,7 +2503,7 @@ void MonitorCli::drainWorkStationScanQueue(As36ControlStorageProcessor& csp, con
     }
     const int unit = pendingScanUnits_.front();
     pendingScanUnits_.pop_front();
-    const int tub = csp.resolveWsEntryTubByUnit(unit);
+    const int tub = csp.resolveScanTubByUnit(unit);
     fmt::print("WSQUEUE drain set action 0x17: unit {:02X}, first QH50 match -> {:06X}, terminal {}\n", unit, tub, upper(terminal));
     if (pendingScanUnits_.empty() && csp.completePendingM36WorkStationTransfer("scan queue drain -> pending transfer actions"))
         fmt::print("WSQUEUE drained; pending TFRM36 action-0 bind completed ({})\n", csp.m36WorkStationTransferState());
@@ -2554,7 +2554,7 @@ void MonitorCli::workStationScanSurvey(const std::vector<std::string>& a)
         fmt::print("usage: wsscan\n");
         return;
     }
-    m_.nativeControlStorage().wsEntryScanSurvey("wsscan", [](const std::string& line) { fmt::print("{}\n", line); });
+    m_.nativeControlStorage().workStationScanSurvey("wsscan", [](const std::string& line) { fmt::print("{}\n", line); });
 }
 
 // Walk both work-station unit-block chains without conflating their link

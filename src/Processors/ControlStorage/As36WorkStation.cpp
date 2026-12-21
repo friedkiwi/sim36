@@ -234,7 +234,7 @@ int As36ControlStorageProcessor::resolveConfiguredTubByUnit(int unitAddress)
 // The controller's own selection: the first eligible terminal or printer
 // block on the shared queue whose +0x0C is the requested unit.  Duplicate
 // unit addresses are observable rather than silently resolved.
-int As36ControlStorageProcessor::resolveWsEntryTubByUnit(int unitAddress)
+int As36ControlStorageProcessor::resolveScanTubByUnit(int unitAddress)
 {
     int at = m_.readAddr24(GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue));
     std::set<int> seen;
@@ -252,11 +252,11 @@ int As36ControlStorageProcessor::resolveWsEntryTubByUnit(int unitAddress)
 
 // ---- the M36 display transfer -------------------------------------------------------------
 
-bool As36ControlStorageProcessor::flushDeferredCnfwsPowerOnAid()
+bool As36ControlStorageProcessor::flushDeferredConfigurePowerOnAid()
 {
-    int tub = pendingCnfwsPowerOnTub_;
+    int tub = pendingConfigurePowerOnTub_;
     if (tub == 0) return false;
-    pendingCnfwsPowerOnTub_ = 0;
+    pendingConfigurePowerOnTub_ = 0;
     trace_.csp("SVC 43 configure power-on AID for TU {:06X} delivered at the idle boundary", tub);
     deliverWorkStationControllerFunction(tub, 0xF7, true, true, "SVC 43 configure success tail (deferred)", false);
     return true;
@@ -326,7 +326,7 @@ bool As36ControlStorageProcessor::tryDeliverAction0ActivationStatus(const std::s
     int unit;
     if (!devices_.tryTakeAction0Activation(unit)) return false;
 
-    int tub = resolveWsEntryTubByUnit(unit);
+    int tub = resolveScanTubByUnit(unit);
     int configuredTub = resolveConfiguredTubByUnit(unit);
     if (workStationDiagnosticObserver) workStationDiagnosticObserver("work-station-entry-first-match", unit, tub, configuredTub);
     if (tub == 0) {
