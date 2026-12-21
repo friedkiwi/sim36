@@ -469,7 +469,7 @@ void MonitorCli::residency(const std::vector<std::string>& a)
             fmt::print("transient {:02X}: OUT OF RANGE (SVC 50 error 55); not an SSP program and has no program block\n", id);
             return;
         }
-        const char* body = TransientArea::isErrorStub(static_cast<uint8_t>(id)) ? "SLIC error-table entry"
+        const char* body = TransientArea::isErrorStub(static_cast<uint8_t>(id)) ? "host error-table entry"
                            : TransientArea::hasEmulatedBody(static_cast<uint8_t>(id)) ? "implemented"
                                                                                        : "missing";
         fmt::print("transient {:02X} ({}): native control-storage ID; not an SSP program and has no program block\n", id,
@@ -548,7 +548,7 @@ void MonitorCli::printSystemMeasurementStatus(int selector)
     auto& st = m_.state;
     uint8_t action = st.readByte(0x08B4);
     fmt::print("system measurement state (read-only)\n");
-    fmt::print("  guest 08B4={:02X}; 08B4.80={} (SSP-owned smfSize/smfStop input)\n", action, (action & 0x80) != 0 ? "set" : "clear");
+    fmt::print("  guest 08B4={:02X}; 08B4.80={} (SSP-owned input to SMF start and stop)\n", action, (action & 0x80) != 0 ? "set" : "clear");
     fmt::print("  emulator measurement bit={} (native task-creation allocation gate)\n",
                csp.systemMeasurementEnabled() ? "set" : "clear");
     fmt::print("  tb     id    tb+49   base    eye  length result\n");

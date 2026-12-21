@@ -189,9 +189,9 @@ void MonitorCli::conformance()
            sc);
 
     long long expectedDiskEnd = m_.diskBackend().sectorCount() + 1;
-    report("setfd: fixed-disk end is exclusive 1-based image end",
+    report("low storage: fixed-disk end is exclusive 1-based image end",
            expectedDiskEnd <= 0xFFFFFF && st.readAddr24(GuestLowStorage::kFixedDiskEnd) == expectedDiskEnd, sc);
-    report("setfd: post-IPL disk extent forms ten-sector blocks",
+    report("low storage: post-IPL disk extent forms ten-sector blocks",
            (st.readAddr24(GuestLowStorage::kFixedDiskEnd) - st.readAddr24(GuestLowStorage::kTransientRegionEnd)) %
                    DiskBackend::kSectorsPerBlock ==
                0,

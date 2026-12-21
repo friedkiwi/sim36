@@ -89,7 +89,7 @@ TEST_CASE("config: machine identity is independent of the CSP implementation")
     c.volumePath = "x.img";
     c.applyDefaultStationsIfNoneDeclared();
 
-    // The Advanced/36's own identity: SLIC's constant system-entry template.
+    // The Advanced/36's own identity: the A/36 host's constant system-entry template.
     CHECK(c.systemCustomize1() == 0x89);
 
     c.model = "5363";
@@ -232,7 +232,7 @@ TEST_CASE("config: show machine describes the selected model and lists the other
 
 TEST_CASE("config: each model offers the main storage sizes it was sold with")
 {
-    // SA21-9436-5 Figure 1-1; the Advanced/36 presents csipl's 8192K.  The
+    // SA21-9436-5 Figure 1-1; the Advanced/36 presents the 8192K its host's IPL code sets.  The
     // 5363's sizes are unknown (no source found).
     struct Expect { const char* name; int max; int smallest; std::size_t count; };
     const Expect expected[] = {

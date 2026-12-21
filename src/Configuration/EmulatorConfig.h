@@ -72,7 +72,7 @@ struct TapeConfig {
 // station answers.  With snusnu the line is carried by a WebSocket to a snusnu
 // concentrator, as XIDs, link events and PIUs (src/Host/SnusnuLink).
 struct CommLineConfig {
-    // The S/36 line number.  csipl's comm arm has a line bit for units 1..8
+    // The S/36 line number.  The A/36 host's IPL code has a line bit for units 1..8
     // only (its 80 40 20 10 08 04 02 01 table), so those are the lines.
     static constexpr int kFirstLine = 1;
     static constexpr int kLastLine = 8;

@@ -446,7 +446,7 @@ long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long c
         // Each arm below resumes only through resumeAfterHostWork(): work
         // that dispatched nothing falls through to the next arm and, in the
         // end, to the native-event wait.
-        if (csp->flushDeferredCnfwsPowerOnAid() && resumeAfterHostWork("deferred cnfws power-on AID")) continue;
+        if (csp->flushDeferredCnfwsPowerOnAid() && resumeAfterHostWork("deferred configure power-on AID")) continue;
         int expiredTimers = 0;
         if (csp->serviceDueNativeTimers(expiredTimers)) {
             csp->signalNewWork("native timer expiry");
@@ -599,12 +599,12 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             bool boundThisPass = false;
             if (configuredTub != 0 && !csp.isM36WorkStationTransferReady(configuredTub, autoSignOn)) {
                 bool bindPending = false;
-                if (csp.beginM36WorkStationTransfer(configuredTub, autoSignOn, !pendingWsEntryUnits_.empty(),
+                if (csp.beginM36WorkStationTransfer(configuredTub, autoSignOn, !pendingScanUnits_.empty(),
                                                     "station " + s.id() + " negotiated-session bind", bindPending)) {
                     boundThisPass = !bindPending;
                     if (bindPending) {
                         fmt::print("station {}: session waiting for workstation controller ({} request(s) ahead)\n",
-                                   s.id(), pendingWsEntryUnits_.size());
+                                   s.id(), pendingScanUnits_.size());
                         continue;
                     }
                 }
@@ -636,7 +636,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 // owns its latch and retries it on the next pass.
                 if (s.inputStatusPending()) continue;
                 s.takeAttentionPending();
-                fmt::print("station {}: bind/powerOn complete for TU {:06X}\n", s.id(), configuredTub);
+                fmt::print("station {}: bind/power-on complete for TU {:06X}\n", s.id(), configuredTub);
                 // Binding alone is not a guest attention.  But action 0's
                 // response may just have consumed BA.20 and readied a task.
                 // In that case real SSP work is runnable and the driver must
@@ -691,7 +691,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 // configuration; connection readiness alone still creates no
                 // SSP element, OC, TU or session object.
                 consoleSignOnStage_ = 1;
-                fmt::print("station {}: bind/powerOn complete for TU {:06X}\n", s.id(), s.tubAddress);
+                fmt::print("station {}: bind/power-on complete for TU {:06X}\n", s.id(), s.tubAddress);
                 // FAITHFUL appliance sign-on (signon_statement): front-load
                 // the auto-signon STATEMENT (the stand-in that builds the
                 // real sign-on JCB) and the request-state stamp at the SAME
@@ -830,7 +830,7 @@ void MonitorCli::resetHostEventState()
     consoleSignOnStatementPosted_ = false;
     wsPresented_.clear();
     unconfiguredNoticed_.clear();
-    pendingWsEntryUnits_.clear();
+    pendingScanUnits_.clear();
 }
 
 void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devices::VirtualWorkstation& s)

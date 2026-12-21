@@ -27,12 +27,12 @@ struct MachineModel {
     const char* machineType;        // the IBM machine type and model
     const char* description;
 
-    // The unit definition table system entry's customize[0].  csipl copies
+    // The unit definition table system entry's customize[0].  The IPL copies
     // it to guest 0x0850 and 0x08BD; SSP reads both to tell the machine
     // types apart.
     uint8_t systemIdentity;
 
-    // Guest 0x08E0 bit 0x80: set by csipl when the A/36 machine object does
+    // Guest 0x08E0 bit 0x80: set by the A/36 host's IPL code when the A/36 machine object does
     // not have the System/36 personality, i.e. on an Advanced/36 (an M36
     // hosted by an AS/400).
     bool hostedM36;
@@ -55,7 +55,7 @@ struct MachineModel {
     // at main storage 0x0E00, besides the identity byte, so that SSP's
     // functional-microcode link selects this machine's attachment modules
     // (ModelTable.cpp gives the evidence).  Empty for the Advanced/36, whose
-    // SLIC has no control storage microcode and whose SSP 7.5 loads #SVQLK
+    // host code has no control storage microcode and whose SSP 7.5 loads #SVQLK
     // at 0x0E00.
     std::vector<uint8_t> microcodeSelectors = {};
 };
@@ -84,7 +84,7 @@ public:
     // communications adapter (MLCA) that SSP drives with adapter commands:
     // the 5360 (every stage) and the 5362.  The 5363 and 5364 attach theirs
     // through an adapter of another kind, and the Advanced/36 through a
-    // communications IOP under SLIC.  False for an unknown name.
+    // communications IOP under the A/36 host.  False for an unknown name.
     static bool hasMlca(const std::string& model);
     // The first model, in table order, that presents this system identity;
     // null for a byte no model presents (8A, 00).

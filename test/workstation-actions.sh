@@ -60,7 +60,7 @@ wsioch 43 FF 8
 wsioch 43 27 8 FF
 wsoutput 0.0 wtd
 wswrite 0.0 C8C5D3D3D6
-wsoutput 0.0 slic-display
+wsoutput 0.0 write-only-message
 wswrite 0.0 C8C5D3D3D6
 wsoutput 0.0 passthrough
 quit
@@ -92,7 +92,7 @@ check "C3 -> action 14 cancelInvite" \
       "command C3 -> action code 14 -> CancelInvite"
 check "62 -> action 7 readScreen" \
       "command 62 -> action code 7 -> ReadScreen"
-check "47 -> action 13 getPrinterStatus" \
+check "47 -> action 13 get printer status" \
       "command 47 -> action code 13 -> GetPrinterStatus"
 
 # --- What the seam can actually carry out.
@@ -141,7 +141,7 @@ check "the refusal names the decoded set rather than just failing" \
       "02 12 22 27 32 33 40 42 43 47 62 A7 C3"
 
 # --- Invite is a unit ADDRESS, not a command. The controller's WSCF decode
-#     tests wscf+1 against FF and branches to the invite before the command byte is
+#     tests WSCF+1 against FF and branches to the invite before the command byte is
 #     read, so FF in the command position is nothing and FF in the unit address
 #     is an invite whatever the command byte says.
 check "FF in the COMMAND byte is not a command" \
@@ -158,8 +158,8 @@ check "wtd mode wraps raw WSDM text in 5250 orders" \
       "WSDM text compatibility adapter wrapped 5 raw byte(s) as a 14-byte 5250 Write-To-Display"
 check "output mode returns to diagnostic pass-through" \
       "station 0.0: output mode passthrough"
-check "experimental SLIC renderer is selectable through the monitor" \
-      "experimental SLIC Display::writeOnlyMessage rendered 5 WSDM byte(s) as 14 5250 byte(s)"
+check "experimental write-only-message renderer is selectable through the monitor" \
+      "rendered 5 WSDM byte(s) as 14 5250 byte(s)"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
