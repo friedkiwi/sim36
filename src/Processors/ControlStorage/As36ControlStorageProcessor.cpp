@@ -1549,7 +1549,7 @@ void As36ControlStorageProcessor::diskWrite(long long sector, const uint8_t* src
 // state the machine has.
 void As36ControlStorageProcessor::createTranslationFile(int rb, const std::string& call)
 {
-    AtrFile* p = atrFiles_.allocate(rb);
+    const AtrFile* p = atrFiles_.allocate(rb);
     m_.writeAddr24(rb + RequestBlock::kOffTranslationHandle, p->handle());
     trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; request block build, IPL)", call, rb,
                p->handle());
@@ -1576,7 +1576,7 @@ void As36ControlStorageProcessor::selectTranslationFile(int rb, const std::strin
 {
     int b = machine::MachineState::kAtrTaskGroup0;
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
-    AtrFile* p = atrFiles_.owned(handle, rb);
+    const AtrFile* p = atrFiles_.owned(handle, rb);
     if (p == nullptr) {
         for (int i = 0; i < kAtrCount; i++) m_.atr[b + i] = machine::MachineState::kAtrProtect;
         trace_.csp("{}: request block {:04X} does not own ATR file {:04X} - AtrFile[0x128] names another block, so the A/36 "
