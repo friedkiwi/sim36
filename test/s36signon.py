@@ -169,6 +169,19 @@ class Emulator(object):
                     raise TimeoutError("monitor did not report %r\n%s" % (text, "".join(self.transcript[-80:])))
                 self.changed.wait(min(left, 0.25))
 
+    def trace(self, classes, timeout=30):
+        """Set the trace classes and wait until the monitor has applied them.
+
+        The monitor reads its commands on its own thread, while a key reaches
+        the guest over the station's socket.  Pressing a key straight after
+        writing the command lets a loaded host run the guest's whole answer
+        before the monitor gets to it, and the trace then misses it.  The
+        monitor's "trace = ..." reply is printed once the classes are set.
+        """
+        mark = self.mark()
+        self.command("trace %s" % classes)
+        self.wait_monitor("trace = ", timeout=timeout, after=mark)
+
     def idle(self, seconds=30):
         mark = self.mark()
         self.command("wait idle %d" % seconds)

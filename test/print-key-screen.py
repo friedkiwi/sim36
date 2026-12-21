@@ -84,8 +84,8 @@ def main():
             return 1
 
         emu.idle(30)
-        emu.command("trace ws")
         mark = emu.mark()
+        emu.trace("ws")   # armed before the key, or a loaded host can outrun it
         generation = session.generation
         session.press("PRINT")
         emu.wait_monitor("Read Screen COMPLETE", timeout=60, after=mark)
