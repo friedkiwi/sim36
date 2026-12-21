@@ -36,11 +36,11 @@ public:
     // The same +0x43..0x45 is the virtual address of an area the display
     // manager assigned out of the work station work space (SVC 2C), and the
     // halfword at +0x46 its length; zero means none.  The controller frees
-    // it: the controller's output end (wsopend), which wsrspnse schedules
-    // when the response to an output arrives, and the emulator layer's
+    // it: the controller's output end, which the controller's response
+    // handler schedules when the response to an output arrives, and the emulator layer's
     // error-posting path.
     static constexpr int kOffWorkSpaceAreaLength = 0x46;
-    // wsopend clears this +6 bit together with the length, and only then.
+    // The output end clears this +6 bit together with the length, and only then.
     static constexpr uint8_t kFlagWorkSpaceArea = 0x04;
     static constexpr int kOffActiveSessionPointer = 0x8F;
     static constexpr int kActiveSessionPointerRightmost = 0x91;

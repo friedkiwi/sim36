@@ -5,7 +5,7 @@ The addresses are SA21-9436 3-114's own: "The IOB address is hex 004540 and the
 print buffer is at hex 006000 ... Program A moves the data to be printed to
 address hex 006006".  The field list is the manual's too - flag byte, buffer
 address, length, control byte, skip before and space after, forms length,
-printer unit block address, current line - and the SLIC routines place each of
+printer unit block address, current line - and the A/36 host code places each of
 them.
 
   4540  the print IOB, output SPOOLED

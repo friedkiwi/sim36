@@ -567,7 +567,7 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 27 unwraps an SSP saved-
     CHECK(terminal.console()->fields()[0].col == 6);
 }
 
-// The controller's output end (wsopend): a C0 output first gives the
+// The controller's output end: a C0 output first gives the
 // unit block's work-space area (+0x43..0x45, length +0x46) back through
 // freeing system queue space, on the storage block named at guest 0x0915, then zeroes the
 // length and clears +6 bit 04.  With no area it frees nothing and leaves
@@ -616,7 +616,7 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C0 output frees the unit block
         CHECK(freed[0].block == storageBlock);
         CHECK(freed[0].area == 0x800240);
         CHECK(freed[0].length == 300);
-        CHECK(freed[0].call == "wsopend");
+        CHECK(freed[0].call == "work-station output end");
         CHECK(state.readHalf(tub + devices::UnitBlock::kOffWorkSpaceAreaLength) == 0);
     }
     SUBCASE("command A7 with an area")
@@ -629,7 +629,7 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C0 output frees the unit block
     }
     SUBCASE("no area")
     {
-        // A7 stays pending, so +6 still shows what wsopend left there: bit
+        // A7 stays pending, so +6 still shows what the output end left there: bit
         // 80 cleared, bit 04 kept.  (A completed 27 has its +6 rewritten.)
         REQUIRE(output(devices::WorkStationIob::kCmdPutWithInvite, 0));
         CHECK(freed.empty());
@@ -678,7 +678,7 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 62 Read Screen copies th
     REQUIRE(regen.size() == 1920u);
 
     // The console answers from its own buffer, so the action completes at
-    // once, as readScreen's synchronous getScreenImage call does.
+    // once, as the read-screen action's synchronous screen-image read does.
     issueReadScreen(state, devices, 2048);
     CHECK_FALSE(devices.isPending(iob));
     int completedIob = 0;
@@ -719,7 +719,7 @@ TEST_CASE("workstation: command 62 with no terminal attached blank-fills the IOB
     constexpr int iob = 0x3000;
     constexpr int data = 0x4000;
     issueReadScreen(state, devices, 100);
-    // getScreenImage returned no image: readScreen fills the whole buffer
+    // The screen-image read returned no image: the action fills the whole buffer
     // with blanks and the action still completes normally.
     CHECK_FALSE(devices.isPending(iob));
     CHECK(state.readByte(iob + 6) == 0x40);

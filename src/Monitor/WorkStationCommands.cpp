@@ -423,7 +423,7 @@ void MonitorCli::workstationOutput(const std::vector<std::string>& a)
     }
     if (mode == "passthrough") station->setOutputMode(devices::WorkstationOutputMode::PassThrough);
     else if (mode == "wtd") station->setOutputMode(devices::WorkstationOutputMode::WtdText);
-    else if (mode == "write-only-message") station->setOutputMode(devices::WorkstationOutputMode::SlicDisplay);
+    else if (mode == "write-only-message") station->setOutputMode(devices::WorkstationOutputMode::WriteOnlyMessage);
     else {
         fmt::print("unknown output mode '{}' - use passthrough, wtd, or write-only-message\n", a[2]);
         return;

@@ -320,7 +320,7 @@ def recover(a, b, label, b_failed=True):
     check("%s: SSP enables A's line again" % label,
           a.wait_for(r"enabled as primary station", 30, mark) is not None)
     check("%s: A's XID places the call again" % label,
-          a.wait_for(r"XID answered \(RtsXid\)", 60, mark) is not None)
+          a.wait_for(r"XID answered", 60, mark) is not None)
     check("%s: the station is contacted again" % label,
           a.wait_for(r"SNRM answered", 60, mark) is not None)
     a.pause(5)

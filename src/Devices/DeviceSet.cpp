@@ -138,7 +138,7 @@ void DeviceSet::acquireAttachedPrinters()
 {
     for (WorkStationSlot* slot : workStations_.slots())
         if (slot->isPrinter && slot->backendAttached() && slot->acquirePrinterHri())
-            trace_.ws("  printer {}.{} (unit {:02X}) came into session after the IPL station walk; present for rdcnf",
+            trace_.ws("  printer {}.{} (unit {:02X}) came into session after the IPL station walk; present for the read-configuration command",
                       slot->port, slot->address, slot->unitAddress());
 }
 
@@ -352,10 +352,10 @@ void DeviceSet::recordPowerOnActivation(int unitAddress, const std::string& prod
     if (bound != nullptr) bound->displayDetached = false;
     if (action0ActivatedUnits_.insert(unit).second) {
         pendingAction0ActivationUnits_.insert(unit);
-        trace_.ws("  {} powerOn/activate: unit {:02X} has one-shot active-station +BA.20 status; no guest state changed", producer,
+        trace_.ws("  {} power-on/activate: unit {:02X} has one-shot active-station +BA.20 status; no guest state changed", producer,
                   unit);
     } else {
-        trace_.ws("  {} powerOn: unit {:02X} is already active; the display's activate supplies no new BA.20 status", producer,
+        trace_.ws("  {} power-on: unit {:02X} is already active; the display's activate supplies no new BA.20 status", producer,
                   unit);
     }
 }
@@ -367,7 +367,7 @@ bool DeviceSet::deactivateUnit(int unitAddress)
     if (slot != nullptr) slot->displayDetached = true;
     pendingAction0ActivationUnits_.erase(unit);
     if (action0ActivatedUnits_.erase(unit) == 0) return false;
-    trace_.ws("  unit {:02X} powered off: native active display deactivated; the next powerOn/activate supplies a new "
+    trace_.ws("  unit {:02X} powered off: native active display deactivated; the next power-on/activate supplies a new "
               "active-station +BA.20 status",
               unit);
     return true;
@@ -400,7 +400,7 @@ bool DeviceSet::tryTakeAction0Activation(int& unitAddress)
     if (pendingAction0ActivationUnits_.empty()) return false;
     unitAddress = *pendingAction0ActivationUnits_.begin();
     pendingAction0ActivationUnits_.erase(pendingAction0ActivationUnits_.begin());
-    trace_.ws("  work-station I/O action response -> checkForInviteComplete: consumes unit {:02X} active-station +BA.20 "
+    trace_.ws("  work-station I/O action response -> the invite-complete check: consumes unit {:02X} active-station +BA.20 "
               "without a guest "
               "unit-FF IOB predicate",
               unitAddress);
@@ -498,7 +498,7 @@ bool DeviceSet::tryDeliverInputStatus(int unitBlock)
         m_.writeByte(unitBlock + kOffInputRead, inputAvailable);
     }
     trace_.ws("  input-ready response for unit {:02X}: real AID {:02X}, cursor {:04X} -> TUB {:06X}+13..16 through "
-              "processStatus/action/WSCF/wsavstat; wsopend {}; field record retained for guest Read Input Fields",
+              "the status processing, the action, the WSCF and the status save; output end {}; field record retained for guest Read Input Fields",
               unit, aid, cursor, unitBlock,
               unitClass != 0xC0
                   ? fmt::format("copies WSCF+03 AID to TUB+8D and sets TU+7C.10 = {:02X} (class {:02X})",
@@ -573,10 +573,10 @@ bool DeviceSet::tryFailPendingOperationForUnit(int unitAddress, int& failedIob, 
 // through the work-station map's sense lookup.  The switch selects map+0828,
 // whose seven-byte record is 22 00 00 00 80 00 00.  The 5250 device installs
 // that record at
-// WSCF+02, +06..09 and +0B..0C; wsavstat then copies WSCF+02..0D to
+// WSCF+02, +06..09 and +0B..0C; the controller's status save then copies WSCF+02..0D to
 // TU+13..1E.  This is the response to the operation which was live when the
 // physical display went away.  It is distinct from the 28/02/03 response
-// wscmd gives a later command after the active station's +F8 has been
+// the controller's command decode gives a later command after the active station's +F8 has been
 // cleared.
 void DeviceSet::writeDisplayPoweredOff(int iob)
 {
@@ -615,7 +615,7 @@ void DeviceSet::writeDeviceNotAttached(int iob)
 // two (the command 42 arm's identical 0x78FDEA1E bounds a memcpy into the
 // guest's buffer), and 0x79004B1E / 0x7800531E after `cmpdi +0x110, 0` give
 // 80 when the display object's +0x110 is zero and 132 otherwise.  +0x110 is
-// set from the guest's output: 04 40 -> 0, 04 20 -> 1 (internalPut).
+// set from the guest's output: 04 40 -> 0, 04 20 -> 1 (in the device's put).
 // The conversions are done in the device's buffer and the stores are
 // halfwords, so an address wraps at 16 bits; the SBA scan covers only the
 // bytes that are copied.
@@ -682,8 +682,8 @@ bool DeviceSet::tryCompletePendingInput(int& completedIob)
         pendingC1Completions_.erase(p.first);
         IoBlock::complete(m_, p.first, 0);
         completedIob = p.first;
-        trace_.ws("  C1 response wait COMPLETE on real terminal response: IOB {:06X}, unit {:02X}; wscmdend/wsavstat "
-                  "imported one WSCF",
+        trace_.ws("  C1 response wait COMPLETE on real terminal response: IOB {:06X}, unit {:02X}; the command end and "
+                  "status save imported one WSCF",
                   p.first, unit);
         return true;
     }
@@ -960,9 +960,9 @@ private:
 // SVC 45 (DisketteCompression.h).  The compression I/O action, as it is
 // scheduled, copies the diskette IOB with the diskette read setup and answers 41
 // at once when iob+08 bit 0x02 is off; the request then runs to the end on
-// the assist, and executeResponse posts the low byte of
+// the assist, and the action's response handler posts the low byte of
 // its result through the diskette IOB: 40, 41 for a device error, 42 when
-// the diskette filled up first.  whenDone keeps the
+// the diskette filled up first.  The action's completion keeps the
 // assist's state only for an unfinished request.
 bool DeviceSet::disketteCompression(int iob)
 {
@@ -1179,7 +1179,7 @@ void DeviceSet::recordUnitBlock(int unitAddress, int unitBlock)
 bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
 {
     if (!WorkStationIob::isWorkStationClass(m_, iob)) {
-        trace_.ws("  class byte {:02X} is not 0xCn - wsprintr rejects this through wsifptr -> machine check 58 without looking at "
+        trace_.ws("  class byte {:02X} is not 0xCn - the printer entry's class check rejects this -> machine check 58 without looking at "
                   "the command",
                   WorkStationIob::classByte(m_, iob));
         IoBlock::complete(m_, iob, 4);
@@ -1191,7 +1191,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
                   "only reads them",
                   unitBlock);
     else if (unitBlock != 0)
-        trace_.ws("  unit block {:06X}: signed-on={} (SSP sets +7 bit 80; no SLIC routine does)", unitBlock,
+        trace_.ws("  unit block {:06X}: signed-on={} (SSP sets +7 bit 80; no A/36 host routine does)", unitBlock,
                   UnitBlock::isSignedOn(m_, unitBlock) ? "True" : "False");
 
     // The controller looks at the UNIT ADDRESS before the command byte: FF
@@ -1221,7 +1221,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
         // The active object was cleared by the session's end, so the command
         // is answered with the not-attached control field instead of being
         // dispatched, until the next action-0 bind re-activates its display.
-        trace_.ws("  unit {:02X}: display detached (powered off) - wscmd rejects command {:02X} with +13=28 +17/18=02 03 "
+        trace_.ws("  unit {:02X}: display detached (powered off) - the command decode rejects command {:02X} with +13=28 +17/18=02 03 "
                   "(device not attached), completion 41",
                   unitAddress, WorkStationIob::command(m_, iob));
         writeDeviceNotAttached(iob);
@@ -1234,7 +1234,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     // address in the IOB is what selects the device, on the machine and here.
     if ((r == 0x42) != slot->isPrinter)
         trace_.ws("  note: SVC {:02X} is SA21-9436's {} entry point but unit {:02X} is a {}. The unit address selects the "
-                  "device, not the SVC number - `wsdvc`'s default arm is `wsprintr`, which is where `42` goes directly",
+                  "device, not the SVC number - the device dispatch's default arm is the printer entry, which is where `42` goes directly",
                   r, r == 0x42 ? "printer" : "display station", WorkStationIob::unitAddress(m_, iob),
                   slot->isPrinter ? "printer" : "display");
 
@@ -1257,7 +1257,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     WsAction viaCode = WorkStationActions::actionOf(arm.code);
     trace_.ws("  command {:02X} -> action code {} -> {}", cmd, arm.code, wsActionName(viaCode));
     if (viaCode != arm.action) {
-        trace_.ws("  the two decoded tables disagree: wscmd says {}, executeRequest's jump table says {} - refusing",
+        trace_.ws("  the two decoded tables disagree: the command decode says {}, the action executor's jump table says {} - refusing",
                   wsActionName(arm.action), wsActionName(viaCode));
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -1326,11 +1326,11 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
             // current and SSP may import it on more than one C1 pass.
             inputResponseStatus_.erase(WorkStationIob::unitAddress(m_, iob));
             m_.writeByte(iob + WorkStationIob::kOffClass, static_cast<uint8_t>(WorkStationIob::kClassWorkStation + 1));
-            trace_.ws("  wsopend A7 initial phase: class C0 -> C1");
+            trace_.ws("  output end, A7 initial phase: class C0 -> C1");
         } else {
             // Promoting a 27 made the display manager dispatch an output
             // completion as if it carried an AID.
-            trace_.ws("  wsopend 27 completion: class remains C0");
+            trace_.ws("  output end, 27 completion: class remains C0");
         }
         return true;
     }
@@ -1342,7 +1342,7 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
         if (responseStatus != nullptr && responseStatus->unitBlock == unitBlock && !responseStatus->imported) {
             applyC1Response(iob, responseStatus->bytes);
             retireC1ResponseStatus(unit);
-            trace_.ws("  class C1 response completion -> wssmfrt; wscmdend/wsavstat imported and consumed one input WSCF");
+            trace_.ws("  class C1 response completion; the command end and status save imported and consumed one input WSCF");
             IoBlock::complete(m_, iob, 0);
             phaseResult = true;
             return false;
@@ -1367,12 +1367,12 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
         return false;
     }
 
-    trace_.ws("  output command in unsupported controller phase {:02X}; wsopend starts an action only at exact class C0", cls);
+    trace_.ws("  output command in unsupported controller phase {:02X}; the output end starts an action only at exact class C0", cls);
     IoBlock::complete(m_, iob, 4);
     return false;
 }
 
-// wsopend's first act on a C0 27/A7: when the unit
+// The output end's first act on a C0 27/A7: when the unit
 // block's +0x46 length is nonzero, the area at +0x43..0x45 goes back to the
 // work station work space (the storage block whose address is at guest
 // 0x0915) through the free-system-queue-space routine, then the length is zeroed and +6 bit 04 cleared.
@@ -1380,9 +1380,10 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
 // same two from its tub argument), so an output issued through an IOB is resolved to its unit
 // block first; reading them out of the IOB would free and zero whatever lies
 // at IOB+0x43.  The display manager assigns the area with SVC 2C before the
-// output and the controller is what frees it.  On the machine wsrspnse
-// schedules wsopend when the response to the output arrives; this model
-// runs wsopend's work as it starts the output, which
+// output and the controller is what frees it.  On the machine the
+// controller's response handler schedules the output end when the response
+// to the output arrives; this model runs the output end's work as it starts
+// the output, which
 // the guest cannot tell apart: the free changes no byte of the area, and the
 // put's data is taken before the guest runs again.
 void DeviceSet::releaseWorkSpaceArea(int iob)
@@ -1393,9 +1394,9 @@ void DeviceSet::releaseWorkSpaceArea(int iob)
     if (length == 0) return;
     const int storageBlock = m_.readAddr24(processors::controlstorage::GuestLowStorage::kWorkStationWorkSpacePointer);
     const int area = m_.readAddr24(tub + UnitBlock::kOffInputWorkspacePointer);
-    trace_.ws("  wsopend: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; freed back to the work space",
+    trace_.ws("  output end: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; freed back to the work space",
               tub, length, area, storageBlock);
-    if (workSpaceFree_) workSpaceFree_(storageBlock, area, length, "wsopend");
+    if (workSpaceFree_) workSpaceFree_(storageBlock, area, length, "work-station output end");
     m_.writeHalf(tub + UnitBlock::kOffWorkSpaceAreaLength, 0);
     m_.writeByte(tub + 6, static_cast<uint8_t>(m_.readByte(tub + 6) & ~UnitBlock::kFlagWorkSpaceArea));
 }
@@ -1454,7 +1455,7 @@ bool DeviceSet::clear(int iob, WorkStationSlot& slot)
 // not connected, or not yet in 5250 mode - is a twinax printer that is
 // switched off, and the guest is told so instead of being told its output
 // was printed.  The status is the controller's own answer to a command for
-// a device that is not attached: the same unit-block record wscmd gives a
+// a device that is not attached: the same unit-block record the command decode gives a
 // powered-off display (+13 = 28, program status 02/03 at +17..18, class
 // back to C0, ECM completion 41; see writeDeviceNotAttached).  The
 // printer's spool writer takes an error completion as a printer that needs
@@ -1475,7 +1476,7 @@ void DeviceSet::printerNotReady(int iob, WorkStationSlot& slot, const char* what
 bool DeviceSet::cancelInvite(int iob, WorkStationSlot& slot)
 {
     if (slot.isPrinter) {
-        trace_.ws("  Cancel Invite on a printer slot: a printer is never invited (IPrinterBackend has no SetInputEnabled) - "
+        trace_.ws("  Cancel Invite on a printer slot: a printer is never invited (IPrinterBackend has no setInputEnabled) - "
                   "refusing");
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -1493,7 +1494,7 @@ bool DeviceSet::cancelInvite(int iob, WorkStationSlot& slot)
 bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
 {
     if (slot.isPrinter) {
-        trace_.ws("  Read Input Fields on a printer slot: a printer has no input to read (IPrinterBackend has no TryTakeInput) "
+        trace_.ws("  Read Input Fields on a printer slot: a printer has no input to read (IPrinterBackend has no tryTakeInput) "
                   "- refusing");
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -1525,14 +1526,14 @@ bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
         int unitBlock = WorkStationIob::resolveUnitBlock(m_, iob);
         int workspace = unitBlock > 0 ? m_.readAddr24(unitBlock + UnitBlock::kOffInputWorkspacePointer) : 0;
         // TUB+0x43 names an area only while +0x46 holds its length.  Once
-        // wsopend has given the area back (and zeroed the length), the
+        // the output end has given the area back (and zeroed the length), the
         // pointer is stale: the space may already belong to
         // another SVC 2C caller, so nothing is replayed onto it and the read
         // lands only at the IOB's own destination.
         const bool areaHeld = unitBlock > 0 && m_.readHalf(unitBlock + UnitBlock::kOffWorkSpaceAreaLength) != 0;
         if (!areaHeld) {
             trace_.ws("  Read Input Fields: guest TUB {:06X}+0x43 workspace {:06X} names no area (+0x46 is 0, given back "
-                      "by wsopend); no workspace replay",
+                      "by the output end); no workspace replay",
                       unitBlock, workspace);
         } else if ((workspace & IoBlock::kDataBufferTranslated) != 0) {
             // The deferred copy addresses the whole work-space BLOCK, not
@@ -1630,13 +1631,13 @@ bool DeviceSet::saveScreen(int iob, WorkStationSlot& slot)
 
 // Command 62, action code 7, the 5250 display's read-screen action (vtable
 // +0x38).  It first runs the device's internal operation 8 (vtable +0x108,
-// case 8): Display::getScreenImage (vtable +0x88) reads the screen from the
+// case 8): the display's screen-image read (vtable +0x88) reads the screen from the
 // terminal and the image is retained at the display object's +0xF0 with its
-// length at +0x100.  readScreen then copies
+// length at +0x100.  The read-screen action then copies
 // min(retained length, action length) bytes to the action's buffer (the
 // guest's IOB buffer), or, when no image came back, fills the whole buffer
 // with 40 (blanks); either way it zeroes the retained length and returns
-// through the ordinary executeRequestComplete path, so the action completes
+// through the action executor's ordinary completion path, so the action completes
 // successfully.  The image is the terminal's own answer to the 5250 Read
 // Screen command (ESC 62): its regen buffer, one
 // byte per position, characters and attribute bytes, no cursor, no AID.
@@ -1666,8 +1667,8 @@ bool DeviceSet::readScreen(int iob, WorkStationSlot& slot)
     }
 
     if (!slot.backend()->beginReadScreen()) {
-        // getScreenImage returned no image: readScreen's blank-fill arm.
-        trace_.ws("  Read Screen: no terminal answered the RFC-1205 request on {}; getScreenImage returns no image",
+        // The screen-image read returned no image: the read-screen action's blank-fill arm.
+        trace_.ws("  Read Screen: no terminal answered the RFC-1205 request on {}; the screen-image read returns no image",
                   slot.backendName());
         completeScreenRead(iob, destination, capacity, {});
         return true;
@@ -1804,7 +1805,7 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
 
     if (length == 0) {
         trace_.ws("  Output Data with length 0 at +0x10 - refusing rather than sending nothing. +0x10 as the data stream length "
-                  "is INFERRED from rdcnf and cnfws, which are the only two commands whose buffer handling is decoded.");
+                  "is INFERRED from the read-configuration and configure-stations commands, which are the only two whose buffer handling is decoded.");
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -1835,8 +1836,8 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
         bool has11 = std::find(data.begin(), data.end(), static_cast<uint8_t>(0x11)) != data.end();
         bool looks5250 = length > 1 && (data[0] == 0x04 || (has04 && has11));
         trace_.output("  form: {}", looks5250 ? "has 5250 orders (ESC 04 / WTD-SBA 11) - renderable"
-                                              : "inner WSDM payload, not a standalone 5250 body; SLIC Display::writeOnlyMessage "
-                                                "is the candidate WTD/WCC/SBA renderer");
+                                              : "inner WSDM payload, not a standalone 5250 body; the A/36 host's write-only "
+                                                "message is the candidate WTD/WCC/SBA renderer");
     }
 
     // The one place the two seams part: a display gets an RFC 1205 display
@@ -2009,7 +2010,7 @@ bool DeviceSet::configureNewWorkStations(int iob)
         m_.writeByte(iob + 0x17, 0x05);
         m_.writeByte(iob + 0x2A, 0x87);
         m_.writeByte(iob + 0x2C, static_cast<uint8_t>(m_.readByte(iob + 0x2C) | 0x01));
-        trace_.ws("  rejected: cnerr reason {}; iob+13=28 +17=05 +18={:02X} +2A=87 +2C|=01; completion 41 posted through "
+        trace_.ws("  rejected: configuration error reason {}; iob+13=28 +17=05 +18={:02X} +2A=87 +2C|=01; completion 41 posted through "
                   "the IOB, and set action 2D",
                   reason, reason);
         IoBlock::complete(m_, iob, 1);

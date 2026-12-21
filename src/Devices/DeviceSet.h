@@ -236,12 +236,12 @@ public:
     // which is what makes SSP treat the returning terminal as a newly
     // powered-on station.  False when the unit was not active.
     bool deactivateUnit(int unitAddress);
-    // wsdcbchk's findWs: whether the unit has an active
+    // The controller's unit-block check: whether the unit has an active
     // display object (an active work station).  A printer, an unconfigured unit and a
     // display switched off since its bind have none.
     bool hasActiveDisplay(int unitAddress) const;
     // The controller's own message-waiting command, staged in the unit block
-    // and issued by wsissu05 without a guest IOB: wscmd 33 or 43,
+    // and issued by the controller without a guest IOB: command 33 or 43,
     // action 10 or 11, the 5250 display's set-on / set-off message-waiting
     // action.  False when the unit has no active display.
     bool setMessageWaiting(int unitAddress, bool on);
@@ -275,7 +275,7 @@ public:
     // (SVC 44 operation 01, a read block handed back).
     bool takeReleaseWithoutCompletion(int iob);
 
-    // The controller's output end (wsopend) gives a display's output area back
+    // The controller's output end gives a display's output area back
     // to the work station work space by freeing system queue space, and the
     // allocator behind that space belongs to the control storage processor,
     // which installs this.  Arguments: the storage block, the area's virtual

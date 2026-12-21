@@ -14,7 +14,7 @@ const char* workstationOutputModeName(WorkstationOutputMode mode)
     switch (mode) {
         case WorkstationOutputMode::PassThrough: return "PassThrough";
         case WorkstationOutputMode::WtdText: return "WtdText";
-        case WorkstationOutputMode::SlicDisplay: return "SlicDisplay";
+        case WorkstationOutputMode::WriteOnlyMessage: return "WriteOnlyMessage";
     }
     return "?";
 }
@@ -142,12 +142,12 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
     std::vector<uint8_t> wrapped;
     const uint8_t* wire = dataStream;
     int wireOffset = offset, wireLength = length;
-    if (outputMode_ == WorkstationOutputMode::SlicDisplay) {
-        wrapped = wrapAsSlicDisplayWriteOnlyMessage(dataStream, offset, length);
+    if (outputMode_ == WorkstationOutputMode::WriteOnlyMessage) {
+        wrapped = wrapAsWriteOnlyMessage(dataStream, offset, length);
         wire = wrapped.data();
         wireOffset = 0;
         wireLength = static_cast<int>(wrapped.size());
-        trace_.ws("station {}: experimental SLIC Display::writeOnlyMessage rendered {} WSDM byte(s) as {} 5250 byte(s)",
+        trace_.ws("station {}: experimental write-only-message renderer rendered {} WSDM byte(s) as {} 5250 byte(s)",
                   id(), length, wireLength);
     } else if (outputMode_ == WorkstationOutputMode::WtdText && !looksLike5250DataStream(dataStream, offset, length)) {
         wrapped = wrapWsdmTextAs5250(dataStream, offset, length);
@@ -188,7 +188,7 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
 // 04 11 is Write To Display, 11 is Set Buffer Address, and 22/20 are 5250
 // display attribute bytes (white and green).  Selecting this mode is a
 // negative control rather than a claim about the default contract.
-std::vector<uint8_t> VirtualWorkstation::wrapAsSlicDisplayWriteOnlyMessage(const uint8_t* data, int offset, int length)
+std::vector<uint8_t> VirtualWorkstation::wrapAsWriteOnlyMessage(const uint8_t* data, int offset, int length)
 {
     std::vector<uint8_t> stream(static_cast<std::size_t>(length) + 9, 0);
     const uint8_t prefix[] = {0x04, 0x11, 0x00, 0x10, 0x11, 0x00, 0x04, 0x22};
@@ -343,7 +343,7 @@ bool VirtualWorkstation::tryTakeInputFields(uint8_t command, std::vector<uint8_t
     if (command == 0x22 && responseMode != 0x21) {
         // Command 22, Read modified fields: the 5250 display's
         // read-input-fields action has the display answer a 5250 Read
-        // Modified Immediate Alternate (04 83, through readImmed), so the record is
+        // Modified Immediate Alternate (04 83, through its read-immediate operation), so the record is
         // cursor, AID and SBA + data per modified field.  The keyboard has
         // been locked since the AID this record carries, so its fields are
         // what that read returns.  The cursor/SBA conversion is the

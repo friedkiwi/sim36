@@ -90,9 +90,9 @@ public:
     // 0x40 clear, and SA21-9436's Clear Printer under the same code and the
     // same name.
     static constexpr int kCmdClearPrinter = 0x40;
-    // 0x47 getPrinterStatus.  The manual's code for the same operation is 41.
+    // 0x47 get printer status.  The manual's code for the same operation is 41.
     static constexpr int kCmdGetPrinterStatus = 0x47;
-    // 0xC3 cancelInvite.
+    // 0xC3 cancel invite.
     static constexpr int kCmdCancelInvite = 0xC3;
     // 0x62 readScreen: the terminal's regen buffer into the IOB's buffer.
     static constexpr int kCmdReadScreen = 0x62;

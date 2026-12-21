@@ -137,7 +137,7 @@ bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int b
 bool VirtualTape::activate(int iob, int modifier)
 {
     // Commands below 0x10 bypass the tape I/O jump table.  Command 01 runs the
-    // tapeRemoved/readyTape activation path before completing.  That path
+    // tape-removed/tape-ready activation path before completing.  That path
     // does not read the modifier (see TapeIob::kModifierReadingCommands).
     trace_.diskIo("  command 01/{:02X} activates the already-loaded tape session", modifier);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
@@ -306,9 +306,9 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
 
 bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int bufferField)
 {
-    // The native FROMLIBR create path reaches command 14 after tapFind has
+    // The native FROMLIBR create path reaches command 14 after the tape find has
     // stopped beyond the two terminal marks.  Its jump-table arm
-    // validates the label count and calls tapWrLbls1, which writes
+    // validates the label count and calls the label writer, which writes
     // the individual labels and the closing filemark.  The observed request
     // is four standard 80-byte labels.  Expose precisely that form; other
     // label counts remain unsupported until established.  The arm does not
@@ -385,7 +385,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
     // source export, and 768 bytes for the complete library.  The decoded arm
     // does not test that IOB length.  The arm writes a mark,
     // derives the trailer group from the labels retained by command 14,
-    // writes those 80-byte records through tapWrtLbls, and writes a closing
+    // writes those 80-byte records through the label writer, and writes a closing
     // mark.  Preserve the header fields while changing the standard label
     // identifiers HDR->EOF and UHL->UTL.
     // The arm does not read the modifier (see TapeIob::kModifierReadingCommands).
@@ -527,7 +527,7 @@ bool VirtualTape::unloadCommand(int iob, int modifier, int length)
     // After finalizing the exported volume, FROMLIBR reactivates the session
     // and issues 27/00 with its 512-byte work area and a null data pointer.
     // The jump table maps command 27 to its unload arm; its accepted branch
-    // calls driver-vtable slot 0x198, the IoTapeProxy unload operation.
+    // calls driver-vtable slot 0x198, the tape driver's unload operation.
     // FROMLIBR supplies its retained 256-, 512-, or 768-byte work area;
     // BLDLIBR supplies the 4096-byte input buffer.  Neither is transferred by
     // the unload arm.
@@ -545,15 +545,15 @@ bool VirtualTape::unloadCommand(int iob, int modifier, int length)
 
 bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField)
 {
-    // The tape find (tapFind) accepts the FROMLIBR 16/03 request
+    // The tape find accepts the FROMLIBR 16/03 request
     // with a 0x1e0-byte work area.  It copies 17 bytes from the beginning of
     // that area, rewinds, reads 80-byte label records, compares that key with
     // HDR1+4, and spaces over label files until it finds the requested data
-    // set.  On success tapRdLbls consumes the remaining header labels and the
-    // closing mark, leaving the drive at the first data block.  tapLbls2
-    // stores the accumulated byte count at IOB+0x12 and moves the contiguous
+    // set.  On success the label reader consumes the remaining header labels and
+    // the closing mark, leaving the drive at the first data block.  The label
+    // copy stores the accumulated byte count at IOB+0x12 and moves the contiguous
     // HDR1-onward label group into the guest work area.
-    // The arm calls tapFind and neither reads the modifier (see
+    // The arm calls the tape find and neither reads the modifier (see
     // kModifierReadingCommands): R5's #CATM leaves 00 there, 7.5's 03 or 00.
     if (length != 0x1E0) {
         trace_.diskIo("  command 16 requires length 480; got {:02X}/{}", modifier, length);
@@ -610,7 +610,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
 
         trace_.diskIo("  command 16 did not find the requested HDR1 identifier: {} after {} record(s); {}",
                       storage::tapeResultName(r), records, medium_->readPosition().toString());
-        // tapFind returns internal condition 0x001b.  The decoded MIC/source
+        // The tape find returns internal condition 0x001b.  The decoded MIC/source
         // generation routine maps it through the local table entry
         // 0x6236 and generates the complete guest status below.  A real
         // #CATP/FROMLIBR run accepts it and proceeds to command 0x14.
@@ -624,8 +624,8 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
 bool VirtualTape::finishReadDataSet(int iob, int completion)
 {
     // Command 22's arm maps the driver's filemark condition 1C to
-    // tapRdLbls and then tapEofHan.  The latter compares the trailer group
-    // with the header group saved by tapFind and, for command 22, writes
+    // the label reader and then the end-of-file handler.  The latter compares
+    // the trailer group with the header group saved by the tape find and, for command 22, writes
     // completion nibble 2 at IOB+06.  A native BLDLIBR trace establishes
     // that the filemark preceding EOF1 is already consumed when this path
     // begins.  Consume the four 80-byte trailers and their closing mark so

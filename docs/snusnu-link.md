@@ -197,21 +197,20 @@ decodes are in the research notes
 (`docs/s36/comms/sdlc-secondary-and-appc-buffers.md`).
 
 - **The station's XID comes from the line open.** It is the line-open data
-  block, at `PL+25..27` with its length at `PL+28..29`, when `PL+7` is 90
-  (`RecorLd`).
+  block, at `PL+25..27` with its length at `PL+28..29`, when `PL+7` is 90.
   - It is taken when the line is opened, and capped at 222 bytes.
   - Change XID (0A) replaces it for the next enable.
   - The link answers the partner's XIDs with it. The guest is not
     involved, as with the IOP.
 - **The station address is `PL+24`.** It is not the enable request's `+12`,
-  which SSP leaves 00. `RecorLd` files it on the line, `PrcEnab` gives it
-  to the station, and every read block the station returns carries it at
+  which SSP leaves 00. The line open files it on the line, the enable gives
+  it to the station, and every read block the station returns carries it at
   `+12`.
   - SSP matches that byte against its configured station. With 00, no
     station matches, and SSP ends the line task with MIC 2115.
 - **On contact the guest gets two reads.** First a read with status 18,
-  holding the partner's last XID (`SnsXidr`). Then a read with status 16,
-  SNRM received (`SnsSnrm`). SSP checks the XID against the remote system's
+  holding the partner's last XID. Then a read with status 16, SNRM
+  received. SSP checks the XID against the remote system's
   block ID and XID before it accepts the contact.
   - Every System/36 sends block 03E. A remote System/36 must be configured
     with that block ID.
@@ -391,7 +390,7 @@ sends no DISC, so the guest's own inactivity timer ends the session; the
 next call contacts it again with SNRM.  For a primary guest its polls meet
 idle detect, never RD, and the guest's error recovery reports the line.
 
-The research behind this, with the SLIC routines it follows, is in
+The research behind this, with the A/36 host code it follows, is in
 `docs/s36/comms/snusnu-redial-line-failure-2026-12-19.md` in the research
 notes.
 

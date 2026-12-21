@@ -661,7 +661,7 @@ std::vector<ReleaseDefinition> build()
         // machine-identity test, but the model also decides how the diskette
         // reports a change: on a System/36 the drive is not ready until a
         // recalibrate, which SSP needs to see a new diskette (an Advanced/36
-        // reports it through the SLIC stamp, which a DA or DE drops).
+        // reports it through the A/36 host's stamp, which a DA or DE drops).
         d.model = "5360";
         d.minimumDiskBytes = 200 * kMegabyte;
         d.stations = {{"0.1", "printer", "R1 stops the IPL with SYS-5902 when there is no system printer"}};

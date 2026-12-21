@@ -3,7 +3,7 @@
 #
 # The addresses and the field list are SA21-9436 3-114's worked example; the
 # expected bytes are worked out by hand from that page's own paragraph on what
-# the scan does, and from the control codes the SLIC routines emit.  Every
+# the scan does, and from the control codes the A/36 host code emits.  Every
 # assertion is on guest storage the guest can read back, not on a trace line
 # this emulator chose to print.
 set -e

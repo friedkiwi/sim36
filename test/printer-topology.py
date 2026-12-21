@@ -51,7 +51,7 @@ def main():
         s36signon.sign_on(w3, "YVANJ", emu)
         check("W3 (0.2) signs on to MAIN", True)
 
-        # SLIC's printer-unit chain (QH51, head at 0BCD) names the printer
+        # The A/36 host's printer-unit chain (QH51, head at 0BCD) names the printer
         # unit block ("PU") #SVTUB built for the printer at unit 01.
         at = emu.mark()
         emu.command("dump 0BCD 3")

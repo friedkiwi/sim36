@@ -26,14 +26,14 @@ DisketteCompression::DisketteCompression()
 
 // ---- the disk legs ---------------------------------------------------------------
 //
-// dasdread and dasdwrite: the disk IOB
+// readDisk and writeDisk: the disk IOB
 // gets command A1 or A2 at +10, the sector count - 1 at +16..18 and the
 // 1-based sector at +19..21, and the disk I/O routine runs it with the assist's
 // own buffer.  The status it returns is stored at +06 as it is, 40 included:
 // the disk IOB is a parameter block here and nothing is posted through it.
 // Any status but 40 makes the leg fail with 1.
 
-int DisketteCompression::dasdRead(CompressionIo& io)
+int DisketteCompression::readDisk(CompressionIo& io)
 {
     io.setDiskByte(kDiskOffCommand, kDiskRead);
     io.setDiskField24(kDiskOffCount, (chunk_ - 1) & 0xFFFFFF);
@@ -43,7 +43,7 @@ int DisketteCompression::dasdRead(CompressionIo& io)
     return status == 0x40 ? 0 : 1;
 }
 
-int DisketteCompression::dasdWrite(CompressionIo& io)
+int DisketteCompression::writeDisk(CompressionIo& io)
 {
     io.setDiskByte(kDiskOffCommand, kDiskWrite);
     io.setDiskField24(kDiskOffCount, (chunk_ - 1) & 0xFFFFFF);
@@ -188,11 +188,11 @@ int DisketteCompression::bigger(CompressionIo& io)
             if (outPos_ >= kFlushBytes) {
                 chunk_ = kFlushBytes / kDiskSectorBytes;
                 pending_ = outPos_;
-                if (dasdWrite(io) != 0) {
+                if (writeDisk(io) != 0) {
                     result_ = 1 | 0xFF00;
                     return result_;
                 }
-                // dasdwrite went first, so keepCarry's arithmetic is the
+                // writeDisk went first, so keepCarry's arithmetic is the
                 // 0x8000 the flush took.
                 keepCarry();
             }
@@ -205,7 +205,7 @@ int DisketteCompression::bigger(CompressionIo& io)
     pending_ = outPos_;
     if (pending_ > 255) {
         chunk_ = (pending_ / kDiskSectorBytes) & 0xFF;
-        if (dasdWrite(io) != 0) {
+        if (writeDisk(io) != 0) {
             result_ = 1 | 0xF000;
             return result_;
         }
@@ -257,7 +257,7 @@ int DisketteCompression::compress(CompressionIo& io, CompressionIo::DisketteRequ
 
     while (remaining_ > kDiskSectorsPerPiece) {
         chunk_ = kDiskSectorsPerPiece;
-        if (dasdRead(io) != 0) {
+        if (readDisk(io) != 0) {
             result_ = 1 | 0xF000;
             return result_;
         }
@@ -271,7 +271,7 @@ int DisketteCompression::compress(CompressionIo& io, CompressionIo::DisketteRequ
     }
     if (remaining_ == 0) return 0;
     chunk_ = remaining_ & 0xFF;
-    if (dasdRead(io) != 0) {
+    if (readDisk(io) != 0) {
         result_ = 1 | 0xF000;
         return result_;
     }

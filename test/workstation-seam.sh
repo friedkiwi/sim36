@@ -40,10 +40,10 @@ out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ws.sim" 2>&1)
 # This used to assert "rejected", with a comment saying the command failed
 # because nothing was attached to the slot. That reading was wrong, and the
 # printer work found out why: the harness was leaving the IOB's class byte at
-# +0x0A zero, so `wsprintr` refused every request through `wsifptr` before it
+# +0x0A zero, so the printer entry's class check refused every request before it
 # ever looked at the command, and nothing reached a backend at all. The monitor
 # reported that as "no session attached", which is what hid it. The harness now
-# presents `C0` - the value `wsopend` finds on entry - and the request goes
+# presents `C0` - the value the controller's output end finds on entry - and the request goes
 # through, with the *backend* being the thing that has nowhere to put the bytes.
 check "SVC 43 reaches the device through the control processor" \
       "SVC 43 (Delayed) iob 030000 -> completed"

@@ -34,11 +34,11 @@ namespace sim36::devices {
 // matches the ordinary display PUT byte flow.  WtdText is an explicitly
 // selected compatibility adapter for raw WSDM character buffers: it wraps
 // them in a minimal 5250 Clear-Unit/Write-To-Display stream while leaving
-// streams that already contain 5250 orders untouched.  SlicDisplay is the
+// streams that already contain 5250 orders untouched.  WriteOnlyMessage is the
 // exact byte shape of the display's write-only-message renderer, an
 // experimental negative control because the ordinary facade does not call
 // that overload.
-enum class WorkstationOutputMode { PassThrough, WtdText, SlicDisplay };
+enum class WorkstationOutputMode { PassThrough, WtdText, WriteOnlyMessage };
 
 // The two read-command suffixes of the display's put-with-invite operation.
 // DP mode uses operation 0x20. D934 selects WP mode and its D932 structured
@@ -163,7 +163,7 @@ public:
 
 private:
     bool outputOperation(const uint8_t* dataStream, int offset, int length, bool withInvite);
-    static std::vector<uint8_t> wrapAsSlicDisplayWriteOnlyMessage(const uint8_t* data, int offset, int length);
+    static std::vector<uint8_t> wrapAsWriteOnlyMessage(const uint8_t* data, int offset, int length);
     static bool looksLike5250DataStream(const uint8_t* data, int offset, int length);
     static bool containsTextAssistFormat(const uint8_t* data, int offset, int length);
     static bool containsWriteToDisplay(const uint8_t* data, int offset, int length);

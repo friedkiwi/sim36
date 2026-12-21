@@ -294,10 +294,9 @@ public:
     bool injectConsoleControl(WorkstationRecordFlags key);
     // The display's message-waiting indicator.  The A/36 host's 5250 display
     // set-on / set-off message-waiting actions pass special opcode 11 / 12 to
-    // the display, and its TN5250 driver (setMessageWaitingIndicator /
-    // resetMessageWaitingIndicator) sends exactly that as a
-    // header-only record: RFC 1205 opcode 0B Turn On Message Light or 0C
-    // Turn Off Message Light.  The console attachment also shows it on the
+    // the display, and its TN5250 driver's set and reset of the indicator
+    // send exactly that as a header-only record: RFC 1205 opcode 0B Turn On
+    // Message Light or 0C Turn Off Message Light.  The console attachment also shows it on the
     // operator interface.  The indicator outlives the client: a client that
     // attaches later is told it is on.
     bool messageWaiting() const { return messageWaiting_; }
