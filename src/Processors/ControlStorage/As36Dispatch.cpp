@@ -525,7 +525,7 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
 // at its next task boundary: one store sets the redispatch request.
 void As36ControlStorageProcessor::signalNewWork(const std::string& call)
 {
-    if (!redispatch_) trace_.csp("{}: newWork sets the redispatch flag", call);
+    if (!redispatch_) trace_.csp("{}: the new-work signal sets the redispatch flag", call);
     redispatch_ = true;
 }
 
@@ -553,7 +553,7 @@ void As36ControlStorageProcessor::dispatchIfRequested(const std::string& call)
     dispatchDepth_--;
 }
 
-void As36ControlStorageProcessor::controlStorageTerminate() { trace_.csp("csterm"); }
+void As36ControlStorageProcessor::controlStorageTerminate() { trace_.csp("control storage terminate"); }
 
 // =============================================================================
 // SVC 00: General Wait
@@ -1525,7 +1525,7 @@ void As36ControlStorageProcessor::queueSetAction(uint8_t mask, SvcRequest& req)
     a.member = req.sourceMember;
     actionQueue_.push_back(a);
     trace_.csp("SVC 0B: mask {:02X} -> the set-action routine sets a bit in action status word {} and queues a "
-               "set-action request ({:02X}) via newWork for {}; SVC returns, the routine runs when the action scheduler "
+               "set-action request ({:02X}) via the new-work signal for {}; SVC returns, the routine runs when the action scheduler "
                "drains",
                mask, high ? 1 : 0, mask, actionSchedulerRoutineName(mask));
 }
@@ -1554,7 +1554,7 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
         case 0x11:
         case 0x65:
             // The task dispatcher: the post-SVC dispatch honours it.
-            trace_.csp("SVC 0B: mask {:02X} posts the dispatcher; the post-SVC DispatchIfRequested honours it "
+            trace_.csp("SVC 0B: mask {:02X} posts the dispatcher; the post-SVC dispatch check honours it "
                        "(set-action executor)",
                        a.mask);
             c.discharged++;
@@ -1563,16 +1563,17 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
         case kR3WorkStationDeviceStatusMask:
             trace_.csp("SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D (work-station device status, #CPTS instruction for "
                        "instruction); the A/36 host would take the set-action executor's default arm and ABEND the task via "
-                       "the I/O error stop, machine check or abnormal end. EMULATOR DECISION beyond SLIC: dispatched as "
+                       "the I/O error stop, machine check or abnormal end. EMULATOR DECISION beyond the A/36 host: dispatched as "
                        "2D");
             [[fallthrough]];
         case 0x2D:
-            // The work-station device-status scan.  wsdvcsr hands the
-            // controller a return WSCF whose unit is FF, so wsentry runs its
-            // scan-all arm (survey below: in this model the guest's SVC 42/43
-            // requests are serviced when issued, so QH51/QH2 hold nothing to
-            // start), and its exit, wsdcbchk, issues the message-waiting
-            // commands SSP stages in display unit blocks.
+            // The work-station device-status scan.  The device-status routine
+            // hands the controller a return WSCF whose unit is FF, so the
+            // work-station entry runs its scan-all arm (survey below: in this
+            // model the guest's SVC 42/43 requests are serviced when issued,
+            // so QH51/QH2 hold nothing to start), and its exit's display check
+            // issues the message-waiting commands SSP stages in display unit
+            // blocks.
             trace_.csp("SVC 0B: mask 2D schedules the work-station device-status survey through a set-action request; "
                        "SVC returns asynchronously. The native survey ensures the work-station controller's return-WSCF "
                        "object and stores a 32-byte scan descriptor in the controller; the work-station entry consumes it "
@@ -1613,9 +1614,9 @@ std::string As36ControlStorageProcessor::actionSchedulerDisposition(uint8_t mask
 {
     switch (mask) {
         case 0x79: return "guest bit, no drain arm";
-        case 0x11: case 0x65: return "modelled: post-SVC DispatchIfRequested";
-        case 0x2D: return "modelled: wsentry scan, wsdcbchk message-waiting commands";
-        case kR3WorkStationDeviceStatusMask: return "EMULATOR DECISION: dispatched as 2D (SLIC would ABEND)";
+        case 0x11: case 0x65: return "modelled: post-SVC dispatch check";
+        case 0x2D: return "modelled: work-station entry scan, display-check message-waiting commands";
+        case kR3WorkStationDeviceStatusMask: return "EMULATOR DECISION: dispatched as 2D (the A/36 host would ABEND)";
         default: return "unmodelled host routine: recorded, not run";
     }
 }
@@ -1683,7 +1684,7 @@ bool As36ControlStorageProcessor::wsSurveyReadable(int addr, int len) const
 // The queue header byte is 0x0AFD + halfword DUB[0x28] and its 24-bit head
 // pointer the following three bytes.  Elements chain at +0x02; each
 // element's +0x0D names a block whose +0x15 must equal this DUB's address.
-int As36ControlStorageProcessor::wsIobGet(int dub, int& queueHead)
+int As36ControlStorageProcessor::wsFindQueuedIob(int dub, int& queueHead)
 {
     queueHead = 0;
     if (!wsSurveyReadable(dub, 0x2A)) return 0;
@@ -1708,31 +1709,31 @@ int As36ControlStorageProcessor::wsIobGet(int dub, int& queueHead)
 // storage; they are named in the verdict where reached.
 std::string As36ControlStorageProcessor::wsSearchVerdict(const WsScanEntry& r)
 {
-    if ((r.cls & 0x40) != 0x40) return "wsfstdub70/wsfstdub0 skip: +0A & 40 clear";
-    if (r.cls == 0xE0) return "wsfstdub70/wsfstdub0 skip: +0A == E0 (alternate)";
-    if (r.eyecatcher != 0xE3E4 && r.eyecatcher != 0xD7E4) return "wsfstdub70 stop: eyecatcher is neither TU nor PU";
+    if ((r.cls & 0x40) != 0x40) return "unit fetch skips it: +0A & 40 clear";
+    if (r.cls == 0xE0) return "unit fetch skips it: +0A == E0 (alternate)";
+    if (r.eyecatcher != 0xE3E4 && r.eyecatcher != 0xD7E4) return "unit fetch stops: eyecatcher is neither TU nor PU";
 
     if (r.at27 >= 0xE0) {
-        if ((r.at06 & 0x40) != 0) return "wssearch(+27>=E0): +06 & 40 -> wsfchdb1";
-        if ((r.at2A & 0x80) != 0) return "wssearch(+27>=E0): +2A & 80 -> wsfchdb1";
-        if ((r.at2A & 0x0F) != 0) return "wssearch(+27>=E0): +2A & 0F -> wsfchdb1";
-        if (r.iob == 0) return "wssearch(+27>=E0): wsiobget found no queued IOB -> wsfchdb1";
-        return "wssearch(+27>=E0): IOB queued -> command dispatch";
+        if ((r.at06 & 0x40) != 0) return "station search (+27>=E0): +06 & 40 -> next unit";
+        if ((r.at2A & 0x80) != 0) return "station search (+27>=E0): +2A & 80 -> next unit";
+        if ((r.at2A & 0x0F) != 0) return "station search (+27>=E0): +2A & 0F -> next unit";
+        if (r.iob == 0) return "station search (+27>=E0): no queued IOB -> next unit";
+        return "station search (+27>=E0): IOB queued -> command dispatch";
     }
 
-    if ((r.at07 & 0x08) != 0 && (r.at2A & 0x80) != 0) return "wssearch(+27<E0): +07&08 and +2A&80 -> wsfchdb1";
-    if ((r.at06 & 0x80) != 0) return "wssearch(+27<E0): +06 & 80 -> wsfchdb1";
+    if ((r.at07 & 0x08) != 0 && (r.at2A & 0x80) != 0) return "station search (+27<E0): +07&08 and +2A&80 -> next unit";
+    if ((r.at06 & 0x80) != 0) return "station search (+27<E0): +06 & 80 -> next unit";
     if ((r.at7C & 0xC0) != 0)
-        return fmt::format("wssearch(+27<E0): +7C & C0 = {:02X} -> wsissu05 (needs a controller field non-null and its "
+        return fmt::format("station search (+27<E0): +7C & C0 = {:02X} -> message-waiting issue (needs a controller field non-null and its "
                            "+0x328 zero){}",
                            r.at7C & 0xC0,
                            (r.at07 & 0x01) == 0
-                               ? "; wsissu05 would then take machine check 114 because +07 & 01 is clear"
+                               ? "; the issue would then take machine check 114 because +07 & 01 is clear"
                                : "");
-    if ((r.at2A & 0x0F) != 0) return "wssearch(+27<E0): +2A & 0F -> wsfchdb1";
-    if ((r.at06 & 0x40) != 0) return "wssearch(+27<E0): +06 & 40 -> wsfchdb1";
-    if (r.cls >= 0xC1) return "wssearch(+27<E0): +0A >= C1 -> another arm (undecoded)";
-    return "wssearch(+27<E0): -> wsissue";
+    if ((r.at2A & 0x0F) != 0) return "station search (+27<E0): +2A & 0F -> next unit";
+    if ((r.at06 & 0x40) != 0) return "station search (+27<E0): +06 & 40 -> next unit";
+    if (r.cls >= 0xC1) return "station search (+27<E0): +0A >= C1 -> another arm (undecoded)";
+    return "station search (+27<E0): -> command issue";
 }
 
 As36ControlStorageProcessor::WsScanEntry As36ControlStorageProcessor::wsScanRead(int a)
@@ -1749,7 +1750,7 @@ As36ControlStorageProcessor::WsScanEntry As36ControlStorageProcessor::wsScanRead
     r.at2A = m_.readByte(a + 0x2A);
     r.at7C = m_.readByte(a + 0x7C);
     int head;
-    r.iob = wsIobGet(a, head);
+    r.iob = wsFindQueuedIob(a, head);
     r.verdict = wsSearchVerdict(r);
     return r;
 }
@@ -1775,22 +1776,22 @@ void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
 {
     uint8_t lockByte = m_.readByte(kWsControllerLockByte);
     bool locked = (lockByte & kWsControllerLockBit) != 0;
-    sink(fmt::format("{}: wsentry scan survey", call));
-    sink(fmt::format("  wsquelck lock guest {:04X} = {:02X}: {}", kWsControllerLockByte, lockByte,
-                     locked ? "HELD -> wsentry sets the controller's deferred flag and defers to action 17/19"
-                            : "free -> wsentry takes it and scans"));
-    sink("  the controller's request WSCF unit is FF until a command sets it, so wsentry takes its scan-all arm: "
-         "wsfchdub -> wsfstdub0");
+    sink(fmt::format("{}: work-station entry scan survey", call));
+    sink(fmt::format("  controller lock guest {:04X} = {:02X}: {}", kWsControllerLockByte, lockByte,
+                     locked ? "HELD -> the entry sets the controller's deferred flag and defers to action 17/19"
+                            : "free -> the entry takes it and scans"));
+    sink("  the controller's request WSCF unit is FF until a command sets it, so the entry takes its scan-all "
+         "arm");
 
     int q51 = GuestLowStorage::queueHeader(GuestLowStorage::kPrinterUnitBlockQueue);
     int h51 = wsSurveyReadable(q51, 3) ? m_.readAddr24(q51) : 0;
-    sink(fmt::format("  wsfstdub0 stage 1: QH{} printer units, head {:04X} = {:06X}{}", GuestLowStorage::kPrinterUnitBlockQueue,
+    sink(fmt::format("  scan-all stage 1: QH{} printer units, head {:04X} = {:06X}{}", GuestLowStorage::kPrinterUnitBlockQueue,
                      q51, h51, h51 == 0 ? "  (empty)" : ""));
     for (const WsScanEntry& r : wsScanQueue(GuestLowStorage::kPrinterUnitBlockQueue, 0x50)) wsScanPrint(sink, r);
 
     int q2 = GuestLowStorage::queueHeader(kWsIoRequestQueue);
     int h2 = wsSurveyReadable(q2, 3) ? m_.readAddr24(q2) : 0;
-    sink(fmt::format("  wsfstdub0 stage 2: QH{} work-station I/O requests, head {:04X} = {:06X}{}", kWsIoRequestQueue, q2, h2,
+    sink(fmt::format("  scan-all stage 2: QH{} work-station I/O requests, head {:04X} = {:06X}{}", kWsIoRequestQueue, q2, h2,
                      h2 == 0 ? "  (empty)" : ""));
     std::set<int> seen2;
     for (int e = h2, n = 0; e != 0 && seen2.insert(e).second && n < 64; n++) {
@@ -1802,32 +1803,32 @@ void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
     }
 
     if (h51 == 0 && h2 == 0)
-        sink("  => wsfstdub0 leaves the controller's found-unit field 0; wsfchdb2 goes to wsissu90 and the scan ends "
+        sink("  => the scan-all fetch leaves the controller's found-unit field 0 and the scan ends "
              "with no guest-visible effect");
 
-    sink(fmt::format("  reference - wsfstdub70's QH{} walk (the arm a non-FF request WSCF unit would take):",
+    sink(fmt::format("  reference - the single-unit fetch's QH{} walk (the arm a non-FF request WSCF unit would take):",
                      GuestLowStorage::kSharedUnitBlockQueue));
     for (const WsScanEntry& r : wsScanQueue(GuestLowStorage::kSharedUnitBlockQueue, 0x4B)) wsScanPrint(sink, r);
 }
 
-// wsexit after the scan-all arm: the request WSCF
-// unit is FF, so wsdcbchk walks QH50 for a display whose unit
+// The work-station exit after the scan-all arm: the request WSCF
+// unit is FF, so the display check walks QH50 for a display whose unit
 // block stages a message-waiting command:
 //   (unit & 88) == the controller's (0 locally), +0A & F0 != E0, active work station
 //   exists, +0A & C0 == C0, +27 & E0 != E0 (a display), +07 & 08 set,
 //   +2A & 80 clear, +7C & C0 set and +06 & 80 clear.
-// wsissu05 issues it: +3A halfword += 1, +7C |= 20, command 43
-// when +7C & 40 else 33; wsissu35 -> wsexit -> wsifcp sends it (wscmd ->
-// the display's message-waiting on/off) and wspostts releases the lock and posts
-// 2000.  The device's response re-enters wsentry for that unit: wscmpchk ->
-// wsrspnse sees +7C & 20 and clears +7C to & 1F, wsrestrt
-// rescans, wsissu90 -> wsexit -> wsdcbchk looks for the next one, and the
-// last pass ends in wsifcp + wspostts again.
+// The message-waiting issue: +3A halfword += 1, +7C |= 20, command 43
+// when +7C & 40 else 33; the exit's controller send passes it to the
+// display (message waiting on/off) and the task-status post releases the
+// lock and posts 2000.  The device's response re-enters the work-station
+// entry for that unit: its completion check sees +7C & 20 and clears +7C to
+// & 1F, the entry rescans, the exit's display check looks for the next one,
+// and the last pass ends in the controller send and task-status post again.
 void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
 {
     uint8_t lock = m_.readByte(kWsControllerLockByte);
     if ((lock & kWsControllerLockBit) != 0) {
-        trace_.csp("{}: wsquelck finds guest {:04X} = {:02X} (bit 02 held) - wsentry sets the controller's deferred flag "
+        trace_.csp("{}: the controller lock at guest {:04X} = {:02X} (bit 02 held) - the work-station entry sets the controller's deferred flag "
                    "and waits for action 17/19; no message-waiting command is issued",
                    call, kWsControllerLockByte, lock);
         return;
@@ -1859,7 +1860,7 @@ void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
         const int unit = m_.readByte(tub + devices::WorkStationIob::kOffUnitAddress);
         const uint8_t at7C = m_.readByte(tub + 0x7C);
         if ((m_.readByte(tub + 0x07) & 0x01) != 0) {
-            trace_.csp("{}: wsdcbchk selects TU {:06X} unit {:02X} +7C {:02X}, but +07 & 01 is set: wsissu05 takes "
+            trace_.csp("{}: the display check selects TU {:06X} unit {:02X} +7C {:02X}, but +07 & 01 is set: the issue takes "
                        "machine check 114, which is not modelled; the command stays staged",
                        call, tub, unit, at7C);
             break;
@@ -1868,33 +1869,33 @@ void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
         const uint16_t count = m_.readHalf(tub + 0x3A);
         m_.writeHalf(tub + 0x3A, static_cast<uint16_t>(count + 1));
         m_.writeByte(tub + 0x7C, static_cast<uint8_t>(at7C | 0x20));
-        trace_.csp("{}: wsdcbchk selects TU {:06X} unit {:02X} (+7C {:02X}); wsissu05 issues command {:02X} ({}): +3A "
+        trace_.csp("{}: the display check selects TU {:06X} unit {:02X} (+7C {:02X}); the message-waiting issue issues command {:02X} ({}): +3A "
                    "{:04X}->{:04X}, +7C {:02X}->{:02X}",
                    call, tub, unit, at7C, on ? 0x33 : 0x43, on ? "set message waiting on" : "set message waiting off", count,
                    static_cast<uint16_t>(count + 1), at7C, at7C | 0x20);
         devices_.setMessageWaiting(unit, on);
-        wsPostTaskStatus(call + " wsissu35 -> wsexit -> wsifcp");
+        wsPostTaskStatus(call + " issue -> exit -> controller send");
 
-        // The device's response re-enters wsentry for this unit.
+        // The device's response re-enters the work-station entry for this unit.
         lock = m_.readByte(kWsControllerLockByte);
         m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock | kWsControllerLockBit));
         const uint8_t staged = m_.readByte(tub + 0x7C);
         m_.writeByte(tub + 0x7C, static_cast<uint8_t>(staged & 0x1F));
-        trace_.csp("{}: the response for unit {:02X} re-enters wsentry; wscmpchk -> wsrspnse clears TU {:06X}+7C {:02X}->{:02X}; "
-                   "wsrestrt -> wsissu90 -> wsexit -> wsdcbchk",
+        trace_.csp("{}: the response for unit {:02X} re-enters the work-station entry; the completion check clears TU "
+                   "{:06X}+7C {:02X}->{:02X}; rescan -> exit -> display check",
                    call, unit, tub, staged, staged & 0x1F);
     }
     if (issued.empty())
-        trace_.csp("{}: wsexit -> wsdcbchk finds no display unit block on QH{} with a staged message-waiting command", call,
+        trace_.csp("{}: the exit's display check finds no display unit block on QH{} with a staged message-waiting command", call,
                    GuestLowStorage::kSharedUnitBlockQueue);
-    wsPostTaskStatus(call + " wsdcbchk -> wsifcp");
+    wsPostTaskStatus(call + " display check -> controller send");
 }
 
 void As36ControlStorageProcessor::wsPostTaskStatus(const std::string& call)
 {
     const uint8_t lock = m_.readByte(kWsControllerLockByte);
     m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock & ~kWsControllerLockBit));
-    trace_.csp("{} -> wspostts: guest {:04X} {:02X}->{:02X}, general post 2000 (condition 20,00)", call, kWsControllerLockByte,
+    trace_.csp("{} -> task-status post: guest {:04X} {:02X}->{:02X}, general post 2000 (condition 20,00)", call, kWsControllerLockByte,
                lock, lock & ~kWsControllerLockBit);
     SvcRequest post;
     post.taskBlock = currentTaskBlock_;
@@ -1968,9 +1969,9 @@ void As36ControlStorageProcessor::incrementEventCounter(int taskBlock, int count
 // the trace-entry writer writes one 32-byte entry at the main storage trace
 // table's next slot: +00 the function ID, +01 the subfunction, +02 the
 // data at XR2 (at most 30 bytes; the rest of the slot is left as it was).
-// trnxt then advances the slot by 32; past the table's last
+// The writer then advances the slot by 32; past the table's last
 // byte it wraps to the start and sets status bit 01.  The alternate trace
-// (status options bit 04, tr2logsvc) and logging to disk (status bit 10,
+// (status options bit 04) and logging to disk (status bit 10,
 // the disk trace) are only set up by transient 0E requests this emulator
 // refuses, so they cannot be on here.
 bool As36ControlStorageProcessor::logTraceInformation(SvcRequest& req)

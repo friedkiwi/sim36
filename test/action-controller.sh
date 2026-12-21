@@ -9,9 +9,9 @@
 #
 #   - no mask stops the machine at the SVC any more (the old model refused
 #     0x01/0x17/0x19/0x1B/0x6B/default with "SVC not serviced");
-#   - the modelled arms (0x79 guest bit, 0x11/0x65 dispatcher, 0x2D wsdvcsr
+#   - the modelled arms (0x79 guest bit, 0x11/0x65 dispatcher, 0x2D device-status
 #     survey) trace exactly what they traced before, and 0x2D's consumer
-#     (wsexit -> wsdcbchk -> wspostts) runs: with no staged message-waiting
+#     (exit -> display check -> task-status post) runs: with no staged message-waiting
 #     command it only releases the 08B2 lock and posts 2000;
 #   - 0x29 is dispatched as 0x2D and labelled an EMULATOR DECISION;
 #   - the unmodelled arms are recorded as UNDISCHARGED with the issuing IAR;
@@ -63,25 +63,25 @@ checknot "0B  ...and none returns false            " 'handler returned false'
 
 # --- the modelled arms, traced as before ------------------------------------
 check "79  guest 08B4 bit 5                      " 'SVC 0B: mask 79 -> guest 08B4 |= 04'
-check "11  posts the dispatcher                " 'SVC 0B: mask 11 posts the dispatcher; the post-SVC DispatchIfRequested honours it'
-check "65  posts the dispatcher                " 'SVC 0B: mask 65 posts the dispatcher; the post-SVC DispatchIfRequested honours it'
-check "2D  wsdvcsr survey                        " 'SVC 0B: mask 2D schedules the work-station device-status survey through a set-action request'
-check "2D  ...survey runs                        " 'SVC 0B mask 2D: wsentry scan survey'
-check "2D  wsdcbchk finds nothing staged          " 'SVC 0B mask 2D: wsexit -> wsdcbchk finds no display unit block on QH50 with a staged message-waiting command'
-check "2D  wspostts posts 2000                    " 'SVC 0B mask 2D wsdcbchk -> wsifcp -> wspostts: guest 08B2'
+check "11  posts the dispatcher                " 'SVC 0B: mask 11 posts the dispatcher; the post-SVC dispatch check honours it'
+check "65  posts the dispatcher                " 'SVC 0B: mask 65 posts the dispatcher; the post-SVC dispatch check honours it'
+check "2D  device-status survey                 " 'SVC 0B: mask 2D schedules the work-station device-status survey through a set-action request'
+check "2D  ...survey runs                        " 'SVC 0B mask 2D: work-station entry scan survey'
+check "2D  display check finds nothing staged     " "SVC 0B mask 2D: the exit's display check finds no display unit block on QH50 with a staged message-waiting command"
+check "2D  task-status post posts 2000            " 'SVC 0B mask 2D display check -> controller send -> task-status post: guest 08B2'
 
 # --- set action: the queue, then the drain ----------------------------------
-check "11  queues a set-action request           " 'SVC 0B: mask 11 -> the set-action routine sets a bit in action status word 0 and queues a set-action request (11) via newWork'
-check "65  ...in the high word for mask >= 40    " 'SVC 0B: mask 65 -> the set-action routine sets a bit in action status word 1 and queues a set-action request (65) via newWork'
+check "11  queues a set-action request           " 'SVC 0B: mask 11 -> the set-action routine sets a bit in action status word 0 and queues a set-action request (11) via the new-work signal'
+check "65  ...in the high word for mask >= 40    " 'SVC 0B: mask 65 -> the set-action routine sets a bit in action status word 1 and queues a set-action request (65) via the new-work signal'
 
 # --- R3's 29 is 2D, and says it is a decision ------------------------------
 check "29  dispatched as 2D                      " "SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D"
-check "29  ...labelled EMULATOR DECISION         " 'EMULATOR DECISION beyond SLIC: dispatched as 2D'
+check "29  ...labelled EMULATOR DECISION         " 'EMULATOR DECISION beyond the A/36 host: dispatched as 2D'
 
 # --- the unmodelled arms are recorded, not run ------------------------------
 check "01  timer handler undischarged           " 'SVC 0B: mask 01 names the timer interrupt handler, a host action-scheduler routine this emulator does not model; the post is recorded as UNDISCHARGED (issued at IAR 1014'
-check "17  wsentry undischarged                  " 'SVC 0B: mask 17 names the work-station entry,'
-check "19  wsentry undischarged                  " 'SVC 0B: mask 19 names the work-station entry,'
+check "17  work-station entry undischarged     " 'SVC 0B: mask 17 names the work-station entry,'
+check "19  work-station entry undischarged     " 'SVC 0B: mask 19 names the work-station entry,'
 check "1B  I/O error stop (4F) undischarged      " 'SVC 0B: mask 1B names the I/O error stop (code 4F),'
 check "6B  async completion undischarged         " 'SVC 0B: mask 6B names async transfer completion,'
 check "33  default arm undischarged              " "SVC 0B: mask 33 names the I/O error stop (the set-action executor's default arm),"

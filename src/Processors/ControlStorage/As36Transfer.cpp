@@ -625,7 +625,7 @@ void As36ControlStorageProcessor::freeChainedRequestBlock(int pointerField, int,
     if (heap_.contains(rb) && bytes > 0)
         heap_.free(rb, bytes);
     else
-        trace_.csp("{}: {:04X} is outside the supervisor's pool - not returned to it (this is where csipl put the initial "
+        trace_.csp("{}: {:04X} is outside the supervisor's pool - not returned to it (this is where IPL put the initial "
                    "pair)",
                    call, rb);
 
@@ -644,7 +644,7 @@ void As36ControlStorageProcessor::freeChainedRequestBlock(int pointerField, int,
 void As36ControlStorageProcessor::freeTerminatedTaskBlock(int tb, const std::string& call)
 {
     if (!heap_.contains(tb)) {
-        trace_.csp("{}: task block {:04X} is outside the system queue space - csipl's own task block is not an assignment "
+        trace_.csp("{}: task block {:04X} is outside the system queue space - IPL's own task block is not an assignment "
                    "and the storage free would abort on it",
                    call, tb);
         return;
@@ -1282,7 +1282,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
             // releasing its PB and map references here made Cmd7 on HISTORY
             // inherit an empty address space and fault on the next read.
             // The cleanup arm releases the chain when the native continuation
-            // returns.  With tb+32.40 clear, SLIC deliberately retains the
+            // returns.  With tb+32.40 clear, the A/36 host deliberately retains the
             // whole context and so do we.
             trace_.csp("SVC 11: task termination slot-4 retained old request frame addressability through the native "
                        "continuation; current rb is {:04X}",
@@ -1520,7 +1520,7 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
         // The request-block length calculation reserves no caller-map room for
         // an A0-class callee and transfer activation does not call the
         // common area copy for it: such a
-        // program sees SLIC low storage through ATR 1 and its own module,
+        // program sees the host's low storage through ATR 1 and its own module,
         // plus whatever its header MAP list and SVC 2F build.  Copying the
         // caller's map here hid real page 1 behind the caller's region and
         // fed #DPDM, SPALC and #CAS1 zeros for $0B97/$0B9B.
@@ -1873,7 +1873,7 @@ bool As36ControlStorageProcessor::fastTransfer(SvcRequest& req)
     int vector = readTransferVector(entryAt);
     if (vector == 0) {
         trace_.csp("SVC 0C: fast transfer table entry {:02X} at guest {:04X} is zero - the resident routine has not "
-                   "registered itself. Nothing in SLIC writes this table (slicfield.py 628 finds no store), so SSP builds it "
+                   "registered itself. Nothing in the A/36 host code writes this table (it has no store to it), so SSP builds it "
                    "and it is genuinely empty",
                    offset, entryAt);
         return false;

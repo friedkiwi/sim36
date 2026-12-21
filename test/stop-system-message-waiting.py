@@ -5,7 +5,7 @@ The system operator types STOP SYSTEM on the command line of the console's
 MAIN menu, not in console mode.  SSP (#CMCI) then queues SYS-5677 for the
 console's message log instead of showing it, stages a Set Message Waiting
 command in the console's unit block (+7C = 80) and posts SVC 0B action 2D.
-The controller's wsentry -> wsexit -> wsdcbchk issues the command, so the
+The work-station entry's exit and display check issue the command, so the
 console's indicator comes on.  (Sys Req then reaches console mode only when the
 command router was not the last task to run; see As36WorkStation.cpp's
 deliverWorkStationControllerFunction, so this gate does not press it.)
@@ -13,7 +13,7 @@ deliverWorkStationControllerFunction, so this gate does not press it.)
 Asserted on the TN5250 client of station 0.0 and on the monitor:
   - the client receives RFC 1205 opcode 0B, Turn On Message Light;
   - `console show` says the indicator is on;
-  - the trace shows wsdcbchk issuing command 33 for the console's unit.
+  - the trace shows the display check issuing command 33 for the console's unit.
 
 SIM36_VOLUME  an SSP volume that signs on user YVANJ at the console (skipped
               when unset); CMake runs it on an autoinstall r5 volume when
@@ -113,8 +113,8 @@ def main():
         while not lit() and time.monotonic() < deadline:
             time.sleep(0.1)
         check("client receives Turn On Message Light (0B)", lit() and session.message_waiting)
-        wait_monitor("wsissu05 issues command 33 (set message waiting on)", timeout=30)
-        check("trace: wsdcbchk issues command 33", True)
+        wait_monitor("issues command 33 (set message waiting on)", timeout=30)
+        check("trace: the display check issues command 33", True)
         mark = len(transcript)
         command("console show")
         wait_monitor("console: message waiting indicator is ON", timeout=30, after=mark)

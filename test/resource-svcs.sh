@@ -9,9 +9,10 @@
 # resource up, and the assertion is that B is POSTED and resumes past its own
 # supervisor call owning the resource.
 #
-# Nothing here asserts a value the model chose. The AQE offsets come from SLIC,
-# the share-level arithmetic comes from SA21-9436 3-107's own table, and the
-# queue header address 0C03 is the manual's own worked example on 3-108.
+# Nothing here asserts a value the model chose. The AQE offsets come from the
+# Advanced/36 host code, the share-level arithmetic comes from SA21-9436
+# 3-107's own table, and the queue header address 0C03 is the manual's own
+# worked example on 3-108.
 #
 set -e
 cd "$(dirname "$0")/.."
