@@ -31,7 +31,8 @@ ipl pause
 loadfile $TMP/trb-1e8.bin 0C00
 loadfile $TMP/trb-f4.bin 0D00
 loadfile $TMP/code.bin 1000
-# Put the issuing IPL task into the event wait that nupotcb(TB,8) should satisfy.
+# Put the issuing IPL task into the event wait that a post of 08 to the task block
+# should satisfy.
 poke 0F04 80
 poke 0F05 08
 trace csp
@@ -58,9 +59,9 @@ check "op20 registers exact CPTC shape       " \
 check "op20 replaces same task/key           " \
   'operation 20 registered TRB 000D00, TB 000F00, key 01, control 82, interval 244 unit(s) (8.192 ms), replaced prior registration'
 check "replacement frees the first element   " \
-  'transient 0A nutipost (replacement): element'
+  'transient 0A timer purge (replacement): element'
 check "0x82 takes immediate post             " \
-  'immediate nupotcb(TB 000F00, 08)'
+  'immediate post(TB 000F00, 08)'
 check "post clears wait and readies task      " \
   'the task post readies task block 0F00 - tb+4 80 -> 00'
 check "no synthetic expiry callback           " 'now = 0, 0 pending'

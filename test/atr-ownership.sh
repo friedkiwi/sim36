@@ -1,22 +1,22 @@
 #!/bin/sh
 # The ATR file belongs to the REQUEST BLOCK, not to the task group.
 #
-# `nucratr` does not address the translation registers directly. It takes the
-# handle at `rb+56..58`, adds the pool base `NuEmul[0x1160]`, loads
+# The ATR rebuild does not address the translation registers directly. It takes
+# the handle at `rb+56..58`, adds the emulator layer's ATR pool base, loads
 # `AtrFile[0x128]` and compares it against the request block it was called for,
-# and only then does it have an array to fill (c189716c..c1897198). `nuprbbld`
-# (c18a62d8) and `csipl` (c1831968) give every request block one of its own;
-# `nuprbf2` (c18a5c2c) hands it back. `nup2000`, `nupexit` and `nudspchA` run
+# and only then does it have an array to fill. The request block build and
+# `csipl` give every request block one of its own; the request block free hands
+# it back. Transfer activation, program exit and the dispatcher run
 # the same ownership check and REPOINT the live file rather than rebuilding it,
 # which is SA21-9436 1-29's `A5 PATR - Fast task switch for ATRs`.
 #
 # What this suite exists to prevent is the regression that made it necessary: a
-# single ATR file shared per task group, where a callee's `nucratr` destroyed
+# single ATR file shared per task group, where a callee's ATR rebuild destroyed
 # its caller's mapping and MSIPL phase 2 then faulted on its own next translated
 # instruction fetch at logical 1C26.
 #
 # Part 1 is the real sequence, out of the IPL: phase 2 calls a transient whose
-# `pb+52` attribute is 02, for which `nucratr` maps no module pages at all, and
+# `pb+52` attribute is 02, for which the ATR rebuild maps no module pages at all, and
 # comes back to 1C26 with its own thirteen pages still mapped.
 # Part 2 forces the ownership check to fail and checks that it refuses.
 #
@@ -72,34 +72,34 @@ checkno() { # checkno <name> <fixed-string pattern that must NOT appear>
   fi
 }
 
-# csipl c1831968..c18319f8 builds the IPL block's file the same way nuprbbld
+# csipl builds the IPL block's file the same way the request block build
 # builds every other one, and the handle lands in the guest field rb+56..58.
 check "csipl gives the IPL block a file  " \
   'csipl: request block 0E00 owns ATR file 0000' "$ipl"
 
-# nuprbbld c18a62d8: MSIPL phase 2's block gets a file of its OWN, a different
+# The request block build: MSIPL phase 2's block gets a file of its OWN, a different
 # one, and fills it with its thirteen module pages.
 checkre "phase 2 owns a different file   " \
   'SVC 10: request block [0-9A-F]+ owns ATR file 0138' "$ipl"
 # Pinned value: the count was 13 when phase 2 carried thirteen module pages;
 # the phase 2 build now maps 30 into this file, and SIM/36 prints the line
 # below for this volume.
-check "...and nucratr fills THAT file     " \
-  'nucratr: 30 module ATR(s) from index 2 into ATR file 0138' "$ipl"
+check "...and the ATR rebuild fills THAT file" \
+  'ATR rebuild: 30 module ATR(s) from index 2 into ATR file 0138' "$ipl"
 
-# The transient: attribute 02, so nucratr maps no module pages at all. Under one
+# The transient: attribute 02, so the ATR rebuild maps no module pages at all. Under one
 # shared file this is the build that wiped phase 2's mapping out.
 checkre "the transient owns its own file " \
   'SVC 10: request block [0-9A-F]+ owns ATR file 0000' "$ipl"
 check "...whose build maps no module pages" \
-  'nucratr: 0 module ATR(s) from index 2 into ATR file 0000' "$ipl"
+  'ATR rebuild: 0 module ATR(s) from index 2 into ATR file 0000' "$ipl"
 
-# nuprbf2 c18a5c2c: the callee's file goes back to the free list on the way out.
+# The request block free: the callee's file goes back to the free list on the way out.
 checkre "SVC 11 releases the callee's file" \
   'SVC 11: ATR file [0-9A-F]+ released by request block [0-9A-F]+' "$ipl"
 
-# The point of the whole exercise. c18a415c..c18a4198: pb+18 == pb+20 and
-# rb+44 bit 0x40 clear, so nupexit returns WITHOUT calling nucratr - which is
+# The point of the whole exercise. pb+18 == pb+20 and rb+44 bit 0x40 clear,
+# so program exit returns WITHOUT calling the ATR rebuild - which is
 # only sound because the caller's own file was never touched.
 checkre "program exit skips the ATR rebuild" \
   'SVC 11: program exit skips the ATR-file rebuild - program block [0-9A-F]+ is ready and rb\+44 bit 40 is clear' "$ipl"
@@ -204,7 +204,7 @@ fi
 # ---------------------------------------------------------------------------
 # `AtrFile[0x128]` is not decoration. Point the live request block's rb+56..58 at
 # a file it does not own and the check has to fail closed: on the machine
-# `nucratr` would fill through a null pointer, so the only honest answer is to
+# the ATR rebuild would fill through a null pointer, so the only honest answer is to
 # build nothing and leave every register protected.
 "${PYTHON:-python3}" test/build-storage-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
 printf '\377\377\377' > "$TMP/badhandle.bin"
@@ -231,8 +231,8 @@ EOF
 bad=$("$SIM36" -c "$TMP/bad.sim" 2>&1)
 [ -n "$VERBOSE" ] && echo "$bad"
 
-check "nucratr refuses a foreign file    " \
-  'nucratr: request block 0E00 does not own ATR file FFFFFF' "$bad"
+check "ATR rebuild refuses a foreign file" \
+  'ATR rebuild: request block 0E00 does not own ATR file FFFFFF' "$bad"
 check "...and builds no registers        " \
   'so no registers are built' "$bad"
 check "the live file is left protected   " \
