@@ -404,10 +404,12 @@ private:
     bool deliverInbound(Line& l);
     void terminate(Line& l, bool detach);
     void takeEvent(Line& l, const CommLinkEvent& e, bool& posted);
-    // A contacted station is inoperative: 21 on a primary's read, 81 on a
-    // secondary's; with `lineDown` the line failed under it (a lost
-    // carrier), which is 81 on either role.
-    void stationLost(Line& l, const std::string& why, bool lineDown = false);
+    // A contacted station is inoperative: on a primary 21, on its pending
+    // writes (counting `writeInFlight`, a write the caller completes
+    // itself) or else on a read; on a secondary 81 on the writes and a
+    // read.  With `lineDown` the line failed under it (a lost carrier),
+    // which is 81 on either role.
+    void stationLost(Line& l, const std::string& why, bool lineDown = false, bool writeInFlight = false);
     // The far station went silent under a contacted station: start the
     // retry or inactivity timer that reports it inoperative.
     void carrierLost(Line& l, const std::string& why);

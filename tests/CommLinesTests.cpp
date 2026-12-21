@@ -1220,16 +1220,89 @@ TEST_CASE("svc44 over a link: after an unanswered station the primary waits for 
     Rig r;
     FakeCommLink& link = r.attachFake();
     contactPrimary(r, link);
-    // A write with no circuit: the station is inoperative (21 read), and
-    // the station then waits for the guest's disconnect.
+    // A write with no circuit: the station is inoperative, the write is
+    // the request waiting on it and ends with the timeout (21), and no
+    // timeout read follows.  The station then waits for the guest's
+    // disconnect.
     link.disconnect();   // the circuit is gone under the line, unannounced
-    r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
+    const std::size_t posted = r.posts.size();
+    CHECK(r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Completed);
+    CHECK(r.status(0x4600) == 0x21);
     r.service();
-    CHECK(r.m.readByte(r.posts.back().second + 39) == 0x21);
+    CHECK(r.posts.size() == posted);
+    CHECK(r.lines.describe().find("waiting for disconnect") != std::string::npos);
     r.issue(r.request(0x4700, CommLines::kOpDisconnect, 3));
     CHECK(r.status(0x4700) == 0x10);
     r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
     CHECK(r.status(0x4200) == 0x10);
+}
+
+TEST_CASE("svc44 over a link: a primary's station inop ends the pending writes with 21 and posts no read")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    contactPrimary(r, link);
+    // One write the link holds (its send queue is full), then the circuit
+    // goes unannounced and the next write finds it gone.
+    link.setSendLimit(1);
+    r.issue(r.request(0x4500, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
+    CHECK(r.status(0x4500) == 0x10);
+    CHECK(r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+    link.disconnect();
+    const std::size_t posted = r.posts.size();
+    CHECK(r.issue(r.request(0x4700, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Completed);
+    // Both writes end with the timeout; the held one through its ACE.
+    CHECK(r.status(0x4700) == 0x21);
+    CHECK(r.status(0x4600) == 0x21);
+    CHECK(r.completions.back() == 0x4600);
+    CHECK_FALSE(r.lines.isRetained(0x4600));
+    r.service();
+    CHECK(r.posts.size() == posted);   // the read is held back
+    CHECK(r.capture.text().find("no read is posted") != std::string::npos);
+    CHECK(r.lines.describe().find("waiting for disconnect") != std::string::npos);
+}
+
+TEST_CASE("svc44: a primary's station inop posts the timeout read only when no write is pending")
+{
+    std::string failure;
+    // A contacted primary with a write held for room, captured, and
+    // restored: the call is not resumed, so the station is inoperative.
+    // The held write ends with 21, and no read is posted.
+    {
+        Rig r;
+        FakeCommLink& link = r.attachFake();
+        contactPrimary(r, link);
+        link.setSendLimit(1);
+        r.issue(r.request(0x4500, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
+        REQUIRE(r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
+        const std::vector<int> state = r.lines.capture();
+
+        Rig back;
+        back.attachFake();
+        REQUIRE(back.lines.restore(state, failure));
+        CHECK(back.status(0x4600) == 0x21);
+        CHECK(back.completions == std::vector<int>{0x4600});
+        back.service();
+        CHECK(back.posts.empty());
+        CHECK(back.lines.describe().find("waiting for disconnect") != std::string::npos);
+    }
+    // The same with no write pending: the timeout is posted on a read.
+    {
+        Rig r;
+        FakeCommLink& link = r.attachFake();
+        contactPrimary(r, link);
+        const std::vector<int> state = r.lines.capture();
+
+        Rig back;
+        back.attachFake();
+        REQUIRE(back.lines.restore(state, failure));
+        CHECK(back.completions.empty());
+        back.service();
+        REQUIRE(back.posts.size() == 1);
+        CHECK(back.m.readByte(back.posts.back().second + 39) == 0x21);
+        CHECK(back.m.readByte(back.posts.back().second + 18) == 0x00);
+        CHECK(back.lines.describe().find("waiting for disconnect") != std::string::npos);
+    }
 }
 
 TEST_CASE("svc44 over a link: after a partner's DISC the secondary is inactive until the next enable")

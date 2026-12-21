@@ -691,6 +691,13 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                 // the station's retries end it (silentUntil).
                 return complete(iob, kGood, 0,
                                 fmt::format("PIU of {} byte(s) taken; the line is silent, it is never acknowledged", piu.size()));
+            if (l->primary) {
+                // The write is the request the primary's station machine
+                // is waiting on when the station goes inoperative: it ends
+                // with the timeout (21), and no timeout read follows.
+                stationLost(*l, "the circuit is gone", false, true);
+                return complete(iob, kTimeout, 0, "no circuit to the partner: the station is inoperative");
+            }
             stationLost(*l, "the circuit is gone");
             return complete(iob, kLineNotAvailable, 0, "no circuit to the partner");
         }
@@ -1051,16 +1058,18 @@ void CommLines::carrierLost(Line& l, const std::string& why)
                 l.number, l.stationAddress, why, wait / 1000000);
 }
 
-void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
+void CommLines::stationLost(Line& l, const std::string& why, bool lineDown, bool writeInFlight)
 {
     l.silentUntil = -1;
     if (l.station != Station::Contacted) return;
     // A contacted station whose partner is gone is an inop station:
     // on a secondary the line code reports it as a permanent error read
-    // (81, +18 = FF), and the pending writes get 81; on a primary the
-    // pending writes end with 21 (timeout), and only with no write pending
-    // is a timeout read (21) posted.  (The primary arm below always posts
-    // the read and leaves pending writes alone; not yet aligned.)
+    // (81, +18 = FF), and the pending writes get 81.  On a primary the
+    // pending writes end with 21 (timeout), and only when no write is
+    // pending is a timeout read (21) posted: the line task learns of the
+    // inop from whichever request it is waiting on, never from both.
+    // `writeInFlight` is a write the caller is completing itself (21) when
+    // it finds the station gone; it counts as a pending write.
     // The station machines' next states: a primary's station inop in
     // data state waits for the guest's disconnect, a line inop frees it;
     // a secondary's station is inactive either way, until the next
@@ -1086,7 +1095,18 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
             if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "line inoperative");
         queueInbound(l, kNoBuffer, kPermanentError, {}, 0xFF);
     } else if (l.primary) {
-        queueInbound(l, kNoBuffer, kTimeout, {});
+        bool writes = writeInFlight;
+        std::vector<Pending> pending = l.pending;
+        for (const Pending& p : pending)
+            if (p.op == kOpWrite) {
+                completeLater(l, p.iob, kTimeout, "station inoperative");
+                writes = true;
+            }
+        if (writes)
+            trace_.comm("line {}: station {:02X}: the timeout went to the pending write(s); no read is posted",
+                        l.number, l.stationAddress);
+        else
+            queueInbound(l, kNoBuffer, kTimeout, {});
     } else {
         std::vector<Pending> pending = l.pending;
         for (const Pending& p : pending)
