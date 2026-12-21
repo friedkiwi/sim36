@@ -30,8 +30,9 @@ struct AssistResult {
     {
         return {AssistStatus::NotImplemented, std::move(detail), -1};
     }
-    // Preserve a guest-requested abnormal termination (for example NuBasic's
-    // fatal invalid-state nuerr2(61)) separately from a host/emulator failure.
+    // Preserve a guest-requested abnormal termination (for example the BASIC
+    // runtime's fatal invalid-state machine check 61) separately from a
+    // host/emulator failure.
     // Recoverable BASIC arithmetic and range conditions instead return through
     // guest continuation vectors and must not use this result.
     static AssistResult guestError(uint8_t code, std::string detail)

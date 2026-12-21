@@ -73,9 +73,9 @@ int ActionControlElementQueue::allocate()
     // does not return null, but this pool is smaller than the native one and
     // can refuse; report it rather than hand back an address the pool does
     // not own.
-    int a = heap_.allocate(ActionControlElement::kSize, "nubldace ACE");
+    int a = heap_.allocate(ActionControlElement::kSize, "ACE");
     if (a == 0) {
-        trace_.ace("nubldace: the system queue space cannot assign 32 bytes for an ACE");
+        trace_.ace("ACE build: the system queue space cannot assign 32 bytes for an ACE");
         return 0;
     }
     for (int i = 0; i < ActionControlElement::kSize; i++) m_.writeByte(a + i, 0);
@@ -94,7 +94,7 @@ int ActionControlElementQueue::allocate()
             return 0;
         }
         trace_.ace("ACE {:04X} was freed out of the system queue space by the guest "
-                   "(allocation #{}); nubldace re-assigns it as #{}",
+                   "(allocation #{}); ACE build re-assigns it as #{}",
                    a, previous, allocation);
     }
     allocated_[a] = allocation;
@@ -136,7 +136,7 @@ void ActionControlElementQueue::release(int ace)
                    ace, allocation);
         return;
     }
-    heap_.free(ace, ActionControlElement::kSize, "nubldace ACE");
+    heap_.free(ace, ActionControlElement::kSize, "ACE");
 }
 
 int ActionControlElementQueue::buildAndQueue(int rb, int tb, uint8_t qByte, uint8_t headerNumber)
@@ -147,7 +147,7 @@ int ActionControlElementQueue::buildAndQueue(int rb, int tb, uint8_t qByte, uint
     ActionControlElement::build(m_, ace, rb, tb, qByte);
     int ecmField = RequestBlock::readXr1Field(m_, rb);
     if (!rememberEcm(ace, ecmField)) {
-        trace_.ace("nubldace: cannot resolve ECM {:06X} for ACE {:04X}", ecmField, ace);
+        trace_.ace("ACE build: cannot resolve ECM {:06X} for ACE {:04X}", ecmField, ace);
         release(ace);
         return 0;
     }
@@ -158,7 +158,8 @@ int ActionControlElementQueue::buildAndQueue(int rb, int tb, uint8_t qByte, uint
     ActionControlElement::applyTaskAssociation(m_, ace, qByte);
 
     // Q bit 5: the event type the waiter will match arrives in WR6 and is
-    // stored at +22 (nuidpost; nubldacn itself zeroes the halfword).  The
+    // stored at +22 (the post-by-ID reads it; the ACE build itself zeroes the
+    // halfword).  The
     // spool writer builds its general-post element this way with type 0010.
     if ((qByte & 0x04) != 0) {
         uint16_t type = RequestBlock::readWr(m_, rb, 6);

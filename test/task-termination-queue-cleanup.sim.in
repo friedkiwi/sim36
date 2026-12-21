@@ -6,11 +6,12 @@ trace csp
 # Four independent queue elements name the current IPL task (000F00). Their
 # addresses are outside the supervisor arena so this vector tests only the
 # guest queue contract, not allocator bookkeeping.
-# Q54: key ends +7, chain ends +11, +3 zero selects nutetqdq's explicit free.
+# Q54: key ends +7, chain ends +11, +3 zero selects the timer-queue purge's
+# explicit free.
 poke 0BD9 09 00 00
 poke 090000 00 00 00 00 00 00 0F 00 00 00 00 00
 # Q32/Q30/Q29: key ends +21, chain ends +4, +28 bit 80 set selects dequeue
-# (nuteiopg c18a50f4..50fc skips an element whose bit is clear).
+# (the I/O-queue purge skips an element whose bit is clear).
 poke 0B81 09 01 00
 poke 090100 00 00 00 00 00
 poke 090113 00 0F 00

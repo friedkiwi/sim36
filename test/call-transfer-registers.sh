@@ -1,8 +1,8 @@
 #!/bin/sh
 # A synchronous SVC 10 that keeps its caller (Q bit 7 on) hands the callee
-# the caller's ARR and PSR.  nuprbbld builds the callee's request block as a
-# COPY of the caller's (BLA 0xff040f80 at c18a626c) and neither it nor
-# nup2000 rewrites rb+23 or rb+30.  R3 SSP's #IANZ returns through the ARR
+# the caller's ARR and PSR.  The request-block build makes the callee's
+# request block a COPY of the caller's (a memcpy) and neither it nor
+# transfer activation rewrites rb+23 or rb+30.  R3 SSP's #IANZ returns through the ARR
 # it was entered with; a zero ARR sends it to 0000.
 set -e
 cd "$(dirname "$0")/.."

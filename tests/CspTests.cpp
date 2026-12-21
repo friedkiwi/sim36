@@ -1714,9 +1714,10 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
     for (uint8_t id : {uint8_t{0x09}, uint8_t{0x19}}) {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, id}});
         CHECK_FALSE(assignZero(m));
-        CHECK(m.csp.lastRefusal().find(fmt::format("SVC 06: nuersvc code 52 (c18d8890) in system task 00{:02X}", id)) !=
+        CHECK(m.csp.lastRefusal().find(fmt::format("SVC 06: the SVC error exit code 52 in system task 00{:02X}", id)) !=
               std::string::npos);
-        CHECK(m.csp.lastRefusal().find("nuerabt with MIC 0052: system termination, the machine stops") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("invalid-request abend with MIC 0052: system termination, the machine stops") !=
+              std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
     }
@@ -1735,7 +1736,7 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
         CHECK_FALSE(assignZero(m));
-        CHECK(m.csp.lastRefusal().find("nuerabt") == std::string::npos);
+        CHECK(m.csp.lastRefusal().find("invalid-request abend") == std::string::npos);
         CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0052);
         CHECK(m.state.readHalf(GuestLowStorage::kLowStorage) == 0x0052);
@@ -1749,7 +1750,7 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
         SvcRequest assign;
         assign.r = 0x06;
         m.csp.svc(assign);
-        CHECK(m.csp.lastRefusal().find("nuersvc") == std::string::npos);
+        CHECK(m.csp.lastRefusal().find("SVC error exit") == std::string::npos);
     }
 }
 
@@ -1773,7 +1774,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
         CHECK_FALSE(dump(m, 0x00EF));
         CHECK(m.csp.lastRefusal().find("MIC 00EF") != std::string::npos);
-        CHECK(m.csp.lastRefusal().find("abTermSys: system termination with MIC 0239, the machine stops") !=
+        CHECK(m.csp.lastRefusal().find("invalid-request abend: system termination with MIC 0239, the machine stops") !=
               std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
     }
@@ -1783,7 +1784,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x09}});
         CHECK_FALSE(dump(m, 0x01F4));
         CHECK(m.csp.lastRefusal().find("in system task 0009") != std::string::npos);
-        CHECK(m.csp.lastRefusal().find("nuerabt with MIC 0500") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("invalid-request abend with MIC 0500") != std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
     }
 
@@ -1791,7 +1792,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
         CHECK_FALSE(dump(m, 0x01F4));   // no transfer control table to continue through here
-        CHECK(m.csp.lastRefusal().find("nuerabt") == std::string::npos);
+        CHECK(m.csp.lastRefusal().find("invalid-request abend") == std::string::npos);
         CHECK((m.state.readByte(tb + TaskBlock::kOffStatus) & TaskBlock::kStatusAbnormalTermination) != 0);
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0500);
     }

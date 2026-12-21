@@ -86,8 +86,8 @@ void As36ControlStorageProcessor::saveRegisters(int rb)
     m_.writeHalf(rb + RequestBlock::kOffIar, m_.msp.iar);
     m_.writeHalf(rb + RequestBlock::kOffArr, m_.msp.arr);
     for (int n = 4; n <= 7; n++) RequestBlock::writeWr(m_, rb, n, m_.msp.wr[n]);
-    // rb+19 bit 0 is the task's privilege byte, the one nusvc tests against
-    // its per-R-byte table and nudyprv (SVC 0A) clears.  It is the saved
+    // rb+19 bit 0 is the task's privilege byte, the one the SVC handler tests
+    // against its per-R-byte table and the privilege reset (SVC 0A) clears.  It is the saved
     // image of PMR bit 7: an SSP program drops privilege with LPMR, asks
     // for it back with SVC 0A and then issues a privileged LPMR, so the bit
     // has to travel through the request block in both directions.
@@ -166,7 +166,7 @@ bool As36ControlStorageProcessor::switchContext(int tb, int rb, const std::strin
     if (liveOwner_.state == LiveOwnerState::Running) {
         if (!enterSupervisorContext(why)) return false;
         trace_.csp("{}: preemptive switch {:04X} -> {:04X} - spilled the outgoing task's registers to request block "
-                   "{:04X} (nusvc's entry spill, c18e36b8) before repointing the ATR file",
+                   "{:04X} (the SVC handler's entry spill) before repointing the ATR file",
                    why, currentTaskBlock_, tb, currentRequestBlock_);
     }
     // A selection made after the no-task exit inside this same context
@@ -250,8 +250,8 @@ bool As36ControlStorageProcessor::dispatchAtHostBoundary(const std::string& call
 }
 
 // The host event pump restarts a stopped MSP after it has delivered work.
-// At nudspchA's no-task exit that is meaningful only once a task has been
-// dispatched.  A post can be accepted without one (a target that is not in
+// At the dispatcher's no-task exit that is meaningful only once a task has
+// been dispatched.  A post can be accepted without one (a target that is not in
 // an event wait keeps the element on its queue for its next SVC 02), and
 // resuming then would run registers that belong to nobody.  Dispatch a task
 // the work readied and load its registers, or report that the machine stays
@@ -284,7 +284,7 @@ bool As36ControlStorageProcessor::prepareResumeFromIdle(const std::string& call)
     // The dispatch re-issued a waiting call that parked again, or found
     // nothing to run.
     leaveSupervisorContext(call);
-    trace_.csp("{}: host work dispatched no task; the MSP stays at nudspchA's no-task exit rather than resuming registers "
+    trace_.csp("{}: host work dispatched no task; the MSP stays at the dispatcher's no-task exit rather than resuming registers "
                "that belong to no task",
                call);
     return false;

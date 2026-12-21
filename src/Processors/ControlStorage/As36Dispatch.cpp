@@ -87,7 +87,7 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
     uint8_t stat2 = static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffStat2) | waitCode);
     m_.writeByte(tb + TaskBlock::kOffStat2, stat2);
 
-    trace_.csp("{}: nuwartn - task block {:04X} waits on TB_STAT2 (tb+5) = {:02X}, tb+4 = {:02X}", call, tb, stat2,
+    trace_.csp("{}: the task wait - task block {:04X} waits on TB_STAT2 (tb+5) = {:02X}, tb+4 = {:02X}", call, tb, stat2,
                m_.readByte(tb + TaskBlock::kOffState));
 
     uint8_t deferred = m_.readByte(tb + TaskBlock::kOffDeferredWait);
@@ -96,18 +96,17 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
         // gauntlet admits.  0xFF means terminate.
         m_.writeByte(tb + TaskBlock::kOffDeferredWait, 0);
         if (deferred == 0xFF) {
-            trace_.csp("{}: task block {:04X} carries tb+6 = FF, which nuwartn turns into NuEmul::nupterm(tb, rb) at "
-                       "c18b4dc0 - task termination is not modelled",
+            trace_.csp("{}: task block {:04X} carries tb+6 = FF, which the task wait turns into task termination "
+                       "of (tb, rb) - task termination is not modelled",
                        call, tb);
         } else {
             m_.writeByte(tb + TaskBlock::kOffStat2, static_cast<uint8_t>(stat2 | deferred));
-            trace_.csp("{}: task block {:04X} had deferred conditions {:02X} at tb+6; nuwartn folds them into TB_STAT2 "
-                       "(c18b4de0-c18b4de8)",
+            trace_.csp("{}: task block {:04X} had deferred conditions {:02X} at tb+6; the task wait folds them into TB_STAT2",
                        call, tb, deferred);
         }
     } else if (deferred != 0) {
-        trace_.csp("{}: task block {:04X} has tb+6 = {:02X}, but nuwasusp refuses the CURRENT task at c18b5100, so "
-                   "nuwartn takes the ordinary path",
+        trace_.csp("{}: task block {:04X} has tb+6 = {:02X}, but the suspend check refuses the CURRENT task, so "
+                   "the task wait takes the ordinary path",
                    call, tb, deferred);
     }
 
@@ -118,7 +117,9 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
     // stores 0 in the R-byte slot itself, and SVC 00 IS R-byte 00.
     if (rByte != 0x00) {
         if ((q & kQLongWait) == 0) {
-            trace_.csp("{}: Q bit 1 is off, so nuwartn skips both nuprqvlw and nucsbprt (c18b4e9c -> c18b4ed0)", call);
+            trace_.csp("{}: Q bit 1 is off, so the task wait skips both the priority lowering and the control-block "
+                       "priority update",
+                       call);
             return;
         }
         m_.writeByte(tb + TaskBlock::kOffState, static_cast<uint8_t>(m_.readByte(tb + TaskBlock::kOffState) | kTbStateLongWait));
@@ -128,7 +129,7 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
 
     // The routine then calls a control-storage block routine unconditionally
     // on this arm; nothing in this corpus says what it does.
-    trace_.csp("{}: nuwartn would now call NuEmul::nucsbprt(tb, 0) at c18b4ec8, which is not decoded", call);
+    trace_.csp("{}: the task wait would now call the control-block priority update (tb, 0), which is not decoded", call);
 }
 
 // =============================================================================
@@ -158,7 +159,7 @@ void As36ControlStorageProcessor::readyTask(int tb, const std::string& call)
         stopForCorruptQueue(fmt::format("{}: readying task block {:04X} on the ready list (queue 40)", call, tb));
     redispatch_ = true;
 
-    trace_.csp("{}: nupotb readies task block {:04X} - tb+4 {:02X} -> {:02X}, rb+47 = FF, queued on the ready list "
+    trace_.csp("{}: the task post readies task block {:04X} - tb+4 {:02X} -> {:02X}, rb+47 = FF, queued on the ready list "
                "(queue 40) by priority {:02X}",
                call, tb, state, m_.readByte(tb + TaskBlock::kOffState), m_.readByte(tb + TaskBlock::kOffPriority));
 }
@@ -180,7 +181,7 @@ int As36ControlStorageProcessor::selectNextTask(const std::string& call)
         int held = m_.readAddr24(GuestLowStorage::queueHeader(kDispatchedTaskQueue));
         if (held == 0 || (m_.readByte(held + TaskBlock::kOffState) & kTbStateWaiting) != 0) {
             trace_.csp("{}: task dispatching is disabled (PMR bit 0) and queue header 37 names {:04X}, which is {}; "
-                       "nudspchA has nothing to run (c180dc5c-c180dc64)",
+                       "the dispatcher has nothing to run",
                        call, held, held == 0 ? "empty" : "in a wait");
             return 0;
         }
@@ -189,7 +190,7 @@ int As36ControlStorageProcessor::selectNextTask(const std::string& call)
 
     int head = m_.readAddr24(GuestLowStorage::queueHeader(kTaskReadyQueue));
     if (head == 0) {
-        trace_.csp("{}: the ready list (system queue 40) is empty - nudspchA takes its no-task exit at c180e04c", call);
+        trace_.csp("{}: the ready list (system queue 40) is empty - the dispatcher takes its no-task exit", call);
         return 0;
     }
     return phaseOrderJobTaskSelection(head, call);
@@ -312,8 +313,8 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
     // in; otherwise from the one its task block names.
     int rb = next == currentTaskBlock_ ? currentRequestBlock_ : m_.readAddr24(next + TaskBlock::kOffRequestBlock);
     if (rb == 0) {
-        trace_.csp("{}: task block {:04X} has no request block at tb+65..67, so nudspchA has no register save area to "
-                   "dispatch through (c180dde0)",
+        trace_.csp("{}: task block {:04X} has no request block at tb+65..67, so the dispatcher has no register save area to "
+                   "dispatch through",
                    call, next);
         return false;
     }
@@ -350,8 +351,8 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
 
     if ((state & kTbStateInSvc) != 0 && (state & kTbStateSvcComplete) == 0) {
         if ((state & kTbStateEcs) != 0) {
-            trace_.csp("{}: task block {:04X} has tb+4 bit 02, which sends nudspchA to NuEmul::nuecs (c180de70) rather "
-                       "than to nudspchtb; nuecs is not decoded",
+            trace_.csp("{}: task block {:04X} has tb+4 bit 02, which sends the dispatcher to the extended-control-store "
+                       "path rather than to the task-block dispatch; that path is not decoded",
                        call, next);
             return false;
         }
@@ -368,8 +369,8 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
 bool As36ControlStorageProcessor::resumeSupervisorCall(int tb, int rb, const std::string& call)
 {
     if (dispatchDepth_ >= kDispatchDepthLimit) {
-        trace_.csp("{}: {} nested supervisor call re-issues; refusing to recurse further (emulator policy - IBM's "
-                   "nudspchA is a loop)",
+        trace_.csp("{}: {} nested supervisor call re-issues; refusing to recurse further (emulator policy - the "
+                   "A/36 host's dispatcher is a loop)",
                    call, dispatchDepth_);
         return false;
     }
@@ -391,10 +392,11 @@ bool As36ControlStorageProcessor::resumeSupervisorCall(int tb, int rb, const std
     again.taskBlock = tb;
     again.requestBlock = rb;
 
-    trace_.csp("{}: nudspchtb - task block {:04X} resumes by RE-ISSUING SVC {:02X}; rb+24 {:04X} -> {:04X} ({} bytes)",
+    trace_.csp("{}: task-block dispatch - task block {:04X} resumes by RE-ISSUING SVC {:02X}; rb+24 {:04X} -> {:04X} "
+               "({} bytes)",
                call, tb, r, iar, (iar - length) & 0xFFFF, length);
 
-    // nusvc's own entry adds the same table length back (c18e36cc..c18e36d8),
+    // The SVC handler's own entry adds the same table length back,
     // so the re-driven call sees, and leaves behind, the address past the
     // instruction exactly as the original call did.  Without this the task
     // resumed at the SVC and issued it a second time: a Test and Set whose
@@ -418,7 +420,7 @@ void As36ControlStorageProcessor::readyPendingAsyncChildren(const std::string& c
     for (int child : children) {
         if (!TaskBlock::isTaskBlock(m_, child)) continue;
         if ((m_.readByte(child + TaskBlock::kOffStat2) & kWaitProgramNotReady) == 0) continue;
-        postTaskBlock(child, kWaitProgramNotReady, "nucready c1897760 (deferred async transfer completion)");
+        postTaskBlock(child, kWaitProgramNotReady, "deferred async transfer completion");
     }
     (void)call;
 }
@@ -439,8 +441,8 @@ bool As36ControlStorageProcessor::waitAndDispatch(int tb, const std::string& cal
     if (dispatch(call)) return true;
 
     traceActionControllerAtNoTaskExit(call);
-    parkAtNoTaskExit(fmt::format("{}: task block {:04X} waits on TB_STAT2 {:02X} and no task is ready - nudspchA's "
-                                 "no-task exit (c180e04c){}",
+    parkAtNoTaskExit(fmt::format("{}: task block {:04X} waits on TB_STAT2 {:02X} and no task is ready - the dispatcher's "
+                                 "no-task exit{}",
                                  call, tb, m_.readByte(tb + TaskBlock::kOffStat2), undischargedActionsSuffix()));
     return true;
 }
@@ -498,7 +500,7 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
 
     redispatch_ = true;
 
-    trace_.csp("LEVEL 5: task block {:04X} abnormally terminated (tb+32 {:02X} -> {:02X}, nuab c18cc874) and removed from "
+    trace_.csp("LEVEL 5: task block {:04X} abnormally terminated (tb+32 {:02X} -> {:02X}, abnormal end) and removed from "
                "the ready list; the specific MIC, the task dump and the 0AFB end-of-job re-entry (SA21-9436 3-109) are "
                "NOT modelled",
                tb, status, m_.readByte(tb + TaskBlock::kOffStatus));
@@ -508,8 +510,8 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
     if (!dispatch("LEVEL 5")) {
         // The reference's CrustyInteractiveSession arm is off by default and
         // is not ported.
-        trace_.csp("LEVEL 5: task block {:04X} was the last runnable task - nudspchA has nothing to dispatch after it "
-                   "(c180e04c); the machine stops{}",
+        trace_.csp("LEVEL 5: task block {:04X} was the last runnable task - the dispatcher has nothing to dispatch after it; "
+                   "the machine stops{}",
                    tb, undischargedActionsSuffix());
         traceActionControllerAtNoTaskExit("LEVEL 5");
         abandonSupervisorContext("LEVEL 5");
@@ -523,7 +525,7 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
 // at its next task boundary: one store sets the redispatch request.
 void As36ControlStorageProcessor::signalNewWork(const std::string& call)
 {
-    if (!redispatch_) trace_.csp("{}: newWork sets NuEmul+1646 (redispatch/break)", call);
+    if (!redispatch_) trace_.csp("{}: newWork sets the redispatch flag", call);
     redispatch_ = true;
 }
 
@@ -573,7 +575,7 @@ bool As36ControlStorageProcessor::generalWait(SvcRequest& req)
 
     // The wait additionally enables dispatching, when the waiting task is
     // the dispatched one, which a general wait's always is.
-    enableDispatching("SVC 00", "nuwatcb c18b4bd0");
+    enableDispatching("SVC 00", "the control-block wait");
 
     taskWaitReturn(tb, kWaitGeneral, req.r, req.q, "SVC 00");
     return waitAndDispatch(tb, "SVC 00");
@@ -593,11 +595,11 @@ bool As36ControlStorageProcessor::supervisorGeneralWait(int tb, int mask, const 
     m_.writeByte(field, static_cast<uint8_t>(m_.readByte(field) | ((mask >> 8) & 0xFF)));
     m_.writeByte(field + 1, static_cast<uint8_t>(m_.readByte(field + 1) | (mask & 0xFF)));
 
-    trace_.csp("{}: nugwaitc - tb+4 |= 0C and TB_WMASK at tb+8..9 is now {:04X} (c18b4628, c18b4688); the wait code is "
-               "nugw0020's 20, so SVC 01 general post is what ends it",
+    trace_.csp("{}: the general wait - tb+4 |= 0C and TB_WMASK at tb+8..9 is now {:04X}; the wait code is "
+               "the general wait's 20, so SVC 01 general post is what ends it",
                call, m_.readHalf(field));
 
-    enableDispatching(call, "nuwatcb c18b4bd0, via nugwaitc");
+    enableDispatching(call, "the control-block wait, via the general wait");
 
     taskWaitReturn(tb, kWaitGeneral, 0x00, 0x00, call);
     return waitAndDispatch(tb, call);
@@ -612,7 +614,7 @@ bool As36ControlStorageProcessor::supervisorGeneralWait(int tb, int mask, const 
 // clears every bit, and dispatching is enabled unconditionally.
 bool As36ControlStorageProcessor::taskWait(SvcRequest& req)
 {
-    enableDispatching("SVC 1E", "nuwatbms c18b4d0c, unconditional");
+    enableDispatching("SVC 1E", "the task wait, unconditional");
     taskWaitReturn(req.taskBlock, req.inline1, req.r, req.q, "SVC 1E");
     return waitAndDispatch(req.taskBlock, "SVC 1E");
 }
@@ -646,19 +648,19 @@ bool As36ControlStorageProcessor::asynchronousTaskWait(SvcRequest& req)
 
     if (m_.msp.taskDispatchingEnabled())
         trace_.csp("SVC 17: SA21-9436 3-95 requires task switching to be DISABLED when this call is issued, and PMR bit 0 "
-                   "says it is not; nutkwt does not check, so neither does this - the note is the diagnosis");
+                   "says it is not; the task-wait request does not check, so neither does this - the note is the diagnosis");
 
     if (!canSuspendAsynchronously(target, "SVC 17")) {
         setCondition(req, kPsrHigh);
         uint16_t callerId = m_.readHalf(req.taskBlock + TaskBlock::kOffTaskId);
         if ((callerId & 0xFF) == 0x09) {
             m_.writeByte(target + TaskBlock::kOffDeferredWait, req.inline1);
-            trace_.csp("SVC 17: task block {:04X} cannot be suspended now; the caller's task ID is {:04X}, so nutkwt "
-                       "defers the wait into tb+6 = {:02X} (c18b4c90-c18b4ca0)",
+            trace_.csp("SVC 17: task block {:04X} cannot be suspended now; the caller's task ID is {:04X}, so the "
+                       "task-wait request defers the wait into tb+6 = {:02X}",
                        target, callerId, req.inline1);
         } else {
             trace_.csp("SVC 17: task block {:04X} cannot be suspended and the caller's task ID {:04X} does not end in "
-                       "09, so nutkwt drops the request and returns PSR High",
+                       "09, so the task-wait request drops the request and returns PSR High",
                        target, callerId);
         }
         return true;
@@ -679,31 +681,31 @@ bool As36ControlStorageProcessor::asynchronousTaskWait(SvcRequest& req)
 bool As36ControlStorageProcessor::canSuspendAsynchronously(int tb, const std::string& call)
 {
     if (tb == currentTaskBlock_) {
-        trace_.csp("{}: nuwasusp refuses the currently dispatched task block {:04X} (c18b5100)", call, tb);
+        trace_.csp("{}: the suspend check refuses the currently dispatched task block {:04X}", call, tb);
         return false;
     }
-    if (refuseField(call, tb, 10, m_.readByte(tb + 10) != 0, "tb+10 is non-zero", "c18b5108")) return false;
+    if (refuseField(call, tb, 10, m_.readByte(tb + 10) != 0, "tb+10 is non-zero")) return false;
     if (refuseField(call, tb, 11, (m_.readByte(tb + TaskBlock::kOffLockByte1) & 0xFE) != 0,
-                    "tb+11 holds a lock other than bit 7", "c18b5114"))
+                    "tb+11 holds a lock other than bit 7"))
         return false;
-    if (refuseField(call, tb, 14, m_.readByte(tb + 14) != 0, "the high byte of tb+14..15 is non-zero", "c18b5120"))
+    if (refuseField(call, tb, 14, m_.readByte(tb + 14) != 0, "the high byte of tb+14..15 is non-zero"))
         return false;
     if (refuseField(call, tb, 57, m_.readAddr24(tb + TaskBlock::kOffTransferInterlock) != 0,
-                    "a transfer is in flight (tb+57..59)", "c18b512c"))
+                    "a transfer is in flight (tb+57..59)"))
         return false;
-    if (refuseField(call, tb, 5, (m_.readByte(tb + TaskBlock::kOffStat2) & 0x08) != 0, "TB_STAT2 bit 08 is on", "c18b513c"))
+    if (refuseField(call, tb, 5, (m_.readByte(tb + TaskBlock::kOffStat2) & 0x08) != 0, "TB_STAT2 bit 08 is on"))
         return false;
-    if (refuseField(call, tb, 85, (m_.readByte(tb + 85) & 0x01) != 0, "tb+85 bit 7 is on", "c18b5148")) return false;
-    if (refuseField(call, tb, 48, (m_.readByte(tb + 48) & 0x80) != 0, "tb+48 bit 0 is on", "c18b5154")) return false;
+    if (refuseField(call, tb, 85, (m_.readByte(tb + 85) & 0x01) != 0, "tb+85 bit 7 is on")) return false;
+    if (refuseField(call, tb, 48, (m_.readByte(tb + 48) & 0x80) != 0, "tb+48 bit 0 is on")) return false;
     return true;
 }
 
 bool As36ControlStorageProcessor::refuseField(const std::string& call, int tb, int field, bool refused,
-                                              const std::string& why, const std::string& site)
+                                              const std::string& why)
 {
     (void)field;
     if (!refused) return false;
-    trace_.csp("{}: nuwasusp refuses task block {:04X} - {} ({})", call, tb, why, site);
+    trace_.csp("{}: the suspend check refuses task block {:04X} - {}", call, tb, why);
     return true;
 }
 
@@ -729,14 +731,15 @@ bool As36ControlStorageProcessor::postTaskCheckDispatch(int tb, const std::strin
                                                         bool deferDispatch)
 {
     if ((m_.readByte(tb + TaskBlock::kOffStat2) & kWaitEvent) == 0) {
-        trace_.csp("{}: task block {:04X} is not in an event wait (tb+5 bit 0 off) - nupotkck returns; the element stays "
-                   "on tb+47 and the task's next SVC 02 will take it",
+        trace_.csp("{}: task block {:04X} is not in an event wait (tb+5 bit 0 off) - the event-wait post check returns; "
+                   "the element stays on tb+47 and the task's next SVC 02 will take it",
                    call, tb);
         return true;
     }
 
     if (!completedEventForTaskBlock(tb, call, returnXr2OnPost)) {
-        trace_.csp("{}: task block {:04X} is in an event wait and nuevt finds nothing complete on its queue at tb+45..47",
+        trace_.csp("{}: task block {:04X} is in an event wait and the event-wait check finds nothing complete on its "
+                   "queue at tb+45..47",
                    call, tb);
         return true;
     }
@@ -775,7 +778,7 @@ bool As36ControlStorageProcessor::quickLock(SvcRequest& req)
 
     uint16_t qlock = RequestBlock::readWr(m_, req.requestBlock, 6);
     if (qlock == 0) {
-        trace_.csp("SVC 30: WR6 is zero; nuqlock calls NuEmul::nuerr with code 84 (c1894d94)");
+        trace_.csp("SVC 30: WR6 is zero; the quick lock takes a machine check with code 84");
         return false;
     }
 
@@ -825,7 +828,7 @@ bool As36ControlStorageProcessor::scanSystemQueue(SvcRequest& req)
 
     if (req.q == 0) {
         RequestBlock::writeXr2(m_, req.requestBlock, header);
-        trace_.csp("SVC 1B: Q is zero - XR2 = the queue header {:06X} itself (nuquescan c18e00c0; the manual says \"first "
+        trace_.csp("SVC 1B: Q is zero - XR2 = the queue header {:06X} itself (the queue scan; the manual says \"first "
                    "element\")",
                    header);
         return true;
@@ -890,7 +893,7 @@ bool As36ControlStorageProcessor::testAndSet(SvcRequest& req)
 
     if ((value & bit) != 0) {
         if ((req.q & kWaitIfOn) != 0) {
-            trace_.csp("SVC 23: bit {:02X} at {:06X} is already on and Q bit 7 asks to wait; nugwaitc takes a general wait "
+            trace_.csp("SVC 23: bit {:02X} at {:06X} is already on and Q bit 7 asks to wait; it takes a general wait "
                        "on condition 2000",
                        bit, at);
             m_.writeByte(req.taskBlock + TaskBlock::kOffState,
@@ -941,7 +944,7 @@ bool As36ControlStorageProcessor::taskBlockPriorityQueue(SvcRequest& req)
     if (!TaskBlock::isWaiting(m_, tb))
         requeueByPriority(tb, TaskBlock::kChainLastQueue40, static_cast<uint8_t>(kTaskReadyQueue));
     else
-        trace_.csp("SVC 24: task block {:04X} is waiting, so nuprqf10 leaves it off the ready queue", tb);
+        trace_.csp("SVC 24: task block {:04X} is waiting, so the priority requeue leaves it off the ready queue", tb);
     return true;
 }
 
@@ -976,8 +979,9 @@ bool As36ControlStorageProcessor::postActionControlElement(SvcRequest& req)
     int ace = 0;
     if (!m_.resolveGuest24(aceField, false, ace)) ace = 0;
     if (m_.readHalf(ace) != ActionControlElement::kEyecatcher) {
-        trace_.csp("SVC 19: {:06X} (resolved {:06X}) is not an action control element - nuposta aborts through nuerabt "
-                   "with code 93", aceField, ace);
+        trace_.csp("SVC 19: {:06X} (resolved {:06X}) is not an action control element - the post routine aborts "
+                   "through the invalid-request abend with code 93",
+                   aceField, ace);
         return false;
     }
     int ecm = 0;
@@ -1043,8 +1047,8 @@ bool As36ControlStorageProcessor::completeToTask(int ace, uint8_t indicators, co
     constexpr uint8_t kAccountedElement = 0x01;  // ace+28 bit 7
 
     if ((m_.readByte(ace + ActionControlElement::kOffFlags) & kAccountedElement) != 0) {
-        trace_.csp("{}: element {:04X} has ace+28 bit 7 set; nupo0024 then adjusts tb+130 / tb+150 and may call nufree or "
-                   "nupterm, none of which is established",
+        trace_.csp("{}: element {:04X} has ace+28 bit 7 set; the ACE post's +28 arm then adjusts tb+130 / tb+150 and "
+                   "may free storage or terminate the task, none of which is established",
                    call, ace);
         return false;
     }
@@ -1139,11 +1143,11 @@ bool As36ControlStorageProcessor::eventWait(SvcRequest& req, const std::string& 
 
     if (!satisfied) {
         if ((req.q & kWait) != 0) {
-            trace_.csp("{}: nothing is complete and Q bit 7 asks to wait; nuwait calls nuwasvtb with wait code 80 "
-                       "(c18b4a90, c18b4b54)",
+            trace_.csp("{}: nothing is complete and Q bit 7 asks to wait; the event wait calls the wait setup with wait "
+                       "code 80",
                        call);
             if ((req.q & kLongWait) != 0) longWaitPriority(req.taskBlock);
-            enableDispatching(call, "nuwatcb c18b4bd0, via nuwasvtb");
+            enableDispatching(call, "the control-block wait, via the wait setup");
             taskWaitReturn(req.taskBlock, kWaitEvent, req.r, req.q, call);
             return waitAndDispatch(req.taskBlock, call);
         }
@@ -1159,10 +1163,10 @@ bool As36ControlStorageProcessor::eventWait(SvcRequest& req, const std::string& 
     return true;
 }
 
-// The event-type selector (nuevt c18b5e54..c18b5eb8): WR6 zero matches
+// The event-type selector (in the event-wait check): WR6 zero matches
 // any; a high-byte overlap matches; with WR6 bit 0 on the low bytes must be
 // equal; otherwise the type must be even and the two LOW BYTES must share a
-// bit (c18b5e98 computes that AND and c18b5eac branches on it).  The
+// bit (the check computes that AND and branches on it).  The
 // reference transcribed the last arm as "WR6's low byte non-zero" and
 // called the AND dead; the later verified reading
 // is the one SSP's spool
@@ -1189,10 +1193,9 @@ bool As36ControlStorageProcessor::completedEventForTask(SvcRequest& req)
 // attribute captured at submission survives a later unmap.  For an SVC 4C
 // element the live translation remains significant when SSP deliberately
 // reuses the logical IOB address in a newly mapped work area.  A device
-// request's translated IOB is different: nuevt reads mask+5 as a REAL
-// address from ace+13 (c18b5e14..c18b5e3c), and for such a request nusvc
-// has pointed ace+13 at a system copy of the IOB taken at issue (c18e3bb8,
-// c18e3c08, c18e3da8).  The waiter's ATR file plays no part, so only the
+// request's translated IOB is different: the event-wait check reads mask+5 as a REAL
+// address from ace+13, and for such a request the SVC handler
+// has pointed ace+13 at a system copy of the IOB taken at issue.  The waiter's ATR file plays no part, so only the
 // issue-time attribute counts there.  With Q bit 5 the type at ace+22
 // must match WR6 (which receives the matched type).  On a match XR1 =
 // ace+29..31, XR2 = ace+16..18 when the examined task's Q bit 2 asks (and
@@ -1251,13 +1254,13 @@ bool As36ControlStorageProcessor::completedEvent(int tb, int rb, uint8_t q, bool
                            m_.readAddr24(at + ActionControlElement::kOffChainLink));
             m_.writeAddr24(at + ActionControlElement::kOffChainLink, 0);
             aces_.release(at);
-            trace_.csp("{}: nuevt - element {:04X} off task block {:04X}'s complete queue satisfies the wait (its Q-byte "
-                       "{:02X} from rb+21); XR1 = {:06X}",
+            trace_.csp("{}: the event-wait check - element {:04X} off task block {:04X}'s complete queue satisfies the "
+                       "wait (its Q-byte {:02X} from rb+21); XR1 = {:06X}",
                        call, at, tb, q, RequestBlock::readXr1Field(m_, rb));
             return true;
         }
-        trace_.csp("{}: nuevt skips element {:04X} for task {:04X}: {}; wait q={:02X} XR1={:06X} WR6={:04X}, element "
-                   "flags={:02X} key={:06X} type={:04X} ECM={:06X}",
+        trace_.csp("{}: the event-wait check skips element {:04X} for task {:04X}: {}; wait q={:02X} XR1={:06X} "
+                   "WR6={:04X}, element flags={:02X} key={:06X} type={:04X} ECM={:06X}",
                    call, at, tb, mismatch, q, xr1, wr6, flags, elementKey, elementType, ecm);
         prev = at;
         at = m_.readAddr24(at + ActionControlElement::kOffChainLink);
@@ -1273,7 +1276,8 @@ void As36ControlStorageProcessor::longWaitPriority(int tb)
     m_.writeByte(tb + TaskBlock::kOffLongWaitMark, 250);
     uint8_t priority = m_.readByte(tb + TaskBlock::kOffPriority);
     if (priority >= 240) {
-        trace_.csp("long wait: task block {:04X} is at priority {:02X}, which nuprqvlw leaves alone", tb, priority);
+        trace_.csp("long wait: task block {:04X} is at priority {:02X}, which the priority lowering leaves alone", tb,
+                   priority);
         return;
     }
     uint8_t lowered = static_cast<uint8_t>(priority - 4);
@@ -1298,7 +1302,7 @@ bool As36ControlStorageProcessor::taskPost(SvcRequest& req)
 {
     int tb = RequestBlock::readXr1Field(m_, req.requestBlock);
     if (!TaskBlock::isTaskBlock(m_, tb)) {
-        trace_.csp("SVC 1D: XR1 = {:06X} is not a task block; nupotb validates the TB eyecatcher and returns", tb);
+        trace_.csp("SVC 1D: XR1 = {:06X} is not a task block; the task post validates the TB eyecatcher and returns", tb);
         return false;
     }
     return postTaskBlock(tb, req.inline1, "SVC 1D");
@@ -1333,7 +1337,7 @@ bool As36ControlStorageProcessor::postTaskConditionsDirect(int tb, uint8_t condi
 bool As36ControlStorageProcessor::postTaskConditionsFromTransient(int tb, uint8_t conditions, const std::string& call)
 {
     if (!TaskBlock::isTaskBlock(m_, tb)) {
-        trace_.csp("{}: transient nupotcb target {:06X} is not a task block; no post", call, tb);
+        trace_.csp("{}: transient control-block post target {:06X} is not a task block; no post", call, tb);
         return false;
     }
     return postTaskConditionsDirect(tb, conditions, call);
@@ -1348,8 +1352,8 @@ bool As36ControlStorageProcessor::postTaskConditionsFromTransient(int tb, uint8_
 // halfword, clears tb+4 bit 5 when bit 4 is on, and posts condition 0x20.
 // The machine-action arm (inline 1 bit 2) is a no-op with queue 4 empty
 // and refused otherwise.  Queue 30 holds ACEs whose ECM+7 condition mask is
-// tested against the same 16-bit condition; matching elements take SLIC's
-// nupostac(ace, 0, 30) path.
+// tested against the same 16-bit condition; matching elements take the
+// A/36 host's ACE-post path with (ace, 0, 30).
 bool As36ControlStorageProcessor::generalPost(SvcRequest& req)
 {
     constexpr uint8_t kClearLockIndicator = 0x20;   // Q bit 2
@@ -1365,14 +1369,14 @@ bool As36ControlStorageProcessor::generalPost(SvcRequest& req)
     if ((req.inline1 & kMachineAction) != 0) {
         int q4 = m_.readAddr24(GuestLowStorage::queueHeader(kMachineActionQueue));
         if (q4 != 0) {
-            trace_.csp("SVC 01: condition {:02X}{:02X}, inline 1 bit 2, and system queue 4 is not empty ({:06X}) - nugpstcs "
-                       "would dequeue each element and run a control storage action through nuset/nucx (the NuSetAction "
-                       "controller), which is not modelled",
+            trace_.csp("SVC 01: condition {:02X}{:02X}, inline 1 bit 2, and system queue 4 is not empty ({:06X}) - the "
+                       "general post would dequeue each element and run a control storage action through the set-action "
+                       "routine (the set-action request controller), which is not modelled",
                        req.inline1, req.inline2, q4);
             return false;
         }
-        trace_.csp("SVC 01: inline 1 bit 2 machine-action arm - system queue 4 empty, so nugpstcs's dequeue-and-nuset step "
-                   "is a no-op; general post proceeds");
+        trace_.csp("SVC 01: inline 1 bit 2 machine-action arm - system queue 4 empty, so the general post's "
+                   "dequeue-and-set-action step is a no-op; general post proceeds");
     }
 
     int header = GuestLowStorage::queueHeader(kTaskPriorityQueue);
@@ -1405,8 +1409,8 @@ bool As36ControlStorageProcessor::generalPost(SvcRequest& req)
             return false;
         }
 
-        // nugpstcs saves the next link before nupostac dequeues the current
-        // ACE.  Preserve that order: the dequeue clears the current link.
+        // The general post saves the next link before the ACE post dequeues
+        // the current ACE.  Preserve that order: the dequeue clears the current link.
         int next = m_.readAddr24(at + ActionControlElement::kOffChainLink);
         int ecmField = m_.readAddr24(at + ActionControlElement::kOffXr1);
         int ecm = 0;
@@ -1418,17 +1422,17 @@ bool As36ControlStorageProcessor::generalPost(SvcRequest& req)
         uint16_t mask = m_.readHalf(ecm + Ecm::kOffGeneralPostMask);
         if ((mask & condition) != 0) {
             trace_.csp("SVC 01: condition {:04X} matches queue {} element {:06X}, ECM {:06X} mask {:04X}; "
-                       "nugpstcs posts it with completion 0",
+                       "the general post posts it with completion 0",
                        condition, kGeneralPostElementQueue, at, ecm, mask);
-            // We already have the ACE which nugpstcs matched.  Do not go
-            // back through ECM+2 to find it: nubldace only fills that field
+            // We already have the ACE which the general post matched.  Do not
+            // go back through ECM+2 to find it: the ACE build only fills that field
             // when Q bit 2 asks for the element address to be returned, and
             // CNFIGSSP deliberately builds its printer wait without that
-            // option.  nupostac is passed the known ACE directly.
+            // option.  The ACE post is passed the known ACE directly.
             Ecm::post(m_, ecm, 0);
             queueOperation(queue30Header, at, ActionControlElement::kChainLastByte, 0x60);
             if ((m_.readByte(at + ActionControlElement::kOffFlags) & ActionControlElement::kFlagsBase) != 0 &&
-                !completeToTask(at, 0, "SVC 01 nugpstcs"))
+                !completeToTask(at, 0, "SVC 01 the general post"))
                 return false;
             elementsPosted++;
         }
@@ -1505,9 +1509,9 @@ void As36ControlStorageProcessor::queueSetAction(uint8_t mask, SvcRequest& req)
 
     if ((word & bit) != 0) {
         c.coalesced++;
-        trace_.csp("SVC 0B: mask {:02X} already pending in NuEmul+{} - nuset coalesces the post (c18d17a4); {} is still "
-                   "queued once",
-                   mask, high ? 1440 : 1436, actionSchedulerRoutineName(mask));
+        trace_.csp("SVC 0B: mask {:02X} already pending in action status word {} - the set-action routine coalesces "
+                   "the post; {} is still queued once",
+                   mask, high ? 1 : 0, actionSchedulerRoutineName(mask));
         return;
     }
     if (high)
@@ -1520,9 +1524,10 @@ void As36ControlStorageProcessor::queueSetAction(uint8_t mask, SvcRequest& req)
     a.taskBlock = req.taskBlock;
     a.member = req.sourceMember;
     actionQueue_.push_back(a);
-    trace_.csp("SVC 0B: mask {:02X} -> nuset sets NuEmul+{} bit and queues NuSetAction({:02X}) via newWork (c18ab520) for "
-               "{}; SVC returns, the routine runs when the action scheduler drains",
-               mask, high ? 1440 : 1436, mask, actionSchedulerRoutineName(mask));
+    trace_.csp("SVC 0B: mask {:02X} -> the set-action routine sets a bit in action status word {} and queues a "
+               "set-action request ({:02X}) via newWork for {}; SVC returns, the routine runs when the action scheduler "
+               "drains",
+               mask, high ? 1 : 0, mask, actionSchedulerRoutineName(mask));
 }
 
 // For every queued action, in order: clear the status bit, then run the
@@ -1549,16 +1554,17 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
         case 0x11:
         case 0x65:
             // The task dispatcher: the post-SVC dispatch honours it.
-            trace_.csp("SVC 0B: mask {:02X} posts nudspchA (task dispatcher); the post-SVC DispatchIfRequested honours it "
-                       "(executeRequest c18ab2f0)",
+            trace_.csp("SVC 0B: mask {:02X} posts the dispatcher; the post-SVC DispatchIfRequested honours it "
+                       "(set-action executor)",
                        a.mask);
             c.discharged++;
             return;
 
         case kR3WorkStationDeviceStatusMask:
             trace_.csp("SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D (work-station device status, #CPTS instruction for "
-                       "instruction); the A/36 SLIC would take executeRequest's default arm and ABEND the task via "
-                       "nuerio/nuerr/nuab. EMULATOR DECISION beyond SLIC: dispatched as 2D");
+                       "instruction); the A/36 host would take the set-action executor's default arm and ABEND the task via "
+                       "the I/O error stop, machine check or abnormal end. EMULATOR DECISION beyond SLIC: dispatched as "
+                       "2D");
             [[fallthrough]];
         case 0x2D:
             // The work-station device-status scan.  wsdvcsr hands the
@@ -1567,10 +1573,10 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
             // requests are serviced when issued, so QH51/QH2 hold nothing to
             // start), and its exit, wsdcbchk, issues the message-waiting
             // commands SSP stages in display unit blocks.
-            trace_.csp("SVC 0B: mask 2D schedules NuActiveCtl::wsdvcsr via nuset/NuSetAction (c18ab474); SVC returns "
-                       "asynchronously. Native wsdvcsr ensures the NuActiveCtl+0xB8 return-WSCF object and stores a "
-                       "32-byte scan descriptor at NuActiveCtl+0x158; wsentry consumes it (scan-all arm, then wsexit -> "
-                       "wsdcbchk)");
+            trace_.csp("SVC 0B: mask 2D schedules the work-station device-status survey through a set-action request; "
+                       "SVC returns asynchronously. The native survey ensures the work-station controller's return-WSCF "
+                       "object and stores a 32-byte scan descriptor in the controller; the work-station entry consumes it "
+                       "(scan-all arm, then its exit and display check)");
             wsEntryScanSurvey("SVC 0B mask 2D", [this](const std::string& m) { trace_.csp("{}", m); });
             wsDeviceStatusCheck("SVC 0B mask 2D");
             c.discharged++;
@@ -1591,15 +1597,15 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
 std::string As36ControlStorageProcessor::actionSchedulerRoutineName(uint8_t mask)
 {
     switch (mask) {
-        case 0x01: return "NutiTimer::nutislih (timer SLIH)";
-        case 0x11: case 0x65: return "NuEmul::nudspchA (dispatcher)";
-        case 0x17: case 0x19: return "NuActiveCtl::wsentry (work-station entry)";
-        case 0x1B: return "NuEmul::nuerio(0x4F) (error I/O)";
-        case kR3WorkStationDeviceStatusMask: return "2D (R3 equate) NuActiveCtl::wsdvcsr (work-station device status)";
-        case 0x2D: return "NuActiveCtl::wsdvcsr (work-station device status)";
-        case 0x6B: return "NuEmul::nucready (make control ready)";
-        case 0x79: return "guest 0x08B4 bit 5 (inline in nusvc c18e3848, no NuSetAction)";
-        default: return "NuEmul::nuerio (error I/O, executeRequest default arm)";
+        case 0x01: return "the timer interrupt handler";
+        case 0x11: case 0x65: return "the dispatcher";
+        case 0x17: case 0x19: return "the work-station entry";
+        case 0x1B: return "the I/O error stop (code 4F)";
+        case kR3WorkStationDeviceStatusMask: return "2D (R3 equate) the work-station device-status survey";
+        case 0x2D: return "the work-station device-status survey";
+        case 0x6B: return "async transfer completion";
+        case 0x79: return "guest 0x08B4 bit 5 (inline in the SVC handler, no set-action request)";
+        default: return "the I/O error stop (the set-action executor's default arm)";
     }
 }
 
@@ -1640,8 +1646,8 @@ std::string As36ControlStorageProcessor::undischargedActionsSuffix() const
 // no-task exit.
 void As36ControlStorageProcessor::actionControllerReport(const std::function<void(const std::string&)>& sink) const
 {
-    sink(fmt::format("action controller status words: NuEmul+1436 (mask < 40) = {:016X}, NuEmul+1440 (mask >= 40) = "
-                     "{:016X}; {} NuSetAction(s) queued",
+    sink(fmt::format("action controller status words: word 0 (mask < 40) = {:016X}, word 1 (mask >= 40) = "
+                     "{:016X}; {} set-action request(s) queued",
                      actionStatusLow_, actionStatusHigh_, actionQueue_.size()));
     if (actionCoverage_.empty()) {
         sink("no SVC 0B post has been issued");
@@ -1717,15 +1723,15 @@ std::string As36ControlStorageProcessor::wsSearchVerdict(const WsScanEntry& r)
     if ((r.at07 & 0x08) != 0 && (r.at2A & 0x80) != 0) return "wssearch(+27<E0): +07&08 and +2A&80 -> wsfchdb1";
     if ((r.at06 & 0x80) != 0) return "wssearch(+27<E0): +06 & 80 -> wsfchdb1";
     if ((r.at7C & 0xC0) != 0)
-        return fmt::format("wssearch(+27<E0): +7C & C0 = {:02X} -> wsissu05 (needs NuActiveCtl+0x150 non-null and its "
+        return fmt::format("wssearch(+27<E0): +7C & C0 = {:02X} -> wsissu05 (needs a controller field non-null and its "
                            "+0x328 zero){}",
                            r.at7C & 0xC0,
                            (r.at07 & 0x01) == 0
-                               ? "; wsissu05 c18c6064 would then call NuEmul::nuerr(114) because +07 & 01 is clear"
+                               ? "; wsissu05 would then take machine check 114 because +07 & 01 is clear"
                                : "");
     if ((r.at2A & 0x0F) != 0) return "wssearch(+27<E0): +2A & 0F -> wsfchdb1";
     if ((r.at06 & 0x40) != 0) return "wssearch(+27<E0): +06 & 40 -> wsfchdb1";
-    if (r.cls >= 0xC1) return "wssearch(+27<E0): +0A >= C1 -> c18c589c arm (undecoded)";
+    if (r.cls >= 0xC1) return "wssearch(+27<E0): +0A >= C1 -> another arm (undecoded)";
     return "wssearch(+27<E0): -> wsissue";
 }
 
@@ -1771,10 +1777,10 @@ void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
     bool locked = (lockByte & kWsControllerLockBit) != 0;
     sink(fmt::format("{}: wsentry scan survey", call));
     sink(fmt::format("  wsquelck lock guest {:04X} = {:02X}: {}", kWsControllerLockByte, lockByte,
-                     locked ? "HELD -> wsentry sets NuActiveCtl+0x138 = 1 and defers to action 17/19"
+                     locked ? "HELD -> wsentry sets the controller's deferred flag and defers to action 17/19"
                             : "free -> wsentry takes it and scans"));
-    sink("  request WSCF NuActiveCtl+0xD0[1] is FF until a command sets it, so wsentry takes its scan-all arm: wsfchdub -> "
-         "wsfstdub0");
+    sink("  the controller's request WSCF unit is FF until a command sets it, so wsentry takes its scan-all arm: "
+         "wsfchdub -> wsfstdub0");
 
     int q51 = GuestLowStorage::queueHeader(GuestLowStorage::kPrinterUnitBlockQueue);
     int h51 = wsSurveyReadable(q51, 3) ? m_.readAddr24(q51) : 0;
@@ -1796,33 +1802,33 @@ void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
     }
 
     if (h51 == 0 && h2 == 0)
-        sink("  => wsfstdub0 leaves NuActiveCtl+0x120 = 0; wsfchdb2 goes to wsissu90 and the scan ends with no "
-             "guest-visible effect");
+        sink("  => wsfstdub0 leaves the controller's found-unit field 0; wsfchdb2 goes to wsissu90 and the scan ends "
+             "with no guest-visible effect");
 
     sink(fmt::format("  reference - wsfstdub70's QH{} walk (the arm a non-FF request WSCF unit would take):",
                      GuestLowStorage::kSharedUnitBlockQueue));
     for (const WsScanEntry& r : wsScanQueue(GuestLowStorage::kSharedUnitBlockQueue, 0x4B)) wsScanPrint(sink, r);
 }
 
-// wsexit (V4R4 SLIC c18c8ed0) after the scan-all arm: the request WSCF
-// unit is FF, so wsdcbchk (c18c9020) walks QH50 for a display whose unit
+// wsexit after the scan-all arm: the request WSCF
+// unit is FF, so wsdcbchk walks QH50 for a display whose unit
 // block stages a message-waiting command:
-//   (unit & 88) == the controller's (0 locally), +0A & F0 != E0, NuActiveWs
+//   (unit & 88) == the controller's (0 locally), +0A & F0 != E0, active work station
 //   exists, +0A & C0 == C0, +27 & E0 != E0 (a display), +07 & 08 set,
 //   +2A & 80 clear, +7C & C0 set and +06 & 80 clear.
-// wsissu05 (c18c6040) issues it: +3A halfword += 1, +7C |= 20, command 43
+// wsissu05 issues it: +3A halfword += 1, +7C |= 20, command 43
 // when +7C & 40 else 33; wsissu35 -> wsexit -> wsifcp sends it (wscmd ->
-// NuDsp5250::setOn/OffMsgWaiting) and wspostts releases the lock and posts
+// the display's message-waiting on/off) and wspostts releases the lock and posts
 // 2000.  The device's response re-enters wsentry for that unit: wscmpchk ->
-// wsrspnse (c18c8450) sees +7C & 20 and clears +7C to & 1F, wsrestrt
+// wsrspnse sees +7C & 20 and clears +7C to & 1F, wsrestrt
 // rescans, wsissu90 -> wsexit -> wsdcbchk looks for the next one, and the
 // last pass ends in wsifcp + wspostts again.
 void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
 {
     uint8_t lock = m_.readByte(kWsControllerLockByte);
     if ((lock & kWsControllerLockBit) != 0) {
-        trace_.csp("{}: wsquelck finds guest {:04X} = {:02X} (bit 02 held) - wsentry sets NuActiveCtl+0x138 = 1 and waits "
-                   "for action 17/19; no message-waiting command is issued",
+        trace_.csp("{}: wsquelck finds guest {:04X} = {:02X} (bit 02 held) - wsentry sets the controller's deferred flag "
+                   "and waits for action 17/19; no message-waiting command is issued",
                    call, kWsControllerLockByte, lock);
         return;
     }
@@ -1853,8 +1859,8 @@ void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
         const int unit = m_.readByte(tub + devices::WorkStationIob::kOffUnitAddress);
         const uint8_t at7C = m_.readByte(tub + 0x7C);
         if ((m_.readByte(tub + 0x07) & 0x01) != 0) {
-            trace_.csp("{}: wsdcbchk selects TU {:06X} unit {:02X} +7C {:02X}, but +07 & 01 is set: wsissu05 c18c6064 calls "
-                       "NuEmul::nuerr(114), which is not modelled; the command stays staged",
+            trace_.csp("{}: wsdcbchk selects TU {:06X} unit {:02X} +7C {:02X}, but +07 & 01 is set: wsissu05 takes "
+                       "machine check 114, which is not modelled; the command stays staged",
                        call, tub, unit, at7C);
             break;
         }
@@ -1888,7 +1894,7 @@ void As36ControlStorageProcessor::wsPostTaskStatus(const std::string& call)
 {
     const uint8_t lock = m_.readByte(kWsControllerLockByte);
     m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock & ~kWsControllerLockBit));
-    trace_.csp("{} -> wspostts: guest {:04X} {:02X}->{:02X}, general post 2000 (nugpstcs 20,00)", call, kWsControllerLockByte,
+    trace_.csp("{} -> wspostts: guest {:04X} {:02X}->{:02X}, general post 2000 (condition 20,00)", call, kWsControllerLockByte,
                lock, lock & ~kWsControllerLockBit);
     SvcRequest post;
     post.taskBlock = currentTaskBlock_;
@@ -1917,14 +1923,14 @@ void As36ControlStorageProcessor::wsScanPrint(const std::function<void(const std
 bool As36ControlStorageProcessor::incrementSystemEventCounters(SvcRequest& req)
 {
     if ((req.inline1 & 0x80) != 0) {
-        trace_.csp("SVC 08: counter {} is outside the 0-23 range NuMiscSvc accepts", req.inline1);
+        trace_.csp("SVC 08: counter {} is outside the 0-23 range the A/36 host accepts", req.inline1);
         return true;
     }
 
     int block = m_.readAddr24(req.taskBlock + TaskBlock::kOffMeasurementBlock);
     if (block == 0) {
         trace_.csp("SVC 08: counter {} - task block +49..51 is zero, so there is no system measurement block and "
-                   "NuMiscSvc returns",
+                   "the A/36 host returns",
                    req.inline1);
         return true;
     }
@@ -1956,16 +1962,16 @@ void As36ControlStorageProcessor::incrementEventCounter(int taskBlock, int count
 // SVC 1A: Log Trace Information
 // =============================================================================
 
-// nulogsvc (V4R4 SLIC c18d9b60).  The gate is the function trace ID table
+// The trace SVC.  The gate is the function trace ID table
 // at guest hex 0250, one bit per function ID; transient 0E fills it from
 // the #SYSTRAC area.  With the bit off the call does nothing.  With it on,
-// nulogsv4 (c18d9c40) writes one 32-byte entry at the main storage trace
+// the trace-entry writer writes one 32-byte entry at the main storage trace
 // table's next slot: +00 the function ID, +01 the subfunction, +02 the
 // data at XR2 (at most 30 bytes; the rest of the slot is left as it was).
-// trnxt (c18da390) then advances the slot by 32; past the table's last
+// trnxt then advances the slot by 32; past the table's last
 // byte it wraps to the start and sets status bit 01.  The alternate trace
 // (status options bit 04, tr2logsvc) and logging to disk (status bit 10,
-// nulogdsk) are only set up by transient 0E requests this emulator
+// the disk trace) are only set up by transient 0E requests this emulator
 // refuses, so they cannot be on here.
 bool As36ControlStorageProcessor::logTraceInformation(SvcRequest& req)
 {
@@ -2050,7 +2056,8 @@ bool As36ControlStorageProcessor::specificResourceDequeue(SvcRequest& req)
     int jcb = RequestBlock::readXr1Field(m_, req.requestBlock);
     int resq = RequestBlock::readXr2Field(m_, req.requestBlock);
 
-    trace_.csp("SVC 20: nursdeqsp - rebuild the active share levels of JCB {:06X} on resource queue {:06X}", jcb, resq);
+    trace_.csp("SVC 20: resource dequeue - rebuild the active share levels of JCB {:06X} on resource queue {:06X}", jcb,
+               resq);
 
     uint8_t running = 0;
     int last = 0, matched = 0;
@@ -2079,8 +2086,8 @@ bool As36ControlStorageProcessor::specificResourceDequeue(SvcRequest& req)
     }
 
     if (last == 0) {
-        trace_.csp("SVC 20: JCB {:06X} holds no allocation queue element for resource queue {:06X}. nursdeqsp calls "
-                   "NuEmul::nuersvc(90, 0) here (c18928f8) - the supervisor call error path",
+        trace_.csp("SVC 20: JCB {:06X} holds no allocation queue element for resource queue {:06X}. The resource dequeue "
+                   "takes the SVC error exit (90, 0) here - the supervisor call error path",
                    jcb, resq);
         return supervisorCallError(req, 90, "SVC 20");
     }
@@ -2140,8 +2147,8 @@ void As36ControlStorageProcessor::raiseHolderPriority(int tb)
     requeueByPriority(tb, TaskBlock::kChainLastQueue39, static_cast<uint8_t>(kTaskPriorityQueue));
     if (!TaskBlock::isWaiting(m_, tb))
         requeueByPriority(tb, TaskBlock::kChainLastQueue40, static_cast<uint8_t>(kTaskReadyQueue));
-    trace_.csp("SVC 21: nuprtup - holder {:04X} raised {:02X} -> F0 (critical-resource ceiling); prior priority saved at "
-               "tb+28",
+    trace_.csp("SVC 21: priority raise - holder {:04X} raised {:02X} -> F0 (critical-resource ceiling); prior priority "
+               "saved at tb+28",
                tb, current);
 }
 
@@ -2154,7 +2161,7 @@ void As36ControlStorageProcessor::restoreHolderPriority(int tb)
     requeueByPriority(tb, TaskBlock::kChainLastQueue39, static_cast<uint8_t>(kTaskPriorityQueue));
     if (!TaskBlock::isWaiting(m_, tb))
         requeueByPriority(tb, TaskBlock::kChainLastQueue40, static_cast<uint8_t>(kTaskReadyQueue));
-    trace_.csp("SVC 21: nuprtdn - holder {:04X} priority restored to {:02X}", tb, saved);
+    trace_.csp("SVC 21: priority restore - holder {:04X} priority restored to {:02X}", tb, saved);
 }
 
 // Fold one owning element into the two running levels: every owner into
@@ -2195,16 +2202,16 @@ bool As36ControlStorageProcessor::resourceEnqueueDequeue(SvcRequest& req)
         uint16_t eye = m_.readHalf(resq);
         if (eye == 0xD7E4 || eye == 0xC4C1) {
             trace_.csp("SVC 21: inline parameter 1 = {:02X} has the device bit (0x04) and the halfword at XR2 {:06X} is "
-                       "{:04X} (\"{}\"): nursenqc {} - the Advanced/36's host device manager (NuWsMap::findWs / "
-                       "NuFSMEventDevAlloc*), not a System/36 control block",
+                       "{:04X} (\"{}\"): the resource enqueue {} - the Advanced/36's host device manager (the "
+                       "work-station map lookup or the device allocator), not a System/36 control block",
                        inline1, resq, eye, eye == 0xD7E4 ? "PU" : "DA",
-                       eye == 0xD7E4 ? std::string("c18929c0 calls NuWsMap::findWs")
-                                     : fmt::format("c18929e4 switches on DA type {:02X}", m_.readByte(resq + 2)));
+                       eye == 0xD7E4 ? std::string("calls the work-station map lookup")
+                                     : fmt::format("switches on DA type {:02X}", m_.readByte(resq + 2)));
             return false;
         }
         trace_.csp("SVC 21: inline parameter 1 = {:02X} has the device bit (0x04) but the halfword at XR2 {:06X} is {:04X}, "
-                   "neither PU (D7E4) nor DA (C4C1): nursenqc c18929ac -> nursenqc2 c1892e38, which strips the bit "
-                   "(c1892ed0-c1892edc, device class 0 at c1892f04) and runs the architected enqueue on that header",
+                   "neither PU (D7E4) nor DA (C4C1): the resource enqueue hands it to the architected resource enqueue, "
+                   "which strips the bit (device class 0) and runs the architected enqueue on that header",
                    inline1, resq, eye);
         inline1 = static_cast<uint8_t>(inline1 & ~kRenqDeviceResource);
     }
@@ -2258,8 +2265,8 @@ bool As36ControlStorageProcessor::resourceEnqueueDequeue(SvcRequest& req)
         m_.readByte(tb + TaskBlock::kOffTaskId + 1) == 0x09) {
         owner = GuestLowStorage::kTaskBlock;
         ownerQueue = owner + TaskBlock::kOffAqeQueue;
-        trace_.csp("SVC 21: nursenqc2 c1893050 - the queue is headed by a never-ending element and the caller's task id "
-                   "ends 09, so the owner becomes task block {:04X} queued by TB",
+        trace_.csp("SVC 21: the architected resource enqueue - the queue is headed by a never-ending element and the "
+                   "caller's task id ends 09, so the owner becomes task block {:04X} queued by TB",
                    owner);
     }
 
@@ -2304,10 +2311,10 @@ bool As36ControlStorageProcessor::resourceEnqueueDequeue(SvcRequest& req)
         setCondition(req, kPsrEqual);
         if ((req.q & kRenqReturnAqeInXr2) != 0) writeIndexRegister(rb, false, aqe, true);
 
-        trace_.csp("SVC 21: AQE {:06X} cannot share - the caller waits on TB_STAT2 {:02X}, resource enqueue (nuwatcb(tb, 16) "
-                   "at c1893840)",
+        trace_.csp("SVC 21: AQE {:06X} cannot share - the caller waits on TB_STAT2 {:02X}, resource enqueue (the control-block wait "
+                   "with (tb, 16))",
                    aqe, kWaitResourceEnqueue);
-        enableDispatching("SVC 21", "nuwatcb c18b4bd0");
+        enableDispatching("SVC 21", "the control-block wait");
         taskWaitReturn(tb, kWaitResourceEnqueue, req.r, req.q, "SVC 21");
         return waitAndDispatch(tb, "SVC 21");
     } else {
@@ -2343,14 +2350,15 @@ bool As36ControlStorageProcessor::resourceEnqueue(int resq, int headerField, int
 
     if (!nested && mine != 0) {
         aqe = mine;
-        trace_.csp("SVC 21: the caller already holds AQE {:06X} on this resource - its level is replaced in place (c18931b8)",
+        trace_.csp("SVC 21: the caller already holds AQE {:06X} on this resource - its level is replaced in place",
                    aqe);
     } else {
         int bytes = nested ? AllocationQueueElement::kNestedBytes : AllocationQueueElement::kBytes;
         aqe = heap_.allocate(bytes);
         if (aqe == 0) {
-            trace_.csp("SVC 21: no room for a {}-byte allocation queue element - nuasgncs at {} returned nothing", bytes,
-                       nested ? "c18930f0" : "c189317c");
+            trace_.csp("SVC 21: no room for a {}-byte allocation queue element - the system-queue-space assign ({}) "
+                       "returned nothing",
+                       bytes, nested ? "nested" : "first");
             return false;
         }
         for (int i = 0; i < bytes; i++) m_.writeByte(aqe + i, 0);
@@ -2439,24 +2447,27 @@ int As36ControlStorageProcessor::releaseTaskResources(int tb, const std::string&
         if (!chainStepValid(aqe, steps, ownerQueue)) break;
 
         if (m_.readHalf(aqe) != AllocationQueueElement::kEyecatcher) {
-            trace_.csp("{}: nupterm resource cleanup stops: task {:04X} AQE head {:06X} has eyecatcher {:04X}, expected {:04X}",
+            trace_.csp("{}: task termination resource cleanup stops: task {:04X} AQE head {:06X} has eyecatcher {:04X}, "
+                       "expected {:04X}",
                        call, tb, aqe, m_.readHalf(aqe), AllocationQueueElement::kEyecatcher);
             break;
         }
         if (m_.readAddr24(aqe + AllocationQueueElement::kOffOwner) != tb) {
-            trace_.csp("{}: nupterm resource cleanup stops: task {:04X} AQE head {:06X} names owner {:06X}", call, tb, aqe,
+            trace_.csp("{}: task termination resource cleanup stops: task {:04X} AQE head {:06X} names owner {:06X}",
+                       call, tb, aqe,
                        m_.readAddr24(aqe + AllocationQueueElement::kOffOwner));
             break;
         }
 
         int resq = m_.readAddr24(aqe + AllocationQueueElement::kOffResourceQueue);
         if (resq < 2) {
-            trace_.csp("{}: nupterm resource cleanup stops: AQE {:06X} has invalid resource queue {:06X}", call, aqe, resq);
+            trace_.csp("{}: task termination resource cleanup stops: AQE {:06X} has invalid resource queue {:06X}", call,
+                       aqe, resq);
             break;
         }
 
         uint8_t requested = m_.readByte(aqe + AllocationQueueElement::kOffRequested);
-        trace_.csp("{}: nupterm releases task {:04X} AQE {:06X} from resource queue {:06X} (c18a481c-c18a48a4)", call, tb,
+        trace_.csp("{}: task termination releases task {:04X} AQE {:06X} from resource queue {:06X}", call, tb,
                    aqe, resq);
         resourceDequeueElement(aqe, ownerQueue, requested);
         released++;
@@ -2473,7 +2484,8 @@ int As36ControlStorageProcessor::releaseTaskResources(int tb, const std::string&
         resourceEvaluateQueue(headerField, levelAll, levelBlocking, false);
     }
 
-    trace_.csp("{}: nupterm resource cleanup released {} AQE(s) for task {:04X}; tb+53..55={:06X}", call, released, tb,
+    trace_.csp("{}: task termination resource cleanup released {} AQE(s) for task {:04X}; tb+53..55={:06X}", call,
+               released, tb,
                m_.readAddr24(ownerQueue));
     return released;
 }
@@ -2506,8 +2518,9 @@ bool As36ControlStorageProcessor::resourceEvaluateQueue(int headerField, uint8_t
         if (!resourceShareConflicts(levelAll, active)) {
             m_.writeByte(at + AllocationQueueElement::kOffActive, static_cast<uint8_t>(active | AllocationQueueElement::kOwner));
             if (seen) {
-                trace_.csp("SVC 21: AQE {:06X} can share now - task block {:04X} is posted for resource enqueue (nupotcb(tb, "
-                           "16) c18936e4)",
+                trace_.csp("SVC 21: AQE {:06X} can share now - task block {:04X} is posted for resource enqueue (the control-block "
+                           "post with (tb, 16))",
+
                            at, tb);
                 postTaskBlock(tb, kWaitResourceEnqueue, "SVC 21");
             } else {
@@ -2522,7 +2535,7 @@ bool As36ControlStorageProcessor::resourceEvaluateQueue(int headerField, uint8_t
                          static_cast<uint8_t>(requested | AllocationQueueElement::kEvaluated));
             if (resourceShareConflicts(levelBlocking, active)) {
                 low = true;
-                trace_.csp("SVC 21: AQE {:06X} conflicts with an owner that is never ending or suspended - Low (c1893744)", at);
+                trace_.csp("SVC 21: AQE {:06X} conflicts with an owner that is never ending or suspended - Low", at);
             }
             if (wait) resourceShareAccumulate(levelAll, levelBlocking, at, tb);
         } else {
