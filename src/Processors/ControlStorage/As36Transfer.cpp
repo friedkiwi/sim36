@@ -404,7 +404,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         // request area therefore survives the replacement.  This is the
         // pb+63-sized area following the 64-byte supervisor portion of the
         // request block; map entries begin after it and are copied separately
-        // by the caller-map copy below.  Copy only the common part when the two
+        // by the common area copy below.  Copy only the common part when the two
         // programs request different-sized areas, leaving any larger callee
         // tail zero.
         if ((req.q & kKeepCallersBlock) == 0 && req.requestBlock != 0) {
@@ -1519,7 +1519,7 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
     if ((mode & 0xA0) == 0xA0) {
         // The request-block length calculation reserves no caller-map room for
         // an A0-class callee and transfer activation does not call the
-        // caller-map copy for it: such a
+        // common area copy for it: such a
         // program sees SLIC low storage through ATR 1 and its own module,
         // plus whatever its header MAP list and SVC 2F build.  Copying the
         // caller's map here hid real page 1 behind the caller's region and
@@ -1541,7 +1541,7 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
     bool skipCallerProgram = (mode & 0x80) != 0 || (ProgramBlock::attribute(m_, callerPb) & 0x12) != 0;
     int required = sourceCount + (skipCallerProgram ? 0 : 1);
     if (destinationTable + required * MapTable::kEntryBytes > MapTable::blockEnd(m_, calleeRb)) {
-        trace_.csp("{}: the caller-map copy needs {} map entries copied from rb {:06X}, past the end of destination rb "
+        trace_.csp("{}: the common area copy needs {} map entries copied from rb {:06X}, past the end of destination rb "
                    "{:06X} - the SVC error exit with code 83",
                    call, required, callerRb, calleeRb);
         return false;
@@ -1554,7 +1554,7 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
         int disk = m_.readAddr24(callerPb + StorageBlock::kOffDiskAddress);
         if (disk != 0 && regionPages > pages) pages = regionPages;
         MapTable::write(m_, destinationTable, ProgramBlock::loadPage(m_, callerPb), pages, 0, callerPb);
-        referenceInheritedMapObject(callerPb, call + " caller-map copy, caller program");
+        referenceInheritedMapObject(callerPb, call + " common area copy, caller program");
         destinationCount++;
     }
 
@@ -1564,12 +1564,12 @@ bool As36ControlStorageProcessor::copyCallerAddressability(int callerRb, int cal
         for (int b = 0; b < MapTable::kEntryBytes; b++) m_.writeByte(destination + b, m_.readByte(source + b));
 
         int block = m_.readAddr24(destination + MapTable::kOffBlock);
-        referenceInheritedMapObject(block, call + " caller-map copy, map");
+        referenceInheritedMapObject(block, call + " common area copy, map");
         destinationCount++;
     }
 
     MapTable::setCount(m_, calleeRb, destinationCount);
-    trace_.csp("{}: the caller-map copy copied {} caller map entr{} from rb {:06X} to rb {:06X}{} (callee mode {:02X})",
+    trace_.csp("{}: the common area copy copied {} caller map entr{} from rb {:06X} to rb {:06X}{} (callee mode {:02X})",
                call, sourceCount, sourceCount == 1 ? "y" : "ies", callerRb, calleeRb,
                skipCallerProgram ? "" : " and prepended the caller program", mode);
     return destinationCount != 0;
