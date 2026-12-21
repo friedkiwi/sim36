@@ -25,7 +25,7 @@ GuestHeap::GuestHeap(machine::MachineState& m, int low, int bytes, int maximumHi
     : m_(m), trace_(trace)
 {
     if (low < kLowestFreeableAddress || (low & (kGranularity - 1)) != 0) {
-        constructionError_ = "nufree refuses that base";
+        constructionError_ = "the system queue free refuses that base";
         return;
     }
     if (bytes <= kHeaderBytes || (bytes & (kGranularity - 1)) != 0) {
@@ -258,8 +258,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
     int first = classIndex(bytes);
     if (first >= kClasses) {
         lastRefusal_ = fmt::format("the system queue space cannot assign {} byte(s): that is above the "
-                                   "{}-byte largest size class, so searchHeap starts past its own limit "
-                                   "(initHeapInfo c1873e58)",
+                                   "{}-byte largest size class, so searchHeap starts past its own limit",
                                    bytes, kLargestClass);
         trace_.csp("sqs: {}", lastRefusal_);
         return 0;
@@ -298,8 +297,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
                                bytes, size, used_, capacity(), available(), largest, kGranularity << first, classList, low_,
                                high_ - 1,
                                high_ >= maximumHigh_
-                                   ? fmt::format("already grown to NuEmul's measured ceiling {:06X} "
-                                                 "(c1872840-c1872868)",
+                                   ? fmt::format("already grown to the emulator layer's measured ceiling {:06X}",
                                                  maximumHigh_)
                                    : fmt::format("extendable to {:06X}", maximumHigh_));
     trace_.csp("sqs: searchHeap started at class {} for request {} (carve {}); "
@@ -359,9 +357,8 @@ bool GuestHeap::extendHeap()
     extensionPages_++;
     lastCheckClean_ = false;   // the capacity changed; the next check is a full one
     enqueue(off, segmentBytes - kGranularity);
-    trace_.csp("sqs: NuEmulatorHeap::extendHeap committed {:06X}..{:06X}; "
-               "reserved the first 16 bytes and enqueued {} bytes "
-               "(c1874260-c18742F8), new limit {:06X}",
+    trace_.csp("sqs: the emulator heap extension committed {:06X}..{:06X}; "
+               "reserved the first 16 bytes and enqueued {} bytes, new limit {:06X}",
                oldHigh, high_ - 1, segmentBytes - kGranularity, high_);
     return true;
 }
@@ -373,8 +370,8 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     long long operation = ++operationSequence_;
     if (!valid_) return;
     if (bytes <= 0) {
-        trace_.csp("sqs: free of zero bytes at {:04X} - nufree calls nuerabt "
-                   "code 52 (c18e2f74)",
+        trace_.csp("sqs: free of zero bytes at {:04X} - the system queue free abends "
+                   "with code 52",
                    at);
         return;
     }
@@ -385,25 +382,25 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     // that is at fault.
     if ((at & (kGranularity - 1)) != 0) {
         trace_.csp("sqs: free of {:04X} is not on a 16-byte boundary - "
-                   "nuerabt 52 (c18e2f98)",
+                   "invalid-request abend 52",
                    at);
         return;
     }
     if (at < kLowestFreeableAddress || (at & 0xFFFF) == 0) {
         trace_.csp("sqs: free of {:04X} is below 8192 or on a 64 KB boundary - "
-                   "nuerabt 52 (c18e2fa8, c18e2fb8)",
+                   "invalid-request abend 52",
                    at);
         return;
     }
     if ((at >> 16) != ((at + size - 1) >> 16)) {
         trace_.csp("sqs: free of {} bytes at {:04X} crosses a 64 KB boundary - "
-                   "nuerabt 52 (c18e2fc8)",
+                   "invalid-request abend 52",
                    size, at);
         return;
     }
     if (!contains(at) || at + size > high_) {
         trace_.csp("sqs: free of {} bytes at {:04X} is outside the pool - "
-                   "NuHeap::error 512 (c18851c8)",
+                   "heap error 512",
                    size, at);
         return;
     }
@@ -411,7 +408,7 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     int off = at - low_;
     if (free_.count(off) != 0) {
         // The block is still on a free list, so this is a double free.
-        trace_.csp("sqs: {:04X} is already free - NuHeap::error 514 (c18852bc)", at);
+        trace_.csp("sqs: {:04X} is already free - heap error 514", at);
         return;
     }
 
@@ -758,8 +755,8 @@ bool WorkSpaceHeap::free(int at, int bytes)
     size_t i = 0;
     while (i < free_.size() && free_[i].at < at) i++;
     // setBitsOff requires every element of the range to be assigned; it
-    // turns back on what it has already turned off and raises handleError
-    // (c18caf0c..c18caff4), so the free changes nothing.
+    // turns back on what it has already turned off and raises handleError,
+    // so the free changes nothing.
     if (i > 0 && free_[i - 1].at + free_[i - 1].length > at) return false;
     if (i < free_.size() && free_[i].at < at + size) return false;
     free_.insert(free_.begin() + static_cast<std::ptrdiff_t>(i), Range{at, size});

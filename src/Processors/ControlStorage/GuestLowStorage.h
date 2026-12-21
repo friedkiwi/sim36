@@ -70,8 +70,8 @@ public:
     static constexpr int kSystemPrinterUnitBlockPointer = 0x092D;
     // Guest 0x0915..0x0917: the storage block of the work station work space,
     // the one the display manager assigns output areas from.  The controller
-    // reads it as NuEmul+920 (the host pointer to 0x0800) +277..279, in
-    // NuActiveCtl::wsfchsba (c18c87d4) and NuEmul::nupdasgl (c18dbccc).
+    // reads it through the emulator layer's host pointer to 0x0800, at
+    // +277..279, in the work-station controller and the display assign.
     static constexpr int kWorkStationWorkSpacePointer = 0x0915;
 
     // 192 bytes, out of the system queue space.
@@ -159,7 +159,7 @@ public:
     static std::vector<uint8_t> synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
                                                               const std::vector<int>& commLines = {});
 
-    // One communications line's UDT record, as NuComm::buildUdtEntry builds
+    // One communications line's UDT record, as the communications layer builds
     // it for a 2609 SDLC line on its EIA-232/V.24 port.  37 bytes.
     static constexpr int kCommRecordBytes = 37;
     static constexpr uint8_t kCommDeviceId = 0x82;
@@ -197,8 +197,8 @@ public:
     // real machine leaves at guest 0x1000 until phase 1 is loaded over it.
     // Reading it from a buffer instead is the only deviation: nothing in the
     // walk depends on the table being addressable by the guest.
-    // hostedM36 is NuMach::is36Pers() inverted: true on an Advanced/36,
-    // where the system entry arm sets 0x08E0 bit 0x80.
+    // hostedM36 is the A/36 host's S/36-personality test inverted: true on
+    // an Advanced/36, where the system entry arm sets 0x08E0 bit 0x80.
     static void walkUnitDefinitionTable(machine::MachineState& m, monitor::Tracer& trace,
                                         const uint8_t* udt, int udtLength, bool hostedM36 = true);
 

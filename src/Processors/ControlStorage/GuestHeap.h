@@ -251,7 +251,7 @@ public:
     // the work space has no run that long.
     int allocate(int bytes, bool fewestPages = false);
     // The same choice without taking it, over a space that may run on past
-    // the current capacity up to `limit` bytes: NuXlateHeap::search treats
+    // the current capacity up to `limit` bytes: the translation heap's search treats
     // everything past the bitmap's last element as free, so a run can end
     // beyond the work space's pages and getHeap then grows the space
     // (extendTwa) before it takes the run.  -1 when even that finds nothing.

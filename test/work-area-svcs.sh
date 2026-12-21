@@ -4,18 +4,27 @@
 #
 # Every value asserted here is derived by hand: from SA21-9436 3-128..3-131
 # (read from the page images, because the text layer truncates all four entries),
-# and from NuEmul::nutwal, nudtwal, nucwrk, nucwnew and the NuTwaHeap routines.
-# The relative read also verifies NuTwaClearAction: after the extent is returned,
+# and from the emulator layer's SVC 33, 34 and 35 routines, its new-work-space
+# builder and the task-work-area heap's routines.
+# The relative read also verifies the task-work-area clear: after the extent is returned,
 # its first sector must be zero rather than the distribution image's old content.
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
 
+checkre() {   # checkre <name> <extended regex>
+  if echo "$out" | grep -qE -- "$2"; then
+    echo "  $1 PASS"; pass=$((pass + 1))
+  else
+    echo "  $1 FAIL  (looked for: $2)"; fail=$((fail + 1))
+  fi
+}
+
 "${PYTHON:-python3}" test/build-work-area-vectors.py "$TMP/anchor.bin" "$TMP/vectors.bin" "$TMP/program.bin"
 
 cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
-# NuTwaClearAction is part of allocation/deallocation, so this fixture needs a
+# The task-work-area clear is part of allocation/deallocation, so this fixture needs a
 # writable device view. Overlay keeps the distribution image untouched.
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
@@ -24,14 +33,14 @@ loadfile $TMP/vectors.bin 0C00
 loadfile $TMP/program.bin 1000
 trace csp
 # --- SVC 33: 16 sectors out of the 64-sector extent of base 01 -------------
-# allocateHeap carves from the END of the element (c18b8a34), so the answer is
+# allocateHeap carves from the END of the element, so the answer is
 # displacement 48 and the element shrinks to 48 sectors in place.
 set wr6 0010
 set iar 1000
 step 1
 show cpu
 dump 0C20 16
-# --- SVC 33 with WR6 = 0: nutwal's own first check --------------------------
+# --- SVC 33 with WR6 = 0: the allocator's own first check -------------------
 set wr6 0000
 set iar 1003
 step 1
@@ -107,7 +116,7 @@ set wr6 F000
 set iar 1033
 step 1
 show cpu
-# --- host-side translated-assign metadata dies with nucdelsb ---------------
+# --- host-side translated-assign metadata dies with the block delete -------
 set pxr1 00
 set xr1 0C70
 set iar 1036
@@ -140,34 +149,34 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 
 
 # SVC 33. The manual: "Index register 2: Relative disk address. This is a one
-# byte base identifier and a two byte sector displacement address"; nutwal puts
+# byte base identifier and a two byte sector displacement address"; SVC 33 puts
 # the base identifier in rb+11, which IS XR2's PACT prefix.
 check "33  allocates from the end          " 'SVC 33: allocated 16 sector(s) -> XR2 = 010030, base identifier 01 displacement 0030 (1-based sector 75)'
 check "33  the answer is in XR2, Equal     " 'IAR 1003  ARR 0000  XR1 0000  XR2 0030  PSR 01'
 check "33  the base identifier is XR2 prefix" 'PACT iar 00  dir 00  xr1 00  xr2 01'
 check "33  a failure leaves XR2 alone, High" 'IAR 1009  ARR 0000  XR1 0000  XR2 0030  PSR 04'
 check "33  the free element shrank to 48   " '000c20  00 00 00 00 00 01 00 00 00 30 00 00 00 00 00 00'
-check "33  WR6 = 0 is nuersvc code 109     " 'SVC 33: WR6 is zero, and nutwal calls nuersvc with code 109'
+checkre "33  WR6 = 0 is SVC error code 109  " 'SVC 33: WR6 is zero, and .*code 109'
 check "33  not available is High           " 'SVC 33: 1000 sector(s) NOT allocated - High.'
 check "33  ...and says why it is empty     " 'no free element of that many sectors on any allocatable QH block'
 
-# SVC 34. No PSR output - the manual prints none and nudtwal writes none - so
+# SVC 34. No PSR output - the manual prints none and SVC 34 writes none - so
 # the observable is the chain.
 check "34  frees and coalesces backwards   " 'SVC 34: freed 16 sector(s) at relative 010030'
 check "34  the element is 64 sectors again " '000c20  00 00 00 00 00 01 00 00 00 40 00 00 00 00 00 00'
 check "34  onto an empty chain             " 'SVC 34: freed 64 sector(s) at relative 010000'
 
 # An exact fit dequeues the element rather than leaving a zero-length one:
-# allocateHeap c18b8a10.
+# allocateHeap.
 check "33  an exact fit takes it all       " 'SVC 33: allocated 64 sector(s) -> XR2 = 010000'
 check "33  ...and unchains the element     " '000c07  00 00 00'
 
 # SVC 51's relative form - the refusal this whole family lifts.
 check "51  relative resolves               " 'SVC 51: relative 010000 - base identifier 01, offset 0000 - resolves to 1-based sector 27'
 check "51  and reads the right sector      " 'get 1 sector(s) at 26 (address 00001B + key 00) to guest 002000'
-# Returning the extent runs NuTwaClearAction before it is made available again.
+# Returning the extent runs the task-work-area clear before it is made available again.
 check "51  returned sectors were cleared   " '002000  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'
-check "51  key FF is nuerabt code 108      " 'key FF is not an extent'
+check "51  key FF is abend code 108        " 'key FF is not an extent'
 check "51  an unknown key says so          " 'no QH block on queue header 46 carries base identifier 07'
 check "51  an offset past the extent       " 'offset 64 is past the 64-sector extent'
 
@@ -176,12 +185,13 @@ check "51  an offset past the extent       " 'offset 64 is past the 64-sector ex
 # with a task ID of hex 0002".
 check "35  the manual's list decodes       " 'command 2 (unconditional create), type 81 (task work space), size 4096 byte(s) = 2 page(s), flags 00, task id 0002'
 check "35  creates the work space          " 'SVC 35: created a 2-page task work space of type 81'
-# Re-derived: the create now goes through the one nucbldsb, whose nutwl trace is
-# the allocation evidence; the old text pinned the duplicate builder's wording.
-# nutwl is a tail call into NuTwaHeap::getHeap (c18924f0..c18924fc), so the
+# Re-derived: the create now goes through the one storage-block build, whose
+# swap-area trace is the allocation evidence; the old text pinned the duplicate
+# builder's wording. The swap-area allocation is a tail call into the
+# task-work-area heap's getHeap, so the
 # swap area comes off base 01's 64-sector element, from its end like SVC 33:
 # base 01 displacement 46 (64 - 18), relative 01002E = 65582.
-check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582 (nutwl, c18bbfb8)'
+check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582'
 check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  XR2 2000  PSR 01'
 # Re-derived: conditional create is IMPLEMENTED (the search is SVC 2F action 4's
 # own settled walk). In this sandbox task id 0002 does not exist, so the create
@@ -189,26 +199,26 @@ check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  X
 check "35  conditional create implemented " 'command 1 (conditional create), type 81'
 check "35  translated-zero anchor searches " 'raw anchor 800000 is translated zero'
 check "35  a missing task id is said aloud " 'names no task block on queue header 39'
-check "35  an invalid command is 998       " 'is not 1, 2 or 3 - nucwrk calls nuersvc with code 998'
+checkre "35  an invalid command is 998       " 'is not 1, 2 or 3 - .*code 998'
 check "35  deletes exhausted workspace     " 'deleted the task work space of type 82'
 check "2C  rebuilt workspace is empty again" 'IAR 1045  ARR 0000  XR1 0000  XR2 2000  PSR 01'
 check "35  flag 01 maps the initial page    " 'type 83, flags 42, +16 = 1, +18 = +42 = 1'
 
-# Q bit 7's wait is decoded but refused: nutwal's wait arm (c18927a4) is nugwaitc
-# with general-wait mask 0x4000 (getHeap's 0x00FF4000 failure code AND 0xFFFF,
-# c189279c), and the ONLY poster is extendHeap's SSP task (NuEmul[0xFF8] gate),
+# Q bit 7's wait is decoded but refused: SVC 33's wait arm is the general wait
+# with general-wait mask 0x4000 (getHeap's 0x00FF4000 failure code AND 0xFFFF),
+# and the ONLY poster is extendHeap's SSP task (gated by the emulator layer),
 # which this machine does not model - so the wait can never end. High, the
 # manual's own "not available", is answered instead of deadlocking. The trace
 # names the mask and the extendHeap dependency, so the refusal is precise.
-check "33  Q bit 7's wait is named, not faked" 'Q bit 7 set takes nutwal'"'"'s unconditional wait arm (c18927a4) - nugwaitc with general-wait mask 4000'
+checkre "33  Q bit 7's wait is named, not faked" 'Q bit 7 set takes .*unconditional wait arm.* - .*general-wait mask 4000'
 check "33  ...and cites the extendHeap poster" 'the only poster is extendHeap'"'"'s SSP task'
 
 # ---------------------------------------------------------------------------
 # A second run with NOTHING pre-loaded, so the emulator builds queue header 46
-# itself - csipl c18326ec..c18327dc, transcribed. This is the machine's state at
+# itself - as csipl builds it, transcribed. This is the machine's state at
 # IPL, and the two things it asserts are the two that matter: base FE resolves,
 # and SVC 33 cannot allocate, because both of csipl's headers are past the bound
-# getHeap applies at c18b8700.
+# getHeap applies.
 # ---------------------------------------------------------------------------
 cat > "$TMP/ipl.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim

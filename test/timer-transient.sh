@@ -39,7 +39,7 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 [ -n "$VERBOSE" ] && echo "$out"
 
 
-check "0A/40 body is recognized              " 'transient 0A (nutix): XR2 TRB 000C00, operation 40, representation 8'
+check "0A/40 body is recognized              " 'transient 0A (timer): XR2 TRB 000C00, operation 40, representation 8'
 check "call returns past six-byte SVC         " 'IAR 1006'
 check "transient area is synchronously idle   " 'emulator body implemented; transient area busy no; queue depth 0'
 check "trace states no scheduling side effect " 'no task post, wait, or scheduling side effect'

@@ -43,7 +43,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     uint16_t eye = block == 0 ? static_cast<uint16_t>(0) : m_.readHalf(block + StorageBlock::kOffEyecatcher);
     if (eye != GuestLowStorage::kEyeSystemBlock && eye != GuestLowStorage::kEyeProgramBlock) {
         trace_.csp("SVC {:02X}: {} = {:06X} is neither a storage block nor a program block - its eyecatcher is {:04X}, "
-                   "and NuXlateHeap::init accepts only SB and PB (c18cb970)",
+                   "and the translation heap's init accepts only SB and PB",
                    req.r, assignCall ? "XR1" : "XR2", block, eye);
         return false;
     }
@@ -57,7 +57,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     WorkSpaceHeap* heap = workSpaceFor(block);
     if (heap == nullptr) {
         trace_.csp("SVC {:02X}: storage block {:06X} says its work space is {} page(s) long, so there is nothing to "
-                   "assign from (sb+16, the bound getHeap applies at c18cb08c)",
+                   "assign from (sb+16, the bound getHeap applies)",
                    req.r, block, m_.readHalf(block + StorageBlock::kOffSizePages));
         return false;
     }
@@ -75,7 +75,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
         }
         if (!heap->free(displacement, length)) {
             trace_.csp("SVC 2D: {} bytes at displacement {:04X} are not all assigned in the work space at {:06X} - "
-                       "setBitsOff restores them and raises handleError (c18caf2c); nothing freed",
+                       "setBitsOff restores them and raises handleError; nothing freed",
                        WorkSpaceHeap::round(length), displacement, block);
             return true;
         }
@@ -92,7 +92,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
         return true;
     }
 
-    // NuXlateHeap::init's bases (c18cb990..c18cba08): a virtual answer is
+    // The translation heap's initial bases: a virtual answer is
     // counted from sb+12 pages, a translated one from the mapped address in
     // WR7, and the search may place a run anywhere below the end of the
     // address space the answer lives in - 2 MB of virtual work space, or the
@@ -108,7 +108,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     bool wholeSpace = false;
     if (!tableExists && m_.readHalf(block + StorageBlock::kOffPagesMapped) == 0 &&
         m_.readAddr24(block + ControlBlock::kOffStorageChain) == 0 && length == heap->capacity()) {
-        // c18cb060..c18cb0b0: nothing mapped, no allocation table and a
+        // Nothing mapped, no allocation table and a
         // request for exactly the whole space - getHeap takes all of it
         // without a search and marks the block +8 bit 0.
         at = 0;
@@ -117,20 +117,20 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
         at = heap->place(length, fewestPages, limit);
     }
     if (at < 0) {
-        trace_.csp("SVC 2C: no run of {} bytes in the work space at {:06X} ({} free) - NuXlateHeap::search fails and "
-                   "getHeap answers 14000 (c18cb1b0..c18cb1bc)",
+        trace_.csp("SVC 2C: no run of {} bytes in the work space at {:06X} ({} free) - the translation heap's search "
+                   "fails and getHeap answers 14000",
                    size, block, heap->available());
         return workSpaceAssignFailed(req, block, kWorkSpaceSearchFailed);
     }
 
     // A run that ends past sb+16 is first made real: extendTwa moves the
-    // work space to a larger task work area allocation (c18cb184..c18cb1ac).
+    // work space to a larger task work area allocation.
     // A program's region is grown through the job's ceiling instead, below.
     if (!programRegion && at + size > heap->capacity()) {
         const int pages = (at + size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift;
         if (!extendWorkSpace(block, pages, "SVC 2C")) {
             trace_.csp("SVC 2C: the run at displacement {:04X} ends past the work space's {} page(s) and extendTwa could "
-                       "not grow it to {} - getHeap answers 4000 (c18cb19c..c18cb1ac)",
+                       "not grow it to {} - getHeap answers 4000",
                        at, m_.readHalf(block + StorageBlock::kOffSizePages), pages);
             return workSpaceAssignFailed(req, block, kWorkSpaceExtendFailed);
         }
@@ -151,8 +151,8 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     // block's published pages, getHeap does not answer Low: it raises the
     // JCB ceiling through mspag000 function 04 and retries, and the larger
     // region is then published exactly as SVC 12 publishes a grown one, so
-    // nucratr maps the new task-work-area-backed page before the caller
-    // touches it.  The heap's own capacity (+16) is unchanged.
+    // the ATR rebuild maps the new task-work-area-backed page before the
+    // caller touches it.  The heap's own capacity (+16) is unchanged.
     if (translated && m_.readHalf(block + StorageBlock::kOffEyecatcher) == GuestLowStorage::kEyeProgramBlock) {
         const int loadPage = ProgramBlock::loadPage(m_, block);
         const int endLogical = mapped + at + size;
@@ -167,7 +167,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
             }
             m_.writeHalf(block + ProgramBlock::kOffPageCount, static_cast<uint16_t>(neededPages));
             m_.writeHalf(block + ProgramBlock::kOffPagesReady, static_cast<uint16_t>(neededPages));
-            // getHeap's JCB traffic (c18cb104..c18cb178): the ceiling at +137
+            // getHeap's JCB traffic: the ceiling at +137
             // is what mspag000 function 04 rewrites, +89 latches the old
             // ceiling while the growth counter at +90..91 is still zero, and
             // the counter is then incremented.  +92 is NOT touched: SSP
@@ -187,12 +187,12 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
             // it on this task keeps its own ATR file, repointed rather than
             // rebuilt when the callee exits, so the new page would stay
             // protected there: rb+44 bit 0x40 is exactly the "rebuild on
-            // resume" request nupexit honours (c18a4184).
+            // resume" request program exit honours.
             int marked = markOuterFramesStale(rb);
             buildTranslationRegisters(req.taskBlock);
             trace_.csp("SVC 2C: {} outer request block(s) marked for an ATR rebuild on resume (rb+44 bit 40)", marked);
             trace_.csp("SVC 2C: the area ending at logical {:04X} lies past program block {:06X}'s {} published page(s); "
-                       "getHeap grows the region to {} page(s) (mspag000 function 04 and retry, c18cb124..c18cb178) and "
+                       "getHeap grows the region to {} page(s) (mspag000 function 04 and retry) and "
                        "publishes it as SVC 12 would; JCB {:06X} ceiling raised and growth counted",
                        endLogical, block, published, neededPages, jcb);
         }
@@ -203,23 +203,21 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     // and SB+16 remains capacity.  When the mark grows the task's registers
     // are rebuilt at once, so storage assigned above registers SVC 2F
     // already built as protected becomes addressable before the call
-    // returns.  rb+47 is zeroed first (c18cb22c).
+    // returns.  rb+47 is zeroed first.
     int highWaterPages = (at + size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift;
     int oldHighWater = m_.readHalf(block + StorageBlock::kOffPagesMapped);
     if (highWaterPages > oldHighWater) {
         m_.writeHalf(block + StorageBlock::kOffPagesMapped, static_cast<uint16_t>(highWaterPages));
         m_.writeHalf(block + ControlBlock::kOffPagesMappedCopy, static_cast<uint16_t>(highWaterPages));
-        trace_.csp("SVC 2C: storage block {:06X} mapped/high-water pages raised {} -> {} (NuXlateHeap::getHeap "
-                   "c18cb200/c18cb208)",
+        trace_.csp("SVC 2C: storage block {:06X} mapped/high-water pages raised {} -> {} (getHeap)",
                    block, oldHighWater, highWaterPages);
         m_.writeByte(rb + kRbTransientMark, 0);
         buildTranslationRegisters(req.taskBlock);
-        trace_.csp("SVC 2C: rebuilt task {:06X} ATRs after high-water growth (NuXlateHeap::getHeap -> nucratr "
-                   "c18cb218..c18cb23c)",
+        trace_.csp("SVC 2C: rebuilt task {:06X} ATRs after high-water growth (getHeap -> the ATR rebuild)",
                    req.taskBlock);
     }
 
-    // c18cb1d0..c18cb1f0: (base + displacement) with the translated bit on,
+    // (base + displacement) with the translated bit on,
     // all 23 bits of it - a work space past 64 KB answers above 80FFFF.
     int answer = kTranslatedBit | ((base + at) & 0x7FFFFF);
     m_.writeByte(rb + RequestBlock::kOffXr1High, static_cast<uint8_t>(answer >> 16));
@@ -236,17 +234,17 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     return true;
 }
 
-// nuxasgn's failure arms (c18e98dc..c18e99d4).  getHeap's 4000 (extendTwa
-// could not grow the space) would wait unconditionally when NuEmul[0xFF8]
-// is set; that word belongs to the task work area extender this machine
-// does not have, so it is zero and 4000 joins 14000 (the search failed).
+// The work-space assign's failure arms.  getHeap's 4000 (extendTwa
+// could not grow the space) would wait unconditionally when the emulator
+// layer's extender word is set; that word belongs to the task work area
+// extender this machine does not have, so it is zero and 4000 joins 14000 (the search failed).
 // Then: a program's region (sb+4 = 1), no Q bit 7, or a mapped address
 // (Q bit 5) answers Low; so does a task work space (type 80 and up) already
 // at its largest, 1024 pages.  Everything else waits: sb+8 bit 20 is set
-// and the task takes nugwaitc's general wait on 4000, which putHeap posts
-// when it frees space in a block with that bit on.  nugwaitc leaves tb+4
-// 0C, the post clears 04, and the dispatcher re-issues the SVC 2C
-// (nudspchtb), which runs from the top and finds the space.
+// and the task takes the general wait on 4000, which putHeap posts when it
+// frees space in a block with that bit on.  The general wait leaves tb+4
+// 0C, the post clears 04, and the dispatcher re-issues the SVC 2C from its
+// top, which runs from the top and finds the space.
 bool As36ControlStorageProcessor::workSpaceAssignFailed(SvcRequest& req, int block, int code)
 {
     constexpr uint8_t kMappedAddressInWr7 = 0x04;   // Q bit 5
@@ -268,26 +266,28 @@ bool As36ControlStorageProcessor::workSpaceAssignFailed(SvcRequest& req, int blo
 
     if (low != nullptr) {
         setCondition(req, kPsrLow);
-        trace_.csp("SVC 2C: getHeap answered {:X} and {} - Low (nuxasgn c18e9980..c18e999c)", code, low);
+        trace_.csp("SVC 2C: getHeap answered {:X} and {} - Low (the work-space assign)", code, low);
         return true;
     }
 
     m_.writeByte(block + StorageBlock::kOffFlags,
                  static_cast<uint8_t>(m_.readByte(block + StorageBlock::kOffFlags) | StorageBlock::kFlagSpaceWaiter));
     trace_.csp("SVC 2C: getHeap answered {:X} and Q bit 7 asks to wait for space in the work space at {:06X} - sb+8 bit "
-               "20 set, nugwaitc on {:04X} (nuxasgn c18e99c0..c18e99d4); the SVC is issued again when putHeap posts it",
+               "20 set, the general wait on {:04X} (the work-space assign); the SVC is issued again when putHeap "
+               "posts it",
                code, block, kSpaceWaitMask);
     return supervisorGeneralWait(req.taskBlock, kSpaceWaitMask, "SVC 2C");
 }
 
-// putHeap's tail (c18cad98..c18cadd4): when a task waits for space in this
-// block, general-post condition 4000 (nugpstcs(40, 00)) and clear the bit.
+// putHeap's tail: when a task waits for space in this
+// block, general-post condition 4000 (the general post of 40, 00) and clear
+// the bit.
 void As36ControlStorageProcessor::postSpaceWaiters(int block, const std::string& call)
 {
     uint8_t flags = m_.readByte(block + StorageBlock::kOffFlags);
     if ((flags & StorageBlock::kFlagSpaceWaiter) == 0) return;
     trace_.csp("{}: the work space at {:06X} has a task waiting for space (sb+8 bit 20) - putHeap posts general-wait "
-               "condition 4000 and clears the bit (c18cadb8..c18cadd0)",
+               "condition 4000 and clears the bit",
                call, block);
     SvcRequest post;
     post.taskBlock = currentTaskBlock_;
@@ -301,7 +301,7 @@ void As36ControlStorageProcessor::postSpaceWaiters(int block, const std::string&
                  static_cast<uint8_t>(m_.readByte(block + StorageBlock::kOffFlags) & ~StorageBlock::kFlagSpaceWaiter));
 }
 
-// NuXlateHeap::init's storage block tail (c18cba34..c18cbaa8): a block
+// The translation heap init's storage block tail: a block
 // whose whole space went to one assign before it had an allocation table
 // (+8 bit 0, +18 = +16, +13..15 zero) gets the table turned on in full and
 // the bit cleared the next time the heap is used.  The free list here
@@ -316,12 +316,12 @@ void As36ControlStorageProcessor::completeWholeSpaceAssign(int block, const std:
     if (mappedPages == 0 || mappedPages != m_.readHalf(block + StorageBlock::kOffSizePages)) return;
     m_.writeByte(block + StorageBlock::kOffFlags, static_cast<uint8_t>(flags & ~StorageBlock::kFlagWholeSpaceAssigned));
     trace_.csp("{}: the work space at {:06X} was assigned whole before it had an allocation table; init turns the table "
-               "on and clears sb+8 bit 01 (c18cba98..c18cbaa8)",
+               "on and clears sb+8 bit 01",
                call, block);
 }
 
 // Every request block below this one on its task's stack: rb+44 bit 0x40
-// asks nupexit to rebuild that frame's ATR file when it is resumed.
+// asks program exit to rebuild that frame's ATR file when it is resumed.
 int As36ControlStorageProcessor::markOuterFramesStale(int rb)
 {
     int outer = m_.readAddr24(rb + RequestBlock::kOffPrevious);
@@ -335,13 +335,14 @@ int As36ControlStorageProcessor::markOuterFramesStale(int rb)
     return marked;
 }
 
-// NuXlateHeap::extendTwa (c18cb270..c18cb4f8): give a work space `pages`
-// pages by moving it.  A new task work area allocation of pages * 8 + 2
-// sectors (nutwl), the old pages' bytes copied into it (memcpy of sb+16
-// pages through nutwbsss), the old allocation cleared and freed (nudtwl),
-// sb+24..26 and sb+16 rewritten.  Then every task on queue 39 whose
-// current request block has a map entry naming the block gets rb+47 = 0
-// and its translation registers rebuilt (nucratr), and every request block
+// extendTwa: give a work space `pages` pages by moving it.  A new task work
+// area allocation of pages * 8 + 2 sectors (the task-work-area extent
+// assign), the old pages' bytes copied into it (memcpy of sb+16 pages
+// through the block-sector lookup), the old allocation cleared and freed
+// (the task-work-area extent release), sb+24..26 and sb+16 rewritten.  Then
+// every task on queue 39 whose current request block has a map entry naming
+// the block gets rb+47 = 0 and its translation registers rebuilt (the ATR
+// rebuild), and every request block
 // below the current one on each task is marked for a rebuild on resume
 // (rb+44 bit 40).  False, with nothing changed, when the task work area
 // has no room.
@@ -355,7 +356,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     const int oldDisk = m_.readAddr24(block + StorageBlock::kOffDiskAddress);
     if (oldDisk == 0) {
         trace_.csp("{}: extendTwa: the work space at {:06X} has no task work area allocation (+24..26 is zero); what "
-                   "nutwbsss answers for zero is not decoded, so the space is not grown",
+                   "the block-sector lookup answers for zero is not decoded, so the space is not grown",
                    call, block);
         return false;
     }
@@ -363,7 +364,8 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     std::string allocateWhy;
     const int at = allocateSwapArea(sectors, allocateWhy);
     if (at < 0) {
-        trace_.csp("{}: extendTwa: nutwl has no {} sector(s) of task work area for a {}-page work space at {:06X}: {}",
+        trace_.csp("{}: extendTwa: the task-work-area extent assign has no {} sector(s) of task work area for a "
+                   "{}-page work space at {:06X}: {}",
                    call, sectors, pages, block, allocateWhy);
         return false;
     }
@@ -390,7 +392,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     const int oldSectors = swapAreaSectors(m_.readByte(block + StorageBlock::kOffFlags), oldPages);
     std::string clearWhy;
     if (!clearTaskWorkArea(oldDisk - 1, oldSectors, clearWhy))
-        trace_.csp("{}: extendTwa: NuTwaClearAction could not clear the old {} sector(s): {}", call, oldSectors, clearWhy);
+        trace_.csp("{}: extendTwa: the task-work-area clear could not clear the old {} sector(s): {}", call, oldSectors, clearWhy);
     freeSwapArea(oldDisk - 1, oldSectors, call);
 
     m_.writeAddr24(block + StorageBlock::kOffDiskAddress, newDisk);
@@ -400,10 +402,11 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
         frames->second.resize(static_cast<std::size_t>(pages), 0);
 
     trace_.csp("{}: extendTwa: the work space at {:06X} grows from {} to {} page(s) - {} sector(s) of task work area at "
-               "relative sector {} replace {} at {} (nutwl, memcpy, nudtwl; c18cb2bc..c18cb38c)",
+               "relative sector {} replace {} at {} (task-work-area extent assign, memcpy, task-work-area extent "
+               "release)",
                call, block, oldPages, pages, sectors, at, oldSectors, oldDisk - 1);
 
-    // c18cb390..c18cb4e0: every task on queue 39.
+    // Every task on queue 39.
     int header = GuestLowStorage::queueHeader(kTaskPriorityQueue);
     int tb = m_.readAddr24(header);
     for (int steps = 0; tb != 0; steps++) {
@@ -420,14 +423,14 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
             if (names) {
                 m_.writeByte(rb + kRbTransientMark, 0);
                 rebuildTaskTranslationRegisters(tb);
-                trace_.csp("{}: extendTwa: task {:06X}'s request block {:06X} maps the work space - rb+47 = 0 and nucratr "
-                           "(c18cb46c..c18cb478)",
+                trace_.csp("{}: extendTwa: task {:06X}'s request block {:06X} maps the work space - rb+47 = 0 and the ATR "
+                           "rebuild",
                            call, tb, rb);
             }
             int marked = markOuterFramesStale(rb);
             if (marked != 0)
                 trace_.csp("{}: extendTwa: task {:06X}: {} outer request block(s) marked for an ATR rebuild on resume "
-                           "(rb+44 bit 40, c18cb4a0..c18cb4c8)",
+                           "(rb+44 bit 40)",
                            call, tb, marked);
         }
         tb = m_.readAddr24(tb + TaskBlock::kOffQueue39Link);
@@ -435,7 +438,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     return true;
 }
 
-// nucratr for any task: the task's own ATR file is rebuilt; the live
+// The ATR rebuild for any task: the task's own ATR file is rebuilt; the live
 // registers change only when that task is the one running.
 void As36ControlStorageProcessor::rebuildTaskTranslationRegisters(int tb)
 {
@@ -449,23 +452,23 @@ void As36ControlStorageProcessor::rebuildTaskTranslationRegisters(int tb)
     std::copy(live.begin(), live.end(), std::begin(m_.atr));
 }
 
-// NuEmul::nuxfreec(sb, area, length) is putHeap with Q 80 and no mapped
-// address (c18e9b40..c18e9b60), so the area is a virtual work-space address:
+// The emulator layer's work-space free (sb, area, length) is putHeap with Q
+// 80 and no mapped address, so the area is a virtual work-space address:
 // putHeap refuses one whose low six bits are not zero or that is below
-// 800000 (c18cad30..c18cad5c, handleError) and otherwise turns the elements
-// from (area >> 6) & 1FFFF on for the length off (setBitsOff, c18cad94).
+// 800000 (handleError) and otherwise turns the elements
+// from (area >> 6) & 1FFFF on for the length off (setBitsOff).
 bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int length, const std::string& call)
 {
     uint16_t eye = block == 0 ? static_cast<uint16_t>(0) : m_.readHalf(block + StorageBlock::kOffEyecatcher);
     if (eye != GuestLowStorage::kEyeSystemBlock && eye != GuestLowStorage::kEyeProgramBlock) {
-        trace_.csp("{}: nuxfreec: {:06X} is neither a storage block nor a program block - its eyecatcher is {:04X}; "
+        trace_.csp("{}: work-space free: {:06X} is neither a storage block nor a program block - its eyecatcher is {:04X}; "
                    "nothing freed",
                    call, block, eye);
         return false;
     }
     if ((area & (WorkSpaceHeap::kGranularity - 1)) != 0 || area < kTranslatedBit || length <= 0) {
-        trace_.csp("{}: nuxfreec: area {:06X} length {} is not a 64-byte-aligned virtual work-space address "
-                   "(putHeap's handleError, c18cad58); nothing freed",
+        trace_.csp("{}: work-space free: area {:06X} length {} is not a 64-byte-aligned virtual work-space address "
+                   "(putHeap's handleError); nothing freed",
                    call, area, length);
         return false;
     }
@@ -473,12 +476,12 @@ bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int len
     WorkSpaceHeap* heap = workSpaceFor(block);
     int displacement = area & ~kTranslatedBit;
     if (heap == nullptr || !heap->free(displacement, length)) {
-        trace_.csp("{}: nuxfreec: {} bytes at {:06X} are not all assigned in the work space at {:06X} - setBitsOff "
-                   "restores them and raises handleError (c18caf2c); nothing freed",
+        trace_.csp("{}: work-space free: {} bytes at {:06X} are not all assigned in the work space at {:06X} - setBitsOff "
+                   "restores them and raises handleError; nothing freed",
                    call, WorkSpaceHeap::round(length), area, block);
         return false;
     }
-    trace_.csp("{}: nuxfreec freed {} bytes at displacement {:04X} of the work space at {:06X}; {} bytes free", call,
+    trace_.csp("{}: work-space free freed {} bytes at displacement {:04X} of the work space at {:06X}; {} bytes free", call,
                WorkSpaceHeap::round(length), displacement, block, heap->available());
     postSpaceWaiters(block, call);
     return true;
@@ -522,7 +525,7 @@ bool As36ControlStorageProcessor::map(SvcRequest& req)
     int pb = m_.readAddr24(rb + RequestBlock::kOffProgramBlock);
     if (pb == 0) {
         trace_.csp("SVC 2F: request block {:04X} has no program block at +41, and the map table is at rb + 64 + pb[63] * "
-                   "16 (nucfmapm)",
+                   "16 (the map-table lookup)",
                    rb);
         return false;
     }
@@ -667,13 +670,13 @@ void As36ControlStorageProcessor::compactMapTable(int rb, int pb, const std::str
         if (block != 0xFFFFFF && heap_.contains(block)) {
             uint16_t eye = m_.readHalf(block);
             if (eye == GuestLowStorage::kEyeProgramBlock || eye == GuestLowStorage::kEyeSystemBlock)
-                deactivateControlBlock(block, call + " nucmcomp");
+                deactivateControlBlock(block, call + " map compaction");
             else
-                trace_.csp("{}: nucmcomp removed zero-length entry {}, but block {:06X} has eyecatcher {:04X}; no reference "
+                trace_.csp("{}: map compaction removed zero-length entry {}, but block {:06X} has eyecatcher {:04X}; no reference "
                            "released",
                            call, i, block, eye);
         } else if (block != 0xFFFFFF) {
-            trace_.csp("{}: nucmcomp removed zero-length entry {}, but block {:06X} is outside the live system queue space",
+            trace_.csp("{}: map compaction removed zero-length entry {}, but block {:06X} is outside the live system queue space",
                        call, i, block);
         }
 
@@ -686,7 +689,7 @@ void As36ControlStorageProcessor::compactMapTable(int rb, int pb, const std::str
     }
 
     if (removed != 0)
-        trace_.csp("{}: nucmcomp removed {} zero-length map entr{}; rb {:06X} now has {} (c1891d20)", call, removed,
+        trace_.csp("{}: map compaction removed {} zero-length map entr{}; rb {:06X} now has {}", call, removed,
                    removed == 1 ? "y" : "ies", rb, count);
 }
 
@@ -730,7 +733,7 @@ bool As36ControlStorageProcessor::mapRegister(int rb, uint8_t parm2, int action,
         case MapParameterList::kRegisterListReadOnly:
             break;
         default:
-            trace_.csp("SVC 2F: register selector {} is outside 1-10, which is nuersvc code 83 (c1891428)", selector);
+            trace_.csp("SVC 2F: register selector {} is outside 1-10, which is SVC error code 83", selector);
             return false;
     }
 
@@ -827,15 +830,15 @@ bool As36ControlStorageProcessor::mapAction(SvcRequest& req, int action, uint8_t
                     // With rb+3..5 zero there is no caller's request block to
                     // copy, and the guard ahead of the fallback arm is always
                     // true during SVC 2F, so the entry is skipped, not refused.
-                    trace_.csp("SVC 2F: action 5 with rb+3..5 zero builds no entry - nucm1000's this[0x3B0]==R-byte guard "
-                               "(c18919c4) is always true during SVC 2F, so it skips to the loop tail");
+                    trace_.csp("SVC 2F: action 5 with rb+3..5 zero builds no entry - the SVC 2F map routine's request-byte "
+                               "guard is always true during SVC 2F, so it skips to the loop tail");
                     return true;
                 }
-                trace_.csp("SVC 2F: action 7 names request block 0, whose eyecatcher is not RB - nuersvc code 83 (c1891cd4)");
+                trace_.csp("SVC 2F: action 7 names request block 0, whose eyecatcher is not RB - SVC error code 83");
                 return false;
             }
             if (action == MapParameterList::kActionByRequestBlock && m_.readHalf(other) != GuestLowStorage::kEyeRequestBlock) {
-                trace_.csp("SVC 2F: action 7 names {:06X}, whose eyecatcher {:04X} is not RB (c1891ccc)", other,
+                trace_.csp("SVC 2F: action 7 names {:06X}, whose eyecatcher {:04X} is not RB", other,
                            m_.readHalf(other));
                 return false;
             }
@@ -846,7 +849,7 @@ bool As36ControlStorageProcessor::mapAction(SvcRequest& req, int action, uint8_t
             return mapByTypeAndId(req, entry, pb, sourcePage, startPage, pages, whole, entries, lastEntry);
 
         default:
-            trace_.csp("SVC 2F: action {} is not one nucm1000 dispatches, which is nuersvc code 83 (c18917ac)", action);
+            trace_.csp("SVC 2F: action {} is not one the SVC 2F map routine dispatches, which is SVC error code 83", action);
             return false;
     }
 }
@@ -880,7 +883,7 @@ bool As36ControlStorageProcessor::appendMapEntry(int rb, int pb, int startPage, 
         }
         if (at >= MapTable::blockEnd(m_, rb))
             return refuse("SVC 2F: map table entry {} would start at {:04X}, past the end of the {}-byte request block - "
-                          "nuersvc code 83 (V4R4 c1891834); no zero-length replacement slot exists",
+                          "SVC error code 83; no zero-length replacement slot exists",
                           count, at, MapTable::blockEnd(m_, rb) - rb);
     }
 
@@ -1012,7 +1015,7 @@ bool As36ControlStorageProcessor::mapAnotherRequestBlock(int rb, int pb, int oth
         if (roomAt >= MapTable::blockEnd(m_, rb)) {
             trace_.csp("SVC 2F: the request block's own storage (pages {}..{} of rb {:06X}) is left unmapped - the {}-byte "
                        "callee block is full at {} entr{}, and this emulator-only entry stands in for a work-area block "
-                       "SLIC would have counted in nuprblen",
+                       "the Advanced/36's internal code would have counted in the request-block length",
                        p, run - 1, other, MapTable::blockEnd(m_, rb) - rb, MapTable::count(m_, rb),
                        MapTable::count(m_, rb) == 1 ? "y" : "ies");
             break;
@@ -1056,8 +1059,8 @@ bool As36ControlStorageProcessor::mapByTypeAndId(SvcRequest& req, const uint8_t*
     std::string why;
     int block = findWorkSpace(req.taskBlock, type, id, why);
     if (block == 0) {
-        trace_.csp("SVC 2F: action 4 asks for the work space of type {:02X} and id {:04X} - {}, which is nuersvc code 83 "
-                   "(c1891964)",
+        trace_.csp("SVC 2F: action 4 asks for the work space of type {:02X} and id {:04X} - {}, which is SVC error "
+                   "code 83",
                    type, id, why);
         return false;
     }
@@ -1081,9 +1084,9 @@ bool As36ControlStorageProcessor::mapByTypeAndId(SvcRequest& req, const uint8_t*
 // block's own chain at tb+43, where a zero id means the current task.  The
 // chain link is +9..11 and the key the one-byte type at +4.
 //
-// nucwrk masks the list's +9..11 to 23 bits first (c18bb988..c18bb998).  Zero
-// takes nuquscs(11,4,1), the first block of the type on the chain
-// (c18bb9e4).  Anything else takes nuqscan(11,11,3) (c18bb9b0), which
+// The SVC 35 routine masks the list's +9..11 to 23 bits first.  Zero
+// takes the type scan (11,4,1), the first block of the type on the chain.
+// Anything else takes the chain scan (11,11,3), which
 // compares each block's own address with that candidate, so only that block
 // is found.  The search runs before the command is dispatched, so a delete
 // names exactly the work space it means just as a conditional create does.
@@ -1097,7 +1100,7 @@ int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int 
     } else {
         int tb = findTaskById(id, taskBlock);
         if (tb == 0) {
-            why = fmt::format("no task block with id {:04X} is on queue header {} (nuidfind, c18b57d4)", id,
+            why = fmt::format("no task block with id {:04X} is on queue header {} (the task-id lookup)", id,
                               ControlBlock::kTaskQueue);
             return 0;
         }
@@ -1112,8 +1115,8 @@ int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int 
     }
 
     why = candidate != 0
-              ? fmt::format("work space {:06X} is not on the chain at {:04X} (nuqscan over the link at +9..11)", candidate, head)
-              : fmt::format("no control block of type {:02X} is on the chain at {:04X} (nuquscs over +4, link +9..11)", type, head);
+              ? fmt::format("work space {:06X} is not on the chain at {:04X} (the chain scan over the link at +9..11)", candidate, head)
+              : fmt::format("no control block of type {:02X} is on the chain at {:04X} (the type scan over +4, link +9..11)", type, head);
     return 0;
 }
 
@@ -1164,10 +1167,10 @@ void As36ControlStorageProcessor::buildTranslationRegisters(int tb)
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
     AtrFile* file = atrFiles_.owned(handle, rb);
     if (file == nullptr) {
-        trace_.csp("nucratr: request block {:04X} does not own ATR file {:04X} (AtrFile[0x128] mismatch at c189717c). SLIC "
+        trace_.csp("ATR rebuild: request block {:04X} does not own ATR file {:04X} (AtrFile[0x128] mismatch). The A/36 host "
                    "would fill through a null pointer here; nothing is decoded past that, so no registers are built",
                    rb, handle);
-        selectTranslationFile(rb, "nucratr");
+        selectTranslationFile(rb, "ATR rebuild");
         return;
     }
     uint16_t* atr = file->atr;
@@ -1183,7 +1186,7 @@ void As36ControlStorageProcessor::buildTranslationRegisters(int tb)
     int mapped = 0;
     int first = ProgramBlock::loadPage(m_, pb);
     if ((attribute & ProgramBlock::kAttributeNoMapping) != 0) {
-        trace_.csp("nucratr: pb+52 = {:02X} has bit 0x02 or 0x10, so no module pages are mapped", attribute);
+        trace_.csp("ATR rebuild: pb+52 = {:02X} has bit 0x02 or 0x10, so no module pages are mapped", attribute);
     } else {
         // The entry is the real page of logical page pb[12] + i: a bias from
         // where a page is addressed to where its bytes are, which is the
@@ -1201,12 +1204,12 @@ void As36ControlStorageProcessor::buildTranslationRegisters(int tb)
         int disk = m_.readAddr24(pb + StorageBlock::kOffDiskAddress);
         if (disk != 0 && regionPages > pages && first + pages < kAtrCount) {
             int tail = std::min(regionPages - pages, kAtrCount - first - pages);
-            const std::vector<int>* backing = workSpaceResidentPages(pb, "nucratr", pages, tail);
+            const std::vector<int>* backing = workSpaceResidentPages(pb, "ATR rebuild", pages, tail);
             if (backing != nullptr) {
                 for (int i = 0; i < tail; i++, mapped++)
                     atr[first + pages + i] = static_cast<uint16_t>(
                         (*backing)[static_cast<std::size_t>(pages + i)] >> machine::MachineState::kPageShift);
-                trace_.csp("nucratr: program block {:06X} task-work-area tail pages {}..{} mapped at region pages {}..{}",
+                trace_.csp("ATR rebuild: program block {:06X} task-work-area tail pages {}..{} mapped at region pages {}..{}",
                            pb, pages, pages + tail - 1, first + pages, first + pages + tail - 1);
             }
         }
@@ -1214,11 +1217,11 @@ void As36ControlStorageProcessor::buildTranslationRegisters(int tb)
 
     applyMapTable(rb, pb, atr);
 
-    trace_.csp("nucratr: {} module ATR(s) from index {} into ATR file {:04X}; ATR 0 {}, ATR 1 {}", mapped, first, handle,
+    trace_.csp("ATR rebuild: {} module ATR(s) from index {} into ATR file {:04X}; ATR 0 {}, ATR 1 {}", mapped, first, handle,
                atr[0] == machine::MachineState::kAtrProtect ? "protected" : "real",
                atr[1] == machine::MachineState::kAtrProtect ? "protected" : "real");
 
-    selectTranslationFile(rb, "nucratr");
+    selectTranslationFile(rb, "ATR rebuild");
 }
 
 // The request block's own map table, which is how everything that is not
@@ -1245,13 +1248,13 @@ void As36ControlStorageProcessor::applyMapTable(int rb, int pb, uint16_t* atr)
 
         uint16_t eye = m_.readHalf(block + StorageBlock::kOffEyecatcher);
         if (eye == GuestLowStorage::kEyeSystemBlock) {
-            // c18973e0..c1897430: the entry's count, but no more than sb+18
+            // The entry's count, but no more than sb+18
             // pages, taken FROM the displacement - the bound is not reduced
             // by where in the block the entry starts.
             int sbPages = m_.readHalf(block + StorageBlock::kOffPagesMapped);
             if (pages > sbPages) pages = sbPages;
             if (pages <= 0) {
-                trace_.csp("nucratr: storage block {:06X} has no swap area (+24..26 = {:06X}, {} mapped/high-water page(s)) "
+                trace_.csp("ATR rebuild: storage block {:06X} has no swap area (+24..26 = {:06X}, {} mapped/high-water page(s)) "
                            "- its pages stay protected",
                            block, m_.readAddr24(block + StorageBlock::kOffDiskAddress), sbPages);
                 continue;
@@ -1263,20 +1266,21 @@ void As36ControlStorageProcessor::applyMapTable(int rb, int pb, uint16_t* atr)
             int capacity = m_.readHalf(block + StorageBlock::kOffSizePages);
             int backed = std::min(pages, capacity - displacement);
             if (backed < pages)
-                trace_.csp("nucratr: map entry {} - region pages {}..{} would be storage block {:06X} pages {}..{}, past "
+                trace_.csp("ATR rebuild: map entry {} - region pages {}..{} would be storage block {:06X} pages {}..{}, past "
                            "its {} page(s); on the machine they reach beyond its task work area allocation, which is not "
                            "modelled, so they stay protected",
                            i, start + std::max(backed, 0), start + pages - 1, block, displacement + std::max(backed, 0),
                            displacement + pages - 1, capacity);
             if (backed <= 0) continue;
             pages = backed;
-            const std::vector<int>* resident = workSpaceResidentPages(block, "nucratr", displacement, pages);
+            const std::vector<int>* resident = workSpaceResidentPages(block, "ATR rebuild", displacement, pages);
             if (resident == nullptr) continue;
             for (int n = 0; n < pages && start + n < kAtrCount; n++)
                 atr[start + n] = static_cast<uint16_t>((*resident)[static_cast<std::size_t>(displacement + n)] >>
                                                        machine::MachineState::kPageShift);
-            trace_.csp("nucratr: map entry {} - region pages {}..{} are storage block {:06X} pages {}..{} at real "
-                       "{:06X}..{:06X}, independently paged from the task work area (nutwbsss -> nudiskaddr on sb+24..26)",
+            trace_.csp("ATR rebuild: map entry {} - region pages {}..{} are storage block {:06X} pages {}..{} at real "
+                       "{:06X}..{:06X}, independently paged from the task work area (block-sector lookup -> disk-address "
+                       "lookup on sb+24..26)",
                        i, start, start + pages - 1, block, displacement, displacement + pages - 1,
                        (*resident)[static_cast<std::size_t>(displacement)],
                        (*resident)[static_cast<std::size_t>(displacement + pages - 1)] + machine::MachineState::kPageBytes - 1);
@@ -1288,13 +1292,13 @@ void As36ControlStorageProcessor::applyMapTable(int rb, int pb, uint16_t* atr)
             if (pages > rbLimit) pages = rbLimit;
             int rbReal = (block >> machine::MachineState::kPageShift) + displacement;
             for (int n = 0; n < pages && start + n < kAtrCount; n++) atr[start + n] = static_cast<uint16_t>(rbReal + n);
-            trace_.csp("nucratr: map entry {} - region pages {}..{} are request block {:06X}'s own storage, resident "
+            trace_.csp("ATR rebuild: map entry {} - region pages {}..{} are request block {:06X}'s own storage, resident "
                        "identity at real pages {}..{}",
                        i, start, start + pages - 1, block, rbReal, rbReal + pages - 1);
             continue;
         }
         if (eye != GuestLowStorage::kEyeProgramBlock) {
-            trace_.csp("nucratr: map entry {} names {:06X} (eyecatcher {:04X}, neither SB nor PB) - region pages {}..{} "
+            trace_.csp("ATR rebuild: map entry {} names {:06X} (eyecatcher {:04X}, neither SB nor PB) - region pages {}..{} "
                        "stay protected",
                        i, block, eye, start, start + pages - 1);
             continue;
@@ -1307,7 +1311,7 @@ void As36ControlStorageProcessor::applyMapTable(int rb, int pb, uint16_t* atr)
             int page = (moduleBytes(block) >> machine::MachineState::kPageShift) + displacement;
             for (int n = 0; n < resident && start + n < kAtrCount; n++)
                 atr[start + n] = static_cast<uint16_t>(page + n);
-            trace_.csp("nucratr: map entry {} - region pages {}..{} are program block {:06X} resident pages {}..{}", i,
+            trace_.csp("ATR rebuild: map entry {} - region pages {}..{} are program block {:06X} resident pages {}..{}", i,
                        start, start + resident - 1, block, page, page + resident - 1);
         }
 
@@ -1320,12 +1324,12 @@ void As36ControlStorageProcessor::applyMapTable(int rb, int pb, uint16_t* atr)
         int disk = m_.readAddr24(block + StorageBlock::kOffDiskAddress);
         if (tail > 0 && disk != 0 && regionPages > residentPages && tailDisplacement < regionPages) {
             tail = std::min(tail, regionPages - tailDisplacement);
-            const std::vector<int>* backing = workSpaceResidentPages(block, "nucratr", tailDisplacement, tail);
+            const std::vector<int>* backing = workSpaceResidentPages(block, "ATR rebuild", tailDisplacement, tail);
             if (backing != nullptr) {
                 for (int n = 0; n < tail && start + resident + n < kAtrCount; n++)
                     atr[start + resident + n] = static_cast<uint16_t>(
                         (*backing)[static_cast<std::size_t>(tailDisplacement + n)] >> machine::MachineState::kPageShift);
-                trace_.csp("nucratr: map entry {} - region pages {}..{} are program block {:06X} task-work-area pages "
+                trace_.csp("ATR rebuild: map entry {} - region pages {}..{} are program block {:06X} task-work-area pages "
                            "{}..{}",
                            i, start + resident, start + resident + tail - 1, block, tailDisplacement,
                            tailDisplacement + tail - 1);
@@ -1350,7 +1354,7 @@ int As36ControlStorageProcessor::moduleBytes(int pb)
 const std::vector<int>* As36ControlStorageProcessor::workSpaceResidentPages(int sb, const std::string& call,
                                                                               int firstPage, int pageCount)
 {
-    // Callers apply the mapping bounds (nucratr's sb+18 count); the pages
+    // Callers apply the mapping bounds (the ATR rebuild's sb+18 count); the pages
     // themselves exist wherever the block's allocation does, sb+16 pages.
     int disk = m_.readAddr24(sb + StorageBlock::kOffDiskAddress);
     int capacity = m_.readHalf(sb + StorageBlock::kOffSizePages);
@@ -1405,25 +1409,26 @@ const std::vector<int>* As36ControlStorageProcessor::workSpaceResidentPages(int 
     return &frames;
 }
 
-// ---- nusvpta: the device path's translated buffers ----------------------------------------
+// ---- buffer translation: the device path's translated buffers ----------------------------------------
 
-// NuEmul::nusvpta (c18e4a10..c18e4cf4) and nusvptb (c18e35a0): a buffer
+// The emulator layer's buffer translation and address resolution: a buffer
 // field with bit 800000 on names logical page (field >> 11) & 1F of the
 // issuing request block's address space, and the machine resolves it from
 // the block's own description, not from the live registers:
 //
-// - the map table, searched from its last entry back (c18e4b40..c18e4ba0):
+// - the map table, searched from its last entry back:
 //   the first entry whose pages cover the page gives the block (+5..7) and
 //   the byte displacement ((+2..3 + page - +0) << 11) | (field & 7FF);
-// - otherwise the module's pages, pb+12 for pb+18 (c18e4bc4..c18e4c08):
+// - otherwise the module's pages, pb+12 for pb+18:
 //   the program block, at (field & FFFF) - pb+12 * 2048;
 // - otherwise, below logical 1000 for a privileged request block whose
-//   module starts at page 2 or later, the field is a real address
-//   (c18e4c1c..c18e4c44); anything else is -1, which nusvptb turns into
-//   nuerio code 81.
+//   module starts at page 2 or later, the field is a real address;
+//   anything else is -1, which the buffer address resolution turns into
+//   I/O error stop code 81.
 //
-// nusvptb then adds the displacement to the block's own storage
-// (nutwbsss on +24..26), so a transfer runs on through the block whatever
+// The buffer address resolution then adds the displacement to the block's
+// own storage (the block-sector lookup on +24..26), so a transfer runs on
+// through the block whatever
 // the next logical page maps to, and no sb+18 bound applies.
 bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int length,
                                                       std::vector<std::pair<int, int>>& extents, std::string& why)
@@ -1431,8 +1436,8 @@ bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int len
     extents.clear();
     const int pb = m_.readAddr24(rb + RequestBlock::kOffProgramBlock);
     if (pb == 0) {
-        why = fmt::format("request block {:06X} names no program block at +41..43, which nusvpta reads for the map "
-                          "table (nucfmapm) and the module's pages",
+        why = fmt::format("request block {:06X} names no program block at +41..43, which the buffer translation reads for the map "
+                          "table (the map-table lookup) and the module's pages",
                           rb);
         return false;
     }
@@ -1451,7 +1456,7 @@ bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int len
         break;
     }
     if (block == 0) {
-        // The module's pages are the ones nucratr gives the module: pb+18
+        // The module's pages are the ones the ATR rebuild gives the module: pb+18
         // resident pages, and here also an ATASK region's task-work-area
         // tail to pb+16, which this model maps with the module.
         const int loadPage = ProgramBlock::loadPage(m_, pb);
@@ -1471,7 +1476,8 @@ bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int len
             return true;
         } else {
             why = fmt::format("logical page {} is in no map entry of request block {:06X} and outside its module's pages "
-                              "{}..{} - nusvpta answers -1 and nusvptb raises nuerio code 81",
+                              "{}..{} - the buffer translation answers -1 and the buffer address resolution raises I/O "
+                              "error stop code 81",
                               page, rb, loadPage, loadPage + modulePages - 1);
             return false;
         }
@@ -1504,7 +1510,7 @@ bool As36ControlStorageProcessor::blockStorageExtents(int block, int displacemen
         const int n = std::min(left, machine::MachineState::kPageBytes - offset);
         int frame = -1;
         if (eye == GuestLowStorage::kEyeSystemBlock) {
-            const std::vector<int>* frames = workSpaceResidentPages(block, "nusvpta", page, 1);
+            const std::vector<int>* frames = workSpaceResidentPages(block, "buffer translation", page, 1);
             if (frames != nullptr && page < static_cast<int>(frames->size())) frame = (*frames)[static_cast<std::size_t>(page)];
             if (frame <= 0) {
                 why = fmt::format("storage block {:06X} page {} is past its {} page(s) or has no task work area backing",
@@ -1518,7 +1524,7 @@ bool As36ControlStorageProcessor::blockStorageExtents(int block, int displacemen
             } else {
                 const int regionPages = m_.readHalf(block + StorageBlock::kOffSizePages);
                 const std::vector<int>* frames =
-                    page < regionPages ? workSpaceResidentPages(block, "nusvpta", page, 1) : nullptr;
+                    page < regionPages ? workSpaceResidentPages(block, "buffer translation", page, 1) : nullptr;
                 if (frames != nullptr && page < static_cast<int>(frames->size()))
                     frame = (*frames)[static_cast<std::size_t>(page)];
                 if (frame <= 0) {
@@ -1594,7 +1600,8 @@ int As36ControlStorageProcessor::allocateModuleStorage(int pages, const std::str
 // A task region can outgrow the main-storage count ATASK was given: SVC 13
 // changes the JCB ceiling and SVC 12 publishes the larger PB page count.  The
 // native machine pages that tail from the task work area.  Our PB residency is
-// a contiguous host extent, so grow (or move) it before nucratr exposes those
+// a contiguous host extent, so grow (or move) it before the ATR rebuild
+// exposes those
 // pages.  Otherwise the arena can hand the unreserved tail to a transient and
 // both ATR mappings name the same physical frames.
 bool As36ControlStorageProcessor::ensureModuleStoragePages(int block, int pages, const std::string& call)
@@ -1679,7 +1686,7 @@ bool As36ControlStorageProcessor::ensureModuleStoragePages(int block, int pages,
     moduleStorageSize_.erase(oldSize);
     returnModuleStorage(oldAt, oldBytes);
     trace_.csp("{}: program block {:06X} backing grew from {} page(s) at {:06X} to {} page(s) at {:06X}; contents "
-               "preserved before nucratr publishes the new pages",
+               "preserved before the ATR rebuild publishes the new pages",
                call, block, oldBytes >> machine::MachineState::kPageShift, oldAt, pages, newAt);
     return true;
 }
@@ -1711,7 +1718,7 @@ void As36ControlStorageProcessor::releaseBlockStorage(int block, const std::stri
 
     if (currentTransientProgramBlock_ == block) {
         currentTransientProgramBlock_ = 0;
-        trace_.csp("{}: deleted current system-transient owner PB {:04X}; NuEmul+5E8 cleared", call, block);
+        trace_.csp("{}: deleted current system-transient owner PB {:04X}; the emulator layer's transient-owner word cleared", call, block);
     }
 
     auto owner = moduleStorage_.find(block);
@@ -1814,7 +1821,7 @@ void As36ControlStorageProcessor::includeInDomain(int block, const std::string& 
 {
     uint16_t count = m_.readHalf(block + StorageBlock::kOffDomainUseCount);
     m_.writeHalf(block + StorageBlock::kOffDomainUseCount, static_cast<uint16_t>(count + 1));
-    trace_.csp("{}: nucincdm - block {:06X} domain-inclusion count +0x28 = {}", call, block, count + 1);
+    trace_.csp("{}: the domain-inclusion increment - block {:06X} domain-inclusion count +0x28 = {}", call, block, count + 1);
 }
 
 // The use count is two counters: a byte at +27 that saturates at 255 and a
@@ -1845,7 +1852,7 @@ void As36ControlStorageProcessor::deactivateControlBlock(int block, const std::s
         m_.writeHalf(block + ControlBlock::kOffUseCountOverflow, static_cast<uint16_t>(overflow - 1));
         count = m_.readByte(block + ControlBlock::kOffUseCount);
         if (count != 0) {
-            trace_.csp("{}: nucdactv - control block {:06X} still referenced (+27 = {}, +44 = {})", call, block, count,
+            trace_.csp("{}: control-block deactivation - control block {:06X} still referenced (+27 = {}, +44 = {})", call, block, count,
                        overflow - 1);
             return;
         }
@@ -1855,21 +1862,22 @@ void As36ControlStorageProcessor::deactivateControlBlock(int block, const std::s
 
         if (count == 0xFF) {
             if ((m_.readByte(block + StorageBlock::kOffFlags) & ControlBlock::kFlagNoUnderflowError) == 0)
-                trace_.csp("{}: control block {:06X} was already at zero references - nucdactv raises nuerr code 111 "
-                           "(c18bb6e0), and flags bit 0x80 is not set to suppress it",
+                trace_.csp("{}: control block {:06X} was already at zero references - control-block deactivation raises "
+                           "machine check code 111, and flags bit 0x80 is not set to suppress it",
                            call, block);
-            trace_.csp("{}: nucdactv - control block {:06X} left at +27 = FF, not deleted", call, block);
+            trace_.csp("{}: control-block deactivation - control block {:06X} left at +27 = FF, not deleted", call, block);
             return;
         }
         if (count != 0) {
-            trace_.csp("{}: nucdactv - control block {:06X} still referenced (+27 = {})", call, block, count);
+            trace_.csp("{}: control-block deactivation - control block {:06X} still referenced (+27 = {})", call, block,
+                       count);
             return;
         }
     }
 
     if ((m_.readByte(block + StorageBlock::kOffFlags) & ControlBlock::kFlagPinned) != 0) {
-        trace_.csp("{}: control block {:06X} has no references left, but flags bit 0x02 is on and nucdactv c18bb734 does "
-                   "not delete it",
+        trace_.csp("{}: control block {:06X} has no references left, but flags bit 0x02 is on and control-block "
+                   "deactivation does not delete it",
                    call, block);
         return;
     }
@@ -1893,12 +1901,12 @@ void As36ControlStorageProcessor::deleteControlBlock(int block, const std::strin
         std::string clearWhy;
         bool cleared = clearTaskWorkArea(swap - 1, sectors, clearWhy);
         if (!cleared)
-            trace_.csp("{}: NuTwaClearAction could not clear {} sector(s) at relative sector {}: {}", call, sectors,
+            trace_.csp("{}: the task-work-area clear could not clear {} sector(s) at relative sector {}: {}", call, sectors,
                        swap - 1, clearWhy);
         freeSwapArea(swap - 1, sectors, call);
         m_.writeAddr24(block + StorageBlock::kOffDiskAddress, 0);
-        trace_.csp("{}: swap area of {} sector(s) at relative sector {} {} and deallocated (nudtwl -> NuTwaClearAction, "
-                   "c189258c / c18b81e8)",
+        trace_.csp("{}: swap area of {} sector(s) at relative sector {} {} and deallocated (task-work-area extent release "
+                   "-> task-work-area clear)",
                    call, sectors, swap - 1, cleared ? "cleared" : "not cleared");
     }
 
@@ -1914,7 +1922,7 @@ void As36ControlStorageProcessor::deleteControlBlock(int block, const std::strin
     }
     if (freed != 0) {
         m_.writeAddr24(block + ControlBlock::kOffStorageChain, 0);
-        trace_.csp("{}: {} main storage element(s) of {} bytes freed from the chain at +13..15 (c18bbd14)", call, freed,
+        trace_.csp("{}: {} main storage element(s) of {} bytes freed from the chain at +13..15", call, freed,
                    ControlBlock::kStorageElementBytes);
     }
 
@@ -1923,8 +1931,8 @@ void As36ControlStorageProcessor::deleteControlBlock(int block, const std::strin
     m_.writeHalf(block + StorageBlock::kOffEyecatcher, 0);
     heap_.free(block, bytes);
 
-    trace_.csp("{}: control block {:06X} dequeued and freed ({} bytes). IBM also clears NuEmul[0x5E8] when the block owns "
-               "main storage (c18bbd68); that cache is inside SLIC's object and this machine has none",
+    trace_.csp("{}: control block {:06X} dequeued and freed ({} bytes). The A/36 host also clears its transient-owner "
+               "cache when the block owns main storage; that cache is inside the emulator layer and this machine has none",
                call, block, bytes);
 }
 
@@ -1934,8 +1942,8 @@ void As36ControlStorageProcessor::dequeueControlBlock(int block, const std::stri
 {
     int head = queueHeadFor(block, call);
     if (head == 0) {
-        trace_.csp("{}: control block {:06X} is on no queue - nucwsbsq returns zero and nucdeqsb has nothing to dequeue "
-                   "(c18bbe1c)",
+        trace_.csp("{}: control block {:06X} is on no queue - the block-queue lookup returns zero and the block dequeue has "
+                   "nothing to dequeue",
                    call, block);
         return;
     }
@@ -1963,8 +1971,8 @@ int As36ControlStorageProcessor::queueHeadFor(int block, const std::string& call
 
     int tb = m_.readAddr24(block + ProgramBlock::kOffOwningTask);
     if (tb == 0) {
-        trace_.csp("{}: control block {:06X} is type {:02X} but has no task block at +37..39, so nucwsbsq gives it no queue "
-                   "(c18bc174)",
+        trace_.csp("{}: control block {:06X} is type {:02X} but has no task block at +37..39, so the block-queue lookup gives it "
+                   "no queue",
                    call, block, type);
         return 0;
     }
@@ -2027,7 +2035,7 @@ void As36ControlStorageProcessor::ensureTaskWorkArea()
 
     m_.writeAddr24(anchor, ipl);
     trace_.csp("task work area: queue header 46 -> QH {:04X} base {:02X} sector {} for {} sector(s), all free -> QH {:04X} "
-               "base {:02X} sector {} (csipl c18326ec..c18327dc)",
+               "base {:02X} sector {} (csipl)",
                ipl, TaskWorkAreaQueue::kIplBase, TaskWorkAreaQueue::kIplBaseSector, sectors, end,
                TaskWorkAreaQueue::kEndBase, m_.readAddr24(GuestLowStorage::kTransientRegionEnd));
 }
@@ -2055,14 +2063,15 @@ bool As36ControlStorageProcessor::resolveRelativeDiskAddress(int relative, int& 
     sector = 0;
 
     if (key == TaskWorkAreaQueue::kEndBase) {
-        why = "key FF is not an extent - NuTwaHeap::diskAddr compares the key against 255 at c18b860c and abends with "
-              "nuerabt code 108 before it looks anything up; csipl uses it for the chain-terminating QH block";
+        why = "key FF is not an extent - the task-work-area heap's disk-address lookup compares the key against 255 and "
+              "abends with invalid-request abend code 108 before it looks anything up; csipl uses it for the "
+              "chain-terminating QH block";
         return false;
     }
     int header = taskWorkAreaHeader(key);
     if (header == 0) {
         why = fmt::format("no QH block on queue header 46 carries base identifier {:02X}, so there is no base sector to add "
-                          "the offset to (NuTwaHeap::findHeader c18b9250)",
+                          "the offset to (the task-work-area heap's header lookup)",
                           key);
         return false;
     }
@@ -2099,7 +2108,7 @@ bool As36ControlStorageProcessor::clearTaskWorkArea(int relative, int sectors, s
     }
 
     uint8_t zero[storage::DiskBackend::kSectorBytes] = {};
-    for (int i = 0; i < sectors; i++) diskWrite(first - 1 + i, zero, "NuTwaClearAction");
+    for (int i = 0; i < sectors; i++) diskWrite(first - 1 + i, zero, "task-work-area clear");
     why.clear();
     return true;
 }
@@ -2129,7 +2138,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         int jcb = m_.readAddr24(req.taskBlock + JobControlBlock::kTaskBlockPointer);
         if (jcb == 0)
             return refuse("SVC 51: type {:02X} takes the address from JCBWSWA, but task block {:04X} has no JCB at +21 - "
-                          "nuerr code 106 (c18922a0). No job control block exists because no job has been initiated on "
+                          "machine check code 106. No job control block exists because no job has been initiated on "
                           "this task yet",
                           type, req.taskBlock);
         address = m_.readAddr24(jcb + JobControlBlock::kOffWorkSpaceDiskAddress);
@@ -2147,7 +2156,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
                           "{:04X} - and {}",
                           type, relative, (relative >> 16) & 0xFF, relative & 0xFFFF, why);
         trace_.csp("SVC 51: relative {:06X} - base identifier {:02X}, offset {:04X} - resolves to 1-based sector {} "
-                   "(NuTwaHeap::diskAddr c18b8640: header[11..13] + offset)",
+                   "(the task-work-area heap's disk-address lookup: header[11..13] + offset)",
                    relative, (relative >> 16) & 0xFF, relative & 0xFFFF, address);
     }
 
@@ -2165,8 +2174,8 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
                       type, address, req.inline2, sector, sector + sectors - 1, disk_.sectorCount());
 
     int bytes = sectors * storage::DiskBackend::kSectorBytes;
-    // nutwa -> nunread -> nusvpta: the buffer is resolved through this
-    // request block, like any device buffer.
+    // The task-work-area read, the disk read and the buffer translation: the
+    // buffer is resolved through this request block, like any device buffer.
     std::vector<std::pair<int, int>> bufferExtents;
     const int outerBufferRequestBlock = deviceBufferRequestBlock_;
     deviceBufferRequestBlock_ = rb;
@@ -2180,7 +2189,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         int first = (buffer & 0xFFFF) >> machine::MachineState::kPageShift;
         int last = ((buffer & 0xFFFF) + bytes - 1) >> machine::MachineState::kPageShift;
         return refuse("SVC 51: {} {} sector(s) at {} (type {:02X}): the data address XR2 = {:06X} is translated and the "
-                      "{} bytes span logical pages {}..{}; nusvpta through request block {:06X}: {}",
+                      "{} bytes span logical pages {}..{}; the buffer translation through request block {:06X}: {}",
                       put ? "put" : "get", sectors, sector, type, buffer, bytes, first, last & 0x1F, rb,
                       deviceBufferRefusal_);
     }
