@@ -10,7 +10,7 @@
 //
 // SA21-9436 chapter 11's `21` Output Data and `41` Get Printer Status are
 // not in the decoded set; the operations appear as 0x27 put and 0x47
-// getPrinterStatus.  `40` Clear Printer is in both under the same code.
+// get printer status.  `40` Clear Printer is in both under the same code.
 // `FF` Invite is not a command byte at all: it is a unit address.
 #pragma once
 
@@ -28,7 +28,7 @@ enum class WsAction {
     Invite,              // +0x28
     ReadInputFields,     // +0x30
     ReadScreen,          // +0x38
-    ReadImmed,           // +0x40   no action code reaches it
+    ReadImmediate,       // +0x40   no action code reaches it
     SaveScreen,          // +0x48
     RestoreScreen,       // +0x50
     SetOnMsgWaiting,     // +0x58
@@ -37,13 +37,13 @@ enum class WsAction {
     Clear,               // +0x70
     GetPrinterStatus,    // +0x78
     Activate,            // +0x80
-    HandleCmdReject,     // +0x88
+    CommandReject,       // +0x88
     PowerOn,             // +0x90
     VaryOn,              // +0x98
     VaryOff,             // +0xA0
     EndM36Session,       // +0xA8
-    AllowXpfToUseDevice, // +0xB0
-    ReturnDeviceToSSP,   // +0xB8
+    LendToHostSystem,    // +0xB0
+    ReturnToSsp,         // +0xB8
     // Action code 0: the arm that constructs the device object rather than
     // calling a method on one.
     CreateDevice

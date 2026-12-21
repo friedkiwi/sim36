@@ -12,7 +12,7 @@
 // The two drive the diskette through the ordinary diskette driver (the
 // diskette I/O action's compression service, then the diskette read-back)
 // and the disk through the disk I/O routine on the chained disk IOB.  The
-// expander and the compressor do the work; dasdread / dasdwrite are the
+// expander and the compressor do the work; readDisk / writeDisk are the
 // disk legs.
 //
 // THE FORMAT.  A compressed file is a stream of records, each one control
@@ -127,8 +127,8 @@ private:
 
     int bigger(CompressionIo& io);
     int smaller(CompressionIo& io, CompressionIo::DisketteRequest& request);
-    int dasdRead(CompressionIo& io);
-    int dasdWrite(CompressionIo& io);
+    int readDisk(CompressionIo& io);
+    int writeDisk(CompressionIo& io);
     void scan();
     int disketteWrite(CompressionIo& io, CompressionIo::DisketteRequest& request, int countMinusOne);
     void keepCarry();

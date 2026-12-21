@@ -230,10 +230,10 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
         why = l->open ? "the line is already open" : "the line is already being opened";
     } else {
         // The PL's data block is read now, while its requester is the
-        // current task.  RecorLd keeps PL+24 at lineCB+216 for
-        // an SDLC PL, and enable (PrcEnab) makes it the secondary
-        // station's address (stationCB+58), which every read completion
-        // carries at +12 (SnsXidr, SnsSnrm).
+        // current task.  The SDLC line code keeps PL+24 in the line's
+        // control block for an SDLC PL, and enable makes it the secondary
+        // station's address, which every read completion carries at +12
+        // (the XID and SNRM read posts).
         std::vector<uint8_t> xid = lineOpenXid(iob, resolve);
         const uint8_t station = kind == 0x90 ? m_.readByte(iob + 24) : 0;
         bool waiting = false;
@@ -283,7 +283,7 @@ bool CommLines::startCarw(Line& l, int iob, std::string& why)
     return true;
 }
 
-// ConvertPListProtocolByte: 4 for token ring; otherwise 1 or 2
+// The line open's protocol byte: 4 for token ring; otherwise 1 or 2
 // for a PL+7 of 21 or A0, and 0 or 3 for the rest, the higher when a station
 // role is present - PL+16 is 1, 2 or 4, or, for node 00B5, an element on
 // system queue header 5A has PL+15 at +63 and both bits 0C of +54 set.
@@ -481,12 +481,11 @@ bool CommLines::finishCarwRelease(Line& l)
 }
 
 // The station's own XID, from the PL's data block (+25 address, +28..29
-// length).  The SLL task's PL handler points the line's XID
-// buffer (lineCB+0xE8) at the block when PL+7 is 90, and RecorLd
-// takes its length; enable's SnhActs copies it into the activate-
-// station message, which keeps at most 222 bytes (stationCb+204), and the
-// IOP answers a primary's XID commands with it.  Change XID (op 0A,
-// UpdXidbf) replaces it.  The block is read here, while the PL's
+// length).  The secondary line task's PL handler points the line's XID
+// buffer at the block when PL+7 is 90, and keeps its length; enable
+// copies it into the activate-station message, which keeps at most 222
+// bytes, and the IOP answers a primary's XID commands with it.  Change
+// XID (op 0A) replaces it.  The block is read here, while the PL's
 // requester is the current task, rather than at enable.  Any other PL+7
 // leaves a null XID.
 std::vector<uint8_t> CommLines::lineOpenXid(int iob, const std::function<bool(int, int&)>& resolve)
@@ -512,7 +511,7 @@ std::string CommLines::openLine(Line& l)
         l.partnerReady = false;
         l.backend->enable();
     }
-    return fmt::format("line {} open (SDLC line allocated, RtsLomgd); {}", l.number, attached);
+    return fmt::format("line {} open (SDLC line allocated); {}", l.number, attached);
 }
 
 std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix)
@@ -617,7 +616,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         return complete(iob, kLineNotAvailable, 0,
                         l == nullptr ? "no such line" : "the line is not open");
     }
-    // ConvertIOBProtocolByte and the compatibility test made as the
+    // The request's protocol byte and the compatibility test made as the
     // request is scheduled: an SDLC line takes types 2 and 3.
     if (type != 2 && type != 3)
         return complete(iob, kLineNotAvailable, 0,
@@ -626,11 +625,10 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
 
     switch (op) {
     case kOpEnable: {
-        // SLL/PLL enableIOB: the read blocks are built on the first enable,
-        // then the line task activates the line and,
-        // for a secondary, asks the IOP to activate the station
-        // (InactiveSLSEnableLineFsm: SnhActs).  The enable is good
-        // (SlRtsEnabGd) as soon as the line is up: the cable and modem are.
+        // Enable, on either line task: the read blocks are built on the
+        // first enable, then the line task activates the line and, for a
+        // secondary, asks the IOP to activate the station.  The enable is
+        // good as soon as the line is up: the cable and modem are.
         if (!l->enabled) {
             l->owner = m_.readHalf(iob + kOffTask);
             // A primary's station is the one op 07 opens; a secondary's is
@@ -643,10 +641,10 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             l->enabled = true;
             l->station = Station::AwaitingContact;
         } else if (!primary && l->station == Station::Inactive) {
-            // LineActiveSLLEnableIOB: NotsEnabl gives the
-            // station machine its enable, and an inactive secondary station
+            // An enable on an active secondary line gives the station
+            // machine its enable, and an inactive secondary station
             // (after a DISC, an inop, or its own disconnect) is activated
-            // again (InactiveSLSEnableLineFsm: SnhActs); RtsGd.
+            // again; the enable is good.
             l->station = Station::AwaitingContact;
         }
         return complete(iob, kGood, 0,
@@ -657,76 +655,73 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     }
     case kOpTerminate:
         terminate(*l, false);
-        return complete(iob, kGood, 0, "line terminated (RtsTermgd)");
+        return complete(iob, kGood, 0, "line terminated");
     case kOpTerminateDetach: {
         terminate(*l, true);
-        const Outcome done = complete(iob, kGood, 0, "line terminated and detached (RtsTdetgd)");
+        const Outcome done = complete(iob, kGood, 0, "line terminated and detached");
         releaseDescriptor(*l);
         return done;
     }
     case kOpWrite: {
-        if (!l->enabled) return complete(iob, kRejected, 0, "write on a line that is not enabled (RtsRi)");
-        if (l->station == Station::WaitingForDisconnect)
+        if (!l->enabled) return complete(iob, kRejected, 0, "write on a line that is not enabled");
+        if (l->station == Station::AwaitingDisconnect)
             return complete(iob, kRejected, 0,
-                            "write after the call ended; the station waits for disconnect "
-                            "(WaitingForDisconnectPLSWriteIOBData: RtsRi)");
+                            "write after the call ended; the station waits for disconnect");
         if (l->station != Station::Contacted)
             return complete(iob, kLineNotAvailable, 0,
-                            "write before the station is contacted (ActivateStationPending*WriteIOBData: RtsIs)");
+                            "write before the station is contacted");
         if (m_.readByte(iob + kOffStation) != l->stationAddress || m_.readHalf(iob + kOffTask) != l->owner)
-            return complete(iob, kRejected, 0, "no station for {+44, +12} (RtsRi)");
+            return complete(iob, kRejected, 0, "no station for {+44, +12}");
         std::vector<uint8_t> piu = outboundData(iob, resolve, true);
         trace_.commData("SVC 44 iob={:06X} PIU out, {} byte(s): {}", iob, piu.size(), hex(piu));
         const CommLinkSend sent = l->backend ? l->backend->sendPiu(piu) : CommLinkSend::NoCircuit;
         switch (sent) {
         case CommLinkSend::Accepted:
-            return complete(iob, kGood, 0, fmt::format("PIU of {} byte(s) sent (RtsWiobgd)", piu.size()));
+            return complete(iob, kGood, 0, fmt::format("PIU of {} byte(s) sent", piu.size()));
         case CommLinkSend::Busy:
             l->writeBlocked = true;
             retain(*l, iob, op, -1);
             trace_.comm("SVC 44 iob={:06X}: the link's send queue is full; the write waits for room", iob);
             return Outcome::Retained;
         case CommLinkSend::Invalid:
-            return complete(iob, kRejected, 0, "PIU empty or larger than the link carries (RtsWiobri)");
+            return complete(iob, kRejected, 0, "PIU empty or larger than the link carries");
         case CommLinkSend::NoCircuit:
             if (l->silentUntil >= 0)
                 // The IOP takes the frame; it is never acknowledged, and
                 // the station's retries end it (silentUntil).
                 return complete(iob, kGood, 0,
-                                fmt::format("PIU of {} byte(s) taken; the line is silent, it is never acknowledged "
-                                            "(RtsWiobgd)", piu.size()));
+                                fmt::format("PIU of {} byte(s) taken; the line is silent, it is never acknowledged", piu.size()));
             stationLost(*l, "the circuit is gone");
-            return complete(iob, kLineNotAvailable, 0, "no circuit to the partner (RtsIs)");
+            return complete(iob, kLineNotAvailable, 0, "no circuit to the partner");
         }
         return complete(iob, kRejected, 0, "write refused");
     }
     case kOpDisconnect:
-        if (l->station == Station::WaitingForDisconnect) {
+        if (l->station == Station::AwaitingDisconnect) {
             // The partner ended the call (RD) or the station went
-            // inoperative: SLIC's station machine is in WaitingForDisconnect,
-            // and the guest's disconnect completes at once and frees the
-            // station (WaitingForDisconnectPLSSendDisconnectIOB:
-            // RtsGd, MsInact; next state Limbo).  The next open station is
-            // good again.
+            // inoperative: the A/36 host's station machine waits for the
+            // disconnect, and the guest's disconnect completes at once, good,
+            // and frees the station (the station is made inactive and
+            // forgotten).  The next open station is good again.
             l->station = Station::AwaitingContact;
             l->silentUntil = -1;
-            return complete(iob, kGood, 0, "station disconnected after the call ended (RtsGd, MsInact)");
+            return complete(iob, kGood, 0, "station disconnected after the call ended");
         }
         if (!primary && l->enabled && l->station == Station::Inactive)
             // A secondary whose station a DISC (or an inop) made inactive:
-            // InactiveSLSRequestDisconnectIOB is RtsRi.
-            return complete(iob, kRejected, 0, "request disconnect on an inactive station (RtsRi)");
+            // a request disconnect on an inactive station is rejected.
+            return complete(iob, kRejected, 0, "request disconnect on an inactive station");
         if (l->station != Station::Contacted)
             return complete(iob, kLineNotAvailable, 0,
-                            "disconnect before the station is contacted (ActivateStationPending*DisconnectIOB: RtsIs)");
+                            "disconnect before the station is contacted");
         if (l->backend) l->backend->disconnect();
         l->silentUntil = -1;
-        // DataStatePLSSendDisconnectIOB / DataStateSLSRequestDisconnectIOB:
-        // PndDisc (or PndRdiob), SnhDacs; the IOP's deactivate-station
-        // response completes it (DisconnectingPLSDeactivateStationRsp:
-        // CrtsDiscgd, RtsPwiob(41) on the writes, MsInact).  A
-        // primary's station is then gone (Limbo: open it again before the
-        // next XID); a secondary's is inactive until the next enable.
+        // A disconnect in data state, on either station machine: the
+        // disconnect (or request disconnect) is held and the IOP is asked to
+        // deactivate the station; its deactivate-station response completes
+        // it good, ends the pending writes with 41, and makes the station
+        // inactive.  A primary's station is then gone (open it again before
+        // the next XID); a secondary's is inactive until the next enable.
         l->station = l->primary ? Station::AwaitingContact : Station::Inactive;
         l->partnerReady = false;
         l->xidSent = false;
@@ -734,37 +729,37 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         {
             std::vector<Pending> pending = l->pending;
             for (const Pending& p : pending)
-                if (p.op == kOpWrite) completeLater(*l, p.iob, kRejected, "station disconnected (RtsPwiob)");
+                if (p.op == kOpWrite) completeLater(*l, p.iob, kRejected, "station disconnected");
         }
-        return complete(iob, kGood, 0, "station disconnected (CrtsDiscgd)");
+        return complete(iob, kGood, 0, "station disconnected");
     case kOpChangeXid:
-        if (primary) break;   // PLL ignores 0A
+        if (primary) break;   // the primary line task ignores 0A
         l->localXid = outboundData(iob, resolve, false);
         trace_.commData("SVC 44 iob={:06X} local XID, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
-        return complete(iob, kGood, 0, fmt::format("station XID set, {} byte(s) (SLL changeXid)", l->localXid.size()));
+        return complete(iob, kGood, 0, fmt::format("station XID set, {} byte(s)", l->localXid.size()));
     case kOpOpenStation:
-        if (!primary) break;   // SLL ignores 07
-        if (!l->enabled) return complete(iob, kRejected, 0, "open station on a line that is not enabled (RtsOstaRi)");
+        if (!primary) break;   // the secondary line task ignores 07
+        if (!l->enabled) return complete(iob, kRejected, 0, "open station on a line that is not enabled");
         // The SDLC open station: 23 when the line already has its
-        // stations (lineCB+92); a station that waits for its disconnect
+        // stations (counted in the line's control block); a station that waits for its disconnect
         // still counts.
         if (l->station == Station::Open || l->station == Station::Contacted ||
-            l->station == Station::WaitingForDisconnect)
-            return complete(iob, kStationInUse, 0, "station already open (RtsOstaSAIU)");
+            l->station == Station::AwaitingDisconnect)
+            return complete(iob, kStationInUse, 0, "station already open");
         l->station = Station::Open;
         l->stationAddress = m_.readByte(iob + kOffStation);
-        return complete(iob, kGood, 0, fmt::format("station {:02X} opened (RtsOstaGd)", l->stationAddress));
+        return complete(iob, kGood, 0, fmt::format("station {:02X} opened", l->stationAddress));
     case kOpXid:
     case kOpSnrm:
     case kOpTest: {
-        if (!primary) break;   // SLL ignores 04/05/06
-        if (!l->enabled) return complete(iob, kRejected, 0, "request on a line that is not enabled (RtsRi)");
+        if (!primary) break;   // the secondary line task ignores 04/05/06
+        if (!l->enabled) return complete(iob, kRejected, 0, "request on a line that is not enabled");
         const long long deadline = now() + kNoResponseNs;
         if (op == kOpXid) {
-            // WaitingForInitialXidPLSSendXidIOB: CpySxid, SnhActs, PndXid.
-            // The block completes with the activate-station response:
-            // RtsXid (10) on an answer, RtsXidcc(21) when none came
-            // (PrcActsrbd).
+            // The first XID: the XID is copied into the activate-station
+            // message, the IOP is asked to activate the station, and the
+            // XID is held.  The block completes with the activate-station
+            // response: 10 on an answer, 21 when none came.
             l->localXid = outboundData(iob, resolve, false);
             trace_.commData("SVC 44 iob={:06X} XID out, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
             // A partner XID command the link already answered is this
@@ -774,8 +769,8 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                 l->xidSent = true;
             }
         } else if (op == kOpSnrm) {
-            // WaitingForSendSnrmPLSSendSnrmIOB: PndSnrm, SnhDse.  No UA:
-            // DataStatePendingPLSStationInop -> RtsSnrm(21).
+            // SNRM: it is held and the IOP is asked to contact the
+            // station.  No UA makes the station inoperative: 21.
             //
             // Over a link the SDLC station at the other end of the cable is
             // the link's adapter, not the partner: it answers the SNRM with
@@ -796,8 +791,8 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                                         : "SNRM answered: the partner's link is ready (station contacted)");
             }
         } else {
-            // Waiting to send TEST, on the TEST IOB: PndTestIOB, SnhTest.
-            // A failed TEST response is RtsTestMsg(21).
+            // TEST: it is held and the IOP sends the TEST command.
+            // A failed TEST response is 21.
             std::vector<uint8_t> info = outboundData(iob, resolve, false);
             trace_.commData("SVC 44 iob={:06X} TEST out, {} byte(s): {}", iob, info.size(), hex(info));
             if (l->backend) l->backend->sendTest(info, false, true);
@@ -815,7 +810,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     default:
         break;
     }
-    // The PLL and SLL line tasks: an operation the line task does not take
+    // The primary and secondary line tasks: an operation the line task does not take
     // is dropped without a completion.  The requester waits for ever.
     retain(*l, iob, op, -1, true);
     trace_.comm("SVC 44 iob={:06X}: operation {:02X} ({}) is not taken by the {} line task and is never completed",
@@ -838,7 +833,7 @@ bool CommLines::isRetained(int iob) const
 bool CommLines::cancel(int iob)
 {
     for (auto& [number, l] : lines_) {
-        // The PL's requester ended while #CARW runs: SLIC still finishes
+        // The PL's requester ended while #CARW runs: the A/36 host still finishes
         // the open, and only the completion goes nowhere.
         if (l->carwLineOpen == iob) {
             trace_.comm("SVC 44 iob={:06X}: requester ended while #CARW runs for line {}", iob, number);
@@ -890,7 +885,7 @@ bool CommLines::buildPool(Line& l, int enableIob)
                             built);
                 return false;
             }
-            // buildReadIob (vtbl+0xC0): the block's own header,
+            // The read block the line code builds: its own header,
             // the enable block's +7, +25..29, +42 and +44, op 01, the class.
             for (int b = 0; b < total; b++) m_.writeByte(at + b, 0);
             m_.writeHalf(at, kEyeRequest);
@@ -972,8 +967,8 @@ bool CommLines::deliverInbound(Line& l)
         if (static_cast<int>(in.data.size()) > block->bufferBytes)
             trace_.comm("line {}: {} byte(s) inbound for a {}-byte buffer; truncated", l.number, in.data.size(),
                         block->bufferBytes);
-        // SnsRiob / SnsSnrm / SnsXidr: the fields a filled read
-        // block carries.
+        // The fields a filled read block carries (data, SNRM or XID
+        // received).
         for (int i = 0; i < length; i++) m_.writeByte(at + kOffPrefix + i, in.data[static_cast<std::size_t>(i)]);
         m_.writeByte(at + kOffStation, l.stationAddress);
         m_.writeAddr24(at + kOffBuffer, in.cls == kNoBuffer ? 0 : at + kOffPrefix);
@@ -1011,7 +1006,7 @@ bool CommLines::deliverInbound(Line& l)
 
 void CommLines::terminate(Line& l, bool detach)
 {
-    // Pending requests end with the line (LnRtsTermabt / SNARtsTermabt).
+    // Pending requests end with the line, terminated abnormally.
     std::vector<Pending> pending = l.pending;
     for (const Pending& p : pending)
         if (!p.waitsForever) completeLater(l, p.iob, kAbnormalTermination, "the line was terminated");
@@ -1059,15 +1054,14 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
     l.silentUntil = -1;
     if (l.station != Station::Contacted) return;
     // A contacted station whose partner is gone is an inop station:
-    // DataStateSLSStationInop -> NotlInops -> SnsPhe (81, +18 = FF) on a
-    // secondary, and the pending writes get RtsPwiob(81);
-    // DataStatePLSStationInop -> SnsRiobto (21) on a primary.
-    // The station machines' next states (the PLSStateMachine and
-    // SLSStateMachine tables): a primary's
-    // station inop in data state waits for the guest's disconnect
-    // (WaitingForDisconnect), a line inop frees it (Limbo); a secondary's
-    // station is inactive either way, until the next enable.
-    if (l.primary) l.station = lineDown ? Station::AwaitingContact : Station::WaitingForDisconnect;
+    // on a secondary the line code reports it as a permanent error read
+    // (81, +18 = FF), and the pending writes get 81; on a primary it posts
+    // a timeout read (21).
+    // The station machines' next states: a primary's station inop in
+    // data state waits for the guest's disconnect, a line inop frees it;
+    // a secondary's station is inactive either way, until the next
+    // enable.
+    if (l.primary) l.station = lineDown ? Station::AwaitingContact : Station::AwaitingDisconnect;
     else l.station = Station::Inactive;
     l.partnerReady = false;
     l.xidSent = false;
@@ -1075,24 +1069,24 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
     trace_.comm("line {}: station {:02X} inoperative: {}", l.number, l.stationAddress, why);
     if (lineDown) {
         // The line itself failed under the station (the modem's carrier is
-        // gone), not just the station: SnsPhe (81, +18 = FF) on either
+        // gone), not just the station: a permanent error read (81, +18 = FF) on either
         // role, which SSP answers with SYS-8457 "Connection failure" (0
         // retry, 2 cancel), the line terminated but still allocated and
         // the subsystem enabled.  A secondary's inop is reported so by
-        // SLIC itself (NotlInops -> SnsPhe); a primary's line inop reaches
-        // SLIC's station machine instead (DataStatePLSInopLineSnaFsm:
-        // RtsPwiob with the IOP's code, MsInact), which no SIM/36 request
+        // the SDLC line code itself; a primary's line inop reaches the
+        // A/36 host's station machine instead (the pending writes end with
+        // the IOP's code and the station is made inactive), which no SIM/36 request
         // is waiting on, so it is posted as a read here [inferred].
         std::vector<Pending> pending = l.pending;
         for (const Pending& p : pending)
-            if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "line inoperative (RtsPwiob)");
+            if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "line inoperative");
         queueInbound(l, kNoBuffer, kPermanentError, {}, 0xFF);
     } else if (l.primary) {
         queueInbound(l, kNoBuffer, kTimeout, {});
     } else {
         std::vector<Pending> pending = l.pending;
         for (const Pending& p : pending)
-            if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "station inoperative (RtsPwiob)");
+            if (p.op == kOpWrite) completeLater(l, p.iob, kPermanentError, "station inoperative");
         queueInbound(l, kNoBuffer, kPermanentError, {}, 0xFF);
     }
 }
@@ -1172,9 +1166,10 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
     switch (e.kind) {
     case CommLinkEventKind::XidReceived:
         if (l.primary) {
-            // PrcActsrgd: RtsXid (10) on the pending XID, SnsXidr posts it.
+            // A good activate-station response: the pending XID completes
+            // (10), and the XID is posted as a read.
             if (Pending* p = findPending(l, kOpXid)) {
-                completeLater(l, p->iob, kGood, "XID answered (RtsXid)");
+                completeLater(l, p->iob, kGood, "XID answered");
                 l.receivedXid.clear();   // a newer XID answers it
                 posted = true;
             } else if (!e.response && l.xidSent && l.station != Station::Contacted) {
@@ -1210,8 +1205,9 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
             return;
         }
         if (Pending* p = findPending(l, kOpTest)) {
-            // A TEST response while TEST is pending: RtsTestMsg(10), SnsTestRsp.
-            completeLater(l, p->iob, kGood, "TEST answered (RtsTestMsg)");
+            // A TEST response while TEST is pending: the TEST completes (10),
+            // and the response is posted as a read.
+            completeLater(l, p->iob, kGood, "TEST answered");
             posted = true;
             queueInbound(l, kTestBuffer, kTestResponse, e.data);
         }
@@ -1226,10 +1222,9 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
             }
         } else if (l.station == Station::AwaitingContact) {
             // The activate-station response comes after contact, carrying
-            // the primary's XID (ContactPendingContactRspGood,
-            // CopyContactRspData): ActivateStationPendingSLSActivate-
-            // StationRspGood runs CpyRxid, SnsXidr (an XID read
-            // block, 18 on a type-2 line), then SnsSnrm (16).
+            // the primary's XID: the secondary station machine copies the
+            // received XID and posts it (an XID read block, 18 on a type-2
+            // line), then the SNRM (16).
             // The IOP answers UA.
             l.backend->contact();
             l.station = Station::Contacted;
@@ -1246,23 +1241,20 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
         l.receivedXid.clear();
         l.xidSent = false;
         if (l.station == Station::Contacted) {
-            // The partner ended the call.  A primary:
-            // DataStatePLSStationDisconnected posts SnsRdiscr
-            // (14) and the station waits for the guest's disconnect
-            // (WaitingForDisconnect), which is then good at once.  A
-            // secondary: DataStateSLSStationDisconnected posts
-            // SnsDisc (15), ends the pending writes with RtsPwiob(41),
-            // cleans the station (ClnStn) and makes it inactive until the
-            // next enable.
+            // The partner ended the call.  A primary posts the RD
+            // (14) and the station waits for the guest's disconnect,
+            // which is then good at once.  A secondary posts the DISC
+            // (15), ends the pending writes with 41, cleans the station
+            // up and makes it inactive until the next enable.
             l.partnerReady = false;
             if (l.primary) {
-                l.station = Station::WaitingForDisconnect;
+                l.station = Station::AwaitingDisconnect;
                 queueInbound(l, kNoBuffer, kRequestDisconnect, {});
             } else {
                 l.station = Station::Inactive;
                 std::vector<Pending> pending = l.pending;
                 for (const Pending& p : pending)
-                    if (p.op == kOpWrite) completeLater(l, p.iob, kRejected, "DISC received (RtsPwiob)");
+                    if (p.op == kOpWrite) completeLater(l, p.iob, kRejected, "DISC received");
                 queueInbound(l, kNoBuffer, kDisc, {});
             }
         }
@@ -1304,9 +1296,10 @@ bool CommLines::expireTimers(Line& l)
             // all: the line, not the partner, is down, as with a modem
             // that has no carrier.  A line inop while the station is being
             // activated completes the XID or SNRM with the IOP's line-inop
-            // code, not 21 (ActivateStationPendingPLSInopLineSnaFsm:
-            // RtsSnrm, RtsXidcc with the message's +91, then
-            // MsInact).  That code is taken to be 81, as SnsPhe's
+            // code, not 21 (the primary station machine, on a line inop
+            // while the station is being activated, completes the SNRM or
+            // XID with the message's +91, then makes the station inactive).
+            // That code is taken to be 81, as the permanent error read's
             // [inferred]; SSP answers it with SYS-8457, "Connection
             // failure", and may be told to retry.
             const char* frame = "TEST";
@@ -1315,15 +1308,14 @@ bool CommLines::expireTimers(Line& l)
             else if (p.op == kOpSnrm)
                 frame = "SNRM";
             completeLater(l, p.iob, kPermanentError,
-                          fmt::format("no {} delivered: the link to the concentrator is down; line inoperative "
-                                      "(ActivateStationPendingPLSInopLineSnaFsm)",
+                          fmt::format("no {} delivered: the link to the concentrator is down; line inoperative",
                                       frame));
             posted = true;
             continue;
         }
-        const char* why = p.op == kOpXid    ? "no XID response after the IOP's retries (PrcActsrbd -> RtsXidcc)"
-                          : p.op == kOpSnrm ? "no UA after the IOP's retries (DataStatePendingPLSStationInop -> RtsSnrm)"
-                                            : "no TEST response after the IOP's retries (RtsTestMsg)";
+        const char* why = p.op == kOpXid    ? "no XID response after the IOP's retries"
+                          : p.op == kOpSnrm ? "no UA after the IOP's retries"
+                                            : "no TEST response after the IOP's retries";
         completeLater(l, p.iob, kTimeout, why);
         posted = true;
     }
@@ -1368,7 +1360,7 @@ bool CommLines::service()
         }
         if (l.primary && !l.receivedXid.empty())
             if (Pending* p = findPending(l, kOpXid)) {
-                completeLater(l, p->iob, kGood, "XID answered by the partner's held XID command (RtsXid)");
+                completeLater(l, p->iob, kGood, "XID answered by the partner's held XID command");
                 queueInbound(l, kXidBuffer, kXidNull, l.receivedXid);
                 l.receivedXid.clear();
                 posted = true;
@@ -1429,7 +1421,7 @@ std::string CommLines::describe() const
         case Station::Inactive: return "inactive";
         case Station::AwaitingContact: return line.primary ? "not opened" : "awaiting contact";
         case Station::Open: return "open, not contacted";
-        case Station::WaitingForDisconnect: return "waiting for disconnect";
+        case Station::AwaitingDisconnect: return "waiting for disconnect";
         case Station::Contacted: break;
         }
         return "contacted";

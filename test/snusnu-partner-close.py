@@ -5,7 +5,7 @@ its line.
 OS/400 drops a switched or LAN connection when the last session on it ends
 (SWTDSC(*YES)) and still accepts the next call.  To the System/36 that is an
 orderly disconnect: an RD to a primary.  V4R4's SDLC station state machine
-keeps the station in WaitingForDisconnect; the guest's disconnect is then
+keeps the station waiting for the guest's disconnect, which is then
 good at once and frees the station, and the next open station is good.  SSP
 7.5 then opens the station again and sends its XID: it calls the partner
 back at once.
@@ -374,7 +374,7 @@ def hang_up(a, partner, label, answers):
     check("%s: its disconnect is good at once (not 42)" % label,
           a.wait_for(r"station disconnected after the call ended", 60, mark) is not None)
     check("%s: its open station is good (not 23)" % label,
-          a.wait_for(r"opened \(RtsOstaGd\)", 60, mark) is not None)
+          a.wait_for(r"station [0-9A-F]{2} opened", 60, mark) is not None)
     check("%s: its XID calls the partner back" % label,
           a.wait_for(r"IS op \+38=04 \(send XID\)", 60, mark) is not None)
     return mark
@@ -411,7 +411,7 @@ try:
     mark, pmark = a.mark(), partner.mark()
     a.command("ENABLE APPCSUBS,#CNFGLIB,1")
     check("the partner answers the XID", partner.wait_for("xid", 60, pmark))
-    check("the guest's XID is answered", a.wait_for(r"XID answered \(RtsXid\)", 60, mark) is not None)
+    check("the guest's XID is answered", a.wait_for(r"XID answered", 60, mark) is not None)
     check("the station is contacted", a.wait_for(r"SNRM answered", 60, mark) is not None)
     check("the partner sees the contact", partner.wait_for("contacted", 30, pmark))
     a.pause(5)

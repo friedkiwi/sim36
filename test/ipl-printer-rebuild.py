@@ -4,7 +4,7 @@
 The machine is test/default-printer-machine.sim.in: the console at 0.0, a
 printer at 0.1, displays at 0.2..0.6.  W3 (0.2) binds while the unattended
 IPL, and SSP's file rebuild, are still running; it must reach SIGN ON without a
-processor check, and SLIC's printer-unit chain must then name the printer's
+processor check, and the A/36 host's printer-unit chain must then name the printer's
 unit block.  The volume's SSP configuration must have the printer at 0.1:
 the licensed SSP 7.5 volume, or the r5p fixture.  A volume fresh from
 autoinstall stops even an unattended IPL at the console's IPL SIGN ON; the
@@ -69,9 +69,9 @@ def main():
         w3.wait_for_text("SIGN ON", timeout=int(os.environ.get("S36_PRINTER_IPL_TIMEOUT", "180")))
         if "CHECK [" in "".join(transcript[mark:]):
             raise AssertionError("SSP stopped on a processor check during printer rebuild")
-        # QH51 is SLIC's printer-unit chain.  Its three-byte head at 0BCD must
+        # QH51 is the A/36 host's printer-unit chain.  Its three-byte head at 0BCD must
         # name the D7E4 (PU) block #SVTUB built from command-82 discovery; this
-        # keeps the regression on guest/SLIC semantics rather than the older
+        # keeps the regression on guest and A/36 host semantics rather than the older
         # synthetic printer monitor seam.
         printer_mark = len(transcript)
         command("dump 0BCD 3")

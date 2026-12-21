@@ -19,21 +19,21 @@
 // runs the SSP module #CARW through an SSP call request with a 19-byte parameter
 // block; #CARW builds the line's descriptor, queues it on system queue
 // header 5F, where the APPC and line tasks look a line up, and reports in
-// the block's +3.  Only then is the PL carried out (carwComplete),
-// and the line's link manager keeps the descriptor's address
-// (linkmgr+0x38).  The descriptor marks the line as held by the
+// the block's +3.  Only then is the PL carried out (the #CARW request's
+// completion), and the line's link manager keeps the descriptor's address
+// (at its +0x38).  The descriptor marks the line as held by the
 // opening node (its +10, #CARW 116A), and #CARW refuses another open while
 // that mark stands (+3 = 80, #CARW 1113; the PL ends with PL+8 = 10 and
 // SSP reports SYS-1916, DLC open failure 43).  Terminate and detach (op 20)
-// deallocates the line, and SLIC then deactivates its protocol
+// deallocates the line, and the A/36 host then deactivates its protocol
 // (in the SDLC line code); the device's SNA quiesce action runs #CARW once
 // more with the release form of the block, +2 = 00, which clears
 // the mark and frees the descriptor (#CARW 13A5..13D5).
 //
 // The guest's blocks (all V unless marked I):
-//   PL  line open (sdlhp): +7 line kind, +8 result, +9 line number, +25..27
+//   PL  line open: +7 line kind, +8 result, +9 line number, +25..27
 //       data block address, +28..29 its length.
-//   IS  request (sdiob): +6 completion, +7 line type (2 SDLC secondary,
+//   IS  request: +6 completion, +7 line type (2 SDLC secondary,
 //       3 SDLC primary; 6 completes at once), +12 station address, +13..15
 //       buffer, +16..17 its length, +18 exception flag, +20..21 received
 //       length, +38 operation, +39 status, +42 line, +44..45 owning task id,
@@ -189,7 +189,7 @@ public:
     };
 
     // Which SVC 44 a machine's lines answer.  The Advanced/36 hands its
-    // lines to a communications IOP through SLIC (the PL/IS operation form
+    // lines to a communications IOP through the A/36 host (the PL/IS operation form
     // above); the 5360 and 5362 have the multiline communications adapter
     // (MLCA), driven by SSP's own line modules (#SDIT, #SDLC, #SDRI) with
     // adapter commands in IOB+0A/+0B.  See CommLinesMlca.cpp.
@@ -300,8 +300,9 @@ private:
         Contacted,         // data state
         // Primary: the partner ended the call (RD) or the station went
         // inoperative in data state.  The station still exists, and waits
-        // for the guest's disconnect (SLIC's PLS state WaitingForDisconnect).
-        WaitingForDisconnect,
+        // for the guest's disconnect (the primary station machine's
+        // waiting-for-disconnect state).
+        AwaitingDisconnect,
     };
     struct Line {
         int number = 0;
@@ -314,7 +315,7 @@ private:
         int carwLineOpen = 0;     // the PL waiting for #CARW
         int carwBlock = 0;        // its parameter block
         bool carwReturned = false;
-        // The descriptor #CARW built for the open line (linkmgr+0x38); 0
+        // The descriptor #CARW built for the open line (link manager +0x38); 0
         // when the line holds none.
         int descriptor = 0;
         // The release #CARW runs after a detach: its parameter block, and

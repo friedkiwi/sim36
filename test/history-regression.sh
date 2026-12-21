@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the reported SSP 7.5 HISTORY LIST selection with the shipped PB-printer
 # topology.  Besides the older DD1OP/DD2OP transfer coverage, this reaches the
-# SLIC General Post queue-30 completion used while the report is produced.
+# A/36 host's General Post queue-30 completion used while the report is produced.
 set -e
 cd "$(dirname "$0")/.."
 . test/gate-common.sh

@@ -60,7 +60,7 @@ void WorkStationSlot::bindTransferRenderer()
 
 void WorkStationSlot::activateAtIpl(bool acquiredHri)
 {
-    // rdcnf (command 82) enumerates native work-station objects which already own an
+    // The read-configuration command (82) enumerates native work-station objects which already own an
     // HRI, not the persistent command-81 station map.  A console/file printer
     // backend is an always-present physical endpoint and therefore has that
     // object at IPL; ordinary displays and an unattached TN5250 printer do
@@ -130,7 +130,7 @@ int WorkStationController::readCurrentConfiguration(std::vector<uint8_t>& buffer
             // This is independent of command-81 configuration and of TCP
             // ownership.
             if (!slot->nativeActive()) {
-                trace_.ws("  unit {:02X}: work-station +F8 null; omitted by rdcnf", slot->unitAddress());
+                trace_.ws("  unit {:02X}: work-station +F8 null; omitted by the read-configuration command", slot->unitAddress());
                 continue;
             }
             if (written >= capacity) break;
@@ -144,7 +144,7 @@ int WorkStationController::readCurrentConfiguration(std::vector<uint8_t>& buffer
             written++;
         }
     } else {
-        trace_.ws("  auto-configuration is disabled - rdcnf emits the terminator alone");
+        trace_.ws("  auto-configuration is disabled - the read-configuration command emits the terminator alone");
     }
 
     buffer[static_cast<std::size_t>(written * WorkStationSlot::kConfigurationRecordBytes)] = 0xFF;
@@ -157,7 +157,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
     // The configurer computes TWO different counts from the length and they
     // are not interchangeable.  The capacity test uses (length - 1) / 6 and
     // falls into reason 5 only when strictly greater than the device
-    // maximum, which admits maxDevices + 1 records.  Transcribed as written.
+    // maximum, which admits kMaxDevices + 1 records.  Transcribed as written.
     int capacity = length > 0 ? (length - 1) / WorkStationSlot::kConfigurationRecordBytes : 0;
     if (capacity > kMaxDevices) return 5;
 
@@ -180,7 +180,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         // applied to the record alone, a NARROWER test than the machine's.
         int unit = rec[0];
         if ((unit & 0x88) != 0) {
-            trace_.ws("  record {}: {} - byte 0 = {:02X} has the 0x88 bits the controller reserves, cnerr reason 3",
+            trace_.ws("  record {}: {} - byte 0 = {:02X} has the 0x88 bits the controller reserves, configuration error reason 3",
                       i, hex(rec), unit);
             return 3;
         }
@@ -190,7 +190,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         // accepted a command-81 record: it reports reason 4 when the NATIVE
         // ACTIVE object is non-null.
         if (slot != nullptr && slot->nativeActive()) {
-            trace_.ws("  record {}: unit {:02X} already has work-station +F8 native active; cnerr reason 4",
+            trace_.ws("  record {}: unit {:02X} already has work-station +F8 native active; configuration error reason 4",
                       i, unit);
             return 4;
         }
@@ -199,7 +199,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
             // not know.  This model cannot: a slot with no backend is a
             // station with nothing behind it, and inventing one would report
             // a terminal the configuration never declared.
-            trace_.ws("  record {}: unit {:02X} (port {} address {}) is not declared in the machine definition - cnfws would "
+            trace_.ws("  record {}: unit {:02X} (port {} address {}) is not declared in the machine definition - configuring it would "
                       "create a work-station object here, which needs a backend this emulator has no way to conjure",
                       i, unit, portOf(unit), addressOf(unit));
             continue;

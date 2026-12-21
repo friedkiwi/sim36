@@ -813,7 +813,7 @@ TEST_CASE("station backend: the message-waiting indicator is RFC 1205 opcode 0B/
     r.feed(p, 200);
     r.records.clear();
 
-    // IdeTel5250WsDevDriver::setMessageWaitingIndicator's record: a bare
+    // The A/36 host's 5250 driver's message-waiting record: a bare
     // ten-byte header, opcode 0B on and 0C off.
     REQUIRE(terminal.setMessageWaiting(true));
     REQUIRE(terminal.setMessageWaiting(false));

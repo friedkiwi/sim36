@@ -15,7 +15,7 @@
 // MIC/status tail at iob+0x1D..0x1F.  What is INFERRED: the exact per-condition
 // completion nibble and MIC for a tape mark, end of data and write-protect;
 // Command 0x16's labeled-dataset search and position are also verified from
-// the tape find (tapFind).  The remaining positioning command mappings and exact
+// the tape find.  The remaining positioning command mappings and exact
 // condition completions are still unsupported rather than inferred.
 #pragma once
 
@@ -85,11 +85,11 @@ public:
 
     // ---- completion low nibbles (posted at iob+0x06 with the 0x40 bit) ----
     static constexpr int kCompletionOk = 0;          // VERIFIED
-    static constexpr int kCompletionEndOfDataSet = 2; // VERIFIED: command 22/tapEofHan after valid trailer labels
+    static constexpr int kCompletionEndOfDataSet = 2; // VERIFIED: command 22, the end-of-file handler after valid trailer labels
     static constexpr int kCompletionError = 4;       // a non-success class; 4 and 5 are written on the error arms
     static constexpr int kCompletionEndOfFile = 5;   // INFERRED: kept distinct from the plain error
 
-    // ---- SLIC-facing MIC values (iob+0x1E); exact guest encodings can differ ----
+    // ---- host-facing MIC values (iob+0x1E); exact guest encodings can differ ----
     static constexpr int kMicInvalidCommand = 0x000A;
     static constexpr int kMicLength = 0x0025;
     static constexpr int kMicTapeMark = 0x0025;

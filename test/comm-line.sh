@@ -3,7 +3,7 @@
 #
 # Every machine has line 1, one 2609 SDLC line with nothing connected.  Power-on describes
 # it to SSP in the unit definition table, replacing the line records of the
-# volume's own table, and csipl's walk files it in low storage.  SSP's
+# volume's own table, and the IPL's walk files it in low storage.  SSP's
 # STATUS COMM then shows line 1's hardware configuration and refuses line 2,
 # which the machine no longer has, with its own "line is not supported".
 #

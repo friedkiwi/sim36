@@ -94,7 +94,7 @@ struct Rig {
         });
     }
 
-    // PL+24 is a secondary station's address (RecorLd).
+    // PL+24 is a secondary station's address.
     int lineOpen(int at, int line, uint8_t kind = 0x90, uint8_t station = 0xC1)
     {
         for (int i = 0; i < 32; i++) m.writeByte(at + i, 0);
@@ -231,7 +231,7 @@ TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when alread
 
 TEST_CASE("svc44: #CARW's failures, and a call that cannot be posted")
 {
-    // carwComplete: bit 01 -> 22, else bit 02 -> 11, else 10.
+    // The #CARW completion: bit 01 -> 22, else bit 02 -> 11, else 10.
     const std::vector<std::pair<uint8_t, uint8_t>> cases = {{uint8_t{0x01}, uint8_t{0x22}},
                                                             {uint8_t{0x03}, uint8_t{0x22}},
                                                             {uint8_t{0x02}, uint8_t{0x11}},
@@ -267,7 +267,7 @@ TEST_CASE("svc44: #CARW's failures, and a call that cannot be posted")
     CHECK_FALSE(refused.lines.sspCallReturned(CommLines::carwToken(1)));
 }
 
-TEST_CASE("svc44: the protocol a line open gives #CARW (ConvertPListProtocolByte)")
+TEST_CASE("svc44: the protocol a line open gives #CARW")
 {
     auto block = [](uint8_t kind, uint8_t role, uint8_t pl13) {
         Rig r;
@@ -350,7 +350,7 @@ TEST_CASE("svc44: a secondary with nothing connected enables and waits for a pri
     CHECK(r.status(0x4100) == 0x10);
     CHECK(r.stored == stored);
 
-    // The station is ActivateStationPending: write and disconnect are 42.
+    // The station is still being activated: write and disconnect are 42.
     r.issue(r.request(0x4200, CommLines::kOpWrite, 2, 1, 0xC1, 0x5000, 4));
     CHECK(r.status(0x4200) == 0x42);
     r.issue(r.request(0x4200, CommLines::kOpDisconnect));
@@ -502,7 +502,8 @@ TEST_CASE("svc44 over a link: a secondary answers XID, is contacted, and carries
 }
 
 // The secondary's XID before any change XID is the PL's data block
-// (the SLL PL handler, RecorLd, SnhActs); a PL
+// (kept by the secondary line task's PL handler and sent with the
+// activate-station message); a PL
 // whose +7 is not 90 leaves a null XID.
 TEST_CASE("svc44 over a link: a secondary answers with the XID from its line open")
 {
@@ -1141,12 +1142,11 @@ TEST_CASE("svc44: operator messages are printed on a change and summarised once 
 // A partner that ends the call on purpose (OS/400's switched disconnect
 // after its last session) is an orderly disconnect, which the station
 // machines of the A/36 host's SDLC line code take without giving up the line:
-//   primary   DataStatePLSStationDisconnected posts RD (14) and the station
-//             waits for the guest's disconnect (WaitingForDisconnect);
-//             that disconnect is good at once (RtsGd, MsInact) and frees
+//   primary   posts RD (14) and the station waits for the guest's
+//             disconnect; that disconnect is good at once and frees
 //             the station, so the next open station is good;
-//   secondary DataStateSLSStationDisconnected posts DISC (15) and makes the
-//             station inactive; a disconnect on it is RtsRi (41), and the
+//   secondary posts DISC (15) and makes the station inactive; a
+//             disconnect on it is rejected (41), and the
 //             next enable activates it again.
 namespace {
 void contactPrimary(Rig& r, FakeCommLink& link)
@@ -1175,8 +1175,8 @@ TEST_CASE("svc44 over a link: after a partner's RD the primary's disconnect and 
     CHECK(r.m.readByte(r.posts.back().second + 39) == 0x14);
     CHECK(r.lines.describe().find("waiting for disconnect") != std::string::npos);
 
-    // In WaitingForDisconnect a write is RtsRi, a second open station
-    // still finds the station there (23).
+    // While the station waits for its disconnect a write is rejected (41),
+    // and a second open station still finds the station there (23).
     r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
     CHECK(r.status(0x4600) == 0x41);
     r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
@@ -1210,7 +1210,7 @@ TEST_CASE("svc44 over a link: a primary's own disconnect frees the station for t
     CHECK(r.issue(r.request(0x4700, CommLines::kOpDisconnect, 3)) == CommLines::Outcome::Completed);
     CHECK(r.status(0x4700) == 0x10);
     CHECK(link.sent().back().op == FakeCommLink::Op::Disconnect);
-    // DisconnectingPLSDeactivateStationRsp -> Limbo: open station is good.
+    // The deactivate-station response frees the station: open station is good.
     r.issue(r.request(0x4200, CommLines::kOpOpenStation, 3));
     CHECK(r.status(0x4200) == 0x10);
 }
@@ -1221,7 +1221,7 @@ TEST_CASE("svc44 over a link: after an unanswered station the primary waits for 
     FakeCommLink& link = r.attachFake();
     contactPrimary(r, link);
     // A write with no circuit: the station is inoperative (21 read), and
-    // DataStatePLSStationInop leads to WaitingForDisconnect.
+    // the station then waits for the guest's disconnect.
     link.disconnect();   // the circuit is gone under the line, unannounced
     r.issue(r.request(0x4600, CommLines::kOpWrite, 3, 1, 0xC1, 0x5000, 1));
     r.service();
@@ -1250,7 +1250,7 @@ TEST_CASE("svc44 over a link: after a partner's DISC the secondary is inactive u
     CHECK(r.status(0x4600) == 0x41);
     CHECK(r.completions.back() == 0x4600);
 
-    // The station is inactive: a disconnect is RtsRi, and the primary's
+    // The station is inactive: a disconnect is rejected (41), and the primary's
     // XIDs go unanswered.
     r.issue(r.request(0x4700, CommLines::kOpDisconnect, 2));
     CHECK(r.status(0x4700) == 0x41);

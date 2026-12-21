@@ -524,10 +524,10 @@ def main():
         w2.wait_for_change(timeout=10, since=generation)
         # Pinned value: the menu's output area was the first one in the work
         # station work space, and the controller gave it back when that output
-        # started (wsopend), so the read finds the pointer with no area behind
+        # started (its output end), so the read finds the pointer with no area behind
         # it and lands only at the IOB's own destination.  While those areas
         # leaked, this read replayed onto displacement 0640.
-        wait_monitor("workspace 800000 names no area (+0x46 is 0, given back by wsopend); no workspace replay",
+        wait_monitor("workspace 800000 names no area (+0x46 is 0, given back by the output end); no workspace replay",
                      timeout=10, after=mark)
         if w2.screen.find("Main System/36 help menu"):
             raise AssertionError("MAIN accepted option 1 but did not change panels")

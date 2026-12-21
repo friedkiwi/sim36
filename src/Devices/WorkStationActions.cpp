@@ -15,7 +15,7 @@ const char* wsActionName(WsAction action)
         case WsAction::Invite: return "Invite";
         case WsAction::ReadInputFields: return "ReadInputFields";
         case WsAction::ReadScreen: return "ReadScreen";
-        case WsAction::ReadImmed: return "ReadImmed";
+        case WsAction::ReadImmediate: return "ReadImmediate";
         case WsAction::SaveScreen: return "SaveScreen";
         case WsAction::RestoreScreen: return "RestoreScreen";
         case WsAction::SetOnMsgWaiting: return "SetOnMsgWaiting";
@@ -24,13 +24,13 @@ const char* wsActionName(WsAction action)
         case WsAction::Clear: return "Clear";
         case WsAction::GetPrinterStatus: return "GetPrinterStatus";
         case WsAction::Activate: return "Activate";
-        case WsAction::HandleCmdReject: return "HandleCmdReject";
+        case WsAction::CommandReject: return "CommandReject";
         case WsAction::PowerOn: return "PowerOn";
         case WsAction::VaryOn: return "VaryOn";
         case WsAction::VaryOff: return "VaryOff";
         case WsAction::EndM36Session: return "EndM36Session";
-        case WsAction::AllowXpfToUseDevice: return "AllowXpfToUseDevice";
-        case WsAction::ReturnDeviceToSSP: return "ReturnDeviceToSSP";
+        case WsAction::LendToHostSystem: return "LendToHostSystem";
+        case WsAction::ReturnToSsp: return "ReturnToSsp";
         case WsAction::CreateDevice: return "CreateDevice";
     }
     return "?";
@@ -84,11 +84,11 @@ const WsAction kByActionCode[] = {
     /* 16 */ WsAction::VaryOn,
     /* 17 */ WsAction::None,
     /* 18 */ WsAction::Activate,
-    /* 19 */ WsAction::HandleCmdReject,
+    /* 19 */ WsAction::CommandReject,
     /* 20 */ WsAction::PowerOn,
     /* 21 */ WsAction::EndM36Session,
-    /* 22 */ WsAction::AllowXpfToUseDevice,
-    /* 23 */ WsAction::ReturnDeviceToSSP,
+    /* 22 */ WsAction::LendToHostSystem,
+    /* 23 */ WsAction::ReturnToSsp,
 };
 
 constexpr int kActionCodes = static_cast<int>(std::size(kByActionCode));

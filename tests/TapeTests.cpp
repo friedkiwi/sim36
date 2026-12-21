@@ -915,7 +915,7 @@ void putDiscfileKey(TapeDrive& drive)
 
 }  // namespace
 
-// The tape I/O code's arms for 13 and 16 (tapFind) never
+// The tape I/O code's arms for 13 and 16 (the tape find) never
 // read iob+0x0B.  R5's #CATM issues BLDLIBR's open as 01/00, 02/00, 13/00,
 // 16/00; 7.5's as 01/00, 02/03, 13/03, 16/03.  Both must reach the data.
 TEST_CASE("command 13 ignores the modifier: 13/00 rewinds and returns VOL1 like 13/03")
