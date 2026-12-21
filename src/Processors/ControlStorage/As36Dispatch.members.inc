@@ -165,7 +165,7 @@
     std::string wsSearchVerdict(const WsScanEntry& r);
     WsScanEntry wsScanRead(int a);
     std::vector<WsScanEntry> wsScanQueue(int queue, int linkOffset);
-    void wsEntryScanSurvey(const std::string& call, const std::function<void(const std::string&)>& sink);
+    void workStationScanSurvey(const std::string& call, const std::function<void(const std::string&)>& sink);
     static void wsScanPrint(const std::function<void(const std::string&)>& sink, const WsScanEntry& r);
     // Action 2D's consumer past the scan-all arm: the work-station exit's
     // display check walks QH50 and issues each display's staged message-waiting command.

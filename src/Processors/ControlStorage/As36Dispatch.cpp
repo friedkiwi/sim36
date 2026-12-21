@@ -1578,7 +1578,7 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
                        "SVC returns asynchronously. The native survey ensures the work-station controller's return-WSCF "
                        "object and stores a 32-byte scan descriptor in the controller; the work-station entry consumes it "
                        "(scan-all arm, then its exit and display check)");
-            wsEntryScanSurvey("SVC 0B mask 2D", [this](const std::string& m) { trace_.csp("{}", m); });
+            workStationScanSurvey("SVC 0B mask 2D", [this](const std::string& m) { trace_.csp("{}", m); });
             wsDeviceStatusCheck("SVC 0B mask 2D");
             c.discharged++;
             return;
@@ -1771,7 +1771,7 @@ std::vector<As36ControlStorageProcessor::WsScanEntry> As36ControlStorageProcesso
     return rows;
 }
 
-void As36ControlStorageProcessor::wsEntryScanSurvey(const std::string& call,
+void As36ControlStorageProcessor::workStationScanSurvey(const std::string& call,
                                                     const std::function<void(const std::string&)>& sink)
 {
     uint8_t lockByte = m_.readByte(kWsControllerLockByte);

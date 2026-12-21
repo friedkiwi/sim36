@@ -1,5 +1,5 @@
 // Communications lines: the machine configuration, the power-on UDT record
-// that describes a line to SSP, csipl's walk of it, and the decoded SVC 44
+// that describes a line to SSP, the IPL's walk of it, and the decoded SVC 44
 // trace.  Every expected byte below is the field model's own (see
 // GuestLowStorage::commLineRecord), not a copy of any volume.
 #include <doctest/doctest.h>
@@ -81,11 +81,11 @@ std::vector<uint8_t> walkRecord(uint8_t id, uint8_t unit, std::vector<uint8_t> c
 
 }  // namespace
 
-TEST_CASE("comm line: the UDT record is built field by field from buildUdtEntry's model")
+TEST_CASE("comm line: the UDT record is built field by field from the UDT entry build's model")
 {
     std::vector<uint8_t> r = GuestLowStorage::commLineRecord(1);
     REQUIRE(r.size() == 37);
-    CHECK(r[0] == 0x82);            // device id, in csipl's comm range 80..82
+    CHECK(r[0] == 0x82);            // device id, in the IPL's comm range 80..82
     CHECK(r[1] == 0xFF);            // class
     CHECK(r[2] == 0x40);            // (line + 3) * 16
     CHECK(r[3] == 0x01);            // interface EC keeps the template's 01
@@ -135,7 +135,7 @@ TEST_CASE("comm line: the default power-on UDT has no line, a configured one add
     CHECK(end < static_cast<std::size_t>(GuestLowStorage::kUdtPersistedBytes));
 }
 
-TEST_CASE("comm line: csipl's walk files the configured line in low storage")
+TEST_CASE("comm line: the IPL's walk files the configured line in low storage")
 {
     machine::MachineState m(1024 * 1024);
     monitor::Tracer trace;
