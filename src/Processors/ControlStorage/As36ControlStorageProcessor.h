@@ -174,6 +174,9 @@ private:
     // The data set IPL removable media carry phase 1 in.
     static constexpr const char* kIplDataSet = "#IPLBOOT";
     GuestLowStorage::DiskRecords unitDefinitionDiskRecords(const std::vector<uint8_t>& onVolume);
+    // The disk records the table this IPL walked carries; the attachment map
+    // follows them.
+    GuestLowStorage::DiskRecords diskRecords_ = GuestLowStorage::DiskRecords::Advanced36;
     void loadPhase1FromDiskette(uint8_t* buf, int bytes);
     void loadPhase1FromTape(uint8_t* buf, int bytes);
     void postInitialTask();

@@ -162,7 +162,7 @@ TEST_CASE("30 MB 5362, R5: the release's selectors, serial field and diskette sh
     CHECK(storage::Ebcdic::toAscii(udt, static_cast<std::size_t>(dkt + 12), 13) == "51TD DISKETTE");
 }
 
-TEST_CASE("30 MB 5362: the system entry's storage word, and nothing else, changes")
+TEST_CASE("30 MB 5362: the system entry's storage word and disk fields, and nothing else, change")
 {
     const std::vector<uint8_t> a36 = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {1});
     // The Advanced/36's 8192K and the 5362's standard 128K, in 2K pages.
@@ -172,9 +172,18 @@ TEST_CASE("30 MB 5362: the system entry's storage word, and nothing else, change
         const std::vector<uint8_t> t = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {1}, drive);
         REQUIRE(t.size() == a36.size());
         CHECK((t[0x0E] << 8 | t[0x0F]) == 128 / 2);
+        // The fixed disk's type and size code, as the disk record has them.
+        CHECK(a36[0x12] == 0xA7);
+        CHECK(a36[0x13] == 0x31);
+        CHECK(t[0x12] == 0xA2);
+        CHECK(t[0x13] == 0x82);
+        const int disk = findRecord(t, 0xA2);
+        REQUIRE(disk > 0);
+        CHECK(t[static_cast<std::size_t>(disk + 11 + t[static_cast<std::size_t>(disk + 8)])] == t[0x13]);
         // The rest of the system entry is the Advanced/36's.
         for (int i = 0; i < 65; i++)
-            if (i != 0x0E && i != 0x0F) CHECK(t[static_cast<std::size_t>(i)] == a36[static_cast<std::size_t>(i)]);
+            if (i != 0x0E && i != 0x0F && i != 0x12 && i != 0x13)
+                CHECK(t[static_cast<std::size_t>(i)] == a36[static_cast<std::size_t>(i)]);
         // Every record but the disk and the diskette is the Advanced/36's, in
         // the same order.
         std::vector<uint8_t> left, right;
@@ -267,7 +276,48 @@ TEST_CASE("30 MB 5362: what the IPL's walk makes of the 30 MB records")
     CHECK(m.readByte(0x0850) == 0x8F);
     // The diskette record still clears "no diskette".
     CHECK((m.readByte(0x08B0) & 0x04) == 0);
-    // The walk's disk arm counts the Advanced/36's record type only.
-    CHECK(m.readByte(0x0851) == 0x00);
+    // The disk record counts as the one fixed disk, and the system entry
+    // files the 30 MB drive's size code.
+    CHECK(m.readByte(0x0851) == 0x01);
+    CHECK(m.readByte(0x084A) == 0x82);
     CHECK(m.readByte(0x0849) == 0x45);
+
+    // The Advanced/36 table is walked as before.
+    const std::vector<uint8_t> a36 = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F);
+    machine::MachineState m2(1024 * 1024);
+    GuestLowStorage::walkUnitDefinitionTable(m2, trace, a36.data(), static_cast<int>(a36.size()), false);
+    CHECK(m2.readByte(0x0851) == 0x01);
+    CHECK(m2.readByte(0x084A) == 0x31);
+}
+
+TEST_CASE("30 MB 5362: the attachment map marks the disk record's selectors")
+{
+    struct Case { long long sectors; std::vector<uint8_t> previous; std::vector<uint8_t> marked, unmarked; };
+    const long long thirty = GuestLowStorage::kThirtyMegabyteSectors;
+    const Case cases[] = {
+        {thirty, {}, {0x0F, 0x42, 0x8F, 0x44, 0x45}, {0x41}},
+        {thirty, GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {}, DiskRecords::ThirtyMegabyteR5),
+         {0x0F, 0x42, 0x8F, 0x41, 0x45}, {0x44}},
+        {thirty + 10 * 2048, {}, {0x0F, 0x42, 0x8F}, {0x41, 0x44, 0x45}},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.sectors);
+        SparseVolume volume(c.sectors);
+        configuration::EmulatorConfig config;
+        config.model = "5362";
+        config.applyModelHostDefaults();
+        machine::MachineState state(1024 * 1024);
+        monitor::Tracer trace;
+        storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadWrite);
+        if (!c.previous.empty())
+            for (int i = 0; i < As36ControlStorageProcessor::kUdtPersistedSectors; i++)
+                REQUIRE(disk.writeSector(As36ControlStorageProcessor::kUdtSector + i,
+                                         c.previous.data() + i * storage::DiskBackend::kSectorBytes));
+        devices::DeviceSet devices(state, disk, trace);
+        As36ControlStorageProcessor csp(state, config, devices, disk, trace);
+        csp.bringUpControlProcessor();
+        csp.iplMainProcessor();
+        for (uint8_t s : c.marked) CHECK(state.readByte(0x0E00 + s) == 0xFF);
+        for (uint8_t s : c.unmarked) CHECK(state.readByte(0x0E00 + s) == 0x00);
+    }
 }

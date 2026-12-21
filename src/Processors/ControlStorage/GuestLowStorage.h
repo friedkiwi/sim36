@@ -190,6 +190,10 @@ public:
     // there is to go by) and the drive's cylinder count.
     static constexpr long long kThirtyMegabyteSectors = 30LL * 1024 * 1024 / 256;
     static constexpr int kThirtyMegabyteCylinders = 444;
+    // Its fixed-disk record type, and the drive's size code, which the disk
+    // record and the system entry both carry.
+    static constexpr uint8_t kThirtyMegabyteDiskId = 0xA2;
+    static constexpr uint8_t kThirtyMegabyteSizeCode = 0x82;
     static bool isThirtyMegabyteDisk(long long volumeSectors) { return volumeSectors == kThirtyMegabyteSectors; }
 
     // The SSP release family an IPL diskette's VOL1 owner identifier names
@@ -201,6 +205,9 @@ public:
     // The 30 MB 5362's fixed-disk and diskette records, built from their
     // fields (GuestLowStorage.cpp says what each one is).
     static std::vector<uint8_t> thirtyMegabyteDiskRecord(DiskRecords drive);
+    // The microcode selectors that disk record names (its customize area);
+    // empty for the Advanced/36 records.
+    static std::vector<uint8_t> thirtyMegabyteDiskSelectors(DiskRecords drive);
     static std::vector<uint8_t> thirtyMegabyteDisketteRecord(DiskRecords drive);
 
     // One communications line's UDT record, as the communications layer builds

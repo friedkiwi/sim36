@@ -478,13 +478,19 @@ constexpr uint8_t kFirstUnit = 0x01;
 
 }  // namespace
 
+std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDiskSelectors(DiskRecords drive)
+{
+    if (drive == DiskRecords::Advanced36) return {};
+    return {static_cast<uint8_t>(drive == DiskRecords::ThirtyMegabyteR5 ? 0x41 : 0x44), 0x42, 0x45};
+}
+
 // The fixed-disk record of a 5362 with its 30 MB drive.
 std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDiskRecord(DiskRecords drive)
 {
     const bool r5 = drive == DiskRecords::ThirtyMegabyteR5;
     RecordFields f;
     // Type A2, the 5362's own fixed-disk record (the Advanced/36 writes A7).
-    f.type = 0xA2;
+    f.type = kThirtyMegabyteDiskId;
     f.cls = kNoClass;
     f.channel = kStorageAdapter1;
     f.device = 0x01;                // the drive is device 1 of the adapter
@@ -502,13 +508,13 @@ std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDiskRecord(DiskRecords drive
     // blocks that tell that support which device the drive is and how many
     // sectors it holds.  Without 45 they stay zero and the disk support
     // addresses device 0.
-    f.customize = {static_cast<uint8_t>(r5 ? 0x41 : 0x44), 0x42, 0x45};
+    f.customize = thirtyMegabyteDiskSelectors(drive);
     // Configure: the drive's size code (82; the system entry of a real
     // 30 MB machine repeats it), its cylinder count, in R5 and later its
     // serial number (zeros, as on the install media: SIM/36's drive has
     // none), then A1, which both releases end the area with and whose
     // meaning is not known.
-    f.configure = {0x82, static_cast<uint8_t>(kThirtyMegabyteCylinders >> 8),
+    f.configure = {kThirtyMegabyteSizeCode, static_cast<uint8_t>(kThirtyMegabyteCylinders >> 8),
                    static_cast<uint8_t>(kThirtyMegabyteCylinders & 0xFF)};
     if (r5) {
         std::vector<uint8_t> serial = storage::Ebcdic::fromAscii("S/N000000", storage::Ebcdic::CodePage::Cp500);
@@ -625,6 +631,13 @@ std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t syst
         // on its own, and the walk below never reads this word.  The 5362's
         // control storage IPL places its free pages from it, and the R4 IPL
         // loops when 1000 puts them above the first 64K.
+        // The system entry's configure[6..7] (record bytes +12/+13): the
+        // fixed disk's record type and size code, which a real system entry
+        // repeats from the disk record (the Advanced/36's gives A7 and 31).
+        // The walk files configure[7] at 084A, the disk storage size.
+        constexpr int kSystemDiskType = kUdtHeaderBytes + 1 + 6;
+        records[kSystemDiskType] = kThirtyMegabyteDiskId;
+        records[kSystemDiskType + 1] = kThirtyMegabyteSizeCode;
         constexpr int kStorageWord = kUdtHeaderBytes + 1 + 2;
         constexpr int kFiveThreeSixTwoStandardStorageKb = 128;
         const int pages = kFiveThreeSixTwoStandardStorageKb / kStoragePageKb;
@@ -701,6 +714,12 @@ void GuestLowStorage::dispatch(machine::MachineState& m, monitor::Tracer& trace,
             arm(trace, r, n, "diskette", "08B0 &= ~04");
             return;
         }
+        // The 30 MB 5362's fixed-disk record type.  The Advanced/36's IPL,
+        // which this walk transcribes, never sees it and has no arm for it;
+        // SIM/36 counts it as the disk it is, as a real 5362's IPL does
+        // (EMULATOR DECISION: the A7 arm, whose only effect for a record on
+        // device 1 is the unit count).
+        if (r.id == kThirtyMegabyteDiskId) { diskArm(m, trace, r, n); return; }
         if (r.id < 0x80 || r.id > 0x82) {
             ignore(trace, r, n, "76..7F and 83..A6 have no arm");
             return;
@@ -965,7 +984,7 @@ void GuestLowStorage::jumpTable(machine::MachineState& m, monitor::Tracer& trace
                                     r.id - 0xA7, r.id));
 }
 
-// Disk, device id A7.  Counts the unit and files three bytes of its configure
+// Disk, device id A7 (and the 30 MB 5362's A2).  Counts the unit and files three bytes of its configure
 // area in one of three slots chosen by record byte 3.  Record byte 3 equal to
 // 1 matches no slot, so the count is then the arm's whole effect.
 void GuestLowStorage::diskArm(machine::MachineState& m, monitor::Tracer& trace, const UdtRecord& r, int n)

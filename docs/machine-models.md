@@ -189,7 +189,8 @@ The table describes the Advanced/36's disk and diskette on every model, with
 one exception. A `5362` whose disk is exactly 30 MB (`create disk0 <file>
 30M`) gets the disk and diskette records a real 30 MB 5362 has. Its control
 storage microcode links the disk support those records name, so a microcode
-that runs on its own needs them. The records differ between SSP releases. On a
+that runs on its own needs them. Their selectors also go into the attachment
+map, so SSP's generation copies that disk support onto the disk. The records differ between SSP releases. On a
 diskette IPL, the IPL diskette's volume label picks R2-R4 or R5/5.1. On a disk
 IPL, the release in the table SIM/36 wrote last time is kept. A blank disk IPLed
 from disk gets the R2-R4 records. Larger 5362 disks keep the Advanced/36
