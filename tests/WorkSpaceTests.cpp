@@ -1,5 +1,5 @@
 // Work space allocation (SVC 2C/2D) as the translation heap and the emulator
-// layer do it: a space grows through extendTwa when a run ends past sb+16, a Q bit 7
+// layer do it: a space grows by moving when a run ends past sb+16, a Q bit 7
 // request waits for space and is issued again when a free posts it, map
 // entries are bounded by sb+18 from their displacement, and a translated
 // device buffer is resolved through the request block's map table.  All
@@ -261,7 +261,7 @@ TEST_CASE("work space heap: a run may be placed past the end and taken once the 
     CHECK(heap.allocate(2 * kPage) == 0);
 }
 
-// getHeap -> extendTwa: a run
+// The assign grows the space: a run
 // that ends past sb+16 moves the work space to a larger task work area
 // allocation, keeps its bytes, and rebuilds the registers of every task
 // whose map names the block.
@@ -303,7 +303,7 @@ TEST_CASE("SVC 2C grows a full work space instead of answering Low")
     CHECK(m.assign(sb, 0x400) == 0x800000);
 }
 
-// getHeap's answer is (base + displacement) << 6 with the translated bit:
+// The assign's answer is (base + displacement) << 6 with the translated bit:
 // every bit of it, so a space past 64 KB answers above 80FFFF.
 TEST_CASE("SVC 2C answers past 64 KB of work space without truncating")
 {
@@ -327,12 +327,12 @@ TEST_CASE("SVC 2C takes a whole work space in one piece and init completes it")
 }
 
 // The work-space assign's Low arms: no Q bit 7, a mapped address,
-// or a program's region; and getHeap's 4000 when extendTwa cannot grow a
+// or a program's region; and the assign's 4000 when the growth cannot move a
 // space that has no task work area allocation.
 TEST_CASE("SVC 2C answers Low when it may not wait")
 {
     WorkSpaceCsp m;
-    constexpr int sb = 0x33000;   // no swap area: extendTwa declines
+    constexpr int sb = 0x33000;   // no swap area: the growth declines
     m.state.writeHalf(sb + StorageBlock::kOffEyecatcher, GuestLowStorage::kEyeSystemBlock);
     m.state.writeByte(sb + StorageBlock::kOffType, 0x02);
     m.state.writeHalf(sb + StorageBlock::kOffSizePages, 1);
@@ -347,7 +347,7 @@ TEST_CASE("SVC 2C answers Low when it may not wait")
 }
 
 // Q bit 7: the work-space assign sets sb+8 bit 20 and the general wait waits
-// on 4000; the free in putHeap posts it, and the dispatcher issues the SVC 2C again.
+// on 4000; the work-space free posts it, and the dispatcher issues the SVC 2C again.
 TEST_CASE("SVC 2C with Q bit 7 waits for space and is issued again when another task frees some")
 {
     WorkSpaceCsp m;
@@ -524,7 +524,7 @@ TEST_CASE("SVC 35 deletes the work space its list names, not the newest of that 
 }
 
 // The swap-area allocation is a tail call into the task-work-area heap's
-// getHeap, the
+// assign, the
 // allocator behind SVC 33: a swap area comes off the same free chain, so
 // SVC 33 can never be handed sectors a swap area holds.  Two allocators
 // over one extent let a swap area's clear wipe SSP's own records there (the
@@ -535,7 +535,7 @@ TEST_CASE("a swap area comes from the task work area heap SVC 33 allocates from"
     m.freeRun(0x31100, 10, 100);
 
     const int sb = m.createWorkSpace(1);   // 1 page: 8 + 2 sectors
-    // getHeap takes the run's top end, as SVC 33 does.
+    // The assign takes the run's top end, as SVC 33 does.
     CHECK(m.state.readAddr24(sb + StorageBlock::kOffDiskAddress) == 100 + 1);
     CHECK(m.freeChain() == std::vector<std::pair<int, int>>{{10, 90}});
 
@@ -554,8 +554,8 @@ TEST_CASE("a swap area comes from the task work area heap SVC 33 allocates from"
     CHECK(m.taskWorkArea(10) == 100);
 }
 
-// extendTwa's extent assign and release go through the same heap.
-TEST_CASE("extendTwa moves a work space within the task work area heap")
+// The work-space growth's extent assign and release go through the same heap.
+TEST_CASE("a growing work space moves within the task work area heap")
 {
     WorkSpaceCsp m;
     m.freeRun(0x31100, 10, 100);

@@ -40,7 +40,7 @@ public:
     std::uint8_t digit(std::size_t index) const { return digits_.at(index); }
 
     int compare(const BasicNumber& other) const;
-    // SLIC blstrnd conversion used by array-index operations.  Values are
+    // The A/36 host's BASIC integer conversion used by array-index operations.  Values are
     // rounded to nearest with a half away from zero.  Magnitudes whose
     // characteristic exceeds 0x42 return the signed 0x4000 sentinel and set
     // IntegerRange; callers still apply their own array bounds afterwards.

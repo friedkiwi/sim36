@@ -87,8 +87,8 @@ struct TaskWorkAreaElement {
 // one SVC 33 takes from (the swap-area allocation is a tail call into that
 // heap's assign).
 // This extent is only the stand-in for the time before SSP has registered
-// any free space on that heap: getHeap's IPL arm and extendHeap are not
-// modelled.  See As36ControlStorageProcessor::allocateSwapArea.
+// any free space on that heap: the assign's IPL arm and the heap's extension
+// are not modelled.  See As36ControlStorageProcessor::allocateSwapArea.
 class TaskWorkArea {
 public:
     static constexpr int kSectors = 8192;

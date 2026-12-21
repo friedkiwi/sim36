@@ -359,7 +359,7 @@ bool MainStorageProcessor::step()
         if (!csp_.consumeInvalidOpcodeCheck(resumeIar)) {
             ++instructions_;
             atPreemptionPoint_ = true;
-            trace_.msp(iar, "unassigned opcode {:02X} is a SLIC burst exit; resume at {:04X}",
+            trace_.msp(iar, "unassigned opcode {:02X} is a burst exit to the A/36 host; resume at {:04X}",
                        insn.opcode, resumeIar);
             return true;
         }

@@ -70,7 +70,7 @@ put(0x0C79, 0x00)              # +57 flags: bits 0x30 clear, so task creation cl
 put(0x0C7F, 1)                 # +63 request block units floor
 
 # --- the hash bucket, the program-block queue's 0xD03 + 4 * (sector & 7) ------
-# FindProgramBlock reads the three bytes ending there, so they start at 0xD01+4n.
+# The program-block lookup reads the three bytes ending there, so they start at 0xD01+4n.
 put24(0x0D00 + 4 * (5 & 7) + 1, 0x0C40)
 
 # --- SA21-9436 3-75's five-byte transfer control table entry ------------------

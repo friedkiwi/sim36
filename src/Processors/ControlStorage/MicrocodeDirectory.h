@@ -10,7 +10,7 @@
 // IPL bootstrap both read the directory there (microcode analysis).  Every
 // SSP release we hold (R1 to R5, 5.1) reads 30 or 40 sectors from there
 // after linking the microcode diskette.  The Advanced/36 has no control
-// storage microcode: its SLIC answers word 41 with the constant 0x0030 and
+// storage microcode: its host code answers word 41 with the constant 0x0030 and
 // SSP 7.5 never reads it, so that answer is kept for the Advanced/36.
 //
 // Numbering: the word, the directory's sector fields and the loader's answers

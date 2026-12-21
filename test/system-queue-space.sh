@@ -4,9 +4,9 @@
 #
 # Every address asserted here is a PREDICTION, not a transcript: it follows from
 # the emulator heap's own rules and from nothing else. The pool is seeded exactly
-# as the constructor seeds it (enqueueHeap(base + 112, size - 112)), which
+# as the constructor seeds it (a free-list enqueue of base + 112, size - 112), which
 # decomposes into one free element per power of two; the size classes and the
-# 256-byte rounding are initHeapInfo's; allocation takes the head of the lowest
+# 256-byte rounding are the heap setup's; allocation takes the head of the lowest
 # class that fits; and free coalesces with its buddy at `offset XOR size`. Work the arithmetic and the addresses below are
 # forced.
 #
@@ -53,7 +53,7 @@ set xr1 0064
 set iar 1000
 step 1
 show cpu
-# --- 6. 600 bytes: class 1024, but carved as 768 - initHeapInfo's 256 rule -
+# --- 6. 600 bytes: class 1024, but carved as 768 - the heap setup's 256 rule -
 set xr1 FF80
 set wr6 0064
 set iar 1003
@@ -89,7 +89,7 @@ step 1
 # --- 11. the emulator heap's allocation-failure override extends, then retries
 # Consume the initial class-32768 element. A second request of the same class
 # cannot be answered from the fragmented initial segment, so the allocation
-# failure calls extendHeap, which commits the next 64 KB and retries searchHeap.
+# failure extends the heap, which commits the next 64 KB and retries the search.
 set pxr1 00
 set xr1 8000
 set iar 1000
@@ -150,7 +150,7 @@ check "06  the next 16 splits the 128 element     " 'assign 16 -> 16 bytes at gu
 check "07  a free coalesces with its buddy chain  " 'free 16 -> 16 bytes at guest FFF0'
 check "06  and 128 bytes now exist at FF80        " 'assign 128 -> 128 bytes at guest FF80 from class 128'
 
-# initHeapInfo: 100 rounds to the 128 class, and 128 < 100 + 256, so 128 bytes
+# The heap setup's rule: 100 rounds to the 128 class, and 128 < 100 + 256, so 128 bytes
 # are carved - the same area, byte for byte.
 check "06  100 bytes is a 128-byte class          " 'assign 100 -> 128 bytes at guest FF80 from class 128'
 check "07  plain free rounds only to 16 bytes     " 'SVC 07: free 100 -> 112 bytes at 00FF80'
@@ -158,7 +158,7 @@ check "07  plain free rounds only to 16 bytes     " 'SVC 07: free 100 -> 112 byt
 # 600's class is 1024, and 1024 >= 600 + 256, so the carve is (600+255)&~255.
 check "06  600 bytes is carved as 768             " 'assign 600 -> 768 bytes at guest F870 from class 1024'
 
-# 40000 > 32768, so searchHeap starts past its own limit of 11 and never looks.
+# 40000 > 32768, so the free-list search starts past its own limit of 11 and never looks.
 check "06  40000 bytes is above the largest class " 'sqs: the system queue space cannot assign 40000 byte(s): that is above the 32768-byte largest size class'
 check "06  ...and the architected answer is zero  " 'SVC 06: assign 40000 bytes -> XR1 = 000000'
 
@@ -166,12 +166,12 @@ check "06  ...and the architected answer is zero  " 'SVC 06: assign 40000 bytes 
 check "07  an unaligned free is abend 52          " 'free of FF78 is not on a 16-byte boundary'
 check "07  a free below 8192 is abend 52          " 'free of 1000 is below 8192 or on a 64 KB boundary'
 
-# The heap's deallocation: the block still carries FQ and isFreeElement
-# finds it on a list.
+# The heap's deallocation: the block still carries FQ and the free-element
+# check finds it on a list.
 check "07  a double free is heap error 514        " 'FF70 is already free - heap error 514'
 
 # The emulator heap's allocation-failure hook invokes its extension override.
-# extendHeap clears [old-limit, old-limit+64K), reserves its first 16 bytes,
+# The extension clears [old-limit, old-limit+64K), reserves its first 16 bytes,
 # enqueues 0xFFF0 bytes at old-limit+16 and advances the heap's limit.
 check "06  allocation miss invokes native extension" 'emulator heap extension committed 010000..01FFFF'
 check "06  extension reserves its first 16 bytes  " 'assign 32768 -> 32768 bytes at guest 10010 from class 32768'

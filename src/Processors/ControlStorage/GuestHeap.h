@@ -171,7 +171,7 @@ private:
     };
 
     int allocateFromLists(int bytes, const std::string& owner, long long operation, int first, int size);
-    bool extendHeap();
+    bool extendBySegment();
     void clearGuest(int at, int length);
     void rebuildOpaqueOwnership(const std::string& owner);
     void subtractOpaqueRange(int off, int length);
@@ -253,8 +253,8 @@ public:
     // The same choice without taking it, over a space that may run on past
     // the current capacity up to `limit` bytes: the translation heap's search treats
     // everything past the bitmap's last element as free, so a run can end
-    // beyond the work space's pages and getHeap then grows the space
-    // (extendTwa) before it takes the run.  -1 when even that finds nothing.
+    // beyond the work space's pages and the assign then grows the space
+    // (the work-space growth) before it takes the run.  -1 when even that finds nothing.
     int place(int bytes, bool fewestPages, int limit) const;
     // Take a run place() chose; it must lie inside the capacity.
     bool take(int at, int bytes);

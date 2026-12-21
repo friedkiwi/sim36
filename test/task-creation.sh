@@ -178,7 +178,7 @@ check "tb  no longer waiting               " "$task1l  e3 c2 00 02 00 00 00 fc"
 
 # --- SVC 31's failure arm, and the wait it takes -----------------------------
 check "31  the task work area runs out     " 'no 2042 sector(s) of task work area'
-check "31  ...with getHeap's own code 4000 " 'returns 0x800000 | code = 804000'
+check "31  ...with the assign's own code 4000" 'returns 0x800000 | code = 804000'
 check "31  Q bit 7 takes ATASK to the wait  " 'bit 7 is set, which takes ATASK to the event wait with the mask 4000'
 check "31  the general wait sets tb+4 0C   " 'the general wait - tb+4 |= 0C and TB_WMASK at tb+8..9 is now 4000'
 check "31  the wait code is the general 20 " 'SVC 31: the task wait - task block 0F00 waits on TB_STAT2 (tb+5) = 20'

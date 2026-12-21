@@ -6,9 +6,9 @@ Three images, because the anchor is inside low storage and everything else is
 not:
 
   0BB9  queue header 46      the 24-bit guest address of the first QH block.
-                             `csipl` writes this and so does EnsureTaskWorkArea;
+                             The IPL writes this and so does ensureTaskWorkArea;
                              writing it here is what makes the emulator keep the
-                             chain the test built instead of building csipl's.
+                             chain the test built instead of building the IPL's.
   0C00  the QH chain         two 16-byte headers and one free element
   0C40  WRK parameter lists  the first is SA21-9436 3-131's own worked example
   1000  the program
@@ -39,27 +39,27 @@ def put16(addr, v): put(addr, (v >> 8) & 0xFF, v & 0xFF)
 def put24(addr, v): put(addr, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
 
 
-EYE_QH = 0xD8C8                       # as csipl writes it
+EYE_QH = 0xD8C8                       # as the IPL writes it
 
-# --- the QH chain, laid out as csipl lays its own two out -------------------
-# Header 1: an ORDINARY base identifier, which is the case csipl never builds
-# and SSP's task work area manager does - getHeap stops at the first header
+# --- the QH chain, laid out as the IPL lays its own two out -----------------
+# Header 1: an ORDINARY base identifier, which is the case the IPL never builds
+# and SSP's task work area manager does - the assign stops at the first header
 # whose +5 is 254 or more, so only this one is allocatable.
 put16(0x0C00 + 0, EYE_QH)
 put24(0x0C00 + 2, 0x0C10)             # next header
 put(0x0C00 + 5, 0x01)                 # base identifier
-put(0x0C00 + 6, 0x00)                 # flags: no checkExtent
+put(0x0C00 + 6, 0x00)                 # flags: no extent check
 put24(0x0C00 + 7, 0x0C20)             # head of the free element chain
 put24(0x0C00 + 11, 27)                # base sector, ONE-BASED: 0-based 26
 put16(0x0C00 + 14, 64)                # the extent's length in sectors
 
-# Header 2: csipl's own first header, base FE - the IPL transient work area.
-# It terminates getHeap's walk and is reachable only by naming it.
+# Header 2: the IPL's own first header, base FE - the IPL transient work area.
+# It terminates the assign's walk and is reachable only by naming it.
 put16(0x0C10 + 0, EYE_QH)
 put24(0x0C10 + 2, 0)
 put(0x0C10 + 5, 0xFE)
-put24(0x0C10 + 11, 7167)              # as csipl sets it
-put16(0x0C10 + 14, 1014)              # as csipl sets it, with setfd's 8191
+put24(0x0C10 + 11, 7167)              # as the IPL sets it
+put16(0x0C10 + 14, 1014)              # as the IPL sets it, with the IPL region end 8191
 
 # One free element: the whole extent, displacement 0.
 put24(0x0C20 + 2, 0)                  # next

@@ -210,8 +210,8 @@ private:
     // ---- SVC 2C, 2D, 2F: work spaces and translation ----------------------
     bool translatedAssignOrFree(SvcRequest& req);
     WorkSpaceHeap* workSpaceFor(int block);
-    // getHeap's two failure answers: the search found no run, or extendTwa
-    // could not grow the space to the run it found.
+    // The work-space assign's two failure answers: the search found no run,
+    // or the space could not be grown to the run it found.
     static constexpr int kWorkSpaceSearchFailed = 0x14000;
     static constexpr int kWorkSpaceExtendFailed = 0x4000;
     bool workSpaceAssignFailed(SvcRequest& req, int block, int code);

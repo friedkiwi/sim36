@@ -140,7 +140,7 @@ TEST_CASE("msp: ZAZ preserves digit nibbles and ITC requires an F-zone digit")
     RefusingCsp csp(m, t);
     MainStorageProcessor& msp = csp.mainStorage();
 
-    // Q=02 gives two three-byte fields.  V4R4 emmsp copies the low nibbles
+    // Q=02 gives two three-byte fields.  V4R4's main-storage-processor emulation copies the low nibbles
     // verbatim; A and C must not be accumulated as decimal 10 and 12.
     const uint8_t code[] = {
         0x04, 0x02, 0x20, 0x12, 0x20, 0x22,
@@ -183,7 +183,7 @@ TEST_CASE("msp: Advanced/36 invalid-opcode escape obeys the request flag")
     csp.invalidOpcodeCheck = false;
     CHECK(msp.step());
     CHECK_FALSE(msp.stopped());
-    CHECK(m.msp.iar == 0x1006);       // high-nibble operand decoding precedes the SLIC escape
+    CHECK(m.msp.iar == 0x1006);       // high-nibble operand decoding precedes the escape to the A/36 host
     CHECK(msp.atPreemptionPoint());
     CHECK(msp.instructionsExecuted() == 1);
     CHECK(msp.step());
@@ -194,7 +194,7 @@ TEST_CASE("msp: Advanced/36 invalid-opcode escape obeys the request flag")
     csp.invalidOpcodeCheck = true;
     CHECK_FALSE(msp.step());
     CHECK(msp.stopped());
-    CHECK(m.msp.iar == 0x1006);       // emmsp saves the decoded next IAR even on error 15
+    CHECK(m.msp.iar == 0x1006);       // the emulation saves the decoded next IAR even on error 15
     CHECK_FALSE(csp.invalidOpcodeCheck);  // the dispatcher consumes rb+0x30 bit 0
     CHECK(csp.lastInvalidResume == 0x1006);
 }

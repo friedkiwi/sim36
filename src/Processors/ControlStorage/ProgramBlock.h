@@ -300,14 +300,14 @@ struct StorageBlock {
     static constexpr int kOffDomainUseCount = 40; // 2 bytes, 0x28
 
     // +8 bit 0x01: the whole space went to one assign before its allocation
-    // table existed.  getHeap takes that short cut when nothing is mapped
+    // table existed.  The assign takes that short cut when nothing is mapped
     // (+18 zero), there is no table (+13..15 zero) and the length is exactly
-    // +16 pages; the next getHeap or putHeap turns the whole table on and
+    // +16 pages; the next assign or free turns the whole table on and
     // clears the bit (in its init).  A failed assign does NOT set it: the
     // storage assign's Low path writes only the PSR.
     static constexpr uint8_t kFlagWholeSpaceAssigned = 0x01;
     // +8 bit 0x20: a task waits for space in this work space.  The storage
-    // assign sets it before the wait; putHeap posts general-wait condition
+    // assign sets it before the wait; the work-space free posts general-wait condition
     // 4000 when it is on and then clears it.
     static constexpr uint8_t kFlagSpaceWaiter = 0x20;
 

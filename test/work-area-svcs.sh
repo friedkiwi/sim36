@@ -33,7 +33,7 @@ loadfile $TMP/vectors.bin 0C00
 loadfile $TMP/program.bin 1000
 trace csp
 # --- SVC 33: 16 sectors out of the 64-sector extent of base 01 -------------
-# allocateHeap carves from the END of the element, so the answer is
+# The element carve takes from the END of the element, so the answer is
 # displacement 48 and the element shrinks to 48 sectors in place.
 set wr6 0010
 set iar 1000
@@ -77,7 +77,7 @@ set iar 1012
 step 1
 dump 2000 10
 sector 26
-# --- SVC 51 relative, key FF: diskAddr refuses it before the lookup ---------
+# --- SVC 51 relative, key FF: the disk-address lookup refuses it first ------
 set pxr1 FF
 set xr1 0000
 set iar 1018
@@ -167,7 +167,7 @@ check "34  the element is 64 sectors again " '000c20  00 00 00 00 00 01 00 00 00
 check "34  onto an empty chain             " 'SVC 34: freed 64 sector(s) at relative 010000'
 
 # An exact fit dequeues the element rather than leaving a zero-length one:
-# allocateHeap.
+# the element carve.
 check "33  an exact fit takes it all       " 'SVC 33: allocated 64 sector(s) -> XR2 = 010000'
 check "33  ...and unchains the element     " '000c07  00 00 00'
 
@@ -188,7 +188,7 @@ check "35  creates the work space          " 'SVC 35: created a 2-page task work
 # Re-derived: the create now goes through the one storage-block build, whose
 # swap-area trace is the allocation evidence; the old text pinned the duplicate
 # builder's wording. The swap-area allocation is a tail call into the
-# task-work-area heap's getHeap, so the
+# task-work-area heap's assign, so the
 # swap area comes off base 01's 64-sector element, from its end like SVC 33:
 # base 01 displacement 46 (64 - 18), relative 01002E = 65582.
 check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582 (task-work-area allocation)'
@@ -205,20 +205,20 @@ check "2C  rebuilt workspace is empty again" 'IAR 1045  ARR 0000  XR1 0000  XR2 
 check "35  flag 01 maps the initial page    " 'type 83, flags 42, +16 = 1, +18 = +42 = 1'
 
 # Q bit 7's wait is decoded but refused: SVC 33's wait arm is the general wait
-# with general-wait mask 0x4000 (getHeap's 0x00FF4000 failure code AND 0xFFFF),
-# and the ONLY poster is extendHeap's SSP task (gated by the emulator layer),
+# with general-wait mask 0x4000 (the assign's 0x00FF4000 failure code AND 0xFFFF),
+# and the ONLY poster is the heap extension's SSP task (gated by the emulator layer),
 # which this machine does not model - so the wait can never end. High, the
 # manual's own "not available", is answered instead of deadlocking. The trace
-# names the mask and the extendHeap dependency, so the refusal is precise.
+# names the mask and the heap-extension dependency, so the refusal is precise.
 check "33  Q bit 7's wait is named, not faked" 'Q bit 7 set takes TWAL'"'"'s unconditional wait arm - the event wait with general-wait mask 4000'
-check "33  ...and cites the extendHeap poster" 'the only poster is extendHeap'"'"'s SSP task'
+check "33  ...and cites the heap-extension poster" 'the only poster is the heap extension'"'"'s SSP task'
 
 # ---------------------------------------------------------------------------
 # A second run with NOTHING pre-loaded, so the emulator builds queue header 46
-# itself - as csipl builds it, transcribed. This is the machine's state at
+# itself - as the IPL builds it, transcribed. This is the machine's state at
 # IPL, and the two things it asserts are the two that matter: base FE resolves,
-# and SVC 33 cannot allocate, because both of csipl's headers are past the bound
-# getHeap applies.
+# and SVC 33 cannot allocate, because both of the IPL's headers are past the bound
+# the assign applies.
 # ---------------------------------------------------------------------------
 cat > "$TMP/ipl.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
@@ -251,7 +251,7 @@ iplcheck() {
   fi
 }
 
-iplcheck "csipl's own two QH blocks are built" 'task work area: queue header 46 -> QH FFF0 base FE sector 7167 for 1014 sector(s), all free -> QH FF70 base FF sector 8191'
+iplcheck "the IPL's own two QH blocks are built" 'task work area: queue header 46 -> QH FFF0 base FE sector 7167 for 1014 sector(s), all free -> QH FF70 base FF sector 8191'
 iplcheck "queue header 46 points at them   " '000bb9  00 ff f0'
 iplcheck "base FE resolves to sector 7167  " 'resolves to 1-based sector 7167'
 iplcheck "and the read lands on 7166       " 'get 1 sector(s) at 7166 (address 001BFF + key 00) to guest 002000'
