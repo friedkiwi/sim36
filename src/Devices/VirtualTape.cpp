@@ -205,7 +205,7 @@ bool VirtualTape::initializeStandard(int iob, int modifier, int length, int buff
 
 bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int bufferField)
 {
-    // V4R4 command 13 is arm c23e359c and uses a 0x370-byte work area.  The
+    // On V4R4, command 13 uses a 0x370-byte work area.  The
     // arm never reads the IOB modifier (iob+0x0B): it tests only the length
     // and the session state it keeps for the drive.  The modifier SSP leaves
     // there is whatever its preceding command 02 used.  SSP 7.5's #CATM
