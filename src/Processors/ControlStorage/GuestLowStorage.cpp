@@ -310,9 +310,13 @@ std::optional<GuestLowStorage::DiskRecords> GuestLowStorage::emulatorDiskRecords
         const std::vector<uint8_t> generated = withoutCommLines(synthesizeUnitDefinitionTable(0, {}, drive));
         if (generated.size() < static_cast<std::size_t>(kUdtPersistedBytes)) continue;
         bool same = true;
-        for (int i = 0; same && i < kUdtPersistedBytes; i++)
-            same = i == kUdtSystemCustomize1 || i == kSystemStorageWord || i == kSystemStorageWord + 1 ||
-                   table[static_cast<std::size_t>(i)] == generated[static_cast<std::size_t>(i)];
+        for (int i = 0; i < kUdtPersistedBytes; i++) {
+            if (i == kUdtSystemCustomize1 || i == kSystemStorageWord || i == kSystemStorageWord + 1) continue;
+            if (table[static_cast<std::size_t>(i)] != generated[static_cast<std::size_t>(i)]) {
+                same = false;
+                break;
+            }
+        }
         if (same) return drive;
     }
     return std::nullopt;
