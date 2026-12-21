@@ -42,7 +42,7 @@ enum class WsAction {
     VaryOn,              // +0x98
     VaryOff,             // +0xA0
     EndM36Session,       // +0xA8
-    LendToHostSystem,    // +0xB0
+    AllowHostSystemUse,  // +0xB0
     ReturnToSsp,         // +0xB8
     // Action code 0: the arm that constructs the device object rather than
     // calling a method on one.

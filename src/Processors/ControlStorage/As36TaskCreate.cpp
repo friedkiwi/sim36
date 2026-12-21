@@ -311,7 +311,7 @@ bool As36ControlStorageProcessor::attachTask(SvcRequest& req)
     // region backed by PB+24's task-work-area allocation.  Consume real MSP
     // frames only for the resident pages.  If SVC 12 later makes more pages
     // resident, ensureModuleStoragePages extends or relocates this extent
-    // before the task-work-area page mapping publishes the new mappings.  BASIC's 28K/10K case is the
+    // before the ATR rebuild publishes the new mappings.  BASIC's 28K/10K case is the
     // regression for that ordering: its four-page growth must not alias a
     // transient allocated after these initial ten pages.
     if (mainStoragePages != 0) {
@@ -1365,7 +1365,7 @@ bool As36ControlStorageProcessor::scanData(int iob, PrintWork& work, int length,
 bool As36ControlStorageProcessor::refuseDirectIdeographic(int iob, bool spooled)
 {
     if (spooled) return true;
-    trace_.csp("SVC 26: IOB {:04X} carries ideographic 2-byte data with the output direct (not spooled). The printer checkpoint "
+    trace_.csp("SVC 26: IOB {:04X} carries ideographic 2-byte data with the output direct (not spooled). The printer ideographic-capability check "
                "would replace bytes with hex 40 from $IOBPCTL bit 01, the printer ideographic capability, whose semantics "
                "this corpus does not place",
                iob);
@@ -1450,7 +1450,7 @@ bool As36ControlStorageProcessor::transientTransferM36(uint8_t function, uint8_t
     if (requestBlock == 0) return refuse("transient 3E: no request block to answer through");
     if (function != 0x01 && function != 0x02)
         return refuse("transient 3E: function {:02X} is neither 01 (retrieve) nor 02 (end); the native transient "
-                      "dispatcher takes the I/O error stop, code 79, which is not modelled",
+                      "dispatcher takes the error stop, code 79, which is not modelled",
                       function);
 
     int unit = RequestBlock::readWr(m_, requestBlock, 4) & 0xFF;

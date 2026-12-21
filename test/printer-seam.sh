@@ -85,7 +85,8 @@ check "its configuration record carries the printer device class" "$TMP/idle.out
       "record 04 20 00 11 00 00"
 
 # SVC 42, the IOB, the unit address, the printer backend. The unit address is
-# what selects the device - the device dispatch's default arm is the printer entry, which is where
+# what selects the device - SVC 43's command dispatch sends everything but 81 and 82 to the
+# work-station request entry, which is where
 # 42 goes directly, so the SVC number does not partition the command set.
 check "SVC 42 reaches the device through the control processor" "$TMP/idle.out" \
       "SVC 42 (Delayed) iob 030000 -> completed"

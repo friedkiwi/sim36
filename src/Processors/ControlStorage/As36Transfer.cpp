@@ -179,7 +179,7 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
     bool waived = (m_.readByte(req.requestBlock + RequestBlock::kOffTransferFlags) & RequestBlock::kTransferFromFastExit) != 0;
     if (!RequestBlock::isPrivileged(m_, req.requestBlock) && !waived && (attribute & kAttributePrivileged) != 0) {
         return refuse("{}: entry {:04X} attribute {:02X} has bit 20 - the target is privileged and the caller is not "
-                      "(rb+19 bit 0 set, rb+48 bit 40 clear); the transfer entry raises machine check 6",
+                      "(rb+19 bit 0 set, rb+48 bit 40 clear); the transfer entry raises error stop 6",
                       call, entry, attribute);
     }
 
@@ -269,7 +269,7 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
         if (hashable)
             chainProgramBlock(bucket, pb, call);
         else
-            trace_.csp("{}: program block {:04X} attribute {:02X} bit 40 is not hashable; the workspace-chain search "
+            trace_.csp("{}: program block {:04X} attribute {:02X} bit 40 is not hashable; the queue-head selection "
                        "gives it no resident queue",
                        call, pb, attribute);
     } else {
@@ -458,7 +458,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     m_.writeHalf(rb + RequestBlock::kOffXr2Low, m_.msp.xr2);
     for (int n = 4; n <= 7; n++) RequestBlock::writeWr(m_, rb, n, m_.msp.wr[n]);
     trace_.csp("{}: the callee inherits XR1 {:02X}{:04X}, XR2 {:02X}{:04X}, and WR4..WR7 {:04X}/{:04X}/{:04X}/{:04X} "
-               "(the common-area map; its 2 KB relocation is passed verbatim - faithful where caller and callee "
+               "(the SVC 2F map routine's register relocation; its 2 KB relocation is passed verbatim - faithful where caller and callee "
                "address the same storage the same way, which is every reached transfer)",
                call, m_.msp.pactXr1, m_.msp.xr1, m_.msp.pactXr2, m_.msp.xr2, m_.msp.wr[4], m_.msp.wr[5], m_.msp.wr[6],
                m_.msp.wr[7]);
@@ -541,8 +541,8 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         // asked, so the asynchronous arm asks.
         redispatch_ = true;
         pendingAsyncChildren_.push_back(taskBlock);
-        trace_.csp("{}: ASYNCHRONOUS transfer - task {:04X} built, entry {:04X}; waiting on TB_STAT2 40 until async "
-                   "transfer completion posts it (deferred)",
+        trace_.csp("{}: ASYNCHRONOUS transfer - task {:04X} built, entry {:04X}; waiting on TB_STAT2 40 until the "
+                   "deferred program load posts it",
                    call, taskBlock, target);
 
         // Console sign-on phase ordering: an asynchronous transfer into the
@@ -1299,8 +1299,8 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     }
 
     trace_.csp("SVC 11: task termination - task block {:04X} root-exits; return ACE {:04X} post target {:04X} (zero "
-               "means no post); slot-4 continuation entered in the terminating task={} (the ACE post, then the transfer "
-               "entry)",
+               "means no post); slot-4 continuation entered in the terminating task={} (the ACE's delivery to the "
+               "task's complete queue, then the transfer entry)",
                tb, ace, target, continued ? "True" : "False");
     trace_.csp("SVC 11: task termination dependency scan selected {} task(s), {} entered CTEI immediately and {} were "
                "armed for deferred termination",
@@ -2353,8 +2353,8 @@ bool As36ControlStorageProcessor::relocateModule(std::vector<uint8_t>& image, in
 
         cursor += b;
         if (b == kRldInvalid) {
-            trace_.csp("SVC 52: relocation directory byte FD at sector {}+{} - the relocation loader raises a machine "
-                       "check",
+            trace_.csp("SVC 52: relocation directory byte FD at sector {}+{} - the relocation loader raises an "
+                       "error stop",
                        sector, offset);
 
             return false;

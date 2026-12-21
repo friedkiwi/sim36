@@ -132,7 +132,8 @@ check "26  ideographic buffer, byte for byte " \
 check "26  ideographic length, line, mode off " \
       '004690  00 0b 00 00 00 00 47 00 42 02 40 01 00 00 01 01'
 
-# Direct (not spooled) ideographic is refused: the print-buffer check would rewrite
+# Direct (not spooled) ideographic is refused: the printer ideographic-capability
+# check would rewrite
 # bytes from a printer-capability bit this corpus does not place.
 check "26  ideographic direct is refused      " \
       'ideographic 2-byte data with the output direct (not spooled)'

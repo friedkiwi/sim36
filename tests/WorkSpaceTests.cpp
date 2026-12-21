@@ -460,7 +460,7 @@ TEST_CASE("SVC 51 resolves a translated buffer through the request block's map t
     const std::string why = m.csp.lastRefusal();
     CHECK(why.find("XR2 = 806000 is translated") != std::string::npos);
     CHECK(why.find("logical page 12 is in no map entry") != std::string::npos);
-    CHECK(why.find("I/O error stop code 81") != std::string::npos);
+    CHECK(why.find("error stop code 81") != std::string::npos);
 
     // The module's own pages resolve through the program block.
     SvcRequest module = request(0x80F000, 1);

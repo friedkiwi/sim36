@@ -117,8 +117,8 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
     // stores 0 in the R-byte slot itself, and SVC 00 IS R-byte 00.
     if (rByte != 0x00) {
         if ((q & kQLongWait) == 0) {
-            trace_.csp("{}: Q bit 1 is off, so the task wait skips both the priority lowering and the control-block "
-                       "priority update",
+            trace_.csp("{}: Q bit 1 is off, so the task wait skips both the priority lowering and the empty "
+                       "routine call that follows it",
                        call);
             return;
         }
@@ -127,9 +127,9 @@ void As36ControlStorageProcessor::taskWaitReturn(int tb, uint8_t waitCode, uint8
 
     if ((m_.readByte(tb + TaskBlock::kOffState) & kTbStateLongWait) != 0) longWaitPriority(tb);
 
-    // The routine then calls a control-storage block routine unconditionally
-    // on this arm; nothing in this corpus says what it does.
-    trace_.csp("{}: the task wait would now call the control-block priority update (tb, 0), which is not decoded", call);
+    // The routine then calls another routine unconditionally on this arm.
+    // On V4R4 that routine is an empty return, so there is nothing to model.
+    trace_.csp("{}: the task wait then calls a routine (tb, 0) that is an empty return on this machine", call);
 }
 
 // =============================================================================
@@ -420,7 +420,7 @@ void As36ControlStorageProcessor::readyPendingAsyncChildren(const std::string& c
     for (int child : children) {
         if (!TaskBlock::isTaskBlock(m_, child)) continue;
         if ((m_.readByte(child + TaskBlock::kOffStat2) & kWaitProgramNotReady) == 0) continue;
-        postTaskBlock(child, kWaitProgramNotReady, "deferred async transfer completion");
+        postTaskBlock(child, kWaitProgramNotReady, "the deferred program load");
     }
     (void)call;
 }
@@ -575,7 +575,7 @@ bool As36ControlStorageProcessor::generalWait(SvcRequest& req)
 
     // The wait additionally enables dispatching, when the waiting task is
     // the dispatched one, which a general wait's always is.
-    enableDispatching("SVC 00", "the control-block wait");
+    enableDispatching("SVC 00", "the task-block wait");
 
     taskWaitReturn(tb, kWaitGeneral, req.r, req.q, "SVC 00");
     return waitAndDispatch(tb, "SVC 00");
@@ -599,7 +599,7 @@ bool As36ControlStorageProcessor::supervisorGeneralWait(int tb, int mask, const 
                "the general wait's 20, so SVC 01 general post is what ends it",
                call, m_.readHalf(field));
 
-    enableDispatching(call, "the control-block wait, via the general wait");
+    enableDispatching(call, "the task-block wait, via the general wait");
 
     taskWaitReturn(tb, kWaitGeneral, 0x00, 0x00, call);
     return waitAndDispatch(tb, call);
@@ -778,7 +778,7 @@ bool As36ControlStorageProcessor::quickLock(SvcRequest& req)
 
     uint16_t qlock = RequestBlock::readWr(m_, req.requestBlock, 6);
     if (qlock == 0) {
-        trace_.csp("SVC 30: WR6 is zero; the quick lock takes a machine check with code 84");
+        trace_.csp("SVC 30: WR6 is zero; the quick lock takes error stop 84");
         return false;
     }
 
@@ -1143,11 +1143,11 @@ bool As36ControlStorageProcessor::eventWait(SvcRequest& req, const std::string& 
 
     if (!satisfied) {
         if ((req.q & kWait) != 0) {
-            trace_.csp("{}: nothing is complete and Q bit 7 asks to wait; the event wait calls the wait setup with wait "
+            trace_.csp("{}: nothing is complete and Q bit 7 asks to wait; the event wait waits the current task with wait "
                        "code 80",
                        call);
             if ((req.q & kLongWait) != 0) longWaitPriority(req.taskBlock);
-            enableDispatching(call, "the control-block wait, via the wait setup");
+            enableDispatching(call, "the task-block wait, via the current-task wait");
             taskWaitReturn(req.taskBlock, kWaitEvent, req.r, req.q, call);
             return waitAndDispatch(req.taskBlock, call);
         }
@@ -1563,7 +1563,7 @@ void As36ControlStorageProcessor::executeSetAction(const PendingSetAction& a, co
         case kR3WorkStationDeviceStatusMask:
             trace_.csp("SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D (work-station device status, #CPTS instruction for "
                        "instruction); the A/36 host would take the set-action executor's default arm and ABEND the task via "
-                       "the I/O error stop, machine check or abnormal end. EMULATOR DECISION beyond the A/36 host: dispatched as "
+                       "the error stop and abnormal end. EMULATOR DECISION beyond the A/36 host: dispatched as "
                        "2D");
             [[fallthrough]];
         case 0x2D:
@@ -1601,12 +1601,12 @@ std::string As36ControlStorageProcessor::actionSchedulerRoutineName(uint8_t mask
         case 0x01: return "the timer interrupt handler";
         case 0x11: case 0x65: return "the dispatcher";
         case 0x17: case 0x19: return "the work-station entry";
-        case 0x1B: return "the I/O error stop (code 4F)";
+        case 0x1B: return "the error stop (code 4F)";
         case kR3WorkStationDeviceStatusMask: return "2D (R3 equate) the work-station device-status survey";
         case 0x2D: return "the work-station device-status survey";
-        case 0x6B: return "async transfer completion";
+        case 0x6B: return "the deferred program load";
         case 0x79: return "guest 0x08B4 bit 5 (inline in the SVC handler, no set-action request)";
-        default: return "the I/O error stop (the set-action executor's default arm)";
+        default: return "the error stop (the set-action executor's default arm)";
     }
 }
 
@@ -1728,7 +1728,7 @@ std::string As36ControlStorageProcessor::wsSearchVerdict(const WsScanEntry& r)
                            "+0x328 zero){}",
                            r.at7C & 0xC0,
                            (r.at07 & 0x01) == 0
-                               ? "; the issue would then take machine check 114 because +07 & 01 is clear"
+                               ? "; the issue would then take error stop 114 because +07 & 01 is clear"
                                : "");
     if ((r.at2A & 0x0F) != 0) return "station search (+27<E0): +2A & 0F -> next unit";
     if ((r.at06 & 0x40) != 0) return "station search (+27<E0): +06 & 40 -> next unit";
@@ -1821,8 +1821,8 @@ void As36ControlStorageProcessor::workStationScanSurvey(const std::string& call,
 // when +7C & 40 else 33; the exit's controller send passes it to the
 // display (message waiting on/off) and the task-status post releases the
 // lock and posts 2000.  The device's response re-enters the work-station
-// entry for that unit: its completion check sees +7C & 20 and clears +7C to
-// & 1F, the entry rescans, the exit's display check looks for the next one,
+// entry for that unit: its completion check passes the response to the
+// response handler, which sees +7C & 20 and clears +7C to & 1F, the entry rescans, the exit's display check looks for the next one,
 // and the last pass ends in the controller send and task-status post again.
 void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
 {
@@ -1861,7 +1861,7 @@ void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
         const uint8_t at7C = m_.readByte(tub + 0x7C);
         if ((m_.readByte(tub + 0x07) & 0x01) != 0) {
             trace_.csp("{}: the display check selects TU {:06X} unit {:02X} +7C {:02X}, but +07 & 01 is set: the issue takes "
-                       "machine check 114, which is not modelled; the command stays staged",
+                       "error stop 114, which is not modelled; the command stays staged",
                        call, tub, unit, at7C);
             break;
         }
@@ -1881,7 +1881,7 @@ void As36ControlStorageProcessor::wsDeviceStatusCheck(const std::string& call)
         m_.writeByte(kWsControllerLockByte, static_cast<uint8_t>(lock | kWsControllerLockBit));
         const uint8_t staged = m_.readByte(tub + 0x7C);
         m_.writeByte(tub + 0x7C, static_cast<uint8_t>(staged & 0x1F));
-        trace_.csp("{}: the response for unit {:02X} re-enters the work-station entry; the completion check clears TU "
+        trace_.csp("{}: the response for unit {:02X} re-enters the work-station entry; the completion check and response handler clear TU "
                    "{:06X}+7C {:02X}->{:02X}; rescan -> exit -> display check",
                    call, unit, tub, staged, staged & 0x1F);
     }
@@ -2312,10 +2312,10 @@ bool As36ControlStorageProcessor::resourceEnqueueDequeue(SvcRequest& req)
         setCondition(req, kPsrEqual);
         if ((req.q & kRenqReturnAqeInXr2) != 0) writeIndexRegister(rb, false, aqe, true);
 
-        trace_.csp("SVC 21: AQE {:06X} cannot share - the caller waits on TB_STAT2 {:02X}, resource enqueue (the control-block wait "
+        trace_.csp("SVC 21: AQE {:06X} cannot share - the caller waits on TB_STAT2 {:02X}, resource enqueue (the task-block wait "
                    "with (tb, 16))",
                    aqe, kWaitResourceEnqueue);
-        enableDispatching("SVC 21", "the control-block wait");
+        enableDispatching("SVC 21", "the task-block wait");
         taskWaitReturn(tb, kWaitResourceEnqueue, req.r, req.q, "SVC 21");
         return waitAndDispatch(tb, "SVC 21");
     } else {

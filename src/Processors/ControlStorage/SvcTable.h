@@ -18,8 +18,8 @@ public:
     // modelling decision, not "error 6 from the machine".
     static bool isRejected(uint8_t r);
     // SVC 3F.  The Advanced/36 has no call here: its SVC handler compares
-    // R > 0x36 and sends 37-3F to the I/O error stop with code 6, which
-    // abends the issuing task through the invalid-state machine check and
+    // R > 0x36 and sends 37-3F to the error stop with code 6, which
+    // abends the issuing task through the invalid-state error stop and
     // abnormal end.  SSP R2 (5727-SS1 R02)
     // issues it exactly once, `F4 40 3F` with no inline bytes at SPWRT+09C5,
     // and the spool writer runs straight on to an SVC 04 without testing a

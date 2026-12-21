@@ -149,7 +149,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     // A program block's work space is its region.  When the mapped area a
     // caller hands in (WR7) plus the assigned displacement ends past the
     // block's published pages, the assign does not answer Low: it raises the
-    // JCB ceiling through the region-growth service's function 04 and
+    // JCB ceiling through SVC 13's change-region function (04) and
     // retries, and the larger
     // region is then published exactly as SVC 12 publishes a grown one, so
     // the ATR rebuild maps the new task-work-area-backed page before the
@@ -169,7 +169,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
             m_.writeHalf(block + ProgramBlock::kOffPageCount, static_cast<uint16_t>(neededPages));
             m_.writeHalf(block + ProgramBlock::kOffPagesReady, static_cast<uint16_t>(neededPages));
             // The assign's JCB traffic: the ceiling at +137
-            // is what region-growth function 04 rewrites, +89 latches the old
+            // is what SVC 13's change-region function (04) rewrites, +89 latches the old
             // ceiling while the growth counter at +90..91 is still zero, and
             // the counter is then incremented.  +92 is NOT touched: SSP
             // keeps the region's used size there (in 256-byte units) and
@@ -193,7 +193,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
             buildTranslationRegisters(req.taskBlock);
             trace_.csp("SVC 2C: {} outer request block(s) marked for an ATR rebuild on resume (rb+44 bit 40)", marked);
             trace_.csp("SVC 2C: the area ending at logical {:04X} lies past program block {:06X}'s {} published page(s); "
-                       "the assign grows the region to {} page(s) (region-growth function 04 and retry) and "
+                       "the assign grows the region to {} page(s) (SVC 13's change-region function 04 and retry) and "
                        "publishes it as SVC 12 would; JCB {:06X} ceiling raised and growth counted",
                        endLogical, block, published, neededPages, jcb);
         }
@@ -1425,7 +1425,7 @@ const std::vector<int>* As36ControlStorageProcessor::workSpaceResidentPages(int 
 // - otherwise, below logical 1000 for a privileged request block whose
 //   module starts at page 2 or later, the field is a real address;
 //   anything else is -1, which the buffer address resolution turns into
-//   I/O error stop code 81.
+//   error stop code 81.
 //
 // The buffer address resolution then adds the displacement to the block's
 // own storage (the block-sector lookup on +24..26), so a transfer runs on
@@ -1477,8 +1477,8 @@ bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int len
             return true;
         } else {
             why = fmt::format("logical page {} is in no map entry of request block {:06X} and outside its module's pages "
-                              "{}..{} - the buffer translation answers -1 and the buffer address resolution raises I/O "
-                              "error stop code 81",
+                              "{}..{} - the buffer translation answers -1 and the buffer address resolution raises error "
+                              "stop code 81",
                               page, rb, loadPage, loadPage + modulePages - 1);
             return false;
         }
@@ -1837,7 +1837,7 @@ void As36ControlStorageProcessor::activateControlBlock(int block, const std::str
     else
         m_.writeByte(block + ControlBlock::kOffUseCount, static_cast<uint8_t>(count + 1));
 
-    trace_.csp("{}: map reference - control block {:06X} use count +27 = {}, +44 = {}", call, block,
+    trace_.csp("{}: use-count increment - control block {:06X} use count +27 = {}, +44 = {}", call, block,
                m_.readByte(block + ControlBlock::kOffUseCount), m_.readHalf(block + ControlBlock::kOffUseCountOverflow));
 }
 
@@ -1864,7 +1864,7 @@ void As36ControlStorageProcessor::deactivateControlBlock(int block, const std::s
         if (count == 0xFF) {
             if ((m_.readByte(block + StorageBlock::kOffFlags) & ControlBlock::kFlagNoUnderflowError) == 0)
                 trace_.csp("{}: control block {:06X} was already at zero references - control-block deactivation raises "
-                           "machine check code 111, and flags bit 0x80 is not set to suppress it",
+                           "error stop 111, and flags bit 0x80 is not set to suppress it",
                            call, block);
             trace_.csp("{}: control-block deactivation - control block {:06X} left at +27 = FF, not deleted", call, block);
             return;
@@ -2139,7 +2139,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         int jcb = m_.readAddr24(req.taskBlock + JobControlBlock::kTaskBlockPointer);
         if (jcb == 0)
             return refuse("SVC 51: type {:02X} takes the address from JCBWSWA, but task block {:04X} has no JCB at +21 - "
-                          "machine check code 106. No job control block exists because no job has been initiated on "
+                          "error stop 106. No job control block exists because no job has been initiated on "
                           "this task yet",
                           type, req.taskBlock);
         address = m_.readAddr24(jcb + JobControlBlock::kOffWorkSpaceDiskAddress);

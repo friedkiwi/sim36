@@ -750,7 +750,7 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     lastRefusal_.clear();
 
     if (!isImplemented(req.r)) {
-        refuse("SVC {:02X} is not an implemented R-byte (SvcTable): machine check, error code 6", req.r);
+        refuse("SVC {:02X} is not an implemented R-byte (SvcTable): error stop 6", req.r);
         return false;
     }
 
@@ -1096,13 +1096,13 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
                           "area {}..{}; the microcode does not bound it, but the control storage there is not modelled",
                           word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the SVC's own range {}..{}; it "
-                   "raises a machine check, error code 79",
+                   "raises error stop 79",
                    word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         return false;
     }
 
     // Word 41 is the load-module directory's sector, which a write may not
-    // change (machine check, error code 79).  On a System/36 system unit it is the control
+    // change (error stop 79).  On a System/36 system unit it is the control
     // storage microcode's word 0029, 0x0041 (MicrocodeDirectory.h); every
     // SSP before 7.5 reads it after the microcode link.  The Advanced/36's
     // internal code answers its own constant (48 for word 41), and SSP 7.5
@@ -1110,7 +1110,7 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
     if (word == MicrocodeDirectory::kDirectoryWord) {
         if ((req.inline1 & kWrite) != 0) {
             trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, which the SVC does not let a "
-                       "caller change; it raises a machine check, error code 79",
+                       "caller change; it raises error stop 79",
                        word);
             return false;
         }

@@ -184,7 +184,7 @@ class Machine:
 
     def checked(self, after):
         t = self.text(after)
-        return "SRC posted: CHECK" in t or "machine check" in t
+        return "SRC posted: CHECK" in t or "machine check" in t or "error stop" in t
 
     def stopped(self):
         at = self.mark()

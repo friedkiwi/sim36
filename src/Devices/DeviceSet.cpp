@@ -1179,7 +1179,7 @@ void DeviceSet::recordUnitBlock(int unitAddress, int unitBlock)
 bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
 {
     if (!WorkStationIob::isWorkStationClass(m_, iob)) {
-        trace_.ws("  class byte {:02X} is not 0xCn - the printer entry's class check rejects this -> machine check 58 without looking at "
+        trace_.ws("  class byte {:02X} is not 0xCn - the work-station request entry's class check rejects this -> error stop 58 without looking at "
                   "the command",
                   WorkStationIob::classByte(m_, iob));
         IoBlock::complete(m_, iob, 4);
@@ -1234,7 +1234,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     // address in the IOB is what selects the device, on the machine and here.
     if ((r == 0x42) != slot->isPrinter)
         trace_.ws("  note: SVC {:02X} is SA21-9436's {} entry point but unit {:02X} is a {}. The unit address selects the "
-                  "device, not the SVC number - the device dispatch's default arm is the printer entry, which is where `42` goes directly",
+                  "device, not the SVC number - SVC 43's command dispatch sends everything but 81 and 82 to the work-station request entry, which is where `42` goes directly",
                   r, r == 0x42 ? "printer" : "display station", WorkStationIob::unitAddress(m_, iob),
                   slot->isPrinter ? "printer" : "display");
 

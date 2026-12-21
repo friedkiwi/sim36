@@ -82,9 +82,9 @@ check "29  ...labelled EMULATOR DECISION         " 'EMULATOR DECISION beyond the
 check "01  timer handler undischarged           " 'SVC 0B: mask 01 names the timer interrupt handler, a host action-scheduler routine this emulator does not model; the post is recorded as UNDISCHARGED (issued at IAR 1014'
 check "17  work-station entry undischarged     " 'SVC 0B: mask 17 names the work-station entry,'
 check "19  work-station entry undischarged     " 'SVC 0B: mask 19 names the work-station entry,'
-check "1B  I/O error stop (4F) undischarged      " 'SVC 0B: mask 1B names the I/O error stop (code 4F),'
-check "6B  async completion undischarged         " 'SVC 0B: mask 6B names async transfer completion,'
-check "33  default arm undischarged              " "SVC 0B: mask 33 names the I/O error stop (the set-action executor's default arm),"
+check "1B  error stop (4F) undischarged      " 'SVC 0B: mask 1B names the error stop (code 4F),'
+check "6B  program load undischarged             " 'SVC 0B: mask 6B names the deferred program load,'
+check "33  default arm undischarged              " "SVC 0B: mask 33 names the error stop (the set-action executor's default arm),"
 # 0x01 is posted twice; the second post is a new set-action request because the drain
 # ran (and cleared the bit) inside the first SVC.  Counted, not coalesced.
 check "01  second post counted                   " 'task 0F00, SVC 0B; 2 seen, 2 undischarged'
@@ -95,14 +95,14 @@ check "--  79 is a guest bit, discharged         " '79      1         0         
 check "--  2D discharged                         " '2D      1         0          1            0     100C      0F00  the work-station device-status survey'
 check "--  29 reported as the R3 equate          " '29      1         0          1            0     1010      0F00  2D (R3 equate) the work-station device-status survey'
 check "--  01 seen twice, undischarged twice     " '01      2         0          0            2     102C      0F00  the timer interrupt handler'
-check "--  6B undischarged, high word            " '6B      1         0          0            1     1024      0F00  async transfer completion'
+check "--  6B undischarged, high word            " '6B      1         0          0            1     1024      0F00  the deferred program load'
 
 # --- the stop: only at the no-task exit, and it names the posts --------------
 check "1E  the wait reaches the no-task exit     " "SVC 1E: task block 0F00 waits on TB_STAT2 02 and no task is ready - the dispatcher's no-task exit; undischarged SVC 0B action posts:"
 check "1E  ...listing 01 with count and IAR      " ' 01 the timer interrupt handler x2 (last IAR 102C'
 check "1E  ...and 17                             " ' 17 the work-station entry x1 (last IAR 1018'
-check "1E  ...and 6B                             " ' 6B async transfer completion x1 (last IAR 1024'
-check "1E  ...and the default arm                " " 33 the I/O error stop (the set-action executor's default arm) x1 (last IAR 1028"
+check "1E  ...and 6B                             " ' 6B the deferred program load x1 (last IAR 1024'
+check "1E  ...and the default arm                " " 33 the error stop (the set-action executor's default arm) x1 (last IAR 1028"
 check "1E  the trace carries the coverage too    " 'SVC 1E: no task is ready; SVC 0B action-controller coverage at the no-task exit:'
 # The MSP is parked past the SVC 1E, where the IPL task would resume if posted.
 check "1E  the machine stopped past the SVC 1E   " "IAR $end"

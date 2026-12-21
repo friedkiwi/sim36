@@ -434,7 +434,7 @@ void MonitorCli::workstationOutput(const std::vector<std::string>& a)
 }
 
 // Lay the harness IOB: class C0 at +0x0A (the class byte has to be presented
-// as `Cn` or the printer entry refuses the request before reading the
+// as `Cn` or the work-station request entry refuses the request before reading the
 // command at all; this harness used to leave it zero, so every request it
 // built was refused on the class check and nothing ever reached a backend,
 // while the failure read as "nothing attached"), the command at +0x0B, the
@@ -1340,7 +1340,7 @@ void MonitorCli::wsIoch(const std::vector<std::string>& a)
     auto& st = m_.state;
     for (int i = 0; i < 64; i++) st.writeByte(iob + i, 0);
 
-    // The class byte's high nibble must be C or the printer entry refuses
+    // The class byte's high nibble must be C or the work-station request entry refuses
     // the request; the command is the byte after it.
     st.writeByte(iob + WorkStationIob::kOffClass, 0xC0);
     st.writeByte(iob + WorkStationIob::kOffCommand, cmd);

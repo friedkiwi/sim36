@@ -1102,7 +1102,7 @@ bool As36ControlStorageProcessor::postTypedEventToTask(int taskBlock, uint16_t e
 // The comm read-completion post, as the communications lines use it: a new
 // 32-byte ACE whose XR1 is the read block, event type 0800 and flags 68,
 // posted to the task the task-id lookup finds for the id in the block's
-// +44..45.  No task with that id is a machine check, error code 105, on the
+// +44..45.  No task with that id is error stop 105 on the
 // machine; here it is refused and traced.
 bool As36ControlStorageProcessor::postCommReadBlock(int taskId, int iob)
 {
@@ -1237,7 +1237,7 @@ void As36ControlStorageProcessor::deliverDeferredWorkStationInput(int taskBlock,
     // onto the work-space's own backing pages.  Publish every page the replay
     // writes before asking the ordinary pager for them.  This is deliberately
     // local to a completed device write; MAP itself must continue to obey
-    // SB+18, as the task-work-area page mapping does.
+    // SB+18, as the ATR rebuild does.
     int capacity = m_.readHalf(block + StorageBlock::kOffSizePages);
     int requiredPages = lastPage + 1;
     int oldHighWater = m_.readHalf(block + StorageBlock::kOffPagesMapped);

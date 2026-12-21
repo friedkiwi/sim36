@@ -29,7 +29,7 @@ const char* wsActionName(WsAction action)
         case WsAction::VaryOn: return "VaryOn";
         case WsAction::VaryOff: return "VaryOff";
         case WsAction::EndM36Session: return "EndM36Session";
-        case WsAction::LendToHostSystem: return "LendToHostSystem";
+        case WsAction::AllowHostSystemUse: return "AllowHostSystemUse";
         case WsAction::ReturnToSsp: return "ReturnToSsp";
         case WsAction::CreateDevice: return "CreateDevice";
     }
@@ -87,7 +87,7 @@ const WsAction kByActionCode[] = {
     /* 19 */ WsAction::CommandReject,
     /* 20 */ WsAction::PowerOn,
     /* 21 */ WsAction::EndM36Session,
-    /* 22 */ WsAction::LendToHostSystem,
+    /* 22 */ WsAction::AllowHostSystemUse,
     /* 23 */ WsAction::ReturnToSsp,
 };
 
