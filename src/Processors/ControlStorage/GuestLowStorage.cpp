@@ -67,7 +67,7 @@ constexpr int kPersonality08E0 = 0x08E0;    // bit 0x80 when the machine is NOT 
 constexpr int kLanguageId = 0x097F;         // ..0980
 constexpr int kDiskAddressSlots = 0x0A7B;   // 0A7B / 0A7E / 0A81, three bytes each
 
-// csipl's unit-bit table: the IPL builds the
+// The IPL's unit-bit table: it builds the
 // doubleword 80 40 20 10 08 04 02 01 and stores it at r1+104, so the
 // comm and LAN arms' "stack[103 + unit]" is 0x80 >> (unit - 1) for units
 // 1..8.  Unit 0 reads r1+103, which only the class-C0 arm writes (a
@@ -187,7 +187,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // failure this whole exercise exists to stop.
     m.writeHalf(kMinusOne0904, 0xFFFF);
     m.writeHalf(kMinusOne3FFE, 0xFFFF);
-    trace.csp("low storage: 0904 and 3FFE = FFFF (csipl stores -1 in both; "
+    trace.csp("low storage: 0904 and 3FFE = FFFF (the IPL stores -1 in both; "
               "0904 verified against a DUMP MAIN on real hardware)");
 
     for (int ace : kAceAddresses) m.writeHalf(ace, kEyeAce);
@@ -201,7 +201,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
 
     for (int n : kTaskBlockQueueHeaders) m.writeAddr24(queueHeader(n), kTaskBlock);
 
-    // The main-storage size block.  csipl writes 0x1000 pages (8192K) as a
+    // The main-storage size block.  The A/36 host's IPL writes 0x1000 pages (8192K) as a
     // literal on every Advanced/36; a System/36 system unit's IPL describes
     // the storage installed.  The derived fields are written as the
     // derivation rather than as their answer.
@@ -224,7 +224,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     m.writeByte(kWsAddressableDevices,
                 static_cast<uint8_t>(devices::WorkStationController::kAddressableDevices));
     trace.csp("low storage: main-storage size block 0840..0846, 084B, 084C, 0852 "
-              "(csipl) - 0841/0843 = {:04X} ({}K), 0845 = {:04X}; "
+              "(the IPL) - 0841/0843 = {:04X} ({}K), 0845 = {:04X}; "
               "084E/084F = {}/{} work-station ports/addressable devices",
               m.readHalf(kMainStoragePages), mainStorageKb, m.readHalf(kUserAreaPages),
               devices::WorkStationController::kPortCount,
@@ -248,7 +248,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     }
     int fixedDiskExclusiveEnd = volumeSectors + 1;
     m.writeAddr24(kFixedDiskEnd, fixedDiskExclusiveEnd);
-    trace.csp("low storage: setfd - {:04X} = {} (IPL region end, a literal), "
+    trace.csp("low storage: disk extents - {:04X} = {} (IPL region end, a literal), "
               "{:04X} = {} (fixed disk exclusive 1-based end = "
               "{} image sectors + 1)",
               kTransientRegionEnd, kTransientRegionLastSector,
@@ -276,7 +276,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // code, so that a caller which has already put its own chain at 0x0BB9
     // keeps it - exactly the condition the IPL's own build is under.
     trace.csp("low storage: the 0x2000/0x4000 region sentinels, ace+5 and the "
-              "error recovery blocks are NOT built - csipl's writes for them are "
+              "error recovery blocks are NOT built - the IPL's writes for them are "
               "mapped but their contents are only partly read. Queue header 46's "
               "\"QH\" blocks are the task work area queue and are built on first use");
     return true;
@@ -316,26 +316,26 @@ std::vector<uint8_t> GuestLowStorage::commLineRecord(int line)
 {
     std::vector<uint8_t> r(kCommRecordBytes, 0);
     // Header.
-    r[0] = kCommDeviceId;           // template; csipl's comm arm takes ids 80..82
+    r[0] = kCommDeviceId;           // template; the IPL's comm arm takes ids 80..82
     r[1] = 0xFF;                    // class: template, as observed
     // (line + 3) * 16.  Lines 1 and 2 read 40 and 50 on real hardware.
     r[2] = static_cast<uint8_t>((line + 3) << 4);
-    // Template 01, as observed.  buildUdtEntry stores 03 here for interface
+    // Template 01, as observed.  The UDT entry build stores 03 here for interface
     // code 21 and 04 for 35; EC keeps the template's.
     r[3] = 0x01;
     r[4] = static_cast<uint8_t>(line);   // unit address = line
     // +5..+7 zero, as observed.
     r[8] = 1;                       // L1 customize length  } the record is 11 + 1 + 5 + 20 = 37 bytes,
-    r[9] = 5;                       // L2 configure length  } which is buildUdtEntry's own advance of
+    r[9] = 5;                       // L2 configure length  } which is the UDT entry build's own advance of
     r[10] = 20;                     // L3 name length       } the table pointer
-    // customize[0]: template, as observed.  Nothing in csipl reads it.
+    // customize[0]: template, as observed.  Nothing in the IPL reads it.
     r[11] = 0x68;
-    // configure[0..4] -> low storage 086B + 5n (csipl).
+    // configure[0..4] -> low storage 086B + 5n (the IPL).
     r[12] = 0x01;                   // configure[0]: template, as observed
     r[13] = 0x4A;                   // configure[1]: template, as observed
     // configure[2]: the port's interface code, byte +17 of the persisted host
     // I/O device.  EC on the observed 2609 lines;
-    // csipl files it as a line bit in 086F, and SSP's
+    // the IPL files it as a line bit in 086F, and SSP's
     // STATUS COMM reports that line's hardware configuration as EIA/CCITT.
     r[14] = kCommInterfaceEia232;
     // configure[3]: 20 when the machine is a World Trade one,
@@ -557,10 +557,10 @@ void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& 
     if (hostedM36) {
         m.writeByte(kPersonality08E0, static_cast<uint8_t>(m.readByte(kPersonality08E0) | 0x80));
         trace.csp("UDT: 08E0 bit 80 set - Advanced/36 hosted-M36 personality "
-                  "(csipl / the A/36 host personality)");
+                  "(the IPL / the A/36 host personality)");
     } else {
         trace.csp("UDT: 08E0 bit 80 left clear - the machine model is a System/36 system unit, not a "
-                  "hosted M36 (csipl / the A/36 host personality)");
+                  "hosted M36 (the IPL / the A/36 host personality)");
     }
 
     // The serial number, out of the name field.  "S/36 SN/10590MG" splits as
@@ -664,7 +664,7 @@ void GuestLowStorage::controllerClassArm(machine::MachineState& m, monitor::Trac
     trace.csp("UDT: {:04X} = {} - the device count for the work station "
               "controller. Phase 2 tests it at logical 1DCB/1DF3 to choose "
               "the controller base it subtracts from a unit address; zero here selects "
-              "0x88 and makes every station's Configure record fail cnfws reason 3.",
+              "0x88 and makes every station's Configure record fail with reason 3.",
               kMaxDevices08C3, devices::WorkStationController::kMaxDevices);
 }
 
@@ -711,7 +711,7 @@ void GuestLowStorage::lanArm(machine::MachineState& m, monitor::Tracer& trace, c
                     slot, slot + 4, hex(r, r.configure, 0, 5), bit));
 }
 
-// The communications arm, device ids 80..82 (csipl).
+// The communications arm, device ids 80..82 (the IPL).
 //
 // - configure[0..4] go to the per-unit slot at 0x086B + 5n.
 // - The unit's line bit is OR-ed into 0x0820, 0x0821 and 0x0822.

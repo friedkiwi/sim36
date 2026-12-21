@@ -5,7 +5,7 @@
 # the handle at `rb+56..58`, adds the emulator layer's ATR pool base, loads
 # `AtrFile[0x128]` and compares it against the request block it was called for,
 # and only then does it have an array to fill. The request block build and
-# `csipl` give every request block one of its own; the request block free hands
+# the IPL give every request block one of its own; the request block free hands
 # it back. Transfer activation, program exit and the dispatcher run
 # the same ownership check and REPOINT the live file rather than rebuilding it,
 # which is SA21-9436 1-29's `A5 PATR - Fast task switch for ATRs`.
@@ -72,10 +72,10 @@ checkno() { # checkno <name> <fixed-string pattern that must NOT appear>
   fi
 }
 
-# csipl builds the IPL block's file the same way the request block build
+# The IPL builds the IPL block's file the same way the request block build
 # builds every other one, and the handle lands in the guest field rb+56..58.
-check "csipl gives the IPL block a file  " \
-  'csipl: request block 0E00 owns ATR file 0000' "$ipl"
+check "the IPL gives the IPL block a file" \
+  'IPL: request block 0E00 owns ATR file 0000' "$ipl"
 
 # The request block build: MSIPL phase 2's block gets a file of its OWN, a different
 # one, and fills it with its thirteen module pages.
@@ -209,7 +209,7 @@ fi
 "${PYTHON:-python3}" test/build-storage-vectors.py "$TMP/vectors.bin" "$TMP/program.bin"
 printf '\377\377\377' > "$TMP/badhandle.bin"
 
-# 0x0E00 + 56 = 0x0E38, the handle field of the request block csipl built.
+# 0x0E00 + 56 = 0x0E38, the handle field of the request block the IPL built.
 cat > "$TMP/bad.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro

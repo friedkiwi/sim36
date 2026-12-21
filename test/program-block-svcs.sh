@@ -85,7 +85,7 @@ check "31  PSR Equal                        " 'IAR 1003  ARR 0000  XR1 FF70  XR2
 # main storage size, +22 FFFF, +24..26 the swap area reference + 1, +27 one
 # reference, +37..39 the IPL task block at 000F00.
 check "31  eyecatcher, type and flags       " '00ff70  d7 c2 00 00 01 00 00 00 40 00 00 00 00 00 00 00'
-# +16 = 0004 the region, +18 = 0002 the main storage, +20 = 0002 (activePP's
+# +16 = 0004 the region, +18 = 0002 the main storage, +20 = 0002 (the activation's
 # square-up), +22 = ffff, +24..26 = 000001 the swap area reference + 1, +27 = 01
 # one reference.
 check "31  +16, +18, +20, +22, +24, +27     " '00ff80  00 04 00 02 00 02 ff ff 00 00 01 01 00 00 00 00'

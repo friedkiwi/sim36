@@ -239,7 +239,7 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
         GuestLowStorage::isEmulatorUnitDefinitionTable(rec.data(), static_cast<int>(rec.size()));
 
     // The Advanced/36 power-on writes the generated table both to the IPL
-    // UDT area and to its protected-area mirror before emIPL reads it.
+    // UDT area and to its protected-area mirror before the emulated IPL reads it.
     // CNFIGSSP consults the on-disk hardware description later, so
     // populating low storage alone cannot make configuration validation
     // work.  Overlay attachments retain these writes in their overlay; a
@@ -316,22 +316,22 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
     if (cfg_.iplRequestsReload()) {
         m_.writeByte(0x8B2, static_cast<uint8_t>(m_.readByte(0x8B2) | kB2ParameterBit));
         trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 SET -> a reload is requested -> 08B2 |= {:02X} "
-                   "(csipl)",
+                   "(the IPL)",
                    cfg_.iplSourceName, kB2ParameterBit);
     } else {
-        trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 CLEAR -> no reload requested, csipl skips the "
+        trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 CLEAR -> no reload requested, the IPL skips the "
                    "08B1/08B2 writes",
                    cfg_.iplSourceName);
     }
 
-    trace_.csp("UDT: system entry byte {} on the volume = {:02X} - NOT read as an input: csipl stamps it 0xFF every IPL "
-               "and powerOn regenerates the UDT before emIPL, so it is last run's output",
+    trace_.csp("UDT: system entry byte {} on the volume = {:02X} - NOT read as an input: the IPL stamps it 0xFF every IPL "
+               "and the power-on regenerates the UDT before the emulated IPL, so it is last run's output",
                kUdtIplParameter, rec[kUdtIplParameter]);
 
     // The first-IPL counter lives in the persistent machine object and has
     // no representation on the volume, so this models an already-installed
     // machine and leaves the bit clear.
-    trace_.csp("UDT: 08B1 bit {:02X} left clear - it needs incrIplCount == 1, a persistent counter with nothing on the "
+    trace_.csp("UDT: 08B1 bit {:02X} left clear - it needs the IPL count to be 1, a persistent counter with nothing on the "
                "volume to derive it from",
                kB1FirstIplBit);
 }
@@ -355,7 +355,7 @@ std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::readMicr
 }
 
 // What a System/36 system unit's control storage IPL leaves for SSP, and
-// nothing on an Advanced/36, whose SLIC has no microcode directory.
+// nothing on an Advanced/36, whose host code has no microcode directory.
 //
 // 1. The load-module directory.  A machine had one before SSP was ever
 //    generated on it, and SSP's generation searches it for 8080 with no end
@@ -693,7 +693,7 @@ void As36ControlStorageProcessor::postInitialTask()
     // translation file and carries the handle at rb+56..58.  The pool itself
     // is emptied first because a power-on constructs a fresh one.
     atrFiles_.reset();
-    createTranslationFile(kRequestBlock, "csipl");
+    createTranslationFile(kRequestBlock, "IPL");
 
     // The closing post is a QUEUE INSERT: the task block goes on system
     // queue 40, the ready list, by its priority.  Low storage seeds headers
@@ -1458,7 +1458,7 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
         tryDeliverAction0ActivationStatus("SVC 43 unit-FF Invite immediate scan", false);
         return ok;
     }
-    bool cnfwsPowerOn = ok && req.r == 0x43 && submittedBlock != 0 &&
+    bool configurePowerOn = ok && req.r == 0x43 && submittedBlock != 0 &&
                         submittedCommand == devices::WorkStationIob::kCmdConfigureNewWorkStations &&
                         devices_.workStations().lastConfigureIncludedZeroAddress();
 
@@ -1497,7 +1497,7 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
     // list the controller stores the power-on response through the unit
     // block supplied as the command's IOB and raises the internal condition
     // of the IPL/command task.  This is the legitimate power-on-aid producer.
-    if (cnfwsPowerOn && cnfwsPowerOnAidExperiment) {
+    if (configurePowerOn && cnfwsPowerOnAidExperiment) {
         int tub = submittedBlock;
         if (tub != 0) {
             int configuredTub = resolveConfiguredTubByUnit(m_.readByte(tub + 12));
@@ -1506,7 +1506,7 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
             if (cnfwsPowerOnAidConfiguredTargetExperiment) {
                 int configured = configuredTub;
                 if (configured != 0) {
-                    trace_.csp("SVC 43 cnfws experiment: redirect bootstrap TU {:06X} power-on aid to configured TU {:06X}",
+                    trace_.csp("SVC 43 Configure experiment: redirect bootstrap TU {:06X} power-on aid to configured TU {:06X}",
                                tub, configured);
                     tub = configured;
                 }
@@ -1516,11 +1516,11 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
                 // the next all-tasks-waiting boundary is a deterministic
                 // stand-in for that latency, with no host clock.
                 pendingCnfwsPowerOnTub_ = tub;
-                trace_.csp("SVC 43 cnfws success tail: power-on AID for TU {:06X} deferred to the next idle boundary "
+                trace_.csp("SVC 43 Configure success tail: power-on AID for TU {:06X} deferred to the next idle boundary "
                            "(device-latency experiment)",
                            tub);
             } else {
-                deliverWorkStationControllerFunction(tub, 0xF7, true, true, "SVC 43 cnfws success tail", false);
+                deliverWorkStationControllerFunction(tub, 0xF7, true, true, "SVC 43 Configure success tail", false);
             }
         }
     }
@@ -1551,7 +1551,7 @@ void As36ControlStorageProcessor::createTranslationFile(int rb, const std::strin
 {
     AtrFile* p = atrFiles_.allocate(rb);
     m_.writeAddr24(rb + RequestBlock::kOffTranslationHandle, p->handle());
-    trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; request block build, csipl)", call, rb,
+    trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; request block build, IPL)", call, rb,
                p->handle());
 }
 

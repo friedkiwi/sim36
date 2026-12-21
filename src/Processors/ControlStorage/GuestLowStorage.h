@@ -104,7 +104,7 @@ public:
     // The main-storage size block, 0840..0846, 084B, 084C and 0852.  The
     // halfwords at 0841, 0843 and 0852 carry the installed main storage in
     // 2K pages and 0845 the user-area pages (that count less
-    // kSystemAreaPages); the rest are csipl literals.  SSP 5.1 CNFIGSSP
+    // kSystemAreaPages); the rest are the IPL's literals.  SSP 5.1 CNFIGSSP
     // proposes its main storage size from 0841..0842 ($CNWD3 +1ADE).
     static constexpr int kMainStorageBlockStart = 0x0840;
     static constexpr int kMainStoragePages = 0x0841;
@@ -144,13 +144,13 @@ public:
     // does not fit 24 bits is refused: false is returned and `error` carries
     // the reason.
     // mainStorageKb is the installed main storage the size block describes;
-    // the Advanced/36's csipl always describes 8192K.
+    // the Advanced/36's IPL always describes 8192K.
     static bool build(machine::MachineState& m, monitor::Tracer& trace, int volumeSectors,
                       const HostInfo& host, uint8_t systemCustomize1, int mainStorageKb, std::string& error);
 
     // Build the hardware description which Advanced/36 power-on places in
     // the disk UDT area before starting the SSP IPL.  The returned buffer has
-    // the same 4 KB shape read by csipl; its meaningful, persisted prefix is
+    // the same 4 KB shape the IPL reads; its meaningful, persisted prefix is
     // four sectors.
     //
     // commLines lists the S/36 line numbers (1..8) of the communications

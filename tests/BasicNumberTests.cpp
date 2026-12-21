@@ -118,7 +118,7 @@ TEST_CASE("BASIC runtime: arithmetic reports divide by zero overflow and underfl
     CHECK(condition == C::Underflow);
 }
 
-TEST_CASE("BASIC runtime: blstrnd integer conversion rounds indices and returns its range sentinel")
+TEST_CASE("BASIC runtime: integer conversion rounds indices and returns its range sentinel")
 {
     using C = BasicNumber::Condition;
     using P = BasicNumber::Precision;

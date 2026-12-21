@@ -258,7 +258,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
     int first = classIndex(bytes);
     if (first >= kClasses) {
         lastRefusal_ = fmt::format("the system queue space cannot assign {} byte(s): that is above the "
-                                   "{}-byte largest size class, so searchHeap starts past its own limit",
+                                   "{}-byte largest size class, so the free-list search starts past its own limit",
                                    bytes, kLargestClass);
         trace_.csp("sqs: {}", lastRefusal_);
         return 0;
@@ -270,7 +270,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
 
     // On a miss the heap grows by one segment and the search is retried
     // exactly once.
-    if (extendHeap()) {
+    if (extendBySegment()) {
         answer = allocateFromLists(bytes, owner, operation, first, size);
         if (answer != 0) return answer;
     }
@@ -291,7 +291,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
     }
     std::string classList = classes.empty() ? std::string("none") : joinStrings(classes);
     lastRefusal_ = fmt::format("the system queue space refused {} byte(s) (carve {}): {} of {} used, "
-                               "{} free but the largest free element is {} and searchHeap starts at "
+                               "{} free but the largest free element is {} and the free-list search starts at "
                                "class {} and never combines smaller ones; populated classes [{}]; "
                                "the pool is {:06X}..{:06X}, {}",
                                bytes, size, used_, capacity(), available(), largest, kGranularity << first, classList, low_,
@@ -300,7 +300,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
                                    ? fmt::format("already grown to the emulator layer's measured ceiling {:06X}",
                                                  maximumHigh_)
                                    : fmt::format("extendable to {:06X}", maximumHigh_));
-    trace_.csp("sqs: searchHeap started at class {} for request {} (carve {}); "
+    trace_.csp("sqs: the free-list search started at class {} for request {} (carve {}); "
                "largest free element {}; populated classes [{}]",
                kGranularity << first, bytes, size, largest, classList);
     return 0;
@@ -343,7 +343,7 @@ int GuestHeap::allocateFromLists(int bytes, const std::string& owner, long long 
     return 0;
 }
 
-bool GuestHeap::extendHeap()
+bool GuestHeap::extendBySegment()
 {
     const int segmentBytes = 0x10000;
     if (high_ + segmentBytes > maximumHigh_) return false;
@@ -754,8 +754,9 @@ bool WorkSpaceHeap::free(int at, int bytes)
     if (at < 0 || size <= 0 || at > capacity_ - size) return false;
     size_t i = 0;
     while (i < free_.size() && free_[i].at < at) i++;
-    // setBitsOff requires every element of the range to be assigned; it
-    // turns back on what it has already turned off and raises handleError,
+    // The element release requires every element of the range to be
+    // assigned; it turns back on what it has already turned off and raises
+    // an error,
     // so the free changes nothing.
     if (i > 0 && free_[i - 1].at + free_[i - 1].length > at) return false;
     if (i < free_.size() && free_[i].at < at + size) return false;

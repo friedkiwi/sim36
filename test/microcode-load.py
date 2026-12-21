@@ -260,7 +260,7 @@ def run(root, release, answer, keep=None, port=2300):
     for a in sys.argv[1:]:
         if a.startswith("--model="):
             spec["model"] = a.split("=", 1)[1]
-    work = tempfile.mkdtemp(prefix="sim36-mcload-%s-" % release)
+    work = tempfile.mkdtemp(prefix="sim36-microcode-load-%s-" % release)
     failures = []
     summary = {"release": release, "model": spec["model"], "answer": answer}
 

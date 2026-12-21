@@ -51,12 +51,12 @@ bool As36ControlStorageProcessor::applySystemMeasurementAction(uint8_t action, c
         case 1:
         case 5:
             if (!guestOwnsState) systemMeasurementEnabled_ = true;
-            trace_.csp("{}: native $NUSMF action {} -> smfSize; guest 08B4.80 {}, host measurement bit {}", call, action,
+            trace_.csp("{}: native $NUSMF action {} -> the measurement size action; guest 08B4.80 {}, host measurement bit {}", call, action,
                        guestOwnsState ? "set" : "clear", systemMeasurementEnabled_ ? "set" : "clear");
             return true;
         case 4:
             if (!guestOwnsState) systemMeasurementEnabled_ = false;
-            trace_.csp("{}: native $NUSMF action 4 -> smfStop; guest 08B4.80 {}, host measurement bit {}", call,
+            trace_.csp("{}: native $NUSMF action 4 -> the measurement stop action; guest 08B4.80 {}, host measurement bit {}", call,
                        guestOwnsState ? "set" : "clear", systemMeasurementEnabled_ ? "set" : "clear");
             return true;
         default:
@@ -364,8 +364,8 @@ bool As36ControlStorageProcessor::attachTaskFailed(SvcRequest& req, int failure,
 
     if ((failure & 0xFF00) == kWaitableFailureCode) {
         trace_.csp("SVC 31: task-work-area allocation failure code {:04X} is the one ATASK tests for, so whether it waits "
-                   "depends on the emulator layer's heap-extend word - the word the task-work-area heap's getHeap tests "
-                   "before it calls extendHeap. Nothing in this machine extends the task work area, so the word is zero "
+                   "depends on the emulator layer's heap-extend word - the word the task-work-area heap's assign tests "
+                   "before it extends the heap. Nothing in this machine extends the task work area, so the word is zero "
                    "and ATASK returns the condition instead of waiting",
                    failure & 0xFFFF);
     }
@@ -655,8 +655,8 @@ bool As36ControlStorageProcessor::takeTaskWorkArea(int sectors, int& relative, s
     for (int steps = 0; at != 0 && steps < 256; steps++) {
         if (m_.readByte(at + TaskWorkAreaQueue::kOffBaseIdentifier) >= TaskWorkAreaQueue::kFirstReservedBase) break;
         if ((m_.readByte(at + TaskWorkAreaQueue::kOffFlags) & TaskWorkAreaQueue::kFlagCheckExtent) != 0) {
-            why = fmt::format("QH {:04X} has +6 bit 0x80 set, which makes findElement call the heap's checkExtent "
-                              "before it searches; checkExtent is not decoded",
+            why = fmt::format("QH {:04X} has +6 bit 0x80 set, which makes the element search call the heap's extent "
+                              "check before it searches; that check is not decoded",
                               at);
             return false;
         }
@@ -681,8 +681,8 @@ bool As36ControlStorageProcessor::takeTaskWorkArea(int sectors, int& relative, s
     if (bestLink == 0) {
         if (why.empty())
             why = "no free element of that many sectors on any allocatable QH block. At IPL that is the machine's own "
-                  "answer, not a gap: csipl builds only base FE and base FF, both of which getHeap's base bound "
-                  "excludes, and the ordinary extents are created later by the heap's extendHeap - which attaches an SSP "
+                  "answer, not a gap: the IPL builds only base FE and base FF, both of which the assign's base bound "
+                  "excludes, and the ordinary extents are created later by the heap's extension - which attaches an SSP "
                   "task through a task-creation call, gated on guest 0x08AB bit 0x40 and 0x08B1 bit 0x80, and so needs the "
                   "task dispatcher";
         return false;
@@ -715,12 +715,12 @@ bool As36ControlStorageProcessor::freeTaskWorkArea(int relative, int sectors, st
     why.clear();
 
     if (sectors == 0) {
-        why = "a zero sector count - putHeap returns without touching the chain";
+        why = "a zero sector count - the task-work-area free returns without touching the chain";
         return false;
     }
     if (taskWorkAreaHeader(key) == 0) {
-        why = fmt::format("no QH block carries base identifier {:02X}; putHeap returns without touching the chain when "
-                          "findHeader answers null",
+        why = fmt::format("no QH block carries base identifier {:02X}; the task-work-area free returns without touching "
+                          "the chain when the header lookup finds none",
                           key);
         return false;
     }
@@ -729,7 +729,7 @@ bool As36ControlStorageProcessor::freeTaskWorkArea(int relative, int sectors, st
     return returnTaskWorkArea(relative, sectors, why);
 }
 
-// putHeap's chain update alone: the run goes back on its header's free
+// The task-work-area free's chain update alone: the run goes back on its header's free
 // chain, merged with a neighbour that abuts it.  The caller has cleared it.
 bool As36ControlStorageProcessor::returnTaskWorkArea(int relative, int sectors, std::string& why)
 {
@@ -815,7 +815,7 @@ bool As36ControlStorageProcessor::taskWorkAreaHeapHasSpace()
 }
 
 // A swap area: the storage-block builder's task-work-area allocation.  That
-// allocation is a tail call into the task-work-area heap's getHeap,
+// allocation is a tail call into the task-work-area heap's assign,
 // so a swap area comes from the same heap as an SVC 33 allocation, and the
 // two can never be handed the same sector.  SSP keeps records of its own in
 // that extent - on SSP 5.1 the system's copy of the communications line
@@ -824,8 +824,8 @@ bool As36ControlStorageProcessor::taskWorkAreaHeapHasSpace()
 // the task-work-area clear action when it is freed, wipes them.
 //
 // Before SSP has put any free space on the heap - early in the IPL - the
-// machine takes getHeap's IPL arm (the FE extent) or
-// extendHeap, neither of which is modelled; the swap area then comes from
+// machine takes the assign's IPL arm (the FE extent) or
+// the heap's extension, neither of which is modelled; the swap area then comes from
 // the emulator's own extent (twa_), at base 0 displacements SSP leaves out
 // of its free list.  The relative address, or -1.
 int As36ControlStorageProcessor::allocateSwapArea(int sectors, std::string& why)
@@ -888,7 +888,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAllocate(SvcRequest& req)
         setCondition(req, kPsrHigh);
         if ((req.q & kWaitForWorkArea) != 0)
             trace_.csp("SVC 33: {} sector(s) NOT allocated. Q bit 7 set takes TWAL's unconditional wait arm - the "
-                       "event wait with general-wait mask {:04X} - but the only poster is extendHeap's SSP task (behind the "
+                       "event wait with general-wait mask {:04X} - but the only poster is the heap extension's SSP task (behind the "
                        "emulator layer's heap-extend word), which this emulator does not model, so the wait can never end. "
                        "Answering High, the manual's own \"not available\" (SA21-9436 3-128) and the closer approximation of the "
                        "real machine, which posts the wait and goes on. {}",
@@ -1079,7 +1079,7 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
                task ? "task" : "system", type, sb);
 
     // The reference's experimental JCB+0x35 map-gate stand-in (its
-    // SignonClssMapGate flag, off by default) is not ported.
+    // flag, off by default) is not ported.
     return true;
 }
 
@@ -1541,8 +1541,8 @@ bool As36ControlStorageProcessor::transientIplControl(int requestBlock)
     }
 
     const char* source = (request & 0x02) != 0 ? "disk" : (request & 0x10) != 0 ? "tape" : nullptr;
-    const char* arm = (request & 0x02) != 0   ? "bit 02: setIplType(2) + allowIplFromDisk, so the next IPL is FROM DISK"
-                      : (request & 0x10) != 0 ? "bit 10: findTape + setIplType(0), so the next IPL is FROM TAPE"
+    const char* arm = (request & 0x02) != 0   ? "bit 02: IPL type 2 and IPL from disk allowed, so the next IPL is FROM DISK"
+                      : (request & 0x10) != 0 ? "bit 10: a tape located and IPL type 0, so the next IPL is FROM TAPE"
                                               : "no arm decoded for these bits";
 
     // The machine's IPL source becomes the requested one.  The machine
@@ -1906,7 +1906,7 @@ bool As36ControlStorageProcessor::transientLoadControl(int xr2)
     uint8_t control = m_.readByte(block + 0);
 
     // Bits 08 and 80 together: a control storage read, which only a System/36
-    // control processor answers (SLIC never receives one) and which leaves +1
+    // control processor answers (the Advanced/36 host never receives one) and which leaves +1
     // alone.
     if ((control & kLoaderReadControlStorage) == kLoaderReadControlStorage) return readControlStorage(block, control);
 
@@ -1958,7 +1958,7 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
     // until it ran off mapped storage.  The links are guest data, so the
     // walk is bounded and refused rather than spun.
     trace_.csp("transient 03 (loader): chained walk from block {:06X} passed {} entries with no terminator - refusing (guard has "
-               "no SLIC counterpart)",
+               "no counterpart in the Advanced/36 host code)",
                block, kLoaderChainMaxEntries);
     return true;
 }
@@ -2029,7 +2029,7 @@ void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
 
     // A System/36 system unit locates an area through its load-module
     // directory.  An area the directory does not name gets the answer the
-    // Advanced/36's SLIC gives from constants: before SSP is first generated
+    // Advanced/36 host gives from constants: before SSP is first generated
     // the directory holds only the baseline, and SSP's generation start
     // reads $LEVEL (F010) wherever the loader says without testing for not found,
     // so the constant is what keeps a blank volume's level at 00.

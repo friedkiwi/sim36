@@ -22,7 +22,7 @@ set iar 1000
 step 1
 
 # Negative diagnostic vector: this is the historical bad extent, not the fixed
-# SLIC operation.  It begins in allocation #4 and crosses allocation #5.
+# host operation.  It begins in allocation #4 and crosses allocation #5.
 set pxr1 00
 set xr1 FA30
 set wr6 0200

@@ -258,7 +258,7 @@ TEST_CASE("the IPL leaves sectors 65.. alone when they hold other data")
 TEST_CASE("SVC 0F word 41 is the directory's sector, constant and read-only")
 {
     // The control storage microcode's 0x0041 on every System/36 system unit;
-    // the Advanced/36 (89) keeps its SLIC's 0x0030.
+    // the Advanced/36 (89) keeps its host's 0x0030.
     for (const std::pair<uint8_t, int>& expected : {std::pair<uint8_t, int>{0x89, 0x0030}, {0x8E, 0x0041},
                                                      {0x8F, 0x0041}, {0x8B, 0x0041}, {0x8D, 0x0041}}) {
         const uint8_t identity = expected.first;
@@ -306,7 +306,7 @@ TEST_CASE("the loader on a System/36 system unit answers from the load-module di
     CHECK(b.locate(0xF010) == std::make_pair(580, 1));
     CHECK(b.locate(0x8084).first == 0xFF0000);
 
-    // With no directory, and on the Advanced/36 always, the SLIC constants.
+    // With no directory, and on the Advanced/36 always, the host's constants.
     Calls none(0x8F);
     CHECK(none.locate(0xF010) == std::make_pair(580, 1));
     Calls a36(0x89, generatedDirectory());

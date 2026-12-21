@@ -2974,8 +2974,8 @@ TEST_CASE("task end takes the task's timer entries off queue 54, its own and tho
     CHECK(timers[0].taskBlock == other);
 }
 
-// setBitsOff frees only elements that are all
-// assigned; otherwise it restores what it turned off and raises handleError,
+// The element release frees only elements that are all
+// assigned; otherwise it restores what it turned off and raises an error,
 // so nothing changes.
 TEST_CASE("work space: a free must name assigned elements inside the space")
 {
@@ -2998,7 +2998,7 @@ TEST_CASE("work space: a free must name assigned elements inside the space")
 
 // The display manager assigns an output area with SVC 2C, records it in
 // the unit block (+0x43, length +0x46) and never frees it; the controller's
-// wsopend gives it back through the system-queue-space free when the output starts.  Before
+// output start gives it back through the system-queue-space free when the output starts.  Before
 // that path existed every display output leaked its area until SVC 2C
 // answered Low.
 TEST_CASE("SVC 2C areas named by a display unit block are freed when the output starts")
@@ -3069,8 +3069,8 @@ TEST_CASE("SVC 2C areas named by a display unit block are freed when the output 
     CHECK(assign(512) == 0x800400);
 }
 
-// The translation heap's getHeap does not bound an assign by sb+16: it grows
-// the space through extendTwa, which needs the block's swap area.  A block
+// The translation heap's assign does not bound an assign by sb+16: it grows
+// the space by moving it, which needs the block's swap area.  A block
 // without one cannot grow, so the assign is Low, and sb+8 is left alone:
 // bit 0 means "whole space assigned", not
 // failure.

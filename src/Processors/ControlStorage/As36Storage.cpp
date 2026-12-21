@@ -49,7 +49,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     }
     completeWholeSpaceAssign(block, assignCall ? "SVC 2C" : "SVC 2D");
 
-    // Whether the space has had an allocation table yet: getHeap's
+    // Whether the space has had an allocation table yet: the assign's
     // whole-space short cut is only taken before it has.
     auto known = workSpaces_.find(block);
     const bool tableExists = known != workSpaces_.end() && known->second->capacity() == StorageBlock::sizeBytes(m_, block);
@@ -57,7 +57,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     WorkSpaceHeap* heap = workSpaceFor(block);
     if (heap == nullptr) {
         trace_.csp("SVC {:02X}: storage block {:06X} says its work space is {} page(s) long, so there is nothing to "
-                   "assign from (sb+16, the bound getHeap applies)",
+                   "assign from (sb+16, the bound the work-space assign applies)",
                    req.r, block, m_.readHalf(block + StorageBlock::kOffSizePages));
         return false;
     }
@@ -75,7 +75,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
         }
         if (!heap->free(displacement, length)) {
             trace_.csp("SVC 2D: {} bytes at displacement {:04X} are not all assigned in the work space at {:06X} - "
-                       "setBitsOff restores them and raises handleError; nothing freed",
+                       "the release restores them and raises an error; nothing freed",
                        WorkSpaceHeap::round(length), displacement, block);
             return true;
         }
@@ -109,7 +109,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     if (!tableExists && m_.readHalf(block + StorageBlock::kOffPagesMapped) == 0 &&
         m_.readAddr24(block + ControlBlock::kOffStorageChain) == 0 && length == heap->capacity()) {
         // Nothing mapped, no allocation table and a
-        // request for exactly the whole space - getHeap takes all of it
+        // request for exactly the whole space - the assign takes all of it
         // without a search and marks the block +8 bit 0.
         at = 0;
         wholeSpace = true;
@@ -118,19 +118,19 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     }
     if (at < 0) {
         trace_.csp("SVC 2C: no run of {} bytes in the work space at {:06X} ({} free) - the translation heap's search "
-                   "fails and getHeap answers 14000",
+                   "fails and the work-space assign answers 14000",
                    size, block, heap->available());
         return workSpaceAssignFailed(req, block, kWorkSpaceSearchFailed);
     }
 
-    // A run that ends past sb+16 is first made real: extendTwa moves the
-    // work space to a larger task work area allocation.
+    // A run that ends past sb+16 is first made real: the work-space growth
+    // moves the work space to a larger task work area allocation.
     // A program's region is grown through the job's ceiling instead, below.
     if (!programRegion && at + size > heap->capacity()) {
         const int pages = (at + size + machine::MachineState::kPageBytes - 1) >> machine::MachineState::kPageShift;
         if (!extendWorkSpace(block, pages, "SVC 2C")) {
-            trace_.csp("SVC 2C: the run at displacement {:04X} ends past the work space's {} page(s) and extendTwa could "
-                       "not grow it to {} - getHeap answers 4000",
+            trace_.csp("SVC 2C: the run at displacement {:04X} ends past the work space's {} page(s) and the space could not "
+                       "be grown to {} - the work-space assign answers 4000",
                        at, m_.readHalf(block + StorageBlock::kOffSizePages), pages);
             return workSpaceAssignFailed(req, block, kWorkSpaceExtendFailed);
         }
@@ -148,8 +148,9 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
 
     // A program block's work space is its region.  When the mapped area a
     // caller hands in (WR7) plus the assigned displacement ends past the
-    // block's published pages, getHeap does not answer Low: it raises the
-    // JCB ceiling through mspag000 function 04 and retries, and the larger
+    // block's published pages, the assign does not answer Low: it raises the
+    // JCB ceiling through the region-growth service's function 04 and
+    // retries, and the larger
     // region is then published exactly as SVC 12 publishes a grown one, so
     // the ATR rebuild maps the new task-work-area-backed page before the
     // caller touches it.  The heap's own capacity (+16) is unchanged.
@@ -167,8 +168,8 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
             }
             m_.writeHalf(block + ProgramBlock::kOffPageCount, static_cast<uint16_t>(neededPages));
             m_.writeHalf(block + ProgramBlock::kOffPagesReady, static_cast<uint16_t>(neededPages));
-            // getHeap's JCB traffic: the ceiling at +137
-            // is what mspag000 function 04 rewrites, +89 latches the old
+            // The assign's JCB traffic: the ceiling at +137
+            // is what region-growth function 04 rewrites, +89 latches the old
             // ceiling while the growth counter at +90..91 is still zero, and
             // the counter is then incremented.  +92 is NOT touched: SSP
             // keeps the region's used size there (in 256-byte units) and
@@ -192,7 +193,7 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
             buildTranslationRegisters(req.taskBlock);
             trace_.csp("SVC 2C: {} outer request block(s) marked for an ATR rebuild on resume (rb+44 bit 40)", marked);
             trace_.csp("SVC 2C: the area ending at logical {:04X} lies past program block {:06X}'s {} published page(s); "
-                       "getHeap grows the region to {} page(s) (mspag000 function 04 and retry) and "
+                       "the assign grows the region to {} page(s) (region-growth function 04 and retry) and "
                        "publishes it as SVC 12 would; JCB {:06X} ceiling raised and growth counted",
                        endLogical, block, published, neededPages, jcb);
         }
@@ -209,11 +210,11 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     if (highWaterPages > oldHighWater) {
         m_.writeHalf(block + StorageBlock::kOffPagesMapped, static_cast<uint16_t>(highWaterPages));
         m_.writeHalf(block + ControlBlock::kOffPagesMappedCopy, static_cast<uint16_t>(highWaterPages));
-        trace_.csp("SVC 2C: storage block {:06X} mapped/high-water pages raised {} -> {} (getHeap)",
+        trace_.csp("SVC 2C: storage block {:06X} mapped/high-water pages raised {} -> {} (the work-space assign)",
                    block, oldHighWater, highWaterPages);
         m_.writeByte(rb + kRbTransientMark, 0);
         buildTranslationRegisters(req.taskBlock);
-        trace_.csp("SVC 2C: rebuilt task {:06X} ATRs after high-water growth (getHeap -> the ATR rebuild)",
+        trace_.csp("SVC 2C: rebuilt task {:06X} ATRs after high-water growth (the work-space assign -> the ATR rebuild)",
                    req.taskBlock);
     }
 
@@ -234,14 +235,14 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     return true;
 }
 
-// The work-space assign's failure arms.  getHeap's 4000 (extendTwa
+// The work-space assign's failure arms.  Its 4000 (the work-space growth
 // could not grow the space) would wait unconditionally when the emulator
 // layer's extender word is set; that word belongs to the task work area
 // extender this machine does not have, so it is zero and 4000 joins 14000 (the search failed).
 // Then: a program's region (sb+4 = 1), no Q bit 7, or a mapped address
 // (Q bit 5) answers Low; so does a task work space (type 80 and up) already
 // at its largest, 1024 pages.  Everything else waits: sb+8 bit 20 is set
-// and the task takes the general wait on 4000, which putHeap posts when it
+// and the task takes the general wait on 4000, which the work-space free posts when it
 // frees space in a block with that bit on.  The general wait leaves tb+4
 // 0C, the post clears 04, and the dispatcher re-issues the SVC 2C from its
 // top, which runs from the top and finds the space.
@@ -266,27 +267,27 @@ bool As36ControlStorageProcessor::workSpaceAssignFailed(SvcRequest& req, int blo
 
     if (low != nullptr) {
         setCondition(req, kPsrLow);
-        trace_.csp("SVC 2C: getHeap answered {:X} and {} - Low (the work-space assign)", code, low);
+        trace_.csp("SVC 2C: the work-space assign answered {:X} and {} - Low", code, low);
         return true;
     }
 
     m_.writeByte(block + StorageBlock::kOffFlags,
                  static_cast<uint8_t>(m_.readByte(block + StorageBlock::kOffFlags) | StorageBlock::kFlagSpaceWaiter));
-    trace_.csp("SVC 2C: getHeap answered {:X} and Q bit 7 asks to wait for space in the work space at {:06X} - sb+8 bit "
-               "20 set, the general wait on {:04X} (the work-space assign); the SVC is issued again when putHeap "
-               "posts it",
+    trace_.csp("SVC 2C: the work-space assign answered {:X} and Q bit 7 asks to wait for space in the work space at "
+               "{:06X} - sb+8 bit 20 set, the general wait on {:04X}; the SVC is issued again when the work-space "
+               "free posts it",
                code, block, kSpaceWaitMask);
     return supervisorGeneralWait(req.taskBlock, kSpaceWaitMask, "SVC 2C");
 }
 
-// putHeap's tail: when a task waits for space in this
+// The work-space free's tail: when a task waits for space in this
 // block, general-post condition 4000 (the general post of 40, 00) and clear
 // the bit.
 void As36ControlStorageProcessor::postSpaceWaiters(int block, const std::string& call)
 {
     uint8_t flags = m_.readByte(block + StorageBlock::kOffFlags);
     if ((flags & StorageBlock::kFlagSpaceWaiter) == 0) return;
-    trace_.csp("{}: the work space at {:06X} has a task waiting for space (sb+8 bit 20) - putHeap posts general-wait "
+    trace_.csp("{}: the work space at {:06X} has a task waiting for space (sb+8 bit 20) - the free posts general-wait "
                "condition 4000 and clears the bit",
                call, block);
     SvcRequest post;
@@ -335,7 +336,7 @@ int As36ControlStorageProcessor::markOuterFramesStale(int rb)
     return marked;
 }
 
-// extendTwa: give a work space `pages` pages by moving it.  A new task work
+// The work-space growth: give a work space `pages` pages by moving it.  A new task work
 // area allocation of pages * 8 + 2 sectors (the task-work-area extent
 // assign), the old pages' bytes copied into it (memcpy of sb+16 pages
 // through the block-sector lookup), the old allocation cleared and freed
@@ -355,7 +356,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     const int oldPages = m_.readHalf(block + StorageBlock::kOffSizePages);
     const int oldDisk = m_.readAddr24(block + StorageBlock::kOffDiskAddress);
     if (oldDisk == 0) {
-        trace_.csp("{}: extendTwa: the work space at {:06X} has no task work area allocation (+24..26 is zero); what "
+        trace_.csp("{}: work-space growth: the work space at {:06X} has no task work area allocation (+24..26 is zero); what "
                    "the block-sector lookup answers for zero is not decoded, so the space is not grown",
                    call, block);
         return false;
@@ -364,7 +365,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     std::string allocateWhy;
     const int at = allocateSwapArea(sectors, allocateWhy);
     if (at < 0) {
-        trace_.csp("{}: extendTwa: the task-work-area extent assign has no {} sector(s) of task work area for a "
+        trace_.csp("{}: work-space growth: the task-work-area extent assign has no {} sector(s) of task work area for a "
                    "{}-page work space at {:06X}: {}",
                    call, sectors, pages, block, allocateWhy);
         return false;
@@ -380,11 +381,11 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
         static_cast<long long>(to) - 1 + copySectors <= disk_.sectorCount()) {
         std::array<uint8_t, storage::DiskBackend::kSectorBytes> sector{};
         for (int i = 0; i < copySectors; i++) {
-            diskRead(from - 1 + i, sector.data(), "extendTwa");
-            diskWrite(to - 1 + i, sector.data(), "extendTwa");
+            diskRead(from - 1 + i, sector.data(), "work-space growth");
+            diskWrite(to - 1 + i, sector.data(), "work-space growth");
         }
     } else {
-        trace_.csp("{}: extendTwa: the old ({:06X}) or new ({:06X}) allocation does not resolve to sectors on the volume; "
+        trace_.csp("{}: work-space growth: the old ({:06X}) or new ({:06X}) allocation does not resolve to sectors on the volume; "
                    "pages not yet paged in are not copied",
                    call, oldDisk, newDisk);
     }
@@ -392,7 +393,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     const int oldSectors = swapAreaSectors(m_.readByte(block + StorageBlock::kOffFlags), oldPages);
     std::string clearWhy;
     if (!clearTaskWorkArea(oldDisk - 1, oldSectors, clearWhy))
-        trace_.csp("{}: extendTwa: the task-work-area clear could not clear the old {} sector(s): {}", call, oldSectors, clearWhy);
+        trace_.csp("{}: work-space growth: the task-work-area clear could not clear the old {} sector(s): {}", call, oldSectors, clearWhy);
     freeSwapArea(oldDisk - 1, oldSectors, call);
 
     m_.writeAddr24(block + StorageBlock::kOffDiskAddress, newDisk);
@@ -401,7 +402,7 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
     if (frames != workSpaceStoragePages_.end() && static_cast<int>(frames->second.size()) < pages)
         frames->second.resize(static_cast<std::size_t>(pages), 0);
 
-    trace_.csp("{}: extendTwa: the work space at {:06X} grows from {} to {} page(s) - {} sector(s) of task work area at "
+    trace_.csp("{}: work-space growth: the work space at {:06X} grows from {} to {} page(s) - {} sector(s) of task work area at "
                "relative sector {} replace {} at {} (task-work-area extent assign, memcpy, task-work-area extent "
                "release)",
                call, block, oldPages, pages, sectors, at, oldSectors, oldDisk - 1);
@@ -423,13 +424,13 @@ bool As36ControlStorageProcessor::extendWorkSpace(int block, int pages, const st
             if (names) {
                 m_.writeByte(rb + kRbTransientMark, 0);
                 rebuildTaskTranslationRegisters(tb);
-                trace_.csp("{}: extendTwa: task {:06X}'s request block {:06X} maps the work space - rb+47 = 0 and the ATR "
+                trace_.csp("{}: work-space growth: task {:06X}'s request block {:06X} maps the work space - rb+47 = 0 and the ATR "
                            "rebuild",
                            call, tb, rb);
             }
             int marked = markOuterFramesStale(rb);
             if (marked != 0)
-                trace_.csp("{}: extendTwa: task {:06X}: {} outer request block(s) marked for an ATR rebuild on resume "
+                trace_.csp("{}: work-space growth: task {:06X}: {} outer request block(s) marked for an ATR rebuild on resume "
                            "(rb+44 bit 40)",
                            call, tb, marked);
         }
@@ -452,11 +453,11 @@ void As36ControlStorageProcessor::rebuildTaskTranslationRegisters(int tb)
     std::copy(live.begin(), live.end(), std::begin(m_.atr));
 }
 
-// The emulator layer's work-space free (sb, area, length) is putHeap with Q
-// 80 and no mapped address, so the area is a virtual work-space address:
-// putHeap refuses one whose low six bits are not zero or that is below
-// 800000 (handleError) and otherwise turns the elements
-// from (area >> 6) & 1FFFF on for the length off (setBitsOff).
+// The emulator layer's work-space free (sb, area, length) is the ordinary
+// work-space free with Q 80 and no mapped address, so the area is a virtual
+// work-space address: the free refuses one whose low six bits are not zero or that is
+// below 800000 (an error) and otherwise turns the elements from
+// (area >> 6) & 1FFFF on for the length off (the element release).
 bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int length, const std::string& call)
 {
     uint16_t eye = block == 0 ? static_cast<uint16_t>(0) : m_.readHalf(block + StorageBlock::kOffEyecatcher);
@@ -468,7 +469,7 @@ bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int len
     }
     if ((area & (WorkSpaceHeap::kGranularity - 1)) != 0 || area < kTranslatedBit || length <= 0) {
         trace_.csp("{}: work-space free: area {:06X} length {} is not a 64-byte-aligned virtual work-space address "
-                   "(putHeap's handleError); nothing freed",
+                   "(the free's error path); nothing freed",
                    call, area, length);
         return false;
     }
@@ -476,8 +477,8 @@ bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int len
     WorkSpaceHeap* heap = workSpaceFor(block);
     int displacement = area & ~kTranslatedBit;
     if (heap == nullptr || !heap->free(displacement, length)) {
-        trace_.csp("{}: work-space free: {} bytes at {:06X} are not all assigned in the work space at {:06X} - setBitsOff "
-                   "restores them and raises handleError; nothing freed",
+        trace_.csp("{}: work-space free: {} bytes at {:06X} are not all assigned in the work space at {:06X} - the "
+                   "release restores them and raises an error; nothing freed",
                    call, WorkSpaceHeap::round(length), area, block);
         return false;
     }
@@ -1836,7 +1837,7 @@ void As36ControlStorageProcessor::activateControlBlock(int block, const std::str
     else
         m_.writeByte(block + ControlBlock::kOffUseCount, static_cast<uint8_t>(count + 1));
 
-    trace_.csp("{}: activePP - control block {:06X} use count +27 = {}, +44 = {}", call, block,
+    trace_.csp("{}: map reference - control block {:06X} use count +27 = {}, +44 = {}", call, block,
                m_.readByte(block + ControlBlock::kOffUseCount), m_.readHalf(block + ControlBlock::kOffUseCountOverflow));
 }
 
@@ -2006,7 +2007,7 @@ void As36ControlStorageProcessor::ensureTaskWorkArea()
     int end = heap_.allocate(TaskWorkAreaQueue::kBytes);
     int free = heap_.allocate(TaskWorkAreaElement::kBytes);
     if (ipl == 0 || end == 0 || free == 0) {
-        trace_.csp("task work area: the heap has no room for the two QH blocks csipl builds (16 bytes each) - queue header "
+        trace_.csp("task work area: the heap has no room for the two QH blocks the IPL builds (16 bytes each) - queue header "
                    "46 stays zero");
         return;
     }
@@ -2035,7 +2036,7 @@ void As36ControlStorageProcessor::ensureTaskWorkArea()
 
     m_.writeAddr24(anchor, ipl);
     trace_.csp("task work area: queue header 46 -> QH {:04X} base {:02X} sector {} for {} sector(s), all free -> QH {:04X} "
-               "base {:02X} sector {} (csipl)",
+               "base {:02X} sector {} (the IPL)",
                ipl, TaskWorkAreaQueue::kIplBase, TaskWorkAreaQueue::kIplBaseSector, sectors, end,
                TaskWorkAreaQueue::kEndBase, m_.readAddr24(GuestLowStorage::kTransientRegionEnd));
 }
@@ -2064,7 +2065,7 @@ bool As36ControlStorageProcessor::resolveRelativeDiskAddress(int relative, int& 
 
     if (key == TaskWorkAreaQueue::kEndBase) {
         why = "key FF is not an extent - the task-work-area heap's disk-address lookup compares the key against 255 and "
-              "abends with invalid-request abend code 108 before it looks anything up; csipl uses it for the "
+              "abends with invalid-request abend code 108 before it looks anything up; the IPL uses it for the "
               "chain-terminating QH block";
         return false;
     }
