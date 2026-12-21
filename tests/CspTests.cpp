@@ -25,7 +25,7 @@
 #include "Processors/ControlStorage/GuestHeap.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/MapParameterList.h"
-#include "Processors/ControlStorage/NuPtt.h"
+#include "Processors/ControlStorage/AtrFile.h"
 #include "Processors/ControlStorage/ProgramBlock.h"
 #include "Processors/ControlStorage/SvcTable.h"
 #include "Processors/ControlStorage/TaskBlock.h"
@@ -426,7 +426,7 @@ TEST_CASE("retained termination context keeps its native slot-4 continuation")
     As36ControlStorageProcessor::CheckpointState checkpoint;
     REQUIRE(csp.captureCheckpoint(checkpoint, failure));
     checkpoint.nativeTransferContinuations = {
-        task, 1, static_cast<int>(As36ControlStorageProcessor::NativeTransferContinuation::NuptermSlot4)};
+        task, 1, static_cast<int>(As36ControlStorageProcessor::NativeTransferContinuation::TaskTermination)};
     REQUIRE(csp.restoreCheckpoint(checkpoint, failure));
 
     SvcRequest exit;
@@ -438,7 +438,7 @@ TEST_CASE("retained termination context keeps its native slot-4 continuation")
 
     REQUIRE(csp.captureCheckpoint(checkpoint, failure));
     CHECK(checkpoint.nativeTransferContinuations ==
-          std::vector<int>{task, 1, static_cast<int>(As36ControlStorageProcessor::NativeTransferContinuation::NuptermSlot4)});
+          std::vector<int>{task, 1, static_cast<int>(As36ControlStorageProcessor::NativeTransferContinuation::TaskTermination)});
 }
 
 TEST_CASE("a printer put completes when the issuing task waits, not inside its SVC")
@@ -923,9 +923,9 @@ TEST_CASE("translated assign Q bit 2 chooses the placement spanning the fewest p
 
 TEST_CASE("ATR pool rebases saved real frames when resident storage moves")
 {
-    NuPttPool pool;
-    NuPtt* first = pool.allocate(0x1000);
-    NuPtt* second = pool.allocate(0x2000);
+    AtrFilePool pool;
+    AtrFile* first = pool.allocate(0x1000);
+    AtrFile* second = pool.allocate(0x2000);
     first->atr[2] = 0x210;
     first->atr[3] = 0x211;
     first->atr[4] = 0xFFFF;

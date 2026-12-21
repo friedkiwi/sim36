@@ -1909,12 +1909,12 @@ bool As36ControlStorageProcessor::transientLoadControl(int xr2)
     // Bits 08 and 80 together: a control storage read, which only a System/36
     // control processor answers (SLIC never receives one) and which leaves +1
     // alone.
-    if ((control & kNulcControlStorageRead) == kNulcControlStorageRead) return readControlStorage(block, control);
+    if ((control & kLoaderReadControlStorage) == kLoaderReadControlStorage) return readControlStorage(block, control);
 
     // +1 is cleared before anything is decided.
     m_.writeByte(block + 1, 0);
 
-    if ((control & kNulcChained) != 0) return loadControlChain(block, control);
+    if ((control & kLoaderChained) != 0) return loadControlChain(block, control);
 
     resolveArea(block, control);
     return true;
@@ -1927,7 +1927,7 @@ bool As36ControlStorageProcessor::transientLoadControl(int xr2)
 // with nothing resolved.  The header itself must carry 0x10.
 bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
 {
-    if ((control & kNulcResolve) == 0) {
+    if ((control & kLoaderResolve) == 0) {
         trace_.csp("transient 03 (nulc): chained header at block {:06X} has +0 = {:02X} (bit 08 without bit 10) - chain not "
                    "walked (c18d8320)",
                    block, control);
@@ -1935,18 +1935,18 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
     }
 
     int entry = block;
-    for (int step = 0; step < kNulcChainMaxEntries; step++) {
-        m_.writeByte(entry + kNulcChainStride + 1, 0);
-        entry += kNulcChainStride;
+    for (int step = 0; step < kLoaderChainMaxEntries; step++) {
+        m_.writeByte(entry + kLoaderChainStride + 1, 0);
+        entry += kLoaderChainStride;
         uint8_t c = m_.readByte(entry + 0);
 
-        if ((c & kNulcChained) == 0) {
+        if ((c & kLoaderChained) == 0) {
             trace_.csp("transient 03 (nulc): chained walk resolves entry {:06X} (+0 = {:02X})", entry, c);
             resolveArea(entry, c);
             return true;
         }
 
-        if ((c & kNulcResolve) == 0) {
+        if ((c & kLoaderResolve) == 0) {
             trace_.csp("transient 03 (nulc): chained walk ends at entry {:06X} (+0 = {:02X}, bit 08 without bit 10) - no entry "
                        "resolved (c18d8348)",
                        entry, c);
@@ -1960,7 +1960,7 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
     // walk is bounded and refused rather than spun.
     trace_.csp("transient 03 (nulc): chained walk from block {:06X} passed {} entries with no terminator - refusing (guard has "
                "no SLIC counterpart)",
-               block, kNulcChainMaxEntries);
+               block, kLoaderChainMaxEntries);
     return true;
 }
 
@@ -2000,7 +2000,7 @@ bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
     trace_.csp("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X} into buffer {:06X} (the task "
                "table: no other task)",
                control, words, address, pointer);
-    if ((control & kNulcResolve) != 0)
+    if ((control & kLoaderResolve) != 0)
         trace_.csp("transient 03 ($NULC): +0 bit 10 chains a further block; not followed (not modelled)");
     return true;
 }
@@ -2011,7 +2011,7 @@ bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
 // answered not-found and the divergence is said.
 void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
 {
-    if ((control & kNulcResolve) == 0) {
+    if ((control & kLoaderResolve) == 0) {
         trace_.csp("transient 03 (nulc): entry {:06X} has +0 = {:02X}, neither bit 08 nor bit 10 - nothing to resolve", entry,
                    control);
         return;
@@ -2020,7 +2020,7 @@ void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
     int key = m_.readHalf(entry + 2);
 
     if (key >= kKeyboardTableFirst && key <= kKeyboardTableLast) {
-        m_.writeAddr24(entry + 2, kNulcNotFound);
+        m_.writeAddr24(entry + 2, kLoaderNotFound);
         trace_.csp("transient 03 (nulc): area {:04X} is a keyboard translate table (FBxx, this machine's is {:04X} from guest "
                    "097F = {:02X}) -> sector 592, but the table INDEX comes from a computed jump through TOC[0x358], a runtime "
                    "pointer. Answering not-found; DIVERGES from the machine, which would answer.",
@@ -2052,7 +2052,7 @@ void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
 
     int sector, plus8;
     if (!loadControlArea(key, sector, plus8)) {
-        m_.writeAddr24(entry + 2, kNulcNotFound);
+        m_.writeAddr24(entry + 2, kLoaderNotFound);
         trace_.csp("transient 03 (nulc): area {:04X} is not one of the six the table names (and the keyboard-table key at "
                    "guest 097F is not modelled) -> +2..4 = FF0000, not found",
                    key);

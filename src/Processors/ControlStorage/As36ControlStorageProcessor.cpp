@@ -692,7 +692,7 @@ void As36ControlStorageProcessor::postInitialTask()
     // request block gets one, so the block is not a special case: it owns a
     // translation file and carries the handle at rb+56..58.  The pool itself
     // is emptied first because a power-on constructs a fresh one.
-    ptt_.reset();
+    atrFiles_.reset();
     createTranslationFile(kRequestBlock, "csipl");
 
     // The closing post is a QUEUE INSERT: the task block goes on system
@@ -1323,7 +1323,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
 
     int length = RequestBlock::readXr1Count(m_, req.requestBlock);
 
-    constexpr int kNuasgnmsErrorCode = 52;
+    constexpr int kAssignStorageLengthError = 52;
     constexpr int kMaxWaitLength = 0x0800;
     constexpr int kMaxLength = 0xFFF0;
     int lengthCeiling = (req.q & kWaitForSpace) != 0 ? kMaxWaitLength : kMaxLength;
@@ -1331,7 +1331,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
         trace_.csp("SVC 06: length {} is invalid for a {} request (allowed 1..{:04X}) - nuasgnms calls nuersvc (c18e29fc "
                    "/ c18e2a4c / c18e2a70), the task-terminating error path",
                    length, (req.q & kWaitForSpace) != 0 ? "wait" : "no-wait", lengthCeiling);
-        return supervisorCallError(req, kNuasgnmsErrorCode, "SVC 06");
+        return supervisorCallError(req, kAssignStorageLengthError, "SVC 06");
     }
 
     if ((req.q & kChainToTaskBlock) != 0) {
@@ -1548,7 +1548,7 @@ void As36ControlStorageProcessor::diskWrite(long long sector, const uint8_t* src
 // state the machine has.
 void As36ControlStorageProcessor::createTranslationFile(int rb, const std::string& call)
 {
-    NuPtt* p = ptt_.allocate(rb);
+    AtrFile* p = atrFiles_.allocate(rb);
     m_.writeAddr24(rb + RequestBlock::kOffTranslationHandle, p->handle());
     trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; nuprbbld c18a62d8, csipl c1831968)", call, rb,
                p->handle());
@@ -1557,7 +1557,7 @@ void As36ControlStorageProcessor::createTranslationFile(int rb, const std::strin
 void As36ControlStorageProcessor::releaseTranslationFile(int rb, const std::string& call)
 {
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
-    if (ptt_.free(handle, rb))
+    if (atrFiles_.free(handle, rb))
         trace_.csp("{}: ATR file {:04X} released by request block {:04X} (nuprbf2 c18a5c2c)", call, handle, rb);
     else
         trace_.csp("{}: request block {:04X} has no ATR file of its own to release - rb+56..58 = {:04X} names one owned "
@@ -1575,10 +1575,10 @@ void As36ControlStorageProcessor::selectTranslationFile(int rb, const std::strin
 {
     int b = machine::MachineState::kAtrTaskGroup0;
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
-    NuPtt* p = ptt_.owned(handle, rb);
+    AtrFile* p = atrFiles_.owned(handle, rb);
     if (p == nullptr) {
         for (int i = 0; i < kAtrCount; i++) m_.atr[b + i] = machine::MachineState::kAtrProtect;
-        trace_.csp("{}: request block {:04X} does not own ATR file {:04X} - NuPtt[0x128] names another block, so SLIC "
+        trace_.csp("{}: request block {:04X} does not own ATR file {:04X} - AtrFile[0x128] names another block, so SLIC "
                    "would make the live file NULL (NuEmul[0x1170] = 0). No decoded behaviour follows that; all 32 "
                    "registers are left protected so a translated access stops rather than using someone else's mapping",
                    call, rb, handle);

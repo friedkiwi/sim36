@@ -29,7 +29,7 @@ constexpr long long kSvatJobEntryExtent = 99816;
 
 const char* continuationName(As36ControlStorageProcessor::NativeTransferContinuation c)
 {
-    return c == As36ControlStorageProcessor::NativeTransferContinuation::NuabSlot1D ? "NuabSlot1D" : "NuptermSlot4";
+    return c == As36ControlStorageProcessor::NativeTransferContinuation::AbnormalEnd ? "AbnormalEnd" : "TaskTermination";
 }
 
 }  // namespace
@@ -1181,7 +1181,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         redispatch_ = true;
         enableDispatching("SVC 11 native continuation return", "guest termination returned to native nup1000 caller");
         std::string nativeReturn =
-            innermost == NativeTransferContinuation::NuabSlot1D
+            innermost == NativeTransferContinuation::AbnormalEnd
                 ? "SLIC nuab resumes at c18cdc90, requeues its 32-byte native context at c18cdc98-c18cdcd8, and clears "
                   "NuEmul's direct current fields at c18cdce0-c18cdd00 (the context payload is not represented by this host "
                   "continuation)"
@@ -1259,7 +1259,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
                    table, entry, tb, terminatingRb);
         continued = transferControl(continuation, "SVC 11 nupterm slot 4", entry, 0);
         if (continued) {
-            pushNativeTransferContinuation(tb, NativeTransferContinuation::NuptermSlot4);
+            pushNativeTransferContinuation(tb, NativeTransferContinuation::TaskTermination);
             // The native continuation keeps using the terminating frame's
             // addressability after the transfer itself.  #CTEI can call
             // #DPCL, whose MAP action 7 names that retained request block;
@@ -1359,7 +1359,7 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
                     }
 
                     if (entered) {
-                        pushNativeTransferContinuation(task, NativeTransferContinuation::NuptermSlot4);
+                        pushNativeTransferContinuation(task, NativeTransferContinuation::TaskTermination);
                         immediate++;
                         trace_.csp("{}: nupterm dependency ACE {:04X} selects task {:04X} for dying task {:04X}; immediate "
                                    "CTEI (c18a4b8c..c18a4bcc)",
@@ -1392,9 +1392,9 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
 int As36ControlStorageProcessor::scanTerminationDependentsExperiment(int& immediate)
 {
     immediate = 0;
-    if (!enterSupervisorContext("EXPERIMENT nuptermscan")) return 0;
-    int selected = scanTerminationDependents(currentTaskBlock_, immediate, "EXPERIMENT nuptermscan");
-    leaveSupervisorContext("EXPERIMENT nuptermscan");
+    if (!enterSupervisorContext("EXPERIMENT termscan")) return 0;
+    int selected = scanTerminationDependents(currentTaskBlock_, immediate, "EXPERIMENT termscan");
+    leaveSupervisorContext("EXPERIMENT termscan");
     return selected;
 }
 
@@ -2057,7 +2057,7 @@ bool As36ControlStorageProcessor::enterAbnormalTermination(int tb, const char* w
         // continuation is the corresponding native context.
         uint8_t liveStatus = m_.readByte(tb + TaskBlock::kOffStatus);
         m_.writeByte(tb + TaskBlock::kOffStatus, static_cast<uint8_t>(liveStatus | TaskBlock::kStatusNuabContextAssigned));
-        pushNativeTransferContinuation(tb, NativeTransferContinuation::NuabSlot1D);
+        pushNativeTransferContinuation(tb, NativeTransferContinuation::AbnormalEnd);
         trace_.csp("{}: nuab slot 1D is active for task {:04X}; tb+32 {:02X}->{:02X} (nuasgncs success and OR 01 at "
                    "c18cc884-c18cc8b4); its nested nupterm will return to the native continuation instead of re-entering "
                    "slot 4",

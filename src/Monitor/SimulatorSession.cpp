@@ -303,7 +303,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "snapshot") { snapshot(a); return; }
     if (verb == "show" && (a.size() < 2 || !CommandRegistry::isShowTarget(a[1])))
         throw MonitorError(a.size() < 2
-            ? std::string("show what? config|devices|machine|status|terminal|cpu|storage|csp|atr|ptt|workstation")
+            ? std::string("show what? config|devices|machine|status|terminal|cpu|storage|csp|atr|atrfiles|workstation")
             : "unknown show target '" + a[1] + "'");
     if (verb == "show" && a.size() > 1 && eq(a[1], "devices")) {
         if (a.size() != 2) throw MonitorError("show devices");

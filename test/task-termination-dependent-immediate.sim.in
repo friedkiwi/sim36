@@ -13,7 +13,7 @@ poke 090034 01
 poke 090041 00 0E 00
 poke 090100 C1 C3
 poke 090113 00 0F 00
-nuptermscan
+termscan
 dump 090000 40
 show csp
 quit

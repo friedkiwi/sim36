@@ -131,7 +131,7 @@ private:
     void actions();
     void timers(const std::vector<std::string>& a);
     void commLines(const std::vector<std::string>& a);
-    void showPtt();
+    void showAtrFiles();
     std::vector<PendingMemberBreak> pendingMemberBreaks_;
     void disassemble(const std::vector<std::string>& a);
     void step(const std::vector<std::string>& a);

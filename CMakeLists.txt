@@ -201,7 +201,7 @@ add_library(sim36core STATIC
     src/Processors/ControlStorage/GuestHeap.cpp
     src/Processors/ControlStorage/GuestLowStorage.cpp
     src/Processors/ControlStorage/MapParameterList.cpp
-    src/Processors/ControlStorage/NuPtt.cpp
+    src/Processors/ControlStorage/AtrFile.cpp
     src/Processors/ControlStorage/ProgramBlock.cpp
     src/Processors/ControlStorage/TaskBlock.cpp
     src/Processors/ControlStorage/TransientArea.cpp
@@ -479,7 +479,7 @@ set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
 # registered when no interpreter was found.
 set(SIM36_VOLUME_GATES config_volume volume_inspection udt_walk disk_write_wrap command_files ipl_command
     workstation_actions wsc_config workstation_seam live_monitor snapshot panic_command tape tape_svc
-    tape_operator ipl_source nupterm_probes comm_line comm_enable)
+    tape_operator ipl_source task_termination_probes comm_line comm_enable)
 set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient timer_expiry csp_query_transient
     program_block_svcs work_area_svcs task_creation task_dispatcher action_controller resource_svcs
     relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex
@@ -583,7 +583,7 @@ endfunction()
 # volumes and on SSP 5.1 for both the 5360 and the 5364 (today's r5.1).
 sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES
     action_controller call_transfer_registers command_files config_volume disk_write_wrap
-    ipl_command no_return_transfer nupterm_probes panic_command print_buffer printer_seam
+    ipl_command no_return_transfer task_termination_probes panic_command print_buffer printer_seam
     program_block_svcs relocating_loader resource_svcs system_queue_ownership system_queue_space
     tape tape_operator tape_svc task_creation task_dispatcher timer_expiry timer_op20 timer_op38
     timer_transient work_area_svcs workstation_actions workstation_seam)

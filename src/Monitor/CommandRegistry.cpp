@@ -136,8 +136,8 @@ const std::vector<Command>& table()
         {"msscmsg", L::Machine, "research", "msscmsg ...", "post an #MSSC message", {}},
         {"signonexp", L::Machine, "research", "signonexp ...", "run sign-on experiments", {}},
         {"xferid", L::Machine, "research", "xferid <id>", "issue SVC 04 from the current task", {}},
-        {"xferterm", L::Machine, "research", "xferterm", "enter nupterm termination continuation", {}},
-        {"nuptermscan", L::Machine, "research", "nuptermscan", "run nupterm dependency scan", {}},
+        {"xferterm", L::Machine, "research", "xferterm", "enter the task-termination continuation", {}},
+        {"termscan", L::Machine, "research", "termscan", "run the task-termination dependency scan", {}},
         {"selftest", L::Machine, "test", "selftest", "run monitor worked examples", {}},
         {"tapetest", L::Machine, "test", "tapetest [dir]", "test the folder-tape backend", {}},
         {"tapesvc", L::Machine, "test", "tapesvc [dir]", "test tape SVCs", {}},
@@ -171,7 +171,7 @@ std::vector<std::string> CommandRegistry::canonicalize(std::vector<std::string> 
 
 bool CommandRegistry::isMachineShowTarget(const std::string& target)
 {
-    for (const char* t : {"cpu", "storage", "csp", "atr", "ptt", "workstation"})
+    for (const char* t : {"cpu", "storage", "csp", "atr", "atrfiles", "workstation"})
         if (equalsIgnoreCase(target, t)) return true;
     return false;
 }
@@ -202,7 +202,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     };
 
     if (verb == "show" && pos == 1) {
-        words({"config", "devices", "machine", "status", "terminal", "cpu", "storage", "csp", "atr", "ptt", "workstation"});
+        words({"config", "devices", "machine", "status", "terminal", "cpu", "storage", "csp", "atr", "atrfiles", "workstation"});
     } else if (verb == "get" && pos == 1) {
         words({"terminal"});
     } else if (verb == "set") {

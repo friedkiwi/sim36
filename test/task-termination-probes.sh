@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
 
-out=$(run nupterm-queue-cleanup)
+out=$(run task-termination-queue-cleanup)
 checkin "nutetqdq removes the task's Q54 entry" \
       "nupterm nutetqdq dequeued task 0F00 element 090000 from queue 54" "$out"
 checkin "nuteiopg removes the Q32 entry" \
@@ -20,7 +20,7 @@ checkin "the cleanup summary accounts for all four" \
 checkin "all four queue heads are empty" \
       "000b70  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" "$out"
 
-clear=$(run nupterm-retain-status-clear)
+clear=$(run task-termination-retain-status-clear)
 checkin "root SVC 11 with TB_STAT 00 takes the retain arm" \
       "nupterm no-return-ACE task 0F00 has tb+32=00, so status-derived r31=0" "$clear"
 checkin "bit 0x80 clear: the status store and the post are skipped" \
@@ -28,7 +28,7 @@ checkin "bit 0x80 clear: the status store and the post are skipped" \
 checkin "TB_STAT stays 00 (no request-block byte is planted)" \
       "000f20  00 00 00 00" "$clear"
 
-set_=$(run nupterm-retain-status-set)
+set_=$(run task-termination-retain-status-set)
 checkin "root SVC 11 with TB_STAT A0 still takes the retain arm (bit 0x40 clear)" \
       "nupterm no-return-ACE task 0F00 has tb+32=A0, so status-derived r31=0" "$set_"
 checkin "bit 0x80 set: tb+32 = A0 & 7F = 20 and the task is posted 08" \
@@ -38,7 +38,7 @@ checkin "the post reached the task" \
 checkin "TB_STAT is 20 afterwards" \
       "000f20  20 00 00 00" "$set_"
 
-scan=$(run nupterm-dependent-scan)
+scan=$(run task-termination-dependent-scan)
 checkin "ACE target selects dependent" \
       "dependency ACE 90100 selects task 90000 for dying task 0F00" "$scan"
 checkin "scan takes the deferred arm" \

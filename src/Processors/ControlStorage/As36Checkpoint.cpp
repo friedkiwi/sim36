@@ -64,7 +64,7 @@ bool As36ControlStorageProcessor::captureCheckpoint(CheckpointState& out, std::s
         s.workSpaces.insert(s.workSpaces.end(), free.begin(), free.end());
     }
     s.heap = heap_.captureCheckpoint();
-    s.ptt = ptt_.captureCheckpoint();
+    s.atrFiles = atrFiles_.captureCheckpoint();
     s.moduleStorageNext = moduleStorageNext_;
     s.currentTransientProgramBlock = currentTransientProgramBlock_;
     for (const auto& p : displacedTransientImages_) {
@@ -117,8 +117,8 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
         std::vector<NativeTransferContinuation> stack;
         for (int j = count - 1; j >= 0; j--) {
             int raw = native[i + static_cast<std::size_t>(j)];
-            if (raw < static_cast<int>(NativeTransferContinuation::NuptermSlot4) ||
-                raw > static_cast<int>(NativeTransferContinuation::NuabSlot1D)) {
+            if (raw < static_cast<int>(NativeTransferContinuation::TaskTermination) ||
+                raw > static_cast<int>(NativeTransferContinuation::AbnormalEnd)) {
                 failure = "invalid native-transfer continuation kind";
                 return false;
             }
@@ -212,7 +212,7 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
         failure = "invalid system-queue heap checkpoint";
         return false;
     }
-    if (!ptt_.restoreCheckpoint(s.ptt)) {
+    if (!atrFiles_.restoreCheckpoint(s.atrFiles)) {
         failure = "invalid translation-file pool checkpoint";
         return false;
     }
@@ -298,7 +298,7 @@ bool As36ControlStorageProcessor::restoreCheckpointMemory(const std::vector<uint
     moduleStorageFree_.clear();
     moduleStorageSize_.clear();
     workSpaces_.clear();
-    ptt_.reset();
+    atrFiles_.reset();
     std::memset(m_.raw(), 0, static_cast<std::size_t>(m_.backingBytes()));
     std::memcpy(m_.raw(), main.data(), std::min(main.size(), static_cast<std::size_t>(m_.backingBytes())));
     currentTaskBlock_ = currentTask;
