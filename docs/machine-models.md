@@ -185,6 +185,18 @@ would. With no model set, that is the model the table already records, so the
 volume keeps its identity. Setting a different model rewrites it, and later
 IPLs with no model set detect the new one.
 
+The table describes the Advanced/36's disk and diskette on every model, with
+one exception. A `5362` whose disk is exactly 30 MB (`create disk0 <file>
+30M`) gets the disk and diskette records a real 30 MB 5362 has. Its control
+storage microcode links the disk support those records name, so a microcode
+that runs on its own needs them. Their selectors also go into the attachment
+map, so SSP's generation copies that disk support onto the disk. The records differ between SSP releases. On a
+diskette IPL, the IPL diskette's volume label picks R2-R4 or R5/5.1. On a disk
+IPL, the release in the table SIM/36 wrote last time is kept. A blank disk IPLed
+from disk gets the R2-R4 records. Larger 5362 disks keep the Advanced/36
+records, because a real 5362 addresses its larger drives differently and those
+records aren't known yet.
+
 A table written by IBM, such as the one on an Advanced/36 volume, is never
 changed. Its identity applies whatever model you select. The hosted-M36 bit
 and the host processor bytes still follow the model.

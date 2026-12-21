@@ -30,6 +30,8 @@ Options for investigation (the gate uses none of them):
     --paused=CMD      IPL paused, send CMD (repeatable), then start
     --keep=DIR        keep each run's monitor transcript in DIR
     --model=MODEL     generate on another machine model
+    --disk-mb=N       generate on an N MB disk instead of 200 MB (30 gives a
+                      5362 its 30 MB drive's unit definition records)
     --force-bypass    send the answer even when SSP shows the prompt as a
                       non-display bypass field, which a real display cannot
                       type into (Release 1 to 4 on a blank disk)
@@ -54,6 +56,9 @@ import sim36env  # noqa: E402
 from tn5250drive import Session  # noqa: E402
 
 DISK_BYTES = 209715200
+for _a in sys.argv[1:]:
+    if _a.startswith("--disk-mb="):
+        DISK_BYTES = int(_a.split("=", 1)[1]) * 1024 * 1024
 VERBOSE = "--verbose" in sys.argv
 FORCE_BYPASS = "--force-bypass" in sys.argv
 

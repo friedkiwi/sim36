@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -149,6 +150,27 @@ public:
     static bool build(machine::MachineState& m, monitor::Tracer& trace, int volumeSectors,
                       const HostInfo& host, uint8_t systemCustomize1, int mainStorageKb, std::string& error);
 
+    // Which fixed-disk and diskette records the synthesized table carries.
+    //
+    // Advanced36: the Advanced/36's own records (a 6606 disk on selectors
+    // 41 4C, a 9331 diskette).  Every model and every disk size but the one
+    // below keeps them.
+    //
+    // A 5362 whose fixed disk is its 30 MB drive gets the records a real
+    // 30 MB 5362 has instead, because a 5362 running its own control storage
+    // microcode links the disk support the fixed-disk record's selectors
+    // name, and the Advanced/36 record leaves out the unit control blocks
+    // the 30 MB drive's disk support needs.  The records differ between SSP
+    // releases, and IBM's install media for R2, R3 and R4 agree with each
+    // other, as do R5 and 5.1:
+    //   ThirtyMegabyteR2toR4  the records of an R2-R4 machine;
+    //   ThirtyMegabyteR5      the records of an R5 or 5.1 machine.
+    // A real 5362 pairs its 30 MB drive's disk support (selector 42) with
+    // that drive on channel B0 only; its larger drives use selector 43 on
+    // A0, and their records are not known yet, so a larger 5362 volume keeps
+    // the Advanced/36 records.
+    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyteR2toR4, ThirtyMegabyteR5 };
+
     // Build the hardware description which Advanced/36 power-on places in
     // the disk UDT area before starting the SSP IPL.  The returned buffer has
     // the same 4 KB shape the IPL reads; its meaningful, persisted prefix is
@@ -157,8 +179,36 @@ public:
     // commLines lists the S/36 line numbers (1..8) of the communications
     // lines the machine has; each becomes one commLineRecord().  An empty
     // list gives exactly the table of a machine without lines.
+    //
+    // drive picks the fixed-disk and diskette records (see DiskRecords).
     static std::vector<uint8_t> synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
-                                                              const std::vector<int>& commLines = {});
+                                                              const std::vector<int>& commLines = {},
+                                                              DiskRecords drive = DiskRecords::Advanced36);
+
+    // The 5362's 30 MB drive: the volume size that selects it (`create disk0
+    // <file> 30M`; the volume is a flat array of sectors, so its size is all
+    // there is to go by) and the drive's cylinder count.
+    static constexpr long long kThirtyMegabyteSectors = 30LL * 1024 * 1024 / 256;
+    static constexpr int kThirtyMegabyteCylinders = 444;
+    // Its fixed-disk record type, and the drive's size code, which the disk
+    // record and the system entry both carry.
+    static constexpr uint8_t kThirtyMegabyteDiskId = 0xA2;
+    static constexpr uint8_t kThirtyMegabyteSizeCode = 0x82;
+    static bool isThirtyMegabyteDisk(long long volumeSectors) { return volumeSectors == kThirtyMegabyteSectors; }
+
+    // The SSP release family an IPL diskette's VOL1 owner identifier names
+    // (5727SS1R3VOL01, 6001SS1R4VOL01, 5727SS1R590V01, 5727SS15190V01,
+    // 5727SS65190V01), as the 30 MB records it asks for; nothing when the
+    // owner is not a base SSP volume.
+    static std::optional<DiskRecords> thirtyMegabyteRecordsForIplDisketteOwner(const std::string& owner);
+
+    // The 30 MB 5362's fixed-disk and diskette records, built from their
+    // fields (GuestLowStorage.cpp says what each one is).
+    static std::vector<uint8_t> thirtyMegabyteDiskRecord(DiskRecords drive);
+    // The microcode selectors that disk record names (its customize area);
+    // empty for the Advanced/36 records.
+    static std::vector<uint8_t> thirtyMegabyteDiskSelectors(DiskRecords drive);
+    static std::vector<uint8_t> thirtyMegabyteDisketteRecord(DiskRecords drive);
 
     // One communications line's UDT record, as the communications layer builds
     // it for a 2609 SDLC line on its EIA-232/V.24 port.  37 bytes.
@@ -192,6 +242,10 @@ public:
     // identity, which records the model the machine last ran as.  A table
     // written by IBM's power-on or customize procedure never matches.
     static bool isEmulatorUnitDefinitionTable(const uint8_t* udt, int length);
+
+    // Which of SIM/36's tables `udt` is, by the same comparison; nothing
+    // when SIM/36 did not write it.
+    static std::optional<DiskRecords> emulatorDiskRecords(const uint8_t* udt, int length);
 
     // Walk the unit definition table exactly as the IPL does.  `udt` is the
     // 4 KB the IPL disk read fetches (16 sectors from 1-based 27), which the

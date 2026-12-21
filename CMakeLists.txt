@@ -295,6 +295,7 @@ add_executable(sim36_tests
     tests/MachineStateTests.cpp
     tests/MicrocodeTests.cpp
     tests/ModelDetectionTests.cpp
+    tests/UnitDefinitionTableTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/PrinterTests.cpp
