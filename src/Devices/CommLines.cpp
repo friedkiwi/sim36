@@ -1317,9 +1317,11 @@ bool CommLines::expireTimers(Line& l)
             posted = true;
             continue;
         }
-        const char* why = p.op == kOpXid    ? "no XID response after the IOP's retries"
-                          : p.op == kOpSnrm ? "no UA after the IOP's retries"
-                                            : "no TEST response after the IOP's retries";
+        const char* why = "no TEST response after the IOP's retries";
+        if (p.op == kOpXid)
+            why = "no XID response after the IOP's retries";
+        else if (p.op == kOpSnrm)
+            why = "no UA after the IOP's retries";
         completeLater(l, p.iob, kTimeout, why);
         posted = true;
     }
