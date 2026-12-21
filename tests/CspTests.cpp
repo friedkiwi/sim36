@@ -1687,8 +1687,8 @@ TEST_CASE("transient 0A operation 00 writes the pre-dispatch date for a privileg
     CHECK(m.state.readByte(0x2009) == 0xF0 + now.month % 10);
     for (int i = 8; i < 14; i++) CHECK((m.state.readByte(0x2000 + i) & 0xF0) == 0xF0);
 
-    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is a machine
-    // check, error code 23, which the interval timer reaches only after the
+    // An unprivileged caller (PMR bit 7, saved at rb+19 bit 0) is error
+    // stop 23, which the interval timer reaches only after the
     // pre-dispatch date.
     for (int i = 0; i < 14; i++) m.state.writeByte(0x2000 + i, buffer[i]);
     m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
@@ -1861,10 +1861,10 @@ TEST_CASE("transient 0A operation 40 formats the time of day by the TRB represen
         CHECK(bytes(8, 6) == date);
     }
 
-    // Any other representation is the timer formatter's machine check 18: refused, with only
+    // Any other representation is the timer formatter's error stop 18: refused, with only
     // the pre-dispatch date written.
     CHECK_FALSE(run(0x03));
-    CHECK(m.csp.lastRefusal().find("representation 3 is machine check 18") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("representation 3 is error stop 18") != std::string::npos);
     CHECK(bytes(2, 6) == std::vector<uint8_t>(6, 0xE2));
     CHECK(bytes(8, 6) == date);
     CHECK(m.state.readByte(0x200E) == 0x5A);
@@ -1887,13 +1887,13 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     CHECK(timers[0].key == 0x02);
     CHECK(timers[0].remainingUnits == 5u * 15625u / 128u);
 
-    // Representation 3 is none of the remaining-time conversion's (machine check 24), so it is refused.
+    // Representation 3 is none of the remaining-time conversion's (error stop 24), so it is refused.
     m.state.msp.xr2 = 0x2100;
     m.state.writeByte(0x2100, 0x83);
     m.state.writeByte(0x2101, 0x03);
     m.state.writeByte(0x2107, 0x05);
     CHECK_FALSE(m.transient(0x0A, 0x20));
-    CHECK(m.csp.lastRefusal().find("shape 83 03: representation 3 is machine check 24") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("shape 83 03: representation 3 is error stop 24") != std::string::npos);
     CHECK(m.csp.nativeTimerState().size() == 1);
 
     // #CPSC's cancel: control 08, the same key, inline 38.
@@ -2828,10 +2828,10 @@ TEST_CASE("a guest timer is a 'TQ' entry on system queue 54 in due order, and a 
     CHECK(m.state.readAddr24(queue29) == 0);
     CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffCompleteQueue) == ace);
 
-    // A posting timer from an unprivileged request is machine check 25.
+    // A posting timer from an unprivileged request is error stop 25.
     m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
     CHECK_FALSE(m.timer(3, 0x82, 0x04, 0x10, 0x20));
-    CHECK(m.csp.lastRefusal().find("machine check 25") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("error stop 25") != std::string::npos);
 }
 
 TEST_CASE("transient 0A writes the pre-dispatch date at TRB+8..+13 for every operation")
@@ -2854,7 +2854,7 @@ TEST_CASE("transient 0A writes the pre-dispatch date at TRB+8..+13 for every ope
         CHECK(m.transient(0x0A, c.operation) == c.accepted);
         CHECK(m.bytes(at + 8, 6) == date);
     }
-    CHECK(m.csp.lastRefusal().find("operation 60 (inline 60) is machine check 24") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("operation 60 (inline 60) is error stop 24") != std::string::npos);
 }
 
 TEST_CASE("transient 0A operation 30 reports the remaining interval in each representation and leaves the timer armed")

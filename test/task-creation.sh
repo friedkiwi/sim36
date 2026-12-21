@@ -158,7 +158,7 @@ check "rb  the new TASK is relinked, not us" "SVC 10: transferred to 2000 - modu
 # The child is now built WAITING and readied later by the transfer completion (deferred), so the
 # caller keeps the processor and resumes at 1006 (the next check). This asserts the
 # deferral itself; "keeps the processor" is what 1006 proves.
-check "10  the child is deferred, caller runs " 'waiting on TB_STAT2 40 until async transfer completion posts it'
+check "10  the child is deferred, caller runs " 'waiting on TB_STAT2 40 until the deferred program load posts it'
 check "10  ...and resumes at 1006          " 'IAR 1006'
 
 # --- the second call: Q bit 7 buys an action control element ------------------
@@ -192,7 +192,7 @@ check "31  the IPL task carries 8C 20 4000 " '000f00  e3 c2 00 09 8c 20 00 fc 40
 # queue services on), and the dispatcher hands the processor to it. It enters its
 # own module at 2000. The specific child depends on ready-queue order, so assert the
 # readied dispatch and the entry, not a pinned task id.
-check "31  a readied child gets the processor" 'deferred async transfer completion: the task post readies task block'
+check "31  a readied child gets the processor" 'the deferred program load: the task post readies task block'
 check "31  ...which enters ITS OWN module  " 'IAR 2000'
 
 # A terminated child retained in the 0F1D directory but absent from queue 39

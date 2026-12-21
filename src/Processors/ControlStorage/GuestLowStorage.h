@@ -71,7 +71,8 @@ public:
     // Guest 0x0915..0x0917: the storage block of the work station work space,
     // the one the display manager assigns output areas from.  The controller
     // reads it through the emulator layer's host pointer to 0x0800, at
-    // +277..279, in the work-station controller and the display assign.
+    // +277..279, in the work-station controller and in the display and
+    // printer error router's release of a unit block's work-space area.
     static constexpr int kWorkStationWorkSpacePointer = 0x0915;
 
     // 192 bytes, out of the system queue space.

@@ -219,7 +219,7 @@ def main():
 
         def stopped(after):
             text = monitor_text(after)
-            return "SRC posted: CHECK" in text or "machine check" in text
+            return "SRC posted: CHECK" in text or "machine check" in text or "error stop" in text
 
         # 4. Restore the base SSP volumes.
         step("starting sim36 and IPLing SSP51-01")

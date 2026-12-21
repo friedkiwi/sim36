@@ -73,21 +73,21 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
     case 0x50:
         return formatTimerValue(inline2, block, now);
     default:
-        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is machine check 24, which "
+        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is error stop 24, which "
                       "is not modelled; only the date at +8..+13 was written",
                       block, operation, inline2);
     }
 }
 
 // Operation 00: nothing beyond the pre-dispatch date, for a
-// privileged caller; an unprivileged one is machine check 23, which is not
+// privileged caller; an unprivileged one is error stop 23, which is not
 // modelled.  MSIPL issues it with its 08 01 date/time buffer and #CPON with
 // its own TRB; neither reads the block back.
 bool As36ControlStorageProcessor::timerDateOnly(int block, int requestBlock, const machine::GuestClock::Civil& now)
 {
     if (!RequestBlock::isPrivileged(m_, requestBlock))
-        return refuse("transient 0A (timer): operation 00 TRB {:06X} from an unprivileged request block {:06X} is machine "
-                      "check 23, "
+        return refuse("transient 0A (timer): operation 00 TRB {:06X} from an unprivileged request block {:06X} is error "
+                      "stop 23, "
                       "which is not modelled; only the date at +8..+13 was written",
                       block, requestBlock);
     trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation 00 -> zoned date {:02}/{:02}/{:02} at +8..+13 (the "
@@ -104,7 +104,7 @@ bool As36ControlStorageProcessor::formatTimerValue(uint8_t inline2, int block, c
 {
     const uint8_t representation = static_cast<uint8_t>(m_.readByte(block) & 0x0F);
     if (!isTimerRepresentation(representation)) {
-        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} is machine check 18 in "
+        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} is error stop 18 in "
                       "the timer-value formatter, which is not modelled; only the date at +8..+13 was written",
                       block, inline2, representation);
     }
@@ -135,7 +135,7 @@ bool As36ControlStorageProcessor::formatTimerValue(uint8_t inline2, int block, c
 }
 
 // The representations the timer-value formatter formats; any other is
-// machine check 18.
+// error stop 18.
 bool As36ControlStorageProcessor::isTimerRepresentation(uint8_t representation)
 {
     return representation == 0x08 || representation == 0x01 || representation == 0x04 || representation == 0x02;
@@ -224,7 +224,7 @@ uint32_t As36ControlStorageProcessor::timerEntryRemaining(int entry) const
 //   4: whole seconds, a big-endian fullword at +4..+7.
 //   2: timer units, a big-endian fullword at +4..+7.
 // Seconds become units through the seconds-to-units conversion: x 15625 /
-// 128, truncated, with no clamp.  Any other representation is machine check 24; false then.
+// 128, truncated, with no clamp.  Any other representation is error stop 24; false then.
 bool As36ControlStorageProcessor::timerIntervalUnits(int block, uint32_t& units)
 {
     auto toUnits = [](unsigned long long seconds) { return static_cast<uint32_t>((seconds * 15625ULL) / 128ULL); };
@@ -422,8 +422,8 @@ bool As36ControlStorageProcessor::timerWait(int taskBlock, int block, uint8_t in
 }
 
 // Operation 20.  The TRB gives the control byte (80
-// post, 40 wait, 10 neither; 80 needs a privileged caller, machine check
-// 25), the key at +1 (zero is machine check 29) and the interval (the
+// post, 40 wait, 10 neither; 80 needs a privileged caller, error stop
+// 25), the key at +1 (zero is error stop 29) and the interval (the
 // interval read).  An entry of the
 // same task and key is reused: a posting one has its pending element
 // discarded first (the timer element purge), and it leaves queue 54 (the
@@ -445,7 +445,7 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
 
     if ((control & kControlPost) != 0 && !RequestBlock::isPrivileged(m_, requestBlock))
         return refuse("transient 0A (timer): operation 20 TRB {:06X} control {:02X} asks for a post from an unprivileged "
-                      "request block {:06X}, which is machine check 25 and is not modelled",
+                      "request block {:06X}, which is error stop 25 and is not modelled",
                       block, control, requestBlock);
 
     const int target = timerTargetTask(block, taskBlock, requestBlock);
@@ -456,7 +456,7 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
         return true;
     }
     if (key == 0)
-        return refuse("transient 0A (timer): operation 20 TRB {:06X} key 00 is machine check 29 in the timer find, which is "
+        return refuse("transient 0A (timer): operation 20 TRB {:06X} key 00 is error stop 29 in the timer find, which is "
                       "not "
                       "modelled",
                       block);
@@ -471,13 +471,13 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
 
     uint32_t interval = 0;
     if (!timerIntervalUnits(block, interval))
-        return refuse("transient 0A (timer): operation 20 TRB {:06X} shape {:02X} {:02X}: representation {:X} is machine "
-                      "check 24 in "
+        return refuse("transient 0A (timer): operation 20 TRB {:06X} shape {:02X} {:02X}: representation {:X} is error "
+                      "stop 24 in "
                       "the interval read, which is not modelled",
                       block, control, key, control & 0x0F);
     if ((control & (kControlPost | kControlWait | kControlNone)) == 0)
         return refuse("transient 0A (timer): operation 20 TRB {:06X} control {:02X} has none of 80, 40 or 10, which is "
-                      "machine check "
+                      "error stop "
                       "26 and is not modelled",
                       block, control);
 
@@ -562,7 +562,7 @@ bool As36ControlStorageProcessor::inquireNativeTimer(uint8_t inline2, int block,
         return true;
     }
     if (key == 0)
-        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} key 00 is machine check 29 in the timer find, which is "
+        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} key 00 is error stop 29 in the timer find, which is "
                       "not modelled",
                       inline2, block);
 
@@ -575,7 +575,7 @@ bool As36ControlStorageProcessor::inquireNativeTimer(uint8_t inline2, int block,
         return timerWait(taskBlock, block, inline2);
     }
     if (!isTimerRepresentation(representation))
-        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} representation {:X} is machine check 18 in the "
+        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} representation {:X} is error stop 18 in the "
                       "timer-value formatter, which is not modelled",
                       inline2, block, representation);
 

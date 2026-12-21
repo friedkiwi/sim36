@@ -268,7 +268,7 @@ TEST_CASE("SVC 0F word 41 is the directory's sector, constant and read-only")
         c.state.msp.xr2 = 0x1234;
         REQUIRE(c.svc(0x0F, 0x00, 0x29));   // area 0, displacement 29: word 41
         CHECK(c.state.msp.xr2 == sector);
-        CHECK_FALSE(c.svc(0x0F, 0x01, 0x29));   // a write is machine check 79
+        CHECK_FALSE(c.svc(0x0F, 0x01, 0x29));   // a write is error stop 79
     }
 }
 

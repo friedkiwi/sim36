@@ -769,8 +769,10 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                 l->xidSent = true;
             }
         } else if (op == kOpSnrm) {
-            // SNRM: it is held and the IOP is asked to contact the
-            // station.  No UA makes the station inoperative: 21.
+            // SNRM: it is held and the IOP is asked to put the station
+            // into data state (the IOP sends the SNRM and waits for the
+            // UA); the SNRM completes when the IOP reports data state
+            // entered.  No UA makes the station inoperative: 21.
             //
             // Over a link the SDLC station at the other end of the cable is
             // the link's adapter, not the partner: it answers the SNRM with
@@ -990,9 +992,9 @@ bool CommLines::deliverInbound(Line& l)
         }
         const bool ok = host_.postToTask && host_.postToTask(l.owner, at);
         if (!ok) {
-            // The post finds no task with the id: machine check 105.
+            // The post finds no task with the id: error stop 105.
             block->held = false;
-            trace_.comm("line {}: no task {:04X} to post read block {:06X} to (machine check 105); the item is "
+            trace_.comm("line {}: no task {:04X} to post read block {:06X} to (error stop 105); the item is "
                         "dropped",
                         l.number, l.owner, at);
         }
@@ -1055,8 +1057,10 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
     if (l.station != Station::Contacted) return;
     // A contacted station whose partner is gone is an inop station:
     // on a secondary the line code reports it as a permanent error read
-    // (81, +18 = FF), and the pending writes get 81; on a primary it posts
-    // a timeout read (21).
+    // (81, +18 = FF), and the pending writes get 81; on a primary the
+    // pending writes end with 21 (timeout), and only with no write pending
+    // is a timeout read (21) posted.  (The primary arm below always posts
+    // the read and leaves pending writes alone; not yet aligned.)
     // The station machines' next states: a primary's station inop in
     // data state waits for the guest's disconnect, a line inop frees it;
     // a secondary's station is inactive either way, until the next

@@ -87,7 +87,7 @@ void As36ControlStorageProcessor::saveRegisters(int rb)
     m_.writeHalf(rb + RequestBlock::kOffArr, m_.msp.arr);
     for (int n = 4; n <= 7; n++) RequestBlock::writeWr(m_, rb, n, m_.msp.wr[n]);
     // rb+19 bit 0 is the task's privilege byte, the one the SVC handler tests
-    // against its per-R-byte table and the privilege reset (SVC 0A) clears.  It is the saved
+    // against its per-R-byte table and Set Task Privileged (SVC 0A) clears; zero means privileged.  It is the saved
     // image of PMR bit 7: an SSP program drops privilege with LPMR, asks
     // for it back with SVC 0A and then issues a privileged LPMR, so the bit
     // has to travel through the request block in both directions.
