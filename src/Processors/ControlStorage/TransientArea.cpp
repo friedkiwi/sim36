@@ -79,26 +79,51 @@ void TransientArea::reset()
     failure_.clear();
 }
 
+// What each transient does on the Advanced/36 (V4R4), in our own words.  The
+// IDs that are not listed all share one body with the out-of-range IDs and
+// the four error-stub IDs: it stops with error 55, so they are simply not
+// supported on this model.  It is not an I/O-error routine.
 std::string TransientArea::name(uint8_t id)
 {
     switch (id) {
     case 0x03: return "control-storage loader";
     case 0x04: return "diskette error recovery";
-    case 0x08: return "work-station error transient";
+    case 0x05: return "IPL control (pseudo IPL)";
+    // Sorts a work station's error status into its error classes and logs
+    // it, as the System/36's work-station error transient with the same ID did.
+    case 0x08: return "work-station error handling";
+    case 0x09: return "task-termination storage cleanup";
     case 0x0A: return "interval timer";
+    // The trace members ($FEBTR, $FETRC, #MSTRC, #FETDP, #FESLG) issue it.
     case 0x0E: return "set trace";
     case 0x0F: case 0x10: case 0x18: case 0x1F: case 0x23: case 0x29: case 0x2B: case 0x35:
         return "release only";
     case 0x15: return "printer/display error router";
     case 0x19: return "address-compare dump";
-    case 0x1B: return "A/36 handler 1B";
+    // Start, stop, size and retrieve for the system measurement facility.
+    case 0x1A: return "system measurement (SMF)";
+    // Finds the work station whose control block XR1 addresses and marks it
+    // so that its next display operation ends with an error; request block
+    // +32 = 1 if there is no such work station.
+    case 0x1B: return "fail next work-station I/O";
+    // Honoured only when the caller is #CCPW; any other caller is error 96.
+    case 0x22: return "power off";
     case 0x26: return "tape message handler";
     case 0x37: return "time of day";
     case 0x38: return "apply PTF";
     case 0x39: case 0x3A: return "change system value";
-    case 0x3B: return "common-area utility";
+    // Inline parameter 2: 01 takes a zeroed 56-byte element from the system
+    // queue space, queues it on system queue 7 and returns its address in
+    // XR2; 02 dequeues the element at XR2 and frees it; anything else is
+    // error 55.
+    case 0x3B: return "get or free a queue-7 element";
+    // Answers in XR2 with a storage amount worked out from the host
+    // storage pool the Advanced/36 runs in; nothing else is touched.
     case 0x3C: return "available main storage";
-    case 0x3D: return "SVC wait table";
+    // Puts the caller into wait (code 08) and hands an X.25 station
+    // activation to the host's X.25 support.  The X.25 members #XTEH,
+    // #XTML and #XTOC issue it.
+    case 0x3D: return "X.25 station activation";
     // The host-transfer parameter-list service, selected on SVC inline
     // parameter 2: 01 retrieves, 02 ends, anything else is error 79.  It is
     // not a sign-on prompt and has no disk member.  SSP guards the call with
@@ -107,7 +132,7 @@ std::string TransientArea::name(uint8_t id)
     case 0x3E: return "TFRM36 plist: retrieve or end";
     case 0x3F: return "device inquiry";
     case 0x40: return "run OS/400";
-    default: return "I/O error stop";
+    default: return "not supported (error 55)";
     }
 }
 
