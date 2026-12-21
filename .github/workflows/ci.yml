@@ -165,6 +165,50 @@ jobs:
           name: sim36-linux-x64
           path: sim36-linux-x64.tar.gz
 
+  # GCC 13 is the compiler a current distribution ships (Ubuntu 24.04's
+  # default), and newer GCCs warn about things g++ 10 does not: build with
+  # it, warnings as errors, and run the tests that need no media or volume.
+  linux-gcc13:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install g++ 13 and ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-13 ninja-build
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-linux-gcc13-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-linux-gcc13-x64-linux-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake --preset linux
+        env:
+          CXX: g++-13
+          CC: gcc-13
+      - name: Save the vcpkg binary cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build
+        run: cmake --build --preset linux
+      - name: Test
+        # No media are fetched and no volume is attached: the gates that need
+        # them skip (exit 77); the autoinstall fixtures and e2e tiers are left out.
+        run: ctest --preset linux --timeout 120 -E '^autoinstall_offline$' -LE 'autoinstall|e2e'
+
   linux-sanitizers:
     # AddressSanitizer and UndefinedBehaviorSanitizer over the unit tests and
     # the self-contained gates (no licensed media on this job).

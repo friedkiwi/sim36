@@ -262,7 +262,10 @@ Instruction MainStorageProcessor::decode(int address)
     if (w1 > 0) { insn.operand1 = readWidth(p, w1); p += w1; }
     if (w2 > 0) { insn.operand2 = readWidth(p, w2); p += w2; }
 
-    for (int i = 0; i < len; ++i) insn.raw[static_cast<std::size_t>(i)] = m_.readByte(address + i);
+    // No instruction is longer than raw (SVCs top out at 3 + 3 bytes), but
+    // GCC 13 cannot prove that and rejects the copy as an overflow.
+    const int rawCount = std::min(len, InstructionSet::kMaxLength);
+    for (int i = 0; i < rawCount; ++i) insn.raw[static_cast<std::size_t>(i)] = m_.readByte(address + i);
 
     insn.address = address;
     insn.opcode = opcode;
