@@ -400,7 +400,7 @@ VirtualWorkstation* MonitorCli::stationById(const std::string& id, bool displayO
 void MonitorCli::workstationOutput(const std::vector<std::string>& a)
 {
     if (a.size() != 3 && a.size() != 4) {
-        fmt::print("usage: wsoutput <station-id> passthrough|wtd|slic-display\n");
+        fmt::print("usage: wsoutput <station-id> passthrough|wtd|write-only-message\n");
         fmt::print("       wsoutput <station-id> invite-read 20|21\n");
         return;
     }
@@ -423,13 +423,13 @@ void MonitorCli::workstationOutput(const std::vector<std::string>& a)
     }
     if (mode == "passthrough") station->setOutputMode(devices::WorkstationOutputMode::PassThrough);
     else if (mode == "wtd") station->setOutputMode(devices::WorkstationOutputMode::WtdText);
-    else if (mode == "slic-display") station->setOutputMode(devices::WorkstationOutputMode::SlicDisplay);
+    else if (mode == "write-only-message") station->setOutputMode(devices::WorkstationOutputMode::SlicDisplay);
     else {
-        fmt::print("unknown output mode '{}' - use passthrough, wtd, or slic-display\n", a[2]);
+        fmt::print("unknown output mode '{}' - use passthrough, wtd, or write-only-message\n", a[2]);
         return;
     }
     const char* selected = station->outputMode() == devices::WorkstationOutputMode::PassThrough ? "passthrough"
-                           : station->outputMode() == devices::WorkstationOutputMode::WtdText ? "wtd" : "slic-display";
+                           : station->outputMode() == devices::WorkstationOutputMode::WtdText ? "wtd" : "write-only-message";
     fmt::print("station {}: output mode {}\n", station->id(), selected);
 }
 
@@ -831,7 +831,7 @@ void MonitorCli::tfrM36(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     if (a.size() == 2 && equalsIgnoreCase(a[1], "state")) {
         fmt::print("TFRM36 transfer: {}; queued workstation-controller work: {}\n", csp.m36WorkStationTransferState(),
-                   pendingWsEntryUnits_.size());
+                   pendingScanUnits_.size());
         return;
     }
     const std::string stationId = a.size() > 1 ? a[1] : "0.0";
@@ -874,18 +874,18 @@ void MonitorCli::tfrM36(const std::vector<std::string>& a)
     if (phase == "present") {
         if (!csp.isM36WorkStationTransferReady(tub, autoSignOn)) {
             fmt::print("TFRM36 station {}: present refused; transfer is {}. Run `tfrm36 {} {} prepare`, and drain pending "
-                       "wsentry work first\n", station->id(), csp.m36WorkStationTransferState(), station->id(),
+                       "`wsqueue` work first\n", station->id(), csp.m36WorkStationTransferState(), station->id(),
                        autoSignOn ? "yes" : "no");
             return;
         }
-    } else if (!csp.beginM36WorkStationTransfer(tub, autoSignOn, !pendingWsEntryUnits_.empty(), "tfrm36 " + station->id(),
+    } else if (!csp.beginM36WorkStationTransfer(tub, autoSignOn, !pendingScanUnits_.empty(), "tfrm36 " + station->id(),
                                                 bindPending)) {
         fmt::print("station {}: transfer setup failed\n", station->id());
         return;
     }
     if (bindPending) {
-        fmt::print("TFRM36 station {}: bind pended behind {} queued workstation-controller action(s); use `wsentry drain "
-                   "scan`, then `tfrm36 {} {} present`\n", station->id(), pendingWsEntryUnits_.size(), station->id(),
+        fmt::print("TFRM36 station {}: bind pended behind {} queued workstation-controller action(s); use `wsqueue drain "
+                   "scan`, then `tfrm36 {} {} present`\n", station->id(), pendingScanUnits_.size(), station->id(),
                    autoSignOn ? "yes" : "no");
         return;
     }
@@ -931,17 +931,17 @@ void MonitorCli::tfrM36(const std::vector<std::string>& a)
 void MonitorCli::wsAid(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    if (a.size() > 1 && equalsIgnoreCase(a[1], "cnfws")) {
+    if (a.size() > 1 && equalsIgnoreCase(a[1], "configure")) {
         std::string setting = a.size() > 2 ? toLower(a[2]) : "";
         if (setting == "on") setting = "exact";
         if (a.size() != 3 || (setting != "exact" && setting != "configured" && setting != "deferred" && setting != "off")) {
-            fmt::print("wsaid cnfws <exact|configured|deferred|off>\n");
+            fmt::print("wsaid configure <exact|configured|deferred|off>\n");
             return;
         }
         csp.cnfwsPowerOnAidExperiment = setting != "off";
         csp.deferCnfwsPowerOnAid = setting == "deferred";
         csp.cnfwsPowerOnAidConfiguredTargetExperiment = setting == "configured";
-        fmt::print("WSAID cnfws success-tail experiment {}\n", upper(setting));
+        fmt::print("WSAID configure success-tail experiment {}\n", upper(setting));
         return;
     }
     const std::string stationId = a.size() > 1 ? a[1] : "0.0";
@@ -1130,29 +1130,29 @@ void MonitorCli::wsAttach(const std::vector<std::string>& a)
 }
 
 // Inject an inbound console message to the command router's dispatch loop.
-void MonitorCli::msscMsg(const std::vector<std::string>& a)
+void MonitorCli::consoleMessage(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     if (a.size() < 3) {
-        fmt::print("usage: msscmsg <taskblock-hex> <type-hex> [p1-hex] [p2-hex]  (#MSSC types: 14/15/18/19/1A/101; get the task from `whereis`)\n");
+        fmt::print("usage: consolemsg <taskblock-hex> <type-hex> [p1-hex] [p2-hex]  (#MSSC types: 14/15/18/19/1A/101; get the task from `whereis`)\n");
         return;
     }
     const int tb = hexArgument(a[1], "task block address");
     const int type = hexArgument(a[2], "message type");
     const int p1 = a.size() > 3 ? hexArgument(a[3], "parameter 1") : 0;
     const int p2 = a.size() > 4 ? hexArgument(a[4], "parameter 2") : 0;
-    const bool ok = csp.postConsoleMessage(tb, type, p1, p2, "msscmsg");
+    const bool ok = csp.postConsoleMessage(tb, type, p1, p2, "consolemsg");
     if (ok)
         fmt::print("injected console message type {:X} (p1 {:X}, p2 {:X}) to task {:04X}; run to see #MSSC dispatch\n", type, p1, p2, tb);
     else
         fmt::print("message not injected - not a task block, or ACE pool exhausted\n");
 }
 
-void MonitorCli::conDbElem(const std::vector<std::string>& a)
+void MonitorCli::consoleElement(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
-    const bool ok = csp.postConsoleDbElement(tub, "condbelem");
+    const bool ok = csp.postConsoleDbElement(tub, "consoleelem");
     fmt::print("{}\n", ok ? "EXPERIMENTAL: appended a synthetic console-DB element to queue 50; run to see #ICDB@0x1047 find it"
                           : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle)");
 }
@@ -1846,9 +1846,9 @@ void MonitorCli::observeWorkstationControllerBoundary(const std::string& kind, i
                                      : fmt::format("SPLIT from configured TU {:06X}", configuredTub);
         addWorkstationTraceEvent(*trace, "lifecycle",
                                  kind == "cnfws-f7-target"
-                                     ? fmt::format("SLIC cnfws success tail targets submitted command-81 IOB {:06X}, unit={:02X}; {}; "
+                                     ? fmt::format("configure success tail targets submitted command-81 IOB {:06X}, unit={:02X}; {}; "
                                                    "writes +8E=F7 then the internal-condition post", exactTub, unit, identity)
-                                     : fmt::format("SLIC wsentry wsfstdub70 first QH50 match for unit {:02X} is {:06X}; {}", unit,
+                                     : fmt::format("controller scan first QH50 match for unit {:02X} is {:06X}; {}", unit,
                                                    exactTub, identity));
     }
 }
@@ -2351,7 +2351,7 @@ void MonitorCli::wsContractSnapshot(const std::string& stationId, const char* bo
     }
     const int unit = (station->port() << 4) | station->address();
     const int q50 = st.readAddr24(GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue));
-    const int slicTub = csp.resolveWsEntryTubByUnit(unit);
+    const int scanTub = csp.resolveWsEntryTubByUnit(unit);
     const int configuredTub = csp.resolveConfiguredTubByUnit(unit);
     const int published = st.readAddr24(GuestLowStorage::kSystemConsoleUnitBlockPointer);
     const int activation = st.readAddr24(GuestLowStorage::queueHeader(GuestLowStorage::kWorkStationActivationQueue));
@@ -2365,8 +2365,8 @@ void MonitorCli::wsContractSnapshot(const std::string& stationId, const char* bo
                "activation status(es)={}\n", m_.devices().pendingControllerInviteCount(),
                m_.devices().countPendingPutWithInvitesForUnit(unit), m_.devices().pendingAction0ActivationCount());
     fmt::print("  guest QH50={:06X}; published console={:06X}; configured TU={:06X}\n", q50, published, configuredTub);
-    fmt::print("  SLIC wsfstdub70 first unit-{:02X} match={:06X}{}\n", unit, slicTub,
-               slicTub != 0 && configuredTub != 0 && slicTub != configuredTub ? "  SPLIT from configured TU" : "");
+    fmt::print("  controller scan first unit-{:02X} match={:06X}{}\n", unit, scanTub,
+               scanTub != 0 && configuredTub != 0 && scanTub != configuredTub ? "  SPLIT from configured TU" : "");
     fmt::print("  guest QH112 workstation-activation head={:06X}{}\n", activation,
                activation == 0 ? "  EMPTY - CPTC activate_chain has no station/session work" : "");
 
@@ -2402,7 +2402,7 @@ void MonitorCli::wsContractSnapshot(const std::string& stationId, const char* bo
                        "+79={:02X} +8E={:02X} JCB={:06X} replacement={:06X}{}\n",
                        ordinal, node, st.readByte(node + 0x0A), oc, ocActive, st.readByte(node + 8), st.readByte(node + UnitBlock::kOffStatus),
                        st.readByte(node + 0x75), st.readByte(node + 0x83), st.readByte(node + 0x78), st.readByte(node + 0x79),
-                       st.readByte(node + 0x8E), job, st.readAddr24(node + 0x8F), node == slicTub ? "  <- SLIC SELECTS" : "");
+                       st.readByte(node + 0x8E), job, st.readAddr24(node + 0x8F), node == scanTub ? "  <- CONTROLLER SELECTS" : "");
             const uint8_t mssc75 = st.readByte(node + 0x75);
             const uint8_t mssc83 = st.readByte(node + 0x83);
             const bool msscQualifies = (mssc75 & 0x90) == 0x90 && (mssc83 & 0x08) == 0;
@@ -2436,26 +2436,26 @@ void MonitorCli::wsContractSnapshot(const std::string& stationId, const char* bo
         node = next;
     }
     if (tasks == 0) fmt::print("    CPTC: none on QH39\n");
-    fmt::print("  MSP stopped={} idle-event-wait={}; queued wsentry scans={}\n", boolText(m_.msp().stopped()),
-               boolText(csp.idleEventWait()), pendingWsEntryUnits_.size());
+    fmt::print("  MSP stopped={} idle-event-wait={}; queued work-station scans={}\n", boolText(m_.msp().stopped()),
+               boolText(csp.idleEventWait()), pendingScanUnits_.size());
 }
 
-// Command-only deferred wsentry experiment.  The optional CPTC2B terminal is
-// inferred and refuses zero or ambiguous waiters.
-void MonitorCli::wsEntry(const std::vector<std::string>& a)
+// Command-only deferred work-station scan experiment.  The optional CPTC2B
+// terminal is inferred and refuses zero or ambiguous waiters.
+void MonitorCli::workStationScanQueue(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     if (a.size() >= 2 && equalsIgnoreCase(a[1], "drain")) {
         const std::string terminal = a.size() == 3 ? toLower(a[2]) : "scan";
         if (a.size() > 3 || (terminal != "scan" && terminal != "cptc2b" && terminal != "autosignon")) {
-            fmt::print("usage: wsentry drain [scan|cptc2b|autosignon]\n");
+            fmt::print("usage: wsqueue drain [scan|cptc2b|autosignon]\n");
             return;
         }
-        drainWsEntry(csp, terminal);
+        drainWorkStationScanQueue(csp, terminal);
         return;
     }
     if (a.size() < 3 || a.size() > 4) {
-        fmt::print("usage: wsentry <station-id> <schedule|full> [scan|cptc2b|autosignon]\n");
+        fmt::print("usage: wsqueue <station-id> <schedule|full> [scan|cptc2b|autosignon]\n");
         return;
     }
     VirtualWorkstation* station = stationById(a[1], true);
@@ -2463,13 +2463,13 @@ void MonitorCli::wsEntry(const std::vector<std::string>& a)
     const std::string mode = a.size() == 4 ? toLower(a[3]) : "scan";
     if (station == nullptr || (operation != "schedule" && operation != "full") ||
         (mode != "scan" && mode != "cptc2b" && mode != "autosignon")) {
-        fmt::print("usage: wsentry <station-id> <schedule|full> [scan|cptc2b|autosignon]\n");
+        fmt::print("usage: wsqueue <station-id> <schedule|full> [scan|cptc2b|autosignon]\n");
         return;
     }
     const int unit = (station->port() << 4) | station->address();
-    pendingWsEntryUnits_.push_back(unit);
-    fmt::print("WSENTRY scheduled set action 0x17 station {}, unit {:02X}; depth {}\n", station->id(), unit, pendingWsEntryUnits_.size());
-    if (operation == "full") drainWsEntry(csp, mode);
+    pendingScanUnits_.push_back(unit);
+    fmt::print("WSQUEUE scheduled set action 0x17 station {}, unit {:02X}; depth {}\n", station->id(), unit, pendingScanUnits_.size());
+    if (operation == "full") drainWorkStationScanQueue(csp, mode);
 }
 
 // Expose the recovered HRI-ready producer as a monitor command so its
@@ -2494,19 +2494,19 @@ void MonitorCli::workStationHriReport(const std::vector<std::string>& a)
     else fmt::print("wshri {}: native HRI/work-station prerequisites not satisfied\n", station->id());
 }
 
-void MonitorCli::drainWsEntry(As36ControlStorageProcessor& csp, const std::string& terminal)
+void MonitorCli::drainWorkStationScanQueue(As36ControlStorageProcessor& csp, const std::string& terminal)
 {
     auto& st = m_.state;
-    if (pendingWsEntryUnits_.empty()) {
-        fmt::print("WSENTRY drain: no deferred station scan queued\n");
+    if (pendingScanUnits_.empty()) {
+        fmt::print("WSQUEUE drain: no deferred station scan queued\n");
         return;
     }
-    const int unit = pendingWsEntryUnits_.front();
-    pendingWsEntryUnits_.pop_front();
+    const int unit = pendingScanUnits_.front();
+    pendingScanUnits_.pop_front();
     const int tub = csp.resolveWsEntryTubByUnit(unit);
-    fmt::print("WSENTRY drain set action 0x17: unit {:02X}, wsfstdub70 -> {:06X}, terminal {}\n", unit, tub, upper(terminal));
-    if (pendingWsEntryUnits_.empty() && csp.completePendingM36WorkStationTransfer("wsentry drain -> schedulePendedXferMachActions"))
-        fmt::print("WSENTRY queue drained; pending TFRM36 action-0 bind completed ({})\n", csp.m36WorkStationTransferState());
+    fmt::print("WSQUEUE drain set action 0x17: unit {:02X}, first QH50 match -> {:06X}, terminal {}\n", unit, tub, upper(terminal));
+    if (pendingScanUnits_.empty() && csp.completePendingM36WorkStationTransfer("scan queue drain -> pending transfer actions"))
+        fmt::print("WSQUEUE drained; pending TFRM36 action-0 bind completed ({})\n", csp.m36WorkStationTransferState());
     if (tub == 0 || terminal == "scan") return;
 
     if (terminal == "autosignon") {
@@ -2514,13 +2514,13 @@ void MonitorCli::drainWsEntry(As36ControlStorageProcessor& csp, const std::strin
         // and lent the configured work station, but the controller's guest
         // operand is the FIRST matching QH50 TU.  Exercise that exact
         // identity without changing the normal transfer path.
-        bool ok = csp.raiseDeviceAttention(tub, GuestLowStorage::kTaskBlock, "wsentry exact autosignon present");
+        bool ok = csp.raiseDeviceAttention(tub, GuestLowStorage::kTaskBlock, "scan queue exact autosignon present");
         // The reference also raises its class map-gate experiment switch
         // here; SIM/36 does not carry that experiment.
-        ok = csp.postConsoleSignOnRequest(tub, "wsentry exact autosignon request") && ok;
-        ok = csp.postConsoleSignOnStatement(tub, "wsentry exact autosignon statement") && ok;
-        if (ok) fmt::print("WSENTRY AUTOSIGNON posted through exact SLIC TU {:06X}; run to observe #CPON/#SVAT/QH112\n", tub);
-        else fmt::print("WSENTRY AUTOSIGNON could not post the complete experiment\n");
+        ok = csp.postConsoleSignOnRequest(tub, "scan queue exact autosignon request") && ok;
+        ok = csp.postConsoleSignOnStatement(tub, "scan queue exact autosignon statement") && ok;
+        if (ok) fmt::print("WSQUEUE AUTOSIGNON posted through the controller-selected TU {:06X}; run to observe #CPON/#SVAT/QH112\n", tub);
+        else fmt::print("WSQUEUE AUTOSIGNON could not post the complete experiment\n");
         return;
     }
 
@@ -2537,18 +2537,18 @@ void MonitorCli::drainWsEntry(As36ControlStorageProcessor& csp, const std::strin
         task = next;
     }
     if (candidates.size() != 1) {
-        fmt::print("WSENTRY CPTC2B refused: expected exactly one id-0109 waiter with WR6=002B, found {}{}\n", candidates.size(),
+        fmt::print("WSQUEUE CPTC2B refused: expected exactly one id-0109 waiter with WR6=002B, found {}{}\n", candidates.size(),
                    candidates.empty() ? "" : " (" + hexJoin(candidates) + ")");
         return;
     }
-    csp.postTypedEventToTask(candidates[0], 0x002B, tub, fmt::format("wsentry inferred terminal for unit {:02X}", unit));
+    csp.postTypedEventToTask(candidates[0], 0x002B, tub, fmt::format("scan queue inferred terminal for unit {:02X}", unit));
 }
 
 // Report the recovered controller device scan against live guest storage.
 // Read-only: it evaluates the guest lock byte, the QH50 walk, the per-DUB
 // predicates and the queue search, and prints what each would decide.  It
 // runs no state machine and posts nothing.
-void MonitorCli::wsEntryScan(const std::vector<std::string>& a)
+void MonitorCli::workStationScanSurvey(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
         fmt::print("usage: wsscan\n");

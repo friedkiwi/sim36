@@ -314,10 +314,10 @@ Before upgrading:
 - `reset` and `save config` share one confirmation helper with `create`. Their prompts and messages are unchanged.
 - `autoinstall` waits for SYS-5677 again before powering off. It presses Sys Req, enters STOP SYSTEM, and reads
   SYS-5677 in console mode.
-- The `csp` trace for SVC 0B action 2D (R3's 29) now follows the controller past its scan: `wsdcbchk` selects each
-  display unit block with a staged message-waiting command, `wsissu05` issues command 33 or 43, the response clears the
-  staging, and `wspostts` releases the 08B2 lock and posts 2000. The `actions` report names the 2D disposition
-  `modelled: wsentry scan, wsdcbchk message-waiting commands`.
+- The `csp` trace for SVC 0B action 2D (R3's 29) now follows the controller past its scan: its message-waiting check
+  selects each display unit block with a staged message-waiting command, issues command 33 or 43, the response clears
+  the staging, and the scan's end releases the 08B2 lock and posts 2000. The `actions` report names the 2D disposition
+  as modelled: the controller's scan and its message-waiting commands.
 - Snapshots do not keep the indicator. A restored machine shows it off until SSP next lights it.
 - A System/36 system unit model now keeps a control storage load-module
   directory on the fixed disk (sectors 48 to 87). The first IPL writes the
@@ -490,7 +490,7 @@ Before upgrading:
 - New gate `autoinstall_offline`: a complete installation from a local copy of the media with downloads off. It runs when `SIM36_AUTOINSTALL_MEDIA` names a folder holding the files, and is skipped otherwise.
 - Doctests cover size parsing, every diskette geometry mounted back through the drive, the exclusive-create and replace paths, the refusal from a command file, attach-after-create, `save config` and completion. The `create_media` gate drives the executable through a command file, a pipe and (POSIX) a terminal. The `create_media_volume` gate IPLs the volume with a created diskette and has SSP's INIT rename it.
 - New `stop_system_message_waiting` volume gate. On the console's MAIN menu, STOP SYSTEM lights the 5250 client's
-  message-waiting light, the `csp` trace shows `wsdcbchk` issuing command 33, and `console show` reports it. It runs on
+  message-waiting light, the `csp` trace shows the controller's message-waiting check issuing command 33, and `console show` reports it. It runs on
   an autoinstall r5 volume when there is one, else on `SIM36_VOLUME`.
 - `action_controller` also checks the 2D consumer's trace. New unit tests cover the console and TN5250 indicator,
   re-sending it to a client that attaches later, the console's Sys Req and Attn keys, and the release definitions'

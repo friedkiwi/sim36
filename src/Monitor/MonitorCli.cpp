@@ -116,9 +116,9 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "wsconfig") wsConfig(a);
     else if (verb == "wsioch") wsIoch(a);
     else if (verb == "wsstate") workstationSessionState(a);
-    else if (verb == "wsscan") wsEntryScan(a);
+    else if (verb == "wsscan") workStationScanSurvey(a);
     else if (verb == "wscontract") wsContract(a);
-    else if (verb == "wsentry") wsEntry(a);
+    else if (verb == "wsqueue") workStationScanQueue(a);
     else if (verb == "wshri") workStationHriReport(a);
     else if (verb == "svtubstate") svtubDecisionState(a);
     else if (verb == "wspresent") wsPresent(a);
@@ -135,8 +135,8 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "signoncmd") signOnCommand(a);
     else if (verb == "signonreq") signOnRequest(a);
     else if (verb == "wsattach") wsAttach(a);
-    else if (verb == "condbelem") conDbElem(a);
-    else if (verb == "msscmsg") msscMsg(a);
+    else if (verb == "consoleelem") consoleElement(a);
+    else if (verb == "consolemsg") consoleMessage(a);
     else if (verb == "signonexp") signonExp(a);
     else if (verb == "cptcstate") cptcState(a);
     else if (verb == "tutopology") tuTopology(a);

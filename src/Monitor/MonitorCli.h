@@ -223,7 +223,7 @@ private:
     std::set<std::string> unconfiguredNoticed_;
     // The controller retains a busy scan for a later action retry; retain
     // input-driven scans by unit for the same reason.
-    std::deque<int> pendingWsEntryUnits_;
+    std::deque<int> pendingScanUnits_;
 
     // ---- the work-station commands (WorkStationCommands.cpp)
     struct WorkstationTraceField {
@@ -278,8 +278,8 @@ private:
     void signOnCommand(const std::vector<std::string>& a);
     void signOnRequest(const std::vector<std::string>& a);
     void wsAttach(const std::vector<std::string>& a);
-    void msscMsg(const std::vector<std::string>& a);
-    void conDbElem(const std::vector<std::string>& a);
+    void consoleMessage(const std::vector<std::string>& a);
+    void consoleElement(const std::vector<std::string>& a);
     void signonExp(const std::vector<std::string>& a);
     void wsConfig(const std::vector<std::string>& a);
     void setVolumeWorkStationConfiguration(const std::vector<std::string>& a);
@@ -316,10 +316,10 @@ private:
     int refreshWsContractWatches();
     int countWsContractElements();
     void wsContractSnapshot(const std::string& stationId, const char* boundary);
-    void wsEntry(const std::vector<std::string>& a);
+    void workStationScanQueue(const std::vector<std::string>& a);
     void workStationHriReport(const std::vector<std::string>& a);
-    void drainWsEntry(processors::controlstorage::As36ControlStorageProcessor& csp, const std::string& terminal);
-    void wsEntryScan(const std::vector<std::string>& a);
+    void drainWorkStationScanQueue(processors::controlstorage::As36ControlStorageProcessor& csp, const std::string& terminal);
+    void workStationScanSurvey(const std::vector<std::string>& a);
     void tuTopology(const std::vector<std::string>& a);
     void printTuChain(const char* name, int queueNumber, int nextOffset, int published);
     void workstationSessionState(const std::vector<std::string>& a);

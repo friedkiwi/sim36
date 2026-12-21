@@ -120,7 +120,7 @@ check "and it is on the station it picked, in the machine that came after" \
 check "so the guest binds it during the IPL, as an already-present station" \
       "station 0.1: session bound to TU"
 check "the normal completion message is concise" \
-      "station 0.1: bind/powerOn complete for TU"
+      "station 0.1: bind/power-on complete for TU"
 check_absent "normal station messages do not expose the TFRM36 implementation path" \
       "TFRM36 action"
 

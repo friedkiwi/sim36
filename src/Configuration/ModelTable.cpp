@@ -74,7 +74,7 @@ struct CspEntry {
 // 0841..0842: $CNWD3 +1ADE `MVC q=01 $31E5,$0842` takes the page count,
 // and the loop at +1AE4..+1AF0 adds 2K per page into the zoned K value
 // the "Specify main storage size in K-bytes" field shows.  An Advanced/36
-// presents 0x1000 pages (8192K), a csipl literal that a DUMP MAIN of a real
+// presents 0x1000 pages (8192K), a literal in the A/36 host's IPL code that a DUMP MAIN of a real
 // Advanced/36 reads back; SSP 5.1's own validation accepts 0128-7168 on any
 // model, so a 5364 shown 8192K had its own proposal refused.
 //
@@ -84,7 +84,7 @@ struct CspEntry {
 // (7168K needs the 5360 Model D, which sizes its storage with the MCR rather
 // than the CCR); 5362 128K standard, up to 2048K; 5364 1024K standard, 256K
 // discontinued, nothing else.  The Advanced/36 models present only the
-// csipl 8192K, whatever the host has.
+// 8192K its host's IPL code sets, whatever the host has.
 //
 // The 5363's sizes are UNKNOWN: no source found.  It postdates SA21-9436-5;
 // its maintenance manual (SY31-9054-1), reference codes (SY31-9055-1) and
