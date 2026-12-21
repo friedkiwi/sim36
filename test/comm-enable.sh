@@ -103,12 +103,12 @@ check "the enable is good                   " 'complete: status +39=10 (good), c
 check "STATUS SUBSYS lists APPCSUBS         " "console: PUT 5,1 'APPCSUBS'"
 check "the subsystem is enabled             " "console: PUT 5,36 'Enabled       '"
 check "and not communicating                " "console: PUT 5,53 'N'"
-# The station address is the line open's PL+24 (NuS36dlcRecorLd c175ddc4),
+# The station address is the line open's PL+24 (read by the SDLC line code's RecorLd),
 # the configured local station address 01; SSP's enable leaves +12 at 00.
 check "the line open carries the station     " 'station +24=01'
 check "comm shows the line waiting          " 'line1: open, enabled, secondary station 01 awaiting contact'
 # DISABLE terminates and detaches the line; the detach runs #CARW again,
-# in its release form (NuSNAQuiesceAct), which frees the descriptor.  The
+# in its release form (the SNA quiesce action), which frees the descriptor.  The
 # second ENABLE then opens the line again: without the release #CARW
 # refuses it (+3 = 80) and SSP says SYS-1916 DLC open failure 43.
 check "DISABLE detaches the line            " 'IS op +38=20 (terminate and detach) line +42=1'

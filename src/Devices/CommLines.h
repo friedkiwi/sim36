@@ -1,34 +1,33 @@
 // The communications lines behind SVC 44, Data Communications IOCH.
 //
-// On an Advanced/36 SVC 44 is answered by SLIC: nusvc builds the request's
-// action, a per-line task (NuS36dlc, SLIC's reimplementation of the S/36
-// communications microcode) interprets the guest's blocks, and the 2609
-// communications IOP runs the SDLC data link itself (flags, FCS, polling,
-// N(S)/N(R), retransmission, timers).  No SLIC routine builds an SDLC
-// control byte, so the guest never sees frames: a line works at the level of
-// PIUs, XIDs, TEST and link events (contact, disconnect, station inop).
-// This model is that layer, transcribed from the V4R4 SLIC (svc44 contract,
-// addresses cited at each rule), with the IOP's side either:
+// On an Advanced/36 SVC 44 is answered by the A/36 host: the SVC handler builds
+// the request's action, a per-line task (the SDLC line code, the host's
+// reimplementation of the S/36 communications microcode) interprets the
+// guest's blocks, and the 2609 communications IOP runs the SDLC data link
+// itself (flags, FCS, polling, N(S)/N(R), retransmission, timers).  No host
+// routine builds an SDLC control byte, so the guest never sees frames: a
+// line works at the level of PIUs, XIDs, TEST and link events (contact,
+// disconnect, station inop).  This model is that layer, transcribed from the
+// Advanced/36's internal code (svc44 contract), with the IOP's side either:
 //   - absent: the line is up and cabled to a modem, but no remote station
 //     answers.  The IOP's commands go unanswered and are reported the way
 //     its retry exhaustion is reported (status 21, timeout); or
 //   - a CommLinkBackend, which carries the XIDs, TEST, contact, PIUs and
 //     disconnects to a partner (the snusnu link).
 //
-// A line open is not answered at once.  SLIC's NuCarw (c16c79a4) first
-// runs the SSP module #CARW through NuCallSSP with a 19-byte parameter
+// A line open is not answered at once.  The host's #CARW request first
+// runs the SSP module #CARW through an SSP call request with a 19-byte parameter
 // block; #CARW builds the line's descriptor, queues it on system queue
 // header 5F, where the APPC and line tasks look a line up, and reports in
-// the block's +3.  Only then is the PL carried out (carwComplete
-// c183ce50), and the line's link manager keeps the descriptor's address
-// (linkmgr+0x38, c183ceb4).  The descriptor marks the line as held by the
+// the block's +3.  Only then is the PL carried out (carwComplete),
+// and the line's link manager keeps the descriptor's address
+// (linkmgr+0x38).  The descriptor marks the line as held by the
 // opening node (its +10, #CARW 116A), and #CARW refuses another open while
 // that mark stands (+3 = 80, #CARW 1113; the PL ends with PL+8 = 10 and
 // SSP reports SYS-1916, DLC open failure 43).  Terminate and detach (op 20)
 // deallocates the line, and SLIC then deactivates its protocol
-// (NuS36dlcDeactProt c175f960); the device's quiesce action
-// (NuSNAQuiesceAct::scheduleRequest c18aacb0) runs #CARW once more with
-// the release form of the block, +2 = 00 (NuCarw c16c7ac0), which clears
+// (in the SDLC line code); the device's SNA quiesce action runs #CARW once
+// more with the release form of the block, +2 = 00, which clears
 // the mark and frees the descriptor (#CARW 13A5..13D5).
 //
 // The guest's blocks (all V unless marked I):
@@ -43,7 +42,7 @@
 // its result at IOB+39 (PL+8 for a line open).  Inbound traffic does not
 // complete a request: the line fills one of the read blocks it built in
 // system storage at enable and posts it to the owning task as a new ACE
-// (nupostic: event 0800, flags 68); the guest returns it with operation 01.
+// (a comm read completion post: event 0800, flags 68); the guest returns it with operation 01.
 #pragma once
 
 #include <atomic>
@@ -63,21 +62,21 @@ namespace sim36::devices {
 
 // What the control processor does for the line model.
 struct CommLineHost {
-    // nuasgncs: system queue space for a read block; 0 when there is none.
+    // Assign system queue space for a read block; 0 when there is none.
     std::function<int(int bytes)> assignSystemStorage;
     // Takes the length that was assigned; the host frees the whole allocation.
     std::function<void(int address, int bytes)> freeSystemStorage;
-    // nupostic(task id, block, event 0800, flags 68).  False when no task has
+    // Post a comm read completion (task id, block, event 0800, flags 68).  False when no task has
     // the id.
     std::function<bool(int taskId, int iob)> postToTask;
     // A request this model retained has completed (its ECM is already
     // posted): post its ACE to the requester.
     std::function<bool(int iob)> completeRetained;
-    // NuCallSSP: run the SSP `program` with XR2 at `parameterBlock`.  When
+    // The SSP call request: run the SSP `program` with XR2 at `parameterBlock`.  When
     // the call's worker ends, the host calls CommLines::sspCallReturned
     // with `token`.  False when the call could not be posted.
     std::function<bool(const std::string& program, int parameterBlock, uint64_t token)> callSsp;
-    // nutwbsss + nudiskaddr: the real address of page `page` of the task
+    // The real address of page `page` of the task
     // work area behind storage block `block` (its +24..26); false when the
     // block has no such page.
     std::function<bool(int block, int page, int& real)> workAreaPage;
@@ -104,7 +103,7 @@ private:
 class CommLines {
 public:
     // The IOP's line defaults, which OS/400 gives the line description
-    // (NucdlcSetNdParmsSDLC c17ce550): 7 retries (+278) of a command whose
+    // (when the host sets the SDLC node parameters): 7 retries (+278) of a command whose
     // reply timer is 3.0 s (+286/+288, 30 tenths).  An unanswered XID, SNRM
     // or TEST is sent 1 + 7 times before the IOP reports the station
     // inoperative (I: the field names are OS/400's FRAMERTY and the reply
@@ -115,7 +114,7 @@ public:
     // A secondary that stops being polled reports its station inoperative
     // when its inactivity timer runs out.  OS/400's SDLC line default
     // (INACTTMR 300 tenths) is taken for the IOP's [inferred: the value
-    // NucdlcSetNdParmsSDLC gives is not decoded]; SSP's own SETCOMM
+    // the host's SDLC node parameters give is not decoded]; SSP's own SETCOMM
     // "secondary SDLC inactivity time-out" is 0-20 (SC21-8386-00 1.4.5).
     static constexpr long long kInactivityNs = 30000LL * 1000 * 1000;
 
@@ -139,7 +138,7 @@ public:
     static constexpr int kOffTask = 44;
     static constexpr int kOffPrefixLength = 63;
     static constexpr int kOffPrefix = 65;
-    static constexpr int kReadBlockHeader = 108;      // nuasgncs(size + 108), c183dbcc
+    static constexpr int kReadBlockHeader = 108;      // system queue space assigned: size + 108
 
     enum Op : uint8_t {
         kOpReturnRead = 0x01, kOpWrite = 0x02, kOpDisconnect = 0x03, kOpXid = 0x04, kOpSnrm = 0x05,
@@ -151,7 +150,7 @@ public:
         kSnrmReceived = 0x16, kXidFormat = 0x18, kTimeout = 0x21, kStationInUse = 0x23, kRejected = 0x41,
         kLineNotAvailable = 0x42, kPermanentError = 0x81, kAbnormalTermination = 0x83,
     };
-    // Read block classes (IOB+39 on a read block, c183e648).
+    // Read block classes (IOB+39 on a read block).
     enum ReadClass : uint8_t { kData = 1, kXidBuffer = 2, kNoBuffer = 3, kTestBuffer = 4 };
 
     // The MLCA's IOB (5360/5362; CommLinesMlca.cpp cites each field).
@@ -186,7 +185,7 @@ public:
     enum class Outcome {
         Completed,       // the ECM is posted; post the ACE now
         Retained,        // completes later through CommLineHost::completeRetained
-        NoCompletion,    // nusvc frees the ACE: operation 01, which never completes
+        NoCompletion,    // the SVC handler frees the ACE: operation 01, which never completes
     };
 
     // Which SVC 44 a machine's lines answer.  The Advanced/36 hands its
@@ -226,7 +225,7 @@ public:
     // when no line is waiting for it.
     bool sspCallReturned(uint64_t token);
 
-    // NuCarw's parameter block (c16c7a58: 19 bytes).
+    // The #CARW request's parameter block (19 bytes).
     static constexpr int kCarwBlockBytes = 19;
     static constexpr int kOffCarwResult = 3;        // set by #CARW: 10 done, 01/02 failures
     static constexpr int kOffCarwDescriptor = 12;   // 3 bytes: the descriptor #CARW built

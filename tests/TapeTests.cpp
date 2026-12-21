@@ -915,7 +915,7 @@ void putDiscfileKey(TapeDrive& drive)
 
 }  // namespace
 
-// V4R4 NuTapeIo's arms for 13 (c23e359c) and 16 (c23e3958, tapFind) never
+// The tape I/O code's arms for 13 and 16 (tapFind) never
 // read iob+0x0B.  R5's #CATM issues BLDLIBR's open as 01/00, 02/00, 13/00,
 // 16/00; 7.5's as 01/00, 02/03, 13/03, 16/03.  Both must reach the data.
 TEST_CASE("command 13 ignores the modifier: 13/00 rewinds and returns VOL1 like 13/03")
@@ -979,7 +979,7 @@ TEST_CASE("commands that read the modifier still refuse values their arms reject
     std::string reason;
     TapeDrive drive;
     drive.tape.load(tape.open(reason));
-    // 02 (c23e33fc) takes 00, 01 or 03; 10 (c23e34d4) only 10.
+    // 02 takes 00, 01 or 03; 10 only 10.
     CHECK(drive.issue(devices::TapeIob::kCommandSetSession, 0x02, 0x370) == 0x44);
     CHECK(drive.issue(devices::TapeIob::kCommandControl, 0x00, 0x370) == 0x44);
     CHECK(drive.issue(devices::TapeIob::kCommandControl, devices::TapeIob::kControlModifier, 0x370) == 0x40);

@@ -3,19 +3,17 @@
 // or restores such a file to the disk, expanding it.  XR1 is a real diskette
 // IOB whose chain field (+0x15..0x17) is the real address of a disk IOB.
 //
-// This is the Advanced/36's own implementation, decoded from V4R4 SLIC:
-// NuEmul::nusvc's R = 45 arm (ffffffffc18e4670) calls nurdcompress
-// (ffffffffc18a9f90), which keeps one NuCompress per machine (NuEmul+208)
-// and schedules a NuCompIoAction on it (ffffffffc183f6b0..ffffffffc183fc4c).
-// That action copies the diskette IOB into a NuDsktIoAction (nurdsetup,
-// ffffffffc186f210) and calls NuCompress::decompress (ffffffffc184a360) when
-// iob+08 bit 0x04 is set, NuCompress::compress (ffffffffc184ace0) when it is
-// clear.  The two drive the diskette through the ordinary diskette driver
-// (NuDsktIoAction::compressSvc ffffffffc186ebc0, then nurdback ffffffffc186efe0)
-// and the disk through NuDiskIo::execute (ffffffffc1810c80) on the chained
-// disk IOB.  NuCompress::bigger (ffffffffc184a710) expands, NuCompress::smaller
-// (ffffffffc184b230) compresses, dasdread / dasdwrite (ffffffffc184b040 /
-// ffffffffc184ab90) are the disk legs.
+// This is the Advanced/36's own implementation, decoded from its internal
+// code: the SVC handler's R = 45 arm calls the diskette compression entry,
+// which keeps one compression state per machine in the emulator layer and
+// schedules a compression I/O action on it.  That action copies the
+// diskette IOB into a diskette I/O action (the diskette read setup) and
+// decompresses when iob+08 bit 0x04 is set, compresses when it is clear.
+// The two drive the diskette through the ordinary diskette driver (the
+// diskette I/O action's compression service, then the diskette read-back)
+// and the disk through the disk I/O routine on the chained disk IOB.  The
+// expander and the compressor do the work; dasdread / dasdwrite are the
+// disk legs.
 //
 // THE FORMAT.  A compressed file is a stream of records, each one control
 // byte and what it names; the two high bits are the kind and the low six a
@@ -41,16 +39,16 @@ class CompressionIo {
 public:
     virtual ~CompressionIo() = default;
 
-    // A diskette request as NuDsktIoAction hands it to the driver: the
+    // A diskette request as the diskette I/O action hands it to the driver: the
     // action's copy of the diskette IOB with its command, sequential sector
     // and count replaced, and its data address pointing either at one of the
     // assist's own buffers or (data == nullptr) at the IOB's own data buffer
-    // (+0x0D), which nurdsetup resolved.  The device's completion fields are
-    // copied back into the IOB afterwards (nurdback).  Returns the driver's
+    // (+0x0D), which the diskette read setup resolved.  The device's completion fields are
+    // copied back into the IOB afterwards (the diskette read-back).  Returns the driver's
     // completion code, 0 for success.
     struct DisketteRequest {
         int command = 0;
-        int sequentialSector = 0;   // NuDsktIoAction+182, iob+0x1E..0x1F
+        int sequentialSector = 0;   // action +182, iob+0x1E..0x1F
         int countHigh = 0;          // +169, iob+0x11
         int countLow = 0;           // +170, iob+0x12: sectors - 1
         uint8_t flags = 0;          // +164, iob+0x08
@@ -59,7 +57,7 @@ public:
     };
     virtual int diskette(const DisketteRequest& request) = 0;
 
-    // NuDiskIo::execute(diskIob, buffer, 0): the disk IOB's own command,
+    // The disk I/O routine on (diskIob, buffer, 0): the disk IOB's own command,
     // count and sector, with `data` in place of its data address.  Returns
     // the status byte, 0x40 for success.
     virtual int disk(uint8_t* data, int capacity) = 0;
@@ -70,13 +68,13 @@ public:
     virtual void setDiskByte(int offset, uint8_t value) = 0;
 };
 
-// NuCompress: the state one machine keeps for the assist.  It lives from
+// The compression state one machine keeps for the assist.  It lives from
 // one SVC 45 to the next only while a request is unfinished (the marker
-// below); otherwise NuCompIoAction::whenDone deletes it (ffffffffc183f700)
+// below); otherwise the compression I/O action deletes it when it is done,
 // and the next request starts from a fresh one.
 class DisketteCompression {
 public:
-    // NuCompress's two buffers (constructor ffffffffc184bb60): 8256 bytes
+    // The compression state's two buffers: 8256 bytes
     // for the side being read in 8 KB pieces, 0x8040 for the other.
     static constexpr int kSmallBuffer = 8256;
     static constexpr int kLargeBuffer = 0x8040;
@@ -94,7 +92,7 @@ public:
     static constexpr int kDisketteSectorBytes = 1024;
     // The last sequential sector the assist writes, the driver's own 1184.
     static constexpr int kLastSequentialSector = 1184;
-    // NuCompress+40: an unfinished request, carried to the next SVC 45.
+    // State +40: an unfinished request, carried to the next SVC 45.
     static constexpr uint8_t kUnfinished = 0xDA;
     // The completion the assist answers when the diskette is full and the
     // request goes on on the next one: 42, end of volume.
@@ -103,7 +101,7 @@ public:
     // write.
     static constexpr int kReadData = 0xD1, kWriteData = 0xD5;
     static constexpr int kDiskRead = 0xA1, kDiskWrite = 0xA2;
-    // Disk IOB fields NuCompress reads and writes.
+    // Disk IOB fields the assist reads and writes.
     static constexpr int kDiskOffStatus = 6, kDiskOffCommand = 10, kDiskOffCount = 16, kDiskOffSector = 19;
     // iob+08: bit 0x02 must be on; 0x04 selects expansion; 0x08 suppresses
     // the compressor's leading write of the IOB's own buffer.
@@ -111,9 +109,9 @@ public:
 
     DisketteCompression();
 
-    // One SVC 45.  `request` is the NuDsktIoAction copy of the diskette
+    // One SVC 45.  `request` is the diskette I/O action's copy of the diskette
     // IOB; its data address starts as the IOB's own buffer.  Returns the
-    // value NuCompIoAction posts (its low byte is the completion code).
+    // value the compression I/O action posts (its low byte is the completion code).
     int decompress(CompressionIo& io, CompressionIo::DisketteRequest& request);
     int compress(CompressionIo& io, CompressionIo::DisketteRequest& request);
 
@@ -139,7 +137,7 @@ private:
     // the direction: expansion reads the diskette into small_, compression
     // reads the disk into it.  Both carry eight bytes of zero slack: the
     // expander's 01 record looks two bytes past its control byte without a
-    // bound (ffffffffc184a9dc), which can reach one byte past the buffer.
+    // bound, which can reach one byte past the buffer.
     std::vector<uint8_t> small_;
     std::vector<uint8_t> large_;
     uint8_t state_ = 0;      // +40

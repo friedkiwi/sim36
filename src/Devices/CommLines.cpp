@@ -183,21 +183,21 @@ CommLines::Outcome CommLines::request(int iob, uint8_t q, const std::string& sou
         trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: eyecatcher {:04X}", iob, q, source, eye);
     }
 
-    // nusvc c18e4108: line type 6 completes at once with code 0.
+    // The SVC handler completes line type 6 at once with code 0.
     if (eye != kEyeLineOpen && m_.readByte(iob + kOffLineType) == 0x06)
-        return complete(iob, -1, 0, "+7 = 06 completes at once (nusvc c18e4108)");
+        return complete(iob, -1, 0, "+7 = 06 completes at once");
     if (adapter_ == Adapter::Mlca && eye == kEyeRequest) return mlcaRequest(iob, resolve);
     if (eye == kEyeLineOpen) return lineOpen(iob, resolve);
     if (eye == kEyeRequest) return sdlcRequest(iob, resolve);
-    if (eye == kEyeX25) return complete(iob, -1, 0, "X.25 block, completed (nusvc c18e4658)");
-    return complete(iob, -1, 4, "unknown eyecatcher, completion code 4 (nusvc c18e41dc)");
+    if (eye == kEyeX25) return complete(iob, -1, 0, "X.25 block, completed");
+    return complete(iob, -1, 4, "unknown eyecatcher, completion code 4");
 }
 
-// The PL: NuCommSNAIoAction's PL path (c183df2c) and NuS36dlcLineAllocate
-// (c1718930).  PL+8: 00 good, 10 no line / failed (c183d3a4), 11 already
-// active (c183d660), 22 #CARW failed (c183cf80).  A PL that passes the checks
-// waits for #CARW (scheduleRequest c183d680 -> NuCarw); finishCarw carries it
-// out.
+// The PL: the SNA communications I/O action's PL path and the SDLC line
+// allocation.  PL+8: 00 good, 10 no line / failed, 11 already
+// active, 22 #CARW failed.  A PL that passes the checks
+// waits for #CARW (the request is scheduled, then the #CARW request runs);
+// finishCarw carries it out.
 CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, int&)>& resolve)
 {
     const int number = m_.readByte(iob + kOffLineOpenLine);
@@ -218,22 +218,22 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
     }
     if (l == nullptr) {
         result = 0x10;
-        why = fmt::format("line {} is not one of this machine's lines: no line object (c183d3a4)", number);
+        why = fmt::format("line {} is not one of this machine's lines: no line object", number);
     } else if (kind == 0xC0 || (kind == 0xA0 && interfaceCode == 0x75)) {
         result = 0x10;
-        why = "a token-ring line open (NuS36dlcLineAllocateTRN): this machine's lines are 2609 SDLC ports";
+        why = "a token-ring line open: this machine's lines are 2609 SDLC ports";
     } else if (kind != 0x90 && kind != 0xA0) {
         result = 0x10;
-        why = fmt::format("line kind {:02X} is not allocated (NuS36dlcLineAllocate c1718930 takes 90/A0/C0)", kind);
+        why = fmt::format("line kind {:02X} is not allocated (the SDLC line allocation takes 90/A0/C0)", kind);
     } else if (l->open || l->carwLineOpen != 0) {
         result = 0x11;
-        why = l->open ? "the line is already open (c183d660)" : "the line is already being opened";
+        why = l->open ? "the line is already open" : "the line is already being opened";
     } else {
         // The PL's data block is read now, while its requester is the
-        // current task.  RecorLd (c175ddc4) keeps PL+24 at lineCB+216 for
-        // an SDLC PL, and enable (PrcEnab c176514c) makes it the secondary
+        // current task.  RecorLd keeps PL+24 at lineCB+216 for
+        // an SDLC PL, and enable (PrcEnab) makes it the secondary
         // station's address (stationCB+58), which every read completion
-        // carries at +12 (SnsXidr c17664e8, SnsSnrm c1761d58).
+        // carries at +12 (SnsXidr, SnsSnrm).
         std::vector<uint8_t> xid = lineOpenXid(iob, resolve);
         const uint8_t station = kind == 0x90 ? m_.readByte(iob + 24) : 0;
         bool waiting = false;
@@ -261,8 +261,8 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
     return Outcome::Completed;
 }
 
-// NuCallSSP(#CARW) for the line open `iob`: true when the call is posted
-// and the PL waits for it; otherwise `why` says what failed.
+// The SSP call request for #CARW, for the line open `iob`: true when the
+// call is posted and the PL waits for it; otherwise `why` says what failed.
 bool CommLines::startCarw(Line& l, int iob, std::string& why)
 {
     const int block = buildCarwBlock(iob, l.number);
@@ -278,18 +278,18 @@ bool CommLines::startCarw(Line& l, int iob, std::string& why)
     l.carwLineOpen = iob;
     l.carwBlock = block;
     l.carwReturned = false;
-    trace_.comm("SVC 44 iob={:06X}: line {} open waits for #CARW, parameter block {:06X} (NuCarw c16c79a4)", iob,
+    trace_.comm("SVC 44 iob={:06X}: line {} open waits for #CARW, parameter block {:06X}", iob,
                 l.number, block);
     return true;
 }
 
-// ConvertPListProtocolByte (c183d000): 4 for token ring; otherwise 1 or 2
+// ConvertPListProtocolByte: 4 for token ring; otherwise 1 or 2
 // for a PL+7 of 21 or A0, and 0 or 3 for the rest, the higher when a station
 // role is present - PL+16 is 1, 2 or 4, or, for node 00B5, an element on
 // system queue header 5A has PL+15 at +63 and both bits 0C of +54 set.
 int CommLines::lineOpenProtocol(int iob) const
 {
-    constexpr int kRoleQueueHead = 0x0C69;   // queue header 5A: NuEmul+0x390 (guest 0B00) + 361
+    constexpr int kRoleQueueHead = 0x0C69;   // queue header 5A: guest 0B00 + 361
     if (m_.readByte(iob + 12) == 0x75) return 4;
     const uint8_t role = m_.readByte(iob + 16);
     bool present = role == 1 || role == 2 || role == 4;
@@ -308,7 +308,7 @@ int CommLines::lineOpenProtocol(int iob) const
     return present ? 3 : 0;
 }
 
-// NuCarw's constructor (c16c7a58..c16c7c78), for a PL: 'PL', 80, the line,
+// The #CARW request's parameter block, for a PL: 'PL', 80, the line,
 // the line descriptor type for the protocol (84 SDLC secondary, 83 primary,
 // 88 token ring), PL+10..14, a node bit for PL+19..20 and the role bit.
 int CommLines::buildCarwBlock(int iob, int number)
@@ -365,17 +365,17 @@ bool CommLines::sspCallReturned(uint64_t token)
     if ((token >> 8) != kCarwTokenTag) return false;
     Line* l = line(static_cast<int>(token & 0xFF));
     if (l == nullptr || l->carwLineOpen == 0 || l->carwBlock == 0 || l->carwReturned) return false;
-    // NuCallSSP schedules NuCarw; whenDone runs on the line's side, at the
-    // next service.
+    // The SSP call request schedules the #CARW request; its completion runs
+    // on the line's side, at the next service.
     l->carwReturned = true;
     rung_->store(true);
     return true;
 }
 
-// NuCarw::whenDone (c16c76fc..c16c7760) and carwComplete (c183ce50): the
+// The #CARW request's completion: the
 // block's +3 bit 10 is success; otherwise PL+8 is 22 for bit 01, else 11
 // for bit 02, else 10, and the PL completes with code 0.  On success a PL
-// asking for $MALAM (PL+13 bit 40, NuRmalam) is refused here, as this
+// asking for $MALAM (PL+13 bit 40) is refused here, as this
 // machine does not run it; any other is carried out.
 bool CommLines::finishCarw(Line& l)
 {
@@ -386,18 +386,18 @@ bool CommLines::finishCarw(Line& l)
     l.carwLineOpen = 0;
     l.carwBlock = 0;
     l.carwReturned = false;
-    if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);   // ~NuCarw c16c7934
+    if (host_.freeSystemStorage) host_.freeSystemStorage(block, kCarwBlockBytes);   // the #CARW request frees its block
 
     uint8_t result = 0x00;
     std::string why;
     if ((outcome & 0x10) == 0) {
         result = (outcome & 0x01) != 0 ? 0x22 : (outcome & 0x02) != 0 ? 0x11 : 0x10;
-        why = fmt::format("#CARW failed, +3={:02X} (carwComplete c183cf5c)", outcome);
+        why = fmt::format("#CARW failed, +3={:02X}", outcome);
     } else if ((m_.readByte(iob + 13) & 0x40) != 0) {
         result = 0x10;
-        why = "PL+13 bit 40 asks for the $MALAM path (NuRmalam), which this machine does not run";
+        why = "PL+13 bit 40 asks for the $MALAM path, which this machine does not run";
     } else {
-        // carwComplete c183ceb4: the link manager keeps the descriptor.
+        // On success the link manager keeps the descriptor.
         l.descriptor = descriptor;
         why = openLine(l);
     }
@@ -412,11 +412,10 @@ bool CommLines::finishCarw(Line& l)
     return true;
 }
 
-// After a detach: NuS36dlcDeactProt (c175f960, from the line deallocate
-// response) deactivates the protocol, and the device's quiesce action
-// (NuSNAQuiesceAct::scheduleRequest c18aad10..c18aad90) builds NuCarw's
-// release form from the descriptor the link manager kept, runs #CARW and
-// forgets the descriptor.  The release block (NuCarw c16c7ac0..c16c7b28):
+// After a detach: the SDLC line code deactivates the protocol (from the
+// line deallocate response), and the device's SNA quiesce action builds the
+// #CARW request's release form from the descriptor the link manager kept,
+// runs #CARW and forgets the descriptor.  The release block:
 // 'PL', +2 = 00, +4..5 the descriptor's +5..6 (line, descriptor type),
 // +7..11 its +0B..0F (the PL's +10..14), +15 its +10 (the nodes holding the
 // line).  #CARW (13A5..13D5) clears those nodes' bits and, with none left,
@@ -452,7 +451,7 @@ void CommLines::releaseDescriptor(Line& l)
         trace_.commData("line {}: #CARW release block {:06X}: {}", l.number, block, hex(bytes));
     }
     trace_.comm("line {}: detached; #CARW releases line descriptor {:06X}, parameter block {:06X} "
-                "(NuSNAQuiesceAct c18aad78)",
+                "(the SNA quiesce action)",
                 l.number, descriptor, block);
 }
 
@@ -482,12 +481,12 @@ bool CommLines::finishCarwRelease(Line& l)
 }
 
 // The station's own XID, from the PL's data block (+25 address, +28..29
-// length).  The SLL task's PL handler (c1721e30) points the line's XID
-// buffer (lineCB+0xE8) at the block when PL+7 is 90, and RecorLd (c175ddb8)
-// takes its length; enable's SnhActs (c17627ac) copies it into the activate-
+// length).  The SLL task's PL handler points the line's XID
+// buffer (lineCB+0xE8) at the block when PL+7 is 90, and RecorLd
+// takes its length; enable's SnhActs copies it into the activate-
 // station message, which keeps at most 222 bytes (stationCb+204), and the
 // IOP answers a primary's XID commands with it.  Change XID (op 0A,
-// UpdXidbf c175bd68) replaces it.  The block is read here, while the PL's
+// UpdXidbf) replaces it.  The block is read here, while the PL's
 // requester is the current task, rather than at enable.  Any other PL+7
 // leaves a null XID.
 std::vector<uint8_t> CommLines::lineOpenXid(int iob, const std::function<bool(int, int&)>& resolve)
@@ -500,7 +499,7 @@ std::vector<uint8_t> CommLines::lineOpenXid(int iob, const std::function<bool(in
     return xid;
 }
 
-// NuS36dlcLineAllocateSDLC: the port is allocated.  A link connects now,
+// The SDLC line allocation: the port is allocated.  A link connects now,
 // as a modem comes ready, and stays up until the line is detached; calls
 // (XID, contact) wait for the guest's enable.
 std::string CommLines::openLine(Line& l)
@@ -513,13 +512,13 @@ std::string CommLines::openLine(Line& l)
         l.partnerReady = false;
         l.backend->enable();
     }
-    return fmt::format("line {} open (NuS36dlcLineAllocateSDLC, RtsLomgd); {}", l.number, attached);
+    return fmt::format("line {} open (SDLC line allocated, RtsLomgd); {}", l.number, attached);
 }
 
 std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(int, int&)>& resolve, bool withPrefix)
 {
     std::vector<uint8_t> data;
-    // c183da04: the prefix carried inside the block at +65 goes first.
+    // The prefix carried inside the block at +65 goes first.
     if (withPrefix) {
         const int prefix = m_.readByte(iob + kOffPrefixLength);
         for (int i = 0; i < prefix; i++) data.push_back(m_.readByte(iob + kOffPrefix + i));
@@ -531,11 +530,12 @@ std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(i
     return data;
 }
 
-// The bytes a block's buffer field names, as NuCommSNAIoAction's
-// constructor finds them (c183d97c..c183d9fc).  With +5 bit 40 set the
+// The bytes a block's buffer field names, as the SNA communications I/O
+// action's constructor finds them.  With +5 bit 40 set the
 // field is a byte offset into the task work area behind the storage block
 // whose address an SVC 44 block carries at +56..58: the data is at
-// nutwbsss(block+24..26) + (field & 7FFFFF) - block+12 * 2048.  Otherwise
+// (the work area of the storage block at block+24..26) + (field & 7FFFFF)
+// - block+12 * 2048.  Otherwise
 // the field is real below 800000 and task-translated above.
 bool CommLines::guestBytes(int iob, int field, int length, const std::function<bool(int, int&)>& resolve,
                            std::vector<uint8_t>& out)
@@ -550,7 +550,7 @@ bool CommLines::guestBytes(int iob, int field, int length, const std::function<b
     const int block = m_.readAddr24(iob + 56);
     const int offset = (field & 0x7FFFFF) - m_.readByte(block + 12) * kPage;
     trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is relative (+5 bit 40) to storage block {:06X} at +56: work area "
-                "offset {:X} (c183d98c)",
+                "offset {:X}",
                 iob, field, block, offset);
     if (block == 0 || offset < 0 || !host_.workAreaPage) return false;
     for (int at = offset; at < offset + length;) {
@@ -587,7 +587,7 @@ void CommLines::completeLater(Line& l, int iob, uint8_t status, const std::strin
     removePending(l, iob);
     m_.writeByte(iob + kOffStatus, status);
     if (status == kPermanentError) m_.writeByte(iob + kOffException, 0xFF);
-    // NuS36dlcReturnCB c17693e0: code 1 when IOB+18 is set, else 0.
+    // The SDLC line code's return: code 1 when IOB+18 is set, else 0.
     const int code = m_.readByte(iob + kOffException) != 0 ? 1 : 0;
     IoBlock::complete(m_, iob, code);
     trace_.comm("SVC 44 iob={:06X} complete (line {}): status +39={:02X} ({}), code {} - {}", iob, l.number, status,
@@ -604,30 +604,30 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     Line* l = line(number);
 
     if (op == kOpReturnRead) {
-        // nusvc c18e4338 frees this request's ACE: it never completes.
+        // The SVC handler frees this request's ACE: it never completes.
         if (l != nullptr) returnRead(*l, iob);
         else trace_.comm("SVC 44 iob={:06X}: read block returned on line {}, which this machine does not have", iob,
                          number);
         return Outcome::NoCompletion;
     }
     if (l == nullptr || !l->open) {
-        // scheduleRequest c183d3a4..c183d3d8.
+        // As the request is scheduled.
         if (op == kOpTerminateDetach)
-            return complete(iob, kGood, 0, "detach of a line that is not open (c183d3d8)");
+            return complete(iob, kGood, 0, "detach of a line that is not open");
         return complete(iob, kLineNotAvailable, 0,
-                        l == nullptr ? "no such line (c183d3c4)" : "the line is not open (c183d3c4)");
+                        l == nullptr ? "no such line" : "the line is not open");
     }
-    // ConvertIOBProtocolByte c183c860 and the compatibility test of
-    // scheduleRequest c183d71c: an SDLC line takes types 2 and 3.
+    // ConvertIOBProtocolByte and the compatibility test made as the
+    // request is scheduled: an SDLC line takes types 2 and 3.
     if (type != 2 && type != 3)
         return complete(iob, kLineNotAvailable, 0,
-                        fmt::format("line type {:02X} is not SDLC: protocol mismatch (c183d770)", type));
+                        fmt::format("line type {:02X} is not SDLC: protocol mismatch", type));
     const bool primary = type == 3;
 
     switch (op) {
     case kOpEnable: {
-        // SLL/PLL enableIOB: the read blocks are built on the first enable
-        // (c183daf0..c183df24), then the line task activates the line and,
+        // SLL/PLL enableIOB: the read blocks are built on the first enable,
+        // then the line task activates the line and,
         // for a secondary, asks the IOP to activate the station
         // (InactiveSLSEnableLineFsm: SnhActs).  The enable is good
         // (SlRtsEnabGd) as soon as the line is up: the cable and modem are.
@@ -643,7 +643,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             l->enabled = true;
             l->station = Station::AwaitingContact;
         } else if (!primary && l->station == Station::Inactive) {
-            // LineActiveSLLEnableIOB (c172e9d0): NotsEnabl gives the
+            // LineActiveSLLEnableIOB: NotsEnabl gives the
             // station machine its enable, and an inactive secondary station
             // (after a DISC, an inop, or its own disconnect) is activated
             // again (InactiveSLSEnableLineFsm: SnhActs); RtsGd.
@@ -669,7 +669,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         if (l->station == Station::WaitingForDisconnect)
             return complete(iob, kRejected, 0,
                             "write after the call ended; the station waits for disconnect "
-                            "(WaitingForDisconnectPLSWriteIOBData c1747220: RtsRi)");
+                            "(WaitingForDisconnectPLSWriteIOBData: RtsRi)");
         if (l->station != Station::Contacted)
             return complete(iob, kLineNotAvailable, 0,
                             "write before the station is contacted (ActivateStationPending*WriteIOBData: RtsIs)");
@@ -705,7 +705,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             // The partner ended the call (RD) or the station went
             // inoperative: SLIC's station machine is in WaitingForDisconnect,
             // and the guest's disconnect completes at once and frees the
-            // station (WaitingForDisconnectPLSSendDisconnectIOB c1747110:
+            // station (WaitingForDisconnectPLSSendDisconnectIOB:
             // RtsGd, MsInact; next state Limbo).  The next open station is
             // good again.
             l->station = Station::AwaitingContact;
@@ -714,7 +714,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         }
         if (!primary && l->enabled && l->station == Station::Inactive)
             // A secondary whose station a DISC (or an inop) made inactive:
-            // InactiveSLSRequestDisconnectIOB (c174ced0) is RtsRi.
+            // InactiveSLSRequestDisconnectIOB is RtsRi.
             return complete(iob, kRejected, 0, "request disconnect on an inactive station (RtsRi)");
         if (l->station != Station::Contacted)
             return complete(iob, kLineNotAvailable, 0,
@@ -723,8 +723,8 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         l->silentUntil = -1;
         // DataStatePLSSendDisconnectIOB / DataStateSLSRequestDisconnectIOB:
         // PndDisc (or PndRdiob), SnhDacs; the IOP's deactivate-station
-        // response completes it (DisconnectingPLSDeactivateStationRsp
-        // c1746c40: CrtsDiscgd, RtsPwiob(41) on the writes, MsInact).  A
+        // response completes it (DisconnectingPLSDeactivateStationRsp:
+        // CrtsDiscgd, RtsPwiob(41) on the writes, MsInact).  A
         // primary's station is then gone (Limbo: open it again before the
         // next XID); a secondary's is inactive until the next enable.
         l->station = l->primary ? Station::AwaitingContact : Station::Inactive;
@@ -745,7 +745,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     case kOpOpenStation:
         if (!primary) break;   // SLL ignores 07
         if (!l->enabled) return complete(iob, kRejected, 0, "open station on a line that is not enabled (RtsOstaRi)");
-        // NuS36OsiobSdlc (c175de40): 23 when the line already has its
+        // The SDLC open station: 23 when the line already has its
         // stations (lineCB+92); a station that waits for its disconnect
         // still counts.
         if (l->station == Station::Open || l->station == Station::Contacted ||
@@ -764,7 +764,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             // WaitingForInitialXidPLSSendXidIOB: CpySxid, SnhActs, PndXid.
             // The block completes with the activate-station response:
             // RtsXid (10) on an answer, RtsXidcc(21) when none came
-            // (PrcActsrbd c1765fbc).
+            // (PrcActsrbd).
             l->localXid = outboundData(iob, resolve, false);
             trace_.commData("SVC 44 iob={:06X} XID out, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
             // A partner XID command the link already answered is this
@@ -796,8 +796,8 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                                         : "SNRM answered: the partner's link is ready (station contacted)");
             }
         } else {
-            // NuS36dlcSTWaitingForSendTestSendTestIob: PndTestIOB, SnhTest.
-            // A failed TEST response is RtsTestMsg(21) (c1759684).
+            // Waiting to send TEST, on the TEST IOB: PndTestIOB, SnhTest.
+            // A failed TEST response is RtsTestMsg(21).
             std::vector<uint8_t> info = outboundData(iob, resolve, false);
             trace_.commData("SVC 44 iob={:06X} TEST out, {} byte(s): {}", iob, info.size(), hex(info));
             if (l->backend) l->backend->sendTest(info, false, true);
@@ -815,11 +815,10 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     default:
         break;
     }
-    // PLL c32e6d70 / SLL c17221f8: an operation the line task does not take
+    // The PLL and SLL line tasks: an operation the line task does not take
     // is dropped without a completion.  The requester waits for ever.
     retain(*l, iob, op, -1, true);
-    trace_.comm("SVC 44 iob={:06X}: operation {:02X} ({}) is not taken by the {} line task and is never completed "
-                "(PLL c32e6d70, SLL c17221f8)",
+    trace_.comm("SVC 44 iob={:06X}: operation {:02X} ({}) is not taken by the {} line task and is never completed",
                 iob, op, opName(op), primary ? "primary" : "secondary");
     return Outcome::Retained;
 }
@@ -873,7 +872,7 @@ bool CommLines::buildPool(Line& l, int enableIob)
         trace_.comm("line {}: no system storage service; no read blocks built", l.number);
         return false;
     }
-    // c183daf4: line type 12 gets 24 data buffers of 2048, others 12 of
+    // Line type 12 gets 24 data buffers of 2048, others 12 of
     // 512; then 4 XID buffers of 256, 4 with no buffer and 6 TEST buffers of
     // the data size (count + 14 in all).
     const bool large = m_.readByte(enableIob + 7) == 12;
@@ -891,7 +890,7 @@ bool CommLines::buildPool(Line& l, int enableIob)
                             built);
                 return false;
             }
-            // buildReadIob (vtbl+0xC0) c183d120: the block's own header,
+            // buildReadIob (vtbl+0xC0): the block's own header,
             // the enable block's +7, +25..29, +42 and +44, op 01, the class.
             for (int b = 0; b < total; b++) m_.writeByte(at + b, 0);
             m_.writeHalf(at, kEyeRequest);
@@ -910,7 +909,7 @@ bool CommLines::buildPool(Line& l, int enableIob)
             bytes += total;
         }
     trace_.comm("line {}: {} read blocks built in system storage, {} bytes ({} data x {}, 4 XID x 256, 4 status, 6 "
-                "TEST; c183daf0)",
+                "TEST)",
                 l.number, built, bytes, count, size);
     return true;
 }
@@ -934,10 +933,10 @@ void CommLines::returnRead(Line& l, int iob)
         if (it->iob != iob) continue;
         it->held = false;
         if (!l.open) {
-            // c183e330: with the line closed the block and its buffer go.
+            // With the line closed the block and its buffer go.
             if (host_.freeSystemStorage) host_.freeSystemStorage(iob, kReadBlockHeader + it->bufferBytes);
             l.pool.erase(it);
-            trace_.comm("SVC 44 iob={:06X}: read block returned on closed line {}; freed (c183e330)", iob, l.number);
+            trace_.comm("SVC 44 iob={:06X}: read block returned on closed line {}; freed", iob, l.number);
             return;
         }
         trace_.comm("SVC 44 iob={:06X}: read block returned to line {}'s pool", iob, l.number);
@@ -973,7 +972,7 @@ bool CommLines::deliverInbound(Line& l)
         if (static_cast<int>(in.data.size()) > block->bufferBytes)
             trace_.comm("line {}: {} byte(s) inbound for a {}-byte buffer; truncated", l.number, in.data.size(),
                         block->bufferBytes);
-        // SnsRiob c1761dc0 / SnsSnrm / SnsXidr: the fields a filled read
+        // SnsRiob / SnsSnrm / SnsXidr: the fields a filled read
         // block carries.
         for (int i = 0; i < length; i++) m_.writeByte(at + kOffPrefix + i, in.data[static_cast<std::size_t>(i)]);
         m_.writeByte(at + kOffStation, l.stationAddress);
@@ -987,8 +986,8 @@ bool CommLines::deliverInbound(Line& l)
         m_.writeByte(at + kOffLine, static_cast<uint8_t>(l.number));
         m_.writeHalf(at + kOffTask, static_cast<uint16_t>(l.owner));
         block->held = true;
-        trace_.comm("line {}: read block {:06X} -> task {:04X}: status +39={:02X} ({}), {} byte(s) (nupostic c18b54c0, "
-                    "event 0800, flags 68)",
+        trace_.comm("line {}: read block {:06X} -> task {:04X}: status +39={:02X} ({}), {} byte(s) (posted as a comm "
+                    "read completion, event 0800, flags 68)",
                     l.number, at, l.owner, in.status, statusName(in.status), length);
         if (length > 0) {
             std::vector<uint8_t> shown(in.data.begin(), in.data.begin() + length);
@@ -996,9 +995,9 @@ bool CommLines::deliverInbound(Line& l)
         }
         const bool ok = host_.postToTask && host_.postToTask(l.owner, at);
         if (!ok) {
-            // nupostic finds no task with the id: nuerr(105) on the machine.
+            // The post finds no task with the id: machine check 105.
             block->held = false;
-            trace_.comm("line {}: no task {:04X} to post read block {:06X} to (nupostic: nuerr 105); the item is "
+            trace_.comm("line {}: no task {:04X} to post read block {:06X} to (machine check 105); the item is "
                         "dropped",
                         l.number, l.owner, at);
         }
@@ -1064,7 +1063,7 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown)
     // secondary, and the pending writes get RtsPwiob(81);
     // DataStatePLSStationInop -> SnsRiobto (21) on a primary.
     // The station machines' next states (the PLSStateMachine and
-    // SLSStateMachine tables, built at c17496c0 and c174dc00): a primary's
+    // SLSStateMachine tables): a primary's
     // station inop in data state waits for the guest's disconnect
     // (WaitingForDisconnect), a line inop frees it (Limbo); a secondary's
     // station is inactive either way, until the next enable.
@@ -1211,7 +1210,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
             return;
         }
         if (Pending* p = findPending(l, kOpTest)) {
-            // NuS36dlcSTTestPendingTestResponse: RtsTestMsg(10), SnsTestRsp.
+            // A TEST response while TEST is pending: RtsTestMsg(10), SnsTestRsp.
             completeLater(l, p->iob, kGood, "TEST answered (RtsTestMsg)");
             posted = true;
             queueInbound(l, kTestBuffer, kTestResponse, e.data);
@@ -1227,10 +1226,10 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
             }
         } else if (l.station == Station::AwaitingContact) {
             // The activate-station response comes after contact, carrying
-            // the primary's XID (ContactPendingContactRspGood c17c0e40,
+            // the primary's XID (ContactPendingContactRspGood,
             // CopyContactRspData): ActivateStationPendingSLSActivate-
-            // StationRspGood (c174cce0) runs CpyRxid, SnsXidr (an XID read
-            // block, 18 on a type-2 line, c17664e0), then SnsSnrm (16).
+            // StationRspGood runs CpyRxid, SnsXidr (an XID read
+            // block, 18 on a type-2 line), then SnsSnrm (16).
             // The IOP answers UA.
             l.backend->contact();
             l.station = Station::Contacted;
@@ -1248,10 +1247,10 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
         l.xidSent = false;
         if (l.station == Station::Contacted) {
             // The partner ended the call.  A primary:
-            // DataStatePLSStationDisconnected (c1747380) posts SnsRdiscr
+            // DataStatePLSStationDisconnected posts SnsRdiscr
             // (14) and the station waits for the guest's disconnect
             // (WaitingForDisconnect), which is then good at once.  A
-            // secondary: DataStateSLSStationDisconnected (c174bd00) posts
+            // secondary: DataStateSLSStationDisconnected posts
             // SnsDisc (15), ends the pending writes with RtsPwiob(41),
             // cleans the station (ClnStn) and makes it inactive until the
             // next enable.
@@ -1305,8 +1304,8 @@ bool CommLines::expireTimers(Line& l)
             // all: the line, not the partner, is down, as with a modem
             // that has no carrier.  A line inop while the station is being
             // activated completes the XID or SNRM with the IOP's line-inop
-            // code, not 21 (ActivateStationPendingPLSInopLineSnaFsm
-            // c1748010: RtsSnrm, RtsXidcc with the message's +91, then
+            // code, not 21 (ActivateStationPendingPLSInopLineSnaFsm:
+            // RtsSnrm, RtsXidcc with the message's +91, then
             // MsInact).  That code is taken to be 81, as SnsPhe's
             // [inferred]; SSP answers it with SYS-8457, "Connection
             // failure", and may be told to retry.

@@ -46,19 +46,19 @@ struct CommandArm {
 };
 
 const CommandArm kByCommand[] = {
-    {0x02, {8, WsAction::SaveScreen, "c18beb08"}},
-    {0x12, {9, WsAction::RestoreScreen, "c18becb4"}},
-    {0x22, {6, WsAction::ReadInputFields, "c18beb58"}},
-    {0x27, {4, WsAction::Put, "c18bec40"}},
-    {0x32, {6, WsAction::ReadInputFields, "c18beba0"}},
-    {0x33, {10, WsAction::SetOnMsgWaiting, "c18becd8"}},
-    {0x40, {12, WsAction::Clear, "c18bed48"}},
-    {0x42, {6, WsAction::ReadInputFields, "c18beabc"}},
-    {0x43, {11, WsAction::SetOffMsgWaiting, "c18bed10"}},
-    {0x47, {13, WsAction::GetPrinterStatus, "c18bed80"}},
-    {0x62, {7, WsAction::ReadScreen, "c18bec8c"}},
-    {0xA7, {5, WsAction::PutWithInvite, "c18bec68"}},
-    {0xC3, {14, WsAction::CancelInvite, "c18bec1c"}},
+    {0x02, {8, WsAction::SaveScreen}},
+    {0x12, {9, WsAction::RestoreScreen}},
+    {0x22, {6, WsAction::ReadInputFields}},
+    {0x27, {4, WsAction::Put}},
+    {0x32, {6, WsAction::ReadInputFields}},
+    {0x33, {10, WsAction::SetOnMsgWaiting}},
+    {0x40, {12, WsAction::Clear}},
+    {0x42, {6, WsAction::ReadInputFields}},
+    {0x43, {11, WsAction::SetOffMsgWaiting}},
+    {0x47, {13, WsAction::GetPrinterStatus}},
+    {0x62, {7, WsAction::ReadScreen}},
+    {0xA7, {5, WsAction::PutWithInvite}},
+    {0xC3, {14, WsAction::CancelInvite}},
 };
 
 // The action executor's own table, action code 0..23.  Codes 1, 2 and 17

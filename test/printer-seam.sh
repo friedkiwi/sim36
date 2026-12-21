@@ -77,7 +77,7 @@ EOF
 
 # The printer is declared to the guest by the six-byte record `82` Read Current
 # Configuration reports, byte 1 bits 0x30 = 0x20 - which is exactly what
-# `Nudev5250::isaPrinter` (c185dac4) reads and the only decoded thing that says
+# the 5250 device's printer test reads and the only decoded thing that says
 # "printer" anywhere on this path.
 check "the controller reports a printer slot" "$TMP/idle.out" \
       "0.4 unit 04 printer code PB (20 11)"

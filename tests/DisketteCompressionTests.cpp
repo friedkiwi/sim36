@@ -1,5 +1,6 @@
 // SVC 45, diskette data compression: the record format and the request
-// contract decoded from the Advanced/36's NuCompress (DisketteCompression.h).
+// contract decoded from the Advanced/36's diskette compression
+// (DisketteCompression.h).
 // Every vector here is built from the decoded rules; none comes from a
 // diskette.
 #include <doctest/doctest.h>
@@ -252,7 +253,7 @@ TEST_CASE("SVC 45 expansion: an incomplete record is carried to the next request
 {
     // Two disk sectors written as two SVC 45 requests of one diskette
     // sector each.  The first ends in a literal whose bytes are on the next
-    // sector, so its state stays (NuCompress+40 = DA) and the next request
+    // sector, so its state stays (state +40 = DA) and the next request
     // goes on with it.
     std::vector<uint8_t> sector1(1024, 0x00), sector2(1024, 0x00);
     sector1[0] = 0xBF;   // 63 blanks
@@ -497,7 +498,7 @@ TEST_CASE("SVC 45 through the device set: compress a disk file to the diskette a
     CHECK(rig.state.readByte(Rig::diskIob + 10) == DisketteCompression::kDiskWrite);
     CHECK(rig.state.readAddr24(Rig::diskIob + DisketteCompression::kDiskOffSector) == 25);
     CHECK(rig.state.readByte(Rig::diskIob + 6) == 0x40);
-    // nurdback leaves the request's count and sector in the IOB; the
+    // The diskette read-back leaves the request's count and sector in the IOB; the
     // command stays the caller's.
     CHECK(rig.state.readByte(Rig::iob + DisketteIoBlock::kOffCommand) == DisketteCompression::kReadData);
     CHECK(rig.state.readHalf(Rig::iob + DisketteIoBlock::kOffSequentialSector) == 2);
@@ -509,7 +510,7 @@ TEST_CASE("SVC 45 through the device set: compressing to a write-protected diske
 {
     // The assist's diskette write goes through the same driver, which
     // answers 45 for a protected diskette; the assist ends the request with
-    // that code (NuCompress::compress, ffffffffc184ad80..ad88), and the
+    // that code (the compressor), and the
     // machine does not stop.
     Rig rig(true);
     std::vector<uint8_t> sector(256, 0xC1);

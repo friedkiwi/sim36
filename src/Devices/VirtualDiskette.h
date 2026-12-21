@@ -38,16 +38,15 @@ public:
     // modifier, the data address, the autoloader slot and CHRNX) and those
     // are the only five the model reads.  The completion fields the device
     // writes back (iob+10..12, 18, 1C..1F and 20) are the exact set
-    // NuDsktIoAction::nurdback stores.  The rest are a best fit of the field
+    // diskette read-back stores.  The rest are a best fit of the field
     // shapes onto the System/34 layout.
     static constexpr int kOffFlags = 0x07;
     // Bit 6 of iob+07 (mask 0x02): on a write-control-record request (D6)
     // to the label cylinder, write the one record in the buffer to every
-    // sector from R to the end of the track.  NuRdDskt::EatTheAction reads
-    // the byte (ffffffffc1715c54, copied from iob+07 by nurdsetup) and,
-    // with this bit set and C = 0, sets its per-call record count to one
-    // and loops over the rest of the track with the same buffer
-    // (ffffffffc1715c60..ffffffffc1715d2c).  SSP sets it when it deletes the
+    // sector from R to the end of the track.  The diskette driver reads
+    // the byte (copied from iob+07 by the diskette read setup) and, with
+    // this bit set and C = 0, sets its per-call record count to one and
+    // loops over the rest of the track with the same buffer.  SSP sets it when it deletes the
     // unused data-set labels: one 'D' record, R to the end of the track.
     static constexpr int kFlagRepeatToEndOfTrack = 0x02;
     static constexpr int kOffCommand = 0x0A;
@@ -56,9 +55,8 @@ public:
     static constexpr int kOffStatus0 = 0x10;      // 0x10..0x13
     // The completion address of a CHRNX request: the cylinder, head and
     // record AFTER the last one processed.  The device writes these three
-    // bytes; nothing reads them on the way in.  NuRdDskt::EatTheAction
-    // (ffffffffc171638c..ffffffffc17165ac) computes them and
-    // NuDsktIoAction::nurdback (ffffffffc186efe0) copies them to iob+10..12.
+    // bytes; nothing reads them on the way in.  The diskette driver
+    // computes them and the diskette read-back copies them to iob+10..12.
     // #CSVJ, the diskette label reader behind TOLIBR, builds its next label
     // read from iob+12 (`MVC 26(XR1),12(XR1)` after every SVC 41).
     static constexpr int kOffNextCylinder = 0x10;
@@ -70,14 +68,14 @@ public:
     // sector 5) ends exactly at the last sector of #IPLBOOT's extent.
     static constexpr int kOffSequentialSectorCount = 0x11;
     static constexpr int kOffAutoloaderSlot = 0x14;   // phase 1 writes it before D8
-    // 3 bytes.  nurdsetup copies them for every request (+176,
-    // ffffffffc186f300); SVC 45 is the one that reads them: the chain field,
+    // 3 bytes.  The diskette read setup copies them for every request
+    // (+176); SVC 45 is the one that reads them: the chain field,
     // the real address of the disk IOB (SA21-9436 3-138 note 2).
     static constexpr int kOffChain = 0x15;
     // The sides of the medium, as the caller declares them: 00 two-sided,
-    // 80 one-sided.  NuRdDskt reads it (ffffffffc1715920, ffffffffc1716374)
-    // to choose the sectors-per-cylinder arithmetic of a CHRNX address and
-    // never writes it; nurdback copies it back unchanged.
+    // 80 one-sided.  The diskette driver reads it to choose the
+    // sectors-per-cylinder arithmetic of a CHRNX address and never writes
+    // it; the read-back copies it back unchanged.
     static constexpr int kOffSides = 0x18;
     static constexpr int kSidesTwo = 0x00;
     static constexpr int kSidesOne = 0x80;
@@ -92,8 +90,8 @@ public:
     // FFFF here, which SA21-9243-4 8-12 names as the recalibrate address.
     // After a CHRNX request the device overwrites it with the completion
     // cylinder and head (cylinder in the high byte): SA21-9243-4 8-11's
-    // "final cylinder and head", and the halfword EatTheAction stores at
-    // ffffffffc17164c4 for nurdback to copy here.
+    // "final cylinder and head", and the halfword the diskette driver
+    // stores for the read-back to copy here.
     static constexpr int kOffSequentialSector = 0x1E;
     static constexpr int kOffResidualSectorCount = 0x20;
     // Reads 0000 in every observed IOB; role unknown, nothing reads it.
@@ -109,7 +107,7 @@ public:
     static constexpr int kOffRecordCount = 0x28;
     // X = 26 (hex 1A) on a write-control-record request means "to the end
     // of the track", and the driver posts completion 44, end of track, for
-    // it (ffffffffc1715c74).
+    // it.
     static constexpr int kRecordCountToEndOfTrack = 26;
     // The record field of a format (D7) request: SSP's INIT puts B7 there
     // and the driver never reads it.
@@ -169,20 +167,17 @@ public:
     // 45, write protected: the Advanced/36's own addition to the System/34
     // set.  The diskette IOP reports a write to a protected diskette as
     // error class 02, code 88, and every write-side error routine of the
-    // driver turns that into 45 and nothing else does: NuRdERP::write
-    // (ffffffffc1716914..ffffffffc1716934), ::writecn (D6,
-    // ffffffffc1716b2c..ffffffffc1716b4c), ::format (D7,
-    // ffffffffc17166f8..ffffffffc1716710) and ::allwrtprm (the drive's
-    // write-protect status bit, ffffffffc1717528..ffffffffc171754c).
-    // NuRdERP::read never produces it.  SSP tests for it by name: #CSVJ's
+    // driver turns that into 45 and nothing else does: the error-recovery
+    // write, control-record write (D6), format (D7) and write-protect check
+    // (the drive's write-protect status bit).  The error-recovery read never
+    // produces it.  SSP tests for it by name: #CSVJ's
     // record 3 write at the start of a diskette job, #CSVI's data write
     // (CLI X'45',6(XR1) after SVC 41).
     static constexpr int kWriteProtected = 5;
     static constexpr int kUnsupportedControlRecord = 9;
 
     // The last linear record index a request on 1024-byte media may end
-    // past: NuRdDskt::EatTheAction (ffffffffc1715ab0..ffffffffc1715ad8)
-    // forms the index after the request's last record, and when it exceeds
+    // past: the diskette driver forms the index after the request's last record, and when it exceeds
     // 1184 with 1024-byte records and no format in progress the request
     // completes 42, end of volume, without touching the medium.  1184 is the
     // last record of cylinder 74 head 1, so the alternate cylinders 75 and
@@ -193,7 +188,7 @@ public:
     static constexpr int kFirstAlternateCylinder = 75;
 
     // What a successful CHRNX request (D0..D7) leaves in the IOB, computed
-    // the way NuRdDskt::EatTheAction does it: the request's first record
+    // the way the diskette driver does it: the request's first record
     // becomes a linear index (cylinder 0 is 26 records per side whatever N
     // says; other cylinders 26 per side for N=0/1 and 8 for N=2/3), the
     // record count X+1 is added, and the result is turned back into
@@ -250,7 +245,7 @@ public:
     bool eject();
 
     // How a media change is reported.
-    //  - HostStamp: the Advanced/36.  The host tells SLIC's NuRdDskt that
+    //  - HostStamp: the Advanced/36.  The host tells the A/36's diskette driver that
     //    the diskette changed, and the driver compares the label record 3
     //    stamp SSP wrote (see checkStamp).
     //  - ReadyLatch: a System/36 with its own diskette attachment (5360,
@@ -275,8 +270,8 @@ public:
     // completion code has been posted either way.
     bool execute(int iob, uint8_t qByte);
 
-    // The diskette leg of SVC 45 (NuDsktIoAction::compressSvc,
-    // ffffffffc186ebc0): the same driver on the same IOB, with the command
+    // The diskette leg of SVC 45 (the diskette I/O action's compression
+    // service): the same driver on the same IOB, with the command
     // given here instead of iob+0A and, when `data` is not null, a host
     // buffer of `capacity` bytes instead of the guest buffer at iob+0D.  The
     // completion fields go to the IOB as for SVC 41, but nothing is posted:
@@ -319,7 +314,7 @@ private:
     // The medium was changed.  HostStamp: no request has gone to it since.
     // ReadyLatch: the 'diskette ready' latch is off, until a recalibrate.
     bool mediaChanged_ = false;
-    // NuRdDskt's media-change stamp (r28+0x148 and r28+120): Off after DF,
+    // The diskette driver's media-change stamp (r28+0x148 and r28+120): Off after DF,
     // Armed after DE or DA, Saving while a record 3 write is in flight,
     // Kept once it completed, Changed when another diskette was found (a
     // later change is then not checked, until record 3 is written again).
@@ -327,14 +322,13 @@ private:
     enum class StampState { Off, Armed, Saving, Kept, Changed };
     StampState stampState_ = StampState::Off;
     std::array<uint8_t, 4> stamp_{};
-    // Where a format sequence stands, NuRdDskt's own state (r28+0x138):
+    // Where a format sequence stands, the diskette driver's own state (r28+0x138):
     // a format is the label cylinder's two tracks and then the first data
     // track, which formats the whole diskette; the tracks after it are
     // checked and counted until the last primary track ends the sequence.
     // Failed is the state a refused whole-diskette format leaves: the
-    // driver's format error routine adds 256 to r28+0x138
-    // (ffffffffc1716694), so no later track request fits a step of the
-    // sequence until a new one starts.
+    // driver's format error routine adds 256 to r28+0x138, so no later track
+    // request fits a step of the sequence until a new one starts.
     enum class FormatState { Idle, LabelHead0, LabelHead1, Formatted, Failed };
     FormatState formatState_ = FormatState::Idle;
     long long readsIssued_ = 0, recordsRead_ = 0, writesIssued_ = 0, recordsWritten_ = 0;

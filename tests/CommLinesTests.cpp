@@ -94,7 +94,7 @@ struct Rig {
         });
     }
 
-    // PL+24 is a secondary station's address (RecorLd c175ddc4).
+    // PL+24 is a secondary station's address (RecorLd).
     int lineOpen(int at, int line, uint8_t kind = 0x90, uint8_t station = 0xC1)
     {
         for (int i = 0; i < 32; i++) m.writeByte(at + i, 0);
@@ -195,7 +195,7 @@ TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when alread
     REQUIRE(r.sspCalls.size() == 1);
     CHECK(std::get<0>(r.sspCalls[0]) == "#CARW");
     CHECK(std::get<2>(r.sspCalls[0]) == CommLines::carwToken(1));
-    // NuCarw's block: 'PL' 80 00, line 1, an SDLC secondary's descriptor
+    // The #CARW request's block: 'PL' 80 00, line 1, an SDLC secondary's descriptor
     // type 84, PL+10..14, and node 00B5's bit 40.
     const int block = std::get<1>(r.sspCalls[0]);
     const std::vector<uint8_t> expected = {0xD7, 0xD3, 0x80, 0x00, 0x01, 0x84, 0x00, 0x01, 0x4A, 0xEC, 0x00,
@@ -213,7 +213,7 @@ TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when alread
     CHECK(r.m.readByte(0x4000 + 12) == 0xEC);   // a parameter, never a result
     CHECK(r.completions == std::vector<int>{0x4000});
     CHECK_FALSE(r.lines.isRetained(0x4000));
-    CHECK(r.stored == 0);   // ~NuCarw frees the block
+    CHECK(r.stored == 0);   // the #CARW request frees the block
     REQUIRE(r.operatorLines.size() == 1);
     CHECK(r.operatorLines[0] == "line1: SDLC line opened by the system (2609 CMN01), nothing connected");
     // The call has been answered: the token is no longer waited for.
@@ -231,7 +231,7 @@ TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when alread
 
 TEST_CASE("svc44: #CARW's failures, and a call that cannot be posted")
 {
-    // carwComplete c183cf5c: bit 01 -> 22, else bit 02 -> 11, else 10.
+    // carwComplete: bit 01 -> 22, else bit 02 -> 11, else 10.
     const std::vector<std::pair<uint8_t, uint8_t>> cases = {{uint8_t{0x01}, uint8_t{0x22}},
                                                             {uint8_t{0x03}, uint8_t{0x22}},
                                                             {uint8_t{0x02}, uint8_t{0x11}},
@@ -502,7 +502,7 @@ TEST_CASE("svc44 over a link: a secondary answers XID, is contacted, and carries
 }
 
 // The secondary's XID before any change XID is the PL's data block
-// (SLL PL handler c1721e30, RecorLd c175ddb8, SnhActs c17627ac); a PL
+// (the SLL PL handler, RecorLd, SnhActs); a PL
 // whose +7 is not 90 leaves a null XID.
 TEST_CASE("svc44 over a link: a secondary answers with the XID from its line open")
 {
@@ -529,7 +529,7 @@ TEST_CASE("svc44 over a link: a secondary answers with the XID from its line ope
 
 // IOB+5 bit 40: the buffer field is a byte offset into the task work area
 // of the storage block at IOB+56..58, counted from page block+12
-// (NuCommSNAIoAction's constructor, c183d98c..c183d9e0).
+// (the SNA communications I/O action's constructor).
 TEST_CASE("svc44 over a link: a write's buffer may be an offset in a storage block's work area")
 {
     Rig r;
@@ -985,7 +985,7 @@ TEST_CASE("svc44: a detach releases the line's #CARW descriptor, so the line ope
     CHECK(r.sspCalls.size() == 1);
 
     // Terminate and detach: the line deallocates, and #CARW runs with
-    // NuCarw's release form (+2 = 00).
+    // The #CARW request's release form (+2 = 00).
     REQUIRE(r.issue(r.request(0x4200, CommLines::kOpTerminateDetach, 3)) == CommLines::Outcome::Completed);
     CHECK(r.status(0x4200) == 0x10);
     REQUIRE(r.sspCalls.size() == 2);
@@ -1140,7 +1140,7 @@ TEST_CASE("svc44: operator messages are printed on a change and summarised once 
 
 // A partner that ends the call on purpose (OS/400's switched disconnect
 // after its last session) is an orderly disconnect, which the station
-// machines of the V4R4 NuS36dlc code take without giving up the line:
+// machines of the A/36 host's SDLC line code take without giving up the line:
 //   primary   DataStatePLSStationDisconnected posts RD (14) and the station
 //             waits for the guest's disconnect (WaitingForDisconnect);
 //             that disconnect is good at once (RtsGd, MsInact) and frees

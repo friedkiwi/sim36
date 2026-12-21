@@ -60,7 +60,7 @@ void WorkStationSlot::bindTransferRenderer()
 
 void WorkStationSlot::activateAtIpl(bool acquiredHri)
 {
-    // rdcnf (command 82) enumerates native NuWs objects which already own an
+    // rdcnf (command 82) enumerates native work-station objects which already own an
     // HRI, not the persistent command-81 station map.  A console/file printer
     // backend is an always-present physical endpoint and therefore has that
     // object at IPL; ordinary displays and an unattached TN5250 printer do
@@ -130,7 +130,7 @@ int WorkStationController::readCurrentConfiguration(std::vector<uint8_t>& buffer
             // This is independent of command-81 configuration and of TCP
             // ownership.
             if (!slot->nativeActive()) {
-                trace_.ws("  unit {:02X}: NuWs+F8 null; omitted by rdcnf", slot->unitAddress());
+                trace_.ws("  unit {:02X}: work-station +F8 null; omitted by rdcnf", slot->unitAddress());
                 continue;
             }
             if (written >= capacity) break;
@@ -180,8 +180,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         // applied to the record alone, a NARROWER test than the machine's.
         int unit = rec[0];
         if ((unit & 0x88) != 0) {
-            trace_.ws("  record {}: {} - byte 0 = {:02X} has the 0x88 bits the controller reserves, cnerr reason 3 "
-                      "(c183ad90)",
+            trace_.ws("  record {}: {} - byte 0 = {:02X} has the 0x88 bits the controller reserves, cnerr reason 3",
                       i, hex(rec), unit);
             return 3;
         }
@@ -191,7 +190,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         // accepted a command-81 record: it reports reason 4 when the NATIVE
         // ACTIVE object is non-null.
         if (slot != nullptr && slot->nativeActive()) {
-            trace_.ws("  record {}: unit {:02X} already has NuWs+F8 native active; cnerr reason 4 (c183ade4..c183ae1c)",
+            trace_.ws("  record {}: unit {:02X} already has work-station +F8 native active; cnerr reason 4",
                       i, unit);
             return 4;
         }
@@ -201,7 +200,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
             // station with nothing behind it, and inventing one would report
             // a terminal the configuration never declared.
             trace_.ws("  record {}: unit {:02X} (port {} address {}) is not declared in the machine definition - cnfws would "
-                      "call NuMach::createNuWs here, which needs a backend this emulator has no way to conjure",
+                      "create a work-station object here, which needs a backend this emulator has no way to conjure",
                       i, unit, portOf(unit), addressOf(unit));
             continue;
         }
@@ -209,7 +208,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         slot->configure(rec);
         if (unit == 0) lastConfigureIncludedZeroAddress_ = true;
         trace_.ws("  record {}: unit {:02X} configured, {}; {}", i, unit, hex(rec),
-                  slot->isPrinter ? "printer device" : "null-transfer action 0 -> internal NuDsp5250 renderer");
+                  slot->isPrinter ? "printer device" : "null-transfer action 0 -> internal 5250 display renderer");
     }
     return 0;
 }

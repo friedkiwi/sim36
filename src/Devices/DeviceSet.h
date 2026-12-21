@@ -236,14 +236,14 @@ public:
     // which is what makes SSP treat the returning terminal as a newly
     // powered-on station.  False when the unit was not active.
     bool deactivateUnit(int unitAddress);
-    // wsdcbchk's findWs (V4R4 SLIC c18c9020): whether the unit has an active
-    // display object, NuActiveWs.  A printer, an unconfigured unit and a
+    // wsdcbchk's findWs: whether the unit has an active
+    // display object (an active work station).  A printer, an unconfigured unit and a
     // display switched off since its bind have none.
     bool hasActiveDisplay(int unitAddress) const;
     // The controller's own message-waiting command, staged in the unit block
-    // and issued by wsissu05 without a guest IOB: wscmd 33 (c18becd8) or 43
-    // (c18bed10), action 10 or 11, NuDsp5250::setOnMsgWaiting /
-    // setOffMsgWaiting.  False when the unit has no active display.
+    // and issued by wsissu05 without a guest IOB: wscmd 33 or 43,
+    // action 10 or 11, the 5250 display's set-on / set-off message-waiting
+    // action.  False when the unit has no active display.
     bool setMessageWaiting(int unitAddress, bool on);
     // Consume the first native initial-activation status the response scan
     // can see.
@@ -271,12 +271,12 @@ public:
 
     // The device half of SVC 40-48.
     bool deviceSvc(processors::controlstorage::SvcRequest& req);
-    // True once for a request whose ACE nusvc frees without a completion
+    // True once for a request whose ACE the SVC handler frees without a completion
     // (SVC 44 operation 01, a read block handed back).
     bool takeReleaseWithoutCompletion(int iob);
 
-    // NuActiveCtl::wsopend gives a display's output area back to the work
-    // station work space through NuEmul::nuxfreec (c18c59d0), and the
+    // The controller's output end (wsopend) gives a display's output area back
+    // to the work station work space by freeing system queue space, and the
     // allocator behind that space belongs to the control storage processor,
     // which installs this.  Arguments: the storage block, the area's virtual
     // address, its length and the caller's name for the trace.  Without it
@@ -294,7 +294,7 @@ public:
     static std::string commandName(int cmd);
 
     // Work station command 22, Read modified fields: what
-    // NuDsp5250::readInputFields (V4R4 c1870568..c1870680) makes of the
+    // the 5250 display's read-input-fields action makes of the
     // display's record (cursor row, cursor column, AID, then SBA row column
     // + data per modified field) for an action of `requested` bytes on a
     // screen `columns` wide.  The result is min(record length, requested)
@@ -384,7 +384,7 @@ private:
     void completeScreenSave(int iob, PendingScreenSave& pending);
     bool readScreen(int iob, WorkStationSlot& slot);
     // Copy a Read Screen image into the guest buffer the way
-    // NuDsp5250::readScreen does and post the completion.  An empty image
+    // the 5250 display's read-screen action does and post the completion.  An empty image
     // blank-fills the whole buffer.
     void completeScreenRead(int iob, const std::vector<int>& destination, int capacity,
                             const std::vector<uint8_t>& image);
@@ -429,7 +429,7 @@ private:
     long long unmodelledRequests_ = 0;
     long long dataStorageControllerRequests_ = 0;
     long long compressionRequests_ = 0;
-    // NuEmul+208: the assist's state, kept only while a request is
+    // The emulator layer's assist state, kept only while a request is
     // unfinished.
     std::unique_ptr<DisketteCompression> compression_;
 };

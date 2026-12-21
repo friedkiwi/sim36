@@ -292,11 +292,10 @@ public:
     // ATN or SRQ flag), through the same inbound path.  False for any other
     // flag, or when this is not the console attachment.
     bool injectConsoleControl(WorkstationRecordFlags key);
-    // The display's message-waiting indicator.  V4R4 SLIC's
-    // NuDsp5250::setOnMsgWaiting / setOffMsgWaiting (c18703c0 / c1870400)
-    // pass special opcode 11 / 12 to the display, and its TN5250 driver
-    // (IdeTel5250WsDevDriver::setMessageWaitingIndicator c67884e0,
-    // resetMessageWaitingIndicator c6788380) sends exactly that as a
+    // The display's message-waiting indicator.  The A/36 host's 5250 display
+    // set-on / set-off message-waiting actions pass special opcode 11 / 12 to
+    // the display, and its TN5250 driver (setMessageWaitingIndicator /
+    // resetMessageWaitingIndicator) sends exactly that as a
     // header-only record: RFC 1205 opcode 0B Turn On Message Light or 0C
     // Turn Off Message Light.  The console attachment also shows it on the
     // operator interface.  The indicator outlives the client: a client that

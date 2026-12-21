@@ -36,9 +36,9 @@ public:
     // The same +0x43..0x45 is the virtual address of an area the display
     // manager assigned out of the work station work space (SVC 2C), and the
     // halfword at +0x46 its length; zero means none.  The controller frees
-    // it: NuActiveCtl::wsopend (c18c59b0..c18c59e4), which wsrspnse
-    // schedules when the response to an output arrives (c18c8568, c18c8654),
-    // and NuEmul::nupdasgl on the error-posting path (c18dbca8..c18dbd00).
+    // it: the controller's output end (wsopend), which wsrspnse schedules
+    // when the response to an output arrives, and the emulator layer's
+    // error-posting path.
     static constexpr int kOffWorkSpaceAreaLength = 0x46;
     // wsopend clears this +6 bit together with the length, and only then.
     static constexpr uint8_t kFlagWorkSpaceArea = 0x04;

@@ -92,7 +92,7 @@ TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
     CHECK(output.find("control-storage operation DF acknowledged successfully") != std::string::npos);
 }
 
-TEST_CASE("diskette: the CHRNX completion address follows NuRdDskt's arithmetic")
+TEST_CASE("diskette: the CHRNX completion address follows the diskette driver's arithmetic")
 {
     using devices::DisketteIoBlock;
     auto next = [](int c, int h, int r, int n, int records, int sides) {
@@ -567,9 +567,9 @@ TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 27 unwraps an SSP saved-
     CHECK(terminal.console()->fields()[0].col == 6);
 }
 
-// NuActiveCtl::wsopend (c18c59a8..c18c59f4): a C0 output first gives the
+// The controller's output end (wsopend): a C0 output first gives the
 // unit block's work-space area (+0x43..0x45, length +0x46) back through
-// nuxfreec, on the storage block named at guest 0x0915, then zeroes the
+// freeing system queue space, on the storage block named at guest 0x0915, then zeroes the
 // length and clears +6 bit 04.  With no area it frees nothing and leaves
 // bit 04 alone.
 TEST_CASE_FIXTURE(ConsoleStation, "workstation: a C0 output frees the unit block's work-space area once")
@@ -665,7 +665,7 @@ void issueReadScreen(machine::MachineState& state, devices::DeviceSet& devices, 
 
 }  // namespace
 
-// NuDsp5250::readScreen (V4R4 c27f3810): the terminal's screen image, copied
+// The 5250 display's read-screen action: the terminal's screen image, copied
 // up to the action's length, then an ordinary successful completion.
 TEST_CASE_FIXTURE(ConsoleStation, "workstation: command 62 Read Screen copies the display's regen buffer to the IOB buffer")
 {
@@ -727,7 +727,7 @@ TEST_CASE("workstation: command 62 with no terminal attached blank-fills the IOB
     CHECK(state.readByte(data + 100) == 0xEE);
 }
 
-// NuDsp5250::readInputFields, command 22 arm (V4R4 c1870568..c1870680).
+// The 5250 display's read-input-fields action, command 22 arm.
 TEST_CASE("workstation: command 22 turns the cursor and SBA addresses into screen offsets")
 {
     // The S/36 -> OS/400 sign-on that wedged: cursor 7,53, Enter, the User

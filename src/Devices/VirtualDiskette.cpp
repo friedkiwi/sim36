@@ -72,7 +72,7 @@ DisketteIoBlock::ChrnxCompletion DisketteIoBlock::chrnxCompletion(int c, int h, 
     const int next = chrnxIndex(c, h, r, n, sides) + records;
 
     if (!twoSided && sides != kSidesOne) {
-        // ffffffffc17164cc: any other sides byte falls into the
+        // Any other sides byte falls into the
         // sequential-sector completion, which posts the index + 1.
         out.chr = false;
         out.nextSequential = next + 1;
@@ -97,9 +97,8 @@ DisketteIoBlock::ChrnxCompletion DisketteIoBlock::chrnxCompletion(int c, int h, 
     const int within = next % perCylinder;
     out.head = within / perSide;
     out.record = within % perSide + 1;
-    // Two-sided (ffffffffc17163e8, ffffffffc171644c) adds back the 1 the
-    // index took off the cylinder.  One-sided (ffffffffc1716510,
-    // ffffffffc1716550) does not, so it posts a cylinder one lower than the
+    // Two-sided adds back the 1 the index took off the cylinder.  One-sided
+    // does not, so it posts a cylinder one lower than the
     // record it means; that is the driver's arithmetic and it is kept.
     out.cylinder = next / perCylinder + (twoSided ? 1 : 0);
     return out;
@@ -108,8 +107,7 @@ DisketteIoBlock::ChrnxCompletion DisketteIoBlock::chrnxCompletion(int c, int h, 
 int DisketteIoBlock::chrnxIndex(int c, int h, int r, int n, int sides)
 {
     // The request's first record as a linear index.  Cylinder 0 is tested
-    // first, before the sides byte (ffffffffc17158d0); a one-sided medium has
-    // no head term (ffffffffc17159a4).
+    // first, before the sides byte; a one-sided medium has no head term.
     const int perSide = n < 2 ? 26 : 8;
     if (c == 0) return h * 26 + r - 1;
     if (sides == kSidesTwo) return (c - 1) * 2 * perSide + h * perSide + r - 1;
@@ -215,7 +213,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
             if (!checkStamp(iob)) return true;
         } else {
             trace_.diskIo("  the diskette was changed; no stamp is kept, so the request goes ahead on the new one "
-                          "(NuRdDskt retries it: ffffffffc1716a78, ffffffffc1716f64)");
+                          "(the diskette driver retries it)");
         }
     }
     return dispatch(iob, command, modifier, bufferField);
@@ -296,27 +294,26 @@ bool VirtualDiskette::readyLatchRejects(int iob, int command, int modifier)
 }
 
 // THE MEDIA-CHANGE STAMP.  Every write of label record 3 (cylinder 0, head
-// 0, CHRNX) hands the driver four bytes: NuRdDskt::EatTheAction keeps the
-// first word of the buffer (ffffffffc1715d48..d64, r28+120) and, once the
-// write completes, holds it as the diskette's stamp (r28+0x148 = 3,
-// ...5d94..da4).  SSP rewrites record 3 at the start of every diskette job,
-// between a DE (or DA), which arms the state (...5dac, ...6344), and the
-// DF that ends the job and forgets it (...5e10).
+// 0, CHRNX) hands the driver four bytes: the diskette driver's request
+// handler keeps the first word of the buffer (r28+120) and, once the
+// write completes, holds it as the diskette's stamp (r28+0x148 = 3).
+// SSP rewrites record 3 at the start of every diskette job, between a DE
+// (or DA), which arms the state, and the DF that ends the job and forgets
+// it.
 //
 // When the host reports the diskette changed while a stamp is held, the
-// read and write error-recovery handlers re-read record 3 (...16f08,
-// ...16a1c): the same word means the same diskette and the request is
+// read and write error-recovery handlers re-read record 3: the same word
+// means the same diskette and the request is
 // retried as if nothing happened; another word completes that one request
-// 43 and marks the state changed (+0x100, ...16f54, ...16a68).  Without a
+// 43 and marks the state changed (+0x100).  Without a
 // stamp, or with the state already marked changed, the handlers only test
-// for 3 (...16ec0, ...169d4) and retry the request with no check at all.
+// for 3 and retry the request with no check at all.
 //
-// EatTheAction re-checks a changed state before every request
-// (...5b44..bec), but only for an action whose +0xC8 is 256.  The
-// NuDsktIoAction constructor clears that field (ffffffffc186f4a8) and only
-// NuEmul::nurderp, the diskette ERP transient (04), sets it to 256
-// (ffffffffc18e0dd8..de0); the SVC 41 actions NuEmul::nusvc builds
-// (ffffffffc18e3f98) keep 0.  So after the one 43 the guest's next SVC 41
+// The request handler re-checks a changed state before every request, but
+// only for an action whose +0xC8 is 256.  The diskette I/O action's
+// constructor clears that field and only the emulator layer's diskette
+// error-recovery transient (04) sets it to 256; the SVC 41 actions the SVC
+// handler builds keep 0.  So after the one 43 the guest's next SVC 41
 // request, typically the operator's retry, runs on the new diskette.  DE,
 // DF and DA are never checked, so the guest can always end the job.
 void VirtualDiskette::keepStamp(int bufferField)
@@ -330,7 +327,7 @@ void VirtualDiskette::keepStamp(int bufferField)
     }
     std::copy(std::begin(word), std::end(word), stamp_.begin());
     stampState_ = StampState::Saving;
-    trace_.diskIo("  record 3 write: media-change stamp {:02X}{:02X}{:02X}{:02X} kept (ffffffffc1715d48)", word[0], word[1],
+    trace_.diskIo("  record 3 write: media-change stamp {:02X}{:02X}{:02X}{:02X} kept", word[0], word[1],
                   word[2], word[3]);
 }
 
@@ -344,7 +341,7 @@ bool VirtualDiskette::checkStamp(int iob)
     }
     if (!std::equal(stamp_.begin(), stamp_.end(), rec.begin())) {
         trace_.diskIo("  the diskette was changed: record 3 holds {:02X}{:02X}{:02X}{:02X}, not the kept stamp "
-                      "{:02X}{:02X}{:02X}{:02X} - completion 43 (ffffffffc1715bc0, ffffffffc1716f4c)",
+                      "{:02X}{:02X}{:02X}{:02X} - completion 43",
                       rec[0], rec[1], rec[2], rec[3], stamp_[0], stamp_[1], stamp_[2], stamp_[3]);
         post(iob, DisketteIoBlock::kNotReady);
         stampState_ = StampState::Changed;
@@ -416,10 +413,10 @@ bool VirtualDiskette::seek(int iob, int modifier)
 // The completion fields of a successful CHRNX request, which the device
 // writes and the caller reads: the address after the last record processed
 // at iob+10..12, its cylinder and head again at iob+1E..1F, and the residual
-// FF.  This is NuRdDskt's own arithmetic (see chrnxCompletion), applied by
+// FF.  This is the diskette driver's own arithmetic (see chrnxCompletion), applied by
 // the driver to every command from D0 to D7 that carries a CHRNX field,
 // a seek included.  The CHRNX field itself (iob+24..28) is NOT written back:
-// nurdsetup copies it in and nurdback never copies it out, so X is not
+// the diskette read setup copies it in and the read-back never copies it out, so X is not
 // decremented and the caller's request survives.  A request that fails is
 // left alone; what the driver leaves behind on an error is not decoded.
 void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int records, int residual)
@@ -535,13 +532,12 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     if (writing && medium_->readOnly()) {
         // WRITE PROTECTED.  Nothing is written and the request completes 45;
         // the driver leaves the IOB's completion fields as for a write that
-        // worked, because NuRdDskt::EatTheAction goes from the write error
-        // routine (ffffffffc1715d88) to the same completion code
-        // (ffffffffc1716358) as a successful write (ffffffffc1715da8), and
-        // that code posts the address after the request (r28+0x180, formed
-        // before the write) with the residual FF set at ffffffffc1715a90.
+        // worked, because the driver's request handler goes from the write
+        // error routine to the same completion code as a successful write,
+        // and that code posts the address after the request (r28+0x180,
+        // formed before the write) with the residual FF.
         // A record 3 write keeps its stamp unsaved (r28+0x148 stays 2: the
-        // 2 -> 3 step at ffffffffc1715d94 is on the success path only).
+        // 2 -> 3 step is on the success path only).
         // The drive senses the tab before it searches for a sector, so this
         // comes before the formatted check; which of the two a protected
         // unformatted diskette reports is not decoded.
@@ -607,8 +603,8 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
 
     // D1 does not read a record that carries a deleted-data address mark
     // (SA21-9243-4 8-8).  On the label cylinder the Advanced/36's driver
-    // ends such a read with completion 44, end of track (NuRdERP::read,
-    // ffffffffc1716dd4).
+    // ends such a read with completion 44, end of track (the error-recovery
+    // read).
     if (!writing && command == DisketteIoBlock::kCommandReadData && c == 0) {
         const int stop = firstDeletedLabelRecord(h, r, records);
         if (stop >= 0)
@@ -670,7 +666,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         writesIssued_++;
         recordsWritten_ += records;
         // A write that completes while the stamp is being saved makes it the
-        // one the drive compares against (ffffffffc1715d94..da4).
+        // one the drive compares against.
         if (stampState_ == StampState::Saving) stampState_ = StampState::Kept;
         if (hostBuffer)
             trace_.diskIo("  wrote {} record(s) of {} B from the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
@@ -751,8 +747,8 @@ int VirtualDiskette::firstDeletedLabelRecord(int h, int r, int records)
 // A D1 read on the label cylinder that reaches a record with a deleted-data
 // mark.  The records before it are transferred.  The Advanced/36's driver
 // gets the drive's 00/43 status for the rest and, on the label cylinder
-// (r28+0x100 = 16, set at ffffffffc17158e4 for C = 0), completes the request
-// 44, end of track (NuRdERP::read, ffffffffc1716dd4..6e30): the completion
+// (r28+0x100 = 16, set for C = 0), completes the request
+// 44, end of track (the error-recovery read): the completion
 // address becomes the first record after the request's track (linear index
 // 26 after head 0, 52 after head 1) and the residual byte is X less the
 // records from the request's first record to that point.  Deleted labels run
@@ -800,14 +796,14 @@ bool VirtualDiskette::readToDeletedLabel(int iob, int bufferField, int h, int r,
     const int x = records - 1;
     trace_.diskIo("  C/H/R {}/{}/{} starts with 'D' and carries a deleted-data mark: D1 does not read it "
                   "(SA21-9243-4 8-8). {} record(s) read before it; on the label cylinder the request ends 44, end of "
-                  "track (NuRdERP::read ffffffffc1716dd4)",
+                  "track (the error-recovery read)",
                   cc, hh, rr, stop);
     writeBackChrnx(iob, 0, h, r, n, end - first, x - (end - first));
     post(iob, DisketteIoBlock::kEndOfTrack);
     return true;
 }
 
-// NuRdDskt::EatTheAction's end-of-volume test for 1024-byte records, which
+// The diskette driver's end-of-volume test for 1024-byte records, which
 // runs for every command D0..D7 before the command is looked at: the index
 // after the request's last record past 1184 completes 42 with nothing done,
 // unless a format is in progress (the driver's format state, r28+0x138, is
@@ -816,13 +812,12 @@ bool VirtualDiskette::readToDeletedLabel(int iob, int bufferField, int h, int r,
 bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int records)
 {
     // Before that test, a CHRNX request for cylinder 75 or 76 (the alternate
-    // cylinders) goes straight to completion with 40 and nothing done
-    // (ffffffffc1715910..ffffffffc171591c), a read, a write, a seek and a
-    // format alike.  Its completion address is whatever the driver last
+    // cylinders) goes straight to completion with 40 and nothing done, a
+    // read, a write, a seek and a format alike.  Its completion address is whatever the driver last
     // computed, so this model leaves the IOB's completion fields alone.
     if (c == DisketteIoBlock::kFirstAlternateCylinder || c == DisketteIoBlock::kFirstAlternateCylinder + 1) {
         trace_.diskIo("  cylinder {} is an alternate cylinder: the driver completes the request 40 without doing it "
-                      "(NuRdDskt ffffffffc1715910) - nothing transferred, completion fields left as they were",
+                      "(the diskette driver) - nothing transferred, completion fields left as they were",
                       c);
         post(iob, 0);
         return true;
@@ -832,7 +827,7 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
     const int next = DisketteIoBlock::chrnxIndex(c, h, r, n, sides) + records;
     if (next <= DisketteIoBlock::kLastIndex1024) return false;
     trace_.diskIo("  C/H/R {}/{}/{}, {} record(s) of 1024 B, ends at linear record {}, past {} (the last record of "
-                  "cylinder 74): END OF VOLUME, completion 42, nothing transferred (NuRdDskt ffffffffc1715ab0)",
+                  "cylinder 74): END OF VOLUME, completion 42, nothing transferred (the diskette driver)",
                   c, h, r, records, next, DisketteIoBlock::kLastIndex1024);
     writeBackChrnx(iob, c, h, r, n, records);
     post(iob, DisketteIoBlock::kEndOfVolume);
@@ -847,8 +842,8 @@ void VirtualDiskette::traceWriteProtected(const char* what)
 {
     protectedWrites_++;
     trace_.diskIo("  WRITE PROTECTED - {} is attached read-only, which the drive presents as a write-protected "
-                  "diskette: {} refused by the drive, nothing written, completion 45 (the IOP's 02/88, NuRdERP "
-                  "ffffffffc1716914). `attach diskette0 <image> rw` makes it writable",
+                  "diskette: {} refused by the drive, nothing written, completion 45 (the IOP's 02/88, the "
+                  "diskette error recovery). `attach diskette0 <image> rw` makes it writable",
                   medium_->path(), what);
 }
 
@@ -860,7 +855,7 @@ void VirtualDiskette::traceWriteProtected(const char* what)
 // the same record each time; completion is 44, end of track, when X is 26
 // and 40 otherwise; the completion address is the first record after the
 // track; and the residual byte iob+20 is X less the number of records
-// written (ffffffffc1715c40..ffffffffc1715d34).  Without that bit, or off
+// written.  Without that bit, or off
 // the label cylinder, the driver writes nothing: its record loop runs only
 // under the bit.  A flat image has no address marks, so the record is
 // written as data; SSP tells a deleted label by its leading 'D' anyway.
@@ -915,9 +910,9 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         return true;
     }
     if (medium_->readOnly()) {
-        // The record loop runs on regardless: NuRdERP::writecn posts 45 for
-        // each record (ffffffffc1716b30..b4c) and nothing ends the loop
-        // early (ffffffffc1715ce4..d2c), so the request completes 45 with
+        // The record loop runs on regardless: the error-recovery control-record
+        // write posts 45 for each record and nothing ends the loop early, so
+        // the request completes 45 with
         // the completion address and residual the driver formed before the
         // loop, and nothing written.
         traceWriteProtected("write control records");
@@ -959,8 +954,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
 // N0 X25 FM; C0 H1 N1 X25 MFM; then for each cylinder 1..76 a seek and one
 // request per head, N3 X7 MFM.
 //
-// The Advanced/36's driver does not format track by track
-// (ffffffffc1715ec0..ffffffffc1716334).  It walks a state machine:
+// The Advanced/36's driver does not format track by track.  It walks a state machine:
 // C0 H0 N0 FM starts it; C0 H1 N1 MFM is the 2D label cylinder's back;
 // then the first data track, C1 H0, issues ONE format of the whole
 // diskette, 77 cylinders, its layout chosen by density and N alone:
@@ -1017,11 +1011,11 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
         ((formatState_ == FormatState::LabelHead1 && mfm && (n == 3 || n == 1)) ||
          (formatState_ == FormatState::LabelHead0 && !mfm && (n == 2 || n == 0)))) {
         if (medium_->readOnly()) {
-            // The one step that reaches the drive (NuRdDskt::format,
-            // ffffffffc1716028 / ffffffffc1716304); the label-track steps
-            // before it only move the sequence on, so a protected diskette
-            // answers them 40.  NuRdERP::format posts 45 for the IOP's
-            // 02/88 and adds 256 to the format state (ffffffffc1716694),
+            // The one step that reaches the drive (the driver's format); the
+            // label-track steps before it only move the sequence on, so a
+            // protected diskette answers them 40.  The error-recovery format
+            // posts 45 for the IOP's
+            // 02/88 and adds 256 to the format state,
             // which no later track request matches.
             traceWriteProtected("whole-diskette format");
             formatState_ = FormatState::Failed;
@@ -1104,7 +1098,7 @@ bool VirtualDiskette::ejectCommand(int iob)
 // hardware without a magazine answers 40 or 43 is not established.
 bool VirtualDiskette::autoloader(int iob, int command)
 {
-    // DA arms the stamp as DE does (ffffffffc1716344).
+    // DA arms the stamp as DE does.
     if (command == DisketteIoBlock::kCommandOrientAutoloader) stampState_ = StampState::Armed;
     trace_.diskIo("  {} ({:02X}) is a 72MD autoloader command (SA21-9243-4 8-8); this drive has one slot and no picker, so "
                   "there is nothing to move. Completed 40; that answer on real hardware without a magazine is not certain",
@@ -1121,9 +1115,9 @@ bool VirtualDiskette::autoloader(int iob, int command)
 bool VirtualDiskette::acknowledgeVirtualCspOperation(int iob, int command)
 {
     virtualCspOperations_++;
-    // DF also clears the driver's format sequence (ffffffffc1715e08).
+    // DF also clears the driver's format sequence.
     if (command == DisketteIoBlock::kCommandControlStorageDf) formatState_ = FormatState::Idle;
-    // DE arms the stamp (ffffffffc1715dac) and DF forgets it (ffffffffc1715e10).
+    // DE arms the stamp and DF forgets it.
     stampState_ = command == DisketteIoBlock::kCommandControlStorageDf ? StampState::Off : StampState::Armed;
     // Do not allow status left by an earlier physical-media operation to be
     // mistaken for the result of this successful no-op.
