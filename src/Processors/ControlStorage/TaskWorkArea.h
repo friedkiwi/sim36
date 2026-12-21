@@ -84,7 +84,8 @@ struct TaskWorkAreaElement {
 // reachable and testable.
 //
 // On the machine a swap area comes from the guest's task work area heap, the
-// one SVC 33 takes from (nutwl is a tail call into NuTwaHeap::getHeap).
+// one SVC 33 takes from (the swap-area allocation is a tail call into that
+// heap's assign).
 // This extent is only the stand-in for the time before SSP has registered
 // any free space on that heap: getHeap's IPL arm and extendHeap are not
 // modelled.  See As36ControlStorageProcessor::allocateSwapArea.

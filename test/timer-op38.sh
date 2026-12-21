@@ -4,7 +4,7 @@
 # Register one #CPTC 82 01 timer, cancel it from another TRB with the
 # same task/key, then cancel again. The first result must be zoned `000003` for
 # the immediate 488-unit cancellation; the miss must return zoned `000000`. Cancellation
-# frees the kept element (nutipost) and must not post a task or manufacture a
+# frees the kept element (the timer element purge) and must not post a task or manufacture a
 # workstation event.
 set -e
 cd "$(dirname "$0")/.."
@@ -56,14 +56,14 @@ check "op38 removes matching task/key        " \
 check "second op38 reports an actual miss    " \
   'no matching registration, remaining 0 unit(s) -> zoned 00:00:00 at +2..+7'
 check "cancel frees the kept element          " \
-  'transient 0A nutipost (cancel): element'
+  'transient 0A timer purge (cancel): element'
 check "cancel returns type-8 zoned time      " \
   '000d00  08 01 f0 f0 f0 f0 f0 f3'
 check "miss result is zoned zero             " \
   '000e00  08 01 f0 f0 f0 f0 f0 f0'
 check "native scheduler has no expiry event  " 'now = 0, 0 pending'
 
-posts=$(echo "$out" | grep -c 'immediate nupotcb' || true)
+posts=$(echo "$out" | grep -c 'immediate post(TB' || true)
 if [ "$posts" -eq 1 ]; then
   echo "  cancel creates no additional task post  PASS"; pass=$((pass + 1))
 else

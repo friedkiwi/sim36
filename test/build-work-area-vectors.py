@@ -39,12 +39,12 @@ def put16(addr, v): put(addr, (v >> 8) & 0xFF, v & 0xFF)
 def put24(addr, v): put(addr, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
 
 
-EYE_QH = 0xD8C8                       # csipl c1832740
+EYE_QH = 0xD8C8                       # as csipl writes it
 
 # --- the QH chain, laid out as csipl lays its own two out -------------------
 # Header 1: an ORDINARY base identifier, which is the case csipl never builds
 # and SSP's task work area manager does - getHeap stops at the first header
-# whose +5 is 254 or more (c18b8700), so only this one is allocatable.
+# whose +5 is 254 or more, so only this one is allocatable.
 put16(0x0C00 + 0, EYE_QH)
 put24(0x0C00 + 2, 0x0C10)             # next header
 put(0x0C00 + 5, 0x01)                 # base identifier
@@ -58,8 +58,8 @@ put16(0x0C00 + 14, 64)                # the extent's length in sectors
 put16(0x0C10 + 0, EYE_QH)
 put24(0x0C10 + 2, 0)
 put(0x0C10 + 5, 0xFE)
-put24(0x0C10 + 11, 7167)              # csipl c1832748
-put16(0x0C10 + 14, 1014)              # csipl c183276c, with setfd's 8191
+put24(0x0C10 + 11, 7167)              # as csipl sets it
+put16(0x0C10 + 14, 1014)              # as csipl sets it, with setfd's 8191
 
 # One free element: the whole extent, displacement 0.
 put24(0x0C20 + 2, 0)                  # next
@@ -74,9 +74,9 @@ put(0x0C20 + 10, 0x00)
 # with a task ID of hex 0002".
 put(0x0C40, 0x02, 0x81, 0x00, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00)
 # The same list with command 1, conditional creation - which has to search first.
-# Use translated zero in the anchor field. nucwrk c18bb988..c18bb998 masks off
-# bit 0x800000 before deciding between nuquscs and nuqscan, so this must take the
-# ordinary type search just like 000000. TUPH uses this exact representation.
+# Use translated zero in the anchor field. The SVC 35 routine masks off bit
+# 0x800000 before deciding between the type scan and the chain scan, so this
+# must take the ordinary type search just like 000000. TUPH uses this exact representation.
 put(0x0C50, 0x01, 0x81, 0x00, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00, 0x80, 0x00, 0x00)
 # And with a command that is not 1, 2 or 3 at all.
 put(0x0C60, 0x05, 0x81, 0x00, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00)
@@ -84,8 +84,8 @@ put(0x0C60, 0x05, 0x81, 0x00, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x
 # control-block address also rebuilds translated-assign's allocation bitmap.
 put(0x0C70, 0x02, 0x82, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
 put(0x0C80, 0x03, 0x82, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
-# nucwnew's input flag bit 01 asks nucbldsb to set the initial mapped-page
-# count to the rounded workspace size. #TMOPN uses this exact form for its
+# The new-work-space input flag bit 01 asks the storage-block build to set the
+# initial mapped-page count to the rounded workspace size. #TMOPN uses this exact form for its
 # one-page type-CD workspace before writing through an SVC 2F mapping.
 put(0x0C90, 0x02, 0x83, 0x00, 0x08, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
 
@@ -93,7 +93,7 @@ put(0x0C90, 0x02, 0x83, 0x00, 0x08, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x
 # 33, 34 and 35 take no inline parameters, so each is three bytes - which is
 # what the manual's own object codes F40033, F40034 and F40035 show.
 put(0x1000, 0xF4, 0x00, 0x33)                     # allocate 16 sectors
-put(0x1003, 0xF4, 0x00, 0x33)                     # WR6 = 0     -> nuersvc 109
+put(0x1003, 0xF4, 0x00, 0x33)                     # WR6 = 0     -> SVC error 109
 put(0x1006, 0xF4, 0x00, 0x33)                     # too many    -> High
 put(0x1009, 0xF4, 0x00, 0x34)                     # free the 16 back
 put(0x100C, 0xF4, 0x00, 0x33)                     # the whole extent

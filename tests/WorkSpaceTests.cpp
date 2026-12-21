@@ -1,5 +1,5 @@
-// Work space allocation (SVC 2C/2D) as NuXlateHeap and NuEmul do it: a
-// space grows through extendTwa when a run ends past sb+16, a Q bit 7
+// Work space allocation (SVC 2C/2D) as the translation heap and the emulator
+// layer do it: a space grows through extendTwa when a run ends past sb+16, a Q bit 7
 // request waits for space and is issued again when a free posts it, map
 // entries are bounded by sb+18 from their displacement, and a translated
 // device buffer is resolved through the request block's map table.  All
@@ -261,7 +261,7 @@ TEST_CASE("work space heap: a run may be placed past the end and taken once the 
     CHECK(heap.allocate(2 * kPage) == 0);
 }
 
-// NuXlateHeap::getHeap -> extendTwa (c18cb184..c18cb1ac, c18cb270): a run
+// getHeap -> extendTwa: a run
 // that ends past sb+16 moves the work space to a larger task work area
 // allocation, keeps its bytes, and rebuilds the registers of every task
 // whose map names the block.
@@ -313,7 +313,7 @@ TEST_CASE("SVC 2C answers past 64 KB of work space without truncating")
     CHECK(m.assign(sb, 0x800) == 0x810000);
 }
 
-// The whole space in one assign before any table exists (c18cb060..c18cb0b0)
+// The whole space in one assign before any table exists
 // marks sb+8 bit 01; init clears it again once sb+18 covers the space.
 TEST_CASE("SVC 2C takes a whole work space in one piece and init completes it")
 {
@@ -326,7 +326,7 @@ TEST_CASE("SVC 2C takes a whole work space in one piece and init completes it")
     CHECK((m.state.readByte(sb + StorageBlock::kOffFlags) & StorageBlock::kFlagWholeSpaceAssigned) == 0);
 }
 
-// nuxasgn's Low arms (c18e9980..c18e999c): no Q bit 7, a mapped address,
+// The work-space assign's Low arms: no Q bit 7, a mapped address,
 // or a program's region; and getHeap's 4000 when extendTwa cannot grow a
 // space that has no task work area allocation.
 TEST_CASE("SVC 2C answers Low when it may not wait")
@@ -346,8 +346,8 @@ TEST_CASE("SVC 2C answers Low when it may not wait")
     CHECK(m.state.readByte(WorkSpaceCsp::kTaskA + TaskBlock::kOffState) == 0);
 }
 
-// Q bit 7: nuxasgn sets sb+8 bit 20 and nugwaitc waits on 4000; the free
-// in putHeap posts it, and the dispatcher issues the SVC 2C again.
+// Q bit 7: the work-space assign sets sb+8 bit 20 and the general wait waits
+// on 4000; the free in putHeap posts it, and the dispatcher issues the SVC 2C again.
 TEST_CASE("SVC 2C with Q bit 7 waits for space and is issued again when another task frees some")
 {
     WorkSpaceCsp m;
@@ -380,10 +380,10 @@ TEST_CASE("SVC 2C with Q bit 7 waits for space and is issued again when another 
     CHECK((m.state.readByte(WorkSpaceCsp::kTaskA + TaskBlock::kOffState) & 0x0C) == 0);
 }
 
-// nucratr (c18973e0..c1897430) maps min(count, sb+18) pages FROM the
+// The ATR rebuild maps min(count, sb+18) pages FROM the
 // entry's displacement: an entry that starts at page 1 of a block whose
 // high-water mark is 2 maps two pages, not one.
-TEST_CASE("nucratr bounds a work space map entry by sb+18 pages from its displacement")
+TEST_CASE("the ATR rebuild bounds a work space map entry by sb+18 pages from its displacement")
 {
     WorkSpaceCsp m;
     const int sb = m.createWorkSpace(3);
@@ -399,7 +399,7 @@ TEST_CASE("nucratr bounds a work space map entry by sb+18 pages from its displac
     CHECK(m.atr(10) == machine::MachineState::kAtrProtect);
 }
 
-// nusvpta (c18e4a10): a translated device buffer is found through the
+// The buffer translation: a translated device buffer is found through the
 // issuing request block's map table, last entry first, then its module's
 // pages - never through the live registers - and the transfer runs on
 // through the block it lands in.
@@ -418,7 +418,7 @@ TEST_CASE("SVC 51 resolves a translated buffer through the request block's map t
     m.state.writeHalf(other + ProgramBlock::kOffPageCount, 1);
     m.map(WorkSpaceCsp::kRbA, WorkSpaceCsp::kPbA, 0, 9, 1, 0, other);
     m.map(WorkSpaceCsp::kRbA, WorkSpaceCsp::kPbA, 1, 8, 2, 0, sb);
-    // sb+18 is zero: nucratr maps nothing, every live register is protected.
+    // sb+18 is zero: the ATR rebuild maps nothing, every live register is protected.
     for (int page = 0; page < 32; page++)
         m.state.atr[machine::MachineState::kAtrTaskGroup0 + page] = machine::MachineState::kAtrProtect;
 
@@ -460,7 +460,7 @@ TEST_CASE("SVC 51 resolves a translated buffer through the request block's map t
     const std::string why = m.csp.lastRefusal();
     CHECK(why.find("XR2 = 806000 is translated") != std::string::npos);
     CHECK(why.find("logical page 12 is in no map entry") != std::string::npos);
-    CHECK(why.find("nuerio code 81") != std::string::npos);
+    CHECK(why.find("I/O error stop code 81") != std::string::npos);
 
     // The module's own pages resolve through the program block.
     SvcRequest module = request(0x80F000, 1);
@@ -472,8 +472,8 @@ TEST_CASE("SVC 35 deletes the work space its list names, not the newest of that 
 {
     // An APPC subsystem task can hold two task work spaces of one type while
     // a session ends and the next one starts: the old session's delete names
-    // its own block at +9..11, and nucwrk's nuqscan finds exactly that one
-    // (c18bb9b0).  Deleting the newest instead takes the new session's space
+    // its own block at +9..11, and the SVC 35 routine's chain scan finds
+    // exactly that one.  Deleting the newest instead takes the new session's space
     // from under it.
     WorkSpaceCsp w;
     const auto wrk = [&](uint8_t command, uint8_t type, int candidate) {
@@ -523,7 +523,8 @@ TEST_CASE("SVC 35 deletes the work space its list names, not the newest of that 
     CHECK(wrk(WrkParameterList::kDelete, kType, 0).first == 0x02);
 }
 
-// nutwl is a tail call into NuTwaHeap::getHeap (c18924f0..c18924fc), the
+// The swap-area allocation is a tail call into the task-work-area heap's
+// getHeap, the
 // allocator behind SVC 33: a swap area comes off the same free chain, so
 // SVC 33 can never be handed sectors a swap area holds.  Two allocators
 // over one extent let a swap area's clear wipe SSP's own records there (the
@@ -553,7 +554,7 @@ TEST_CASE("a swap area comes from the task work area heap SVC 33 allocates from"
     CHECK(m.taskWorkArea(10) == 100);
 }
 
-// extendTwa's nutwl and nudtwl go through the same heap.
+// extendTwa's extent assign and release go through the same heap.
 TEST_CASE("extendTwa moves a work space within the task work area heap")
 {
     WorkSpaceCsp m;

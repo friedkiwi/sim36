@@ -297,7 +297,7 @@ TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and name
     const std::string why = csp.lastRefusal();
     CHECK(why.find("SVC 51: get 7 sector(s) at 2 (type 08)") == 0);
     CHECK(why.find("XR2 = 804FB0 is translated") != std::string::npos);
-    CHECK(why.find("logical pages 9..10; nusvpta through request block 001000") != std::string::npos);
+    CHECK(why.find("logical pages 9..10; the buffer translation through request block 001000") != std::string::npos);
     CHECK(why.find("program block 001A00 page 1 is past its 1 resident") != std::string::npos);
     CHECK(why.find("without a diagnostic") == std::string::npos);
 }
@@ -1861,7 +1861,7 @@ TEST_CASE("transient 0A operation 40 formats the time of day by the TRB represen
     // Any other representation is nutittr's nuerr 18: refused, with only
     // the pre-dispatch date written.
     CHECK_FALSE(run(0x03));
-    CHECK(m.csp.lastRefusal().find("representation 3 is nuerr 18") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("representation 3 is machine check 18") != std::string::npos);
     CHECK(bytes(2, 6) == std::vector<uint8_t>(6, 0xE2));
     CHECK(bytes(8, 6) == date);
     CHECK(m.state.readByte(0x200E) == 0x5A);
@@ -1890,7 +1890,7 @@ TEST_CASE("transient 0A registers a type-4 timeout in seconds and the 38 cancel 
     m.state.writeByte(0x2101, 0x03);
     m.state.writeByte(0x2107, 0x05);
     CHECK_FALSE(m.transient(0x0A, 0x20));
-    CHECK(m.csp.lastRefusal().find("shape 83 03: representation 3 is nuerr 24") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("shape 83 03: representation 3 is machine check 24") != std::string::npos);
     CHECK(m.csp.nativeTimerState().size() == 1);
 
     // #CPSC's cancel: control 08, the same key, inline 38.
@@ -2829,7 +2829,7 @@ TEST_CASE("a guest timer is a 'TQ' entry on system queue 54 in due order, and a 
     // A posting timer from an unprivileged request is nuerr 25.
     m.state.msp.setPmr(static_cast<uint8_t>(m.state.msp.pmr() | machine::MspRegisters::kPmrNotPrivileged));
     CHECK_FALSE(m.timer(3, 0x82, 0x04, 0x10, 0x20));
-    CHECK(m.csp.lastRefusal().find("nuerr 25") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("machine check 25") != std::string::npos);
 }
 
 TEST_CASE("transient 0A writes the pre-dispatch date at TRB+8..+13 for every operation")
@@ -2852,7 +2852,7 @@ TEST_CASE("transient 0A writes the pre-dispatch date at TRB+8..+13 for every ope
         CHECK(m.transient(0x0A, c.operation) == c.accepted);
         CHECK(m.bytes(at + 8, 6) == date);
     }
-    CHECK(m.csp.lastRefusal().find("operation 60 (inline 60) is nuerr 24") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("operation 60 (inline 60) is machine check 24") != std::string::npos);
 }
 
 TEST_CASE("transient 0A operation 30 reports the remaining interval in each representation and leaves the timer armed")

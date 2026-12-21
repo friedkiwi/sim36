@@ -1,6 +1,6 @@
 #!/bin/sh
 # SVC 2C, 2D, 2F and 51, exercised against values derived by hand from
-# SA21-9436 and from the decoded SLIC routines - a handler that
+# SA21-9436 and from the decoded routines of the Advanced/36's internal code - a handler that
 # compiles proves nothing.
 #
 # The state is real guest storage (test/build-storage-vectors.py) and every
@@ -139,7 +139,7 @@ check "2F  action 5 answers 801800           " '000d60  80 18 00'
 check "2F  action 5 answers 802800           " '000d6b  80 28 00'
 check "2F  a storage block stays protected   " '0 mapped/high-water page(s)) - its pages stay protected'
 check "2C  first assign is 800000            " 'assigned 256 bytes at displacement 0000 of the work space at 000D00 -> XR1 = 800000'
-check "2C  growth immediately rebuilds ATRs " 'rebuilt task 000F00 ATRs after high-water growth (NuXlateHeap::getHeap -> nucratr c18cb218..c18cb23c)'
+check "2C  growth immediately rebuilds ATRs " 'rebuilt task 000F00 ATRs after high-water growth (getHeap -> the ATR rebuild)'
 check "2C  second assign is 800100           " 'assigned 256 bytes at displacement 0100 of the work space at 000D00 -> XR1 = 800100'
 check "2C  success is PSR Equal              " 'IAR 100C  ARR 0000  XR1 0000  XR2 0D58  PSR 01'
 check "2D  free returns the space            " 'freed 256 bytes at displacement 0000'
@@ -157,7 +157,7 @@ else
   echo "  51  the monitor dumps sector 26       FAIL  (no '-- sector 26 --' dump)"; fail=$((fail + 1))
 fi
 check "51  relative is refused               " 'RELATIVE task work area address'
-check "51  JCBWSWA without a JCB             " 'nuerr code 106'
+check "51  JCBWSWA without a JCB             " 'machine check code 106'
 check "51  put to a read-only volume         " 'put REFUSED'
 check "2C  changed SB extent resets allocator" 'work space at storage block 000D00 changed size from 8192 to 2048 bytes; discarded stale allocator state'
 check "2C  reset allocator remains in bounds " 'assigned 64 bytes at displacement 0000 of the work space at 000D00 -> XR1 = 800000'

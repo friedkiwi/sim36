@@ -114,7 +114,7 @@ TEST_CASE("UDT walk: a LAN unit 7 record files its configure bytes at 08DB and s
     CHECK(w.at(0x08E0) == 0x80);   // the system entry's hosted bit; the sixth byte is not copied
     CHECK(w.at(0x086B) == 0x01);
     CHECK((w.at(0x08B0) & 0x08) == 0x08);
-    CHECK(w.trace.has("LAN unit 7 (c1832450): 08DB..08DF=11 22 33 44 55, 086B |= 01, 08B0 |= 08"));
+    CHECK(w.trace.has("LAN unit 7: 08DB..08DF=11 22 33 44 55, 086B |= 01, 08B0 |= 08"));
     CHECK(w.trace.has("UDT: 2 record(s) walked"));
 }
 
@@ -198,7 +198,7 @@ TEST_CASE("UDT walk: the class arms of device id 61 and the language substitutio
     CHECK(w.at(0x08B1) == (0x10 | 0x20));
     CHECK(w.at(0x08B2) == (0x80 | 0x40));
     CHECK((w.at(0x08BC) & 0x0A) == 0x0A);
-    CHECK(w.trace.has("class 90 (c183232c): 0849 |= 20"));
+    CHECK(w.trace.has("class 90: 0849 |= 20"));
     CHECK(w.trace.has("08C4 NOT written"));
     CHECK(w.trace.has("08C5 NOT written"));
     CHECK(w.trace.has("08C6 NOT written"));
@@ -236,7 +236,7 @@ TEST_CASE("UDT walk: disk address slots, both tape units and device id 71")
     CHECK((w.at(0x08BC) & 0x02) == 0x02);
     CHECK(w.trace.has("unit 05 -> no 086C bit"));
     CHECK((w.at(0x08B0) & 0x08) == 0x08);
-    CHECK(w.trace.has("jump table entry 2 for device id A9 is c1832028, the advance tail"));
+    CHECK(w.trace.has("jump table entry 2 for device id A9 is the advance tail"));
     CHECK(w.trace.has("62..70 and 72..74 have no arm"));
     CHECK(w.trace.has("76..7F and 83..A6 have no arm"));
     CHECK(w.trace.has("device id is outside 1..210"));

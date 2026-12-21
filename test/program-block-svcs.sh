@@ -107,7 +107,7 @@ check "31  Q bit 3 reaches the flags byte   " 'nucbldsb flags 50 (Q bit 3, maxim
 # behaviour, not the stale expectation, is what this test pins.
 check "32  swap area is deallocated (not clearable: no QH for base 00)" 'swap area of 258 sector(s) at relative sector 34 not cleared and deallocated'
 check "32  the block is freed               " 'control block 00FFB0 dequeued and freed (64 bytes)'
-check "32  an ATASK block is on no queue    " 'is on no queue - nucwsbsq returns zero'
+check "32  an ATASK block is on no queue    " 'is on no queue - the block-queue lookup returns zero'
 check "32  the eyecatcher is gone           " '00ffb0  00 00 00 00'
 # ...and the storage really is free: the next ATASK is handed it again, and the
 # swap area allocator gives back the hole the 258 sectors left.
@@ -133,7 +133,7 @@ check "2F  action 4 map entry               " '000e40  0a 01 00 00 00 00 0d 00'
 
 # nucdactv c18bb6a4: releasing a block that has no references leaves +27 at FF
 # and raises nuerr 111 unless flags bit 0x80 says not to.
-check "32  underflow is reported, not hidden" 'was already at zero references - nucdactv raises nuerr code 111'
+check "32  underflow is reported, not hidden" 'was already at zero references - control-block deactivation raises machine check code 111'
 check "32  and the block is NOT deleted     " '000c1b  ff'
 
 echo "$pass passed, $fail failed"

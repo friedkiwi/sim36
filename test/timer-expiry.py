@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real-time NutiTimer SLIH boundary: a guest timer expires once."""
+"""Exercise the real-time timer interrupt handler boundary: a guest timer expires once."""
 import os
 import subprocess
 import tempfile
@@ -69,8 +69,8 @@ print(output, end="")
 
 required = [
     "kept on queue 29 for the expiry",
-    "one shot: nupostac, the kept element to the task",
-    "control 82 -> nupostac(element",
+    "one shot: ACE post, the kept element to the task",
+    "control 82 -> ACE post(element",
     "to the complete event queue of task block 0F00 at tb+47",
     "serviced 1 due native timer callback(s)",
     "native timers: 0;",
@@ -80,5 +80,5 @@ for wanted in required:
         raise SystemExit("missing timer-expiry evidence: " + wanted)
 
 # A guest entry is one shot: the expiry must not re-arm it.
-if "nutimih" in output or "re-arm" in output:
+if "re-arm" in output:
     raise SystemExit("a guest timer entry was re-armed")
