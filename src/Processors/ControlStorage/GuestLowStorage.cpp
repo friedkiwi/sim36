@@ -1,5 +1,7 @@
 #include "Processors/ControlStorage/GuestLowStorage.h"
 
+#include <algorithm>
+
 #include <fmt/format.h>
 
 #include "Devices/WorkStationController.h"
@@ -292,18 +294,27 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
 
 bool GuestLowStorage::isEmulatorUnitDefinitionTable(const uint8_t* udt, int length)
 {
-    if (length < kUdtPersistedBytes) return false;
+    return emulatorDiskRecords(udt, length).has_value();
+}
+
+std::optional<GuestLowStorage::DiskRecords> GuestLowStorage::emulatorDiskRecords(const uint8_t* udt, int length)
+{
+    if (length < kUdtPersistedBytes) return std::nullopt;
     // The communications lines are configuration, so a table that differs
     // from ours only in its line records is still ours.  Any identity will
     // do for the template: the comparison skips that byte.
     const std::vector<uint8_t> table = withoutCommLines(std::vector<uint8_t>(udt, udt + length));
-    const std::vector<uint8_t> generated =
-        withoutCommLines(synthesizeUnitDefinitionTable(0));
-    if (generated.size() < static_cast<std::size_t>(kUdtPersistedBytes)) return false;
-    for (int i = 0; i < kUdtPersistedBytes; i++)
-        if (i != kUdtSystemCustomize1 && table[static_cast<std::size_t>(i)] != generated[static_cast<std::size_t>(i)])
-            return false;
-    return true;
+    for (DiskRecords drive :
+         {DiskRecords::Advanced36, DiskRecords::ThirtyMegabyteR2toR4, DiskRecords::ThirtyMegabyteR5}) {
+        const std::vector<uint8_t> generated = withoutCommLines(synthesizeUnitDefinitionTable(0, {}, drive));
+        if (generated.size() < static_cast<std::size_t>(kUdtPersistedBytes)) continue;
+        bool same = true;
+        for (int i = 0; same && i < kUdtPersistedBytes; i++)
+            same = i == kUdtSystemCustomize1 ||
+                   table[static_cast<std::size_t>(i)] == generated[static_cast<std::size_t>(i)];
+        if (same) return drive;
+    }
+    return std::nullopt;
 }
 
 // A communications line record.  The communications layer copies a 37-byte
@@ -408,14 +419,165 @@ std::vector<int> GuestLowStorage::commLinesDeclared(const std::vector<uint8_t>& 
     return lines;
 }
 
+namespace {
+
+constexpr uint8_t kAdvanced36DiskId = 0xA7;   // the Advanced/36's fixed-disk record
+constexpr uint8_t kDisketteId = 0xD2;         // the diskette record, every machine
+
+// One record from its fields.  Header: +0 the record type (device id), +1
+// the class, +2 the channel address of the attachment, +3 the device on that
+// attachment, +4 the unit, +5..+7 the level fields, +8..+10 the lengths of
+// the three areas that follow.
+struct RecordFields {
+    uint8_t type = 0;
+    uint8_t cls = 0;
+    uint8_t channel = 0;
+    uint8_t device = 0;
+    uint8_t unit = 0;
+    uint8_t level[3] = {0, 0, 0};
+    std::vector<uint8_t> customize;
+    std::vector<uint8_t> configure;
+    std::string name;
+};
+
+std::vector<uint8_t> buildRecord(const RecordFields& f)
+{
+    std::vector<uint8_t> r = {f.type, f.cls, f.channel, f.device, f.unit, f.level[0], f.level[1], f.level[2],
+                              static_cast<uint8_t>(f.customize.size()), static_cast<uint8_t>(f.configure.size()),
+                              static_cast<uint8_t>(f.name.size())};
+    r.insert(r.end(), f.customize.begin(), f.customize.end());
+    r.insert(r.end(), f.configure.begin(), f.configure.end());
+    std::vector<uint8_t> name = storage::Ebcdic::fromAscii(f.name, storage::Ebcdic::CodePage::Cp500);
+    r.insert(r.end(), name.begin(), name.end());
+    return r;
+}
+
+// Replace the first record of type `type` in a terminator-less run of
+// records by `with`.
+void replaceRecord(std::vector<uint8_t>& records, uint8_t type, const std::vector<uint8_t>& with)
+{
+    std::size_t off = 0;
+    while (off + 11 <= records.size()) {
+        const std::size_t length = 11u + records[off + 8] + records[off + 9] + records[off + 10];
+        if (records[off] == type) {
+            records.erase(records.begin() + static_cast<std::ptrdiff_t>(off),
+                          records.begin() + static_cast<std::ptrdiff_t>(off + length));
+            records.insert(records.begin() + static_cast<std::ptrdiff_t>(off), with.begin(), with.end());
+            return;
+        }
+        off += length;
+    }
+}
+
+// The attachment both 30 MB 5362 records sit on: data storage adapter 1,
+// channel B0, which carries the diskette and, on a 30 MB machine, the fixed
+// disk.  Neither record is a controller, so neither has a class.
+constexpr uint8_t kStorageAdapter1 = 0xB0;
+constexpr uint8_t kNoClass = 0xFF;
+constexpr uint8_t kFirstUnit = 0x01;
+
+}  // namespace
+
+// The fixed-disk record of a 5362 with its 30 MB drive.
+std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDiskRecord(DiskRecords drive)
+{
+    const bool r5 = drive == DiskRecords::ThirtyMegabyteR5;
+    RecordFields f;
+    // Type A2, the 5362's own fixed-disk record (the Advanced/36 writes A7).
+    f.type = 0xA2;
+    f.cls = kNoClass;
+    f.channel = kStorageAdapter1;
+    f.device = 0x01;                // the drive is device 1 of the adapter
+    f.unit = kFirstUnit;            // disk A
+    // The level fields: a code for the record and a two-byte level, the
+    // values each release's install media give this drive (66, 04 03 for
+    // R2-R4; 64, 05 12 for R5 and 5.1).  Nothing SIM/36 models reads them.
+    f.level[0] = r5 ? 0x64 : 0x66;
+    f.level[1] = r5 ? 0x05 : 0x04;
+    f.level[2] = r5 ? 0x12 : 0x03;
+    // Customize: the microcode selectors the drive needs linked.  The first
+    // is the disk support every drive shares, whose selector the release
+    // numbers (44 in R2-R4, 41 in R5); 42 is the 30 MB drive's own disk
+    // support, which addresses only this drive on B0; 45 is the unit control
+    // blocks that tell that support which device the drive is and how many
+    // sectors it holds.  Without 45 they stay zero and the disk support
+    // addresses device 0.
+    f.customize = {static_cast<uint8_t>(r5 ? 0x41 : 0x44), 0x42, 0x45};
+    // Configure: the drive's size code (82; the system entry of a real
+    // 30 MB machine repeats it), its cylinder count, in R5 and later its
+    // serial number (zeros, as on the install media: SIM/36's drive has
+    // none), then A1, which both releases end the area with and whose
+    // meaning is not known.
+    f.configure = {0x82, static_cast<uint8_t>(kThirtyMegabyteCylinders >> 8),
+                   static_cast<uint8_t>(kThirtyMegabyteCylinders & 0xFF)};
+    if (r5) {
+        std::vector<uint8_t> serial = storage::Ebcdic::fromAscii("S/N000000", storage::Ebcdic::CodePage::Cp500);
+        f.configure.insert(f.configure.end(), serial.begin(), serial.end());
+    }
+    f.configure.push_back(0xA1);
+    // The description: the drive type, what it is and which disk.  Nothing
+    // reads it, so it carries no padding.
+    f.name = "21ED DISK A";
+    return buildRecord(f);
+}
+
+// The diskette record of a 5362.
+std::vector<uint8_t> GuestLowStorage::thirtyMegabyteDisketteRecord(DiskRecords drive)
+{
+    const bool r5 = drive == DiskRecords::ThirtyMegabyteR5;
+    RecordFields f;
+    f.type = kDisketteId;
+    f.cls = kNoClass;
+    f.channel = kStorageAdapter1;
+    f.device = 0x06;                // the diskette is device 6 of the same adapter
+    f.unit = kFirstUnit;
+    // Level fields, as for the disk record: 67, 04 03 for R2-R4 and
+    // 60, 04 03 for R5 and 5.1.
+    f.level[0] = r5 ? 0x60 : 0x67;
+    f.level[1] = 0x04;
+    f.level[2] = 0x03;
+    // R2-R4 give the diskette a one-byte customize area holding 0, and end
+    // its configure area with the same A1 as the disk's; R5 drops both.
+    // The configure byte itself is 40 (the Advanced/36's diskette has 80).
+    if (!r5) f.customize = {0x00};
+    f.configure = {0x40};
+    if (!r5) f.configure.push_back(0xA1);
+    f.name = "51TD DISKETTE";
+    return buildRecord(f);
+}
+
+std::optional<GuestLowStorage::DiskRecords> GuestLowStorage::thirtyMegabyteRecordsForIplDisketteOwner(
+    const std::string& owner)
+{
+    // A four-digit program or feature number may lead (5727, 6001); the
+    // product code follows: SS1 the 8-inch SSP, SS6 the 5.25-inch SSP (5.1
+    // only).  The release follows the product code, as R<n> or, for 5.1,
+    // as its digits 51.
+    std::string product = owner;
+    if (product.size() >= 4 && std::all_of(product.begin(), product.begin() + 4,
+                                           [](char c) { return c >= '0' && c <= '9'; }))
+        product.erase(0, 4);
+    if (product.rfind("SS6", 0) == 0) return DiskRecords::ThirtyMegabyteR5;
+    if (product.rfind("SS1", 0) != 0 || product.size() < 5) return std::nullopt;
+    const char first = product[3], second = product[4];
+    int release = 0;
+    if (first == 'R' && second >= '1' && second <= '9') release = second - '0';
+    else if (first == '5' && second == '1') release = 5;
+    if (release == 0) return std::nullopt;
+    return release >= 5 ? DiskRecords::ThirtyMegabyteR5 : DiskRecords::ThirtyMegabyteR2toR4;
+}
+
 std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
-                                                                    const std::vector<int>& commLines)
+                                                                    const std::vector<int>& commLines,
+                                                                    DiskRecords drive)
 {
     // These records are the power-on descriptions of hardware SIM/36 really
     // implements: system, work-station controller, fixed disk, diskette,
     // tape, system console and the Advanced/36 ELCA controller.  Record
     // layouts and fixed fields are taken byte-for-byte from an Advanced/36
-    // UDT; only the model-derived system customize byte is variable.
+    // UDT; only the model-derived system customize byte is variable, and a
+    // 5362 with its 30 MB drive gets that drive's records (DiskRecords),
+    // built from their fields.
     std::vector<uint8_t> udt(4096, 0);
     std::vector<uint8_t> records = {
         0x01,0xFF,0xFF,0xFF,0xFF,0x00,0x01,0x00,0x01,0x26,0x0F,0x89,0x10,0x80,0x10,0x00,
@@ -447,6 +609,28 @@ std::vector<uint8_t> GuestLowStorage::synthesizeUnitDefinitionTable(uint8_t syst
         0xC1,0x40,0xC3,0xD6,0xD5,0xE3,0xD9,0xD6,0xD3,0xD3,0xC5,0xD9
     };
     records[11] = systemCustomize1;
+    if (drive != DiskRecords::Advanced36) {
+        // A 5362 with its 30 MB drive: that drive's and the diskette's own
+        // records in place of the Advanced/36's, and the system entry's
+        // storage word as a 5362 gives it.
+        replaceRecord(records, kAdvanced36DiskId, thirtyMegabyteDiskRecord(drive));
+        replaceRecord(records, kDisketteId, thirtyMegabyteDisketteRecord(drive));
+        // The system entry's configure[2..3] (record bytes +0E/+0F), the
+        // main storage the record describes in 2K pages.  The Advanced/36
+        // record gives its host's literal 8192K (1000 pages, the size block's
+        // 0841 on every Advanced/36).  IBM's 5362 install media give the
+        // 5362's standard 128K (64 pages) whatever storage the machine has:
+        // every 5362 IPLs its installation from that table.  So it is not the
+        // installed storage, which the size block at 0841/0843/0852 carries
+        // on its own, and the walk below never reads this word.  The 5362's
+        // control storage IPL places its free pages from it, and the R4 IPL
+        // loops when 1000 puts them above the first 64K.
+        constexpr int kStorageWord = kUdtHeaderBytes + 1 + 2;
+        constexpr int kFiveThreeSixTwoStandardStorageKb = 128;
+        const int pages = kFiveThreeSixTwoStandardStorageKb / kStoragePageKb;
+        records[kStorageWord] = static_cast<uint8_t>(pages >> 8);
+        records[kStorageWord + 1] = static_cast<uint8_t>(pages & 0xFF);
+    }
     // Communications lines follow the system entry, as the machine's power-on
     // builds them ahead of the controllers' records on a real machine.  The
     // walk does not depend on the order.
