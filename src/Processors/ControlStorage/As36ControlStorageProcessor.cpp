@@ -214,25 +214,22 @@ void As36ControlStorageProcessor::iplMainProcessor()
 }
 
 // Which fixed-disk and diskette records the generated table carries
-// (GuestLowStorage::DiskRecords).  Only a 5362 whose fixed disk is its 30 MB
-// drive gets that drive's records, and they follow the SSP release the
-// machine is installing or running: on a diskette IPL, the release the IPL
-// diskette names; on a disk IPL, the release the table SIM/36 wrote at the
-// previous IPL already records.  With neither, as on the first IPL of a
-// blank disk from the disk, the R2-R4 records: the releases SIM/36 installs
-// on a 5362 are R2 and R4.
-GuestLowStorage::DiskRecords As36ControlStorageProcessor::unitDefinitionDiskRecords(const std::vector<uint8_t>& onVolume)
+// (GuestLowStorage::DiskRecords): a 5362 whose fixed disk is its 30 MB drive
+// and a 5364 whose fixed disk is its Solar II drive get that machine's own
+// records; every other machine and size keeps the Advanced/36's.
+GuestLowStorage::DiskRecords As36ControlStorageProcessor::unitDefinitionDiskRecords()
 {
     using DiskRecords = GuestLowStorage::DiskRecords;
     const std::string model = cfg_.machineModel().name;
     if (model == "5364") {
         if (GuestLowStorage::isSolarDisk(disk_.sectorCount())) {
-            trace_.csp("UDT: a 5364 with a {}-sector fixed disk, its Solar II drive -> the disk record with its geometry",
+            trace_.csp("UDT: a 5364 with a {}-sector fixed disk, its Solar II drive -> the disk record with its "
+                       "geometry and the 5.25-inch diskette record",
                        disk_.sectorCount());
             return DiskRecords::SolarII;
         }
-        trace_.csp("UDT: a 5364 with a {}-sector fixed disk keeps the Advanced/36 disk record: only the Solar II "
-                   "drive's ({} sectors) is known",
+        trace_.csp("UDT: a 5364 with a {}-sector fixed disk keeps the Advanced/36 records: only the Solar II "
+                   "drive's ({} sectors) are known",
                    disk_.sectorCount(), GuestLowStorage::kSolarSectors);
         return DiskRecords::Advanced36;
     }
@@ -243,25 +240,8 @@ GuestLowStorage::DiskRecords As36ControlStorageProcessor::unitDefinitionDiskReco
                    disk_.sectorCount(), GuestLowStorage::kThirtyMegabyteSectors);
         return DiskRecords::Advanced36;
     }
-    const char* r2to4 = "R2-R4";
-    const char* r5 = "R5/5.1";
-    if (cfg_.loadsFromDiskette() && devices_.diskette.hasMedium()) {
-        const std::string& owner = devices_.diskette.medium()->geometry().ownerId();
-        if (std::optional<DiskRecords> d = GuestLowStorage::thirtyMegabyteRecordsForIplDisketteOwner(owner)) {
-            trace_.csp("UDT: 30 MB 5362, IPL diskette owner {} -> the {} disk records", owner,
-                       *d == DiskRecords::ThirtyMegabyteR5 ? r5 : r2to4);
-            return *d;
-        }
-    }
-    const std::optional<DiskRecords> previous =
-        GuestLowStorage::emulatorDiskRecords(onVolume.data(), static_cast<int>(onVolume.size()));
-    if (previous && *previous != DiskRecords::Advanced36) {
-        trace_.csp("UDT: 30 MB 5362, the {} disk records the volume's table already carries",
-                   *previous == DiskRecords::ThirtyMegabyteR5 ? r5 : r2to4);
-        return *previous;
-    }
-    trace_.csp("UDT: 30 MB 5362, no IPL diskette or earlier table names the release -> the {} disk records", r2to4);
-    return DiskRecords::ThirtyMegabyteR2toR4;
+    trace_.csp("UDT: 30 MB 5362 -> the configured 30 MB drive and 8-inch diskette records");
+    return DiskRecords::ThirtyMegabyte;
 }
 
 // The unit definition table, walked as the IPL walks it: the device walk,
@@ -275,7 +255,7 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
 
     std::vector<int> configuredLines;
     for (const configuration::CommLineConfig& line : cfg_.commLines) configuredLines.push_back(line.line);
-    diskRecords_ = unitDefinitionDiskRecords(rec);
+    diskRecords_ = unitDefinitionDiskRecords();
     // The 5364's system entry describes its standard storage on every 5364,
     // whatever its disk (GuestLowStorage::synthesizeUnitDefinitionTable).
     const int storageKb =
@@ -445,9 +425,9 @@ void As36ControlStorageProcessor::prepareMicrocodeArea()
     if (std::find(selectors.begin(), selectors.end(), identity) == selectors.end()) selectors.push_back(identity);
     // A real control storage IPL marks every selector of every UDT record.
     // The 30 MB 5362's disk record names its disk support's unit control
-    // blocks (45) and the release's shared disk support besides the model's
-    // 42, so SSP links them onto the disk only when the map marks them, as
-    // a microcode that IPLs from the disk needs.
+    // blocks (45) and the shared disk logging (41) besides the model's 42,
+    // so SSP links them onto the disk only when the map marks them, as a
+    // microcode that IPLs from the disk needs.
     for (uint8_t s : GuestLowStorage::diskRecordSelectors(diskRecords_))
         if (std::find(selectors.begin(), selectors.end(), s) == selectors.end()) selectors.push_back(s);
     for (uint8_t s : selectors) m_.writeByte(kAttachmentMap + s, 0xFF);

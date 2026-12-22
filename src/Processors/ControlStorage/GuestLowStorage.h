@@ -153,18 +153,18 @@ public:
     // Which fixed-disk and diskette records the synthesized table carries.
     //
     // Advanced36: the Advanced/36's own records (a 6606 disk on selectors
-    // 41 4C, a 9331 diskette).  Every model and every disk size but the one
+    // 41 4C, a 9331 diskette).  Every model and every disk size but the ones
     // below keeps them.
     //
-    // A 5362 whose fixed disk is its 30 MB drive gets the records a real
-    // 30 MB 5362 has instead, because a 5362 running its own control storage
-    // microcode links the disk support the fixed-disk record's selectors
-    // name, and the Advanced/36 record leaves out the unit control blocks
-    // the 30 MB drive's disk support needs.  The records differ between SSP
-    // releases, and IBM's install media for R2, R3 and R4 agree with each
-    // other, as do R5 and 5.1:
-    //   ThirtyMegabyteR2toR4  the records of an R2-R4 machine;
-    //   ThirtyMegabyteR5      the records of an R5 or 5.1 machine.
+    // ThirtyMegabyte: a 5362 whose fixed disk is its 30 MB drive gets the
+    // records a running 30 MB 5362 has instead, because a 5362 running its
+    // own control storage microcode links the disk support the fixed-disk
+    // record's selectors name, and the Advanced/36 record leaves out the
+    // unit control blocks the 30 MB drive's disk support needs.  A running
+    // machine's records are the ones the 5362's System Initialize writes
+    // ("configured"), the same in every release from R2 on; only the R2-R4
+    // install diskettes ship an older shape, which the first System
+    // Initialize replaces.  So every release gets the configured shape.
     // A real 5362 pairs its 30 MB drive's disk support (selector 42) with
     // that drive on channel B0 only; its larger drives use selector 43 on
     // A0, and their records are not known yet, so a larger 5362 volume keeps
@@ -173,14 +173,19 @@ public:
     // SolarII: a 5364 whose volume is its Solar II drive (an ESDI drive of
     // 580 data cylinders, 7 heads and 65 data sectors per track) keeps the
     // Advanced/36's record type, but with the drive's geometry, which the
-    // 5364's own disk support reads out of the record.  Every other 5364
-    // size keeps the Advanced/36 record: the older ST-506 drives' disk
-    // support reads a different, 40-byte record.
-    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyteR2toR4, ThirtyMegabyteR5, SolarII };
-    static constexpr bool isThirtyMegabyte(DiskRecords d)
-    {
-        return d == DiskRecords::ThirtyMegabyteR2toR4 || d == DiskRecords::ThirtyMegabyteR5;
-    }
+    // 5364's own disk support reads out of the record, and the 5364's own
+    // 5.25-inch diskette record.  Every other 5364 size keeps the
+    // Advanced/36 records: the older ST-506 drives' disk support reads a
+    // different, 40-byte record.
+    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyte, SolarII };
+    static constexpr bool isThirtyMegabyte(DiskRecords d) { return d == DiskRecords::ThirtyMegabyte; }
+    // Whether the records are a 5362's own (its 21ED drive records and
+    // 8-inch diskette record).
+    static constexpr bool isModel5362(DiskRecords d) { return d == DiskRecords::ThirtyMegabyte; }
+
+    // The SSP release family a machine installs or runs.  A 5362's records
+    // do not depend on it at 30 MB.
+    enum class ReleaseFamily : uint8_t { R2toR4, R5 };
 
     // Standard main storage of the machine types whose system entry
     // describes it (see synthesizeUnitDefinitionTable), and the
@@ -202,7 +207,7 @@ public:
     //
     // drive picks the fixed-disk and diskette records (see DiskRecords).
     // storageKb is the main storage the system entry describes; 0 gives the
-    // 30 MB 5362's standard 128K for its records and the Advanced/36's 8192K
+    // 5362's standard 128K for its records and the Advanced/36's 8192K
     // otherwise.
     static std::vector<uint8_t> synthesizeUnitDefinitionTable(uint8_t systemCustomize1,
                                                               const std::vector<int>& commLines = {},
@@ -233,17 +238,18 @@ public:
 
     // The SSP release family an IPL diskette's VOL1 owner identifier names
     // (5727SS1R3VOL01, 6001SS1R4VOL01, 5727SS1R590V01, 5727SS15190V01,
-    // 5727SS65190V01), as the 30 MB records it asks for; nothing when the
-    // owner is not a base SSP volume.
-    static std::optional<DiskRecords> thirtyMegabyteRecordsForIplDisketteOwner(const std::string& owner);
+    // 5727SS65190V01); nothing when the owner is not a base SSP volume.
+    static std::optional<ReleaseFamily> releaseFamilyForIplDisketteOwner(const std::string& owner);
 
-    // The 30 MB 5362's fixed-disk and diskette records, built from their
-    // fields (GuestLowStorage.cpp says what each one is).
-    static std::vector<uint8_t> thirtyMegabyteDiskRecord(DiskRecords drive);
+    // The 5362's fixed-disk and diskette records, and the 5364's diskette
+    // record, built from their fields (GuestLowStorage.cpp says what each
+    // one is).
+    static std::vector<uint8_t> thirtyMegabyteDiskRecord();
     // The microcode selectors the fixed-disk record names (its customize
     // area); empty for the Advanced/36 records.
     static std::vector<uint8_t> diskRecordSelectors(DiskRecords drive);
-    static std::vector<uint8_t> thirtyMegabyteDisketteRecord(DiskRecords drive);
+    static std::vector<uint8_t> eightInchDisketteRecord();
+    static std::vector<uint8_t> fiveInchDisketteRecord();
 
     // One communications line's UDT record, as the communications layer builds
     // it for a 2609 SDLC line on its EIA-232/V.24 port.  37 bytes.
