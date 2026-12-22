@@ -169,7 +169,8 @@ private:
     static constexpr uint8_t kPsrLow = 0x02;
     static constexpr uint8_t kPsrEqual = 0x01;
     static constexpr uint8_t kZonePlus = 0xF0;
-    static constexpr uint8_t kZoneMinus = 0xD0;
+    static constexpr uint8_t kZoneMinus = 0xD0;   // the minus zone the processor writes
+    static constexpr bool minusZone(uint8_t v) { return (v & 0xF0) == 0xB0 || (v & 0xF0) == kZoneMinus; }
 
     machine::MachineState& m_;
     controlstorage::IControlStorageProcessor& csp_;

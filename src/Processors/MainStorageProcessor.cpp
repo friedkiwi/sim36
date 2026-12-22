@@ -652,7 +652,8 @@ void MainStorageProcessor::testBits(uint8_t mask, bool testOn)
 
 // ---- zoned decimal ---------------------------------------------------------
 // Zone in the high half, digit in the low half, sign in the zone of the
-// rightmost byte: D is negative, anything else positive.  The written-back
+// rightmost byte: B and D are negative, anything else positive (SA21-9436
+// 1-14).  The written-back
 // sign zone is F for plus and D for minus (SA21-9436 3-13, 3-56, 3-65), and
 // ZAZ, AZ and SZ also disturb the ARR.
 
@@ -678,7 +679,7 @@ MainStorageProcessor::ZonedValue MainStorageProcessor::readZoned(bool first, int
         v.digits[i] = static_cast<uint8_t>(t % 10);
         carry = t / 10;
     }
-    v.negative = (readOperand(first, 0) & 0xF0) == kZoneMinus && !v.isZero();
+    v.negative = minusZone(readOperand(first, 0)) && !v.isZero();
     return v;
 }
 
@@ -725,9 +726,9 @@ void MainStorageProcessor::zeroAndAddZoned(uint8_t q)
     // integer.  This distinction is observable for A..F nibbles and BASIC
     // deliberately uses such fields while building its execution fragments.
     // Leading destination positions are zero-filled and the sign of the
-    // rightmost source byte is transferred to the rightmost destination byte.
+    // rightmost source byte goes to the rightmost destination byte as D or F.
     bool nonZero = false;
-    const bool negative = (readOperand(false, 0) & 0xF0) == kZoneMinus;
+    const bool negative = minusZone(readOperand(false, 0));
     for (int i = 0; i < dlen; ++i) {
         uint8_t digit = 0;
         if (i < slen) {
@@ -737,6 +738,8 @@ void MainStorageProcessor::zeroAndAddZoned(uint8_t q)
         const uint8_t zone = i == 0 && negative ? kZoneMinus : kZonePlus;
         writeOperand(true, -i, static_cast<uint8_t>(zone | digit));
     }
+    // A zero is plus whatever its sign was (3-64).
+    if (negative && !nonZero) writeOperand(true, 0, kZonePlus);
     if (abort_ != Abort::None) return;
     m_.msp.arr = op1Logical_;
     setDecimalResult(!nonZero ? 0 : (negative ? -1 : 1), false);
@@ -820,31 +823,28 @@ void MainStorageProcessor::shiftRightCharacter(uint8_t q)
 
 // Edit: replace every hex 20 in operand 1 with a character from operand 2,
 // right to left in both, setting the zone of each replaced byte to F.  The
-// status byte reflects operand 2 as a zoned field (SA21-9436 3-23).
+// status byte reflects operand 2 as a zoned field (SA21-9436 3-23), but the
+// machine only ever finds "zero" by keeping Equal on: it starts from the
+// Equal bit as it was, a hex 20 in operand 1's rightmost byte turns it on, and
+// moving a digit other than zero turns it off.  That is why the manual (3-24)
+// promises the status only when Equal was on, the rightmost byte is a hex 20 or
+// operand 2 is not zero.  Otherwise the sign of operand 2 decides, even when
+// nothing or only zeros were moved (INFERRED: IBM's processor diagnostics).
 void MainStorageProcessor::edit(uint8_t q)
 {
     const int len = count(q);
+    bool equal = (m_.msp.psr() & kPsrEqual) != 0 || readOperand(true, 0) == 0x20;
+    const bool negative = minusZone(readOperand(false, 0));   // before the move, which may overlap it
     int taken = 0;
     for (int i = 0; i < len; ++i) {
         if (readOperand(true, -i) != 0x20) continue;
-        const uint8_t v = readOperand(false, -taken);
-        writeOperand(true, -i, static_cast<uint8_t>(0xF0 | (v & 0x0F)));
+        const uint8_t digit = readOperand(false, -taken) & 0x0F;
+        writeOperand(true, -i, static_cast<uint8_t>(0xF0 | digit));
+        if (digit != 0) equal = false;
         ++taken;
     }
     if (abort_ != Abort::None) return;
-    uint8_t p = static_cast<uint8_t>(m_.msp.psr() & ~(kPsrHigh | kPsrLow | kPsrEqual));
-    if (taken == 0) { m_.msp.loadPsr(p); return; }
-    // Operand 2 may be up to 256 digits, so only its sign and whether any
-    // digit nibble is non-zero are taken; that is all the status byte needs.
-    bool nonZero = false;
-    for (int i = taken - 1; i >= 0; --i)
-        if ((readOperand(false, -i) & 0x0F) != 0) nonZero = true;
-    const bool negative = (readOperand(false, 0) & 0xF0) == kZoneMinus;
-    if (abort_ != Abort::None) return;
-    if (!nonZero) p |= kPsrEqual;
-    else if (negative) p |= kPsrLow;
-    else p |= kPsrHigh;
-    m_.msp.loadPsr(p);
+    setDecimalResult(equal ? 0 : (negative ? -1 : 1), false);
 }
 
 // Insert and Test Characters: the character at operand 2 replaces every
