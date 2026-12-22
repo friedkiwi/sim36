@@ -377,13 +377,17 @@ TEST_CASE("msp: AZ and SZ are exact over 31-digit operands")
         runDecimal({0x06, std::string(30, '0') + "5", false, b, true, std::string(15, '0') + "9876543210987649", 0xD0,
                     0x02});
     }
-    SUBCASE("a carry out of the 31st digit is decimal overflow; the status follows the complete result")
+    SUBCASE("a carry out of the 31st digit is decimal overflow; the status follows the stored result")
     {
-        runDecimal({0x06, nines, false, one, false, zeros, 0xF0, 0x08 | 0x04});
+        runDecimal({0x06, nines, false, one, false, zeros, 0xF0, 0x08 | 0x01});
     }
-    SUBCASE("negative overflow keeps the minus sign of the complete result")
+    SUBCASE("a negative sum that is zero as stored is plus zero")
     {
-        runDecimal({0x06, nines, true, one, true, zeros, 0xD0, 0x08 | 0x02});
+        runDecimal({0x06, nines, true, one, true, zeros, 0xF0, 0x08 | 0x01});
+    }
+    SUBCASE("overflow that leaves digits keeps the sign")
+    {
+        runDecimal({0x06, nines, true, std::string(15, '0') + "2", true, std::string(30, '0') + "1", 0xD0, 0x08 | 0x02});
     }
     SUBCASE("a zero result is positive and Equal, even from two minus operands")
     {
@@ -393,6 +397,59 @@ TEST_CASE("msp: AZ and SZ are exact over 31-digit operands")
     {
         runDecimal({0x06, zeros, true, std::string(16, '0'), true, zeros, 0xF0, 0x01});
     }
+}
+
+TEST_CASE("msp: decimal overflow stays on until it is tested")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    MainStorageProcessor& msp = csp.mainStorage();
+    // AZ, SZ and ZAZ on one-digit fields that do not overflow, then JC on
+    // decimal overflow (condition true) over nothing.
+    const uint8_t code[] = {
+        0x06, 0x00, 0x20, 0x00, 0x20, 0x01,
+        0x07, 0x00, 0x20, 0x00, 0x20, 0x01,
+        0x04, 0x00, 0x20, 0x00, 0x20, 0x01,
+        0xF2, 0x88, 0x00,
+    };
+    m.write(0x1000, code, sizeof code);
+    m.writeByte(0x2000, 0xF1);
+    m.writeByte(0x2001, 0xF2);
+    m.msp.iar = 0x1000;
+    m.msp.loadPsr(0x09);                    // decimal overflow and Equal
+    for (int i = 0; i < 3; ++i) {
+        CAPTURE(i);
+        REQUIRE(msp.step());
+        CHECK(m.msp.psr() == 0x0C);         // the result is positive; overflow is still on
+    }
+    REQUIRE(msp.step());
+    CHECK(m.msp.psr() == 0x04);             // the test turned it off
+}
+
+TEST_CASE("msp: LA with Q=00 loads XR2, and L with Q=00 loads nothing")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    MainStorageProcessor& msp = csp.mainStorage();
+    const uint8_t code[] = {
+        0xC2, 0x00, 0x12, 0x34,             // LA 1234
+        0xD2, 0x00, 0x05,                   // LA 05(XR1)
+        0x35, 0x00, 0x20, 0x01,             // L  2001
+    };
+    m.write(0x1000, code, sizeof code);
+    m.writeHalf(0x2000, 0xBEEF);
+    m.msp.iar = 0x1000;
+    m.msp.xr1 = 0x4000;
+    m.msp.xr2 = 0x5555;
+    REQUIRE(msp.step());
+    CHECK(m.msp.xr2 == 0x1234);
+    REQUIRE(msp.step());
+    CHECK(m.msp.xr2 == 0x4005);
+    REQUIRE(msp.step());
+    CHECK(m.msp.xr2 == 0x4005);
+    CHECK(m.msp.xr1 == 0x4000);
 }
 
 TEST_CASE("msp: a storage fault inside an SVC or XFER stops the processor and names the call")
