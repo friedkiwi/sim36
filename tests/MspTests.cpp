@@ -3,6 +3,11 @@
 // the refusal path, none of which need a volume.
 #include <doctest/doctest.h>
 
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <vector>
+
 #include "Machine/MachineState.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
@@ -425,6 +430,73 @@ TEST_CASE("msp: decimal overflow stays on until it is tested")
     }
     REQUIRE(msp.step());
     CHECK(m.msp.psr() == 0x04);             // the test turned it off
+}
+
+TEST_CASE("msp: a B zone is minus, as a D zone is, and a zero moved by ZAZ is plus")
+{
+    struct Case { uint8_t opcode, op1, op2, result, psr; };
+    const Case cases[] = {
+        {0x04, 0xF0, 0xB5, 0xD5, 0x02},   // ZAZ -5
+        {0x04, 0xF0, 0xD5, 0xD5, 0x02},
+        {0x04, 0xF9, 0xD0, 0xF0, 0x01},   // ZAZ -0 = +0
+        {0x04, 0xF9, 0xB0, 0xF0, 0x01},
+        {0x04, 0xF0, 0xA5, 0xF5, 0x04},   // any other zone is plus
+        {0x06, 0xF7, 0xB5, 0xF2, 0x04},   // AZ 7 + -5
+        {0x06, 0xB7, 0xF5, 0xD2, 0x02},   // AZ -7 + 5
+        {0x07, 0xF2, 0xB5, 0xF7, 0x04},   // SZ 2 - -5
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.opcode); CAPTURE(c.op1); CAPTURE(c.op2);
+        machine::MachineState m(64 * 1024);
+        monitor::Tracer t;
+        RefusingCsp csp(m, t);
+        const uint8_t code[] = {c.opcode, 0x00, 0x20, 0x00, 0x21, 0x00};
+        m.write(0x1000, code, sizeof code);
+        m.writeByte(0x2000, c.op1);
+        m.writeByte(0x2100, c.op2);
+        m.msp.iar = 0x1000;
+        REQUIRE(csp.mainStorage().step());
+        CHECK(m.readByte(0x2000) == c.result);
+        CHECK(m.msp.psr() == c.psr);
+    }
+}
+
+TEST_CASE("msp: ED finds a zero operand 2 only when Equal was on or the rightmost mask byte is 20")
+{
+    struct Case { std::vector<uint8_t> mask, digits; uint8_t before; std::vector<uint8_t> result; uint8_t psr; };
+    const Case cases[] = {
+        // The manual's three conditions (3-24): the status is operand 2's.
+        {{0x20, 0x6B, 0x20}, {0xF0, 0xD0}, 0x04, {0xF0, 0x6B, 0xF0}, 0x01},   // rightmost 20
+        {{0x20, 0x6B}, {0xF0}, 0x01, {0xF0, 0x6B}, 0x01},                     // Equal was on
+        {{0x20, 0x6B}, {0xF3}, 0x02, {0xF3, 0x6B}, 0x04},                     // not zero
+        {{0x20, 0x20}, {0xF1, 0xD0}, 0x01, {0xF1, 0xF0}, 0x02},
+        {{0x20, 0x20}, {0xF1, 0xB0}, 0x01, {0xF1, 0xF0}, 0x02},               // a B zone is minus too
+        // Outside them: Equal stays off, and the sign decides.
+        {{0x20, 0x6B}, {0xF0}, 0x02, {0xF0, 0x6B}, 0x04},
+        // No hex 20 at all.
+        {{0x6B, 0x6B}, {0xF0}, 0x01, {0x6B, 0x6B}, 0x01},
+        {{0x6B, 0x6B}, {0xF0}, 0x02, {0x6B, 0x6B}, 0x04},
+        // The other indicators are not affected.
+        {{0x20}, {0xF0}, 0x38 | 0x04, {0xF0}, 0x38 | 0x01},
+    };
+    for (std::size_t n = 0; n < std::size(cases); ++n) {
+        CAPTURE(n);
+        const Case& c = cases[n];
+        machine::MachineState m(64 * 1024);
+        monitor::Tracer t;
+        RefusingCsp csp(m, t);
+        const uint8_t last1 = static_cast<uint8_t>(c.mask.size() - 1), last2 = static_cast<uint8_t>(c.digits.size() - 1);
+        const uint8_t code[] = {0x0A, last1, 0x20, last1, 0x21, last2};
+        m.write(0x1000, code, sizeof code);
+        m.write(0x2000, c.mask.data(), static_cast<int>(c.mask.size()));
+        m.write(0x2100, c.digits.data(), static_cast<int>(c.digits.size()));
+        m.msp.iar = 0x1000;
+        m.msp.loadPsr(c.before);
+        REQUIRE(csp.mainStorage().step());
+        for (std::size_t i = 0; i < c.result.size(); ++i)
+            CHECK(m.readByte(static_cast<int>(0x2000 + i)) == c.result[i]);
+        CHECK(m.msp.psr() == c.psr);
+    }
 }
 
 TEST_CASE("msp: LA with Q=00 loads XR2, and L with Q=00 loads nothing")
