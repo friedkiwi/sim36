@@ -165,10 +165,17 @@ public:
     // ("configured"), the same in every release from R2 on; only the R2-R4
     // install diskettes ship an older shape, which the first System
     // Initialize replaces.  So every release gets the configured shape.
-    // A real 5362 pairs its 30 MB drive's disk support (selector 42) with
-    // that drive on channel B0 only; its larger drives use selector 43 on
-    // A0, and their records are not known yet, so a larger 5362 volume keeps
-    // the Advanced/36 records.
+    //
+    // SixtyMegabyte*: a 5362 whose fixed disk is one 60 MB drive.  A real
+    // 5362 puts that drive on data storage adapter 2 (channel A0), where its
+    // own disk support (selector 43) drives it, so the table also carries the
+    // adapter's record.  The records are otherwise the same in every release,
+    // but the module that holds the drive's unit control blocks is not:
+    //   SixtyMegabyteR2toR4  selector 46;
+    //   SixtyMegabyteR5      selector 44, R5 and 5.1.
+    // The 5362's 90 and 120 MB configurations are two drives, which SIM/36's
+    // one fixed disk cannot be, so a 5362 volume of any other size keeps the
+    // Advanced/36 records.
     //
     // SolarII: a 5364 whose volume is its Solar II drive (an ESDI drive of
     // 580 data cylinders, 7 heads and 65 data sectors per track) keeps the
@@ -177,14 +184,20 @@ public:
     // 5.25-inch diskette record.  Every other 5364 size keeps the
     // Advanced/36 records: the older ST-506 drives' disk support reads a
     // different, 40-byte record.
-    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyte, SolarII };
-    static constexpr bool isThirtyMegabyte(DiskRecords d) { return d == DiskRecords::ThirtyMegabyte; }
+    enum class DiskRecords : uint8_t { Advanced36, ThirtyMegabyte, SixtyMegabyteR2toR4, SixtyMegabyteR5, SolarII };
+    static constexpr bool isSixtyMegabyte(DiskRecords d)
+    {
+        return d == DiskRecords::SixtyMegabyteR2toR4 || d == DiskRecords::SixtyMegabyteR5;
+    }
     // Whether the records are a 5362's own (its 21ED drive records and
     // 8-inch diskette record).
-    static constexpr bool isModel5362(DiskRecords d) { return d == DiskRecords::ThirtyMegabyte; }
+    static constexpr bool isModel5362(DiskRecords d)
+    {
+        return d == DiskRecords::ThirtyMegabyte || isSixtyMegabyte(d);
+    }
 
-    // The SSP release family a machine installs or runs.  A 5362's records
-    // do not depend on it at 30 MB.
+    // The SSP release family a machine installs or runs, which picks a 60 MB
+    // 5362's records.
     enum class ReleaseFamily : uint8_t { R2toR4, R5 };
 
     // Standard main storage of the machine types whose system entry
@@ -230,11 +243,17 @@ public:
     // there is to go by) and the drive's cylinder count.
     static constexpr long long kThirtyMegabyteSectors = 30LL * 1024 * 1024 / 256;
     static constexpr int kThirtyMegabyteCylinders = 444;
-    // Its fixed-disk record type, and the drive's size code, which the disk
-    // record and the system entry both carry.
-    static constexpr uint8_t kThirtyMegabyteDiskId = 0xA2;
+    // The 5362's 60 MB drive: twice the 30 MB one (`create disk0 <file> 60M`).
+    static constexpr long long kSixtyMegabyteSectors = 2 * kThirtyMegabyteSectors;
+    static constexpr int kSixtyMegabyteCylinders = 887;
+    // The 5362's fixed-disk record type, and the disk configuration codes
+    // (one 30 MB drive on adapter 1, one 60 MB drive on adapter 2), which the
+    // disk record and the system entry both carry.
+    static constexpr uint8_t k5362DiskId = 0xA2;
+    static constexpr uint8_t kSixtyMegabyteSizeCode = 0x81;
     static constexpr uint8_t kThirtyMegabyteSizeCode = 0x82;
     static bool isThirtyMegabyteDisk(long long volumeSectors) { return volumeSectors == kThirtyMegabyteSectors; }
+    static bool isSixtyMegabyteDisk(long long volumeSectors) { return volumeSectors == kSixtyMegabyteSectors; }
 
     // The SSP release family an IPL diskette's VOL1 owner identifier names
     // (5727SS1R3VOL01, 6001SS1R4VOL01, 5727SS1R590V01, 5727SS15190V01,
@@ -245,6 +264,9 @@ public:
     // record, built from their fields (GuestLowStorage.cpp says what each
     // one is).
     static std::vector<uint8_t> thirtyMegabyteDiskRecord();
+    static std::vector<uint8_t> sixtyMegabyteDiskRecord(DiskRecords drive);
+    // The record of data storage adapter 2, which a 60 MB drive sits on.
+    static std::vector<uint8_t> storageAdapter2Record();
     // The microcode selectors the fixed-disk record names (its customize
     // area); empty for the Advanced/36 records.
     static std::vector<uint8_t> diskRecordSelectors(DiskRecords drive);

@@ -186,7 +186,7 @@ volume keeps its identity. Setting a different model rewrites it, and later
 IPLs with no model set detect the new one.
 
 The table describes the Advanced/36's disk and diskette on every model, with
-two exceptions.
+a few exceptions.
 
 A `5362` whose disk is exactly 30 MB (`create disk0 <file> 30M`) gets the disk
 and 8-inch diskette records a running 30 MB 5362 has: the ones its System
@@ -195,9 +195,17 @@ control storage microcode links the disk support those records name, so a
 microcode that runs on its own needs them. Their selectors also go into the
 attachment map, so SSP's generation copies that disk support onto the disk. The
 disk record has a field for the drive's serial number. SIM/36's drive has none,
-so the field holds the placeholder `S/N000000`. Larger 5362 disks keep the
-Advanced/36 records, because a real 5362 addresses its larger drives
-differently.
+so the field holds the placeholder `S/N000000`.
+
+A `5362` whose disk is exactly 60 MB (`create disk0 <file> 60M`) gets the
+records of a 5362 with one 60 MB drive. A real 5362 puts that drive on its
+second disk adapter, so the table gains that adapter's record, and the drive
+uses different disk support. One selector depends on the SSP release: on a
+diskette IPL, the IPL diskette's volume label picks R2-R4 or R5/5.1; on a disk
+IPL, the release in the table SIM/36 wrote last time is kept; a blank disk IPLed
+from disk gets R2-R4. The 5362's 90 and 120 MB configurations are two drives,
+and SIM/36 has one fixed disk, so every other 5362 disk size keeps the
+Advanced/36 records.
 
 A `5364` whose disk is exactly the Solar II drive's 263,900 sectors
 (`create disk0 <file> 67558400`) gets a disk record that carries the drive's
@@ -207,7 +215,7 @@ own 5.25-inch diskette record. Every other 5364 disk size keeps the Advanced/36
 records.
 
 On every `5364`, the table's system entry describes the 5364's standard 1024K
-of main storage, as IBM's 5364 install media do. On a 30 MB `5362` it describes
+of main storage, as IBM's 5364 install media do. On a 30 or 60 MB `5362` it describes
 the 5362's standard 128K. On other models it describes the Advanced/36's
 8192K. This value is separate from the installed storage, which SIM/36 reports
 to SSP elsewhere.

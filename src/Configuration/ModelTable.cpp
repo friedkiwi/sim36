@@ -56,8 +56,9 @@ struct CspEntry {
 //           diskette, the 5360's other pair;
 //   42      the 5362's disk IOCH ($FD3A).  A real 5362 links it only for
 //           its 30 MB drive on B0 and links 43 ($FD3B, on A0) for a larger
-//           drive; SIM/36's disk answers either way, so 42 stands for both
-//           (the 30 MB drive's UDT records: GuestLowStorage::DiskRecords);
+//           drive; SIM/36's disk answers either way, so 42 stands for every
+//           size but 60 MB, whose UDT record brings 43 in its place
+//           (GuestLowStorage::DiskRecords);
 //   44      the 5.25-inch machines' disk IOCH ($FD7, $NUPL1).
 // With these and the identity byte (the selector of the identity's own
 // modules, such as R2's 8F set) the link resolves every reference: R1

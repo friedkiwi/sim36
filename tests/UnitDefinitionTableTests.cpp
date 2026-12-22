@@ -1,5 +1,5 @@
-// The 5362's 30 MB drive in the unit definition table SIM/36 writes: the
-// fixed-disk and diskette records of a real 30 MB 5362, field by field, and
+// The 5362's 30 MB and 60 MB drives in the unit definition table SIM/36 writes: the
+// fixed-disk and diskette records of a real 5362, field by field, and
 // which volumes get them.
 #include <doctest/doctest.h>
 
@@ -181,9 +181,10 @@ TEST_CASE("30 MB 5362: the system entry's storage word and disk fields, and noth
     }
 }
 
-TEST_CASE("30 MB 5362: SIM/36 recognises each of its tables, whatever identity it carries")
+TEST_CASE("5362: SIM/36 recognises each of its tables, whatever identity it carries")
 {
-    for (DiskRecords drive : {DiskRecords::Advanced36, DiskRecords::ThirtyMegabyte}) {
+    for (DiskRecords drive : {DiskRecords::Advanced36, DiskRecords::ThirtyMegabyte, DiskRecords::SixtyMegabyteR2toR4,
+                              DiskRecords::SixtyMegabyteR5}) {
         CAPTURE(static_cast<int>(drive));
         const std::vector<uint8_t> t = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {1, 2}, drive);
         CHECK(GuestLowStorage::isEmulatorUnitDefinitionTable(t.data(), static_cast<int>(t.size())));
@@ -261,13 +262,97 @@ TEST_CASE("30 MB 5362: what the IPL's walk makes of the 30 MB records")
     CHECK(m2.readByte(0x084A) == 0x31);
 }
 
-TEST_CASE("30 MB 5362: the attachment map marks the disk record's selectors")
+// ---- the 5362's 60 MB drive -------------------------------------------------
+
+TEST_CASE("60 MB 5362: the adapter 2 and fixed-disk records, field by field")
+{
+    for (DiskRecords drive : {DiskRecords::SixtyMegabyteR2toR4, DiskRecords::SixtyMegabyteR5}) {
+        CAPTURE(static_cast<int>(drive));
+        const std::vector<uint8_t> udt = GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {}, drive);
+        CHECK(findRecord(udt, 0xA7) == -1);
+        const int dsa = findRecord(udt, 0x67);
+        REQUIRE(dsa > 0);
+        CHECK(bytesAt(udt, dsa + 1, 4) == std::vector<uint8_t>{0xFF, 0xA0, 0xFF, 0xFF});   // A0, the adapter itself
+        CHECK(bytesAt(udt, dsa + 5, 3) == std::vector<uint8_t>{0x60, 0x05, 0x12});
+        CHECK(bytesAt(udt, dsa + 8, 3) == std::vector<uint8_t>{0, 0, 10});   // no selectors, no configure area
+        CHECK(storage::Ebcdic::toAscii(udt, static_cast<std::size_t>(dsa + 11), 10) == "DISK DSA 2");
+        CHECK(GuestLowStorage::storageAdapter2Record() == bytesAt(udt, dsa, 21));
+
+        const int disk = findRecord(udt, 0xA2);
+        REQUIRE(disk == dsa + 21);            // the disk follows its adapter
+        CHECK(bytesAt(udt, disk + 1, 4) == std::vector<uint8_t>{0xFF, 0xA0, 0x01, 0x01});  // A0, device 1, disk A
+        CHECK(bytesAt(udt, disk + 5, 3) == std::vector<uint8_t>{0x64, 0x05, 0x12});
+        CHECK(bytesAt(udt, disk + 8, 3) == std::vector<uint8_t>{3, 13, 11});
+        const uint8_t blocks = drive == DiskRecords::SixtyMegabyteR5 ? 0x44 : 0x46;
+        CHECK(bytesAt(udt, disk + 11, 3) == std::vector<uint8_t>{0x41, 0x43, blocks});
+        CHECK(udt[disk + 14] == 0x81);        // one 60 MB drive on A0
+        CHECK((udt[disk + 15] << 8 | udt[disk + 16]) == 887);   // cylinders
+        CHECK(storage::Ebcdic::toAscii(udt, static_cast<std::size_t>(disk + 17), 9) == "S/N000000");
+        CHECK(udt[disk + 26] == 0xA2);        // the first drive on adapter 2
+        CHECK(storage::Ebcdic::toAscii(udt, static_cast<std::size_t>(disk + 27), 11) == "21ED DISK A");
+        CHECK(GuestLowStorage::sixtyMegabyteDiskRecord(drive) == bytesAt(udt, disk, 38));
+
+        // The diskette stays on adapter 1, as on a 30 MB 5362.
+        const int dkt = findRecord(udt, 0xD2);
+        REQUIRE(dkt == disk + 38);
+        CHECK(bytesAt(udt, dkt, 25) == GuestLowStorage::eightInchDisketteRecord());
+        // The system entry: 128K, and the disk's type and configuration code.
+        CHECK((udt[0x0E] << 8 | udt[0x0F]) == 128 / 2);
+        CHECK(udt[0x12] == 0xA2);
+        CHECK(udt[0x13] == 0x81);
+    }
+}
+
+TEST_CASE("60 MB 5362: only a 5362 with a 60 MB volume gets the 60 MB records")
+{
+    const long long sixty = GuestLowStorage::kSixtyMegabyteSectors;
+    CHECK(sixty == 245760);
+    const auto table = [](DiskRecords d) {
+        return persisted(GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {}, d));
+    };
+    const std::vector<uint8_t> r2 = table(DiskRecords::SixtyMegabyteR2toR4);
+    const std::vector<uint8_t> r5 = table(DiskRecords::SixtyMegabyteR5);
+    const std::vector<uint8_t> a36 = table(DiskRecords::Advanced36);
+    CHECK(r2 != r5);
+    // A blank disk IPLed from the disk gets the R2-R4 records; after that the
+    // release the volume's own table records is kept.
+    CHECK(tableAfterIpl("5362", sixty) == r2);
+    CHECK(tableAfterIpl("5362", sixty, r2) == r2);
+    CHECK(tableAfterIpl("5362", sixty, r5) == r5);
+    // A table with no 60 MB records says nothing about the release.
+    CHECK(tableAfterIpl("5362", sixty, a36) == r2);
+    CHECK(tableAfterIpl("5362", sixty, table(DiskRecords::ThirtyMegabyte)) == r2);
+    // The sizes around it, and another model at this size.
+    CHECK(tableAfterIpl("5362", sixty - 10) == a36);
+    CHECK(tableAfterIpl("5362", sixty + 10) == a36);
+    CHECK(tableAfterIpl("5364", sixty) == persisted(GuestLowStorage::synthesizeUnitDefinitionTable(
+                                              0x8D, {}, DiskRecords::Advanced36,
+                                              GuestLowStorage::kStandardStorageKb5364)));
+}
+
+TEST_CASE("60 MB 5362: what the IPL's walk makes of the 60 MB records")
+{
+    const std::vector<uint8_t> udt =
+        GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {}, DiskRecords::SixtyMegabyteR2toR4);
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestLowStorage::walkUnitDefinitionTable(m, trace, udt.data(), static_cast<int>(udt.size()), false);
+    CHECK(m.readByte(0x0851) == 0x01);        // one fixed disk: the adapter does not count
+    CHECK(m.readByte(0x084A) == 0x81);
+    CHECK((m.readByte(0x08B0) & 0x04) == 0);  // a diskette is present
+}
+
+TEST_CASE("5362: the attachment map marks the disk record's selectors")
 {
     struct Case { long long sectors; std::vector<uint8_t> previous; std::vector<uint8_t> marked, unmarked; };
     const long long thirty = GuestLowStorage::kThirtyMegabyteSectors;
     const Case cases[] = {
         {thirty, {}, {0x0F, 0x42, 0x8F, 0x41, 0x45}, {0x43, 0x44}},
         {thirty + 10 * 2048, {}, {0x0F, 0x42, 0x8F}, {0x41, 0x44, 0x45}},
+        // The 60 MB drive's disk support (43) in place of the 30 MB one's (42).
+        {2 * thirty, {}, {0x0F, 0x43, 0x8F, 0x41, 0x46}, {0x42, 0x44, 0x45}},
+        {2 * thirty, GuestLowStorage::synthesizeUnitDefinitionTable(0x8F, {}, DiskRecords::SixtyMegabyteR5),
+         {0x0F, 0x43, 0x8F, 0x41, 0x44}, {0x42, 0x45, 0x46}},
     };
     for (const Case& c : cases) {
         CAPTURE(c.sectors);
