@@ -695,9 +695,12 @@ bool MainStorageProcessor::writeZoned(int len, const ZonedValue& value)
     return false;
 }
 
+// AZ and SZ only ever turn decimal overflow on, and ZAZ does not affect it:
+// it stays on until BC or JC tests it, L loads the PSR, or a system reset
+// (SA21-9436 3-14, 3-57, 3-65).
 void MainStorageProcessor::setDecimalResult(int sign, bool overflow)
 {
-    uint8_t p = static_cast<uint8_t>(m_.msp.psr() & ~(kPsrHigh | kPsrLow | kPsrEqual | kPsrDecimalOverflow));
+    uint8_t p = static_cast<uint8_t>(m_.msp.psr() & ~(kPsrHigh | kPsrLow | kPsrEqual));
     if (sign > 0) p |= kPsrHigh;
     else if (sign < 0) p |= kPsrLow;
     else p |= kPsrEqual;
@@ -742,8 +745,10 @@ void MainStorageProcessor::zeroAndAddZoned(uint8_t q)
 // AZ and SZ, digit by digit.  Like signs add magnitudes; unlike signs
 // subtract the smaller magnitude from the larger and take the larger's sign.
 // A zero result is positive.  Digits beyond L1 are lost and set decimal
-// overflow; the status byte reflects the sign of the complete result
-// (SA21-9436 3-13, 3-56).
+// overflow (SA21-9436 3-13, 3-56).  The sign zone and the status byte follow
+// the result as stored, so 999 + 1 in three digits is zero, Equal, with
+// overflow.  INFERRED: the manual says only "zero results"; IBM's own
+// processor diagnostics expect Equal there.
 void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
 {
     int dlen, slen;
@@ -776,12 +781,13 @@ void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
         }
         r.negative = large.negative;
     }
-    if (r.isZero()) r.negative = false;
+    const bool storedZero = std::all_of(r.digits.begin(), r.digits.begin() + dlen, [](uint8_t d) { return d == 0; });
+    if (storedZero) r.negative = false;
 
     const bool ovf = writeZoned(dlen, r);
     if (abort_ != Abort::None) return;
     m_.msp.arr = op1Logical_;
-    setDecimalResult(r.isZero() ? 0 : (r.negative ? -1 : 1), ovf);
+    setDecimalResult(storedZero ? 0 : (r.negative ? -1 : 1), ovf);
 }
 
 // Shift Right Character: high four bits of Q are bits-to-shift minus 1, low
@@ -907,7 +913,7 @@ void MainStorageProcessor::setSelected(uint8_t q, uint16_t v)
 {
     MspRegisters& r = m_.msp;
     switch (q) {
-        case 0x00: return;                                  // documented no-op
+        case 0x00: return;                                  // a no-op on L, A and S; LA handles 00 itself
         case 0x01: case 0x03: case 0x41: r.xr1 = v; return;
         case 0x02: case 0x42: r.xr2 = v; return;
         case 0x04: r.loadPsr(static_cast<uint8_t>(v)); return;
@@ -962,7 +968,8 @@ void MainStorageProcessor::storeRegister(uint8_t q)
 // without reading storage.  On the three-byte forms A0-A3 the destination
 // is a PACT register beside a two-byte register, so the 24-bit address is
 // split across the pair; Load's writer, which takes the prefix from storage
-// at rightmost-2, must not be used here.
+// at rightmost-2, must not be used here.  Q = 00 selects XR2 on LA, though it
+// is a no-op on L, ST, A and S (SA21-9436 3-32).
 void MainStorageProcessor::loadAddress(uint8_t q, int addr)
 {
     MspRegisters& r = m_.msp;
@@ -977,7 +984,7 @@ void MainStorageProcessor::loadAddress(uint8_t q, int addr)
             default: break;
         }
     }
-    setSelected(q, static_cast<uint16_t>(addr));
+    setSelected(q == 0x00 ? uint8_t{0x02} : q, static_cast<uint16_t>(addr));
 }
 
 // Add to Register and Subtract from Register.  Operand 1 is a 2-byte field
