@@ -932,3 +932,151 @@ word 00 40; a C0 work station controller present (`$IPL` probes it and takes
 a processor-check halt if it is absent); the panel's IPL option (0000 needs
 B0). Do not overfit: nothing in the core may assume B0, the PC, or the 30 MB
 geometry.
+
+## 12. Proposed seams and names
+
+### 12.1 The seams
+
+| # | Seam | Today | Proposed | Serves |
+|---|---|---|---|---|
+| S1 | The machine's CSP | `Machine` owns `unique_ptr<As36ControlStorageProcessor>`; `nativeControlStorage()` everywhere (`Machine.h:54,111`) | `Machine` owns the CSP interface, built by `CspTypeTable` kind; the native accessor returns null on a microcode CSP and each caller says "not available" (PR #141 does this: `IControlProcessor::nativeModel()`) | §7.2 |
+| S2 | MSP events | four synchronous calls that return "serviced" (§5.1) | the MSP reports an event with its cause and stops; the CSP restarts it. As36 restarts it at once, so its behaviour is unchanged | W11, W12 |
+| S3 | MSP hardware mode | one processor behaviour | a mode switch: every non-architected op code (F4, FC and F5 included) is an invalid-instruction stop; soft stop and step honoured; privilege checks on PACT loads; task group from SB1 | §5.2-5.4 |
+| S4 | MSP status | none | SB0-SB8, CCR, ACR, BMR, stop latches, reset values per card generation, in `MachineState` | §4.4 |
+| S5 | MSP register space | none | a view of system addresses 000-1FF onto `MspRegisters`, the status bytes, the LSR copies and the ATR file, with the SB7 04 fold | §3.2, §4 |
+| S6 | ATR file and format | `atr[128]`, 13-bit frame, PACT separate | one file 80-17F with A0-A7 routed to the PACT bytes; an ATR format per family. (`AtrFile` is already As36's per-request-block image, so the shared one needs another name, e.g. `machine::AtrRegisters`) | §3.1, §3.2 |
+| S7 | Fast task save area | `RequestBlock` in As36's headers | the hardware part of the layout (to rb+27) in `Machine/`; As36 keeps the rest | §3.5 |
+| S8 | Machine clock and events | host-derived `GuestClock`; closure events; `cycles` unused | one clock in instruction units; events as data | §8 |
+| S9 | Checkpoint | As36-shaped record | shared part plus an As36 or a microcode CSP record | §10 |
+| S10 | Station model | `IWorkStationBackend` at the data stream level | a twinax display station that renders its buffer to the same backend | §9.4 |
+
+### 12.2 The planned names
+
+PR #141 (branch `refactor/control-processor-interface`) has made two of them
+real: `processors::IControlProcessor` (the machine's view: model name, kind,
+the owned MSP, stage A, stage B, terminate, `nativeModel()`) and
+`processors::MspServiceHost` (exactly what the MSP calls from `step()`:
+`classify`, `svc`, `lastRefusal`, `recordsSourceMember`,
+`raiseStorageProtection`, `consumeInvalidOpcodeCheck`,
+`extendedControlStore`). `IControlStorageProcessor` keeps the SVC table and
+the transient area.
+
+**`IControlProcessor`.** The split is right. The name drops "storage" from
+IBM's term, which every manual and SRC book uses and which `CspKind`,
+`CspTypeTable` and `csp_type` keep; that is a small cost, and the name
+reads well beside `IControlStorageProcessor` for the virtual-only part.
+Keep it. Its stage A and stage B comments are copied from the old header and
+carry the hardware errors of §6.1; fix them there.
+
+**`MspServiceHost`.** The name and the contract both describe As36: a
+hardware CSP does not service anything inside the call, it receives a stop
+with a cause. `classify` and `consumeInvalidOpcodeCheck` are As36-only and
+do not belong in what the MSP needs. Proposed: `processors::MspEventSink`,
+one method per event (supervisor call, storage exception, invalid
+instruction, address compare, soft stop, step stop), each returning one of
+**resume**, **stopped: the CSP owns the MSP now** (level 5 pending), or
+**machine stop with a reason**. As36 returns resume or machine stop as
+today; the microcode CSP returns "stopped". `classify` and the invalid-op
+burst exit move behind As36's own implementation.
+
+**`src/Processors/Microcode/`.**
+
+| Planned | Comment | Proposed |
+|---|---|---|
+| `MicrocodeControlProcessor` | consistent with `IControlProcessor` | keep (or `MicrocodeControlStorageProcessor`, to pair with `As36ControlStorageProcessor`) |
+| `CspCore` | fetch, decode, execute, levels, interrupt sampling | keep |
+| `CspInstructionSet` | decoder and disassembler; the unit the instruction vectors test; mirrors `processors::InstructionSet` | keep |
+| `ControlStore` | keep, but it must own the installed size, bad-parity marks, and the Stage 3 window FF00-FFEF that routes to the register file | keep |
+| — | the LSRs: 64 flat on P3, level blocks mirrored in CS on Stage 3 | add `CspRegisterFile` |
+| — | processor load and sense, run control, PEB/CEB, BAR, machine checks, the 8-ms timer and I/O clocks | add `CspProcessorControl` |
+| — | the family switch of research spec 06 §3 (convention, ROS, service processor, parity check, absent-device PEB, channel bus values, installed CS) | add `CspFamily` |
+| `MspLink` | "link" already means comms links in SIM/36 (`SnusnuLink`, `CommLinkBackend`) and link tables in the microcode linker; the research calls it the MSP bridge | `MspBridge` |
+| `IoBus` | IBM calls it the **channel** (channel register, channel error byte, WR0 00 "the channel itself"); "system bus" is the MSP card's storage bus | `Channel` (select-byte dispatch, absent-device check, SILSB, JIO, cycle steal) |
+| — | power-on: ROS image load, the mailbox presets, the labelled stand-in at 1F00 | add `Bootstrap` |
+| — | the panel or the 5364 PC | add `ServiceProcessor` (see below) |
+
+**`Adapters/`.** The planned list is one class per peripheral. The hardware
+is one card per attachment with devices behind it, and the research's models
+only worked once they were split that way (§9.3). Call the folder
+`Attachments/`, IBM's word, so it is not confused with SIM/36's SVC-level
+`Devices/`.
+
+| Planned | Comment | Proposed |
+|---|---|---|
+| `FixedDiskAdapter`, `DisketteAdapter`, `TapeAdapter` | the DSA/BDDA (A0, B0) serves disk, diskette and tape by device number; the drives differ | `DataStorageAttachment`; drives `Disk21ED`, `DiskWdxx`, `DiskSolar`; diskette `Dlc6` card with a `FloppyController` chip (and the 5360's own diskette card later); tape `Tape6157` with a QIC-02 chip, `Tape8809` later |
+| `WorkStationAdapter` | four things on the hardware: the bus coupler, the controller processor, the twinax adapter, the stations | `BusCoupler` (a router: DB1 → endpoint), `ControllerProcessor` (a second `CspCore` with its own `ControlStore`), `TwinaxAdapter`, `TwinaxDisplayStation` |
+| `OperatorPanel` | it is not on the channel, and on the 5364 it is the PC; the CSP stops and something answers | interface `ServiceProcessor` with `PanelServiceProcessor` (5360, 5362, 5363) and `PcServiceProcessor` (5364 stand-in; later a bridge to a PC emulator); the 5364's channel device 20 is a separate `PcInterface` attachment |
+| `IntervalTimer` | the 8-ms timer and I/O clocks are channel commands on P3 and processor operations on Stage 3, not an attachment | part of `CspProcessorControl` |
+| — | later: comms line cards for the 5360/5362, the 5360's 3262 printer attachment | `LineAttachment`, `Printer3262Attachment` |
+
+**`src/Firmware/`: `FirmwareTable`, `FirmwareLocator`, `FirmwareExtract`.** The
+names fit. What they hold is the per-family IPL ROS (and, optionally, the
+5364 PC's service files); the CSP microcode proper comes from the disk, which
+SIM/36 already writes. `FirmwareTable` should list images by part number,
+family, load address, size and hash, with no bytes; `FirmwareLocator` finds
+the user's copy from configuration or the environment, as the microcode gate
+does with `SIM36_RELEASE_MEDIA`; `FirmwareExtract` takes the image out of
+what the user has (a PC CODE diskette file, the CSP half of a ROM dump). The
+stand-in bootstrap is emulator code, not firmware, and belongs in
+`Microcode/Bootstrap`.
+
+### 12.3 What still assumes As36 after the split
+
+Checked on `feature/hardware-csp` at `5b602ce` (the split in PR #141 moves
+some of these lines, not their behaviour).
+
+| # | Assumption | Where | Why a hardware CSP breaks it | Verdict |
+|---|---|---|---|---|
+| A1 | An SVC completes inside the call: `executeSvc` calls `svc()` and decides refused or faulted at once. `classify()`'s dispatch class is computed and never acted on: overlapped and delayed calls are served inline too; the field is only printed (`MachineCommands.cpp:114`) | `MainStorageProcessor.cpp:486-521`; `As36Dispatch.cpp:391` | a third outcome is needed: "deferred: the MSP is stopped and level 5 is pending" | generalise (S2) |
+| A2 | XFER/F5 completes inside the call (`extendedControlStore` returns bool) | `MainStorageProcessor.cpp:874-893` | same | generalise (S2) |
+| A3 | `recoverProtection` expects `raiseStorageProtection` to have dispatched a survivor before it returns; `consumeInvalidOpcodeCheck` is the A/36 burst exit | `MainStorageProcessor.cpp:225-232,349-375` | the hardware returns with the MSP stopped and nothing dispatched yet | generalise / As36-only |
+| A4 | `stopOnServiceFault` reads `m_.faulted()` right after the call: same thread, same step | `MainStorageProcessor.cpp:193-210` | a microcode CSP's main storage accesses happen later, on its own instructions; a CSP access fault is a CSP machine check (§3.3), not an MSP stop | generalise |
+| A5 | Monitor commands issue SVCs directly | `WorkStationCommands.cpp:1359-1363`, `CspCommands.cpp:780-785`, `MachineCommands.cpp:109-112` | there is no "call an SVC" on the hardware; refuse them by kind | As36-only |
+| A6 | The 16 MB backing store applies only to the virtual kind; the SRC state describers and the MSP member resolvers are wired to As36 | `Machine.cpp:58-61,102-112` | the microcode CSP gets installed storage only (right); it needs its own describers (CSP level, LSR 0B history) and member resolution from SSP's control blocks, or none | generalise |
+| A7 | `Machine::reset()` resets the MSP and clears the scheduler before stage A | `Machine.cpp:339-347` | on the hardware the CSP's microcode resets the MSP (`MPLF E,8`); power-on is a system reset of both, then stage A. Clearing the scheduler is right; the MSP reset should be the CSP's, or a system reset that sets the reset values of §4.4 | generalise |
+| A8 | Start and IPL use As36-only `systemPowerOffRequested()` and `idleEventWait()` | `MonitorCli.cpp:471`; `MonitorCliLive.cpp:108,117,169,342,431-432,596,843` | the hardware has a power-off request (`MPLF F,F`) and a CSP wait (`F,E`) instead; the run loop needs those as kind-neutral queries | generalise |
+| A9 | The panic dump and its runtime record need the native model | `PanicDump.cpp:245,257,293,538`; `MachineSnapshot.cpp:512` | §10 | generalise |
+| A10 | A function-local static `lastNegotiationYield` in the run loop is shared by every machine in the process | `MonitorCliLive.cpp:418-422` | two machines (an As36 and a microcode CSP side by side, as the differential tests want) would share one yield timer | **bug** (latent, test-visible) |
+
+## 13. Probable bugs in today's As36 path
+
+These affect, or could affect, what As36 does now. Each goes to `main` on its
+own.
+
+| # | Bug | Where | Evidence | Fix | Impact |
+|---|---|---|---|---|---|
+| B1 | PMR bit 0 polarity inverted: SIM/36 takes 80 = dispatching enabled | `MspRegisters.h:55,69`; `As36Dispatch.cpp:170-188,625-629,649-651` | SA21-9436-5 1-29 PMR table and SY31-9035 10-568: bit 0 on = dispatching disabled (VERIFIED). SSP's own LPMR 80 / LPMR 00 bracket around a time-of-day call reads as disable/enable only under the manual's polarity | `dispatchingDisabled()` = bit on; SVC 1E and the others clear it; run the volume gates | After such a bracket As36 believes dispatching is off and runs only the queue-header-37 task; while SSP has it off, As36 switches |
+| B2 | Preemption points too wide: untaken BC/JC, TBN, TBF and non-IAR LA count | `MainStorageProcessor.cpp:423-424,449,1072,1087`; used at `As36LiveOwner.cpp:229` | soft stop only after an instruction that wrote the IAR and not before an SVC (C-06; IBM's soft-stop test expects exactly that count; INFERRED) | a separate "soft stop allowed" flag for host-work switching | a host-posted task switch can fall between a flag test and the store after it |
+| B3 | L and LA with Q A0-A3 load PACT without a privilege check | `MainStorageProcessor.cpp:923-926,979-983` | SB5 01 includes "PACT load when not privileged" (SY31-9035 10-560, VERIFIED); L6 | raise the storage exception as for a protected page | an unprivileged program can switch its own addressing to real |
+| B4 | An unprivileged LPMR, or LPMR with Q not 00/80, stops the whole machine | `MainStorageProcessor.cpp:1041-1057` | storage exception / invalid instruction, a level-5 event the nucleus turns into a task error (I-01, I-03) | route both through the protection/invalid-op path so As36 ends the task | one bad program halts SIM/36 |
+| B5 | `loadPsrFromWmpr` keeps 20/10/08 and keys on 04 instead of 02 | `MspRegisters.cpp:27-34` | R-09 (SY31-9035 10-650, VERIFIED) | remove it and its test | latent: no caller |
+| B6 | Reset sets the PSR to 00 | `MspRegisters.cpp:64` | R-09a: 01 (VERIFIED) | reset to 01 | latent: the IPL request block loads 01 |
+| B7 | `lastNegotiationYield` is a function-local static shared across machines | `MonitorCliLive.cpp:418-422` | A10 | make it a member of the run loop's owner | latent; shows when two machines run in one process |
+
+Comments that state wrong hardware facts (no behaviour change):
+
+- `MachineState.h:44-45`: "Each holds 9 bits; 0x1FF marks the page
+  protected", while the code uses a 13-bit frame and the E000 bits (§3.1).
+- `IControlStorageProcessor.h:108-111` (and `MspServiceHost` in PR #141): F5
+  is not A/36-only (§5.4).
+- `IControlStorageProcessor.h:70-72` (and `IControlProcessor` in PR #141):
+  stage A is not the microcode load on the hardware (§6.1).
+- `As36Dispatch.cpp:172-176`: the polarity note (B1).
+
+## 14. Open questions
+
+| Question | What would settle it | § |
+|---|---|---|
+| ATR width per family (9 bits or 13), and how a 2048K 5362 reaches storage above 1 MB | a 536x maintenance page, or a 5362 trace with more than 1 MB | 3.1 |
+| CMR group codes 2 and 3 (ASSUMED A0 and 80) | a page with the CMR bits 5-6 table, or a trace of a CMR 03 CSP access to task ATRs | 3.3 |
+| Prefixed main-storage halfword: EA−1/EA (nucleus) or EA/EA+1 (MSP test drivers); per op or per byte/word form | an IBM test with a main-storage prefix and a halfword | 5.5 |
+| Whether A and S with A0-A3 are privileged; where the IAR stands after a storage exception | an MSP diagnostic that tests it | 5.3 |
+| Soft-stop and temporary-stop latency; the level-5 delay (ASSUMED) | timing charts | 4.4, 8 |
+| SB6 bits 04-01; registers 35-37 and 7F:7E; SB0 after an SVC stop with fast save on the P3 card (3E is INFERRED) | SY31-9035 page images; an MSP diagnostic | 4.4 |
+| Whether the fast save stores ATRs | SY31-9035 10-865 detail, or an IBM program that reads them back | 3.5 |
+| On the hardware, how a panel diskette or tape IPL reaches SSP phase 1's reload dispatch (08B2, 08A9) | a trace of a diskette IPL through the microcode | 7.3 |
+| The attachment map the microcode builds against As36's (rung R6; finding SF4) | running `$IPL` on the hardware CSP | 7.1 |
+| The work station control field layout; the twinax station's command set | SA21-9436's work station controller chapter; the controller TUs | 9.4 |
+| Factory disk sectors 0-31 and the code at 1F00 (a SIM/36 disk needs the labelled stand-in to IPL through the ROS) | a real disk's first sectors | 6.1 |
+| The 5360 pre-Stage 3 ROS; the 5363's storage sizes | a panel ROS dump; 5363 manuals | 11 |
+| B1 and B2: how often SSP depends on them on As36 | a volume gate run with each fixed, and a trace of host-posted switches | 13 |
