@@ -6,6 +6,12 @@
 # typed the way autoinstall powers a volume down (test/gate_content.py,
 # Operator.stop_system), so it does not depend on one release's console
 # layout.
+#
+# The licensed SSP 7.5 volume also runs one command after a STOP SYSTEM that
+# nobody helps along: console mode and SYS-5677 have to come up without
+# another key.  The extra Enter above hides the failure where the console
+# comes back as SUB CONSOLE and STOP SYSTEM never completes
+# (As36WorkStation.cpp, deliverWorkStationControllerFunction).
 set -eu
 cd "$(dirname "$0")/.."
 . test/gate-common.sh
@@ -26,3 +32,7 @@ run_maintenance_command() {
 
 run_maintenance_command COMPRESS 25100
 run_maintenance_command CONDENSE 25120
+if [ "$SIM36_VOLUME_RELEASE" = licensed ]; then
+    export S36_LIST_STOP_UNPROMPTED=1
+    run_maintenance_command CONDENSE 25140
+fi
