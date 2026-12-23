@@ -248,37 +248,69 @@ bool MainStorageProcessor::finishAbort()
 
 // ---- decode ----------------------------------------------------------------
 
-int MainStorageProcessor::readWidth(int addr, int width)
-{
-    return width == 2 ? m_.readHalf(addr) : m_.readByte(addr);
-}
-
-Instruction MainStorageProcessor::decode(int address)
+template <typename ByteAt>
+Instruction MainStorageProcessor::decodeFrom(ByteAt&& byteAt)
 {
     Instruction insn;
-    const uint8_t opcode = m_.readByte(address);
-    const uint8_t q = m_.readByte(address + 1);
-    const int rByte = InstructionSet::isSvc(opcode) ? m_.readByte(address + 2) : -1;
+    const uint8_t opcode = byteAt(0);
+    const uint8_t q = byteAt(1);
+    const int rByte = InstructionSet::isSvc(opcode) ? byteAt(2) : -1;
     const int len = InstructionSet::length(opcode, rByte);
 
     int w1, w2;
     InstructionSet::operandWidths(opcode, w1, w2);
-    int p = address + 2;
-    if (w1 > 0) { insn.operand1 = readWidth(p, w1); p += w1; }
-    if (w2 > 0) { insn.operand2 = readWidth(p, w2); p += w2; }
+    int p = 2;
+    const auto operand = [&](int width) {
+        const int high = byteAt(p++);
+        return width == 2 ? (high << 8) | byteAt(p++) : high;
+    };
+    if (w1 > 0) insn.operand1 = operand(w1);
+    if (w2 > 0) insn.operand2 = operand(w2);
 
     // No instruction is longer than raw (SVCs top out at 3 + 3 bytes), but
     // GCC 13 cannot prove that and rejects the copy as an overflow.
     const int rawCount = std::min(len, InstructionSet::kMaxLength);
-    for (int i = 0; i < rawCount; ++i) insn.raw[static_cast<std::size_t>(i)] = m_.readByte(address + i);
+    for (int i = 0; i < rawCount; ++i) insn.raw[static_cast<std::size_t>(i)] = byteAt(i);
 
-    insn.address = address;
     insn.opcode = opcode;
     insn.q = q;
     insn.length = len;
     insn.operation = InstructionSet::operation(opcode);
     insn.mnemonic = InstructionSet::name(insn.operation);
     return insn;
+}
+
+Instruction MainStorageProcessor::decode(int address)
+{
+    Instruction insn = decodeFrom([&](int i) { return m_.readByte(address + i); });
+    insn.address = address;
+    return insn;
+}
+
+// Translation is by 2K page (SA21-9436 1-30), and a task's consecutive
+// logical pages need not be consecutive in real storage.  An instruction
+// that crosses a page boundary therefore takes its tail from the frame of
+// the next logical page.  That page is translated only if the instruction
+// reaches it, so one that ends at the boundary cannot fault on it.
+bool MainStorageProcessor::fetchInstruction(uint16_t iar, int real, Instruction& insn)
+{
+    const int inPage = MachineState::kPageBytes - (iar & (MachineState::kPageBytes - 1));
+    if (inPage >= InstructionSet::kMaxLength) {
+        insn = decode(real);
+    } else {
+        bool readable = true;
+        int tail = -1;
+        insn = decodeFrom([&](int i) -> uint8_t {
+            if (i < inPage) return m_.readByte(real + i);
+            if (tail < 0 && readable)
+                readable = m_.resolve(static_cast<uint16_t>(iar + inPage), m_.msp.pactIar, taskAtrBase_, false, tail,
+                                      &protectionFault_);
+            return readable ? m_.readByte(tail + i - inPage) : uint8_t{0};
+        });
+        if (!readable) return false;
+    }
+    insn.address = iar;
+    return true;
 }
 
 // The PACT register is selected by the ADDRESSING MODE, not by which
@@ -435,14 +467,25 @@ bool MainStorageProcessor::execute()
     int fetch = 0;
     if (!m_.resolve(static_cast<uint16_t>(iar), m_.msp.pactIar, taskAtrBase_, false, fetch, &protectionFault_))
         return recoverProtection(false);
-    Instruction insn = decode(fetch);
+    Instruction insn;
+    if (!fetchInstruction(static_cast<uint16_t>(iar), fetch, insn)) {
+        m_.clearFault();
+        return recoverProtection(false);
+    }
     if (m_.faulted()) { stopAddressing(); return false; }
-    insn.address = iar;
     instructionOp_ = insn.opcode;
     instructionQ_ = insn.q;
-    if (compareArmed_)
-        for (int i = 0; i < insn.length; ++i)
-            compareAccess(static_cast<uint16_t>(iar + i), fetch + i, MspHardwareControl::kCcrInhibitFetch);
+    if (compareArmed_) {
+        // Each byte is compared at its own real address: an instruction that
+        // crosses a page edge has its tail in the next page's frame.
+        for (int i = 0; i < insn.length; ++i) {
+            const uint16_t logicalByte = static_cast<uint16_t>(iar + i);
+            int real = fetch + i;
+            if ((logicalByte >> MachineState::kPageShift) != (iar >> MachineState::kPageShift))
+                m_.resolve(logicalByte, m_.msp.pactIar, taskAtrBase_, false, real, nullptr);
+            compareAccess(logicalByte, real, MspHardwareControl::kCcrInhibitFetch);
+        }
+    }
 
     if (!insn.valid()) {
         const int logicalPage = iar >> MachineState::kPageShift;
@@ -1191,7 +1234,7 @@ bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int 
     }
 
     if (insn.q == 0x80) {
-        const int bits = MspRegisters::kPmrTaskDispatch | MspRegisters::kPmrNotPrivileged;
+        const int bits = MspRegisters::kPmrOwnBits;
         regs.setPmr(static_cast<uint8_t>((regs.pmr() & ~bits) | (r & bits)));
     } else if (insn.q == 0x00) {
         regs.setPmr(r);

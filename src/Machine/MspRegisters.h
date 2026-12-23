@@ -31,9 +31,8 @@ public:
     static uint8_t normalisedPsr(uint8_t value);
     static const char* psrLoadRule(uint8_t value);
 
-    // Load the PSR from the control processor's WMPR instruction: only WMPR
-    // bits 5 and 7 participate.
-    void loadPsrFromWmpr(uint8_t wmpr);
+    // What a reset of the processor leaves in the PSR: Equal.
+    static constexpr uint8_t kPsrReset = 0x01;
 
     // ---- PACT: one register per addressing path ------------------------
     // Bit 0 (mask 0x80) selects translation through the ATRs; otherwise the
@@ -52,12 +51,15 @@ public:
     uint8_t pactCsp = 0;    // A7 main storage operations from the CSP
 
     // PMR bit assignments, SA21-9436 3-34; bit 0 is mask 0x80.
-    static constexpr uint8_t kPmrTaskDispatch = 0x80;   // bit 0
+    static constexpr uint8_t kPmrDispatchDisabled = 0x80;   // bit 0; on = disabled (SA21-9436 1-29)
     static constexpr uint8_t kPmrPxr1 = 0x10;           // bit 3
     static constexpr uint8_t kPmrPiar = 0x08;           // bit 4
     static constexpr uint8_t kPmrPxr2 = 0x04;           // bit 5
     static constexpr uint8_t kPmrPdir = 0x02;           // bit 6
     static constexpr uint8_t kPmrNotPrivileged = 0x01;  // bit 7
+    // The two bits that live only in the PMR, not in a PACT register.  A
+    // request block keeps them at rb+19 while its task does not run.
+    static constexpr uint8_t kPmrOwnBits = kPmrDispatchDisabled | kPmrNotPrivileged;
 
     // Program mode register.  Bits 3-6 are projected from the PACT bytes
     // rather than stored twice; writing it writes through.
@@ -66,7 +68,7 @@ public:
 
     uint8_t cmr = 0;   // control mode register
 
-    bool taskDispatchingEnabled() const { return (pmr() & kPmrTaskDispatch) != 0; }
+    bool taskDispatchingEnabled() const { return (pmr() & kPmrDispatchDisabled) == 0; }
     bool privileged() const { return (pmr() & kPmrNotPrivileged) == 0; }
 
     bool pactPdirBit() const { return (pactDir & kPactPmrBit) != 0; }
@@ -90,7 +92,7 @@ private:
     {
         return static_cast<uint8_t>(on ? (v | kPactPmrBit) : (v & ~kPactPmrBit));
     }
-    uint8_t psr_ = 0;
+    uint8_t psr_ = kPsrReset;
     uint8_t pmrOwnBits_ = 0;   // bits 0 and 7, which live only here
 };
 

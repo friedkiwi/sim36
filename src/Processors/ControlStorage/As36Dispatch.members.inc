@@ -103,6 +103,7 @@
     bool waitAndDispatch(int tb, const std::string& call);
     void signalNewWork(const std::string& call);
     void enableDispatching(const std::string& call, const std::string& site);
+    void enableDispatchingAtPark(const std::string& call, const std::string& site);
 
     // ---- waits ---------------------------------------------------------------
     bool generalWait(SvcRequest& req);

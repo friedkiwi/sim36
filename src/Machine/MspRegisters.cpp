@@ -24,18 +24,9 @@ const char* MspRegisters::psrLoadRule(uint8_t value)
 
 void MspRegisters::loadPsr(uint8_t value) { psr_ = normalisedPsr(value); }
 
-void MspRegisters::loadPsrFromWmpr(uint8_t wmpr)
-{
-    const bool b7 = (wmpr & 0x01) != 0;
-    const bool b5 = (wmpr & 0x04) != 0;
-    if (b7) psr_ = static_cast<uint8_t>((psr_ & ~0x06) | 0x01);
-    else if (!b5) psr_ = static_cast<uint8_t>((psr_ & ~0x01) | 0x02);
-    else psr_ = static_cast<uint8_t>(psr_ & ~0x02);
-}
-
 uint8_t MspRegisters::pmr() const
 {
-    uint8_t v = static_cast<uint8_t>(pmrOwnBits_ & (kPmrTaskDispatch | kPmrNotPrivileged));
+    uint8_t v = static_cast<uint8_t>(pmrOwnBits_ & kPmrOwnBits);
     if (pactXr1Bit()) v |= kPmrPxr1;
     if (pactIarBit()) v |= kPmrPiar;
     if (pactXr2Bit()) v |= kPmrPxr2;
@@ -45,7 +36,7 @@ uint8_t MspRegisters::pmr() const
 
 void MspRegisters::setPmr(uint8_t value)
 {
-    pmrOwnBits_ = static_cast<uint8_t>(value & (kPmrTaskDispatch | kPmrNotPrivileged));
+    pmrOwnBits_ = static_cast<uint8_t>(value & kPmrOwnBits);
     setPactXr1Bit((value & kPmrPxr1) != 0);
     setPactIarBit((value & kPmrPiar) != 0);
     setPactXr2Bit((value & kPmrPxr2) != 0);
@@ -61,7 +52,7 @@ void MspRegisters::setTranslatedAddressing(bool on)
 void MspRegisters::reset()
 {
     iar = arr = xr1 = xr2 = 0;
-    psr_ = 0;
+    psr_ = kPsrReset;
     pactDir = pactXr1 = pactXr2 = pactIar = pactCsp = 0;   // untranslated
     pactReg = pactAtr = 0;
     pmrOwnBits_ = cmr = 0;

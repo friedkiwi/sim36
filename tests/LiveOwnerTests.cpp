@@ -94,7 +94,6 @@ struct TwoTaskCsp {
         state.writeAddr24(GuestLowStorage::queueHeader(37), kTaskA);
         state.writeByte(kTaskB + TaskBlock::kOffState, 0x80);
         state.writeByte(kTaskB + TaskBlock::kOffStat2, 0x20);
-        state.msp.setPmr(static_cast<uint8_t>(state.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
         // A's live registers, newer than its save area.
         state.msp.iar = kIarA;
         state.msp.xr1 = kXr1A;
@@ -153,6 +152,39 @@ TEST_CASE("a pending dispatch at a preemption point spills the running task, the
     CHECK(m.owner().state == Owner::Running);
     CHECK(m.owner().requestBlock == TwoTaskCsp::kRbB);
     CHECK_FALSE(m.csp.mainStorage().stopped());
+}
+
+TEST_CASE("a task that disabled dispatching keeps the processor until it enables it again")
+{
+    TwoTaskCsp m;
+    m.state.msp.setPmr(0x80);   // LPMR 80 80: SA21-9436 1-29, bit 0 on = dispatching disabled
+    LiveOwnerTestAccess::post(m.csp, TwoTaskCsp::kTaskB, 0x20);
+
+    // B outranks A and is ready, but A keeps running and the request waits.
+    CHECK(m.csp.dispatchAtHostBoundary("test preemption point"));
+    CHECK(m.csp.currentTaskBlock() == TwoTaskCsp::kTaskA);
+    CHECK(m.state.msp.iar == TwoTaskCsp::kIarA);
+    CHECK(m.csp.hostDispatchPending());
+
+    m.state.msp.setPmr(0x00);   // LPMR 80 00
+    CHECK(m.csp.dispatchAtHostBoundary("test preemption point"));
+    CHECK(m.csp.currentTaskBlock() == TwoTaskCsp::kTaskB);
+    CHECK_FALSE(m.csp.hostDispatchPending());
+}
+
+TEST_CASE("the dispatching switch belongs to the task: rb+19 bit 0x80 keeps it across a switch")
+{
+    TwoTaskCsp m;
+    // B was suspended with dispatching disabled and not privileged.
+    m.state.writeByte(TwoTaskCsp::kRbB + RequestBlock::kOffPrivilege, 0x81);
+    m.state.writeByte(TwoTaskCsp::kRbA + RequestBlock::kOffPrivilege, 0x80);   // stale: A runs with it enabled
+    LiveOwnerTestAccess::post(m.csp, TwoTaskCsp::kTaskB, 0x20);
+    REQUIRE(m.csp.dispatchAtHostBoundary("test preemption point"));
+    REQUIRE(m.csp.currentTaskBlock() == TwoTaskCsp::kTaskB);
+
+    CHECK((m.state.readByte(TwoTaskCsp::kRbA + RequestBlock::kOffPrivilege) & 0x81) == 0);
+    CHECK_FALSE(m.state.msp.taskDispatchingEnabled());
+    CHECK_FALSE(m.state.msp.privileged());
 }
 
 TEST_CASE("a post at the idle park dispatches its target and loads its registers at the resume")

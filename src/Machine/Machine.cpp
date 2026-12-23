@@ -202,10 +202,10 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
 Machine::~Machine()
 {
     // The station models go first, then the backends the machine created
-    // for them, displays before printers.  All of it before the native-event
-    // doorbell below is destroyed: a backend's host threads ring that
-    // doorbell until the backend is gone.  A session-owned backend is
-    // merely let go.
+    // for them, displays before printers.  All of it happens before the
+    // native-event doorbell is destroyed (it is declared first, so it goes
+    // last): a backend's host threads ring that doorbell until the backend
+    // is gone.  A session-owned backend is merely let go.
     stations_.clear();
     printers_.clear();
     media_->releaseStationBackends();

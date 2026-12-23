@@ -90,10 +90,12 @@ void As36ControlStorageProcessor::saveRegisters(int rb)
     // against its per-R-byte table and Set Task Privileged (SVC 0A) clears; zero means privileged.  It is the saved
     // image of PMR bit 7: an SSP program drops privilege with LPMR, asks
     // for it back with SVC 0A and then issues a privileged LPMR, so the bit
-    // has to travel through the request block in both directions.
+    // has to travel through the request block in both directions.  Bit 0x80
+    // is the saved image of PMR bit 0, dispatching disabled: it belongs to
+    // the task too, and SVC 0C sets it and SVC 0D restores it there.
     m_.writeByte(rb + RequestBlock::kOffPrivilege,
-                 static_cast<uint8_t>((m_.readByte(rb + RequestBlock::kOffPrivilege) & ~machine::MspRegisters::kPmrNotPrivileged) |
-                                      (m_.msp.pmr() & machine::MspRegisters::kPmrNotPrivileged)));
+                 static_cast<uint8_t>((m_.readByte(rb + RequestBlock::kOffPrivilege) & ~machine::MspRegisters::kPmrOwnBits) |
+                                      (m_.msp.pmr() & machine::MspRegisters::kPmrOwnBits)));
 }
 
 void As36ControlStorageProcessor::restoreRegisters(int rb)
@@ -109,8 +111,8 @@ void As36ControlStorageProcessor::restoreRegisters(int rb)
     m_.msp.iar = m_.readHalf(rb + RequestBlock::kOffIar);
     m_.msp.arr = m_.readHalf(rb + RequestBlock::kOffArr);
     for (int n = 4; n <= 7; n++) m_.msp.wr[n] = RequestBlock::readWr(m_, rb, n);
-    m_.msp.setPmr(static_cast<uint8_t>((m_.msp.pmr() & ~machine::MspRegisters::kPmrNotPrivileged) |
-                                       (m_.readByte(rb + RequestBlock::kOffPrivilege) & machine::MspRegisters::kPmrNotPrivileged)));
+    m_.msp.setPmr(static_cast<uint8_t>((m_.msp.pmr() & ~machine::MspRegisters::kPmrOwnBits) |
+                                       (m_.readByte(rb + RequestBlock::kOffPrivilege) & machine::MspRegisters::kPmrOwnBits)));
 }
 
 bool As36ControlStorageProcessor::enterSupervisorContext(const std::string& site)
@@ -227,6 +229,9 @@ bool As36ControlStorageProcessor::dispatchAtHostBoundary(const std::string& call
     // mutated without locks between them): a stop elsewhere keeps the
     // request until the processor reaches one.
     if (msp_ != nullptr && !msp_->atPreemptionPoint()) return true;
+    // The running task has disabled dispatching: it keeps the processor, and
+    // the request waits until it enables dispatching again.
+    if (!m_.msp.taskDispatchingEnabled()) return true;
     hostDispatchPending_ = false;
     // A selection of the running task changes nothing and moves no register;
     // any other spills it in switchContext and is loaded here.

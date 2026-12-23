@@ -517,7 +517,7 @@ endif()
 # 2301..2306 station endpoints, or a fixed base of their own.  They run in
 # private network namespaces where available, else one at a time on the
 # resource lock sim36_station_ports (cmake/TestIsolation.cmake).
-set(SIM36_STATION_PORT_GATES command_files workstation_actions wsc_config workstation_seam
+set(SIM36_STATION_PORT_GATES config_volume command_files workstation_actions wsc_config workstation_seam
     live_monitor panic_command tape tape_svc tape_operator comm_enable)
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_STATION_PORT_GATES task_dispatcher action_controller resource_svcs printer_seam

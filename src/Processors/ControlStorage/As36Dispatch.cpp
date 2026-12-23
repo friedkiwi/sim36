@@ -173,8 +173,8 @@ void As36ControlStorageProcessor::readyTask(int tb, const std::string& call)
 // tb+7 descending (SA21-9436 3-71, 3-73).  The anti-starvation rotation
 // the machine applies from a host table is not modelled: taking the head
 // is what the manual specifies.  The dispatching switch is PMR bit 0, the
-// control SA21-9436 3-33 gives the guest; bit set means enabled, which
-// makes a reset machine disabled and unable to switch until SSP asks.
+// control LPMR gives the guest: on means dispatching is disabled (SA21-9436
+// 1-29), so a reset machine dispatches.
 int As36ControlStorageProcessor::selectNextTask(const std::string& call)
 {
     if (!m_.msp.taskDispatchingEnabled()) {
@@ -548,9 +548,13 @@ void As36ControlStorageProcessor::dispatchIfRequested(const std::string& call)
         redispatch_ = false;
         return;
     }
+    // With dispatching disabled the caller keeps the processor.  The readied
+    // task must still get its turn once dispatching is enabled again.
+    const bool held = !m_.msp.taskDispatchingEnabled();
     dispatchDepth_++;
     dispatch(call);
     dispatchDepth_--;
+    if (held) hostDispatchPending_ = true;
 }
 
 void As36ControlStorageProcessor::controlStorageTerminate() { trace_.csp("control storage terminate"); }
@@ -620,13 +624,24 @@ bool As36ControlStorageProcessor::taskWait(SvcRequest& req)
 }
 
 // The dispatching switch is host state on the machine; this emulator's is
-// PMR bit 0 (LPMR, SA21-9436 3-33).  Writing the PMR here is the rendering
-// of the machine's store.
+// PMR bit 0 (LPMR, SA21-9436 1-29 and 3-34).  Writing the PMR here is the
+// rendering of the machine's store.  Like that store, it leaves the waiting
+// task's saved bit at rb+19 alone: a task that waited with dispatching
+// disabled has it disabled again when it resumes.
 void As36ControlStorageProcessor::enableDispatching(const std::string& call, const std::string& site)
 {
     if (m_.msp.taskDispatchingEnabled()) return;
-    m_.msp.setPmr(static_cast<uint8_t>(m_.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
+    m_.msp.setPmr(static_cast<uint8_t>(m_.msp.pmr() & ~machine::MspRegisters::kPmrDispatchDisabled));
     trace_.csp("{}: task dispatching was disabled and is now enabled ({})", call, site);
+}
+
+// A host event's post is not a wait, so it does not touch the switch of a
+// task that is running or inside a call: such a task keeps the processor
+// until it enables dispatching itself.  At the park nobody runs, and a
+// switch left disabled there would keep the readied task from starting.
+void As36ControlStorageProcessor::enableDispatchingAtPark(const std::string& call, const std::string& site)
+{
+    if (liveOwner_.state == LiveOwnerState::Idle) enableDispatching(call, site);
 }
 
 // =============================================================================

@@ -37,7 +37,11 @@ public:
         return acceptSvc;
     }
     std::string lastRefusal() const override { return "refused by the test"; }
-    bool raiseStorageProtection(uint16_t, bool) override { return false; }
+    bool raiseStorageProtection(uint16_t logical, bool) override
+    {
+        lastProtection = logical;
+        return false;
+    }
     bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override
     {
         lastInvalidResume = resumeIar;
@@ -63,6 +67,7 @@ public:
         bool acceptSvc = false;
     bool faultDuringService = false;
     int lastR = -1;
+    int lastProtection = -1;
     bool invalidOpcodeCheck = true;
     uint16_t lastInvalidResume = 0;
     bool acceptXfer = true;
@@ -117,6 +122,53 @@ TEST_CASE("msp: decode lengths and text")
     CHECK(bad.length == 6);
     CHECK(bad.toString() == ".byte   0x00 0x00 0x00 0x00 0x00 0x00");
     CHECK(InstructionSet::length(0xFC, 0x1E) == 4);   // the 5.1 SVC form, one inline byte
+}
+
+TEST_CASE("msp: an instruction across a page boundary takes its tail from the next page's own frame")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    m.msp.setPactIarBit(true);
+    m.atr[machine::MachineState::kAtrTaskGroup0 + 0] = 5;   // logical 0000 at 2800
+    m.atr[machine::MachineState::kAtrTaskGroup0 + 1] = 9;   // logical 0800 at 4800, not 3000
+    const uint8_t wrong[] = {0x22, 0x22, 0x22, 0x22};
+    m.write(0x3000, wrong, sizeof wrong);
+
+    // LA 1234,XR1 with 1, 2 and 3 of its 4 bytes before the boundary.
+    const uint8_t la[] = {0xC2, 0x01, 0x12, 0x34};
+    for (int before = 1; before <= 3; ++before) {
+        CAPTURE(before);
+        m.write(0x3000 - before, la, static_cast<std::size_t>(before));
+        m.write(0x4800, la + before, sizeof la - static_cast<std::size_t>(before));
+        m.msp.iar = static_cast<uint16_t>(0x0800 - before);
+        m.msp.xr1 = 0;
+        REQUIRE(csp.mainStorage().step());
+        CHECK(m.msp.xr1 == 0x1234);
+        CHECK(m.msp.iar == 0x0804 - before);
+    }
+}
+
+TEST_CASE("msp: the next page is translated only when the instruction reaches it")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    m.msp.setPactIarBit(true);
+    m.atr[machine::MachineState::kAtrTaskGroup0 + 0] = 5;
+    m.atr[machine::MachineState::kAtrTaskGroup0 + 1] = 0xFFFF;   // protected
+    const uint8_t la[] = {0xC2, 0x01, 0x12, 0x34};
+    m.write(0x2FFC, la, sizeof la);
+    m.msp.iar = 0x07FC;   // ends exactly at the boundary
+    REQUIRE(csp.mainStorage().step());
+    CHECK(m.msp.xr1 == 0x1234);
+
+    m.write(0x2FFE, la, 2);
+    m.msp.iar = 0x07FE;   // two bytes on the protected page
+    m.msp.xr1 = 0x5555;
+    CHECK_FALSE(csp.mainStorage().step());
+    CHECK(csp.lastProtection == 0x0800);
+    CHECK(m.msp.xr1 == 0x5555);
 }
 
 TEST_CASE("msp: a refused SVC stops the processor and names the reason")
