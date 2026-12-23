@@ -35,7 +35,7 @@ void MspRegisters::loadPsrFromWmpr(uint8_t wmpr)
 
 uint8_t MspRegisters::pmr() const
 {
-    uint8_t v = static_cast<uint8_t>(pmrOwnBits_ & (kPmrTaskDispatch | kPmrNotPrivileged));
+    uint8_t v = static_cast<uint8_t>(pmrOwnBits_ & kPmrOwnBits);
     if (pactXr1Bit()) v |= kPmrPxr1;
     if (pactIarBit()) v |= kPmrPiar;
     if (pactXr2Bit()) v |= kPmrPxr2;
@@ -45,7 +45,7 @@ uint8_t MspRegisters::pmr() const
 
 void MspRegisters::setPmr(uint8_t value)
 {
-    pmrOwnBits_ = static_cast<uint8_t>(value & (kPmrTaskDispatch | kPmrNotPrivileged));
+    pmrOwnBits_ = static_cast<uint8_t>(value & kPmrOwnBits);
     setPactXr1Bit((value & kPmrPxr1) != 0);
     setPactIarBit((value & kPmrPiar) != 0);
     setPactXr2Bit((value & kPmrPxr2) != 0);

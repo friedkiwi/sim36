@@ -1889,7 +1889,7 @@ bool As36ControlStorageProcessor::fastTransfer(SvcRequest& req)
     applyTransferVector(req.requestBlock, vector);
 
     trace_.csp("SVC 0C: entry {:02X} -> {:04X} prefix {:02X}; saved {:04X} prefix {:02X} mode {:02X} at guest {:04X}. "
-               "Dispatching would be disabled but there is no dispatcher to disable",
+               "Dispatching is disabled until SVC 0D or an LPMR",
                offset, vector & 0xFFFF, (vector >> 16) & 0xFF, m_.readHalf(kFastTransferSaveArea + 2),
                m_.readByte(kFastTransferSaveArea + 1), m_.readByte(kFastTransferSaveArea), kFastTransferSaveArea);
     return true;

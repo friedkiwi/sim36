@@ -2233,7 +2233,6 @@ TEST_CASE("a task dispatched back into a displaced system transient resumes in i
     state.writeByte(taskA + TaskBlock::kOffState, 0x80);
     state.writeByte(taskA + TaskBlock::kOffStat2, 0x01);
     state.writeAddr24(readyHeader, taskB);
-    state.msp.setPmr(static_cast<uint8_t>(state.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
 
     auto postA = [&] {
         state.msp.pactXr1 = 0x00;
@@ -2324,7 +2323,6 @@ TEST_CASE("a Test and Set waiter that is posted re-issues its call once and resu
     state.writeAddr24(taskA + TaskBlock::kOffQueue39Link, taskB);
     state.writeAddr24(readyHeader, taskA);
     state.writeAddr24(taskA + TaskBlock::kOffQueue40Link, taskB);
-    state.msp.setPmr(static_cast<uint8_t>(state.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
     state.writeByte(lock, 0x02);   // B holds the bit
 
     // A's four-byte SVC 23 at 1050 asks to wait while the bit is on.

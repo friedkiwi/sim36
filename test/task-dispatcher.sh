@@ -28,6 +28,9 @@ trace csp
 set xr1 0C00
 set iar 1000
 step 1
+# --- LPMR 80 80 disables dispatching (SA21-9436 1-29); the wait re-enables it --
+set iar 1030
+step 1
 # --- SVC 1E: the IPL task waits, and the machine must go and run B ------------
 set iar 1004
 step 1

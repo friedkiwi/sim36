@@ -91,6 +91,7 @@ put(0x1006, 0xF4, 0x21, 0x10, 0x0D, 0x40, 0x00)   # async + return control to ca
 put(0x100C, 0xF4, 0x00, 0x1D, 0x40)               # post the task in XR1 with 40
 put(0x1010, 0xF4, 0x00, 0x31)                     # ATASK, region 255 -> 2042 sectors
 put(0x1013, 0xF4, 0x01, 0x31)                     # ATASK with Q bit 7: WAIT for space
+put(0x1020, 0xF6, 0x80, 0x80)                     # LPMR, PMR bit 0 on: disable task dispatching
 
 # --- the target module -------------------------------------------------------
 # Its header's +10..11 is zero, which is what makes transfer activation skip the

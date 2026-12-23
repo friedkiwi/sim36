@@ -98,7 +98,6 @@ struct WorkSpaceCsp {
         state.writeAddr24(GuestLowStorage::queueHeader(40), kTaskA);
         state.writeAddr24(kTaskA + TaskBlock::kOffQueue40Link, kTaskB);
         state.writeAddr24(GuestLowStorage::queueHeader(37), kTaskA);
-        state.msp.setPmr(static_cast<uint8_t>(state.msp.pmr() | machine::MspRegisters::kPmrTaskDispatch));
 
         WorkSpaceTestAccess::ownTranslationFile(csp, kRbA);
         WorkSpaceTestAccess::ownTranslationFile(csp, kRbB);
