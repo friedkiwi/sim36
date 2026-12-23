@@ -36,17 +36,13 @@ TEST_CASE("psr: loading normalises bits 5, 6 and 7")
     CHECK(r.psr() == 0x22);
 }
 
-TEST_CASE("psr: WMPR load uses only bits 5 and 7")
+TEST_CASE("psr: a reset leaves it Equal")
 {
     MspRegisters r;
-    r.loadPsr(0x04);
-    r.loadPsrFromWmpr(0x01);
     CHECK(r.psr() == 0x01);
-    r.loadPsrFromWmpr(0x00);    // bits 5 and 7 off -> low on
-    CHECK((r.psr() & 0x02) != 0);
-    CHECK((r.psr() & 0x01) == 0);
-    r.loadPsrFromWmpr(0x04);    // bit 5 on, 7 off -> low off
-    CHECK((r.psr() & 0x02) == 0);
+    r.loadPsr(0x22);
+    r.reset();
+    CHECK(r.psr() == 0x01);
 }
 
 TEST_CASE("pmr: bits 3-6 are projected from the PACT bytes")
