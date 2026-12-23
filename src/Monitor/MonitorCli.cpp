@@ -147,6 +147,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "tapetest") tapeTest(a);
     else if (verb == "tapesvc") tapeSvc(a);
     else if (verb == "savemain") saveMain(a);
+    else if (verb == "microcode") microcodeCommand(a);
     else
         throw MonitorError("'" + a[0] + "' is not ported yet (milestone 7)");
 }

@@ -397,7 +397,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
 
-    if (!machineConstructed() && verb == "ipl") constructMachine();
+    if (!machineConstructed() && command->lifecycle == Lifecycle::ConstructsMachine) constructMachine();
     if (!machineConstructed()) {
         if (verb == "show") {
             if (a.size() > 1 && CommandRegistry::isMachineShowTarget(a[1]))
