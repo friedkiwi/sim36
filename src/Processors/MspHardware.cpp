@@ -383,9 +383,10 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
             r.setTranslatedAddressing((value & 0x01) != 0);
             return;
         case kRegPmr: r.setPmr(value); return;
-        // A CSP PSR load takes 20/10/08 as given and normalises 04/02/01
-        // (R-09 VERIFIED).  MspRegisters::loadPsr applies the same rule.
-        case kRegPsr: r.loadPsr(static_cast<uint8_t>(value & 0x3F)); return;
+        // A CSP PSR load takes 20/10/08 as given and makes 04/02/01 from
+        // the loaded 04 and 01 only (R-09 VERIFIED, section 18.4).  The
+        // native model's loadPsr is not this rule.
+        case kRegPsr: r.loadCspPsr(value); return;
         case kRegSb0Sb1:
             status_.sb1 = value;
             if ((value & kSb1ResetInvalid) != 0) status_.sb2 &= static_cast<uint8_t>(~kSb2Invalid);

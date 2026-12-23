@@ -26,6 +26,7 @@ public:
     static constexpr uint8_t kPebStorageCheck = 0x80;     // a bad-parity control storage word read
     static constexpr uint8_t kPebDataFlowParity = 0x10;   // a bad-parity LSR byte read (P-37)
     static constexpr uint8_t kPebProcessorCheck = 0x08;   // control storage beyond the installed size (I-30)
+    static constexpr uint8_t kPebMspCheck = 0x01;         // an MSP register address with bad parity (18.4)
     // A CSP main storage access through a protected or invalid ATR is a
     // machine check (I-06); which PEB bit it sets is PARKED (B-O4), so none.
     static constexpr uint8_t kPebStorageException = 0x00;

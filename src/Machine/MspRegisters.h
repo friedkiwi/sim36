@@ -31,6 +31,14 @@ public:
     static uint8_t normalisedPsr(uint8_t value);
     static const char* psrLoadRule(uint8_t value);
 
+    // A load of the PSR from the CSP (MSP register 40, hardware mode only):
+    // 20/10/08 load as given, 80/40 are dropped, and only bits 5 (04, high)
+    // and 7 (01, equal) take part in the condition: 01 on gives 01 alone;
+    // 04 on gives 04 with 02 off; both off gives 02 (low).  SY31-9035
+    // 10-650; the native model keeps loadPsr.
+    void loadCspPsr(uint8_t value) { psr_ = cspLoadedPsr(value); }
+    static uint8_t cspLoadedPsr(uint8_t value);
+
     // What a reset of the processor leaves in the PSR: Equal.
     static constexpr uint8_t kPsrReset = 0x01;
 

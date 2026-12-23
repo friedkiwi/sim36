@@ -312,10 +312,10 @@ VERIFIED).
 
 | Rule | Statement | Grade |
 |---|---|---|
-| R-09 | A CSP write to 40 loads 20 (binary overflow), 10 (test false) and 08 (decimal overflow) as given, and normalises 04/02/01: 01 on → 04 and 02 off; 01 and 02 off → 04 on; 02 on with 01 off → 04 off. Bits 80/40 read 0. SY31-9035 10-650 PSR table, the row for a load from the CSP. | VERIFIED |
+| R-09 | A CSP write to 40 loads 20 (binary overflow), 10 (test false) and 08 (decimal overflow) as given. Only the loaded 04 (high) and 01 (equal) take part in the condition: 01 on → 01 alone; 04 on with 01 off → 04, 02 off; both off → 02 (low). Bits 80/40 read 0. SY31-9035 10-650 PSR table, the row for a load from the CSP. Corrected in M3 (18.4): the first text had 02 and 04 swapped. | VERIFIED |
 | R-09a | Reset MSP and system reset set the PSR to 01. | VERIFIED |
 
-`loadPsr` is the hardware rule, apart from keeping 80/40. That cannot show on
+`loadPsr` is not the hardware rule for 00 and 06 (18.4); the CSP path now uses `loadCspPsr`, and `loadPsr` stays as the native model's rule. That cannot show on
 As36, which only loads PSR bytes it has read. `loadPsrFromWmpr` is wrong in
 both halves and has no caller outside its own unit test
 (`tests/MachineStateTests.cpp:43-48`; research finding SF13). An MSP that
@@ -1559,3 +1559,19 @@ screen named by `SIM36_TWINAX_SCREEN`. Without those variables it prints
 SKIP. Log lines have the form `... twinax <port> <address> <hex bytes>`;
 only port 0, address 0 is replayed. Such logs come from IBM's controller
 code, so they stay in private scratch and never go in either repository.
+
+### 18.4 MSP tests on the microcode CSP
+
+After the IPL program, DSKT01 runs its MSP test suite: a driver in control
+storage loads one test module after another into an overlay area and runs
+it. Most tests drive the MSP through the bridge; some start MSP programs.
+SIM/36 runs these on its own MSP in hardware mode, where the research
+emulator needs stand-ins. Each rule below came from a test that stopped
+the suite. The test is named by the code the driver expects it to post.
+
+| Rule | Where | Grade | Evidence |
+|---|---|---|---|
+| A CSP load of the PSR (MSP register 40) takes 20/10/08 as given and makes the condition from the loaded 04 and 01 only: 01 on gives 01; 04 on gives 04; neither gives 02. 80/40 read 0. The native model's own PSR load (`loadPsr`) is unchanged | `MspRegisters::loadCspPsr`, used by `MspHardware` | VERIFIED | SY31-9035 10-650; the suite's PSR test (00 / FF / 3C read back 02 / 39 / 3C). SIM/36 had 00 → 04 |
+| WMPRB/WMPR2 with R1 = R2 write R1 as it is after the R2 decrement | `CspCore::executeOp4` | INFERRED | the suite's register-write test; the read form already decremented the value read |
+| An MSP register access whose address register has a byte with bad parity is an MSP check, PEB 01 alone, and the access does not happen. A main storage address with bad parity stays PEB 1C | `CspCore::executeOp4` | INFERRED (PEB 01: the suite's test; no access: ASSUMED) | the test senses a bad-parity byte in forced even parity mode and expects PEB 01 |
+

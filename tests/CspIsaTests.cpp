@@ -944,6 +944,43 @@ TEST_CASE("csp: an MSP register read with R1 = R2 decrements what was read")
     CHECK(rig.regs().wr(2) == 0x026E);
 }
 
+TEST_CASE("csp: an MSP register write with R1 = R2 writes R2 as it is after the decrement")
+{
+    // WMPRB r2.low,(r2)-1 and WMPR2 r2,(r2)-1 (section 18.4).
+    Rig rig;
+    rig.load(0x0100, {0x42D2, 0x42F2});
+    rig.regs().setWr(2, 0x0066);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.msp.registers[0x66] == 0x65);
+    CHECK(rig.regs().wr(2) == 0x0065);
+    rig.regs().setWr(2, 0x0077);
+    REQUIRE(rig.core.step());
+    CHECK(rig.msp.registers[0x77] == 0x00);
+    CHECK(rig.msp.registers[0x76] == 0x76);
+    CHECK(rig.regs().wr(2) == 0x0076);
+}
+
+TEST_CASE("csp: an MSP register address with bad parity is an MSP check, no access")
+{
+    // IOS 3,r2.low senses a bad-parity byte; WMPRB r3.low,(r2)-1 then
+    // addresses the MSP with it (section 18.4): PEB 01 alone.
+    Rig rig;
+    rig.io.useSensed = true;
+    rig.io.sensed = CspSensed{0x0044, false, false, true};
+    rig.msp.registers[0x44] = 0x11;
+    rig.load(0x0100, {0xB342, 0x43D2});
+    rig.regs().setWr(2, 0x0000);
+    rig.regs().setWr(3, 0x00EE);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.processorErrorByte == 0x01);
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+    CHECK(rig.msp.registers[0x44] == 0x11);
+    CHECK(rig.state.lsr[2] == 0x0044);   // the main level's WR2, not stepped
+}
+
 TEST_CASE("csp: op 7 MSP register immediate reads and writes one byte (I-57)")
 {
     Rig rig;

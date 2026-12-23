@@ -284,13 +284,13 @@ TEST_CASE("csp bridge: MB-11..13 the PMR and CMR share bits with the PACT regist
     }
 }
 
-TEST_CASE("csp bridge: MB-14..16 a PSR load normalises high, low and equal")
+TEST_CASE("csp bridge: MB-14..16 a PSR load makes the condition from high and equal only")
 {
     struct Case {
         uint16_t wr1;
         uint8_t psr;
     };
-    for (const Case c : {Case{0x0000, 0x04}, Case{0x0007, 0x01}, Case{0x003A, 0x3A}}) {
+    for (const Case c : {Case{0x0000, 0x02}, Case{0x0007, 0x01}, Case{0x003A, 0x3A}}) {
         CAPTURE(c.wr1);
         Rig r;
         r.wr[1] = c.wr1;

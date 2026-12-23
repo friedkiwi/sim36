@@ -705,6 +705,15 @@ void CspCore::executeOp4(const CspInstruction& in)
     const bool c = in.y();
     const uint8_t r1 = lsrOf(in.r1(), false);
     const uint8_t r2 = lsrOf(in.r2(), true);
+    const bool mspRegister = in.operation == Op::ReadMspRegister || in.operation == Op::ReadMspRegisterPair ||
+                             in.operation == Op::WriteMspRegister || in.operation == Op::WriteMspRegisterPair;
+    if (mspRegister && s_.lsrBadParity[r2] != 0) {
+        // An MSP register address from a register byte with bad parity is
+        // checked by the MSP, not the CSP's data flow: an MSP check (PEB 01)
+        // and no access (INFERRED, section 18.4).
+        machineCheck(kPebMspCheck);
+        return;
+    }
     // A storage address from a register byte with bad parity is also a
     // processor check and a time-out, PEB 1C with the data flow check
     // (single source, ASSUMED as in the research model).
@@ -809,13 +818,24 @@ void CspCore::executeOp4(const CspInstruction& in)
         switch (in.operation) {
         case Op::ReadMspRegister: putByte(r1, x, msp_.readMspRegister(reg)); break;
         case Op::ReadMspRegisterPair: put(r1, msp_.readMspRegisterPair(reg)); break;
-        case Op::WriteMspRegister: msp_.writeMspRegister(reg, getByte(r1, x)); break;
-        default: msp_.writeMspRegisterPair(reg, get(r1)); break;
+        case Op::WriteMspRegister:
+        case Op::WriteMspRegisterPair: {
+            // A write with R1 = R2 writes the register as it is after the
+            // decrement (INFERRED, section 18.4).
+            const bool same = r1 == r2;
+            if (same) put(r2, static_cast<uint16_t>(a2 - 1));
+            if (in.operation == Op::WriteMspRegister)
+                msp_.writeMspRegister(reg, getByte(r1, x));
+            else
+                msp_.writeMspRegisterPair(reg, get(r1));
+            if (!same) put(r2, static_cast<uint16_t>(a2 - 1));
+            return;
+        }
+        default: break;
         }
         // A read with R1 = R2 (no prefix) keeps the value read and the
         // decrement applies to R2 as it is after the load.
-        const bool read = in.operation == Op::ReadMspRegister || in.operation == Op::ReadMspRegisterPair;
-        if (read && r1 == r2 && !prefix_.active) base = get(r2);
+        if (r1 == r2 && !prefix_.active) base = get(r2);
         put(r2, static_cast<uint16_t>(base - 1));
         return;
     }

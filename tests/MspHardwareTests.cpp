@@ -163,10 +163,21 @@ TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10,
     r.hw->writeRegister(HW::kRegCmr, 0x02);
     CHECK((r.hw->readRegister(0xA7) & 0x80) == 0x00);
     // R-09: 20/10/08 load as given; 01 on forces 04 and 02 off; 80/40 read 0.
+    // Only the loaded 04 and 01 decide the condition: neither gives 02.
     r.hw->writeRegister(HW::kRegPsr, 0xFF);
     CHECK(r.hw->readRegister(HW::kRegPsr) == 0x39);
     r.hw->writeRegister(HW::kRegPsr, 0x10);
-    CHECK(r.hw->readRegister(HW::kRegPsr) == 0x14);
+    CHECK(r.hw->readRegister(HW::kRegPsr) == 0x12);
+    r.hw->writeRegister(HW::kRegPsr, 0x00);
+    CHECK(r.hw->readRegister(HW::kRegPsr) == 0x02);
+    r.hw->writeRegister(HW::kRegPsr, 0x06);
+    CHECK(r.hw->readRegister(HW::kRegPsr) == 0x04);
+    r.hw->writeRegister(HW::kRegPsr, 0x3C);
+    CHECK(r.hw->readRegister(HW::kRegPsr) == 0x3C);
+    r.hw->writeRegister(HW::kRegPsr, 0x43);
+    CHECK(r.hw->readRegister(HW::kRegPsr) == 0x01);
+    // The native model's own load is unchanged: 00 still loads as 04.
+    CHECK(machine::MspRegisters::normalisedPsr(0x00) == 0x04);
     // BMR always reads 00; an undocumented address keeps what was written.
     r.hw->writeRegister(HW::kRegBmr, 0x77);
     CHECK(r.hw->readRegister(HW::kRegBmr) == 0x00);
