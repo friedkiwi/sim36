@@ -158,7 +158,10 @@ def main():
             # does, so the stop is not owned by the interactive job which is
             # about to run the maintenance procedure.  The sequence is
             # autoinstall's own (gate_content.Operator.stop_system).
-            operator.stop_system(timeout=180)
+            if os.environ.get("S36_LIST_STOP_UNPROMPTED") == "1":
+                operator.stop_system_unprompted(timeout=60)
+            else:
+                operator.stop_system(timeout=180)
             operator.leave_console_mode(timeout=30)
 
         mark = len(transcript)
