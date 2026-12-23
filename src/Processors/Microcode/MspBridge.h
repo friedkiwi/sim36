@@ -8,6 +8,8 @@
 // gives a real address (its low 7 bits above the 16-bit address); with it
 // on, the address is translated through the ATR group the control mode
 // register (3E) selects.  A protected or invalid ATR fails the access.
+//
+// Rule ids (R-nn, C-nn, I-nn, M-nn) are those MspHardwareControl.h cites.
 #pragma once
 
 #include <cstdint>
@@ -15,6 +17,7 @@
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/MspServiceHost.h"
 
 namespace sim36::machine { class MachineState; }
 namespace sim36::processors { class MainStorageProcessor; class MspHardwareControl; }
@@ -23,8 +26,12 @@ namespace sim36::processors::microcode {
 
 class MspBridge final : public CspMspPort {
 public:
-    // Enables the MSP's hardware surfaces for the family's card.
+    // Enables the MSP's hardware surfaces for the family's card and listens
+    // for the MSP's level 5 request.
     MspBridge(CspState& state, const CspFamily& family, MainStorageProcessor& msp, machine::MachineState& m);
+    ~MspBridge() override;
+    MspBridge(const MspBridge&) = delete;
+    MspBridge& operator=(const MspBridge&) = delete;
 
     uint8_t readMspRegister(uint16_t address) override;
     void writeMspRegister(uint16_t address, uint8_t value) override;
@@ -44,14 +51,43 @@ public:
 
     // Whether the MSP is running, so the run loop interleaves it.
     bool mspRunning() const;
+    // A temporary stop request holds a running MSP at its next preemption
+    // point until it is reset (spec 00 section 5; ASSUMED: no IBM program
+    // we know of senses the difference from a stopped MSP).
+    bool temporaryStopRequested() const { return temporaryStop_; }
+    // Whether the run loop must hold the MSP before its next instruction.
+    bool mspHeld() const;
     MspHardwareControl& hardware() { return hw_; }
 
+    // ---- what the run loop asks ------------------------------------------
+    // Pass the MSP's level 5 request to the CSP's level 5 request latch if
+    // it is due and the gates are open: the external IL5 request enable
+    // (I-02) and the IL5 interrupt enable (I-01a).  The latch, once set,
+    // stays until the level's own reset clears it.  Called between CSP
+    // instructions, so a gate opened while the MSP still requests lets the
+    // request in at once.
+    void sampleLevelFive();
+    // True once since the last call if the CSP touched the MSP (a register,
+    // a run control, a main storage byte) or the MSP raised level 5: the
+    // points where the two processors synchronise and the run loop ends a
+    // CSP quantum early.
+    bool takeSynchronisation();
+
 private:
+    // The real address of a CSP main storage access (M-01, M-02), or false
+    // with the status set (M-03, M-04).
+    bool resolveMain(uint16_t address, bool forWrite, int& real);
+    void setSb4(uint8_t bits);
+
     CspState& s_;
-    const CspFamily& family_;
     MainStorageProcessor& msp_;
     machine::MachineState& m_;
     MspHardwareControl& hw_;
+    bool temporaryStop_ = false;
+    bool sync_ = false;
+    // When the MSP's last level 5 request reaches the CSP, in CSP
+    // instruction units (CspState::instructions).
+    uint64_t levelFiveDue_ = 0;
 };
 
 }  // namespace sim36::processors::microcode
