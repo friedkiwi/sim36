@@ -56,6 +56,7 @@ void MonitorCli::diskRead(const std::vector<std::string>& a)
 {
     constexpr int kDiskReadBuffer = 0x20000;
     if (a.size() < 2) { fmt::print("diskread <sector> [count]\n"); return; }
+    if (refuseWithoutNativeSvc("diskread")) return;
     // The IOB holds 24-bit fields: a 1-based sector and a count less one.
     int sector = intArgument(a[1], "sector", 0, 0xFFFFFE);
     int count = a.size() > 2 ? intArgument(a[2], "sector count", 1, 0x1000000) : 1;

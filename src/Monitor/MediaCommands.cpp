@@ -169,6 +169,7 @@ void MonitorCli::disketteRead(const std::vector<std::string>& a)
         fmt::print("dsktread <cyl> <head> <record> [count]\n");
         return;
     }
+    if (refuseWithoutNativeSvc("dsktread")) return;
     int c = parseInt(a[1]);
     int h = parseInt(a[2]);
     int r = parseInt(a[3]);
@@ -212,6 +213,7 @@ void MonitorCli::disketteWrite(const std::vector<std::string>& a)
         fmt::print("dsktwrite <cyl> <head> <record> <hex>\n");
         return;
     }
+    if (refuseWithoutNativeSvc("dsktwrite")) return;
     int c = parseInt(a[1]);
     int h = parseInt(a[2]);
     int r = parseInt(a[3]);
@@ -563,6 +565,7 @@ void MonitorCli::tapeTest(const std::vector<std::string>& a)
 // not-ready on an empty drive.
 void MonitorCli::tapeSvc(const std::vector<std::string>& a)
 {
+    if (refuseWithoutNativeSvc("tapesvc")) return;
     bool temp = a.size() <= 1;
     std::string tempRoot = temp ? temporaryFolder("s36tapesvc-") : std::string();
     std::string path = temp ? (std::filesystem::path(tempRoot) / "tape.tap").string() : a[1];
