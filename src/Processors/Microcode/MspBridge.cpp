@@ -25,6 +25,10 @@ constexpr int kCmrGroupBase[4] = {0xC0 - 0x80, 0xE0 - 0x80, 0xA0 - 0x80, 0x80 - 
 MspBridge::MspBridge(CspState& state, const CspFamily& family, MainStorageProcessor& msp, machine::MachineState& m)
     : s_(state), msp_(msp), m_(m), hw_(msp.enableHardwareSurfaces(family.mspGeneration))
 {
+    // The microcode CSP's machine has the architected nine-bit ATRs
+    // (SA21-9436 1-30): the MSP tests write A5A5 and read back 01A5.  The
+    // native model keeps the extended format (section 18.4).
+    m_.setAtrFormat(machine::MachineState::AtrFormat::Nine);
     // The MSP raises its level 5 request when it stops itself (I-01).  It
     // reaches the CSP after the delay the surfaces give, in CSP instruction
     // units, and only through the gates sampleLevelFive() applies.

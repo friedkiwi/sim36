@@ -683,3 +683,23 @@ TEST_CASE("csp bridge: SB1 01 forces an MSP check: SB2 40 and 02, PEB 01 and a m
     CHECK(off.s.processorErrorByte == 0x01);
     CHECK_FALSE(off.s.machineCheckPending);
 }
+
+TEST_CASE("csp bridge: the microcode CSP's ATRs hold nine bits; FFFF protects as 1FF (18.4)")
+{
+    Rig r;
+    CHECK(r.m.atrFormat() == machine::MachineState::AtrFormat::Nine);
+    r.b().writeMspRegisterPair(0xC1, 0xA5A5);
+    CHECK(r.b().readMspRegisterPair(0xC1) == 0x01A5);
+    r.b().writeMspRegisterPair(0xC1, 0xFFFF);
+    CHECK(r.m.atr[0xC1 - 0x80] == 0x01FF);
+    int real = 0;
+    CHECK_FALSE(r.m.translate(0x0800, 0xC0 - 0x80, false, real));   // page 1 through C1: protected
+    r.b().writeMspRegister(0xC2, 0x77);                               // one byte: the low eight bits
+    CHECK(r.m.atr[0xC2 - 0x80] == 0x0077);
+}
+
+TEST_CASE("csp bridge: a machine without the microcode CSP keeps the extended ATR format")
+{
+    machine::MachineState m{64 * 1024};
+    CHECK(m.atrFormat() == machine::MachineState::AtrFormat::Extended);
+}

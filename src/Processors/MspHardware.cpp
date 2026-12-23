@@ -257,12 +257,19 @@ void MspHardware::fastTaskLoad()
         const uint16_t hi = m_.readByte(at - 1), lo = m_.readByte(at);
         // System addresses 80-FF are ATR indexes 00-7F; a group that runs
         // below 80 wraps within them (ASSUMED; no IBM program does it).
-        m_.atr[(last - i - 0x80) & 0x7F] = static_cast<uint16_t>((hi << 8) | lo);
+        m_.atr[(last - i - 0x80) & 0x7F] = atrValue(static_cast<uint16_t>((hi << 8) | lo));
     }
     if (m_.faulted()) { m_.clearFault(); status_.sb4 |= kSb4NotValidAddress; }
 }
 
 // ---- the register space --------------------------------------------------------
+
+uint16_t MspHardware::atrValue(uint16_t value) const
+{
+    // A nine-bit ATR keeps bits 1FF only, so FFFF becomes the protecting
+    // 1FF (SA21-9436 1-30, section 18.4).
+    return m_.atrFormat() == MachineState::AtrFormat::Nine ? static_cast<uint16_t>(value & 0x1FF) : value;
+}
 
 uint16_t MspHardware::fold(uint16_t address) const
 {
@@ -374,7 +381,7 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
     MspRegisters& r = m_.msp;
     if (isAtrAddress(a)) {
         uint16_t& atr = atrAt(a);
-        atr = static_cast<uint16_t>((atr & 0xFF00) | value);
+        atr = atrValue(static_cast<uint16_t>((atr & 0xFF00) | value));
         return;
     }
     if (a >= 0x60 && a <= 0x7F) { writeLsr(a, value); return; }
@@ -460,7 +467,7 @@ uint16_t MspHardware::readRegisterPair(uint16_t address)
 void MspHardware::writeRegisterPair(uint16_t address, uint16_t value)
 {
     const uint16_t a = pairHigh(fold(address));
-    if (isAtrAddress(a)) { atrAt(a) = value; return; }
+    if (isAtrAddress(a)) { atrAt(a) = atrValue(value); return; }
     writeRegister(a, static_cast<uint8_t>(value >> 8));
     writeRegister(static_cast<uint16_t>((a - 1) & 0x1FF), static_cast<uint8_t>(value));
 }

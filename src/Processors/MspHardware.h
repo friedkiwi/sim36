@@ -71,6 +71,7 @@ public:
 
 private:
     uint16_t fold(uint16_t address) const;
+    uint16_t atrValue(uint16_t value) const;   // what an ATR keeps of a value
     bool isAtrAddress(uint16_t address) const;
     uint16_t& atrAt(uint16_t address);
     void refreshMsp();   // push the group and compare arming into the MSP
