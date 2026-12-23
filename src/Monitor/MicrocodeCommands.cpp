@@ -17,12 +17,12 @@
 // instruction.  It works only when the machine's CSP type is microcode.
 #include "Monitor/MonitorCli.h"
 
+#include <charconv>
 #include <memory>
 
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
-#include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/CspTrace.h"
@@ -39,7 +39,7 @@ namespace {
 constexpr const char* kUsage = "usage: microcode power-on|trace <file>|trace off|run [count]|status";
 // One `microcode run` without a count: far more than any IPL ROS takes to
 // reach its first stop, small enough to come back on a ROS that loops.
-constexpr long long kDefaultRunCount = 50'000'000;
+constexpr uint64_t kDefaultRunCount = 50'000'000;
 constexpr uint64_t kRunSlice = 100'000;
 
 // The open trace file.  The monitor holds one machine at a time and the
@@ -63,6 +63,18 @@ const char* stopName(CspStop stop)
     case CspStop::Breakpoint: return "breakpoint";
     }
     return "unknown";
+}
+
+// A count of CSP instructions: decimal, at least 1.
+uint64_t instructionCount(const std::string& text)
+{
+    uint64_t n = 0;
+    const char* end = text.data() + text.size();
+    const auto [p, ec] = std::from_chars(text.data(), end, n);
+    if (ec != std::errc() || p != end || n == 0)
+        throw MonitorError("microcode run: the instruction count must be a decimal number of at least 1, not '" +
+                           text + "'");
+    return n;
 }
 
 std::string statusLine(MicrocodeControlProcessor& csp)
@@ -111,10 +123,7 @@ void MonitorCli::microcodeCommand(const std::vector<std::string>& a)
         file = std::move(next);
         fmt::print("microcode trace to {}\n", file->path());
     } else if (sub == "run" && a.size() <= 3) {
-        const long long count = a.size() == 3
-                                    ? parseDecimalArgument(a[2], "instruction count", 1, 1'000'000'000'000LL)
-                                    : kDefaultRunCount;
-        uint64_t left = static_cast<uint64_t>(count);
+        uint64_t left = a.size() == 3 ? instructionCount(a[2]) : kDefaultRunCount;
         while (left > 0 && csp->state().stop == CspStop::None) {
             const uint64_t slice = left < kRunSlice ? left : kRunSlice;
             const uint64_t ran = csp->run(slice);
