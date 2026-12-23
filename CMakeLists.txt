@@ -179,6 +179,7 @@ add_library(sim36core STATIC
     src/Machine/MspRegisters.cpp
     src/Machine/Scheduler.cpp
     src/Processors/InstructionSet.cpp
+    src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp

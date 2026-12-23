@@ -17,6 +17,10 @@ enum class CspKind {
 
 const char* cspKindName(CspKind kind);   // "virtual" / "microcode"
 
+// How many bytes of host backing a machine whose control processor is of
+// this kind sets up behind `installedBytes` of main storage.
+int backingStorageBytes(CspKind kind, int installedBytes);
+
 // One System/36 machine as the guest sees it.  Every field that reaches
 // guest storage is listed with the low-storage bytes it fills; the rest
 // describe the machine for the operator.  ModelTable.cpp cites the evidence

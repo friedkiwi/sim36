@@ -114,6 +114,9 @@ public:
     void bringUpControlProcessor() override;
     void iplMainProcessor() override;
     void controlStorageTerminate() override;
+    bool powerOffRequested() const override { return systemPowerOffRequested_; }
+    bool parkedIdle() const override { return idleEventWait(); }
+    DiagnosticDescribers diagnosticDescribers() override;
     DispatchClass classify(uint8_t rByte) const override;
     bool isImplemented(uint8_t rByte) const override;
     bool svc(SvcRequest& req) override;

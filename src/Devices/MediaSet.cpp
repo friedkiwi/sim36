@@ -58,6 +58,10 @@ void TapeDrive::changed()
 
 // ---- MediaSet --------------------------------------------------------------------------
 
+MediaSet::MediaSet(std::unique_ptr<storage::DiskBackend> disk) : ownDisk_(std::move(disk)), disk_(*ownDisk_) {}
+
+MediaSet::~MediaSet() { releaseStationBackends(); }
+
 void MediaSet::attachDisplay(const configuration::StationConfig& cfg, host::WorkstationBackend& backend)
 {
     stations_.push_back(StationAttachment{cfg, &backend, nullptr});
@@ -66,6 +70,30 @@ void MediaSet::attachDisplay(const configuration::StationConfig& cfg, host::Work
 void MediaSet::attachPrinter(const configuration::StationConfig& cfg, host::PrinterBackend& backend)
 {
     stations_.push_back(StationAttachment{cfg, nullptr, &backend});
+}
+
+void MediaSet::attachDisplay(const configuration::StationConfig& cfg, std::unique_ptr<host::WorkstationBackend> backend)
+{
+    host::WorkstationBackend& borrowed = *backend;
+    ownedDisplays_.push_back(std::move(backend));
+    attachDisplay(cfg, borrowed);
+}
+
+void MediaSet::attachPrinter(const configuration::StationConfig& cfg, std::unique_ptr<host::PrinterBackend> backend)
+{
+    host::PrinterBackend& borrowed = *backend;
+    ownedPrinters_.push_back(std::move(backend));
+    attachPrinter(cfg, borrowed);
+}
+
+void MediaSet::releaseStationBackends()
+{
+    // The attachments go first, so none is left naming a destroyed backend.
+    stations_.clear();
+    for (auto& b : ownedDisplays_) b.reset();
+    ownedDisplays_.clear();
+    for (auto& b : ownedPrinters_) b.reset();
+    ownedPrinters_.clear();
 }
 
 const MediaSet::StationAttachment* MediaSet::findStation(int port, int address) const

@@ -214,6 +214,22 @@ const CspEntry& getCsp(const std::string& type)
 
 const char* cspKindName(CspKind kind) { return kind == CspKind::Virtual ? "virtual" : "microcode"; }
 
+int backingStorageBytes(CspKind kind, int installedBytes)
+{
+    switch (kind) {
+    case CspKind::Virtual:
+        // A real Advanced/36 dump is 16 MB even though SSP exposes 8 MB of
+        // main storage.  The extra backing is the host's CSP address space
+        // and translated-page store, not installed storage.
+        return 16 * 1024 * 1024;
+    case CspKind::Microcode:
+        // No host CSP address space sits behind main storage: it is backed
+        // exactly as installed.
+        break;
+    }
+    return installedBytes;
+}
+
 const std::vector<MachineModel>& ModelTable::all() { return models(); }
 
 const MachineModel* ModelTable::find(const std::string& model)

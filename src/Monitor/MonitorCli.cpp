@@ -358,7 +358,7 @@ void MonitorCli::ipl(const std::vector<std::string>& a)
         fmt::print("IPL paused before instruction 1; use 'step N' or 'start'\n");
         return;
     }
-    startExecution(&m_.nativeControlStorage(), "IPL started");
+    startExecution(&m_.controlProcessor(), "IPL started");
 }
 
 void MonitorCli::boot()
@@ -468,7 +468,7 @@ void MonitorCli::step(const std::vector<std::string>& a)
     // stepping is the bounded way to continue after inspecting that state.
     // Parked at the no-task exit the MSP holds no task's registers: only
     // host work the driver dispatches resumes it, as for `start`.
-    if (!(m_.msp().stopped() && m_.nativeControlStorage().idleEventWait())) m_.msp().start();
+    if (!(m_.msp().stopped() && m_.controlProcessor().parkedIdle())) m_.msp().start();
     const long long total = driveMachine(n);
     if (m_.msp().stopped())
         fmt::print("stopped after {} instruction(s): {}\n", total,
