@@ -106,6 +106,13 @@ public:
     bool restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s, std::string& failure);
 
 private:
+    // The doorbell is declared first so that it is destroyed last, also when
+    // the constructor throws: a communications link's thread or a terminal
+    // session may ring it until its owner below is gone.
+    std::mutex nativeEventGate_;
+    std::condition_variable nativeEvent_;
+    bool nativeEventSet_ = false;
+
     std::unique_ptr<storage::DiskBackend> disk_;
     std::unique_ptr<devices::DeviceSet> devices_;
     std::unique_ptr<processors::controlstorage::As36ControlStorageProcessor> csp_;
@@ -113,9 +120,6 @@ private:
     bool vtocsRead_ = false;
     std::vector<std::unique_ptr<devices::VirtualWorkstation>> stations_;
     std::vector<std::unique_ptr<devices::VirtualPrinter>> printers_;
-    std::mutex nativeEventGate_;
-    std::condition_variable nativeEvent_;
-    bool nativeEventSet_ = false;
 };
 
 }  // namespace sim36::machine
