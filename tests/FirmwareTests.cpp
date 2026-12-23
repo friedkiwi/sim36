@@ -130,7 +130,10 @@ struct Fat12Builder {
         std::fill(b, b + kSector * kDataAt, 0);
         b[0] = 0xEB; b[1] = 0x34; b[2] = 0x90;
         std::copy_n("SYNTH1.0", 8, reinterpret_cast<char*>(b + 3));
-        auto le16 = [&](std::size_t at, unsigned v) { b[at] = v & 0xFF; b[at + 1] = (v >> 8) & 0xFF; };
+        auto le16 = [&](std::size_t at, unsigned v) {
+            b[at] = static_cast<uint8_t>(v & 0xFF);
+            b[at + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        };
         le16(11, kSector);
         b[13] = 2;
         le16(14, 1);
@@ -168,7 +171,8 @@ struct Fat12Builder {
         std::copy(name.begin(), name.end(), e);
         std::copy(ext.begin(), ext.end(), e + 8);
         e[11] = attributes;
-        e[26] = first & 0xFF; e[27] = (first >> 8) & 0xFF;
+        e[26] = static_cast<uint8_t>(first & 0xFF);
+        e[27] = static_cast<uint8_t>((first >> 8) & 0xFF);
         for (int i = 0; i < 4; ++i) e[28 + i] = static_cast<uint8_t>(bytes >> (8 * i));
     }
     void file(const std::string& name, const std::string& ext, const std::vector<uint8_t>& bytes,
