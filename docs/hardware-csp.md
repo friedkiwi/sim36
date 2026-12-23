@@ -1148,3 +1148,41 @@ ROS reads the I/O clocks and takes timer interrupts during its tests: a CSP
 whose instruction time differs (750 ns exactly, for example) leaves a wait
 loop one pass earlier and drifts from the reference by a few instructions,
 even though it reaches the same stop with the same SRC trail.
+
+## 16. Milestone 2: where it stands
+
+`csp_type microcode` with model 5362 builds `MicrocodeControlProcessor`
+(`src/Processors/Microcode/`): the core, the register file, processor
+control, the channel, the panel and the MSP bridge on SIM/36's own MSP.
+
+Done when, and met:
+
+- the research ISA vectors pass as unit tests on the real parts (110 of
+  113; the 3 left are Stage 3 family vectors, skipped until that family);
+- the bridge vectors MB-01..26 pass against the real MSP with its hardware
+  surfaces on;
+- with the user's 5362 ROS and no channel attachments, the run matches the
+  research emulator instruction for instruction to its stop point
+  (`csp_ros_5362`, section 15);
+- nothing changes for the native model: the no-volume set, the SSP 7.5
+  volume gates, autoinstall with the end-to-end gates, and the licensed
+  program gate give the same results as main, test by test.
+
+Choices to recheck as later milestones reach them:
+
+| Choice | Grade | Why it stands now |
+|---|---|---|
+| The external level 5 request is enabled at reset | ASSUMED | the spec's reset table is silent; the research model starts it on |
+| One CSP instruction is 0.7499 us | INFERRED | the I/O clock self-test bounds the ratio (P-32); 0.75 us diverges from the reference |
+| With checks disabled an error sets the PEB and the CSP runs on | HIGH (P-35) | the research model stops instead; no ROS path reaches it |
+| A refused CSP main storage access sets SB4 01 and enters the machine-check level with no PEB bit | PARKED (B-O4) | the PEB bits for it are not known |
+| CSP main storage beyond installed storage fails with SB4 10 | ASSUMED | the research model wraps the address |
+| CMR groups 2 and 3 are A0 and 80 | ASSUMED | W9 |
+| The MSP temporary stop request holds the MSP at its next preemption point | ASSUMED | no source gives its effect |
+| A fetch beyond installed control storage reads the fill; only data accesses raise PEB 08 | ASSUMED | I-30 names data accesses |
+| Processor load 7 passes the register byte | PARKED (EA56) | the ROS does not use it |
+| The gate's machine has a blank volume no attachment uses | stopgap | `[machine] volume` is required; milestone 3 attaches disks |
+
+Next, milestone 3: the 5362 attachments on the channel (the disk first),
+so the ROS's disk loader reads the IPL sectors and `$IPL` runs to the MSP
+start.
