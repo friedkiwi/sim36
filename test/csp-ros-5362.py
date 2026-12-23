@@ -105,16 +105,22 @@ def main():
     try:
         trace = os.path.join(tmp, 'sim36.trace')
         script = os.path.join(tmp, 'run.sim')
+        # The machine definition needs a volume, but in milestone 2 nothing
+        # puts a disk attachment on the microcode CSP's channel, so a blank
+        # disk changes nothing the CSP sees.  Once disks attach (milestone
+        # 3) this run must keep the channel empty to match the reference.
+        disk = os.path.join(tmp, 'blank.img')
         with open(script, 'w') as f:
             f.write('set terminal multiplex off\n'
                     'set machine model 5362\n'
                     'set machine csp-type microcode\n'
+                    'create disk0 "%s" 20M\n'
                     'set firmware 5362 "%s"\n'
                     'microcode power-on\n'
                     'microcode trace "%s"\n'
                     'microcode run %d\n'
                     'microcode trace off\n'
-                    'quit\n' % (os.path.abspath(ros), trace, RUN_LIMIT))
+                    'quit\n' % (disk, os.path.abspath(ros), trace, RUN_LIMIT))
         p = subprocess.run([sim36, '-s', script], cwd=tmp, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=1500)
         sys.stdout.write(p.stdout)

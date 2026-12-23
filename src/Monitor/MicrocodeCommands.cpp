@@ -61,6 +61,8 @@ const char* stopName(CspStop stop)
     case CspStop::Wait: return "wait";
     case CspStop::PowerOff: return "power off";
     case CspStop::Breakpoint: return "breakpoint";
+    case CspStop::ProgramCheckLight: return "program check light";
+    case CspStop::ServiceRequest: return "service request not performed";
     }
     return "unknown";
 }
