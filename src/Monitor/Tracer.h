@@ -52,6 +52,9 @@ enum TraceFlags : uint32_t {
     // The most verbose level: hex dumps of the payloads behind the comm and
     // snusnu lines (PIUs, XIDs, TEST data, the line-open data block).
     TraceCommData = 1u << 23,
+    // The work station controller's processor (CSP/I) behind the bus
+    // coupler at C0, one line per instruction in the `trace csp` format.
+    TraceCspC0 = 1u << 24,
     // All current and reserved categories, deliberately excluding Defer.
     TraceAll = 0xFFF7FF,
 };
@@ -105,6 +108,7 @@ public:
     SIM36_TRACE_METHOD(flow, TraceFlow, "flow")
     SIM36_TRACE_METHOD(isn, TraceIsn, "isn")
     SIM36_TRACE_METHOD(csp, TraceCsp, "csp")
+    SIM36_TRACE_METHOD(cspC0, TraceCspC0, "csp:c0")
     SIM36_TRACE_METHOD(svc, TraceSvc, "svc")
     SIM36_TRACE_METHOD(diskIo, TraceDisk, "disk")
     SIM36_TRACE_METHOD(ws, TraceWs, "ws")

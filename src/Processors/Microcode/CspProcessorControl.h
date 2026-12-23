@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 #include "Processors/Microcode/CspFamily.h"
@@ -80,6 +81,9 @@ public:
     // I/O clocks, fire the 8-ms timer at its level, and let the CSP IL5 latch
     // raise the level 5 request while the IL5 interrupt is enabled.
     void advance(uint64_t instructions) override;
+    // Called at the end of every advance with the same count: the channel's
+    // attachments keep time with the CSP.
+    void setDeviceClock(std::function<void(uint64_t)> clock) { deviceClock_ = std::move(clock); }
 
 private:
     CspProcessorControl(CspState& state, const CspFamily& family, std::unique_ptr<CspMspControl> owned,
@@ -92,6 +96,7 @@ private:
     std::unique_ptr<CspMspControl> ownedMsp_;
     CspMspControl& msp_;
     ServiceProcessor& panel_;
+    std::function<void(uint64_t)> deviceClock_;
 };
 
 }  // namespace sim36::processors::microcode

@@ -154,6 +154,8 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
     line(fmt::format("  diskette               {}", m.diskette));
     line(fmt::format("  SSP                    {}", m.note));
     line(fmt::format("  csp type               {} ({})", c.cspType, configuration::cspKindName(c.cspKind())));
+    if (c.cspKind() == configuration::CspKind::Microcode)
+        line(fmt::format("  csp attachments        {}", c.cspAttachments));
     line("models:");
     for (const configuration::MachineModel& e : configuration::ModelTable::all()) {
         std::string aliases;
@@ -290,6 +292,8 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
         replayModel.applyModelHostDefaults();
     }
     if (c.cspType != fresh.cspType) line(fmt::format("set machine csp-type {}", quoteArgument(c.cspType)));
+    if (c.cspAttachments != fresh.cspAttachments)
+        line(fmt::format("set machine csp-attachments {}", quoteArgument(c.cspAttachments)));
     if (c.mainStorageKb != 0) {
         if (configuration::ModelTable::isStorageSize(replayModel.model, c.mainStorageKb)) {
             line(fmt::format("set machine storage {}K", c.mainStorageKb));

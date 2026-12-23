@@ -50,6 +50,20 @@ MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, c
     control_ = std::make_unique<CspProcessorControl>(state_, family_, *bridge_, *panel_);
     core_ = std::make_unique<CspCore>(state_, cs_, family_, *bridge_, *channel_, *control_);
     channel_->setCore(core_.get());
+    control_->setDeviceClock([this](uint64_t n) { channel_->advance(n); });
+    // The work station controller at C0 (docs/hardware-csp.md section 18.2).
+    if (family_.model == "5362" && cfg_.cspAttachmentSelected("c0")) {
+        BusCouplerHost host;
+        host.state = &state_;
+        host.controlStore = &cs_;
+        host.family = &family_;
+        host.mainStorage = bridge_.get();
+        host.clock = control_.get();
+        host.machineCheck = [this](uint8_t peb) { core_->machineCheck(peb); };
+        auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling_);
+        couplers_.push_back(coupler.get());
+        channel_->attach(std::move(coupler));
+    }
     // The MSP begins stopped, as after an MSP reset: only the CSP starts it.
     bridge_->resetMsp();
 }
@@ -88,6 +102,7 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
     mspStepFirst_ = false;
     Bootstrap::powerOn(cs_, family_, ros);
     bridge_->resetMsp();
+    channel_->powerOnReset();
     core_->reset();
 }
 
@@ -177,12 +192,74 @@ void MicrocodeControlProcessor::TracerSink::instruction(const CspTraceRecord& re
     tracer.csp("{}", CspTraceFile::format(record));
 }
 
+void MicrocodeControlProcessor::ControllerTracerSink::instruction(const CspTraceRecord& record)
+{
+    tracer.cspC0("{}", CspTraceFile::format(record));
+}
+
+std::vector<CspProcessorView> MicrocodeControlProcessor::processors()
+{
+    std::vector<CspProcessorView> out;
+    CspProcessorView v;
+    v.name = "CSP";
+    v.space = "cs";
+    v.state = &state_;
+    v.controlStore = &cs_;
+    v.core = core_.get();
+    v.family = &family_;
+    out.push_back(v);
+    for (BusCoupler* c : couplers_) {
+        CspProcessorView w;
+        w.selector = fmt::format("{:02x}", c->address());
+        w.name = fmt::format("CSP/I {:02X}", c->address());
+        w.space = "cs:" + w.selector;
+        w.state = &c->controller().state();
+        w.controlStore = &c->controller().controlStore();
+        w.core = &c->controller().core();
+        w.family = &c->controller().family();
+        w.coupler = c;
+        out.push_back(w);
+    }
+    return out;
+}
+
+bool MicrocodeControlProcessor::processor(const std::string& selector, CspProcessorView& out)
+{
+    for (const CspProcessorView& v : processors())
+        if (v.selector == selector) {
+            out = v;
+            return true;
+        }
+    return false;
+}
+
+std::string MicrocodeControlProcessor::controllerStatusText(BusCoupler& coupler)
+{
+    ControllerProcessor& p = coupler.controller();
+    const CspState& s = p.state();
+    return fmt::format("CSP/I {:02X}: {} instructions, level {}, MAR {:04X}, {}", coupler.address(), s.instructions,
+                       CspTraceFile::levelChar(s.level), p.core().registers().marValue(), p.runText());
+}
+
+bool MicrocodeControlProcessor::controllerDebugStop()
+{
+    for (BusCoupler* c : couplers_) {
+        ControllerProcessor& p = c->controller();
+        if (!p.core().atDebugStop()) continue;
+        core_->stopForBreakpoint(fmt::format("CSP/I {:02X} {}", c->address(), p.state().stopDetail));
+        return true;
+    }
+    return false;
+}
+
 uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
 {
     // `trace csp`: one line per CSP instruction (CspTrace.h has the format).
     // Checked once per slice, so turning it on or off takes effect at the
     // run loop's next slice.
     core_->setTraceSink(trace_.on(monitor::TraceCsp) ? &tracerSink_ : nullptr);
+    for (BusCoupler* c : couplers_)
+        c->controller().core().setTraceSink(trace_.on(monitor::TraceCspC0) ? &controllerSink_ : nullptr);
     return runLoop(cspInstructions, false);
 }
 
@@ -198,6 +275,7 @@ void MicrocodeControlProcessor::resume()
 {
     if (!core_->atDebugStop()) return;
     core_->resume();
+    for (BusCoupler* c : couplers_) c->controller().core().resume();
     // The MSP stopped itself at its breakpoint; the microcode still has it
     // started, so letting it go is no run control of the CSP's.
     if (msp_->stoppedAtBreakpoint()) {
@@ -241,6 +319,10 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                 break;
             }
             ++ran;
+            if (!couplers_.empty() && controllerDebugStop()) {
+                cspStopped = true;
+                break;
+            }
             if (bridge_->takeSynchronisation() || pendingRequests() != requests) break;
             // While the MSP is stopped there is nothing to interleave, but
             // the stage B search still ends at its start.

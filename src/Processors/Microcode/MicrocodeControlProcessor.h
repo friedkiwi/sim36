@@ -14,9 +14,11 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "Processors/IControlProcessor.h"
 #include "Processors/MspServiceHost.h"
+#include "Processors/Microcode/BusCoupler.h"
 #include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/CspCore.h"
@@ -31,6 +33,20 @@ namespace sim36::machine { class MachineState; }
 namespace sim36::monitor { class Tracer; }
 
 namespace sim36::processors::microcode {
+
+// One processor of the machine as the monitor's CSP commands address it:
+// the CSP itself (CSP/S, the `cs` and `csp` forms) or a controller
+// processor (CSP/I) behind a bus coupler (`cs:c0`, `csp:c0`).
+struct CspProcessorView {
+    std::string selector;   // "" for the CSP/S, else the coupler's address, "c0"
+    std::string name;       // "CSP", "CSP/I C0"
+    std::string space;      // "cs", "cs:c0"
+    CspState* state = nullptr;
+    ControlStore* controlStore = nullptr;
+    CspCore* core = nullptr;
+    const CspFamily* family = nullptr;
+    BusCoupler* coupler = nullptr;   // the CSP/I's coupler; null for the CSP/S
+};
 
 class MicrocodeControlProcessor final : public IControlProcessor, public MspServiceHost {
 public:
@@ -104,6 +120,16 @@ public:
     CspCore& core() { return *core_; }
     MspBridge& bridge() { return *bridge_; }
     Channel& channel() { return *channel_; }
+    // The bus couplers on the channel (the work station controller at C0).
+    const std::vector<BusCoupler*>& busCouplers() const { return couplers_; }
+    // The twinax cables of the work station controller: plug stations here.
+    TwinaxCabling& twinaxCabling() { return cabling_; }
+    // The CSP/S first, then each controller processor.
+    std::vector<CspProcessorView> processors();
+    // The processor a selector names ("" the CSP/S, "c0"), or false.
+    bool processor(const std::string& selector, CspProcessorView& out);
+    // A status line like statusText() for a controller processor.
+    static std::string controllerStatusText(BusCoupler& coupler);
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
@@ -128,6 +154,17 @@ private:
         monitor::Tracer& tracer;
     };
     TracerSink tracerSink_{trace_};
+    // The CSP/I's records, under `trace csp:c0`.
+    struct ControllerTracerSink final : CspTraceSink {
+        explicit ControllerTracerSink(monitor::Tracer& t) : tracer(t) {}
+        void instruction(const CspTraceRecord& record) override;
+        monitor::Tracer& tracer;
+    };
+    ControllerTracerSink controllerSink_{trace_};
+    TwinaxCabling cabling_;
+    std::vector<BusCoupler*> couplers_;   // owned by the channel
+    // A controller processor stopped at a breakpoint: stop the run loop too.
+    bool controllerDebugStop();
     uint64_t mspLastRun_ = 0;
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
     // the next CSP quantum, where the breakpoint had held it.

@@ -197,6 +197,9 @@ add_library(sim36core STATIC
     src/Processors/Microcode/CspProcessorControl.cpp
     src/Processors/Microcode/Bootstrap.cpp
     src/Processors/Microcode/CspTrace.cpp
+    src/Processors/Microcode/TwinaxAdapter.cpp
+    src/Processors/Microcode/ControllerProcessor.cpp
+    src/Processors/Microcode/BusCoupler.cpp
     src/Processors/Microcode/MicrocodeControlProcessor.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp

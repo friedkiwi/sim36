@@ -40,6 +40,15 @@ public:
     // The bits this card answers SILSB with at an interrupt address; 0 when
     // its interrupt line is down there.
     virtual uint8_t interruptStatus(uint8_t interruptAddress) const = 0;
+    // The card's interrupt lines: bit k (1-4) set while its line to level k
+    // is up.  The channel raises a level's request when the OR of every
+    // card's line rises and drops it when the OR falls.
+    virtual uint8_t interruptLines() const { return 0; }
+    // Guest time moved on by `instructions` CSP instructions (a controller
+    // processor runs, an operation in progress completes).
+    virtual void advance(uint64_t instructions) { (void)instructions; }
+    // Power-on: the card's reset state.
+    virtual void powerOnReset() {}
 };
 
 class Channel final : public CspIoPort {
@@ -57,6 +66,14 @@ public:
     CspSensed ioControlSenseDetail(uint8_t device, uint8_t m) override;
 
     void attach(std::unique_ptr<CspAttachment> card);
+    // Guest time for the cards, then their interrupt lines.  The processor
+    // control's device clock calls it once per CSP instruction.
+    void advance(uint64_t instructions);
+    // Raise or drop the level 1-4 requests where the cards' lines changed.
+    void refreshInterruptLines();
+    bool empty() const { return cards_.empty(); }
+    // Power-on: every card's reset, no line up.
+    void powerOnReset();
     // Where an absent-device machine check goes.
     void setCore(CspCore* core) { core_ = core; }
     // The same, for a test without a core.  Takes precedence over the core.
@@ -76,6 +93,8 @@ private:
     std::vector<std::unique_ptr<CspAttachment>> cards_;
     CspCore* core_ = nullptr;
     std::function<void(uint8_t)> sink_;
+    // The OR of the cards' lines as last seen.
+    uint8_t lines_ = 0;
 };
 
 }  // namespace sim36::processors::microcode

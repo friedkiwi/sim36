@@ -16,6 +16,32 @@ Channel::Channel(CspState& state, const CspFamily& family) : s_(state), family_(
 
 void Channel::attach(std::unique_ptr<CspAttachment> card) { cards_.push_back(std::move(card)); }
 
+void Channel::advance(uint64_t instructions)
+{
+    if (cards_.empty()) return;
+    for (auto& c : cards_) c->advance(instructions);
+    refreshInterruptLines();
+}
+
+void Channel::powerOnReset()
+{
+    for (auto& c : cards_) c->powerOnReset();
+    lines_ = 0;
+}
+
+// A level's request follows the OR of the lines: set when it rises, reset
+// when it falls.  Nothing else sets the level 1-4 requests.
+void Channel::refreshInterruptLines()
+{
+    uint8_t lines = 0;
+    for (auto& c : cards_) lines |= c->interruptLines();
+    lines &= 0x1E;
+    const uint8_t changed = static_cast<uint8_t>(lines ^ lines_);
+    for (int k = 1; k <= 4; ++k)
+        if (changed & (1u << k)) s_.request[static_cast<std::size_t>(k)] = (lines & (1u << k)) != 0;
+    lines_ = lines;
+}
+
 CspAttachment* Channel::find(uint8_t device)
 {
     for (auto& c : cards_)
@@ -117,10 +143,12 @@ void Channel::ioLoad(uint8_t device, uint8_t m, uint8_t value)
         channelLoad(m & 0xF, value);
         return;
     }
-    if (CspAttachment* card = find(device))
+    if (CspAttachment* card = find(device)) {
         card->ioLoad(device, m, value);
-    else
+        refreshInterruptLines();
+    } else {
         absent(device);
+    }
 }
 
 void Channel::ioControlLoad(uint8_t device, uint8_t m, uint8_t value)
@@ -130,10 +158,12 @@ void Channel::ioControlLoad(uint8_t device, uint8_t m, uint8_t value)
         channelControlLoad(m & 0xF, value);
         return;
     }
-    if (CspAttachment* card = find(device))
+    if (CspAttachment* card = find(device)) {
         card->ioControlLoad(device, m, value);
-    else
+        refreshInterruptLines();
+    } else {
         absent(device);
+    }
 }
 
 uint8_t Channel::ioSense(uint8_t device, uint8_t m) { return static_cast<uint8_t>(ioSenseDetail(device, m).value); }
@@ -156,6 +186,7 @@ CspSensed Channel::ioSenseDetail(uint8_t device, uint8_t m)
     if (CspAttachment* card = find(device)) {
         CspSensed r;
         r.value = card->ioSense(device, m);
+        refreshInterruptLines();
         return r;
     }
     absent(device);
@@ -177,6 +208,7 @@ CspSensed Channel::ioControlSenseDetail(uint8_t device, uint8_t m)
     if (CspAttachment* card = find(device)) {
         CspSensed r;
         r.value = card->ioControlSense(device, m);
+        refreshInterruptLines();
         return r;
     }
     absent(device);
@@ -207,10 +239,12 @@ bool Channel::ioCondition(uint8_t device, uint8_t m)
 void Channel::ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value)
 {
     if (device == kChannel) return;   // nothing moves at the channel
-    if (CspAttachment* card = find(device))
+    if (CspAttachment* card = find(device)) {
         card->ioStorage(device, m, toStorage, value);
-    else
+        refreshInterruptLines();
+    } else {
         absent(device);
+    }
 }
 
 }  // namespace sim36::processors::microcode

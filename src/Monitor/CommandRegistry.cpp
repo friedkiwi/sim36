@@ -218,7 +218,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"mar", "bar"});
             for (int lsr = 0; lsr < 0x40; ++lsr) out.words.push_back(fmt::format("lsr{:02X}", lsr));
         } else if (at(1, "machine") && pos == 2) {
-            words({"model", "storage", "csp-type", "task-work-area", "host-model", "host-processor-model",
+            words({"model", "storage", "csp-type", "csp-attachments", "task-work-area", "host-model", "host-processor-model",
                    "host-processor-feature", "ipl-type", "ipl-source",
                    "listener-auto-signon", "signon-use-router", "signon-statement",
                    "signon-request", "signon-router-key", "ws-interactive"});
@@ -230,6 +230,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"advanced36", "9402-236", "9402-436", "5360", "5360-s3", "5362", "5363", "5364", "auto"});
         } else if (at(1, "machine") && pos == 3 && at(2, "storage")) {
             words({"default"});
+        } else if (at(1, "machine") && pos == 3 && at(2, "csp-attachments")) {
+            words({"default", "none"});
+            for (const std::string& t : configuration::EmulatorConfig::cspAttachmentAddresses()) out.words.push_back(t);
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
             for (const std::string& t : configuration::CspTypeTable::known()) out.words.push_back(t);
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {
