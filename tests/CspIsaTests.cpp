@@ -16,13 +16,16 @@
 #include <string>
 #include <vector>
 
+#include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/CspCore.h"
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspInstructionSet.h"
+#include "Processors/Microcode/CspProcessorControl.h"
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspRegisterFile.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/ServiceProcessor.h"
 
 using namespace sim36::processors::microcode;
 
@@ -187,6 +190,20 @@ private:
     CspState& s_;
 };
 
+// The MSP's run controls and register space as processor control sees
+// them; the vectors never reach them.
+class StubMspControl final : public CspMspControl {
+public:
+    uint8_t regs[0x200] = {};
+    void resetMsp() override {}
+    void startMsp() override {}
+    void setStopLatch(bool) override {}
+    void setTemporaryStopRequest(bool) override {}
+    void setStepMode(bool) override {}
+    uint8_t readRegister(uint16_t a) override { return regs[a & 0x1FF]; }
+    void writeRegister(uint16_t a, uint8_t v) override { regs[a & 0x1FF] = v; }
+};
+
 class Recorder : public CspTraceSink {
 public:
     std::vector<CspTraceRecord> records;
@@ -202,8 +219,12 @@ CspFamily familyOf(CspConvention convention, uint32_t installed)
     return f;
 }
 
-// One CSP with its stand-ins.  Control storage starts zeroed, as the
-// vectors assume, unless `zero` is false (the BEA3 fill stays).
+// Which processor control and channel a rig's core is wired to.
+enum class Parts { StandIns, Real };
+
+// One CSP with its stand-ins, or with the real processor control and
+// channel (track C) and only the MSP stood in.  Control storage starts
+// zeroed, as the vectors assume, unless `zero` is false (the BEA3 fill stays).
 struct Rig {
     CspFamily family;
     CspState state;
@@ -211,11 +232,19 @@ struct Rig {
     FakeMsp msp;
     FakeIo io{state};
     FakeProcessor processor{state};
-    CspCore core{state, cs, family, msp, io, processor};
+    StubMspControl mspControl;
+    PanelServiceProcessor panel{family};
+    CspProcessorControl realProcessor{state, family, mspControl, panel};
+    Channel channel{state, family};
+    CspCore core;
 
-    explicit Rig(uint32_t installed = 0x10000, bool zero = true, CspConvention convention = CspConvention::P3)
-        : family(familyOf(convention, installed)), cs(installed)
+    explicit Rig(uint32_t installed = 0x10000, bool zero = true, CspConvention convention = CspConvention::P3,
+                 Parts parts = Parts::StandIns)
+        : family(familyOf(convention, installed)), cs(installed),
+          core(state, cs, family, msp, parts == Parts::Real ? static_cast<CspIoPort&>(channel) : io,
+               parts == Parts::Real ? static_cast<CspProcessorPort&>(realProcessor) : processor)
     {
+        channel.setCore(&core);
         if (zero)
             for (uint32_t a = 0; a < 0x10000; ++a) cs.setWord(a, 0);
         core.reset();
@@ -321,9 +350,9 @@ void apply(Rig& rig, const std::string& k, const std::string& val)
 }
 
 // Run one vector; the empty string when it passes, else what differs.
-std::string runVector(const Vector& vec, CspConvention convention = CspConvention::P3)
+std::string runVector(const Vector& vec, CspConvention convention = CspConvention::P3, Parts parts = Parts::StandIns)
 {
-    Rig rig(installedOf(vec), true, convention);
+    Rig rig(installedOf(vec), true, convention, parts);
     rig.setPcr(0x00);   // the vectors start from clear latches, not the reset's Equal
     rig.load(vec.at, vec.words);
     const auto init = pairsOf(vec.init);
@@ -385,10 +414,11 @@ std::string runVector(const Vector& vec, CspConvention convention = CspConventio
     return bad.str();
 }
 
-void runAll(const std::vector<Vector>& table, CspConvention convention = CspConvention::P3)
+void runAll(const std::vector<Vector>& table, CspConvention convention = CspConvention::P3,
+            Parts parts = Parts::StandIns)
 {
     for (const Vector& v : table) {
-        const std::string bad = runVector(v, convention);
+        const std::string bad = runVector(v, convention, parts);
         const std::string what = std::string(v.id) + " (" + v.rule + "): " + bad;
         INFO(what);
         CHECK(bad.empty());
@@ -578,12 +608,25 @@ TEST_CASE("csp: direct and move-register vectors (DIR, MVR, I-34..I-40)") { runA
 TEST_CASE("csp: prefix vectors (PFX, I-43..I-50)") { runAll(kPrefix); }
 TEST_CASE("csp: processor check halt vector (IO-07, I-05)") { runAll(kIoCore); }
 
-// needs CspProcessorControl (track C): processor load/sense of the PCR and the ILBB
-TEST_CASE("csp: processor load and sense vectors (IO-01..IO-06)" * doctest::skip()) { runAll(kIoProcessorControl); }
-// needs Channel (track C): the channel register at device 00
-TEST_CASE("csp: channel register vector (IO-08)" * doctest::skip()) { runAll(kIoChannel); }
-// needs CspProcessorControl and Channel (track C): E,5 and the level 5 controls at device 00
-TEST_CASE("csp: level 5 vectors (IO-09..IO-11)" * doctest::skip()) { runAll(kIoLevels); }
+// These run on the real processor control and channel: the expected
+// results are theirs as much as the core's.
+TEST_CASE("csp: processor load and sense vectors on the real processor control (IO-01..IO-06)")
+{
+    runAll(kIoProcessorControl, CspConvention::P3, Parts::Real);
+}
+TEST_CASE("csp: channel register vector on the real channel (IO-08)")
+{
+    runAll(kIoChannel, CspConvention::P3, Parts::Real);
+}
+TEST_CASE("csp: level 5 vectors on the real processor control and channel (IO-09..IO-11)")
+{
+    runAll(kIoLevels, CspConvention::P3, Parts::Real);
+}
+TEST_CASE("csp: the other vectors also hold with the real processor control and channel")
+{
+    for (const auto* table : {&kBranches, &kAlu, &kImmediates, &kStorage, &kDirectAndMvr, &kPrefix, &kIoCore})
+        runAll(*table, CspConvention::P3, Parts::Real);
+}
 // needs the Stage 3 register file (a later family than milestone 2's 5362)
 TEST_CASE("csp: Stage 3 register file vectors (MVR-07, S3-01, S3-02)" * doctest::skip())
 {
