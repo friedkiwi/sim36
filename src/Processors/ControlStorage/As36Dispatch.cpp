@@ -2126,14 +2126,20 @@ bool As36ControlStorageProcessor::specificResourceDequeue(SvcRequest& req)
 
 // Combine two share bytes into the one that describes holding both: the
 // higher level, flags from `a`, and two same-level requests that disagree
-// about the extended-level-1 bit escalate to stored level 3.
+// about the extended-level-1 bit escalate to stored level 3.  When `b`'s
+// level is the higher and is level 1, whether it is the extended one comes
+// with it (SA21-9436 3-107, inline parameter 1 bit 4).
 uint8_t As36ControlStorageProcessor::resourceShareCombine(uint8_t a, uint8_t b)
 {
     int la = a & AllocationQueueElement::kLevelMask;
     int lb = b & AllocationQueueElement::kLevelMask;
+    constexpr int kStoredLevel1 = 2;   // levels are stored plus one
 
     if (la > lb) return a;
-    if (la < lb) return static_cast<uint8_t>(lb | (a & 0xF0));
+    if (la < lb) {
+        const int extended = lb == kStoredLevel1 ? b & AllocationQueueElement::kExtendedLevel1 : 0;
+        return static_cast<uint8_t>(lb | extended | (a & 0xF0));
+    }
     if ((b & 0x02) == 0) return a;
     if (((a ^ b) & 0x0F) == 0) return a;
     return static_cast<uint8_t>(0x03 | (a & 0xF0));
