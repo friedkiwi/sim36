@@ -386,7 +386,7 @@ These gates have the label `volume` but not `autoinstall`
   LOADs a program. Query/36, IDDU, SDA, DFU and WSU start. On the console,
   DisplayWrite/36 creates, saves and revises a document. Printing that
   document is a known failure, and the gate reports it without failing:
-  DW/36 does not support sim36's virtual printer (TXT-0802). It takes
+  the print job stops at TXT-0802, and the cause is not known yet. It takes
   about two minutes:
 
   ```sh

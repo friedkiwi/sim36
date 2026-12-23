@@ -667,7 +667,8 @@ sim36_autoinstall_gates(RELEASES r5p GATES ipl_printer_rebuild history_regressio
 
 # The licensed programs on the licensed SSP 7.5 volume, driven as an operator
 # drives them with our own programs and text (test/ssp75-lpp-regression.py):
-# SEU, RPG II, POP, BASIC, Query/36, IDDU, SDA and DisplayWrite/36.  Needs
+# SEU, RPG II, COBOL, POP, BASIC, Query/36, IDDU, SDA, DFU, WSU and
+# DisplayWrite/36.  Needs
 # SIM36_VOLUME; no autoinstall volume has these programs, so it never takes
 # one.  `ctest -L lpp75` selects it.
 if(Python3_Interpreter_FOUND)

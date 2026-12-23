@@ -74,8 +74,8 @@ SQUARES = ("10 S=0", "20 FOR I=1 TO 10", "30 S=S+I*I", "40 NEXT I", '50 PRINT "S
 # be removed.
 KNOWN_FAILURES = {
     "DW/36 prints the document on the system printer":
-        ("TXT-0802", "the print job stops at TXT-0802 'Selected printer not supported': the system "
-                     "printer is sim36's virtual printer (device code PB), the only one it emulates"),
+        ("TXT-0802", "the print job stops at TXT-0802 'Selected printer not supported'; "
+                     "the cause is not known yet"),
 }
 
 
