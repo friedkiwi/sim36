@@ -1,0 +1,1082 @@
+# A hardware CSP in SIM/36: audit of the surfaces it touches
+
+SIM/36 has one control storage processor (CSP) today, the native
+`As36ControlStorageProcessor`. It serves SSP's supervisor calls directly, the
+way the Advanced/36 host does. SIM/36 was designed so that a second CSP, one
+that runs IBM's real CSP microcode, could sit beside it. This document
+re-checks that design against what the CSP research has found since. For each
+place where the two CSPs would meet shared code, it gives:
+
+- what SIM/36 assumes today, with `file:line`;
+- what the research establishes, with a confidence grade and the research rule
+  id;
+- a verdict.
+
+The tree audited is `feature/hardware-csp` at `5b602ce`. Nothing here changes
+code. Findings that are wrong for the As36 path too are listed in
+[§13](#13-probable-bugs-in-todays-as36-path) and go to `main` separately.
+
+Contents:
+
+1. [Assumptions that turned out wrong](#1-assumptions-that-turned-out-wrong)
+2. [How to read this document](#2-how-to-read-this-document)
+3. [Machine state: main storage, ATRs, PACT](#3-machine-state-main-storage-atrs-pact)
+4. [The MSP register file](#4-the-msp-register-file)
+5. [The main storage processor](#5-the-main-storage-processor)
+6. [The CSP interface and its comments](#6-the-csp-interface-and-its-comments)
+7. [Configuration: models, CSP types, IPL source](#7-configuration-models-csp-types-ipl-source)
+8. [Time](#8-time)
+9. [Devices](#9-devices)
+10. [Checkpoints](#10-checkpoints)
+11. [Models](#11-models)
+12. [Proposed seams and names](#12-proposed-seams-and-names)
+13. [Probable bugs in today's As36 path](#13-probable-bugs-in-todays-as36-path)
+14. [Open questions](#14-open-questions)
+
+## 1. Assumptions that turned out wrong
+
+The rows are the assumptions that the research contradicts or narrows. Most
+are harmless for As36, because As36 never presents the hardware interface
+they describe. Rows marked **bug** are wrong for As36 as well. The detail and
+the evidence are in the section named in the last column.
+
+| # | SIM/36 assumes | Where | The research says | Grade | Verdict | § |
+|---|---|---|---|---|---|---|
+| W1 | PMR bit 0 (mask 80) **on** means task dispatching is **enabled**; a reset machine cannot switch tasks | `MspRegisters.h:55,69`; `As36Dispatch.cpp:170-180` | bit 0 on means dispatching **disabled** (SA21-9436-5 1-29 PMR table; SY31-9035 10-568) | VERIFIED | **bug** | 4.3 |
+| W2 | The MSP can be preempted after any BC or JC, taken or not, after TBN, TBF, LA, LPMR, SVC and XFER | `MainStorageProcessor.cpp:423-449,503,880,1064,1072,1087` | soft stop happens only after an instruction that **loaded the IAR** (a taken branch or jump, or L, LA, A or S with an IAR selector), and not when the next instruction is an SVC (C-06; MSP track L6) | INFERRED | **bug** (probable) | 5.2 |
+| W3 | An ATR has a 13-bit frame; it is invalid when any of bits E000 is on; SSP protects with FFFF | `MachineState.h:48-55` | SA21-9436-5 1-30: an ATR holds **9 bits**, 0000-01FE address pages, FFFF is stored as **1FF, which protects**. Research spec 03 R-07b reads a 13-bit frame for the 5360 from SY31-9035 10-670. The width is per family | VERIFIED (9 bits, 1FF) / OPEN (per-family width) | generalise | 3.1 |
+| W4 | The MSP always translates through task group 0 (C0-DF); `kAtrTaskGroup1` is never used | `MachineState.h:62-63`; `MainStorageProcessor.cpp:305,338,535` | SB1 bit 40 selects task group 1 (80-9F) for the MSP's own accesses | INFERRED | generalise | 3.2 |
+| W5 | 128 ATRs in one array; the PACT bytes are separate fields, and `atr[0x20..0x27]` is storage nobody names | `MachineState.h:44-46`; `MspRegisters.h:46-52` | one CSP-visible register space 000-1FF: A0-A7 **are** the PACT bytes; 100-17F are I/O groups 2-5 when SB7 04 is on; 100-1FF fold onto 00-FF when it is off | VERIFIED (map) / INFERRED (fold) | generalise | 3.2 |
+| W6 | A PSR load from the CSP (WMPR) takes only bits 5 and 7 | `MspRegisters.h:34-36`, `MspRegisters.cpp:27-34` | it loads 20/10/08 as given and normalises 04/02/01 on bits 01 and 02; bits 80/40 read 0 (R-09) | VERIFIED | **bug** (latent: no caller) | 4.1 |
+| W7 | Reset leaves the PSR at 00 | `MspRegisters.cpp:64` | reset MSP and system reset set the PSR to 01 (R-09a) | VERIFIED | **bug** (latent) | 4.1 |
+| W8 | CMR bit 01 and PCSP bit 80 are two stored bits kept equal by one setter | `MspRegisters.h:52,67,83-84` | they are one bit (R-08) | VERIFIED | generalise | 4.2 |
+| W9 | (nothing) The CSP's own translated main storage access is not modelled | — | CMR bits 06 pick the ATR group: code 0 → C0, 1 → E0 (INFERRED), 2 → A0, 3 → 80 (ASSUMED). A translated cycle steal takes its group from the attachment (IOCL E bit 40: on → A0, off → E0), not from the CMR (M-02, SO-21) | INFERRED / ASSUMED | generalise (new) | 3.3 |
+| W10 | A device buffer address is 24 bits, real unless bit 800000 is on, and then translated through task group 0 or the issuing request block's map | `MachineState.h:133-159`, `MachineState.cpp:145-222` | attachments cycle-steal through the **I/O** ATRs only (M-04); the IOCH microcode loads them per transfer | VERIFIED (I/O ATRs) / INFERRED (group choice) | As36-only | 3.4 |
+| W11 | SVC, storage protection, invalid op code and F5 are synchronous calls from `step()` into the CSP, which returns "serviced" or "stop" | `MainStorageProcessor.cpp:227,362,501,881` | the MSP stops itself, sets SB2 (and SB4/SB5), raises CSP level 5 and waits; the CSP reads the cause and restarts it (I-01, I-03, C-03) | INFERRED | generalise | 5.1 |
+| W12 | F5 is an Advanced/36 language assist; FC is always an SVC | `IControlStorageProcessor.h:101-111`; `InstructionSet.h:50-59` | on the S/36 both are microcode decisions: the level-5 handler takes F4 as an SVC, FC as an SVC only when a nucleus flag is set, F5 as an assist, FE by backing the IAR up 2, anything else as an error (I-03) | INFERRED | As36-only (generalise the seam) | 5.4 |
+| W13 | An unprivileged LPMR, or LPMR with Q other than 00/80, stops the machine | `MainStorageProcessor.cpp:1041-1057` | a storage exception (SB5 01) or invalid op code: level 5, and the nucleus ends the task; the machine runs on | VERIFIED (SB5 01) / INFERRED (outcome) | **bug** (probable, low impact) | 5.3 |
+| W14 | L and LA with Q A0-A3 load a PACT byte in any mode | `MainStorageProcessor.cpp:912-987` | loading a PACT register is privileged: SB5 01 names "PACT load when not privileged" | VERIFIED (SY31-9035 10-560) / INFERRED (L6) | **bug** (probable, low impact) | 5.3 |
+| W15 | The MSP has no status bytes, CCR, ACR or BMR; no address compare, no step mode | `MspRegisters.h` | SB0-SB8, CCR, ACR0-2, BMR, the LSR copies 60-7F; reset values per card generation (SB0 2B and SB2 08 before Stage 3, SB0 60 and SB6 14 on Stage 3) | VERIFIED / INFERRED | generalise (new) | 4.4 |
+| W16 | Machine time is the host's monotonic clock; no device posts to `Scheduler`; `MachineState::cycles` never moves | `GuestClock.h:3-10`; `Scheduler.h:1-8`; `MachineState.h:73-76` | one deterministic clock in instruction units drives the 8-ms timer, the I/O clocks and every device completion (spec 00 §5; TM-10) | INFERRED (ratio) / ASSUMED (absolute) | generalise | 8 |
+| W17 | `Scheduler` events are closures | `Scheduler.h:19-24` | a hardware CSP always has events pending (the timer at least), so they must be checkpointable data, not closures | design | generalise | 8, 10 |
+| W18 | The attachment map at 0E00 is the model's selectors, the identity byte and the disk record's selectors | `ModelTable.h:54-60`; `As36ControlStorageProcessor.cpp:448-466` | `$IPL` marks every non-zero selector of every UDT record (B-30) | INFERRED (two sources) | As36-only | 7.1 |
+| W19 | The panel's IPL source selection is the low byte of direct area word 1074 | `IplSourceTable.h:1-15` | word 1074 is control storage 4032, a software re-IPL request word that the service processor presets to 0000 at power-on; the panel's IPL kind and option reach the ROS by processor sense 5, 7 and 9 | INFERRED | As36-only | 7.3 |
+| W20 | Stage A (bring up the CSP) and stage B (IPL the MSP) are two host actions | `IControlStorageProcessor.h:70-78` | one continuous CSP run; the first MSP start is a fast task load done by the nucleus dispatcher, long after `$IPL` (B-31, C-02, C-02a) | INFERRED (executed) | generalise | 6.1 |
+| W21 | A checkpoint is the MSP registers, 128 ATRs and the As36 record | `MachineSnapshot.h:87-108` | add control storage, the CSP registers by level, latches, status bytes, attachment state, pending events | design | generalise | 10 |
+| W22 | The IPL task's request block sits at 0E00, under the attachment map | `As36ControlStorageProcessor.h:89,316`; `docs/microcode.md` | on a 5362 R4 the first request block is at 21E0 under the task block at 0F00 | INFERRED (executed) | As36-only | 6.1 |
+
+What held up, and needs no change:
+
+- The request block layout **is** the hardware's fast task save area
+  (`ActionControlElement.h:85-113`; research C-02a, INFERRED from two
+  sources). Every field SIM/36 names is where the fast task load and save
+  put it.
+- The PMR translate bits are bit 80 of PXR1, PIAR, PXR2 and PDIR, written
+  through either side (`MspRegisters.h:54-65`; R-07, VERIFIED).
+- The ATR group addresses 80/A0-A7/A8/C0/E0 (`MachineState.h:57-63`;
+  research spec 03 §3.3, VERIFIED).
+- PACT concatenation with the low seven bits (`MachineState.h:65-70`,
+  `MachineState.cpp:119-127`; R-07a, VERIFIED).
+- The 2-byte register pairs high byte first, rightmost-byte addressing of
+  MSP operands (research M-05).
+- Phase 1 at 1000 from sector 8191, the task block at 0F00, an untranslated
+  first start, the task table at control storage 42A0-42C4 (§6.2).
+- The identity bytes 8E/8C/8F/8B/8D (`ModelTable.cpp`; research spec 06 §2,
+  VERIFIED).
+- The MSP begins stopped and only the CSP starts it (research spec 02 §11).
+
+## 2. How to read this document
+
+**Grades** follow the research's evidence classes, folded into four words:
+
+| Grade | Meaning |
+|---|---|
+| VERIFIED | an IBM page for this processor, or an IBM self-test that passes only under this rule |
+| INFERRED | from IBM code or from executing it. "Two sources" marks a rule two independent programs, families or a program and a page agree on |
+| ASSUMED | a working value that no source decides; an implementation needs one |
+| OPEN | no rule yet; the evidence that would settle it is named |
+
+**Verdicts:**
+
+| Verdict | Meaning |
+|---|---|
+| keep | true of the hardware as well; leave it |
+| generalise | right for As36, but a hardware CSP needs a wider type or a seam; change the shape, not the As36 behaviour |
+| As36-only | an Advanced/36 or native-CSP convention; it stays inside the As36 classes and out of shared code |
+| bug | wrong today, for As36 too |
+
+**Rule ids** (B-01, C-02b, M-02, P-24, SO-21 ...) are the research's own
+identifiers for its CSP emulator specification: spec 00 architecture, 01 the
+CSP instruction set, 02 processor state, 03 the MSP as the CSP sees it,
+04 bootstrap, 05 and `devices/` the attachments, 06 models. "Track L6" is the
+research's MSP-semantics pass, which ran IBM's MSP diagnostics (DIAG21,
+DIAG24, DIAG41 and the 536x microcode diskettes) on a small MSP model.
+
+**Manuals** are cited by number and page: SA21-9436-5 (*System/36 Functions
+Reference*), SY31-9035 (*Processor and Channel, Stage 3, Maintenance*),
+SY31-9027 and SY31-9055 (reference code books). Hex throughout. Control
+storage (CS) addresses are 16-bit word addresses; main storage (MS) addresses
+are byte addresses. Bits use IBM numbering where a bit number is given (bit 0
+is the most significant); masks are written in hex.
+
+Nothing in this document reproduces IBM code. Behaviour is described in our
+own words; register names, bit values and addresses of architected state are
+the hardware's.
+
+## 3. Machine state: main storage, ATRs, PACT
+
+`src/Machine/MachineState.h/.cpp` hold main storage, the ATRs and the MSP
+registers, and translate addresses for both processors. A hardware CSP keeps
+using this object (research spec 00 §4 "reused"), so its address model has to
+be the hardware's.
+
+### 3.1 ATR width and masks
+
+**SIM/36.** `MachineState.h:48-55`: `kAtrInvalidMask = E000` (bits 0-2, any
+on is a storage exception), `kAtrPageFrameMask = 1FFF` ("the manual documents
+nine bits and a 20-bit real address; the 5360 routes thirteen"),
+`kAtrProtect = FFFF`. `MachineState.cpp:129-143` translates with the 13-bit
+frame. The comment at `MachineState.h:44-45` says "each holds 9 bits; 0x1FF
+marks the page protected", which the code does not do.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| M-02, track L6 | An ATR holds 9 bits, read and written as 2 bytes. 0000-01FE address pages; FFFF is stored as 1FF, and 1FF protects the page (SA21-9436-5 1-30). The real address is the ATR's 9 bits with logical address bits 5-15. | VERIFIED |
+| R-07b | SY31-9035 10-670 (the Stage 3 manual): an ATR with any of its top three bits on is invalid; the frame is the low 13 bits on the 5360. | VERIFIED (for the page it cites) |
+| R-04 | IBM's 5364 service program masks every ATR it displays to 9 bits. | INFERRED |
+
+The two rules disagree on the width, and both cite a page. They are not
+reconciled: the 9-bit rule cannot reach all of a 2048K 5362 or a 7168K 5360
+through translation, so either those machines have wider ATRs or their
+storage above 1 MB is reached only by PACT concatenation. **OPEN** (§14).
+
+**What it means.** For As36 the 13-bit frame is right: the Advanced/36
+backing store is wider than 1 MB and As36 puts module frames there. A
+hardware CSP needs a per-family ATR format: the width of the stored value, the
+protect test (1FF after masking, or E000 bits), and what a CSP read returns
+(the masked value). With 9 bits, a CSP that reads FFFF back gets 01FF; written
+back, today's code would treat it as frame 1FF, not as protected. That cannot
+happen on As36, which never reads an ATR back.
+
+**Verdict: generalise.** Keep the As36 constants; add an ATR format object
+chosen by the family (§11), used by `translate()`.
+
+### 3.2 The ATR groups and the register space
+
+**SIM/36.** `MachineState.h:44-63`: `atr[128]`; system address minus 80 is
+the index; task group 1 at 80 (index 0), the PACT bytes at A0-A7, I/O ATRs
+40-63 at A8, task group 0 at C0 (index 40), I/O 0-31 at E0. The PACT bytes are
+fields of `MspRegisters` (`MspRegisters.h:46-52`), so `atr[0x20..0x27]` is
+storage that no path names. `kAtrTaskGroup1` is defined and never used; the
+MSP translates every fetch and operand through task group 0
+(`MainStorageProcessor.cpp:305,338,535`), and so do the device paths
+(`MachineState.cpp:151,183`).
+
+**Research** (spec 03 §3.3, VERIFIED unless marked):
+
+| System address | Contents |
+|---|---|
+| 80-9F | task ATRs, group 1 |
+| A0 A1 A2 A3 | PACT PDIR, PXR1, PXR2, PIAR |
+| A4 A5 | PACT PREG, PATR: the 64K section of the fast task switch's register and ATR save areas; no translate bit, always real |
+| A6 | reserved |
+| A7 | PCSP, the PACT of the CSP's own main storage accesses |
+| A8-BF | I/O ATRs 40-63 (group 1) |
+| C0-DF | task ATRs, group 0 |
+| E0-FF | I/O ATRs 0-31 (group 0) |
+| 100-17F | I/O ATR groups 2-5, reachable only while SB7 bit 04 is on (INFERRED, two sources) |
+
+- R-12 (INFERRED): addresses 100-1FF fold onto 00-FF while SB7 04 is off.
+  IBM's MSP test drivers depend on it.
+- Track L6 (INFERRED from IBM's MSP diagnostics): **SB1 bit 40 selects task
+  group 1** (80-9F) for the MSP's own accesses. SA21-9436-5 says only "64 ATRs
+  for program level". SSP does not use it on the boots run so far: the first
+  5362 start writes SB1 2A, without 40.
+
+The group map SIM/36 has is right. The CMR code mapping {0: C0, 1: E0,
+2: A0, 3: 80} is a different thing, the group the CSP's own accesses use; it
+is in §3.3.
+
+**Verdict: generalise.** The task group the MSP translates through becomes
+state (from SB1 40), not the constant `kAtrTaskGroup0`. The ATR file becomes a
+register file indexed by system address 80-17F with the PACT bytes inside it
+(or a view that routes A0-A7 to `MspRegisters`), so a CSP access to any
+address 80-FF reaches the right thing.
+
+### 3.3 The CSP's own main storage accesses
+
+**SIM/36.** None. `MachineState::resolve` (`MachineState.cpp:119-127`) is
+general enough, but nothing calls it for the CSP.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| M-01 | Every CSP main-storage access forms a 16-bit byte address. With PCSP (A7) bit 80 off, the real address is (PCSP & 7F) with the 16 bits: the CSP reaches 8 MB in 64K sections by rewriting A7. | VERIFIED |
+| M-02 | With PCSP bit 80 on (the same bit as CMR 01), the access is translated: CMR bits 06 select the group, address bits 0-4 the ATR. Code 0 → C0 (task group 0), code 1 → E0 (I/O group 0): INFERRED, from executed 5362 and 5364 boots. Codes 2 → A0, 3 → 80: ASSUMED. | VERIFIED (mechanism) / INFERRED / ASSUMED |
+| M-03, I-06 | A CSP access through a protected or invalid ATR is a storage exception to the CSP itself: SB4 01 and a **machine check**, not level 5. Which processor error byte bit it sets is OPEN. | VERIFIED / OPEN |
+| M-04 | An access beyond installed storage sets SB4 10. | VERIFIED |
+| M-05 | Main storage halfwords are big-endian. | INFERRED (two sources) |
+
+**Verdict: generalise (new).** The existing `resolve(logical, pact, atrBase)`
+is the right primitive. What is missing is the CMR-to-group table, which has
+two ASSUMED entries and so belongs in one place with its grade, and a fault
+path that reports to the CSP (a machine check), not to the MSP.
+
+### 3.4 Device addresses and cycle steal
+
+**SIM/36.** `MachineState.h:133-159`, `MachineState.cpp:145-222`. A device
+path address (an IOB buffer, SVC 51's XR2) is 24 bits: real unless bit 800000
+is on, then translated through task group 0, or through the issuing request
+block's map table when As36 installs `deviceBufferResolver`.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| M-04 | I/O cycle steals always translate, through I/O ATRs only. | VERIFIED (statement) |
+| SO-21 | The group of a translated main-storage cycle steal follows the attachment's `IOCL E` bit 40: on → A0 (I/O group 1), off → E0 (I/O group 0). The same bit picks the address LSR. The CMR does not decide it: the 5362 and 5364 disk drivers use the same CMR value and different groups. | INFERRED (two executions, one rule) |
+| CH-06 | The attachment names an interrupt-level work register (LSR) as its address register. Control storage addresses are word addresses (one per 2 bytes); main storage addresses are byte addresses. On Stage 3 these registers are CS FFE0-FFEF. Nothing moves while the CSP is on the machine-check level. | VERIFIED |
+| P-06 | The data storage attachment's address LSR is 34 by default; a rule maps the `IOCL E` value to the LSR. | INFERRED |
+
+On the hardware the IOCH microcode reads the IOB itself and loads the I/O
+ATRs from the buffer's frames before it starts the transfer. The 24-bit
+"bit 800000 = translated" field and the request-block map are how the
+Advanced/36 presents an IOB to its host; the hardware never sees them.
+
+**Verdict: As36-only** for `resolveGuest24`, `guest24Extents`,
+`deviceBufferResolver` and the `*DeviceBuffer` helpers. Keep them where they
+are, but out of any hardware path. `translatedExtents(logical, atrBase, ...)`
+is reusable as is for a cycle steal through an I/O group. The hardware CSP
+needs a cycle-steal entry that takes (address register value, control or main
+storage, translated or real, group) from the attachment.
+
+### 3.5 PACT A4, A5, A7 and the fast task switch
+
+**SIM/36.** `MspRegisters.h:50-52` names A4 "fast task switch, MSP
+registers", A5 "fast task switch, ATRs", A7 "main storage operations from
+the CSP". Nothing reads or writes A4 or A5 except the dumps and the
+checkpoint. The request block layout, `ActionControlElement.h:85-113`, is
+what As36 saves and restores registers through (`As36LiveOwner.cpp:76-112`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| C-02 | Start MSP (`MPLF E,B`) starts at the IAR under PIAR and the PMR. With SB1 02 on, the MSP first loads its registers from PREG:PSREG (fast task load). | INFERRED (two sources) |
+| C-02a | The save area is the SSP request block. PREG (A4):PSREG (LSR 7B:7A) addresses its **last** byte, rb+27. 2-byte fields are addressed by their rightmost byte. PDIR rb+07, PXR1 rb+09, PXR2 rb+0B, PIAR rb+0D, privilege rb+13 bit 01 (→ PMR 01), PSR rb+17, IAR rb+18:19, XR1 rb+1A:1B, XR2 rb+1C:1D, ARR rb+1E:1F, WR4-WR7 rb+20:27. The fast task save (SB1 08, on an MSP event stop) also stores OP, Q and R at rb+14, +15, +16. | INFERRED (two sources) |
+| C-02b | The fast load then loads PSATR (LSR 79:78) from rb+0E:0F and loads 32 ATRs backwards: the 2-byte field whose rightmost byte is at PATR (A5):PSATR goes into the ATR named by the low byte of DIR (LSR 7C), then the next one down, to 7C − 31. DF names task group 0, 9F task group 1. PSATR keeps its value. Whether the fast save also stores ATRs is OPEN. | INFERRED |
+| I-05 | A task switch writes A4 := the task's bank, PSREG := rb + 27, A5 := the ATR area's bank, and sets SB1 02. | INFERRED (two sources) for the load / INFERRED for the save |
+
+SIM/36's request block constants match C-02a field for field: PDIR 07,
+PXR1 09, PXR2 0B, PIAR 0D, inline bytes 10-12 (the nucleus writes these, not
+the hardware), privilege 13, OP 14, Q 15, R 16, PSR 17, IAR 18, XR1 1A, XR2
+1C, ARR 1E, WR4 20. (C-02a was checked against SIM/36's layout, so this is
+agreement, not independent proof; the 5362 boot that starts the MSP at real
+1000 from a request block at 21E0 is the independent part.) SIM/36 has
+nothing at rb+0E:0F; As36 builds a task's ATRs from its own map table at
+rb+40 instead.
+
+**Verdict.** The C-02a layout: **keep**, and move it out of the As36 headers
+into `Machine/` as the fast task save area, because the hardware path needs
+it too. The fields past rb+27 (map count +28, program block +29, ATR stale
++2C, transfer flags +30, sentinel +31, translation handle +38, map table
++40): **As36-only**. A4/A5/PSREG/PSATR: **generalise**, they become live
+inputs of an MSP fast task load and save.
+
+## 4. The MSP register file
+
+`src/Machine/MspRegisters.h/.cpp`. The research's register map is in research
+spec 03 §3. The CSP addresses MSP registers by system address (000-1FF); the
+MSP's own instructions select registers by Q byte. These are two namespaces
+(R-11, VERIFIED): CSP 65:64 is the IAR, 69:68 XR1, 6B:6A XR2, 6D:6C ARR,
+71:70-77:76 WR4-WR7, 40 the PSR, 3F the PMR, A0-A7 the PACT bytes. A 2-byte
+access at *a* is the pair (*a*, *a*−1), high byte at the odd address (R-03,
+VERIFIED).
+
+### 4.1 PSR loads
+
+**SIM/36.**
+- `loadPsr` / `normalisedPsr` (`MspRegisters.cpp:5-25`): bits 01, 02, 04
+  are normalised (01 on forces 02 and 04 off; 01 and 02 off force 04 on; 02 on
+  with 01 off forces 04 off); every other bit is stored as given.
+- `loadPsrFromWmpr` (`MspRegisters.h:34-36`, `MspRegisters.cpp:27-34`):
+  "only WMPR bits 5 and 7 participate". It keeps 20/10/08 from the old PSR and
+  keys its rule on bit 04 instead of bit 02.
+- `reset()` sets the PSR to 00 (`MspRegisters.cpp:64`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| R-09 | A CSP write to 40 loads 20 (binary overflow), 10 (test false) and 08 (decimal overflow) as given, and normalises 04/02/01: 01 on → 04 and 02 off; 01 and 02 off → 04 on; 02 on with 01 off → 04 off. Bits 80/40 read 0. SY31-9035 10-650 PSR table, the row for a load from the CSP. | VERIFIED |
+| R-09a | Reset MSP and system reset set the PSR to 01. | VERIFIED |
+
+`loadPsr` is the hardware rule, apart from keeping 80/40. That cannot show on
+As36, which only loads PSR bytes it has read. `loadPsrFromWmpr` is wrong in
+both halves and has no caller outside its own unit test
+(`tests/MachineStateTests.cpp:43-48`; research finding SF13). An MSP that
+starts after `reset()` without a register load would run with PSR 00, which
+the hardware cannot hold; As36 never does that, because the IPL request block
+carries PSR 01 (`As36ControlStorageProcessor.cpp:759`).
+
+**Verdict: bug (latent)** for both. Remove `loadPsrFromWmpr` and its test;
+the CSP path is `loadPsr(v & 0x3F)`. Make `reset()` give 01.
+
+### 4.2 PMR, CMR and PCSP
+
+**SIM/36.** `MspRegisters.h:54-84`. PMR 80 "task dispatch", 10 PXR1, 08 PIAR,
+04 PXR2, 02 PDIR, 01 not privileged. Bits 10-02 are projected from bit 80 of
+the PACT bytes, so the PMR and PACT cannot disagree. The CMR is a plain byte;
+`translatedAddressing()` reads CMR 01; `setTranslatedAddressing` writes CMR 01
+and PCSP 80 together. Both are public fields, so any other writer
+(`Machine.cpp:378-380` restores them separately) can make them disagree.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| R-07 | PMR bits 10/08/04/02 are bit 80 of PXR1/PIAR/PXR2/PDIR; writing either side changes the other. PMR 80 and 01 are the PMR's own. | VERIFIED |
+| spec 03 §3.1 | PMR 80 = dispatching **disabled**; 01 = not privileged; 40 and 20 do not exist (LPMR of FF reads back 9F). | VERIFIED |
+| R-08 | CMR bit 01 is PCSP bit 80. | VERIFIED |
+| spec 03 §3.1 | CMR bits 06: the ATR group for the CSP's translated accesses (§3.3). | VERIFIED (field) |
+| R-06 | The Stage 3 CSP loads PCSP and the CMR with processor-load instructions instead of MSP register writes; both paths reach the same registers. | VERIFIED |
+
+**Verdict.** PMR/PACT projection: **keep**. CMR/PCSP: **generalise**, store
+the bit once (as the PMR already does) and give the CMR's group field an
+accessor. PMR 80: see §4.3.
+
+### 4.3 PMR bit 0: the polarity is the other way round
+
+**SIM/36.** `MspRegisters.h:55,69`: `kPmrTaskDispatch = 0x80`,
+`taskDispatchingEnabled()` is true when it is **on**. `As36Dispatch.cpp:170-180`
+says why: "SA21-9436 3-33 gives the guest ... bit set means enabled, which
+makes a reset machine disabled and unable to switch until SSP asks". The
+choice was made because the LPMR page does not say which way round.
+
+**Research.** SA21-9436-5 1-29, the PMR bit table, gives bit 0 as
+"dispatching disabled" when on, and SY31-9035 10-568 agrees (research spec 03
+§3.1, VERIFIED). SSP code fits that reading: SSP brackets a short critical
+section, a call to the time-of-day transient with a copy of its answer, with
+LPMR Q=80 of 80 before it and LPMR Q=80 of 00 after it. That is "disable,
+then enable" under the manual's polarity, and "enable, then disable" under
+SIM/36's.
+
+**Consequence on As36.** After such a bracket As36 believes dispatching is
+disabled until the next SVC that enables it (task wait and the others that
+call `enableDispatching`), and `selectNextTask` (`As36Dispatch.cpp:178-188`)
+then only runs the task queue header 37 names. While SSP believes dispatching
+is disabled, As36 switches. A reset machine is enabled on the hardware and
+disabled in As36. The gates pass today, presumably because As36's dispatch
+choices rarely depend on it, but the switch is inverted.
+
+**Verdict: bug.** Flip the polarity (`dispatchingDisabled()`), and rerun the
+volume gates. The note at `As36Dispatch.cpp:649-651` (SVC 17 wants switching
+disabled) then reads the right way round as well.
+
+### 4.4 What is missing: status bytes, compare, step
+
+**SIM/36.** `MspRegisters` has the IAR, ARR, XR1, XR2, WR0-WR7, PSR, the PACT
+bytes, the PMR and the CMR. The operand addresses live in the processor
+(`MainStorageProcessor.h:186`). There are no status bytes, no CCR/ACR/BMR, no
+LSR copies of OP/Q/R, no stop latch, and only one stop request (`softstop()`,
+`MainStorageProcessor.h:87`, which nothing calls).
+
+**Research: the registers** (spec 03 §3.1-3.4; VERIFIED unless marked):
+
+| Address | Register | What a hardware CSP needs from it |
+|---|---|---|
+| 38 | CCR | high nibble: address-compare condition (80 logical; 40/20/10 inhibit compare on operand, fetch, CSP access: INFERRED, L6); low nibble: storage size (SA21-9436-5 1-30) |
+| 39-3B | ACR0-2 | the compare address, high byte at 3B |
+| 3C | BMR | always 00 |
+| 3E, 3F, 40 | CMR, PMR, PSR | §4.1, §4.2 |
+| 41 read | SB0 | 80 fast task operation in progress; 0F sequencers. Reset value **2B** before Stage 3, **60** on Stage 3 (INFERRED, two sources: exact compares in IBM's MSP diagnostics, SY31-9035 10-554). A fast save sets 80, then ends in alternate mode 3E before Stage 3 (INFERRED) |
+| 41 write | SB1 | 20 reset the not-valid-instruction latch; 10 reset the MSP's level-5 request; 08 enable fast task save; 04 enable soft stop; 02 enable fast task load; 01 parity check run; 40 task group 1 (INFERRED, L6). It cannot be read back; the microcode keeps a copy |
+| 42 | SB2 | 80 invalid instruction (the SVC path), 20 address-compare stop, 08 first cycle, 04 recomplement, 02 MSP check, 01 carry in. Reset value **08** before Stage 3; on Stage 3 SB2 & A2 = 00 (INFERRED, two sources) |
+| 43 | Q | the live Q register |
+| 44 | SB4 | 40 task-0 parity, 20 first 2K page accessed, 10 not-valid address, 08 single-bit, 04 multiple-bit, 01 storage exception on a CSP access |
+| 45 | SB5 | 80/40 X/Y register parity, 10 MSP bus parity, 01 MSP storage exception (protected or invalid ATR; PMR or PACT load when not privileged) |
+| 46 | SB6 | 80 enable address-compare stop, 40 reset the stop, 20 check reset, 10 ECC mode; low bits OPEN. Reset 00 before Stage 3, **14** on Stage 3 |
+| 47 | SB7 | 20 2K page trap, 10 refresh, 08 extended cycle, 04 extended register addressing (ATRs 100-17F), 02 ECC source (INFERRED, two sources) |
+| 48 | SB8 | check information (INFERRED) |
+| 35, 36, 37 | — | read by IBM programs; names and meaning OPEN |
+| 60-7F | LSRs | OP1 61:60, OP2 63:62, IAR 65:64, Q copy 66, OP copy 67, XR1 69:68, XR2 6B:6A, ARR 6D:6C, LCRR 6F (the R byte of a trapped SVC), WR4-WR7 71:70-77:76, PSATR 79:78, PSREG 7B:7A, DIR 7D:7C, 7F:7E OPEN |
+
+Reset MSP (`MPLF E,8`, C-01) stops the MSP, sets the PSR to 01, clears SB4
+and SB5, sets SB0/SB2/SB6 to the values above and leaves 60-7F, the PMR, the
+PACT bytes and the ATRs alone (INFERRED, two sources).
+
+**Research: the stop conditions.**
+
+| Condition | Rule | Grade |
+|---|---|---|
+| SVC or invalid op code | The MSP stops with SB2 80, OP copy = the op code (F4), LCRR = the R byte, IAR past the instruction, and requests level 5 (I-01). | INFERRED (two sources) |
+| Storage exception | SB2 02, SB4 01, SB5 01; level 5 (L6). | INFERRED |
+| Soft stop | Enabled by SB1 04. Taken after an instruction that loaded the IAR, unless the next instruction is an SVC; no SB2 bit is set, which is how the nucleus tells it from an event (C-06, I-03, L6). | INFERRED |
+| Step | While run control bit 08 (I/O service request, `MPLF E,1` / `E,2`) is on, the MSP stops after every instruction. `E,1` given to a running MSP makes it stop (L6). | INFERRED |
+| Address compare | Enabled by SB6 80; compares fetches, operand accesses and CSP accesses against ACR as CCR selects; stops with SB2 20 and the IAR past the instruction (L6). | INFERRED |
+| Stop latch, temporary stop | `F,5`/`F,1` set and reset the stop latch (run control 80); `F,3`/`E,F` set and reset a temporary stop request (C-05). How long a stop takes to be honoured is OPEN (B-O6). | VERIFIED (names) / INFERRED (run control 80) |
+| Level-5 request | Reaches the CSP only while both the external IL5 request (P3 `IOL 9`/`IOL 8`, Stage 3 `D,5`/`D,4`) and the IL5 interrupt are enabled (I-02, I-01a). It stays until SB1 10 or the CSP's reset IL5 request. An MSP start drops an old unreset request. Its delay is ASSUMED: executed instructions × 4 µs, from an I/O-clock timing in IBM's MSP test (L6). | INFERRED / ASSUMED (delay) |
+
+**Verdict: generalise (new).** Add the status bytes, CCR/ACR/BMR, the
+LSR-copy view and the stop latches as MSP state, all unused by As36. Keep the
+reset values in a per-generation table (§11); they are not the same on Stage 3.
+
+## 5. The main storage processor
+
+`src/Processors/MainStorageProcessor.*`. Research spec 00 §4 reuses it for the
+hardware CSP "with hooks". This section names the hooks.
+
+### 5.1 Calls into the CSP from inside `step()`
+
+**SIM/36.** Four events call the CSP synchronously, in the middle of the
+instruction, and act on its answer:
+
+| Event | Where | What happens |
+|---|---|---|
+| SVC (F4, FC) | `executeSvc`, `MainStorageProcessor.cpp:486-521` | the IAR is set past the SVC, `csp_.svc(req)` runs the call; false stops the machine |
+| storage protection | `recoverProtection`, `:225-232` | `raiseStorageProtection` dispatches another task or stops the machine |
+| unassigned op code | `:349-375` | `consumeInvalidOpcodeCheck` decides between resuming after it and a program-check stop |
+| F5 (XFER) | `transfer`, `:874-893` | `extendedControlStore` runs the language assist; false stops the machine |
+
+Start and stop are host calls too: `start()`, `halt()`, `hardstop()`,
+`softstop()` (`MainStorageProcessor.h:84-90`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| I-01 | On an invalid op code (the SVC is one), a storage exception or an address-compare stop, the MSP stops itself and requests CSP level 5. The request stays until SB1 10 or the CSP's reset. | INFERRED (two sources) |
+| I-03 | The level-5 handler saves CMR and PCSP and switches to real addressing; reads SB2 and run control; on SB2 80 reads the OP copy (67), the R byte (LCRR, 6F) and the IAR (65:64 under PIAR); with SB2 80 and 02 off, treats it as a soft stop and switches tasks. | INFERRED (two sources) |
+| C-03 | After the service the CSP resets the MSP (keeping PSR and SB6), writes SB1, starts it, re-enables the external level-5 request and ends level 5. | INFERRED (two sources) |
+| C-07 | One SVC class (the "MSP-assisted" calls) backs the IAR up by 3 and restarts the MSP so that it executes the SVC again, then polls SB0. | INFERRED (two sources) for the code |
+
+So on the hardware the MSP does not know whether an event was "serviced": it
+stops with a cause in its status bytes, and later something starts it.
+
+**Verdict: generalise.** The MSP should report an event and stop, and let the
+CSP decide. As36 then services the event at once and restarts the MSP before
+`step()` returns, which keeps today's behaviour; the hardware CSP latches
+level 5 and returns to the machine loop with the MSP stopped. Research
+spec 00 §3.3 proposes to keep the current interface and have `svc()` return
+true with the MSP stopped; a separate event interface (§12) is cleaner,
+because then the MSP needs no "if stopped, return" special case after every
+call.
+
+### 5.2 Preemption points against the soft stop
+
+**SIM/36.** `atPreemptionPoint_` (`MainStorageProcessor.h:38-41`) is set after
+TBN and TBF (`.cpp:423-424`), LA with any Q (`:449`), SVC (`:503`), XFER
+(`:880`), LPMR (`:1064`), every BC and JC whether taken or not (`:1072`,
+`:1087`), a protection recovery (`:228`) and an unassigned-op-code resume
+(`:364`). The header gives the rule as "after branch, jump and other
+instructions that modify neither instructions nor data". As36 uses it to
+decide where host work may switch tasks (`As36LiveOwner.cpp:229`) and where
+the live monitor drains host input (`MonitorCliLive.cpp:369`).
+
+**Research.** C-06: soft stop is enabled by SB1 04 and honoured only after
+branch- and jump-class instructions (SY31-9035 10-650 SB1; a patent on the
+deferred soft stop). Track L6 pinned it down by running IBM's MSP soft-stop
+test: the program has 18 instructions that load the IAR, the last of which
+lands on its end-of-test SVC, and the test expects exactly 17 soft stops. The
+rule that gives 17 is "stop after an instruction that wrote the IAR (a taken
+BC or JC, or L, LA, A or S with an IAR selector), unless the next instruction
+is an SVC". No other class of instruction gives that count. INFERRED (one
+IBM test, run on every family's copy).
+
+**What differs.** SIM/36 also stops after an untaken branch, after TBN and
+TBF, and after LA that does not load the IAR. SSP updates shared data without
+locks and relies on not being switched between a test and the store that
+follows it. A sequence that tests a flag, falls through an untaken jump and
+then sets the flag is indivisible on the hardware, and As36 can switch tasks
+in the middle of it when host work is pending.
+
+**Verdict: bug (probable)** for As36's host-work switching; **generalise** for
+the hardware: compute one "soft stop allowed here" flag from "this
+instruction wrote the IAR" and "the next op code is not F4/FC". Keep the
+wider flag only if some caller wants "between instructions" rather than
+"where SSP allows a switch"; the live monitor's input drain is such a caller.
+
+### 5.3 Privilege, and the stops the hardware does not make
+
+**SIM/36.**
+- L and ST with Q A0-A3 move a PACT byte together with the register
+  (`setSelected`/`getSelected`, `.cpp:912-948`); LA with A0-A3 takes the
+  operand's PACT (`loadAddress`, `:973-987`). No privilege check.
+- LPMR not in privileged mode stops the machine (`:1041-1043`); LPMR with Q
+  other than 00 or 80 stops the machine as "treated as an invalid op code"
+  (`:1055-1057`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| SB5 01 | "MSP storage exception check": an access through a protected or invalid ATR, or an LPMR or PACT load when not privileged (SY31-9035 10-560). | VERIFIED |
+| L6 | LA with A0-A3 takes the operand's PACT and is privileged; LPMR keeps 9F and is privileged; Q other than 00/80 is an invalid op code. | INFERRED |
+| I-01, I-03 | Both are level-5 events; the nucleus ends the task with an error and the machine runs on. | INFERRED (two sources) |
+
+Whether A and S with A0-A3 are privileged is not settled: they change only
+the 2-byte register (SIM/36 `addToRegister`, `.cpp:991-1031`, does the same).
+ST reads a PACT byte and changes none.
+
+**Verdict: bug (probable, low impact).** L and LA with A0-A3 in a
+non-privileged task should raise the storage exception; an unprivileged or
+malformed LPMR should be the same level-5 event as any other, so As36 ends
+the task instead of the machine. No IBM program is known to hit either on
+As36 today.
+
+### 5.4 Invalid op codes, F5 and FC
+
+**SIM/36.** An unassigned op code is an Advanced/36 "burst exit": As36
+resumes after it unless a request-block bit asks for a program check
+(`MainStorageProcessor.cpp:349-375`, `IControlStorageProcessor.h:101-106`).
+F5 is the Advanced/36 FORTRAN and BASIC assist (`IControlStorageProcessor.h:108-111`).
+FC is always an SVC (`InstructionSet.h:50-59`: SSP 5.1 for the 5363 and 5364
+is assembled with FC).
+
+**Research.** I-03 (INFERRED, two sources): the S/36 nucleus's level-5
+handler, on an invalid-instruction stop, takes OP F4 as an SVC; FC as an SVC
+only when a nucleus configuration flag is on, else as an error; F5 as an
+assist; FE by backing the IAR up 2 and restarting; anything else as error 0F.
+So F5 and FC exist on the S/36 as well, and in both cases it is the
+microcode that decides what they mean.
+
+**Verdict: As36-only** for the burst exit, the assist dispatch and the fixed
+FC. For the hardware the MSP must treat every op code other than the
+architected ones, F4 and FC included, as an invalid-instruction stop (SB2
+80, OP copy = the op code). That is a property of the processor, not of the
+CSP, so it should be a mode of `MainStorageProcessor`, not a decision inside
+the As36 callbacks.
+
+### 5.5 Prefixed CSP accesses to main storage
+
+This is a CSP instruction-set rule, but it is where the MSP's addressing
+convention leaks into the CSP.
+
+**SIM/36.** The MSP addresses multi-byte operands by their rightmost byte: a
+2-byte field at *A* is *A*−1 and *A* (`MainStorageProcessor.cpp:895-907`).
+`MachineState::readHalf(a)` reads *a* and *a*+1 (`MachineState.cpp:45-50`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| I-49 | A main-storage prefix makes the CSP's "word at EA" the halfword whose low byte is at EA: bytes EA−1, EA. The byte forms see the byte at EA. Unprefixed LMH/STMH stay *a*, *a*+1. | INFERRED (from the nucleus; the 5362 boot breaks with EA, EA+1) |
+| L6 driver rule (a) | IBM's MSP test drivers need EA, EA+1 for a prefixed halfword. | INFERRED |
+
+The two do not fit one rule. Perhaps the prefix forms differ by byte and
+word, or by op; **OPEN**.
+
+**Verdict: keep** `MachineState`; it needs no change, because the CSP core
+chooses the address. The CSP core should hold the rule in one place behind a
+switch, with both readings under test.
+
+### 5.6 Track L6 (the MSP rules), where a CSP sees them
+
+L6 ran IBM's MSP diagnostics on a small MSP model and recorded where SIM/36
+differed. SIM/36 has since fixed LA with Q 00 (XR2), sticky decimal overflow,
+AZ/SZ status from the stored result, the B zone as minus and ED's status
+(PRs #139, #140). ITC addressing operand 1 by its leftmost byte matches
+(`MainStorageProcessor.cpp:855-866`). What is left is CSP-visible only:
+
+| L6 rule | SIM/36 | See |
+|---|---|---|
+| SB1 40 selects task group 1 | group 0 only | §3.2 |
+| PACT load and LPMR are privileged; storage exception is SB2 02, SB4 01, SB5 01 | no check; no status bytes | §5.3, §4.4 |
+| soft stop after an IAR load (SB1 04); step on run control 08; address compare | none | §4.4, §5.2 |
+| an MSP start drops an unreset level-5 request; the request's delay | none | §4.4, §8 |
+| 9-bit ATRs, 1FF protects | 13-bit | §3.1 |
+| CCR: compare condition high, storage size low | none | §4.4 |
+
+## 6. The CSP interface and its comments
+
+### 6.1 `IControlStorageProcessor.h`
+
+| Line | Comment says | Research | Verdict |
+|---|---|---|---|
+| 65-68 | The MSP begins hardstopped and is started by the CSP. | MSP stopped at reset (spec 02 §11, INFERRED two sources); only the CSP starts it (C-02). | keep |
+| 70-72 | Stage A: "On real hardware the microcode load". | Stage A on the hardware is the service processor's work: reset the CSP, load the IPL ROS into CS (5364: the PC writes 1400 words at 0000; 5362 and 5360 Stage 3: the ROS is at 0000-0FFF), preset the mailboxes (B-02 to B-04, B-06). The microcode load itself (ROS → disk loader → bootstrap at 1F00 → `$IPL` → `$NULC`) is a CSP program, not a host action (spec 04 §1). | generalise: stage A = reset, ROS or stand-in, service processor state |
+| 74-77 | Stage B: low storage built, 4 KB of phase 1 at 1000 from sector 8191, a task block at 0F00, the task posted, the MSP running and untranslated. | On a 5362 R4 run the last nucleus read before the first start is 4 KB from sector 8191 to real 1000, an MSP load module; the task block is at 0F00; the first start is a fast task load (SB1 2A) from a request block at 21E0 with IAR 1000, PSR 01, PIAR 00 (INFERRED, executed; the 5364 also starts at IAR 1000). The machine is not wholly untranslated: `$IPL` has loaded task group 0 with identity frames and the CMR is 02 (L-02). | keep the facts; generalise the action: "run the CSP until the MSP is first started" |
+| 15-21 | 39 of 60 SVCs are overlapped. | Not re-examined. On the hardware the nucleus classifies (its SVC table at CS 4080). | As36-only |
+| 82-90 | `classify`, `isImplemented`, `svc`, `lastRefusal`. | Meaningless for the hardware (spec 00 §3.3). | As36-only |
+| 96-99 | Protection is a level 5 interrupt. | I-01. | keep |
+| 101-106 | Invalid op code: the A/36 burst exit. | §5.4. | As36-only |
+| 108-111 | F5 is the A/36 language assist. | F5 is an assist on the S/36 too, chosen by the nucleus (I-03). | As36-only for the implementation; the comment should not call F5 A/36-only |
+| 38-57 | The transient area, IDs 00-40, observable through SVC 50 and 18. | On the hardware the transient area is CS 4C00, managed by the nucleus (spec 02 §8.2, INFERRED two sources); where it keeps "busy" is OPEN (spec 00 A-O4). | As36-only; a hardware CSP offers a read-only "not modelled" view |
+
+The IPL request block: As36 puts it at MS 0E00 (`As36ControlStorageProcessor.h:89`),
+and the attachment map is at 0E00 too (`:316`; `docs/microcode.md` notes the
+overlap with map bytes 00-27). On the 5362 run the first request block is at
+21E0. **As36-only**, and a hazard to keep in mind: the map selectors 0F, 41,
+42 and 44 land inside the IPL request block's fields and map table.
+
+### 6.2 `CspControlStorage.h`, the task table
+
+| Claim | Research | Verdict |
+|---|---|---|
+| SSP R4 and R5 read the task table through transient 03 with +0 bits 08 and 80. | B-33: +0 bit 08 moves words between main and control storage, bit 80 = control to main (INFERRED, two sources). | keep |
+| The table is part of the nucleus loaded at 4000; task table 42A0-42C4. | Spec 02 §8.2 lists the nucleus at 4000, its SVC table at 4080 and the task table 42A0-42C4 (VERIFIED in the research's SVC-dispatch work; that row also cites this SIM/36 header, so it is not wholly independent). | keep |
+| The same shape on every model from SSP 3.0 to 5.1; `$IPL` clears header byte 2 and byte 7 bits 3F. | Not re-examined by the research spec. | keep, unverified |
+| Words past the terminator hold the link-edit fill BFA9. | The research meets the same fill in the 5364's drive table, which nobody fills on its runs. Consistent. | keep |
+| 42C8 is past the window. | The nucleus's I/O ring starts at 42C8. Consistent. | keep |
+
+**Verdict: As36-only.** A hardware CSP has real control storage; the
+constant table must not be consulted on that path.
+
+## 7. Configuration: models, CSP types, IPL source
+
+### 7.1 `ModelTable`: microcode selectors and the attachment map
+
+**SIM/36.** `ModelTable.h:54-60` and `ModelTable.cpp:48-71`: each model lists
+the selectors that the control storage IPL marks FF in the attachment map at
+MS 0E00 (5360 and 5360-s3: 0F 41 51; 5362: 0F 42; 5363 and 5364: 0F 44). As36
+writes those, the identity byte and the selectors of the disk's UDT record
+(`As36ControlStorageProcessor.cpp:448-466`). They are the smallest sets with
+which the link tables resolve, not decoded from the code that writes them
+(`docs/microcode.md`).
+
+**Research.** B-30 (INFERRED, two sources): `$IPL` copies CS 7C00-7EFF to MS
+1000 and marks FF at 0E00 + *b* for every non-zero selector *b* of every UDT
+record, so the map is the union of the UDT's selectors (research finding SF4,
+open). The R6 rung of the research ladder is "the map `$NULC` and `$IPL`
+build equals the one As36 writes for the model".
+
+**Verdict: As36-only.** With a real CSP the microcode builds the map from the
+UDT; `microcodeSelectors` is As36's stand-in for that and the R6 check's
+expected value. What matters more for the hardware path is that the UDT
+records SIM/36 writes are the ones a real machine of the model had, because
+the microcode drives devices from them (the research's lesson "the UDT is
+the contract"; SIM/36 #135, #136, #138 fixed the 5362 and 5364 records). Two
+5362 configurations (codes 83 and 89) need a second fixed disk SIM/36 does
+not have.
+
+The identity bytes (`ModelTable.cpp:127-157`: 8E, 8C, 8F, 8B, 8D) match the
+UDT walk over IBM's records (spec 06 §2, VERIFIED): **keep**. The storage
+sizes (`:174-181`) are SIM/36's own evidence; the research cites them, so they
+are not independently checked; the 5363's are unknown in both. `hasMlca`
+(5360 and 5362 only) agrees with the research's device map (spec 05 §3).
+
+### 7.2 `CspTypeTable`
+
+**SIM/36.** `ModelTable.cpp:189`: one type, `advanced36`, kind `Virtual`;
+`supportsModel` admits every model (`:329-331`). `CspKind::Microcode` exists
+(`ModelTable.h:13-16`) and `Machine.cpp:94-96` refuses it. `Machine` holds a
+`unique_ptr<As36ControlStorageProcessor>` (`Machine.h:111`) and hands it out
+as `nativeControlStorage()` (`Machine.h:54`), which 61 places in `src` use.
+
+**Research** (spec 00 §3.1, spec 06 §3): add a `microcode` type whose variant
+comes from the model: the P3 convention for 5360, 5362, 5363 and 5364, Stage 3
+for 5360-s3; it supports only those five, not `advanced36`. It stays opt-in.
+
+**Verdict: generalise.** The variant field the table already has is the right
+place for the family. `Machine` holds the interface, and each
+`nativeControlStorage()` caller either works through the interface or says
+"not available on a microcode CSP".
+
+### 7.3 `IplSourceTable` and direct area word 1074
+
+**SIM/36.** `IplSourceTable.h:1-15`: the operator's IPL source selection is
+encoded in the low byte of control storage direct area word 1074, which phase
+1 reads (fourth instruction) and copies to MS 08A9; phase 1 acts on it only
+when 08B2 bit 08 says a removable source was selected. Bits 1C select the
+reload source; bit 80 is SIM/36 policy for attended or unattended.
+
+**Research.**
+- SVC 0F's word numbers are (4K block, word): word 1074 is block 4, word 32,
+  that is CS **4032**, the same location as direct word 41 being CS 0029. The
+  software re-IPL transient (`$IPS`) reads it as its request word: low byte 0
+  means "nothing to do"; otherwise it passes the word to the disk loader. SSP
+  writes it before a re-IPL ("so the next IPL is from disk").
+  INFERRED (two sources).
+- CS 4031-4032 are mailboxes that the 5364 PC presets at power-on (4031 =
+  1234, 4032 = 0000), and an emulator without a service processor must do the
+  same (B-02, P-44; INFERRED, two sources).
+- The panel's IPL kind and option reach the CSP through processor sense 5 and
+  9 (panel display) and 7 (IPL status byte). The ROS chooses its attachment
+  path from them (sense 7 bit 20, then which of A0 and B0 answers), and a
+  diskette IPL takes the ROS's own diskette path (B-09, P-43, spec 04 §1;
+  INFERRED, two sources).
+
+So on the hardware, word 1074 is 0000 after power-on and the panel's choice
+does not pass through it. How a diskette or tape IPL on the hardware reaches
+phase 1's reload dispatch (who sets 08B2 bit 08 and 08A9) is not known.
+
+**Verdict: As36-only.** Keep the encoding for As36. A hardware CSP takes the
+IPL source from the panel model (§12) and leaves 4032 as the service processor
+left it. **OPEN**: the hardware path from a panel diskette IPL to phase 1.
+
+## 8. Time
+
+**SIM/36.**
+- `GuestClock` (`GuestClock.h:3-10`): machine time is the host's monotonic
+  clock since start, plus the machine time a checkpoint carried; the time of
+  day is machine time plus an epoch. As36's timers count in it
+  (`As36Timer.cpp:200,621-632`). Runs are not reproducible.
+- `Scheduler` (`Scheduler.h:1-8`): a discrete-event queue that no device posts
+  to; a snapshot refuses a non-empty queue (`MachineSnapshot.cpp:387-388`).
+  Its events are closures (`Scheduler.h:19-24`).
+- `MachineState::cycles` (`MachineState.h:73-76`): never advanced.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| spec 00 §5 | One guest thread runs the CSP and the MSP interleaved; host threads only latch input. One clock in instruction units; the 8-ms timer, the I/O clocks and every device delay derive from it. | design |
+| TM-10 | IBM's instruction-timing unit pins the CSP instruction time against the I/O-clock tick: the ratio is in [4109, 4110) / 87680, so with a 16 µs tick an instruction is 0.7499 µs (0.75 fails). | INFERRED (two sources: three DIAG texts) / ASSUMED (the absolute 16 µs) |
+| P-29, P-30, P-32 | The 8-ms timer fires once per period while on and stays latched until reset; its level code is 0 → L2, 1 → L3, 2 → L1, 3 → L4. The 8 ms comes from its name. | VERIFIED (level code) / INFERRED (period) |
+| spec 02 §10 | The 5360 CSP is documented at 4 MHz with a 1 MHz MSP: about 4 CSP instructions per MSP instruction as a scheduling ratio. | INFERRED |
+| L6 | The MSP's level-5 request reaches the CSP after executed × 4 µs. | ASSUMED |
+| lessons | Device tests check that an interrupt is **not yet** up right after a command; completion must be scheduled on the machine clock, never raised from inside the command write. IBM's diagnostic delays (n × 62 I/O-clock ticks; the diskette's revolution waits) dominate run time, so the clock needs an idle skip to the next event. | INFERRED (TU runs) |
+
+A hardware CSP also keeps the guest's time of day itself, from the 8-ms timer
+and what the operator keys at IPL. The host clock must not leak into it, or a
+run cannot be replayed.
+
+**Verdict: generalise.** One machine clock in fixed units, advanced by
+executed instructions of both processors; `Scheduler` keyed on it with events
+that are data (target, kind, argument), not closures, so a checkpoint can hold
+them; `cycles` replaced by that clock. `GuestClock`'s epoch stays for As36,
+which serves the time-of-day SVCs from the host.
+
+## 9. Devices
+
+### 9.1 What SIM/36's devices are
+
+Every SIM/36 device is **SVC/IOB level**. `VirtualFixedDisk::execute(iob, q)`
+(`VirtualFixedDisk.h:41`), `VirtualDiskette`, `VirtualTape`,
+`VirtualPrinter`, `WorkStationController`/`WorkStationIob` and
+`CommLines`/`CommLinesMlca` read the guest's IOB and complete it in one call,
+posting its event control mask; `DeviceSet::PendingCheckpoint`
+(`DeviceSet.h:145`) holds the Advanced/36-shaped pending tables. None models
+a select byte, an I/O load or sense, cycle steal or an interrupt level.
+
+### 9.2 What the hardware adapters need
+
+Research spec 05 and `devices/*.md`; the common rules:
+
+| Rule | Statement | Grade |
+|---|---|---|
+| CH-01 | Op B: WR0's low byte selects the attachment; the function is I/O load, I/O sense, control load, control sense, SILSB or JIO; the device's modifier and an operand byte. | VERIFIED |
+| CH-02 | WR0 00 is the channel itself (channel error byte, channel register, parity mode; on the P3 families also the timer and I/O clocks). | VERIFIED |
+| CH-03, TM-13 | An address with no attachment sets the channel error byte 40 and, with checks on, takes a machine check. The ROS and the IPL probes rely on it. | INFERRED (two sources) |
+| CH-05, TM-10, TM-11 | Each attachment drives one interrupt level line (disk, diskette and work station IL4, comms IL2; some routable). The line sets the level's request latch; the device's own reset clears it. SILSB at `level << 4` returns one bit per attachment (B0 01, A0 02, WSA1 20, WSA2 80). | INFERRED (two sources) |
+| CH-06 | Cycle steal through an LSR address register (§3.4). | VERIFIED |
+| CH-08 | Each device should expose the status bits that lead the microcode into its error paths. | design |
+
+The device map that matters per family (spec 05 §3, VERIFIED or INFERRED in
+the device files):
+
+| WR0 low | Device | 5360 | 5362 | 5363 | 5364 |
+|---|---|---|---|---|---|
+| 00 | channel (and timer on P3) | ● | ● | ● | ● |
+| A0 | data storage adapter: disk, diskette, tape; on the 5362 the second DSA (60 MB+) or the data storage controller | ● | ● | ● if it answers | – |
+| B0 | second data storage adapter / BDDA; on the 5362 DSA 1 (diskette, 30 MB disk, tape) | ● | ● | ● | ● |
+| C0, 90 | work station attachments 1 and 2 | ●, ● (R4+) | ●, ● (R4+) | ●, – | ● (J7), – |
+| 80, 40, 50 | SLCA/MLCA, SLCA-E/ELCA, SLCA2 (5362) or 1255 (5360) | ● | ● | IOP | PC |
+| 20 | LAN (5360, 5362); the PC doorbell (5364) | ● | ● | IOP | doorbell |
+| E0 | 3262 system printer | ● | – | – | PC |
+| F0 | I/O controller initialisation (broadcast) | ● | ● | ● | ● |
+
+### 9.3 Shape the research recommends
+
+From the research's lessons, which came out of building these models:
+
+- **Three layers per device: medium, chip, IBM card.** The diskette is
+  ID-addressed tracks (a format can rewrite sector IDs, which a flat
+  offset-addressed image cannot express), a uPD765-like controller, and IBM's
+  DLC 6 register window. The same DLC 6 serves the 5362 (on the data storage
+  controller) and the 5364 (on the BDDA). The 5360's diskette is a different
+  card (51TD/72MD). Tape the same way: medium = `ITapeBackend`, chip =
+  QIC-02, card = the 6157 window on DSA device 2.
+- **One data storage attachment, one drive class per variant** (21ED, 10SR,
+  WDXX, Solar II/ESDI). The attachment has two buffers with their own
+  counters.
+- **Drive identity lives on the drive, not in the image**: the 5362 ROS reads
+  a drive-type cylinder and writes a CE cylinder at every IPL. A drive
+  descriptor (capacity, geometry, type record, CE cylinder) is generated, kept
+  outside the user's image, and never copied from IBM media.
+- **Bus couplers are routers.** In transparent mode a coupler forwards every
+  command but one to a target named by DB1 (the twinax adapter, the data
+  storage controller). Model the channel map as address → controller →
+  device, changeable at run time, with "wrong target" a modelled machine
+  check.
+- **Interrupt lines are levels computed from the endpoints each time the CSP
+  samples them**, never stored flags that a router has to remember to clear.
+- **Model-specific numbers belong in a table**: geometry, private cylinders,
+  IPL option, which adapters exist.
+
+**Reuse** (spec 05 §5): `Storage/DiskBackend`, `DisketteBackend` (loaded into
+ID-addressed tracks), `ITapeBackend`, `PrinterBackend`, `CommLinkBackend`,
+`IWorkStationBackend` and the station hosts. **Bypass**: every `Virtual*`
+device, `DeviceSet`'s pending tables and As36's work station code; the real
+IOCH microcode reads the IOBs.
+
+**Verdict: As36-only** for today's device classes; the back ends: **keep**.
+
+### 9.4 The work station: twinax at the controller, and TN5250
+
+On the hardware the CSP does not see stations. It loads controller microcode
+into a **controller processor** behind a bus coupler (C0, 90): 256-word
+blocks by cycle steal (WS-02, INFERRED two sources). That processor is itself
+a CSP with 64K words of control storage (CP-55), runs IBM's controller code
+and drives a **twinax adapter** (serializer/deserializer, command block
+chains). At run time the CSP hands it a work station control field and a data
+stream address in level-3 work registers, signals it, and takes an IL4 op-end
+interrupt (WS-04, WS-05, VERIFIED). Two ways to emulate it (spec devices
+workstation §2):
+
+- **B**: answer at the control-field level. Blocked: the control field's byte
+  layout is OPEN (WS-11, SA21-9436's work station controller chapter).
+- **C**: run IBM's controller code on a second CSP core, with a twinax adapter
+  model and a station model below it. The research prefers C and has the
+  adapter model; the **station model** (answering polls, set mode, load
+  address, reads and writes as a 5250 display would) is the open part.
+
+**TN5250.** `Telnet5250Session` and `IWorkStationBackend`
+(`IWorkStationBackend.h:19-40`: `put`, `putWithInvite`, `tryTakeInput`, save
+and read screen) speak 5250 **data streams**, the level SSP writes. Under
+option C the controller code turns those streams into twinax station
+commands, so the station model holds a display buffer, cursor and keyboard
+state and the TN5250 side is fed by **rendering that buffer** (and turning
+keystrokes into station input), not by passing SSP's stream through. That is
+a new piece: a `TwinaxDisplayStation` that owns a screen model and drives an
+`IWorkStationBackend`. On the 5364 the console is the PC's, while other
+twinax stations stay on the CSP (PC-01); the station model should sit behind
+an interface both a twinax adapter and a PC bridge can feed.
+
+**Verdict: generalise.** Keep `IWorkStationBackend` and the station hosts;
+add the station model below the twinax adapter.
+
+### 9.5 Comms, printer, tape, timer
+
+- **Comms** on the 5360 and 5362 are MLCA/SLCA attachments driven by
+  microcode (CM rules); on the 5363 an IOP, on the 5364 the PC (spec 00
+  A-O5: out of scope until sign-on). The 5362 first target has none.
+  `CommLinkBackend` and the link host are reusable below a channel-level
+  model.
+- **Printer**: the 3262 attachment (E0) is 5360 only; elsewhere printers are
+  twinax stations.
+- **Tape**: 5362 6157 on DSA device 2; 5360 8809; 5363/5364 through the IOP or
+  the PC.
+- **Timer**: not an attachment. On the P3 families the 8-ms timer and I/O
+  clocks are commands to the channel (WR0 00); on Stage 3 they are processor
+  loads and senses (TM-01, INFERRED two sources). They belong in the CSP's
+  processor control, driven by the machine clock (§8).
+
+## 10. Checkpoints
+
+**SIM/36.** `MachineSnapshot.h:87-108`: main storage, 128 ATRs, the MSP
+registers and PACT bytes, PMR, CMR, `cycles`, the stop state, the scheduler
+time, the clock, the current task and request block, the As36 record, the
+device pending tables, tape position, stations and printers. The version
+history (`MachineSnapshot.h:26-57`) is As36's.
+
+**What a hardware-CSP checkpoint must hold** (research spec 02 §1, spec 03,
+spec 05, lessons):
+
+| Part | Contents |
+|---|---|
+| Control storage | the installed words (up to 64K) and which words hold bad parity |
+| CSP registers | the LSRs (64 on P3; the Stage 3 register file blocks), each level's PCR (P-09a), the running level and the interrupted level |
+| CSP latches | request latches for levels 1-5, the CSP IL5 latch and enables, interrupt and check enables, the external IL5 enable, the processor error byte, channel error byte, storage error and control bytes, run control byte, BAR, channel register, parity mode |
+| Timer | on/off, level code, its latch, the I/O clock counter, time to the next tick |
+| MSP | today's registers plus SB0-SB8 (and the SB1 image), CCR, ACR, BMR, the LSR copies (OP1, OP2, OP, Q, LCRR, PSATR, PSREG, DIR, 7F:7E), the stop latch and temporary stop request, running or stopped, a pending level-5 request and its delay |
+| ATRs | 80-17F |
+| Service processor | the IPL kind and option, the panel lights; on the 5364 the PC interface registers and mailbox state |
+| Attachments | per attachment: registers, buffers and counters, interrupt line, drive position, the drive descriptor's private cylinders, the diskette's track IDs, tape position; the bus coupler's target; each controller processor as a whole second CSP state; the twinax adapter and each station's display buffer |
+| Time | the machine clock and the scheduled events, as data |
+
+Checkpoints are taken between CSP instructions and never between a prefix
+and the instruction it modifies (I-51). Device objects must not hold file
+handles or closures; the research's prototype had to reopen images by path
+to make its snapshots load. A snapshot taken at a known boot point is how
+both the research and the tests got iteration time down (the 5364 `$IPL`
+spends 16.9 M of its first 17 M instructions clearing storage).
+
+**Verdict: generalise.** One versioned record with a CSP-kind tag: the shared
+part (definition, media, main storage, ATR file, MSP state, clock) is common;
+the As36 record and the hardware record are alternatives.
+
+## 11. Models
+
+The 5362 is the first target. Everything that differs below must come from a
+per-model table, not from `if (model == …)` in the core (spec 06 §3).
+
+| | 5360 pre-Stage 3 | 5360 Stage 3 | 5362 | 5363 | 5364 |
+|---|---|---|---|---|---|
+| CSP convention (M-02) | P3 | **S3** | P3 | P3 | P3 |
+| Identity (UDT) | 8E | 8C | 8F | 8B | 8D |
+| IPL ROS | none held | 8 KB at CS 0000-0FFF | 8 KB at CS 0000-0FFF | the CSP half of the panel ROM | 1400 words written to CS 0000 by the PC |
+| Service processor | panel | panel | panel | panel (same ROM) | the PC: panel functions stop the CSP and the PC emulates them (P-43) |
+| MSP card (SB0 reset) | 2B | 60, SB6 14 | 2B | 2B | 2B |
+| Disk | A0 DSA, 21ED | A0 | B0 DSA 1 (30 MB, IPL with option 0000) or A0 DSA 2 (60 MB+); 21ED | A0 or B0 by probe; Solar II | B0 BDDA; Solar II (ESDI) or WDXX |
+| Diskette | 51TD/72MD card | same | DLC 6, DSA device 6 | DLC 6 | DLC 6 on the BDDA |
+| Work stations | C0, 90 (R4+) | C0, 90 | C0, 90 (R4+); C0 must answer or `$IPL` halts | C0 | C0 (J7); console on the PC |
+| Comms, tape, printer | on the CSP (MLCA, 8809, 3262) | same | on the CSP (SLCA/SLCA2, 6157), printers twinax | IOP | PC |
+| Main storage (K) | 128-7168 | 128-7168 | 128-2048 | unknown | 256, 1024 |
+
+Family-dependent semantics, not encodings (spec 06 M-04 to M-10): MVR's R2 is
+absolute on P3 and level-relative on Stage 3; the machine-check level uses
+the main level's work registers on P3 and its own on Stage 3; Stage 3 mirrors
+its registers in CS FF00-FFDF; parity checks on a sense differ (5360 P3 PEB
+80, Stage 3 50, 536x none); an absent device's machine check sets PEB 02 on
+the 5360 and 00 on the 536x; the channel bus values at reset differ. Stage 3
+is the lowest priority and its register file rule is still a working rule
+(spec 02 §4).
+
+For the 5362 specifically, the boot needs: the 30 MB drive on B0 with
+IBM-shaped UDT records (SIM/36 #135 and #138 write them now) and the storage
+word 00 40; a C0 work station controller present (`$IPL` probes it and takes
+a processor-check halt if it is absent); the panel's IPL option (0000 needs
+B0). Do not overfit: nothing in the core may assume B0, the PC, or the 30 MB
+geometry.
+
+## 12. Proposed seams and names
+
+### 12.1 The seams
+
+| # | Seam | Today | Proposed | Serves |
+|---|---|---|---|---|
+| S1 | The machine's CSP | `Machine` owns `unique_ptr<As36ControlStorageProcessor>`; `nativeControlStorage()` everywhere (`Machine.h:54,111`) | `Machine` owns the CSP interface, built by `CspTypeTable` kind; the native accessor returns null on a microcode CSP and each caller says "not available" (PR #141 does this: `IControlProcessor::nativeModel()`) | §7.2 |
+| S2 | MSP events | four synchronous calls that return "serviced" (§5.1) | the MSP reports an event with its cause and stops; the CSP restarts it. As36 restarts it at once, so its behaviour is unchanged | W11, W12 |
+| S3 | MSP hardware mode | one processor behaviour | a mode switch: every non-architected op code (F4, FC and F5 included) is an invalid-instruction stop; soft stop and step honoured; privilege checks on PACT loads; task group from SB1 | §5.2-5.4 |
+| S4 | MSP status | none | SB0-SB8, CCR, ACR, BMR, stop latches, reset values per card generation, in `MachineState` | §4.4 |
+| S5 | MSP register space | none | a view of system addresses 000-1FF onto `MspRegisters`, the status bytes, the LSR copies and the ATR file, with the SB7 04 fold | §3.2, §4 |
+| S6 | ATR file and format | `atr[128]`, 13-bit frame, PACT separate | one file 80-17F with A0-A7 routed to the PACT bytes; an ATR format per family. (`AtrFile` is already As36's per-request-block image, so the shared one needs another name, e.g. `machine::AtrRegisters`) | §3.1, §3.2 |
+| S7 | Fast task save area | `RequestBlock` in As36's headers | the hardware part of the layout (to rb+27) in `Machine/`; As36 keeps the rest | §3.5 |
+| S8 | Machine clock and events | host-derived `GuestClock`; closure events; `cycles` unused | one clock in instruction units; events as data | §8 |
+| S9 | Checkpoint | As36-shaped record | shared part plus an As36 or a microcode CSP record | §10 |
+| S10 | Station model | `IWorkStationBackend` at the data stream level | a twinax display station that renders its buffer to the same backend | §9.4 |
+
+### 12.2 The planned names
+
+PR #141 (branch `refactor/control-processor-interface`) has made two of them
+real: `processors::IControlProcessor` (the machine's view: model name, kind,
+the owned MSP, stage A, stage B, terminate, `nativeModel()`) and
+`processors::MspServiceHost` (exactly what the MSP calls from `step()`:
+`classify`, `svc`, `lastRefusal`, `recordsSourceMember`,
+`raiseStorageProtection`, `consumeInvalidOpcodeCheck`,
+`extendedControlStore`). `IControlStorageProcessor` keeps the SVC table and
+the transient area.
+
+**`IControlProcessor`.** The split is right. The name drops "storage" from
+IBM's term, which every manual and SRC book uses and which `CspKind`,
+`CspTypeTable` and `csp_type` keep; that is a small cost, and the name
+reads well beside `IControlStorageProcessor` for the virtual-only part.
+Keep it. Its stage A and stage B comments are copied from the old header and
+carry the hardware errors of §6.1; fix them there.
+
+**`MspServiceHost`.** The name and the contract both describe As36: a
+hardware CSP does not service anything inside the call, it receives a stop
+with a cause. `classify` and `consumeInvalidOpcodeCheck` are As36-only and
+do not belong in what the MSP needs. Proposed: `processors::MspEventSink`,
+one method per event (supervisor call, storage exception, invalid
+instruction, address compare, soft stop, step stop), each returning one of
+**resume**, **stopped: the CSP owns the MSP now** (level 5 pending), or
+**machine stop with a reason**. As36 returns resume or machine stop as
+today; the microcode CSP returns "stopped". `classify` and the invalid-op
+burst exit move behind As36's own implementation.
+
+**`src/Processors/Microcode/`.**
+
+| Planned | Comment | Proposed |
+|---|---|---|
+| `MicrocodeControlProcessor` | consistent with `IControlProcessor` | keep (or `MicrocodeControlStorageProcessor`, to pair with `As36ControlStorageProcessor`) |
+| `CspCore` | fetch, decode, execute, levels, interrupt sampling | keep |
+| `CspInstructionSet` | decoder and disassembler; the unit the instruction vectors test; mirrors `processors::InstructionSet` | keep |
+| `ControlStore` | keep, but it must own the installed size, bad-parity marks, and the Stage 3 window FF00-FFEF that routes to the register file | keep |
+| — | the LSRs: 64 flat on P3, level blocks mirrored in CS on Stage 3 | add `CspRegisterFile` |
+| — | processor load and sense, run control, PEB/CEB, BAR, machine checks, the 8-ms timer and I/O clocks | add `CspProcessorControl` |
+| — | the family switch of research spec 06 §3 (convention, ROS, service processor, parity check, absent-device PEB, channel bus values, installed CS) | add `CspFamily` |
+| `MspLink` | "link" already means comms links in SIM/36 (`SnusnuLink`, `CommLinkBackend`) and link tables in the microcode linker; the research calls it the MSP bridge | `MspBridge` |
+| `IoBus` | IBM calls it the **channel** (channel register, channel error byte, WR0 00 "the channel itself"); "system bus" is the MSP card's storage bus | `Channel` (select-byte dispatch, absent-device check, SILSB, JIO, cycle steal) |
+| — | power-on: ROS image load, the mailbox presets, the labelled stand-in at 1F00 | add `Bootstrap` |
+| — | the panel or the 5364 PC | add `ServiceProcessor` (see below) |
+
+**`Adapters/`.** The planned list is one class per peripheral. The hardware
+is one card per attachment with devices behind it, and the research's models
+only worked once they were split that way (§9.3). Call the folder
+`Attachments/`, IBM's word, so it is not confused with SIM/36's SVC-level
+`Devices/`.
+
+| Planned | Comment | Proposed |
+|---|---|---|
+| `FixedDiskAdapter`, `DisketteAdapter`, `TapeAdapter` | the DSA/BDDA (A0, B0) serves disk, diskette and tape by device number; the drives differ | `DataStorageAttachment`; drives `Disk21ED`, `DiskWdxx`, `DiskSolar`; diskette `Dlc6` card with a `FloppyController` chip (and the 5360's own diskette card later); tape `Tape6157` with a QIC-02 chip, `Tape8809` later |
+| `WorkStationAdapter` | four things on the hardware: the bus coupler, the controller processor, the twinax adapter, the stations | `BusCoupler` (a router: DB1 → endpoint), `ControllerProcessor` (a second `CspCore` with its own `ControlStore`), `TwinaxAdapter`, `TwinaxDisplayStation` |
+| `OperatorPanel` | it is not on the channel, and on the 5364 it is the PC; the CSP stops and something answers | interface `ServiceProcessor` with `PanelServiceProcessor` (5360, 5362, 5363) and `PcServiceProcessor` (5364 stand-in; later a bridge to a PC emulator); the 5364's channel device 20 is a separate `PcInterface` attachment |
+| `IntervalTimer` | the 8-ms timer and I/O clocks are channel commands on P3 and processor operations on Stage 3, not an attachment | part of `CspProcessorControl` |
+| — | later: comms line cards for the 5360/5362, the 5360's 3262 printer attachment | `LineAttachment`, `Printer3262Attachment` |
+
+**`src/Firmware/`: `FirmwareTable`, `FirmwareLocator`, `FirmwareExtract`.** The
+names fit. What they hold is the per-family IPL ROS (and, optionally, the
+5364 PC's service files); the CSP microcode proper comes from the disk, which
+SIM/36 already writes. `FirmwareTable` should list images by part number,
+family, load address, size and hash, with no bytes; `FirmwareLocator` finds
+the user's copy from configuration or the environment, as the microcode gate
+does with `SIM36_RELEASE_MEDIA`; `FirmwareExtract` takes the image out of
+what the user has (a PC CODE diskette file, the CSP half of a ROM dump). The
+stand-in bootstrap is emulator code, not firmware, and belongs in
+`Microcode/Bootstrap`.
+
+### 12.3 What still assumes As36 after the split
+
+Checked on `feature/hardware-csp` at `5b602ce` (the split in PR #141 moves
+some of these lines, not their behaviour).
+
+| # | Assumption | Where | Why a hardware CSP breaks it | Verdict |
+|---|---|---|---|---|
+| A1 | An SVC completes inside the call: `executeSvc` calls `svc()` and decides refused or faulted at once. `classify()`'s dispatch class is computed and never acted on: overlapped and delayed calls are served inline too; the field is only printed (`MachineCommands.cpp:114`) | `MainStorageProcessor.cpp:486-521`; `As36Dispatch.cpp:391` | a third outcome is needed: "deferred: the MSP is stopped and level 5 is pending" | generalise (S2) |
+| A2 | XFER/F5 completes inside the call (`extendedControlStore` returns bool) | `MainStorageProcessor.cpp:874-893` | same | generalise (S2) |
+| A3 | `recoverProtection` expects `raiseStorageProtection` to have dispatched a survivor before it returns; `consumeInvalidOpcodeCheck` is the A/36 burst exit | `MainStorageProcessor.cpp:225-232,349-375` | the hardware returns with the MSP stopped and nothing dispatched yet | generalise / As36-only |
+| A4 | `stopOnServiceFault` reads `m_.faulted()` right after the call: same thread, same step | `MainStorageProcessor.cpp:193-210` | a microcode CSP's main storage accesses happen later, on its own instructions; a CSP access fault is a CSP machine check (§3.3), not an MSP stop | generalise |
+| A5 | Monitor commands issue SVCs directly | `WorkStationCommands.cpp:1359-1363`, `CspCommands.cpp:780-785`, `MachineCommands.cpp:109-112` | there is no "call an SVC" on the hardware; refuse them by kind | As36-only |
+| A6 | The 16 MB backing store applies only to the virtual kind; the SRC state describers and the MSP member resolvers are wired to As36 | `Machine.cpp:58-61,102-112` | the microcode CSP gets installed storage only (right); it needs its own describers (CSP level, LSR 0B history) and member resolution from SSP's control blocks, or none | generalise |
+| A7 | `Machine::reset()` resets the MSP and clears the scheduler before stage A | `Machine.cpp:339-347` | on the hardware the CSP's microcode resets the MSP (`MPLF E,8`); power-on is a system reset of both, then stage A. Clearing the scheduler is right; the MSP reset should be the CSP's, or a system reset that sets the reset values of §4.4 | generalise |
+| A8 | Start and IPL use As36-only `systemPowerOffRequested()` and `idleEventWait()` | `MonitorCli.cpp:471`; `MonitorCliLive.cpp:108,117,169,342,431-432,596,843` | the hardware has a power-off request (`MPLF F,F`) and a CSP wait (`F,E`) instead; the run loop needs those as kind-neutral queries | generalise |
+| A9 | The panic dump and its runtime record need the native model | `PanicDump.cpp:245,257,293,538`; `MachineSnapshot.cpp:512` | §10 | generalise |
+| A10 | A function-local static `lastNegotiationYield` in the run loop is shared by every machine in the process | `MonitorCliLive.cpp:418-422` | two machines (an As36 and a microcode CSP side by side, as the differential tests want) would share one yield timer | **bug** (latent, test-visible) |
+
+## 13. Probable bugs in today's As36 path
+
+These affect, or could affect, what As36 does now. Each goes to `main` on its
+own.
+
+| # | Bug | Where | Evidence | Fix | Impact |
+|---|---|---|---|---|---|
+| B1 | PMR bit 0 polarity inverted: SIM/36 takes 80 = dispatching enabled | `MspRegisters.h:55,69`; `As36Dispatch.cpp:170-188,625-629,649-651` | SA21-9436-5 1-29 PMR table and SY31-9035 10-568: bit 0 on = dispatching disabled (VERIFIED). SSP's own LPMR 80 / LPMR 00 bracket around a time-of-day call reads as disable/enable only under the manual's polarity | `dispatchingDisabled()` = bit on; SVC 1E and the others clear it; run the volume gates | After such a bracket As36 believes dispatching is off and runs only the queue-header-37 task; while SSP has it off, As36 switches |
+| B2 | Preemption points too wide: untaken BC/JC, TBN, TBF and non-IAR LA count | `MainStorageProcessor.cpp:423-424,449,1072,1087`; used at `As36LiveOwner.cpp:229` | soft stop only after an instruction that wrote the IAR and not before an SVC (C-06; IBM's soft-stop test expects exactly that count; INFERRED) | a separate "soft stop allowed" flag for host-work switching | a host-posted task switch can fall between a flag test and the store after it |
+| B3 | L and LA with Q A0-A3 load PACT without a privilege check | `MainStorageProcessor.cpp:923-926,979-983` | SB5 01 includes "PACT load when not privileged" (SY31-9035 10-560, VERIFIED); L6 | raise the storage exception as for a protected page | an unprivileged program can switch its own addressing to real |
+| B4 | An unprivileged LPMR, or LPMR with Q not 00/80, stops the whole machine | `MainStorageProcessor.cpp:1041-1057` | storage exception / invalid instruction, a level-5 event the nucleus turns into a task error (I-01, I-03) | route both through the protection/invalid-op path so As36 ends the task | one bad program halts SIM/36 |
+| B5 | `loadPsrFromWmpr` keeps 20/10/08 and keys on 04 instead of 02 | `MspRegisters.cpp:27-34` | R-09 (SY31-9035 10-650, VERIFIED) | remove it and its test | latent: no caller |
+| B6 | Reset sets the PSR to 00 | `MspRegisters.cpp:64` | R-09a: 01 (VERIFIED) | reset to 01 | latent: the IPL request block loads 01 |
+| B7 | `lastNegotiationYield` is a function-local static shared across machines | `MonitorCliLive.cpp:418-422` | A10 | make it a member of the run loop's owner | latent; shows when two machines run in one process |
+
+Comments that state wrong hardware facts (no behaviour change):
+
+- `MachineState.h:44-45`: "Each holds 9 bits; 0x1FF marks the page
+  protected", while the code uses a 13-bit frame and the E000 bits (§3.1).
+- `IControlStorageProcessor.h:108-111` (and `MspServiceHost` in PR #141): F5
+  is not A/36-only (§5.4).
+- `IControlStorageProcessor.h:70-72` (and `IControlProcessor` in PR #141):
+  stage A is not the microcode load on the hardware (§6.1).
+- `As36Dispatch.cpp:172-176`: the polarity note (B1).
+
+## 14. Open questions
+
+| Question | What would settle it | § |
+|---|---|---|
+| ATR width per family (9 bits or 13), and how a 2048K 5362 reaches storage above 1 MB | a 536x maintenance page, or a 5362 trace with more than 1 MB | 3.1 |
+| CMR group codes 2 and 3 (ASSUMED A0 and 80) | a page with the CMR bits 5-6 table, or a trace of a CMR 03 CSP access to task ATRs | 3.3 |
+| Prefixed main-storage halfword: EA−1/EA (nucleus) or EA/EA+1 (MSP test drivers); per op or per byte/word form | an IBM test with a main-storage prefix and a halfword | 5.5 |
+| Whether A and S with A0-A3 are privileged; where the IAR stands after a storage exception | an MSP diagnostic that tests it | 5.3 |
+| Soft-stop and temporary-stop latency; the level-5 delay (ASSUMED) | timing charts | 4.4, 8 |
+| SB6 bits 04-01; registers 35-37 and 7F:7E; SB0 after an SVC stop with fast save on the P3 card (3E is INFERRED) | SY31-9035 page images; an MSP diagnostic | 4.4 |
+| Whether the fast save stores ATRs | SY31-9035 10-865 detail, or an IBM program that reads them back | 3.5 |
+| On the hardware, how a panel diskette or tape IPL reaches SSP phase 1's reload dispatch (08B2, 08A9) | a trace of a diskette IPL through the microcode | 7.3 |
+| The attachment map the microcode builds against As36's (rung R6; finding SF4) | running `$IPL` on the hardware CSP | 7.1 |
+| The work station control field layout; the twinax station's command set | SA21-9436's work station controller chapter; the controller TUs | 9.4 |
+| Factory disk sectors 0-31 and the code at 1F00 (a SIM/36 disk needs the labelled stand-in to IPL through the ROS) | a real disk's first sectors | 6.1 |
+| The 5360 pre-Stage 3 ROS; the 5363's storage sizes | a panel ROS dump; 5363 manuals | 11 |
+| B1 and B2: how often SSP depends on them on As36 | a volume gate run with each fixed, and a trace of host-posted switches | 13 |

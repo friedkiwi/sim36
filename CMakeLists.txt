@@ -135,6 +135,9 @@ add_library(sim36core STATIC
     src/Devices/WorkStationIob.cpp
     src/Devices/UnitBlock.cpp
     src/Devices/VirtualFixedDisk.cpp
+    src/Firmware/FirmwareExtract.cpp
+    src/Firmware/FirmwareLocator.cpp
+    src/Firmware/FirmwareTable.cpp
     src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
     src/Host/CurlWebSocket.cpp
@@ -156,6 +159,7 @@ add_library(sim36core STATIC
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
     src/Monitor/AutoInstallCommand.cpp
+    src/Monitor/FirmwareCommand.cpp
     src/Monitor/CommandLine.cpp
     src/Monitor/CommandRegistry.cpp
     src/Monitor/CspCommands.cpp
@@ -293,6 +297,7 @@ add_executable(sim36_tests
     tests/BlankMediaTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
+    tests/FirmwareTests.cpp
     tests/HostEventOrderTests.cpp
     tests/MachineStateTests.cpp
     tests/MicrocodeTests.cpp
@@ -412,6 +417,11 @@ if(Python3_Interpreter_FOUND)
     sim36_add_test(NAME autoinstall_offline BINDS_PORTS
                    COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-offline.sh)
     set_tests_properties(autoinstall_offline PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600 LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The IPL ROS files extracted from a local copy of the bitsavers files;
+    # skipped without SIM36_FIRMWARE_MEDIA.
+    add_test(NAME firmware_local COMMAND sh ${CMAKE_SOURCE_DIR}/test/firmware-local.sh)
+    set_tests_properties(firmware_local PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media

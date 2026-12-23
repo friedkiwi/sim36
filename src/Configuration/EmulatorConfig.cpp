@@ -13,6 +13,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
 #include "Devices/DeviceCodes.h"
+#include "Firmware/FirmwareTable.h"
 #include "Host/PrinterPdf.h"
 #include "Storage/FileNotFoundError.h"
 #include "Monitor/CommandRegistry.h"
@@ -138,6 +139,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     diskettePath = other.diskettePath;
     disketteReadOnly = other.disketteReadOnly;
     autoinstallCache = other.autoinstallCache;
+    firmwarePaths = other.firmwarePaths;
     taskWorkAreaSectors = other.taskWorkAreaSectors;
     hostModel = other.hostModel;
     hostProcessorFeature = other.hostProcessorFeature;
@@ -469,6 +471,16 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                         "unknown CSP type '{}'; known types are {}", v, names));
                 }
                 c.cspType = v;
+            } else if (k.rfind("csp_ros_", 0) == 0) {
+                const firmware::RosImage* ros = firmware::findRosImage(k.substr(8));
+                if (ros == nullptr) {
+                    std::string names;
+                    for (const firmware::RosImage& r : firmware::rosImages()) names += " csp_ros_" + r.model;
+                    throw ConfigError(path, lineNo, fmt::format(
+                        "unknown key '{}'; the models with an IPL ROS file are:{}", k, names));
+                }
+                if (v.empty()) c.firmwarePaths.erase(ros->model);
+                else c.firmwarePaths[ros->model] = v;
             } else if (k == "csp_model")
                 throw ConfigError(path, lineNo,
                     "'csp_model' is obsolete: it conflated the machine model, the CSP "

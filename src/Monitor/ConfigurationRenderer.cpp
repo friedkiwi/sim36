@@ -377,6 +377,8 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
 
     if (!c.autoinstallCache.empty())
         line(fmt::format("set autoinstall cache {}", quoteArgument(absolutePath(c.autoinstallCache))));
+    for (const auto& [model, path] : c.firmwarePaths)
+        line(fmt::format("set firmware {} {}", model, quoteArgument(absolutePath(path))));
 
     for (const std::string& s : renderStations(c)) line(s);
 
