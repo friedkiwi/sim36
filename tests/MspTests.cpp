@@ -355,7 +355,7 @@ TEST_CASE("msp: a protected page is a level 5 interrupt, and an unmapped survivo
 
 TEST_CASE("msp: a privileged operation in an unprivileged program is suppressed and raises a storage exception")
 {
-    struct Row { const char* name; uint8_t bytes[4]; std::size_t length; };
+    struct Row { const char* name; uint8_t bytes[4]; int length; };
     // L, ST, A and S address 0801 on a protected page: the refusal must come
     // before the operand is touched.
     const Row refused[] = {
