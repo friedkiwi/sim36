@@ -388,7 +388,11 @@ These gates have the label `volume` but not `autoinstall`
   them. POP lists, browses and edits the library. BASIC runs, SAVEs and
   LOADs a program. Query/36, IDDU, SDA, DFU and WSU start. On the console,
   DisplayWrite/36 creates, saves and revises a document, and the gate then
-  prints it to the system printer W2. It takes about two minutes:
+  prints it to the system printer W2. A second print, taken with option 6
+  inside Work with documents, checks folder sharing: the print job opens
+  the folder the DW/36 session still has open and stops at TXT-0802
+  (printer P1 not supported), never at TXT-0019 (folder in use); the gate
+  then cancels it. It takes about two minutes:
 
   ```sh
   SIM36_VOLUME=/path/to/ssp75.img ctest --test-dir build/linux -L lpp75 --output-on-failure

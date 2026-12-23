@@ -1,0 +1,91 @@
+name: macos
+
+# The macOS build and tests.  GitHub often has no macOS machine free, gives up
+# on the job after 15 minutes and fails the whole run it belongs to, whatever
+# continue-on-error says.  So this is a run of its own: ci.yml's
+# macos-result job starts it, and cancels it when no machine takes it.  A
+# release tag calls it directly instead and needs it to pass.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit to build (empty for the branch's latest)
+        default: ''
+      caller:
+        description: The CI run that started this one
+        default: started by hand
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        default: ''
+
+run-name: macOS (${{ inputs.caller }})
+
+permissions:
+  contents: read
+
+# A newer push to a branch replaces its older run; main's always finish.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
+
+jobs:
+  macos:
+    # Unit tests and self-contained gates: the private AS/36 media is not
+    # checked out here, so the volume gates skip (exit 77).  The preset leaves
+    # VCPKG_TARGET_TRIPLET unset; vcpkg picks arm64-osx on this arm64 image.
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.commit }}
+      - name: Install ninja
+        run: command -v ninja >/dev/null || brew install ninja
+      - name: Show toolchain
+        run: |
+          sw_vers
+          uname -m
+          c++ --version
+          cmake --version
+          ninja --version
+      - name: Restore the vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: vcpkg-macos-15-arm64-osx-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-macos-15-arm64-osx-
+      - name: Bootstrap vcpkg at the manifest baseline
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
+          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake --preset macos
+      - name: Save the vcpkg binary cache
+        if: github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build
+        run: cmake --build --preset macos
+      - name: Test
+        run: ctest --preset macos --timeout 120
+      - name: Empty command file exits 0
+        run: ./build/macos/sim36 -s test/empty.sim
+      - name: Package
+        run: |
+          cmake --install build/macos --prefix "$RUNNER_TEMP/sim36-macos-arm64"
+          tar -C "$RUNNER_TEMP" -czf sim36-macos-arm64.tar.gz sim36-macos-arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: sim36-macos-arm64
+          path: sim36-macos-arm64.tar.gz

@@ -365,90 +365,64 @@ jobs:
           path: sim36-windows-x64.zip
 
   macos:
-    # Unit tests and self-contained gates: the private AS/36 media is not
-    # checked out here, so the volume gates skip (exit 77).  The preset leaves
-    # VCPKG_TARGET_TRIPLET unset; vcpkg picks arm64-osx on this arm64 image.
-    #
-    # GitHub often has no macOS machine free and gives up on the job after 15
-    # minutes, which must not fail the run: macos-result below decides that.
-    # A tag's run stays strict, since the release needs this job's package.
-    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Install ninja
-        run: command -v ninja >/dev/null || brew install ninja
-      - name: Show toolchain
-        run: |
-          sw_vers
-          uname -m
-          c++ --version
-          cmake --version
-          ninja --version
-      - name: Restore the vcpkg binary cache
-        id: vcpkg-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        with:
-          path: ${{ github.workspace }}/.vcpkg-bincache
-          key: vcpkg-macos-15-arm64-osx-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-macos-15-arm64-osx-
-      - name: Bootstrap vcpkg at the manifest baseline
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-bincache"
-          git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
-          git -C "$RUNNER_TEMP/vcpkg" checkout "$(python3 -c 'import json;print(json.load(open("vcpkg.json"))["builtin-baseline"])')"
-          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
-      - name: Configure
-        run: cmake --preset macos
-      - name: Save the vcpkg binary cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        with:
-          path: ${{ github.workspace }}/.vcpkg-bincache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-      - name: Build
-        run: cmake --build --preset macos
-      - name: Test
-        run: ctest --preset macos --timeout 120
-      - name: Empty command file exits 0
-        run: ./build/macos/sim36 -s test/empty.sim
-      - name: Package
-        run: |
-          cmake --install build/macos --prefix "$RUNNER_TEMP/sim36-macos-arm64"
-          tar -C "$RUNNER_TEMP" -czf sim36-macos-arm64.tar.gz sim36-macos-arm64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        with:
-          name: sim36-macos-arm64
-          path: sim36-macos-arm64.tar.gz
+    # A release needs the macOS package, so a tag's run is strict.  Everything
+    # else goes through macos-result.
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/macos.yml
 
   macos-result:
-    # Fails the run when the macOS build or tests failed, and only warns when
-    # no machine ever took the job: such a job has no runner and no steps.
-    needs: macos
-    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}
+    # Starts macos.yml as a run of its own and reports how it ended: fails
+    # when the macOS build or tests failed, and only warns when GitHub had no
+    # machine for it.  That run is cancelled after 10 minutes without a
+    # machine, before GitHub gives up on it (15) and marks it failed.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 65
     permissions:
-      actions: read
+      actions: write
     steps:
-      - name: Check the macOS job
+      - name: Run the macOS build and tests
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
-          job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
-            --jq '.jobs[] | select(.name == "macos") | "\(.conclusion) \(.steps | length) \(.runner_name // "")"')
-          read -r conclusion steps runner <<< "$job"
-          echo "macos: conclusion=$conclusion steps=$steps runner=$runner"
-          if [ "$conclusion" = success ]; then
-            exit 0
-          elif [ "$steps" = 0 ] && [ -z "$runner" ]; then
-            echo "::warning title=macOS not tested::GitHub had no macOS machine for this run, so nothing was built or tested on macOS."
-          else
-            echo "::error title=macOS failed::The macOS job ended with '$conclusion'; see its log."
+          not_tested() { echo "::warning title=macOS not tested::$1"; exit 0; }
+          caller="ci $GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          if ! gh workflow run macos.yml --ref "$BRANCH" -f commit="$GITHUB_SHA" -f caller="$caller"; then
+            # A pull request from a fork may not start runs.
+            [ "$GITHUB_EVENT_NAME" = pull_request ] && not_tested "The macOS run could not be started from this pull request."
             exit 1
           fi
+          run=
+          for _ in $(seq 1 24); do
+            sleep 5
+            run=$(gh api "repos/$GH_REPO/actions/workflows/macos.yml/runs?event=workflow_dispatch&per_page=50" \
+              --jq ".workflow_runs[] | select(.display_title == \"macOS ($caller)\") | .id" | head -1) || run=
+            [ -n "$run" ] && break
+          done
+          if [ -z "$run" ]; then echo "::error::The macOS run was started but never appeared."; exit 1; fi
+          echo "macOS run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run"
+          deadline=$((SECONDS + 600))
+          while :; do
+            # status, conclusion, then whether a machine ever took the job
+            state=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '"\(.status) \(.conclusion)"') || { sleep 20; continue; }
+            machine=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '[.jobs[] | select((.runner_name // "") != "")] | length') || { sleep 20; continue; }
+            case $state in
+              "completed success") echo "macOS passed"; exit 0 ;;
+              completed*)
+                [ "$machine" = 0 ] && not_tested "GitHub had no macOS machine for this run, so nothing was built or tested on macOS."
+                [ "$state" = "completed cancelled" ] && not_tested "The macOS run was cancelled before it finished."
+                echo "::error title=macOS failed::The macOS run ended with '${state#completed }'; see $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run"
+                exit 1 ;;
+            esac
+            if [ "$machine" = 0 ] && [ $SECONDS -ge $deadline ]; then
+              echo "No macOS machine after 10 minutes; cancelling the macOS run"
+              gh run cancel "$run" || true
+              deadline=$((SECONDS + 60))
+            fi
+            sleep 20
+          done
 
   release:
     # A v* tag publishes the three packaged builds as a GitHub release, with
