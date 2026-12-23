@@ -253,8 +253,8 @@ GuestLowStorage::DiskRecords As36ControlStorageProcessor::unitDefinitionDiskReco
     }
     const char* r2to4 = "R2-R4";
     const char* r5 = "R5/5.1";
-    if (cfg_.loadsFromDiskette() && devices_.diskette.hasMedium()) {
-        const std::string& owner = devices_.diskette.medium()->geometry().ownerId();
+    if (cfg_.loadsFromDiskette() && devices_.media().diskette.hasMedium()) {
+        const std::string& owner = devices_.media().diskette.medium()->geometry().ownerId();
         if (const auto family = GuestLowStorage::releaseFamilyForIplDisketteOwner(owner)) {
             const bool isR5 = *family == GuestLowStorage::ReleaseFamily::R5;
             trace_.csp("UDT: 60 MB 5362, IPL diskette owner {} -> the {} disk records", owner, isR5 ? r5 : r2to4);
@@ -611,7 +611,7 @@ void As36ControlStorageProcessor::loadPhase1()
 // the way a bad `volume =` does: a host-layer error the monitor reports.
 void As36ControlStorageProcessor::loadPhase1FromDiskette(uint8_t* buf, int bytes)
 {
-    auto& drive = devices_.diskette;
+    auto& drive = devices_.media().diskette;
     if (!drive.hasMedium())
         throw std::runtime_error("ipl_source = diskette, but the diskette drive is empty: the control processor has "
                                  "nowhere to read phase 1 from. Insert a volume carrying " +
@@ -660,7 +660,7 @@ void As36ControlStorageProcessor::loadPhase1FromDiskette(uint8_t* buf, int bytes
 // leaves the cartridge at load point for the program it starts.
 void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
 {
-    storage::ITapeBackend* tape = devices_.tape.medium();
+    storage::ITapeBackend* tape = devices_.media().tape.medium();
     if (tape == nullptr || !tape->loaded())
         throw std::runtime_error("ipl_source = tape, but the tape drive is empty or unloaded: the control processor "
                                  "has nowhere to read phase 1 from. Mount a volume carrying " +
@@ -1711,6 +1711,24 @@ std::string As36ControlStorageProcessor::describeActiveMember(int taskBlock, int
     int off;
     if (!tryActiveMember(taskBlock, iar, m, off)) return std::string();
     return fmt::format("{}+{:04X} (extent {}, pb {:04X})", m.name, off, m.extentSector, activeProgramBlock(taskBlock));
+}
+
+// The task description and the member at the MSP's IAR, for the machine's
+// traces and dumps and for module-filtered breakpoints (`break member
+// <name>`, `breakm`).  The member is resolved for the current task, so the
+// hooks survive the load-0x1000 aliasing.
+IControlProcessor::DiagnosticDescribers As36ControlStorageProcessor::diagnosticDescribers()
+{
+    DiagnosticDescribers d;
+    d.srcState = [this] { return describeSrcState(); };
+    d.checkState = [this] { return describeCheckState(); };
+    d.activeMember = [this] { return describeActiveMember(currentTaskBlock(), m_.msp.iar); };
+    d.activeMemberName = [this] {
+        LoadedMember member;
+        int offset;
+        return tryActiveMember(currentTaskBlock(), m_.msp.iar, member, offset) ? member.name : std::string();
+    };
+    return d;
 }
 
 // The physical machine removes power after #CCPW has completed shutdown and

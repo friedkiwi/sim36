@@ -206,3 +206,53 @@ TEST_CASE("media set: station host backends are found by station address")
     CHECK(p->display == nullptr);
     CHECK(media.findStation(0, 2) == nullptr);
 }
+
+TEST_CASE("media set: an owned volume is the one the set's disk names")
+{
+    EmptyVolume volume;
+    auto owned = std::make_unique<storage::DiskBackend>(volume.path.string(), storage::VolumeMode::ReadOnly);
+    storage::DiskBackend* raw = owned.get();
+    devices::MediaSet media(std::move(owned));
+    CHECK(&media.disk() == raw);
+    CHECK(media.disk().sectorCount() == 32);
+}
+
+TEST_CASE("media set: releasing the station backends leaves no attachment behind")
+{
+    EmptyVolume volume;
+    storage::DiskBackend disk(volume.path.string(), storage::VolumeMode::ReadOnly);
+    devices::MediaSet media(disk);
+    monitor::Tracer trace;
+
+    // One borrowed backend and two owned ones.
+    host::WorkstationBackend borrowed("127.0.0.1", 0, "borrowed station", &trace, [] {});
+    configuration::StationConfig borrowedConfig;
+    borrowedConfig.address = 1;
+    configuration::StationConfig displayConfig;
+    displayConfig.address = 2;
+    configuration::StationConfig printerConfig;
+    printerConfig.port = 1;
+    printerConfig.address = 3;
+    media.attachDisplay(borrowedConfig, borrowed);
+    auto display = std::make_unique<host::WorkstationBackend>("127.0.0.1", 0, "owned station", &trace, [] {});
+    host::WorkstationBackend* displayRaw = display.get();
+    media.attachDisplay(displayConfig, std::move(display));
+    media.attachPrinter(printerConfig,
+                        std::make_unique<host::PrinterBackend>("127.0.0.1", 0, "owned printer", &trace, [] {}));
+
+    REQUIRE(media.stations().size() == 3);
+    const auto* d = media.findStation(0, 2);
+    REQUIRE(d != nullptr);
+    CHECK(d->display == displayRaw);
+    REQUIRE(media.findStation(1, 3) != nullptr);
+    CHECK(media.findStation(1, 3)->printer != nullptr);
+
+    media.releaseStationBackends();
+    CHECK(media.stations().empty());
+    CHECK(media.findStation(0, 1) == nullptr);
+    CHECK(media.findStation(0, 2) == nullptr);
+    // The borrowed backend is untouched.
+    CHECK(borrowed.port() == 0);
+    // A second release is harmless, as the destructor's is.
+    media.releaseStationBackends();
+}

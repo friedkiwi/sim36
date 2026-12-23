@@ -16,15 +16,6 @@ VirtualPrinter::VirtualPrinter(const configuration::StationConfig& cfg, host::Pr
     backend_->objectName = fmt::format("PRT{}{}", cfg.port, cfg.address);
 }
 
-// The parameter keeps the backend until the delegated constructor has
-// finished, so a throw there frees it.
-VirtualPrinter::VirtualPrinter(const configuration::StationConfig& cfg, std::unique_ptr<host::PrinterBackend> backend,
-                               monitor::Tracer& trace)
-    : VirtualPrinter(cfg, *backend, trace)
-{
-    ownedBackend_ = std::move(backend);
-}
-
 VirtualPrinter::~VirtualPrinter() = default;
 
 bool VirtualPrinter::attached() const { return backend_->attached(); }

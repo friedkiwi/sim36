@@ -222,7 +222,7 @@ struct PrinterAtFour {
         c.deviceCode = "PB";
         return c;
     }();
-    devices::VirtualPrinter printer{config, std::move(owned), trace};
+    devices::VirtualPrinter printer{config, *owned, trace};
 
     PrinterAtFour() { devices.addPrinter(printer); }
 };
@@ -301,7 +301,7 @@ TEST_CASE("printer: a directory output prints with no client attached")
     config.address = 4;
     config.role = "printer";
     config.deviceCode = "PB";
-    devices::VirtualPrinter printer(config, std::move(owned), trace);
+    devices::VirtualPrinter printer(config, *owned, trace);
     devices.addPrinter(printer);
 
     constexpr int iob = 0x3000;

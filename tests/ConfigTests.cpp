@@ -811,3 +811,13 @@ TEST_CASE("ordinary trace toggles are host controls but guest-owned trace forms 
     CHECK_FALSE(CommandRegistry::isHostControl({"trace", "member", "MSPID"}));
     CHECK_FALSE(CommandRegistry::isHostControl({"trace", "workstation", "W1", "lifecycle", "on"}));
 }
+
+TEST_CASE("csp kind: the backing behind main storage is the kind's to say")
+{
+    // The virtual CSP backs 16 MB whatever is installed: the host's CSP
+    // address space and translated-page store sit above main storage.
+    CHECK(backingStorageBytes(CspKind::Virtual, 8 * 1024 * 1024) == 16 * 1024 * 1024);
+    CHECK(backingStorageBytes(CspKind::Virtual, 256 * 1024) == 16 * 1024 * 1024);
+    // A microcode CSP backs main storage exactly as installed.
+    CHECK(backingStorageBytes(CspKind::Microcode, 256 * 1024) == 256 * 1024);
+}

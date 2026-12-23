@@ -105,7 +105,8 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
         fmt::print("execution: already running\n");
         return;
     }
-    if (m_.nativeControlStorage().systemPowerOffRequested()) {
+    processors::IControlProcessor& csp = m_.controlProcessor();
+    if (csp.powerOffRequested()) {
         fmt::print("execution: system is powered off; use 'ipl' to power it on again\n");
         return;
     }
@@ -113,13 +114,12 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
     // checkpoint taken there) the MSP holds no runnable registers: the
     // driver re-enters the idle park and resumes only when host work
     // dispatches a task, exactly as if it had never been stopped.
-    As36ControlStorageProcessor& csp = m_.nativeControlStorage();
-    if (!(m_.msp().stopped() && csp.idleEventWait())) m_.msp().start();
+    if (!(m_.msp().stopped() && csp.parkedIdle())) m_.msp().start();
     startExecution(&csp, "started");
 }
 
 // Start the guest execution thread.  Used by `ipl` and `start`.
-void MonitorCli::startExecution(As36ControlStorageProcessor* csp, const std::string& what)
+void MonitorCli::startExecution(processors::IControlProcessor* csp, const std::string& what)
 {
     if (liveRunning_.load()) {
         fmt::print("execution: already running; 'stop' to pause it\n");
@@ -139,7 +139,7 @@ void MonitorCli::startExecution(As36ControlStorageProcessor* csp, const std::str
     fmt::print("execution: {}\n", what);
 }
 
-void MonitorCli::liveBody(As36ControlStorageProcessor* csp)
+void MonitorCli::liveBody(processors::IControlProcessor* csp)
 {
     try {
         liveInstructions_ = driveMachine(std::numeric_limits<long long>::max(), -1);
@@ -166,7 +166,7 @@ void MonitorCli::liveBody(As36ControlStorageProcessor* csp)
         runLiveItem(*item);
     }
     liveIdle_.store(false);
-    if (csp != nullptr && csp->systemPowerOffRequested())
+    if (csp != nullptr && csp->powerOffRequested())
         fmt::print("execution: system powered off by SSP after {} instruction(s)\n",
                    m_.msp().instructionsExecuted());
 }
@@ -316,6 +316,19 @@ bool MonitorCli::refuseWhileRunning(const char* verb)
     return true;
 }
 
+// The monitor commands that build a request and issue an SVC themselves call
+// straight into the native model's supervisor call path; a control processor
+// that runs CSP microcode has no such entry.
+bool MonitorCli::refuseWithoutNativeSvc(const char* verb)
+{
+    processors::IControlProcessor& csp = m_.controlProcessor();
+    if (csp.nativeModel() != nullptr) return false;
+    fmt::print("'{}' issues a supervisor call directly, which only the native control storage model serves; the {} "
+               "control storage processor ({}) does not\n",
+               verb, csp.modelName(), configuration::cspKindName(csp.kind()));
+    return true;
+}
+
 // ---- the driver loop ----------------------------------------------------
 
 long long MonitorCli::driveMachine(long long cap) { return driveMachine(cap, 0); }
@@ -441,10 +454,9 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 // the session drops such a client after its negotiation
                 // timeout anyway).
                 static constexpr auto kNegotiationYieldInterval = std::chrono::milliseconds(5);
-                static std::chrono::steady_clock::time_point lastNegotiationYield{};
                 const auto now = std::chrono::steady_clock::now();
-                if (now - lastNegotiationYield >= kNegotiationYieldInterval) {
-                    lastNegotiationYield = now;
+                if (now - lastNegotiationYield_ >= kNegotiationYieldInterval) {
+                    lastNegotiationYield_ = now;
                     bool negotiating = false;
                     for (auto& s : m_.stations())
                         if (s->attached() && !s->ready()) { negotiating = true; break; }

@@ -29,11 +29,9 @@ namespace sim36::devices {
 
 class VirtualPrinter {
 public:
-    // A session-owned backend is borrowed and outlives this printer; a
-    // machine-owned one is handed over and destroyed with it.
+    // The backend is borrowed and outlives this printer: the session owns
+    // it, or the machine's media set does.
     VirtualPrinter(const configuration::StationConfig& cfg, host::PrinterBackend& backend, monitor::Tracer& trace);
-    VirtualPrinter(const configuration::StationConfig& cfg, std::unique_ptr<host::PrinterBackend> backend,
-                   monitor::Tracer& trace);
     ~VirtualPrinter();
     VirtualPrinter(const VirtualPrinter&) = delete;
     VirtualPrinter& operator=(const VirtualPrinter&) = delete;
@@ -93,9 +91,6 @@ private:
     long long outputDataBytes_ = 0;
     bool hasLastOutput_ = false;
     std::vector<uint8_t> lastOutputDataStream_;
-    // Set only for a machine-owned backend.  Declared last so the backend
-    // goes before the rest of this printer.
-    std::unique_ptr<host::PrinterBackend> ownedBackend_;
 };
 
 }  // namespace sim36::devices
