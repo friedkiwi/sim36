@@ -108,7 +108,12 @@ private:
     std::string protectionStop() const;
     bool finishAbort();
 
-    int readWidth(int addr, int width);
+    // Decode from whatever supplies the instruction's bytes, by index.
+    template <typename ByteAt> static Instruction decodeFrom(ByteAt&& byteAt);
+    // Fetch and decode at the logical address `iar`, whose first byte is at
+    // real address `real`.  False when a later byte is on a page the task
+    // may not read; protectionFault_ then names it.
+    bool fetchInstruction(uint16_t iar, int real, Instruction& insn);
     uint16_t logical(OperandMode mode, int value, uint8_t& pact) const;
     uint16_t logicalOperand(OperandMode mode, int value) const;
     bool effective(OperandMode mode, int value, int& real);
