@@ -17,6 +17,7 @@
 
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
+#include "Devices/MediaSet.h"
 #include "Storage/DisketteBackend.h"
 
 namespace sim36::devices {
@@ -214,14 +215,21 @@ public:
 
 class VirtualDiskette {
 public:
-    VirtualDiskette(machine::MachineState& m, monitor::Tracer& trace) : m_(m), trace_(trace) {}
+    // The drive is the machine's (MediaSet); this is the native CSP's
+    // request layer over it.  Without a drive to borrow, as in a test that
+    // builds the device alone, it keeps one of its own.
+    VirtualDiskette(machine::MachineState& m, DisketteDrive& drive, monitor::Tracer& trace);
+    VirtualDiskette(machine::MachineState& m, monitor::Tracer& trace);
+    ~VirtualDiskette();
+    VirtualDiskette(const VirtualDiskette&) = delete;
+    VirtualDiskette& operator=(const VirtualDiskette&) = delete;
 
-    // What is in the drive, or null.  Insert and eject are runtime
-    // operations because that is what a diskette drive is: an empty drive is
-    // a completely normal machine state.
-    storage::DisketteBackend* medium() { return medium_.get(); }
-    const storage::DisketteBackend* medium() const { return medium_.get(); }
-    bool hasMedium() const { return medium_ != nullptr; }
+    DisketteDrive& drive() { return drive_; }
+    const DisketteDrive& drive() const { return drive_; }
+    // The drive's medium, or null (see DisketteDrive).
+    storage::DisketteBackend* medium() { return drive_.medium(); }
+    const storage::DisketteBackend* medium() const { return drive_.medium(); }
+    bool hasMedium() const { return drive_.hasMedium(); }
 
     long long readsIssued() const { return readsIssued_; }
     long long recordsRead() const { return recordsRead_; }
@@ -240,9 +248,10 @@ public:
 
     // Swapping media under a running machine is a CHANGE; the power-on load
     // into an empty drive is not.  How the change reaches the guest depends
-    // on the machine (see ChangeDetection).
-    void insert(std::unique_ptr<storage::DisketteBackend> medium);
-    bool eject();
+    // on the machine (see ChangeDetection).  These are the drive's own
+    // insert and eject; the drive tells this device either way.
+    void insert(std::unique_ptr<storage::DisketteBackend> medium) { drive_.insert(std::move(medium)); }
+    bool eject() { return drive_.eject(); }
 
     // How a media change is reported.
     //  - HostStamp: the Advanced/36.  The host tells the A/36's diskette driver that
@@ -307,9 +316,15 @@ private:
     bool autoloader(int iob, int command);
     bool acknowledgeVirtualCspOperation(int iob, int command);
 
+    // What the drive's change means to this device's latches.
+    void mediumChanged(bool replacedMedium);
+
     machine::MachineState& m_;
     monitor::Tracer& trace_;
-    std::unique_ptr<storage::DisketteBackend> medium_;
+    // Set only when no drive was given; declared before drive_ so it exists
+    // when drive_ is bound to it.
+    std::unique_ptr<DisketteDrive> ownDrive_;
+    DisketteDrive& drive_;
     ChangeDetection changeDetection_ = ChangeDetection::HostStamp;
     // The medium was changed.  HostStamp: no request has gone to it since.
     // ReadyLatch: the 'diskette ready' latch is off, until a recalibrate.

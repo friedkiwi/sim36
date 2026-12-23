@@ -20,6 +20,7 @@
 
 #include "Devices/CommLines.h"
 #include "Devices/DisketteCompression.h"
+#include "Devices/MediaSet.h"
 #include "Devices/VirtualDiskette.h"
 #include "Devices/VirtualFixedDisk.h"
 #include "Devices/VirtualTape.h"
@@ -121,6 +122,11 @@ private:
 };
 
 class DeviceSet {
+    // Set only when the set was built on a bare volume; declared first so
+    // the media exist before the devices below borrow from them.
+    std::unique_ptr<MediaSet> ownMedia_;
+    MediaSet& media_;
+
 public:
     // The byte the machine's own decline writes into the guest structure:
     // "not in this configuration".
@@ -161,9 +167,17 @@ public:
         std::vector<uint8_t> diskCompression;
     };
 
+    // The devices over the machine's media: the drives and the volume are
+    // the machine's, so another device layer can drive the same ones.
+    DeviceSet(machine::MachineState& m, MediaSet& media, monitor::Tracer& trace);
+    // A device set with media of its own on `volume`, for code that builds
+    // one without a machine.
     DeviceSet(machine::MachineState& m, storage::DiskBackend& volume, monitor::Tracer& trace);
     DeviceSet(const DeviceSet&) = delete;
     DeviceSet& operator=(const DeviceSet&) = delete;
+
+    MediaSet& media() { return media_; }
+    const MediaSet& media() const { return media_; }
 
     VirtualFixedDisk disk;
     VirtualDiskette diskette;
@@ -307,6 +321,8 @@ public:
     static std::vector<uint8_t> readModifiedFieldsResult(const std::vector<uint8_t>& record, int requested, int columns);
 
 private:
+    DeviceSet(machine::MachineState& m, std::unique_ptr<MediaSet> ownMedia, MediaSet* media, monitor::Tracer& trace);
+
     struct PendingInputRead {
         WorkStationSlot* slot = nullptr;
         int unitBlock = 0;
