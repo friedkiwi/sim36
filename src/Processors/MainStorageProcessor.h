@@ -24,12 +24,11 @@
 
 namespace sim36::processors {
 
-namespace controlstorage { class IControlStorageProcessor; }
+class MspServiceHost;
 
 class MainStorageProcessor {
 public:
-    MainStorageProcessor(machine::MachineState& m, controlstorage::IControlStorageProcessor& csp,
-                         monitor::Tracer& trace)
+    MainStorageProcessor(machine::MachineState& m, MspServiceHost& csp, monitor::Tracer& trace)
         : m_(m), csp_(csp), trace_(trace) {}
 
     bool stopped() const { return stopped_; }
@@ -173,7 +172,7 @@ private:
     static constexpr bool minusZone(uint8_t v) { return (v & 0xF0) == 0xB0 || (v & 0xF0) == kZoneMinus; }
 
     machine::MachineState& m_;
-    controlstorage::IControlStorageProcessor& csp_;
+    MspServiceHost& csp_;
     monitor::Tracer& trace_;
     bool stopped_ = false;
     std::string stopReason_;

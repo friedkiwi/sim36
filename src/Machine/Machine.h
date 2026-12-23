@@ -18,6 +18,7 @@
 #include "Machine/Scheduler.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
+#include "Processors/IControlProcessor.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Vtoc.h"
 #include "Monitor/MachineSnapshot.h"
@@ -48,10 +49,17 @@ public:
 
     storage::DiskBackend& diskBackend() { return *disk_; }
     devices::DeviceSet& devices() { return *devices_; }
-    processors::controlstorage::IControlStorageProcessor& controlStorage() { return *csp_; }
+    // The control processor, whatever its kind.
+    processors::IControlProcessor& controlProcessor() { return *csp_; }
+    // The virtual control storage contract (the transient area, direct SVC
+    // service).  Only the native model provides it today, so this is checked
+    // exactly as nativeControlStorage() is.
+    processors::controlstorage::IControlStorageProcessor& controlStorage() { return nativeControlStorage(); }
     // The native model, for the monitor commands that reach past the
     // architected interface (the current request block, the ACE pool).
-    processors::controlstorage::As36ControlStorageProcessor& nativeControlStorage() { return *csp_; }
+    // Checked: a machine whose control processor is of another kind throws
+    // a runtime_error that says the native model is what was needed.
+    processors::controlstorage::As36ControlStorageProcessor& nativeControlStorage();
     // The MSP is reached THROUGH the control processor that owns it; this
     // forwarder exists for the monitor's convenience.
     processors::MainStorageProcessor& msp() { return csp_->mainStorage(); }
@@ -108,7 +116,7 @@ public:
 private:
     std::unique_ptr<storage::DiskBackend> disk_;
     std::unique_ptr<devices::DeviceSet> devices_;
-    std::unique_ptr<processors::controlstorage::As36ControlStorageProcessor> csp_;
+    std::unique_ptr<processors::IControlProcessor> csp_;
     std::vector<storage::VtocEntry> systemVtoc_, userVtoc_;
     bool vtocsRead_ = false;
     std::vector<std::unique_ptr<devices::VirtualWorkstation>> stations_;

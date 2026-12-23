@@ -5,7 +5,7 @@
 
 #include <fmt/format.h>
 
-#include "Processors/ControlStorage/IControlStorageProcessor.h"
+#include "Processors/MspServiceHost.h"
 
 namespace sim36::processors {
 

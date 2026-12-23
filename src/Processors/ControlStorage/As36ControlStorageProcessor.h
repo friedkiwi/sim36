@@ -109,6 +109,7 @@ public:
 
     // ---- IControlStorageProcessor ---------------------------------------
     std::string modelName() const override { return "advanced36"; }
+    As36ControlStorageProcessor* nativeModel() override { return this; }
     MainStorageProcessor& mainStorage() override { return *msp_; }
     void bringUpControlProcessor() override;
     void iplMainProcessor() override;

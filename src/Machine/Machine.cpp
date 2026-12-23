@@ -97,8 +97,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     if (!configuration::CspTypeTable::supportsModel(cfg.cspType, cfg.model))
         throw std::runtime_error(fmt::format(
             "CSP type {} does not support machine model {}", cfg.cspType, cfg.model));
-    csp_ = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_, *disk_, trace);
-    auto* csp = csp_.get();
+    auto native = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_, *disk_, trace);
+    auto* csp = native.get();
+    csp_ = std::move(native);
     state.stateDescriber = [csp] { return csp->describeSrcState(); };
     state.checkStateDescriber = [csp] { return csp->describeCheckState(); };
     // Module-filtered breakpoints (`break member <name>`, `breakm`) resolve
@@ -211,6 +212,14 @@ Machine::~Machine()
     // its model, and a session-owned one is merely unbound.
     stations_.clear();
     printers_.clear();
+}
+
+processors::controlstorage::As36ControlStorageProcessor& Machine::nativeControlStorage()
+{
+    if (auto* native = csp_->nativeModel()) return *native;
+    throw std::runtime_error(fmt::format(
+        "this needs the native control storage model; the {} control storage processor ({}) does not provide it",
+        csp_->modelName(), configuration::cspKindName(csp_->kind())));
 }
 
 devices::VirtualWorkstation* Machine::findStation(const std::string& id)
@@ -356,8 +365,17 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
         failure = "checkpoint main-storage size does not match its machine definition";
         return false;
     }
+    // A checkpoint carries the native model's own state; only that model
+    // can take it back.
+    auto* native = csp_->nativeModel();
+    if (native == nullptr) {
+        failure = fmt::format("checkpoint restore needs the native control storage model; the {} control storage "
+                              "processor cannot restore one",
+                              csp_->modelName());
+        return false;
+    }
     scheduler.clear();
-    if (!csp_->restoreCheckpointMemory(s.main, s.currentTaskBlock, s.currentRequestBlock, failure)) return false;
+    if (!native->restoreCheckpointMemory(s.main, s.currentTaskBlock, s.currentRequestBlock, failure)) return false;
 
     for (std::size_t i = 0; i < 128 && i < s.atr.size(); i++) state.atr[i] = s.atr[i];
     state.cycles = s.cycles;
@@ -384,7 +402,7 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
     // control storage restores below keep their remaining intervals, and
     // the guest's time of day continues from its saved epoch.
     state.clock.restore(s.clock);
-    if (!csp_->restoreCheckpoint(s.csp, failure)) return false;
+    if (!native->restoreCheckpoint(s.csp, failure)) return false;
     if (!devices_->restorePendingCheckpoint(s.devices, failure)) return false;
 
     for (const auto& saved : s.stations) {
