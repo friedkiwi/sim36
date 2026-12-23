@@ -533,11 +533,12 @@ TEST_CASE("csp bridge: MB-24 the MSP's level 5 request is gated by the IL5 enabl
         Rig r;
         r.s.externalIl5Enabled = r.s.il5InterruptEnabled = true;
         // 3 us per MSP instruction; the SVC is the first instruction, so the
-        // request is due 3 us (4 CSP instructions at 750 ns) after the start.
+        // request is due 3 us after the start: 4.0005 CSP instructions at
+        // 0.7499 us, so at the fifth.
         r.b().hardware().setLevelFiveMicrosPerInstruction(3.0);
         r.mspSupervisorCall();
         CHECK_FALSE(r.s.request[5]);
-        r.s.instructions += 3;
+        r.s.instructions += 4;
         r.b().sampleLevelFive();
         CHECK_FALSE(r.s.request[5]);
         r.s.instructions += 1;

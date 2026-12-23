@@ -23,12 +23,8 @@ namespace sim36::processors::microcode {
 class MspBridge;
 class ServiceProcessor;
 
-// Guest time per CSP instruction in tenths of a nanosecond: 0.7499 us.  The
-// I/O clocks' self-test bounds the ratio of instruction time to I/O clock
-// tick to [4109/87680, 4110/87680) (P-32): at 0.75 us its loop reads one
-// tick too many, so the clocks count at 0.7499 us, not at
-// kCspNanosPerInstruction's rounded 750 ns.
-constexpr uint64_t kCspTenthNanosPerInstruction = 7499;
+// The I/O clock tick, in tenths of a nanosecond.  Instruction time is
+// kCspTenthNanosPerInstruction (CspState.h).
 constexpr uint64_t kCspIoClockTickTenthNanos = 160000;      // 16 us (P-32)
 constexpr uint64_t kCspTimerPeriodTenthNanos = 80000000;    // 8 ms (P-32)
 

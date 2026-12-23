@@ -29,7 +29,7 @@ MspBridge::MspBridge(CspState& state, const CspFamily& family, MainStorageProces
     // reaches the CSP after the delay the surfaces give, in CSP instruction
     // units, and only through the gates sampleLevelFive() applies.
     hw_.setLevelFiveListener([this](MspStopCause, double delayMicros) {
-        const double units = std::ceil(delayMicros * 1000.0 / static_cast<double>(kCspNanosPerInstruction));
+        const double units = std::ceil(delayMicros * 10000.0 / static_cast<double>(kCspTenthNanosPerInstruction));
         levelFiveDue_ = s_.instructions + (units > 0 ? static_cast<uint64_t>(units) : 0);
         sync_ = true;
         sampleLevelFive();

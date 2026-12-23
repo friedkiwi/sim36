@@ -129,7 +129,7 @@ struct CspState {
 
     // ---- time (the run loop) -----------------------------------------------
     // Guest time in CSP instruction units: every CSP instruction is one unit.
-    // Nanoseconds derive from it at kCspNanosPerInstruction.
+    // Guest time derives from it at kCspTenthNanosPerInstruction.
     uint64_t instructions = 0;
 
     // ---- stop report (the core) ----------------------------------------------
@@ -138,9 +138,11 @@ struct CspState {
     std::string stopDetail;
 };
 
-// One CSP instruction, in guest nanoseconds (0.7499 us, rounded).  The
+// One CSP instruction, in tenths of a guest nanosecond: 0.7499 us.  The
 // timer, the I/O clocks and device latencies derive from instruction counts
-// at this rate.
-constexpr uint64_t kCspNanosPerInstruction = 750;
+// at this rate.  The I/O clocks' self-test bounds the ratio of instruction
+// time to I/O clock tick to [4109/87680, 4110/87680) (P-32): at 0.75 us its
+// loop reads one tick too many.
+constexpr uint64_t kCspTenthNanosPerInstruction = 7499;
 
 }  // namespace sim36::processors::microcode
