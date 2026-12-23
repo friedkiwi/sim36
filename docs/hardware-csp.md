@@ -706,3 +706,229 @@ phase 1's reload dispatch (who sets 08B2 bit 08 and 08A9) is not known.
 **Verdict: As36-only.** Keep the encoding for As36. A hardware CSP takes the
 IPL source from the panel model (§12) and leaves 4032 as the service processor
 left it. **OPEN**: the hardware path from a panel diskette IPL to phase 1.
+
+## 8. Time
+
+**SIM/36.**
+- `GuestClock` (`GuestClock.h:3-10`): machine time is the host's monotonic
+  clock since start, plus the machine time a checkpoint carried; the time of
+  day is machine time plus an epoch. As36's timers count in it
+  (`As36Timer.cpp:200,621-632`). Runs are not reproducible.
+- `Scheduler` (`Scheduler.h:1-8`): a discrete-event queue that no device posts
+  to; a snapshot refuses a non-empty queue (`MachineSnapshot.cpp:387-388`).
+  Its events are closures (`Scheduler.h:19-24`).
+- `MachineState::cycles` (`MachineState.h:73-76`): never advanced.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| spec 00 §5 | One guest thread runs the CSP and the MSP interleaved; host threads only latch input. One clock in instruction units; the 8-ms timer, the I/O clocks and every device delay derive from it. | design |
+| TM-10 | IBM's instruction-timing unit pins the CSP instruction time against the I/O-clock tick: the ratio is in [4109, 4110) / 87680, so with a 16 µs tick an instruction is 0.7499 µs (0.75 fails). | INFERRED (two sources: three DIAG texts) / ASSUMED (the absolute 16 µs) |
+| P-29, P-30, P-32 | The 8-ms timer fires once per period while on and stays latched until reset; its level code is 0 → L2, 1 → L3, 2 → L1, 3 → L4. The 8 ms comes from its name. | VERIFIED (level code) / INFERRED (period) |
+| spec 02 §10 | The 5360 CSP is documented at 4 MHz with a 1 MHz MSP: about 4 CSP instructions per MSP instruction as a scheduling ratio. | INFERRED |
+| L6 | The MSP's level-5 request reaches the CSP after executed × 4 µs. | ASSUMED |
+| lessons | Device tests check that an interrupt is **not yet** up right after a command; completion must be scheduled on the machine clock, never raised from inside the command write. IBM's diagnostic delays (n × 62 I/O-clock ticks; the diskette's revolution waits) dominate run time, so the clock needs an idle skip to the next event. | INFERRED (TU runs) |
+
+A hardware CSP also keeps the guest's time of day itself, from the 8-ms timer
+and what the operator keys at IPL. The host clock must not leak into it, or a
+run cannot be replayed.
+
+**Verdict: generalise.** One machine clock in fixed units, advanced by
+executed instructions of both processors; `Scheduler` keyed on it with events
+that are data (target, kind, argument), not closures, so a checkpoint can hold
+them; `cycles` replaced by that clock. `GuestClock`'s epoch stays for As36,
+which serves the time-of-day SVCs from the host.
+
+## 9. Devices
+
+### 9.1 What SIM/36's devices are
+
+Every SIM/36 device is **SVC/IOB level**. `VirtualFixedDisk::execute(iob, q)`
+(`VirtualFixedDisk.h:41`), `VirtualDiskette`, `VirtualTape`,
+`VirtualPrinter`, `WorkStationController`/`WorkStationIob` and
+`CommLines`/`CommLinesMlca` read the guest's IOB and complete it in one call,
+posting its event control mask; `DeviceSet::PendingCheckpoint`
+(`DeviceSet.h:145`) holds the Advanced/36-shaped pending tables. None models
+a select byte, an I/O load or sense, cycle steal or an interrupt level.
+
+### 9.2 What the hardware adapters need
+
+Research spec 05 and `devices/*.md`; the common rules:
+
+| Rule | Statement | Grade |
+|---|---|---|
+| CH-01 | Op B: WR0's low byte selects the attachment; the function is I/O load, I/O sense, control load, control sense, SILSB or JIO; the device's modifier and an operand byte. | VERIFIED |
+| CH-02 | WR0 00 is the channel itself (channel error byte, channel register, parity mode; on the P3 families also the timer and I/O clocks). | VERIFIED |
+| CH-03, TM-13 | An address with no attachment sets the channel error byte 40 and, with checks on, takes a machine check. The ROS and the IPL probes rely on it. | INFERRED (two sources) |
+| CH-05, TM-10, TM-11 | Each attachment drives one interrupt level line (disk, diskette and work station IL4, comms IL2; some routable). The line sets the level's request latch; the device's own reset clears it. SILSB at `level << 4` returns one bit per attachment (B0 01, A0 02, WSA1 20, WSA2 80). | INFERRED (two sources) |
+| CH-06 | Cycle steal through an LSR address register (§3.4). | VERIFIED |
+| CH-08 | Each device should expose the status bits that lead the microcode into its error paths. | design |
+
+The device map that matters per family (spec 05 §3, VERIFIED or INFERRED in
+the device files):
+
+| WR0 low | Device | 5360 | 5362 | 5363 | 5364 |
+|---|---|---|---|---|---|
+| 00 | channel (and timer on P3) | ● | ● | ● | ● |
+| A0 | data storage adapter: disk, diskette, tape; on the 5362 the second DSA (60 MB+) or the data storage controller | ● | ● | ● if it answers | – |
+| B0 | second data storage adapter / BDDA; on the 5362 DSA 1 (diskette, 30 MB disk, tape) | ● | ● | ● | ● |
+| C0, 90 | work station attachments 1 and 2 | ●, ● (R4+) | ●, ● (R4+) | ●, – | ● (J7), – |
+| 80, 40, 50 | SLCA/MLCA, SLCA-E/ELCA, SLCA2 (5362) or 1255 (5360) | ● | ● | IOP | PC |
+| 20 | LAN (5360, 5362); the PC doorbell (5364) | ● | ● | IOP | doorbell |
+| E0 | 3262 system printer | ● | – | – | PC |
+| F0 | I/O controller initialisation (broadcast) | ● | ● | ● | ● |
+
+### 9.3 Shape the research recommends
+
+From the research's lessons, which came out of building these models:
+
+- **Three layers per device: medium, chip, IBM card.** The diskette is
+  ID-addressed tracks (a format can rewrite sector IDs, which a flat
+  offset-addressed image cannot express), a uPD765-like controller, and IBM's
+  DLC 6 register window. The same DLC 6 serves the 5362 (on the data storage
+  controller) and the 5364 (on the BDDA). The 5360's diskette is a different
+  card (51TD/72MD). Tape the same way: medium = `ITapeBackend`, chip =
+  QIC-02, card = the 6157 window on DSA device 2.
+- **One data storage attachment, one drive class per variant** (21ED, 10SR,
+  WDXX, Solar II/ESDI). The attachment has two buffers with their own
+  counters.
+- **Drive identity lives on the drive, not in the image**: the 5362 ROS reads
+  a drive-type cylinder and writes a CE cylinder at every IPL. A drive
+  descriptor (capacity, geometry, type record, CE cylinder) is generated, kept
+  outside the user's image, and never copied from IBM media.
+- **Bus couplers are routers.** In transparent mode a coupler forwards every
+  command but one to a target named by DB1 (the twinax adapter, the data
+  storage controller). Model the channel map as address → controller →
+  device, changeable at run time, with "wrong target" a modelled machine
+  check.
+- **Interrupt lines are levels computed from the endpoints each time the CSP
+  samples them**, never stored flags that a router has to remember to clear.
+- **Model-specific numbers belong in a table**: geometry, private cylinders,
+  IPL option, which adapters exist.
+
+**Reuse** (spec 05 §5): `Storage/DiskBackend`, `DisketteBackend` (loaded into
+ID-addressed tracks), `ITapeBackend`, `PrinterBackend`, `CommLinkBackend`,
+`IWorkStationBackend` and the station hosts. **Bypass**: every `Virtual*`
+device, `DeviceSet`'s pending tables and As36's work station code; the real
+IOCH microcode reads the IOBs.
+
+**Verdict: As36-only** for today's device classes; the back ends: **keep**.
+
+### 9.4 The work station: twinax at the controller, and TN5250
+
+On the hardware the CSP does not see stations. It loads controller microcode
+into a **controller processor** behind a bus coupler (C0, 90): 256-word
+blocks by cycle steal (WS-02, INFERRED two sources). That processor is itself
+a CSP with 64K words of control storage (CP-55), runs IBM's controller code
+and drives a **twinax adapter** (serializer/deserializer, command block
+chains). At run time the CSP hands it a work station control field and a data
+stream address in level-3 work registers, signals it, and takes an IL4 op-end
+interrupt (WS-04, WS-05, VERIFIED). Two ways to emulate it (spec devices
+workstation §2):
+
+- **B**: answer at the control-field level. Blocked: the control field's byte
+  layout is OPEN (WS-11, SA21-9436's work station controller chapter).
+- **C**: run IBM's controller code on a second CSP core, with a twinax adapter
+  model and a station model below it. The research prefers C and has the
+  adapter model; the **station model** (answering polls, set mode, load
+  address, reads and writes as a 5250 display would) is the open part.
+
+**TN5250.** `Telnet5250Session` and `IWorkStationBackend`
+(`IWorkStationBackend.h:19-40`: `put`, `putWithInvite`, `tryTakeInput`, save
+and read screen) speak 5250 **data streams**, the level SSP writes. Under
+option C the controller code turns those streams into twinax station
+commands, so the station model holds a display buffer, cursor and keyboard
+state and the TN5250 side is fed by **rendering that buffer** (and turning
+keystrokes into station input), not by passing SSP's stream through. That is
+a new piece: a `TwinaxDisplayStation` that owns a screen model and drives an
+`IWorkStationBackend`. On the 5364 the console is the PC's, while other
+twinax stations stay on the CSP (PC-01); the station model should sit behind
+an interface both a twinax adapter and a PC bridge can feed.
+
+**Verdict: generalise.** Keep `IWorkStationBackend` and the station hosts;
+add the station model below the twinax adapter.
+
+### 9.5 Comms, printer, tape, timer
+
+- **Comms** on the 5360 and 5362 are MLCA/SLCA attachments driven by
+  microcode (CM rules); on the 5363 an IOP, on the 5364 the PC (spec 00
+  A-O5: out of scope until sign-on). The 5362 first target has none.
+  `CommLinkBackend` and the link host are reusable below a channel-level
+  model.
+- **Printer**: the 3262 attachment (E0) is 5360 only; elsewhere printers are
+  twinax stations.
+- **Tape**: 5362 6157 on DSA device 2; 5360 8809; 5363/5364 through the IOP or
+  the PC.
+- **Timer**: not an attachment. On the P3 families the 8-ms timer and I/O
+  clocks are commands to the channel (WR0 00); on Stage 3 they are processor
+  loads and senses (TM-01, INFERRED two sources). They belong in the CSP's
+  processor control, driven by the machine clock (§8).
+
+## 10. Checkpoints
+
+**SIM/36.** `MachineSnapshot.h:87-108`: main storage, 128 ATRs, the MSP
+registers and PACT bytes, PMR, CMR, `cycles`, the stop state, the scheduler
+time, the clock, the current task and request block, the As36 record, the
+device pending tables, tape position, stations and printers. The version
+history (`MachineSnapshot.h:26-57`) is As36's.
+
+**What a hardware-CSP checkpoint must hold** (research spec 02 §1, spec 03,
+spec 05, lessons):
+
+| Part | Contents |
+|---|---|
+| Control storage | the installed words (up to 64K) and which words hold bad parity |
+| CSP registers | the LSRs (64 on P3; the Stage 3 register file blocks), each level's PCR (P-09a), the running level and the interrupted level |
+| CSP latches | request latches for levels 1-5, the CSP IL5 latch and enables, interrupt and check enables, the external IL5 enable, the processor error byte, channel error byte, storage error and control bytes, run control byte, BAR, channel register, parity mode |
+| Timer | on/off, level code, its latch, the I/O clock counter, time to the next tick |
+| MSP | today's registers plus SB0-SB8 (and the SB1 image), CCR, ACR, BMR, the LSR copies (OP1, OP2, OP, Q, LCRR, PSATR, PSREG, DIR, 7F:7E), the stop latch and temporary stop request, running or stopped, a pending level-5 request and its delay |
+| ATRs | 80-17F |
+| Service processor | the IPL kind and option, the panel lights; on the 5364 the PC interface registers and mailbox state |
+| Attachments | per attachment: registers, buffers and counters, interrupt line, drive position, the drive descriptor's private cylinders, the diskette's track IDs, tape position; the bus coupler's target; each controller processor as a whole second CSP state; the twinax adapter and each station's display buffer |
+| Time | the machine clock and the scheduled events, as data |
+
+Checkpoints are taken between CSP instructions and never between a prefix
+and the instruction it modifies (I-51). Device objects must not hold file
+handles or closures; the research's prototype had to reopen images by path
+to make its snapshots load. A snapshot taken at a known boot point is how
+both the research and the tests got iteration time down (the 5364 `$IPL`
+spends 16.9 M of its first 17 M instructions clearing storage).
+
+**Verdict: generalise.** One versioned record with a CSP-kind tag: the shared
+part (definition, media, main storage, ATR file, MSP state, clock) is common;
+the As36 record and the hardware record are alternatives.
+
+## 11. Models
+
+The 5362 is the first target. Everything that differs below must come from a
+per-model table, not from `if (model == …)` in the core (spec 06 §3).
+
+| | 5360 pre-Stage 3 | 5360 Stage 3 | 5362 | 5363 | 5364 |
+|---|---|---|---|---|---|
+| CSP convention (M-02) | P3 | **S3** | P3 | P3 | P3 |
+| Identity (UDT) | 8E | 8C | 8F | 8B | 8D |
+| IPL ROS | none held | 8 KB at CS 0000-0FFF | 8 KB at CS 0000-0FFF | the CSP half of the panel ROM | 1400 words written to CS 0000 by the PC |
+| Service processor | panel | panel | panel | panel (same ROM) | the PC: panel functions stop the CSP and the PC emulates them (P-43) |
+| MSP card (SB0 reset) | 2B | 60, SB6 14 | 2B | 2B | 2B |
+| Disk | A0 DSA, 21ED | A0 | B0 DSA 1 (30 MB, IPL with option 0000) or A0 DSA 2 (60 MB+); 21ED | A0 or B0 by probe; Solar II | B0 BDDA; Solar II (ESDI) or WDXX |
+| Diskette | 51TD/72MD card | same | DLC 6, DSA device 6 | DLC 6 | DLC 6 on the BDDA |
+| Work stations | C0, 90 (R4+) | C0, 90 | C0, 90 (R4+); C0 must answer or `$IPL` halts | C0 | C0 (J7); console on the PC |
+| Comms, tape, printer | on the CSP (MLCA, 8809, 3262) | same | on the CSP (SLCA/SLCA2, 6157), printers twinax | IOP | PC |
+| Main storage (K) | 128-7168 | 128-7168 | 128-2048 | unknown | 256, 1024 |
+
+Family-dependent semantics, not encodings (spec 06 M-04 to M-10): MVR's R2 is
+absolute on P3 and level-relative on Stage 3; the machine-check level uses
+the main level's work registers on P3 and its own on Stage 3; Stage 3 mirrors
+its registers in CS FF00-FFDF; parity checks on a sense differ (5360 P3 PEB
+80, Stage 3 50, 536x none); an absent device's machine check sets PEB 02 on
+the 5360 and 00 on the 536x; the channel bus values at reset differ. Stage 3
+is the lowest priority and its register file rule is still a working rule
+(spec 02 §4).
+
+For the 5362 specifically, the boot needs: the 30 MB drive on B0 with
+IBM-shaped UDT records (SIM/36 #135 and #138 write them now) and the storage
+word 00 40; a C0 work station controller present (`$IPL` probes it and takes
+a processor-check halt if it is absent); the panel's IPL option (0000 needs
+B0). Do not overfit: nothing in the core may assume B0, the PC, or the 30 MB
+geometry.
