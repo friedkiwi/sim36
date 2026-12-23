@@ -771,6 +771,7 @@ void MonitorCli::transferById(const std::vector<std::string>& a)
         fmt::print("xferid <hex-id>\n");
         return;
     }
+    if (refuseWithoutNativeSvc("xferid")) return;
     int id = hexArgument(a[1], "transfer id", 0xFF);
     auto& csp = m_.nativeControlStorage();
     if (csp.currentRequestBlock() == 0) {

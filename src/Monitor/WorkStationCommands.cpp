@@ -462,6 +462,7 @@ void MonitorCli::printerWrite(const std::vector<std::string>& a)
         fmt::print("prtwrite <id> <hex>|@file|<text...>\n");
         return;
     }
+    if (refuseWithoutNativeSvc("prtwrite")) return;
     VirtualPrinter* printer = findPrinter(a[1]);
     if (printer == nullptr) return;
 
@@ -645,6 +646,7 @@ void MonitorCli::workstationWrite(const std::vector<std::string>& a)
         fmt::print("wswrite <id> demo|query|@file|<hex>\n");
         return;
     }
+    if (refuseWithoutNativeSvc("wswrite")) return;
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
 
@@ -681,6 +683,7 @@ void MonitorCli::workstationFormat(const std::vector<std::string>& a)
         fmt::print("wsformat <id> [sector] [count] [bodyoff-hex]  (EXPERIMENTAL: render on-disk $SFGR #$CPIPL; defaults 80800 4 C0)\n");
         return;
     }
+    if (refuseWithoutNativeSvc("wsformat")) return;
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
 
@@ -1327,6 +1330,7 @@ void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string
 void MonitorCli::wsIoch(const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("wsioch 42|43 <cmd-hex> [length] [unit-hex]\n"); return; }
+    if (refuseWithoutNativeSvc("wsioch")) return;
     const uint8_t r = hexByte(a[1]);
     const uint8_t cmd = hexByte(a[2]);
     const int length = a.size() > 3 ? decimal(a[3]) : 61;   // 10 records plus the FF

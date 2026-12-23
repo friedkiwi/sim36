@@ -34,15 +34,6 @@ VirtualWorkstation::VirtualWorkstation(const configuration::StationConfig& cfg, 
 {
 }
 
-// The parameter keeps the backend until the delegated constructor has
-// finished, so a throw there frees it.
-VirtualWorkstation::VirtualWorkstation(const configuration::StationConfig& cfg,
-                                       std::unique_ptr<host::WorkstationBackend> backend, monitor::Tracer& trace)
-    : VirtualWorkstation(cfg, *backend, trace)
-{
-    ownedBackend_ = std::move(backend);
-}
-
 VirtualWorkstation::~VirtualWorkstation() = default;
 
 // Record byte 1's 0x30 bits, as the device's printer test reads them.
