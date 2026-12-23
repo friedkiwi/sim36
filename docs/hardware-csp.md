@@ -32,6 +32,7 @@ Contents:
 12. [Proposed seams and names](#12-proposed-seams-and-names)
 13. [Probable bugs in today's As36 path](#13-probable-bugs-in-todays-as36-path)
 14. [Open questions](#14-open-questions)
+15. [Running the cross-check](#15-running-the-cross-check)
 
 ## 1. Assumptions that turned out wrong
 
@@ -1083,3 +1084,67 @@ Comments that state wrong hardware facts (no behaviour change):
 | Factory disk sectors 0-31 and the code at 1F00 (a SIM/36 disk needs the labelled stand-in to IPL through the ROS) | a real disk's first sectors | 6.1 |
 | The 5360 pre-Stage 3 ROS; the 5363's storage sizes | a panel ROS dump; 5363 manuals | 11 |
 | B1 and B2: how often SSP depends on them on As36 | a volume gate run with each fixed, and a trace of host-posted switches | 13 |
+
+## 15. Running the cross-check
+
+The microcode CSP is accepted against the research emulator: both run the
+5362 IPL ROS from power-on, with the MSP attached and no channel attachment,
+and their instruction traces must be the same line for line up to the CSP's
+first stop. The reference trace is derived from IBM's ROS, so it is made on
+the user's machine and kept outside the repository, like the ROS itself.
+
+**The trace.** `microcode trace <file>` writes one line per CSP instruction
+(the format is in `src/Processors/Microcode/CspTrace.h`):
+
+```
+<count> <level> <address> <word> <word2> <src>
+```
+
+the instructions executed before this one (10 decimal digits), the level that
+ran it (`0`-`5`, `M` for the machine-check level), its control storage
+address, its word, the second word of a two-word instruction (else `0000`),
+and LSR 0B after it. An op-3 prefix and the instruction it modifies are two
+lines; the instruction that stops the CSP is the last line.
+
+**By hand**, from a command file:
+
+```
+set machine model 5362
+set machine csp-type microcode
+set firmware 5362 /path/to/8264791.bin
+microcode power-on
+microcode trace /tmp/sim36-5362.trace
+microcode run 50000000
+microcode trace off
+```
+
+`microcode power-on` loads the ROS and resets the CSP without running it, so
+the trace starts at the first instruction; `microcode run` reports the
+instruction count, the level, the SRC and the stop; `microcode status`
+repeats it.
+
+**The gate.** `test/csp-ros-5362.py` (ctest `csp_ros_5362`, label
+`firmware`) does the same and compares the trace with the reference. It
+needs:
+
+| Variable | What |
+|---|---|
+| `SIM36_FIRMWARE_5362` | the 5362 ROS file (or `SIM36_FIRMWARE_MEDIA`, a folder holding it) |
+| `SIM36_CSP_XCHECK_REF` | the reference trace |
+| `SIM36_CSP_TRACE_KEEP` | optional: a folder to keep SIM/36's own trace in |
+
+Without the ROS or the reference it is skipped (77). On a difference it
+prints the first differing line, which fields differ, and the twenty lines
+before it. The unit test `csp ros: the 5362 ROS runs from reset to its stop`
+does the same run in process when the same variables are set.
+
+**The reference** comes from the research repository's `tools/csp_xcheck.py`
+(private): `csp_xcheck.py ref -o <trace>` runs its emulator in the same
+configuration and also prints the stop, the SRC trail and the instruction
+count; `csp_xcheck.py compare A B` compares any two traces.
+
+The reference emulator's time model is 0.7499 µs per CSP instruction, and the
+ROS reads the I/O clocks and takes timer interrupts during its tests: a CSP
+whose instruction time differs (750 ns exactly, for example) leaves a wait
+loop one pass earlier and drifts from the reference by a few instructions,
+even though it reaches the same stop with the same SRC trail.

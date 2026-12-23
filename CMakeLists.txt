@@ -443,6 +443,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME firmware_local COMMAND sh ${CMAKE_SOURCE_DIR}/test/firmware-local.sh)
     set_tests_properties(firmware_local PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The 5362 IPL ROS on the microcode CSP against the research emulator's
+    # trace; skipped without SIM36_FIRMWARE_5362 and SIM36_CSP_XCHECK_REF.
+    add_test(NAME csp_ros_5362 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/csp-ros-5362.py)
+    set_tests_properties(csp_ros_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")

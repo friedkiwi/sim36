@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""The 5362 IPL ROS on the microcode CSP, instruction for instruction
+against a reference trace from the research emulator.
+
+SIM/36 runs with `csp_type microcode`, model 5362, the real MSP attached and
+no disk or other attachment, from power-on to the CSP's first stop, writing
+a CSP instruction trace (src/Processors/Microcode/CspTrace.h).  The trace
+must equal the reference line for line.
+
+Environment:
+    SIM36                  the sim36 executable (default build/linux/sim36)
+    SIM36_FIRMWARE_5362    the 5362 ROS file, 8264791.bin; else the file is
+                           looked for under SIM36_FIRMWARE_MEDIA
+    SIM36_CSP_XCHECK_REF   the reference trace (made outside the repository
+                           by the research emulator's cross-check tool, see
+                           docs/hardware-csp.md "Running the cross-check")
+    SIM36_CSP_TRACE_KEEP   if set, a folder to keep SIM/36's trace in
+
+Without the ROS or the reference the gate is skipped (77).  Both are
+derived from IBM's ROS: never part of the repository.
+"""
+import collections
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SKIP = 77
+CONTEXT = 20
+# More than the ROS needs to reach its stop with no attachments; a run
+# that does not stop by then is a failure, not a hang.
+RUN_LIMIT = 50000000
+FIELDS = ('count', 'level', 'address', 'word', 'word2', 'src')
+
+
+def find_ros():
+    path = os.environ.get('SIM36_FIRMWARE_5362', '')
+    if path:
+        return path if os.path.isfile(path) else None
+    media = os.environ.get('SIM36_FIRMWARE_MEDIA', '')
+    if media and os.path.isdir(media):
+        for root, _dirs, files in os.walk(media, followlinks=True):
+            if '8264791.bin' in files:
+                return os.path.join(root, '8264791.bin')
+    return None
+
+
+def records(path):
+    with open(path) as f:
+        for line in f:
+            line = line.rstrip('\r\n')
+            if line and not line.startswith('#'):
+                yield line
+
+
+def compare(ref, sim):
+    """0 when identical; else print the first difference and return 1."""
+    before = collections.deque(maxlen=CONTEXT)
+    a, b = records(ref), records(sim)
+    n = 0
+    while True:
+        la, lb = next(a, None), next(b, None)
+        if la is None and lb is None:
+            print('csp-ros-5362: %d instructions agree with the reference' % n)
+            return 0
+        if la is not None and la == lb:
+            n += 1
+            before.append(la)
+            continue
+        break
+    print('FAIL: first difference after %d matching instructions' % n)
+    if la is None or lb is None:
+        print('%s ends here; the other goes on with: %s' % ('the reference' if la is None else 'SIM/36',
+                                                            lb if la is None else la))
+    else:
+        fa, fb = la.split(), lb.split()
+        print('differing field(s): ' + ', '.join(
+            FIELDS[i] if i < len(FIELDS) else 'field %d' % (i + 1)
+            for i in range(max(len(fa), len(fb)))
+            if (fa[i] if i < len(fa) else None) != (fb[i] if i < len(fb) else None)))
+    print('--- context (both)')
+    for line in before:
+        print('    ' + line)
+    print('>>> reference: %s' % (la if la is not None else '(end)'))
+    print('>>> SIM/36:    %s' % (lb if lb is not None else '(end)'))
+    return 1
+
+
+def main():
+    ros = find_ros()
+    if ros is None:
+        print('SKIP: set SIM36_FIRMWARE_5362 to the 5362 IPL ROS (8264791.bin), see docs/firmware.md')
+        return SKIP
+    ref = os.environ.get('SIM36_CSP_XCHECK_REF', '')
+    if not ref or not os.path.isfile(ref):
+        print('SKIP: set SIM36_CSP_XCHECK_REF to a reference trace, see docs/hardware-csp.md')
+        return SKIP
+    sim36 = os.path.abspath(os.environ.get('SIM36', 'build/linux/sim36'))
+    if not os.access(sim36, os.X_OK):
+        print('SKIP: no sim36 executable at %s (set SIM36)' % sim36)
+        return SKIP
+
+    tmp = tempfile.mkdtemp(prefix='sim36-csp-ros-')
+    try:
+        trace = os.path.join(tmp, 'sim36.trace')
+        script = os.path.join(tmp, 'run.sim')
+        with open(script, 'w') as f:
+            f.write('set terminal multiplex off\n'
+                    'set machine model 5362\n'
+                    'set machine csp-type microcode\n'
+                    'set firmware 5362 "%s"\n'
+                    'microcode power-on\n'
+                    'microcode trace "%s"\n'
+                    'microcode run %d\n'
+                    'microcode trace off\n'
+                    'quit\n' % (os.path.abspath(ros), trace, RUN_LIMIT))
+        p = subprocess.run([sim36, '-s', script], cwd=tmp, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=1500)
+        sys.stdout.write(p.stdout)
+        if p.returncode != 0:
+            print('FAIL: sim36 exited %d' % p.returncode)
+            return 1
+        if not os.path.isfile(trace):
+            print('FAIL: no CSP trace was written')
+            return 1
+        if 'stopped:' not in p.stdout:
+            print('FAIL: the CSP did not stop within %d instructions' % RUN_LIMIT)
+        rc = compare(ref, trace)
+        keep = os.environ.get('SIM36_CSP_TRACE_KEEP', '')
+        if keep:
+            os.makedirs(keep, exist_ok=True)
+            shutil.copy(trace, os.path.join(keep, 'sim36-5362.trace'))
+        return rc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
