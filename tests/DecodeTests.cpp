@@ -34,7 +34,7 @@ public:
     bool isImplemented(uint8_t) const override { return false; }
     bool svc(controlstorage::SvcRequest&) override { return false; }
     std::string lastRefusal() const override { return "decode test"; }
-    bool raiseStorageProtection(uint16_t, bool) override { return false; }
+    bool raiseStorageProtection(uint16_t, bool, StorageExceptionCause) override { return false; }
     bool consumeInvalidOpcodeCheck(uint16_t) override { return false; }
     bool extendedControlStore(uint8_t, uint8_t, uint16_t) override { return false; }
     controlstorage::ITransientArea& transients() override { return transients_; }
