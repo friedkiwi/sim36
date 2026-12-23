@@ -1,0 +1,110 @@
+#include "Processors/Microcode/Attachments/DisketteMedium.h"
+
+#include <algorithm>
+#include <string>
+
+#include "Devices/MediaSet.h"
+
+namespace sim36::processors::microcode {
+
+uint8_t DisketteMedium::sizeCode(int bytes)
+{
+    uint8_t n = 0;
+    while ((128 << n) < bytes && n < 7) ++n;
+    return n;
+}
+
+bool DisketteMedium::present() const { return wrap_ || (drive_ != nullptr && drive_->hasMedium()); }
+
+bool DisketteMedium::writeProtected() const { return !wrap_ && present() && drive_->medium()->readOnly(); }
+
+bool DisketteMedium::twoSided() const { return wrap_ || (present() && drive_->medium()->geometry().heads() > 1); }
+
+void DisketteMedium::follow()
+{
+    if (drive_ == nullptr || drive_->changes() == seen_) return;
+    seen_ = drive_->changes();
+    formatted_.clear();
+}
+
+int DisketteMedium::imageRecord(int cylinder, int head, const SectorId& id) const
+{
+    if (wrap_ || drive_ == nullptr || !drive_->hasMedium()) return 0;
+    const storage::DisketteBackend& b = *drive_->medium();
+    if (!b.formatted()) return 0;
+    const storage::DisketteGeometry& g = b.geometry();
+    if (id.c != cylinder || id.h != head || !g.isValid(cylinder, head, id.r)) return 0;
+    if (id.n != sizeCode(g.trackSectorBytes(cylinder, head))) return 0;
+    return id.r;
+}
+
+bool DisketteMedium::firstId(int cylinder, int head, SectorId& id)
+{
+    follow();
+    const auto t = tracks().find({cylinder, head});
+    if (t != tracks().end()) {
+        if (t->second.ids.empty()) return false;
+        id = t->second.ids.front();
+        return true;
+    }
+    SectorId first;
+    first.c = static_cast<uint8_t>(cylinder);
+    first.h = static_cast<uint8_t>(head);
+    first.r = 1;
+    if (!wrap_ && drive_ != nullptr && drive_->hasMedium()) first.n = sizeCode(drive_->medium()->geometry().trackSectorBytes(cylinder, head));
+    if (imageRecord(cylinder, head, first) == 0) return false;
+    id = first;
+    return true;
+}
+
+bool DisketteMedium::read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark)
+{
+    follow();
+    deletedMark = false;
+    const auto t = tracks().find({cylinder, head});
+    if (t != tracks().end()) {
+        const auto& ids = t->second.ids;
+        const auto at = std::find(ids.begin(), ids.end(), id);
+        if (at == ids.end()) return false;
+        out = t->second.data[static_cast<std::size_t>(at - ids.begin())];
+        return true;
+    }
+    const int record = imageRecord(cylinder, head, id);
+    return record != 0 && drive_->medium()->readRecord(cylinder, head, record, out);
+}
+
+DisketteMedium::WriteResult DisketteMedium::write(int cylinder, int head, const SectorId& id, const uint8_t* data,
+                                                  std::size_t length)
+{
+    follow();
+    if (!present()) return WriteResult::NotFound;
+    if (writeProtected()) return WriteResult::Protected;
+    const auto t = tracks().find({cylinder, head});
+    if (t != tracks().end()) {
+        auto& ids = t->second.ids;
+        const auto at = std::find(ids.begin(), ids.end(), id);
+        if (at == ids.end()) return WriteResult::NotFound;
+        auto& field = t->second.data[static_cast<std::size_t>(at - ids.begin())];
+        std::copy(data, data + std::min(length, field.size()), field.begin());
+        return WriteResult::Written;
+    }
+    const int record = imageRecord(cylinder, head, id);
+    if (record == 0) return WriteResult::NotFound;
+    storage::DisketteBackend& b = *drive_->medium();
+    const int size = b.geometry().trackSectorBytes(cylinder, head);
+    std::string why;
+    if (!b.writeRecord(cylinder, head, record, data, static_cast<int>(std::min<std::size_t>(length, size)), why))
+        return WriteResult::Failed;
+    return WriteResult::Written;
+}
+
+void DisketteMedium::format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill)
+{
+    follow();
+    Track t;
+    t.ids = ids;
+    for (const SectorId& id : ids) t.data.emplace_back(static_cast<std::size_t>(128) << (id.n & 7), fill);
+    tracks()[{cylinder, head}] = std::move(t);
+}
+
+}  // namespace sim36::processors::microcode

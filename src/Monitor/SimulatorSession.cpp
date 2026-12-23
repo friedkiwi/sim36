@@ -587,15 +587,9 @@ void SimulatorSession::setMachine(const Args& a)
         if (!configuration::CspTypeTable::isKnown(a[3])) throw MonitorError("unknown CSP type '" + a[3] + "'");
         definition_.cspType = a[3];
     } else if (key == "csp-attachments") {
-        std::string list;
-        for (std::size_t i = 3; i < a.size(); ++i) list += a[i];
-        if (!configuration::EmulatorConfig::parseCspAttachments(list, definition_.cspAttachments)) {
-            std::string names;
-            for (const std::string& n : configuration::EmulatorConfig::cspAttachmentAddresses())
-                names += (names.empty() ? "" : ", ") + n;
-            throw MonitorError("csp-attachments takes default, none or a comma-separated list of channel "
-                               "addresses (" + names + ")");
-        }
+        if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
+            throw MonitorError("csp-attachments takes default (the model's standard attachments) or none "
+                               "(an empty channel), not '" + a[3] + "'");
     } else if (key == "task-work-area" || key == "task-work-area-sectors") definition_.taskWorkAreaSectors = parseInt(a[3]);
     else if (key == "host-model") definition_.hostModel = a[3];
     else if (key == "host-processor-model") definition_.hostProcessorModel = a[3];

@@ -29,6 +29,7 @@
 // only tell their one listener that it happened.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -68,12 +69,17 @@ public:
     // One listener: a machine has one control storage processor, so one
     // device layer drives the drive at a time.  An empty listener removes it.
     void setChangeListener(ChangeListener listener) { listener_ = std::move(listener); }
+    // How many times the content has changed: a second device layer that
+    // must not take the one listener (the microcode CSP's diskette, which
+    // keeps formatted tracks of its own) compares it instead.
+    uint64_t changes() const { return changes_; }
 
 private:
     void changed(bool replacedMedium);
 
     std::unique_ptr<storage::DisketteBackend> medium_;
     ChangeListener listener_;
+    uint64_t changes_ = 0;
 };
 
 class TapeDrive {

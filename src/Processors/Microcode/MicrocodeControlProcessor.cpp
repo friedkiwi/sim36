@@ -3,17 +3,21 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <map>
 #include <system_error>
 
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/MediaSet.h"
 #include "Firmware/FirmwareExtract.h"
 #include "Firmware/FirmwareLocator.h"
 #include "Firmware/FirmwareTable.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/MainStorageProcessor.h"
+#include "Processors/Microcode/Attachments/DataStorageAttachment.h"
+#include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
 
@@ -36,10 +40,11 @@ constexpr const char* kLevelFiveAnswer =
 }  // namespace
 
 MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
-                                                     monitor::Tracer& trace)
+                                                     monitor::Tracer& trace, devices::MediaSet* media)
     : m_(m),
       cfg_(cfg),
       trace_(trace),
+      media_(media),
       family_(CspFamily::forModel(cfg.model)),
       cs_(family_.installedControlStoreWords)
 {
@@ -50,25 +55,80 @@ MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, c
     control_ = std::make_unique<CspProcessorControl>(state_, family_, *bridge_, *panel_);
     core_ = std::make_unique<CspCore>(state_, cs_, family_, *bridge_, *channel_, *control_);
     channel_->setCore(core_.get());
-    control_->setDeviceClock([this](uint64_t n) { channel_->advance(n); });
-    // The work station controller at C0 (docs/hardware-csp.md section 18.2).
-    if (family_.model == "5362" && cfg_.cspAttachmentSelected("c0")) {
-        BusCouplerHost host;
-        host.state = &state_;
-        host.controlStore = &cs_;
-        host.family = &family_;
-        host.mainStorage = bridge_.get();
-        host.clock = control_.get();
-        host.machineCheck = [this](uint8_t peb) { core_->machineCheck(peb); };
-        auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling_);
-        couplers_.push_back(coupler.get());
-        channel_->attach(std::move(coupler));
-    }
+    channel_->connectStorage(cs_, *bridge_);
+    control_->setChannel(channel_.get());
+    configureAttachments();
+    configurePanel();
     // The MSP begins stopped, as after an MSP reset: only the CSP starts it.
     bridge_->resetMsp();
 }
 
 MicrocodeControlProcessor::~MicrocodeControlProcessor() = default;
+
+// The model's standard attachments (`set machine csp-attachments default`;
+// docs/hardware-csp.md section 18): on the 5362 the data storage attachment
+// at B0 with the machine's drives (today the diskette, device 6 of DSA 1 on a
+// base 5362, DT-10a; the drive may be empty and filled while the machine
+// runs, the card stays), and the work station controller at C0.  A real
+// 5362 always has both.  `none` leaves the channel empty, as the
+// csp_ros_5362 gate's machine needs.  The fixed disk joins B0 as device 1
+// later.
+//
+// The cards are built again at each power-on, in their power-on state.  The
+// monitor's breakpoints and watchpoints on a controller processor (`break
+// cs:c0`, `watch cs:c0`) carry over to the new one, as the CSP's own do.
+void MicrocodeControlProcessor::configureAttachments()
+{
+    struct DebugMarks {
+        uint8_t address;
+        std::map<uint16_t, std::string> breakpoints;
+        std::vector<std::pair<uint16_t, uint16_t>> watches;
+    };
+    std::vector<DebugMarks> marks;
+    for (BusCoupler* c : couplers_)
+        marks.push_back({c->address(), c->controller().core().breakpoints(), c->controller().controlStore().watches()});
+    couplers_.clear();
+    channel_->detachAll();
+    if (!cfg_.standardCspAttachments() || family_.model != "5362") return;
+
+    auto dsa = std::make_unique<DataStorageAttachment>(0xB0);
+    if (media_ != nullptr) {
+        devices::DisketteDrive* drive = &media_->diskette;
+        dsa->addDevice(DataStorageAttachment::kDisketteDevice, [drive](StorageDataPath& path) {
+            return std::make_unique<Dlc6Diskette>(path, drive);
+        });
+    }
+    // `trace disk`: the card's commands, transfers and the diskette's bytes.
+    dsa->setEventLog([this] { return trace_.on(monitor::TraceDisk); },
+                     [this](const std::string& text) { trace_.diskIo("{} [{}]", text, state_.instructions); });
+    channel_->attach(std::move(dsa));
+
+    // The work station controller (section 18.2).
+    BusCouplerHost host;
+    host.state = &state_;
+    host.controlStore = &cs_;
+    host.family = &family_;
+    host.mainStorage = bridge_.get();
+    host.clock = control_.get();
+    host.machineCheck = [this](uint8_t peb) { core_->machineCheck(peb); };
+    auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling_);
+    for (const DebugMarks& m : marks)
+        if (m.address == coupler->address()) {
+            for (const auto& [at, name] : m.breakpoints) coupler->controller().core().setBreakpoint(at, name);
+            for (const auto& [first, last] : m.watches) coupler->controller().controlStore().addWatch(first, last);
+        }
+    couplers_.push_back(coupler.get());
+    channel_->attach(std::move(coupler));
+}
+
+// The panel's IPL selection.  An IPL from diskette is the IPL status byte's
+// bit 20, which sends the ROS down its diskette path (B-09, ROS step 4-5:
+// the probe takes C0B0, device 6 at B0).  INFERRED from the research's runs;
+// the panel's own IPL option stays 0000.
+void MicrocodeControlProcessor::configurePanel()
+{
+    panel_->setIplStatusByte(cfg_.loadsFromDiskette() ? 0x20 : 0x00);
+}
 
 std::string MicrocodeControlProcessor::modelName() const { return "microcode"; }
 
@@ -100,9 +160,10 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
 
     state_ = CspState{};
     mspStepFirst_ = false;
+    // The cards come up in their power-on state with the CSP.
+    configureAttachments();
     Bootstrap::powerOn(cs_, family_, ros);
     bridge_->resetMsp();
-    channel_->powerOnReset();
     core_->reset();
 }
 
@@ -207,6 +268,7 @@ std::vector<CspProcessorView> MicrocodeControlProcessor::processors()
     v.controlStore = &cs_;
     v.core = core_.get();
     v.family = &family_;
+    v.channel = channel_.get();
     out.push_back(v);
     for (BusCoupler* c : couplers_) {
         CspProcessorView w;
@@ -218,6 +280,7 @@ std::vector<CspProcessorView> MicrocodeControlProcessor::processors()
         w.core = &c->controller().core();
         w.family = &c->controller().family();
         w.coupler = c;
+        w.channel = &c->controller().channel();
         out.push_back(w);
     }
     return out;

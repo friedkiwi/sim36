@@ -655,16 +655,19 @@ TEST_CASE("csp debug: with no attachments on the channel there is no cs:c0")
 TEST_CASE("csp debug: csp-attachments and trace csp:c0 parse")
 {
     std::string out;
-    CHECK(configuration::EmulatorConfig::parseCspAttachments("C0", out));
-    CHECK(out == "c0");
+    CHECK(configuration::EmulatorConfig::parseCspAttachments("Default", out));
+    CHECK(out == "default");
     CHECK(configuration::EmulatorConfig::parseCspAttachments("none", out));
-    CHECK_FALSE(configuration::EmulatorConfig::parseCspAttachments("c0,77", out));
+    CHECK(out == "none");
+    CHECK_FALSE(configuration::EmulatorConfig::parseCspAttachments("c0", out));
     configuration::EmulatorConfig cfg;
-    CHECK(cfg.cspAttachmentSelected("c0"));
+    CHECK(cfg.standardCspAttachments());
     cfg.cspAttachments = "none";
-    CHECK_FALSE(cfg.cspAttachmentSelected("c0"));
+    CHECK_FALSE(cfg.standardCspAttachments());
     CHECK(monitor::parseTraceFlags("csp,csp:c0") == (monitor::TraceCsp | monitor::TraceCspC0));
     using monitor::CommandRegistry;
     const auto words = CommandRegistry::complete({"dis"}).words;
     CHECK(std::find(words.begin(), words.end(), "cs:c0") != words.end());
+    const auto values = CommandRegistry::complete({"set", "machine", "csp-attachments"}).words;
+    CHECK(values == std::vector<std::string>{"default", "none"});
 }

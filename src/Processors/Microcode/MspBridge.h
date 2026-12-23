@@ -14,6 +14,7 @@
 
 #include <cstdint>
 
+#include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspState.h"
@@ -24,7 +25,7 @@ namespace sim36::processors { class MainStorageProcessor; class MspHardwareContr
 
 namespace sim36::processors::microcode {
 
-class MspBridge final : public CspMspPort {
+class MspBridge final : public CspMspPort, public CspCycleStealPort {
 public:
     // Enables the MSP's hardware surfaces for the family's card and listens
     // for the MSP's level 5 request.
@@ -39,6 +40,12 @@ public:
     void writeMspRegisterPair(uint16_t address, uint16_t value) override;
     bool readMain(uint16_t address, uint8_t& value) override;
     bool writeMain(uint16_t address, uint8_t value) override;
+    // An attachment's cycle steal (CH-06, M-04, SO-21): real while the PACT
+    // CSP register's bit 80 is off, else through the I/O ATR group the
+    // attachment names, not the CMR's.  Not a CSP access: no SB4 status and
+    // no address compare (ASSUMED: no source says a cycle steal sets them),
+    // and not a synchronisation point.
+    bool cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value) override;
 
     // The run controls processor control forwards: E,8 reset, E,B start,
     // F,5 / F,1 stop latch, F,3 / E,F temporary stop request, E,1 / E,2

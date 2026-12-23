@@ -43,7 +43,7 @@ ControllerProcessor::ControllerProcessor() : family_(controllerFamily()), cs_(kC
     control_ = std::make_unique<CspProcessorControl>(state_, family_, static_cast<CspMspControl&>(msp_), panel_);
     core_ = std::make_unique<CspCore>(state_, cs_, family_, msp_, *channel_, *control_);
     channel_->setCore(core_.get());
-    control_->setDeviceClock([this](uint64_t n) { channel_->advance(n); });
+    control_->setChannel(channel_.get());
     core_->reset();
     cs_.clear();
 }

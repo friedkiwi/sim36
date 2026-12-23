@@ -195,19 +195,17 @@ public:
     // ModelTable lists them.
     std::string model = "advanced36";
     std::string cspType = "advanced36";
-    // The attachments on the microcode CSP's channel: `default` (every one
-    // SIM/36 models for the machine model), `none`, or a comma-separated
-    // list of their channel addresses, such as `c0`.  The native CSP has no
-    // channel and ignores it.
+    // The attachments on the microcode CSP's channel: `default`, the
+    // model's standard set (on the 5362 the data storage attachment at B0
+    // with the configured drives, and the work station controller at C0),
+    // or `none`, an empty channel.  The native CSP has no channel and
+    // ignores it.
     std::string cspAttachments = "default";
-    // The channel addresses `cspAttachments` may name.
-    static const std::vector<std::string>& cspAttachmentAddresses();
-    // Whether the text is `default`, `none` or a list of known addresses;
-    // normalises it (lower case, no spaces) into `out`.
+    // Whether the text is `default` or `none` (any case); normalises it
+    // into `out`.
     static bool parseCspAttachments(const std::string& text, std::string& out);
-    // Whether the attachment at a channel address (two hex digits, lower
-    // case) is on the channel.
-    bool cspAttachmentSelected(const std::string& address) const;
+    // Whether the channel carries the model's standard attachments.
+    bool standardCspAttachments() const { return cspAttachments != "none"; }
     // The main storage installed, in K; 0 presents the model's largest size.
     // A chosen size must be one the model was sold with
     // (ModelTable::storageSizesKb); `set machine model` drops a size the new

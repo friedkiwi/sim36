@@ -9,7 +9,6 @@
 #include <type_traits>
 
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
@@ -168,47 +167,13 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     return *this;
 }
 
-const std::vector<std::string>& EmulatorConfig::cspAttachmentAddresses()
-{
-    // c0: the work station controller (bus coupler, controller processor,
-    // twinax adapter).
-    static const std::vector<std::string> addresses{"c0"};
-    return addresses;
-}
-
 bool EmulatorConfig::parseCspAttachments(const std::string& text, std::string& out)
 {
     std::string t;
-    for (char ch : text)
-        if (ch != ' ') t.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    if (t == "default" || t == "none") {
-        out = t;
-        return true;
-    }
-    if (t.empty()) return false;
-    std::size_t at = 0;
-    while (at <= t.size()) {
-        const std::size_t comma = std::min(t.find(',', at), t.size());
-        const std::string a = t.substr(at, comma - at);
-        const auto& known = cspAttachmentAddresses();
-        if (std::find(known.begin(), known.end(), a) == known.end()) return false;
-        at = comma + 1;
-    }
+    for (char ch : text) t.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    if (t != "default" && t != "none") return false;
     out = t;
     return true;
-}
-
-bool EmulatorConfig::cspAttachmentSelected(const std::string& address) const
-{
-    if (cspAttachments == "default") return true;
-    if (cspAttachments == "none") return false;
-    std::size_t at = 0;
-    while (at <= cspAttachments.size()) {
-        const std::size_t comma = std::min(cspAttachments.find(',', at), cspAttachments.size());
-        if (cspAttachments.substr(at, comma - at) == address) return true;
-        at = comma + 1;
-    }
-    return false;
 }
 
 void EmulatorConfig::validateStorage(const std::string& path) const
@@ -519,8 +484,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             } else if (k == "csp_attachments") {
                 if (!parseCspAttachments(v, c.cspAttachments))
                     throw ConfigError(path, lineNo, fmt::format(
-                        "csp_attachments must be default, none or a list of channel addresses ({}), not '{}'",
-                        fmt::join(cspAttachmentAddresses(), ", "), v));
+                        "csp_attachments must be default or none, not '{}'", v));
             } else if (k.rfind("csp_ros_", 0) == 0) {
                 const firmware::RosImage* ros = firmware::findRosImage(k.substr(8));
                 if (ros == nullptr) {

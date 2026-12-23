@@ -48,7 +48,31 @@ int pacerBlock(int pacer)
 
 // ---- the coupler as the CSP/I sees it (its device F0) -------------------------
 
-class BusCoupler::ControllerSide final : public CspAttachment {
+// A card on the CSP/I's channel whose lines are a mask.  As on the CSP/S's
+// channel, a line that is up sets its level's request at the next sample; one
+// that falls resets it (followLines(), after every command and advance).
+class LinedCard : public CspAttachment {
+public:
+    void connect(CspChannelHost& host) override { host_ = &host; }
+    bool interruptLine(int level) const override { return ((lines() >> level) & 1) != 0; }
+
+protected:
+    virtual uint8_t lines() const = 0;
+    void followLines()
+    {
+        const uint8_t now = lines();
+        const auto fell = static_cast<uint8_t>(last_ & ~now);
+        for (int k = 1; k <= 4; ++k)
+            if ((fell & (1u << k)) && host_ != nullptr) host_->resetInterruptRequest(k);
+        last_ = now;
+    }
+
+private:
+    CspChannelHost* host_ = nullptr;
+    uint8_t last_ = 0;
+};
+
+class BusCoupler::ControllerSide final : public LinedCard {
 public:
     explicit ControllerSide(BusCoupler& bc) : bc_(bc) {}
 
@@ -72,6 +96,7 @@ public:
         default: break;
         }
         levelFive();
+        followLines();
     }
 
     uint8_t ioSense(uint8_t, uint8_t m) override
@@ -84,6 +109,8 @@ public:
         default: return 0x00;
         }
     }
+
+    uint8_t lines() const override { return level1Request_ && level1Enabled_ ? 0x02 : 0x00; }
 
     void ioControlLoad(uint8_t, uint8_t m, uint8_t v) override
     {
@@ -127,6 +154,7 @@ public:
         default: break;
         }
         levelFive();
+        followLines();
     }
 
     uint8_t ioControlSense(uint8_t, uint8_t) override { return 0x00; }
@@ -147,20 +175,22 @@ public:
     }
 
     uint8_t interruptStatus(uint8_t) const override { return 0x00; }
-    uint8_t interruptLines() const override { return level1Request_ && level1Enabled_ ? 0x02 : 0x00; }
-    void advance(uint64_t) override { levelFive(); }
-
-    // The CSP/S's IOCL 7 v: conditions v << 1 for the CSP/I.
-    void powerOnReset() override
+    void advance(uint64_t, uint64_t) override
     {
-        tag_ = countHigh_ = conditions_ = enables_ = 0;
-        request_ = level1Request_ = level1Enabled_ = false;
+        levelFive();
+        followLines();
     }
 
+    // The CSP/S's IOCL 7 v: conditions v << 1 for the CSP/I.
     void attention(uint8_t v)
     {
         conditions_ |= static_cast<uint8_t>((v & 0x0F) << 1);
         levelFive();
+    }
+
+    std::vector<std::string> describe() const override
+    {
+        return {fmt::format("F0 bus coupler, controller side: {}", text())};
     }
 
     std::string text() const
@@ -196,7 +226,7 @@ private:
 
 // ---- the adapter as the CSP/I's device C0 ------------------------------------
 
-class BusCoupler::AdapterPort final : public CspAttachment {
+class BusCoupler::AdapterPort final : public LinedCard {
 public:
     explicit AdapterPort(BusCoupler& bc) : bc_(bc) {}
 
@@ -205,16 +235,20 @@ public:
     {
         sync();
         bc_.adapter_->ioLoad(bc_.cspiAsTwinax(), m, v);
+        followLines();
     }
     uint8_t ioSense(uint8_t, uint8_t m) override
     {
         sync();
-        return bc_.adapter_->ioSense(m);
+        const uint8_t v = bc_.adapter_->ioSense(m);
+        followLines();
+        return v;
     }
     void ioControlLoad(uint8_t, uint8_t m, uint8_t v) override
     {
         sync();
         bc_.adapter_->ioControlLoad(bc_.cspiAsTwinax(), m, v);
+        followLines();
     }
     uint8_t ioControlSense(uint8_t, uint8_t) override { return 0x00; }
     bool ioCondition(uint8_t, uint8_t) override { return false; }
@@ -225,12 +259,23 @@ public:
         const TwinaxAdapter& t = *bc_.adapter_;
         return (a == 0x30 && t.level3Request()) || (a == 0x40 && t.level4Request()) ? 0x20 : 0x00;
     }
-    uint8_t interruptLines() const override
+    std::vector<std::string> describe() const override
+    {
+        const TwinaxAdapter& t = *bc_.adapter_;
+        return {fmt::format("C0 twinax adapter: latches {:02X} status {:02X} {:02X}{}{}", t.controlLatches(),
+                            t.status1(), t.status2(), t.level3Request() ? ", level 3 request" : "",
+                            t.level4Request() ? ", level 4 request" : "")};
+    }
+    uint8_t lines() const override
     {
         const TwinaxAdapter& t = *bc_.adapter_;
         return static_cast<uint8_t>((t.level3Request() ? 0x08 : 0) | (t.level4Request() ? 0x10 : 0));
     }
-    void advance(uint64_t) override { sync(); }
+    void advance(uint64_t, uint64_t) override
+    {
+        sync();
+        followLines();
+    }
 
 private:
     void sync() { bc_.adapter_->advanceTo(bc_.cspi_->state().clockTime); }
@@ -254,32 +299,6 @@ BusCoupler::BusCoupler(uint8_t address, const BusCouplerHost& host, TwinaxCablin
 }
 
 BusCoupler::~BusCoupler() = default;
-
-void BusCoupler::powerOnReset()
-{
-    db1_ = db2_ = 0;
-    counter_ = 0;
-    counterMode_ = false;
-    level_ = 4;
-    config_ = address_ == 0x90 ? 0x30 : 0x3A;
-    conditions_ = 0;
-    enables_ = 0;
-    request_ = false;
-    tag_ = countHigh_ = 0;
-    pacer_ = -1;
-    opEndDue_ = 0;
-    processorControl_ = 0;
-    diagnostic_ = 0;
-    diagnosticLoaded_ = false;
-    transparent_ = false;
-    transparentTarget_ = 0;
-    ahead_ = 0;
-    cspi_->state() = CspState{};
-    cspi_->controlStore().clear();
-    cspi_->resetAndHold();
-    side_->powerOnReset();
-    adapter_->reset();
-}
 
 TwinaxHost BusCoupler::hostAsTwinax() const
 {
@@ -320,7 +339,16 @@ uint8_t BusCoupler::interruptStatusByte() const
     return static_cast<uint8_t>(conditions_ | (request_ ? 0x02 : 0x00));
 }
 
-void BusCoupler::advance(uint64_t instructions)
+void BusCoupler::followLines()
+{
+    const uint8_t now = interruptLines();
+    const auto fell = static_cast<uint8_t>(lines_ & ~now);
+    for (int k = 1; k <= 4; ++k)
+        if ((fell & (1u << k)) && channel_ != nullptr) channel_->resetInterruptRequest(k);
+    lines_ = now;
+}
+
+void BusCoupler::advance(uint64_t, uint64_t instructions)
 {
     for (uint64_t i = 0; i < instructions; ++i) {
         if (ahead_ > 0) {
@@ -335,6 +363,7 @@ void BusCoupler::advance(uint64_t instructions)
         conditions_ |= kOpEnd;
     }
     updateRequest();
+    followLines();
 }
 
 // ---- cycle steal ---------------------------------------------------------------
@@ -459,6 +488,15 @@ void BusCoupler::startCspi()
 
 // ---- the CSP/S's commands ------------------------------------------------------
 
+// Every command ends with followLines(), whichever way it returns.
+struct BusCoupler::LinesAfter {
+    explicit LinesAfter(BusCoupler& bc) : bc_(bc) {}
+    ~LinesAfter() { bc_.followLines(); }
+    LinesAfter(const LinesAfter&) = delete;
+    LinesAfter& operator=(const LinesAfter&) = delete;
+    BusCoupler& bc_;
+};
+
 void BusCoupler::transparentCommand(int function, uint8_t m, uint8_t& value)
 {
     CspState& s = *host_.state;
@@ -488,6 +526,7 @@ void BusCoupler::transparentCommand(int function, uint8_t m, uint8_t& value)
 
 void BusCoupler::ioLoad(uint8_t device, uint8_t m, uint8_t v)
 {
+    const LinesAfter after(*this);
     if (device == kBroadcast) return;   // the initialisation selects: nothing to remember
     m &= 0xF;
     if (transparent_) {
@@ -520,6 +559,7 @@ void BusCoupler::ioLoad(uint8_t device, uint8_t m, uint8_t v)
 
 uint8_t BusCoupler::ioSense(uint8_t device, uint8_t m)
 {
+    const LinesAfter after(*this);
     if (device == kBroadcast) return 0x00;
     m &= 0xF;
     if (transparent_) {
@@ -539,6 +579,7 @@ uint8_t BusCoupler::ioSense(uint8_t device, uint8_t m)
 
 void BusCoupler::ioControlLoad(uint8_t device, uint8_t m, uint8_t v)
 {
+    const LinesAfter after(*this);
     if (device == kBroadcast) return;
     m &= 0xF;
     if (transparent_) {
@@ -599,6 +640,7 @@ void BusCoupler::ioControlLoad(uint8_t device, uint8_t m, uint8_t v)
 
 uint8_t BusCoupler::ioControlSense(uint8_t device, uint8_t m)
 {
+    const LinesAfter after(*this);
     if (device != kBroadcast && transparent_) {
         uint8_t v = 0;
         transparentCommand(0xC, m, v);

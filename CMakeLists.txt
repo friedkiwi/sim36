@@ -201,6 +201,10 @@ add_library(sim36core STATIC
     src/Processors/Microcode/ControllerProcessor.cpp
     src/Processors/Microcode/BusCoupler.cpp
     src/Processors/Microcode/MicrocodeControlProcessor.cpp
+    src/Processors/Microcode/Attachments/DataStorageAttachment.cpp
+    src/Processors/Microcode/Attachments/DisketteMedium.cpp
+    src/Processors/Microcode/Attachments/FloppyController.cpp
+    src/Processors/Microcode/Attachments/Dlc6Diskette.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
     src/Processors/ControlStorage/ActionControlElementQueue.cpp
@@ -328,6 +332,7 @@ add_executable(sim36_tests
     tests/CspControlTests.cpp
     tests/MicrocodeDebugTests.cpp
     tests/BusCouplerTests.cpp
+    tests/DataStorageAttachmentTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp

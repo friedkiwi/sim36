@@ -1,0 +1,184 @@
+// The data storage attachment (DSA) of the microcode CSP's channel: one card
+// at A0 or B0 that serves the storage devices behind it by device number,
+// with one command set whatever the device (DK-10..DK-20).  On a base 5362
+// the attachment at B0 is DSA 1: the diskette is its device 6, the fixed
+// disk its device 1 (DT-10a, DK-F1).
+//
+// The card's own parts:
+//   - the select byte (IOCL 0 / IOCS 0): device in bits E0, the device's
+//     register in bits 1F; IOCL 1 / IOCS 1 write and read that register;
+//   - the block counters and latches (IOL 0, 1, 2, 9, A read back by IOS;
+//     IOS 3 = IOL 0 & 07), the buffer control (IOL 8), its status (IOS 8:
+//     80 DMA check, 10 device end, 08 channel end);
+//   - two buffers of their own (IOCL B selects one) with a buffer to
+//     storage move (IOL 8 40) and a byte serializer for the diskette card
+//     (IOL 8 20, DT-new TD232);
+//   - cycle steal (DK-15, DK-16): the address register is the LSR the IOCL E
+//     value names (34 by default); control storage with IOCL C 02, one word
+//     address per 2 bytes, else main storage, one byte address per byte,
+//     translated through I/O ATR group A0 with IOCL E 40, else E0 (SO-21);
+//   - interrupts (DK-17, DK-G1): IOCL 8 dev << 5 | 01 enables a device, IOCS
+//     8 shows each enabled device with a request (bit 80 >> dev), IOCL 9
+//     dev << 5 | 01 routes that device to level 1, else to level 4; IOL 6 01
+//     opens the line; IOL 3 resets the level's request latch; IOCL D loads
+//     the diagnostic request register, a bit per device; IOL 7 01 resets the devices'
+//     requests;
+//   - the time-out timer (IOCL A 01 on, 00 off, DK-19): after 1.0 s
+//     (ASSUMED) it raises device 0's request and IOCS B 80; IOCL 6 80 clears
+//     both.
+//
+// A device number with no device behind it keeps what its registers are
+// written and reads it back (ASSUMED, the research model's), with a DPC
+// parity check (IOCS B 20, reset by IOCL 6 08; INFERRED from the ROS's
+// SRC 2120 test).  `trace disk`
+// shows the card's commands and transfers.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Processors/Microcode/Channel.h"
+
+namespace sim36::processors::microcode {
+
+// What a device's data path reaches on the attachment.
+class StorageDataPath {
+public:
+    virtual ~StorageDataPath() = default;
+    virtual uint64_t clockTime() const = 0;
+    // The length the counters give a transfer: (IOL 0 + 1) x ((IOL 1 & 7F) + 1)
+    // bytes (DT-15, DK-E6).
+    virtual std::size_t transferLength() const = 0;
+    // Cycle steal at the address register, which moves on; each returns the
+    // bytes moved.
+    virtual std::size_t intoStorage(const uint8_t* data, std::size_t length) = 0;
+    virtual std::size_t fromStorage(uint8_t* data, std::size_t length) = 0;
+    // The transfer's end: device end and channel end (IOS 8 18).
+    virtual void transferEnded() = 0;
+    // One byte of the serializer (IOL 8 20) between the buffer and the
+    // device: false when the serializer is not running.
+    virtual bool serializerStrobe(bool toDevice, uint8_t& value) = 0;
+    // A line for the event log, when it is on.
+    virtual bool eventsOn() const = 0;
+    virtual void event(const std::string& text) = 0;
+};
+
+// One storage device behind the attachment.
+class StorageDevice {
+public:
+    virtual ~StorageDevice() = default;
+    virtual uint8_t readRegister(uint8_t reg) = 0;
+    virtual void writeRegister(uint8_t reg, uint8_t value) = 0;
+    // The device's own request, before the attachment's enable and routing.
+    virtual bool requestLine() = 0;
+    // An I/O load to the attachment that the device acts on as well.
+    virtual void attachmentLoad(uint8_t m, uint8_t value)
+    {
+        (void)m;
+        (void)value;
+    }
+    virtual void advance(uint64_t clockTime) { (void)clockTime; }
+    virtual std::vector<std::string> describe() { return {}; }
+};
+
+class DataStorageAttachment final : public CspAttachment, private StorageDataPath {
+public:
+    static constexpr int kDevices = 8;
+    static constexpr int kDisketteDevice = 6;
+    // The time-out timer, tenths of a nanosecond (DK-19, ASSUMED 1.0 s).
+    static constexpr uint64_t kTimeoutTenthNanos = 10'000'000'000ULL;
+
+    // `address`: A0 or B0.  SILSB answers 02 for A0, 01 for B0 (DK-17).
+    explicit DataStorageAttachment(uint8_t address);
+    ~DataStorageAttachment() override;
+
+    // The device behind device number `number` (0-7).  The factory gets the
+    // attachment's data path.
+    using DeviceFactory = std::function<std::unique_ptr<StorageDevice>(StorageDataPath&)>;
+    StorageDevice& addDevice(int number, const DeviceFactory& make);
+    StorageDevice* device(int number) { return devices_[number & 7].get(); }
+    uint8_t address() const { return address_; }
+
+    // Where the event log goes; nothing is formatted while `on` says no.
+    void setEventLog(std::function<bool()> on, std::function<void(const std::string&)> write)
+    {
+        logOn_ = std::move(on);
+        log_ = std::move(write);
+    }
+
+    // CspAttachment
+    bool answers(uint8_t device) const override { return device == address_; }
+    void connect(CspChannelHost& host) override { host_ = &host; }
+    void ioLoad(uint8_t device, uint8_t m, uint8_t value) override;
+    uint8_t ioSense(uint8_t device, uint8_t m) override;
+    void ioControlLoad(uint8_t device, uint8_t m, uint8_t value) override;
+    uint8_t ioControlSense(uint8_t device, uint8_t m) override;
+    bool ioCondition(uint8_t device, uint8_t m) override;
+    void ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value) override;
+    uint8_t interruptStatus(uint8_t interruptAddress) const override;
+    void advance(uint64_t clockTime, uint64_t cspInstructions) override;
+    bool interruptLine(int level) const override;
+    std::vector<std::string> describe() const override;
+
+    // IOS 8.
+    uint8_t bufferStatus() const { return ios8_; }
+
+private:
+    // StorageDataPath
+    uint64_t clockTime() const override;
+    std::size_t transferLength() const override;
+    std::size_t intoStorage(const uint8_t* data, std::size_t length) override;
+    std::size_t fromStorage(uint8_t* data, std::size_t length) override;
+    void transferEnded() override;
+    bool serializerStrobe(bool toDevice, uint8_t& value) override;
+    bool eventsOn() const override { return logOn_ && logOn_(); }
+    void event(const std::string& text) override;
+
+    // Each device with a request, bit 0x80 >> device.
+    uint8_t requests() const;
+    uint8_t addressRegister() const;
+    bool toControlStorage() const { return (control_[0xC] & 0x02) != 0; }
+    uint8_t atrGroup() const { return (control_[0xE] & 0x40) != 0 ? 0xA0 : 0xE0; }
+    int selectedBuffer() const;
+    void bufferTransfer();
+    void resetDevices();
+    void note(const std::string& what);
+    static uint8_t bit(int device) { return static_cast<uint8_t>(0x80 >> (device & 7)); }
+
+    uint8_t address_;
+    uint8_t silsbBit_;
+    CspChannelHost* host_ = nullptr;
+    std::array<std::unique_ptr<StorageDevice>, kDevices> devices_;
+    // Registers of device numbers with nothing behind them.
+    std::map<uint8_t, uint8_t> unattachedRegisters_;
+    uint8_t select_ = 0;
+    std::array<uint8_t, 16> load_{};      // IOL latches
+    std::array<uint8_t, 16> control_{};   // IOCL latches
+    uint8_t ios8_ = 0x1C;
+    uint8_t enabled_ = 0;      // by device, bit 0x80 >> device
+    uint8_t levelOne_ = 0;     // routed to level 1
+    uint8_t diagnostic_ = 0;   // IOCL D requests
+    bool timerRunning_ = false;
+    uint64_t timerStart_ = 0;
+    bool timerFired_ = false;      // IOCS B 80
+    bool timerRequest_ = false;    // device 0's request
+    bool dpcParityCheck_ = false;  // IOCS B 20
+    // The two buffers, 1 and 2 (index 0 unused).
+    std::array<std::vector<uint8_t>, 3> buffers_;
+    struct Serializer {
+        bool running = false;
+        int buffer = 1;
+        std::size_t next = 0;
+        std::size_t length = 0;
+    } serializer_;
+    std::function<bool()> logOn_;
+    std::function<void(const std::string&)> log_;
+};
+
+}  // namespace sim36::processors::microcode

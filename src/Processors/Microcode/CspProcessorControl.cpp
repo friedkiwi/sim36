@@ -1,5 +1,6 @@
 #include "Processors/Microcode/CspProcessorControl.h"
 
+#include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/MspBridge.h"
 #include "Processors/Microcode/ServiceProcessor.h"
 
@@ -351,7 +352,7 @@ void CspProcessorControl::advance(uint64_t instructions)
     s_.ioClocks = CspInterruptControls::ioClocks(s_);
     // P-24: the CSP IL5 latch, sampled while the IL5 interrupt is enabled.
     if (s_.cspIl5Latch && s_.il5InterruptEnabled) s_.request[5] = true;
-    if (deviceClock_) deviceClock_(instructions);
+    if (channel_ != nullptr) channel_->advance(instructions);
 }
 
 }  // namespace sim36::processors::microcode

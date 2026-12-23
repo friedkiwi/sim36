@@ -1,5 +1,6 @@
 #include "Processors/Microcode/Channel.h"
 
+#include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/CspCore.h"
 #include "Processors/Microcode/CspProcessorControl.h"
 
@@ -14,32 +15,40 @@ constexpr uint8_t kPebChannelCheck = 0x02;
 
 Channel::Channel(CspState& state, const CspFamily& family) : s_(state), family_(family) {}
 
-void Channel::attach(std::unique_ptr<CspAttachment> card) { cards_.push_back(std::move(card)); }
+void Channel::attach(std::unique_ptr<CspAttachment> card)
+{
+    card->connect(*this);
+    cards_.push_back(std::move(card));
+}
 
 void Channel::advance(uint64_t instructions)
 {
     if (cards_.empty()) return;
-    for (auto& c : cards_) c->advance(instructions);
-    refreshInterruptLines();
+    for (auto& c : cards_) {
+        c->advance(s_.clockTime, instructions);
+        for (int k = 1; k <= 4; ++k)
+            if (c->interruptLine(k)) s_.request[k] = true;
+    }
 }
 
-void Channel::powerOnReset()
+void Channel::resetInterruptRequest(int level)
 {
-    for (auto& c : cards_) c->powerOnReset();
-    lines_ = 0;
+    if (level >= 1 && level <= 4) s_.request[level] = false;
 }
 
-// A level's request follows the OR of the lines: set when it rises, reset
-// when it falls.  Nothing else sets the level 1-4 requests.
-void Channel::refreshInterruptLines()
+bool Channel::cycleStealControl(uint16_t address, bool write, uint16_t& word)
 {
-    uint8_t lines = 0;
-    for (auto& c : cards_) lines |= c->interruptLines();
-    lines &= 0x1E;
-    const uint8_t changed = static_cast<uint8_t>(lines ^ lines_);
-    for (int k = 1; k <= 4; ++k)
-        if (changed & (1u << k)) s_.request[static_cast<std::size_t>(k)] = (lines & (1u << k)) != 0;
-    lines_ = lines;
+    if (controlStore_ == nullptr || !controlStore_->installed(address)) return false;
+    if (write)
+        controlStore_->setWord(address, word);
+    else
+        word = controlStore_->word(address);
+    return true;
+}
+
+bool Channel::cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value)
+{
+    return mainStorage_ != nullptr && mainStorage_->cycleStealMain(address, atrGroup, write, value);
 }
 
 CspAttachment* Channel::find(uint8_t device)
@@ -143,12 +152,10 @@ void Channel::ioLoad(uint8_t device, uint8_t m, uint8_t value)
         channelLoad(m & 0xF, value);
         return;
     }
-    if (CspAttachment* card = find(device)) {
+    if (CspAttachment* card = find(device))
         card->ioLoad(device, m, value);
-        refreshInterruptLines();
-    } else {
+    else
         absent(device);
-    }
 }
 
 void Channel::ioControlLoad(uint8_t device, uint8_t m, uint8_t value)
@@ -158,12 +165,10 @@ void Channel::ioControlLoad(uint8_t device, uint8_t m, uint8_t value)
         channelControlLoad(m & 0xF, value);
         return;
     }
-    if (CspAttachment* card = find(device)) {
+    if (CspAttachment* card = find(device))
         card->ioControlLoad(device, m, value);
-        refreshInterruptLines();
-    } else {
+    else
         absent(device);
-    }
 }
 
 uint8_t Channel::ioSense(uint8_t device, uint8_t m) { return static_cast<uint8_t>(ioSenseDetail(device, m).value); }
@@ -186,7 +191,6 @@ CspSensed Channel::ioSenseDetail(uint8_t device, uint8_t m)
     if (CspAttachment* card = find(device)) {
         CspSensed r;
         r.value = card->ioSense(device, m);
-        refreshInterruptLines();
         return r;
     }
     absent(device);
@@ -208,7 +212,6 @@ CspSensed Channel::ioControlSenseDetail(uint8_t device, uint8_t m)
     if (CspAttachment* card = find(device)) {
         CspSensed r;
         r.value = card->ioControlSense(device, m);
-        refreshInterruptLines();
         return r;
     }
     absent(device);
@@ -239,12 +242,10 @@ bool Channel::ioCondition(uint8_t device, uint8_t m)
 void Channel::ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value)
 {
     if (device == kChannel) return;   // nothing moves at the channel
-    if (CspAttachment* card = find(device)) {
+    if (CspAttachment* card = find(device))
         card->ioStorage(device, m, toStorage, value);
-        refreshInterruptLines();
-    } else {
+    else
         absent(device);
-    }
 }
 
 }  // namespace sim36::processors::microcode

@@ -109,7 +109,7 @@ struct Rig {
     Rig()
     {
         channel.setCore(&core);
-        control.setDeviceClock([this](uint64_t n) { channel.advance(n); });
+        control.setChannel(&channel);
         BusCouplerHost host;
         host.state = &s;
         host.controlStore = &cs;
@@ -204,6 +204,7 @@ TEST_CASE("work station controller: configuration, presence probe and the level'
     r.l(0x6, 0x01);
     r.cl(0x6, 0x02);
     CHECK(r.sense(0x2) == 0x02);
+    r.channel.advance(1);   // the line sets the latch at the channel's sample
     CHECK(r.s.request[4]);
     CHECK(r.channel.senseInterruptLevelStatus(0x40) == 0x20);
     CHECK(r.channel.senseInterruptLevelStatus(0x20) == 0x00);
@@ -218,10 +219,12 @@ TEST_CASE("work station controller: without the master enable the request does n
     Rig r;
     r.cl(0x6, 0x02);   // the request latch toggles on
     CHECK(r.sense(0x2) == 0x02);
+    r.channel.advance(1);
     CHECK_FALSE(r.s.request[4]);
     r.l(0x6, 0x01);
+    r.channel.advance(1);
     CHECK(r.s.request[4]);
-    r.l(0x7, 0x01);
+    r.l(0x7, 0x01);   // the line falls: the coupler resets the level's latch
     CHECK_FALSE(r.s.request[4]);
 }
 

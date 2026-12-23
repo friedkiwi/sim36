@@ -103,7 +103,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
                                                                                           media_->disk(), trace);
         break;
     case CspKind::Microcode:
-        csp_ = std::make_unique<processors::microcode::MicrocodeControlProcessor>(state, config, trace);
+        csp_ = std::make_unique<processors::microcode::MicrocodeControlProcessor>(state, config, trace, media_.get());
         break;
     }
     if (!csp_) throw std::logic_error("unknown control processor kind");

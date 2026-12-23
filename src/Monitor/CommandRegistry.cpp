@@ -233,7 +233,6 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"default"});
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-attachments")) {
             words({"default", "none"});
-            for (const std::string& t : configuration::EmulatorConfig::cspAttachmentAddresses()) out.words.push_back(t);
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
             for (const std::string& t : configuration::CspTypeTable::known()) out.words.push_back(t);
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {
