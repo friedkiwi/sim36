@@ -133,7 +133,9 @@ public:
     static void keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live);
     // The same complete volatile-state record a checkpoint carries, without
     // the media, for the panic dump: one encoder, so the emergency path
-    // cannot quietly omit a latch.
+    // cannot quietly omit a latch.  The record carries the native model's
+    // state, so it needs that model; the panic dump leaves it out for any
+    // other control processor.
     static std::vector<uint8_t> writeDiagnosticRuntime(machine::Machine& machine);
 
 private:

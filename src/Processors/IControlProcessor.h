@@ -8,6 +8,7 @@
 // transient area, the SVC table) stays in IControlStorageProcessor.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "Configuration/ModelTable.h"
@@ -43,6 +44,41 @@ public:
     virtual void iplMainProcessor() = 0;
 
     virtual void controlStorageTerminate() = 0;
+
+    // The machine's power-on reset of the processors, once the displays'
+    // sessions have ended.  `clearScheduledEvents` drops the machine's
+    // pending scheduler events.  The default is the order a virtual CSP has
+    // always used: the MSP reset, the scheduler cleared, stage A, stage B.
+    // A control processor whose microcode owns its reset sequence overrides
+    // this and calls the scheduler hook where that sequence needs it.
+    virtual void powerOnReset(const std::function<void()>& clearScheduledEvents);
+
+    // ---- run control ----------------------------------------------------
+    // What the monitor's `start`, `step` and `ipl` ask of any control
+    // processor.
+
+    // SSP has powered the system off and the control processor has turned
+    // that into a stopped machine; only an IPL powers it on again.  A control
+    // processor that cannot recognise that boundary never reports it.
+    virtual bool powerOffRequested() const { return false; }
+
+    // The MSP is stopped because the control processor parked it with no
+    // task to run.  It then holds no runnable registers, so `start` and
+    // `step` leave it stopped and the run loop resumes it when host work
+    // dispatches a task.  By default a stopped MSP is simply restarted.
+    virtual bool parkedIdle() const { return false; }
+
+    // ---- diagnostic hooks -----------------------------------------------
+    // What the machine installs for its traces, check reports and dumps,
+    // and for the MSP's member-filtered breakpoints and traces.  A hook left
+    // empty stays unset, and its users print their own "not available" text.
+    struct DiagnosticDescribers {
+        std::function<std::string()> srcState;          // the running task, for SRC traces and dumps
+        std::function<std::string()> checkState;        // added to a processor check report
+        std::function<std::string()> activeMember;      // the member at the MSP's IAR, described
+        std::function<std::string()> activeMemberName;  // that member's name, or empty
+    };
+    virtual DiagnosticDescribers diagnosticDescribers() { return {}; }
 
     // The native Advanced/36 model, when this is it, else null.  Monitor
     // commands, checkpoints and the native run loop reach past the

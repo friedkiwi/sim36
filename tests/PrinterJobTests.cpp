@@ -72,6 +72,8 @@ struct LocalPrinter {
     monitor::Tracer trace;
     fs::path directory;
     PrinterBackend* backend = nullptr;
+    // Declared before the printer, which borrows it.
+    std::unique_ptr<PrinterBackend> owned;
     std::unique_ptr<devices::VirtualPrinter> printer;
 
     explicit LocalPrinter(const std::string& output)
@@ -79,19 +81,19 @@ struct LocalPrinter {
         directory = fs::temp_directory_path() /
                     ("sim36-printer-jobs-" + output + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::remove_all(directory);
-        auto owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "1.0", &trace, [] {}, output,
-                                                      directory.string());
+        owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "1.0", &trace, [] {}, output, directory.string());
         backend = owned.get();
         configuration::StationConfig config;
         config.port = 1;
         config.address = 0;
         config.role = "printer";
         config.deviceCode = "PB";
-        printer = std::make_unique<devices::VirtualPrinter>(config, std::move(owned), trace);
+        printer = std::make_unique<devices::VirtualPrinter>(config, *owned, trace);
     }
     ~LocalPrinter()
     {
         printer.reset();
+        owned.reset();
         fs::remove_all(directory);
     }
     LocalPrinter(const LocalPrinter&) = delete;

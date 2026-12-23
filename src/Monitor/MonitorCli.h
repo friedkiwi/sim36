@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -183,12 +184,16 @@ private:
     void pumpLiveWork();
     void runLiveItem(LiveWork& item);
     void startExecution(const std::vector<std::string>& a);
-    void startExecution(processors::controlstorage::As36ControlStorageProcessor* csp, const std::string& what);
-    void liveBody(processors::controlstorage::As36ControlStorageProcessor* csp);
+    void startExecution(processors::IControlProcessor* csp, const std::string& what);
+    void liveBody(processors::IControlProcessor* csp);
     void stopExecution(const std::vector<std::string>& a);
     void joinLiveThread();
     void waitCommand(const std::vector<std::string>& a);
     bool refuseWhileRunning(const char* verb);
+    // A command that issues a supervisor call itself needs a control
+    // processor that serves them natively: on any other, say so, naming the
+    // command, and return true before anything is written.
+    bool refuseWithoutNativeSvc(const char* verb);
     static std::string exceptionMessage(const std::exception_ptr& e);
     bool deliverPendingAttentions(processors::controlstorage::As36ControlStorageProcessor& csp);
     bool deliverPendingInputStatuses(processors::controlstorage::As36ControlStorageProcessor& csp);
@@ -216,6 +221,9 @@ private:
     std::thread::id liveThreadId_;
     long long liveInstructions_ = 0;
     std::exception_ptr liveFault_;
+    // When the native run loop last yielded to a station's Telnet
+    // negotiation (driveNativeMachine).
+    std::chrono::steady_clock::time_point lastNegotiationYield_{};
 
     // Console sign-on wake progress: 0 = none, 1 = device-present delivered,
     // 2 = completion delivered.  Reset on boot.

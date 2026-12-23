@@ -530,19 +530,37 @@ std::string PanicDump::create(const std::string& description, const std::string&
                 archive.text("runtime/unavailable.txt", "No machine had been constructed when panic was entered.\n");
             } else {
                 machine::Machine& m = *machine;
+                // The runtime record, the task list, the CSP state and the
+                // system queue are the native model's own bookkeeping.  Any
+                // other control processor still gets everything else, and
+                // one line saying what is left out.
+                processors::IControlProcessor& cp = m.controlProcessor();
+                const bool native = cp.nativeModel() != nullptr;
                 // Memory is the least replaceable section and has no
                 // precondition, so capture it before richer snapshots.
                 trySection(errors, "main storage",
                            [&] { archive.bytes("runtime/main-storage.bin", m.state.raw(), static_cast<std::size_t>(m.state.backingBytes())); });
-                trySection(errors, "native runtime",
-                           [&] { archive.bytes("runtime/runtime.bin", MachineSnapshot::writeDiagnosticRuntime(m)); });
+                if (native)
+                    trySection(errors, "native runtime",
+                               [&] { archive.bytes("runtime/runtime.bin", MachineSnapshot::writeDiagnosticRuntime(m)); });
+                else
+                    archive.text("runtime/native-model-absent.txt",
+                                 fmt::format("The {} control storage processor ({}) is not the native model: the runtime "
+                                             "record, tasks, CSP state and system queue space are not captured.\n",
+                                             cp.modelName(), configuration::cspKindName(cp.kind())));
                 trySection(errors, "runtime summary", [&] { archive.text("runtime/summary.txt", renderRuntime(m)); });
                 trySection(errors, "processor check history",
                            [&] { archive.text("runtime/check-history.txt", renderCheckHistory(m)); });
-                trySection(errors, "tasks", [&] { archive.text("runtime/tasks.txt", renderTasks(m)); });
-                trySection(errors, "CSP state", [&] { archive.text("runtime/csp-state.txt", renderCsp(m)); });
-                trySection(errors, "system queue ownership",
-                           [&] { archive.text("runtime/system-queue-space.txt", renderSystemQueue(m)); });
+                if (native) {
+                    trySection(errors, "tasks", [&] { archive.text("runtime/tasks.txt", renderTasks(m)); });
+                    trySection(errors, "CSP state", [&] { archive.text("runtime/csp-state.txt", renderCsp(m)); });
+                    trySection(errors, "system queue ownership",
+                               [&] { archive.text("runtime/system-queue-space.txt", renderSystemQueue(m)); });
+                } else {
+                    // What was in the drives, so a dump without the native
+                    // record still names its media.
+                    trySection(errors, "media", [&] { archive.text("runtime/media.txt", join(m.mediaLines()) + "\n"); });
+                }
                 trySection(errors, "device state", [&] { archive.text("runtime/device-state.txt", renderDevices(m)); });
                 trySection(errors, "last I/O buffers", [&] {
                     archive.bytes("io/fixed-disk-last-read.bin", m.devices().disk.lastRead());
