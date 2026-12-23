@@ -38,6 +38,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/SimulatorSession.h"
+#include "Monitor/Tracer.h"
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/CspInstructionSet.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
@@ -556,4 +557,114 @@ TEST_CASE("csp debug: completion offers cs and the CSP registers")
     const CommandRegistry::Completion types = CommandRegistry::complete({"set", "machine", "csp-type"});
     CHECK(has(types, "advanced36"));
     CHECK(has(types, "microcode"));
+}
+
+// ---- the controller processor (CSP/I) behind the bus coupler at C0 ------------
+// The same verbs, with `cs:c0` for its control storage and `csp:c0` for its
+// registers and trace.
+
+namespace {
+
+// The CSP/S's program: start the CSP/I at C0 (reset, then start) and loop.
+std::vector<uint16_t> startControllerProgram()
+{
+    return {0xA0C0,                 // LI r0.low,C0
+            0xA180, 0xB181,         // LI r1.low,80; IOCL 1: reset and hold
+            0xA120, 0xB181,         // LI r1.low,20; IOCL 1: start
+            branchTo(0x005)};
+}
+
+}  // namespace
+
+TEST_CASE("csp debug: cs:c0 forms address the controller processor's control storage")
+{
+    MicrocodeMachine mm(storeProgram());
+    ControllerProcessor& cspi = mm.csp().busCouplers().at(0)->controller();
+    CHECK(contains(mm.run({"poke", "cs:c0", "10", "A812A034"}), "poked 2 word(s) at cs:c0 0010"));
+    CHECK(cspi.controlStore().word(0x0010) == 0xA812);
+    CHECK(mm.word(0x0010) == ControlStore::kFill);   // the CSP/S's storage is untouched
+    CHECK(contains(mm.run({"dump", "cs:c0", "10", "2"}), "0010  a812 a034"));
+    CHECK(contains(mm.run({"dis", "cs:c0", "10", "1"}), "0010  a812"));
+    CHECK(contains(mm.run({"findmem", "cs:c0", "a812a034"}), "findmem cs:c0 0010"));
+    CHECK(contains(mm.run({"watch", "cs:c0", "20"}), "watching cs:c0 0020..0020"));
+    CHECK(contains(mm.run({"watch", "list"}), "  cs:c0 0020..0020"));
+    CHECK(contains(mm.run({"poke", "cs:c0", "20", "1234"}), "watch cs:c0 0020 <- 1234 (was BEA3)"));
+    mm.run({"watch", "off"});
+    CHECK(cspi.controlStore().watches().empty());
+
+    const fs::path file = mm.dir / "cspi.bin";
+    mm.run({"savemain", "cs:c0", file.string()});
+    CHECK(fs::file_size(file) == 2 * 0x10000);
+    CHECK(contains(mm.run({"loadfile", "cs:c0", file.string(), "0"}), "loaded 65536 words at cs:c0 0000"));
+}
+
+TEST_CASE("csp debug: show csp:c0 and set csp:c0 show and set the controller processor's registers")
+{
+    MicrocodeMachine mm(storeProgram());
+    ControllerProcessor& cspi = mm.csp().busCouplers().at(0)->controller();
+    CHECK(contains(mm.run({"set", "csp:c0", "lsr14", "0123"}), "csp:c0 lsr14 = 0123"));
+    CHECK(cspi.state().lsr[0x14] == 0x0123);
+    CHECK(mm.state().lsr[0x14] == 0x0000);
+    const std::string text = mm.run({"show", "csp:c0"});
+    CAPTURE(text);
+    CHECK(contains(text, "CSP/I C0: 0 instructions, level 0, MAR 0000, held"));
+    CHECK(contains(text, "C0 bus coupler: DB1 00"));
+    CHECK(contains(text, "LSR 10: 0000 0000 0000 0000 0123"));
+    // show csp names the controller processor too.
+    CHECK(contains(mm.run({"show", "csp"}), "CSP/I C0: 0 instructions"));
+    CHECK(refusal([&] { mm.cli->executeTokens({"show", "csp:90"}); }) ==
+          "no controller processor at 90 on this machine's channel; it has c0");
+    CHECK(refusal([&] { mm.cli->executeTokens({"dump", "cs:90", "0"}); }) ==
+          "no controller processor at 90 on this machine's channel; it has c0");
+}
+
+TEST_CASE("csp debug: break cs:c0 stops the run when the controller processor reaches it")
+{
+    MicrocodeMachine mm(startControllerProgram());
+    ControllerProcessor& cspi = mm.csp().busCouplers().at(0)->controller();
+    // The CSP/I's program: two loads and a loop.
+    mm.run({"poke", "cs:c0", "0", "A812", "A034", "0002"});
+    CHECK(contains(mm.run({"break", "cs:c0", "1", "second"}), "breakpoint set at cs:c0 0001 (second)"));
+    CHECK(contains(mm.run({"break", "list"}), "  cs:c0 0001  second"));
+    const std::string first = mm.run({"step", "100"});
+    CAPTURE(first);
+    CHECK(mm.state().stop == CspStop::Breakpoint);
+    CHECK(contains(first, "stopped: CSP/I C0 breakpoint at cs 0001 (second)"));
+    CHECK(cspi.state().instructions == 1);
+    CHECK((cspi.state().lsr[0] >> 8) == 0x12);
+    // step goes on past it, on both processors.
+    mm.run({"step", "10"});
+    CHECK(mm.state().stop == CspStop::None);
+    CHECK(cspi.state().lsr[0] == 0x1234);
+    CHECK(contains(mm.run({"break", "clear", "cs:c0", "1"}), "cleared breakpoint at cs:c0 0001"));
+    CHECK(cspi.core().breakpoints().empty());
+}
+
+TEST_CASE("csp debug: with no attachments on the channel there is no cs:c0")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.cfg.cspAttachments = "none";
+    mm.machine = std::make_unique<machine::Machine>(mm.cfg);
+    mm.machine->reset();
+    mm.cli = std::make_unique<MonitorCli>(*mm.machine);
+    CHECK(mm.csp().busCouplers().empty());
+    CHECK(refusal([&] { mm.cli->executeTokens({"dis", "cs:c0"}); }) ==
+          "no controller processor at c0 on this machine's channel (it has none)");
+}
+
+TEST_CASE("csp debug: csp-attachments and trace csp:c0 parse")
+{
+    std::string out;
+    CHECK(configuration::EmulatorConfig::parseCspAttachments("C0", out));
+    CHECK(out == "c0");
+    CHECK(configuration::EmulatorConfig::parseCspAttachments("none", out));
+    CHECK_FALSE(configuration::EmulatorConfig::parseCspAttachments("c0,77", out));
+    configuration::EmulatorConfig cfg;
+    CHECK(cfg.cspAttachmentSelected("c0"));
+    cfg.cspAttachments = "none";
+    CHECK_FALSE(cfg.cspAttachmentSelected("c0"));
+    CHECK(monitor::parseTraceFlags("csp,csp:c0") == (monitor::TraceCsp | monitor::TraceCspC0));
+    using monitor::CommandRegistry;
+    const auto words = CommandRegistry::complete({"dis"}).words;
+    CHECK(std::find(words.begin(), words.end(), "cs:c0") != words.end());
 }

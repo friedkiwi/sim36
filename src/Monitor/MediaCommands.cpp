@@ -919,7 +919,7 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
 
 void MonitorCli::saveMain(const std::vector<std::string>& a)
 {
-    if (auto* cp = controlStorageForm(a)) { saveControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { saveControlStorage(*cp, a); return; }
     if (a.size() != 2) {
         fmt::print("usage: savemain [cs] <file>\n");
         return;

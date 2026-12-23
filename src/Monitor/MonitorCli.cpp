@@ -189,11 +189,12 @@ void MonitorCli::show(const std::vector<std::string>& a)
         }
     } else if (what == "atrfiles") {
         showAtrFiles();
-    } else if (what == "csp") {
+    } else if (what == "csp" || what.rfind("csp:", 0) == 0) {
         if (auto* microcode = microcodeCsp()) {
-            showMicrocodeCsp(*microcode);
+            showMicrocodeCsp(*microcode, cspProcessor(what));
             return;
         }
+        if (what != "csp") cspProcessor(what);   // refuses: no controller processor on the native CSP
         fmt::print("model {}\n", m_.controlStorage().modelName());
         fmt::print("transient area busy={} queue={}\n", boolText(m_.controlStorage().transients().busy()),
                    m_.controlStorage().transients().queueDepth());
@@ -260,7 +261,7 @@ void MonitorCli::dumpSector(const std::vector<std::string>& a)
 void MonitorCli::dump(const std::vector<std::string>& a)
 {
     if (a.size() < 2) { fmt::print("dump [cs] <addr|xr1|xr2> [len]\n"); return; }
-    if (auto* cp = controlStorageForm(a)) { dumpControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { dumpControlStorage(*cp, a); return; }
     int addr;
     if (equalsIgnoreCase(a[1], "xr1")) addr = m_.state.msp.xr1;
     else if (equalsIgnoreCase(a[1], "xr2")) addr = m_.state.msp.xr2;
@@ -276,7 +277,10 @@ void MonitorCli::dump(const std::vector<std::string>& a)
 
 void MonitorCli::setRegister(const std::vector<std::string>& a)
 {
-    if (a.size() > 1 && equalsIgnoreCase(a[1], "csp")) { setCspRegister(a); return; }
+    if (a.size() > 1 && (equalsIgnoreCase(a[1], "csp") || toLower(a[1]).rfind("csp:", 0) == 0)) {
+        setCspRegister(a);
+        return;
+    }
     if (a.size() < 3) { fmt::print("set <reg> <hex>\n"); return; }
     machine::MspRegisters& r = m_.state.msp;
     const std::string reg = toLower(a[1]);
@@ -429,7 +433,7 @@ void MonitorCli::load(const std::vector<std::string>& a)
 // Load raw bytes, so a decode run can be diffed over exactly the same input.
 void MonitorCli::loadFile(const std::vector<std::string>& a)
 {
-    if (auto* cp = controlStorageForm(a)) { loadControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { loadControlStorage(*cp, a); return; }
     if (a.size() < 3) { fmt::print("loadfile [cs] <path> <hexaddr>\n"); return; }
     std::ifstream in(a[1], std::ios::binary);
     if (!in) throw storage::FileNotFoundError::forPath(a[1]);
@@ -446,7 +450,7 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
 
 void MonitorCli::disassemble(const std::vector<std::string>& a)
 {
-    if (auto* cp = controlStorageForm(a)) { disassembleControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { disassembleControlStorage(*cp, a); return; }
     int addr = a.size() > 1 ? hexArgument(a[1], "disassembly address") : m_.state.msp.iar;
     const int count = a.size() > 2 ? intArgument(a[2], "instruction count", 0) : 16;
     for (int i = 0; i < count; ++i) {
@@ -510,17 +514,20 @@ void MonitorCli::step(const std::vector<std::string>& a)
 void MonitorCli::breakCommand(const std::vector<std::string>& a)
 {
     if (a.size() < 2) {
-        fmt::print("break [cs] <hexaddr> [name] | break list | break clear [[cs] hexaddr]\n");
+        fmt::print("break [cs[:<address>]] <hexaddr> [name] | break list | break clear [cs[:<address>]] [hexaddr]\n");
         return;
     }
-    if (auto* cp = controlStorageForm(a)) { breakControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { breakControlStorage(*cp, a); return; }
     const std::string sub = toLower(a[1]);
     if (sub == "clear")
-        if (auto* cp = controlStorageForm(a, 2)) { breakControlStorage(*cp, a); return; }
+        if (auto cp = controlStorageForm(a, 2)) { breakControlStorage(*cp, a); return; }
     if (sub == "list") {
         const auto& bps = m_.msp().breakpoints();
         auto* microcode = microcodeCsp();
-        const std::size_t csCount = microcode != nullptr ? microcode->core().breakpoints().size() : 0;
+        std::vector<processors::microcode::CspProcessorView> processors;
+        if (microcode != nullptr) processors = microcode->processors();
+        std::size_t csCount = 0;
+        for (const auto& p : processors) csCount += p.core->breakpoints().size();
         if (bps.empty() && csCount == 0) { fmt::print("no breakpoints\n"); return; }
         fmt::print("{} breakpoint(s):\n", bps.size() + csCount);
         for (const auto& bp : bps) {
@@ -528,9 +535,9 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
             // loader (milestone 5) can attribute it.
             fmt::print("  {:04X}{}\n", bp.first, bp.second.empty() ? "" : "  " + bp.second);
         }
-        if (microcode != nullptr)
-            for (const auto& bp : microcode->core().breakpoints())
-                fmt::print("  cs {:04X}{}\n", bp.first, bp.second.empty() ? "" : "  " + bp.second);
+        for (const auto& p : processors)
+            for (const auto& bp : p.core->breakpoints())
+                fmt::print("  {} {:04X}{}\n", p.space, bp.first, bp.second.empty() ? "" : "  " + bp.second);
         return;
     }
     if (sub == "member") {
@@ -554,7 +561,8 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
                                    : fmt::format("no breakpoint at {:04X}", at));
         } else {
             m_.msp().clearAllBreakpoints();
-            if (auto* microcode = microcodeCsp()) microcode->core().clearBreakpoints();
+            if (auto* microcode = microcodeCsp())
+                for (const auto& p : microcode->processors()) p.core->clearBreakpoints();
             fmt::print("all breakpoints cleared\n");
         }
         return;
@@ -584,25 +592,29 @@ void MonitorCli::watch(const std::vector<std::string>& a)
         m_.state.onWatchWrite = nullptr;
         wsContractAutoWatch_ = false;
         wsContractWatchStation_.clear();
-        if (microcode != nullptr) {
-            microcode->controlStore().clearWatches();
-            microcode->core().onWatchStore = nullptr;
-        }
+        if (microcode != nullptr)
+            for (const auto& p : microcode->processors()) {
+                p.controlStore->clearWatches();
+                p.core->onWatchStore = nullptr;
+            }
         fmt::print("watchpoints cleared\n");
         return;
     }
     if (a.size() >= 2 && equalsIgnoreCase(a[1], "list")) {
-        const auto& cs = microcode != nullptr ? microcode->controlStore().watches()
-                                              : std::vector<std::pair<uint16_t, uint16_t>>{};
-        const std::size_t count = m_.state.watches().size() + cs.size();
+        std::vector<processors::microcode::CspProcessorView> processors;
+        if (microcode != nullptr) processors = microcode->processors();
+        std::size_t count = m_.state.watches().size();
+        for (const auto& p : processors) count += p.controlStore->watches().size();
         if (count == 0) { fmt::print("no watchpoints\n"); return; }
         fmt::print("{} watchpoint(s):\n", count);
         for (const auto& w : m_.state.watches()) fmt::print("  {:04X}..{:04X}\n", w.first, w.second);
-        for (const auto& w : cs) fmt::print("  cs {:04X}..{:04X}\n", w.first, w.second);
+        for (const auto& p : processors)
+            for (const auto& w : p.controlStore->watches())
+                fmt::print("  {} {:04X}..{:04X}\n", p.space, w.first, w.second);
         return;
     }
     if (a.size() < 2) { fmt::print("watch [cs] <addr> [len] | off | list\n"); return; }
-    if (auto* cp = controlStorageForm(a)) { watchControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { watchControlStorage(*cp, a); return; }
     const int at = hexArgument(a[1], "watch address");
     const int len = a.size() > 2 ? hexArgument(a[2], "watch length") : 1;
     m_.state.addWatch(at, at + len - 1);
@@ -652,7 +664,7 @@ bool MonitorCli::parseHexBytes(const std::vector<std::string>& a, std::size_t fr
 
 void MonitorCli::poke(const std::vector<std::string>& a)
 {
-    if (auto* cp = controlStorageForm(a)) { pokeControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { pokeControlStorage(*cp, a); return; }
     if (a.size() < 3) { fmt::print("poke [cs] <hexaddr> <hexbyte...>\n"); return; }
     const int at = hexArgument(a[1], "poke address");
     std::vector<uint8_t> b;
@@ -703,7 +715,7 @@ void MonitorCli::patch(const std::vector<std::string>& a)
 // Read-only byte-pattern search over real guest storage.
 void MonitorCli::findMemory(const std::vector<std::string>& a)
 {
-    if (auto* cp = controlStorageForm(a)) { findControlStorage(*cp, a); return; }
+    if (auto cp = controlStorageForm(a)) { findControlStorage(*cp, a); return; }
     if (a.size() < 2) { fmt::print("findmem [cs] <hexbytes>\n"); return; }
     std::vector<uint8_t> pattern;
     if (!parseHexBytes(a, 1, pattern) || pattern.empty()) return;
@@ -808,11 +820,34 @@ MicrocodeControlProcessor* MonitorCli::microcodeCsp()
     return dynamic_cast<MicrocodeControlProcessor*>(&m_.controlProcessor());
 }
 
-MicrocodeControlProcessor* MonitorCli::controlStorageForm(const std::vector<std::string>& a, std::size_t at)
+std::optional<processors::microcode::CspProcessorView> MonitorCli::controlStorageForm(
+    const std::vector<std::string>& a, std::size_t at)
 {
-    if (a.size() <= at || !equalsIgnoreCase(a[at], "cs")) return nullptr;
-    if (MicrocodeControlProcessor* cp = microcodeCsp()) return cp;
-    throw MonitorError("control storage belongs to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+    if (a.size() <= at) return std::nullopt;
+    const std::string word = toLower(a[at]);
+    if (word != "cs" && word.rfind("cs:", 0) != 0) return std::nullopt;
+    MicrocodeControlProcessor* cp = microcodeCsp();
+    if (cp == nullptr)
+        throw MonitorError("control storage belongs to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+    return cspProcessor(word == "cs" ? "csp" : "csp:" + word.substr(3));
+}
+
+// `csp` is the CSP itself; `csp:<address>` the controller processor behind
+// the bus coupler at that channel address.
+processors::microcode::CspProcessorView MonitorCli::cspProcessor(const std::string& word)
+{
+    MicrocodeControlProcessor* cp = microcodeCsp();
+    if (cp == nullptr)
+        throw MonitorError("the CSP registers belong to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+    const std::string w = toLower(word);
+    const std::string selector = w.rfind("csp:", 0) == 0 ? w.substr(4) : std::string();
+    processors::microcode::CspProcessorView v;
+    if (cp->processor(selector, v)) return v;
+    std::string known;
+    for (const auto& p : cp->processors())
+        if (!p.selector.empty()) known += (known.empty() ? "" : ", ") + p.selector;
+    throw MonitorError(fmt::format("no controller processor at {} on this machine's channel{}", selector,
+                                   known.empty() ? std::string(" (it has none)") : "; it has " + known));
 }
 
 // Hex words, as parseHexBytes takes bytes: the arguments from `from` on,
@@ -836,11 +871,11 @@ bool MonitorCli::parseHexWords(const std::vector<std::string>& a, std::size_t fr
 // `dis cs [address] [count]`: word addresses; the default is the running
 // level's next instruction.  The word before an op 3 decides whether it is
 // a JIO, and the word after a prefix is shown as the prefix modifies it.
-void MonitorCli::disassembleControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::disassembleControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    ControlStore& cs = cp.controlStore();
+    ControlStore& cs = (*cp.controlStore);
     long long addr = a.size() > 2 ? hexArgument(a[2], "disassembly address", 0xFFFF)
-                                  : cp.core().registers().marValue();
+                                  : (*cp.core).registers().marValue();
     const int count = a.size() > 3 ? intArgument(a[3], "instruction count", 0) : 16;
     requireInstalled(cs, addr, 1);
     bool prefixed = false;
@@ -848,21 +883,21 @@ void MonitorCli::disassembleControlStorage(MicrocodeControlProcessor& cp, const 
         const auto at = static_cast<uint16_t>(addr);
         const uint16_t word = cs.word(at);
         const CspInstruction insn =
-            CspInstructionSet::decode(word, cs.word(static_cast<uint16_t>(at + 1)), cp.family().convention,
+            CspInstructionSet::decode(word, cs.word(static_cast<uint16_t>(at + 1)), (*cp.family).convention,
                                       cs.word(static_cast<uint16_t>(at - 1)), prefixed);
         std::string hex = fmt::format("{:04x}", word);
         if (insn.length == 2) hex += fmt::format(" {:04x}", insn.secondWord);
-        fmt::print("{:04x}  {:<14} {}\n", at, hex, CspInstructionSet::disassemble(insn, cp.family().convention));
+        fmt::print("{:04x}  {:<14} {}\n", at, hex, CspInstructionSet::disassemble(insn, (*cp.family).convention));
         prefixed = insn.operation == CspOperation::Prefix;
         addr += insn.length;
     }
 }
 
 // `dump cs <address> [length]`: words, eight a line, the address in words.
-void MonitorCli::dumpControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::dumpControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("dump cs <addr> [len]\n"); return; }
-    const ControlStore& cs = cp.controlStore();
+    const ControlStore& cs = (*cp.controlStore);
     const int addr = hexArgument(a[2], "dump address");
     const int len = a.size() > 3 ? hexArgument(a[3], "dump length") : 64;
     requireInstalled(cs, addr, len);
@@ -877,25 +912,25 @@ void MonitorCli::dumpControlStorage(MicrocodeControlProcessor& cp, const std::ve
 
 // `poke cs <address> <words>`.  Like `poke`, the write goes through the
 // store path, so a control storage watch reports it.
-void MonitorCli::pokeControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::pokeControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 4) { fmt::print("poke cs <hexaddr> <hexword...>\n"); return; }
     const int at = hexArgument(a[2], "poke address");
     std::vector<uint16_t> words;
     if (!parseHexWords(a, 3, words)) return;
-    requireInstalled(cp.controlStore(), at, static_cast<long long>(words.size()));
+    requireInstalled((*cp.controlStore), at, static_cast<long long>(words.size()));
     for (std::size_t i = 0; i < words.size(); ++i)
-        cp.controlStore().setWord(static_cast<uint32_t>(at) + static_cast<uint32_t>(i), words[i]);
-    fmt::print("poked {} word(s) at cs {:04X}\n", words.size(), at);
+        (*cp.controlStore).setWord(static_cast<uint32_t>(at) + static_cast<uint32_t>(i), words[i]);
+    fmt::print("poked {} word(s) at {} {:04X}\n", words.size(), cp.space, at);
 }
 
 // `findmem cs <words>`: over the installed words.
-void MonitorCli::findControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::findControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("findmem cs <hexwords>\n"); return; }
     std::vector<uint16_t> pattern;
     if (!parseHexWords(a, 2, pattern) || pattern.empty()) return;
-    const ControlStore& cs = cp.controlStore();
+    const ControlStore& cs = (*cp.controlStore);
     const auto size = static_cast<long long>(cs.installedWords());
     const auto n = static_cast<long long>(pattern.size());
     int found = 0;
@@ -903,7 +938,7 @@ void MonitorCli::findControlStorage(MicrocodeControlProcessor& cp, const std::ve
         long long i = 0;
         while (i < n && cs.word(static_cast<uint32_t>(at + i)) == pattern[static_cast<std::size_t>(i)]) ++i;
         if (i != n) continue;
-        fmt::print("findmem cs {:04X}\n", at);
+        fmt::print("findmem {} {:04X}\n", cp.space, at);
         ++found;
     }
     fmt::print("findmem: {} match(es) for {} word(s)\n", found, pattern.size());
@@ -912,35 +947,37 @@ void MonitorCli::findControlStorage(MicrocodeControlProcessor& cp, const std::ve
 // `watch cs <address> [length]`: every store into the range is reported
 // with the word before and after and the instruction that stored it, and
 // the CSP runs on, as `watch` reports writes to main storage.
-void MonitorCli::watchControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::watchControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("watch cs <addr> [len]\n"); return; }
     const int at = hexArgument(a[2], "watch address");
     const int len = a.size() > 3 ? hexArgument(a[3], "watch length") : 1;
     if (len < 1) throw MonitorError("watch length must be at least 1");
-    requireInstalled(cp.controlStore(), at, len);
-    cp.controlStore().addWatch(static_cast<uint16_t>(at), static_cast<uint16_t>(at + len - 1));
-    cp.core().onWatchStore = [&cp](uint16_t address, uint16_t before, uint16_t after, uint16_t by) {
-        fmt::print("watch cs {:04X} <- {:04X} (was {:04X})  at cs {:04X}, level {}\n", address, after, before, by,
-                   processors::microcode::CspTraceFile::levelChar(cp.state().level));
+    requireInstalled((*cp.controlStore), at, len);
+    (*cp.controlStore).addWatch(static_cast<uint16_t>(at), static_cast<uint16_t>(at + len - 1));
+    const CspState* state = cp.state;
+    const std::string space = cp.space;
+    (*cp.core).onWatchStore = [state, space](uint16_t address, uint16_t before, uint16_t after, uint16_t by) {
+        fmt::print("watch {} {:04X} <- {:04X} (was {:04X})  at {} {:04X}, level {}\n", space, address, after, before,
+                   space, by, processors::microcode::CspTraceFile::levelChar(state->level));
     };
-    fmt::print("watching cs {:04X}..{:04X} ({} control storage watchpoint(s))\n", at, at + len - 1,
-               cp.controlStore().watches().size());
+    fmt::print("watching {} {:04X}..{:04X} ({} control storage watchpoint(s))\n", cp.space, at, at + len - 1,
+               (*cp.controlStore).watches().size());
 }
 
 // `break cs <address> [name]` and `break clear cs [address]`.
-void MonitorCli::breakControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    const ControlStore& cs = cp.controlStore();
+    const ControlStore& cs = (*cp.controlStore);
     if (equalsIgnoreCase(a[1], "clear")) {
         if (a.size() > 3) {
             const int at = hexArgument(a[3], "breakpoint address", 0xFFFF);
-            fmt::print("{}\n", cp.core().clearBreakpoint(static_cast<uint16_t>(at))
-                                   ? fmt::format("cleared breakpoint at cs {:04X}", at)
-                                   : fmt::format("no breakpoint at cs {:04X}", at));
+            fmt::print("{}\n", (*cp.core).clearBreakpoint(static_cast<uint16_t>(at))
+                                   ? fmt::format("cleared breakpoint at {} {:04X}", cp.space, at)
+                                   : fmt::format("no breakpoint at {} {:04X}", cp.space, at));
         } else {
-            cp.core().clearBreakpoints();
-            fmt::print("all control storage breakpoints cleared\n");
+            (*cp.core).clearBreakpoints();
+            fmt::print("all control storage breakpoints cleared{}\n", cp.selector.empty() ? "" : " on " + cp.space);
         }
         return;
     }
@@ -955,18 +992,18 @@ void MonitorCli::breakControlStorage(MicrocodeControlProcessor& cp, const std::v
         if (i != 3) name += " ";
         name += a[i];
     }
-    cp.core().setBreakpoint(static_cast<uint16_t>(addr), name);
-    fmt::print("breakpoint set at cs {:04X}{}\n", addr, name.empty() ? "" : " (" + name + ")");
+    (*cp.core).setBreakpoint(static_cast<uint16_t>(addr), name);
+    fmt::print("breakpoint set at {} {:04X}{}\n", cp.space, addr, name.empty() ? "" : " (" + name + ")");
 }
 
 // `savemain cs <file>`: the installed words, big-endian, as a ROS file is laid out.
-void MonitorCli::saveControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::saveControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() != 3) {
         fmt::print("usage: savemain cs <file>\n");
         return;
     }
-    const ControlStore& cs = cp.controlStore();
+    const ControlStore& cs = (*cp.controlStore);
     std::vector<char> bytes;
     bytes.reserve(static_cast<std::size_t>(cs.installedWords()) * 2);
     for (uint32_t w = 0; w < cs.installedWords(); ++w) {
@@ -981,7 +1018,7 @@ void MonitorCli::saveControlStorage(MicrocodeControlProcessor& cp, const std::ve
 
 // `loadfile cs <path> <address>`: big-endian words.  It sets nothing else:
 // the CSP has no IAR to point at them.
-void MonitorCli::loadControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
+void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 4) { fmt::print("loadfile cs <path> <hexaddr>\n"); return; }
     std::ifstream in(a[2], std::ios::binary);
@@ -993,19 +1030,25 @@ void MonitorCli::loadControlStorage(MicrocodeControlProcessor& cp, const std::ve
     std::vector<uint16_t> words(b.size() / 2);
     for (std::size_t i = 0; i < words.size(); ++i)
         words[i] = static_cast<uint16_t>(b[2 * i] << 8 | b[2 * i + 1]);
-    requireInstalled(cp.controlStore(), at, static_cast<long long>(words.size()));
-    cp.controlStore().load(static_cast<uint16_t>(at), words);
-    fmt::print("loaded {} words at cs {:04X}\n", words.size(), at);
+    requireInstalled((*cp.controlStore), at, static_cast<long long>(words.size()));
+    (*cp.controlStore).load(static_cast<uint16_t>(at), words);
+    fmt::print("loaded {} words at {} {:04X}\n", words.size(), cp.space, at);
 }
 
 // `show csp` on the microcode CSP: the status line, then the running
 // level's registers and conditions, each level's MAR and MAB, the LSRs,
 // the interrupt requests and enables, and the error and control bytes.
-void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& cp)
+void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processors::microcode::CspProcessorView& cp)
 {
-    const CspState& s = cp.state();
-    auto& regs = cp.core().registers();
-    fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, cp.statusText());
+    const CspState& s = *cp.state;
+    auto& regs = cp.core->registers();
+    if (cp.coupler == nullptr) {
+        fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, mc.statusText());
+        for (processors::microcode::BusCoupler* c : mc.busCouplers())
+            fmt::print("{}\n", MicrocodeControlProcessor::controllerStatusText(*c));
+    } else {
+        fmt::print("{}\n{}\n", MicrocodeControlProcessor::controllerStatusText(*cp.coupler), cp.coupler->statusText());
+    }
     std::string wr;
     for (int n = 0; n < 8; ++n) wr += fmt::format(" {:04X}", regs.wr(n));
     fmt::print("level {}  MAR {:04X}  MAB {:04X}  WR{}\n", CspTraceFile::levelChar(s.level), regs.marValue(),
@@ -1039,16 +1082,14 @@ void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& cp)
 // `set csp <register> <hex>`: lsr00-lsr3F, mar (the running level's) and bar.
 void MonitorCli::setCspRegister(const std::vector<std::string>& a)
 {
-    MicrocodeControlProcessor* cp = microcodeCsp();
-    if (cp == nullptr)
-        throw MonitorError("the CSP registers belong to the microcode CSP; this machine's CSP is " + m_.config.cspType);
-    if (a.size() < 4) { fmt::print("set csp lsr<00-3F>|mar|bar <hex>\n"); return; }
+    const processors::microcode::CspProcessorView cp = cspProcessor(a[1]);
+    if (a.size() < 4) { fmt::print("set csp[:<address>] lsr<00-3F>|mar|bar <hex>\n"); return; }
     const std::string reg = toLower(a[2]);
-    CspState& s = cp->state();
-    auto& regs = cp->core().registers();
+    CspState& s = *cp.state;
+    auto& regs = cp.core->registers();
     if (reg == "bar") {
         s.bankAddress = hexArgument(a[3], "bar value", 1) != 0;
-        fmt::print("csp bar = {}\n", s.bankAddress ? 1 : 0);
+        fmt::print("{} bar = {}\n", toLower(a[1]), s.bankAddress ? 1 : 0);
         return;
     }
     int lsr = -1;
@@ -1062,7 +1103,7 @@ void MonitorCli::setCspRegister(const std::vector<std::string>& a)
     const auto v = static_cast<uint16_t>(hexArgument(a[3], reg + " value", 0xFFFF));
     regs.setLsr(static_cast<uint8_t>(lsr), v);
     s.lsrBadParity[static_cast<std::size_t>(lsr)] = 0;   // a write leaves good parity, as the core's do
-    fmt::print("csp {} = {:04X}\n", a[2], v);
+    fmt::print("{} {} = {:04X}\n", toLower(a[1]), a[2], v);
 }
 
 }  // namespace sim36::monitor

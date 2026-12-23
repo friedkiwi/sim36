@@ -412,7 +412,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
             std::string target = a.size() > 1 ? toLower(a[1]) : "";
             for (const char* r : {"iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2",
                                   "pdir", "piar", "wr4", "wr5", "wr6", "wr7", "csp"})
-                if (target == r)
+                if (target == r || (std::string(r) == "csp" && target.rfind("csp:", 0) == 0))
                     throw MonitorError("'set " + target + "' requires a constructed machine; use 'ipl pause' first");
             throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal|line<n>")
                 : "unknown set target '" + a[1] + "'; use machine, station, terminal, or line1..line8");

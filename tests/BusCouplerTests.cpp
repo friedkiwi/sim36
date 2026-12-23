@@ -1,0 +1,559 @@
+// The work station controller on the microcode CSP's channel: the bus
+// coupler at C0, the controller processor (CSP/I) behind it and the twinax
+// adapter below that.
+//
+// The behaviours are the ones the 5362's own bus coupler and adapter tests
+// accept (docs/hardware-csp.md section 18.2 names them), written as our own
+// tests: the programs are a few words of our own, the stations a fake.
+// Nothing here is IBM code.
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Processors/Microcode/BusCoupler.h"
+#include "Processors/Microcode/Channel.h"
+#include "Processors/Microcode/ControlStore.h"
+#include "Processors/Microcode/CspCore.h"
+#include "Processors/Microcode/CspFamily.h"
+#include "Processors/Microcode/CspInstructionSet.h"
+#include "Processors/Microcode/CspProcessorControl.h"
+#include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/ServiceProcessor.h"
+#include "Processors/Microcode/TwinaxAdapter.h"
+#include "Processors/Microcode/TwinaxStation.h"
+
+using namespace sim36::processors::microcode;
+
+namespace {
+
+// ---- instruction words ---------------------------------------------------------
+// LI r.byte,imm; op B I/O forms (B M f h rrr); B aaa; processor loads.
+uint16_t li(int r, bool high, uint8_t imm)
+{
+    return static_cast<uint16_t>(0xA000 | (high ? 0x0800 : 0) | (r << 8) | imm);
+}
+uint16_t opB(uint8_t m, uint8_t f, int r, bool high = false)
+{
+    return static_cast<uint16_t>(0xB000 | (m << 8) | (f << 4) | (high ? 8 : 0) | r);
+}
+uint16_t iol(uint8_t m, int r) { return opB(m, 0x0, r); }
+uint16_t ios(uint8_t m, int r) { return opB(m, 0x4, r); }
+uint16_t iocl(uint8_t m, int r) { return opB(m, 0x8, r); }
+uint16_t branchTo(uint16_t a) { return static_cast<uint16_t>(a & 0x0FFF); }
+constexpr uint16_t kWait = 0xBFAE;               // processor load F,E
+constexpr uint16_t kEnableInterrupts = 0xBEA5;   // processor load E,5
+
+// The CSP/S's level 4 registers (P3 layout): WR0-7 LSR 30-37, MAR 2C; level
+// 3's WR4-7 LSR 24-27.
+constexpr uint8_t kL4Wr0 = 0x30;
+constexpr uint8_t kL4Mar = 0x2C;
+
+struct FakeMspControl final : CspMspControl {
+    void resetMsp() override {}
+    void startMsp() override {}
+    void setStopLatch(bool) override {}
+    void setTemporaryStopRequest(bool) override {}
+    void setStepMode(bool) override {}
+    uint8_t readRegister(uint16_t) override { return 0; }
+    void writeRegister(uint16_t, uint8_t) override {}
+};
+
+struct FakeMain final : CspMspPort {
+    std::vector<uint8_t> bytes = std::vector<uint8_t>(0x10000, 0);
+    uint16_t regs[0x200] = {};
+    uint8_t readMspRegister(uint16_t) override { return 0; }
+    void writeMspRegister(uint16_t, uint8_t) override {}
+    uint16_t readMspRegisterPair(uint16_t a) override { return regs[a & 0x1FF]; }
+    void writeMspRegisterPair(uint16_t a, uint16_t v) override { regs[a & 0x1FF] = v; }
+    bool readMain(uint16_t a, uint8_t& v) override { v = bytes[a]; return true; }
+    bool writeMain(uint16_t a, uint8_t v) override { bytes[a] = v; return true; }
+};
+
+// A display station that answers a poll with one status frame, and records
+// what it was sent.
+struct FakeStation final : TwinaxStation {
+    uint8_t addr;
+    bool on = true;
+    std::vector<std::vector<uint8_t>> received;
+    explicit FakeStation(uint8_t a) : addr(a) {}
+    uint8_t address() const override { return addr; }
+    bool present() const override { return on; }
+    std::vector<TwinaxFrame> receive(const std::vector<uint8_t>& frames) override
+    {
+        received.push_back(frames);
+        if (!on) return {};
+        if (frames[0] == 0x10) return {TwinaxFrame{0x00, addr}};   // poll: status 00, from this station
+        return {};
+    }
+    void setPower(bool p) override { on = p; }
+};
+
+// A 5362 CSP/S with the work station controller at C0 on its channel.
+struct Rig {
+    CspFamily family = CspFamily::forModel("5362");
+    CspState s;
+    ControlStore cs{0x10000};
+    FakeMain main;
+    FakeMspControl mspControl;
+    PanelServiceProcessor panel{family};
+    Channel channel{s, family};
+    CspProcessorControl control{s, family, mspControl, panel};
+    CspCore core{s, cs, family, main, channel, control};
+    TwinaxCabling cabling;
+    BusCoupler* bc = nullptr;
+    std::vector<uint8_t> machineChecks;
+
+    Rig()
+    {
+        channel.setCore(&core);
+        control.setDeviceClock([this](uint64_t n) { channel.advance(n); });
+        BusCouplerHost host;
+        host.state = &s;
+        host.controlStore = &cs;
+        host.family = &family;
+        host.mainStorage = &main;
+        host.clock = &control;
+        host.machineCheck = [this](uint8_t peb) {
+            machineChecks.push_back(peb);
+            core.machineCheck(peb);
+        };
+        auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling);
+        bc = coupler.get();
+        channel.attach(std::move(coupler));
+        core.reset();
+    }
+    ControllerProcessor& cspi() { return bc->controller(); }
+    void load(uint16_t at, const std::vector<uint16_t>& words) { cs.load(at, words); }
+    // The coupler's commands as the CSP/S's channel delivers them.
+    void l(uint8_t m, uint8_t v) { channel.ioLoad(0xC0, m, v); }
+    uint8_t sense(uint8_t m) { return channel.ioSense(0xC0, m); }
+    void cl(uint8_t m, uint8_t v) { channel.ioControlLoad(0xC0, m, v); }
+    uint64_t run(uint64_t n) { return core.run(n); }
+};
+
+}  // namespace
+
+TEST_CASE("work station controller: the test programs decode as they say")
+{
+    CHECK(CspInstructionSet::disassemble(CspInstructionSet::decode(li(1, false, 0x80), 0, CspConvention::P3),
+                                         CspConvention::P3)
+              .rfind("LI", 0) == 0);
+    for (uint16_t w : {iol(1, 1), ios(2, 2), iocl(1, 1)}) {
+        const CspInstruction in = CspInstructionSet::decode(w, 0, CspConvention::P3);
+        CAPTURE(w);
+        CHECK(in.defined);
+    }
+    CHECK(CspInstructionSet::decode(iol(1, 1), 0, CspConvention::P3).operation == CspOperation::IoLoad);
+    CHECK(CspInstructionSet::decode(ios(2, 2), 0, CspConvention::P3).operation == CspOperation::IoSense);
+    CHECK(CspInstructionSet::decode(iocl(1, 1), 0, CspConvention::P3).operation == CspOperation::IoControlLoad);
+    CHECK(CspInstructionSet::decode(kWait, 0, CspConvention::P3).operation == CspOperation::ProcessorLoad);
+}
+
+// ---- the coupler's own registers (the buffers, counter, configuration and
+// request latch tests) ---------------------------------------------------------
+
+TEST_CASE("work station controller: the initialisation broadcast and C0 answer without a channel error")
+{
+    Rig r;
+    r.channel.ioLoad(0xF0, 0xC, 0x40);   // select the work station attachment
+    r.channel.ioControlLoad(0xF0, 0x1, 0x80);
+    r.cl(0x5, 0x08);
+    r.cl(0x3, 0x3A);
+    CHECK(r.s.channelErrorByte == 0x00);
+    CHECK(r.machineChecks.empty());
+    // A device nothing answers is still absent.
+    r.channel.ioLoad(0x90, 0x1, 0x00);
+    CHECK(r.s.channelErrorByte == 0x40);
+}
+
+TEST_CASE("work station controller: data buffers, the counter and the coupler reset")
+{
+    Rig r;
+    r.l(0x1, 0x5A);
+    r.l(0x2, 0xA5);
+    CHECK(r.sense(0x1) == 0x5A);
+    CHECK(r.sense(0x0) == 0xA5);
+    // Count high bits 07 and DB1 make the 11-bit counter; IOCL 5 88 steps it
+    // down, after which IOS 0 / 1 read it.
+    r.l(0x5, 0x03);
+    r.l(0x1, 0x00);
+    r.cl(0x5, 0x88);
+    CHECK(r.sense(0x0) == 0x02);
+    CHECK(r.sense(0x1) == 0xFF);
+    // IOCL 0 resets the buffers while the CSP/I is held.
+    r.cl(0x0, 0x00);
+    CHECK(r.sense(0x1) == 0x00);
+    CHECK(r.sense(0x0) == 0x00);
+}
+
+TEST_CASE("work station controller: configuration, presence probe and the level's SILSB bit")
+{
+    Rig r;
+    // IPL values for C0: IOS 4 bit from IOCL 3 bits 3-5, SILSB bit from bits 0-2.
+    CHECK(r.sense(0x4) == 0x01);
+    r.cl(0x3, 0x08);
+    CHECK(r.sense(0x4) == 0x40);
+    r.cl(0x3, 0x3A);
+    // The presence probe: IOCL E's byte comes back on IOS E.
+    r.cl(0xE, 0x40);
+    CHECK(r.sense(0xE) == 0x40);
+    // A request with the master enable on: level 4, SILSB at 40 answers 20.
+    r.l(0x6, 0x01);
+    r.cl(0x6, 0x02);
+    CHECK(r.sense(0x2) == 0x02);
+    CHECK(r.s.request[4]);
+    CHECK(r.channel.senseInterruptLevelStatus(0x40) == 0x20);
+    CHECK(r.channel.senseInterruptLevelStatus(0x20) == 0x00);
+    // IOL 3 resets it.
+    r.l(0x3, 0x00);
+    CHECK_FALSE(r.s.request[4]);
+    CHECK(r.sense(0x2) == 0x00);
+}
+
+TEST_CASE("work station controller: without the master enable the request does not reach the level")
+{
+    Rig r;
+    r.cl(0x6, 0x02);   // the request latch toggles on
+    CHECK(r.sense(0x2) == 0x02);
+    CHECK_FALSE(r.s.request[4]);
+    r.l(0x6, 0x01);
+    CHECK(r.s.request[4]);
+    r.l(0x7, 0x01);
+    CHECK_FALSE(r.s.request[4]);
+}
+
+// ---- cycle steal (the cycle steal pointer test) ----------------------------------
+
+TEST_CASE("work station controller: the tag names the CSP/S's address register and the count moves it by words")
+{
+    Rig r;
+    const CspRegisterFile regs(r.s, r.family);
+    r.load(0x0400, {0x1122, 0x3344});
+    // Tag 08 (control storage), bits 30 = k: IL4 WR4 + k.
+    for (int k = 0; k < 4; ++k) r.s.lsr[regs.workRegister(CspLevel::L4, 4 + k)] = 0x0400;
+    r.l(0x0, 0x28);   // k = 2: WR6
+    r.l(0x5, 0x80);
+    r.cl(0x2, 0x01);   // one byte: the register moves one word
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L4, 6)] == 0x0401);
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L4, 4)] == 0x0400);
+    CHECK((r.cspi().controlStore().word(0x0000) >> 8) == 0x11);
+    r.cl(0x2, 0x02);   // two bytes: one word again
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L4, 6)] == 0x0402);
+    CHECK(r.sense(0x2) == 0x80);   // op end
+    // Tag bit 40: the alternate level, IL3.
+    r.s.lsr[regs.workRegister(CspLevel::L3, 7)] = 0x0400;
+    r.l(0x0, 0x78);
+    r.cl(0x2, 0x04);
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L3, 7)] == 0x0402);
+    // Count high 08: nothing moves.
+    r.l(0x5, 0x08);
+    r.cl(0x2, 0x01);
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L3, 7)] == 0x0402);
+}
+
+TEST_CASE("work station controller: no cycle steal from the machine-check level")
+{
+    Rig r;
+    const uint8_t wr4 = CspRegisterFile(r.s, r.family).workRegister(CspLevel::L4, 4);
+    r.s.lsr[wr4] = 0x0100;
+    r.s.level = CspLevel::MachineCheck;
+    r.l(0x0, 0x08);
+    r.l(0x5, 0x80);
+    r.cl(0x2, 0x02);
+    CHECK(r.s.lsr[wr4] == 0x0100);
+    CHECK(r.sense(0x2) == 0x00);
+}
+
+TEST_CASE("work station controller: tag bit 08 clear moves bytes from main storage")
+{
+    Rig r;
+    const uint8_t wr4 = CspRegisterFile(r.s, r.family).workRegister(CspLevel::L4, 4);
+    r.main.bytes[0x1800] = 0xC1;
+    r.main.bytes[0x1801] = 0xC2;
+    r.main.bytes[0x1802] = 0xC3;
+    r.s.lsr[wr4] = 0x1800;
+    r.l(0x0, 0x00);
+    r.l(0x5, 0x80);
+    r.cl(0x2, 0x03);
+    CHECK(r.s.lsr[wr4] == 0x1803);   // by bytes
+    CHECK(r.cspi().controlStore().word(0) == 0xC1C2);
+    CHECK((r.cspi().controlStore().word(1) >> 8) == 0xC3);
+    // And back, count high 40.
+    r.s.lsr[wr4] = 0x2000;
+    r.cspi().state().lsr[ControllerProcessor::kLoadAddressLsr] = 0;
+    r.l(0x5, 0xC0);
+    r.cl(0x2, 0x02);
+    CHECK(r.main.bytes[0x2000] == 0xC1);
+    CHECK(r.main.bytes[0x2001] == 0xC2);
+}
+
+// ---- the CSP/I: load, start, cycle steal both ways, condition A and the IL4
+// op end (the controller processor program load test) ------------------------------
+
+namespace {
+
+// The CSP/I's program: DB1 = AA, a 4-byte block from its LSR 15 (count high
+// bits 30 = 1) to the CSP/S's IL4 WR5, condition A, wait.  Words 10-11 are
+// the data.
+std::vector<uint16_t> controllerProgram()
+{
+    std::vector<uint16_t> p = {
+        li(0, false, 0xF0),   // 00 WR0 = F0, the coupler's controller side
+        li(1, false, 0xAA),   // 01
+        iol(0x1, 1),          // 02 DB1 = AA
+        li(1, false, 0x18),   // 03 tag 18: control storage, WR4 + 1
+        iol(0x0, 1),          // 04
+        li(1, false, 0x50),   // 05 count high 50: to the CSP/S, from LSR 15
+        iol(0x5, 1),          // 06
+        li(1, false, 0x04),   // 07
+        iocl(0x2, 1),         // 08 4 bytes
+        iocl(0x5, 1),         // 09 condition A
+        kWait,                // 0A
+        0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0xBEEF, 0xCAFE,       // 10-11
+    };
+    return p;
+}
+
+// The CSP/S's program: reset the CSP/I, load it from CS 0100 by cycle steal
+// (tag 8A, LSR 34), start it, enable op end and condition A, enable
+// interrupts, loop.  Its level 4 handler at 0040 reads IOS 2 and DB1 and
+// resets the request.
+void loadHostProgram(Rig& r)
+{
+    r.load(0x0000, {
+                       li(0, false, 0xC0),                 // 00
+                       li(1, false, 0x80), iocl(0x1, 1),   // 01 reset and hold
+                       li(1, false, 0x40), iocl(0x1, 1),   // 03 load mode
+                       li(1, false, 0x8A), iol(0x0, 1),    // 05 tag 8A
+                       li(1, false, 0x80), iol(0x5, 1),    // 07 count high 80
+                       li(1, false, 0x24), iocl(0x2, 1),   // 09 36 bytes
+                       li(1, false, 0x80), iocl(0x6, 1),   // 0B reset op end
+                       li(1, false, 0x20), iocl(0x1, 1),   // 0D start
+                       li(1, false, 0x0B), iol(0x6, 1),    // 0F master, op end, A
+                       kEnableInterrupts,                  // 11
+                       branchTo(0x0012),                   // 12 loop
+                   });
+    r.load(0x0040, {
+                       li(0, false, 0xC0),   // 40
+                       ios(0x2, 2),          // 41 IOS 2 -> WR2 low
+                       ios(0x1, 3),          // 42 DB1 -> WR3 low
+                       li(1, false, 0x84),   // 43
+                       iocl(0x6, 1),         // 44 reset op end and condition A
+                       iol(0x3, 1),          // 45 reset the request: the level ends
+                       kWait,                // 46 not reached
+                   });
+    r.load(0x0100, controllerProgram());
+    const CspRegisterFile regs(r.s, r.family);
+    r.s.lsr[regs.workRegister(CspLevel::L4, 4)] = 0x0100;   // the load's source
+    r.s.lsr[regs.workRegister(CspLevel::L4, 5)] = 0x0200;   // where the CSP/I's block lands
+    r.s.lsr[kL4Mar] = 0x0040;
+    r.cspi().state().lsr[ControllerProcessor::kLoadAddressLsr + 1] = 0x0010;   // the CSP/I's source
+}
+
+}  // namespace
+
+TEST_CASE("work station controller: the CSP/S loads the CSP/I, starts it, and takes its op end on level 4")
+{
+    Rig r;
+    loadHostProgram(r);
+    r.run(0x11);   // through the start and the enables
+    ControllerProcessor& c = r.cspi();
+    // The load: 18 words at CSP/I 0000, its LSR 14 past them; then its own
+    // block of 2 words from LSR 15; the start ran it to its wait inside the
+    // IOCL 1 20.
+    CHECK(c.controlStore().word(0x000A) == kWait);
+    CHECK(c.waiting());
+    CHECK(c.state().lsr[ControllerProcessor::kLoadAddressLsr] == 0x0012);
+    CHECK(c.state().lsr[ControllerProcessor::kLoadAddressLsr + 1] == 0x0012);
+    CHECK(r.cs.word(0x0200) == 0xBEEF);
+    CHECK(r.cs.word(0x0201) == 0xCAFE);
+    const CspRegisterFile regs(r.s, r.family);
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L4, 5)] == 0x0202);
+    CHECK(r.s.lsr[regs.workRegister(CspLevel::L4, 4)] == 0x0112);
+    // The CSP/S's clock waited for the CSP/I's run.
+    CHECK(r.s.clockTime >= (r.s.instructions + c.state().instructions - 1) * kCspTenthNanosPerInstruction);
+
+    r.run(10);
+    // Level 4 ran: IOS 2 = op end, condition A, request; DB1 = AA; the
+    // request reset ended the level.
+    CHECK((r.s.lsr[kL4Wr0 + 2] & 0xFF) == 0xA2);
+    CHECK((r.s.lsr[kL4Wr0 + 3] & 0xFF) == 0xAA);
+    CHECK_FALSE(r.s.request[4]);
+    CHECK(r.s.level == CspLevel::Main);
+    CHECK(r.s.stop == CspStop::None);
+}
+
+TEST_CASE("work station controller: IOCL 1 20 again resumes the CSP/I after its wait; 80 resets it with Equal on")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    // CSP/I: LI r1.low,01; wait; LI r1.low,02; wait.
+    c.controlStore().load(0, {li(1, false, 0x01), kWait, li(1, false, 0x02), kWait});
+    r.channel.ioControlLoad(0xC0, 0x1, 0x80);
+    CHECK(c.held());
+    CHECK(c.state().conditions[0].equal);
+    r.cl(0x1, 0x20);
+    CHECK(c.waiting());
+    CHECK((c.state().lsr[1] & 0xFF) == 0x01);
+    r.cl(0x1, 0x00);   // changes nothing
+    CHECK(c.waiting());
+    r.cl(0x1, 0x20);
+    CHECK((c.state().lsr[1] & 0xFF) == 0x02);
+    CHECK(c.state().lsr[0x08] == 0x0004);   // past the second wait
+    // Two or more of 80/40/20 select a register: no reset, no start.
+    r.cl(0x1, 0xE0);
+    CHECK(c.waiting());
+    r.cl(0x1, 0x80);
+    CHECK(c.held());
+    CHECK(c.state().lsr[0x08] == 0x0000);
+}
+
+TEST_CASE("work station controller: a CSP/I that does not wait runs on, one instruction per CSP/S instruction")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    c.controlStore().load(0, {branchTo(0x0000)});   // B * forever
+    r.load(0x0000, {li(0, false, 0xC0), li(1, false, 0x20), iocl(0x1, 1), branchTo(0x0003)});
+    r.run(3);
+    CHECK(c.running());
+    const uint64_t afterStart = c.state().instructions;
+    CHECK(afterStart == BusCoupler::kStartBudget);
+    // It ran ahead of the CSP/S: it waits for the CSP/S's clock to catch up.
+    r.run(1000);
+    CHECK(c.state().instructions == afterStart);
+    r.run(BusCoupler::kStartBudget);
+    const uint64_t level = c.state().instructions;
+    r.run(10);
+    CHECK(c.state().instructions == level + 10);
+}
+
+TEST_CASE("work station controller: the CSP/I's own conditions, level 5 request and DB loads")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    // CSP/I: WR0 = F0; enable master + the CSP/S's 01 attention (10);
+    // enable its level 5 and interrupts; wait.
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x11), iol(0x6, 1), 0xBEA5, kWait});
+    c.state().il5InterruptEnabled = true;
+    r.cl(0x1, 0x20);
+    CHECK(c.waiting());
+    CHECK_FALSE(c.state().request[5]);
+    r.cl(0x7, 0x08);   // CSP/S attention 08 -> CSP/I condition 10
+    r.channel.advance(1);
+    CHECK(c.state().request[5]);
+}
+
+// ---- transparent mode and the adapter's latches (the adapter reset and latch
+// tests) -----------------------------------------------------------------------
+
+TEST_CASE("work station controller: transparent mode with DB1 C8 reaches the adapter; IOL E leaves it")
+{
+    Rig r;
+    r.l(0x1, 0xC8);
+    r.cl(0x5, 0x18);
+    // After reset every latch and status bit is clear (the timer bit aside).
+    r.cl(0xF, 0x00);
+    CHECK(r.sense(0x1) == 0x00);
+    CHECK(r.sense(0x2) == 0x00);
+    CHECK((r.sense(0x3) & ~0x10) == 0x00);
+    // The spare latch, diagnostic mode (with op active) and the program
+    // request set and reset.
+    r.cl(0x5, 0x00);
+    CHECK(r.sense(0x1) == 0x80);
+    r.l(0x0, 0x00);
+    CHECK(r.sense(0x1) == 0xC0);
+    CHECK(r.sense(0x2) == 0x04);
+    r.cl(0xC, 0x00);
+    CHECK((r.sense(0x3) & 0x80) == 0x80);
+    r.cl(0x6, 0x00);
+    r.l(0x1, 0x00);
+    r.cl(0xD, 0x00);
+    CHECK(r.sense(0x1) == 0x00);
+    CHECK(r.sense(0x2) == 0x00);
+    CHECK((r.sense(0x3) & 0x80) == 0x00);
+    // All set, then IOCL F clears them together.
+    r.cl(0x5, 0x00);
+    r.l(0x0, 0x00);
+    r.cl(0xC, 0x00);
+    r.cl(0xF, 0x00);
+    CHECK(r.sense(0x1) == 0x00);
+    CHECK(r.sense(0x2) == 0x00);
+    CHECK(r.s.channelErrorByte == 0x00);
+    // IOL E: back to the coupler, whose DB1 still holds C8.
+    r.l(0xE, 0x00);
+    CHECK(r.sense(0x1) == 0xC8);
+}
+
+TEST_CASE("work station controller: in transparent mode a wrong target and an IOCS are channel errors")
+{
+    Rig r;
+    r.l(0x1, 0x70);
+    r.cl(0x5, 0x18);
+    r.l(0x0, 0x00);
+    CHECK(r.s.channelErrorByte == 0x40);
+    CHECK(r.machineChecks.size() == 1);
+    r.cl(0xF, 0x00);   // the adapter reset is still taken
+    CHECK(r.machineChecks.size() == 1);
+    r.s.channelErrorByte = 0;
+    r.channel.ioControlSense(0xC0, 0x0);
+    CHECK(r.s.channelErrorByte == 0x20);
+}
+
+TEST_CASE("work station controller: the 5362 adapter loads, shifts and reads its SERDES directly")
+{
+    Rig r;
+    r.l(0x1, 0xC8);
+    r.cl(0x5, 0x18);
+    r.cl(0xF, 0x00);
+    r.l(0x2, 0x05);
+    r.l(0xF, 0xAA);
+    CHECK(r.sense(0x0) == 0xAA);
+    CHECK((r.sense(0x1) & 0x1C) == 0x14);
+    r.l(0x7, 0x00);   // shift right, ones in from bit 14
+    CHECK(r.sense(0x0) == 0xD5);
+}
+
+// ---- SICB chains on the CSP/I's adapter --------------------------------------------
+
+TEST_CASE("work station controller: a poll SICB from the CSP/I stores the station's answer and posts op end")
+{
+    Rig r;
+    FakeStation console(0);
+    r.cabling.plug(0, 0, &console);
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    // SICB at CSP/I 0100: port 0, station 0, receive; count 2, command 10.
+    c.controlStore().load(0x0100, {0x0080, 0x0110, 0xFFFF});
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    // CSP/I: WR0 = C0; mask nothing; enable level 4; IOL 8 02; wait.
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x00), iol(0x6, 1), iocl(0x0, 1),
+                              li(1, false, 0x02), iol(0x8, 1), branchTo(0x0006)});
+    r.cl(0x1, 0x20);
+    // The block went out at once; the answer and op end come frame times later.
+    REQUIRE(console.received.size() == 1);
+    CHECK(console.received[0] == std::vector<uint8_t>{0x10});
+    r.run(BusCoupler::kStartBudget + 200);
+    CHECK(c.controlStore().word(0x0102) == 0x0000);   // status 00, address 0
+    CHECK(c.state().lsr[regs.workRegister(CspLevel::L4, 6)] == 0x0103);
+    CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
+    CHECK(r.bc->adapter().level4Request());
+    CHECK(c.state().request[4]);
+}
+
+TEST_CASE("work station controller: a receive from an absent station ends in a SERDES time-out")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    c.controlStore().load(0x0100, {0x1380, 0x0110});   // port 1, station 3
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 200);
+    CHECK((r.bc->adapter().status1() & 0x80) == 0x80);
+    CHECK((r.bc->adapter().status2() & 0x60) == 0x60);   // op end, any check
+}
