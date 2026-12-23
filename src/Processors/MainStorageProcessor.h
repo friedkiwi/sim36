@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/InstructionSet.h"
+#include "Processors/MspHardware.h"
 
 namespace sim36::processors {
 
@@ -94,7 +96,37 @@ public:
     // Execute one instruction.  False when the processor stopped.
     bool step();
 
+    // ---- hardware surfaces ---------------------------------------------
+    // Off unless a control processor that drives the MSP as the hardware
+    // does enables them; the native model never does, and with them off the
+    // MSP behaves exactly as it always has.  With them on, the MSP stops
+    // itself on every instruction it does not perform (F4, FC and F5
+    // included) and on a storage exception, latches the cause and raises a
+    // level 5 request; it honours the soft stop, the step mode and the MS
+    // address compare; and SB1 40 selects task ATR group 1.  Enabling twice
+    // returns the same control.
+    MspHardwareControl& enableHardwareSurfaces(MspCardGeneration generation);
+    MspHardwareControl* hardware() { return hw_.get(); }
+    bool hardwareSurfaces() const { return hw_ != nullptr; }
+    // The task ATR group the MSP translates through: group 0 (C0-DF) unless
+    // the hardware surfaces are on and SB1 40 selects group 1 (80-9F).
+    int taskAtrBase() const { return taskAtrBase_; }
+
 private:
+    friend class MspHardware;
+
+    bool execute();
+    bool hardwareStep();
+    // The MSP stops itself (hardware surfaces on): set the IAR, latch, and
+    // hand the stop to the control processor.  False unless it resumes.
+    bool hardwareStop(MspStopCause cause, uint16_t iarAfter, uint8_t r, bool latchOpcode);
+    // A control processor deferred an event the MSP cannot defer.
+    bool deferredWithoutSurfaces(const std::string& call);
+    bool nextIsSupervisorCall();
+    void compareAccess(uint16_t logical, int real, uint8_t inhibitBit)
+    {
+        if (hw_->compareHit(logical, real, inhibitBit)) compareHit_ = true;
+    }
     enum class Abort { None, Addressing, Protection };
 
     bool atActiveBreakpoint(uint16_t iar, std::string& description);
@@ -103,7 +135,8 @@ private:
     void stop(const std::string& why);
     void stopAddressing();
     bool stopOnServiceFault(const std::string& call, bool serviced);
-    bool recoverProtection();
+    bool recoverProtection(bool decoded = true);
+    void pactLoadNotPrivileged();
     std::string protectionStop() const;
     bool finishAbort();
 
@@ -192,6 +225,15 @@ private:
     uint16_t resumePastBreak_ = 0;
     std::string lastBreakpointDescription_;
     std::map<uint16_t, std::vector<IarPatch>> patches_;
+    // Hardware surfaces; null when off.  The flags below are kept here so
+    // the native path tests one pointer or one bool, never the status bytes.
+    std::unique_ptr<MspHardware> hw_;
+    int taskAtrBase_ = machine::MachineState::kAtrTaskGroup0;
+    bool compareArmed_ = false;
+    bool compareHit_ = false;
+    bool branchTaken_ = false;
+    uint16_t instructionIar_ = 0;
+    uint8_t instructionOp_ = 0, instructionQ_ = 0;
 };
 
 }  // namespace sim36::processors

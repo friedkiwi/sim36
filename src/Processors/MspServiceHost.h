@@ -43,6 +43,30 @@ struct SvcRequest {
 
 namespace sim36::processors {
 
+// What became of an MSP event once the control processor has seen it.
+//   Resume       the control processor dealt with it inside the call and the
+//                MSP runs on (the native model's "serviced").
+//   Level5Pending the MSP has stopped itself with the cause latched and a
+//                level 5 request raised; the control processor will restart
+//                it.  Only meaningful with the MSP's hardware surfaces on.
+//   MachineStop  the machine cannot continue (the native model's "refused").
+enum class MspEventOutcome { Resume, Level5Pending, MachineStop };
+
+// Why the MSP stopped itself, with its hardware surfaces on.  The first four
+// set SB2 80 (an instruction the MSP does not perform; F4, FC and F5
+// included) or SB2 02 (a storage exception); the others set SB2 20 or no
+// SB2 bit (research spec 03 SB2, I-03).
+enum class MspStopCause : uint8_t {
+    None,
+    SupervisorCall,        // F4 or FC
+    ExtendedControlStore,  // F5
+    InvalidInstruction,    // any other op code the MSP does not perform
+    StorageException,      // protected or invalid ATR; PMR or PACT load when not privileged
+    AddressCompare,        // MS address compare stop (SB2 20)
+    SoftStop,              // SB1 04
+    StepStop,              // run control 08
+};
+
 class MspServiceHost {
 public:
     virtual ~MspServiceHost() = default;
@@ -79,6 +103,36 @@ public:
     // language assists. It uses the same interpreter escape as an SVC, but
     // Q/R select FORTRAN or BASIC rather than an SVC handler.
     virtual bool extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) = 0;
+
+    // ---- the same events with three outcomes ----------------------------
+    // The MSP calls these, never the bool forms above directly.  By default
+    // each maps its bool form to Resume or MachineStop, so a control
+    // processor that answers synchronously (the native model) keeps its
+    // exact behaviour without overriding anything.  A control processor that
+    // drives the MSP's hardware surfaces (MspHardwareControl) returns
+    // Level5Pending: by then the MSP has stopped itself and latched the
+    // cause, as the hardware does (research spec 03 I-01, I-03).
+    virtual MspEventOutcome onSupervisorCall(controlstorage::SvcRequest& req)
+    {
+        return svc(req) ? MspEventOutcome::Resume : MspEventOutcome::MachineStop;
+    }
+    virtual MspEventOutcome onStorageException(uint16_t logical, bool forWrite)
+    {
+        return raiseStorageProtection(logical, forWrite) ? MspEventOutcome::Resume : MspEventOutcome::MachineStop;
+    }
+    // Resume is the native model's burst exit (execution goes on at
+    // resumeIar); MachineStop is its program check.
+    virtual MspEventOutcome onInvalidInstruction(uint16_t resumeIar)
+    {
+        return consumeInvalidOpcodeCheck(resumeIar) ? MspEventOutcome::MachineStop : MspEventOutcome::Resume;
+    }
+    virtual MspEventOutcome onExtendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar)
+    {
+        return extendedControlStore(q, r, sourceIar) ? MspEventOutcome::Resume : MspEventOutcome::MachineStop;
+    }
+    // Stops only the hardware surfaces produce: an MS address compare, a
+    // soft stop and a step stop.  The native model never sees them.
+    virtual MspEventOutcome onHardwareStop(MspStopCause /*cause*/) { return MspEventOutcome::Level5Pending; }
 };
 
 }  // namespace sim36::processors

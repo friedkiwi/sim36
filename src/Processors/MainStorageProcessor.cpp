@@ -222,12 +222,17 @@ std::string MainStorageProcessor::protectionStop() const
 // the MSP has already been repointed at it, so this step ends without
 // retiring the faulting instruction.  If nothing is runnable, the machine
 // stops.
-bool MainStorageProcessor::recoverProtection()
+bool MainStorageProcessor::recoverProtection(bool decoded)
 {
-    if (csp_.raiseStorageProtection(protectionFault_.address, protectionFault_.forWrite)) {
+    // The hardware suppresses the instruction: the IAR stays on it.
+    if (hw_) return hardwareStop(MspStopCause::StorageException, instructionIar_, 0, decoded);
+    const MspEventOutcome outcome = csp_.onStorageException(protectionFault_.address, protectionFault_.forWrite);
+    if (outcome == MspEventOutcome::Resume) {
         atPreemptionPoint_ = true;   // a task switch is an architected preemption point
         return true;
     }
+    if (outcome == MspEventOutcome::Level5Pending)
+        return deferredWithoutSurfaces(fmt::format("storage exception at {:04X}", instructionIar_));
     stop(protectionStop());
     return false;
 }
@@ -302,7 +307,7 @@ bool MainStorageProcessor::effective(OperandMode mode, int value, int& real)
 {
     uint8_t pact;
     const uint16_t log = logical(mode, value, pact);
-    if (m_.resolve(log, pact, MachineState::kAtrTaskGroup0, false, real, &protectionFault_)) return true;
+    if (m_.resolve(log, pact, taskAtrBase_, false, real, &protectionFault_)) return true;
     abort_ = Abort::Protection;
     return false;
 }
@@ -311,8 +316,101 @@ bool MainStorageProcessor::effective(OperandMode mode, int value, int& real)
 
 bool MainStorageProcessor::step()
 {
+    if (!hw_) return execute();
+    return hardwareStep();
+}
+
+MspHardwareControl& MainStorageProcessor::enableHardwareSurfaces(MspCardGeneration generation)
+{
+    if (!hw_) hw_ = std::make_unique<MspHardware>(*this, m_, generation);
+    return *hw_;
+}
+
+namespace {
+
+const char* stopCauseName(MspStopCause cause)
+{
+    switch (cause) {
+        case MspStopCause::SupervisorCall: return "supervisor call";
+        case MspStopCause::ExtendedControlStore: return "F5 transfer";
+        case MspStopCause::InvalidInstruction: return "instruction not performed";
+        case MspStopCause::StorageException: return "storage exception";
+        case MspStopCause::AddressCompare: return "MS address compare";
+        case MspStopCause::SoftStop: return "soft stop";
+        case MspStopCause::StepStop: return "step stop";
+        case MspStopCause::None: break;
+    }
+    return "stop";
+}
+
+}  // namespace
+
+// One instruction with the hardware surfaces on.  The stops that come at
+// the end of an instruction are taken here, in the order the research's
+// MSP model takes them: an address compare hit, then the step mode, then
+// the soft stop.
+bool MainStorageProcessor::hardwareStep()
+{
+    if (stopped_) return false;
+    compareHit_ = false;
+    branchTaken_ = false;
+    iarWritten_ = false;
+    if (!execute() || stopped_) return false;
+    // An address compare stop leaves the IAR past the instruction (INFERRED).
+    if (compareHit_) return hardwareStop(MspStopCause::AddressCompare, m_.msp.iar, 0, true);
+    if (hw_->stepMode()) return hardwareStop(MspStopCause::StepStop, m_.msp.iar, 0, true);
+    // The soft stop (SB1 04) follows only an instruction that loaded the
+    // IAR - a taken BC or JC, or L, LA, A or S with an IAR selector - and
+    // not when the next instruction is an SVC, whose own stop is taken at
+    // its fetch (C-06; INFERRED from IBM's soft stop test).  The native
+    // preemption points (atPreemptionPoint) are wider and are not used here.
+    if (hw_->softStopEnabled() && (iarWritten_ || branchTaken_) && !nextIsSupervisorCall())
+        return hardwareStop(MspStopCause::SoftStop, m_.msp.iar, 0, true);
+    return true;
+}
+
+bool MainStorageProcessor::nextIsSupervisorCall()
+{
+    int real = 0;
+    if (!m_.resolve(m_.msp.iar, m_.msp.pactIar, taskAtrBase_, false, real)) return false;
+    if (!m_.inRange(real, 1)) return false;
+    return InstructionSet::isSvc(m_.readByte(real));
+}
+
+bool MainStorageProcessor::hardwareStop(MspStopCause cause, uint16_t iarAfter, uint8_t r, bool latchOpcode)
+{
+    m_.msp.iar = iarAfter;
+    atPreemptionPoint_ = true;
+    hw_->recordStop(cause, instructionOp_, instructionQ_, r, instructionIar_, latchOpcode,
+                    instructions_ - hw_->instructionsAtStart());
+    stop(fmt::format("{} at {:04X}: the MSP stopped itself and requested level 5", stopCauseName(cause),
+                     instructionIar_));
+    switch (csp_.onHardwareStop(cause)) {
+        case MspEventOutcome::Resume:
+            stopped_ = false;
+            stopReason_.clear();
+            return true;
+        case MspEventOutcome::Level5Pending: return false;
+        case MspEventOutcome::MachineStop: break;
+    }
+    const std::string why = csp_.lastRefusal();
+    stop(fmt::format("{} at {:04X}: the {} control storage processor stopped the machine{}", stopCauseName(cause),
+                     instructionIar_, csp_.modelName(), why.empty() ? std::string() : ":\n  " + why));
+    return false;
+}
+
+bool MainStorageProcessor::deferredWithoutSurfaces(const std::string& call)
+{
+    stop(fmt::format("{}: the {} control storage processor deferred it, but the MSP's hardware surfaces are off",
+                     call, csp_.modelName()));
+    return false;
+}
+
+bool MainStorageProcessor::execute()
+{
     if (stopped_) return false;
     const int iar = m_.msp.iar;
+    instructionIar_ = static_cast<uint16_t>(iar);
     abort_ = Abort::None;
     m_.clearFault();
 
@@ -335,16 +433,20 @@ bool MainStorageProcessor::step()
     // Instruction fetch goes through PIAR, its own addressing path.  The IAR
     // itself stays LOGICAL; only the read is resolved.
     int fetch = 0;
-    if (!m_.resolve(static_cast<uint16_t>(iar), m_.msp.pactIar, MachineState::kAtrTaskGroup0, false, fetch,
-                    &protectionFault_))
-        return recoverProtection();
+    if (!m_.resolve(static_cast<uint16_t>(iar), m_.msp.pactIar, taskAtrBase_, false, fetch, &protectionFault_))
+        return recoverProtection(false);
     Instruction insn = decode(fetch);
     if (m_.faulted()) { stopAddressing(); return false; }
     insn.address = iar;
+    instructionOp_ = insn.opcode;
+    instructionQ_ = insn.q;
+    if (compareArmed_)
+        for (int i = 0; i < insn.length; ++i)
+            compareAccess(static_cast<uint16_t>(iar + i), fetch + i, MspHardwareControl::kCcrInhibitFetch);
 
     if (!insn.valid()) {
         const int logicalPage = iar >> MachineState::kPageShift;
-        const uint16_t atr = m_.atr[MachineState::kAtrTaskGroup0 + logicalPage];
+        const uint16_t atr = m_.atr[taskAtrBase_ + logicalPage];
         trace_.msp(iar, "unassigned opcode {:02X}; PIAR {:02X}, logical page {:02X}, ATR {:04X}, physical fetch {:06X}",
                    insn.opcode, m_.msp.pactIar, logicalPage, atr, fetch);
         // The A/36 interpreter has already decoded the high-nibble
@@ -357,9 +459,14 @@ bool MainStorageProcessor::step()
         // then 047B -> 0480 in BLPAE's execution slot.
         // The A/36 dispatcher turns the escape into error 15 only when rb+0x30 bit 0 is
         // set; otherwise it re-enters the interpreter at that next byte.
+        // The hardware leaves the IAR on the instruction (ASSUMED).
+        if (hw_) return hardwareStop(MspStopCause::InvalidInstruction, static_cast<uint16_t>(iar), 0, true);
         const uint16_t resumeIar = static_cast<uint16_t>((iar + insn.length) & 0xFFFF);
         m_.msp.iar = resumeIar;
-        if (!csp_.consumeInvalidOpcodeCheck(resumeIar)) {
+        const MspEventOutcome outcome = csp_.onInvalidInstruction(resumeIar);
+        if (outcome == MspEventOutcome::Level5Pending)
+            return deferredWithoutSurfaces(fmt::format("unassigned opcode {:02X} at {:04X}", insn.opcode, iar));
+        if (outcome == MspEventOutcome::Resume) {
             ++instructions_;
             atPreemptionPoint_ = true;
             trace_.msp(iar, "unassigned opcode {:02X} is a burst exit to the A/36 host; resume at {:04X}",
@@ -486,6 +593,12 @@ bool MainStorageProcessor::memberMatchesTraceFilter()
 bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
 {
     const uint8_t r = insn.rawLength() > 2 ? insn.raw[2] : 0;
+    if (hw_) {
+        // F4 Q R: the MSP stops with the IAR past the R byte; the CSP reads
+        // the inline bytes and steps over them (I-03).  INFERRED.
+        ++instructions_;
+        return hardwareStop(MspStopCause::SupervisorCall, static_cast<uint16_t>((insn.address + 3) & 0xFFFF), r, true);
+    }
     controlstorage::SvcRequest req;
     req.r = r;
     req.q = insn.q;
@@ -498,11 +611,14 @@ bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
         req.sourceMember = memberResolver();
     // Control returns immediately after the last byte of the instruction.
     m_.msp.iar = static_cast<uint16_t>(next);
-    const bool serviced = csp_.svc(req);
+    const MspEventOutcome outcome = csp_.onSupervisorCall(req);
+    const bool serviced = outcome == MspEventOutcome::Resume;
     ++instructions_;
     atPreemptionPoint_ = true;      // SVC is an architectural preemption point
 
     if (stopOnServiceFault(fmt::format("SVC {:02X} at {:04X}", r, insn.address), serviced)) return false;
+    if (outcome == MspEventOutcome::Level5Pending)
+        return deferredWithoutSurfaces(fmt::format("SVC {:02X} at {:04X}", r, insn.address));
 
     // A call the control processor could not service must STOP the machine;
     // continuing runs phase 1 on state the supervisor never produced.  The
@@ -520,6 +636,17 @@ bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
     return true;
 }
 
+// Loading a PACT register is privileged (SB5 01 "PACT load when not
+// privileged", SY31-9035 10-560).  Hardware surfaces only: the native path
+// loads it in any mode.
+void MainStorageProcessor::pactLoadNotPrivileged()
+{
+    if (abort_ != Abort::None) return;
+    protectionFault_.address = instructionIar_;
+    protectionFault_.forWrite = false;
+    abort_ = Abort::Protection;
+}
+
 // ---- operations ------------------------------------------------------------
 // The Q-byte is a length, decremented as the instruction runs, so a Q of zero
 // moves one byte.  Operands of every multi-byte instruction (ALC, AZ, CLC,
@@ -532,8 +659,11 @@ bool MainStorageProcessor::operandByte(bool first, int displacement, bool forWri
     if (abort_ != Abort::None) return false;
     const uint16_t log = static_cast<uint16_t>((first ? op1Logical_ : op2Logical_) + displacement);
     const uint8_t pact = first ? op1Pact_ : op2Pact_;
-    if (m_.resolve(log, pact, MachineState::kAtrTaskGroup0, forWrite, real, &protectionFault_)) {
-        if (m_.inRange(real, 1)) return true;
+    if (m_.resolve(log, pact, taskAtrBase_, forWrite, real, &protectionFault_)) {
+        if (m_.inRange(real, 1)) {
+            if (compareArmed_) compareAccess(log, real, MspHardwareControl::kCcrInhibitOperand);
+            return true;
+        }
         m_.readByte(real);   // records the addressing fault
         abort_ = Abort::Addressing;
         return false;
@@ -874,13 +1004,24 @@ void MainStorageProcessor::insertAndTestCharacters(uint8_t q)
 bool MainStorageProcessor::transfer(const Instruction& insn)
 {
     const uint8_t r = insn.operand2 ? static_cast<uint8_t>(*insn.operand2) : 0;
+    if (hw_) {
+        // F5 is an instruction the MSP does not perform; the microcode's
+        // level 5 handler takes it as a language assist (I-03).  IAR past
+        // F5 Q R: ASSUMED, as for an SVC.
+        ++instructions_;
+        return hardwareStop(MspStopCause::ExtendedControlStore,
+                            static_cast<uint16_t>((insn.address + insn.length) & 0xFFFF), r, true);
+    }
     trace_.msp(insn.address, "XFER q={:02X} r={:02X} - transfer to emulated control storage", insn.q, r);
     m_.msp.iar = static_cast<uint16_t>((insn.address + insn.length) & 0xFFFF);
     ++instructions_;
     atPreemptionPoint_ = true;
-    const bool serviced = csp_.extendedControlStore(insn.q, r, static_cast<uint16_t>(insn.address));
+    const MspEventOutcome outcome = csp_.onExtendedControlStore(insn.q, r, static_cast<uint16_t>(insn.address));
+    const bool serviced = outcome == MspEventOutcome::Resume;
     if (stopOnServiceFault(fmt::format("XFER {:02X},{:02X} at {:04X}", insn.q, r, insn.address), serviced)) return false;
     if (serviced) return true;
+    if (outcome == MspEventOutcome::Level5Pending)
+        return deferredWithoutSurfaces(fmt::format("XFER {:02X},{:02X} at {:04X}", insn.q, r, insn.address));
     const std::string why = csp_.lastRefusal();
     const std::string tail = why.empty() ? std::string(" - the control storage processor gave no reason")
                                          : ":\n  " + why;
@@ -950,6 +1091,7 @@ uint16_t MainStorageProcessor::getSelected(uint8_t q, uint8_t& pact, bool& hasPa
 
 void MainStorageProcessor::loadRegister(uint8_t q)
 {
+    if (hw_ && threeByteForm(q) && !m_.msp.privileged()) { pactLoadNotPrivileged(); return; }
     const uint16_t v = readField();
     if (abort_ != Abort::None) return;
     setSelected(q, v);
@@ -973,6 +1115,7 @@ void MainStorageProcessor::storeRegister(uint8_t q)
 void MainStorageProcessor::loadAddress(uint8_t q, int addr)
 {
     MspRegisters& r = m_.msp;
+    if (hw_ && threeByteForm(q) && !r.privileged()) { pactLoadNotPrivileged(); return; }
     if (threeByteForm(q)) {
         const uint8_t prefix = static_cast<uint8_t>((addr >> 16) & 0xFF);
         const uint16_t low = static_cast<uint16_t>(addr);
@@ -1038,7 +1181,11 @@ bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int 
     const uint8_t r = insn.operand2 ? static_cast<uint8_t>(*insn.operand2) : 0;
     MspRegisters& regs = m_.msp;
 
+    // With the hardware surfaces on, both refusals are level 5 events: a
+    // storage exception (SB5 01, SY31-9035 10-560) and an instruction not
+    // performed (I-03).  The native path stops the machine instead.
     if (!regs.privileged()) {
+        if (hw_) return hardwareStop(MspStopCause::StorageException, static_cast<uint16_t>(insn.address), 0, true);
         stop(fmt::format("LPMR at {:04X} while not privileged - storage exception check", insn.address));
         return false;
     }
@@ -1053,6 +1200,7 @@ bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int 
         regs.setPactXr2Bit((r & MspRegisters::kPmrPxr2) != 0);
         regs.setPactIarBit((r & MspRegisters::kPmrPiar) != 0);
     } else {
+        if (hw_) return hardwareStop(MspStopCause::InvalidInstruction, static_cast<uint16_t>(insn.address), 0, true);
         stop(fmt::format("LPMR q={:02X} at {:04X} - treated as an invalid op code", insn.q, insn.address));
         return false;
     }
@@ -1073,6 +1221,7 @@ bool MainStorageProcessor::branchOnCondition(const Instruction& insn, int next, 
     if (conditionTrue(insn.q)) {
         m_.msp.arr = static_cast<uint16_t>(next);
         m_.msp.iar = static_cast<uint16_t>(target);
+        branchTaken_ = true;
     } else {
         m_.msp.iar = static_cast<uint16_t>(next);
     }
@@ -1088,7 +1237,9 @@ bool MainStorageProcessor::jumpOnCondition(const Instruction& insn, int next)
     const int disp = insn.operand2 ? *insn.operand2 : 0;
     const bool backwards = insn.opcode == InstructionSet::kJumpBackwardOpcode;
     const int target = (backwards ? next - disp : next + disp) & 0xFFFF;
-    m_.msp.iar = static_cast<uint16_t>(conditionTrue(insn.q) ? target : next);
+    const bool taken = conditionTrue(insn.q);
+    m_.msp.iar = static_cast<uint16_t>(taken ? target : next);
+    branchTaken_ = taken;
     ++instructions_;
     return true;
 }
