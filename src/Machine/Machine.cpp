@@ -64,7 +64,8 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     disk_ = std::make_unique<storage::DiskBackend>(
         cfg.volumePath, cfg.volumeOverlay ? storage::VolumeMode::Overlay
                         : cfg.volumeReadOnly ? storage::VolumeMode::ReadOnly : storage::VolumeMode::ReadWrite);
-    devices_ = std::make_unique<devices::DeviceSet>(state, *disk_, trace);
+    media_ = std::make_unique<devices::MediaSet>(*disk_);
+    devices_ = std::make_unique<devices::DeviceSet>(state, *media_, trace);
     // An Advanced/36 learns of a diskette change from its host; a System/36
     // from its own diskette attachment.
     devices_->diskette.setChangeDetection(cfg.machineModel().hostedM36
@@ -78,7 +79,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         std::string why;
         auto d = storage::DisketteBackend::open(cfg.diskettePath, cfg.disketteReadOnly, why);
         if (!d) throw configuration::ConfigError(cfg.diskettePath, 0, "cannot be used as a diskette: " + why);
-        devices_->diskette.insert(std::move(d));
+        media_->diskette.insert(std::move(d));
     }
     // A tape in the drive at power-on, if a tape device declared a path:
     // the container is opened and mounted here, and bad media is a
@@ -88,7 +89,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         auto t = storage::openTapeBackend(cfg.tape->path, cfg.tape->readOnly, why);
         if (!t) throw configuration::ConfigError(cfg.tape->path, 0, "cannot be used as a tape: " + why);
         if (!t->mountNote().empty()) fmt::print("tape0: {}\n", t->mountNote());
-        devices_->tape.load(std::move(t));
+        media_->tape.load(std::move(t));
     }
 
     if (cfg.cspKind() != CspKind::Virtual)
@@ -171,6 +172,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             else pb->bindMachine(&trace, signal);
             auto p = owned ? std::make_unique<devices::VirtualPrinter>(s, std::move(owned), trace)
                            : std::make_unique<devices::VirtualPrinter>(s, *pb, trace);
+            media_->attachPrinter(s, *pb);
             devices_->addPrinter(*p);
             printers_.push_back(std::move(p));
         } else {
@@ -199,6 +201,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             if (equalsIgnoreCaseRole(s.role, "console")) backend->attachConsole();
             auto ws = owned ? std::make_unique<devices::VirtualWorkstation>(s, std::move(owned), trace)
                             : std::make_unique<devices::VirtualWorkstation>(s, *backend, trace);
+            media_->attachDisplay(s, *backend);
             devices_->addStation(*ws);
             stations_.push_back(std::move(ws));
         }

@@ -116,21 +116,25 @@ int DisketteIoBlock::chrnxIndex(int c, int h, int r, int n, int sides)
 
 // ---- VirtualDiskette -----------------------------------------------------------------
 
-void VirtualDiskette::insert(std::unique_ptr<DisketteBackend> medium)
+VirtualDiskette::VirtualDiskette(machine::MachineState& m, DisketteDrive& drive, monitor::Tracer& trace)
+    : m_(m), trace_(trace), drive_(drive)
 {
-    bool change = medium_ != nullptr;
-    medium_ = std::move(medium);
-    if (change) mediaChanged_ = true;
-    formatState_ = FormatState::Idle;
+    drive_.setChangeListener([this](bool replacedMedium) { mediumChanged(replacedMedium); });
 }
 
-bool VirtualDiskette::eject()
+VirtualDiskette::VirtualDiskette(machine::MachineState& m, monitor::Tracer& trace)
+    : m_(m), trace_(trace), ownDrive_(std::make_unique<DisketteDrive>()), drive_(*ownDrive_)
 {
-    if (!medium_) return false;
-    medium_.reset();
-    mediaChanged_ = true;
+    drive_.setChangeListener([this](bool replacedMedium) { mediumChanged(replacedMedium); });
+}
+
+// A borrowed drive outlives this device, so it must stop calling it.
+VirtualDiskette::~VirtualDiskette() { drive_.setChangeListener(nullptr); }
+
+void VirtualDiskette::mediumChanged(bool replacedMedium)
+{
+    if (replacedMedium) mediaChanged_ = true;
     formatState_ = FormatState::Idle;
-    return true;
 }
 
 void VirtualDiskette::post(int iob, int code)
@@ -334,7 +338,7 @@ void VirtualDiskette::keepStamp(int bufferField)
 bool VirtualDiskette::checkStamp(int iob)
 {
     std::vector<uint8_t> rec;
-    if (!medium_->formatted() || !medium_->readRecord(0, 0, kStampRecord, rec) || rec.size() < 4) {
+    if (!medium()->formatted() || !medium()->readRecord(0, 0, kStampRecord, rec) || rec.size() < 4) {
         trace_.diskIo("  the diskette was changed and its record 3 cannot be read - completion 41");
         post(iob, DisketteIoBlock::kPermanentError);
         return false;
@@ -373,8 +377,8 @@ bool VirtualDiskette::seek(int iob, int modifier)
         }
 
         int sc, sh, sr;
-        if (!medium_->geometry().sequentialToRecord(ss, sc, sh, sr)) {
-            trace_.diskIo("  seek: sequential sector {} is not on this volume ({})", ss, medium_->geometry().toString());
+        if (!medium()->geometry().sequentialToRecord(ss, sc, sh, sr)) {
+            trace_.diskIo("  seek: sequential sector {} is not on this volume ({})", ss, medium()->geometry().toString());
             post(iob, DisketteIoBlock::kPermanentError);
             return true;
         }
@@ -392,7 +396,7 @@ bool VirtualDiskette::seek(int iob, int modifier)
         post(iob, 0);
         return true;
     }
-    const DisketteGeometry& g = medium_->geometry();
+    const DisketteGeometry& g = medium()->geometry();
     if (c >= g.cylinders()) {
         trace_.diskIo("  seek to cylinder {}: this volume has {}", c, g.cylinders());
         post(iob, DisketteIoBlock::kPermanentError);
@@ -446,7 +450,7 @@ void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int re
 // the size from the modifier's own bits 6-7).
 bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferField, bool writing)
 {
-    const DisketteGeometry& g = medium_->geometry();
+    const DisketteGeometry& g = medium()->geometry();
     int c, h, r, records, declared;
     int ss = 0;
     bool sequential = (modifier & DisketteIoBlock::kModifierChrnx) == 0;
@@ -529,7 +533,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
-    if (writing && medium_->readOnly()) {
+    if (writing && medium()->readOnly()) {
         // WRITE PROTECTED.  Nothing is written and the request completes 45;
         // the driver leaves the IOB's completion fields as for a write that
         // worked, because the driver's request handler goes from the write
@@ -551,7 +555,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         post(iob, DisketteIoBlock::kWriteProtected);
         return true;
     }
-    if (!medium_->formatted()) {
+    if (!medium()->formatted()) {
         trace_.diskIo("  C/H/R {}/{}/{}: NO RECORD FOUND - the diskette is not formatted, so no sector has an ID to "
                       "match. Completion 41; SSP's INIT ...,FORMAT formats it",
                       c, h, r);
@@ -594,7 +598,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
             post(iob, DisketteIoBlock::kEndOfTrack);
             return true;
         }
-        if (i + 1 < records && !medium_->next(cc, hh, rr)) {
+        if (i + 1 < records && !medium()->next(cc, hh, rr)) {
             trace_.diskIo("  {} record(s) from C/H/R {}/{}/{} runs past the end of the volume", records, c, h, r);
             post(iob, DisketteIoBlock::kEndOfVolume);
             return true;
@@ -641,7 +645,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     for (int i = 0; i < records; i++) {
         if (writing) {
             std::string why;
-            if (!medium_->writeRecord(cc, hh, rr, buffer.data() + static_cast<std::ptrdiff_t>(i) * declared, declared, why)) {
+            if (!medium()->writeRecord(cc, hh, rr, buffer.data() + static_cast<std::ptrdiff_t>(i) * declared, declared, why)) {
                 // The host image could not be written; the medium answers a
                 // permanent error rather than the guest running on.
                 trace_.diskIo("  write of C/H/R {}/{}/{} failed on the host: {}", cc, hh, rr, why);
@@ -650,7 +654,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
             }
         } else {
             std::vector<uint8_t> rec;
-            if (!medium_->readRecord(cc, hh, rr, rec)) {
+            if (!medium()->readRecord(cc, hh, rr, rec)) {
                 trace_.diskIo("  read of C/H/R {}/{}/{} failed on the host: the image is shorter than its geometry declares",
                               cc, hh, rr);
                 post(iob, DisketteIoBlock::kPermanentError);
@@ -659,7 +663,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
             std::memcpy(buffer.data() + static_cast<std::ptrdiff_t>(i) * declared, rec.data(),
                         static_cast<std::size_t>(declared));
         }
-        if (i + 1 < records) medium_->next(cc, hh, rr);
+        if (i + 1 < records) medium()->next(cc, hh, rr);
     }
 
     if (writing) {
@@ -725,9 +729,9 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
 // labels without the mark, so on 5 1/4-inch media no record is marked.
 bool VirtualDiskette::deletedLabelRecord(int h, int r)
 {
-    if (!medium_->geometry().isEightInch()) return false;
+    if (!medium()->geometry().isEightInch()) return false;
     std::vector<uint8_t> rec;
-    return medium_->readRecord(0, h, r, rec) && !rec.empty() && rec[0] == kDeletedLabelMarker;
+    return medium()->readRecord(0, h, r, rec) && !rec.empty() && rec[0] == kDeletedLabelMarker;
 }
 
 // The position, within a D1 request of `records` records from label
@@ -739,7 +743,7 @@ int VirtualDiskette::firstDeletedLabelRecord(int h, int r, int records)
     for (int i = 0; i < records; ++i) {
         if (cc != 0) break;
         if (deletedLabelRecord(hh, rr)) return i;
-        if (i + 1 < records && !medium_->next(cc, hh, rr)) break;
+        if (i + 1 < records && !medium()->next(cc, hh, rr)) break;
     }
     return -1;
 }
@@ -763,7 +767,7 @@ bool VirtualDiskette::readToDeletedLabel(int iob, int bufferField, int h, int r,
     int cc = 0, hh = h, rr = r;
     for (int i = 0; i < stop; ++i) {
         std::vector<uint8_t> rec;
-        if (!medium_->readRecord(cc, hh, rr, rec)) {
+        if (!medium()->readRecord(cc, hh, rr, rec)) {
             trace_.diskIo("  read of C/H/R {}/{}/{} failed on the host: the image is shorter than its geometry declares",
                           cc, hh, rr);
             post(iob, DisketteIoBlock::kPermanentError);
@@ -771,7 +775,7 @@ bool VirtualDiskette::readToDeletedLabel(int iob, int bufferField, int h, int r,
         }
         std::memcpy(buffer.data() + static_cast<std::ptrdiff_t>(i) * declared, rec.data(),
                     static_cast<std::size_t>(declared));
-        medium_->next(cc, hh, rr);
+        medium()->next(cc, hh, rr);
     }
     if (stop > 0) {
         if (host_ != nullptr && host_->data != nullptr) {
@@ -844,7 +848,7 @@ void VirtualDiskette::traceWriteProtected(const char* what)
     trace_.diskIo("  WRITE PROTECTED - {} is attached read-only, which the drive presents as a write-protected "
                   "diskette: {} refused by the drive, nothing written, completion 45 (the IOP's 02/88, the "
                   "diskette error recovery). `attach diskette0 <image> rw` makes it writable",
-                  medium_->path(), what);
+                  medium()->path(), what);
 }
 
 // Command D6, write data with a control (deleted-data) address mark.  The
@@ -903,13 +907,13 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         return true;
     }
 
-    const DisketteGeometry& g = medium_->geometry();
+    const DisketteGeometry& g = medium()->geometry();
     if (declared == 0 || !g.isValid(0, h, r) || g.trackSectorBytes(0, h) < declared) {
         trace_.diskIo("  C/H/R 0/{}/{} with {}-byte records is not on this volume ({})", h, r, declared, g.toString());
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
-    if (medium_->readOnly()) {
+    if (medium()->readOnly()) {
         // The record loop runs on regardless: the error-recovery control-record
         // write posts 45 for each record and nothing ends the loop early, so
         // the request completes 45 with
@@ -920,7 +924,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         post(iob, DisketteIoBlock::kWriteProtected);
         return true;
     }
-    if (!medium_->formatted()) {
+    if (!medium()->formatted()) {
         trace_.diskIo("  NO RECORD FOUND - the diskette is not formatted. Completion 41");
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
@@ -932,7 +936,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     }
     for (int rr = r; rr < r + count; rr++) {
         std::string why;
-        if (!medium_->writeRecord(0, h, rr, record.data(), declared, why)) {
+        if (!medium()->writeRecord(0, h, rr, record.data(), declared, why)) {
             trace_.diskIo("  write of C/H/R 0/{}/{} failed on the host: {}", h, rr, why);
             post(iob, DisketteIoBlock::kPermanentError);
             return false;
@@ -1010,7 +1014,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
     if (c == 1 && h == 0 &&
         ((formatState_ == FormatState::LabelHead1 && mfm && (n == 3 || n == 1)) ||
          (formatState_ == FormatState::LabelHead0 && !mfm && (n == 2 || n == 0)))) {
-        if (medium_->readOnly()) {
+        if (medium()->readOnly()) {
             // The one step that reaches the drive (the driver's format); the
             // label-track steps before it only move the sequence on, so a
             // protected diskette answers them 40.  The error-recovery format
@@ -1023,7 +1027,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
             post(iob, DisketteIoBlock::kWriteProtected);
             return true;
         }
-        const DisketteGeometry& old = medium_->geometry();
+        const DisketteGeometry& old = medium()->geometry();
         DisketteGeometry g;
         const int bytes = DisketteIoBlock::sectorBytesOf(n);
         const int heads = mfm ? 2 : 1;
@@ -1033,7 +1037,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
             return true;
         }
         std::string why;
-        if (!medium_->reformat(g, why)) {
+        if (!medium()->reformat(g, why)) {
             trace_.diskIo("  the whole-diskette format failed on the host: {}", why);
             post(iob, DisketteIoBlock::kPermanentError);
             return false;
@@ -1041,7 +1045,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
         formatState_ = FormatState::Formatted;
         formatsIssued_++;
         trace_.diskIo("  first data track: the WHOLE DISKETTE is formatted, {} ({}; every sector {:02X})", g.toString(),
-                      medium_->path(), DisketteGeometry::kFormatFill);
+                      medium()->path(), DisketteGeometry::kFormatFill);
         if (x + 1 != g.dataSectorsPerTrack())
             trace_.diskIo("  note: the request names {} sectors a track and the layout has {}; the driver does not read "
                           "X for a format",
@@ -1077,7 +1081,7 @@ bool VirtualDiskette::select(int iob)
         post(iob, DisketteIoBlock::kNotReady);
         return true;
     }
-    trace_.diskIo("  select slot {:02X} -> {} ({})", slot, medium_->path(), medium_->geometry().toString());
+    trace_.diskIo("  select slot {:02X} -> {} ({})", slot, medium()->path(), medium()->geometry().toString());
     post(iob, 0);
     return true;
 }
@@ -1086,7 +1090,7 @@ bool VirtualDiskette::select(int iob)
 // host is real.
 bool VirtualDiskette::ejectCommand(int iob)
 {
-    trace_.diskIo("  eject {}", medium_->path());
+    trace_.diskIo("  eject {}", medium()->path());
     eject();
     post(iob, 0);
     return true;

@@ -125,6 +125,7 @@ add_library(sim36core STATIC
     src/Devices/DisketteCompression.cpp
     src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
+    src/Devices/MediaSet.cpp
     src/Devices/VirtualDiskette.cpp
     src/Devices/VirtualPrinter.cpp
     src/Devices/VirtualTape.cpp
@@ -284,6 +285,7 @@ add_executable(sim36_tests
     tests/CspTests.cpp
     tests/DecodeTests.cpp
     tests/DeviceSetTests.cpp
+    tests/MediaSetTests.cpp
     tests/DisketteCompressionTests.cpp
     tests/DisketteDeletedLabelTests.cpp
     tests/DisketteFormatTests.cpp

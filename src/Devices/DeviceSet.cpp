@@ -50,9 +50,21 @@ bool decodeSavedScreenRecord(const uint8_t* data, int offset, int length, SavedS
 
 }  // namespace
 
+DeviceSet::DeviceSet(machine::MachineState& m, MediaSet& media, monitor::Tracer& trace)
+    : DeviceSet(m, nullptr, &media, trace)
+{
+}
+
 DeviceSet::DeviceSet(machine::MachineState& m, storage::DiskBackend& volume, monitor::Tracer& trace)
-    : disk(m, volume, trace), diskette(m, trace), tape(m, trace), comm(m, trace), m_(m), trace_(trace),
-      workStations_(trace)
+    : DeviceSet(m, std::make_unique<MediaSet>(volume), nullptr, trace)
+{
+}
+
+DeviceSet::DeviceSet(machine::MachineState& m, std::unique_ptr<MediaSet> ownMedia, MediaSet* media,
+                     monitor::Tracer& trace)
+    : ownMedia_(std::move(ownMedia)), media_(media != nullptr ? *media : *ownMedia_),
+      disk(m, media_.disk(), trace), diskette(m, media_.diskette, trace), tape(m, media_.tape, trace),
+      comm(m, trace), m_(m), trace_(trace), workStations_(trace)
 {
 }
 
