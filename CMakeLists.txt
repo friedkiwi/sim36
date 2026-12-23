@@ -328,6 +328,7 @@ add_executable(sim36_tests
     tests/MspBridgeTests.cpp
     tests/CspControlTests.cpp
     tests/MicrocodeDebugTests.cpp
+    tests/DataStorageAttachmentTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
