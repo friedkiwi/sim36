@@ -28,6 +28,10 @@ at 0.2 (W3) on the multiplexer at S36_PORT_BASE (default 2300).
                 our text, saved, then revised: the editor shows the line
   W3   DW/36 print: TEXTDOC PRINT with the print options naming the system
                 printer W2; the printed job holds the document's line
+  W3   DW/36 folder sharing: option 6 (Print) inside Work with documents;
+                the print job opens the folder W3 still has open and stops
+                at TXT-0802 (printer P1 not supported), never at TXT-0019
+                (folder in use); the job is then cancelled
 
 DW/36 runs on the console because its editor is a 5250 text (WP mode)
 screen, which SIM/36's console decodes and a TN5250 client does not.  The
@@ -450,11 +454,9 @@ class Gate(object):
     def displaywrite_print(self):
         self.progress("DisplayWrite/36 print")
         before = len(os.listdir(self.printed))
-        # The job queue is held while TEXTDOC submits the print: a print job
-        # the queue starts at once finds the folder still in use by the
-        # submitting procedure (TXT-0019).
-        # STOP JOBQ and START JOBQ are the system console's (W1) commands.
-        self.console_command("STOP JOBQ", None)
+        mark = self.emu.mark()
+        # The job queue starts the print job at once, while the submitting
+        # procedure may still have the folder open.
         # The volume's DW/36 profile sends documents to printer P1; this
         # machine's only printer is the system printer W2 (0.1), so the
         # print options name it instead.
@@ -466,14 +468,85 @@ class Gate(object):
         message = re.search(r"(SYS|TXT)-\d{4}", self.screen())
         if message:
             raise GateFailure("TEXTDOC PRINT ended with %s" % message.group(0))
-        mark = self.emu.mark()
-        self.console_command("START JOBQ", None)
         printed = self.wait_printed(lambda text: DOC_TEXT in text, before, 180)
         if printed is None:
             raise GateFailure("the document never reached the printer")
         self.emu.idle(30)
         if "MESSAGE WAITING ON" in self.emu.text(mark):
             raise GateFailure("the print job left a message for W1")
+
+    def displaywrite_shared_folder(self):
+        """Print from inside Work with documents: the print job opens the
+        folder that W3's DW/36 session still has open.  Option 6 uses the
+        profile's printer P1, which this machine lacks, so the job gets past
+        the folder and stops at TXT-0802 (printer not supported); a job
+        that cannot share the folder stops first at TXT-0019 (folder in
+        use).  The job's message is read from the history file and the job
+        cancelled (option 3 on W1), so nothing is left waiting."""
+        self.progress("DisplayWrite/36 folder sharing")
+        mark = self.emu.mark()
+        self.enter("TEXTDOC", "WORK WITH DOCUMENTS", 300)
+        self.w3.type_into("Option", "6")
+        self.w3.type_into("Document name", DOCUMENT)
+        self.w3.press("Enter")
+        self.expect("TXT-0883", 120)          # placed on the job queue
+        deadline = time.time() + 180
+        while "MESSAGE WAITING ON" not in self.emu.text(mark):
+            if time.time() > deadline:
+                raise GateFailure("the print job left no message")
+            time.sleep(1)
+        # Leave DW/36, then read the job's message from the history file.
+        # DW/36 tells W3's user when the print is scheduled (a message
+        # display that Enter clears), which can arrive before or after Cmd7.
+        self.dismiss_message_display()
+        self.op.press("F7")
+        deadline = time.time() + 120
+        while READY not in self.screen():
+            if time.time() > deadline:
+                raise GateFailure("W3 never got back to the command display")
+            self.dismiss_message_display()
+        self.dismiss_message_display()
+        self.enter("HISTORY CRT,ALL", "HISTORY", 300)
+        self.expect("NO MORE ENTRIES IN HISTORY FILE", 120)
+        history = self.screen()
+        self.key("F7", READY, 120)
+        cancelled = self.cancel_message(mark)
+        if "TXT-0019" in history:
+            raise GateFailure("the print job stopped at TXT-0019: the folder was in use")
+        if "TXT-0802" not in history:
+            raise GateFailure("the history file shows no TXT-0802 for the print job")
+        if not cancelled:
+            raise GateFailure("the print job's message could not be answered")
+
+    def dismiss_message_display(self):
+        while "Message Display" in self.screen() and "Press Enter to continue" in self.screen():
+            self.w3.press("Enter")
+
+    def cancel_message(self, mark):
+        """Answer the job's message on W1 with option 3 (cancel the job):
+        Sys Req, then Enter, shows console mode with the message; its reply
+        ID with option 3 asks for the option once more; Sys Req and Enter
+        leave console mode.  True once SSP says the reply was taken."""
+        self.emu.idle(30)
+        self.emu.command("console sysreq")
+        self.console_send("Enter")
+        self.console_wait("Options (", mark, 60)
+        text = self.console_render(mark)
+        ident = re.search(r"^ ?(\d\d)\s+TXT-\d{4}", text, re.M)
+        if not ident:
+            return False
+        panel = self.console_command("%s 3" % ident.group(1), "Option:", 60)
+        rows = self.console_render(panel).splitlines()
+        row = next((n for n, line in enumerate(rows, start=1) if "Option:" in line), None)
+        field = next(((r, c) for r, c, _ in self.console_fields() if r == row), None)
+        if field is None:
+            return False
+        reply = self.emu.mark()
+        self.console_put(field[0], field[1], "3")
+        self.console_send("Enter", "command successful", 60)
+        self.emu.command("console sysreq")
+        self.console_send("Enter")
+        return "MESSAGE WAITING OFF" in self.emu.text(reply) or "command successful" in self.console_render(reply)
 
     def wait_printed(self, test, before, timeout):
         deadline = time.time() + timeout
@@ -512,6 +585,8 @@ class Gate(object):
             if dw_ok:
                 self.step("DW/36 prints the document on the system printer W2", self.displaywrite_print,
                           console=True)
+                self.step("DW/36 print job shares the folder Work with documents has open",
+                          self.displaywrite_shared_folder, console=True)
             self.progress("done")
             return self.checks.summary()
         finally:
