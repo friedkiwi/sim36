@@ -11,13 +11,14 @@
 // without the SVC-level request layer.  So the machine owns this set, and
 // both kinds of device layer borrow from it:
 //
-//   - the fixed disk volume (borrowed: the machine opens it from the
-//     definition and other machine parts read its VTOCs);
+//   - the fixed disk volume (owned when the machine opens it from the
+//     definition; other machine parts read its VTOCs through disk());
 //   - the diskette drive: the medium in it, inserted and ejected at run
 //     time, and the notice that it changed;
 //   - the tape drive: the cartridge in it, loaded and unloaded;
 //   - the display and printer host backends behind each configured station
-//     address (TN5250 sessions, the console, printer output to text or PDF).
+//     address (TN5250 sessions, the console, printer output to text or PDF),
+//     owned when the machine created them, borrowed when the session did.
 //
 // The name follows DeviceSet: that set is the devices as the native CSP
 // presents them to SSP, this one is what sits in and behind them.
@@ -115,16 +116,20 @@ private:
 class MediaSet {
 public:
     // One configured station address and the host end behind it.  Exactly one
-    // of `display` and `printer` is set.  The backends are borrowed: the
-    // session owns them when it supplies persistent listeners, otherwise the
-    // station model does (see Machine), and both outlive this set's use.
+    // of `display` and `printer` is set.  The session owns the backend when
+    // it supplies persistent listeners; otherwise this set does.
     struct StationAttachment {
         configuration::StationConfig config;
         host::WorkstationBackend* display = nullptr;
         host::PrinterBackend* printer = nullptr;
     };
 
+    // The volume is borrowed: for code that builds a device set without a
+    // machine.
     explicit MediaSet(storage::DiskBackend& disk) : disk_(disk) {}
+    // The volume is this set's, as the machine opened it.
+    explicit MediaSet(std::unique_ptr<storage::DiskBackend> disk);
+    ~MediaSet();
     MediaSet(const MediaSet&) = delete;
     MediaSet& operator=(const MediaSet&) = delete;
 
@@ -134,16 +139,29 @@ public:
     DisketteDrive diskette;
     TapeDrive tape;
 
+    // A backend someone else owns, which must outlive its attachment here.
     void attachDisplay(const configuration::StationConfig& cfg, host::WorkstationBackend& backend);
     void attachPrinter(const configuration::StationConfig& cfg, host::PrinterBackend& backend);
+    // A backend this set takes over, kept until releaseStationBackends().
+    void attachDisplay(const configuration::StationConfig& cfg, std::unique_ptr<host::WorkstationBackend> backend);
+    void attachPrinter(const configuration::StationConfig& cfg, std::unique_ptr<host::PrinterBackend> backend);
+    // Drop every attachment, then destroy the backends this set owns: the
+    // displays, then the printers, each in configuration order.  The machine
+    // calls this while the doorbell their host threads ring still exists.
+    void releaseStationBackends();
     // In configuration order.
     const std::vector<StationAttachment>& stations() const { return stations_; }
     // The attachment at a station address, or null.
     const StationAttachment* findStation(int port, int address) const;
 
 private:
+    // Set only when the volume is this set's; declared first so it outlives
+    // everything below.
+    std::unique_ptr<storage::DiskBackend> ownDisk_;
     storage::DiskBackend& disk_;
     std::vector<StationAttachment> stations_;
+    std::vector<std::unique_ptr<host::WorkstationBackend>> ownedDisplays_;
+    std::vector<std::unique_ptr<host::PrinterBackend>> ownedPrinters_;
 };
 
 }  // namespace sim36::devices

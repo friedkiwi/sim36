@@ -48,9 +48,11 @@ public:
     Scheduler scheduler;
     monitor::Tracer trace;
 
-    storage::DiskBackend& diskBackend() { return *disk_; }
-    // The media and host attachments every device layer drives; the native
-    // control storage processor reaches them through devices().
+    storage::DiskBackend& diskBackend() { return media_->disk(); }
+    // The media and host attachments every device layer drives, the fixed
+    // disk volume and the backends the machine creates for its stations
+    // included; the native control storage processor reaches them through
+    // devices().
     devices::MediaSet& media() { return *media_; }
     devices::DeviceSet& devices() { return *devices_; }
     // The control processor, whatever its kind.
@@ -102,7 +104,9 @@ public:
     bool nativeEventPending();
 
     // Power-on order, as IBM performs it: the control processor comes up
-    // first (stage A), then performs the main storage IPL (stage B).
+    // first (stage A), then performs the main storage IPL (stage B).  The
+    // displays' sessions end first; the rest of the sequence is the control
+    // processor's (IControlProcessor::powerOnReset).
     void reset();
 
     // The session every display was showing has ended (an IPL, or SSP
@@ -125,8 +129,9 @@ private:
     std::condition_variable nativeEvent_;
     bool nativeEventSet_ = false;
 
-    std::unique_ptr<storage::DiskBackend> disk_;
-    // Declared before devices_, which borrows from it, so it is destroyed after.
+    // Owns the volume and any machine-created station backends.  Declared
+    // before devices_, which borrows from it, so it is destroyed after; the
+    // station backends are released earlier, by the destructor's body.
     std::unique_ptr<devices::MediaSet> media_;
     std::unique_ptr<devices::DeviceSet> devices_;
     std::unique_ptr<processors::IControlProcessor> csp_;

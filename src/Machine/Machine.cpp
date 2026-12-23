@@ -54,17 +54,15 @@ std::string bareName(std::string s)
 
 Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBackends)
     : config(cfg),
-      // A real Advanced/36 dump is 16 MB even though SSP exposes 8 MB of main
-      // storage.  The extra backing is the host's CSP address space and
-      // translated-page store, not installed storage.
+      // How much backing sits behind installed storage is the control
+      // processor kind's to say.
       state(cfg.installedStorageKb() * 1024,
-            cfg.cspKind() == CspKind::Virtual ? 16 * 1024 * 1024 : cfg.installedStorageKb() * 1024)
+            configuration::backingStorageBytes(cfg.cspKind(), cfg.installedStorageKb() * 1024))
 {
     state.attachSrcTracer(&trace);
-    disk_ = std::make_unique<storage::DiskBackend>(
+    media_ = std::make_unique<devices::MediaSet>(std::make_unique<storage::DiskBackend>(
         cfg.volumePath, cfg.volumeOverlay ? storage::VolumeMode::Overlay
-                        : cfg.volumeReadOnly ? storage::VolumeMode::ReadOnly : storage::VolumeMode::ReadWrite);
-    media_ = std::make_unique<devices::MediaSet>(*disk_);
+                        : cfg.volumeReadOnly ? storage::VolumeMode::ReadOnly : storage::VolumeMode::ReadWrite));
     devices_ = std::make_unique<devices::DeviceSet>(state, *media_, trace);
     // An Advanced/36 learns of a diskette change from its host; a System/36
     // from its own diskette attachment.
@@ -98,23 +96,15 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     if (!configuration::CspTypeTable::supportsModel(cfg.cspType, cfg.model))
         throw std::runtime_error(fmt::format(
             "CSP type {} does not support machine model {}", cfg.cspType, cfg.model));
-    auto native = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_, *disk_, trace);
-    auto* csp = native.get();
-    csp_ = std::move(native);
-    state.stateDescriber = [csp] { return csp->describeSrcState(); };
-    state.checkStateDescriber = [csp] { return csp->describeCheckState(); };
-    // Module-filtered breakpoints (`break member <name>`, `breakm`) resolve
-    // the active member for the current IAR and task, so they survive the
-    // load-0x1000 aliasing.
-    csp->mainStorage().memberResolver = [csp, this] {
-        return csp->describeActiveMember(csp->currentTaskBlock(), state.msp.iar);
-    };
-    csp->mainStorage().memberNameResolver = [csp, this] {
-        processors::controlstorage::LoadedMember member;
-        int offset;
-        return csp->tryActiveMember(csp->currentTaskBlock(), state.msp.iar, member, offset) ? member.name
-                                                                                              : std::string();
-    };
+    csp_ = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_,
+                                                                                      media_->disk(), trace);
+    // The task description and the active-member resolvers come from the
+    // control processor; one that has none leaves them unset.
+    processors::IControlProcessor::DiagnosticDescribers describers = csp_->diagnosticDescribers();
+    state.stateDescriber = std::move(describers.srcState);
+    state.checkStateDescriber = std::move(describers.checkState);
+    msp().memberResolver = std::move(describers.activeMember);
+    msp().memberNameResolver = std::move(describers.activeMemberName);
 
     // The session normally supplies persistent host backends so listeners
     // and clients can exist before and across machine lifetimes; a direct
@@ -149,7 +139,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         // six-byte configuration record `82` reports, and the listener that
         // decides which 5250 client it will serve.
         if (s.isPrinter()) {
-            // A machine-owned backend stays in `owned` until the printer
+            // A machine-owned backend stays in `owned` until the media set
             // takes it, so a throw before then cannot leak it.
             std::unique_ptr<host::PrinterBackend> owned;
             host::PrinterBackend* pb = nullptr;
@@ -170,9 +160,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             // listener pointing at a machine that never finished existing.
             if (sessionBackends != nullptr) sessionPrinters.push_back(pb);
             else pb->bindMachine(&trace, signal);
-            auto p = owned ? std::make_unique<devices::VirtualPrinter>(s, std::move(owned), trace)
-                           : std::make_unique<devices::VirtualPrinter>(s, *pb, trace);
-            media_->attachPrinter(s, *pb);
+            auto p = std::make_unique<devices::VirtualPrinter>(s, *pb, trace);
+            if (owned) media_->attachPrinter(s, std::move(owned));
+            else media_->attachPrinter(s, *pb);
             devices_->addPrinter(*p);
             printers_.push_back(std::move(p));
         } else {
@@ -199,9 +189,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             // operator interface instead of opening a listener: present from
             // power-on and never racing six telnet sessions for acquisition.
             if (equalsIgnoreCaseRole(s.role, "console")) backend->attachConsole();
-            auto ws = owned ? std::make_unique<devices::VirtualWorkstation>(s, std::move(owned), trace)
-                            : std::make_unique<devices::VirtualWorkstation>(s, *backend, trace);
-            media_->attachDisplay(s, *backend);
+            auto ws = std::make_unique<devices::VirtualWorkstation>(s, *backend, trace);
+            if (owned) media_->attachDisplay(s, std::move(owned));
+            else media_->attachDisplay(s, *backend);
             devices_->addStation(*ws);
             stations_.push_back(std::move(ws));
         }
@@ -211,10 +201,14 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
 
 Machine::~Machine()
 {
-    // The station models go first: a machine-owned backend is deleted by
-    // its model, and a session-owned one is merely unbound.
+    // The station models go first, then the backends the machine created
+    // for them, displays before printers.  All of it happens before the
+    // native-event doorbell is destroyed (it is declared first, so it goes
+    // last): a backend's host threads ring that doorbell until the backend
+    // is gone.  A session-owned backend is merely let go.
     stations_.clear();
     printers_.clear();
+    media_->releaseStationBackends();
 }
 
 processors::controlstorage::As36ControlStorageProcessor& Machine::nativeControlStorage()
@@ -310,8 +304,8 @@ bool Machine::nativeEventPending()
 
 void Machine::readVtocs()
 {
-    systemVtoc_ = storage::Vtoc::readSystem(*disk_);
-    userVtoc_ = storage::Vtoc::readUser(*disk_);
+    systemVtoc_ = storage::Vtoc::readSystem(media_->disk());
+    userVtoc_ = storage::Vtoc::readUser(media_->disk());
     vtocsRead_ = true;
 }
 
@@ -328,12 +322,13 @@ const storage::VtocEntry* Machine::find(const std::string& name) const
 std::vector<std::string> Machine::mediaLines() const
 {
     std::vector<std::string> lines;
-    lines.push_back("Drive 1: " + std::filesystem::path(disk_->path()).filename().string() + "  " +
-                    sizeText(disk_->sectorCount() * storage::DiskBackend::kSectorBytes) + modeSuffix(disk_->mode()));
-    if (const storage::DisketteBackend* diskette = devices_->diskette.medium())
+    const storage::DiskBackend& disk = media_->disk();
+    lines.push_back("Drive 1: " + std::filesystem::path(disk.path()).filename().string() + "  " +
+                    sizeText(disk.sectorCount() * storage::DiskBackend::kSectorBytes) + modeSuffix(disk.mode()));
+    if (const storage::DisketteBackend* diskette = media_->diskette.medium())
         lines.push_back("Diskette: " + std::filesystem::path(diskette->path()).filename().string() + "  " +
                         sizeText(diskette->geometry().totalBytes()) + (diskette->readOnly() ? " readonly" : ""));
-    if (const storage::ITapeBackend* tape = devices_->tape.medium()) {
+    if (const storage::ITapeBackend* tape = media_->tape.medium()) {
         std::string path = tape->path();
         while (!path.empty() && (path.back() == '/' || path.back() == '\\')) path.pop_back();
         lines.push_back("Tape: " + std::filesystem::path(path).filename().string() + "  " + tape->volumeId() +
@@ -352,10 +347,9 @@ void Machine::reset()
 {
     // An IPL ends whatever session the attached displays were showing.
     endDisplaySessions("IPL");
-    msp().reset();
-    scheduler.clear();
-    csp_->bringUpControlProcessor();
-    csp_->iplMainProcessor();
+    // Then the processors' own power-on sequence, whose order is the control
+    // processor's.
+    csp_->powerOnReset([this] { scheduler.clear(); });
 }
 
 }  // namespace sim36::machine
@@ -442,11 +436,11 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
     }
 
     if (s.hasTapePosition) {
-        if (devices_->tape.medium() == nullptr) {
+        storage::ITapeBackend* tape = media_->tape.medium();
+        if (tape == nullptr) {
             failure = "cannot restore checkpoint tape position: no tape is mounted";
             return false;
         }
-        storage::ITapeBackend* tape = devices_->tape.medium();
         std::string tapeFailure;
         if (!storage::restoreTapePosition(*tape, s.tapePosition, tapeFailure)) {
             failure = "cannot restore checkpoint tape position: " + tapeFailure;
