@@ -647,3 +647,17 @@ TEST_CASE("dsa machine: csp-attachments none empties the channel; by default the
     mm.machine->reset();
     CHECK(mm.csp().channel().attachments().size() == 2);
 }
+
+TEST_CASE("dlc 6: a C2 read after a status read that shows a result byte takes it without a strobe")
+{
+    Bench b;
+    b.put(0x5, 0x04);
+    b.put(0x5, 0x80);
+    b.command({0x08});
+    std::vector<uint8_t> r;
+    while ((b.get(0x1) & 0xC0) == 0xC0) r.push_back(b.get(0x2));
+    CHECK(r == std::vector<uint8_t>{0xC0, 0x00});
+    // Without a status read first, C2 reads the latch again.
+    CHECK(b.get(0x2) == 0x00);
+    CHECK(b.get(0x1) == 0x80);
+}
