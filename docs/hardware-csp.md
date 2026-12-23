@@ -1073,6 +1073,7 @@ Comments that state wrong hardware facts (no behaviour change):
 | CMR group codes 2 and 3 (ASSUMED A0 and 80) | a page with the CMR bits 5-6 table, or a trace of a CMR 03 CSP access to task ATRs | 3.3 |
 | Prefixed main-storage halfword: EA−1/EA (nucleus) or EA/EA+1 (MSP test drivers); per op or per byte/word form | an IBM test with a main-storage prefix and a halfword | 5.5 |
 | Where the IAR stands after a storage exception (privilege of A/S with A0-A3 settled: SA21-9436-5 3-10, 3-49) | an MSP diagnostic that tests it | 5.3 |
+| What the command router (task 0009) sees in XR1, XR2 and WR6 when a System Request wakes it; the native model wakes it with its wait registers as a workaround, and the next key then opens console mode | a microcode-CSP run of SSP 7.5 with a System Request at an idle menu | 5.6 |
 | Soft-stop and temporary-stop latency; the level-5 delay (ASSUMED) | timing charts | 4.4, 8 |
 | SB6 bits 04-01; registers 35-37 and 7F:7E; SB0 after an SVC stop with fast save on the P3 card (3E is INFERRED) | SY31-9035 page images; an MSP diagnostic | 4.4 |
 | Whether the fast save stores ATRs | SY31-9035 10-865 detail, or an IBM program that reads them back | 3.5 |
