@@ -31,9 +31,8 @@ public:
     static uint8_t normalisedPsr(uint8_t value);
     static const char* psrLoadRule(uint8_t value);
 
-    // Load the PSR from the control processor's WMPR instruction: only WMPR
-    // bits 5 and 7 participate.
-    void loadPsrFromWmpr(uint8_t wmpr);
+    // What a reset of the processor leaves in the PSR: Equal.
+    static constexpr uint8_t kPsrReset = 0x01;
 
     // ---- PACT: one register per addressing path ------------------------
     // Bit 0 (mask 0x80) selects translation through the ATRs; otherwise the
@@ -93,7 +92,7 @@ private:
     {
         return static_cast<uint8_t>(on ? (v | kPactPmrBit) : (v & ~kPactPmrBit));
     }
-    uint8_t psr_ = 0;
+    uint8_t psr_ = kPsrReset;
     uint8_t pmrOwnBits_ = 0;   // bits 0 and 7, which live only here
 };
 
