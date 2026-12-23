@@ -1213,7 +1213,7 @@ main storage, as it always has. This holds on both kinds of CSP.
 | `dump <a> [len]` | `dump cs <a> [len]` | words, eight a line, address in words |
 | `poke <a> <bytes>` | `poke cs <a> <words>` | 16-bit words |
 | `findmem <bytes>` | `findmem cs <words>` | over the installed words |
-| `watch <a> [len]\|off\|list` | `watch cs <a> [len]` | stops on a CSP store to control storage (a processor load, a store from the CSP's main storage path); `watch off` clears both kinds |
+| `watch <a> [len]\|off\|list` | `watch cs <a> [len]` | reports each store to control storage and runs on, as `watch` reports writes to main storage; `watch off` clears both kinds |
 | `break <a>\|list\|clear` | `break cs <a> [name]` | stops before the instruction at that control storage address, at any level; `break list` lists both kinds; `break clear` clears both, `break clear cs <a>` one |
 | MSP `break` on the microcode CSP | the same | today it stops the MSP and the microcode runs on; it must stop the run loop instead (a bug, fixed here) |
 | `savemain <file>` | `savemain cs <file>` | the installed words, big-endian, as a ROS file is laid out |
@@ -1230,8 +1230,7 @@ belongs to the microcode CSP; this machine's CSP is <type>".
 - The same argument rules as the MSP form: hex addresses and data, the same
   defaults, the same messages for a bad or out-of-range address, with
   "installed control storage" in place of "main storage".
-- A breakpoint or a watchpoint stops the run the way an MSP breakpoint stops
-  it, by the stop path, and reports one line. Then `step` or `start` goes on
+- A breakpoint stops the run the way an MSP breakpoint stops it, by the stop path, and reports one line. Then `step` or `start` goes on
   past it: the first instruction after the stop does not stop again.
 - Nothing changes for the native CSP or for a machine with no debug state
   set: no new cost in the CSP's instruction loop when no breakpoint or watch
@@ -1257,7 +1256,7 @@ refusals, and checks completion.
 | `dump cs <a> [len]` | `aaaa  wwww ...`, eight words a line; `len` hex words, default 40 |
 | `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n word(s) at cs aaaa` |
 | `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n match(es) for m word(s)` |
-| `watch cs <a> [len]` | `len` hex words, default 1 |
+| `watch cs <a> [len]` | `len` hex words, default 1; each store prints `watch cs aaaa <- wwww (was wwww)  at cs iiii, level l` and the CSP runs on; `poke cs` is reported too |
 | `watch list` | both kinds: MSP ranges, then `cs` ranges |
 | `watch off` | clears both kinds |
 | `break cs <a> [name]` | `breakpoint set at cs aaaa (name)` |
@@ -1269,20 +1268,24 @@ refusals, and checks completion.
 | `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
 | `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
 
-A stop at a breakpoint or a watchpoint is one status line, for example
-`CSP: 2 instructions, level 0, SRC 0000, stopped: breakpoint at cs 0002`,
-`... stopped: watch cs 0010 <- 1234 (was BEA3) at 0002` or
-`... stopped: MSP breakpoint at 0000`. `step` and `start` go on past it.
+A stop at a breakpoint is one status line, for example
+`CSP: 2 instructions, level 0, SRC 0000, stopped: breakpoint at cs 0002` or
+`... stopped: MSP breakpoint at 0000`. `stop` prints the same status line
+after the CSP instruction count. `step` and `start` go on past it.
 
 Where the build differs from 17.1 and 17.2, and why:
 
-- **`watch cs` stops; the MSP's `watch` does not.** The MSP's watch reports
-  every write and runs on. 17.1 asks for a stop on a CSP store, and a stop
-  lets the operator look at the CSP right after the store. The two verbs
-  keep one syntax and differ in this.
-- **The operator's own writes are not CSP stores.** `poke cs` and
-  `loadfile cs` do not trigger `watch cs`; the MSP's `poke` does report to
-  the MSP's watch.
+- **`watch cs` reports and runs on, like `watch`.** The first build
+  stopped on a watched store, as 17.2 had it. That made one verb behave two
+  ways, so it reports instead; `break cs` on the instruction after the store
+  is the way to stop there. `poke cs` goes through the store path and is
+  reported, as `poke` is to `watch`. `loadfile cs`, like the ROS load at
+  power-on, is a bulk load and is not.
+- **Paths.** `savemain` and `savemain cs` resolve a relative path against
+  the command file's folder, as `loadfile` and `snapshot` already did.
+- **`set machine csp-type` completion** offers every CSP type, not only
+  `advanced36`. The CSP's own stop details print hex in capitals, as every
+  other monitor message does.
 - **`watch list` is new for both kinds.** `help` listed it, but the MSP
   handler took `list` for an address.
 - **`break clear cs` with no address** clears the control storage

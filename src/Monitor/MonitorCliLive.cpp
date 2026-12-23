@@ -216,6 +216,12 @@ void MonitorCli::stopExecution(const std::vector<std::string>& a)
         liveFault_ = nullptr;
         return;
     }
+    // On the microcode CSP the count is CSP instructions and the state that
+    // matters is the CSP's.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
+        fmt::print("execution: stopped after {} CSP instruction(s); {}\n", liveInstructions_, microcode->statusText());
+        return;
+    }
     fmt::print("execution: stopped after {} instruction(s); {}\n", liveInstructions_,
                m_.msp().stopped() ? (m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason())
                                   : "machine remains runnable ('start' resumes)");

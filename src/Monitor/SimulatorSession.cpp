@@ -432,6 +432,8 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
     if (v == "loadfile" && b.size() > 2 && eq(b[1], "cs")) b[2] = resolvePath(b[2]);
     else if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "snapshot" && b.size() > 2) b[2] = resolvePath(b[2]);
+    else if (v == "savemain" && b.size() > 2 && eq(b[1], "cs")) b[2] = resolvePath(b[2]);
+    else if (v == "savemain" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);
     else if ((v == "tapetest" || v == "tapesvc") && b.size() > 1) b[1] = resolvePath(b[1]);

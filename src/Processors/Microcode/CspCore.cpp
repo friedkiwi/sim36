@@ -19,7 +19,7 @@ bool isInterruptLevel(CspLevel l) { return l >= CspLevel::L1 && l <= CspLevel::L
 std::string hex4(uint16_t v)
 {
     char buf[8];
-    std::snprintf(buf, sizeof buf, "%04x", v);
+    std::snprintf(buf, sizeof buf, "%04X", v);
     return buf;
 }
 
@@ -29,11 +29,10 @@ CspCore::CspCore(CspState& state, ControlStore& cs, const CspFamily& family, Csp
                  CspProcessorPort& processor)
     : s_(state), cs_(cs), family_(family), msp_(msp), io_(io), processor_(processor), regs_(state, family)
 {
-    // Only a watched store reaches the hook; the first in an instruction is
-    // the one reported when it completes.
+    // Only a watched store reaches the hook.  The CSP runs on: the store is
+    // reported, as the MSP's watch reports a write.
     cs_.setWatchHook([this](uint16_t address, uint16_t before, uint16_t after) {
-        if (watchHit_.pending) return;
-        watchHit_ = WatchHit{true, address, before, after};
+        if (onWatchStore) onWatchStore(address, before, after, executing_ ? executingAddress_ : regs_.marValue());
     });
 }
 
@@ -74,7 +73,6 @@ void CspCore::reset()
     s_.stopAddress = 0;
     s_.stopDetail.clear();
     prefix_ = PrefixState{};
-    watchHit_ = WatchHit{};
     resumeRequested_ = false;
     stoppedBeforeInstruction_ = false;
     ranBeforeStop_ = false;
@@ -118,7 +116,7 @@ bool CspCore::resumeStep()
     return step();
 }
 
-bool CspCore::atDebugStop() const { return s_.stop == CspStop::Breakpoint || s_.stop == CspStop::Watchpoint; }
+bool CspCore::atDebugStop() const { return s_.stop == CspStop::Breakpoint; }
 
 void CspCore::resume()
 {
@@ -182,7 +180,11 @@ bool CspCore::executeNext(bool passBreakpoint)
     regs_.setMarValue(static_cast<uint16_t>(address + in.length));
     const CspStop stopBefore = s_.stop;
     uint16_t undefinedAt = address;
-    if (!execute(in, address, undefinedAt, record)) {
+    executing_ = true;
+    executingAddress_ = address;
+    const bool executed = execute(in, address, undefinedAt, record);
+    executing_ = false;
+    if (!executed) {
         regs_.setMarValue(address);
         stopAt(CspStop::UndefinedOperation, undefinedAt,
                "undefined instruction " + hex4(cs_.word(undefinedAt)) + " after a prefix at " + hex4(address));
@@ -194,19 +196,6 @@ bool CspCore::executeNext(bool passBreakpoint)
     if (stopBefore == CspStop::None && s_.stop != CspStop::None) s_.stopAddress = record.address;
     afterInstruction(level, record.address);
     emit(record);
-    if (watchHit_.pending) {
-        const WatchHit hit = watchHit_;
-        watchHit_ = WatchHit{};
-        // A stop the instruction made itself (a wait, a power-off) stands.
-        if (s_.stop == CspStop::None) {
-            stopAt(CspStop::Watchpoint, record.address,
-                   fmt::format("watch cs {:04X} <- {:04X} (was {:04X}) at {:04X}", hit.address, hit.after, hit.before,
-                               record.address));
-            stoppedBeforeInstruction_ = false;
-            ranBeforeStop_ = true;
-            return false;
-        }
-    }
     return true;
 }
 

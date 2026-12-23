@@ -579,12 +579,15 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
 void MonitorCli::watch(const std::vector<std::string>& a)
 {
     auto* microcode = microcodeCsp();
-    if (a.size() >= 2 && a[1] == "off") {
+    if (a.size() >= 2 && equalsIgnoreCase(a[1], "off")) {
         m_.state.clearWatches();
         m_.state.onWatchWrite = nullptr;
         wsContractAutoWatch_ = false;
         wsContractWatchStation_.clear();
-        if (microcode != nullptr) microcode->controlStore().clearWatches();
+        if (microcode != nullptr) {
+            microcode->controlStore().clearWatches();
+            microcode->core().onWatchStore = nullptr;
+        }
         fmt::print("watchpoints cleared\n");
         return;
     }
@@ -872,8 +875,8 @@ void MonitorCli::dumpControlStorage(MicrocodeControlProcessor& cp, const std::ve
     fmt::print("{}", out);
 }
 
-// `poke cs <address> <words>`.  The operator's write is not a CSP store:
-// no control storage watch stops on it.
+// `poke cs <address> <words>`.  Like `poke`, the write goes through the
+// store path, so a control storage watch reports it.
 void MonitorCli::pokeControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 4) { fmt::print("poke cs <hexaddr> <hexword...>\n"); return; }
@@ -881,7 +884,8 @@ void MonitorCli::pokeControlStorage(MicrocodeControlProcessor& cp, const std::ve
     std::vector<uint16_t> words;
     if (!parseHexWords(a, 3, words)) return;
     requireInstalled(cp.controlStore(), at, static_cast<long long>(words.size()));
-    cp.controlStore().load(static_cast<uint16_t>(at), words);
+    for (std::size_t i = 0; i < words.size(); ++i)
+        cp.controlStore().setWord(static_cast<uint32_t>(at) + static_cast<uint32_t>(i), words[i]);
     fmt::print("poked {} word(s) at cs {:04X}\n", words.size(), at);
 }
 
@@ -905,8 +909,9 @@ void MonitorCli::findControlStorage(MicrocodeControlProcessor& cp, const std::ve
     fmt::print("findmem: {} match(es) for {} word(s)\n", found, pattern.size());
 }
 
-// `watch cs <address> [length]`: the CSP stops after an instruction that
-// stores into the range.
+// `watch cs <address> [length]`: every store into the range is reported
+// with the word before and after and the instruction that stored it, and
+// the CSP runs on, as `watch` reports writes to main storage.
 void MonitorCli::watchControlStorage(MicrocodeControlProcessor& cp, const std::vector<std::string>& a)
 {
     if (a.size() < 3) { fmt::print("watch cs <addr> [len]\n"); return; }
@@ -915,6 +920,10 @@ void MonitorCli::watchControlStorage(MicrocodeControlProcessor& cp, const std::v
     if (len < 1) throw MonitorError("watch length must be at least 1");
     requireInstalled(cp.controlStore(), at, len);
     cp.controlStore().addWatch(static_cast<uint16_t>(at), static_cast<uint16_t>(at + len - 1));
+    cp.core().onWatchStore = [&cp](uint16_t address, uint16_t before, uint16_t after, uint16_t by) {
+        fmt::print("watch cs {:04X} <- {:04X} (was {:04X})  at cs {:04X}, level {}\n", address, after, before, by,
+                   processors::microcode::CspTraceFile::levelChar(cp.state().level));
+    };
     fmt::print("watching cs {:04X}..{:04X} ({} control storage watchpoint(s))\n", at, at + len - 1,
                cp.controlStore().watches().size());
 }

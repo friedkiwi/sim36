@@ -231,7 +231,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "machine") && pos == 3 && at(2, "storage")) {
             words({"default"});
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
-            words({"advanced36"});
+            for (const std::string& t : configuration::CspTypeTable::known()) out.words.push_back(t);
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {
             words({"attend", "unattend"});
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-source")) {

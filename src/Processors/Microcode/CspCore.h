@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 
@@ -54,11 +55,15 @@ public:
     // A breakpoint stops the CSP before the instruction at its control
     // storage address runs, at any level: after the clock tick and the
     // interrupt sampling that lead to it, before anything of the instruction.
-    // A store into a watched word (ControlStore::addWatch) stops it after the
-    // storing instruction.  resume() lets the next step() go on from either
-    // stop: from a breakpoint it runs that instruction without stopping at it
-    // again and without a second tick or sampling.  With none set, the cost
+    // A store into a watched word (ControlStore::addWatch) is reported to
+    // onWatchStore and the CSP runs on, as the MSP's watch does.  resume()
+    // lets the next step() go on from a breakpoint: it runs that instruction
+    // without stopping at it again and without a second tick or sampling.  With none set, the cost
     // per instruction is one empty check.
+    // Called for each store into a watched word: the word, its value before
+    // and after, and the address of the instruction that stored it (the MAR
+    // for a store from outside an instruction, such as `poke cs`).
+    std::function<void(uint16_t address, uint16_t before, uint16_t after, uint16_t at)> onWatchStore;
     void setBreakpoint(uint16_t address, const std::string& name) { breakpoints_[address] = name; }
     bool clearBreakpoint(uint16_t address) { return breakpoints_.erase(address) != 0; }
     void clearBreakpoints() { breakpoints_.clear(); }
@@ -158,12 +163,9 @@ private:
 
     // ---- the monitor's debug state ---------------------------------------
     std::map<uint16_t, std::string> breakpoints_;
-    // A watched store the running instruction made: the first one is reported.
-    struct WatchHit {
-        bool pending = false;
-        uint16_t address = 0, before = 0, after = 0;
-    };
-    WatchHit watchHit_;
+    // The instruction being executed, for a watched store's report.
+    bool executing_ = false;
+    uint16_t executingAddress_ = 0;
     bool resumeRequested_ = false;
     // The stop is at a control storage breakpoint: the instruction at
     // stopAddress has had its tick and sampling and not yet run.

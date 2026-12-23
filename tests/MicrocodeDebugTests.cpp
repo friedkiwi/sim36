@@ -266,35 +266,33 @@ TEST_CASE("csp debug: break list, break clear cs and break clear cover both kind
     CHECK(mm.machine->msp().breakpoints().size() == 1);
 }
 
-TEST_CASE("csp debug: watch cs stops after the storing instruction, and step goes on")
+TEST_CASE("csp debug: watch cs reports each store and runs on, as watch does")
 {
     MicrocodeMachine mm(storeProgram());
     CHECK(contains(mm.run({"watch", "cs", "0010"}), "watching cs 0010..0010 (1 control storage watchpoint(s))"));
-    const std::string first = mm.run({"step", "10"});
+    const std::string first = mm.run({"step", "3"});
     CAPTURE(first);
-    CHECK(mm.state().stop == CspStop::Watchpoint);
-    CHECK(mm.state().stopAddress == 0x0002);
-    CHECK(mm.state().instructions == 3);          // the store ran
+    CHECK(mm.state().stop == CspStop::None);      // reported, not stopped
+    CHECK(mm.state().instructions == 3);
     CHECK(mm.word(0x0010) == 0x1234);
-    CHECK(contains(first, "stopped: watch cs 0010 <- 1234 (was BEA3) at 0002"));
+    CHECK(contains(first, "watch cs 0010 <- 1234 (was BEA3)  at cs 0002, level 0"));
     CHECK(contains(first, "stepped 3 CSP instruction(s)"));
 
-    mm.run({"step", "1"});
-    CHECK(mm.state().stop == CspStop::None);
-    CHECK(mm.state().instructions == 4);
-
-    // The operator's own write is no CSP store.
-    CHECK(contains(mm.run({"poke", "cs", "0010", "abcd"}), "poked 1 word(s) at cs 0010"));
-    mm.run({"step", "3"});
-    CHECK(mm.state().stop == CspStop::None);
+    // The operator's own write is reported too, as `poke` is to `watch`.
+    const std::string poked = mm.run({"poke", "cs", "0010", "abcd"});
+    CAPTURE(poked);
+    CHECK(contains(poked, "watch cs 0010 <- ABCD (was 1234)"));
+    CHECK(contains(poked, "poked 1 word(s) at cs 0010"));
     CHECK(mm.word(0x0010) == 0xABCD);
 
     const std::string list = mm.run({"watch", "list"});
     CAPTURE(list);
     CHECK(contains(list, "1 watchpoint(s):"));
     CHECK(contains(list, "  cs 0010..0010"));
-    CHECK(contains(mm.run({"watch", "off"}), "watchpoints cleared"));
+    CHECK(contains(mm.run({"watch", "OFF"}), "watchpoints cleared"));
     CHECK(mm.csp().controlStore().watches().empty());
+    mm.run({"poke", "cs", "0010", "1111"});
+    CHECK(!mm.csp().core().onWatchStore);
     CHECK(contains(mm.run({"watch", "list"}), "no watchpoints"));
 }
 
@@ -555,4 +553,7 @@ TEST_CASE("csp debug: completion offers cs and the CSP registers")
     CHECK(has(regs, "bar"));
     CHECK(has(regs, "lsr0B"));
     CHECK(has(regs, "lsr3F"));
+    const CommandRegistry::Completion types = CommandRegistry::complete({"set", "machine", "csp-type"});
+    CHECK(has(types, "advanced36"));
+    CHECK(has(types, "microcode"));
 }
