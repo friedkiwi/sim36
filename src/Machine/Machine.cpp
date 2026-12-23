@@ -4,6 +4,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/ModelTable.h"
 #include "Host/SnusnuLink.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 
 #include <algorithm>
 #include <cctype>
@@ -90,14 +91,22 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         media_->tape.load(std::move(t));
     }
 
-    if (cfg.cspKind() != CspKind::Virtual)
-        throw std::runtime_error(fmt::format(
-            "CSP type {} is not implemented", cfg.cspType));
     if (!configuration::CspTypeTable::supportsModel(cfg.cspType, cfg.model))
         throw std::runtime_error(fmt::format(
             "CSP type {} does not support machine model {}", cfg.cspType, cfg.model));
-    csp_ = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_,
-                                                                                      media_->disk(), trace);
+    // The control processor is built by kind.  The microcode CSP owns its
+    // MSP and meets the devices through its own attachments, not the
+    // native device set.
+    switch (cfg.cspKind()) {
+    case CspKind::Virtual:
+        csp_ = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_,
+                                                                                          media_->disk(), trace);
+        break;
+    case CspKind::Microcode:
+        csp_ = std::make_unique<processors::microcode::MicrocodeControlProcessor>(state, config, trace);
+        break;
+    }
+    if (!csp_) throw std::logic_error("unknown control processor kind");
     // The task description and the active-member resolvers come from the
     // control processor; one that has none leaves them unset.
     processors::IControlProcessor::DiagnosticDescribers describers = csp_->diagnosticDescribers();
