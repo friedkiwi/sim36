@@ -50,6 +50,13 @@ public:
     void fastTaskSave() override;
     void fastTaskLoad() override;
 
+    bool takeCheckRequest() override
+    {
+        const bool r = checkRequest_;
+        checkRequest_ = false;
+        return r;
+    }
+
     // ---- what the MSP asks while it executes -----------------------------
     bool stepMode() const { return stepMode_; }
     bool softStopEnabled() const { return (status_.sb1 & kSb1SoftStop) != 0; }
@@ -89,6 +96,8 @@ private:
     bool stopLatch_ = false;
     bool stepMode_ = false;
     bool levelFive_ = false;
+    bool forcedCheck_ = false;    // SB1 01: SB2 02 shows until a check reset or MSP reset
+    bool checkRequest_ = false;
     double levelFiveDelay_ = 0;
     double microsPerInstruction_ = 0;
     std::function<void(MspStopCause, double)> levelFiveListener_;

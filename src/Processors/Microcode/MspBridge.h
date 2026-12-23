@@ -85,6 +85,9 @@ private:
     // with the status set (M-03, M-04).
     bool resolveMain(uint16_t address, bool forWrite, int& real);
     void setSb4(uint8_t bits);
+    // A register write that raised an MSP check: PEB 01 and the machine check.
+    void takeMspCheck();
+    static constexpr uint8_t kPebMspCheck = 0x01;
 
     CspState& s_;
     MainStorageProcessor& msp_;

@@ -82,6 +82,8 @@ public:
     static constexpr uint8_t kSb1SoftStop = 0x04;        // enable soft stop HIGH
     static constexpr uint8_t kSb1FastLoad = 0x02;        // enable fast task load HIGH
     static constexpr uint8_t kSb1TaskGroup1 = 0x40;      // MSP translates through ATRs 80-9F INFERRED
+    static constexpr uint8_t kSb1ForceCheck = 0x01;      // force an MSP check (section 18.4) INFERRED/ASSUMED
+    static constexpr uint8_t kSb2ForcedCheck = 0x40;     // shown after a forced MSP check (section 18.4) INFERRED
     static constexpr uint8_t kSb2Invalid = 0x80;         // instruction not performed (SVC included) VERIFIED
     static constexpr uint8_t kSb2AddressCompare = 0x20;  // MS address compare stop VERIFIED
     static constexpr uint8_t kSb2FirstCycle = 0x08;      // VERIFIED (name)
@@ -159,6 +161,11 @@ public:
     // and for a CSP that sequences them explicitly.
     virtual void fastTaskSave() = 0;
     virtual void fastTaskLoad() = 0;
+
+    // ---- checks to the CSP -----------------------------------------------------
+    // Whether a register write since the last call raised an MSP check the
+    // CSP takes as a machine check (PEB 01).  Reading clears it.
+    virtual bool takeCheckRequest() = 0;
 };
 
 }  // namespace sim36::processors

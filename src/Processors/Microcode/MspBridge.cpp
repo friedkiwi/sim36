@@ -54,6 +54,16 @@ void MspBridge::writeMspRegister(uint16_t address, uint8_t value)
 {
     sync_ = true;
     hw_.writeRegister(address, value);
+    takeMspCheck();
+}
+
+void MspBridge::takeMspCheck()
+{
+    // An MSP check the write raised is the CSP's machine check, PEB 01; with
+    // checks disabled only the PEB is set (P-35).
+    if (!hw_.takeCheckRequest()) return;
+    s_.processorErrorByte |= kPebMspCheck;
+    if (s_.checksEnabled) s_.machineCheckPending = true;
 }
 
 uint16_t MspBridge::readMspRegisterPair(uint16_t address)
@@ -66,6 +76,7 @@ void MspBridge::writeMspRegisterPair(uint16_t address, uint16_t value)
 {
     sync_ = true;
     hw_.writeRegisterPair(address, value);
+    takeMspCheck();
 }
 
 // ---- CSP main storage (M-01 .. M-05) -------------------------------------

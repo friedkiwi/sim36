@@ -76,6 +76,7 @@ void MspHardware::resetMsp()
         latch_.op = latch_.q = 0xFF;
     }
     levelFive_ = false;
+    forcedCheck_ = false;
     refreshMsp();
 }
 
@@ -112,7 +113,7 @@ bool MspHardware::mspRunning() const { return !msp_.stopped(); }
 const MspStatusBytes& MspHardware::statusBytes() const
 {
     sensed_ = status_;
-    if ((status_.sb4 | status_.sb5) != 0) sensed_.sb2 |= kSb2MspCheck;
+    if ((status_.sb4 | status_.sb5) != 0 || forcedCheck_) sensed_.sb2 |= kSb2MspCheck;
     return sensed_;
 }
 
@@ -395,6 +396,14 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
         case kRegSb0Sb1:
             status_.sb1 = value;
             if ((value & kSb1ResetInvalid) != 0) status_.sb2 &= static_cast<uint8_t>(~kSb2Invalid);
+            if ((value & kSb1ForceCheck) != 0) {
+                // A forced MSP check: SB2 40 and 02, and a machine check in
+                // the CSP (the MSP tests' check test writes 41 and expects
+                // SB2 4A after a reset; which SB1 bit forces it is ASSUMED).
+                status_.sb2 |= kSb2ForcedCheck;
+                forcedCheck_ = true;
+                checkRequest_ = true;
+            }
             if ((value & kSb1ResetLevel5) != 0) levelFive_ = false;
             refreshMsp();
             return;
@@ -407,7 +416,10 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
             // MSP tests' write FE reads back DC; section 18.4, INFERRED).
             status_.sb6 = static_cast<uint8_t>(value & ~(kSb6CheckReset | 0x02));
             if ((value & kSb6CompareReset) != 0) status_.sb2 &= static_cast<uint8_t>(~kSb2AddressCompare);
-            if ((value & kSb6CheckReset) != 0) status_.sb4 = status_.sb5 = 0;   // IBM test T2092, HIGH
+            if ((value & kSb6CheckReset) != 0) {
+                status_.sb4 = status_.sb5 = 0;   // IBM test T2092, HIGH
+                forcedCheck_ = false;
+            }
             refreshMsp();
             return;
         case kRegSb7: status_.sb7 = value; return;
