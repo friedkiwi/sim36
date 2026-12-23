@@ -9,6 +9,9 @@
 // machine cannot power on, and says so.
 #pragma once
 
+#include <cstdint>
+#include <functional>
+#include <array>
 #include <memory>
 #include <string>
 
@@ -44,8 +47,12 @@ public:
     // Stage A: control storage cleared, the ROS loaded, the CSP reset.
     void bringUpControlProcessor() override;
     // Stage B has no host action on the hardware: the microcode starts the
-    // MSP itself.  This runs the CSP until it does, or stops.
+    // MSP itself.  This runs the CSP until it does, or stops, or has run
+    // kIplInstructionCap instructions; the run loop goes on from there.
     void iplMainProcessor() override;
+    // The power-on order of the hardware: the MSP held stopped (a plain MSP
+    // reset leaves it running), the scheduler cleared, stage A, stage B.
+    void powerOnReset(const std::function<void()>& clearScheduledEvents) override;
     void controlStorageTerminate() override;
     bool powerOffRequested() const override;
 
@@ -70,6 +77,19 @@ public:
     // how many ran; fewer when the CSP stopped.
     uint64_t run(uint64_t cspInstructions);
 
+private:
+    std::array<bool, 6> pendingRequests() const;
+
+public:
+
+    // CSP instructions per MSP instruction while both run: the ratio of
+    // their cycle rates, 4 MHz to 1 MHz (spec 00 section 5).
+    static constexpr int kCspPerMspInstruction = 4;
+    // How far stage B runs the CSP looking for the MSP's first start.
+    static constexpr uint64_t kIplInstructionCap = 32'000'000;
+    // How many MSP instructions the last run() executed.
+    uint64_t mspInstructionsLastRun() const { return mspLastRun_; }
+
     CspState& state() { return state_; }
     const CspFamily& family() const { return family_; }
     ControlStore& controlStore() { return cs_; }
@@ -78,6 +98,8 @@ public:
     Channel& channel() { return *channel_; }
 
 private:
+    uint64_t runLoop(uint64_t limit, bool untilMspStarts);
+
     machine::MachineState& m_;
     const configuration::EmulatorConfig& cfg_;
     monitor::Tracer& trace_;
@@ -90,6 +112,7 @@ private:
     std::unique_ptr<Channel> channel_;
     std::unique_ptr<CspProcessorControl> control_;
     std::unique_ptr<CspCore> core_;
+    uint64_t mspLastRun_ = 0;
 };
 
 }  // namespace sim36::processors::microcode
