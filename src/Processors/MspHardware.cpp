@@ -379,7 +379,9 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
         case 0x39: case 0x3A: case 0x3B: acr_[a - 0x39] = value; return;
         case kRegBmr: return;
         case kRegCmr:
-            r.cmr = value;
+            // Three bits: the CSP's ATR bank (06) and translate (01); the
+            // rest read 0 (SA21-9436 1-30; the MSP tests' FF reads 07).
+            r.cmr = static_cast<uint8_t>(value & 0x07);
             r.setTranslatedAddressing((value & 0x01) != 0);
             return;
         case kRegPmr: r.setPmr(value); return;
