@@ -29,6 +29,7 @@
 namespace sim36::monitor {
 
 using processors::controlstorage::As36ControlStorageProcessor;
+using configuration::CspKind;
 
 // ---- marshalling -------------------------------------------------------
 
@@ -328,9 +329,20 @@ long long MonitorCli::driveMachine(long long cap) { return driveMachine(cap, 0);
 // gets a loop of its own rather than a branch inside this one.
 long long MonitorCli::driveMachine(long long cap, int pollSeconds)
 {
-    if (As36ControlStorageProcessor* native = m_.controlProcessor().nativeModel())
-        return driveNativeMachine(native, cap, pollSeconds);
-    return driveMicrocodeMachine(cap, pollSeconds);
+    processors::IControlProcessor& cp = m_.controlProcessor();
+    switch (cp.kind()) {
+    case CspKind::Virtual:
+        // The native model is the only virtual control processor.  Another
+        // one would need a loop of its own: refuse it rather than drive it
+        // through the native model's host-event chain.
+        if (As36ControlStorageProcessor* native = cp.nativeModel())
+            return driveNativeMachine(native, cap, pollSeconds);
+        throw std::runtime_error(fmt::format(
+            "the {} control storage processor is virtual but has no run loop", cp.modelName()));
+    case CspKind::Microcode:
+        return driveMicrocodeMachine(cap, pollSeconds);
+    }
+    throw std::logic_error("unknown control processor kind");
 }
 
 // Placeholder for the microcode control processor's run loop.  No such
