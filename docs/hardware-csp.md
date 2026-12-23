@@ -122,3 +122,304 @@ is the most significant); masks are written in hex.
 Nothing in this document reproduces IBM code. Behaviour is described in our
 own words; register names, bit values and addresses of architected state are
 the hardware's.
+
+## 3. Machine state: main storage, ATRs, PACT
+
+`src/Machine/MachineState.h/.cpp` hold main storage, the ATRs and the MSP
+registers, and translate addresses for both processors. A hardware CSP keeps
+using this object (research spec 00 §4 "reused"), so its address model has to
+be the hardware's.
+
+### 3.1 ATR width and masks
+
+**SIM/36.** `MachineState.h:48-55`: `kAtrInvalidMask = E000` (bits 0-2, any
+on is a storage exception), `kAtrPageFrameMask = 1FFF` ("the manual documents
+nine bits and a 20-bit real address; the 5360 routes thirteen"),
+`kAtrProtect = FFFF`. `MachineState.cpp:129-143` translates with the 13-bit
+frame. The comment at `MachineState.h:44-45` says "each holds 9 bits; 0x1FF
+marks the page protected", which the code does not do.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| M-02, track L6 | An ATR holds 9 bits, read and written as 2 bytes. 0000-01FE address pages; FFFF is stored as 1FF, and 1FF protects the page (SA21-9436-5 1-30). The real address is the ATR's 9 bits with logical address bits 5-15. | VERIFIED |
+| R-07b | SY31-9035 10-670 (the Stage 3 manual): an ATR with any of its top three bits on is invalid; the frame is the low 13 bits on the 5360. | VERIFIED (for the page it cites) |
+| R-04 | IBM's 5364 service program masks every ATR it displays to 9 bits. | INFERRED |
+
+The two rules disagree on the width, and both cite a page. They are not
+reconciled: the 9-bit rule cannot reach all of a 2048K 5362 or a 7168K 5360
+through translation, so either those machines have wider ATRs or their
+storage above 1 MB is reached only by PACT concatenation. **OPEN** (§14).
+
+**What it means.** For As36 the 13-bit frame is right: the Advanced/36
+backing store is wider than 1 MB and As36 puts module frames there. A
+hardware CSP needs a per-family ATR format: the width of the stored value, the
+protect test (1FF after masking, or E000 bits), and what a CSP read returns
+(the masked value). With 9 bits, a CSP that reads FFFF back gets 01FF; written
+back, today's code would treat it as frame 1FF, not as protected. That cannot
+happen on As36, which never reads an ATR back.
+
+**Verdict: generalise.** Keep the As36 constants; add an ATR format object
+chosen by the family (§11), used by `translate()`.
+
+### 3.2 The ATR groups and the register space
+
+**SIM/36.** `MachineState.h:44-63`: `atr[128]`; system address minus 80 is
+the index; task group 1 at 80 (index 0), the PACT bytes at A0-A7, I/O ATRs
+40-63 at A8, task group 0 at C0 (index 40), I/O 0-31 at E0. The PACT bytes are
+fields of `MspRegisters` (`MspRegisters.h:46-52`), so `atr[0x20..0x27]` is
+storage that no path names. `kAtrTaskGroup1` is defined and never used; the
+MSP translates every fetch and operand through task group 0
+(`MainStorageProcessor.cpp:305,338,535`), and so do the device paths
+(`MachineState.cpp:151,183`).
+
+**Research** (spec 03 §3.3, VERIFIED unless marked):
+
+| System address | Contents |
+|---|---|
+| 80-9F | task ATRs, group 1 |
+| A0 A1 A2 A3 | PACT PDIR, PXR1, PXR2, PIAR |
+| A4 A5 | PACT PREG, PATR: the 64K section of the fast task switch's register and ATR save areas; no translate bit, always real |
+| A6 | reserved |
+| A7 | PCSP, the PACT of the CSP's own main storage accesses |
+| A8-BF | I/O ATRs 40-63 (group 1) |
+| C0-DF | task ATRs, group 0 |
+| E0-FF | I/O ATRs 0-31 (group 0) |
+| 100-17F | I/O ATR groups 2-5, reachable only while SB7 bit 04 is on (INFERRED, two sources) |
+
+- R-12 (INFERRED): addresses 100-1FF fold onto 00-FF while SB7 04 is off.
+  IBM's MSP test drivers depend on it.
+- Track L6 (INFERRED from IBM's MSP diagnostics): **SB1 bit 40 selects task
+  group 1** (80-9F) for the MSP's own accesses. SA21-9436-5 says only "64 ATRs
+  for program level". SSP does not use it on the boots run so far: the first
+  5362 start writes SB1 2A, without 40.
+
+The group map SIM/36 has is right. The CMR code mapping {0: C0, 1: E0,
+2: A0, 3: 80} is a different thing, the group the CSP's own accesses use; it
+is in §3.3.
+
+**Verdict: generalise.** The task group the MSP translates through becomes
+state (from SB1 40), not the constant `kAtrTaskGroup0`. The ATR file becomes a
+register file indexed by system address 80-17F with the PACT bytes inside it
+(or a view that routes A0-A7 to `MspRegisters`), so a CSP access to any
+address 80-FF reaches the right thing.
+
+### 3.3 The CSP's own main storage accesses
+
+**SIM/36.** None. `MachineState::resolve` (`MachineState.cpp:119-127`) is
+general enough, but nothing calls it for the CSP.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| M-01 | Every CSP main-storage access forms a 16-bit byte address. With PCSP (A7) bit 80 off, the real address is (PCSP & 7F) with the 16 bits: the CSP reaches 8 MB in 64K sections by rewriting A7. | VERIFIED |
+| M-02 | With PCSP bit 80 on (the same bit as CMR 01), the access is translated: CMR bits 06 select the group, address bits 0-4 the ATR. Code 0 → C0 (task group 0), code 1 → E0 (I/O group 0): INFERRED, from executed 5362 and 5364 boots. Codes 2 → A0, 3 → 80: ASSUMED. | VERIFIED (mechanism) / INFERRED / ASSUMED |
+| M-03, I-06 | A CSP access through a protected or invalid ATR is a storage exception to the CSP itself: SB4 01 and a **machine check**, not level 5. Which processor error byte bit it sets is OPEN. | VERIFIED / OPEN |
+| M-04 | An access beyond installed storage sets SB4 10. | VERIFIED |
+| M-05 | Main storage halfwords are big-endian. | INFERRED (two sources) |
+
+**Verdict: generalise (new).** The existing `resolve(logical, pact, atrBase)`
+is the right primitive. What is missing is the CMR-to-group table, which has
+two ASSUMED entries and so belongs in one place with its grade, and a fault
+path that reports to the CSP (a machine check), not to the MSP.
+
+### 3.4 Device addresses and cycle steal
+
+**SIM/36.** `MachineState.h:133-159`, `MachineState.cpp:145-222`. A device
+path address (an IOB buffer, SVC 51's XR2) is 24 bits: real unless bit 800000
+is on, then translated through task group 0, or through the issuing request
+block's map table when As36 installs `deviceBufferResolver`.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| M-04 | I/O cycle steals always translate, through I/O ATRs only. | VERIFIED (statement) |
+| SO-21 | The group of a translated main-storage cycle steal follows the attachment's `IOCL E` bit 40: on → A0 (I/O group 1), off → E0 (I/O group 0). The same bit picks the address LSR. The CMR does not decide it: the 5362 and 5364 disk drivers use the same CMR value and different groups. | INFERRED (two executions, one rule) |
+| CH-06 | The attachment names an interrupt-level work register (LSR) as its address register. Control storage addresses are word addresses (one per 2 bytes); main storage addresses are byte addresses. On Stage 3 these registers are CS FFE0-FFEF. Nothing moves while the CSP is on the machine-check level. | VERIFIED |
+| P-06 | The data storage attachment's address LSR is 34 by default; a rule maps the `IOCL E` value to the LSR. | INFERRED |
+
+On the hardware the IOCH microcode reads the IOB itself and loads the I/O
+ATRs from the buffer's frames before it starts the transfer. The 24-bit
+"bit 800000 = translated" field and the request-block map are how the
+Advanced/36 presents an IOB to its host; the hardware never sees them.
+
+**Verdict: As36-only** for `resolveGuest24`, `guest24Extents`,
+`deviceBufferResolver` and the `*DeviceBuffer` helpers. Keep them where they
+are, but out of any hardware path. `translatedExtents(logical, atrBase, ...)`
+is reusable as is for a cycle steal through an I/O group. The hardware CSP
+needs a cycle-steal entry that takes (address register value, control or main
+storage, translated or real, group) from the attachment.
+
+### 3.5 PACT A4, A5, A7 and the fast task switch
+
+**SIM/36.** `MspRegisters.h:50-52` names A4 "fast task switch, MSP
+registers", A5 "fast task switch, ATRs", A7 "main storage operations from
+the CSP". Nothing reads or writes A4 or A5 except the dumps and the
+checkpoint. The request block layout, `ActionControlElement.h:85-113`, is
+what As36 saves and restores registers through (`As36LiveOwner.cpp:76-112`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| C-02 | Start MSP (`MPLF E,B`) starts at the IAR under PIAR and the PMR. With SB1 02 on, the MSP first loads its registers from PREG:PSREG (fast task load). | INFERRED (two sources) |
+| C-02a | The save area is the SSP request block. PREG (A4):PSREG (LSR 7B:7A) addresses its **last** byte, rb+27. 2-byte fields are addressed by their rightmost byte. PDIR rb+07, PXR1 rb+09, PXR2 rb+0B, PIAR rb+0D, privilege rb+13 bit 01 (→ PMR 01), PSR rb+17, IAR rb+18:19, XR1 rb+1A:1B, XR2 rb+1C:1D, ARR rb+1E:1F, WR4-WR7 rb+20:27. The fast task save (SB1 08, on an MSP event stop) also stores OP, Q and R at rb+14, +15, +16. | INFERRED (two sources) |
+| C-02b | The fast load then loads PSATR (LSR 79:78) from rb+0E:0F and loads 32 ATRs backwards: the 2-byte field whose rightmost byte is at PATR (A5):PSATR goes into the ATR named by the low byte of DIR (LSR 7C), then the next one down, to 7C − 31. DF names task group 0, 9F task group 1. PSATR keeps its value. Whether the fast save also stores ATRs is OPEN. | INFERRED |
+| I-05 | A task switch writes A4 := the task's bank, PSREG := rb + 27, A5 := the ATR area's bank, and sets SB1 02. | INFERRED (two sources) for the load / INFERRED for the save |
+
+SIM/36's request block constants match C-02a field for field: PDIR 07,
+PXR1 09, PXR2 0B, PIAR 0D, inline bytes 10-12 (the nucleus writes these, not
+the hardware), privilege 13, OP 14, Q 15, R 16, PSR 17, IAR 18, XR1 1A, XR2
+1C, ARR 1E, WR4 20. (C-02a was checked against SIM/36's layout, so this is
+agreement, not independent proof; the 5362 boot that starts the MSP at real
+1000 from a request block at 21E0 is the independent part.) SIM/36 has
+nothing at rb+0E:0F; As36 builds a task's ATRs from its own map table at
+rb+40 instead.
+
+**Verdict.** The C-02a layout: **keep**, and move it out of the As36 headers
+into `Machine/` as the fast task save area, because the hardware path needs
+it too. The fields past rb+27 (map count +28, program block +29, ATR stale
++2C, transfer flags +30, sentinel +31, translation handle +38, map table
++40): **As36-only**. A4/A5/PSREG/PSATR: **generalise**, they become live
+inputs of an MSP fast task load and save.
+
+## 4. The MSP register file
+
+`src/Machine/MspRegisters.h/.cpp`. The research's register map is in research
+spec 03 §3. The CSP addresses MSP registers by system address (000-1FF); the
+MSP's own instructions select registers by Q byte. These are two namespaces
+(R-11, VERIFIED): CSP 65:64 is the IAR, 69:68 XR1, 6B:6A XR2, 6D:6C ARR,
+71:70-77:76 WR4-WR7, 40 the PSR, 3F the PMR, A0-A7 the PACT bytes. A 2-byte
+access at *a* is the pair (*a*, *a*−1), high byte at the odd address (R-03,
+VERIFIED).
+
+### 4.1 PSR loads
+
+**SIM/36.**
+- `loadPsr` / `normalisedPsr` (`MspRegisters.cpp:5-25`): bits 01, 02, 04
+  are normalised (01 on forces 02 and 04 off; 01 and 02 off force 04 on; 02 on
+  with 01 off forces 04 off); every other bit is stored as given.
+- `loadPsrFromWmpr` (`MspRegisters.h:34-36`, `MspRegisters.cpp:27-34`):
+  "only WMPR bits 5 and 7 participate". It keeps 20/10/08 from the old PSR and
+  keys its rule on bit 04 instead of bit 02.
+- `reset()` sets the PSR to 00 (`MspRegisters.cpp:64`).
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| R-09 | A CSP write to 40 loads 20 (binary overflow), 10 (test false) and 08 (decimal overflow) as given, and normalises 04/02/01: 01 on → 04 and 02 off; 01 and 02 off → 04 on; 02 on with 01 off → 04 off. Bits 80/40 read 0. SY31-9035 10-650 PSR table, the row for a load from the CSP. | VERIFIED |
+| R-09a | Reset MSP and system reset set the PSR to 01. | VERIFIED |
+
+`loadPsr` is the hardware rule, apart from keeping 80/40. That cannot show on
+As36, which only loads PSR bytes it has read. `loadPsrFromWmpr` is wrong in
+both halves and has no caller outside its own unit test
+(`tests/MachineStateTests.cpp:43-48`; research finding SF13). An MSP that
+starts after `reset()` without a register load would run with PSR 00, which
+the hardware cannot hold; As36 never does that, because the IPL request block
+carries PSR 01 (`As36ControlStorageProcessor.cpp:759`).
+
+**Verdict: bug (latent)** for both. Remove `loadPsrFromWmpr` and its test;
+the CSP path is `loadPsr(v & 0x3F)`. Make `reset()` give 01.
+
+### 4.2 PMR, CMR and PCSP
+
+**SIM/36.** `MspRegisters.h:54-84`. PMR 80 "task dispatch", 10 PXR1, 08 PIAR,
+04 PXR2, 02 PDIR, 01 not privileged. Bits 10-02 are projected from bit 80 of
+the PACT bytes, so the PMR and PACT cannot disagree. The CMR is a plain byte;
+`translatedAddressing()` reads CMR 01; `setTranslatedAddressing` writes CMR 01
+and PCSP 80 together. Both are public fields, so any other writer
+(`Machine.cpp:378-380` restores them separately) can make them disagree.
+
+**Research.**
+
+| Rule | Statement | Grade |
+|---|---|---|
+| R-07 | PMR bits 10/08/04/02 are bit 80 of PXR1/PIAR/PXR2/PDIR; writing either side changes the other. PMR 80 and 01 are the PMR's own. | VERIFIED |
+| spec 03 §3.1 | PMR 80 = dispatching **disabled**; 01 = not privileged; 40 and 20 do not exist (LPMR of FF reads back 9F). | VERIFIED |
+| R-08 | CMR bit 01 is PCSP bit 80. | VERIFIED |
+| spec 03 §3.1 | CMR bits 06: the ATR group for the CSP's translated accesses (§3.3). | VERIFIED (field) |
+| R-06 | The Stage 3 CSP loads PCSP and the CMR with processor-load instructions instead of MSP register writes; both paths reach the same registers. | VERIFIED |
+
+**Verdict.** PMR/PACT projection: **keep**. CMR/PCSP: **generalise**, store
+the bit once (as the PMR already does) and give the CMR's group field an
+accessor. PMR 80: see §4.3.
+
+### 4.3 PMR bit 0: the polarity is the other way round
+
+**SIM/36.** `MspRegisters.h:55,69`: `kPmrTaskDispatch = 0x80`,
+`taskDispatchingEnabled()` is true when it is **on**. `As36Dispatch.cpp:170-180`
+says why: "SA21-9436 3-33 gives the guest ... bit set means enabled, which
+makes a reset machine disabled and unable to switch until SSP asks". The
+choice was made because the LPMR page does not say which way round.
+
+**Research.** SA21-9436-5 1-29, the PMR bit table, gives bit 0 as
+"dispatching disabled" when on, and SY31-9035 10-568 agrees (research spec 03
+§3.1, VERIFIED). SSP code fits that reading: SSP brackets a short critical
+section, a call to the time-of-day transient with a copy of its answer, with
+LPMR Q=80 of 80 before it and LPMR Q=80 of 00 after it. That is "disable,
+then enable" under the manual's polarity, and "enable, then disable" under
+SIM/36's.
+
+**Consequence on As36.** After such a bracket As36 believes dispatching is
+disabled until the next SVC that enables it (task wait and the others that
+call `enableDispatching`), and `selectNextTask` (`As36Dispatch.cpp:178-188`)
+then only runs the task queue header 37 names. While SSP believes dispatching
+is disabled, As36 switches. A reset machine is enabled on the hardware and
+disabled in As36. The gates pass today, presumably because As36's dispatch
+choices rarely depend on it, but the switch is inverted.
+
+**Verdict: bug.** Flip the polarity (`dispatchingDisabled()`), and rerun the
+volume gates. The note at `As36Dispatch.cpp:649-651` (SVC 17 wants switching
+disabled) then reads the right way round as well.
+
+### 4.4 What is missing: status bytes, compare, step
+
+**SIM/36.** `MspRegisters` has the IAR, ARR, XR1, XR2, WR0-WR7, PSR, the PACT
+bytes, the PMR and the CMR. The operand addresses live in the processor
+(`MainStorageProcessor.h:186`). There are no status bytes, no CCR/ACR/BMR, no
+LSR copies of OP/Q/R, no stop latch, and only one stop request (`softstop()`,
+`MainStorageProcessor.h:87`, which nothing calls).
+
+**Research: the registers** (spec 03 §3.1-3.4; VERIFIED unless marked):
+
+| Address | Register | What a hardware CSP needs from it |
+|---|---|---|
+| 38 | CCR | high nibble: address-compare condition (80 logical; 40/20/10 inhibit compare on operand, fetch, CSP access: INFERRED, L6); low nibble: storage size (SA21-9436-5 1-30) |
+| 39-3B | ACR0-2 | the compare address, high byte at 3B |
+| 3C | BMR | always 00 |
+| 3E, 3F, 40 | CMR, PMR, PSR | §4.1, §4.2 |
+| 41 read | SB0 | 80 fast task operation in progress; 0F sequencers. Reset value **2B** before Stage 3, **60** on Stage 3 (INFERRED, two sources: exact compares in IBM's MSP diagnostics, SY31-9035 10-554). A fast save sets 80, then ends in alternate mode 3E before Stage 3 (INFERRED) |
+| 41 write | SB1 | 20 reset the not-valid-instruction latch; 10 reset the MSP's level-5 request; 08 enable fast task save; 04 enable soft stop; 02 enable fast task load; 01 parity check run; 40 task group 1 (INFERRED, L6). It cannot be read back; the microcode keeps a copy |
+| 42 | SB2 | 80 invalid instruction (the SVC path), 20 address-compare stop, 08 first cycle, 04 recomplement, 02 MSP check, 01 carry in. Reset value **08** before Stage 3; on Stage 3 SB2 & A2 = 00 (INFERRED, two sources) |
+| 43 | Q | the live Q register |
+| 44 | SB4 | 40 task-0 parity, 20 first 2K page accessed, 10 not-valid address, 08 single-bit, 04 multiple-bit, 01 storage exception on a CSP access |
+| 45 | SB5 | 80/40 X/Y register parity, 10 MSP bus parity, 01 MSP storage exception (protected or invalid ATR; PMR or PACT load when not privileged) |
+| 46 | SB6 | 80 enable address-compare stop, 40 reset the stop, 20 check reset, 10 ECC mode; low bits OPEN. Reset 00 before Stage 3, **14** on Stage 3 |
+| 47 | SB7 | 20 2K page trap, 10 refresh, 08 extended cycle, 04 extended register addressing (ATRs 100-17F), 02 ECC source (INFERRED, two sources) |
+| 48 | SB8 | check information (INFERRED) |
+| 35, 36, 37 | — | read by IBM programs; names and meaning OPEN |
+| 60-7F | LSRs | OP1 61:60, OP2 63:62, IAR 65:64, Q copy 66, OP copy 67, XR1 69:68, XR2 6B:6A, ARR 6D:6C, LCRR 6F (the R byte of a trapped SVC), WR4-WR7 71:70-77:76, PSATR 79:78, PSREG 7B:7A, DIR 7D:7C, 7F:7E OPEN |
+
+Reset MSP (`MPLF E,8`, C-01) stops the MSP, sets the PSR to 01, clears SB4
+and SB5, sets SB0/SB2/SB6 to the values above and leaves 60-7F, the PMR, the
+PACT bytes and the ATRs alone (INFERRED, two sources).
+
+**Research: the stop conditions.**
+
+| Condition | Rule | Grade |
+|---|---|---|
+| SVC or invalid op code | The MSP stops with SB2 80, OP copy = the op code (F4), LCRR = the R byte, IAR past the instruction, and requests level 5 (I-01). | INFERRED (two sources) |
+| Storage exception | SB2 02, SB4 01, SB5 01; level 5 (L6). | INFERRED |
+| Soft stop | Enabled by SB1 04. Taken after an instruction that loaded the IAR, unless the next instruction is an SVC; no SB2 bit is set, which is how the nucleus tells it from an event (C-06, I-03, L6). | INFERRED |
+| Step | While run control bit 08 (I/O service request, `MPLF E,1` / `E,2`) is on, the MSP stops after every instruction. `E,1` given to a running MSP makes it stop (L6). | INFERRED |
+| Address compare | Enabled by SB6 80; compares fetches, operand accesses and CSP accesses against ACR as CCR selects; stops with SB2 20 and the IAR past the instruction (L6). | INFERRED |
+| Stop latch, temporary stop | `F,5`/`F,1` set and reset the stop latch (run control 80); `F,3`/`E,F` set and reset a temporary stop request (C-05). How long a stop takes to be honoured is OPEN (B-O6). | VERIFIED (names) / INFERRED (run control 80) |
+| Level-5 request | Reaches the CSP only while both the external IL5 request (P3 `IOL 9`/`IOL 8`, Stage 3 `D,5`/`D,4`) and the IL5 interrupt are enabled (I-02, I-01a). It stays until SB1 10 or the CSP's reset IL5 request. An MSP start drops an old unreset request. Its delay is ASSUMED: executed instructions × 4 µs, from an I/O-clock timing in IBM's MSP test (L6). | INFERRED / ASSUMED (delay) |
+
+**Verdict: generalise (new).** Add the status bytes, CCR/ACR/BMR, the
+LSR-copy view and the stop latches as MSP state, all unused by As36. Keep the
+reset values in a per-generation table (§11); they are not the same on Stage 3.
