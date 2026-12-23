@@ -517,9 +517,11 @@ wider flag only if some caller wants "between instructions" rather than
 | L6 | LA with A0-A3 takes the operand's PACT and is privileged; LPMR keeps 9F and is privileged; Q other than 00/80 is an invalid op code. | INFERRED |
 | I-01, I-03 | Both are level-5 events; the nucleus ends the task with an error and the machine runs on. | INFERRED (two sources) |
 
-Whether A and S with A0-A3 are privileged is not settled: they change only
-the 2-byte register (SIM/36 `addToRegister`, `.cpp:991-1031`, does the same).
-ST reads a PACT byte and changes none.
+SA21-9436-5 makes all five instructions privileged with Q A0-A3. The Q-byte
+table of each says "These Q-bytes make the instruction privileged so they can
+only be used by privileged programs": A (3-10), LA (3-32), L (3-36), ST (3-47)
+and S (3-49). That holds even though A and S change only the 2-byte register,
+and ST changes no PACT byte. VERIFIED.
 
 **Verdict: bug (probable, low impact).** L and LA with A0-A3 in a
 non-privileged task should raise the storage exception; an unprivileged or
@@ -1070,7 +1072,7 @@ Comments that state wrong hardware facts (no behaviour change):
 | ATR width per family (9 bits or 13), and how a 2048K 5362 reaches storage above 1 MB | a 536x maintenance page, or a 5362 trace with more than 1 MB | 3.1 |
 | CMR group codes 2 and 3 (ASSUMED A0 and 80) | a page with the CMR bits 5-6 table, or a trace of a CMR 03 CSP access to task ATRs | 3.3 |
 | Prefixed main-storage halfword: EA−1/EA (nucleus) or EA/EA+1 (MSP test drivers); per op or per byte/word form | an IBM test with a main-storage prefix and a halfword | 5.5 |
-| Whether A and S with A0-A3 are privileged; where the IAR stands after a storage exception | an MSP diagnostic that tests it | 5.3 |
+| Where the IAR stands after a storage exception (privilege of A/S with A0-A3 settled: SA21-9436-5 3-10, 3-49) | an MSP diagnostic that tests it | 5.3 |
 | Soft-stop and temporary-stop latency; the level-5 delay (ASSUMED) | timing charts | 4.4, 8 |
 | SB6 bits 04-01; registers 35-37 and 7F:7E; SB0 after an SVC stop with fast save on the P3 card (3E is INFERRED) | SY31-9035 page images; an MSP diagnostic | 4.4 |
 | Whether the fast save stores ATRs | SY31-9035 10-865 detail, or an IBM program that reads them back | 3.5 |
