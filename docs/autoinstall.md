@@ -384,10 +384,8 @@ These gates have the label `volume` but not `autoinstall`
   members and extends one. RPGC and COBOLC compile members, and OCL runs
   them. POP lists, browses and edits the library. BASIC runs, SAVEs and
   LOADs a program. Query/36, IDDU, SDA, DFU and WSU start. On the console,
-  DisplayWrite/36 creates, saves and revises a document. Printing that
-  document is a known failure, and the gate reports it without failing:
-  the print job stops at TXT-0802, and the cause is not known yet. It takes
-  about two minutes:
+  DisplayWrite/36 creates, saves and revises a document, and the gate then
+  prints it to the system printer W2. It takes about two minutes:
 
   ```sh
   SIM36_VOLUME=/path/to/ssp75.img ctest --test-dir build/linux -L lpp75 --output-on-failure

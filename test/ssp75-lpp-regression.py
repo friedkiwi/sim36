@@ -26,7 +26,8 @@ at 0.2 (W3) on the multiplexer at S36_PORT_BASE (default 2300).
        Query/36, IDDU, SDA, DFU, WSU   their first panels, then left
   W1   DW/36    Work with documents: a new document SIM36DOC with a line of
                 our text, saved, then revised: the editor shows the line
-  W3   DW/36 print (known failure, see KNOWN_FAILURES)
+  W3   DW/36 print: TEXTDOC PRINT with the print options naming the system
+                printer W2; the printed job holds the document's line
 
 DW/36 runs on the console because its editor is a 5250 text (WP mode)
 screen, which SIM/36's console decodes and a TN5250 client does not.  The
@@ -72,11 +73,7 @@ SQUARES = ("10 S=0", "20 FOR I=1 TO 10", "30 S=S+I*I", "40 NEXT I", '50 PRINT "S
 # it reports KNOWN FAILURE and does not fail the gate; failing any other way
 # is a FAIL; passing reports KNOWN FAILURE FIXED, and the entry should then
 # be removed.
-KNOWN_FAILURES = {
-    "DW/36 prints the document on the system printer":
-        ("TXT-0802", "the print job stops at TXT-0802 'Selected printer not supported'; "
-                     "the cause is not known yet"),
-}
+KNOWN_FAILURES = {}
 
 
 class GateFailure(Exception):
@@ -453,30 +450,30 @@ class Gate(object):
     def displaywrite_print(self):
         self.progress("DisplayWrite/36 print")
         before = len(os.listdir(self.printed))
-        mark = self.emu.mark()
         # The job queue is held while TEXTDOC submits the print: a print job
         # the queue starts at once finds the folder still in use by the
         # submitting procedure (TXT-0019).
         # STOP JOBQ and START JOBQ are the system console's (W1) commands.
         self.console_command("STOP JOBQ", None)
-        self.command("TEXTDOC PRINT,%s,TXTSIM36,NOOPTIONS" % DOCUMENT)
+        # The volume's DW/36 profile sends documents to printer P1; this
+        # machine's only printer is the system printer W2 (0.1), so the
+        # print options name it instead.
+        self.enter("TEXTDOC PRINT,%s,TXTSIM36,OPTIONS" % DOCUMENT, "PRINT OPTIONS", 300)
+        row, col = self.find(r"\bP1\b")
+        self.w3.type_at(row, col, "W2")
+        self.w3.press("Enter")
+        self.expect(READY, 300)
+        message = re.search(r"(SYS|TXT)-\d{4}", self.screen())
+        if message:
+            raise GateFailure("TEXTDOC PRINT ended with %s" % message.group(0))
+        mark = self.emu.mark()
         self.console_command("START JOBQ", None)
-        deadline = time.time() + 180
-        printed = None
-        while time.time() < deadline and printed is None:
-            printed = self.wait_printed(lambda text: DOC_TEXT in text, before, 5)
-            if printed is None and "MESSAGE WAITING ON" in self.emu.text(mark):
-                break
-        if printed is not None:
-            return
-        # The print job waits on a message to W1.  The history file names
-        # it; the job is left waiting (this is the gate's last check).
-        self.enter("HISTORY CRT,ALL", "HISTORY", 300)
-        self.expect("NO MORE ENTRIES IN HISTORY FILE", 120)
-        message = re.search(r"TXT-\d{4}", self.screen())
-        self.key("F7", READY, 120)
-        raise GateFailure("the document never printed; the print job stopped at %s"
-                          % (message.group(0) if message else "no message"))
+        printed = self.wait_printed(lambda text: DOC_TEXT in text, before, 180)
+        if printed is None:
+            raise GateFailure("the document never reached the printer")
+        self.emu.idle(30)
+        if "MESSAGE WAITING ON" in self.emu.text(mark):
+            raise GateFailure("the print job left a message for W1")
 
     def wait_printed(self, test, before, timeout):
         deadline = time.time() + timeout
@@ -513,7 +510,7 @@ class Gate(object):
             dw_ok = self.step("DW/36 creates, saves and revises a document on the console", self.displaywrite,
                               console=True)
             if dw_ok:
-                self.step("DW/36 prints the document on the system printer", self.displaywrite_print,
+                self.step("DW/36 prints the document on the system printer W2", self.displaywrite_print,
                           console=True)
             self.progress("done")
             return self.checks.summary()
