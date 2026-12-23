@@ -461,7 +461,10 @@ bool MainStorageProcessor::step()
                    rg.psr(), rg.wr[6]);
     }
     // Before the operands: the instruction is suppressed, so nothing it names
-    // may be touched or raise a check of its own.
+    // may be touched or raise a check of its own.  An unprivileged LPMR whose
+    // Q-byte is also invalid is refused here; the manual gives both rules but
+    // not which check comes first (SA21-9436 3-34), so that order is
+    // unconfirmed.
     if (!m_.msp.privileged() && isPrivileged(insn)) return refuseUnprivileged(insn);
 
     const int next = (iar + insn.length) & 0xFFFF;
