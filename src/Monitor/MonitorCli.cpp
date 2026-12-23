@@ -1034,6 +1034,11 @@ void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& cp)
                boolText(s.il5InterruptEnabled), boolText(s.externalIl5Enabled));
     fmt::print("PEB {:02X}  CEB {:02X}  SEB {:02X}  SCB {:02X}  BAR {}\n", s.processorErrorByte, s.channelErrorByte,
                s.storageErrorByte, s.storageControlByte, s.bankAddress ? 1 : 0);
+    // The cards on the channel: their latches, requests and devices.
+    const auto& cards = cp.channel().attachments();
+    if (cards.empty()) fmt::print("channel: no attachments\n");
+    for (const auto& card : cards)
+        for (const std::string& line : card->describe()) fmt::print("channel: {}\n", line);
 }
 
 // `set csp <register> <hex>`: lsr00-lsr3F, mar (the running level's) and bar.

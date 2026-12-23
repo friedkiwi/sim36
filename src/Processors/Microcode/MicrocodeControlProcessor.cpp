@@ -8,12 +8,15 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/MediaSet.h"
 #include "Firmware/FirmwareExtract.h"
 #include "Firmware/FirmwareLocator.h"
 #include "Firmware/FirmwareTable.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/MainStorageProcessor.h"
+#include "Processors/Microcode/Attachments/DataStorageAttachment.h"
+#include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
 
@@ -36,10 +39,11 @@ constexpr const char* kLevelFiveAnswer =
 }  // namespace
 
 MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
-                                                     monitor::Tracer& trace)
+                                                     monitor::Tracer& trace, devices::MediaSet* media)
     : m_(m),
       cfg_(cfg),
       trace_(trace),
+      media_(media),
       family_(CspFamily::forModel(cfg.model)),
       cs_(family_.installedControlStoreWords)
 {
@@ -50,11 +54,44 @@ MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, c
     control_ = std::make_unique<CspProcessorControl>(state_, family_, *bridge_, *panel_);
     core_ = std::make_unique<CspCore>(state_, cs_, family_, *bridge_, *channel_, *control_);
     channel_->setCore(core_.get());
+    channel_->connectStorage(cs_, *bridge_);
+    control_->setChannel(channel_.get());
+    configureAttachments();
+    configurePanel();
     // The MSP begins stopped, as after an MSP reset: only the CSP starts it.
     bridge_->resetMsp();
 }
 
 MicrocodeControlProcessor::~MicrocodeControlProcessor() = default;
+
+// The data storage attachment at B0 is on the channel when the machine has
+// a device for it: today the diskette, when the definition attaches
+// diskette0 (DT-10a: device 6 of DSA 1 on a base 5362).  The drive may be
+// emptied and filled again while the machine runs; the card stays.  With no
+// diskette attached the channel stays empty, as the csp_ros_5362 gate's
+// machine needs.  The fixed disk joins the same card as device 1 later.
+void MicrocodeControlProcessor::configureAttachments()
+{
+    if (media_ == nullptr || cfg_.diskettePath.empty()) return;
+    auto dsa = std::make_unique<DataStorageAttachment>(0xB0);
+    devices::DisketteDrive* drive = &media_->diskette;
+    dsa->addDevice(DataStorageAttachment::kDisketteDevice, [drive](StorageDataPath& path) {
+        return std::make_unique<Dlc6Diskette>(path, drive);
+    });
+    // `trace disk`: the card's commands, transfers and the diskette's bytes.
+    dsa->setEventLog([this] { return trace_.on(monitor::TraceDisk); },
+                     [this](const std::string& text) { trace_.diskIo("{} [{}]", text, state_.instructions); });
+    channel_->attach(std::move(dsa));
+}
+
+// The panel's IPL selection.  An IPL from diskette is the IPL status byte's
+// bit 20, which sends the ROS down its diskette path (B-09, ROS step 4-5:
+// the probe takes C0B0, device 6 at B0).  INFERRED from the research's runs;
+// the panel's own IPL option stays 0000.
+void MicrocodeControlProcessor::configurePanel()
+{
+    panel_->setIplStatusByte(cfg_.loadsFromDiskette() ? 0x20 : 0x00);
+}
 
 std::string MicrocodeControlProcessor::modelName() const { return "microcode"; }
 
@@ -86,6 +123,9 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
 
     state_ = CspState{};
     mspStepFirst_ = false;
+    // The cards come up in their power-on state with the CSP.
+    channel_->detachAll();
+    configureAttachments();
     Bootstrap::powerOn(cs_, family_, ros);
     bridge_->resetMsp();
     core_->reset();

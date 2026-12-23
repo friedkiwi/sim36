@@ -1,5 +1,6 @@
 #include "Processors/Microcode/Channel.h"
 
+#include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/CspCore.h"
 #include "Processors/Microcode/CspProcessorControl.h"
 
@@ -14,7 +15,40 @@ constexpr uint8_t kPebChannelCheck = 0x02;
 
 Channel::Channel(CspState& state, const CspFamily& family) : s_(state), family_(family) {}
 
-void Channel::attach(std::unique_ptr<CspAttachment> card) { cards_.push_back(std::move(card)); }
+void Channel::attach(std::unique_ptr<CspAttachment> card)
+{
+    card->connect(*this);
+    cards_.push_back(std::move(card));
+}
+
+void Channel::advance()
+{
+    for (auto& c : cards_) {
+        c->advance(s_.clockTime);
+        for (int k = 1; k <= 4; ++k)
+            if (c->interruptLine(k)) s_.request[k] = true;
+    }
+}
+
+void Channel::resetInterruptRequest(int level)
+{
+    if (level >= 1 && level <= 4) s_.request[level] = false;
+}
+
+bool Channel::cycleStealControl(uint16_t address, bool write, uint16_t& word)
+{
+    if (controlStore_ == nullptr || !controlStore_->installed(address)) return false;
+    if (write)
+        controlStore_->setWord(address, word);
+    else
+        word = controlStore_->word(address);
+    return true;
+}
+
+bool Channel::cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value)
+{
+    return mainStorage_ != nullptr && mainStorage_->cycleStealMain(address, atrGroup, write, value);
+}
 
 CspAttachment* Channel::find(uint8_t device)
 {

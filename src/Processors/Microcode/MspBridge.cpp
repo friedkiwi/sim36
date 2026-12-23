@@ -117,6 +117,18 @@ bool MspBridge::writeMain(uint16_t address, uint8_t value)
     return true;
 }
 
+bool MspBridge::cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value)
+{
+    const machine::MspRegisters& r = m_.msp;
+    int real = 0;
+    if (!m_.resolve(address, r.pactCsp, atrGroup - 0x80, write, real) || !m_.inRange(real, 1)) return false;
+    if (write)
+        m_.writeByte(real, value);
+    else
+        value = m_.readByte(real);
+    return true;
+}
+
 // ---- run controls (C-01 .. C-06) -------------------------------------------
 
 void MspBridge::resetMsp()

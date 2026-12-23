@@ -27,6 +27,7 @@
 #include "Processors/Microcode/ServiceProcessor.h"
 
 namespace sim36::configuration { struct EmulatorConfig; }
+namespace sim36::devices { class MediaSet; }
 namespace sim36::machine { class MachineState; }
 namespace sim36::monitor { class Tracer; }
 
@@ -34,8 +35,10 @@ namespace sim36::processors::microcode {
 
 class MicrocodeControlProcessor final : public IControlProcessor, public MspServiceHost {
 public:
+    // `media`: the machine's drives, which the channel's attachments use;
+    // null for a machine with none (a test of the CSP alone).
     MicrocodeControlProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
-                              monitor::Tracer& trace);
+                              monitor::Tracer& trace, devices::MediaSet* media = nullptr);
     ~MicrocodeControlProcessor() override;
     MicrocodeControlProcessor(const MicrocodeControlProcessor&) = delete;
     MicrocodeControlProcessor& operator=(const MicrocodeControlProcessor&) = delete;
@@ -104,14 +107,20 @@ public:
     CspCore& core() { return *core_; }
     MspBridge& bridge() { return *bridge_; }
     Channel& channel() { return *channel_; }
+    PanelServiceProcessor& panel() { return *panel_; }
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
+    // The configured machine's cards on the channel and the panel's IPL
+    // selection (docs/hardware-csp.md section 18.1).
+    void configureAttachments();
+    void configurePanel();
     bool stepMsp();
 
     machine::MachineState& m_;
     const configuration::EmulatorConfig& cfg_;
     monitor::Tracer& trace_;
+    devices::MediaSet* media_;
     CspFamily family_;
     CspState state_;
     ControlStore cs_;

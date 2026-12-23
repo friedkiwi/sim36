@@ -1,0 +1,82 @@
+// The diskette as the microcode CSP's diskette controller sees it: tracks of
+// sectors found by their ID fields (cylinder, head, record, size code), not
+// by an offset into an image.
+//
+// The bytes are the machine's diskette drive's (devices::DisketteDrive),
+// the same flat image SIM/36's native diskette reads: a track of the image
+// carries the IDs its geometry gives it, C = the cylinder, H = the head,
+// R = 1..n, N = the size code of the track's sector size (128 << N).  A
+// format command can give a track other IDs and another sector size, which a
+// flat image of one data format cannot hold, so a formatted track is kept
+// here, in memory, until the medium changes (ASSUMED: the diagnostics that
+// format do so on a scratch diskette; nothing of SIM/36's needs the result
+// on the image).  A flat image records no deleted-data marks: every sector
+// reads as normal data.
+//
+// In the card's diagnostic wrap (CA 80) the drive is not used: the data
+// loop back through the card, so what the diagnostics format, write and
+// read there is a set of tracks of its own, never the diskette in the
+// drive (the ROS formats and writes "cylinder 0" in the wrap at SRC 2130).
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <utility>
+#include <vector>
+
+namespace sim36::devices { class DisketteDrive; }
+
+namespace sim36::processors::microcode {
+
+class DisketteMedium {
+public:
+    struct SectorId {
+        uint8_t c = 0, h = 0, r = 0, n = 0;
+        bool operator==(const SectorId& o) const { return c == o.c && h == o.h && r == o.r && n == o.n; }
+    };
+
+    // The drive is borrowed; null is a drive with nothing in it.
+    explicit DisketteMedium(devices::DisketteDrive* drive) : drive_(drive) {}
+
+    // The card's diagnostic wrap: on, every operation is on the wrap's own
+    // tracks.
+    void setWrap(bool on) { wrap_ = on; }
+    // A diskette is in the drive (always, in the wrap).
+    bool present() const;
+    bool writeProtected() const;
+    bool twoSided() const;
+
+    // The first ID on physical track (cylinder, head) in rotation order,
+    // the one a read ID finds.  False on a track with none.
+    bool firstId(int cylinder, int head, SectorId& id);
+    // The data field of the sector whose ID is `id` on physical track
+    // (cylinder, head).  False when no such ID is recorded there.
+    bool read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark);
+    // Write it.  Short data keeps the rest of the field.
+    enum class WriteResult { Written, NotFound, Protected, Failed };
+    WriteResult write(int cylinder, int head, const SectorId& id, const uint8_t* data, std::size_t length);
+    // Give the track the IDs `ids`, every field filled with `fill`.
+    void format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill);
+
+    static uint8_t sizeCode(int bytes);
+
+private:
+    struct Track {
+        std::vector<SectorId> ids;
+        std::vector<std::vector<uint8_t>> data;
+    };
+    // Forget the formatted tracks when the drive's content changed.
+    void follow();
+    // The image's own ID for (cylinder, head, id), as a record number; 0 if none.
+    int imageRecord(int cylinder, int head, const SectorId& id) const;
+
+    std::map<std::pair<int, int>, Track>& tracks() { return wrap_ ? wrapTracks_ : formatted_; }
+
+    devices::DisketteDrive* drive_;
+    uint64_t seen_ = 0;
+    bool wrap_ = false;
+    std::map<std::pair<int, int>, Track> formatted_;
+    std::map<std::pair<int, int>, Track> wrapTracks_;
+};
+
+}  // namespace sim36::processors::microcode
