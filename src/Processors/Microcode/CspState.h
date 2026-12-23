@@ -41,6 +41,8 @@ enum class CspStop : uint8_t {
     Wait,                  // processor load F,E, until the service processor restarts it
     PowerOff,              // processor load F,F
     Breakpoint,            // an operator's control storage breakpoint
+    ProgramCheckLight,     // processor load E,0: the service processor leaves the CSP stopped
+    ServiceRequest,        // processor load F,C, a hardware IPL command the service processor does not perform
 };
 
 struct CspState {
@@ -83,6 +85,12 @@ struct CspState {
     bool bankAddress = false;          // BAR: the 17th bit of a CS byte address
     // F,B: the next op 3 is a JIO, not a base + displacement prefix.
     bool baseDisplacementDisabled = false;
+    // F,9 / F,2, the machine-check latch.  Processor control sets the
+    // request; the core acts on it when the instruction completes and clears
+    // it.  Set: enter the machine-check level, even with checks disabled
+    // (P-35).  Reset: return to the interrupted level (P-33).
+    bool machineCheckSetRequest = false;
+    bool machineCheckResetRequest = false;
 
     // ---- the channel (WR0 low = 00) -----------------------------------------
     uint8_t channelRegister = 0;
@@ -93,6 +101,31 @@ struct CspState {
     bool timerEnabled = false;
     uint8_t timerLevelCode = 0;        // 0 L2, 1 L3, 2 L1, 3 L4
     uint16_t ioClocks = 0;             // one tick per 16 us
+    // The timer's interrupt: raised once per period while enabled, held until
+    // its reset (IOL 3 / D,C), a request at the level the code names (P-30).
+    // Kept apart from request[] so a device's reset at the same level does
+    // not drop it, nor the timer's reset a device's request.
+    bool timerLatch = false;
+    // Guest time as processor control has counted it (advance()), in tenths
+    // of a nanosecond; the timer's next interrupt and the I/O clocks' last
+    // reset on the same scale.
+    uint64_t clockTime = 0;
+    uint64_t timerDueAt = 0;
+    uint64_t ioClockBase = 0;
+
+    // The level 1-4 the timer's level code names (P-29).
+    int timerLevel() const
+    {
+        constexpr int kLevels[4] = {2, 3, 1, 4};
+        return kLevels[timerLevelCode & 3];
+    }
+    // Whether level k (1-5)'s request is up: its latch, or the timer's
+    // interrupt at its level (P-19, P-26).  The core samples this.
+    bool levelRequest(int k) const
+    {
+        if (k < 1 || k > 5) return false;
+        return request[k] || (k < 5 && timerLatch && timerLevel() == k);
+    }
 
     // ---- time (the run loop) -----------------------------------------------
     // Guest time in CSP instruction units: every CSP instruction is one unit.
