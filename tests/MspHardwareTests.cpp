@@ -171,6 +171,10 @@ TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10,
     CHECK((r.hw->readRegister(HW::kRegCmr) & 0x01) == 0x01);
     r.hw->writeRegister(HW::kRegCmr, 0x02);
     CHECK((r.hw->readRegister(0xA7) & 0x80) == 0x00);
+    // 37 senses ACR1 without bits 07 (18.4).
+    r.hw->writeRegister(0x3A, 0xC7);
+    CHECK(r.hw->readRegister(0x37) == 0xC0);
+    r.hw->writeRegister(0x3A, 0x00);
     // The CMR holds three bits (18.4).
     r.hw->writeRegister(HW::kRegCmr, 0xFF);
     CHECK(r.hw->readRegister(HW::kRegCmr) == 0x07);

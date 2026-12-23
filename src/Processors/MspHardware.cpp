@@ -340,6 +340,9 @@ uint8_t MspHardware::readRegister(uint16_t address)
     switch (a) {
         case kRegCcr: return ccr_;
         case 0x39: case 0x3A: case 0x3B: return acr_[a - 0x39];
+        // 37 senses ACR1 (3A) without its low three bits (the MSP tests
+        // write 3A and read 37; its name and other bits are open; 18.4).
+        case 0x37: return static_cast<uint8_t>(acr_[1] & 0xF8);
         case kRegBmr: return 0x00;
         // CMR 01 and PCSP 80 are one bit (R-08): sensed from PCSP.
         case kRegCmr: return static_cast<uint8_t>((r.cmr & 0xFE) | ((r.pactCsp & MspRegisters::kPactPmrBit) != 0 ? 1 : 0));
