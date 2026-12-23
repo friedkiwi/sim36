@@ -120,6 +120,15 @@ MspEventOutcome MicrocodeControlProcessor::onHardwareStop(MspStopCause) { return
 
 // ---- the run loop ----------------------------------------------------------------
 
+// The request each level 1-5 sees, the 8-ms timer's latch included: a change
+// is a point where the CSP and the MSP synchronise.
+std::array<bool, 6> MicrocodeControlProcessor::pendingRequests() const
+{
+    std::array<bool, 6> r{};
+    for (int k = 1; k <= 5; ++k) r[k] = state_.levelRequest(k);
+    return r;
+}
+
 uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions) { return runLoop(cspInstructions, false); }
 
 // One guest thread, one clock in CSP instruction units (spec 00 section 5).
@@ -142,16 +151,13 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
         bool cspStopped = false;
         for (uint64_t i = 0; i < quantum; ++i) {
             bridge_->sampleLevelFive();
-            const std::array<bool, 6> requests = state_.request;
+            const std::array<bool, 6> requests = pendingRequests();
             if (!core_->step()) {
                 cspStopped = true;
                 break;
             }
-            // CspCore::step counted the instruction in CspState::instructions;
-            // the timer and the I/O clocks follow it here.
-            control_->advance(1);
             ++ran;
-            if (bridge_->takeSynchronisation() || state_.request != requests) break;
+            if (bridge_->takeSynchronisation() || pendingRequests() != requests) break;
             // While the MSP is stopped there is nothing to interleave, but
             // the stage B search still ends at its start.
             if (!mspRuns && (bridge_->mspRunning() || ran >= limit)) break;

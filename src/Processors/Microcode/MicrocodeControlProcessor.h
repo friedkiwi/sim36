@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <array>
 #include <memory>
 #include <string>
 
@@ -75,6 +76,11 @@ public:
     // guest clock, for up to `cspInstructions` CSP instructions.  Returns
     // how many ran; fewer when the CSP stopped.
     uint64_t run(uint64_t cspInstructions);
+
+private:
+    std::array<bool, 6> pendingRequests() const;
+
+public:
 
     // CSP instructions per MSP instruction while both run: the ratio of
     // their cycle rates, 4 MHz to 1 MHz (spec 00 section 5).
