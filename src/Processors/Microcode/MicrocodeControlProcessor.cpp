@@ -5,13 +5,17 @@
 #include <filesystem>
 #include <system_error>
 
+#include <fmt/format.h>
+
 #include "Configuration/EmulatorConfig.h"
 #include "Firmware/FirmwareExtract.h"
 #include "Firmware/FirmwareLocator.h"
 #include "Firmware/FirmwareTable.h"
 #include "Machine/MachineState.h"
+#include "Monitor/Tracer.h"
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/Bootstrap.h"
+#include "Processors/Microcode/CspTrace.h"
 
 namespace sim36::processors::microcode {
 
@@ -59,8 +63,10 @@ void MicrocodeControlProcessor::powerOnReset(const std::function<void()>& clearS
     msp_->reset();
     bridge_->resetMsp();
     clearScheduledEvents();
+    // Power-on only: on the hardware nothing follows but the CSP running,
+    // which is the run loop's work.  So `ipl pause` stops before the CSP's
+    // first instruction, and `step` and `start` run it.
     bringUpControlProcessor();
-    iplMainProcessor();
 }
 
 // Stage A.  The ROS is found the way `firmware status` finds it, without
@@ -134,7 +140,50 @@ std::array<bool, 6> MicrocodeControlProcessor::pendingRequests() const
     return r;
 }
 
-uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions) { return runLoop(cspInstructions, false); }
+namespace {
+
+const char* stopName(CspStop stop)
+{
+    switch (stop) {
+    case CspStop::None: return "running";
+    case CspStop::ProcessorCheckHalt: return "processor check halt";
+    case CspStop::UndefinedOperation: return "undefined operation";
+    case CspStop::NestedMachineCheck: return "machine check on the machine-check level";
+    case CspStop::Wait: return "wait";
+    case CspStop::PowerOff: return "power off";
+    case CspStop::Breakpoint: return "breakpoint";
+    case CspStop::ProgramCheckLight: return "program check light";
+    case CspStop::ServiceRequest: return "service request not performed";
+    }
+    return "unknown";
+}
+
+}  // namespace
+
+std::string MicrocodeControlProcessor::statusText()
+{
+    const CspState& s = state();
+    std::string line = fmt::format("CSP: {} instructions, level {}, SRC {:04X}", s.instructions,
+                                   CspTraceFile::levelChar(s.level), s.lsr[0x0B]);
+    if (s.stop == CspStop::None) return line + ", running";
+    // The detail, when there is one, names the stop and its address itself.
+    if (!s.stopDetail.empty()) return line + ", stopped: " + s.stopDetail;
+    return line + fmt::format(", stopped: {} at {:04X}", stopName(s.stop), s.stopAddress);
+}
+
+void MicrocodeControlProcessor::TracerSink::instruction(const CspTraceRecord& record)
+{
+    tracer.csp("{}", CspTraceFile::format(record));
+}
+
+uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
+{
+    // `trace csp`: one line per CSP instruction (CspTrace.h has the format).
+    // Checked once per slice, so turning it on or off takes effect at the
+    // run loop's next slice.
+    core_->setTraceSink(trace_.on(monitor::TraceCsp) ? &tracerSink_ : nullptr);
+    return runLoop(cspInstructions, false);
+}
 
 // One guest thread, one clock in CSP instruction units (spec 00 section 5).
 // While the MSP runs, each MSP instruction follows a quantum of up to

@@ -1093,8 +1093,9 @@ and their instruction traces must be the same line for line up to the CSP's
 first stop. The reference trace is derived from IBM's ROS, so it is made on
 the user's machine and kept outside the repository, like the ROS itself.
 
-**The trace.** `microcode trace <file>` writes one line per CSP instruction
-(the format is in `src/Processors/Microcode/CspTrace.h`):
+**The trace.** `trace csp` writes one line per CSP instruction through the
+monitor's tracer, tagged `csp` (the format is in
+`src/Processors/Microcode/CspTrace.h`):
 
 ```
 <count> <level> <address> <word> <word2> <src>
@@ -1112,19 +1113,23 @@ lines; the instruction that stops the CSP is the last line.
 set machine model 5362
 set machine csp-type microcode
 set firmware 5362 /path/to/8264791.bin
-microcode power-on
-microcode trace /tmp/sim36-5362.trace
-microcode run 50000000
-microcode trace off
+trace csp
+ipl pause
+step 50000000
+trace off
+show csp
 ```
 
-`microcode power-on` loads the ROS and resets the CSP without running it, so
-the trace starts at the first instruction; `microcode run` reports the
-instruction count, the level, the SRC and the stop; `microcode status`
-repeats it.
+The monitor's ordinary commands drive it; there is no command of its own.
+On the microcode CSP, power-on loads the ROS and resets the CSP and runs
+nothing, so `ipl pause` stops before the CSP's first instruction and the
+trace starts there. `step` counts CSP instructions and, like `start`, runs
+the MSP only once the microcode has started it. `step` and `show csp` report
+the instruction count, the level, the SRC and the stop.
 
 **The gate.** `test/csp-ros-5362.py` (ctest `csp_ros_5362`, label
-`firmware`) does the same and compares the trace with the reference. It
+`firmware`) does the same, takes the `csp` lines out of the output and
+compares them with the reference. It
 needs:
 
 | Variable | What |

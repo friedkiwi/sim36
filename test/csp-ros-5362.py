@@ -3,9 +3,10 @@
 against a reference trace from the research emulator.
 
 SIM/36 runs with `csp_type microcode`, model 5362, the real MSP attached and
-no disk or other attachment, from power-on to the CSP's first stop, writing
-a CSP instruction trace (src/Processors/Microcode/CspTrace.h).  The trace
-must equal the reference line for line.
+no disk or other attachment, from power-on to the CSP's first stop, with
+`trace csp` on: the monitor's ordinary commands (`ipl pause`, `step`), one
+trace line per CSP instruction (src/Processors/Microcode/CspTrace.h).  The
+trace must equal the reference line for line.
 
 Environment:
     SIM36                  the sim36 executable (default build/linux/sim36)
@@ -21,6 +22,7 @@ derived from IBM's ROS: never part of the repository.
 """
 import collections
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,9 @@ CONTEXT = 20
 # that does not stop by then is a failure, not a hang.
 RUN_LIMIT = 50000000
 FIELDS = ('count', 'level', 'address', 'word', 'word2', 'src')
+# A CSP instruction line in the monitor's output: the tracer's "csp" tag,
+# then the record.  Other output, and other csp-class lines, do not match.
+RECORD = re.compile(r'^csp +(\d{10} [0-5M] [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4})$')
 
 
 def find_ros():
@@ -103,6 +108,7 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix='sim36-csp-ros-')
     try:
+        output = os.path.join(tmp, 'sim36.out')
         trace = os.path.join(tmp, 'sim36.trace')
         script = os.path.join(tmp, 'run.sim')
         # The machine definition needs a volume, but in milestone 2 nothing
@@ -116,21 +122,34 @@ def main():
                     'set machine csp-type microcode\n'
                     'create disk0 "%s" 20M\n'
                     'set firmware 5362 "%s"\n'
-                    'microcode power-on\n'
-                    'microcode trace "%s"\n'
-                    'microcode run %d\n'
-                    'microcode trace off\n'
-                    'quit\n' % (disk, os.path.abspath(ros), trace, RUN_LIMIT))
-        p = subprocess.run([sim36, '-s', script], cwd=tmp, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=1500)
-        sys.stdout.write(p.stdout)
+                    'trace csp\n'
+                    'ipl pause\n'
+                    'step %d\n'
+                    'trace off\n'
+                    'show csp\n'
+                    'quit\n' % (disk, os.path.abspath(ros), RUN_LIMIT))
+        # About 2.5 million trace lines: to a file, not into memory.
+        with open(output, 'w') as out:
+            p = subprocess.run([sim36, '-s', script], cwd=tmp, stdin=subprocess.DEVNULL,
+                               stdout=out, stderr=subprocess.STDOUT, timeout=1500)
+        lines = 0
+        other = []
+        with open(output) as f, open(trace, 'w') as t:
+            for line in f:
+                m = RECORD.match(line.rstrip('\r\n'))
+                if m:
+                    t.write(m.group(1) + '\n')
+                    lines += 1
+                else:
+                    other.append(line)
+        sys.stdout.write(''.join(other))
         if p.returncode != 0:
             print('FAIL: sim36 exited %d' % p.returncode)
             return 1
-        if not os.path.isfile(trace):
-            print('FAIL: no CSP trace was written')
+        if lines == 0:
+            print('FAIL: no CSP trace lines in the output')
             return 1
-        if 'stopped:' not in p.stdout:
+        if 'stopped:' not in ''.join(other):
             print('FAIL: the CSP did not stop within %d instructions' % RUN_LIMIT)
         rc = compare(ref, trace)
         keep = os.environ.get('SIM36_CSP_TRACE_KEEP', '')

@@ -10,6 +10,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/Ebcdic.h"
 #include "Storage/FileNotFoundError.h"
 #include "Storage/Library.h"
@@ -147,7 +148,6 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "tapetest") tapeTest(a);
     else if (verb == "tapesvc") tapeSvc(a);
     else if (verb == "savemain") saveMain(a);
-    else if (verb == "microcode") microcodeCommand(a);
     else
         throw MonitorError("'" + a[0] + "' is not ported yet (milestone 7)");
 }
@@ -187,6 +187,10 @@ void MonitorCli::show(const std::vector<std::string>& a)
     } else if (what == "atrfiles") {
         showAtrFiles();
     } else if (what == "csp") {
+        if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
+            fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, microcode->statusText());
+            return;
+        }
         fmt::print("model {}\n", m_.controlStorage().modelName());
         fmt::print("transient area busy={} queue={}\n", boolText(m_.controlStorage().transients().busy()),
                    m_.controlStorage().transients().queueDepth());
@@ -469,6 +473,18 @@ void MonitorCli::step(const std::vector<std::string>& a)
     // stepping is the bounded way to continue after inspecting that state.
     // Parked at the no-task exit the MSP holds no task's registers: only
     // host work the driver dispatches resumes it, as for `start`.
+    // On the microcode CSP the count is CSP instructions, and the MSP runs
+    // only when the microcode has started it.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
+        // Counted as the core counts them: a prefix and the instruction it
+        // modifies are two.  A stop has already printed the status line.
+        const uint64_t before = microcode->state().instructions;
+        driveMachine(n);
+        fmt::print("stepped {} CSP instruction(s)\n", microcode->state().instructions - before);
+        if (microcode->state().stop == processors::microcode::CspStop::None)
+            fmt::print("{}\n", microcode->statusText());
+        return;
+    }
     if (!(m_.msp().stopped() && m_.controlProcessor().parkedIdle())) m_.msp().start();
     const long long total = driveMachine(n);
     if (m_.msp().stopped())

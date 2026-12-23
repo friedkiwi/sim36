@@ -59,8 +59,6 @@ const std::vector<Command>& table()
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
         {"stop", L::Machine, "execution", "stop", "stop execution at a safe boundary", {}},
         {"step", L::Machine, "execution", "step [count]", "advance a bounded number of instructions", {}},
-        {"microcode", L::ConstructsMachine, "execution", "microcode power-on|trace <file>|off|run [count]|status",
-         "drive a microcode CSP by hand: power-on, instruction trace, run", {}},
         {"wait", L::Machine, "execution", "wait idle [seconds]|<seconds>", "wait for idle or elapsed time", {}},
         {"listener-auto-signon", L::Any, "configuration", "listener-auto-signon [on|off]", "show or change listener AUTOSIGNON", {}},
         {"stations", L::Any, "inspection", "stations", "show station definitions and state", {}},

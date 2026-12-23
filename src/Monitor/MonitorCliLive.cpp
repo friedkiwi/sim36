@@ -391,9 +391,7 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         total += ran;
         if (cp->powerOffRequested()) break;
         if (ran < slice) {
-            const processors::microcode::CspState& st = cp->state();
-            fmt::print("CSP stopped at {:04X}{}{}\n", st.stopAddress, st.stopDetail.empty() ? "" : ": ",
-                       st.stopDetail);
+            fmt::print("{}\n", cp->statusText());
             break;
         }
     }

@@ -164,7 +164,6 @@ add_library(sim36core STATIC
     src/Monitor/CommandRegistry.cpp
     src/Monitor/CspCommands.cpp
     src/Monitor/MachineCommands.cpp
-    src/Monitor/MicrocodeCommands.cpp
     src/Monitor/MachineSnapshot.cpp
     src/Monitor/MediaCommands.cpp
     src/Monitor/PanicDump.cpp

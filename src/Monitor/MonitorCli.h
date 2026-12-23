@@ -84,8 +84,6 @@ private:
     void setRegister(const std::vector<std::string>& a);
     void setTrace(const std::vector<std::string>& a);
     void ipl(const std::vector<std::string>& a);
-    // MicrocodeCommands.cpp
-    void microcodeCommand(const std::vector<std::string>& a);
     void boot();
     void load(const std::vector<std::string>& a);
     void loadFile(const std::vector<std::string>& a);

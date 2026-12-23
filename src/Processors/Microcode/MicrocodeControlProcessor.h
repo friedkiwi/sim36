@@ -47,11 +47,14 @@ public:
     // Stage A: control storage cleared, the ROS loaded, the CSP reset.
     void bringUpControlProcessor() override;
     // Stage B has no host action on the hardware: the microcode starts the
-    // MSP itself.  This runs the CSP until it does, or stops, or has run
-    // kIplInstructionCap instructions; the run loop goes on from there.
+    // MSP itself.  Power-on does not call it; the run loop runs the CSP.  For
+    // a caller that wants the old two-stage shape it runs the CSP until the
+    // MSP starts, the CSP stops, or kIplInstructionCap instructions have run.
     void iplMainProcessor() override;
+    // One line for the monitor: instructions run, level, SRC, and the stop.
+    std::string statusText();
     // The power-on order of the hardware: the MSP held stopped (a plain MSP
-    // reset leaves it running), the scheduler cleared, stage A, stage B.
+    // reset leaves it running), the scheduler cleared, stage A.  Nothing runs.
     void powerOnReset(const std::function<void()>& clearScheduledEvents) override;
     void controlStorageTerminate() override;
     bool powerOffRequested() const override;
@@ -112,6 +115,13 @@ private:
     std::unique_ptr<Channel> channel_;
     std::unique_ptr<CspProcessorControl> control_;
     std::unique_ptr<CspCore> core_;
+    // Writes CSP instruction records to the machine's tracer (`trace csp`).
+    struct TracerSink final : CspTraceSink {
+        explicit TracerSink(monitor::Tracer& t) : tracer(t) {}
+        void instruction(const CspTraceRecord& record) override;
+        monitor::Tracer& tracer;
+    };
+    TracerSink tracerSink_{trace_};
     uint64_t mspLastRun_ = 0;
 };
 

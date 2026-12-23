@@ -1,6 +1,7 @@
 // The microcode CSP's instruction trace: one line per instruction, in a
 // fixed format that the research emulator's trace can be compared with
-// line by line.  Written to a file the operator names (`microcode trace`).
+// line by line.  `trace csp` sends the lines, tagged "csp", through the
+// monitor's tracer; CspTraceFile writes them to a file of their own.
 //
 // The line, fields separated by one space, every field fixed width:
 //
