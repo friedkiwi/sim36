@@ -37,8 +37,9 @@ public:
         return acceptSvc;
     }
     std::string lastRefusal() const override { return "refused by the test"; }
-    bool raiseStorageProtection(uint16_t logical, bool) override
+    bool raiseStorageProtection(uint16_t logical, bool, StorageExceptionCause cause) override
     {
+        lastCause = cause;
         lastProtection = logical;
         return false;
     }
@@ -68,6 +69,7 @@ public:
     bool faultDuringService = false;
     int lastR = -1;
     int lastProtection = -1;
+    StorageExceptionCause lastCause = StorageExceptionCause::ProtectedPage;
     bool invalidOpcodeCheck = true;
     uint16_t lastInvalidResume = 0;
     bool acceptXfer = true;
@@ -349,6 +351,85 @@ TEST_CASE("msp: a protected page is a level 5 interrupt, and an unmapped survivo
     // The bytes before the fault were written, the rest were not.
     CHECK(m.readByte(0x8000 + 0x7FE) == 0);
     CHECK(m.readByte(0x8000 + 0x7FF) == 0);
+}
+
+TEST_CASE("msp: a privileged operation in an unprivileged program is suppressed and raises a storage exception")
+{
+    struct Row { const char* name; uint8_t bytes[4]; int length; };
+    // L, ST, A and S address 0801 on a protected page: the refusal must come
+    // before the operand is touched.
+    const Row refused[] = {
+        {"LA", {0xC2, 0xA1, 0x12, 0x34}, 4}, {"L", {0x35, 0xA1, 0x08, 0x01}, 4},
+        {"ST", {0x34, 0xA2, 0x08, 0x01}, 4}, {"A", {0x36, 0xA0, 0x08, 0x01}, 4},
+        {"S", {0x37, 0xA3, 0x08, 0x01}, 4},  {"LPMR", {0xF6, 0x80, 0x80, 0x00}, 3},
+        {"LPMR", {0xF6, 0x40, 0x80, 0x00}, 3},   // the privilege check comes before the Q-byte's
+    };
+    for (const Row& row : refused) {
+        CAPTURE(row.name);
+        CAPTURE(static_cast<int>(row.bytes[1]));
+        machine::MachineState m(64 * 1024);
+        monitor::Tracer t;
+        RefusingCsp csp(m, t);
+        MainStorageProcessor& msp = csp.mainStorage();
+        m.write(0x1000, row.bytes, row.length);
+        m.msp.iar = 0x1000;
+        m.msp.xr1 = 0x5555;
+        m.msp.setPmr(machine::MspRegisters::kPmrPdir | 0x01);
+        m.msp.setPactPdirBit(true);
+        m.atr[machine::MachineState::kAtrTaskGroup0 + 1] = machine::MachineState::kAtrProtect;
+        const Instruction insn = msp.decode(0x1000);
+        REQUIRE(std::string(insn.mnemonic) == row.name);
+        const uint8_t pmr = m.msp.pmr();
+        CHECK_FALSE(msp.step());
+        CHECK(msp.stopped());
+        CHECK(csp.lastCause == StorageExceptionCause::UnprivilegedOperation);
+        CHECK(csp.lastProtection == 0x1000);   // the instruction's own address
+        CHECK(msp.stopReason().find("while not privileged - storage exception check") != std::string::npos);
+        CHECK(m.msp.iar == 0x1000);
+        CHECK(m.msp.xr1 == 0x5555);
+        CHECK(m.msp.pmr() == pmr);
+        CHECK(msp.instructionsExecuted() == 0);
+    }
+}
+
+TEST_CASE("msp: the two-byte register forms need no privilege, and a privileged program may use the PACT forms")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    const uint8_t code[] = {0xC2, 0x01, 0x12, 0x34, 0xC2, 0xA1, 0x56, 0x78};
+    m.write(0x1000, code, sizeof code);
+    m.msp.iar = 0x1000;
+    m.msp.setPmr(0x01);
+    REQUIRE(csp.mainStorage().step());
+    CHECK(m.msp.xr1 == 0x1234);
+    m.msp.setPmr(0x00);
+    REQUIRE(csp.mainStorage().step());
+    CHECK(m.msp.xr1 == 0x5678);
+    CHECK(csp.lastProtection == -1);
+}
+
+TEST_CASE("msp: LPMR with a Q-byte other than 00 or 80 is an invalid op code")
+{
+    machine::MachineState m(64 * 1024);
+    monitor::Tracer t;
+    RefusingCsp csp(m, t);
+    MainStorageProcessor& msp = csp.mainStorage();
+    const uint8_t lpmr[] = {0xF6, 0x40, 0x80};
+    m.write(0x1000, lpmr, sizeof lpmr);
+
+    m.msp.iar = 0x1000;
+    csp.invalidOpcodeCheck = false;
+    REQUIRE(msp.step());
+    CHECK(csp.lastInvalidResume == 0x1003);
+    CHECK(m.msp.iar == 0x1003);
+    CHECK(m.msp.pmr() == 0x00);
+
+    m.msp.iar = 0x1000;
+    csp.invalidOpcodeCheck = true;
+    CHECK_FALSE(msp.step());
+    CHECK(msp.stopReason().find("LPMR q=40, treated as an invalid op code at 1000") == 0);
+    CHECK(csp.lastProtection == -1);
 }
 
 namespace {

@@ -104,6 +104,9 @@ private:
     void stopAddressing();
     bool stopOnServiceFault(const std::string& call, bool serviced);
     bool recoverProtection();
+    static bool isPrivileged(const Instruction& insn);
+    bool refuseUnprivileged(const Instruction& insn);
+    bool invalidOpcode(const Instruction& insn, int fetch, const std::string& what);
     std::string protectionStop() const;
     bool finishAbort();
 
@@ -161,7 +164,7 @@ private:
     void storeRegister(uint8_t q);
     void loadAddress(uint8_t q, int addr);
     void addToRegister(uint8_t q, bool subtract);
-    bool loadProgramModeRegister(const Instruction& insn, int next);
+    bool loadProgramModeRegister(const Instruction& insn, int next, int fetch);
     bool branchOnCondition(const Instruction& insn, int next, int target);
     bool jumpOnCondition(const Instruction& insn, int next);
     bool conditionTrue(uint8_t q);

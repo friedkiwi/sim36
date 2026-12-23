@@ -138,5 +138,33 @@ check "00  the processor goes to C at 1200 " 'SVC 00: dispatch 0F00 -> 0CC0'
 check "--  everything waits -> the MSP halts" 'no task is ready'
 check "--  and it names the no-task exit    " "the dispatcher's no-task exit"
 
+# --- a privileged operation in a program that is not privileged ---------------
+# LA q=A1 loads a PACT register, which SA21-9436 3-32 reserves for privileged
+# programs.  Task A gives up its privilege (LPMR 80 01), then tries one: the
+# storage exception ends the task, and the next one runs at its own saved
+# instruction address.
+printf '\366\200\001\302\241\022\064' > "$TMP/la.bin"   # LPMR 80 01; LA 1234,q=A1
+cat > "$TMP/privilege.sim" <<EOF
+do $ROOT/test/advanced36-nolisten.sim
+attach disk0 $SIM36_VOLUME overlay
+ipl pause
+loadfile $TMP/blocks.bin 0C00
+loadfile $TMP/code.bin 1000
+loadfile $TMP/la.bin 1040
+trace csp
+set xr1 0C00
+set iar 1000
+step 1
+set iar 1040
+step 2
+show cpu
+quit
+EOF
+out=$("$SIM36" -s "$TMP/privilege.sim" 2>&1)
+[ -n "$VERBOSE" ] && echo "$out"
+check "--  an unprivileged LA q=A1 is refused" 'LEVEL 5: privileged operation at 1043 in a program that is not privileged'
+check "--  ...and ends its task            " 'LEVEL 5: task block 0F00 abnormally terminated'
+check "--  the next task runs at 1100      " 'IAR 1100'
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

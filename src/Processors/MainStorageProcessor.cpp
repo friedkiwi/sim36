@@ -232,6 +232,65 @@ bool MainStorageProcessor::recoverProtection()
     return false;
 }
 
+// The operations only a privileged program may use: LPMR (SA21-9436 3-34),
+// and A, LA, L, ST and S when the Q-byte selects a PACT register (3-10,
+// 3-32, 3-36, 3-47, 3-49).
+bool MainStorageProcessor::isPrivileged(const Instruction& insn)
+{
+    switch (insn.operation) {
+        case Operation::LPMR: return true;
+        case Operation::A:
+        case Operation::LA:
+        case Operation::L:
+        case Operation::ST:
+        case Operation::S: return threeByteForm(insn.q);
+        default: return false;
+    }
+}
+
+// The execution is inhibited and a storage exception check occurs (3-34),
+// the level 5 interrupt a protected page raises.
+bool MainStorageProcessor::refuseUnprivileged(const Instruction& insn)
+{
+    const auto at = static_cast<uint16_t>(insn.address);
+    if (csp_.raiseStorageProtection(at, false, StorageExceptionCause::UnprivilegedOperation)) {
+        atPreemptionPoint_ = true;
+        return true;
+    }
+    stop(fmt::format("{} q={:02X} at {:04X} while not privileged - storage exception check. This is a level 5 "
+                     "interrupt to the control processor; no other task was ready to dispatch, so the machine "
+                     "cannot continue.",
+                     insn.mnemonic, insn.q, at));
+    return false;
+}
+
+// `what` names the refused encoding.  The A/36 dispatcher turns the escape
+// into error 15 only when rb+0x30 bit 0 is set; otherwise it re-enters the
+// interpreter at the next encoded instruction.
+bool MainStorageProcessor::invalidOpcode(const Instruction& insn, int fetch, const std::string& what)
+{
+    const int iar = insn.address;
+    const int logicalPage = iar >> MachineState::kPageShift;
+    const uint16_t atr = m_.atr[MachineState::kAtrTaskGroup0 + logicalPage];
+    trace_.msp(iar, "{}; PIAR {:02X}, logical page {:02X}, ATR {:04X}, physical fetch {:06X}", what, m_.msp.pactIar,
+               logicalPage, atr, fetch);
+    const uint16_t resumeIar = static_cast<uint16_t>((iar + insn.length) & 0xFFFF);
+    m_.msp.iar = resumeIar;
+    if (!csp_.consumeInvalidOpcodeCheck(resumeIar)) {
+        ++instructions_;
+        atPreemptionPoint_ = true;
+        trace_.msp(iar, "{} is a burst exit to the A/36 host; resume at {:04X}", what, resumeIar);
+        return true;
+    }
+    m_.reportCheck("program check - unassigned opcode", 0x0000,
+                   fmt::format("opcode {:02X} at {:04X}, PIAR {:02X}, ATR[{:02X}]={:04X}, physical {:06X}{}",
+                               insn.opcode, iar, m_.msp.pactIar, logicalPage, atr, fetch,
+                               insn.opcode == 0 && iar == 0 ? " (branch-to-0)" : ""));
+    stop(fmt::format("{} at {:04X} (PIAR {:02X}, ATR[{:02X}]={:04X}, physical {:06X})", what, iar, m_.msp.pactIar,
+                     logicalPage, atr, fetch));
+    return false;
+}
+
 bool MainStorageProcessor::finishAbort()
 {
     const Abort a = abort_;
@@ -378,10 +437,6 @@ bool MainStorageProcessor::step()
     if (m_.faulted()) { stopAddressing(); return false; }
 
     if (!insn.valid()) {
-        const int logicalPage = iar >> MachineState::kPageShift;
-        const uint16_t atr = m_.atr[MachineState::kAtrTaskGroup0 + logicalPage];
-        trace_.msp(iar, "unassigned opcode {:02X}; PIAR {:02X}, logical page {:02X}, ATR {:04X}, physical fetch {:06X}",
-                   insn.opcode, m_.msp.pactIar, logicalPage, atr, fetch);
         // The A/36 interpreter has already decoded the high-nibble
         // addressing modes before the low-nibble operation dispatch reaches
         // the unassigned slot.  Its next-instruction register therefore names
@@ -390,24 +445,8 @@ bool MainStorageProcessor::step()
         // as burst exits to the A/36 host;
         // advancing by the encoded length is what carries 0475 -> 047B and
         // then 047B -> 0480 in BLPAE's execution slot.
-        // The A/36 dispatcher turns the escape into error 15 only when rb+0x30 bit 0 is
-        // set; otherwise it re-enters the interpreter at that next byte.
-        const uint16_t resumeIar = static_cast<uint16_t>((iar + insn.length) & 0xFFFF);
-        m_.msp.iar = resumeIar;
-        if (!csp_.consumeInvalidOpcodeCheck(resumeIar)) {
-            ++instructions_;
-            atPreemptionPoint_ = true;
-            trace_.msp(iar, "unassigned opcode {:02X} is a burst exit to the A/36 host; resume at {:04X}",
-                       insn.opcode, resumeIar);
-            return true;
-        }
-        m_.reportCheck("program check - unassigned opcode", 0x0000,
-                       fmt::format("opcode {:02X} at {:04X}, PIAR {:02X}, ATR[{:02X}]={:04X}, physical {:06X}{}",
-                                   insn.opcode, iar, m_.msp.pactIar, logicalPage, atr, fetch,
-                                   insn.opcode == 0 && iar == 0 ? " (branch-to-0)" : ""));
-        stop(fmt::format("unassigned opcode {:02X} at {:04X} (PIAR {:02X}, ATR[{:02X}]={:04X}, physical {:06X})",
-                         insn.opcode, iar, m_.msp.pactIar, logicalPage, atr, fetch));
-        return false;
+        const std::string what = fmt::format("unassigned opcode {:02X}", insn.opcode);
+        return invalidOpcode(insn, fetch, what);
     }
 
     // Rendering the instruction is the costliest part of a step, so it is
@@ -421,6 +460,13 @@ bool MainStorageProcessor::step()
                    iar, insn.toString(), rg.arr, rg.pactXr1, rg.xr1, rg.pactXr2, rg.xr2, rg.pactDir, rg.pactIar,
                    rg.psr(), rg.wr[6]);
     }
+    // Before the operands: the instruction is suppressed, so nothing it names
+    // may be touched or raise a check of its own.  An unprivileged LPMR whose
+    // Q-byte is also invalid is refused here; the manual gives both rules but
+    // not which check comes first (SA21-9436 3-34), so that order is
+    // unconfirmed.
+    if (!m_.msp.privileged() && isPrivileged(insn)) return refuseUnprivileged(insn);
+
     const int next = (iar + insn.length) & 0xFFFF;
     atPreemptionPoint_ = false;
     iarWritten_ = false;
@@ -467,7 +513,7 @@ bool MainStorageProcessor::step()
         case Operation::ED: edit(insn.q); break;
         case Operation::ITC: insertAndTestCharacters(insn.q); break;
         case Operation::XFER: return transfer(insn);
-        case Operation::LPMR: return loadProgramModeRegister(insn, next);
+        case Operation::LPMR: return loadProgramModeRegister(insn, next, fetch);
         case Operation::L: loadRegister(insn.q); break;
         case Operation::ST: storeRegister(insn.q); break;
         case Operation::A: addToRegister(insn.q, false); break;
@@ -1065,18 +1111,14 @@ void MainStorageProcessor::addToRegister(uint8_t q, bool subtract)
     if (q != 0x04) m_.msp.loadPsr(p);                  // else the PSR is the target
 }
 
-// Load Program Mode Register.  Privileged.  Q of 80 replaces PMR bits 0 and
-// 7 only; Q of 00 replaces all eight bits and the PACT bits with them; any
-// other Q is treated as an invalid op code (SA21-9436 3-34).
-bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int next)
+// Load Program Mode Register.  Privileged, which step() checks.  Q of 80
+// replaces PMR bits 0 and 7 only; Q of 00 replaces all eight bits and the
+// PACT bits with them; any other Q is treated as an invalid op code
+// (SA21-9436 3-34).
+bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int next, int fetch)
 {
     const uint8_t r = insn.operand2 ? static_cast<uint8_t>(*insn.operand2) : 0;
     MspRegisters& regs = m_.msp;
-
-    if (!regs.privileged()) {
-        stop(fmt::format("LPMR at {:04X} while not privileged - storage exception check", insn.address));
-        return false;
-    }
 
     if (insn.q == 0x80) {
         const int bits = MspRegisters::kPmrOwnBits;
@@ -1088,8 +1130,7 @@ bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int 
         regs.setPactXr2Bit((r & MspRegisters::kPmrPxr2) != 0);
         regs.setPactIarBit((r & MspRegisters::kPmrPiar) != 0);
     } else {
-        stop(fmt::format("LPMR q={:02X} at {:04X} - treated as an invalid op code", insn.q, insn.address));
-        return false;
+        return invalidOpcode(insn, fetch, fmt::format("LPMR q={:02X}, treated as an invalid op code", insn.q));
     }
 
     trace_.msp(insn.address, "LPMR pmr={:02X} task-dispatch={} privileged={}", regs.pmr(),
