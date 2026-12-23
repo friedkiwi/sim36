@@ -208,6 +208,11 @@ TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10,
     CHECK((r.hw->readRegister(HW::kRegSb2) & HW::kSb2MspCheck) != 0);
     r.hw->writeRegister(HW::kRegSb6, HW::kSb6CheckReset);
     CHECK((r.hw->readRegister(HW::kRegSb2) & HW::kSb2MspCheck) == 0);
+    // SB6 keeps neither the check reset bit nor 02 (18.4).
+    r.hw->writeRegister(HW::kRegSb6, 0xFE);
+    CHECK(r.hw->readRegister(HW::kRegSb6) == 0xDC);
+    r.hw->writeRegister(HW::kRegSb6, 0x00);
+    CHECK(r.hw->readRegister(HW::kRegSb6) == 0x00);
 }
 
 TEST_CASE("msp hardware: an SVC stops the MSP with OP/Q/R latched and level 5 requested (I-01, I-03)")

@@ -398,7 +398,9 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
         case kRegSb4: status_.sb4 = value; return;
         case kRegSb5: status_.sb5 = value; return;
         case kRegSb6:
-            status_.sb6 = value;
+            // 20 (check reset) acts and is not kept; 02 reads 0 too (the
+            // MSP tests' write FE reads back DC; section 18.4, INFERRED).
+            status_.sb6 = static_cast<uint8_t>(value & ~(kSb6CheckReset | 0x02));
             if ((value & kSb6CompareReset) != 0) status_.sb2 &= static_cast<uint8_t>(~kSb2AddressCompare);
             if ((value & kSb6CheckReset) != 0) status_.sb4 = status_.sb5 = 0;   // IBM test T2092, HIGH
             refreshMsp();
