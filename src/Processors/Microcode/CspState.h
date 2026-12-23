@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <string>
 
 namespace sim36::processors::microcode {
@@ -61,6 +62,21 @@ struct CspState {
     // An op-3 prefix is pending for the next instruction: no interrupt is
     // taken between the two.
     bool prefixPending = false;
+    // The level each interrupt level interrupted (index 1-5), so a level
+    // that ends returns to it (P-10).  Levels on the chain only increase,
+    // so one slot per level is the whole stack.
+    std::array<CspLevel, kCspLevels> returnLevel{};
+    // A machine check CspCore::machineCheck() raised with checks enabled:
+    // the core enters the machine-check level after the instruction (P-33).
+    bool machineCheckPending = false;
+    // LSR bytes holding bad parity (a byte sensed in forced even parity
+    // mode, P-37): bit 1 the high byte, bit 0 the low byte.  A later
+    // operand read of a marked byte is a data flow parity check (PEB 10);
+    // a write clears the mark.
+    std::array<uint8_t, 64> lsrBadParity{};
+    // Op 4 functions 3 / 7 (X = 0, C = 0): the 2-byte storage control
+    // registers, by address (I-31; reset value 0000, INFERRED).
+    std::map<uint16_t, uint16_t> storageControlRegisters;
 
     // ---- interrupt requests and enables (processor control, the channel,
     // the bridge set them; the core samples them between instructions) ----

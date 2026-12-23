@@ -1,5 +1,7 @@
 #include "Processors/Microcode/ControlStore.h"
 
+#include <algorithm>
+
 namespace sim36::processors::microcode {
 
 ControlStore::ControlStore(uint32_t installedWords)
