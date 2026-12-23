@@ -1191,3 +1191,56 @@ Choices to recheck as later milestones reach them:
 Next, milestone 3: the 5362 attachments on the channel (the disk first),
 so the ROS's disk loader reads the IPL sectors and `$IPL` runs to the MSP
 start.
+
+## 17. Debugging the microcode CSP: the command surface
+
+The microcode CSP gets the monitor's debugging tools that the MSP has, unless
+a tool does not apply to it. It gets them through the existing verbs, with no
+new verb and no new command family. Each storage verb takes an optional
+leading address-space word `cs`, control storage. Without it, a verb means
+main storage, as it always has. This holds on both kinds of CSP.
+
+### 17.1 Survey: each MSP tool and its CSP form
+
+| MSP tool | CSP form | Notes |
+|---|---|---|
+| `step [n]` | `step [n]` | CSP instructions on the microcode CSP (done) |
+| `start`, `stop` | the same | `start`, like `step`, must not start the MSP itself: the microcode does |
+| `trace msp`, `isn` | `trace csp` | one line per CSP instruction (done) |
+| `show cpu` | `show csp` | level, the local storage registers of the level that is running and of each level, the PCR conditions, the interrupt requests and enables, the PEB/CEB, the BAR, the stop |
+| `set iar\|xr1\|...` | `set csp <register> <hex>` | `lsr<nn>` (00-3F), `mar` (the running level's address), `bar`; `set` already has families (`set machine`, `set station`); `set csp` sits beside them as `show csp` sits beside `show cpu` |
+| `dis [a] [n]` | `dis cs [a] [n]` | word addresses; the default is the running level's next instruction; two-word BX/BALX/IOBOC show both words |
+| `dump <a> [len]` | `dump cs <a> [len]` | words, eight a line, address in words |
+| `poke <a> <bytes>` | `poke cs <a> <words>` | 16-bit words |
+| `findmem <bytes>` | `findmem cs <words>` | over the installed words |
+| `watch <a> [len]\|off\|list` | `watch cs <a> [len]` | stops on a CSP store to control storage (a processor load, a store from the CSP's main storage path); `watch off` clears both kinds |
+| `break <a>\|list\|clear` | `break cs <a> [name]` | stops before the instruction at that control storage address, at any level; `break list` lists both kinds; `break clear` clears both, `break clear cs <a>` one |
+| MSP `break` on the microcode CSP | the same | today it stops the MSP and the microcode runs on; it must stop the run loop instead (a bug, fixed here) |
+| `savemain <file>` | `savemain cs <file>` | the installed words, big-endian, as a ROS file is laid out |
+| `loadfile <path> <a>` | `loadfile cs <path> <a>` | big-endian words; sets nothing else (no IAR on the CSP) |
+| `breakm`, `whereis`, `addrmap`, `tasklist` and the other SSP-structure commands | none | they name SSP members, tasks and address translation. They read main storage and already work, or already refuse with "needs the native control storage model". No CSP counterpart: SIM/36 has no names for IBM's microcode |
+| `snapshot save\|load` | later | checkpointing the microcode CSP is a follow-up in §16; until then `snapshot` refuses on it with that reason |
+| `patch` | none | research patches of the native model's host code |
+
+On the native CSP the `cs` forms refuse with one message: "control storage
+belongs to the microcode CSP; this machine's CSP is <type>".
+
+### 17.2 Rules every form keeps
+
+- The same argument rules as the MSP form: hex addresses and data, the same
+  defaults, the same messages for a bad or out-of-range address, with
+  "installed control storage" in place of "main storage".
+- A breakpoint or a watchpoint stops the run the way an MSP breakpoint stops
+  it, by the stop path, and reports one line. Then `step` or `start` goes on
+  past it: the first instruction after the stop does not stop again.
+- Nothing changes for the native CSP or for a machine with no debug state
+  set: no new cost in the CSP's instruction loop when no breakpoint or watch
+  is set.
+- Command completion and `help` show the `cs` forms.
+
+### 17.3 Done when
+
+Each row above has a unit test on a microcode machine with a tiny CSP
+program in control storage, and a test that the native CSP refuses `cs`.
+The `csp_ros_5362` gate still agrees with the reference. The no-volume
+suite gives the same results as main.
