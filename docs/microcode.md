@@ -15,6 +15,10 @@ generation and IPL depend on, on every System/36 model (`5360`, `5360-s3`,
 would on a real machine. The Advanced/36 models have no control storage
 microcode, so nothing here applies to them.
 
+A future hardware CSP kind will run the real microcode. It starts from each
+model's IPL ROS, a file you supply or that SIM/36 downloads from bitsavers
+when you ask it to; see [firmware.md](firmware.md).
+
 ## What you see
 
 Generate a release with the model it was made for (see

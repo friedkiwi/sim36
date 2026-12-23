@@ -48,7 +48,8 @@ ctest --preset linux -L autoinstall  # the volume gates that run on a volume aut
                                      # builds: needs SIM36_AUTOINSTALL_MEDIA (docs/autoinstall.md)
 ctest --preset linux -L volume -LE autoinstall  # the few that still need the licensed SSP 7.5
                                      # volume (SIM36_VOLUME, SIM36_COMMS_VOLUME)
-ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume
+ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume; firmware_local:
+                                 # needs SIM36_FIRMWARE_MEDIA (docs/firmware.md)
 ```
 
 Many tests bind fixed loopback ports (2300 for the multiplexer, 2301..2306

@@ -416,6 +416,11 @@ if(Python3_Interpreter_FOUND)
                    COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-offline.sh)
     set_tests_properties(autoinstall_offline PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600 LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The IPL ROS files extracted from a local copy of the bitsavers files;
+    # skipped without SIM36_FIRMWARE_MEDIA.
+    add_test(NAME firmware_local COMMAND sh ${CMAKE_SOURCE_DIR}/test/firmware-local.sh)
+    set_tests_properties(firmware_local PROPERTIES SKIP_RETURN_CODE 77 LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
