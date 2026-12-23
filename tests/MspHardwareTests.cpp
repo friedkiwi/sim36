@@ -148,6 +148,15 @@ TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10,
     CHECK(r.m.msp.xr1 == 0xBEEF);
     r.hw->writeRegister(0x70, 0x55);
     CHECK(r.m.msp.wr[4] == 0x0055);
+    // In 60-7F the even byte's address names the same pair (18.4).
+    CHECK(r.hw->readRegisterPair(0x64) == 0x1234);
+    r.hw->writeRegisterPair(0x6C, 0x5A3C);
+    CHECK(r.m.msp.arr == 0x5A3C);
+    CHECK(r.m.msp.xr2 == 0x0000);
+    // Outside 60-7F a pair is still (a, a-1).
+    r.hw->writeRegisterPair(0x3B, 0x0102);
+    CHECK(r.hw->readRegister(0x3B) == 0x01);
+    CHECK(r.hw->readRegister(0x3A) == 0x02);
     // R-04: a 2-byte access at an ATR address is the whole ATR.
     r.hw->writeRegisterPair(0xC3, 0x0123);
     CHECK(r.m.atr[0x43] == 0x0123);

@@ -419,9 +419,19 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
     }
 }
 
+namespace {
+
+// The high byte's address of a 2-byte access.  In 60-7F the registers are
+// pairs with the high byte at the odd address, and either byte's address
+// names the whole pair (section 18.4, INFERRED); elsewhere the pair is the
+// address and the one below it.
+uint16_t pairHigh(uint16_t a) { return (a >= 0x60 && a <= 0x7F) ? static_cast<uint16_t>(a | 1) : a; }
+
+}  // namespace
+
 uint16_t MspHardware::readRegisterPair(uint16_t address)
 {
-    const uint16_t a = fold(address);
+    const uint16_t a = pairHigh(fold(address));
     if (isAtrAddress(a)) return atrAt(a);
     const uint8_t hi = readRegister(a);
     const uint8_t lo = readRegister(static_cast<uint16_t>((a - 1) & 0x1FF));
@@ -430,7 +440,7 @@ uint16_t MspHardware::readRegisterPair(uint16_t address)
 
 void MspHardware::writeRegisterPair(uint16_t address, uint16_t value)
 {
-    const uint16_t a = fold(address);
+    const uint16_t a = pairHigh(fold(address));
     if (isAtrAddress(a)) { atrAt(a) = value; return; }
     writeRegister(a, static_cast<uint8_t>(value >> 8));
     writeRegister(static_cast<uint16_t>((a - 1) & 0x1FF), static_cast<uint8_t>(value));
