@@ -57,6 +57,7 @@ void checkSameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
     CHECK(a.modelExplicit() == b.modelExplicit());
     if (a.modelExplicit()) CHECK(a.model == b.model);
     CHECK(a.cspType == b.cspType);
+    CHECK(a.cspAttachments == b.cspAttachments);
     CHECK(a.mainStorageKb == b.mainStorageKb);
     CHECK(a.taskWorkAreaSectors == b.taskWorkAreaSectors);
     CHECK(a.hostModel == b.hostModel);
@@ -151,6 +152,7 @@ TEST_CASE("save config: a fresh session is all defaults")
     // Setting a value to its default is no difference.
     fresh.execute("set machine ipl-type unattend");
     fresh.execute("set machine csp-type advanced36");
+    fresh.execute("set machine csp-attachments default");
     fresh.execute("set terminal multiplex listen 127.0.0.1:2300");
     fresh.execute("set disk0 writable");
     fresh.execute("set diskette0 rw");
@@ -158,6 +160,17 @@ TEST_CASE("save config: a fresh session is all defaults")
     fresh.execute("set line1 sdlc");
     fresh.execute("set station 0.3 listen 127.0.0.1:2303");
     CHECK(replayOf(fresh) == std::string(ConfigurationRenderer::kAllDefaultsComment) + "\n");
+}
+
+TEST_CASE("save config: csp-attachments none is written and read back")
+{
+    SimulatorSession s;
+    s.execute("set machine csp-attachments NONE");
+    CHECK(replayOf(s) == "set machine csp-attachments none\n");
+    SimulatorSession back;
+    for (const char* line : {"set machine csp-attachments none"}) back.execute(line);
+    CHECK(back.definition().cspAttachments == "none");
+    CHECK_THROWS(s.execute("set machine csp-attachments c0"));
 }
 
 TEST_CASE("save config: machine settings are written only when changed")
@@ -418,6 +431,7 @@ TEST_CASE("save config: random definitions replay to the same definition")
         "set machine model advanced36", "set machine model auto", "set machine model 5363",
         "set machine storage 256K", "set machine storage 1024K", "set machine storage default",
         "set machine csp-type ADVANCED36", "set machine csp-type advanced36",
+        "set machine csp-attachments none", "set machine csp-attachments default",
         "set machine task-work-area-sectors 61", "set machine task-work-area-sectors 60",
         "set machine host-model 150", "set machine host-model 23X", "set machine host-processor-feature 2100",
         "set machine host-processor-model 441", "set machine ipl-type attended", "set machine ipl-type unattend",

@@ -1268,6 +1268,9 @@ refusals, and checks completion.
 | `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
 | `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
 
+Every form takes a processor selector: `cs:c0`, `csp:c0` and `trace
+csp:c0` address the work station controller's processor (section 18.2).
+
 A stop at a breakpoint is one status line, for example
 `CSP: 2 instructions, level 0, SRC 0000, stopped: breakpoint at cs 0002` or
 `... stopped: MSP breakpoint at 0000`. `stop` prints the same status line
@@ -1310,6 +1313,115 @@ Where the build differs from 17.1 and 17.2, and why:
   breakpoint stops the run loop (bug 1).
 
 ## 18. Milestone 3: the attachments
+
+`set machine csp-attachments default|none` (config key `csp_attachments`)
+says which cards are on the microcode CSP's channel. There is one rule for
+every card:
+
+- `default` is the model's standard set. On the 5362 it is the data storage
+  attachment at B0, with whatever drives the machine has, and the work
+  station controller at C0. A real 5362 always has both.
+- `none` leaves the channel empty. The `csp_ros_5362` gate uses it, so its
+  ROS run touches no card.
+
+`save config` writes the setting when it is not `default`, and completion
+offers both values. The cards are built again at each power-on, in their
+power-on state.
+
+The channel's card interface (`CspAttachment` in `Channel.h`):
+
+- `advance(clockTime, cspInstructions)` gives a card the guest time and the
+  number of CSP instructions run since the last call. The data storage
+  attachment works by the clock; the controller processor runs by the
+  count.
+- A card's lines are sampled after each advance. A line that is up sets its
+  level's request latch.
+- A card whose line falls resets the latch itself, through
+  `CspChannelHost::resetInterruptRequest`. That is the device resetting its
+  request.
+- `describe()` gives the card's lines for `show csp`.
+
+### 18.2 Work station controller
+
+The work station controller is the card at C0. It has three parts:
+
+- the **bus coupler** (`BusCoupler`), the system CSP's (CSP/S) side of the
+  card;
+- the **controller processor** (`ControllerProcessor`, the CSP/I), a second
+  `CspCore` with its own 64K-word `ControlStore`, `CspState`, channel and
+  processor control;
+- the **twinax adapter** (`TwinaxAdapter`), the CSP/I's device C0, which
+  reaches the stations through `TwinaxStation.h` and
+  `MicrocodeControlProcessor::twinaxCabling()`.
+
+The CSP/I's own channel has two cards: the coupler's controller side at F0
+and the adapter at C0. The controller code is not part of SIM/36. The CSP/S
+loads it from the diskette into the CSP/I by cycle steal.
+
+**Interleave (deterministic, no host thread).**
+
+- The CSP/S's IOCL 1 20 (start) runs the CSP/I at once. It stops when the
+  CSP/I waits (processor load F,E), stops, or has run `kStartBudget`
+  (200000) instructions.
+- If the CSP/I has stopped or is waiting, the CSP/S's clock moves on by the
+  instructions it ran: the CSP/S waited for it.
+- If the CSP/I is still running, it is that many instructions ahead. After
+  that it runs one instruction per CSP/S instruction from the channel's
+  advance, once the CSP/S has caught up.
+- A wait ends at the next start.
+
+**Debugging.** The CSP forms of section 17 take a processor selector after a
+colon; there is no new verb:
+
+| Form | For the CSP/I at C0 |
+|---|---|
+| `dis`, `dump`, `poke`, `findmem`, `watch`, `break`, `break clear`, `savemain`, `loadfile` with `cs:c0` | its control storage; messages say `cs:c0 aaaa` |
+| `show csp:c0` | its status line, the coupler's line, then the same register view as `show csp`, and its channel's cards |
+| `set csp:c0 lsr<nn>\|mar\|bar <hex>` | its registers |
+| `trace csp:c0` | its instructions, in the `csp` trace format, tagged `csp:c0` |
+| `show csp` | adds one status line per controller processor and a line per card |
+| `break list`, `watch list`, `watch off`, `break clear` | cover every processor |
+
+- A CSP/I breakpoint stops the run as a CSP breakpoint does. The status
+  line reads `stopped: CSP/I C0 breakpoint at cs aaaa`. `step` or `start`
+  resumes both processors.
+- Breakpoints and watchpoints on `cs:c0` carry over a power-on.
+- A selector with no controller processor behind it is refused, and so is
+  `cs:c0` with `csp-attachments none`.
+
+**The rules, graded.** These are written from the research's specs
+(bus-coupler BC, controller-processor CP, workstation WS) and our own
+tests. The bus coupler's self-test behaviours (the buffers and counter,
+the request latch, the cycle-steal pointer rules, the program load and
+start, Equal after reset) and the adapter's reset, latch and poll tests are
+re-expressed in `tests/BusCouplerTests.cpp`.
+
+| Rule | Grade |
+|---|---|
+| The coupler answers C0 and the F0 initialisation broadcast. The broadcast is ignored and senses 00 | INFERRED |
+| IOS 3 (the selected controller register) reads 00 | ASSUMED |
+| Processor control: IOCL 1 80 resets and holds the CSP/I (PCR Equal on, LSR 14 = 0); 20 without 40 starts it; two or more of 80/40/20 together select a register and do nothing else | INFERRED |
+| Cycle steal: the CSP/S's address register is interrupt level 4 (tag 40: level 3) WR 4 + tag bits 30. Tag 08 means control storage, moved by words (+ceil(n/2)); otherwise main storage, moved by bytes. Count high 08 moves nothing. Nothing moves on the machine-check level | INFERRED |
+| A block the CSP/I starts: the direction is count-high bit 40, the target is tag bit 08, and its address register is LSR 14 + count-high bits 30 | ASSUMED (generalised from the research's cases) |
+| A block the CSP/S starts moves LSR 14 when it goes to the CSP/I or to main storage | INFERRED |
+| The op end of a CSP/S-started block follows the pacer (IOL 4). A CSP/I-started block's op end is at once | INFERRED |
+| Transparent mode (IOCL 5 10) sends every command to the card DB1 named. For C8 that is the adapter. For any other value every command but IOCL F gives CEB 40 and a machine check; IOCS gives CEB 20. IOL E leaves the mode | INFERRED |
+| SILSB answers 80 >> (IOCL 3 bits 07) while the line is up; in transparent mode the line is the adapter's requests | ASSUMED (transparent part) |
+| Unloaded CSP/I storage holds processor-check halts (BEA3), as the CSP/S's does | ASSUMED (the research used zeros) |
+| The CSP/I has no main storage processor. Its main storage is a 64K scratch, and the MSP registers read 0 | ASSUMED |
+| The 5362's adapter is the direct-SERDES variant (IOL 2/F/7), on both sides | INFERRED |
+| An answer frame is stored as two bytes, its data and then its address field | ASSUMED |
+| Frame time 12 µs, time-out 60 µs, adapter timer 1 ms | ASSUMED (the research's values) |
+| The coupler's 4-second and 3-second time-outs and condition T are not modelled | ASSUMED |
+| RDCS/WTCS bit 08 to and from the data buffers is handled by the core's byte addressing | INFERRED |
+| A CSP/I breakpoint stops the run after the CSP/S instruction of that step | own design |
+| The start budget of 200000 instructions | own design |
+
+**The ROS with C0 present.** With no diskette and no disk, the 5362 ROS
+never addresses C0 before it stops at its processor-check halt 0424 (SRC
+2100). The trace is the same instruction for instruction with and without
+the card. DSKT01 stops at 02AB (SRC DC10) in its MSP tests, with or
+without the card, and before it touches C0.
 
 ### 18.3 Twinax display station
 
