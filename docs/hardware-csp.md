@@ -1244,3 +1244,64 @@ Each row above has a unit test on a microcode machine with a tiny CSP
 program in control storage, and a test that the native CSP refuses `cs`.
 The `csp_ros_5362` gate still agrees with the reference. The no-volume
 suite gives the same results as main.
+
+Met: `tests/MicrocodeDebugTests.cpp` (`csp debug:` cases) runs each form on
+a 5362 whose ROS file is a few words of the test's own, checks the native
+refusals, and checks completion.
+
+### 17.4 As built
+
+| Form | Prints, or does |
+|---|---|
+| `dis cs [a] [n]` | `aaaa  wwww [wwww]  <instruction>`; default the running level's MAR, 16 instructions; the word after a prefix is shown as the prefix modifies it |
+| `dump cs <a> [len]` | `aaaa  wwww ...`, eight words a line; `len` hex words, default 40 |
+| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n word(s) at cs aaaa` |
+| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n match(es) for m word(s)` |
+| `watch cs <a> [len]` | `len` hex words, default 1 |
+| `watch list` | both kinds: MSP ranges, then `cs` ranges |
+| `watch off` | clears both kinds |
+| `break cs <a> [name]` | `breakpoint set at cs aaaa (name)` |
+| `break list` | MSP breakpoints, then `cs aaaa  name` lines, one count for both |
+| `break clear` | clears both kinds |
+| `break clear cs [a]` | one control storage breakpoint, or all of them without `a` |
+| `savemain cs <file>` | every installed word, big-endian |
+| `loadfile cs <path> <a>` | big-endian words; the path is resolved like `loadfile`'s |
+| `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
+| `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
+
+A stop at a breakpoint or a watchpoint is one status line, for example
+`CSP: 2 instructions, level 0, SRC 0000, stopped: breakpoint at cs 0002`,
+`... stopped: watch cs 0010 <- 1234 (was BEA3) at 0002` or
+`... stopped: MSP breakpoint at 0000`. `step` and `start` go on past it.
+
+Where the build differs from 17.1 and 17.2, and why:
+
+- **`watch cs` stops; the MSP's `watch` does not.** The MSP's watch reports
+  every write and runs on. 17.1 asks for a stop on a CSP store, and a stop
+  lets the operator look at the CSP right after the store. The two verbs
+  keep one syntax and differ in this.
+- **The operator's own writes are not CSP stores.** `poke cs` and
+  `loadfile cs` do not trigger `watch cs`; the MSP's `poke` does report to
+  the MSP's watch.
+- **`watch list` is new for both kinds.** `help` listed it, but the MSP
+  handler took `list` for an address.
+- **`break clear cs` with no address** clears the control storage
+  breakpoints only, as `break clear` clears all.
+- **`loadfile cs` refuses** a file of an odd size or one that does not fit
+  in installed control storage. `loadfile` truncates silently at the end of
+  main storage; a CSP program cut short is worse than none.
+- **`cs` is a keyword in the first position.** A file literally named `cs`
+  for `savemain` or `loadfile` is written `./cs`.
+- **`set csp` on the native CSP** refuses with "the CSP registers belong to
+  the microcode CSP; this machine's CSP is <type>", the same pattern as the
+  `cs` forms' message.
+- **Resuming.** From a control storage breakpoint the instruction there
+  runs without a second clock tick or interrupt sampling. From an MSP
+  breakpoint the MSP's instruction runs first, where the breakpoint held
+  it. The run loop's CSP/MSP quantum restarts at a resume, so while the MSP
+  runs, its next instruction can come up to three CSP instructions later
+  than in an uninterrupted run. With the MSP stopped, a run with
+  breakpoints traces the same as one without.
+- **`start` on the microcode CSP** no longer calls the MSP's start; like
+  `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
+  breakpoint stops the run loop (bug 1).

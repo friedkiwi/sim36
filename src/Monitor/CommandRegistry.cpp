@@ -43,7 +43,7 @@ const std::vector<Command>& table()
         {"show", L::Any, "session", "show config|devices|machine|status|terminal|...", "show configuration or machine state", {}},
         {"save", L::Any, "session", "save config stdout|<file> [--force]", "save a replayable configuration", {}},
         {"get", L::Any, "session", "get terminal", "show terminal listener settings", {}},
-        {"set", L::Any, "session", "set machine|station|terminal|line<n>|...", "change configuration or machine state", {}},
+        {"set", L::Any, "session", "set machine|station|terminal|line<n>|csp|...", "change configuration or machine state", {}},
         {"attach", L::Any, "session", "attach <device> <path> [mode]", "attach media", {}},
         {"detach", L::Any, "session", "detach <device>", "detach media", {}},
         {"create", L::Any, "session", "create disk0|diskette0 <path> <size|type>",
@@ -67,19 +67,19 @@ const std::vector<Command>& table()
         {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents", {}},
         {"lib", L::Machine, "inspection", "lib <name> [count]", "list library members", {}},
         {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors", {}},
-        {"dump", L::Machine, "inspection", "dump <address> [length]", "dump guest storage", {}},
+        {"dump", L::Machine, "inspection", "dump [cs] <address> [length]", "dump guest storage", {}},
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
-        {"findmem", L::Machine, "inspection", "findmem <hexbytes>", "search guest storage", {}},
-        {"watch", L::Machine, "debug", "watch <address> [length]|off|list", "watch guest writes", {}},
-        {"break", L::Machine, "debug", "break <address>|list|clear", "manage MSP breakpoints", {"b"}},
+        {"findmem", L::Machine, "inspection", "findmem [cs] <hex>", "search guest storage", {}},
+        {"watch", L::Machine, "debug", "watch [cs] <address> [length]|off|list", "watch guest writes", {}},
+        {"break", L::Machine, "debug", "break [cs] <address>|list|clear", "manage MSP and CSP breakpoints", {"b"}},
         {"breakm", L::Machine, "debug", "breakm <member> <offset>|list|clear", "manage member-relative breakpoints", {}},
-        {"poke", L::Machine, "debug", "poke <address> <bytes>", "write guest storage", {}},
+        {"poke", L::Machine, "debug", "poke [cs] <address> <bytes|words>", "write guest storage", {}},
         {"patch", L::Machine, "debug", "patch ...", "manage research patches", {}},
         {"boot", L::Machine, "debug", "boot", "run control-storage IPL and read boot record", {}},
         {"load", L::Machine, "debug", "load <library> <member>", "load an SSP member", {}},
-        {"dis", L::Machine, "inspection", "dis [address] [count]", "disassemble guest storage", {}},
-        {"loadfile", L::Machine, "debug", "loadfile <path> <address>", "load raw bytes into guest storage", {}},
-        {"savemain", L::Machine, "inspection", "savemain <file>", "export current guest main storage", {}},
+        {"dis", L::Machine, "inspection", "dis [cs] [address] [count]", "disassemble guest storage", {}},
+        {"loadfile", L::Machine, "debug", "loadfile [cs] <path> <address>", "load raw bytes into guest storage", {}},
+        {"savemain", L::Machine, "inspection", "savemain [cs] <file>", "export guest main or control storage", {}},
         {"ace", L::Machine, "inspection", "ace <address>|queue <n>", "decode action control elements", {}},
         {"iob", L::Machine, "inspection", "iob <address>", "decode an I/O block", {}},
         {"tu", L::Machine, "inspection", "tu <address>", "decode a terminal unit block", {"tub"}},
@@ -213,7 +213,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"machine", "station", "terminal", "autoinstall", "firmware", "disk0", "diskette0", "tape0",
                    "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8",
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
-                   "wr4", "wr5", "wr6", "wr7"});
+                   "wr4", "wr5", "wr6", "wr7", "csp"});
+        } else if (at(1, "csp") && pos == 2) {
+            words({"mar", "bar"});
+            for (int lsr = 0; lsr < 0x40; ++lsr) out.words.push_back(fmt::format("lsr{:02X}", lsr));
         } else if (at(1, "machine") && pos == 2) {
             words({"model", "storage", "csp-type", "task-work-area", "host-model", "host-processor-model",
                    "host-processor-feature", "ipl-type", "ipl-source",
@@ -282,8 +285,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "snapshot") {
         if (pos == 1) words({"save", "load"});
         else if (pos == 2) out.paths = true;
-    } else if (verb == "do" || verb == "loadfile" || verb == "savemain" ||
-               verb == "tapetest" || verb == "tapesvc") {
+    } else if (verb == "loadfile" || verb == "savemain") {
+        // An optional `cs` names control storage; the path follows it.
+        if (pos == 1) { words({"cs"}); out.paths = true; }
+        else if (pos == 2 && at(1, "cs")) out.paths = true;
+    } else if (verb == "do" || verb == "tapetest" || verb == "tapesvc") {
         if (pos == 1) out.paths = true;
     } else if (verb == "attach") {
         if (pos == 1) words({"disk0", "diskette0", "tape0"});
@@ -333,9 +339,15 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "trace" && pos == 1) {
         words({"off", "workstation"});
     } else if (verb == "watch" && pos == 1) {
-        words({"off", "list"});
-    } else if ((verb == "break" || verb == "breakm") && pos == 1) {
+        words({"off", "list", "cs"});
+    } else if (verb == "break" && pos == 1) {
+        words({"list", "clear", "cs"});
+    } else if (verb == "break" && pos == 2 && at(1, "clear")) {
+        words({"cs"});
+    } else if (verb == "breakm" && pos == 1) {
         words({"list", "clear"});
+    } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {
+        words({"cs"});
     } else if (verb == "diskette") {
         if (pos == 1) words({"insert", "eject"});
         else if (pos == 2 && at(1, "insert")) out.paths = true;

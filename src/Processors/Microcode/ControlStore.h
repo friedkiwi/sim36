@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace sim36::processors::microcode {
@@ -31,13 +33,29 @@ public:
 
     // Fill everything with BEA3 and clear the parity marks.
     void clear();
-    // Copy a block of words in (the IPL ROS at power-on).
+    // Copy a block of words in, with good parity (the IPL ROS at power-on,
+    // the monitor's poke and loadfile).  Not a store: no watch sees it.
     void load(uint16_t at, const std::vector<uint16_t>& words);
 
+    // ---- the monitor's watchpoints (`watch cs`) ---------------------------
+    // A store into a watched word (setWord, setByte) is handed to the hook
+    // with the word's address and its value before and after.  With no
+    // watch set a store costs one empty check.
+    using WatchHook = std::function<void(uint16_t address, uint16_t before, uint16_t after)>;
+    void setWatchHook(WatchHook hook) { watchHook_ = std::move(hook); }
+    // Watch words first..last, both inclusive.
+    void addWatch(uint16_t first, uint16_t last) { watches_.emplace_back(first, last); }
+    void clearWatches() { watches_.clear(); }
+    const std::vector<std::pair<uint16_t, uint16_t>>& watches() const { return watches_; }
+
 private:
+    void noteStore(uint32_t address, uint16_t after);
+
     uint32_t installed_;
     std::vector<uint16_t> words_;
     std::vector<uint8_t> badParity_;
+    std::vector<std::pair<uint16_t, uint16_t>> watches_;
+    WatchHook watchHook_;
 };
 
 }  // namespace sim36::processors::microcode

@@ -41,9 +41,10 @@ enum class CspStop : uint8_t {
     NestedMachineCheck,    // a machine check on the machine-check level
     Wait,                  // processor load F,E, until the service processor restarts it
     PowerOff,              // processor load F,F
-    Breakpoint,            // an operator's control storage breakpoint
+    Breakpoint,            // an operator's breakpoint: control storage (before the instruction) or the MSP's
     ProgramCheckLight,     // processor load E,0: the service processor leaves the CSP stopped
     ServiceRequest,        // processor load F,C, a hardware IPL command the service processor does not perform
+    Watchpoint,            // an operator's control storage watchpoint, after the storing instruction
 };
 
 struct CspState {

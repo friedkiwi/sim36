@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 
 #include "Processors/Microcode/ControlStore.h"
@@ -37,12 +38,40 @@ public:
     void reset();
 
     // Take a pending interrupt if one is due, then run one instruction.
-    // False when the CSP is stopped (CspState::stop says why) and nothing ran.
+    // False when the CSP is stopped (CspState::stop says why) and nothing ran,
+    // or when the instruction it ran stored into a watched word: then
+    // stepRanBeforeStop() is true and the CSP is stopped after it.
     // An op-3 prefix and the instruction it modifies run as one step (no
     // interrupt, one clock tick between them) but count and trace as two.
     bool step();
+    // Whether the last step() that returned false ran its instruction first
+    // (a watchpoint stop).
+    bool stepRanBeforeStop() const { return ranBeforeStop_; }
     // Run up to `limit` instructions; returns how many ran.
     uint64_t run(uint64_t limit);
+
+    // ---- the monitor's breakpoints and watchpoints (`break cs`, `watch cs`)
+    // A breakpoint stops the CSP before the instruction at its control
+    // storage address runs, at any level: after the clock tick and the
+    // interrupt sampling that lead to it, before anything of the instruction.
+    // A store into a watched word (ControlStore::addWatch) stops it after the
+    // storing instruction.  resume() lets the next step() go on from either
+    // stop: from a breakpoint it runs that instruction without stopping at it
+    // again and without a second tick or sampling.  With none set, the cost
+    // per instruction is one empty check.
+    void setBreakpoint(uint16_t address, const std::string& name) { breakpoints_[address] = name; }
+    bool clearBreakpoint(uint16_t address) { return breakpoints_.erase(address) != 0; }
+    void clearBreakpoints() { breakpoints_.clear(); }
+    const std::map<uint16_t, std::string>& breakpoints() const { return breakpoints_; }
+    // Stop as at a breakpoint for a cause outside the CSP (the MSP reached
+    // one of its own): the CSP's next instruction has not begun.
+    void stopForBreakpoint(const std::string& detail);
+    // Whether the CSP is stopped at a breakpoint or a watchpoint, the stops
+    // resume() passes.
+    bool atDebugStop() const;
+    // Let the next step() pass a breakpoint or watchpoint stop.  Nothing for
+    // any other stop.
+    void resume();
 
     // Raise a machine check from outside an instruction (a device, the
     // bridge).  Taken after the current instruction, as the hardware does.
@@ -67,6 +96,11 @@ private:
     void endLevels();
     void afterInstruction(CspLevel levelBefore, uint16_t address);
     void stopAt(CspStop why, uint16_t address, const std::string& detail);
+    // The fetch, decode and execute of step(), once the clock has ticked and
+    // interrupts are sampled.  `passBreakpoint`: resuming at the address of
+    // the breakpoint that stopped the CSP.
+    bool executeNext(bool passBreakpoint);
+    bool resumeStep();
 
     // ---- execution ---------------------------------------------------------
     // False: the instruction (or the one a prefix modifies) is undefined;
@@ -121,6 +155,20 @@ private:
     CspRegisterFile regs_;
     CspTraceSink* trace_ = nullptr;
     PrefixState prefix_;
+
+    // ---- the monitor's debug state ---------------------------------------
+    std::map<uint16_t, std::string> breakpoints_;
+    // A watched store the running instruction made: the first one is reported.
+    struct WatchHit {
+        bool pending = false;
+        uint16_t address = 0, before = 0, after = 0;
+    };
+    WatchHit watchHit_;
+    bool resumeRequested_ = false;
+    // The stop is at a control storage breakpoint: the instruction at
+    // stopAddress has had its tick and sampling and not yet run.
+    bool stoppedBeforeInstruction_ = false;
+    bool ranBeforeStop_ = false;
 };
 
 }  // namespace sim36::processors::microcode

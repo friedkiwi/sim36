@@ -113,11 +113,14 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
         fmt::print("execution: system is powered off; use 'ipl' to power it on again\n");
         return;
     }
+    // On the microcode CSP only the microcode starts the MSP, as for
+    // `step`; a breakpoint or watchpoint stop is passed.
+    if (auto* microcode = microcodeCsp()) microcode->resume();
     // Stopped at the dispatcher's no-task exit (a `stop` while parked, or a
     // checkpoint taken there) the MSP holds no runnable registers: the
     // driver re-enters the idle park and resumes only when host work
     // dispatches a task, exactly as if it had never been stopped.
-    if (!(m_.msp().stopped() && csp.parkedIdle())) m_.msp().start();
+    else if (!(m_.msp().stopped() && csp.parkedIdle())) m_.msp().start();
     startExecution(&csp, "started");
 }
 
@@ -365,8 +368,9 @@ long long MonitorCli::driveMachine(long long cap, int pollSeconds)
 // MicrocodeControlProcessor::run, a slice at a time.  Between slices the loop
 // does what the native loop does at its preemption points: pump queued live
 // work and honour a stop request.  `cap` counts CSP instructions.  A stopped
-// CSP ends the loop with its stop report; there is no idle park yet (the
-// CSP's own idle loop runs as instructions).
+// CSP ends the loop with its stop report, a breakpoint (the CSP's or the
+// MSP's) and a watchpoint included; there is no idle park yet (the CSP's
+// own idle loop runs as instructions).
 long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
 {
     using clock = std::chrono::steady_clock;
@@ -390,7 +394,7 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
         total += ran;
         if (cp->powerOffRequested()) break;
-        if (ran < slice) {
+        if (ran < slice || cp->state().stop != processors::microcode::CspStop::None) {
             fmt::print("{}\n", cp->statusText());
             break;
         }

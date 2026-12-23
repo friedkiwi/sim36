@@ -79,6 +79,11 @@ public:
     // guest clock, for up to `cspInstructions` CSP instructions.  Returns
     // how many ran; fewer when the CSP stopped.
     uint64_t run(uint64_t cspInstructions);
+    // Go on from a breakpoint or a watchpoint stop at the next run(): the
+    // CSP passes its own (CspCore::resume), and an MSP stopped at one of its
+    // breakpoints is let go again, the instruction there next, as the CSP
+    // had it running.  Nothing for any other stop.
+    void resume();
 
 private:
     std::array<bool, 6> pendingRequests() const;
@@ -102,6 +107,7 @@ public:
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
+    bool stepMsp();
 
     machine::MachineState& m_;
     const configuration::EmulatorConfig& cfg_;
@@ -123,6 +129,9 @@ private:
     };
     TracerSink tracerSink_{trace_};
     uint64_t mspLastRun_ = 0;
+    // Resuming from an MSP breakpoint: the MSP's instruction comes before
+    // the next CSP quantum, where the breakpoint had held it.
+    bool mspStepFirst_ = false;
 };
 
 }  // namespace sim36::processors::microcode

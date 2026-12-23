@@ -82,7 +82,15 @@ public:
     std::function<std::string()> memberNameResolver;
 
     void reset();
-    void start() { stopped_ = false; stopReason_.clear(); }
+    void start()
+    {
+        stopped_ = false;
+        stopReason_.clear();
+        stoppedAtBreakpoint_ = false;
+    }
+    // Stopped by one of the operator's breakpoints (break, breakm), not by
+    // the guest or the CSP.
+    bool stoppedAtBreakpoint() const { return stoppedAtBreakpoint_; }
     void restoreCheckpoint(bool stopped, const std::string& reason, long long instructions, bool atPreemptionPoint);
     void hardstop() { stop("hardstop"); }
     void softstop() { if (atPreemptionPoint_) stop("softstop"); }
@@ -229,6 +237,7 @@ private:
     std::map<uint16_t, std::string> breakpoints_;
     std::map<uint16_t, std::vector<MemberBreakpoint>> memberBreakpoints_;
     bool haveResumePastBreak_ = false;
+    bool stoppedAtBreakpoint_ = false;
     uint16_t resumePastBreak_ = 0;
     std::string lastBreakpointDescription_;
     std::map<uint16_t, std::vector<IarPatch>> patches_;

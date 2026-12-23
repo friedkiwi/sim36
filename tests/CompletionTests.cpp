@@ -68,7 +68,7 @@ TEST_CASE("argument positions complete their keywords")
     CHECK(complete("set station 1.0 paper ") ==
           std::vector<std::string>{"blue", "gray", "green", "orange", "white"});
     CHECK(complete("listener-auto-signon o") == std::vector<std::string>{"on", "off"});
-    CHECK(complete("b ") == std::vector<std::string>{"list", "clear"});  // alias resolves
+    CHECK(complete("b ") == std::vector<std::string>{"list", "clear", "cs"});  // alias resolves
     CHECK(complete("help ").empty());
     CHECK(complete("nosuch ").empty());
 }

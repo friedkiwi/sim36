@@ -152,6 +152,7 @@ void MainStorageProcessor::reset()
     m_.msp.reset();
     stopped_ = false;
     stopReason_.clear();
+    stoppedAtBreakpoint_ = false;
     atPreemptionPoint_ = true;
     instructions_ = 0;
 }
@@ -161,6 +162,7 @@ void MainStorageProcessor::restoreCheckpoint(bool stopped, const std::string& re
 {
     stopped_ = stopped;
     stopReason_ = reason;
+    stoppedAtBreakpoint_ = false;
     instructions_ = instructions;
     atPreemptionPoint_ = atPreemptionPoint;
     iarWritten_ = false;
@@ -172,6 +174,7 @@ void MainStorageProcessor::stop(const std::string& why)
 {
     stopped_ = true;
     stopReason_ = why;
+    stoppedAtBreakpoint_ = false;
     // A deferred trace exists to be read at the stop it was armed for.
     trace_.flushDeferred(why);
 }
@@ -527,6 +530,7 @@ bool MainStorageProcessor::execute()
         resumePastBreak_ = static_cast<uint16_t>(iar);
         lastBreakpointDescription_ = bpDescription;
         stop(fmt::format("breakpoint at {:04X}{}", iar, bpDescription.empty() ? "" : " (" + bpDescription + ")"));
+        stoppedAtBreakpoint_ = true;
         return false;
     }
 

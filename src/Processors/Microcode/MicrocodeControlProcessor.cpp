@@ -85,6 +85,7 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
     const firmware::RosLoad ros = firmware::FirmwareLocator::load(found);
 
     state_ = CspState{};
+    mspStepFirst_ = false;
     Bootstrap::powerOn(cs_, family_, ros);
     bridge_->resetMsp();
     core_->reset();
@@ -152,6 +153,7 @@ const char* stopName(CspStop stop)
     case CspStop::Wait: return "wait";
     case CspStop::PowerOff: return "power off";
     case CspStop::Breakpoint: return "breakpoint";
+    case CspStop::Watchpoint: return "watchpoint";
     case CspStop::ProgramCheckLight: return "program check light";
     case CspStop::ServiceRequest: return "service request not performed";
     }
@@ -193,10 +195,38 @@ uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
 // interrupt request (a device completion).  The MSP instruction that
 // follows then sees what the CSP just did.  An MSP held by a temporary stop
 // request at a preemption point does not run.
+void MicrocodeControlProcessor::resume()
+{
+    if (!core_->atDebugStop()) return;
+    core_->resume();
+    // The MSP stopped itself at its breakpoint; the microcode still has it
+    // started, so letting it go is no run control of the CSP's.
+    if (msp_->stoppedAtBreakpoint()) {
+        msp_->start();
+        mspStepFirst_ = true;
+    }
+}
+
+// The MSP's instruction in the run loop.  False when the MSP stopped at one
+// of its breakpoints: the CSP stops with it, as at one of its own.
+bool MicrocodeControlProcessor::stepMsp()
+{
+    msp_->step();
+    ++mspLastRun_;
+    bridge_->sampleLevelFive();
+    if (!msp_->stoppedAtBreakpoint()) return true;
+    core_->stopForBreakpoint("MSP " + msp_->stopReason());
+    return false;
+}
+
 uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
 {
     uint64_t ran = 0;
     mspLastRun_ = 0;
+    if (mspStepFirst_) {
+        mspStepFirst_ = false;
+        if (bridge_->mspRunning() && !bridge_->mspHeld() && !stepMsp()) return 0;
+    }
     while (ran < limit) {
         if (untilMspStarts && bridge_->mspRunning()) break;
         const bool mspRuns = bridge_->mspRunning() && !bridge_->mspHeld();
@@ -207,6 +237,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
             bridge_->sampleLevelFive();
             const std::array<bool, 6> requests = pendingRequests();
             if (!core_->step()) {
+                if (core_->stepRanBeforeStop()) ++ran;
                 cspStopped = true;
                 break;
             }
@@ -217,11 +248,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
             if (!mspRuns && (bridge_->mspRunning() || ran >= limit)) break;
         }
         if (cspStopped) break;
-        if (mspRuns) {
-            msp_->step();
-            ++mspLastRun_;
-            bridge_->sampleLevelFive();
-        }
+        if (mspRuns && !stepMsp()) break;
     }
     return ran;
 }

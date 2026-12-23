@@ -21,6 +21,7 @@
 #include "Machine/Machine.h"
 
 namespace sim36::storage { class TapeManifest; }
+namespace sim36::processors::microcode { class MicrocodeControlProcessor; }
 
 namespace sim36::monitor {
 
@@ -159,6 +160,26 @@ private:
     void addressMap(const std::vector<std::string>& a);
     void selfTest();
     static bool parseHexBytes(const std::vector<std::string>& a, std::size_t from, std::vector<uint8_t>& out);
+
+    // ---- the microcode CSP's debugging forms (the cs forms, show and set csp)
+    // The microcode CSP, or null on any other.
+    processors::microcode::MicrocodeControlProcessor* microcodeCsp();
+    // The microcode CSP when a[at] is `cs` (the command names control
+    // storage), null when it is not; a `cs` form on any other CSP is refused.
+    processors::microcode::MicrocodeControlProcessor* controlStorageForm(const std::vector<std::string>& a,
+                                                                         std::size_t at = 1);
+    static bool parseHexWords(const std::vector<std::string>& a, std::size_t from, std::vector<uint16_t>& out);
+    void disassembleControlStorage(processors::microcode::MicrocodeControlProcessor& cp,
+                                   const std::vector<std::string>& a);
+    void dumpControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void pokeControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void findControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void watchControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void breakControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void saveControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void loadControlStorage(processors::microcode::MicrocodeControlProcessor& cp, const std::vector<std::string>& a);
+    void showMicrocodeCsp(processors::microcode::MicrocodeControlProcessor& cp);
+    void setCspRegister(const std::vector<std::string>& a);
 
     // ---- diskette and tape (MediaCommands.cpp)
     void diskette(const std::vector<std::string>& a);

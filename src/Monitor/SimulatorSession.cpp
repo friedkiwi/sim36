@@ -411,7 +411,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (verb == "set") {
             std::string target = a.size() > 1 ? toLower(a[1]) : "";
             for (const char* r : {"iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2",
-                                  "pdir", "piar", "wr4", "wr5", "wr6", "wr7"})
+                                  "pdir", "piar", "wr4", "wr5", "wr6", "wr7", "csp"})
                 if (target == r)
                     throw MonitorError("'set " + target + "' requires a constructed machine; use 'ipl pause' first");
             throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal|line<n>")
@@ -429,7 +429,8 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
 {
     std::vector<std::string> b = a;
     const std::string v = toLower(b[0]);
-    if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
+    if (v == "loadfile" && b.size() > 2 && eq(b[1], "cs")) b[2] = resolvePath(b[2]);
+    else if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "snapshot" && b.size() > 2) b[2] = resolvePath(b[2]);
     else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);

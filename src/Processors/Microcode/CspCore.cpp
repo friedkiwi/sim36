@@ -2,6 +2,8 @@
 
 #include <cstdio>
 
+#include <fmt/format.h>
+
 namespace sim36::processors::microcode {
 
 namespace {
@@ -27,6 +29,12 @@ CspCore::CspCore(CspState& state, ControlStore& cs, const CspFamily& family, Csp
                  CspProcessorPort& processor)
     : s_(state), cs_(cs), family_(family), msp_(msp), io_(io), processor_(processor), regs_(state, family)
 {
+    // Only a watched store reaches the hook; the first in an instruction is
+    // the one reported when it completes.
+    cs_.setWatchHook([this](uint16_t address, uint16_t before, uint16_t after) {
+        if (watchHit_.pending) return;
+        watchHit_ = WatchHit{true, address, before, after};
+    });
 }
 
 // ---- reset (02 §11) ----------------------------------------------------------
@@ -66,6 +74,10 @@ void CspCore::reset()
     s_.stopAddress = 0;
     s_.stopDetail.clear();
     prefix_ = PrefixState{};
+    watchHit_ = WatchHit{};
+    resumeRequested_ = false;
+    stoppedBeforeInstruction_ = false;
+    ranBeforeStop_ = false;
     // The only hard-wired address (P-39).
     regs_.setLsr(regs_.mar(CspLevel::Main), 0x0000);
 }
@@ -74,7 +86,7 @@ void CspCore::reset()
 
 bool CspCore::step()
 {
-    if (s_.stop != CspStop::None) return false;
+    if (s_.stop != CspStop::None) return resumeStep();
     // Guest time first, so a timer request it raises is seen at this
     // sample: tick, sample, enter a level, execute.
     processor_.advance(1);
@@ -84,9 +96,56 @@ bool CspCore::step()
         if (s_.stop != CspStop::None) return false;
     }
     sampleInterrupts();
+    return executeNext(false);
+}
 
+// A stopped CSP runs nothing, unless the monitor resumes it from a
+// breakpoint or a watchpoint.
+bool CspCore::resumeStep()
+{
+    ranBeforeStop_ = false;
+    if (!resumeRequested_ || !atDebugStop()) return false;
+    resumeRequested_ = false;
+    const bool beforeInstruction = stoppedBeforeInstruction_;
+    const uint16_t at = s_.stopAddress;
+    stoppedBeforeInstruction_ = false;
+    s_.stop = CspStop::None;
+    s_.stopAddress = 0;
+    s_.stopDetail.clear();
+    // From a control storage breakpoint the tick and the sampling for the
+    // instruction there have been taken: run it now, past the breakpoint.
+    if (beforeInstruction) return executeNext(regs_.marValue() == at);
+    return step();
+}
+
+bool CspCore::atDebugStop() const { return s_.stop == CspStop::Breakpoint || s_.stop == CspStop::Watchpoint; }
+
+void CspCore::resume()
+{
+    if (atDebugStop()) resumeRequested_ = true;
+}
+
+void CspCore::stopForBreakpoint(const std::string& detail)
+{
+    stopAt(CspStop::Breakpoint, regs_.marValue(), detail);
+    stoppedBeforeInstruction_ = false;
+    resumeRequested_ = false;
+}
+
+bool CspCore::executeNext(bool passBreakpoint)
+{
     const CspLevel level = s_.level;
     const uint16_t address = regs_.marValue();
+    if (!breakpoints_.empty() && !passBreakpoint) {
+        const auto bp = breakpoints_.find(address);
+        if (bp != breakpoints_.end()) {
+            stopAt(CspStop::Breakpoint, address,
+                   fmt::format("breakpoint at cs {:04X}{}", address, bp->second.empty() ? "" : " (" + bp->second + ")"));
+            stoppedBeforeInstruction_ = true;
+            ranBeforeStop_ = false;
+            return false;
+        }
+    }
     const uint16_t word = cs_.word(address);
     // An op 3 is a JIO after F,B (I-22): the word before it is BFAB, or
     // processor control has latched F,B; the op 3 consumes the latch.
@@ -135,6 +194,19 @@ bool CspCore::step()
     if (stopBefore == CspStop::None && s_.stop != CspStop::None) s_.stopAddress = record.address;
     afterInstruction(level, record.address);
     emit(record);
+    if (watchHit_.pending) {
+        const WatchHit hit = watchHit_;
+        watchHit_ = WatchHit{};
+        // A stop the instruction made itself (a wait, a power-off) stands.
+        if (s_.stop == CspStop::None) {
+            stopAt(CspStop::Watchpoint, record.address,
+                   fmt::format("watch cs {:04X} <- {:04X} (was {:04X}) at {:04X}", hit.address, hit.after, hit.before,
+                               record.address));
+            stoppedBeforeInstruction_ = false;
+            ranBeforeStop_ = true;
+            return false;
+        }
+    }
     return true;
 }
 
@@ -149,7 +221,13 @@ void CspCore::emit(CspTraceRecord& record)
 uint64_t CspCore::run(uint64_t limit)
 {
     uint64_t ran = 0;
-    while (ran < limit && step()) ++ran;
+    while (ran < limit) {
+        if (!step()) {
+            if (ranBeforeStop_) ++ran;
+            break;
+        }
+        ++ran;
+    }
     return ran;
 }
 

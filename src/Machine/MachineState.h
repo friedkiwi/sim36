@@ -137,6 +137,7 @@ public:
     void addWatch(int lo, int hi) { watches_.emplace_back(lo, hi); }
     void clearWatches() { watches_.clear(); }
     int watchCount() const { return static_cast<int>(watches_.size()); }
+    const std::vector<std::pair<int, int>>& watches() const { return watches_; }
 
     // ---- address translation ---------------------------------------------
     // Resolve a 16-bit logical address for one access path.  Untranslated,
