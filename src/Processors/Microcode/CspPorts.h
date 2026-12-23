@@ -22,6 +22,24 @@
 
 namespace sim36::processors::microcode {
 
+// What a sense delivers when it is more than a byte for the selected half of
+// the register.  The byte forms (ioSense, ioControlSense, processorSense)
+// stay; the core asks through the *Detail forms, whose defaults wrap them.
+struct CspSensed {
+    uint16_t value = 0;
+    // Load the whole work register; the byte select is ignored (processor
+    // sense 6 and channel IOS 3, the 16-bit I/O clocks, P-31; channel IOCS
+    // 4/5, the bus state, 02 section 7).
+    bool word = false;
+    // Nothing is loaded: the register keeps its value (the panel's answer to
+    // processor sense D and F).
+    bool none = false;
+    // The byte arrived with bad parity (sensed from the channel in forced
+    // even parity mode, P-37): a later read of it is a data flow parity
+    // check, PEB 10.  The core marks the register bytes it loaded.
+    bool badParity = false;
+};
+
 class CspMspPort {
 public:
     virtual ~CspMspPort() = default;
@@ -60,6 +78,20 @@ public:
     // Op 4 functions 0-7: one byte between the core and the device.
     // toStorage: the device supplies `value`; else it takes `value`.
     virtual void ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value) = 0;
+
+    // The same senses with the word, no-data and parity answers.
+    virtual CspSensed ioSenseDetail(uint8_t device, uint8_t m)
+    {
+        CspSensed r;
+        r.value = ioSense(device, m);
+        return r;
+    }
+    virtual CspSensed ioControlSenseDetail(uint8_t device, uint8_t m)
+    {
+        CspSensed r;
+        r.value = ioControlSense(device, m);
+        return r;
+    }
 };
 
 class CspProcessorPort {
@@ -72,6 +104,18 @@ public:
     virtual void processorLoad(uint8_t m, uint8_t operand) = 0;
     // Op B function 6.
     virtual uint8_t processorSense(uint8_t m) = 0;
+    // The same with the word and no-data answers (sense 6 is 16 bits).
+    virtual CspSensed processorSenseDetail(uint8_t m)
+    {
+        CspSensed r;
+        r.value = processorSense(m);
+        return r;
+    }
+    // Guest time moved on by `instructions` CSP instructions.  The core calls
+    // it with 1 at the start of every step, before it samples the interrupt
+    // requests, so the 8-ms timer and the I/O clocks advance with the
+    // instruction count and a request they raise is seen at that sample.
+    virtual void advance(uint64_t instructions) { (void)instructions; }
 };
 
 // One executed instruction, as the cross-check compares it.

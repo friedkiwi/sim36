@@ -22,6 +22,11 @@ enum class CspConvention : uint8_t {
     S3,   // 5360 Stage 3
 };
 
+enum class CspServiceKind : uint8_t {
+    Panel,   // 5360, 5362, 5363: the control panel answers directly
+    Pc,      // 5364: the PC stops the CSP and emulates the instruction
+};
+
 struct CspFamily {
     std::string model;                    // the machine model, "5362"
     CspConvention convention = CspConvention::P3;
@@ -36,6 +41,22 @@ struct CspFamily {
     uint8_t absentDevicePeb = 0x00;
     // The MSP card the family carries.
     MspCardGeneration mspGeneration = MspCardGeneration::PreStage3;
+    // What answers the panel functions (06 section 3 "service"): the control
+    // panel, or on the 5364 the PC, where they are stop-and-emulate (P-43).
+    CspServiceKind service = CspServiceKind::Panel;
+    // The channel's bus state as IOCS 4 (data bus out and in) and IOCS 5
+    // (tag bus in and ARS) sense it, 16 bits each (M-09, PARKED: assumed
+    // per family).
+    uint16_t channelBusData = 0x0000;
+    uint16_t channelBusTag = 0x0000;
+    // A byte sensed from the channel in forced even parity mode: the PEB
+    // bits the sense itself raises at once (M-07): none on the 536x, 80 on
+    // the 5360 before Stage 3, 50 on Stage 3.  The byte keeps bad parity
+    // either way.
+    uint8_t evenParitySensePeb = 0x00;
+    // Whether an I/O load or I/O control load sent in forced even parity
+    // mode is a channel check (CEB 04, PEB 02): the 5360 before Stage 3.
+    bool evenParityLoadCheck = false;
 
     // The family of a model the microcode CSP supports; throws
     // std::invalid_argument for any other.
