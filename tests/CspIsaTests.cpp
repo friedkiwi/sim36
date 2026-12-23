@@ -593,3 +593,793 @@ TEST_CASE("csp: Stage 3 register file vectors (MVR-07, S3-01, S3-02)" * doctest:
 // The level 5 vectors' sequences with this file's stand-ins for E,5 and the
 // device 00 level 5 controls: what the core itself must do for them.
 TEST_CASE("csp: level 5 vectors on stand-in processor control (IO-09..IO-11)") { runAll(kIoLevels); }
+
+// ==== the decoder (01 §10.2) =================================================================
+
+namespace {
+
+struct DecodeCase {
+    std::vector<uint16_t> words;   // a sequence as it lies in storage
+    std::vector<int> lengths;      // the instructions it holds, in words
+    std::vector<const char*> mnemonics;
+    std::vector<bool> defined;
+};
+
+// Walk a sequence as the core fetches it: each word's predecessor decides
+// op 3, a prefix makes the next instruction prefixed.
+void checkSequence(const DecodeCase& c)
+{
+    size_t at = 0;
+    size_t n = 0;
+    bool prefixed = false;
+    while (at < c.words.size() && n < c.lengths.size()) {
+        const uint16_t next = at + 1 < c.words.size() ? c.words[at + 1] : 0;
+        const uint16_t previous = at > 0 ? c.words[at - 1] : 0;
+        const CspInstruction in = CspInstructionSet::decode(c.words[at], next, CspConvention::P3, previous, prefixed);
+        INFO("word " << hx(c.words[at]));
+        CHECK(in.length == c.lengths[n]);
+        CHECK(CspInstructionSet::mnemonic(in) == c.mnemonics[n]);
+        CHECK(in.defined == c.defined[n]);
+        if (in.defined) CHECK(CspInstructionSet::lengthOf(c.words[at]) == in.length);
+        prefixed = in.operation == CspOperation::Prefix;
+        at += static_cast<size_t>(in.length);
+        ++n;
+    }
+    CHECK(n == c.lengths.size());
+}
+
+}  // namespace
+
+TEST_CASE("csp: decode vectors (01 §10.2)")
+{
+    const std::vector<DecodeCase> cases = {
+        {{0x2F80, 0x1234}, {2}, {"BX"}, {true}},                          // I-17
+        {{0x2FC0, 0x0000}, {2}, {"BALX"}, {true}},                        // I-17
+        {{0x2F80, 0xB0D0, 0xA101}, {2, 1}, {"BX", "LI"}, {true, true}},   // I-03: no IOBOC inside BX
+        {{0xB0D0, 0x0123}, {2}, {"IOBOC"}, {true}},                       // I-25
+        {{0x3611, 0xE4EB}, {1, 1}, {"PFX", "LH"}, {true, true}},          // I-43, I-48
+        {{0xBFAB, 0x3505}, {1, 1}, {"MPLF", "JIO"}, {true, true}},        // I-22
+        {{0x3505, 0x0000}, {1}, {"DC"}, {false}},                         // I-53
+        {{0xE909}, {1}, {"ST"}, {true}},                                  // I-34
+        {{0xE00B}, {1}, {"L"}, {true}},
+        {{0xE18E}, {1}, {"MVR"}, {true}},                                 // I-37
+        {{0xE6C9}, {1}, {"MVR"}, {true}},
+        {{0x7DA7}, {1}, {"WMPR"}, {true}},                                // I-57
+        {{0x7111}, {1}, {"XR"}, {true}},                                  // I-54
+        {{0x5908}, {1}, {"TM"}, {true}},                                  // I-62
+        {{0xBEA3}, {1}, {"MPLF"}, {true}},                                // I-05
+        {{0xB6A9}, {1}, {"MPLF"}, {true}},                                // 02 §6.1
+        {{0x41EA}, {1}, {"STCS"}, {true}},                                // I-26
+        {{0x49EA}, {1}, {"STCSH"}, {true}},                               // I-28
+        {{0x41A4}, {1}, {"LCS"}, {true}},
+        {{0x49B2}, {1}, {"LMH"}, {true}},
+        {{0xF1A0}, {1}, {"HBN"}, {true}},                                 // I-19
+        {{0xF96A}, {1}, {"MZZ"}, {true}},                                 // I-59
+        {{0x2810}, {1}, {"DC"}, {false}},                                 // I-14
+        {{0x61A2}, {1}, {"DC"}, {false}},                                 // I-54
+    };
+    for (const DecodeCase& c : cases) checkSequence(c);
+}
+
+TEST_CASE("csp: disassembly operands")
+{
+    const auto dis = [](uint16_t w, uint16_t second = 0, uint16_t previous = 0, bool prefixed = false) {
+        return CspInstructionSet::disassemble(
+            CspInstructionSet::decode(w, second, CspConvention::P3, previous, prefixed), CspConvention::P3);
+    };
+    CHECK(dis(0x2F80, 0x1234) == "BX 1234");
+    CHECK(dis(0x2FC0, 0x0000) == "BALX 0000");
+    CHECK(dis(0xB0D0, 0x0123) == "IOBOC 0,123");
+    CHECK(dis(0x3611, 0xE4EB) == "PFX ms[r6+11]");
+    CHECK(dis(0xE4EB, 0, 0x3611, true) == "LH r4");
+    CHECK(dis(0xE6EA, 0, 0x3A05, true) == "LA r6");
+    CHECK(dis(0x3505, 0, 0xBFAB) == "JIO 5,05");
+    CHECK(dis(0xE909) == "ST r1,[09]");
+    CHECK(dis(0xE00B) == "L r0,[0b]");
+    CHECK(dis(0xE18E) == "MVR r1->lsr0e");
+    CHECK(dis(0xE6C9) == "MVR r6<-lsr09");
+    CHECK(dis(0xE8C2) == "MVR MAR<-lsr02");
+    CHECK(dis(0x7DA7) == "WMPR mspa7,r1.low");
+    CHECK(dis(0x7111) == "XR r1,r1");
+    CHECK(dis(0x5908) == "TM r1.high,08");
+    CHECK(dis(0xBEA3) == "MPLF e,3 ; processor check halt");
+    CHECK(dis(0xB6A9) == "MPLF 6,r1.high");
+    CHECK(dis(0xB1AF) == "MPLF 1,f");
+    CHECK(dis(0x41EA) == "STCS r1,(r2)+1");
+    CHECK(dis(0x49EA) == "STCSH r1.high,(r2)+1");
+    CHECK(dis(0x41A4) == "LCS r1,(r4)");
+    CHECK(dis(0x49B2) == "LMH r1,(r2)+2");
+    CHECK(dis(0x41BC) == "LCS r1,(r4)-1");
+    CHECK(dis(0x4192) == "RMPRB r1.low,(r2)-1");
+    CHECK(dis(0x41F2) == "WMPR2 r1,(r2)-1");
+    CHECK(dis(0x4132) == "RDSC r1,(r2)-1");
+    CHECK(dis(0xF1A0) == "HBN r1.low,a");
+    CHECK(dis(0xF96A) == "MZZ r1.high,r2.low");
+    CHECK(dis(0xF108) == "SRL r1.low");
+    CHECK(dis(0xF128) == "SRLD r1");
+    CHECK(dis(0x6103) == "ADDN r1.low,4");
+    CHECK(dis(0x71D2) == "AR.b r1,r2.low");
+    CHECK(dis(0x71F0) == "INC r1");
+    CHECK(dis(0x0234) == "B 234");
+    CHECK(dis(0x2345) == "JE 45");
+    CHECK(dis(0x2F00) == "RETRN");
+    CHECK(dis(0xD3A6, 0, 0x3AC8, true) == "SIS (ea).low,a6");
+    CHECK(dis(0x2810) == "DC 2810 ; undefined");
+    CHECK(dis(0x61A2) == "DC 61a2 ; undefined");
+}
+
+TEST_CASE("csp: the op-4 I/O storage forms decode by their own layout (I-31, I-33)")
+{
+    // 4 M 0 W C D V R2: functions 0-7 are I/O storage, except 3 / 7 with
+    // X = 0 and C = 0, the storage control register.
+    const auto op = [](uint16_t w) { return CspInstructionSet::decode(w, 0, CspConvention::P3).operation; };
+    const auto name = [](uint16_t w) { return CspInstructionSet::mnemonic(CspInstructionSet::decode(w, 0, CspConvention::P3)); };
+    CHECK(op(0x4342) == CspOperation::IoStorage);
+    CHECK(name(0x4342) == "RDM");
+    CHECK(name(0x4362) == "RDCS");
+    CHECK(name(0x4302) == "WTM");
+    CHECK(op(0x4132) == CspOperation::ReadStorageControl);
+    CHECK(op(0x4172) == CspOperation::WriteStorageControl);
+    CHECK(op(0x413A) == CspOperation::IoStorage);   // C = 1
+    CHECK(op(0x4932) == CspOperation::IoStorage);   // X = 1
+}
+
+TEST_CASE("csp: undefined encodings (I-14, I-18, I-43, I-54, I-61, I-69)")
+{
+    const auto undefined = [](uint16_t w, uint16_t next = 0xA000, bool prefixed = false) {
+        return !CspInstructionSet::decode(w, next, CspConvention::P3, 0, prefixed).defined;
+    };
+    CHECK(undefined(0x2800));          // condition 8
+    CHECK(undefined(0x2F01));          // condition F, other low bytes
+    CHECK(undefined(0x2F81));
+    CHECK(undefined(0x66A0));          // op 6 fn A
+    CHECK(undefined(0x60D0));          // op 6 fn D
+    CHECK(undefined(0xF102));          // op F, other forms
+    for (uint16_t f : {0x1, 0x2, 0x3, 0x7, 0x9, 0xB, 0xE, 0xF})   // op B functions not defined
+        CHECK(undefined(static_cast<uint16_t>(0xB000 | (f << 4))));
+    CHECK(undefined(0xB0D1));          // IOBOC carries 0 in bits 12-15
+    CHECK(undefined(0x3A00, 0x0123));  // a prefix before op 0
+    CHECK(undefined(0x3A00, 0xB0A1));  // ... op B
+    CHECK(undefined(0x3A00, 0xF108));  // ... op F
+    CHECK(undefined(0x3A00, 0x3A00));  // ... another op 3
+    CHECK(undefined(0x0123, 0, true)); // the word after a prefix must be prefixable
+    CHECK_FALSE(undefined(0x3A00, 0xE4EB));
+    CHECK_FALSE(undefined(0x71A2));    // op 7 fn A is defined
+}
+
+// ==== the core: fetch, stops, counting, trace =================================================
+
+TEST_CASE("csp: the MAR moves past the instruction before it executes (I-01)")
+{
+    Rig rig;
+    rig.load(0x0200, {0xE6C8});   // MVR r6 <- LSR 08, the running MAR
+    rig.regs().setMarValue(0x0200);
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(6) == 0x0201);
+}
+
+TEST_CASE("csp: reset puts the main level at 0000 with only Equal on (P-39, I-76, 02 §11)")
+{
+    Rig rig;
+    rig.state.level = CspLevel::L3;
+    rig.state.interruptsEnabled = true;
+    rig.state.request[2] = true;
+    rig.state.stop = CspStop::Wait;
+    rig.state.bankAddress = true;
+    rig.state.timerEnabled = true;
+    rig.state.timerLevelCode = 3;
+    rig.regs().setLsr(0x08, 0x1234);
+    rig.regs().setLsr(0x20, 0x5555);
+    rig.core.reset();
+    CHECK(rig.state.level == CspLevel::Main);
+    CHECK(rig.regs().marValue() == 0x0000);
+    CHECK(rig.sensedPcr() == 0x01);
+    CHECK_FALSE(rig.state.interruptsEnabled);
+    CHECK_FALSE(rig.state.request[2]);
+    CHECK(rig.state.checksEnabled);
+    CHECK_FALSE(rig.state.bankAddress);
+    CHECK_FALSE(rig.state.timerEnabled);
+    CHECK(rig.state.timerLevelCode == 0);
+    CHECK(rig.state.externalIl5Enabled);          // ASSUMED, as the research model
+    CHECK_FALSE(rig.state.il5InterruptEnabled);
+    CHECK(rig.state.stop == CspStop::None);
+    CHECK(rig.regs().lsr(0x20) == 0x5555);        // the LSRs are left alone
+}
+
+TEST_CASE("csp: BEA3 and undefined encodings stop with the address (I-05, 01 §9)")
+{
+    SUBCASE("the BEA3 fill of unused control storage")
+    {
+        Rig rig(0x10000, false);
+        Recorder rec;
+        rig.core.setTraceSink(&rec);
+        rig.regs().setMarValue(0x0400);
+        CHECK_FALSE(rig.core.step());
+        CHECK(rig.state.stop == CspStop::ProcessorCheckHalt);
+        CHECK(rig.state.stopAddress == 0x0400);
+        CHECK(rig.state.instructions == 0);
+        REQUIRE(rec.records.size() == 1);   // the stopping instruction has its record
+        CHECK(rec.records[0].word == 0xBEA3);
+        CHECK_FALSE(rig.core.step());       // stays stopped
+        CHECK(rec.records.size() == 1);
+    }
+    SUBCASE("an undefined op")
+    {
+        Rig rig;
+        rig.load(0x0300, {0xA155, 0x61A2});
+        rig.regs().setMarValue(0x0300);
+        CHECK(rig.core.run(10) == 1);
+        CHECK(rig.state.stop == CspStop::UndefinedOperation);
+        CHECK(rig.state.stopAddress == 0x0301);
+        CHECK(rig.regs().marValue() == 0x0301);
+    }
+    SUBCASE("an instruction undefined under a prefix")
+    {
+        Rig rig;
+        rig.load(0x0300, {0x3A00, 0x66A0});   // op 6 fn A after a prefix
+        rig.regs().setMarValue(0x0300);
+        CHECK_FALSE(rig.core.step());
+        CHECK(rig.state.stop == CspStop::UndefinedOperation);
+        CHECK(rig.state.stopAddress == 0x0301);
+    }
+}
+
+TEST_CASE("csp: instructions are counted and traced, a prefix pair as two records")
+{
+    Rig rig;
+    Recorder rec;
+    rig.core.setTraceSink(&rec);
+    rig.load(0x0100, {0xA155, 0x3A05, 0xE6EA, 0x2F80, 0x0200});
+    rig.load(0x0200, {0xA70B, 0xE78B});   // LI r7.low,0b; MVR r7 -> LSR 0B
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(5) == 5);
+    CHECK(rig.state.instructions == 6);
+    CHECK(rig.processor.advanced == 5);   // one clock tick per step: the pair is one
+    REQUIRE(rec.records.size() == 6);
+    for (size_t i = 0; i < rec.records.size(); ++i) CHECK(rec.records[i].instruction == i);
+    CHECK(rec.records[1].address == 0x0101);
+    CHECK(rec.records[1].word == 0x3A05);
+    CHECK(rec.records[1].secondWord == 0x0000);
+    CHECK(rec.records[2].address == 0x0102);
+    CHECK(rec.records[2].word == 0xE6EA);
+    CHECK(rec.records[3].address == 0x0103);
+    CHECK(rec.records[3].secondWord == 0x0200);
+    CHECK(rec.records[5].src == 0x000B);
+}
+
+TEST_CASE("csp: the trace record's reference code follows a level entry it caused")
+{
+    Rig rig;
+    Recorder rec;
+    rig.core.setTraceSink(&rec);
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.regs().setLsr(0x0B, 0x1111);   // the machine-check MAB is the SRC
+    rig.load(0x0100, {0xBFA9});
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    REQUIRE(rec.records.size() == 1);
+    CHECK(rec.records[0].level == CspLevel::Main);
+    CHECK(rec.records[0].src == 0x1111);
+}
+
+// ==== op 4 and op 7 against the stand-in ports ======================================================
+
+TEST_CASE("csp: op-4 MSP register forms reach the MSP port, R2 - 1 (I-32)")
+{
+    Rig rig;
+    rig.msp.registers[0x65] = 0x12;
+    rig.msp.registers[0x64] = 0x34;
+    rig.load(0x0100, {0x41B2, 0x4992, 0x43D2, 0x46F5});
+    rig.regs().setWr(2, 0x0065);
+    rig.regs().setWr(3, 0xABCD);
+    rig.regs().setWr(5, 0x00A7);
+    rig.regs().setWr(6, 0x8001);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());   // RMPR2 r1,(r2)-1
+    CHECK(rig.regs().wr(1) == 0x1234);
+    CHECK(rig.regs().wr(2) == 0x0064);
+    REQUIRE(rig.core.step());   // RMPRB r1.high,(r2)-1
+    CHECK(rig.regs().wr(1) == 0x3434);
+    CHECK(rig.regs().wr(2) == 0x0063);
+    REQUIRE(rig.core.step());   // WMPRB r3.low,(r2)-1
+    CHECK(rig.msp.registers[0x63] == 0xCD);
+    CHECK(rig.regs().wr(2) == 0x0062);
+    REQUIRE(rig.core.step());   // WMPR2 r6,(r5)-1
+    CHECK(rig.msp.registers[0xA7] == 0x80);
+    CHECK(rig.msp.registers[0xA6] == 0x01);
+    CHECK(rig.regs().wr(5) == 0x00A6);
+}
+
+TEST_CASE("csp: an MSP register read with R1 = R2 decrements what was read")
+{
+    // LI r2.low,6f; RMPRB r2.high,(r2)-1: R2 is the loaded value less one.
+    Rig rig;
+    rig.msp.registers[0x6F] = 0x02;
+    rig.load(0x0100, {0xA26F, 0x4A92});
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(2) == 2);
+    CHECK(rig.regs().wr(2) == 0x026E);
+}
+
+TEST_CASE("csp: op 7 MSP register immediate reads and writes one byte (I-57)")
+{
+    Rig rig;
+    rig.msp.registers[0x40] = 0x5A;
+    rig.load(0x0100, {0x7DA7, 0x7A40});   // WMPR mspa7,r1.low; RMPR r0.high,msp40
+    rig.regs().setWr(1, 0x1281);
+    rig.setPcr(0x41);
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(2) == 2);
+    CHECK(rig.msp.registers[0xA7] == 0x81);
+    CHECK(rig.regs().wr(0) == 0x5A00);
+    CHECK(rig.sensedPcr() == 0x41);   // CC unchanged
+}
+
+TEST_CASE("csp: the storage control register (I-31)")
+{
+    Rig rig;
+    rig.load(0x0100, {0x4132, 0x4372, 0x4532});   // RDSC r1; WTSC r3; RDSC r5, all (r2)-1
+    rig.regs().setWr(1, 0xFFFF);
+    rig.regs().setWr(2, 0x0000);
+    rig.regs().setWr(3, 0x1077);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(1) == 0x0000);   // never written: 0000
+    CHECK(rig.regs().wr(2) == 0xFFFF);
+    rig.regs().setWr(2, 0x0000);
+    REQUIRE(rig.core.step());
+    rig.regs().setWr(2, 0x0000);
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(5) == 0x1077);
+}
+
+TEST_CASE("csp: op-4 I/O storage moves one byte through the channel port (I-33)")
+{
+    Rig rig;
+    rig.io.storageByte = 0x9C;
+    rig.cs.setWord(0x0300, 0xAABB);
+    rig.load(0x0100, {0x434A, 0x453C, 0x4342});   // RDM 3,(r2)+1; WTCS 5,(r4)-1; RDM 3,(r2)
+    rig.regs().setWr(0, 0x0040);
+    rig.regs().setWr(2, 0x1000);
+    rig.regs().setWr(4, 0x0601);   // CS byte address: word 0300, low byte
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.msp.main[0x1000] == 0x9C);
+    CHECK(rig.regs().wr(2) == 0x1001);
+    REQUIRE(rig.core.step());
+    CHECK(rig.io.log.back() == "OUT 40 5 bb");
+    CHECK(rig.regs().wr(4) == 0x0600);
+    // a device that moves nothing leaves storage as it was: the byte it is
+    // handed is the storage byte
+    rig.io.transfers = false;
+    rig.msp.main[0x1001] = 0x77;
+    REQUIRE(rig.core.step());
+    CHECK(rig.io.log.back() == "IN 40 3 77");
+    CHECK(rig.msp.main[0x1001] == 0x77);
+}
+
+TEST_CASE("csp: a refused main storage access is a machine check, nothing stored (I-06)")
+{
+    Rig rig;
+    rig.msp.refuse.insert(0x2000);
+    rig.load(0x0100, {0x41C2});   // STM r1.low,(r2)
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.regs().setWr(1, 0x0077);
+    rig.regs().setWr(2, 0x2000);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+    CHECK(rig.regs().marValue() == 0x0700);
+    CHECK(rig.msp.main[0x2000] == 0x00);
+    CHECK(rig.regs().lsr(0x08) == 0x0101);   // the main level's MAR points past it
+}
+
+TEST_CASE("csp: a main storage prefix writes register 3 back to bytes EA - 1, EA (I-46, I-49)")
+{
+    Rig rig;
+    rig.msp.main[0x100F] = 0x00;
+    rig.msp.main[0x1010] = 0x34;
+    rig.load(0x0100, {0x3210, 0xAB12});   // PFX ms[r2+10]; LIS (ea).high,12
+    rig.regs().setWr(2, 0x1000);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.msp.main[0x100F] == 0x12);
+    CHECK(rig.msp.main[0x1010] == 0x34);
+    CHECK(rig.regs().marValue() == 0x0102);
+    CHECK_FALSE(rig.state.prefixPending);
+}
+
+TEST_CASE("csp: a prefixed op-4 data register 2 / 3 is the level's own (I-45)")
+{
+    Rig rig;
+    rig.cs.setWord(0x0305, 0x4444);
+    rig.load(0x0100, {0x3A05, 0x43A2});   // PFX cs[r2+05]; LCS r3,(ea)
+    rig.regs().setWr(2, 0x0300);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(3) == 0x4444);
+    CHECK(rig.cs.word(0x0305) == 0x4444);
+}
+
+// ==== op B through the ports =====================================================================
+
+TEST_CASE("csp: op B reaches the device in WR0 low and processor control (I-66..I-68)")
+{
+    Rig rig;
+    rig.io.senseValue = 0x5A;
+    rig.processor.senseValue = 0x3C;
+    rig.load(0x0100, {0xB30B, 0xB24A, 0xB453, 0xB58C, 0xB76D, 0xBAAE, 0xB1AF, 0xB6A9, 0xB3C3});
+    rig.regs().setWr(0, 0x0040);
+    rig.regs().setWr(1, 0x8100);
+    rig.regs().setWr(3, 0x0000);
+    rig.regs().setWr(5, 0x00FF);
+    rig.regs().setWr(6, 0xFF00);
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(9) == 9);
+    REQUIRE(rig.io.log.size() == 5);
+    REQUIRE(rig.processor.log.size() == 4);
+    CHECK(rig.io.log[0] == "IOL 40 3 0");         // IOL 3,r3.high
+    CHECK(rig.io.log[1] == "IOS 40 2");           // IOS 2,r2.high
+    CHECK(rig.regs().wr(2) == 0x5A00);
+    CHECK(rig.io.log[2] == "SILSB 40");           // SILSB 4,r3.low
+    CHECK(rig.io.log[3] == "IOCL 40 5 0");        // IOCL 5,r4.high
+    CHECK(rig.processor.log[0] == "MPS 7");       // MPS 7,r5.high
+    CHECK(rig.regs().wr(5) == 0x3CFF);
+    CHECK(rig.processor.log[1] == "MPLF a ff");   // MPLF a,r6.high: a register form
+    CHECK(rig.processor.log[2] == "MPLF 1 f");    // b1af: a sub-code form
+    CHECK(rig.processor.log[3] == "MPLF 6 81");   // MPLF 6,r1.high
+    CHECK(rig.io.log[4] == "IOCS 40 3");          // IOCS 3,r3.low
+}
+
+TEST_CASE("csp: sense answers: a word, nothing, bad parity (P-31, P-37)")
+{
+    Rig rig;
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.processor.useSensed = true;
+    rig.io.useSensed = true;
+    rig.load(0x0100, {0xB666, 0xB34A, 0xB345});   // MPS 6,r6; IOS 3,r2.high; IOS 3,r5.low
+    rig.regs().setWr(2, 0x1111);
+    rig.regs().setWr(5, 0x2222);
+    rig.regs().setMarValue(0x0100);
+    rig.processor.sensed = CspSensed{0xBEEF, true, false, false};
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(6) == 0xBEEF);           // the whole register, whatever the byte select
+    rig.io.sensed = CspSensed{0x0055, false, true, false};
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(2) == 0x1111);           // nothing loaded
+    rig.io.sensed = CspSensed{0x0033, false, false, true};
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(5) == 0x2233);
+    CHECK(rig.state.level == CspLevel::Main);    // sensing it is no check (536x)
+    rig.load(0x0103, {0x6515});                  // XR r5.low,r5.low reads the bad byte
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.processorErrorByte == 0x10); // a data flow parity check
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+}
+
+TEST_CASE("csp: JIO after F,B and IOBOC with its target word (I-22..I-25)")
+{
+    Rig rig;
+    rig.io.condition = true;
+    rig.load(0x0100, {0xBFAB, 0x3540});
+    rig.regs().setWr(0, 0x00A0);
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(2) == 2);
+    CHECK(rig.io.log.back() == "COND a0 5");
+    CHECK(rig.regs().marValue() == 0x0140);
+    CHECK_FALSE(rig.state.baseDisplacementDisabled);   // the op 3 consumed it
+
+    rig.load(0x0140, {0xB2D0, 0x0567});
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().marValue() == 0x0567);
+    rig.io.condition = false;
+    rig.load(0x0567, {0xB2D0, 0x0123});
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().marValue() == 0x0569);
+}
+
+TEST_CASE("csp: an op 3 reached by a branch after F,B is a JIO (the latch)")
+{
+    Rig rig;
+    rig.io.condition = true;
+    rig.load(0x0100, {0xBFAB, 0x0200});
+    rig.load(0x0200, {0x3540});   // the word before it is not BFAB
+    rig.regs().setWr(0, 0x00A0);
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(3) == 3);
+    CHECK(rig.regs().marValue() == 0x0240);
+}
+
+// ==== control storage: installed size, parity, BAR =============================================
+
+TEST_CASE("csp: a bad-parity control storage word read is a storage check (P-34)")
+{
+    Rig rig;
+    rig.cs.setWord(0x0300, 0x1111, true);
+    rig.load(0x0100, {0x41A2});   // LCS r1,(r2)
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.regs().setWr(2, 0x0300);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.processorErrorByte == 0x80);
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+    CHECK(rig.regs().wr(1) == 0x1111);
+}
+
+TEST_CASE("csp: with checks disabled an error sets the PEB but enters no level (P-35)")
+{
+    Rig rig(0x8000);
+    rig.state.checksEnabled = false;
+    rig.load(0x0100, {0x41A4});
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.regs().setWr(1, 0x2222);
+    rig.regs().setWr(4, 0x9000);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+    CHECK(rig.state.processorErrorByte == 0x08);
+    CHECK(rig.regs().wr(1) == 0x2222);   // nothing loaded
+    CHECK(rig.regs().marValue() == 0x0101);
+}
+
+TEST_CASE("csp: word forms ignore the BAR (I-28)")
+{
+    Rig rig;
+    rig.state.bankAddress = true;
+    rig.load(0x0100, {0x41E2});   // STCS r1,(r2)
+    rig.regs().setWr(1, 0x4321);
+    rig.regs().setWr(2, 0x0018);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.cs.word(0x0018) == 0x4321);
+}
+
+// ==== levels and interrupts (02 §3, §5.1, §6.4) ===================================================
+
+TEST_CASE("csp: an interrupt enters the highest requesting level at its MAR (P-08, P-09, P-20)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.regs().setLsr(0x0C, 0x0400);   // level 1's MAR
+    rig.regs().setLsr(0x2C, 0x0500);   // level 4's MAR
+    rig.load(0x0100, {0xA000});
+    rig.load(0x0400, {0xA101});
+    rig.load(0x0500, {0xA102});
+    rig.state.request[1] = true;
+    rig.state.request[4] = true;
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L4);
+    CHECK(rig.regs().lsr(0x2C) == 0x0501);
+    CHECK(rig.regs().lsr(0x08) == 0x0100);   // main did not run
+    CHECK(rig.regs().lsr(0x31) == 0x0002);   // level 4's r1 is LSR 31
+}
+
+TEST_CASE("csp: the timer's interrupt raised by the clock tick is seen at that sample (P-26, P-30)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.state.timerLevelCode = 0;      // level 2
+    rig.processor.raiseTimerAt = 2;
+    rig.regs().setLsr(0x0E, 0x0300);
+    rig.load(0x0100, {0xA000, 0xA000});
+    rig.load(0x0300, {0xA000});
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L2);
+    CHECK(rig.regs().lsr(0x0E) == 0x0301);
+    rig.state.timerLatch = false;   // the timer's reset
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+}
+
+TEST_CASE("csp: no interrupt between a prefix and its instruction, nor from a lower level (P-20, I-51)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.setLevel(CspLevel::L3);
+    rig.state.request[3] = true;
+    rig.state.request[2] = true;   // lower: waits
+    rig.regs().setLsr(0x28, 0x0100);
+    rig.load(0x0100, {0x3A05, 0xE6EA});
+    rig.regs().setWr(2, 0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L3);
+    CHECK(rig.regs().wr(6) == 0x0105);
+}
+
+TEST_CASE("csp: a level ends after resetting its own request and returns (P-10)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.regs().setLsr(0x2E, 0x0200);
+    rig.load(0x0100, {0xA000, 0xA001});
+    rig.load(0x0200, {0xA1FF, 0xB200});   // level 5: LI, then IOL 2 at device 00 resets the request
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    rig.state.request[5] = true;
+    REQUIRE(rig.core.step());   // taken right away
+    CHECK(rig.state.level == CspLevel::L5);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+    CHECK(rig.regs().lsr(0x2E) == 0x0202);   // the next entry resumes after the reset
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().lsr(0x08) == 0x0102);
+}
+
+TEST_CASE("csp: a nested level returns to the level it interrupted (P-08, P-10)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.regs().setLsr(0x0E, 0x0300);   // level 2
+    rig.regs().setLsr(0x2E, 0x0400);   // level 5
+    rig.load(0x0100, {0xA000});
+    rig.load(0x0300, {0xA000, 0xA000});
+    rig.load(0x0400, {0xB200});
+    rig.regs().setMarValue(0x0100);
+    rig.state.request[2] = true;
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L2);
+    rig.state.request[5] = true;
+    REQUIRE(rig.core.step());   // level 5 preempts level 2 and runs its reset
+    CHECK(rig.state.level == CspLevel::L2);
+    CHECK(rig.regs().lsr(0x0E) == 0x0301);
+    rig.state.request[2] = false;   // as level 2's own reset would
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+}
+
+TEST_CASE("csp: each level has its own condition latches (P-09a)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.regs().setLsr(0x2C, 0x0300);
+    rig.load(0x0100, {0xA000, 0x2630});           // main: LI; JZ 30
+    rig.load(0x0300, {0xC1FF, 0xC100, 0xA000});   // level 4: CI ff (Negative), CI 00 (Zero)
+    rig.setPcr(0x40);                             // main: Positive
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    rig.state.request[4] = true;
+    rig.regs().setWr(1, 0x0000);
+    REQUIRE(rig.core.step());   // level 4 starts with main's latches and changes them
+    CHECK(rig.state.level == CspLevel::L4);
+    CHECK(rig.sensedPcr() == 0x22);
+    rig.state.request[4] = false;
+    rig.regs().setWr(1, 0x0000);
+    REQUIRE(rig.core.step());   // level 4's CI 00, then the level ends
+    CHECK(rig.state.level == CspLevel::Main);
+    CHECK(rig.sensedPcr() == 0x42);   // main's own Positive
+    rig.state.request[4] = true;
+    REQUIRE(rig.core.step());         // level 4 again, with its own latches: Zero
+    CHECK(rig.state.level == CspLevel::L4);
+    CHECK(rig.sensedPcr() == 0x12);
+}
+
+TEST_CASE("csp: a machine check enters after the instruction and F,2 returns (P-33, P-03)")
+{
+    Rig rig(0x8000);
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.load(0x0100, {0x41A4, 0xA0EE});
+    rig.load(0x0700, {0xA211, 0xBFA2});   // handler: LI r2.low,11; MPLF f,2
+    rig.regs().setWr(4, 0x9000);
+    rig.setPcr(0x40);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+    CHECK(rig.state.interruptedLevel == CspLevel::Main);
+    CHECK(rig.state.processorErrorByte == 0x08);
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().lsr(0x02) == 0x0011);   // the machine-check level runs on main's WRs
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+    CHECK(rig.sensedPcr() == 0x42);          // main's latches kept (Positive, Low decoded)
+    REQUIRE(rig.core.step());
+    CHECK(rig.regs().wr(0) == 0x00EE);
+}
+
+TEST_CASE("csp: F,2 off the machine-check level changes no level")
+{
+    Rig rig;
+    rig.load(0x0100, {0xBFA2, 0xA000});
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+    CHECK_FALSE(rig.state.machineCheckResetRequest);
+}
+
+TEST_CASE("csp: F,9 enters the machine-check level even with checks disabled (P-35)")
+{
+    Rig rig;
+    rig.state.checksEnabled = false;
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.load(0x0100, {0xBFA9});
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+    CHECK(rig.regs().lsr(0x08) == 0x0101);
+    CHECK_FALSE(rig.state.machineCheckSetRequest);
+}
+
+TEST_CASE("csp: machineCheck() from outside is taken before the next instruction")
+{
+    Rig rig;
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.load(0x0100, {0xA000});
+    rig.load(0x0700, {0xA001});
+    rig.regs().setMarValue(0x0100);
+    rig.core.machineCheck(0x02);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+    CHECK(rig.regs().wr(0) == 0x0001);
+    CHECK(rig.state.processorErrorByte == 0x02);
+    CHECK(rig.regs().lsr(0x08) == 0x0100);
+}
+
+TEST_CASE("csp: a machine check on the machine-check level stops the CSP (P-36)")
+{
+    Rig rig(0x8000);
+    rig.setLevel(CspLevel::MachineCheck);
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.load(0x0700, {0x41A4});
+    rig.regs().setWr(4, 0x9000);
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.stop == CspStop::NestedMachineCheck);
+    CHECK(rig.state.stopAddress == 0x0700);
+    CHECK_FALSE(rig.core.step());
+}
+
+TEST_CASE("csp: no interrupt is taken on the machine-check level (P-08)")
+{
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.setLevel(CspLevel::MachineCheck);
+    rig.regs().setLsr(0x0A, 0x0700);
+    rig.load(0x0700, {0xA000});
+    rig.state.request[5] = true;
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::MachineCheck);
+}
+
+TEST_CASE("csp: a stop processor control raises is reported at the instruction")
+{
+    Rig rig;
+    rig.load(0x0100, {0xA000, 0xBFAE, 0xA000});
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(10) == 2);
+    CHECK(rig.state.stop == CspStop::Wait);
+    CHECK(rig.state.stopAddress == 0x0101);
+}
+
+// ==== the register file (P-01..P-04) ===============================================================
+
+TEST_CASE("csp: the P3 local storage register map (P-01, P-03)")
+{
+    Rig rig;
+    CspRegisterFile& r = rig.regs();
+    const struct {
+        CspLevel level;
+        uint8_t wr0, mar, mab;
+    } map[] = {
+        {CspLevel::Main, 0x00, 0x08, 0x09}, {CspLevel::L1, 0x10, 0x0C, 0x0D}, {CspLevel::L2, 0x18, 0x0E, 0x0F},
+        {CspLevel::L3, 0x20, 0x28, 0x29},   {CspLevel::L4, 0x30, 0x2C, 0x2D}, {CspLevel::L5, 0x38, 0x2E, 0x2F},
+        {CspLevel::MachineCheck, 0x00, 0x0A, 0x0B},
+    };
+    for (const auto& m : map) {
+        CHECK(r.workRegister(m.level, 0) == m.wr0);
+        CHECK(r.workRegister(m.level, 7) == m.wr0 + 7);
+        CHECK(r.mar(m.level) == m.mar);
+        CHECK(r.mab(m.level) == m.mab);
+    }
+    rig.setLevel(CspLevel::L4);
+    r.setWr(3, 0x1234);
+    CHECK(r.lsr(0x33) == 0x1234);
+    r.setWrByte(3, true, 0xAB);
+    CHECK(r.wr(3) == 0xAB34);
+    CHECK(r.wrByte(3, false) == 0x34);
+    r.setMarValue(0x0777);
+    CHECK(r.lsr(0x2C) == 0x0777);
+    r.setLsr(0x0B, 0xE085);
+    CHECK(r.src() == 0xE085);
+}
