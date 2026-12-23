@@ -14,6 +14,7 @@
 #include "Devices/IoBlock.h"
 #include "Devices/UnitBlock.h"
 #include "Devices/VirtualFixedDisk.h"
+#include "Machine/TwinaxConsoleHost.h"
 #include "Devices/WorkStationIob.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/NumberArgument.h"
@@ -559,6 +560,65 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
     }
     host::ConsoleDisplay& console = *backend->console();
     const std::string sub = a.size() > 1 ? toLower(a[1]) : "show";
+    // On the microcode CSP the console is a twinax display station: its
+    // screen is the station's buffer, and typing is the station's keys.
+    processors::microcode::TwinaxDisplayStation* twinax = m_.twinaxConsole();
+    if (twinax != nullptr && m_.twinaxConsoleHost() != nullptr) m_.twinaxConsoleHost()->refresh();
+    if (sub == "screen") {
+        // The whole screen as the operator sees it, rows numbered from 1.
+        if (twinax != nullptr) {
+            fmt::print("console: {}\n", twinax->statusText());
+            const std::string text = twinax->renderText(a.size() > 2 && toLower(a[2]) == "blocks");
+            int row = 1;
+            for (std::size_t at = 0; at < text.size(); row++) {
+                const std::size_t end = text.find('\n', at);
+                fmt::print("{:2} |{}|\n", row, text.substr(at, end - at));
+                at = end + 1;
+            }
+            return;
+        }
+        const std::string text = console.renderText();
+        int row = 1;
+        for (std::size_t at = 0; at < text.size(); row++) {
+            const std::size_t end = text.find('\n', at);
+            fmt::print("{:2} |{}|\n", row, text.substr(at, end - at));
+            at = end + 1;
+        }
+        fmt::print("console: cursor {},{}\n", console.cursorRow(), console.cursorCol());
+        return;
+    }
+    if (twinax != nullptr && (sub == "type" || sub == "key")) {
+        if (a.size() < 3) {
+            fmt::print("usage: console type <text> | console key <Enter|F1..F10|Tab|Backspace|Space|Dup|<hex scan code>>\n");
+            return;
+        }
+        if (sub == "type") {
+            const std::string text = joinFrom(a, 2);
+            if (!twinax->typeText(text)) {
+                fmt::print("console: '{}' has a character with no key on the station's keyboard\n", text);
+                return;
+            }
+            fmt::print("console: typed '{}' ({} key(s) queued)\n", text, twinax->pendingKeys());
+            return;
+        }
+        uint8_t code = 0;
+        if (!processors::microcode::TwinaxDisplayStation::scanCodeForKey(a[2], code)) {
+            unsigned long v = 0;
+            try {
+                v = std::stoul(a[2], nullptr, 16);
+            } catch (const std::exception&) {
+                v = 0x100;
+            }
+            if (v > 0xFF) {
+                fmt::print("console: unknown key '{}'\n", a[2]);
+                return;
+            }
+            code = static_cast<uint8_t>(v);
+        }
+        twinax->pressKey(code);
+        fmt::print("console: pressed scan code {:02X} ({} key(s) queued)\n", code, twinax->pendingKeys());
+        return;
+    }
     if (sub == "show") {
         if (console.logCount() == 0) fmt::print("console: nothing written yet\n");
         else
@@ -629,7 +689,9 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             at += g.length;
         }
     } else {
-        fmt::print("console [show|clear|fields|put <row> <col> <text>|send <key>|sysreq|attn]\n");
+        fmt::print("console [show|screen|clear|fields|put <row> <col> <text>|send <key>|sysreq|attn]\n");
+        if (twinax != nullptr)
+            fmt::print("console on the twinax station also: screen blocks|type <text>|key <name|hex scan code>\n");
     }
 }
 

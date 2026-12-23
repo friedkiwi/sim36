@@ -1,0 +1,76 @@
+// Shows a twinax display station through SIM/36's console attachment, and
+// turns what the operator does there into the station's keys.
+//
+// This is the opposite direction of the native path.  There, SSP's 5250
+// data stream passes through the console attachment to the operator
+// interface and to a TN5250 mirror client.  Here the work station
+// controller's own code drives a display station model below the twinax
+// adapter, and the station's regeneration buffer is what the operator sees:
+// this host renders the buffer as a 5250 data stream (the changed rows, the
+// cursor) and sends that to the same console attachment, so `console
+// screen`, `console show` and a TN5250 client all show it.  An Enter or PF
+// key from either comes back as the station's scan code.
+//
+// The host runs on the guest thread: the station calls it each time the
+// controller polls, and the monitor calls `refresh` before showing the
+// screen.  The native path is untouched; the machine builds this host only
+// when its CSP is the microcode CSP.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "Host/StationBackend.h"
+#include "Processors/Microcode/TwinaxDisplayStation.h"
+
+namespace sim36::machine {
+
+class TwinaxConsoleHost final : public processors::microcode::TwinaxDisplayStation::Observer {
+public:
+    using Station = processors::microcode::TwinaxDisplayStation;
+
+    TwinaxConsoleHost(Station& station, host::WorkstationBackend& backend);
+    ~TwinaxConsoleHost() override;
+    TwinaxConsoleHost(const TwinaxConsoleHost&) = delete;
+    TwinaxConsoleHost& operator=(const TwinaxConsoleHost&) = delete;
+
+    // TwinaxDisplayStation::Observer: take host input, repaint if changed.
+    void polled(Station& station) override;
+
+    // Repaint now if the screen changed since the last repaint.
+    void refresh();
+    // Repaint the whole screen whatever changed (a client attaching later
+    // is given the console's image by the attachment itself).
+    void repaintAll();
+    // The attachment's screen was cleared behind this host's back (an IPL
+    // ends the display session): paint everything at the next refresh.
+    void forgetShown() { painted_ = false; }
+    // Hand the operator's queued records to the station as keys.
+    void takeInput();
+
+    Station& station() { return station_; }
+    long long repaints() const { return repaints_; }
+    long long inputRecords() const { return inputRecords_; }
+    long long ignoredRecords() const { return ignored_; }
+
+    // The data stream that paints `rows` (true = repaint) of the station's
+    // screen and places the cursor, ending with a read command so a client
+    // unlocks its keyboard.  `clear` starts with Clear Unit.
+    static std::vector<uint8_t> dataStream(const Station& station, const std::array<bool, Station::kRows>& rows,
+                                           bool clear);
+
+private:
+    void paint(bool all);
+
+    Station& station_;
+    host::WorkstationBackend& backend_;
+    std::array<uint8_t, Station::kCells> shown_{};
+    uint64_t shownGeneration_ = 0;
+    bool painted_ = false;
+    long long repaints_ = 0;
+    long long inputRecords_ = 0;
+    long long ignored_ = 0;
+};
+
+}  // namespace sim36::machine

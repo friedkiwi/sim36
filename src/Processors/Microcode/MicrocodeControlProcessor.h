@@ -25,6 +25,7 @@
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/MspBridge.h"
 #include "Processors/Microcode/ServiceProcessor.h"
+#include "Processors/Microcode/TwinaxStation.h"
 
 namespace sim36::configuration { struct EmulatorConfig; }
 namespace sim36::machine { class MachineState; }
@@ -104,6 +105,10 @@ public:
     CspCore& core() { return *core_; }
     MspBridge& bridge() { return *bridge_; }
     Channel& channel() { return *channel_; }
+    // The twinax cables of the first work station attachment: the machine
+    // plugs its stations in (the console at port 0, address 0), and the
+    // twinax adapter looks them up here.
+    TwinaxCabling& twinaxCabling() { return twinax_; }
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
@@ -128,6 +133,7 @@ private:
         monitor::Tracer& tracer;
     };
     TracerSink tracerSink_{trace_};
+    TwinaxCabling twinax_;
     uint64_t mspLastRun_ = 0;
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
     // the next CSP quantum, where the breakpoint had held it.
