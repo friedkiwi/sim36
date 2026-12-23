@@ -182,6 +182,7 @@ add_library(sim36core STATIC
     src/Machine/MachineState.cpp
     src/Machine/MspRegisters.cpp
     src/Machine/Scheduler.cpp
+    src/Machine/TwinaxConsoleHost.cpp
     src/Processors/InstructionSet.cpp
     src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp
@@ -205,6 +206,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Attachments/DisketteMedium.cpp
     src/Processors/Microcode/Attachments/FloppyController.cpp
     src/Processors/Microcode/Attachments/Dlc6Diskette.cpp
+    src/Processors/Microcode/TwinaxDisplayStation.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
     src/Processors/ControlStorage/ActionControlElementQueue.cpp
@@ -333,6 +335,7 @@ add_executable(sim36_tests
     tests/MicrocodeDebugTests.cpp
     tests/BusCouplerTests.cpp
     tests/DataStorageAttachmentTests.cpp
+    tests/TwinaxStationTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp

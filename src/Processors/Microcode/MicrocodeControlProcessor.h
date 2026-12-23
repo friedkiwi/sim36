@@ -27,6 +27,7 @@
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/MspBridge.h"
 #include "Processors/Microcode/ServiceProcessor.h"
+#include "Processors/Microcode/TwinaxStation.h"
 
 namespace sim36::configuration { struct EmulatorConfig; }
 namespace sim36::devices { class MediaSet; }
@@ -126,7 +127,9 @@ public:
     Channel& channel() { return *channel_; }
     // The bus couplers on the channel (the work station controller at C0).
     const std::vector<BusCoupler*>& busCouplers() const { return couplers_; }
-    // The twinax cables of the work station controller: plug stations here.
+    // The twinax cables of the work station controller at C0: the machine
+    // plugs its stations in (the console at port 0, address 0), and the
+    // twinax adapter looks them up here.
     TwinaxCabling& twinaxCabling() { return cabling_; }
     // The CSP/S first, then each controller processor.
     std::vector<CspProcessorView> processors();

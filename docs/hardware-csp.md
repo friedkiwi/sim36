@@ -1308,3 +1308,72 @@ Where the build differs from 17.1 and 17.2, and why:
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
+
+## 18. Milestone 3: the attachments
+
+### 18.3 Twinax display station
+
+On the microcode CSP the console is a 5250 display station model,
+`processors::microcode::TwinaxDisplayStation`, below the work station
+controller's twinax adapter. The adapter reaches it through the station
+interface in `TwinaxStation.h`. That interface works one message at a time:
+the frames of one controller transmission go in, command first, and the
+station's answer frames come back. Presence and power belong to the
+station; time-outs belong to the adapter. `TwinaxCabling` maps port and
+address to a station. The machine builds the console station and plugs it in
+at port 0, address 0 of `MicrocodeControlProcessor::twinaxCabling()`.
+
+`machine::TwinaxConsoleHost` shows the station through the existing console
+attachment. Each time the controller polls the station, the host does two
+things:
+
+- it takes the operator's records off the attachment and turns them into
+  keys;
+- it repaints the rows that changed, as a 5250 Write to Display stream
+  through `WorkstationBackend::sendPut`.
+
+So the console log, `console screen` and a TN5250 mirror client show the
+station's buffer. On the native CSP none of this is built.
+
+| What the operator does | What it does |
+|---|---|
+| `console screen` | the 24 rows, numbered, with the station's status line (any CSP: on the native CSP it shows the attachment's screen) |
+| `console screen blocks` | the same, with reverse-image blanks drawn as `#` |
+| `console type <text>` | queues the scan codes for the text (twinax console only) |
+| `console key <name or hex>` | one key: Enter, F1-F10, Tab, Backspace, Space, Dup, or a scan code in hex |
+| `console send Enter` / `PF1`..`PF10`, a TN5250 client's Enter or PF key | reaches the station as that key's scan code |
+
+The rules the station follows, and their grades. The command codes, the
+poll status layout and the keyboard's scan codes come from a public,
+working twinax controller: inmbolmie's 5250 USB converter, which drives
+real 5251, 3180 and 3477 displays. They are described here in our own
+words.
+
+| Rule | Grade | Why it stands now |
+|---|---|---|
+| The regeneration buffer holds EBCDIC, with attribute bytes x'20'-x'3F' in cells of their own; x'07' bits all on means nondisplay, bit x'01' means reverse image | INFERRED | the converter writes EBCDIC and attribute bytes straight to the station; this matches the 5250 data stream's attributes (SA21-9247) |
+| The station command is the first frame of a message. Its operands and data are the frames that follow | INFERRED | the converter's framing: the last frame of a message carries address 7 |
+| Poll status byte: busy 80, line parity 40, outstanding 10, exception 0E, response level 01; the address is in the frame's address field | INFERRED | the converter decodes the poll answer this way |
+| Exception status 7 at power-on and after Reset. Set Mode, or Write Control Data with bit 04, clears it | INFERRED | the converter sends Set Mode on exception 7 and resets an exception with control bit 04 |
+| Reset keeps the buffer and clears the counters, the control byte and the queues | ASSUMED | no source says what Reset clears |
+| A key goes back once, as a second frame of a poll answer with outstanding status set. The response level changes with every key. Acknowledge (30) answers the same way | ASSUMED | the converter reads the key from the poll answer and tells a new key by the response level; when the hardware drops a key is not known |
+| Keys wait while the exception status is not 0 | ASSUMED | no source says |
+| Write Data and Load Cursor: the first data frame is a count and is not written; every frame after it is written at the address counter, which advances; the cursor ends at the address counter | INFERRED (count) / ASSUMED (cursor) | the converter prefixes a count and writes consecutive pieces without reloading the address counter |
+| Write Immediate Data writes at the address counter and leaves the cursor alone | ASSUMED | no source |
+| Load address counter, reference counter and cursor take a two-byte position, row × 80 + column, high byte first | INFERRED | the converter; the research's TC241 chain loads the address counter the same way |
+| Clear sets the cells from the address counter to the reference counter, both included, to x'00'. A reference counter behind the address counter clears to the end of the buffer | ASSUMED (fill, wrap) | the converter clears this range; it does not show the fill |
+| Move Data copies the byte at the address counter to the reference counter, both stepping towards the cursor register, which ends the source | INFERRED | the converter's insert-line and delete-line both fit this rule |
+| Read to End of Line queues the cells from the address counter to the end of its row; Read Data queues the cells from the address counter to the reference counter; Read Activate (00) returns what is queued, once | INFERRED (end of line, the research's TC241 rule) / ASSUMED (Read Data) | |
+| Write Control Data's first byte is the control byte (hide cursor 80, second frame 40, blink 20/10, reverse 08, reset exception 04, clicker 02, alarm 01); indicator writes set the indicator byte | INFERRED | the converter |
+| Insert Character, Read Registers, Read Field Immediate and unknown codes change nothing and are counted | — | no source; `console screen` shows the count |
+| 24 × 80 only | ASSUMED | the 5362's console is a 1920-cell display; 27 × 132 waits for a reference that needs it |
+| Scan codes: a 5250 typewriter keyboard, US layout; letters unshifted whatever their case, shifted characters between shift make 57 and break D7 | INFERRED (codes) / ASSUMED (case) | the converter's 5250_US table; which keyboard the controller expects is not known |
+| The console host paints whole changed rows; cells holding a 5250 order code are written with Repeat to Address; the stream ends with Read Input Fields, so a TN5250 client unlocks its keyboard | own design | the attachment's screen then holds exactly the station's bytes |
+
+**Checking against IBM's code.** The test case "twinax station: replay a
+frame log and compare the screen" replays a log named by
+`SIM36_TWINAX_REPLAY` into a station and compares the result with the
+screen named by `SIM36_TWINAX_SCREEN`. Without those variables it prints
+SKIP. Log lines have the form `... twinax <port> <address> <hex bytes>`;
+only port 0, address 0 is replayed. Such logs come from IBM's controller
+code, so they stay in private scratch and never go in either repository.

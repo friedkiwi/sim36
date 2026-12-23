@@ -1,0 +1,200 @@
+// A 5250 display station on the twinax cable: the console, work station 0
+// on port 0, when the work station controller runs its own code
+// (docs/hardware-csp.md section 9.4, option C).
+//
+// What a display station holds, as the controller drives it: a
+// regeneration buffer of one byte a screen position (EBCDIC characters, and
+// attribute bytes x'20'-x'3F' that govern the cells after them), three
+// counters into it (the address counter where reads and writes happen, the
+// reference counter that ends a clear or a move, and the cursor), a control
+// byte (cursor and blink settings, the alarm, the exception reset), the
+// indicator lights, and a keyboard whose keys go back as scan codes.  The
+// controller formats screens itself; the station knows nothing of fields.
+//
+// The command set and the poll status follow the public 5250 twinax
+// protocol as a working open-source controller (inmbolmie's 5250 USB
+// converter) drives real 5251, 3180 and 3477 displays.  Its rules are
+// INFERRED or ASSUMED; docs/hardware-csp.md section 18.3 lists each with its
+// grade.  Commands the model does not carry out are counted, never guessed.
+//
+// Thread use: the adapter calls `receive` on the guest thread.  Keys may be
+// pressed from any thread; everything else is the guest thread's.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "Processors/Microcode/TwinaxStation.h"
+
+namespace sim36::processors::microcode {
+
+class TwinaxDisplayStation final : public TwinaxStation {
+public:
+    static constexpr int kRows = 24;
+    static constexpr int kCols = 80;
+    static constexpr int kCells = kRows * kCols;
+
+    // The station command codes (the command frame's data byte).
+    enum Command : uint8_t {
+        kReadActivate = 0x00,
+        kWriteActivate = 0x01,
+        kReset = 0x02,
+        kInsertCharacter = 0x03,
+        kWriteControlData = 0x05,
+        kMoveData = 0x06,
+        kLoadReferenceCounter = 0x07,
+        kReadData = 0x08,
+        kReadToEndOfLine = 0x0A,
+        kPoll = 0x10,
+        kWriteDataLoadCursor = 0x11,
+        kClear = 0x12,
+        kSetMode = 0x13,
+        kLoadAddressCounter = 0x15,
+        kLoadCursorRegister = 0x17,
+        kReadFieldImmediate = 0x19,
+        kReadRegisters = 0x1C,
+        kWriteImmediateData = 0x1D,
+        kAcknowledge = 0x30,
+        kWriteControlDataIndicators = 0x45,
+        kWriteDataLoadCursorIndicators = 0x51,
+        kEndOfQueue = 0x62,
+        kResetMagneticStripeReader = 0x92,
+        kResetLightPen = 0xA2,
+    };
+
+    // The poll answer's status byte.
+    static constexpr uint8_t kStatusBusy = 0x80;
+    static constexpr uint8_t kStatusLineParity = 0x40;
+    static constexpr uint8_t kStatusOutstanding = 0x10;
+    static constexpr uint8_t kStatusExceptionMask = 0x0E;
+    static constexpr uint8_t kStatusResponseLevel = 0x01;
+    // Exception status 7: powered on, mode not yet set.
+    static constexpr uint8_t kExceptionPowerOn = 7;
+
+    // The control byte (Write Control Data).
+    static constexpr uint8_t kControlHideCursor = 0x80;
+    static constexpr uint8_t kControlSecondFrame = 0x40;
+    static constexpr uint8_t kControlCursorBlink = 0x20;
+    static constexpr uint8_t kControlTextBlink = 0x10;
+    static constexpr uint8_t kControlReverseImage = 0x08;
+    static constexpr uint8_t kControlResetException = 0x04;
+    static constexpr uint8_t kControlClickerOff = 0x02;
+    static constexpr uint8_t kControlAlarm = 0x01;
+
+    // Told about the station's life on the guest thread: the console host
+    // takes host input and repaints the screen from here.
+    class Observer {
+    public:
+        virtual ~Observer() = default;
+        // The controller is about to poll the station.
+        virtual void polled(TwinaxDisplayStation& station) = 0;
+    };
+
+    explicit TwinaxDisplayStation(uint8_t address = 0);
+
+    // ---- TwinaxStation --------------------------------------------------
+    uint8_t address() const override { return address_; }
+    bool present() const override { return powered_; }
+    std::vector<TwinaxFrame> receive(const std::vector<uint8_t>& frames) override;
+    void setPower(bool on) override;
+
+    void setObserver(Observer* observer) { observer_ = observer; }
+
+    // ---- the screen -----------------------------------------------------
+    const std::array<uint8_t, kCells>& buffer() const { return buffer_; }
+    uint8_t cell(int row, int col) const { return buffer_[static_cast<std::size_t>(row * kCols + col)]; }
+    uint16_t addressCounter() const { return addressCounter_; }
+    uint16_t referenceCounter() const { return referenceCounter_; }
+    uint16_t cursor() const { return cursor_; }
+    int cursorRow() const { return cursor_ / kCols; }
+    int cursorCol() const { return cursor_ % kCols; }
+    uint8_t controlByte() const { return control_; }
+    uint8_t indicators() const { return indicators_; }
+    uint8_t mode() const { return mode_; }
+    uint8_t exceptionStatus() const { return exception_; }
+    bool cursorHidden() const { return (control_ & kControlHideCursor) != 0; }
+    // The status byte the next poll answers with, without the poll.
+    uint8_t pollStatus() const;
+    // Bumped by every change to what the screen shows (buffer, cursor,
+    // control byte, indicators); the host repaints when it moves.
+    uint64_t screenGeneration() const { return generation_; }
+
+    // How a cell reads as text: attribute bytes, nulls and the other codes
+    // below x'40' are blanks, and so is a cell an attribute makes
+    // nondisplay.  With `markReverse`, a blank in reverse image (how a
+    // display draws a solid block) is '#'.
+    std::string renderText(bool markReverse = false) const;
+    std::string renderRow(int row, bool markReverse = false) const;
+    // The attribute governing a cell: the nearest attribute byte before it,
+    // wrapping at the end of the buffer; x'20' (normal) when there is none.
+    uint8_t attributeAt(int position) const;
+    static bool isAttribute(uint8_t b) { return b >= 0x20 && b <= 0x3F; }
+    static bool isNonDisplay(uint8_t attribute) { return (attribute & 0x07) == 0x07; }
+    static bool isReverseImage(uint8_t attribute) { return !isNonDisplay(attribute) && (attribute & 0x01) != 0; }
+
+    // ---- the keyboard ---------------------------------------------------
+    // Queue a key's scan code; any thread.
+    void pressKey(uint8_t scanCode);
+    // Queue the scan codes that type `text` on the station's keyboard.
+    // False, and nothing queued, when a character has no key.
+    bool typeText(const std::string& text);
+    // The scan code of a named key ("Enter", "F1".."F10", "Space", "Tab",
+    // "Backspace") or of a single character; false when there is none.
+    static bool scanCodeForKey(const std::string& name, uint8_t& scanCode);
+    static bool scanCodesForChar(char ch, std::vector<uint8_t>& codes);
+    // The scan code for a 5250 AID byte (Enter, PF1-PF10), as a TN5250
+    // client reports a key; false for an AID with no key here.
+    static bool scanCodeForAid(uint8_t aid, uint8_t& scanCode);
+    int pendingKeys() const;
+
+    // ---- accounting -----------------------------------------------------
+    // Messages received, by command code.
+    const std::map<uint8_t, long long>& commandCounts() const { return commandCounts_; }
+    // Commands received that the model does not carry out, by code.
+    const std::map<uint8_t, long long>& unmodelledCounts() const { return unmodelled_; }
+    long long polls() const { return polls_; }
+    long long keysDelivered() const { return keysDelivered_; }
+    static const char* commandName(uint8_t command);
+    // One line for the monitor.
+    std::string statusText() const;
+
+private:
+    void resetLogic();
+    void touch() { generation_++; }
+    std::vector<TwinaxFrame> answerPoll(bool acknowledge);
+    static uint16_t operand16(const std::vector<uint8_t>& f, std::size_t at);
+    uint16_t wrap(int position) const;
+    void writeAt(uint16_t& counter, uint8_t value);
+    void queueRead(int from, int to);
+
+    uint8_t address_;
+    bool powered_ = true;
+    Observer* observer_ = nullptr;
+
+    std::array<uint8_t, kCells> buffer_{};
+    uint16_t addressCounter_ = 0;
+    uint16_t referenceCounter_ = 0;
+    uint16_t cursor_ = 0;
+    uint8_t control_ = 0;
+    uint8_t indicators_ = 0;
+    uint8_t mode_ = 0;
+    uint8_t exception_ = kExceptionPowerOn;
+    bool responseLevel_ = false;
+    std::vector<uint8_t> readQueue_;
+    uint64_t generation_ = 0;
+
+    mutable std::mutex keyGate_;
+    std::deque<uint8_t> keys_;
+
+    std::map<uint8_t, long long> commandCounts_;
+    std::map<uint8_t, long long> unmodelled_;
+    long long polls_ = 0;
+    long long keysDelivered_ = 0;
+};
+
+}  // namespace sim36::processors::microcode

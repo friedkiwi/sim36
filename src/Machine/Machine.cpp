@@ -1,4 +1,6 @@
 #include "Machine/Machine.h"
+
+#include "Machine/TwinaxConsoleHost.h"
 #include "Storage/TapeBackendFactory.h"
 #include "Storage/DisketteBackend.h"
 #include "Configuration/ConfigError.h"
@@ -206,6 +208,20 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         }
     }
     for (host::PrinterBackend* pb : sessionPrinters) pb->bindMachine(&trace, signal);
+
+    // On the microcode CSP the console is a twinax display station that the
+    // work station controller's own code drives; what it shows reaches the
+    // same console attachment, through its host.  The native path above is
+    // unchanged: on this CSP nothing calls the station model's SVC side.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get())) {
+        for (auto& ws : stations_) {
+            if (!ws->isConsole() || !ws->backend().isConsoleAttachment()) continue;
+            twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
+            twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
+            microcode->twinaxCabling().plug(0, 0, twinaxConsole_.get());
+            break;
+        }
+    }
 }
 
 Machine::~Machine()
@@ -215,6 +231,10 @@ Machine::~Machine()
     // native-event doorbell is destroyed (it is declared first, so it goes
     // last): a backend's host threads ring that doorbell until the backend
     // is gone.  A session-owned backend is merely let go.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get()))
+        microcode->twinaxCabling().plug(0, 0, nullptr);
+    twinaxConsoleHost_.reset();
+    twinaxConsole_.reset();
     stations_.clear();
     printers_.clear();
     media_->releaseStationBackends();
@@ -356,6 +376,9 @@ void Machine::reset()
 {
     // An IPL ends whatever session the attached displays were showing.
     endDisplaySessions("IPL");
+    // That cleared the console attachment's screen; a twinax console's host
+    // paints the whole station screen again at the next poll.
+    if (twinaxConsoleHost_) twinaxConsoleHost_->forgetShown();
     // Then the processors' own power-on sequence, whose order is the control
     // processor's.
     csp_->powerOnReset([this] { scheduler.clear(); });
