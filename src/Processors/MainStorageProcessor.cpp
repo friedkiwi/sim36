@@ -1044,7 +1044,7 @@ bool MainStorageProcessor::loadProgramModeRegister(const Instruction& insn, int 
     }
 
     if (insn.q == 0x80) {
-        const int bits = MspRegisters::kPmrTaskDispatch | MspRegisters::kPmrNotPrivileged;
+        const int bits = MspRegisters::kPmrOwnBits;
         regs.setPmr(static_cast<uint8_t>((regs.pmr() & ~bits) | (r & bits)));
     } else if (insn.q == 0x00) {
         regs.setPmr(r);

@@ -58,7 +58,7 @@ TEST_CASE("pmr: bits 3-6 are projected from the PACT bytes")
     CHECK_FALSE(r.pactIarBit());
     CHECK(r.pmr() == 0x93);
     CHECK_FALSE(r.privileged());
-    CHECK(r.taskDispatchingEnabled());
+    CHECK_FALSE(r.taskDispatchingEnabled());   // SA21-9436 1-29: bit 0 on = dispatching disabled
     r.pactIar = 0x80;
     CHECK((r.pmr() & MspRegisters::kPmrPiar) != 0);
     r.setTranslatedAddressing(true);
@@ -66,6 +66,7 @@ TEST_CASE("pmr: bits 3-6 are projected from the PACT bytes")
     CHECK(r.pactCsp == 0x80);
     r.reset();
     CHECK(r.pmr() == 0);
+    CHECK(r.taskDispatchingEnabled());
     CHECK(r.pactCsp == 0);
 }
 

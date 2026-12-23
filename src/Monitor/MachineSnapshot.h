@@ -55,7 +55,8 @@ public:
     //     text line descriptions.
     // 41: a display's 27x132 mode, as the controller tracks it for work
     //     station command 22's address conversion.
-    static constexpr int kVersion = 41;
+    // 42: PMR bit 0 on means dispatching disabled, and rb+19 bit 0x80 keeps it.
+    static constexpr int kVersion = 42;
 
     struct StationState {
         std::string id;

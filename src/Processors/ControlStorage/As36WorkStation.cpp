@@ -177,7 +177,7 @@ bool As36ControlStorageProcessor::postRetainedWorkStationCompletion(
         // completion; the interrupted program may have left task switching
         // disabled in the PMR.
         if (posted && msp_ != nullptr && msp_->stopped())
-            enableDispatching("work-station device response", "retained SVC-43 completion");
+            enableDispatchingAtPark("work-station device response", "retained SVC-43 completion");
         return posted;
     }
 
@@ -450,7 +450,7 @@ bool As36ControlStorageProcessor::postPowerOnInternalCondition(const std::string
     // display stream).  The A/36 host crosses back into the dispatcher before
     // it posts the internal condition; model that boundary before completeToTask tries to run
     // the newly readied, higher-priority command router.
-    enableDispatching(call, "power-on internal-condition interrupt");
+    enableDispatchingAtPark(call, "power-on internal-condition interrupt");
     // From the monitor as from the host pump, the post only readies the
     // router; the dispatch and its register load happen at the boundary
     // before the guest runs again.
@@ -568,7 +568,7 @@ bool As36ControlStorageProcessor::postDevicePresent(int taskBlock, int unitBlock
     // Inside a supervisor call the call's close loads the dispatched task's
     // registers; from the host or the monitor the driver's next boundary
     // does.  The post itself moves no register.
-    if (ok) enableDispatching(call, "device-present resume");
+    if (ok) enableDispatchingAtPark(call, "device-present resume");
     return ok;
 }
 
@@ -600,7 +600,7 @@ bool As36ControlStorageProcessor::postWorkStationPresent(int unitBlock, const st
                tb, kWorkStationPresentEvent, unitBlock);
 
     bool ok = completeToTask(ace, 0, call);
-    if (ok) enableDispatching(call, "work-station-present resume");
+    if (ok) enableDispatchingAtPark(call, "work-station-present resume");
     return ok;
 }
 
@@ -897,7 +897,7 @@ bool As36ControlStorageProcessor::postRouterElement(int taskId, int routingKey, 
     trace_.csp("{}: router element ACE {:04X} -> task {:04X}, routing key {:06X}, unit {:06X}", call, ace, tb, routingKey,
                unitBlock);
     bool ok = completeToTask(ace, 0, call);
-    if (ok) enableDispatching(call, "router element resume");
+    if (ok) enableDispatchingAtPark(call, "router element resume");
     return ok;
 }
 
@@ -965,7 +965,7 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
                "0000, flags C8",
                call, cf, name, requestBlock & 0xFFFFFF, ace, tb, cf);
     bool ok = completeToTask(ace, 0, call, true);
-    if (ok) enableDispatching(call, "native SSP call resume");
+    if (ok) enableDispatchingAtPark(call, "native SSP call resume");
     return ok;
 }
 
@@ -1063,7 +1063,7 @@ bool As36ControlStorageProcessor::wakeJobTaskSelfEvent(int taskId, const std::st
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, key);
     bool ok = completeToTask(ace, 0, call);
-    if (ok) enableDispatching(call, "job-task wake resume");
+    if (ok) enableDispatchingAtPark(call, "job-task wake resume");
     return ok;
 }
 
@@ -1094,7 +1094,7 @@ bool As36ControlStorageProcessor::postTypedEventToTask(int taskBlock, uint16_t e
         // (it stays queued for the next SVC 02), and a reload then rewound
         // the running task to its last request block.  A task the post
         // readies is switched to at the next host boundary.
-        enableDispatching(call, "typed-event resume");
+        enableDispatchingAtPark(call, "typed-event resume");
     }
     return ok;
 }
@@ -1125,7 +1125,7 @@ bool As36ControlStorageProcessor::postCommReadBlock(int taskId, int iob)
     trace_.comm("comm read post: ACE {:04X} -> task {:04X} (tb {:04X}), read block {:06X}, event {:04X}, flags {:02X}", ace,
                 taskId, taskBlock, iob, kCommEvent, kCommFlags);
     const bool ok = completeToTask(ace, 0, "communications read block");
-    if (ok) enableDispatching("communications read block", "comm read post resume");
+    if (ok) enableDispatchingAtPark("communications read block", "comm read post resume");
     return ok;
 }
 

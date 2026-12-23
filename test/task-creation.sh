@@ -98,6 +98,9 @@ set iar 1010
 step 1
 set iar 1010
 step 1
+# --- LPMR 80 80 disables dispatching (SA21-9436 1-29); the wait re-enables it --
+set iar 1020
+step 1
 # --- and a fifth with Q bit 7, which is ATASK's general wait ------------------
 set iar 1013
 step 1
