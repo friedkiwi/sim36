@@ -452,6 +452,9 @@ namespace {
 // names the whole pair (section 18.4, INFERRED); elsewhere the pair is the
 // address and the one below it.
 uint16_t pairHigh(uint16_t a) { return (a >= 0x60 && a <= 0x7F) ? static_cast<uint16_t>(a | 1) : a; }
+// The PACT registers sit among the ATRs, and like an ATR each address is one
+// register to a 2-byte access: the low byte is the register (18.4, INFERRED).
+bool isPactAddress(uint16_t a) { return a >= 0xA0 && a <= 0xA7; }
 
 }  // namespace
 
@@ -459,6 +462,7 @@ uint16_t MspHardware::readRegisterPair(uint16_t address)
 {
     const uint16_t a = pairHigh(fold(address));
     if (isAtrAddress(a)) return atrAt(a);
+    if (isPactAddress(a)) return readRegister(a);   // one register, high byte 00 (18.4)
     const uint8_t hi = readRegister(a);
     const uint8_t lo = readRegister(static_cast<uint16_t>((a - 1) & 0x1FF));
     return static_cast<uint16_t>((hi << 8) | lo);
@@ -468,6 +472,7 @@ void MspHardware::writeRegisterPair(uint16_t address, uint16_t value)
 {
     const uint16_t a = pairHigh(fold(address));
     if (isAtrAddress(a)) { atrAt(a) = atrValue(value); return; }
+    if (isPactAddress(a)) { writeRegister(a, static_cast<uint8_t>(value)); return; }
     writeRegister(a, static_cast<uint8_t>(value >> 8));
     writeRegister(static_cast<uint16_t>((a - 1) & 0x1FF), static_cast<uint8_t>(value));
 }

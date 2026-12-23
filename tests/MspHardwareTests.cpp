@@ -153,6 +153,13 @@ TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10,
     r.hw->writeRegisterPair(0x6C, 0x5A3C);
     CHECK(r.m.msp.arr == 0x5A3C);
     CHECK(r.m.msp.xr2 == 0x0000);
+    // A 2-byte access to a PACT register (A0-A7) is that one register: the
+    // low byte is written, and it reads back with high byte 00 (18.4).
+    r.hw->writeRegisterPair(0xA2, 0x1281);
+    CHECK(r.m.msp.pactXr2 == 0x81);
+    CHECK(r.hw->readRegisterPair(0xA2) == 0x0081);
+    CHECK(r.m.msp.pactXr1 == 0x00);
+    r.hw->writeRegisterPair(0xA2, 0x0000);
     // Outside 60-7F a pair is still (a, a-1).
     r.hw->writeRegisterPair(0x3B, 0x0102);
     CHECK(r.hw->readRegister(0x3B) == 0x01);
