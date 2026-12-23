@@ -23,6 +23,7 @@
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/ServiceProcessor.h"
 #include "Processors/Microcode/TwinaxAdapter.h"
+#include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Processors/Microcode/TwinaxStation.h"
 
 using namespace sim36::processors::microcode;
@@ -559,4 +560,31 @@ TEST_CASE("work station controller: a receive from an absent station ends in a S
     r.run(BusCoupler::kStartBudget + 200);
     CHECK((r.bc->adapter().status1() & 0x80) == 0x80);
     CHECK((r.bc->adapter().status2() & 0x60) == 0x60);   // op end, any check
+}
+
+TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the display station and polls it")
+{
+    Rig r;
+    TwinaxDisplayStation console(0);
+    r.cabling.plug(0, 0, &console);
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    // Port 0, station 0: load address counter 0000; write data (count byte,
+    // then 'H' 'I' in EBCDIC); poll.  The answer lands in word 0109.
+    c.controlStore().load(0x0100, {0x0060, 0x0215, 0x0000,           // transmit, chain: 15 00 00
+                                   0x0060, 0x0311, 0x02C8, 0xC900,   // transmit, chain: 11 02 C8 C9
+                                   0x0080, 0x0110, 0xFFFF});         // receive: poll, 2 bytes
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 400);
+    CHECK(console.cell(0, 0) == 0xC8);
+    CHECK(console.cell(0, 1) == 0xC9);
+    CHECK(console.renderRow(0).rfind("HI", 0) == 0);
+    // The poll's answer: the status byte (power-on exception 7) and the
+    // station's address.
+    CHECK((c.controlStore().word(0x0109) >> 8) == 0x0E);
+    CHECK((c.controlStore().word(0x0109) & 0xFF) == 0x00);
+    CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
+    CHECK((r.bc->adapter().status1() & 0x80) == 0x00);   // no time-out
 }
