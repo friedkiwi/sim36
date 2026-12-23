@@ -67,6 +67,10 @@ enum class MspStopCause : uint8_t {
     StepStop,              // run control 08
 };
 
+// Both causes are the same check to the main storage processor: the
+// instruction is suppressed and level 5 is raised (SA21-9436 1-30, 3-34).
+enum class StorageExceptionCause { ProtectedPage, UnprivilegedOperation };
+
 class MspServiceHost {
 public:
     virtual ~MspServiceHost() = default;
@@ -87,10 +91,13 @@ public:
     // every SVC only while tracing and otherwise only where this says so.
     virtual bool recordsSourceMember(uint8_t /*rByte*/) const { return false; }
 
-    // The MSP raised a storage-protection violation, a level 5 interrupt to
-    // the control processor.  True if a task was dispatched and the MSP
-    // should keep running, false if the machine must stop.
-    virtual bool raiseStorageProtection(uint16_t logical, bool forWrite) = 0;
+    // The MSP raised a storage exception, a level 5 interrupt to the control
+    // processor.  For ProtectedPage `logical` is the protected address; for
+    // UnprivilegedOperation it is the refused instruction's own.  True if a
+    // task was dispatched and the MSP should keep running, false if the
+    // machine must stop.
+    virtual bool raiseStorageProtection(uint16_t logical, bool forWrite,
+                                        StorageExceptionCause cause = StorageExceptionCause::ProtectedPage) = 0;
 
     // The native MSP interpreter returns to control storage for every
     // unassigned opcode.  On the Advanced/36 rb+0x30 bit 0 decides whether
@@ -116,9 +123,10 @@ public:
     {
         return svc(req) ? MspEventOutcome::Resume : MspEventOutcome::MachineStop;
     }
-    virtual MspEventOutcome onStorageException(uint16_t logical, bool forWrite)
+    virtual MspEventOutcome onStorageException(uint16_t logical, bool forWrite,
+                                               StorageExceptionCause cause = StorageExceptionCause::ProtectedPage)
     {
-        return raiseStorageProtection(logical, forWrite) ? MspEventOutcome::Resume : MspEventOutcome::MachineStop;
+        return raiseStorageProtection(logical, forWrite, cause) ? MspEventOutcome::Resume : MspEventOutcome::MachineStop;
     }
     // Resume is the native model's burst exit (execution goes on at
     // resumeIar); MachineStop is its program check.

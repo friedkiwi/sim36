@@ -368,6 +368,11 @@ jobs:
     # Unit tests and self-contained gates: the private AS/36 media is not
     # checked out here, so the volume gates skip (exit 77).  The preset leaves
     # VCPKG_TARGET_TRIPLET unset; vcpkg picks arm64-osx on this arm64 image.
+    #
+    # GitHub often has no macOS machine free and gives up on the job after 15
+    # minutes, which must not fail the run: macos-result below decides that.
+    # A tag's run stays strict, since the release needs this job's package.
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -417,6 +422,33 @@ jobs:
         with:
           name: sim36-macos-arm64
           path: sim36-macos-arm64.tar.gz
+
+  macos-result:
+    # Fails the run when the macOS build or tests failed, and only warns when
+    # no machine ever took the job: such a job has no runner and no steps.
+    needs: macos
+    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Check the macOS job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name == "macos") | "\(.conclusion) \(.steps | length) \(.runner_name // "")"')
+          read -r conclusion steps runner <<< "$job"
+          echo "macos: conclusion=$conclusion steps=$steps runner=$runner"
+          if [ "$conclusion" = success ]; then
+            exit 0
+          elif [ "$steps" = 0 ] && [ -z "$runner" ]; then
+            echo "::warning title=macOS not tested::GitHub had no macOS machine for this run, so nothing was built or tested on macOS."
+          else
+            echo "::error title=macOS failed::The macOS job ended with '$conclusion'; see its log."
+            exit 1
+          fi
 
   release:
     # A v* tag publishes the three packaged builds as a GitHub release, with

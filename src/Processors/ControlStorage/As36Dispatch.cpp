@@ -448,7 +448,7 @@ bool As36ControlStorageProcessor::waitAndDispatch(int tb, const std::string& cal
 }
 
 // =============================================================================
-// Level 5: a main-storage-program storage-protection violation
+// Level 5: a main-storage-program storage exception
 // =============================================================================
 
 // SA21-9436 1-30: a main storage program's access to a protected page is a
@@ -458,8 +458,10 @@ bool As36ControlStorageProcessor::waitAndDispatch(int tb, const std::string& cal
 // task is abnormally terminated.  Modelled: the abend bit, retirement from
 // both scheduler queues, the releases, and a dispatch of the rest.  Not
 // modelled: the specific MIC, the task dump and the 0AFB re-entry (3-109),
-// none of which a decoded source supplies.
-bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool forWrite)
+// none of which a decoded source supplies.  An operation only a privileged
+// program may use is the same check (3-34) and ends the task the same way.
+bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool forWrite,
+                                                         StorageExceptionCause cause)
 {
     // The reference's SignonExperiment auto-map arm is off by default and is
     // not ported.
@@ -469,15 +471,23 @@ bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool 
     // faulting task's registers are spilled to its block first.
     if (!enterSupervisorContext("LEVEL 5")) return false;
 
-    trace_.csp("LEVEL 5: main-storage-program storage-protection violation - logical {:04X} ({}); task block {:04X}, "
+    const bool unprivileged = cause == StorageExceptionCause::UnprivilegedOperation;
+    const std::string violation =
+        unprivileged ? fmt::format("privileged operation at {:04X} in a program that is not privileged", logical)
+                     : fmt::format("main-storage-program storage-protection violation - logical {:04X} ({})", logical,
+                                   forWrite ? "write" : "read");
+    trace_.csp("LEVEL 5: {}; task block {:04X}, "
                "request block {:04X}, IAR {:04X}, PMR {:02X}, PACT dir/xr1/xr2/iar {:02X}/{:02X}/{:02X}/{:02X} "
                "(SA21-9436 1-30, level 5 to the control processor)",
-               logical, forWrite ? "write" : "read", tb, rb, m_.msp.iar, m_.msp.pmr(), m_.msp.pactDir, m_.msp.pactXr1,
+               violation, tb, rb, m_.msp.iar, m_.msp.pmr(), m_.msp.pactDir, m_.msp.pactXr1,
                m_.msp.pactXr2, m_.msp.pactIar);
 
-    m_.reportCheck("storage protection (level 5)", 0x0000,
-                   fmt::format("logical {:04X} ({}) at IAR {:04X}, task {:04X}", logical, forWrite ? "write" : "read",
-                               m_.msp.iar, tb));
+    if (unprivileged)
+        m_.reportCheck("privileged operation (level 5)", 0x0000, fmt::format("at IAR {:04X}, task {:04X}", logical, tb));
+    else
+        m_.reportCheck("storage protection (level 5)", 0x0000,
+                       fmt::format("logical {:04X} ({}) at IAR {:04X}, task {:04X}", logical,
+                                   forWrite ? "write" : "read", m_.msp.iar, tb));
 
     if (!TaskBlock::isTaskBlock(m_, tb)) {
         trace_.csp("LEVEL 5: the dispatched block {:04X} is not a task block (no TB eyecatcher), so there is no owner to "
@@ -2116,14 +2126,20 @@ bool As36ControlStorageProcessor::specificResourceDequeue(SvcRequest& req)
 
 // Combine two share bytes into the one that describes holding both: the
 // higher level, flags from `a`, and two same-level requests that disagree
-// about the extended-level-1 bit escalate to stored level 3.
+// about the extended-level-1 bit escalate to stored level 3.  When `b`'s
+// level is the higher and is level 1, whether it is the extended one comes
+// with it (SA21-9436 3-107, inline parameter 1 bit 4).
 uint8_t As36ControlStorageProcessor::resourceShareCombine(uint8_t a, uint8_t b)
 {
     int la = a & AllocationQueueElement::kLevelMask;
     int lb = b & AllocationQueueElement::kLevelMask;
+    constexpr int kStoredLevel1 = 2;   // levels are stored plus one
 
     if (la > lb) return a;
-    if (la < lb) return static_cast<uint8_t>(lb | (a & 0xF0));
+    if (la < lb) {
+        const int extended = lb == kStoredLevel1 ? b & AllocationQueueElement::kExtendedLevel1 : 0;
+        return static_cast<uint8_t>(lb | extended | (a & 0xF0));
+    }
     if ((b & 0x02) == 0) return a;
     if (((a ^ b) & 0x0F) == 0) return a;
     return static_cast<uint8_t>(0x03 | (a & 0xF0));

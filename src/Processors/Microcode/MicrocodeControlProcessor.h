@@ -62,11 +62,11 @@ public:
     controlstorage::DispatchClass classify(uint8_t rByte) const override;
     bool svc(controlstorage::SvcRequest& req) override;
     std::string lastRefusal() const override;
-    bool raiseStorageProtection(uint16_t logical, bool forWrite) override;
+    bool raiseStorageProtection(uint16_t logical, bool forWrite, StorageExceptionCause cause) override;
     bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override;
     bool extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
     MspEventOutcome onSupervisorCall(controlstorage::SvcRequest& req) override;
-    MspEventOutcome onStorageException(uint16_t logical, bool forWrite) override;
+    MspEventOutcome onStorageException(uint16_t logical, bool forWrite, StorageExceptionCause cause) override;
     MspEventOutcome onInvalidInstruction(uint16_t resumeIar) override;
     MspEventOutcome onExtendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
     MspEventOutcome onHardwareStop(MspStopCause cause) override;

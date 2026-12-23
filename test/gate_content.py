@@ -137,6 +137,18 @@ class Operator:
             self.press("Enter")
         return self.wait_for("5677", timeout)
 
+    def stop_system_unprompted(self, timeout=180):
+        """STOP SYSTEM the way an operator watching the screen does: wait for
+        console mode, type the command on its command line, then only watch.
+        Console mode and the SYS-5677 message must both come up with no
+        further key; stop_system() presses Enter for them, which hides a
+        system that needs it.  The command line is SSP 7.5's (row 23)."""
+        self.session.attention(system_request=True)
+        self.session.wait_for_text("SYSTEM", timeout=30)
+        self.session.type_at(23, 6, "STOP SYSTEM")
+        self.session.press("Enter")
+        self.session.wait_for_text("STOP SYSTEM command has completed", timeout=timeout)
+
     def leave_console_mode(self, timeout=60):
         """Sys Req and Enter take the console back to the MAIN menu."""
         self.session.attention(system_request=True)

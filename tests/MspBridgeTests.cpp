@@ -48,7 +48,7 @@ public:
     controlstorage::DispatchClass classify(uint8_t) const override { return controlstorage::DispatchClass::Immediate; }
     bool svc(controlstorage::SvcRequest&) override { return false; }
     std::string lastRefusal() const override { return {}; }
-    bool raiseStorageProtection(uint16_t, bool) override { return false; }
+    bool raiseStorageProtection(uint16_t, bool, StorageExceptionCause) override { return false; }
     bool consumeInvalidOpcodeCheck(uint16_t) override { return true; }
     bool extendedControlStore(uint8_t, uint8_t, uint16_t) override { return false; }
     MspEventOutcome onHardwareStop(MspStopCause cause) override

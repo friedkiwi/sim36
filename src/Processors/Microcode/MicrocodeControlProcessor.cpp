@@ -103,14 +103,19 @@ std::string MicrocodeControlProcessor::lastRefusal() const
 {
     return state_.stopDetail.empty() ? std::string(kLevelFiveAnswer) : state_.stopDetail;
 }
-bool MicrocodeControlProcessor::raiseStorageProtection(uint16_t, bool) { return false; }
+bool MicrocodeControlProcessor::raiseStorageProtection(uint16_t, bool, StorageExceptionCause) { return false; }
 bool MicrocodeControlProcessor::consumeInvalidOpcodeCheck(uint16_t) { return true; }
 bool MicrocodeControlProcessor::extendedControlStore(uint8_t, uint8_t, uint16_t) { return false; }
 MspEventOutcome MicrocodeControlProcessor::onSupervisorCall(controlstorage::SvcRequest&)
 {
     return MspEventOutcome::Level5Pending;
 }
-MspEventOutcome MicrocodeControlProcessor::onStorageException(uint16_t, bool) { return MspEventOutcome::Level5Pending; }
+// Both causes latch the same storage exception (SB5 01, SB2 02) and raise
+// level 5: the cause matters only to the native model's report.
+MspEventOutcome MicrocodeControlProcessor::onStorageException(uint16_t, bool, StorageExceptionCause)
+{
+    return MspEventOutcome::Level5Pending;
+}
 MspEventOutcome MicrocodeControlProcessor::onInvalidInstruction(uint16_t) { return MspEventOutcome::Level5Pending; }
 MspEventOutcome MicrocodeControlProcessor::onExtendedControlStore(uint8_t, uint8_t, uint16_t)
 {
