@@ -342,6 +342,10 @@ void SimulatorSession::executeTokensCore(const Args& a)
         setAutoinstall(a);
         return;
     }
+    if (verb == "set" && a.size() > 1 && eq(a[1], "firmware")) {
+        setFirmware(a);
+        return;
+    }
     if (verb == "set" && a.size() > 1 &&
         (eq(a[1], "machine") || eq(a[1], "disk0") || eq(a[1], "diskette0") ||
          eq(a[1], "tape0") || eq(a[1], "station") || eq(a[1], "terminal") ||
@@ -353,6 +357,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "attach" || verb == "detach") { media(a); return; }
     if (verb == "create") { createMedia(a); return; }
     if (verb == "autoinstall") { autoinstall(a); return; }
+    if (verb == "firmware") { firmwareCommand(a); return; }
     if (verb == "trace" && !machineConstructed()) {
         if (a.size() > 1 && eq(a[1], "workstation"))
             throw MonitorError("'trace workstation' requires a constructed machine; use 'ipl pause' for a zero-instruction boundary");

@@ -18,6 +18,10 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 
+namespace sim36::firmware {
+struct RosLoad;
+}
+
 namespace sim36::monitor {
 
 // An operator error: bad arguments, unknown command, refused operation.
@@ -73,6 +77,12 @@ public:
     const configuration::EmulatorConfig& definition() const { return definition_; }
     // Where the terminal multiplexer listens; empty when it is not running.
     std::string multiplexerEndpoint() const;
+    // The IPL ROS words a hardware CSP of `model` loads at power-on: the
+    // configured file, else the well-known file in the current folder, else
+    // (asked at the interactive prompt, or `yes`) downloaded from bitsavers
+    // into the current folder.  Throws MonitorError naming the file, where
+    // to get it and where to put it.
+    firmware::RosLoad requireRos(const std::string& model, bool yes);
 
     // ---- IStationMultiplexerHost
     std::vector<host::MultiplexStationView> multiplexStations() override;
@@ -125,6 +135,11 @@ private:
     void checkInstalled(const std::string& id, bool verbose);
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
+    // firmware status|fetch|extract|load, set firmware <model> <path>|default
+    // (FirmwareCommand.cpp)
+    void firmwareCommand(const Args& a);
+    void setFirmware(const Args& a);
+    std::string firmwarePath(const std::string& model) const;
     friend class AutoInstallTarget;
     static void reportVolume(const std::string& path);
     static std::string mediaName(const std::string& path);

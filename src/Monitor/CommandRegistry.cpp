@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Firmware/FirmwareTable.h"
 #include "Install/ReleaseDefinition.h"
 #include "Monitor/CommandLine.h"
 
@@ -52,6 +53,8 @@ const std::vector<Command>& table()
         {"snapshot", L::Any, "session", "snapshot save|load <file>", "save or restore a native checkpoint", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
+        {"firmware", L::Any, "session", "firmware [status|fetch|extract|load] [<model>] ...",
+         "find, download or check the IPL ROS files of the hardware CSP", {}},
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
         {"stop", L::Machine, "execution", "stop", "stop execution at a safe boundary", {}},
@@ -207,7 +210,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"terminal"});
     } else if (verb == "set") {
         if (pos == 1) {
-            words({"machine", "station", "terminal", "autoinstall", "disk0", "diskette0", "tape0",
+            words({"machine", "station", "terminal", "autoinstall", "firmware", "disk0", "diskette0", "tape0",
                    "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8",
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
                    "wr4", "wr5", "wr6", "wr7"});
@@ -262,6 +265,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "autoinstall") && pos == 3 && at(2, "cache")) {
             words({"default"});
             out.paths = true;
+        } else if (at(1, "firmware") && pos == 2) {
+            for (const firmware::RosImage& r : firmware::rosImages()) out.words.push_back(r.model);
+        } else if (at(1, "firmware") && pos == 3) {
+            words({"default"});
+            out.paths = true;
         } else if (at(1, "terminal") && pos == 2) {
             words({"multiplex"});
         } else if (at(1, "terminal") && pos == 3) {
@@ -300,6 +308,19 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
                 for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
         } else if (!at(1, "list")) {
             words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
+        }
+    } else if (verb == "firmware") {
+        if (pos == 1) {
+            words({"status", "fetch", "extract", "load"});
+        } else if (pos == 2) {
+            for (const firmware::RosImage& r : firmware::rosImages()) out.words.push_back(r.model);
+            if (at(1, "fetch")) out.words.push_back("all");
+        } else if (pos == 3 && at(1, "extract")) {
+            out.paths = true;
+        } else if (pos == 3 && at(1, "fetch")) {
+            words({"--offline"});
+        } else if (pos == 3 && at(1, "load")) {
+            words({"--yes"});
         }
     } else if (verb == "reset" && pos == 1) {
         words({"--yes"});
@@ -433,7 +454,7 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" ||
         verb == "reset" || verb == "save" || verb == "start" || verb == "stop" ||
         verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
-        verb == "autoinstall")
+        verb == "autoinstall" || verb == "firmware")
         return true;
     if (verb == "snapshot") return a.size() > 1 && equalsIgnoreCase(a[1], "load");
     // Ordinary trace-category changes only update an atomic logging mask.
@@ -449,7 +470,8 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
                                 equalsIgnoreCase(a[1], "status") ||
                                 equalsIgnoreCase(a[1], "terminal"));
     if (verb == "set")
-        return a.size() > 1 && (equalsIgnoreCase(a[1], "terminal") || equalsIgnoreCase(a[1], "autoinstall"));
+        return a.size() > 1 && (equalsIgnoreCase(a[1], "terminal") || equalsIgnoreCase(a[1], "autoinstall") ||
+                                equalsIgnoreCase(a[1], "firmware"));
     return false;
 }
 

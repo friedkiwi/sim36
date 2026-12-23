@@ -3,6 +3,7 @@
 // validates and latches it into a constructed machine.
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -146,6 +147,12 @@ public:
     // Where `autoinstall` keeps the media it downloads; empty for the host's
     // per-user cache folder.  `set autoinstall cache <dir>|default`.
     std::string autoinstallCache;
+
+    // The IPL ROS file a hardware CSP loads, per model ("5364" ->
+    // "/roms/S36ROS.CSP"); a model with no entry uses its well-known file
+    // name in the current folder.  `set firmware <model> <path>|default`,
+    // INI `[machine] csp_ros_<model> = <path>`.  See docs/firmware.md.
+    std::map<std::string, std::string> firmwarePaths;
 
     // Sectors of task work area, direct area word 1124.  SA21-9436's TWAL
     // entry: "The default value is 60 sectors."

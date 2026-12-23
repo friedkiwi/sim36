@@ -134,6 +134,9 @@ add_library(sim36core STATIC
     src/Devices/WorkStationIob.cpp
     src/Devices/UnitBlock.cpp
     src/Devices/VirtualFixedDisk.cpp
+    src/Firmware/FirmwareExtract.cpp
+    src/Firmware/FirmwareLocator.cpp
+    src/Firmware/FirmwareTable.cpp
     src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
     src/Host/CurlWebSocket.cpp
@@ -155,6 +158,7 @@ add_library(sim36core STATIC
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
     src/Monitor/AutoInstallCommand.cpp
+    src/Monitor/FirmwareCommand.cpp
     src/Monitor/CommandLine.cpp
     src/Monitor/CommandRegistry.cpp
     src/Monitor/CspCommands.cpp
@@ -291,6 +295,7 @@ add_executable(sim36_tests
     tests/BlankMediaTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
+    tests/FirmwareTests.cpp
     tests/HostEventOrderTests.cpp
     tests/MachineStateTests.cpp
     tests/MicrocodeTests.cpp

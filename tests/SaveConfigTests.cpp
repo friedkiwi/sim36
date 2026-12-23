@@ -81,6 +81,7 @@ void checkSameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
     CHECK(tapeOf(a).path == tapeOf(b).path);
     CHECK(tapeOf(a).readOnly == tapeOf(b).readOnly);
     CHECK(a.autoinstallCache == b.autoinstallCache);
+    CHECK(a.firmwarePaths == b.firmwarePaths);
     CHECK(sortedStations(a) == sortedStations(b));
     REQUIRE(a.commLines.size() == b.commLines.size());
     for (std::size_t i = 0; i < a.commLines.size(); i++) {
