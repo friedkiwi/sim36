@@ -183,6 +183,35 @@ dump 0F35 3
 quit
 EOF
 
+# Two owners of one resource, at every level the manual's table (3-107) pairs
+# with level 1.  One file per holder, so each answer is read on its own.
+share()   # <name> <address of the holder's enqueue>
+{
+    cat > "$TMP/$1.sim" <<EOF
+do $ROOT/test/advanced36-nolisten.sim
+attach disk0 $SIM36_VOLUME overlay
+ipl pause
+loadfile $TMP/blocks.bin 0B00
+loadfile $TMP/code.bin 1000
+trace csp
+set xr2 0C03
+set iar $2
+step 1
+$(for ask in 1064 1068 106C 1070; do
+    printf 'set xr1 0B00\nset xr2 0C03\nset iar %s\nstep 1\n' $ask
+    printf 'set xr1 0B00\nset xr2 0C03\nset iar 1074\nstep 1\n'
+done)
+quit
+EOF
+    "$SIM36" -s "$TMP/$1.sim" 2>&1 | awk '
+        /SVC 21: enqueue on resource queue 000C03/ { asked = $0; sub(/.*\(/, "", asked); sub(/\).*/, "", asked) }
+        /SVC 21: enqueue on resource queue 000C03/ { job = /owner JCB/ }   # the second owner only
+        job && /owns resource queue 000C03 - Equal/ { print asked ": shares" }
+        job && /incompatible level and the caller did not ask to wait/ { print asked ": refused" }' > "$TMP/$1.answers"
+}
+share extended 1060
+share plain 1078
+
 out=$("$SIM36" -s "$TMP/one.sim" 2>&1)
 out="$out
 $("$SIM36" -s "$TMP/two.sim" 2>&1)
@@ -256,6 +285,17 @@ check "11  termination walks the task's AQE queue " 'SVC 11: task termination re
 check "11  ...and releases its allocation element " 'SVC 11: task termination resource cleanup released 1 AQE(s) for task 0F00; tb+53..55=000000'
 check "11  ...leaving the resource queue empty     " '000c01  00 00 00'
 check "11  ...through ordinary AQE dequeue         " 'AQE 00FFF0 dequeued from resource queue 000C03 and owner queue 000F35, 16 bytes freed'
+
+# --- who shares with a level 1 owner (3-107) ---------------------------------
+out=$(sed 's/^/extended holder, /' "$TMP/extended.answers"; sed 's/^/plain holder, /' "$TMP/plain.answers")
+check "21  extended level 1 shares with extended  " 'extended holder, level 1 extended: shares'
+check "21  ...and with level 0                    " 'extended holder, level 0: shares'
+check "21  ...but not with plain level 1          " 'extended holder, level 1: refused'
+check "21  ...nor with level 2                    " 'extended holder, level 2: refused'
+check "21  plain level 1 shares with plain        " 'plain holder, level 1: shares'
+check "21  ...and with level 0                    " 'plain holder, level 0: shares'
+check "21  ...but not with extended level 1       " 'plain holder, level 1 extended: refused'
+check "21  ...nor with level 2                    " 'plain holder, level 2: refused'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
