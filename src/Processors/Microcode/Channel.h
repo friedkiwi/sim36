@@ -4,9 +4,15 @@
 // SILSB answer and the absent-device check.  An I/O to an address no
 // attachment answers sets CEB 40, and with checks enabled raises a machine
 // check with the family's PEB bits.
+//
+// A sense from the channel in forced even parity mode (IOCL 6) delivers a
+// byte with bad parity (P-37): the answer says so and the core marks it.  An
+// I/O storage transfer at device 00 moves nothing: `value` is left as the
+// core passed it.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -47,19 +53,29 @@ public:
     uint8_t senseInterruptLevelStatus(uint8_t interruptAddress) override;
     bool ioCondition(uint8_t device, uint8_t m) override;
     void ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value) override;
+    CspSensed ioSenseDetail(uint8_t device, uint8_t m) override;
+    CspSensed ioControlSenseDetail(uint8_t device, uint8_t m) override;
 
     void attach(std::unique_ptr<CspAttachment> card);
     // Where an absent-device machine check goes.
     void setCore(CspCore* core) { core_ = core; }
+    // The same, for a test without a core.  Takes precedence over the core.
+    void setMachineCheckSink(std::function<void(uint8_t pebBits)> sink) { sink_ = std::move(sink); }
 
 private:
     CspAttachment* find(uint8_t device);
     void absent(uint8_t device);
+    void machineCheck(uint8_t pebBits);
+    bool evenParityLoadChecked(uint8_t device, bool control, uint8_t m);
+    CspSensed channelSensed(uint16_t value, bool word);
+    void channelLoad(uint8_t m, uint8_t value);
+    void channelControlLoad(uint8_t m, uint8_t value);
 
     CspState& s_;
     const CspFamily& family_;
     std::vector<std::unique_ptr<CspAttachment>> cards_;
     CspCore* core_ = nullptr;
+    std::function<void(uint8_t)> sink_;
 };
 
 }  // namespace sim36::processors::microcode
