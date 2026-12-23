@@ -378,6 +378,24 @@ These gates have the label `volume` but not `autoinstall`
   CNFIGICF. SSP-ICF APPC needs `$IRMAP`, which the bitsavers media do not
   have, so no autoinstall volume can enable an APPC subsystem. Without that
   volume these gates are skipped.
+- `ssp75_lpp_regression` (also labelled `lpp75`) drives the licensed
+  programs installed on the SSP 7.5 volume as an operator would, with our
+  own programs and text (`test/ssp75-lpp-regression.py`). SEU enters
+  members and extends one. RPGC and COBOLC compile members, and OCL runs
+  them. POP lists, browses and edits the library. BASIC runs, SAVEs and
+  LOADs a program. Query/36, IDDU, SDA, DFU and WSU start. On the console,
+  DisplayWrite/36 creates, saves and revises a document. Printing that
+  document is a known failure, and the gate reports it without failing:
+  DW/36 does not support sim36's virtual printer (TXT-0802). It takes
+  about two minutes:
+
+  ```sh
+  SIM36_VOLUME=/path/to/ssp75.img ctest --test-dir build/linux -L lpp75 --output-on-failure
+  ```
+
+  To run it against another build's binary, call the script directly:
+  `SIM36=<build>/sim36 SIM36_VOLUME=<volume> sh test/ssp75-lpp-regression.sh`
+  (set `S36_PORT_BASE` when you are outside ctest's network namespace).
 
 The A/36-only paths that no autoinstall volume reaches, such as the unit
 definition table records only an Advanced/36 writes, transient 3E and the

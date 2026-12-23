@@ -665,6 +665,20 @@ if(Python3_Interpreter_FOUND)
 endif()
 sim36_autoinstall_gates(RELEASES r5p GATES ipl_printer_rebuild history_regression printer_topology)
 
+# The licensed programs on the licensed SSP 7.5 volume, driven as an operator
+# drives them with our own programs and text (test/ssp75-lpp-regression.py):
+# SEU, RPG II, POP, BASIC, Query/36, IDDU, SDA and DisplayWrite/36.  Needs
+# SIM36_VOLUME; no autoinstall volume has these programs, so it never takes
+# one.  `ctest -L lpp75` selects it.
+if(Python3_Interpreter_FOUND)
+    sim36_add_test(NAME ssp75_lpp_regression BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/ssp75-lpp-regression.sh)
+    set_tests_properties(ssp75_lpp_regression PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 900
+        LABELS "volume;lpp75"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
+endif()
+
 # End-to-end gates (test/e2e-*): the guest driven as an operator drives it,
 # on autoinstall volumes only (never the licensed SSP 7.5 one).  Each carries
 # the label e2e and one tier, which the workflows select by:
