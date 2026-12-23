@@ -147,7 +147,8 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                 cspStopped = true;
                 break;
             }
-            ++state_.instructions;
+            // CspCore::step counted the instruction in CspState::instructions;
+            // the timer and the I/O clocks follow it here.
             control_->advance(1);
             ++ran;
             if (bridge_->takeSynchronisation() || state_.request != requests) break;
