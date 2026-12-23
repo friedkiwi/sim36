@@ -109,7 +109,7 @@ constexpr int kDiskReadBuffer = 0x20000;
 
 void MonitorCli::diskette(const std::vector<std::string>& a)
 {
-    auto& drive = m_.devices().diskette;
+    auto& drive = m_.media().diskette;
     std::string what = a.size() > 1 ? toLower(a[1]) : "show";
 
     if (what == "eject") {
@@ -155,10 +155,12 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} head(s) = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
-    fmt::print("  reads {} ({} record(s))   writes {} ({} record(s))\n", drive.readsIssued(), drive.recordsRead(),
-               drive.writesIssued(), drive.recordsWritten());
-    if (drive.protectedWrites() > 0)
-        fmt::print("  write-protected: {} write request(s) answered 45, nothing written\n", drive.protectedWrites());
+    // What the guest asked of the drive is the device layer's to count.
+    const auto& device = m_.devices().diskette;
+    fmt::print("  reads {} ({} record(s))   writes {} ({} record(s))\n", device.readsIssued(), device.recordsRead(),
+               device.writesIssued(), device.recordsWritten());
+    if (device.protectedWrites() > 0)
+        fmt::print("  write-protected: {} write request(s) answered 45, nothing written\n", device.protectedWrites());
 }
 
 void MonitorCli::disketteRead(const std::vector<std::string>& a)
@@ -219,7 +221,7 @@ void MonitorCli::disketteWrite(const std::vector<std::string>& a)
         return;
     }
 
-    auto& drive = m_.devices().diskette;
+    auto& drive = m_.media().diskette;
     if (!drive.hasMedium()) {
         fmt::print("the drive is empty\n");
         return;
@@ -248,7 +250,7 @@ void MonitorCli::disketteWrite(const std::vector<std::string>& a)
 
 void MonitorCli::tape(const std::vector<std::string>& a)
 {
-    auto& drive = m_.devices().tape;
+    auto& drive = m_.media().tape;
     std::string what = a.size() > 1 ? toLower(a[1]) : "status";
 
     if (what == "load") {
@@ -387,7 +389,7 @@ void MonitorCli::tapeStatus()
 
 std::unique_ptr<TapeManifest> MonitorCli::loadTapeManifest(std::string& reason)
 {
-    auto& drive = m_.devices().tape;
+    auto& drive = m_.media().tape;
     reason.clear();
     if (drive.medium() == nullptr) {
         reason = "the tape drive is empty";

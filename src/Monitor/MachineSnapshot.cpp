@@ -381,7 +381,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
     if (definition.volumePath.empty() || !fs::exists(definition.volumePath))
         throw std::runtime_error("snapshot requires the configured fixed disk");
     if (!definition.diskettePath.empty() && !fs::exists(definition.diskettePath) &&
-        (machine == nullptr || !machine->devices().diskette.hasMedium()))
+        (machine == nullptr || !machine->media().diskette.hasMedium()))
         throw std::runtime_error("configured diskette is absent");
     if (machine != nullptr) {
         // The runtime record is the native model's own state.  Refuse before
@@ -418,7 +418,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
                                          p->id() + " first");
         // The archive copies the tape medium from disk: what the guest wrote
         // must be there first.
-        machine->devices().tape.sync();
+        machine->media().tape.sync();
     }
 
     fs::path full = fs::absolute(path);
@@ -434,18 +434,18 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             w.boolean(machine != nullptr);
             w.i32(static_cast<int32_t>(machine == nullptr ? pendingTrace : machine->trace.flags.load()));
             w.boolean(machine == nullptr ? definition.volumeReadOnly : machine->diskBackend().readOnly());
-            w.boolean(machine != nullptr && machine->devices().diskette.hasMedium()
-                          ? machine->devices().diskette.medium()->readOnly()
+            w.boolean(machine != nullptr && machine->media().diskette.hasMedium()
+                          ? machine->media().diskette.medium()->readOnly()
                           : definition.disketteReadOnly);
-            w.boolean(machine != nullptr && machine->devices().tape.medium() != nullptr
-                          ? machine->devices().tape.medium()->readOnly()
+            w.boolean(machine != nullptr && machine->media().tape.medium() != nullptr
+                          ? machine->media().tape.medium()->readOnly()
                           : definition.tape == nullptr ? false : definition.tape->readOnly);
             writeVolume(w, definition, machine);
-            w.file(machine != nullptr && machine->devices().diskette.hasMedium()
-                       ? machine->devices().diskette.medium()->path()
+            w.file(machine != nullptr && machine->media().diskette.hasMedium()
+                       ? machine->media().diskette.medium()->path()
                        : definition.diskettePath);
-            std::string tape = machine != nullptr && machine->devices().tape.medium() != nullptr
-                                   ? machine->devices().tape.medium()->path()
+            std::string tape = machine != nullptr && machine->media().tape.medium() != nullptr
+                                   ? machine->media().tape.medium()->path()
                                    : definition.tape == nullptr ? std::string() : definition.tape->path;
             w.directory(tape);
             if (machine != nullptr) writeRuntime(w, *machine);
@@ -887,10 +887,10 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
     w.ints(d.commLines);
     w.bytes(d.diskCompression);
 
-    bool tape = m.devices().tape.medium() != nullptr;
+    bool tape = m.media().tape.medium() != nullptr;
     w.boolean(tape);
     if (tape) {
-        storage::TapePosition p = m.devices().tape.medium()->readPosition();
+        storage::TapePosition p = m.media().tape.medium()->readPosition();
         w.i32(p.fileNumber);
         w.i32(p.blockNumber);
         w.boolean(p.atTapeMark);

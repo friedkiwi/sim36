@@ -26,6 +26,7 @@
 
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
+#include "Devices/MediaSet.h"
 #include "Storage/TapeBackend.h"
 
 namespace sim36::devices {
@@ -127,14 +128,23 @@ public:
 
 class VirtualTape {
 public:
-    VirtualTape(machine::MachineState& m, monitor::Tracer& trace) : m_(m), trace_(trace) {}
+    // The drive is the machine's (MediaSet); this is the native CSP's
+    // request layer over it.  Without a drive to borrow, as in a test that
+    // builds the device alone, it keeps one of its own.
+    VirtualTape(machine::MachineState& m, TapeDrive& drive, monitor::Tracer& trace);
+    VirtualTape(machine::MachineState& m, monitor::Tracer& trace);
+    ~VirtualTape();
+    VirtualTape(const VirtualTape&) = delete;
+    VirtualTape& operator=(const VirtualTape&) = delete;
 
+    TapeDrive& drive() { return drive_; }
+    const TapeDrive& drive() const { return drive_; }
     // The cartridge in the drive, or null.  Mount and dismount are runtime
     // operations because that is what a tape drive is.
-    storage::ITapeBackend* medium() { return medium_.get(); }
-    const storage::ITapeBackend* medium() const { return medium_.get(); }
+    storage::ITapeBackend* medium() { return drive_.medium(); }
+    const storage::ITapeBackend* medium() const { return drive_.medium(); }
     // True once a cartridge is mounted AND spun up.
-    bool hasCartridge() const { return medium_ != nullptr && medium_->loaded(); }
+    bool hasCartridge() const { return drive_.hasCartridge(); }
 
     long long readsIssued() const { return readsIssued_; }
     long long writesIssued() const { return writesIssued_; }
@@ -143,16 +153,11 @@ public:
     const std::vector<uint8_t>& lastRead() const { return lastRead_; }
     bool hasLastRead() const { return hasLastRead_; }
 
-    // Mount a tape backend and spin it up (SCSI LOAD).  Any cartridge
-    // already in the drive is unloaded first.
-    void load(std::unique_ptr<storage::ITapeBackend> medium);
-    // Dismount the cartridge, flushing any pending writes.  Throws
-    // storage::TapeIoError, leaving the cartridge mounted, when the flush
-    // fails.
-    bool unload();
-    // Persist every write made so far (before a snapshot archives the
-    // medium).  Throws storage::TapeIoError when the host refuses.
-    void sync();
+    // The drive's own load, unload and sync (see TapeDrive); the drive tells
+    // this device when its cartridge changes.
+    void load(std::unique_ptr<storage::ITapeBackend> medium) { drive_.load(std::move(medium)); }
+    bool unload() { return drive_.unload(); }
+    void sync() { drive_.sync(); }
 
     // The byte written into the guest structure for a device this
     // configuration does not provide, and where it goes: the same decline
@@ -188,9 +193,15 @@ private:
     bool hostFault(int iob, const std::string& what);
     void postError(int iob, int completion, int mic);
 
+    // A cartridge change ends whatever this device knew of the old one.
+    void cartridgeChanged();
+
     machine::MachineState& m_;
     monitor::Tracer& trace_;
-    std::unique_ptr<storage::ITapeBackend> medium_;
+    // Set only when no drive was given; declared before drive_ so it exists
+    // when drive_ is bound to it.
+    std::unique_ptr<TapeDrive> ownDrive_;
+    TapeDrive& drive_;
     long long readsIssued_ = 0, writesIssued_ = 0, controlOps_ = 0, unmappedCommands_ = 0;
     std::vector<uint8_t> lastRead_;
     std::vector<uint8_t> activeHeaderLabels_;

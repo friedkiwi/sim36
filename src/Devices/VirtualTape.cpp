@@ -34,28 +34,25 @@ const char* TapeIob::commandName(int command)
     }
 }
 
-void VirtualTape::load(std::unique_ptr<storage::ITapeBackend> medium)
+VirtualTape::VirtualTape(machine::MachineState& m, TapeDrive& drive, monitor::Tracer& trace)
+    : m_(m), trace_(trace), drive_(drive)
 {
-    unload();
-    activeHeaderLabels_.clear();
-    reloadDataRead_ = false;
-    medium_ = std::move(medium);
-    if (medium_) medium_->load();
+    drive_.setChangeListener([this] { cartridgeChanged(); });
 }
 
-bool VirtualTape::unload()
+VirtualTape::VirtualTape(machine::MachineState& m, monitor::Tracer& trace)
+    : m_(m), trace_(trace), ownDrive_(std::make_unique<TapeDrive>()), drive_(*ownDrive_)
 {
-    if (!medium_) return false;
-    medium_->unload();
-    medium_.reset();
-    activeHeaderLabels_.clear();
-    reloadDataRead_ = false;
-    return true;
+    drive_.setChangeListener([this] { cartridgeChanged(); });
 }
 
-void VirtualTape::sync()
+// A borrowed drive outlives this device, so it must stop calling it.
+VirtualTape::~VirtualTape() { drive_.setChangeListener(nullptr); }
+
+void VirtualTape::cartridgeChanged()
 {
-    if (medium_) medium_->sync();
+    activeHeaderLabels_.clear();
+    reloadDataRead_ = false;
 }
 
 bool VirtualTape::execute(int iob, uint8_t qByte)
@@ -181,24 +178,24 @@ bool VirtualTape::initializeStandard(int iob, int modifier, int length, int buff
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
     }
-    medium_->rewind();
+    medium()->rewind();
     activeHeaderLabels_.clear();
     reloadDataRead_ = false;
-    TapeResult r = medium_->writeBlock(label.data(), 0, static_cast<int>(label.size()));
+    TapeResult r = medium()->writeBlock(label.data(), 0, static_cast<int>(label.size()));
     if (r == TapeResult::NotReady) return notReady(iob);
     if (r == TapeResult::WriteProtected) {
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicWriteProtected);
         return false;
     }
-    if (r != TapeResult::Ok || medium_->writeTapeMark() != TapeResult::Ok ||
-        medium_->writeTapeMark() != TapeResult::Ok) {
+    if (r != TapeResult::Ok || medium()->writeTapeMark() != TapeResult::Ok ||
+        medium()->writeTapeMark() != TapeResult::Ok) {
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
     }
-    medium_->rewind();
+    medium()->rewind();
     writesIssued_++;
     controlOps_++;
-    trace_.diskIo("  command 12 wrote VOL1 and two filemarks, then rewound; {}", medium_->readPosition().toString());
+    trace_.diskIo("  command 12 wrote VOL1 and two filemarks, then rewound; {}", medium()->readPosition().toString());
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
@@ -228,7 +225,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         int total = 0;
         for (;;) {
             std::vector<uint8_t> block;
-            TapeResult r = medium_->readBlock(block);
+            TapeResult r = medium()->readBlock(block);
             if (r == TapeResult::TapeMark) break;
             if (r == TapeResult::NotReady) return notReady(iob);
             if (r == TapeResult::RecordError) return dataCheck(iob, "command 13/00 reload");
@@ -263,7 +260,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         reloadDataRead_ = true;
         controlOps_++;
         trace_.diskIo("  command 13/00 loaded {} #IPLBOOT byte(s) at translated {:06X}; {}",
-                      total, firstDestination, medium_->readPosition().toString());
+                      total, firstDestination, medium()->readPosition().toString());
         IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
         return true;
     }
@@ -278,11 +275,11 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         return false;
     }
 
-    medium_->rewind();
+    medium()->rewind();
     activeHeaderLabels_.clear();
     reloadDataRead_ = false;
     std::vector<uint8_t> label;
-    TapeResult r = medium_->readBlock(label);
+    TapeResult r = medium()->readBlock(label);
     if (r == TapeResult::NotReady) return notReady(iob);
     if (r == TapeResult::RecordError) return dataCheck(iob, "command 13 VOL1");
     if (r != TapeResult::Ok || label.size() != 80 || label[0] != 0xE5 || label[1] != 0xD6 || label[2] != 0xD3 ||
@@ -299,7 +296,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
     hasLastRead_ = true;
     readsIssued_++;
     trace_.diskIo("  command 13/{:02X} rewound and returned the 80-byte VOL1 label; {}", modifier,
-                  medium_->readPosition().toString());
+                  medium()->readPosition().toString());
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
@@ -318,8 +315,8 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
         return false;
     }
-    if (medium_->readOnly()) {
-        trace_.diskIo("  command 14 REFUSED - {} is write-protected", medium_->path());
+    if (medium()->readOnly()) {
+        trace_.diskIo("  command 14 REFUSED - {} is write-protected", medium()->path());
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicWriteProtected);
         return false;
     }
@@ -344,7 +341,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
     }
 
     int spaced = 0;
-    TapeResult r = medium_->spaceFiles(-1, spaced);
+    TapeResult r = medium()->spaceFiles(-1, spaced);
     if ((r != TapeResult::Ok && r != TapeResult::TapeMark) || spaced != 1) {
         trace_.diskIo("  command 14 could not back over the terminal filemark: {} after {} mark(s)",
                       storage::tapeResultName(r), spaced);
@@ -352,7 +349,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
         return false;
     }
     for (int record = 0; record < 4; record++) {
-        r = medium_->writeBlock(labels.data(), record * 80, 80);
+        r = medium()->writeBlock(labels.data(), record * 80, 80);
         if (r != TapeResult::Ok) {
             trace_.diskIo("  command 14 label write {} stopped on {}", record + 1, storage::tapeResultName(r));
             postError(iob, TapeIob::kCompletionError,
@@ -361,7 +358,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
         }
         writesIssued_++;
     }
-    r = medium_->writeTapeMark();
+    r = medium()->writeTapeMark();
     if (r != TapeResult::Ok) {
         postError(iob, TapeIob::kCompletionError,
                   r == TapeResult::WriteProtected ? TapeIob::kMicWriteProtected : TapeIob::kMicInvalidCommand);
@@ -371,7 +368,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
     reloadDataRead_ = false;
     controlOps_++;
     trace_.diskIo("  command 14 wrote HDR1/HDR2/UHL1/UHL2 and the closing filemark; {}",
-                  medium_->readPosition().toString());
+                  medium()->readPosition().toString());
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
@@ -410,7 +407,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
         int remaining = 0;
         for (;;) {
             std::vector<uint8_t> label;
-            TapeResult r = medium_->readBlock(label);
+            TapeResult r = medium()->readBlock(label);
             if (r == TapeResult::TapeMark) break;
             if (r == TapeResult::NotReady) return notReady(iob);
             if (r == TapeResult::RecordError) {
@@ -440,7 +437,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
         }
         controlOps_++;
         trace_.diskIo("  command 19 consumed {} header labels and their closing mark; {}",
-                      activeHeaderLabels_.size() / 80, medium_->readPosition().toString());
+                      activeHeaderLabels_.size() / 80, medium()->readPosition().toString());
         IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
         return true;
     }
@@ -451,12 +448,12 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
         return false;
     }
-    if (medium_->readOnly()) {
+    if (medium()->readOnly()) {
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicWriteProtected);
         return false;
     }
 
-    TapeResult r = medium_->writeTapeMark();
+    TapeResult r = medium()->writeTapeMark();
     if (r != TapeResult::Ok) {
         postError(iob, TapeIob::kCompletionError,
                   r == TapeResult::WriteProtected ? TapeIob::kMicWriteProtected : TapeIob::kMicInvalidCommand);
@@ -470,7 +467,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
     std::copy(std::begin(utl), std::end(utl), trailers.begin() + 160);
     std::copy(std::begin(utl), std::end(utl), trailers.begin() + 240);
     for (int record = 0; record < 4; record++) {
-        r = medium_->writeBlock(trailers.data(), record * 80, 80);
+        r = medium()->writeBlock(trailers.data(), record * 80, 80);
         if (r != TapeResult::Ok) {
             postError(iob, TapeIob::kCompletionError,
                       r == TapeResult::WriteProtected ? TapeIob::kMicWriteProtected : TapeIob::kMicInvalidCommand);
@@ -478,7 +475,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
         }
         writesIssued_++;
     }
-    r = medium_->writeTapeMark();
+    r = medium()->writeTapeMark();
     if (r != TapeResult::Ok) {
         postError(iob, TapeIob::kCompletionError,
                   r == TapeResult::WriteProtected ? TapeIob::kMicWriteProtected : TapeIob::kMicInvalidCommand);
@@ -486,7 +483,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
     }
     controlOps_ += 2;
     trace_.diskIo("  command 19 closed the data file and wrote EOF1/EOF2/UTL1/UTL2 plus a closing mark; {}",
-                  medium_->readPosition().toString());
+                  medium()->readPosition().toString());
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
@@ -507,7 +504,7 @@ bool VirtualTape::finalizeVolume(int iob, int modifier, int length)
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
         return false;
     }
-    TapeResult r = medium_->writeTapeMark();
+    TapeResult r = medium()->writeTapeMark();
     if (r != TapeResult::Ok) {
         postError(iob, TapeIob::kCompletionError,
                   r == TapeResult::WriteProtected ? TapeIob::kMicWriteProtected : TapeIob::kMicInvalidCommand);
@@ -517,7 +514,7 @@ bool VirtualTape::finalizeVolume(int iob, int modifier, int length)
     reloadDataRead_ = false;
     controlOps_++;
     trace_.diskIo("  command 1B wrote the second terminal mark and finalized the tape session; {}",
-                  medium_->readPosition().toString());
+                  medium()->readPosition().toString());
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
@@ -533,8 +530,8 @@ bool VirtualTape::unloadCommand(int iob, int modifier, int length)
     // the unload arm.
     // The arm does not read the modifier (see TapeIob::kModifierReadingCommands).
     trace_.diskIo("  command 27/{:02X}, work area {}", modifier, length);
-    const std::string path = medium_->path();
-    medium_->unload();
+    const std::string path = medium()->path();
+    medium()->unload();
     activeHeaderLabels_.clear();
     reloadDataRead_ = false;
     controlOps_++;
@@ -568,14 +565,14 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
     }
 
     static constexpr uint8_t hdr1[] = {0xC8, 0xC4, 0xD9, 0xF1};
-    medium_->rewind();
+    medium()->rewind();
     reloadDataRead_ = false;
     bool matched = false;
     int records = 0;
     std::vector<uint8_t> labels;
     for (;;) {
         std::vector<uint8_t> block;
-        TapeResult r = medium_->readBlock(block);
+        TapeResult r = medium()->readBlock(block);
         if (r == TapeResult::Ok) {
             records++;
             readsIssued_++;
@@ -599,7 +596,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
                 m_.writeHalf(iob + TapeIob::kOffReturnedLength, static_cast<uint16_t>(labels.size()));
                 activeHeaderLabels_ = labels;
                 trace_.diskIo("  command 16 found the requested 17-byte HDR1 identifier after {} label record(s); {}",
-                              records, medium_->readPosition().toString());
+                              records, medium()->readPosition().toString());
                 IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
                 return true;
             }
@@ -609,7 +606,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
         if (r == TapeResult::RecordError) return dataCheck(iob, "command 16 label search");
 
         trace_.diskIo("  command 16 did not find the requested HDR1 identifier: {} after {} record(s); {}",
-                      storage::tapeResultName(r), records, medium_->readPosition().toString());
+                      storage::tapeResultName(r), records, medium()->readPosition().toString());
         // The tape find returns internal condition 0x001b.  The decoded MIC/source
         // generation routine maps it through the local table entry
         // 0x6236 and generates the complete guest status below.  A real
@@ -649,7 +646,7 @@ bool VirtualTape::finishReadDataSet(int iob, int completion)
     const int labelCount = static_cast<int>(expected.size() / 80);
     for (int record = 0; record < labelCount; record++) {
         std::vector<uint8_t> actual;
-        TapeResult r = medium_->readBlock(actual);
+        TapeResult r = medium()->readBlock(actual);
         if (r == TapeResult::NotReady) return notReady(iob);
         if (r == TapeResult::RecordError) return dataCheck(iob, "command 22 trailer label");
         bool matches = r == TapeResult::Ok && actual.size() == 80;
@@ -678,7 +675,7 @@ bool VirtualTape::finishReadDataSet(int iob, int completion)
         hasLastRead_ = true;
     }
     std::vector<uint8_t> ignored;
-    TapeResult r = medium_->readBlock(ignored);
+    TapeResult r = medium()->readBlock(ignored);
     if (r != TapeResult::TapeMark) {
         trace_.diskIo("  command 22 trailer-label file lacks its closing mark: {}", storage::tapeResultName(r));
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
@@ -690,7 +687,7 @@ bool VirtualTape::finishReadDataSet(int iob, int completion)
     reloadDataRead_ = false;
     controlOps_++;
     trace_.diskIo("  consumed {} matching trailer labels and their closing mark; completion {:02X}; {}",
-                  labelCount, Ecm::kComplete | completion, medium_->readPosition().toString());
+                  labelCount, Ecm::kComplete | completion, medium()->readPosition().toString());
     IoBlock::complete(m_, iob, completion);
     return true;
 }
@@ -704,7 +701,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
     if (!validLength(iob, length)) return false;
 
     std::vector<uint8_t> block;
-    TapeResult r = medium_->readBlock(block);
+    TapeResult r = medium()->readBlock(block);
     if (r == TapeResult::NotReady) return notReady(iob);
 
     if (r == TapeResult::TapeMark && command == TapeIob::kCommandReadDataAlt)
@@ -729,7 +726,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
         // permits a successful truncated record, so put it back and refuse
         // without touching guest data.
         int spaced = 0;
-        TapeResult back = medium_->spaceRecords(-1, spaced);
+        TapeResult back = medium()->spaceRecords(-1, spaced);
         trace_.diskIo("  {}-byte tape block exceeds the {}-byte guest buffer; no bytes transferred, rollback {} after {} "
                       "record(s).",
                       block.size(), length, storage::tapeResultName(back), spaced);
@@ -791,32 +788,32 @@ bool VirtualTape::write(int iob, int command, int length, int bufferField)
         return false;
     }
     const int src = extents.empty() ? 0 : extents.front().first;
-    TapeResult r = medium_->writeBlock(data.data(), 0, length);
+    TapeResult r = medium()->writeBlock(data.data(), 0, length);
 
     switch (r) {
         case TapeResult::Ok: break;
         case TapeResult::NotReady: return notReady(iob);
         case TapeResult::WriteProtected:
             trace_.diskIo("  REFUSED - {} is write-protected. completion {:02X} (INFERRED MIC).",
-                          medium_->path(), Ecm::kComplete | TapeIob::kCompletionError);
+                          medium()->path(), Ecm::kComplete | TapeIob::kCompletionError);
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicWriteProtected);
             return false;
         case TapeResult::InvalidArgument:
-            trace_.diskIo("  REFUSED - the {}-byte block cannot be written to {}", length, medium_->path());
+            trace_.diskIo("  REFUSED - the {}-byte block cannot be written to {}", length, medium()->path());
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
             return false;
         case TapeResult::TapeMark:
         case TapeResult::EndOfData:
         case TapeResult::BeginningOfTape:
         case TapeResult::RecordError:
-            trace_.diskIo("  write to {} answered {} - completion {:02X}", medium_->path(), storage::tapeResultName(r),
+            trace_.diskIo("  write to {} answered {} - completion {:02X}", medium()->path(), storage::tapeResultName(r),
                           Ecm::kComplete | TapeIob::kCompletionError);
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicDataCheck);
             return false;
     }
 
     writesIssued_++;
-    trace_.diskIo("  wrote {} byte(s) from guest {:06X} to {} (cmd {:02X}), completion {:02X}", length, src, medium_->path(),
+    trace_.diskIo("  wrote {} byte(s) from guest {:06X} to {} (cmd {:02X}), completion {:02X}", length, src, medium()->path(),
                   command, Ecm::kComplete | 0);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
@@ -867,10 +864,10 @@ bool VirtualTape::dataCheck(int iob, const char* where)
     // The head goes back onto the bad block, so a retry or a skip is the
     // guest's decision, as it is on a drive that reports a data check.
     int spaced = 0;
-    TapeResult back = medium_->spaceRecords(-1, spaced);
+    TapeResult back = medium()->spaceRecords(-1, spaced);
     trace_.diskIo("  {}: the block at {} carries the recorded-data error flag - data check, completion {:02X}, MIC {:04X} "
                   "(INFERRED); head returned to the block ({} after {} record(s))",
-                  where, medium_->readPosition().toString(), Ecm::kComplete | TapeIob::kCompletionError,
+                  where, medium()->readPosition().toString(), Ecm::kComplete | TapeIob::kCompletionError,
                   TapeIob::kMicDataCheck, storage::tapeResultName(back), spaced);
     postError(iob, TapeIob::kCompletionError, TapeIob::kMicDataCheck);
     return true;
@@ -881,7 +878,7 @@ bool VirtualTape::hostFault(int iob, const std::string& what)
     m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
     postError(iob, TapeIob::kCompletionError, TapeIob::kMicDataCheck);
     trace_.diskIo("  HOST I/O ERROR on {}: {} - completion {:02X}, MIC {:04X}; the drive answers a device error",
-                  medium_ ? medium_->path() : std::string("(no cartridge)"), what,
+                  medium() ? medium()->path() : std::string("(no cartridge)"), what,
                   Ecm::kComplete | TapeIob::kCompletionError, TapeIob::kMicDataCheck);
     return true;
 }

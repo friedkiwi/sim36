@@ -10,6 +10,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Devices/MediaSet.h"
 #include "Devices/VirtualPrinter.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
@@ -48,6 +49,9 @@ public:
     monitor::Tracer trace;
 
     storage::DiskBackend& diskBackend() { return *disk_; }
+    // The media and host attachments every device layer drives; the native
+    // control storage processor reaches them through devices().
+    devices::MediaSet& media() { return *media_; }
     devices::DeviceSet& devices() { return *devices_; }
     // The control processor, whatever its kind.
     processors::IControlProcessor& controlProcessor() { return *csp_; }
@@ -115,6 +119,8 @@ public:
 
 private:
     std::unique_ptr<storage::DiskBackend> disk_;
+    // Declared before devices_, which borrows from it, so it is destroyed after.
+    std::unique_ptr<devices::MediaSet> media_;
     std::unique_ptr<devices::DeviceSet> devices_;
     std::unique_ptr<processors::IControlProcessor> csp_;
     std::vector<storage::VtocEntry> systemVtoc_, userVtoc_;

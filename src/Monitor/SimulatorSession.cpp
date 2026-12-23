@@ -1328,7 +1328,7 @@ void SimulatorSession::createMedia(const Args& a)
     std::string occupant = disk ? definition_.volumePath : definition_.diskettePath;
     if (!disk && machine_) {
         auto look = [this, &occupant] {
-            const auto* medium = machine_->devices().diskette.medium();
+            const auto* medium = machine_->media().diskette.medium();
             occupant = medium != nullptr ? medium->path() : std::string();
         };
         if (monitor_->shouldMarshal()) monitor_->runOnGuestThread(look);
