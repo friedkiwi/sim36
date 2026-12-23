@@ -384,6 +384,13 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         (machine == nullptr || !machine->devices().diskette.hasMedium()))
         throw std::runtime_error("configured diskette is absent");
     if (machine != nullptr) {
+        // The runtime record is the native model's own state.  Refuse before
+        // anything is written rather than fail partway through the archive.
+        if (machine->controlProcessor().nativeModel() == nullptr)
+            throw std::runtime_error(fmt::format(
+                "snapshot save needs the native control storage model; the {} control storage processor cannot be "
+                "checkpointed yet",
+                machine->controlProcessor().modelName()));
         if (machine->scheduler.pending() != 0)
             throw std::runtime_error("snapshot save requires an empty scheduler queue; run to a device boundary first");
         if (machine->devices().pendingScreenSaveCount() != 0)

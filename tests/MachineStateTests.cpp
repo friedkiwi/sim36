@@ -371,6 +371,19 @@ TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and rest
     CHECK(read == written);
 }
 
+TEST_CASE("machine: the control processor is the native model, reached through checked accessors")
+{
+    SnapshotScratch scratch;
+    Machine m(overlayConfig(scratch));
+    sim36::processors::IControlProcessor& cp = m.controlProcessor();
+    CHECK(cp.kind() == sim36::configuration::CspKind::Virtual);
+    CHECK(cp.modelName() == "advanced36");
+    REQUIRE(cp.nativeModel() != nullptr);
+    CHECK(cp.nativeModel() == &m.nativeControlStorage());
+    CHECK(&m.controlStorage() == static_cast<sim36::processors::controlstorage::IControlStorageProcessor*>(cp.nativeModel()));
+    CHECK(&m.msp() == &cp.mainStorage());
+}
+
 TEST_CASE("snapshot: the configured communications lines round-trip")
 {
     using sim36::monitor::MachineSnapshot;

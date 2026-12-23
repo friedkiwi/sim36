@@ -142,7 +142,7 @@ void MonitorCli::startExecution(As36ControlStorageProcessor* csp, const std::str
 void MonitorCli::liveBody(As36ControlStorageProcessor* csp)
 {
     try {
-        liveInstructions_ = driveMachine(csp, std::numeric_limits<long long>::max(), -1);
+        liveInstructions_ = driveMachine(std::numeric_limits<long long>::max(), -1);
     } catch (...) {
         liveFault_ = std::current_exception();
     }
@@ -318,9 +318,34 @@ bool MonitorCli::refuseWhileRunning(const char* verb)
 
 // ---- the driver loop ----------------------------------------------------
 
-long long MonitorCli::driveMachine(long long cap) { return driveMachine(&m_.nativeControlStorage(), cap, 0); }
+long long MonitorCli::driveMachine(long long cap) { return driveMachine(cap, 0); }
 
-long long MonitorCli::driveMachine(As36ControlStorageProcessor* csp, long long cap, int pollSeconds)
+// Which loop runs the machine is the control processor's kind.  The native
+// model is served by the monitor's own loop below: the MSP steps, and host
+// events are delivered into the model at the MSP's preemption points and at
+// the idle park.  A control processor that runs CSP microcode turns that
+// around: the CSP runs, and the MSP runs only when the CSP lets it, so it
+// gets a loop of its own rather than a branch inside this one.
+long long MonitorCli::driveMachine(long long cap, int pollSeconds)
+{
+    if (As36ControlStorageProcessor* native = m_.controlProcessor().nativeModel())
+        return driveNativeMachine(native, cap, pollSeconds);
+    return driveMicrocodeMachine(cap, pollSeconds);
+}
+
+// Placeholder for the microcode control processor's run loop.  No such
+// control processor can be configured yet (the machine refuses the CSP kind
+// at construction), so this is never reached; it marks where that loop
+// plugs in.  It will need the same live-monitor duties the native loop has:
+// pump queued live work, honour a stop request, and park on the machine's
+// native-event doorbell when the CSP has nothing to do.
+long long MonitorCli::driveMicrocodeMachine(long long /*cap*/, int /*pollSeconds*/)
+{
+    throw std::runtime_error(fmt::format("the {} control storage processor has no run loop yet",
+                                         m_.controlProcessor().modelName()));
+}
+
+long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long long cap, int pollSeconds)
 {
     using clock = std::chrono::steady_clock;
     long long total = 0;

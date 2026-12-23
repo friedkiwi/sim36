@@ -136,13 +136,19 @@ private:
     void disassemble(const std::vector<std::string>& a);
     void step(const std::vector<std::string>& a);
     long long driveMachine(long long cap);
-    // Step the MSP until it stops on its own, delivering any pending device
-    // attention at the idle-event-wait pull point and resuming.  When idle
-    // with nothing pending, wait on the machine's native-event doorbell.  A
+    // Run the machine with the loop its control processor's kind needs.  A
     // negative pollSeconds waits indefinitely; a positive value is a bounded
     // diagnostic wait and zero returns immediately.  Returns the instruction
     // count.
-    long long driveMachine(processors::controlstorage::As36ControlStorageProcessor* csp, long long cap, int pollSeconds);
+    long long driveMachine(long long cap, int pollSeconds);
+    // The native model's loop: step the MSP until it stops on its own,
+    // delivering any pending device attention at the idle-event-wait pull
+    // point and resuming.  When idle with nothing pending, wait on the
+    // machine's native-event doorbell.
+    long long driveNativeMachine(processors::controlstorage::As36ControlStorageProcessor* csp, long long cap,
+                                 int pollSeconds);
+    // The microcode control processor's loop: a placeholder until one exists.
+    long long driveMicrocodeMachine(long long cap, int pollSeconds);
     void breakCommand(const std::vector<std::string>& a);
     void watch(const std::vector<std::string>& a);
     void installWatchReporter();
