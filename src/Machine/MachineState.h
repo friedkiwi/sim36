@@ -42,7 +42,8 @@ public:
     static constexpr int kPageShift = 11;   // 2 KB pages
 
     // 128 address translation registers: 64 program level, 8 PACT, 56 I/O.
-    // Each holds 9 bits; 0x1FF marks the page protected.
+    // SA21-9436-5 1-30 gives each 9 bits, 0x1FF marking the page protected;
+    // how translation reads them is the AtrFormat below.
     uint16_t atr[128] = {};
 
     // Bits 0-2, IBM numbering: the invalid/protect field.  Any of them on
@@ -53,6 +54,23 @@ public:
     static constexpr uint16_t kAtrPageFrameMask = 0x1FFF;
     // What SSP writes to protect a page: hex FFFF.
     static constexpr uint16_t kAtrProtect = 0xFFFF;
+
+    // How translation reads an ATR.  A property of the machine (the card
+    // family), set once when the machine is built.
+    //   Extended   today's rule and the default: invalid when any of bits
+    //              E000 is on, frame = bits 3-15 (1FFF).  SY31-9035 10-670
+    //              as the research reads it for the 5360 (spec 03 R-07b);
+    //              the native Advanced/36 model places frames above 1 MB,
+    //              which nine bits cannot reach.
+    //   Nine       SA21-9436-5 1-30: an ATR holds nine bits, 0000-01FE name
+    //              pages, and FFFF is stored as 1FF, which protects the page
+    //              (spec 03 M-02).  A 2 MB 5362 cannot be fully translated
+    //              this way.
+    // Which family uses which width is OPEN (audit W3); the two agree on
+    // every value below 01FF and on FFFF.
+    enum class AtrFormat { Extended, Nine };
+    void setAtrFormat(AtrFormat f);
+    AtrFormat atrFormat() const { return atrFormat_; }
 
     // The 128 ATRs share one system address space with the PACT registers,
     // and the base of each group is its system address minus 0x80
@@ -191,6 +209,14 @@ private:
 
     std::vector<uint8_t> mainStorage_;
     int installedBytes_;
+    // The ATR format as two masks, so translation stays branch-free: an ATR
+    // is invalid when it has any invalid bit, or all of the protect bits.
+    // Extended: E000 and an unreachable protect pattern; Nine: no invalid
+    // bits and protect 1FF.
+    AtrFormat atrFormat_ = AtrFormat::Extended;
+    uint32_t atrInvalidBits_ = kAtrInvalidMask;
+    uint32_t atrProtectBits_ = 0x10000;
+    uint32_t atrFrameMask_ = kAtrPageFrameMask;
     bool faulted_ = false;
     int faultAddr_ = 0, faultLen_ = 0;
     std::vector<std::pair<int, int>> watches_;

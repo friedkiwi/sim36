@@ -131,15 +131,31 @@ bool MachineState::translate(uint16_t logical, int atrBase, bool forWrite, int& 
 {
     const int page = (logical >> 11) & 0x1F;
     const uint16_t a = atr[atrBase + page];
-    // Bits 0-2 (0xE000) are the invalid/protect field; an equality check
-    // against 0x01FF would miss every other invalid encoding.
-    if ((a & kAtrInvalidMask) != 0) {
+    // Extended format: bits 0-2 (0xE000) are the invalid/protect field; an
+    // equality check against 0x01FF would miss every other invalid encoding.
+    // Nine-bit format: 1FF protects.  See AtrFormat.
+    if ((a & atrInvalidBits_) != 0 || (a & atrProtectBits_) == atrProtectBits_) {
         if (fault != nullptr) { fault->address = logical; fault->forWrite = forWrite; }
         return false;
     }
-    // The page frame is bits 3-15, a strict superset of the architected nine.
-    real = ((a & kAtrPageFrameMask) << 11) | (logical & 0x7FF);
+    // Extended: the page frame is bits 3-15, a strict superset of the
+    // architected nine.
+    real = static_cast<int>((a & atrFrameMask_) << 11) | (logical & 0x7FF);
     return true;
+}
+
+void MachineState::setAtrFormat(AtrFormat f)
+{
+    atrFormat_ = f;
+    if (f == AtrFormat::Nine) {
+        atrInvalidBits_ = 0;
+        atrProtectBits_ = 0x1FF;
+        atrFrameMask_ = 0x1FF;
+    } else {
+        atrInvalidBits_ = kAtrInvalidMask;
+        atrProtectBits_ = 0x10000;
+        atrFrameMask_ = kAtrPageFrameMask;
+    }
 }
 
 bool MachineState::resolveGuest24(int field, bool forWrite, int& addr) const

@@ -185,6 +185,7 @@ add_library(sim36core STATIC
     src/Processors/InstructionSet.cpp
     src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp
+    src/Processors/MspHardware.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
     src/Processors/ControlStorage/ActionControlElementQueue.cpp
@@ -306,6 +307,7 @@ add_executable(sim36_tests
     tests/UnitDefinitionTableTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
+    tests/MspHardwareTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
     tests/CommLinesTests.cpp
