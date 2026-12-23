@@ -1,0 +1,95 @@
+// The microcode control storage processor: a CSP that runs IBM's own CSP
+// microcode (the IPL ROS, then what it loads from disk or diskette) instead
+// of answering the MSP's supervisor calls in native code.  It owns the MSP,
+// as the native model does, but meets it at the hardware level: register
+// space, run controls, level 5, main storage through the PACT CSP register.
+//
+// Selected with `csp_type microcode` on a model the family switch supports.
+// The user supplies the model's IPL ROS (docs/firmware.md); without it the
+// machine cannot power on, and says so.
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "Processors/IControlProcessor.h"
+#include "Processors/MspServiceHost.h"
+#include "Processors/Microcode/Channel.h"
+#include "Processors/Microcode/ControlStore.h"
+#include "Processors/Microcode/CspCore.h"
+#include "Processors/Microcode/CspFamily.h"
+#include "Processors/Microcode/CspProcessorControl.h"
+#include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/MspBridge.h"
+#include "Processors/Microcode/ServiceProcessor.h"
+
+namespace sim36::configuration { struct EmulatorConfig; }
+namespace sim36::machine { class MachineState; }
+namespace sim36::monitor { class Tracer; }
+
+namespace sim36::processors::microcode {
+
+class MicrocodeControlProcessor final : public IControlProcessor, public MspServiceHost {
+public:
+    MicrocodeControlProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
+                              monitor::Tracer& trace);
+    ~MicrocodeControlProcessor() override;
+    MicrocodeControlProcessor(const MicrocodeControlProcessor&) = delete;
+    MicrocodeControlProcessor& operator=(const MicrocodeControlProcessor&) = delete;
+
+    // ---- IControlProcessor ------------------------------------------------
+    std::string modelName() const override;
+    configuration::CspKind kind() const override { return configuration::CspKind::Microcode; }
+    MainStorageProcessor& mainStorage() override { return *msp_; }
+    // Stage A: control storage cleared, the ROS loaded, the CSP reset.
+    void bringUpControlProcessor() override;
+    // Stage B has no host action on the hardware: the microcode starts the
+    // MSP itself.  This runs the CSP until it does, or stops.
+    void iplMainProcessor() override;
+    void controlStorageTerminate() override;
+    bool powerOffRequested() const override;
+
+    // ---- MspServiceHost ---------------------------------------------------
+    // The MSP takes its hardware path for every event; these answer the
+    // native-model questions with the hardware's answer.
+    controlstorage::DispatchClass classify(uint8_t rByte) const override;
+    bool svc(controlstorage::SvcRequest& req) override;
+    std::string lastRefusal() const override;
+    bool raiseStorageProtection(uint16_t logical, bool forWrite) override;
+    bool consumeInvalidOpcodeCheck(uint16_t resumeIar) override;
+    bool extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
+    MspEventOutcome onSupervisorCall(controlstorage::SvcRequest& req) override;
+    MspEventOutcome onStorageException(uint16_t logical, bool forWrite) override;
+    MspEventOutcome onInvalidInstruction(uint16_t resumeIar) override;
+    MspEventOutcome onExtendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar) override;
+    MspEventOutcome onHardwareStop(MspStopCause cause) override;
+
+    // ---- the run loop -----------------------------------------------------
+    // Run the CSP and, while it is started, the MSP, interleaved on one
+    // guest clock, for up to `cspInstructions` CSP instructions.  Returns
+    // how many ran; fewer when the CSP stopped.
+    uint64_t run(uint64_t cspInstructions);
+
+    CspState& state() { return state_; }
+    const CspFamily& family() const { return family_; }
+    ControlStore& controlStore() { return cs_; }
+    CspCore& core() { return *core_; }
+    MspBridge& bridge() { return *bridge_; }
+    Channel& channel() { return *channel_; }
+
+private:
+    machine::MachineState& m_;
+    const configuration::EmulatorConfig& cfg_;
+    monitor::Tracer& trace_;
+    CspFamily family_;
+    CspState state_;
+    ControlStore cs_;
+    std::unique_ptr<MainStorageProcessor> msp_;
+    std::unique_ptr<MspBridge> bridge_;
+    std::unique_ptr<PanelServiceProcessor> panel_;
+    std::unique_ptr<Channel> channel_;
+    std::unique_ptr<CspProcessorControl> control_;
+    std::unique_ptr<CspCore> core_;
+};
+
+}  // namespace sim36::processors::microcode

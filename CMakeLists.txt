@@ -186,6 +186,18 @@ add_library(sim36core STATIC
     src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp
     src/Processors/MspHardware.cpp
+    src/Processors/Microcode/ControlStore.cpp
+    src/Processors/Microcode/CspFamily.cpp
+    src/Processors/Microcode/CspRegisterFile.cpp
+    src/Processors/Microcode/CspInstructionSet.cpp
+    src/Processors/Microcode/CspCore.cpp
+    src/Processors/Microcode/MspBridge.cpp
+    src/Processors/Microcode/Channel.cpp
+    src/Processors/Microcode/ServiceProcessor.cpp
+    src/Processors/Microcode/CspProcessorControl.cpp
+    src/Processors/Microcode/Bootstrap.cpp
+    src/Processors/Microcode/CspTrace.cpp
+    src/Processors/Microcode/MicrocodeControlProcessor.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
     src/Processors/ControlStorage/ActionControlElementQueue.cpp
@@ -308,6 +320,10 @@ add_executable(sim36_tests
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
     tests/MspHardwareTests.cpp
+    tests/CspIsaTests.cpp
+    tests/MspBridgeTests.cpp
+    tests/CspControlTests.cpp
+    tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
     tests/CommLinesTests.cpp
