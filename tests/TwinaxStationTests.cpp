@@ -218,6 +218,36 @@ TEST_CASE("twinax station: a powered-on display answers a poll with power-on exc
     CHECK(other.receive(msg({Station::kAcknowledge}))[0].address == 5);
 }
 
+TEST_CASE("twinax station: acknowledge with modifier bit 40 is answered as acknowledge")
+{
+    Station s(3);
+    const std::vector<TwinaxFrame> answer = s.receive(msg({Station::kAcknowledgeModified}));
+    REQUIRE(answer.size() == 1);
+    CHECK(answer[0].data == (Station::kExceptionPowerOn << 1));
+    CHECK(answer[0].address == 3);
+    CHECK(s.polls() == 1);
+    CHECK(s.unmodelledCounts().empty());
+}
+
+TEST_CASE("twinax station: a message log sees what was sent and the answer")
+{
+    Station s(0);
+    std::vector<std::string> lines;
+    bool on = false;
+    s.setMessageLog([&] { return on; },
+                    [&](const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer) {
+                        lines.push_back(Station::messageText(sent, answer));
+                    });
+    s.receive(msg({Station::kPoll}));
+    CHECK(lines.empty());
+    on = true;
+    s.receive(msg({Station::kSetMode, 0x00}));
+    s.receive(msg({Station::kPoll}));
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "13 00 (set mode)");
+    CHECK(lines[1] == "10 (poll) -> 00@0");
+}
+
 TEST_CASE("twinax station: write control data with the reset bit clears the exception status")
 {
     Station s;

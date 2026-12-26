@@ -177,6 +177,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kPoll:
         return answerPoll(false);
     case kAcknowledge:
+    case kAcknowledgeModified:
         return answerPoll(true);
     case kReadActivate: {
         std::vector<TwinaxFrame> out;
@@ -398,6 +399,7 @@ const char* TwinaxDisplayStation::commandName(uint8_t command)
     case kReadRegisters: return "read registers";
     case kWriteImmediateData: return "write immediate data";
     case kAcknowledge: return "acknowledge";
+    case kAcknowledgeModified: return "acknowledge (modifier 40)";
     case kWriteControlDataIndicators: return "write control data (indicators)";
     case kWriteDataLoadCursorIndicators: return "write indicators";
     case kEndOfQueue: return "end of queue";

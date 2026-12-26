@@ -61,6 +61,11 @@ public:
         kReadRegisters = 0x1C,
         kWriteImmediateData = 0x1D,
         kAcknowledge = 0x30,
+        // The command byte's bits 40 and 80 modify a command (as 45 and 51
+        // do 05 and 11).  The work station controller's code polls the
+        // console with 70, acknowledge with bit 40; the station answers it
+        // as it answers 30.
+        kAcknowledgeModified = 0x70,
         kWriteControlDataIndicators = 0x45,
         kWriteDataLoadCursorIndicators = 0x51,
         kEndOfQueue = 0x62,
