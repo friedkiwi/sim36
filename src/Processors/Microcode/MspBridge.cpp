@@ -161,6 +161,12 @@ void MspBridge::markMspRegisterBadParity(uint16_t address)
     hw_.markBadParity(address);
 }
 
+void MspBridge::mspAddressParityCheck()
+{
+    sync_ = true;
+    hw_.cspAddressParityCheck();
+}
+
 void MspBridge::resetMspByCsp()
 {
     resetMsp();

@@ -156,6 +156,9 @@ public:
     virtual bool indexRegisterBadParity(int xr) const = 0;
     // Either byte of the register pair holding `address` (60-7F).
     virtual bool registerBadParity(uint16_t address) const = 0;
+    // A CSP register-space access whose address byte had bad parity: SB5 01
+    // (section 18.4, INFERRED).
+    virtual void cspAddressParityCheck() = 0;
     virtual double levelFiveDelayMicros() const = 0;
     virtual void setLevelFiveMicrosPerInstruction(double micros) = 0;
     virtual void setLevelFiveListener(std::function<void(MspStopCause cause, double delayMicros)> listener) = 0;
