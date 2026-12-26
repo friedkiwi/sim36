@@ -51,7 +51,18 @@ constexpr uint8_t kOperationBadParity = 0x08;
 
 // ---- the drive -------------------------------------------------------------
 
-FixedDiskDrive::FixedDiskDrive(const storage::DiskBackend* source) : source_(source) {}
+// The 30 MB drive: data cylinders 0-442, the type cylinder 443, the customer
+// engineer's 444, the arm reaching 445.  The 60 MB drive has twice the tracks
+// per surface: data cylinders 0-885, the type cylinder 886 and the customer
+// engineer's 887 (DK-E7), the arm reaching twice as many cylinders.
+const FixedDiskCapacity FixedDiskCapacity::kThirtyMegabytes{30, 443, 446, 0x20, 1};
+const FixedDiskCapacity FixedDiskCapacity::kSixtyMegabytes{60, 886, 892, 0x00, 2};
+
+FixedDiskDrive::FixedDiskDrive(const storage::DiskBackend* source, const FixedDiskCapacity& capacity,
+                               long long firstSector)
+    : source_(source), capacity_(capacity), firstSector_(firstSector)
+{
+}
 
 void FixedDiskDrive::reset(uint64_t now)
 {
@@ -93,7 +104,7 @@ uint8_t FixedDiskDrive::status(int rs, uint64_t now)
             wrap_ = -1;
             return v;
         }
-        uint8_t v = 0x20;
+        uint8_t v = capacity_.typeLine;
         if (!seeking(now)) {
             v |= 0x40 | 0x80;
             if (cylinder_ == 0) v |= 0x04;
@@ -142,12 +153,12 @@ void FixedDiskDrive::command(int rs, uint8_t value, uint64_t now)
 
 void FixedDiskDrive::seek(int cylinder, uint64_t now, uint64_t extra)
 {
-    if (cylinder >= kCylinders) {
+    if (cylinder >= capacity_.cylinders) {
         seekError_ = true;
         return;
     }
     if (extra != 0) seekError_ = false;   // a recalibration
-    const double distance = std::abs(cylinder - cylinder_);
+    const double distance = static_cast<double>(std::abs(cylinder - cylinder_)) / capacity_.pitch;
     seekDoneAt_ = now + extra + kSeekStart + kSettle + static_cast<uint64_t>(kSeekPerRoot * std::sqrt(distance));
     cylinder_ = cylinder;
 }
@@ -159,15 +170,17 @@ void FixedDiskDrive::readSector(long long linear, uint8_t* data) const
         std::memcpy(data, w->second.data(), kSectorBytes);
         return;
     }
-    if (linear / (kSectorsPerTrack * kHeads) == kTypeCylinder) {
+    if (linear / (kSectorsPerTrack * kHeads) == capacity_.typeCylinder) {
         // The spare cylinder names the drive's capacity in its first two
-        // bytes, EBCDIC "30", then blanks (DK-F2; the rest ASSUMED).
+        // bytes, EBCDIC "30" or "60", then blanks (DK-F2, DK-E7; the rest
+        // ASSUMED).
         std::memset(data, 0x40, kSectorBytes);
-        data[0] = 0xF3;
-        data[1] = 0xF0;
+        data[0] = static_cast<uint8_t>(0xF0 + capacity_.megabytes / 10);
+        data[1] = static_cast<uint8_t>(0xF0 + capacity_.megabytes % 10);
         return;
     }
-    if (source_ != nullptr && linear < source_->sectorCount() && source_->readSector(linear, data)) return;
+    const long long at = firstSector_ + linear;
+    if (source_ != nullptr && at < source_->sectorCount() && source_->readSector(at, data)) return;
     std::memset(data, 0, kSectorBytes);
 }
 
@@ -178,15 +191,16 @@ void FixedDiskDrive::writeSector(long long linear, const uint8_t* data)
 
 std::string FixedDiskDrive::describe(uint64_t now) const
 {
-    return fmt::format("drive: {}, start latch {}, cylinder {}{}, control {:02X}{}, {} sector(s) written",
-                       ready(now) ? "ready" : "coming up to speed", started_ ? "on" : "off", cylinder_,
+    return fmt::format("drive ({} MB): {}, start latch {}, cylinder {}{}, control {:02X}{}, {} sector(s) written",
+                       capacity_.megabytes, ready(now) ? "ready" : "coming up to speed", started_ ? "on" : "off", cylinder_,
                        seeking(now) ? " (seeking)" : "", control_, fault_ ? ", fault" : "", written_.size());
 }
 
 // ---- the adapter -----------------------------------------------------------
 
-Disk21edAdapter::Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source)
-    : path_(path), drive_(source)
+Disk21edAdapter::Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source,
+                                 const FixedDiskCapacity& capacity, long long firstSector)
+    : path_(path), drive_(source, capacity, firstSector)
 {
     reset();
 }
@@ -342,7 +356,7 @@ void Disk21edAdapter::driveOperation()
 // flag and expect a reject, and write without it after a verify with it).
 bool Disk21edAdapter::addressValid(int cylinder) const
 {
-    if (cylinder >= FixedDiskDrive::kCylinders) return false;
+    if (cylinder >= drive_.capacity().cylinders) return false;
     return (reg_[kRegOperation] & kAddressFlag) != 0 || cylinder == drive_.cylinder();
 }
 

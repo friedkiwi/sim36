@@ -1,6 +1,9 @@
-// The 5362's fixed disk: the 21ED disk adapter and its drive, storage device
-// 1 of the data storage attachment at B0 (DK-F1).  The drive is the one the
-// System/23's 5247 uses: two disks, four heads, the 30 MB version.
+// The 5362's fixed disk: the 21ED disk adapter and its drive, a storage
+// device of a data storage attachment.  On a 30 MB 5362 it is device 1 of the
+// attachment at B0 (DK-F1); on a 60 MB or larger one disk A and disk B are
+// devices 1 and 2 of the attachment at A0 (docs/hardware-csp.md section
+// 18.6).  The drive is the one the System/23's 5247 uses: two disks, four
+// heads, in its 30 MB or its 60 MB version (FixedDiskCapacity).
 //
 // Two halves, as on the hardware:
 //
@@ -87,7 +90,7 @@ namespace sim36::processors::microcode {
 //      (the turn's first sector slot).
 //   1  C9; selection 2 shows the sector mark in 80 and the bit clock in
 //      10, selection 3 the bit clock counter in 1F.
-//   2  20 the 30 MB drive, 40 seek complete, 80 on track (also while a
+//   2  20 the 30 MB drive (off for the 60 MB one), 40 seek complete, 80 on track (also while a
 //      seek settles), 04 the arm at rest on cylinder 0, 08 the sector mark
 //      (not while seeking), 10 index, 02 always on.
 //   3  the sector counter's Gray-coded bits in 03; selection 2 the byte
@@ -104,18 +107,38 @@ namespace sim36::processors::microcode {
 //      ready while it comes up to speed; the start latch on), 10 sets the
 //      start latch off; 03 the diagnostic selection.
 //   3  the wrap: status register 2 shows its byte once.
+// The drive's capacity.  The 0676 came in two densities: the 30 MB drive and
+// the 60 MB one, which has twice the tracks per surface on the same disks and
+// arm stroke (docs/hardware-csp.md section 18.6).  Everything but the
+// cylinders, the drive-type line in status register 2 and the type cylinder's
+// text is the same.
+struct FixedDiskCapacity {
+    int megabytes;          // 30 or 60: the type cylinder's text
+    // Data cylinders 0 to typeCylinder - 1; the type cylinder (the spare,
+    // which also names the drive's capacity), then the customer engineer's
+    // cylinder (DK-F2, DK-E7).
+    int typeCylinder;
+    // The arm reaches cylinders 0 to cylinders - 1 (ASSUMED: on the 30 MB
+    // drive the drive test seeks to 445 and expects a seek to 450 to leave
+    // the arm where it was; the 60 MB drive's doubles it).
+    int cylinders;
+    // Status register 2's bit 20, on for the 30 MB drive; off selects the
+    // 60 MB path in the ROS (DK-E7).
+    uint8_t typeLine;
+    // Cylinders per track pitch of the 30 MB drive: a seek's time goes by the
+    // distance the arm travels, the same for both (ASSUMED).
+    int pitch;
+
+    int ceCylinder() const { return typeCylinder + 1; }
+    static const FixedDiskCapacity kThirtyMegabytes;
+    static const FixedDiskCapacity kSixtyMegabytes;
+};
+
 class FixedDiskDrive {
 public:
     static constexpr int kSectorBytes = 256;
     static constexpr int kSectorsPerTrack = 68;
     static constexpr int kHeads = 4;
-    // Data cylinders 0-442; 443 the spare cylinder, which also names the
-    // drive's capacity, 444 the customer engineer's cylinder (DK-F2); the
-    // arm reaches 445 and no further (ASSUMED: the drive test seeks to 445
-    // and expects a seek to 450 to leave the arm where it was).
-    static constexpr int kDataCylinders = 443;
-    static constexpr int kTypeCylinder = 443;
-    static constexpr int kCylinders = 446;
     // One turn at 3600 rpm with 70 sector slots a track, 68 used (the
     // 5247 manual's format; the speed ASSUMED).
     static constexpr uint64_t kTurn = 166'666'667ULL;
@@ -131,9 +154,11 @@ public:
     static constexpr uint64_t kSettle = 800'000ULL;             // 80 us
     static constexpr uint64_t kRecalibrate = 10'000'000ULL;     // 1 ms
 
-    // `source`: sectors to read through, or null for a blank drive.  The
-    // drive never writes to it: writes stay in memory.
-    explicit FixedDiskDrive(const storage::DiskBackend* source = nullptr);
+    // `source`: sectors to read through from `firstSector` on, or null for a
+    // blank drive.  The drive never writes to it: writes stay in memory.
+    explicit FixedDiskDrive(const storage::DiskBackend* source = nullptr,
+                            const FixedDiskCapacity& capacity = FixedDiskCapacity::kThirtyMegabytes,
+                            long long firstSector = 0);
 
     void reset(uint64_t now);
     uint8_t status(int rs, uint64_t now);
@@ -143,6 +168,7 @@ public:
     bool wrapPending() const { return wrap_ >= 0; }
     int cylinder() const { return cylinder_; }
     int head() const { return head_; }
+    const FixedDiskCapacity& capacity() const { return capacity_; }
     // The arm on a cylinder and head at once, as a data command leaves it.
     void place(int cylinder, int head)
     {
@@ -177,6 +203,8 @@ private:
     void seek(int cylinder, uint64_t now, uint64_t extra);
 
     const storage::DiskBackend* source_;
+    FixedDiskCapacity capacity_;
+    long long firstSector_;
     std::map<long long, std::vector<uint8_t>> written_;
     uint64_t upToSpeedAt_ = 0;
     uint64_t seekDoneAt_ = 0;
@@ -192,7 +220,9 @@ private:
 
 class Disk21edAdapter final : public StorageDevice {
 public:
-    Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source = nullptr);
+    Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source = nullptr,
+                    const FixedDiskCapacity& capacity = FixedDiskCapacity::kThirtyMegabytes,
+                    long long firstSector = 0);
 
     uint8_t readRegister(uint8_t reg) override;
     void writeRegister(uint8_t reg, uint8_t value) override;

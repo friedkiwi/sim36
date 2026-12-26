@@ -33,6 +33,7 @@ namespace sim36::configuration { struct EmulatorConfig; }
 namespace sim36::devices { class MediaSet; }
 namespace sim36::machine { class MachineState; }
 namespace sim36::monitor { class Tracer; }
+namespace sim36::storage { class DiskBackend; }
 
 namespace sim36::processors::microcode {
 
@@ -145,6 +146,14 @@ private:
     // selection (docs/hardware-csp.md section 18.1).
     void configureAttachments();
     void configurePanel();
+
+public:
+    // How many 60 MB drives the 5362's fixed disk is for a disk volume: 1
+    // for a 60 MB volume, 2 for a 120 MB one, else 0, the 30 MB drive
+    // (docs/hardware-csp.md section 18.6).
+    static int fixedDiskDrives(const storage::DiskBackend* volume);
+
+private:
     bool stepMsp();
 
     machine::MachineState& m_;

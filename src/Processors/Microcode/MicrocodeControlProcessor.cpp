@@ -15,6 +15,7 @@
 #include "Firmware/FirmwareTable.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
+#include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
@@ -70,8 +71,9 @@ MicrocodeControlProcessor::~MicrocodeControlProcessor() = default;
 // docs/hardware-csp.md section 18): on the 5362 the data storage attachment
 // at B0 with the machine's drives (the diskette, device 6 of DSA 1 on a base
 // 5362, DT-10a, whose drive may be empty and filled while the machine runs;
-// the fixed disk, device 1, section 18.5), and the work station controller
-// at C0.  A real 5362 always has both.  `none` leaves the channel empty, as
+// the 30 MB fixed disk, device 1, section 18.5), or, with 60 MB drives, the
+// diskette at B0 and the drives at A0 (section 18.6), and the work station
+// controller at C0.  A real 5362 always has both.  `none` leaves the channel empty, as
 // the csp_ros_5362 gate's machine needs.
 //
 // The cards are built again at each power-on, in their power-on state.  The
@@ -91,6 +93,16 @@ void MicrocodeControlProcessor::configureAttachments()
     channel_->detachAll();
     if (!cfg_.standardCspAttachments() || family_.model != "5362") return;
 
+    // The fixed disks follow the disk volume's size (section 18.6), as the
+    // native CSP's unit definition table does (docs/machine-models.md): a
+    // 60 MB volume is one 60 MB drive, disk A, and a 120 MB volume two, disk A
+    // on its first half and disk B on its second.  Those drives are devices 1
+    // and 2 of data storage attachment 2 at A0, and attachment 1 at B0 keeps
+    // the diskette.  Any other volume, or none, is the 30 MB drive, device 1
+    // at B0.  Each drive reads the volume, when there is one, and keeps its
+    // writes in memory.
+    const storage::DiskBackend* volume = media_ != nullptr ? &media_->disk() : nullptr;
+    const int sixtyMegabyteDrives = fixedDiskDrives(volume);
     auto dsa = std::make_unique<DataStorageAttachment>(0xB0);
     if (media_ != nullptr) {
         devices::DisketteDrive* drive = &media_->diskette;
@@ -98,14 +110,26 @@ void MicrocodeControlProcessor::configureAttachments()
             return std::make_unique<Dlc6Diskette>(path, drive);
         });
     }
-    // The fixed disk, device 1 (section 18.5).  It reads the machine's disk
-    // volume, when there is one, and keeps its writes in memory.
-    const storage::DiskBackend* volume = media_ != nullptr ? &media_->disk() : nullptr;
-    dsa->addDevice(1, [volume](StorageDataPath& path) { return std::make_unique<Disk21edAdapter>(path, volume); });
-    // `trace disk`: the card's commands, transfers and the diskette's bytes.
-    dsa->setEventLog([this] { return trace_.on(monitor::TraceDisk); },
-                     [this](const std::string& text) { trace_.diskIo("{} [{}]", text, state_.instructions); });
+    std::unique_ptr<DataStorageAttachment> dsa2;
+    if (sixtyMegabyteDrives == 0) {
+        dsa->addDevice(1, [volume](StorageDataPath& path) { return std::make_unique<Disk21edAdapter>(path, volume); });
+    } else {
+        dsa2 = std::make_unique<DataStorageAttachment>(0xA0);
+        for (int unit = 1; unit <= sixtyMegabyteDrives; ++unit) {
+            const long long first = (unit - 1) * controlstorage::GuestLowStorage::kSixtyMegabyteSectors;
+            dsa2->addDevice(unit, [volume, first](StorageDataPath& path) {
+                return std::make_unique<Disk21edAdapter>(path, volume, FixedDiskCapacity::kSixtyMegabytes, first);
+            });
+        }
+    }
+    // `trace disk`: the cards' commands, transfers and the diskette's bytes.
+    for (DataStorageAttachment* card : {dsa.get(), dsa2.get()}) {
+        if (card == nullptr) continue;
+        card->setEventLog([this] { return trace_.on(monitor::TraceDisk); },
+                          [this](const std::string& text) { trace_.diskIo("{} [{}]", text, state_.instructions); });
+    }
     channel_->attach(std::move(dsa));
+    if (dsa2) channel_->attach(std::move(dsa2));
 
     // The work station controller (section 18.2).
     BusCouplerHost host;
@@ -123,6 +147,17 @@ void MicrocodeControlProcessor::configureAttachments()
         }
     couplers_.push_back(coupler.get());
     channel_->attach(std::move(coupler));
+}
+
+// The 5362's 60 MB drives a disk volume of `volumeSectors` makes: one for a
+// 60 MB volume, two for a 120 MB one, none (the 30 MB drive) otherwise.
+int MicrocodeControlProcessor::fixedDiskDrives(const storage::DiskBackend* volume)
+{
+    if (volume == nullptr) return 0;
+    const long long sectors = volume->sectorCount();
+    if (controlstorage::GuestLowStorage::isSixtyMegabyteDisk(sectors)) return 1;
+    if (sectors == 2 * controlstorage::GuestLowStorage::kSixtyMegabyteSectors) return 2;
+    return 0;
 }
 
 // The panel's IPL selection.  An IPL from diskette is the IPL status byte's
