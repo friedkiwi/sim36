@@ -85,6 +85,7 @@ public:
 
     CspRegisterFile& registers() { return regs_; }
     void setTraceSink(CspTraceSink* sink) { trace_ = sink; }
+    CspTraceSink* traceSink() const { return trace_; }
 
 private:
     // The base + displacement prefix while the instruction it modifies runs.

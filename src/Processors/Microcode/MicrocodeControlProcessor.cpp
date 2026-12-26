@@ -319,10 +319,14 @@ uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
 {
     // `trace csp`: one line per CSP instruction (CspTrace.h has the format).
     // Checked once per slice, so turning it on or off takes effect at the
-    // run loop's next slice.
-    core_->setTraceSink(trace_.on(monitor::TraceCsp) ? &tracerSink_ : nullptr);
-    for (BusCoupler* c : couplers_)
-        c->controller().core().setTraceSink(trace_.on(monitor::TraceCspC0) ? &controllerSink_ : nullptr);
+    // run loop's next slice.  Only the tracer's own sink is switched: a sink
+    // a caller set on the core itself (a test's trace file) stays.
+    auto follow = [](CspCore& core, CspTraceSink* tracerSink, bool on) {
+        if (on) core.setTraceSink(tracerSink);
+        else if (core.traceSink() == tracerSink) core.setTraceSink(nullptr);
+    };
+    follow(*core_, &tracerSink_, trace_.on(monitor::TraceCsp));
+    for (BusCoupler* c : couplers_) follow(c->controller().core(), &controllerSink_, trace_.on(monitor::TraceCspC0));
     return runLoop(cspInstructions, false);
 }
 
