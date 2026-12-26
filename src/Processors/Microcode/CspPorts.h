@@ -54,7 +54,7 @@ public:
     virtual void markMspRegisterBadParity(uint16_t address) { (void)address; }
     // The CSP addressed the register space through a register byte with bad
     // parity: the MSP records the check too (section 18.4).
-    virtual void mspAddressParityCheck() {}
+    virtual void mspAddressParityCheck(bool write) { (void)write; }
 
     // A CSP main storage byte access at a 16-bit address, extended through
     // the PACT CSP register (real) or an ATR group (translated).  False

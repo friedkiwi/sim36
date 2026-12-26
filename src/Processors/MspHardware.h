@@ -26,7 +26,11 @@ public:
     void markBadParity(uint16_t address) override;
     bool indexRegisterBadParity(int xr) const override;
     bool registerBadParity(uint16_t address) const override;
-    void cspAddressParityCheck() override { status_.sb5 |= kSb5StorageException; }
+    void cspAddressParityCheck(bool write) override
+    {
+        if (write) status_.sb4 |= kSb4CspWriteParity;
+        else status_.sb5 |= kSb5StorageException;
+    }
     void startMsp() override;
     void setStopLatch(bool on) override;
     void setStepMode(bool on) override { stepMode_ = on; }
