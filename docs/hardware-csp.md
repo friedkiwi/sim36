@@ -1320,7 +1320,8 @@ every card:
 
 - `default` is the model's standard set. On the 5362 it is the data storage
   attachment at B0, with whatever drives the machine has, and the work
-  station controller at C0. A real 5362 always has both.
+  station controller at C0. A real 5362 always has both. A 5362 with 60 MB
+  drives also has data storage attachment 2 at A0 (section 18.6).
 - `none` leaves the channel empty. The `csp_ros_5362` gate uses it, so its
   ROS run touches no card.
 
@@ -1445,7 +1446,7 @@ get through them either yet.
 | A C2 read after a C1 read that showed the controller had a byte for the processor takes the byte without the C5 02 strobe | INFERRED | the IPL loader reads every result this way. Track A found the same |
 | IOL 3 resets the level 4 latch, and level 1 too when a device is routed there | ASSUMED | |
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |
-| IOL 0-2 are one set, not one per buffer (DK-E6) | ASSUMED | the ROS tests the banking only off the diskette path. Left for the fixed disk (M3b) |
+| IOL 0-2 and the counters they load are one set per buffer, the one IOCL B selects (DK-E6) | INFERRED | the ROS tests the banking only off the diskette path: on a disk IPL of the 60 MB machine it loads IOL 0 under each buffer and reads both back (section 18.6). Every diskette program we know keeps to buffer 1, and DSKT01's counts did not change |
 
 ### 18.2 Work station controller
 
@@ -1649,8 +1650,8 @@ The 5362's fixed disk is device 1 of the data storage attachment at B0
 `src/Processors/Microcode/Attachments/FixedDisk21ed.*`). The adapter is
 built with the attachment at each power-on. It reads its sectors through
 the machine's disk image when there is one; without one it is a blank
-drive. It never writes the image: writes stay in memory until the next
-power-on. The drive is the 30 MB one: 446 cylinders the arm reaches (0-442
+drive. Its writes reach the image as section 18.6 says. The drive here is the
+30 MB one (the 60 MB one is in section 18.6): 446 cylinders the arm reaches (0-442
 data, 443 the drive-type cylinder, 444 the customer engineer's cylinder,
 445 the last), 4 heads, 68 sectors of 256 bytes in 70 slots a turn. The
 type cylinder reads EBCDIC "30" and then blanks. `trace disk` shows the
@@ -1664,8 +1665,8 @@ test against the model. With them, every test in MA215, MA216 and MA217
 passes. The run reaches the second TA2FF, which looks in the configuration
 list for a drive record at address A0, unit 2. SIM/36's list, like a real
 base 5362's as far as we know, has the drive at B0, unit 1, so the map
-stops with SRC 194F at about 469 million instructions. Whether a second
-DSA belongs at A0 is open (track A); nothing is built for it.
+stops with SRC 194F at about 469 million instructions. That record is disk B
+of a 60 MB or larger machine, which section 18.6 adds.
 
 **The adapter (registers 20-3B).**
 
@@ -1680,7 +1681,7 @@ DSA belongs at A0 is open (track A); nothing is built for it.
 | Command 02 is a drive operation named by 22: 00-03 read status register 0-3, 04-07 write 23 to command register 0-3 | INFERRED (DK-E5) | the drive tests |
 | With 22 bit 08 the bus's parity bit is forced on. A byte with an odd number of ones then reaches the drive with bad parity: the drive ignores it, 20 08 and 27 40. A byte with an even number goes through. A status read with the bit does nothing | INFERRED (bytes) / ASSUMED (status reads) | one adapter test sends 00 and then 01 that way and wants 20 to read 02 and then 0A; the wrap test sends 00 that way to each drive register and must see no error |
 | 31 <- 02 wraps 33: 3B ~33, 3A 74 with the odd parity of 33 in bit 01 (inverted when 32 is 06); no request (DK-E4) | INFERRED | the ROS's wrap |
-| 31 <- 01 sends 32 out on the tag lines: 3B ~32, 3A 14 with 32's odd parity; it ends with the request | INFERRED | the parity adapter test sends 04 and wants 3B FB, 3A 14 or 15, and then finds the request pending |
+| 31 <- 01 sends 32 out on the tag lines: 3B ~32, 3A 14 with 32's odd parity. Its request comes up at the next write of 28 (corrected in section 18.6; it was "at once") | INFERRED | the parity adapter test sends 04 and wants 3B FB, 3A 14 or 15, and after it writes 28 waits for the request |
 | Command 01 with 22 bit 80 seeks to the head and cylinder in 22 and 23; without the bit it does nothing | INFERRED (the seek) / ASSUMED (no bit) | an adapter test seeks with 01 and then reads IDs of that cylinder; after a reset 22 and 23 hold 06 and 80, which would be a cylinder the arm cannot reach |
 | Commands 10 (read) and 20 (write) move sectors by cycle steal, the attachment's length. With 22 bit 80 the arm seeks first. Without it the arm must already be on the cylinder. Off it, or beyond cylinder 445, the command is rejected with 26 40. The arm stays on the last sector | INFERRED | an adapter test reads cylinder 444 without the bit while the arm is on 443 and wants 26 40; others write without the bit after a verify with it and want success |
 | Command 11 verifies: sectors read without moving data, 24 counting them as a negative number (FF one, FE two). The arm stays on the last one | INFERRED | an adapter test verifies the last sector of a cylinder with FE and then wants the next cylinder's IDs under head 0 |
@@ -1715,3 +1716,113 @@ attachment, and `csp-attachments none` builds none, so neither changes.
 **Unit tests:** `tests/FixedDisk21edTests.cpp` drives each rule through the
 attachment's registers. Its last test runs a few words of CSP code of our
 own on a configured 5362 to read 20 at B0 device 1.
+
+### 18.6 The 60 MB 5362: two drives at data storage attachment 2
+
+A 5362 with 60 MB drives has two data storage attachments. Attachment 1 at
+B0 keeps the diskette (device 6; on the real machine the tape adapter is its
+device 2, which SIM/36 does not have). Attachment 2 at A0 has disk A as
+device 1 and disk B as device 2. A 30 MB 5362 has disk A at B0 device 1, and a
+jumper card stands in the slot of attachment 2. Both are the same classes:
+`DataStorageAttachment` at either address, and `Disk21edAdapter` with a
+`FixedDiskCapacity` (`FixedDiskCapacity::kThirtyMegabytes` or
+`kSixtyMegabytes`).
+
+**How you choose it.** The fixed disks follow the size of disk0's volume,
+by the rule the native CSP already uses for its unit definition table
+(docs/machine-models.md, "Volumes and the unit definition table"):
+
+| disk0's volume | the microcode CSP's 5362 | the native CSP's table |
+|---|---|---|
+| exactly 60 MB (`create disk0 <file> 60M`) | one 60 MB drive, disk A at A0 device 1 | the 60 MB records, the drive on adapter 2 |
+| exactly 120 MB | two 60 MB drives at A0: disk A on the volume's first 60 MB, disk B on the second | the Advanced/36 records |
+| anything else, or no disk | the 30 MB drive at B0 device 1 | 30 MB records for exactly 30 MB, else Advanced/36 |
+
+So there is no new setting. We looked at the alternatives: two new
+`csp-attachments` values, or a separate disk-configuration key. They would
+add a second way of saying what the volume's size already says to the native
+CSP, and the two could disagree. `csp-attachments` stays `default|none`.
+`default` means "the cards of the machine you described", and disk0 is part
+of that description. The As36 path does not change: it has no channel, and
+its table follows the same sizes as before. The one difference is 120 MB.
+There the native table keeps the Advanced/36 records, because the native CSP
+has one disk. The microcode CSP has the real two-drive machine.
+
+**What a 30 MB machine's jumper card answers.** Nothing that we can see. The
+ROS and DSKT01's configuration step probe A0 and take the channel error (CEB
+40) as "no attachment 2", and both go on. SIM/36 leaves A0 empty on a 30 MB
+machine. That this is all the jumper card does is ASSUMED; nothing we have
+reads anything else from it. Open.
+
+**Writes that last.** A fixed disk keeps what it is written across an IPL,
+which builds the cards again:
+
+- A sector below the drive-type cylinder goes to the volume as its attach
+  mode allows. `attach disk0 <file>` writes the file. `overlay` keeps the
+  write in the volume's own in-memory overlay. These are the native disk's
+  modes, through `storage::DiskBackend::writeSector`.
+- What the volume refuses (a `readonly` attach, a sector past its end), the
+  type and customer engineer's cylinders (443/444 or 886/887), and the
+  sectors written with a bad check field go to a `FixedDiskStore`. The
+  machine (`MicrocodeControlProcessor`) owns one per drive.
+
+So these writes survive an IPL but not quitting, like the overlay. A
+read-only file is never changed.
+
+**What DSKT01 5.10 does on it** (diskette IPL, 2026-12-26):
+
+| Machine | Where it stops |
+|---|---|
+| 30 MB (default) | SRC 194F, processor wait, 469,252,877 instructions (unchanged). MA2FF finds no disk B |
+| one 60 MB drive | SRC 194F at 558,608,859, after MA215-217 on disk A at A0 |
+| two 60 MB drives | MA215-217 on disk A, TA2FF finds disk B (A2 record A0 unit 02), MA215-217 on disk B. Then SRC 195F, processor wait, at 772,751,314. Each drive has 5 sectors written |
+
+At that stop, the configuration list the supervisor built (MS 0D00) has:
+
+- the system, CSP storage and MSP storage;
+- the work station controller and system console at C0;
+- attachment 1 at B0 and attachment 2 at A0;
+- 21ED records for A0 units 01 and 02;
+- the diskette at B0 device 6.
+
+MA2FF's step after disk B is another operator map, as track A reads it. Its
+SRC is 195F, not the 194F the 30 MB machine shows. The work station
+controller is never loaded, and the console stays blank.
+
+A diskette IPL never takes the ROS's disk path. A disk IPL of the 60 MB
+machine does, with the banked counters (18.1):
+
+1. status 2 reads C6, with the 30 MB line off;
+2. the ROS reads cylinder 886 and gets "60";
+3. it writes the customer engineer's cylinder 887 and reads it back;
+4. it loads 64 sectors from cylinder 0 and leaves with SRC 2296, as DK-E8
+   has it.
+
+**Choices.** The grades are as in section 2.
+
+| Choice | Grade | Why |
+|---|---|---|
+| 60 MB and larger: the diskette at B0, disk A and disk B as devices 1 and 2 of the attachment at A0. 30 MB: disk A at B0 device 1 | HIGH (the 5362 maintenance manuals' card tables, read by the research) | DSKT01's MA2FF tests disk A and then looks for disk B at A0 unit 02 (track A). The native CSP's 60 MB records put the drive on adapter 2 |
+| A device's request shows in IOCS 8 as bit 80 >> device: disk A 40, disk B 20 (DK-17). SILSB at A0 is 02 | VERIFIED (the bits) / HIGH (SILSB) | the attachment already worked so. DSKT01's adapter tests on disk B wait on bit 20 |
+| The 60 MB drive: twice the tracks per surface. Data cylinders 0-885, the drive-type cylinder 886 (EBCDIC "60"), the customer engineer's 887. Status 2 bit 20 off | HIGH (886/887, bit 20: the ROS's code, DK-E7) / ASSUMED (the text after "60") | the ROS's disk IPL takes the 60 MB path. Per track A, the ROS chooses by the status bit and the cylinder; the string is a constant in its code |
+| The 60 MB arm reaches cylinders 0-891, twice the 30 MB drive's 446. A seek's time goes by the distance on the 30 MB drive's track pitch, so 2d cylinders take as long as d | ASSUMED | DSKT01's seek and seek-error tests pass on both 60 MB drives with it. The test "21ED drive, 60 MB: the arm reaches cylinder 891 ..." |
+| Disk B reads the second 60 MB of a 120 MB volume | own design | one disk0 holds both drives, so no second disk device is needed |
+| The configuration follows disk0's size (table above) | own design | the native CSP's rule. No new setting |
+| The tag lines (31 01) raise the device's request at the next write of 28, not at once. 31 03 (with the wrap) is the same | INFERRED (two tests on disk B) / ASSUMED (what the 28 write stands for) | TA207 sends the tag, waits for the request and fails if one comes, then writes 28 and waits for one. TA203 sends the tag again and again with no request allowed in between. The waiting routine compares its select with 20, so for disk A (select 3x) it watches bit 20, and the test passed with any rule. For disk B it watches bit 20, which is disk B's own. Correction to section 18.5's "at once" |
+| A 30 MB machine has nothing at A0 | ASSUMED | the probes take the channel error and go on. Open |
+| A drive's writes go to disk0 as its attach mode allows. The rest goes to a store the machine owns, which lasts until quitting | own design (the native disk's modes) | a fixed disk keeps its data across an IPL. Before, a second IPL repeated the first run exactly |
+
+**Unit tests.** `tests/FixedDisk21edTests.cpp` covers:
+
+- the 60 MB drive's status line, its type cylinder, its reach and its seek
+  time;
+- the two-drive card at A0, with each drive's own request bit, and disk B on
+  the volume's second half;
+- the tag lines' request at the next write of 28;
+- writes in each attach mode across a rebuild, and the type cylinder kept out
+  of the image;
+- a bad check field across a rebuild.
+
+Two tests run a few CSP words of our own on a configured machine. One shows
+which cards and devices answer for 60 MB, 120 MB and 30 MB volumes. The other
+shows writes surviving a power-on, with a read-only file left unchanged.
