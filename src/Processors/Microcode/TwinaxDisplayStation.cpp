@@ -127,7 +127,6 @@ uint8_t TwinaxDisplayStation::pollStatus() const
 
 std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
 {
-    (void)acknowledge;
     polls_++;
     if (observer_ != nullptr) observer_->polled(*this);
     // A key waiting goes out with this answer, once: the response level
@@ -146,10 +145,13 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
             haveKey = true;
         }
     }
+    // The response level changes with every key and with every answer to
+    // an acknowledge: an acknowledge takes the last answer, so the next one
+    // is new, even when it reads the same.
+    if (haveKey || acknowledge) responseLevel_ = !responseLevel_;
     uint8_t status = pollStatus();
     if (busy) status |= kStatusBusy;
     if (haveKey) {
-        responseLevel_ = !responseLevel_;
         keysDelivered_++;
         status = static_cast<uint8_t>((exception_ & 7) << 1) | kStatusOutstanding;
         if (responseLevel_) status |= kStatusResponseLevel;

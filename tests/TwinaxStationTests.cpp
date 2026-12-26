@@ -225,10 +225,22 @@ TEST_CASE("twinax station: acknowledge with modifier bit 40 is answered as ackno
     Station s(3);
     const std::vector<TwinaxFrame> answer = s.receive(msg({Station::kAcknowledgeModified}));
     REQUIRE(answer.size() == 1);
-    CHECK(answer[0].data == (Station::kExceptionPowerOn << 1));
+    CHECK(answer[0].data == ((Station::kExceptionPowerOn << 1) | Station::kStatusResponseLevel));
     CHECK(answer[0].address == 3);
     CHECK(s.polls() == 1);
     CHECK(s.unmodelledCounts().empty());
+}
+
+TEST_CASE("twinax station: every answer to an acknowledge changes the response level; a poll does not")
+{
+    Station s;
+    ready(s);
+    auto level = [&](uint8_t command) { return (s.receive(msg({command}))[0].data & Station::kStatusResponseLevel) != 0; };
+    const bool first = level(Station::kAcknowledge);
+    CHECK(level(Station::kAcknowledge) != first);
+    CHECK(level(Station::kPoll) != first);
+    CHECK(level(Station::kPoll) != first);
+    CHECK(level(Station::kAcknowledge) == first);
 }
 
 TEST_CASE("twinax station: poll with modifier bit 40 is answered with the status frame alone")
