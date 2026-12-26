@@ -594,6 +594,7 @@ bool MainStorageProcessor::execute()
     if (!m_.msp.privileged() && isPrivileged(insn)) return refuseUnprivileged(insn);
 
     const int next = (iar + insn.length) & 0xFFFF;
+    nextIar_ = static_cast<uint16_t>(next);
     atPreemptionPoint_ = false;
     iarWritten_ = false;
 
@@ -1187,9 +1188,17 @@ void MainStorageProcessor::loadRegister(uint8_t q)
 
 void MainStorageProcessor::storeRegister(uint8_t q)
 {
+    // In the hardware mode Q = 00 stores nothing (SA21-9436 3-32; section
+    // 18.4, INFERRED).  The native model stores XR1 there and keeps doing so.
+    if (hw_ && q == 0x00) return;
     uint8_t pact;
     bool hasPact;
-    const uint16_t v = getSelected(q, pact, hasPact);
+    uint16_t v = getSelected(q, pact, hasPact);
+    // In the hardware mode ST of the IAR stores the next instruction's
+    // address, as the hardware's IAR has already stepped past the ST
+    // (docs/hardware-csp.md section 18.4, INFERRED).  The native model
+    // keeps its own reading.
+    if (hw_ && (q == 0x10 || q == 0x20 || q == 0x40 || q == 0xA3)) v = nextIar_;
     writeField(v);
     if (hasPact) writeOperand(true, -2, pact);
 }

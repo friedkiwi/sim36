@@ -249,6 +249,7 @@ private:
     bool compareHit_ = false;
     bool branchTaken_ = false;
     uint16_t instructionIar_ = 0;
+    uint16_t nextIar_ = 0;   // the address past the running instruction
     uint8_t instructionOp_ = 0, instructionQ_ = 0;
 };
 

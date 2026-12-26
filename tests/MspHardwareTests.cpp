@@ -582,3 +582,27 @@ TEST_CASE("msp hardware: a control processor may resume from a hardware stop or 
     CHECK(s.run() == 0);
     CHECK(s.msp.stopReason().find("stopped the machine") != std::string::npos);
 }
+
+TEST_CASE("msp hardware: ST of the IAR stores the next instruction's address and ST Q=00 stores nothing; native unchanged (18.4)")
+{
+    for (bool hardware : {true, false}) {
+        CAPTURE(hardware);
+        Rig r(hardware);
+        r.load(0x2000, {0xFE, 0xFE, 0xFE, 0xFE, 0xFE, 0xFE});
+        // ST Q=10 $2001; ST Q=00 $2003; ST Q=40 $2005
+        r.load(0x1000, {0x34, 0x10, 0x20, 0x01, 0x34, 0x00, 0x20, 0x03, 0x34, 0x40, 0x20, 0x05});
+        r.m.msp.xr1 = 0x1234;
+        r.startAt(0x1000);
+        CHECK(r.run(3) == 3);
+        const auto word = [&](int rightmost) { return (r.m.readByte(rightmost - 1) << 8) | r.m.readByte(rightmost); };
+        if (hardware) {
+            CHECK(word(0x2001) == 0x1004);
+            CHECK(word(0x2003) == 0xFEFE);
+            CHECK(word(0x2005) == 0x100C);
+        } else {
+            CHECK(word(0x2001) == 0x1000);
+            CHECK(word(0x2003) == 0x1234);
+            CHECK(word(0x2005) == 0x1008);
+        }
+    }
+}
