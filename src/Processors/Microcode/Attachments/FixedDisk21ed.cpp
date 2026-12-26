@@ -30,8 +30,12 @@ constexpr uint8_t kRegWrapResult = 0x1B;  // 3B
 
 constexpr uint8_t kStatusNotStarted = 0x02;
 constexpr uint8_t kStatusRejected = 0x10;
+constexpr uint8_t kStatusBadParity = 0x08;
 
-constexpr uint8_t kErrorRejected = 0x80;
+constexpr uint8_t kErrorInvalidCommand = 0x80;
+constexpr uint8_t kResultConflictingOperations = 0x02;
+constexpr uint8_t kCommandOperationBits = 0x33;
+constexpr uint8_t kErrorBadParity = 0x40;
 
 // Drive operations in 22.
 constexpr uint8_t kOperationWrite = 0x04;
@@ -224,7 +228,7 @@ void Disk21edAdapter::writeRegister(uint8_t reg, uint8_t value)
     reg &= 0x1F;
     switch (reg) {
     case kRegStatus:
-        status_ &= static_cast<uint8_t>(~kStatusRejected);
+        status_ &= static_cast<uint8_t>(~(kStatusRejected | kStatusBadParity));
         request_ = false;
         return;
     case kRegLatch:
@@ -240,6 +244,7 @@ void Disk21edAdapter::writeRegister(uint8_t reg, uint8_t value)
     case kRegWrapControl:
         reg_[reg] = value;
         if ((value & 0x02) != 0) diagnosticWrap();
+        if ((value & 0x01) != 0) diagnosticTag();
         return;
     default: reg_[reg] = value; return;
     }
@@ -259,8 +264,14 @@ void Disk21edAdapter::command(uint8_t c)
     case 0x01: break;
     case 0x03: return;   // no request (DK-E5)
     default:
+        // Bits outside the operation bits 33 (or none at all): an invalid
+        // command, 27 80; operation bits in a combination that names no
+        // command (several at once): 26 02.
         status_ |= kStatusRejected;
-        reg_[kRegError] = kErrorRejected;
+        if (c != 0 && (c & ~kCommandOperationBits) == 0)
+            reg_[kRegResult] = kResultConflictingOperations;
+        else
+            reg_[kRegError] = kErrorInvalidCommand;
         break;
     }
     request_ = true;
@@ -271,9 +282,14 @@ void Disk21edAdapter::driveOperation()
     const uint64_t now = path_.clockTime();
     const uint8_t op = reg_[kRegOperation];
     const int rs = op & 0x03;
-    if ((op & kOperationBadParity) != 0) {
-        // A byte sent with bad parity: the drive ignores it, and the adapter
-        // reports no error (27 stays 00).
+    if ((op & kOperationBadParity) != 0 && ((op & kOperationWrite) == 0 || oddOnes(reg_[kRegByte]))) {
+        // The parity bit forced on: a byte with an odd number of ones goes
+        // with bad parity, which the drive ignores and the adapter reports.
+        // A status request with it does nothing (ASSUMED).
+        if ((op & kOperationWrite) != 0) {
+            status_ |= kStatusBadParity;
+            reg_[kRegError] = kErrorBadParity;
+        }
         liveStatus_ = -1;
     } else if ((op & kOperationWrite) != 0) {
         drive_.command(rs, reg_[kRegByte], now);
@@ -315,13 +331,27 @@ void Disk21edAdapter::transfer(bool write)
                                 cylinder, head, sector));
 }
 
+bool Disk21edAdapter::oddOnes(uint8_t v)
+{
+    int ones = 0;
+    for (uint8_t b = v; b != 0; b = static_cast<uint8_t>(b & (b - 1))) ++ones;
+    return (ones & 1) != 0;
+}
+
+// 31 <- 01: 32 out on the tag lines and back, with the request.
+void Disk21edAdapter::diagnosticTag()
+{
+    const uint8_t d = reg_[kRegWrapMode];
+    reg_[kRegWrapResult] = static_cast<uint8_t>(~d);
+    reg_[kRegWrapParity] = static_cast<uint8_t>(0x14 | (oddOnes(d) ? 0 : 1));
+    request_ = true;
+}
+
 // 31 <- 02: 33 round the adapter's wrap (DK-E4).
 void Disk21edAdapter::diagnosticWrap()
 {
     const uint8_t d = reg_[kRegWrapData];
-    int ones = 0;
-    for (uint8_t b = d; b != 0; b = static_cast<uint8_t>(b & (b - 1))) ++ones;
-    uint8_t parity = (ones & 1) != 0 ? 0 : 1;
+    uint8_t parity = oddOnes(d) ? 0 : 1;
     if (reg_[kRegWrapMode] == 0x06) parity ^= 1;
     reg_[kRegWrapResult] = static_cast<uint8_t>(~d);
     reg_[kRegWrapParity] = static_cast<uint8_t>(0x74 | parity);

@@ -14,26 +14,32 @@
 //     parity), and the sectors.
 //
 // The adapter's registers:
-//   20  status: 04 busy, 10 command rejected, 02 the drive's start latch is
-//       off (after a reset, until a start; see FixedDiskDrive).  A write
-//       clears 10 and drops the device's request.
+//   20  status: 04 busy, 10 command rejected, 08 a byte reached the drive
+//       with bad parity, 02 the drive's start latch is off (after a reset,
+//       until a start; see FixedDiskDrive).  A write clears 10 and 08 and
+//       drops the device's request.
 //   21  command, written last: 10 read, 20 write, 02 a drive operation (22
 //       says which), 01 accepted with no effect, 03 accepted with no
-//       request; anything else is rejected (20 |= 10, 27 = 80).  Every
-//       command but 03 ends with the device's request.
+//       request; anything else is rejected (20 |= 10): 26 = 02 when it is
+//       made of the operation bits 33 alone, else 27 = 80.  Every command
+//       but 03 ends with the device's request.
 //   22  the address's first byte (80 | head << 2 | cylinder >> 8), or the
 //       drive operation: 00-03 read drive status register 0-3 into 28,
 //       04-07 write 23 to drive command register 0-3; with 08 more the
-//       byte goes with bad parity and the drive ignores it.  Seven bits.
+//       bus's parity bit is forced on, so a byte with an odd number of
+//       ones arrives with bad parity: the drive ignores it, 20 |= 08 and
+//       27 = 40.  Seven bits.
 //   23  the cylinder's low byte, or the byte for the drive.
 //   25  the sector; seven bits.
-//   26, 27  the command's status: 27 80 rejected.
+//   26, 27  the command's status: 26 02 operations in conflict; 27 80
+//       invalid command, 40 bad parity.
 //   28  the bus latch: a read of 21-27 or 29-2F loads it with that
 //       register; a drive status read loads it, and while it is read again
 //       it follows the drive's live status lines.
 //   30-3B  diagnostic lines: 31 <- 02 sends 33 round the adapter's wrap,
 //       3B = ~33, 3A = 74 | odd parity of 33 (inverted with 32 = 06), and
-//       raises no request.
+//       raises no request; 31 <- 01 sends 32 out on the tag lines, 3B =
+//       ~32, 3A = 14 | odd parity of 32, and ends with the request.
 //   Every other register reads back what was written.
 // An IOL 7 with bit 01 resets adapter and drive: 21 = 02, 22 = 06, 23 =
 // 80, the diagnostic lines and 28 cleared.
@@ -175,6 +181,8 @@ private:
     void driveOperation();
     void transfer(bool write);
     void diagnosticWrap();
+    void diagnosticTag();
+    static bool oddOnes(uint8_t v);
 
     StorageDataPath& path_;
     FixedDiskDrive drive_;
