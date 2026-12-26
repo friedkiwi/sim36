@@ -171,7 +171,30 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
     }
     executing_ = true;
     pending_ = c;
-    dueAt_ = bus_.clockTime() + kRevolutionTenthNanos;
+    dueAt_ = bus_.clockTime() + executionTime(c);
+}
+
+// READ and WRITE DATA (deleted or not) on a diskette that turns end once
+// their first sector has passed the head.  The track turns once a
+// revolution from time 0, sector k of n passing the head from k/n of a
+// turn; the command waits for its sector to come round and then for one
+// sector time (INFERRED: the diagnostic diskette's loader reads sectors one
+// by one under a time-out shorter than a turn).  Everything else, and a
+// sector the track does not have, takes the fixed revolution: the
+// diagnostic wrap (no medium turns), READ ID and FORMAT (DT-14).
+uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
+{
+    const uint8_t op = c[0] & 0x1F;
+    if (op != kReadData && op != kReadDeleted && op != kWriteData && op != kWriteDeleted) return kRevolutionTenthNanos;
+    if (bus_.diagnosticWrap() || !medium_.present()) return kRevolutionTenthNanos;
+    int index = 0, count = 0;
+    const DisketteMedium::SectorId id{c[2], c[3], c[4], c[5]};
+    if (!medium_.position(pcn_, (c[1] >> 2) & 1, id, index, count) || count <= 0) return kRevolutionTenthNanos;
+    const uint64_t sector = kRevolutionTenthNanos / static_cast<uint64_t>(count);
+    const uint64_t phase = bus_.clockTime() % kRevolutionTenthNanos;
+    const uint64_t start = static_cast<uint64_t>(index) * sector;
+    const uint64_t wait = (start + kRevolutionTenthNanos - phase) % kRevolutionTenthNanos;
+    return wait + sector;
 }
 
 void FloppyController::executeData()
@@ -264,7 +287,8 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         if (write) {
             std::vector<uint8_t> data(k);
             data.resize(bus_.fetch(data.data(), k));
-            const DisketteMedium::WriteResult w = medium_.write(pcn_, head, id, data.data(), data.size());
+            const DisketteMedium::WriteResult w =
+                medium_.write(pcn_, head, id, data.data(), data.size(), op == kWriteDeleted);
             if (w == DisketteMedium::WriteResult::Protected) {
                 result(st0 | kSt0Abnormal, kSt1NotWritable, 0, id.c, id.h, id.r, id.n);
                 return;
@@ -276,10 +300,16 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         } else {
             bus_.deliver(field.data(), k);
             // The other data mark than the command reads: the sector moves,
-            // ST2 control mark is set and the command ends (the chip with
-            // skip off; DT-20).  On a flat image every mark is normal data.
+            // ST2 has the control mark and the command ends there, R not
+            // advanced, with ST0 a normal termination (DT-20).  The
+            // diagnostic diskette's supervisor reads the label track's
+            // deleted HDR1 slots with READ DATA and takes an abnormal ST0
+            // without an error bit for an unknown error (INFERRED; the
+            // uPD765 behaves so with skip off).  The skip flag is not
+            // modelled: no S/36 code we know of sets it.  On a flat image
+            // every mark is normal data.
             if ((op == kReadData || op == kReadDeleted) && deleted != (op == kReadDeleted)) {
-                result(st0 | kSt0Abnormal, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
+                result(st0, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
                 return;
             }
         }

@@ -213,7 +213,10 @@ TEST_CASE("ImageDisk: unreadable and data-error sectors are refused unless allow
     tracks = smallDiskette();
     tracks[0].sectors[0].kind = 3;   // deleted-data mark: converted
     const FlatDiskette marked = ImageDisk::toFlat(capture(tracks), false);
-    CHECK(marked.deletedDataSectors == 1);
+    REQUIRE(marked.deletedData.size() == 1);
+    CHECK(marked.deletedData[0].cylinder == 0);
+    CHECK(marked.deletedData[0].head == 0);
+    CHECK(marked.deletedData[0].record == 2);   // the track lists id 2 first
     CHECK(marked.image[128] == 0x02);
 }
 

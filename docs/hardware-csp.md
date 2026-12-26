@@ -1377,7 +1377,8 @@ executes and each cycle-steal block. `show csp` lists the card, the
 diskette card and the controller under `channel:`.
 
 **How far DSKT01 gets.** With the 5362 ROS, diskette IPL, and DSKT01 5.00
-or 5.10 converted to a flat image, the ROS gets through the following:
+or 5.10 (as a flat image then; the `.IMD` itself mounts now, see below),
+the ROS gets through the following:
 
 - the card's tests: DPC parity, diagnostic and forced requests, the
   timer;
@@ -1393,19 +1394,32 @@ expected the test to post its own code found the code unchanged. Track A
 reports that these tests need bridge rules (the PSR load, WMPRB with
 R1 = R2, MSP-register parity).
 
+With the deleted-data marks, the timer restart, the control-mark status
+and the rotational timing (2026-12-26), DSKT01 5.10 mounted as its `.IMD`
+still stops at the same place: processor check halt at 02AB, SRC DC10,
+after 24 243 184 CSP instructions (24.32 million before; the sectors now
+come round sooner than a whole turn). The flat image gives the same count.
+With the MSP-test rules (section 18.4, from their branch) merged in, the run gets
+through to the next halt at 02AB, SRC DD30, after 334.3 million
+instructions, where those rules alone stop too. The diskette rules are
+there for the module loader that comes after the MSP tests.
+
 **Choices.** The grades are as in section 2.
 
 | Choice | Grade | Why |
 |---|---|---|
 | Panel sense 7 bit 20 selects the diskette path | INFERRED | the ROS's probe takes C0B0 with it. The research emulator does the same |
 | A data command executes one revolution (166.7 ms) after its last byte. All its data moves at once, then the interrupt is raised | ASSUMED | the ROS waits for the interrupt and never times the transfer |
+| On a diskette that turns, READ and WRITE DATA (deleted or not) end once their first sector has passed the head. The track turns once every 166.7 ms from time 0, and sector k of n passes from k/n of a turn. The command waits for its sector and then one sector time. The wrap, READ ID, FORMAT and a sector the track does not have keep the fixed turn | INFERRED | the diagnostic diskette's module loader reads its sectors one at a time, under a time-out shorter than a turn. The ROS's and the diagnostics' wrap tests time their commands by the fixed turn. The test "read data moves a track's sectors ..." now waits two fifteenths of a turn for R2 instead of a whole turn |
 | The time-out timer runs out 1.0 s after IOCL A | ASSUMED | the ROS only checks that it does run out |
+| Every IOCL A 01 starts the timer again, even while it runs. IOCL A 00 stops it | INFERRED | the diagnostic diskette's supervisor arms the timer for each operation with no IOCL A 00 between. With the first start kept, the timer ran out in the middle of a read (IOCS 8 80, IOCS B 81) and the recovery ended in SRC 1D0F. The ROS and the diskette's earlier code arm it once, so both readings fit them |
 | IOCL D loads the diagnostic requests (bit 01 is not kept). IOCL 6 80 also clears device 0's diagnostic request | INFERRED | the forced-interrupt test needs C4 00 to drop IOCS 8 after IOCL D FE and then 00 |
-| A register read of a device number with nothing behind it sets the DPC parity check (IOCS B 20). IOCL 6 08 clears it | INFERRED | it passes the ROS's test. Track A uses a one-shot armed by IOCL 6 08, and both readings pass |
+| A register read of a device number with nothing behind it sets the DPC parity check (IOCS B 20). IOCL 6 08 clears it. A read of the diskette card's registers (select C0 and up) never sets it | INFERRED | two programs fix it. The ROS resets the check, reads select 00 and must see 20. The diagnostic diskette's supervisor resets it, reads select C4 and must not. Track A's reading is a one-shot armed by IOCL 6 08 that only a read below C0 takes. Both readings pass both programs, so SIM/36 keeps its own. They part only on a read of device 1-5 with something behind it, which the 5362 does not have yet. The test "dsa machine: a register read of an empty device number ..." runs both programs |
 | In the wrap (CA 80) the drive reads as at speed when the diagnostic index pulses come in the nominal window. Outside the wrap it reads as at speed when the drive is on (CA 10) with a diskette in | INFERRED | the ROS's speed test |
 | In the wrap the controller works on scratch tracks and never on the mounted diskette | INFERRED | the wrap test formats and writes cylinder 0; on the real card that never reaches the drive |
 | Tracks formatted outside the wrap are kept in memory until the diskette is changed. Writes to sectors of the image's own geometry go to the image | ASSUMED | flat images cannot hold another format |
-| Flat images have no deleted-data marks. A read-deleted of a normal sector transfers it with the control mark | ASSUMED | IMD's deleted marks are lost by `imd2flat.py`. DSKT01 does not depend on them up to the halt |
+| An ImageDisk capture (`.IMD`, known by its signature) mounts read-only from memory and keeps each sector's data mark. A flat image has no marks: every sector is normal data. A track formatted in memory keeps the mark each write gave it | VERIFIED (the IMD format) / own design | DSKT01's label track has deleted marks on the unused HDR1 slots, and its loader reads them. `install::ImageDisk` is the one IMD reader; `storage::DisketteBackend` mounts a capture through it |
+| READ DATA meeting a deleted mark, or READ DELETED DATA meeting a normal one, moves that sector and ends: ST2 has the control mark (40), ST0 is a normal end (IC 00), and R is not advanced. The skip flag is not modelled | HIGH (the uPD765 with skip off behaves so) / INFERRED | the diagnostic diskette's supervisor reads the deleted HDR1 slots with READ DATA. It takes an abnormal ST0 with no error bit for an unknown error (SRC 1D0F). The ROS's read-deleted of the volume label checks only ST2. Before, ST0 was 40; the test of that read now expects 00. No S/36 code we know of sets the skip flag |
 | A C2 read after a C1 read that showed the controller had a byte for the processor takes the byte without the C5 02 strobe | INFERRED | the IPL loader reads every result this way. Track A found the same |
 | IOL 3 resets the level 4 latch, and level 1 too when a device is routed there | ASSUMED | |
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |

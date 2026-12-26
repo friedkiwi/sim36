@@ -10,7 +10,9 @@
 // data, read ID, format track (DT-13).  Seek and recalibrate end at once with
 // the interrupt that sense interrupt status answers.  The data commands end
 // one revolution (166.7 ms at 360 rpm) after the last command byte, and then
-// they move all their data at once (DT-14, ASSUMED time).  A reset raises
+// they move all their data at once (DT-14, ASSUMED time); on a diskette that
+// turns, READ and WRITE DATA end instead once their first sector has passed
+// the head (executionTime, INFERRED).  A reset raises
 // the interrupt with ST0 C0 for the first sense interrupt status.  The
 // direction of a data command is the card's (C6 80), not the opcode's
 // (DT-13, INFERRED).
@@ -81,6 +83,8 @@ public:
 
 private:
     void execute(const std::vector<uint8_t>& c);
+    // How long a data command's execution takes from its last byte.
+    uint64_t executionTime(const std::vector<uint8_t>& c);
     void executeData();
     void readWrite(const std::vector<uint8_t>& c);
     void formatTrack(const std::vector<uint8_t>& c);

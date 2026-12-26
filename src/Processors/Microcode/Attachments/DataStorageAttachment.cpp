@@ -186,10 +186,12 @@ void DataStorageAttachment::ioControlLoad(uint8_t, uint8_t m, uint8_t value)
     case 0xA:
         control_[m] = value;
         if ((value & 0x01) != 0) {
-            if (!timerRunning_) {
-                timerRunning_ = true;
-                timerStart_ = clockTime();
-            }
+            // Every IOCL A 01 starts the timer again, running or not: the
+            // diagnostic diskette's supervisor arms it for each operation
+            // without an IOCL A 00 between, and an earlier start would run
+            // out in the middle of a read (INFERRED; the ROS arms it once).
+            timerRunning_ = true;
+            timerStart_ = clockTime();
         } else {
             timerRunning_ = false;
         }
