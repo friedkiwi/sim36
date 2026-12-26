@@ -981,7 +981,27 @@ void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
     if (subtract && !b.isZero()) b.negative = !b.negative;
 
     ZonedValue r;
-    if (a.negative == b.negative) {
+    if (hw_ && a.negative == b.negative) {
+        // The hardware mode adds like signs digit by digit in an excess-6
+        // adder on the digit nibbles as they stand: operand 2's digit plus 6
+        // (four bits), plus operand 1's digit and the carry; a carry out of
+        // four bits is the decimal carry, otherwise 6 comes off again.  For
+        // decimal digits that is ordinary decimal addition; for A-F nibbles
+        // it is what IBM's zoned add test expects (section 18.4, INFERRED).
+        // The native model weighs A-F nibbles at face value.
+        const int l1 = std::min(dlen, kZonedDigits - 3);
+        const int l2 = std::min(slen, kZonedDigits - 3);
+        int carry = 0;
+        for (int i = 0; i < l1; ++i) {
+            const int x = readOperand(true, -i) & 0x0F;
+            const int y = i < l2 ? (readOperand(false, -i) & 0x0F) : 0;
+            const int t = x + ((y + 6) & 0x0F) + carry;
+            carry = t > 0x0F ? 1 : 0;
+            r.digits[static_cast<std::size_t>(i)] = static_cast<uint8_t>(carry ? (t & 0x0F) : ((t - 6) & 0x0F));
+        }
+        if (l1 < static_cast<int>(r.digits.size())) r.digits[static_cast<std::size_t>(l1)] = static_cast<uint8_t>(carry);
+        r.negative = a.negative;
+    } else if (a.negative == b.negative) {
         int carry = 0;
         for (std::size_t i = 0; i < r.digits.size(); ++i) {
             const int t = a.digits[i] + b.digits[i] + carry;

@@ -638,3 +638,39 @@ TEST_CASE("msp hardware: A and S with Q 00 leave the PSR alone; native unchanged
         else CHECK(r.m.msp.psr() != before);
     }
 }
+
+TEST_CASE("msp hardware: AZ adds A-F digit nibbles in an excess-6 adder; native unchanged (18.4)")
+{
+    for (bool hardware : {true, false}) {
+        CAPTURE(hardware);
+        Rig r(hardware);
+        // Operand 1 digits 3 B 8 2, operand 2 digits D 2 0 E, both plus.
+        r.load(0x2000, {0xF3, 0xFB, 0xF8, 0xF2, 0xFD, 0xF2, 0xF0, 0xFE});
+        r.load(0x1000, {0x06, 0x03, 0x20, 0x03, 0x20, 0x07});   // AZ Q=03 $2003, $2007
+        r.startAt(0x1000);
+        CHECK(r.run(1) == 1);
+        const uint8_t want[4] = {0xF1, 0xF3, 0xF8, 0xF0};        // hardware: digits 1 3 8 0, no overflow
+        if (hardware) {
+            for (int i = 0; i < 4; ++i) CHECK(r.m.readByte(0x2000 + i) == want[i]);
+            CHECK((r.m.msp.psr() & 0x08) == 0);
+        } else {
+            CHECK(r.m.readByte(0x2003) != 0xF0);
+        }
+    }
+}
+
+TEST_CASE("msp hardware: AZ of decimal digits is ordinary decimal addition in both modes")
+{
+    for (bool hardware : {true, false}) {
+        CAPTURE(hardware);
+        Rig r(hardware);
+        r.load(0x2000, {0xF4, 0xF5, 0xF6, 0xF7, 0xF0, 0xF6, 0xF4, 0xF5});   // 4567 + 0645
+        r.load(0x1000, {0x06, 0x03, 0x20, 0x03, 0x20, 0x07});
+        r.startAt(0x1000);
+        CHECK(r.run(1) == 1);
+        CHECK(r.m.readByte(0x2000) == 0xF5);
+        CHECK(r.m.readByte(0x2001) == 0xF2);
+        CHECK(r.m.readByte(0x2002) == 0xF1);
+        CHECK(r.m.readByte(0x2003) == 0xF2);
+    }
+}
