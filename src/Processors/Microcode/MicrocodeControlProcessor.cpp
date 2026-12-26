@@ -168,11 +168,13 @@ int MicrocodeControlProcessor::fixedDiskDrives(const storage::DiskBackend* volum
 
 // The panel's IPL selection.  An IPL from diskette is the IPL status byte's
 // bit 20, which sends the ROS down its diskette path (B-09, ROS step 4-5:
-// the probe takes C0B0, device 6 at B0).  INFERRED from the research's runs;
-// the panel's own IPL option stays 0000.
+// the probe takes C0B0, device 6 at B0).  INFERRED from the research's runs.
+// The IPL option is what the person keyed (`set machine ipl-option`); the
+// ROS senses it as processor sense 9 (high byte) and 5 (low byte).
 void MicrocodeControlProcessor::configurePanel()
 {
     panel_->setIplStatusByte(cfg_.loadsFromDiskette() ? 0x20 : 0x00);
+    panel_->setIplOption(static_cast<uint16_t>(cfg_.iplOption));
 }
 
 std::string MicrocodeControlProcessor::modelName() const { return "microcode"; }

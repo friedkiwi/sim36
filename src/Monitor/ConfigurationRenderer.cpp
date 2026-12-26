@@ -58,6 +58,7 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     line(fmt::format("  task work area         {} sectors", c.taskWorkAreaSectors));
     line(fmt::format("  IPL type               {}", c.iplType));
     line(fmt::format("  IPL source             {}", c.iplSourceName));
+    line(fmt::format("  IPL option             {:04X}", c.iplOption));
 
     w += renderDevices(c);
 
@@ -330,6 +331,7 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     if (c.iplType != fresh.iplType) line(fmt::format("set machine ipl-type {}", quoteArgument(c.iplType)));
     if (c.iplSourceName != fresh.iplSourceName)
         line(fmt::format("set machine ipl-source {}", quoteArgument(c.iplSourceName)));
+    if (c.iplOption != fresh.iplOption) line(fmt::format("set machine ipl-option {:04X}", c.iplOption));
     if (c.listenerAutoSignOn != fresh.listenerAutoSignOn)
         line(fmt::format("set machine listener-auto-signon {}", onOff(c.listenerAutoSignOn)));
     if (c.consoleSignOnUseRouter != fresh.consoleSignOnUseRouter)

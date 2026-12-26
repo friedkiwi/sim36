@@ -220,7 +220,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             for (int lsr = 0; lsr < 0x40; ++lsr) out.words.push_back(fmt::format("lsr{:02X}", lsr));
         } else if (at(1, "machine") && pos == 2) {
             words({"model", "storage", "csp-type", "csp-attachments", "task-work-area", "host-model", "host-processor-model",
-                   "host-processor-feature", "ipl-type", "ipl-source",
+                   "host-processor-feature", "ipl-type", "ipl-source", "ipl-option",
                    "listener-auto-signon", "signon-use-router", "signon-statement",
                    "signon-request", "signon-router-key", "ws-interactive"});
         } else if (at(1, "machine") && pos == 3 &&

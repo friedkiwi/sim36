@@ -189,6 +189,11 @@ public:
     // The front panel's IPL-source selection.  It selects both where the
     // control processor obtains phase 1 and where phase 1 continues loading.
     std::string iplSourceName = "disk";
+    // The panel's IPL option, the four hex digits a person keys before an
+    // IPL from the panel (for example 1000 for the customer setup checkout).
+    // Only the microcode CSP's panel presents it to the ROS; the
+    // Advanced/36 CSP has no ROS to read it.
+    int iplOption = 0x0000;
 
     // Machine identity is independent of the CSP implementation.  This lets
     // the virtual Advanced/36 CSP present any System/36 machine type to SSP;

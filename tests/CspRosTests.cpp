@@ -201,3 +201,18 @@ TEST_CASE("csp ros: the 5362 ROS runs from reset to its stop (needs the user's R
     }
     std::filesystem::remove(path);
 }
+
+TEST_CASE("csp panel: the configured IPL option reaches the ROS as senses 9 and 5")
+{
+    configuration::EmulatorConfig cfg;
+    cfg.model = "5362";
+    cfg.cspType = "microcode";
+    cfg.cspAttachments = "none";
+    cfg.iplOption = 0x1234;
+    machine::MachineState m(cfg.maxMainStorageKb() * 1024);
+    monitor::Tracer tracer;
+    MicrocodeControlProcessor csp(m, cfg, tracer);
+    CHECK(csp.panel().iplOption() == 0x1234);
+    CHECK(csp.panel().displayHigh() == 0x12);
+    CHECK(csp.panel().displayLow() == 0x34);
+}

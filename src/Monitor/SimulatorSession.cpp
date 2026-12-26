@@ -603,6 +603,10 @@ void SimulatorSession::setMachine(const Args& a)
         if (!eq(a[3], "disk") && !eq(a[3], "diskette") && !eq(a[3], "tape"))
             throw MonitorError("IPL source must be 'disk', 'diskette', or 'tape'");
         definition_.iplSourceName = normal(a[3]);
+    } else if (key == "ipl-option") {
+        const int option = parseHex(a[3]);
+        if (option < 0 || option > 0xFFFF) throw MonitorError("IPL option is four hex digits, 0000 to FFFF");
+        definition_.iplOption = option;
     } else if (key == "load-source") {
         throw MonitorError("'set machine load-source' has been removed; use 'set machine ipl-source disk|diskette|tape'");
     } else if (key == "listener-auto-signon") definition_.listenerAutoSignOn = parseBool(a[3]);

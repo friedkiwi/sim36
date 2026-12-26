@@ -341,6 +341,16 @@ TEST_CASE("config: IPL source selects both phase 1 and its reload medium")
     CHECK_THROWS(session.execute("set machine ipl-source tape-04"));
 }
 
+TEST_CASE("config: the panel's IPL option is four hex digits, 0000 by default")
+{
+    sim36::monitor::SimulatorSession session;
+    CHECK(session.definition().iplOption == 0x0000);
+    session.execute("set machine ipl-option 1000");
+    CHECK(session.definition().iplOption == 0x1000);
+    CHECK_THROWS(session.execute("set machine ipl-option 10000"));
+    CHECK(session.definition().iplOption == 0x1000);
+}
+
 TEST_CASE("config: obsolete load_source aliases IPL source and cannot conflict")
 {
     namespace fs = std::filesystem;
