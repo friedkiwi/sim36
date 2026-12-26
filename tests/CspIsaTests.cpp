@@ -948,6 +948,27 @@ TEST_CASE("csp: an MSP register read with R1 = R2 decrements what was read")
     CHECK(rig.regs().wr(2) == 0x026E);
 }
 
+TEST_CASE("csp: a 2-byte MSP register read with R1 = R2 leaves the pair read")
+{
+    // LI r1.low,69; RMPR2 r1,(r1)-1: R1 is the pair 69:68, not one less.
+    Rig rig;
+    rig.msp.registers[0x69] = 0x12;
+    rig.msp.registers[0x68] = 0x35;
+    rig.load(0x0100, {0xA169, 0x41B1});
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(2) == 2);
+    CHECK(rig.regs().wr(1) == 0x1235);
+    // With R1 and R2 apart, R2 steps down as usual.
+    Rig other;
+    other.msp.registers[0x69] = 0x12;
+    other.msp.registers[0x68] = 0x35;
+    other.load(0x0100, {0xA169, 0x42B1});
+    other.regs().setMarValue(0x0100);
+    CHECK(other.core.run(2) == 2);
+    CHECK(other.regs().wr(2) == 0x1235);
+    CHECK(other.regs().wr(1) == 0x0068);
+}
+
 TEST_CASE("csp: an MSP register write with R1 = R2 writes R2 as it is after the decrement")
 {
     // WMPRB r2.low,(r2)-1 and WMPR2 r2,(r2)-1 (section 18.4).

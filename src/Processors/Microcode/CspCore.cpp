@@ -882,8 +882,10 @@ void CspCore::executeOp4(const CspInstruction& in)
         }
         default: break;
         }
-        // A read with R1 = R2 (no prefix) keeps the value read and the
-        // decrement applies to R2 as it is after the load.
+        // A 1-byte read with R1 = R2 (no prefix) keeps the byte read and the
+        // decrement applies to R2 as it is after the load.  A 2-byte read with R1 = R2 (no prefix) leaves the pair read in the
+        // register: the decrement is lost, as LMH's step is (section 18.4).
+        if (r1 == r2 && !prefix_.active && in.operation == Op::ReadMspRegisterPair) return;
         if (r1 == r2 && !prefix_.active) base = get(r2);
         put(r2, static_cast<uint16_t>(base - 1));
         return;
