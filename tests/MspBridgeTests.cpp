@@ -929,3 +929,15 @@ TEST_CASE("csp bridge: an ECC error is reported only with SB6 08 or 04, is corre
     CHECK(r.b().readMain(0x0101, b));
     CHECK_FALSE(r.b().takeMainStorageCheck());
 }
+
+TEST_CASE("csp bridge: SB6 01 forces SB4 40 and an MSP check; a check reset clears it (18.4)")
+{
+    Rig r;
+    r.s.checksEnabled = true;
+    r.b().writeMspRegister(0x46, 0x01);
+    CHECK(r.b().readMspRegister(0x44) == 0x40);
+    CHECK(r.b().readMspRegister(0x45) == 0x00);
+    CHECK((r.s.processorErrorByte & 0x01) != 0);
+    r.b().writeMspRegister(0x46, 0x20);
+    CHECK(r.b().readMspRegister(0x44) == 0x00);
+}

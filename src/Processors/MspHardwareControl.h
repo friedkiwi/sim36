@@ -88,6 +88,7 @@ public:
     static constexpr uint8_t kSb2AddressCompare = 0x20;  // MS address compare stop VERIFIED
     static constexpr uint8_t kSb2FirstCycle = 0x08;      // VERIFIED (name)
     static constexpr uint8_t kSb2MspCheck = 0x02;        // SB4 or SB5 not zero VERIFIED
+    static constexpr uint8_t kSb4TaskParity = 0x40;      // task-0 parity VERIFIED (name)
     static constexpr uint8_t kSb4SingleBit = 0x08;      // single-bit error VERIFIED; also a bad-parity store (section 18.4) INFERRED
     static constexpr uint8_t kSb4MultipleBit = 0x04;    // multiple-bit error VERIFIED; also set with 08 on a corrected read (section 18.4) INFERRED
     static constexpr uint8_t kSb4CspWriteParity = 0x80;  // a CSP register write through a bad-parity address (section 18.4) INFERRED
@@ -100,6 +101,7 @@ public:
     static constexpr uint8_t kSb6CompareEnable = 0x80;   // enable MS address compare stop HIGH
     static constexpr uint8_t kSb6CompareReset = 0x40;    // reset address compare stop HIGH
     static constexpr uint8_t kSb6CheckReset = 0x20;      // check reset HIGH
+    static constexpr uint8_t kSb6ForceParity = 0x01;     // forces SB4 40 and an MSP check (section 18.4) INFERRED
     static constexpr uint8_t kSb6EccMode = 0x10;         // ECC mode: stores write the check bits from the byte parities (section 18.4) INFERRED
     static constexpr uint8_t kSb6StorageChecks = 0x0C;   // storage error reporting (section 18.4) INFERRED
     static constexpr uint8_t kSb7ExtendedRegisters = 0x04;  // ATRs 100-17F addressable HIGH

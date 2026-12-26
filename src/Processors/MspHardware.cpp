@@ -451,6 +451,12 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
                 status_.sb4 = status_.sb5 = 0;   // IBM test T2092, HIGH
                 forcedCheck_ = false;
             }
+            if ((value & kSb6ForceParity) != 0) {
+                // SB6 01 forces a storage parity check: SB4 40 and an MSP
+                // check (IBM test T2091; section 18.4, INFERRED).
+                status_.sb4 |= kSb4TaskParity;
+                checkRequest_ = true;
+            }
             refreshMsp();
             return;
         case kRegSb7: status_.sb7 = value; return;
