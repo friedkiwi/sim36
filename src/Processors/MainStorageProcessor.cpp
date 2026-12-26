@@ -468,6 +468,7 @@ bool MainStorageProcessor::step()
     if (!m_.msp.privileged() && isPrivileged(insn)) return refuseUnprivileged(insn);
 
     const int next = (iar + insn.length) & 0xFFFF;
+    nextIar_ = static_cast<uint16_t>(next);
     atPreemptionPoint_ = false;
     iarWritten_ = false;
 
@@ -1009,6 +1010,8 @@ void MainStorageProcessor::setSelected(uint8_t q, uint16_t v)
     }
 }
 
+// The IAR as an operand of ST, A and S is the address of the next
+// instruction: the IAR has already been incremented past the running one.
 uint16_t MainStorageProcessor::getSelected(uint8_t q, uint8_t& pact, bool& hasPact) const
 {
     const MspRegisters& r = m_.msp;
@@ -1019,12 +1022,12 @@ uint16_t MainStorageProcessor::getSelected(uint8_t q, uint8_t& pact, bool& hasPa
         case 0x02: case 0x42: return r.xr2;
         case 0x04: return r.psr();
         case 0x08: case 0x43: return r.arr;
-        case 0x10: case 0x20: case 0x40: return r.iar;
+        case 0x10: case 0x20: case 0x40: return nextIar_;
         case 0x44: case 0x45: case 0x46: case 0x47: return r.wr[q - 0x40];
         case 0xA0: pact = r.pactDir; hasPact = true; return 0;
         case 0xA1: pact = r.pactXr1; hasPact = true; return r.xr1;
         case 0xA2: pact = r.pactXr2; hasPact = true; return r.xr2;
-        case 0xA3: pact = r.pactIar; hasPact = true; return r.iar;
+        case 0xA3: pact = r.pactIar; hasPact = true; return nextIar_;
         default: return r.xr1;
     }
 }
@@ -1038,6 +1041,7 @@ void MainStorageProcessor::loadRegister(uint8_t q)
 
 void MainStorageProcessor::storeRegister(uint8_t q)
 {
+    if (q == 0x00) return;   // a no-op: nothing is stored
     uint8_t pact;
     bool hasPact;
     const uint16_t v = getSelected(q, pact, hasPact);
@@ -1075,6 +1079,7 @@ void MainStorageProcessor::loadAddress(uint8_t q, int addr)
 // register.
 void MainStorageProcessor::addToRegister(uint8_t q, bool subtract)
 {
+    if (q == 0x00) return;   // a no-op: the PSR keeps its value too
     uint8_t pact;
     bool hasPact;
     const uint16_t reg = getSelected(q, pact, hasPact);
