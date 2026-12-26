@@ -146,7 +146,9 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     }
     const auto& g = drive.medium()->geometry();
     fmt::print("diskette drive: {}{}{}\n", drive.medium()->path(),
-               drive.medium()->isCapture() ? " (an ImageDisk capture, mounted from memory)" : "",
+               drive.medium()->isCapture() ? (drive.medium()->readOnly() ? " (an ImageDisk capture, mounted from memory)"
+                                                                     : " (an ImageDisk capture, mounted from memory: writes are not kept)")
+                                            : "",
                drive.medium()->readOnly() ? " (read-only: the guest sees a write-protected diskette)" : "");
     if (!drive.medium()->formatted())
         fmt::print("  volume      UNFORMATTED (every record reads 'not found' until SSP's INIT ...,FORMAT formats it)\n");

@@ -482,7 +482,7 @@ TEST_CASE("diskette: read deleted data of a normal-data label sector transfers i
     CHECK(b.channel.cs[0x2001] == 0xD3F1);
 }
 
-TEST_CASE("diskette: an ImageDisk capture mounts read-only from memory and keeps its deleted-data marks")
+TEST_CASE("diskette: an ImageDisk capture mounts from memory, keeps its deleted-data marks and is never written back")
 {
     TestDiskette d;
     const std::set<std::tuple<int, int, int>> marks = {{0, 0, 9}, {0, 0, 10}, {0, 1, 26}, {1, 0, 3}, {2, 1, 15}};
@@ -494,7 +494,7 @@ TEST_CASE("diskette: an ImageDisk capture mounts read-only from memory and keeps
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
     std::string why;
-    auto capture = storage::DisketteBackend::open(imd.string(), false, why);   // read-write asked
+    auto capture = storage::DisketteBackend::open(imd.string(), true, why);   // read-only asked
     REQUIRE_MESSAGE(capture != nullptr, why);
     CHECK(capture->isCapture());
     CHECK(capture->readOnly());
@@ -515,9 +515,37 @@ TEST_CASE("diskette: an ImageDisk capture mounts read-only from memory and keeps
                 marked += capture->deletedMark(c, h, r) ? 1 : 0;
             }
     CHECK(marked == 5);
-    // A write is refused: the guest sees a write-protected diskette.
+    // Read-only, a write is refused: the guest sees a write-protected diskette.
     const std::vector<uint8_t> data(512, 0xAA);
     CHECK_FALSE(capture->writeRecord(1, 0, 1, data.data(), 512, why));
+
+    // Read-write, a write changes the copy in memory, with the mark it is
+    // given, and never the capture's file.
+    const auto fileBefore = fs::file_size(imd);
+    std::vector<uint8_t> fileBytes(static_cast<std::size_t>(fileBefore));
+    {
+        std::ifstream in(imd, std::ios::binary);
+        in.read(reinterpret_cast<char*>(fileBytes.data()), static_cast<std::streamsize>(fileBytes.size()));
+    }
+    auto writable = storage::DisketteBackend::open(imd.string(), false, why);
+    REQUIRE_MESSAGE(writable != nullptr, why);
+    CHECK(writable->isCapture());
+    CHECK_FALSE(writable->readOnly());
+    REQUIRE_MESSAGE(writable->writeRecord(1, 0, 1, data.data(), 512, why), why);
+    REQUIRE_MESSAGE(writable->writeRecord(1, 0, 3, data.data(), 512, why), why);   // was deleted
+    REQUIRE_MESSAGE(writable->writeRecord(1, 0, 2, data.data(), 512, why, true), why);
+    std::vector<uint8_t> back;
+    REQUIRE(writable->readRecord(1, 0, 1, back));
+    CHECK(back == data);
+    CHECK_FALSE(writable->deletedMark(1, 0, 3));
+    CHECK(writable->deletedMark(1, 0, 2));
+    writable.reset();
+    std::vector<uint8_t> fileAfter(static_cast<std::size_t>(fs::file_size(imd)));
+    {
+        std::ifstream in(imd, std::ios::binary);
+        in.read(reinterpret_cast<char*>(fileAfter.data()), static_cast<std::streamsize>(fileAfter.size()));
+    }
+    CHECK(fileAfter == fileBytes);
 
     // A capture that is not a whole diskette is refused with the reason.
     const fs::path bad = d.dir / "bad.imd";
@@ -527,6 +555,49 @@ TEST_CASE("diskette: an ImageDisk capture mounts read-only from memory and keeps
     }
     CHECK(storage::DisketteBackend::open(bad.string(), true, why) == nullptr);
     CHECK(why.find("ImageDisk") != std::string::npos);
+}
+
+TEST_CASE("diskette: sense drive status shows write protect only for a diskette inserted read-only")
+{
+    // The 5362's customer setup reads ST3 of the diagnostic diskette away
+    // from cylinder 0 and wants ready and two-sided only: an ImageDisk
+    // capture inserted read-write is a write-enabled diskette.
+    TestDiskette d;
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, {});
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    for (const bool readOnly : {false, true}) {
+        CAPTURE(readOnly);
+        std::string why;
+        Bench b;
+        b.drive.insert(storage::DisketteBackend::open(imd.string(), readOnly, why));
+        REQUIRE_MESSAGE(b.drive.hasMedium(), why);
+        b.ready();
+        b.seek(5);
+        b.command({0x04, 0x00});
+        CHECK(b.result() == std::vector<uint8_t>{static_cast<uint8_t>(readOnly ? 0x68 : 0x28)});
+        b.seek(0);
+        b.command({0x04, 0x04});
+        CHECK(b.result() == std::vector<uint8_t>{static_cast<uint8_t>(readOnly ? 0x7C : 0x3C)});
+        // A write to the capture: refused read-only, kept in memory read-write.
+        for (int i = 0; i < 64; ++i) b.channel.cs[0x3000 + i] = static_cast<uint16_t>(0xD100 + i);
+        b.seek(1);
+        b.toControlStorage(0x3000, 4, 128);
+        b.put(0x6, 0x80);
+        b.command({0x45, 0x00, 0x01, 0x00, 0x03, 0x02, 0x03, 0x1B, 0xFF});
+        b.wait(FloppyController::kRevolutionTenthNanos);
+        const std::vector<uint8_t> r = b.result();
+        REQUIRE(r.size() == 7);
+        CHECK(r[0] == (readOnly ? 0x40 : 0x00));
+        CHECK(r[1] == (readOnly ? 0x02 : 0x00));
+        std::vector<uint8_t> sector;
+        REQUIRE(b.drive.medium()->readRecord(1, 0, 3, sector));
+        CHECK((sector[0] == 0xD1) == !readOnly);
+    }
 }
 
 TEST_CASE("diskette: read data meets a deleted mark: the sector moves, ST2 control mark, ST0 normal, R not advanced")

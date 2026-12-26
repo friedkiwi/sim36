@@ -118,7 +118,7 @@ DisketteMedium::WriteResult DisketteMedium::write(int cylinder, int head, const 
     storage::DisketteBackend& b = *drive_->medium();
     const int size = b.geometry().trackSectorBytes(cylinder, head);
     std::string why;
-    if (!b.writeRecord(cylinder, head, record, data, static_cast<int>(std::min<std::size_t>(length, size)), why))
+    if (!b.writeRecord(cylinder, head, record, data, static_cast<int>(std::min<std::size_t>(length, size)), why, deletedMark))
         return WriteResult::Failed;
     return WriteResult::Written;
 }

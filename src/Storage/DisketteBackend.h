@@ -10,8 +10,12 @@
 // A flat image is what the drive reads and writes.  The one container it
 // takes besides is an ImageDisk (.IMD) capture, recognised by its "IMD "
 // signature: it is converted in memory by install::ImageDisk (the same
-// rules as tools/imd2flat.py) and mounted READ-ONLY, because a capture is a
-// record of a real diskette, not a medium to change.  The capture's
+// rules as tools/imd2flat.py) and mounted from memory.  A capture is a
+// record of a real diskette, so it is never written back: inserted
+// read-only the guest sees a write-protected diskette, inserted read-write
+// it sees a write-enabled one whose writes change only the copy in memory
+// and are gone when it is ejected (the 5362's customer setup checks that
+// the diagnostic diskette in the drive is write-enabled).  The capture's
 // deleted-data marks, which a flat image cannot hold, are kept beside the
 // converted image (deletedMark); the microcode CSP's diskette controller
 // needs them, SIM/36's native diskette reads every sector as data.
@@ -281,8 +285,10 @@ public:
     // sector on 5 1/4-inch media.  A short record is read-modify-written so
     // the rest of the sector keeps whatever the medium already had.  False on
     // a read-only medium, a record longer than its sector, or a host I/O
-    // failure; `why` says which.
-    bool writeRecord(int cylinder, int head, int record, const uint8_t* src, int count, std::string& why);
+    // failure; `why` says which.  On a capture the record takes the data
+    // mark `deletedMark`; a flat image keeps no marks.
+    bool writeRecord(int cylinder, int head, int record, const uint8_t* src, int count, std::string& why,
+                     bool deletedMark = false);
 
     // The record after (c, h, r) in the volume's linear traversal: head first,
     // then cylinder, which is the order HDR1 extents are written in (57008 is
@@ -299,7 +305,7 @@ private:
     bool reopen(std::string& why);
     // Mount the capture in `bytes`, read from `path`.
     static std::unique_ptr<DisketteBackend> openCapture(const std::string& path, const std::vector<uint8_t>& bytes,
-                                                        std::string& reason);
+                                                        bool readOnly, std::string& reason);
 
     std::string path_;
     bool readOnly_;

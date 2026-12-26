@@ -61,7 +61,8 @@ public:
     // (cylinder, head).  False when no such ID is recorded there.
     bool read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark);
     // Write it, with a deleted-data mark or a normal one.  Short data keeps
-    // the rest of the field.  A sector of a flat image keeps no mark.
+    // the rest of the field.  A sector of a flat image keeps no mark; one of
+    // a capture keeps the mark in memory with the data.
     enum class WriteResult { Written, NotFound, Protected, Failed };
     WriteResult write(int cylinder, int head, const SectorId& id, const uint8_t* data, std::size_t length,
                       bool deletedMark = false);
