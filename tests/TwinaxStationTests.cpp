@@ -71,7 +71,7 @@ std::vector<uint8_t> load(uint8_t command, int row, int col)
 // Write Data and Load Cursor: the count, then the characters.
 std::vector<uint8_t> writeData(const std::vector<uint8_t>& data)
 {
-    std::vector<uint8_t> m = {Station::kWriteDataLoadCursor, static_cast<uint8_t>(data.size())};
+    std::vector<uint8_t> m = {Station::kWriteDataLoadCursor};
     m.insert(m.end(), data.begin(), data.end());
     return m;
 }
@@ -313,6 +313,19 @@ TEST_CASE("twinax station: write data puts characters at the address counter and
     CHECK(s.addressCounter() == 3 * 80 + 4);
 }
 
+TEST_CASE("twinax station: write data and load cursor writes every data frame, with no count")
+{
+    // As the controller's code echoes a typed key: load the address counter,
+    // then one data frame.
+    Station s;
+    ready(s);
+    s.receive(loadAddress(19, 9));
+    s.receive(msg({Station::kWriteDataLoadCursor, ebcdic("1")[0]}));
+    CHECK(s.cell(19, 9) == ebcdic("1")[0]);
+    CHECK(s.cursorRow() == 19);
+    CHECK(s.cursorCol() == 10);
+}
+
 TEST_CASE("twinax station: after a Write Activate's data the next poll answers busy")
 {
     Station s;
@@ -338,7 +351,7 @@ TEST_CASE("twinax station: Write Activate after Write Data and Load Cursor moves
     Station s;
     ready(s);
     s.receive(loadAddress(5, 10));
-    s.receive(msg({Station::kWriteDataLoadCursor, 0x00}));
+    s.receive(msg({Station::kWriteDataLoadCursor}));
     std::vector<uint8_t> m = {Station::kWriteActivate};
     for (uint8_t b : ebcdic("HI")) m.push_back(b);
     s.receive(m);
@@ -460,6 +473,16 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     REQUIRE(back.size() == 2);
     CHECK(back[1].data == ebcdic("Y")[0]);
 
+    // 1A, the read with bit 10, takes the same range, as the controller's
+    // code reads an input field after Enter.
+    s.receive(loadAddress(3, 76));
+    s.receive(load(Station::kLoadReferenceCounter, 3, 77));
+    s.receive(msg({Station::kReadDataModified}));
+    back = s.receive(msg({Station::kReadActivate}));
+    REQUIRE(back.size() == 2);
+    CHECK(back[0].data == ebcdic("W")[0]);
+    CHECK(back[1] == TwinaxFrame{ebcdic("X")[0], 7});
+
     // Set Mode drops anything not yet read.
     s.receive(msg({Station::kReadToEndOfLine}));
     s.receive(msg({Station::kSetMode, 0x00}));
@@ -487,33 +510,42 @@ TEST_CASE("twinax station: a key goes back once with a poll, the response level 
     REQUIRE(s.typeText("1A"));
     a = s.receive(msg({Station::kPoll}));
     REQUIRE(a.size() == 2);
-    CHECK(a[1].data == 0x31);
+    CHECK(a[1].data == 0x1D);
     CHECK((a[0].data & Station::kStatusResponseLevel) == 0);
     a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
-    CHECK(a[1].data == 0x11);
+    CHECK(a[1].data == 0x1C);
     CHECK(s.keysDelivered() == 3);
 }
 
 TEST_CASE("twinax station: keyboard tables")
 {
+    // The 5255-layout codes: each row of the typewriter block starts at its
+    // own code, and Enter is the wide key right of the space bar.
     std::vector<uint8_t> codes;
-    REQUIRE(Station::scanCodesForChar('?', codes));
-    CHECK(codes == std::vector<uint8_t>{0x57, 0x0A, 0xD7});
     REQUIRE(Station::scanCodesForChar('Q', codes));
-    CHECK(codes == std::vector<uint8_t>{0x21});
+    CHECK(codes == std::vector<uint8_t>{0x19});
+    REQUIRE(Station::scanCodesForChar('a', codes));
+    CHECK(codes == std::vector<uint8_t>{0x1C});
+    REQUIRE(Station::scanCodesForChar('z', codes));
+    CHECK(codes == std::vector<uint8_t>{0x18});
+    REQUIRE(Station::scanCodesForChar('8', codes));
+    CHECK(codes == std::vector<uint8_t>{0x82});
+    REQUIRE(Station::scanCodesForChar(' ', codes));
+    CHECK(codes == std::vector<uint8_t>{0x04});
+    // No shifted characters yet: their keys' labels are not settled.
+    CHECK_FALSE(Station::scanCodesForChar('?', codes));
     CHECK_FALSE(Station::scanCodesForChar('\x01', codes));
     uint8_t c = 0;
     REQUIRE(Station::scanCodeForKey("Enter", c));
-    CHECK(c == 0x2D);
-    REQUIRE(Station::scanCodeForKey("f3", c));
-    CHECK(c == 0x6C);
-    REQUIRE(Station::scanCodeForKey("7", c));
-    CHECK(c == 0x37);
+    CHECK(c == 0x01);
+    REQUIRE(Station::scanCodeForKey("1", c));
+    CHECK(c == 0x1D);
+    CHECK_FALSE(Station::scanCodeForKey("f3", c));
     CHECK_FALSE(Station::scanCodeForKey("RollUp", c));
     REQUIRE(Station::scanCodeForAid(0xF1, c));
-    CHECK(c == 0x2D);
-    CHECK_FALSE(Station::scanCodeForAid(0xF4, c));
+    CHECK(c == 0x01);
+    CHECK_FALSE(Station::scanCodeForAid(0x31, c));
 
     Station s;
     CHECK_FALSE(s.typeText("A\x01"));
@@ -629,7 +661,7 @@ TEST_CASE("twinax console host: an Enter from the console becomes the station's 
     REQUIRE(f.backend.injectConsoleInput(0xF1));
     std::vector<TwinaxFrame> a = f.station.receive(msg({Station::kPoll}));
     REQUIRE(a.size() == 2);
-    CHECK(a[1].data == 0x2D);
+    CHECK(a[1].data == 0x01);
     CHECK(host.inputRecords() == 1);
 
     // An AID with no key here is taken and counted, not left parked.
@@ -741,19 +773,17 @@ TEST_CASE("twinax console: a microcode machine plugs its console into the twinax
 
     // Keys typed at the monitor go back with the next polls.
     CHECK(mm.run({"console", "type", "1"}).find("typed '1'") != std::string::npos);
-    CHECK(mm.run({"console", "send", "Tab"}).find("scan code") != std::string::npos);
+    CHECK(mm.run({"console", "send", "Space"}).find("scan code") != std::string::npos);
     CHECK(mm.run({"console", "send", "zz"}).find("unknown key") != std::string::npos);
     // `console key` is gone: `send` takes the station's keys too.
     CHECK(mm.run({"console", "key", "Enter"}).find("console [show|screen") != std::string::npos);
-    uint8_t tab = 0;
-    REQUIRE(Station::scanCodeForKey("Tab", tab));
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x31);
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == tab);
+    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x1D);
+    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x04);
 
     // `console send Enter` goes the console attachment's way, and arrives
     // as the same key.
     mm.run({"console", "send", "Enter"});
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x2D);
+    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x01);
 
     // An IPL clears the attachment's screen; the next poll paints it again.
     mm.machine->reset();

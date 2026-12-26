@@ -51,6 +51,10 @@ public:
         kLoadReferenceCounter = 0x07,
         kReadData = 0x08,
         kReadToEndOfLine = 0x0A,
+        // A read with bit 10: the work station controller's code loads the
+        // address and reference counters around an input field, sends it,
+        // and takes the field's cells with Read Activate.
+        kReadDataModified = 0x1A,
         kPoll = 0x10,
         kWriteDataLoadCursor = 0x11,
         kClear = 0x12,
@@ -165,12 +169,12 @@ public:
     // Queue the scan codes that type `text` on the station's keyboard.
     // False, and nothing queued, when a character has no key.
     bool typeText(const std::string& text);
-    // The scan code of a named key ("Enter", "F1".."F10", "Space", "Tab",
-    // "Backspace") or of a single character; false when there is none.
+    // The scan code of a named key ("Enter", "Space") or of a single
+    // character; false when there is none.
     static bool scanCodeForKey(const std::string& name, uint8_t& scanCode);
     static bool scanCodesForChar(char ch, std::vector<uint8_t>& codes);
-    // The scan code for a 5250 AID byte (Enter, PF1-PF10), as a TN5250
-    // client reports a key; false for an AID with no key here.
+    // The scan code for a 5250 AID byte, as a TN5250 client reports a key:
+    // Enter only so far; false for an AID with no key here.
     static bool scanCodeForAid(uint8_t aid, uint8_t& scanCode);
     int pendingKeys() const;
 

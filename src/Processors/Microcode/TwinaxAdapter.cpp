@@ -171,35 +171,44 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
     }
     CspState& s = *host.state;
     ControlStore& cs = *host.controlStore;
-    uint16_t a = s.lsr[chainLsr];
+    // The chain is a byte stream: a block is four bytes, its data follows
+    // at once, and the next block starts at the byte after the data, even
+    // or odd.  `at` is a byte address in control storage.
+    auto byteAt = [&cs](uint32_t b) { return cs.byte(b & 0x1FFFF); };
+    uint32_t at = 2u * s.lsr[chainLsr];
     uint64_t t = now_;
     bool timeout = false;
+    // The chain register ends on the word that holds the next byte, or the
+    // word after the last byte used when the chain ends inside a word.
+    auto wordAfter = [](uint32_t b) { return static_cast<uint16_t>((b + 1) / 2); };
+    uint16_t end = 0;
+    bool endSet = false;
     for (int block = 0; block < kMaxBlocks; ++block) {
-        const uint16_t w0 = cs.word(a);
-        const uint16_t w1 = cs.word(static_cast<uint16_t>(a + 1));
-        a = static_cast<uint16_t>(a + 2);
-        const auto port = static_cast<uint8_t>(w0 >> 12);
-        const auto address = static_cast<uint8_t>((w0 >> 8) & 7);
-        const auto flags = static_cast<uint8_t>(w0 & 0xFF);
-        const auto command = static_cast<uint8_t>(w1 & 0xFF);
-        const int extra = w1 >> 8;
+        const uint8_t portAddress = byteAt(at);
+        const uint8_t flags = byteAt(at + 1);
+        const uint8_t extra = byteAt(at + 2);
+        const uint8_t command = byteAt(at + 3);
+        at += 4;
+        const auto port = static_cast<uint8_t>(portAddress >> 4);
+        const auto address = static_cast<uint8_t>(portAddress & 7);
         TwinaxStation* st = station(port, address);
         if (!(flags & (kSicbReceive | kSicbChain | kSicbTransmit)) && (select & 0x31) == 0x01) {
-            // Data from main storage: the count comes from word 1's high
+            // Data from main storage: the count comes from the block's third
             // byte and the partner register (work register 4 + (select & 2))
-            // advances by it; the chain register stops on word 1.  Only
-            // with select bits 30 off: with them on (31, 33) a block with
-            // no flags ends the chain as it does for an even select.
+            // advances by it; the chain register stops on the block's second
+            // word.  Only with select bits 30 off: with them on (31, 33) a
+            // block with no flags ends the chain as it does for an even
+            // select.
             const uint8_t dataLsr = chainRegister(host, select & 2);
             s.lsr[dataLsr] = static_cast<uint16_t>(s.lsr[dataLsr] + extra + 1);
-            a = static_cast<uint16_t>(a - 1);
+            end = static_cast<uint16_t>((at - 2) / 2);
+            endSet = true;
             t += kFrameTime * static_cast<uint64_t>(extra + 1);
             break;
         }
         if (flags & kSicbReceive) {
-            // The command goes out, then up to count bytes come back, two to
-            // a word from the word after the block.  Each answer frame is
-            // two bytes: its data, then its address field.
+            // The command goes out, then up to count bytes come back into
+            // the bytes after the block.
             t += kFrameTime;
             const int n = extra + 1;
             st1_ |= kSt1ReceiveEnable;
@@ -211,22 +220,16 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
                 t += kTimeout;
                 break;
             }
-            std::vector<uint8_t> answer;
-            // Each frame goes to storage as its data, then its address
-            // field; the last frame, the one with the end-of-message
-            // address, as its data alone.
-            for (std::size_t k = 0; k < frames.size(); ++k) {
-                answer.push_back(frames[k].data);
-                if (k + 1 < frames.size() || frames[k].address != kTwinaxEndOfMessage) answer.push_back(frames[k].address);
-            }
+            const std::vector<uint8_t> answer = storedAnswer(frames);
             receiving_ = true;
-            const uint16_t base = a;
+            const uint32_t base = at;
             const TwinaxHost h = host;
             const int stored = std::min(static_cast<int>(answer.size()), n);
             for (int i = 0; i < stored; ++i) {
                 t += kFrameTime;
                 const uint8_t b = answer[static_cast<std::size_t>(i)];
-                schedule(t, [this, h, chainLsr, base, i, b]() {
+                const uint32_t target = base + static_cast<uint32_t>(i);
+                schedule(t, [this, h, chainLsr, target, b]() {
                     if (!receiving_) return;
                     // No cycle steal while the processor is on its
                     // machine-check level: the byte is lost.
@@ -234,48 +237,42 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
                         st1_ |= kSt1Overrun;
                         return;
                     }
-                    const auto w = static_cast<uint16_t>(base + i / 2);
-                    const uint16_t old = h.controlStore->word(w);
-                    if (i % 2 == 0) {
-                        h.controlStore->setWord(w, static_cast<uint16_t>((b << 8) | (old & 0xFF)));
-                    } else {
-                        h.controlStore->setWord(w, static_cast<uint16_t>((old & 0xFF00) | b));
-                        h.state->lsr[chainLsr] = static_cast<uint16_t>(w + 1);
-                    }
+                    h.controlStore->setByte(target & 0x1FFFF, b);
+                    if (target & 1) h.state->lsr[chainLsr] = static_cast<uint16_t>((target + 1) / 2);
                 });
             }
-            if (static_cast<int>(answer.size()) != n) {
-                // Short: a length check; long: overrun too.  Either way the
-                // adapter waits out the time-out.
-                receiveErrors_ = static_cast<uint8_t>(kSt1LengthCheck |
-                                                      (static_cast<int>(answer.size()) > n ? kSt1Overrun : 0));
+            if (static_cast<int>(answer.size()) > n) {
+                // More frames than the count: a length check and an
+                // overrun, and the adapter waits out the time-out.  A
+                // shorter answer is no error: the count is the room the
+                // block leaves, and the station's last frame ends the
+                // receive.
+                receiveErrors_ = static_cast<uint8_t>(kSt1LengthCheck | kSt1Overrun);
                 timeout = true;
-                t += kFrameTime * static_cast<uint64_t>(std::max(0, static_cast<int>(answer.size()) - n)) + kTimeout;
+                t += kFrameTime * static_cast<uint64_t>(static_cast<int>(answer.size()) - n) + kTimeout;
             } else {
                 receiveErrors_ = 0;
             }
-            a = static_cast<uint16_t>(base + (stored + 1) / 2);
-            if (!(flags & kSicbChain)) break;
-            a = static_cast<uint16_t>(base + (n + 1) / 2);
+            if (!(flags & kSicbChain)) {
+                at = base + static_cast<uint32_t>(stored);
+                break;
+            }
+            at = base + static_cast<uint32_t>(n);
             continue;
         }
         if (flags & kSicbTransmit) {
-            // The command, then `extra` data bytes from the words after the
-            // block, two to a word.
+            // The command, then `extra` data bytes straight after the block.
             if (st != nullptr) {
                 std::vector<uint8_t> out{command};
-                for (int j = 0; j < extra; ++j) {
-                    const uint16_t w = cs.word(static_cast<uint16_t>(a + j / 2));
-                    out.push_back(static_cast<uint8_t>(j % 2 == 0 ? w >> 8 : w & 0xFF));
-                }
+                for (int j = 0; j < extra; ++j) out.push_back(byteAt(at + static_cast<uint32_t>(j)));
                 st->receive(out);
             }
-            a = static_cast<uint16_t>(a + (extra + 1) / 2);
+            at += extra;
             t += kFrameTime * static_cast<uint64_t>(extra + 1);
         }
         if (!(flags & kSicbChain)) break;
     }
-    const uint16_t end = a;
+    if (!endSet) end = wordAfter(at);
     CspState* state = host.state;
     schedule(t, [this, state, chainLsr, end, timeout]() {
         state->lsr[chainLsr] = end;
@@ -286,6 +283,15 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
         if (timeout) st1_ |= kSt1SerdesTimeout;
         st2_ |= kSt2OpEnd;
     });
+}
+
+std::vector<uint8_t> TwinaxAdapter::storedAnswer(const std::vector<TwinaxFrame>& frames)
+{
+    // Every frame's data byte, in order; the address fields are not stored.
+    std::vector<uint8_t> answer;
+    answer.reserve(frames.size());
+    for (const TwinaxFrame& f : frames) answer.push_back(f.data);
+    return answer;
 }
 
 void TwinaxAdapter::ioLoad(const TwinaxHost& host, uint8_t m, uint8_t v)

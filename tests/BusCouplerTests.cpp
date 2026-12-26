@@ -612,18 +612,18 @@ TEST_CASE("work station controller: a poll SICB from the CSP/I stores the statio
     REQUIRE(console.received.size() == 1);
     CHECK(console.received[0] == std::vector<uint8_t>{0x10});
     r.run(BusCoupler::kStartBudget + 200);
-    CHECK(c.controlStore().word(0x0102) == 0x0000);   // status 00, address 0
+    CHECK(c.controlStore().word(0x0102) == 0x00FF);   // the status byte alone
     CHECK(c.state().lsr[regs.workRegister(CspLevel::L4, 6)] == 0x0103);
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
     CHECK(r.bc->adapter().level4Request());
     CHECK(c.state().request[4]);
 }
 
-TEST_CASE("work station controller: an answer's end-of-message frame is stored as its data alone")
+TEST_CASE("work station controller: an answer is stored as its frames' data bytes, and a short one is no check")
 {
     // A station that answers with a status frame and a data frame carrying
-    // the end-of-message address: three bytes reach storage, the status,
-    // its address, and the data.
+    // the end-of-message address: two bytes reach storage, the status and
+    // the data, and the third byte the count leaves room for is untouched.
     struct TwoFrames final : TwinaxStation {
         uint8_t address() const override { return 2; }
         bool present() const override { return true; }
@@ -644,8 +644,8 @@ TEST_CASE("work station controller: an answer's end-of-message frame is stored a
                               li(1, false, 0x02), iol(0x8, 1), branchTo(0x0006)});
     r.cl(0x1, 0x20);
     r.run(BusCoupler::kStartBudget + 400);
-    CHECK(c.controlStore().word(0x0102) == 0x4002);
-    CHECK((c.controlStore().word(0x0103) >> 8) == 0x5A);
+    CHECK(c.controlStore().word(0x0102) == 0x405A);
+    CHECK(c.controlStore().word(0x0103) == 0xFFFF);
     CHECK((r.bc->adapter().status1() & 0xE0) == 0x00);   // no time-out, length check or overrun
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
 }
@@ -671,11 +671,11 @@ TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the di
     r.cabling.plug(0, 0, &console);
     ControllerProcessor& c = r.cspi();
     const CspRegisterFile regs(c.state(), c.family());
-    // Port 0, station 0: load address counter 0000; write data (count byte,
-    // then 'H' 'I' in EBCDIC); poll.  The answer lands in word 0109.
-    c.controlStore().load(0x0100, {0x0060, 0x0215, 0x0000,           // transmit, chain: 15 00 00
-                                   0x0060, 0x0311, 0x02C8, 0xC900,   // transmit, chain: 11 02 C8 C9
-                                   0x0080, 0x0110, 0xFFFF});         // receive: poll, 2 bytes
+    // Port 0, station 0: load address counter 0000; write data ('H' 'I' in
+    // EBCDIC); poll.  The answer lands in word 0108.
+    c.controlStore().load(0x0100, {0x0060, 0x0215, 0x0000,   // transmit, chain: 15 00 00
+                                   0x0060, 0x0211, 0xC8C9,   // transmit, chain: 11 C8 C9
+                                   0x0080, 0x0110, 0xFFFF}); // receive: poll, 2 bytes
     c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
     c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
     r.cl(0x1, 0x20);
@@ -683,10 +683,8 @@ TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the di
     CHECK(console.cell(0, 0) == 0xC8);
     CHECK(console.cell(0, 1) == 0xC9);
     CHECK(console.renderRow(0).rfind("HI", 0) == 0);
-    // The poll's answer: the status byte (power-on exception 7) and the
-    // station's address.
-    CHECK((c.controlStore().word(0x0109) >> 8) == 0x0E);
-    CHECK((c.controlStore().word(0x0109) & 0xFF) == 0x00);
+    // The poll's answer: the status byte (power-on exception 7) alone.
+    CHECK(c.controlStore().word(0x0108) == 0x0EFF);
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
     CHECK((r.bc->adapter().status1() & 0x80) == 0x00);   // no time-out
 }
@@ -714,6 +712,40 @@ TEST_CASE("work station controller: a write chain ends past its last block for e
         CHECK(r.s.lsr[reg] == 0x0205);
         CHECK(console.commandCounts().at(TwinaxDisplayStation::kWriteControlData) == 1);
     }
+}
+
+TEST_CASE("work station controller: a chain is a byte stream; a block after odd data starts at an odd byte")
+{
+    // Write control data with one data byte (04), then load address counter
+    // 05F9 starting at the odd byte after it, then write data 'A', then end
+    // of queue: four messages, as the controller code sends a typed key's
+    // echo.
+    Rig r;
+    TwinaxDisplayStation console(0);
+    r.cabling.plug(0, 0, &console);
+    console.receive({TwinaxDisplayStation::kSetMode, 0x00});
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    // Bytes: 00 60 01 05 04 | 00 60 02 15 05 F9 | 00 60 01 11 C1 | 00 20 00 62
+    c.controlStore().load(0x0100, {0x0060, 0x0105, 0x0400, 0x6002, 0x1505, 0xF900,
+                                   0x6001, 0x11C1, 0x0020, 0x0062});
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 400);
+    CHECK(console.commandCounts().at(TwinaxDisplayStation::kWriteControlData) == 1);
+    CHECK(console.commandCounts().at(TwinaxDisplayStation::kLoadAddressCounter) == 1);
+    CHECK(console.commandCounts().at(TwinaxDisplayStation::kEndOfQueue) == 1);
+    CHECK(console.cell(19, 9) == 0xC1);
+    CHECK(c.state().lsr[regs.workRegister(CspLevel::L4, 6)] == 0x010A);
+}
+
+TEST_CASE("work station controller: the adapter stores data bytes and drops address fields")
+{
+    using A = sim36::processors::microcode::TwinaxAdapter;
+    CHECK(A::storedAnswer({{0x10, 0}, {0x1D, 7}}) == std::vector<uint8_t>{0x10, 0x1D});
+    CHECK(A::storedAnswer({{0x0E, 3}}) == std::vector<uint8_t>{0x0E});
+    CHECK(A::storedAnswer({{0xF1, 0}, {0xF8, 7}}) == std::vector<uint8_t>{0xF1, 0xF8});
 }
 
 TEST_CASE("work station controller: an odd select with bits 30 off still takes main storage data")

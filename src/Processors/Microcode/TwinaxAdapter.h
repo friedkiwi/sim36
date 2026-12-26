@@ -79,6 +79,9 @@ public:
     static constexpr uint64_t kTimeout = 600000;          // 60 us
     static constexpr uint64_t kTimerPeriod = 10000000;    // 1 ms
 
+    // The bytes a receive block stores for a station's answer frames.
+    static std::vector<uint8_t> storedAnswer(const std::vector<TwinaxFrame>& frames);
+
 private:
     struct Event {
         uint64_t at;

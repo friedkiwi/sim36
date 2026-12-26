@@ -613,7 +613,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
     }
     // `console send <key>` on the twinax station: an AID key goes the
     // attachment's way below and reaches the station as its scan code; the
-    // station's other keys (Tab, Backspace, Dup, ..., or a scan code in hex)
+    // station's other keys (Space, or a scan code in hex)
     // are pressed directly.
     if (twinax != nullptr && sub == "send" && a.size() >= 3) {
         uint8_t aid = 0;
@@ -681,7 +681,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
     } else if (sub == "send") {
         if (a.size() < 3) {
             fmt::print("usage: console send <Enter|PF1..PF24|Clear|Help|RollUp|RollDown>{}\n",
-                       twinax != nullptr ? " or, on the twinax station, <Tab|Backspace|Space|Dup|hex scan code>" : "");
+                       twinax != nullptr ? " or, on the twinax station, <Space|hex scan code>" : "");
             return;
         }
         uint8_t aid;

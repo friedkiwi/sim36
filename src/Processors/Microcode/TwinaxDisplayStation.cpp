@@ -10,32 +10,31 @@ namespace sim36::processors::microcode {
 
 namespace {
 
-// The keyboard: scan codes of a 5250 typewriter keyboard (US layout) as the
-// open-source converter's table gives them.  Shifted characters are typed
-// with the left shift key's make and break codes around the key.
-constexpr uint8_t kShiftMake = 0x57;
-constexpr uint8_t kShiftBreak = 0xD7;
-
+// The keyboard.  The work station controller's code on the 5362's setup
+// diskette reads its console's keys in the scan code set of the 5255's
+// typewriter-style keyboard block, as a public keyboard reference
+// (sharktastica.co.uk's scan code diagrams, from IBM's public 5255
+// maintenance manual) lays the codes out by key position: the digit row
+// from 1D, the Q row from 19, the A row from 1C, the Z row from 18, the
+// space bar 04 and the wide key right of it 01, which the controller takes
+// as Enter.  Only the keys whose position settles their label are here:
+// letters (typed unshifted, the controller decides their case), digits,
+// space, hyphen, comma and period.  Other keys go by `console send <hex>`.
 struct KeyCode {
-    char unshifted;
-    char shifted;
+    char ch;
     uint8_t code;
 };
 
 constexpr KeyCode kKeys[] = {
-    {'1', '|', 0x31}, {'2', '@', 0x32}, {'3', '#', 0x33}, {'4', '$', 0x34}, {'5', '%', 0x35},
-    {'6', '^', 0x36}, {'7', '&', 0x37}, {'8', '*', 0x38}, {'9', '(', 0x39}, {'0', ')', 0x3A},
-    {'-', '_', 0x3B}, {'=', '+', 0x3C}, {'`', '~', 0x3E},
-    {'q', 'Q', 0x21}, {'w', 'W', 0x22}, {'e', 'E', 0x23}, {'r', 'R', 0x24}, {'t', 'T', 0x25},
-    {'y', 'Y', 0x26}, {'u', 'U', 0x27}, {'i', 'I', 0x28}, {'o', 'O', 0x29}, {'p', 'P', 0x2A},
-    {'\0', '!', 0x2B}, {'\\', '|', 0x2C},
-    {'a', 'A', 0x11}, {'s', 'S', 0x12}, {'d', 'D', 0x13}, {'f', 'F', 0x14}, {'g', 'G', 0x15},
-    {'h', 'H', 0x16}, {'j', 'J', 0x17}, {'k', 'K', 0x18}, {'l', 'L', 0x19}, {';', ':', 0x1A},
-    {'\'', '"', 0x1B}, {'{', '}', 0x1C},
-    {'<', '>', 0x0E},
-    {'z', 'Z', 0x01}, {'x', 'X', 0x02}, {'c', 'C', 0x03}, {'v', 'V', 0x04}, {'b', 'B', 0x05},
-    {'n', 'N', 0x06}, {'m', 'M', 0x07}, {',', '<', 0x08}, {'.', '>', 0x09}, {'/', '?', 0x0A},
-    {' ', ' ', 0x0F},
+    {'1', 0x1D}, {'2', 0x5D}, {'3', 0x2D}, {'4', 0x3D}, {'5', 0xBD}, {'6', 0x2F}, {'7', 0x8F},
+    {'8', 0x82}, {'9', 0x22}, {'0', 0xB0}, {'-', 0x30},
+    {'q', 0x19}, {'w', 0x59}, {'e', 0x29}, {'r', 0x39}, {'t', 0xB9}, {'y', 0x2B}, {'u', 0x8B},
+    {'i', 0x86}, {'o', 0x26}, {'p', 0xB4},
+    {'a', 0x1C}, {'s', 0x5C}, {'d', 0x2C}, {'f', 0x3C}, {'g', 0xBC}, {'h', 0x2E}, {'j', 0x8E},
+    {'k', 0x83}, {'l', 0x23},
+    {'z', 0x18}, {'x', 0x58}, {'c', 0x28}, {'v', 0x38}, {'b', 0xB8}, {'n', 0x2A}, {'m', 0x8A},
+    {',', 0x87}, {'.', 0x27},
+    {' ', 0x04},
 };
 
 struct NamedKey {
@@ -45,10 +44,8 @@ struct NamedKey {
 };
 
 constexpr NamedKey kNamedKeys[] = {
-    {"enter", 0x2D, 0xF1}, {"tab", 0x20, 0}, {"backspace", 0x3D, 0}, {"space", 0x0F, 0},
-    {"dup", 0x4C, 0},      {"f1", 0x7C, 0x31}, {"f2", 0x6F, 0x32}, {"f3", 0x6C, 0x33},
-    {"f4", 0x6D, 0x34},    {"f5", 0x6E, 0x35}, {"f6", 0x7D, 0x36}, {"f7", 0x71, 0x37},
-    {"f8", 0x70, 0x38},    {"f9", 0x72, 0x39}, {"f10", 0x73, 0x3A},
+    {"enter", 0x01, 0xF1},
+    {"space", 0x04, 0},
 };
 
 std::string lower(const std::string& s)
@@ -271,9 +268,9 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         return {};
     }
     case kWriteDataLoadCursor: {
-        // The first data frame is the count of the characters that follow.
-        // The characters that are there are written even when it disagrees.
-        for (std::size_t i = 2; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
+        // Every data frame is written at the address counter; the cursor
+        // follows it.
+        for (std::size_t i = 1; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
         cursor_ = addressCounter_;
         lastWrite_ = command;
         touch();
@@ -298,6 +295,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         touch();
         return {};
     case kReadData:
+    case kReadDataModified:
         queueRead(addressCounter_, referenceCounter_ >= addressCounter_ ? referenceCounter_ : kCells - 1);
         return {};
     case kReadToEndOfLine:
@@ -365,17 +363,10 @@ bool TwinaxDisplayStation::scanCodesForChar(char ch, std::vector<uint8_t>& codes
     codes.clear();
     // Letters go unshifted whatever their case: the controller decides what
     // a letter key means.
-    const char c = static_cast<char>(std::isalpha(static_cast<unsigned char>(ch))
-                                         ? std::tolower(static_cast<unsigned char>(ch))
-                                         : ch);
+    const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     for (const KeyCode& k : kKeys)
-        if (k.unshifted == c && c != '\0') {
+        if (k.ch == c) {
             codes.push_back(k.code);
-            return true;
-        }
-    for (const KeyCode& k : kKeys)
-        if (k.shifted == c) {
-            codes = {kShiftMake, k.code, kShiftBreak};
             return true;
         }
     return false;
@@ -431,6 +422,7 @@ const char* TwinaxDisplayStation::commandName(uint8_t command)
     case kMoveData: return "move data";
     case kLoadReferenceCounter: return "load reference counter";
     case kReadData: return "read data";
+    case kReadDataModified: return "read data (modifier 10)";
     case kReadToEndOfLine: return "read to end of line";
     case kPoll: return "poll";
     case kWriteDataLoadCursor: return "write data and load cursor";

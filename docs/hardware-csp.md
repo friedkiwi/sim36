@@ -1531,7 +1531,9 @@ re-expressed in `tests/BusCouplerTests.cpp`.
 | Unloaded CSP/I storage holds processor-check halts (BEA3), as the CSP/S's does | ASSUMED (the research used zeros) |
 | The CSP/I has no main storage processor. Its main storage is a 64K scratch, and the MSP registers read 0 | ASSUMED |
 | The 5362's adapter is the direct-SERDES variant (IOL 2/F/7), on both sides | INFERRED |
-| An answer frame is stored as two bytes, its data and then its address field; the last frame, the one with the end-of-message address 7, as its data alone | ASSUMED (two bytes) / INFERRED (last frame) | DSKT01's controller code receives a two-frame poll answer with a count of 3 (status, address, key) and a one-frame Read Activate answer with a count of 1 |
+| A station's answer is stored as its frames' data bytes, in order; address fields are not stored. The count is the room the block leaves: an answer that ends (end-of-message frame) before the count is used up is no error and leaves the rest of the room untouched; more bytes than the count give a length check and overrun | INFERRED | DSKT01's controller code takes byte 2 of a poll or acknowledge answer as the key and tests it against 0, with a count of 3; it reads a two-cell field with a Read Activate count of 2 and two frames; it asks for one byte (70) and two (30) where one and two frames come back. The earlier rule (data, address, data) made every key read as "no key": outstanding status with no key is what the controller reports as device status 0005 (operator error 0005 on row 24) |
+| A SICB chain is a byte stream: a block is four bytes (port and address, flags, count less one, command), its data bytes follow at once, and the next block starts at the next byte, even or odd. The chain register ends on the word after the last byte used | INFERRED | DSKT01's controller code echoes a typed key with one chain: write control data with one data byte, then load address counter starting at the odd byte after it, write data, end of queue. With blocks rounded to words the echo was never sent. The research's TC23C chain (`0060 0105 / 0000 / 2000 6200`, ending at the sixth word) fits both readings |
+| In diagnostic (wrap) mode the chain is still walked by words, as before | not changed | the wrap tests pass as they are; whether wrap mode packs bytes too is not known |
 | Frame time 12 µs, time-out 60 µs, adapter timer 1 ms | ASSUMED (the research's values) |
 | The coupler's 4-second and 3-second time-outs and condition T are not modelled | ASSUMED |
 | RDCS/WTCS bit 08 to and from the data buffers is handled by the core's byte addressing | INFERRED |
@@ -1597,17 +1599,17 @@ words.
 | A key goes back once, in the second frame of a poll answer with outstanding status set. The response level changes with every key, and with every answer to an acknowledge (30, 70), whatever it holds; a plain poll does not change it | ASSUMED (keys) / INFERRED (acknowledge) | DSKT01's controller code compares the level bit of each answer to an acknowledge with the last one and gives the console up, device status 02, after twelve answers without a change | the converter reads the key from the poll answer and tells a new key by the response level; when the hardware drops a key is not known |
 | The first poll after a Write Activate that brought data answers busy (80); a key waits for the poll after | ASSUMED | without a busy answer, DSKT01's controller code reports its first output to the console as failed; how long a real station stays busy is not known |
 | Keys wait while the exception status is not 0 | ASSUMED | no source says |
-| Write Data and Load Cursor: the first data frame is a count and is not written; every frame after it is written at the address counter, which advances; the cursor ends at the address counter | INFERRED (count) / ASSUMED (cursor) | the converter prefixes a count and writes consecutive pieces without reloading the address counter |
+| Write Data and Load Cursor: every data frame is written at the address counter, which advances; the cursor ends at the address counter | INFERRED | DSKT01's controller code echoes a typed key as load address counter, then 11 with the one character, and later reads the field back from those cells. (The converter's count byte belongs to its own serial protocol, not the line.) |
 | Write Immediate Data (1D): its two operand frames are the position, row × 80 + column, high byte first; data frames after them are written there, and the cursor stays | INFERRED (position) / ASSUMED (cursor) | DSKT01's controller code sends 1D with positions 80 apart, each followed by a Write Activate with a row of data |
 | Write Activate (01) brings the data of the last write command: its frames are written from the address counter on, and after Write Data and Load Cursor the cursor follows | INFERRED | the 5251 maintenance manual puts the activate commands between a read or write command and its data frames; the converter does not use them |
 | Load address counter, reference counter and cursor take a two-byte position, row × 80 + column, high byte first | INFERRED | the converter; the research's TC241 chain loads the address counter the same way |
 | Clear sets the cells from the address counter to the reference counter, both included, to x'00'. A reference counter behind the address counter clears to the end of the buffer | ASSUMED (fill, wrap) | the converter clears this range; it does not show the fill |
 | Move Data copies the byte at the address counter to the reference counter, both stepping towards the cursor register, which ends the source | INFERRED | the converter's insert-line and delete-line both fit this rule |
-| Read to End of Line queues the cells from the address counter to the end of its row; Read Data queues the cells from the address counter to the reference counter; Read Activate (00) returns what is queued, once, the last frame with the end-of-message address; with nothing queued it returns one 00 frame | INFERRED (end of line, the research's TC241 rule) / ASSUMED (Read Data, the empty answer) | DSKT01's controller code reads one byte after each identifying command and goes on to set up the console only when it is 00; with 20 it polls again, and with no answer it drops the console |
+| Read to End of Line queues the cells from the address counter to the end of its row; Read Data (08), and 1A, a read with bit 10, queue the cells from the address counter to the reference counter; Read Activate (00) returns what is queued, once, the last frame with the end-of-message address; with nothing queued it returns one 00 frame | INFERRED (end of line, the research's TC241 rule; 1A) / ASSUMED (Read Data, the empty answer) | after Enter, DSKT01's controller code loads the address and reference counters around the option field, sends 1A, and takes the field's cells with Read Activate; it reads one byte after each identifying command and goes on to set up the console only when it is 00; with 20 it polls again, and with no answer it drops the console |
 | Write Control Data's first byte is the control byte (hide cursor 80, second frame 40, blink 20/10, reverse 08, reset exception 04, clicker 02, alarm 01); indicator writes set the indicator byte | INFERRED | the converter |
 | Insert Character, Read Registers, Read Field Immediate and unknown codes change nothing and are counted | — | no source; `console screen` shows the count |
 | 24 × 80 only | ASSUMED | the 5362's console is a 1920-cell display; 27 × 132 waits for a reference that needs it |
-| Scan codes: a 5250 typewriter keyboard, US layout; letters unshifted whatever their case, shifted characters between shift make 57 and break D7 | INFERRED (codes) / ASSUMED (case) | the converter's 5250_US table; which keyboard the controller expects is not known |
+| Scan codes: the 5255 keyboard's code set for the typewriter block, by key position: digit row 1D 5D 2D 3D BD 2F 8F 82 22 B0 (then 30, hyphen), Q row from 19, A row from 1C, Z row from 18 (comma 87, period 27), space bar 04, and Enter 01, the wide key right of the space bar. Letters go unshifted whatever their case. No shifted characters, function keys, Tab or Backspace yet: `console send <hex>` presses any code | INFERRED (positions) / ASSUMED (labels of the keys outside the letter and digit rows) | the code layout is the public scan code diagram of the 5255 keyboard (sharktastica.co.uk, from IBM's 5255 maintenance manual); DSKT01's controller code turns exactly these codes into the digits and letters at the first menu, echoes them, and takes 01 as Enter (it reads the field and the setup goes on to its next menu). The converter's 5250 typewriter codes (31 for 1) read as other characters: 31 is a colon there. The PF keys a TN5250 client sends are not mapped yet (taken and counted) |
 | The console host paints whole changed rows; cells holding a 5250 order code are written with Repeat to Address; the stream ends with Read Input Fields, so a TN5250 client unlocks its keyboard | own design | the attachment's screen then holds exactly the station's bytes |
 
 **Checking against IBM's code.** The test case "twinax station: replay a
@@ -1893,11 +1895,19 @@ IPL option 1000. For SIM/36 that is:
 | `attach diskette0 S36_130_DKST01_1.IMD` | the diskette, **read-write**: the setup writes its diagnostic cylinder. An ImageDisk capture changes only in memory; the file is never written. Attached `ro`, the diskette's own test fails on the write-protect status. |
 
 The setup takes a long time before the console shows anything: about
-450 million CSP instructions of device tests and loading, which SIM/36
+450 million CSP instructions of device tests and loading, and the menu is
+complete at about 475 million, which SIM/36
 runs in well under a minute on a current host (the guide gives the real
 machine 10 to 20 minutes). The screen then clears and the menu appears.
 `show csp` shows the panel SRC, the CSP/I and the attachments at any
 point. `trace ws` logs every twinax message to the console.
+
+At the menu, `console type 18` and `console send Enter` (or a TN5250
+client's Enter) choose United States; the controller echoes the digits in
+the option field, and the setup goes on to its next menu, the keyboard
+character set selection. The console's keyboard is the code set the
+controller's code expects (§18.3): digits, letters, space, hyphen, comma,
+period and Enter so far.
 
 With **IPL option 0000** instead, the same diskette runs the fixed-disk
 problem determination. It ends with a processor wait and SRC 194F on the
@@ -1909,7 +1919,9 @@ two-drive machine, §18.6). That is also correct behaviour.
 `ctest -R selftest_5362` (label `firmware`) runs both: option 0000 must
 end with SRC 194F, and option 1000 must reach the menu, with the CSP
 running, the controller's code running on the CSP/I, and a full screen with
-the cursor on the option field. It is skipped (77) unless
+the cursor on the option field. The setup run then types 18 and Enter
+and checks that the next menu replaced the first: three keys delivered, a
+full screen again, and the cursor on another row. It is skipped (77) unless
 `SIM36_FIRMWARE_5362` (or `SIM36_FIRMWARE_MEDIA`) and `SIM36_DSKT01` name
 the ROS and the diskette capture. `SIM36_SELFTEST_KEEP` keeps the monitor
 output. The checks read machine state only; no IBM screen text is in the
@@ -1917,8 +1929,9 @@ repository.
 
 ### 19.4 Not there yet
 
-- **Typing at the menu.** Any key is refused for now: the controller posts
-  device status 0005 and the CSP halts with SRC A1C2.
+- **The rest of the keyboard.** Shifted characters, the function keys
+  (and a TN5250 client's PF keys), Tab, Backspace and Field Exit have no
+  scan codes yet; `console send <hex>` presses any code by hand.
 - **The countdown.** The setup guide describes a number that appears and
   disappears on the console during checkout. It does not appear in SIM/36
   yet; where it comes from is still being traced.
