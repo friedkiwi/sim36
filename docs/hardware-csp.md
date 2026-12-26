@@ -1932,9 +1932,22 @@ repository.
 - **The rest of the keyboard.** Shifted characters, the function keys
   (and a TN5250 client's PF keys), Tab, Backspace and Field Exit have no
   scan codes yet; `console send <hex>` presses any code by hand.
-- **The countdown.** The setup guide describes a number that appears and
-  disappears on the console during checkout. It does not appear in SIM/36
-  yet; where it comes from is still being traced.
+- **The countdown, from 3 on.** During checkout the processor draws a
+  large digit, seven rows by eight columns of reverse-image blanks, in the
+  middle of the console. Each pass polls the console first, and it draws
+  only if the console answers with an exception and a single status frame,
+  the way a display does before Set Mode. After the digit it waits about
+  three seconds and resets the display, so the next pass finds it in that
+  state again. In SIM/36, 5 appears at about 344M and 4 at about 353M.
+  At about 374M another step sends Set Mode, and the station clears its
+  exception. The pass for 3 (about 392M) then gets a plain status, tries
+  14 times and draws nothing. The passes for 2 and 1 were not traced. For
+  3 to appear, something has to return the display to its power-on state
+  before that pass. A candidate is a display resetting itself after a long
+  quiet spell on the line: there are about 13 seconds with no poll here.
+  No source has been found for that, so it is not modelled (ASSUMED).
+  Keeping the exception after Set Mode does not fix it: the display then
+  answers with two frames, and the pass takes that as a length error.
 - **National characters** in the menu's country names show as other
   characters. The menu writes each name in its own national code page, and
   the console shows code page 500.
