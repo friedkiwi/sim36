@@ -71,6 +71,12 @@ void FloppyController::reset()
     result_.clear();
     executing_ = false;
     pending_.clear();
+    // A reset clears the present cylinder, and with it the card's phase
+    // count, but the head stays where it is (INFERRED: the customer setup
+    // resets the chip and then wants the drive off track 0 and the stepper
+    // phases of cylinder 0, then of 1, 2 and 3 by seeks, with no
+    // recalibrate; the uPD765's reset keeps only the specify times).
+    pcn_ = 0;
     // A reset raises the interrupt, and the first sense interrupt status
     // reports the ready change (DT-11).
     interrupt_ = true;
@@ -141,17 +147,22 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
         const bool head = (c[1] & 0x04) != 0;
         uint8_t st3 = static_cast<uint8_t>((c[1] & 0x07) | (head ? 0x04 : 0));
         if (medium_.present()) st3 |= kSt3Ready;
-        if (pcn_ == 0) st3 |= kSt3TrackZero;
+        if (head_ == 0) st3 |= kSt3TrackZero;
         if (medium_.twoSided()) st3 |= kSt3TwoSided;
         if (medium_.writeProtected()) st3 |= kSt3WriteProtected;
         result_ = {st3};
         return;
     }
     case kRecalibrate:
+        // It steps out until the drive shows track 0.
         pcn_ = 0;
+        head_ = 0;
         interruptAfterPositioning(static_cast<uint8_t>(kSt0SeekEnd | (c[1] & 0x03)));
         return;
     case kSeek:
+        // The head moves by the steps from the present cylinder, wherever
+        // that has left it.
+        head_ = std::clamp(head_ + (static_cast<int>(c[2]) - static_cast<int>(pcn_)), 0, kLastCylinder);
         pcn_ = c[2];
         interruptAfterPositioning(static_cast<uint8_t>(kSt0SeekEnd | (c[1] & 0x07)));
         return;
@@ -194,7 +205,7 @@ uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
     if (bus_.diagnosticWrap() || !medium_.present()) return kRevolutionTenthNanos;
     int index = 0, count = 0;
     const DisketteMedium::SectorId id{c[2], c[3], c[4], c[5]};
-    if (!medium_.position(pcn_, (c[1] >> 2) & 1, id, index, count) || count <= 0) return kRevolutionTenthNanos;
+    if (!medium_.position(head_, (c[1] >> 2) & 1, id, index, count) || count <= 0) return kRevolutionTenthNanos;
     const uint64_t sector = kRevolutionTenthNanos / static_cast<uint64_t>(count);
     const uint64_t phase = bus_.clockTime() % kRevolutionTenthNanos;
     const uint64_t start = static_cast<uint64_t>(index) * sector;
@@ -214,7 +225,7 @@ void FloppyController::executeData()
     switch (op) {
     case kReadId: {
         DisketteMedium::SectorId id;
-        if (!medium_.present() || !medium_.firstId(pcn_, head, id))
+        if (!medium_.present() || !medium_.firstId(head_, head, id))
             result(st0 | kSt0Abnormal, kSt1MissingAddressMark, 0, pcn_, static_cast<uint8_t>(head), 1, 0);
         else
             result(st0, 0, 0, id.c, id.h, id.r, id.n);
@@ -262,7 +273,7 @@ void FloppyController::formatTrack(const std::vector<uint8_t>& c)
             track.push_back(id);
         }
     }
-    medium_.format(pcn_, head, track, fill);
+    medium_.format(head_, head, track, fill);
     const DisketteMedium::SectorId& last = track.empty() ? DisketteMedium::SectorId{} : track.back();
     result(st0, 0, 0, last.c, last.h, last.r, last.n);
 }
@@ -295,7 +306,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
     std::vector<uint8_t> field;
     for (;;) {
         bool deleted = false;
-        if (!medium_.read(pcn_, head, id, field, deleted)) {
+        if (!medium_.read(head_, head, id, field, deleted)) {
             result(st0 | kSt0Abnormal, kSt1NoData, 0, id.c, id.h, id.r, id.n);
             return;
         }
@@ -306,7 +317,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
             std::vector<uint8_t> data(k);
             data.resize(bus_.fetch(data.data(), k));
             const DisketteMedium::WriteResult w =
-                medium_.write(pcn_, head, id, data.data(), data.size(), op == kWriteDeleted);
+                medium_.write(head_, head, id, data.data(), data.size(), op == kWriteDeleted);
             if (w == DisketteMedium::WriteResult::Protected) {
                 result(st0 | kSt0Abnormal, kSt1NotWritable, 0, id.c, id.h, id.r, id.n);
                 return;
@@ -364,7 +375,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
 std::string FloppyController::describe() const
 {
     const char* phase = executing_ ? "execution" : !result_.empty() ? "result" : "command";
-    return fmt::format("controller: {} phase, cylinder {}, interrupt {}, {} result byte(s)", phase, pcn_,
+    return fmt::format("controller: {} phase, cylinder {} (head at {}), interrupt {}, {} result byte(s)", phase, pcn_, head_,
                        interrupt_ ? "up" : "down", result_.size());
 }
 

@@ -85,6 +85,12 @@ public:
         (void)m;
         (void)value;
     }
+    // An I/O control load to the attachment that the device acts on as well.
+    virtual void attachmentControl(uint8_t m, uint8_t value)
+    {
+        (void)m;
+        (void)value;
+    }
     virtual void advance(uint64_t clockTime) { (void)clockTime; }
     virtual std::vector<std::string> describe() { return {}; }
 };

@@ -49,6 +49,15 @@ bool Dlc6Diskette::requestLine()
 
 void Dlc6Diskette::advance(uint64_t) { fdc_.advance(); }
 
+// IOCL D 01, which resets the attachment's diagnostic requests, clears the
+// card's forced request too (INFERRED: the customer setup's head-wear
+// segment leaves C4 10 on, and the next segment, after the walker's IOCL D
+// 00 / 01, wants C4 & D0 clear while it writes a command).
+void Dlc6Diskette::attachmentControl(uint8_t m, uint8_t value)
+{
+    if (m == 0xD && (value & 0x01) != 0) reg_[kRegCard] = static_cast<uint8_t>(reg_[kRegCard] & ~kCardForced);
+}
+
 uint8_t Dlc6Diskette::readRegister(uint8_t reg)
 {
     reg &= 0x1F;
@@ -103,7 +112,14 @@ void Dlc6Diskette::writeRegister(uint8_t reg, uint8_t value)
         if (path_.eventsOn()) path_.event(fmt::format("diskette: byte {:02X} to the controller", value));
         return;
     case kRegCard:
-        // A write restarts the speed check (TD235, INFERRED).
+        // A write restarts the speed check (TD235, INFERRED) and clears the
+        // head-wear counter (INFERRED: the customer setup's counter segment
+        // wants 00 in C7 / C8 after another segment's index pulses had
+        // counted it up, with only a C4 write between; the register test
+        // keeps what it writes to C7 across a CA 80 edge, so the edge does
+        // not clear it).
+        reg_[kRegWearLow] = 0;
+        reg_[kRegWearHigh] = static_cast<uint8_t>(reg_[kRegWearHigh] & 0xF0);
         speed_ = 0;
         indexSeen_ = false;
         measuredAtSpeed_ = false;

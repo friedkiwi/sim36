@@ -64,8 +64,8 @@ public:
 
     FloppyController(FloppyControllerBus& bus, DisketteMedium& medium) : bus_(bus), medium_(medium) {}
 
-    // The chip's reset line: no command, no result, and the interrupt with
-    // the ready-change status (DT-11 C5 04).
+    // The chip's reset line: no command, no result, the present cylinder
+    // 0, and the interrupt with the ready-change status (DT-11 C5 04).
     void reset();
     uint8_t mainStatus();
     // A byte to the chip in the command phase; ignored in any other phase.
@@ -77,9 +77,14 @@ public:
     // Run a data command whose revolution is over.
     void advance();
 
-    // The present cylinder number: where the head is (the card's stepper
-    // phases follow it, DT-11 C9).
+    // The present cylinder number, the chip's count of the head's steps
+    // since a recalibrate or a reset (the card's stepper phases follow it,
+    // DT-11 C9).
     uint8_t cylinder() const { return pcn_; }
+    // Where the head is: the cylinder the drive reads and writes, and track
+    // 0 in ST3.  It equals the present cylinder until a reset clears that.
+    int headCylinder() const { return head_; }
+    static constexpr int kLastCylinder = 76;
     // One line for `show devices`.
     std::string describe() const;
     // The last command completed, for the event log.
@@ -111,6 +116,7 @@ private:
     bool interruptEndsWithResult_ = false;
     std::deque<uint8_t> senseStatus_;
     uint8_t pcn_ = 0;
+    int head_ = 0;
 };
 
 }  // namespace sim36::processors::microcode

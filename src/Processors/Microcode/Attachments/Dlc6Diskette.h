@@ -12,7 +12,9 @@
 //   C4  status: 01 the chip's interrupt, 08 at speed (CA 10 with a diskette
 //       in; in the diagnostic wrap, the last index period in the window),
 //       02 / 04 the diagnostic speed check's fast / slow; bits 10 and 01
-//       written force the device's request.  A write restarts the speed check.
+//       written force the device's request, until IOCL D 01 on the
+//       attachment clears them.  A write restarts the speed check and clears
+//       the head-wear counter.
 //   C5  control: 80 interrupt enable, 04 chip reset (an edge), 02 read
 //       strobe (an edge).
 //   C6  the execution data path: 80 storage -> chip (a write), else chip ->
@@ -53,6 +55,7 @@ public:
     uint8_t readRegister(uint8_t reg) override;
     void writeRegister(uint8_t reg, uint8_t value) override;
     bool requestLine() override;
+    void attachmentControl(uint8_t m, uint8_t value) override;
     void advance(uint64_t clockTime) override;
     std::vector<std::string> describe() override;
 

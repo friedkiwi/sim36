@@ -393,6 +393,39 @@ TEST_CASE("dlc 6: the stepper phases follow the cylinder over seeks 1-2-3-2-1-0"
     CHECK(b.result() == std::vector<uint8_t>{0x20, 0x00});
 }
 
+TEST_CASE("dlc 6: a controller reset clears the present cylinder; the phases then count from cylinder 0")
+{
+    // The customer setup's stepper-phase segment runs after a reset, with
+    // the head where the last read left it and no recalibrate: it wants C9
+    // 08 at once and then the phases of cylinders 1, 2, 3 by seeks.
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    b.ready();
+    b.seek(65);
+    CHECK(b.get(0x9) == 0x88);
+    b.put(0x5, 0x04);   // reset
+    b.put(0x5, 0x80);
+    b.command({0x08});
+    CHECK(b.result() == std::vector<uint8_t>{0xC0, 0x00});
+    // The head has not moved: the drive is not at track 0.
+    CHECK(b.dsa.device(6) != nullptr);
+    b.command({0x04, 0x00});
+    CHECK((b.result().at(0) & 0x10) == 0x00);
+    b.put(0x9, 0x01);
+    CHECK(b.get(0x9) == 0x08);
+    const uint8_t expected[] = {0x88, 0xC0, 0x48};
+    for (uint8_t c = 1; c <= 3; ++c) {
+        b.seek(c);
+        CHECK(b.get(0x9) == expected[c - 1]);
+    }
+    // A recalibrate brings the head to track 0.
+    b.command({0x07, 0x00});
+    b.command({0x08});
+    CHECK(b.result() == std::vector<uint8_t>{0x20, 0x00});
+    b.command({0x04, 0x00});
+    CHECK((b.result().at(0) & 0x10) == 0x10);
+}
+
 TEST_CASE("dlc 6: the reset's interrupt reaches IOCS 8 only with C5 80, and a forced request with C4 10")
 {
     Bench b;
@@ -408,6 +441,23 @@ TEST_CASE("dlc 6: the reset's interrupt reaches IOCS 8 only with C5 80, and a fo
     b.put(0x4, 0x10);
     CHECK(b.iocs(0x8) == 0x02);
     b.put(0x4, 0x00);
+    CHECK(b.iocs(0x8) == 0x00);
+}
+
+TEST_CASE("dlc 6: IOCL D 01 clears the card's forced request")
+{
+    // The customer setup leaves C4 10 on in one segment; the next, after
+    // the walker's IOCL D 00 / 01, wants C4 & D0 clear.
+    Bench b;
+    b.iocl(0x8, 0xC1);
+    b.put(0x5, 0x80);
+    b.put(0x4, 0x10);
+    CHECK((b.get(0x4) & 0x10) == 0x10);
+    CHECK(b.iocs(0x8) == 0x02);
+    b.iocl(0xD, 0x00);
+    CHECK((b.get(0x4) & 0x10) == 0x10);   // IOCL D 00 leaves it
+    b.iocl(0xD, 0x01);
+    CHECK((b.get(0x4) & 0xD1) == 0x00);
     CHECK(b.iocs(0x8) == 0x00);
 }
 
@@ -814,6 +864,42 @@ TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, w
     b.wait(FloppyController::kRevolutionTenthNanos);
     CHECK(b.result()[0] == 0x00);
     CHECK(b.channel.cs[0x7000] == 0xC100);
+}
+
+TEST_CASE("dlc 6: a C4 write clears the head-wear counter; C7 and C8 otherwise keep what is written")
+{
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    // Written with the wrap off, and across a CA 80 edge, C7 / C8 keep it.
+    b.put(0x7, 0x33);
+    b.put(0x8, 0x22);
+    b.put(0xA, 0x90);
+    b.put(0xA, 0x20);
+    CHECK(b.get(0x7) == 0x33);
+    CHECK(b.get(0x8) == 0x22);
+    // Pulses in the wrap count it up from there.
+    b.put(0xA, 0x80);
+    for (int i = 0; i < 6; ++i) {
+        b.put(0xA, 0xA0);
+        b.put(0xA, 0x80);
+    }
+    CHECK(b.get(0x7) == 0x39);
+    // A C4 write clears the count (C8's high bits stay); pulses out of the
+    // wrap leave it at zero, in the wrap they count from one.
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x7) == 0x00);
+    CHECK(b.get(0x8) == 0x20);
+    b.put(0xA, 0x10);
+    for (int i = 0; i < 5; ++i) {
+        b.put(0xA, 0x30);
+        b.put(0xA, 0x10);
+    }
+    CHECK(b.get(0x7) == 0x00);
+    b.put(0x4, 0x10);
+    b.put(0xA, 0x80);
+    b.put(0xA, 0xA0);
+    b.put(0xA, 0x80);
+    CHECK(b.get(0x7) == 0x01);
 }
 
 TEST_CASE("dlc 6: diagnostic index pulses step the wear counter and time the speed check")
