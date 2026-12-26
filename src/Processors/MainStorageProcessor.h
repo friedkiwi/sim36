@@ -187,6 +187,7 @@ private:
     long long instructions_ = 0;
     bool atPreemptionPoint_ = true;
     bool iarWritten_ = false;
+    uint16_t nextIar_ = 0;   // the address past the running instruction
     // Multi-byte operands are logical ranges: keep the logical rightmost
     // address and PACT for both operands so every byte is translated
     // independently.
