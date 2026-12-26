@@ -100,9 +100,9 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
     if (eventsOn()) event(fmt::format("IOL {:X} <- {:02X}", m, value));
     load_[m] = value;
     switch (m) {
-    case 0x0: blockCounter_ = value; break;
-    case 0x1: byteCounter_[0] = value; break;
-    case 0x2: byteCounter_[1] = value; break;
+    case 0x0: bank().load[0] = value; bank().block = value; break;
+    case 0x1: bank().load[1] = value; bank().bytes[0] = value; break;
+    case 0x2: bank().load[2] = value; bank().bytes[1] = value; break;
     case 0x3:
         // The level's request latch off: level 4, and level 1 when a device
         // is routed there (ASSUMED: the research model resets level 4 only).
@@ -135,11 +135,11 @@ uint8_t DataStorageAttachment::ioSense(uint8_t, uint8_t m)
     m &= 0xF;
     uint8_t v = 0;
     switch (m) {
-    case 0x0: v = blockCounter_; break;
-    case 0x1: v = byteCounter_[0]; break;
-    case 0x2: v = byteCounter_[1]; break;
+    case 0x0: v = bank().block; break;
+    case 0x1: v = bank().bytes[0]; break;
+    case 0x2: v = bank().bytes[1]; break;
     case 0x9: case 0xA: v = load_[m]; break;
-    case 0x3: v = load_[0x0] & 0x07; break;
+    case 0x3: v = bank().load[0] & 0x07; break;
     case 0x8: v = ios8_; break;
     // The data storage controller probe: no controller (ASSUMED).
     case 0xE: v = 0x00; break;
@@ -264,7 +264,8 @@ uint8_t DataStorageAttachment::addressRegister() const
 
 std::size_t DataStorageAttachment::transferLength() const
 {
-    return static_cast<std::size_t>(load_[0x0] + 1) * static_cast<std::size_t>((load_[0x1] & 0x7F) + 1);
+    const Counters& c = banks_[selectedBuffer()];
+    return static_cast<std::size_t>(c.load[0] + 1) * static_cast<std::size_t>((c.load[1] & 0x7F) + 1);
 }
 
 int DataStorageAttachment::selectedBuffer() const
@@ -356,12 +357,12 @@ std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length
 void DataStorageAttachment::countBlocks(std::size_t bytes)
 {
     const std::size_t blocks = (bytes + kBlockBytes - 1) / kBlockBytes;
-    blockCounter_ = static_cast<uint8_t>(blockCounter_ - blocks);
+    bank().block = static_cast<uint8_t>(bank().block - blocks);
     // The first block's byte counters (IOL 1, system side; IOL 2, device
     // side) count its bytes down to 7F, where they stay (INFERRED: the drive
     // test's ID read expects 7F in both afterwards; the bit 80 they were
     // loaded with is kept, ASSUMED).
-    for (uint8_t& c : byteCounter_) {
+    for (uint8_t& c : bank().bytes) {
         const std::size_t left = c & 0x7F;
         c = static_cast<uint8_t>((c & 0x80) | (bytes > left ? 0x7F : left - bytes));
     }
@@ -414,7 +415,8 @@ std::vector<std::string> DataStorageAttachment::describe() const
         timerRunning_ ? ", timer running" : timerFired_ ? ", timer fired" : ""));
     lines.push_back(fmt::format("  IOL 0 {:02X} (count {:02X}) 1 {:02X} 2 {:02X} 9 {:02X} A {:02X}; IOCL B {:02X} C {:02X} E {:02X}; "
                                 "address LSR {:02X}",
-                                load_[0x0], blockCounter_, load_[0x1], load_[0x2], load_[0x9], load_[0xA], control_[0xB],
+                                banks_[selectedBuffer()].load[0], banks_[selectedBuffer()].block,
+                                banks_[selectedBuffer()].load[1], banks_[selectedBuffer()].load[2], load_[0x9], load_[0xA], control_[0xB],
                                 control_[0xC], control_[0xE], addressRegister()));
     for (int d = 0; d < kDevices; ++d) {
         if (!devices_[d]) continue;

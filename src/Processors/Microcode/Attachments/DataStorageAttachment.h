@@ -167,8 +167,16 @@ private:
     std::map<uint8_t, uint8_t> unattachedRegisters_;
     uint8_t select_ = 0;
     std::array<uint8_t, 16> load_{};      // IOL latches
-    uint8_t blockCounter_ = 0;            // IOS 0: IOL 0 counted down by blocks moved
-    std::array<uint8_t, 2> byteCounter_{};   // IOS 1, 2: IOL 1, 2 counted down by bytes moved
+    // IOL 0-2 and the counters they load, one set per buffer, the one IOCL B
+    // selects (DK-E6; INFERRED, section 18.6): IOS 0 is IOL 0 counted down
+    // by the blocks moved, IOS 1 and 2 IOL 1 and 2 by the bytes.
+    struct Counters {
+        std::array<uint8_t, 3> load{};
+        uint8_t block = 0;
+        std::array<uint8_t, 2> bytes{};
+    };
+    std::array<Counters, 3> banks_{};   // index 1 and 2, as the buffers
+    Counters& bank() { return banks_[selectedBuffer()]; }
     std::array<uint8_t, 16> control_{};   // IOCL latches
     uint8_t ios8_ = 0x1C;
     uint8_t enabled_ = 0;      // by device, bit 0x80 >> device

@@ -58,7 +58,8 @@
 //   30-3B  diagnostic lines: 31 <- 02 sends 33 round the adapter's wrap,
 //       3B = ~33, 3A = 74 | odd parity of 33 (inverted with 32 = 06), and
 //       raises no request; 31 <- 01 sends 32 out on the tag lines, 3B =
-//       ~32, 3A = 14 | odd parity of 32, and ends with the request.
+//       ~32, 3A = 14 | odd parity of 32; its request comes up at the next
+//       write of 28.
 //   Every other register reads back what was written.
 // An IOL 7 with bit 01 resets adapter and drive: 21 = 02, 22 = 06, 23 =
 // 80, the diagnostic lines and 28 cleared.
@@ -134,6 +135,19 @@ struct FixedDiskCapacity {
     static const FixedDiskCapacity kSixtyMegabytes;
 };
 
+// What a drive keeps outside its disk volume, for as long as the machine
+// lives: the sectors the volume does not take (a read-only volume, the
+// type and customer engineer's cylinders, a drive with no volume) and the
+// sectors written with a check field that does not match.  The machine owns
+// one per drive, so the drive's writes survive an IPL, which builds the
+// attachments again; quitting loses them, as the native disk's overlay
+// (docs/hardware-csp.md section 18.6).
+struct FixedDiskStore {
+    std::map<long long, std::vector<uint8_t>> sectors;
+    std::set<long long> badCheck;
+    std::set<long long> written;   // every sector written, wherever it went
+};
+
 class FixedDiskDrive {
 public:
     static constexpr int kSectorBytes = 256;
@@ -154,11 +168,14 @@ public:
     static constexpr uint64_t kSettle = 800'000ULL;             // 80 us
     static constexpr uint64_t kRecalibrate = 10'000'000ULL;     // 1 ms
 
-    // `source`: sectors to read through from `firstSector` on, or null for a
-    // blank drive.  The drive never writes to it: writes stay in memory.
-    explicit FixedDiskDrive(const storage::DiskBackend* source = nullptr,
+    // `source`: the disk volume, its sectors from `firstSector` on, or null
+    // for a blank drive.  Writes below the type cylinder go to the volume as
+    // its attach mode allows (written to the file, or to the overlay); what
+    // the volume refuses goes to `store`.  Without a store the drive keeps
+    // its own, for one power-on.
+    explicit FixedDiskDrive(storage::DiskBackend* source = nullptr,
                             const FixedDiskCapacity& capacity = FixedDiskCapacity::kThirtyMegabytes,
-                            long long firstSector = 0);
+                            long long firstSector = 0, FixedDiskStore* store = nullptr);
 
     void reset(uint64_t now);
     uint8_t status(int rs, uint64_t now);
@@ -187,6 +204,7 @@ public:
     }
 
     std::string describe(uint64_t now) const;
+    FixedDiskStore& store() { return *store_; }
 
 private:
     uint64_t slot(uint64_t now) const { return now * kSectorSlots / kTurn; }
@@ -202,10 +220,11 @@ private:
     bool settling(uint64_t now) const { return now < seekDoneAt_ && now + kSettle >= seekDoneAt_; }
     void seek(int cylinder, uint64_t now, uint64_t extra);
 
-    const storage::DiskBackend* source_;
+    storage::DiskBackend* source_;
     FixedDiskCapacity capacity_;
     long long firstSector_;
-    std::map<long long, std::vector<uint8_t>> written_;
+    FixedDiskStore ownStore_;
+    FixedDiskStore* store_;
     uint64_t upToSpeedAt_ = 0;
     uint64_t seekDoneAt_ = 0;
     int cylinder_ = 0;
@@ -220,9 +239,9 @@ private:
 
 class Disk21edAdapter final : public StorageDevice {
 public:
-    Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source = nullptr,
+    Disk21edAdapter(StorageDataPath& path, storage::DiskBackend* source = nullptr,
                     const FixedDiskCapacity& capacity = FixedDiskCapacity::kThirtyMegabytes,
-                    long long firstSector = 0);
+                    long long firstSector = 0, FixedDiskStore* store = nullptr);
 
     uint8_t readRegister(uint8_t reg) override;
     void writeRegister(uint8_t reg, uint8_t value) override;
@@ -252,8 +271,8 @@ private:
     uint8_t latch_ = 0;      // 28
     int liveStatus_ = -1;    // the drive register 28 follows, or -1
     bool request_ = false;
+    bool tagRequest_ = false;        // the tag lines' request, up at the next write of 28
     bool dataCheck_ = false;         // the last command ended in a data check
-    std::set<long long> badEcc_;     // sectors written with a check field that does not match
 };
 
 }  // namespace sim36::processors::microcode

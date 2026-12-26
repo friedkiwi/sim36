@@ -58,9 +58,9 @@ constexpr uint8_t kOperationBadParity = 0x08;
 const FixedDiskCapacity FixedDiskCapacity::kThirtyMegabytes{30, 443, 446, 0x20, 1};
 const FixedDiskCapacity FixedDiskCapacity::kSixtyMegabytes{60, 886, 892, 0x00, 2};
 
-FixedDiskDrive::FixedDiskDrive(const storage::DiskBackend* source, const FixedDiskCapacity& capacity,
-                               long long firstSector)
-    : source_(source), capacity_(capacity), firstSector_(firstSector)
+FixedDiskDrive::FixedDiskDrive(storage::DiskBackend* source, const FixedDiskCapacity& capacity,
+                               long long firstSector, FixedDiskStore* store)
+    : source_(source), capacity_(capacity), firstSector_(firstSector), store_(store != nullptr ? store : &ownStore_)
 {
 }
 
@@ -165,8 +165,8 @@ void FixedDiskDrive::seek(int cylinder, uint64_t now, uint64_t extra)
 
 void FixedDiskDrive::readSector(long long linear, uint8_t* data) const
 {
-    const auto w = written_.find(linear);
-    if (w != written_.end()) {
+    const auto w = store_->sectors.find(linear);
+    if (w != store_->sectors.end()) {
         std::memcpy(data, w->second.data(), kSectorBytes);
         return;
     }
@@ -186,21 +186,32 @@ void FixedDiskDrive::readSector(long long linear, uint8_t* data) const
 
 void FixedDiskDrive::writeSector(long long linear, const uint8_t* data)
 {
-    written_[linear].assign(data, data + kSectorBytes);
+    store_->written.insert(linear);
+    // Below the type cylinder the sector is the volume's, when the volume
+    // takes the write (a writable file, or an overlay); the type and customer
+    // engineer's cylinders, and what a read-only volume refuses, stay in the
+    // store.
+    const long long at = firstSector_ + linear;
+    const bool dataArea = linear < static_cast<long long>(capacity_.typeCylinder) * kHeads * kSectorsPerTrack;
+    if (dataArea && source_ != nullptr && at < source_->sectorCount() && source_->writeSector(at, data)) {
+        store_->sectors.erase(linear);
+        return;
+    }
+    store_->sectors[linear].assign(data, data + kSectorBytes);
 }
 
 std::string FixedDiskDrive::describe(uint64_t now) const
 {
     return fmt::format("drive ({} MB): {}, start latch {}, cylinder {}{}, control {:02X}{}, {} sector(s) written",
                        capacity_.megabytes, ready(now) ? "ready" : "coming up to speed", started_ ? "on" : "off", cylinder_,
-                       seeking(now) ? " (seeking)" : "", control_, fault_ ? ", fault" : "", written_.size());
+                       seeking(now) ? " (seeking)" : "", control_, fault_ ? ", fault" : "", store_->written.size());
 }
 
 // ---- the adapter -----------------------------------------------------------
 
-Disk21edAdapter::Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source,
-                                 const FixedDiskCapacity& capacity, long long firstSector)
-    : path_(path), drive_(source, capacity, firstSector)
+Disk21edAdapter::Disk21edAdapter(StorageDataPath& path, storage::DiskBackend* source,
+                                 const FixedDiskCapacity& capacity, long long firstSector, FixedDiskStore* store)
+    : path_(path), drive_(source, capacity, firstSector, store)
 {
     reset();
 }
@@ -215,6 +226,7 @@ void Disk21edAdapter::reset()
     latch_ = 0;
     liveStatus_ = -1;
     request_ = false;
+    tagRequest_ = false;
     drive_.reset(path_.clockTime());
 }
 
@@ -255,6 +267,10 @@ void Disk21edAdapter::writeRegister(uint8_t reg, uint8_t value)
     case kRegLatch:
         latch_ = value;
         liveStatus_ = -1;
+        if (tagRequest_) {
+            request_ = true;
+            tagRequest_ = false;
+        }
         return;
     case kRegSector: reg_[reg] = value; return;
     case kRegCommand:
@@ -366,7 +382,7 @@ bool Disk21edAdapter::addressValid(int cylinder) const
 bool Disk21edAdapter::eccChecked(long long first, int count)
 {
     for (int i = 0; i < count; ++i) {
-        if (badEcc_.count(first + i) != 0) {
+        if (drive_.store().badCheck.count(first + i) != 0) {
             status_ |= kStatusRejected;
             reg_[kRegResult] = kResultDataCheck;
             dataCheck_ = true;
@@ -451,9 +467,9 @@ void Disk21edAdapter::transfer(bool write, bool here)
             const long long at = first + static_cast<long long>(i);
             drive_.writeSector(at, data.data() + i * FixedDiskDrive::kSectorBytes);
             if (raw)
-                badEcc_.insert(at);
+                drive_.store().badCheck.insert(at);
             else
-                badEcc_.erase(at);
+                drive_.store().badCheck.erase(at);
         }
     } else {
         if (!raw && !eccChecked(first, static_cast<int>(sectors))) return;
@@ -478,13 +494,17 @@ bool Disk21edAdapter::oddOnes(uint8_t v)
     return (ones & 1) != 0;
 }
 
-// 31 <- 01: 32 out on the tag lines and back, with the request.
+// 31 <- 01: 32 out on the tag lines and back.  The request does not come
+// with it but at the next write of 28 (INFERRED, section 18.6: an adapter
+// test takes a request right after the tag as a failure and then, after it
+// writes 28, waits for one; another sends the tag again and again and wants
+// no request between).
 void Disk21edAdapter::diagnosticTag()
 {
     const uint8_t d = reg_[kRegWrapMode];
     reg_[kRegWrapResult] = static_cast<uint8_t>(~d);
     reg_[kRegWrapParity] = static_cast<uint8_t>(0x14 | (oddOnes(d) ? 0 : 1));
-    request_ = true;
+    tagRequest_ = true;
 }
 
 // 31 <- 02: 33 round the adapter's wrap (DK-E4).

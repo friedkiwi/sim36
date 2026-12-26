@@ -19,6 +19,7 @@
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "Storage/DiskBackend.h"
 
 using namespace sim36;
 using namespace sim36::processors::microcode;
@@ -50,32 +51,42 @@ struct FakeChannel final : CspChannelHost {
     }
 };
 
+// One drive behind an attachment: by default the 30 MB drive at B0 device
+// 1; the 60 MB machine's drives are devices 1 and 2 at A0.
 struct Bench {
     FakeChannel channel;
-    DataStorageAttachment dsa{kB0};
+    uint8_t address;
+    int device;
+    DataStorageAttachment dsa;
     Disk21edAdapter* disk = nullptr;
 
-    Bench()
+    explicit Bench(uint8_t at = kB0, int dev = 1,
+                   const FixedDiskCapacity& capacity = FixedDiskCapacity::kThirtyMegabytes,
+                   storage::DiskBackend* source = nullptr, long long firstSector = 0,
+                   FixedDiskStore* store = nullptr)
+        : address(at), device(dev), dsa(at)
     {
         dsa.connect(channel);
-        disk = static_cast<Disk21edAdapter*>(
-            &dsa.addDevice(1, [](StorageDataPath& path) { return std::make_unique<Disk21edAdapter>(path); }));
-        iocl(0x8, 0x21);   // device 1's request enabled
+        disk = static_cast<Disk21edAdapter*>(&dsa.addDevice(dev, [&](StorageDataPath& path) {
+            return std::make_unique<Disk21edAdapter>(path, source, capacity, firstSector, store);
+        }));
+        iocl(0x8, static_cast<uint8_t>(dev << 5 | 0x01));   // the device's request enabled
         reset();
     }
 
-    void iol(uint8_t m, uint8_t v) { dsa.ioLoad(kB0, m, v); }
-    uint8_t ios(uint8_t m) { return dsa.ioSense(kB0, m); }
-    void iocl(uint8_t m, uint8_t v) { dsa.ioControlLoad(kB0, m, v); }
-    uint8_t iocs(uint8_t m) { return dsa.ioControlSense(kB0, m); }
+    void iol(uint8_t m, uint8_t v) { dsa.ioLoad(address, m, v); }
+    uint8_t ios(uint8_t m) { return dsa.ioSense(address, m); }
+    void iocl(uint8_t m, uint8_t v) { dsa.ioControlLoad(address, m, v); }
+    uint8_t iocs(uint8_t m) { return dsa.ioControlSense(address, m); }
+    uint8_t select(uint8_t r) const { return static_cast<uint8_t>(device << 5 | r); }
     void put(uint8_t r, uint8_t v)
     {
-        iocl(0x0, static_cast<uint8_t>(0x20 | r));
+        iocl(0x0, select(r));
         iocl(0x1, v);
     }
     uint8_t get(uint8_t r)
     {
-        iocl(0x0, static_cast<uint8_t>(0x20 | r));
+        iocl(0x0, select(r));
         return iocs(0x1);
     }
     // A register on the far side of the bus latch: read it, then 28.
@@ -94,7 +105,7 @@ struct Bench {
         iol(0x7, 0x0F);
         iol(0x7, 0x00);
     }
-    bool request() { return (iocs(0x8) & 0x40) != 0; }
+    bool request() { return (iocs(0x8) & (0x80 >> device)) != 0; }
     void clear() { put(0x00, 0x00); }
     // A command with 22-25 as given, written last as programs do.
     void command(uint8_t c, uint8_t r22 = 0, uint8_t r23 = 0, uint8_t r24 = 0, uint8_t r25 = 0)
@@ -301,7 +312,7 @@ TEST_CASE("21ED: the forced parity bit makes a byte with an odd number of ones a
     CHECK((b.driveStatus(0) & 0x80) == 0x80);   // the drive ignored it
 }
 
-TEST_CASE("21ED: the diagnostic lines: 31 02 wraps 33 with no request, 31 01 sends 32 on the tag lines with one")
+TEST_CASE("21ED: the diagnostic lines: 31 02 wraps 33 with no request; 31 01 sends 32 on the tag lines, its request up at the next write of 28")
 {
     Bench b;
     b.put(0x13, 0x5A);
@@ -314,7 +325,14 @@ TEST_CASE("21ED: the diagnostic lines: 31 02 wraps 33 with no request, 31 01 sen
     b.put(0x11, 0x01);
     CHECK(b.get(0x1B) == 0xFB);
     CHECK((b.get(0x1A) & 0xFE) == 0x14);
+    CHECK_FALSE(b.request());
+    b.put(0x11, 0x03);   // the tag again, with the wrap: still none
+    CHECK_FALSE(b.request());
+    b.put(0x08, 0x00);
     CHECK(b.request());
+    b.clear();
+    b.put(0x08, 0x00);   // once
+    CHECK_FALSE(b.request());
 }
 
 TEST_CASE("21ED: a write and a read move sectors by cycle steal; the type cylinder reads \"30\"; the counters run out")
@@ -430,19 +448,137 @@ TEST_CASE("21ED: a write with 25 bit 80 leaves a bad check field: read with the 
     CHECK(b.get(0x00) == 0x02);
 }
 
+// ---- the 60 MB drive and the two-drive attachment (section 18.6) -------------
+
+TEST_CASE("21ED drive, 60 MB: status register 2 has no 30 MB line; the type cylinder 886 reads \"60\"")
+{
+    Bench b(0xA0, 1, FixedDiskCapacity::kSixtyMegabytes);
+    b.wait(2 * kMs);
+    const uint8_t s2 = b.driveStatus(2);
+    CHECK((s2 & 0x20) == 0x00);
+    CHECK((s2 & 0xC6) == 0xC6);   // seek complete, on track, cylinder 0, 02
+    b.clear();
+    b.toStorage(0x3000, 2, 128);
+    b.command(0x10, 0x83, 0x76, 0xFF, 0x00);   // cylinder 886
+    CHECK(b.get(0x00) == 0x02);
+    CHECK(b.channel.ms[0x3000] == 0xF6);
+    CHECK(b.channel.ms[0x3001] == 0xF0);
+    CHECK(b.channel.ms[0x3002] == 0x40);
+    // 443 is a data cylinder on this drive.
+    b.clear();
+    b.toStorage(0x3000, 2, 128);
+    b.command(0x10, 0x81, 0xBB, 0xFF, 0x00);
+    CHECK(b.channel.ms[0x3000] == 0x00);
+}
+
+TEST_CASE("21ED drive, 60 MB: the arm reaches cylinder 891 and no further; its seeks take the 30 MB drive's time for the same travel")
+{
+    Bench b(0xA0, 1, FixedDiskCapacity::kSixtyMegabytes);
+    b.wait(2 * kMs);
+    b.driveCommand(0, 0x83);
+    b.driveCommand(1, 0x7B);   // 891
+    b.wait(3 * kMs);
+    CHECK(b.disk->drive().cylinder() == 891);
+    CHECK((b.driveStatus(0) & 0x04) == 0x00);
+    b.driveCommand(0, 0x83);
+    b.driveCommand(1, 0x7C);   // 892
+    CHECK(b.disk->drive().cylinder() == 891);
+    CHECK((b.driveStatus(0) & 0x04) == 0x04);
+    b.command(0x10, 0x83, 0x7C, 0xFF, 0x00);   // a read there is rejected
+    CHECK(b.latched(0x06) == 0x40);
+
+    // 200 cylinders on the 60 MB drive take as long as 100 on the 30 MB one.
+    auto seekTime = [](Bench& d, int cylinders) {
+        d.wait(2 * kMs);
+        d.driveCommand(0, static_cast<uint8_t>(0x80 | cylinders >> 8));
+        d.driveCommand(1, static_cast<uint8_t>(cylinders & 0xFF));
+        uint64_t t = 0;
+        while ((d.driveStatus(0) & 0x10) == 0) {
+            d.wait(10'000);   // 1 us
+            t += 10'000;
+        }
+        return t;
+    };
+    Bench thirty;
+    Bench sixty(0xA0, 2, FixedDiskCapacity::kSixtyMegabytes);
+    const uint64_t a = seekTime(thirty, 100);
+    const uint64_t c = seekTime(sixty, 200);
+    CHECK(c + 20'000 >= a);
+    CHECK(c <= a + 20'000);
+}
+
+TEST_CASE("21ED, two drives at A0: disk B is device 2, its request IOCS 8 20 beside disk A's 40, SILSB 02")
+{
+    FakeChannel channel;
+    DataStorageAttachment dsa(0xA0);
+    dsa.connect(channel);
+    for (int dev = 1; dev <= 2; ++dev) {
+        dsa.addDevice(dev, [](StorageDataPath& path) {
+            return std::make_unique<Disk21edAdapter>(path, nullptr, FixedDiskCapacity::kSixtyMegabytes);
+        });
+        dsa.ioControlLoad(0xA0, 0x8, static_cast<uint8_t>(dev << 5 | 0x01));
+    }
+    dsa.ioLoad(0xA0, 0x6, 0x01);
+    auto command = [&](int dev, uint8_t c) {
+        dsa.ioControlLoad(0xA0, 0x0, static_cast<uint8_t>(dev << 5 | 0x01));
+        dsa.ioControlLoad(0xA0, 0x1, c);
+    };
+    command(2, 0x01);   // command 01 without the flag: nothing but the request
+    CHECK(dsa.ioControlSense(0xA0, 0x8) == 0x20);
+    CHECK(dsa.interruptStatus(0x40) == 0x02);
+    command(1, 0x01);
+    CHECK(dsa.ioControlSense(0xA0, 0x8) == 0x60);
+    // A write of 20 drops only that drive's request.
+    dsa.ioControlLoad(0xA0, 0x0, 0x40);
+    dsa.ioControlLoad(0xA0, 0x1, 0x00);
+    CHECK(dsa.ioControlSense(0xA0, 0x8) == 0x40);
+    CHECK(dsa.ioControlSense(0xA0, 0xB) == 0x00);   // no DPC parity check: device 2 is there
+}
+
+TEST_CASE("21ED: disk B reads the volume's second half; writes stay in memory")
+{
+    const fs::path dir = fs::temp_directory_path() / "sim36-21ed-second-half";
+    fs::create_directories(dir);
+    const fs::path image = dir / "volume.img";
+    {
+        std::ofstream out(image, std::ios::binary);
+        for (int i = 0; i < 2 * 256; ++i) out.put('\0');
+        for (int i = 0; i < 256; ++i) out.put(static_cast<char>(0xA5));
+    }
+    {
+        storage::DiskBackend volume(image.string(), storage::VolumeMode::ReadOnly);
+        Bench b(0xA0, 2, FixedDiskCapacity::kSixtyMegabytes, &volume, 2);   // the drive starts at sector 2
+        b.wait(2 * kMs);
+        b.toStorage(0x2000, 2, 128);
+        b.command(0x10, 0x80, 0x00, 0xFF, 0x00);   // cylinder 0 head 0 sector 0
+        CHECK(b.channel.ms[0x2000] == 0xA5);
+        CHECK(b.channel.ms[0x20FF] == 0xA5);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 // ---- a CSP program of our own on the configured machine -----------------------
 
-TEST_CASE("21ED machine: the 5362's default attachments put the fixed disk at B0 device 1")
+namespace {
+
+// A few words of CSP code of our own run on a configured 5362 with a sparse
+// disk volume of `volumeBytes`: the low byte of CS 0010 afterwards, and the
+// channel error byte.
+struct MachineRun {
+    uint8_t stored = 0;
+    uint8_t channelError = 0;
+};
+
+MachineRun runOnMachine(const std::vector<uint16_t>& program, std::uintmax_t volumeBytes)
 {
-    // LI r0.low,B0; LI r1.low,20; IOCL 0; IOCS 1 -> r2.low; ST r2,[10]; B 0005
-    const std::vector<uint16_t> program = {0xA0B0, 0xA120, 0xB081, 0xB1C2, 0xEA10, 0x0005};
-    const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-machine-" + std::to_string(reinterpret_cast<std::uintptr_t>(&program)));
+    const fs::path dir = fs::temp_directory_path() /
+                         ("sim36-21ed-machine-" + std::to_string(reinterpret_cast<std::uintptr_t>(&program)) + "-" +
+                          std::to_string(volumeBytes));
     fs::create_directories(dir);
     const fs::path volume = dir / "volume.img";
-    {
-        std::ofstream out(volume, std::ios::binary);
-        for (int i = 0; i < 64 * 256; i++) out.put('\0');
-    }
+    { std::ofstream out(volume, std::ios::binary); }
+    fs::resize_file(volume, volumeBytes);
     const fs::path ros = dir / "ros.bin";
     {
         std::ofstream out(ros, std::ios::binary);
@@ -461,15 +597,183 @@ TEST_CASE("21ED machine: the 5362's default attachments put the fixed disk at B0
     cfg.cspType = "microcode";
     cfg.firmwarePaths["5362"] = ros.string();
     cfg.cspAttachments = "default";
+    MachineRun r;
     {
         machine::Machine m(cfg);
         m.reset();
         auto* csp = dynamic_cast<MicrocodeControlProcessor*>(&m.controlProcessor());
         REQUIRE(csp != nullptr);
-        csp->run(5);
-        CHECK(csp->state().channelErrorByte == 0x00);
-        CHECK((csp->controlStore().word(0x0010) & 0xFF) == 0x02);   // 20 after the reset: start latch off
+        csp->run(static_cast<uint64_t>(program.size()) - 1);
+        r.channelError = csp->state().channelErrorByte;
+        r.stored = static_cast<uint8_t>(csp->controlStore().word(0x0010) & 0xFF);
     }
     std::error_code ec;
     fs::remove_all(dir, ec);
+    return r;
+}
+
+// LI r0.low,<card>; LI r1.low,<select>; IOCL 0; IOCS 1 -> r2.low; ST r2,[10]; B 0005
+std::vector<uint16_t> readRegister(uint8_t card, uint8_t select)
+{
+    return {static_cast<uint16_t>(0xA000 | card), static_cast<uint16_t>(0xA100 | select), 0xB081, 0xB1C2, 0xEA10,
+            0x0005};
+}
+
+constexpr std::uintmax_t kMegabyte = 1024 * 1024;
+
+}  // namespace
+
+TEST_CASE("21ED machine: the 5362's default attachments put the fixed disk at B0 device 1")
+{
+    const MachineRun r = runOnMachine(readRegister(0xB0, 0x20), 64 * 256);
+    CHECK(r.channelError == 0x00);
+    CHECK(r.stored == 0x02);   // 20 after the reset: start latch off
+}
+
+TEST_CASE("21ED machine: a 60 MB volume puts one 60 MB drive at A0 device 1; a 120 MB one adds disk B as device 2")
+{
+    // 60 MB: disk A answers at A0, nothing at A0 device 2 or B0 device 1.
+    CHECK(runOnMachine(readRegister(0xA0, 0x20), 60 * kMegabyte).stored == 0x02);
+    CHECK(runOnMachine(readRegister(0xA0, 0x40), 60 * kMegabyte).stored == 0x00);
+    CHECK(runOnMachine(readRegister(0xB0, 0x20), 60 * kMegabyte).stored == 0x00);
+    // 120 MB: disk A and disk B at A0.
+    const MachineRun b = runOnMachine(readRegister(0xA0, 0x40), 120 * kMegabyte);
+    CHECK(b.channelError == 0x00);
+    CHECK(b.stored == 0x02);
+    CHECK(runOnMachine(readRegister(0xA0, 0x20), 120 * kMegabyte).stored == 0x02);
+    // 30 MB (and any other size): the 30 MB drive at B0, nothing at A0.
+    CHECK(runOnMachine(readRegister(0xB0, 0x20), 30 * kMegabyte).stored == 0x02);
+    CHECK(runOnMachine(readRegister(0xA0, 0x20), 30 * kMegabyte).channelError != 0x00);
+}
+
+// ---- writes that last (section 18.6) ----------------------------------------------
+
+TEST_CASE("21ED: writes go to a writable volume, an overlay keeps them, a read-only volume's file is never changed")
+{
+    const fs::path dir = fs::temp_directory_path() / "sim36-21ed-volume-modes";
+    fs::create_directories(dir);
+    const fs::path image = dir / "volume.img";
+    std::vector<uint8_t> sector(256);
+    for (int i = 0; i < 256; ++i) sector[i] = static_cast<uint8_t>(i ^ 0x5A);
+    auto blank = [&] {
+        std::ofstream out(image, std::ios::binary | std::ios::trunc);
+        for (int i = 0; i < 16 * 256; ++i) out.put('\0');
+    };
+    auto fileSector = [&](long long n) {
+        std::ifstream in(image, std::ios::binary);
+        in.seekg(n * 256);
+        std::vector<uint8_t> v(256);
+        in.read(reinterpret_cast<char*>(v.data()), 256);
+        return v;
+    };
+    std::vector<uint8_t> back(256);
+    for (const auto mode : {storage::VolumeMode::ReadWrite, storage::VolumeMode::Overlay, storage::VolumeMode::ReadOnly}) {
+        blank();
+        FixedDiskStore store;
+        {
+            storage::DiskBackend volume(image.string(), mode);
+            {
+                FixedDiskDrive first(&volume, FixedDiskCapacity::kThirtyMegabytes, 0, &store);
+                first.writeSector(3, sector.data());
+            }
+            // The drive is built again, as at the next power-on.
+            FixedDiskDrive again(&volume, FixedDiskCapacity::kThirtyMegabytes, 0, &store);
+            again.readSector(3, back.data());
+            CHECK(back == sector);
+            CHECK(store.written.size() == 1);
+        }
+        const bool changed = fileSector(3) == sector;
+        CHECK(changed == (mode == storage::VolumeMode::ReadWrite));
+        CHECK(store.sectors.count(3) == (mode == storage::VolumeMode::ReadOnly ? 1U : 0U));
+    }
+    // The type cylinder stays out of the volume even when the volume reaches it.
+    {
+        std::ofstream out(image, std::ios::binary | std::ios::trunc);
+        for (long long i = 0; i < 444LL * 272 * 256; i += 4096) out.write(std::string(4096, '\0').data(), 4096);
+    }
+    {
+        storage::DiskBackend volume(image.string(), storage::VolumeMode::ReadWrite);
+        FixedDiskStore store;
+        FixedDiskDrive drive(&volume, FixedDiskCapacity::kThirtyMegabytes, 0, &store);
+        const long long typeSector = FixedDiskDrive::linear(443, 0, 0);
+        drive.writeSector(typeSector, sector.data());
+        drive.readSector(typeSector, back.data());
+        CHECK(back == sector);
+        CHECK(store.sectors.count(typeSector) == 1);
+    }
+    CHECK(fileSector(FixedDiskDrive::linear(443, 0, 0)) == std::vector<uint8_t>(256, 0));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("21ED: a sector written with a bad check field still reads as one after the drive is built again")
+{
+    FixedDiskStore store;
+    {
+        Bench a(kB0, 1, FixedDiskCapacity::kThirtyMegabytes, nullptr, 0, &store);
+        a.wait(2 * kMs);
+        a.fromStorage(0x1000, 2, 128);
+        a.command(0x20, 0x80, 0x07, 0xFF, 0x80 | 0x02);   // cylinder 7 sector 2, bad check field
+        CHECK(a.get(0x00) == 0x02);
+    }
+    Bench b(kB0, 1, FixedDiskCapacity::kThirtyMegabytes, nullptr, 0, &store);
+    b.wait(2 * kMs);
+    b.toStorage(0x2000, 2, 128);
+    b.command(0x10, 0x80, 0x07, 0xFF, 0x02);
+    CHECK((b.get(0x00) & 0x10) == 0x10);
+    CHECK(b.latched(0x06) == 0x80);
+}
+
+TEST_CASE("21ED machine: the fixed disk's writes survive a power-on; a read-only volume's file stays as it was")
+{
+    for (const bool readOnly : {false, true}) {
+        const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-power-on-" + std::to_string(readOnly));
+        fs::create_directories(dir);
+        const fs::path volume = dir / "volume.img";
+        { std::ofstream out(volume, std::ios::binary); }
+        fs::resize_file(volume, 64 * 256);
+        const fs::path ros = dir / "ros.bin";
+        {
+            std::ofstream out(ros, std::ios::binary);
+            for (std::size_t i = 0; i < 4096; ++i) {
+                out.put(static_cast<char>(ControlStore::kFill >> 8));
+                out.put(static_cast<char>(ControlStore::kFill & 0xFF));
+            }
+        }
+        configuration::EmulatorConfig cfg;
+        cfg.volumePath = volume.string();
+        cfg.volumeReadOnly = readOnly;
+        cfg.stationMultiplex = false;
+        cfg.model = "5362";
+        cfg.cspType = "microcode";
+        cfg.firmwarePaths["5362"] = ros.string();
+        std::vector<uint8_t> sector(256, 0xC3), back(256);
+        auto drive = [](machine::Machine& m) -> FixedDiskDrive& {
+            auto* csp = dynamic_cast<MicrocodeControlProcessor*>(&m.controlProcessor());
+            REQUIRE(csp != nullptr);
+            DataStorageAttachment* dsa = nullptr;
+            for (const auto& card : csp->channel().attachments())
+                if (card->answers(0xB0)) dsa = dynamic_cast<DataStorageAttachment*>(card.get());
+            REQUIRE(dsa != nullptr);
+            auto* adapter = dynamic_cast<Disk21edAdapter*>(dsa->device(1));
+            REQUIRE(adapter != nullptr);
+            return adapter->drive();
+        };
+        {
+            machine::Machine m(cfg);
+            m.reset();
+            drive(m).writeSector(5, sector.data());
+            m.reset();   // the attachments are built again
+            drive(m).readSector(5, back.data());
+            CHECK(back == sector);
+        }
+        std::ifstream in(volume, std::ios::binary);
+        in.seekg(5 * 256);
+        std::vector<uint8_t> onFile(256);
+        in.read(reinterpret_cast<char*>(onFile.data()), 256);
+        CHECK((onFile == sector) == !readOnly);
+        in.close();
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
 }

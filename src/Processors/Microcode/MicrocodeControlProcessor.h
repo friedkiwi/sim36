@@ -12,12 +12,14 @@
 #include <cstdint>
 #include <functional>
 #include <array>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "Processors/IControlProcessor.h"
 #include "Processors/MspServiceHost.h"
+#include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/BusCoupler.h"
 #include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/ControlStore.h"
@@ -185,6 +187,9 @@ private:
     ControllerTracerSink controllerSink_{trace_};
     TwinaxCabling cabling_;
     std::vector<BusCoupler*> couplers_;   // owned by the channel
+    // Each fixed disk's store, by card address and device: it outlives the
+    // attachments, which each power-on builds again (section 18.6).
+    std::map<std::pair<uint8_t, int>, FixedDiskStore> fixedDiskStores_;
     // A controller processor stopped at a breakpoint: stop the run loop too.
     bool controllerDebugStop();
     uint64_t mspLastRun_ = 0;

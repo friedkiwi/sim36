@@ -99,9 +99,10 @@ void MicrocodeControlProcessor::configureAttachments()
     // on its first half and disk B on its second.  Those drives are devices 1
     // and 2 of data storage attachment 2 at A0, and attachment 1 at B0 keeps
     // the diskette.  Any other volume, or none, is the 30 MB drive, device 1
-    // at B0.  Each drive reads the volume, when there is one, and keeps its
-    // writes in memory.
-    const storage::DiskBackend* volume = media_ != nullptr ? &media_->disk() : nullptr;
+    // at B0.  Each drive reads and writes the volume, when there is one, as
+    // its attach mode allows; what the volume does not take stays in the
+    // drive's store, which lives as long as the machine (section 18.6).
+    storage::DiskBackend* volume = media_ != nullptr ? &media_->disk() : nullptr;
     const int sixtyMegabyteDrives = fixedDiskDrives(volume);
     auto dsa = std::make_unique<DataStorageAttachment>(0xB0);
     if (media_ != nullptr) {
@@ -112,13 +113,18 @@ void MicrocodeControlProcessor::configureAttachments()
     }
     std::unique_ptr<DataStorageAttachment> dsa2;
     if (sixtyMegabyteDrives == 0) {
-        dsa->addDevice(1, [volume](StorageDataPath& path) { return std::make_unique<Disk21edAdapter>(path, volume); });
+        FixedDiskStore* store = &fixedDiskStores_[{0xB0, 1}];
+        dsa->addDevice(1, [volume, store](StorageDataPath& path) {
+            return std::make_unique<Disk21edAdapter>(path, volume, FixedDiskCapacity::kThirtyMegabytes, 0, store);
+        });
     } else {
         dsa2 = std::make_unique<DataStorageAttachment>(0xA0);
         for (int unit = 1; unit <= sixtyMegabyteDrives; ++unit) {
             const long long first = (unit - 1) * controlstorage::GuestLowStorage::kSixtyMegabyteSectors;
-            dsa2->addDevice(unit, [volume, first](StorageDataPath& path) {
-                return std::make_unique<Disk21edAdapter>(path, volume, FixedDiskCapacity::kSixtyMegabytes, first);
+            FixedDiskStore* store = &fixedDiskStores_[{0xA0, unit}];
+            dsa2->addDevice(unit, [volume, first, store](StorageDataPath& path) {
+                return std::make_unique<Disk21edAdapter>(path, volume, FixedDiskCapacity::kSixtyMegabytes, first,
+                                                         store);
             });
         }
     }
