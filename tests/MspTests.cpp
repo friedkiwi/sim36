@@ -657,6 +657,61 @@ TEST_CASE("msp: LA with Q=00 loads XR2, and L with Q=00 loads nothing")
     CHECK(m.msp.xr1 == 0x4000);
 }
 
+TEST_CASE("msp: ST, A and S with Q=00 change neither storage, registers nor the PSR")
+{
+    for (const uint8_t opcode : {uint8_t{0x34}, uint8_t{0x36}, uint8_t{0x37}}) {
+        CAPTURE(static_cast<int>(opcode));
+        for (const uint8_t before : {uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x04}}) {
+            machine::MachineState m(64 * 1024);
+            monitor::Tracer t;
+            RefusingCsp csp(m, t);
+            const uint8_t code[] = {opcode, 0x00, 0x20, 0x01};
+            m.write(0x1000, code, sizeof code);
+            m.writeHalf(0x2000, 0x0002);
+            m.msp.iar = 0x1000;
+            m.msp.xr1 = 0x1234;
+            m.msp.loadPsr(before);
+            const uint8_t psr = m.msp.psr();
+            REQUIRE(csp.mainStorage().step());
+            CHECK(m.readHalf(0x2000) == 0x0002);
+            CHECK(m.msp.xr1 == 0x1234);
+            CHECK(m.msp.psr() == psr);
+            CHECK(m.msp.iar == 0x1004);
+        }
+    }
+}
+
+TEST_CASE("msp: the IAR as an operand of ST, A and S is the next instruction's address")
+{
+    for (const uint8_t q : {uint8_t{0x10}, uint8_t{0x20}, uint8_t{0x40}, uint8_t{0xA3}}) {
+        CAPTURE(static_cast<int>(q));
+        machine::MachineState m(64 * 1024);
+        monitor::Tracer t;
+        RefusingCsp csp(m, t);
+        MainStorageProcessor& msp = csp.mainStorage();
+        // A four-byte and a three-byte ST, so the length matters.
+        const uint8_t store[] = {0x34, q, 0x20, 0x01, 0x74, q, 0x05};
+        const uint8_t add[] = {0x36, q, 0x20, 0x11};
+        const uint8_t subtract[] = {0x37, q, 0x20, 0x11};
+        m.write(0x1000, store, sizeof store);
+        m.write(0x1100, add, sizeof add);
+        m.write(0x1200, subtract, sizeof subtract);
+        m.writeHalf(0x2010, 0x0003);
+        m.msp.xr1 = 0x2000;
+        m.msp.iar = 0x1000;
+        REQUIRE(msp.step());
+        REQUIRE(msp.step());
+        CHECK(m.readHalf(0x2000) == 0x1004);
+        CHECK(m.readHalf(0x2004) == 0x1007);
+        m.msp.iar = 0x1100;
+        REQUIRE(msp.step());
+        CHECK(m.msp.iar == 0x1107);
+        m.msp.iar = 0x1200;
+        REQUIRE(msp.step());
+        CHECK(m.msp.iar == 0x1201);
+    }
+}
+
 TEST_CASE("msp: a storage fault inside an SVC or XFER stops the processor and names the call")
 {
     machine::MachineState m(64 * 1024);
