@@ -125,6 +125,12 @@ public:
     bool wrapPending() const { return wrap_ >= 0; }
     int cylinder() const { return cylinder_; }
     int head() const { return head_; }
+    // The arm on a cylinder and head at once, as a data command leaves it.
+    void place(int cylinder, int head)
+    {
+        cylinder_ = cylinder;
+        head_ = head;
+    }
     // The sector whose ID passes under the heads next.
     int nextSector(uint64_t now) const { return static_cast<int>((slot(now) + 1) % kSectorSlots) % kSectorsPerTrack; }
 
@@ -186,6 +192,8 @@ private:
     void diagnosticWrap();
     void diagnosticTag();
     void readId();
+    void verify();
+    bool addressValid(int cylinder) const;
     static bool oddOnes(uint8_t v);
 
     StorageDataPath& path_;

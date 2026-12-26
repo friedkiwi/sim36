@@ -18,6 +18,7 @@ constexpr uint8_t kRegStatus = 0x00;
 constexpr uint8_t kRegCommand = 0x01;
 constexpr uint8_t kRegOperation = 0x02;   // 22
 constexpr uint8_t kRegByte = 0x03;        // 23
+constexpr uint8_t kRegCount = 0x04;       // 24
 constexpr uint8_t kRegSector = 0x05;      // 25
 constexpr uint8_t kRegResult = 0x06;      // 26
 constexpr uint8_t kRegError = 0x07;       // 27
@@ -34,7 +35,9 @@ constexpr uint8_t kStatusBadParity = 0x08;
 
 constexpr uint8_t kErrorInvalidCommand = 0x80;
 constexpr uint8_t kResultConflictingOperations = 0x02;
+constexpr uint8_t kResultBadAddress = 0x40;
 constexpr uint8_t kCommandReadWrite = 0x30;
+constexpr uint8_t kAddressFlag = 0x80;   // 22
 constexpr uint8_t kCommandBits = 0x3F;
 constexpr uint8_t kErrorBadParity = 0x40;
 
@@ -217,7 +220,8 @@ uint8_t Disk21edAdapter::readRegister(uint8_t reg)
     }
     if (reg < 0x10) {
         liveStatus_ = -1;
-        latch_ = reg_[reg];
+        // 22 keeps its bit 80 (the address flag) but does not show it.
+        latch_ = reg == kRegOperation ? static_cast<uint8_t>(reg_[reg] & 0x7F) : reg_[reg];
         return latch_;
     }
     if (reg == kRegWrapParity && reg_[reg] == 0) return 0x0A;   // after a reset (DK-E4)
@@ -236,7 +240,6 @@ void Disk21edAdapter::writeRegister(uint8_t reg, uint8_t value)
         latch_ = value;
         liveStatus_ = -1;
         return;
-    case kRegOperation:
     case kRegSector: reg_[reg] = value & 0x7F; return;
     case kRegCommand:
         reg_[reg] = value;
@@ -260,10 +263,18 @@ void Disk21edAdapter::command(uint8_t c)
     reg_[kRegError] = 0;
     switch (c) {
     case 0x10: transfer(false); break;
+    case 0x11: verify(); break;
     case 0x13: readId(); break;
     case 0x20: transfer(true); break;
     case 0x02: driveOperation(); break;
-    case 0x01: break;
+    case 0x01:
+        // With the address flag, a seek to the address in 22 and 23 (head
+        // and cylinder); otherwise nothing.
+        if ((reg_[kRegOperation] & kAddressFlag) != 0) {
+            drive_.command(0, reg_[kRegOperation] & 0x0F, path_.clockTime());
+            drive_.command(1, reg_[kRegByte], path_.clockTime());
+        }
+        break;
     case 0x03: return;   // no request (DK-E5)
     default:
         // Bits outside the operation bits 33 (or none at all): an invalid
@@ -309,21 +320,59 @@ void Disk21edAdapter::driveOperation()
                                 (op & kOperationBadParity) != 0 ? " (bad parity)" : ""));
 }
 
-// 13: the next ID to pass under the drive's selected head, on the cylinder
-// the arm is on: flag 00, sector, head << 2 | cylinder >> 8, cylinder low.
+// A data command's address: with 22's flag 80 the arm seeks to it first;
+// without the flag the arm must already be on that cylinder.  A cylinder the
+// arm cannot reach, or one it is not on, rejects the command with 26 40
+// (INFERRED: the drive tests read a cylinder the arm is not on without the
+// flag and expect a reject, and write without it after a verify with it).
+bool Disk21edAdapter::addressValid(int cylinder) const
+{
+    if (cylinder >= FixedDiskDrive::kCylinders) return false;
+    return (reg_[kRegOperation] & kAddressFlag) != 0 || cylinder == drive_.cylinder();
+}
+
+// 11: the sectors read without moving their data, 24 counting them as a
+// negative number (FF one, FE two); the arm ends on the last one's
+// cylinder and head (INFERRED from the drive test that reads the last
+// sector of a cylinder and expects the next cylinder's IDs).  Beyond the
+// last cylinder, or off the arm's cylinder without the address flag:
+// rejected, 26 40.
+void Disk21edAdapter::verify()
+{
+    const int cylinder = ((reg_[kRegOperation] & 0x03) << 8) | reg_[kRegByte];
+    const int head = (reg_[kRegOperation] >> 2) & 0x03;
+    const int count = 0x100 - reg_[kRegCount];
+    const long long last = FixedDiskDrive::linear(cylinder, head, reg_[kRegSector]) + count - 1;
+    const int lastCylinder = static_cast<int>(last / (FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack));
+    const int lastHead = static_cast<int>(last / FixedDiskDrive::kSectorsPerTrack % FixedDiskDrive::kHeads);
+    if (path_.eventsOn())
+        path_.event(fmt::format("21ED: verify {} sectors, cylinder {} head {} sector {}{}", count, cylinder, head,
+                                reg_[kRegSector], !addressValid(lastCylinder) ? ", rejected" : ""));
+    if (!addressValid(lastCylinder)) {
+        status_ |= kStatusRejected;
+        reg_[kRegResult] = kResultBadAddress;
+        return;
+    }
+    drive_.place(lastCylinder, lastHead);
+}
+
+// 13: the IDs passing under the drive's selected head from the next one on,
+// on the cylinder the arm is on, each flag 00, sector, head << 2 | cylinder
+// >> 8, cylinder low.
 void Disk21edAdapter::readId()
 {
     const uint64_t now = path_.clockTime();
     const int head = drive_.head();
     const int cylinder = drive_.cylinder();
     const int sector = drive_.nextSector(now);
-    // The ID ends the transfer's length; what comes before it reads 00
-    // (ASSUMED).
+    // One ID after another, four bytes each, for the transfer's length.
     const std::size_t n = std::max<std::size_t>(4, path_.transferLength());
     std::vector<uint8_t> data(n, 0);
-    data[n - 3] = static_cast<uint8_t>(sector);
-    data[n - 2] = static_cast<uint8_t>(head << 2 | cylinder >> 8);
-    data[n - 1] = static_cast<uint8_t>(cylinder & 0xFF);
+    for (std::size_t i = 0; i + 4 <= n; i += 4) {
+        data[i + 1] = static_cast<uint8_t>((sector + i / 4) % FixedDiskDrive::kSectorsPerTrack);
+        data[i + 2] = static_cast<uint8_t>(head << 2 | cylinder >> 8);
+        data[i + 3] = static_cast<uint8_t>(cylinder & 0xFF);
+    }
     path_.intoStorage(data.data(), n);
     path_.transferEnded();
     if (path_.eventsOn())
@@ -335,6 +384,12 @@ void Disk21edAdapter::transfer(bool write)
     const int cylinder = ((reg_[kRegOperation] & 0x03) << 8) | reg_[kRegByte];
     const int head = (reg_[kRegOperation] >> 2) & 0x03;
     const int sector = reg_[kRegSector];
+    if (!addressValid(cylinder)) {
+        status_ |= kStatusRejected;
+        reg_[kRegResult] = kResultBadAddress;
+        if (path_.eventsOn()) path_.event(fmt::format("21ED: {} cylinder {} rejected", write ? "write" : "read", cylinder));
+        return;
+    }
     const long long first = FixedDiskDrive::linear(cylinder, head, sector);
     const std::size_t n = path_.transferLength();
     const std::size_t sectors = std::max<std::size_t>(1, (n + FixedDiskDrive::kSectorBytes - 1) / FixedDiskDrive::kSectorBytes);
@@ -349,6 +404,10 @@ void Disk21edAdapter::transfer(bool write)
         path_.intoStorage(data.data(), n);
     }
     path_.transferEnded();
+    // The arm stays on the last sector's cylinder and head.
+    const long long last = first + static_cast<long long>(sectors) - 1;
+    drive_.place(static_cast<int>(last / (FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack)),
+                 static_cast<int>(last / FixedDiskDrive::kSectorsPerTrack % FixedDiskDrive::kHeads));
     if (path_.eventsOn())
         path_.event(fmt::format("21ED: {} {} bytes, cylinder {} head {} sector {}", write ? "write" : "read", n,
                                 cylinder, head, sector));
