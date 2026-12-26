@@ -661,3 +661,42 @@ TEST_CASE("dlc 6: a C2 read after a status read that shows a result byte takes i
     CHECK(b.get(0x2) == 0x00);
     CHECK(b.get(0x1) == 0x80);
 }
+
+// The DPC parity check (IOCS B 20) as two short CSP programs see it.  Both
+// start with IOCL 6 08, the check's reset, then select a device register and
+// read it.  Device 0 has nothing behind it on the 5362's card, so its read
+// has bad parity; device 6 is the diskette card, whose read is good.  The
+// ROS's own test is the first kind, the diagnostic diskette's supervisor
+// runs the second and must not see the check (section 18.1).
+//   LI r0.low,B0; LI r1.low,08; IOCL 6,r1.low; LI r1.low,<select>;
+//   IOCL 0,r1.low; IOCS 1,r2.low; IOCS B,r2.low; ST r2,[10]; B 008.
+std::vector<uint16_t> parityProgram(uint8_t select)
+{
+    return {0xA0B0, 0xA108, 0xB681, static_cast<uint16_t>(0xA100 | select), 0xB081, 0xB1C2, 0xBBC2, 0xEA10, 0x0008};
+}
+
+TEST_CASE("dsa machine: a register read of an empty device number sets the DPC parity check, the diskette card's does not")
+{
+    {
+        MicrocodeMachine mm(parityProgram(0x00), "", false);
+        mm.csp().run(8);
+        CHECK(mm.csp().state().channelErrorByte == 0x00);
+        CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x20);
+    }
+    {
+        MicrocodeMachine mm(parityProgram(0xC4), "", false);
+        mm.csp().run(8);
+        CHECK(mm.csp().state().channelErrorByte == 0x00);
+        CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x00);
+    }
+    {
+        // A check left from an earlier read: IOCL 6 08 resets it before the
+        // diskette card's read, which sets none of its own.
+        std::vector<uint16_t> p = {0xA0B0, 0xA100, 0xB081, 0xB1C2};   // select 00, IOCS 1
+        for (uint16_t w : parityProgram(0xC4)) p.push_back(w);
+        p.back() = 0x000C;   // B 00C: the copy starts at word 4
+        MicrocodeMachine mm(p, "", false);
+        mm.csp().run(12);
+        CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x00);
+    }
+}
