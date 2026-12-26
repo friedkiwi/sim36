@@ -162,6 +162,8 @@ TEST_CASE("csp ros: the 5362 ROS runs from reset to its stop (needs the user's R
     cfg.model = "5362";
     cfg.cspType = "microcode";
     cfg.firmwarePaths["5362"] = ros;
+    // The reference is the ROS with nothing on the channel.
+    cfg.cspAttachments = "none";
     machine::MachineState m(cfg.maxMainStorageKb() * 1024);
     monitor::Tracer tracer;
     MicrocodeControlProcessor csp(m, cfg, tracer);
