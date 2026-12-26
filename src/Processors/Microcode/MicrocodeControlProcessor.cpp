@@ -68,12 +68,11 @@ MicrocodeControlProcessor::~MicrocodeControlProcessor() = default;
 
 // The model's standard attachments (`set machine csp-attachments default`;
 // docs/hardware-csp.md section 18): on the 5362 the data storage attachment
-// at B0 with the machine's drives (today the diskette, device 6 of DSA 1 on a
-// base 5362, DT-10a; the drive may be empty and filled while the machine
-// runs, the card stays), and the work station controller at C0.  A real
-// 5362 always has both.  `none` leaves the channel empty, as the
-// csp_ros_5362 gate's machine needs.  The fixed disk joins B0 as device 1
-// later.
+// at B0 with the machine's drives (the diskette, device 6 of DSA 1 on a base
+// 5362, DT-10a, whose drive may be empty and filled while the machine runs;
+// the fixed disk, device 1, section 18.5), and the work station controller
+// at C0.  A real 5362 always has both.  `none` leaves the channel empty, as
+// the csp_ros_5362 gate's machine needs.
 //
 // The cards are built again at each power-on, in their power-on state.  The
 // monitor's breakpoints and watchpoints on a controller processor (`break

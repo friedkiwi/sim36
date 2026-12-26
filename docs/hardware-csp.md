@@ -1641,3 +1641,77 @@ the suite. The test is named by the code the driver expects it to post.
 | The SB1 01 forced check also sets SB4 20 | `MspHardware::writeRegister` (SB1) | INFERRED | the suite's test T2092 writes SB1 01 and expects the machine check with SB4 exactly 20 and SB5 00 (the documented name of SB4 20, first 2K page accessed, does not explain it) |
 | Once register 36 (storage configuration) is non-zero, a CSP write of an ATR naming a 2K frame beyond installed storage (or wider than the ATR holds), or of a PACT naming a real 64K block beyond it, is a storage exception: SB4 01 and an MSP check; the register keeps its value. FFFF, the all-held-bits value and PACT 80 are not addresses | `MspHardware::atrBeyondStorage`, `pactBeyondStorage` | INFERRED (ATRs, the IAR's PACT) / ASSUMED (other PACTs, the kept value, the register-36 condition) | the suite's test T2095 sets register 36, then writes walking high bits to an ATR and 40/20 to the IAR's PACT, expecting SB4 01 for each, and FFFF without a check. Earlier tests write wide ATR values and beyond-storage PACTs without a check before register 36 is set |
 | A soft stop sets SB2 40 (kept until a reset, like the other SB2 bits) | `MspHardware::recordStop` | INFERRED | the suite's fast load test (T2054) soft-stops an MSP program with SB1 4E and expects SB2 40 on and 80 off. That 40 belongs to the soft stop and not to the fast save that runs with it is ASSUMED. The nucleus's level 5 handler tests 80, 22 and 02 only, so C-06 is unaffected |
+
+### 18.5 Fixed disk: the 21ED adapter and its drive
+
+The 5362's fixed disk is device 1 of the data storage attachment at B0
+(`Disk21edAdapter` and `FixedDiskDrive` in
+`src/Processors/Microcode/Attachments/FixedDisk21ed.*`). The adapter is
+built with the attachment at each power-on. It reads its sectors through
+the machine's disk image when there is one; without one it is a blank
+drive. It never writes the image: writes stay in memory until the next
+power-on. The drive is the 30 MB one: 446 cylinders the arm reaches (0-442
+data, 443 the drive-type cylinder, 444 the customer engineer's cylinder,
+445 the last), 4 heads, 68 sectors of 256 bytes in 70 slots a turn. The
+type cylinder reads EBCDIC "30" and then blanks. `trace disk` shows the
+adapter's commands, drive operations and transfers; `show csp` shows its
+registers and the drive's arm.
+
+Every rule below came from DSKT01 5.10's fixed-disk maps: the adapter tests
+and the drive tests that the CSU maps MA2FF, MA215, MA216 and MA217 run.
+The rules were found by reading what each test checks and then running the
+test against the model. With them, every test in MA215, MA216 and MA217
+passes. The run reaches the second TA2FF, which looks in the configuration
+list for a drive record at address A0, unit 2. SIM/36's list, like a real
+base 5362's as far as we know, has the drive at B0, unit 1, so the map
+stops with SRC 194F at about 469 million instructions. Whether a second
+DSA belongs at A0 is open (track A); nothing is built for it.
+
+**The adapter (registers 20-3B).**
+
+| Rule | Grade | Evidence |
+|---|---|---|
+| An IOL 7 with bit 01 resets adapter and drive: 20 02, 21 02, 22 06, 23 80, the diagnostic registers cleared (DK-E2) | INFERRED | the ROS's and the adapter tests' reset checks |
+| 20: 10 command rejected, 08 bad parity at the drive, 02 the drive's start latch off. A write of 20 clears 10 and 08 and drops the request | INFERRED | the adapter tests read 20 after each command; the parity test needs 08 |
+| 21 is the command, written last. Every command but 03 ends with the device's request (IOCS 8 40) | INFERRED (DK-E5) | the ROS and every adapter test wait for it; 03 is the ROS's "no request" case |
+| A rejected command: 26 02 when it names read and write at once (10 and 20), otherwise 27 80 | INFERRED | one adapter test sends FF and wants 27 80 and 26 00; another sends 32 and wants 26 02 and none of 27's error bits |
+| 22 and 25 keep bit 80 but read back seven bits | INFERRED | the ROS's register wrap reads them as seven bits (DK-E3); the drive tests use both bits 80 (below) |
+| Reading 21-27 loads the bus latch 28. A drive status operation loads it too, and while it is read again it follows the drive's lines. A wrap byte stays latched | INFERRED | the drive tests sample 28 thousands of times after one status operation and count the line changes |
+| Command 02 is a drive operation named by 22: 00-03 read status register 0-3, 04-07 write 23 to command register 0-3 | INFERRED (DK-E5) | the drive tests |
+| With 22 bit 08 the bus's parity bit is forced on. A byte with an odd number of ones then reaches the drive with bad parity: the drive ignores it, 20 08 and 27 40. A byte with an even number goes through. A status read with the bit does nothing | INFERRED (bytes) / ASSUMED (status reads) | one adapter test sends 00 and then 01 that way and wants 20 to read 02 and then 0A; the wrap test sends 00 that way to each drive register and must see no error |
+| 31 <- 02 wraps 33: 3B ~33, 3A 74 with the odd parity of 33 in bit 01 (inverted when 32 is 06); no request (DK-E4) | INFERRED | the ROS's wrap |
+| 31 <- 01 sends 32 out on the tag lines: 3B ~32, 3A 14 with 32's odd parity; it ends with the request | INFERRED | the parity adapter test sends 04 and wants 3B FB, 3A 14 or 15, and then finds the request pending |
+| Command 01 with 22 bit 80 seeks to the head and cylinder in 22 and 23; without the bit it does nothing | INFERRED (the seek) / ASSUMED (no bit) | an adapter test seeks with 01 and then reads IDs of that cylinder; after a reset 22 and 23 hold 06 and 80, which would be a cylinder the arm cannot reach |
+| Commands 10 (read) and 20 (write) move sectors by cycle steal, the attachment's length. With 22 bit 80 the arm seeks first. Without it the arm must already be on the cylinder. Off it, or beyond cylinder 445, the command is rejected with 26 40. The arm stays on the last sector | INFERRED | an adapter test reads cylinder 444 without the bit while the arm is on 443 and wants 26 40; others write without the bit after a verify with it and want success |
+| Command 11 verifies: sectors read without moving data, 24 counting them as a negative number (FF one, FE two). The arm stays on the last one | INFERRED | an adapter test verifies the last sector of a cylinder with FE and then wants the next cylinder's IDs under head 0 |
+| Command 12 reads at the arm's cylinder and head; 22 and 23 are not an address | ASSUMED | an adapter test sends 12 with 22 01-03 and 23 00 after a seek and takes the first read that works |
+| Command 13 moves the IDs that pass under the drive's selected head, from the next one on, for the attachment's length. Each is 4 bytes: 00, sector, head << 2 with the cylinder's high bits, the cylinder's low byte | INFERRED | a drive test reads two IDs a sector and checks the second's head and cylinder for every head; an adapter test reads ten IDs after a seek. The flag byte's value is ASSUMED |
+| Command 14 repeats the last command's outcome: after a data check the same reject, otherwise nothing | INFERRED | one adapter test wants 14 to end cleanly after good verifies and with 26 80 after a data check |
+| A write with 25 bit 80 leaves sectors whose check field does not match their data. A read with the bit gets them; a read or verify without it is rejected with 26 80 (data check). A plain write makes the sector good again | ASSUMED (the meaning) / INFERRED (the outcomes) | the same adapter test writes three sectors that way, reads one back with the bit, verifies it without and wants the data check, then writes it plainly and verifies it cleanly |
+| Bad parity on a register read of device 1 does not occur: the DPC check stays for device numbers with nothing behind them (18.1) | INFERRED | the supervisor reads 20 right after the reset and halted on the check when device 1 was empty |
+
+**The attachment's byte counters.** IOS 1 and IOS 2 read IOL 1 and IOL 2
+counted down by the bytes a device moves, staying at 7F once they run out.
+Bit 80 as loaded is kept. INFERRED: several adapter tests and a drive test
+want 7F in both after a transfer (with IOS 0 FF). The rule lives in the
+attachment, so it applies to the diskette too, whose programs we know do
+not read IOS 1 or 2 after a transfer. The native As36 CSP has no
+attachment, and `csp-attachments none` builds none, so neither changes.
+
+**The drive.** Time is guest time; the turn starts at time 0.
+
+| Rule | Grade | Evidence |
+|---|---|---|
+| 3600 rpm, 70 sector slots a turn, 68 sectors used | ASSUMED (speed) / HIGH (format, the 5247 manual) | the drive tests count slots per index and sector marks per turn |
+| Status 0: 10 ready (motor up to speed and no seek), 20 on cylinder, 40 index (slot 0), 08 on except during the sector mark (the first 9 % of each slot), 80 fault latch, 04 seek error | INFERRED (lines) / ASSUMED (the 9 %) | the drive tests count the 08 line off between 7 and 11 % of 8192 samples over a turn, and need 60 in step with the turn |
+| Status 1 C9. With control selection 2: 49, 80 the sector mark, 10 a bit clock. Selection 3: C0 and a 5-bit counter | INFERRED (the tests' masks) / ASSUMED (rates) | the drive tests' AND/OR summaries of status 1 under each selection |
+| Status 2: 20 the 30 MB drive, 02 always on, 10 index, 08 the sector mark (not while seeking), 04 the arm on cylinder 0, 40 seek complete, 80 on track (also while a seek settles). A wrap byte (command register 3) shows once instead | INFERRED | the drive tests' recalibration, track 0 and settle checks; the ROS takes 20 off as the 60 MB drive (DK-E7) |
+| Status 3: the sector count's two low bits, Gray-coded 0, 2, 3, 1. With selection 2, a byte counter in 3C that steps several times a slot; otherwise 30 | INFERRED | a drive test watches 254 Gray steps in order with none missed, and the counter changing at least five times between them |
+| Command register 0 holds head and cylinder high bits and selects the head at once. Writing register 1 seeks. 40 recalibrates and clears the seek error | INFERRED | the ID test selects heads with register 0 alone; the seek-error test recalibrates head by head |
+| A seek takes 150 us + 80 us x the square root of the distance, then settles for 80 us. A recalibration adds 1 ms. Ready, seek complete and the sector mark are off meanwhile; on track comes back for the settle | ASSUMED (values) / INFERRED (limits) | the seek timing test samples the lines during seeks of 20 to 444 cylinders and wants motion and settle counts inside its table's limits |
+| A seek beyond cylinder 445 leaves the arm and sets the seek error (status 0 04) | INFERRED | the seek-error test seeks to 445, then 450, and wants the error only for the second |
+| Control (command register 2): 80 clears the fault latch, sets the start latch off and recalibrates. 40 sets the fault latch. 20 starts the motor (not ready for 100 ms, start latch on). 10 sets the start latch off. 03 is the diagnostic selection | INFERRED (bits) / ASSUMED (100 ms) | the ready-drop and start-latch checks of the drive tests |
+
+**Unit tests:** `tests/FixedDisk21edTests.cpp` drives each rule through the
+attachment's registers. Its last test runs a few words of CSP code of our
+own on a configured 5362 to read 20 at B0 device 1.

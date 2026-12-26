@@ -336,6 +336,7 @@ add_executable(sim36_tests
     tests/MicrocodeDebugTests.cpp
     tests/BusCouplerTests.cpp
     tests/DataStorageAttachmentTests.cpp
+    tests/FixedDisk21edTests.cpp
     tests/TwinaxStationTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp

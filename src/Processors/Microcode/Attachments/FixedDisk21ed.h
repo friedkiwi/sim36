@@ -18,21 +18,37 @@
 //       with bad parity, 02 the drive's start latch is off (after a reset,
 //       until a start; see FixedDiskDrive).  A write clears 10 and 08 and
 //       drops the device's request.
-//   21  command, written last: 10 read, 20 write, 02 a drive operation (22
-//       says which), 01 accepted with no effect, 03 accepted with no
-//       request; anything else is rejected (20 |= 10): 26 = 02 when it is
-//       made of the operation bits 33 alone, else 27 = 80.  Every command
-//       but 03 ends with the device's request.
+//   21  command, written last.  Every command but 03 ends with the
+//       device's request.
+//         10 read, 20 write: the sectors at 22, 23, 25 for the
+//            attachment's length, by cycle steal; the arm stays on the last
+//            one.  With 22's flag 80 the arm seeks first; without it the arm
+//            must already be on the cylinder.  Off it, or beyond the last
+//            cylinder: rejected, 26 = 40.  A write with 25's bit 80 leaves
+//            a check field that does not match; reading such a sector
+//            without the bit is a data check (rejected, 26 = 80).
+//         11 verify: as a read, moving no data; 24 counts the sectors as a
+//            negative number.
+//         12 read at the arm's cylinder and head.
+//         13 the IDs passing under the drive's head (00, sector, head << 2 |
+//            cylinder >> 8, cylinder low), for the attachment's length.
+//         14 the last command's data check again, or nothing.
+//         02 a drive operation (22 says which).
+//         01 with 22's flag, a seek to 22 and 23; otherwise nothing.
+//         03 nothing, and no request.
+//       Anything else is rejected (20 |= 10): 26 = 02 when it names read
+//       and write at once, else 27 = 80.
 //   22  the address's first byte (80 | head << 2 | cylinder >> 8), or the
 //       drive operation: 00-03 read drive status register 0-3 into 28,
 //       04-07 write 23 to drive command register 0-3; with 08 more the
 //       bus's parity bit is forced on, so a byte with an odd number of
 //       ones arrives with bad parity: the drive ignores it, 20 |= 08 and
-//       27 = 40.  Seven bits.
+//       27 = 40.  Bit 80 is kept but reads 0.
 //   23  the cylinder's low byte, or the byte for the drive.
-//   25  the sector; seven bits.
-//   26, 27  the command's status: 26 02 operations in conflict; 27 80
-//       invalid command, 40 bad parity.
+//   24  the negative sector count of a verify.
+//   25  the sector; bit 80 as above, kept but read as 0.
+//   26, 27  the command's status: 26 80 data check, 40 bad address, 02
+//       read and write at once; 27 80 invalid command, 40 bad parity.
 //   28  the bus latch: a read of 21-27 or 29-2F loads it with that
 //       register; a drive status read loads it, and while it is read again
 //       it follows the drive's live status lines.
@@ -66,20 +82,21 @@ namespace sim36::processors::microcode {
 // of the last control byte choose what registers 1 and 3 show (the
 // diagnostic selection, 18.5):
 //   0  10 ready (the motor up to speed and no seek), 80 the fault latch,
-//      04 seek error (a cylinder the arm does not reach); with
-//      08 on but for the sector mark, 20 on cylinder (no seek), 40 index
+//      04 seek error (a cylinder the arm does not reach), 08 on but for
+//      the sector mark, 20 on cylinder (no seek), 40 index
 //      (the turn's first sector slot).
 //   1  C9; selection 2 shows the sector mark in 80 and the bit clock in
 //      10, selection 3 the bit clock counter in 1F.
 //   2  20 the 30 MB drive, 40 seek complete, 80 on track (also while a
-//      seek settles), 04 the arm at rest on cylinder 0, 08 the sector mark (not while
-//      seeking), 10 index, 02 always on.
+//      seek settles), 04 the arm at rest on cylinder 0, 08 the sector mark
+//      (not while seeking), 10 index, 02 always on.
 //   3  the sector counter's Gray-coded bits in 03; selection 2 the byte
 //      counter in 3C, otherwise 30.
 // Command registers (write with 04-07):
-//   0  80 | head << 2 | the cylinder's high bits: a write of register 1
-//      (the cylinder's low byte) then seeks there; a cylinder the arm does
-//      not reach leaves it where it is and sets the seek error.  40
+//   0  80 | head << 2 | the cylinder's high bits, the head selected at
+//      once: a write of register 1 (the cylinder's low byte) then seeks
+//      there; a cylinder the arm does not reach leaves it where it is and
+//      sets the seek error.  40
 //      recalibrates (the arm to cylinder 0) at once and clears the seek
 //      error.
 //   2  control: 80 resets the fault latch and sets the start latch off and
@@ -149,8 +166,8 @@ private:
     uint64_t slot(uint64_t now) const { return now * kSectorSlots / kTurn; }
     // Fractions of a sector slot: the sector mark is the slot's first 9 %
     // (ASSUMED; the drive test wants the line in status register 0 off
-    // 7-11 % of the time); the
-    // byte counter counts 16 steps a slot, the bit clock counter 32.
+    // 7-11 % of the time); the byte counter counts 16 steps a slot, the bit
+    // clock counter 32.
     uint64_t sub(uint64_t now, int steps) const { return now * kSectorSlots * steps / kTurn; }
     uint8_t gray(uint64_t now) const;
     bool sectorMark(uint64_t now) const { return sub(now, 100) % 100 < 9; }
