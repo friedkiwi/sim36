@@ -1,6 +1,8 @@
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include <fmt/format.h>
@@ -46,6 +48,7 @@ void FixedDiskDrive::reset(uint64_t now)
     (void)now;
     started_ = false;
     fault_ = false;
+    seekError_ = false;
     control_ = 0;
     wrap_ = -1;
 }
@@ -63,7 +66,7 @@ uint8_t FixedDiskDrive::status(int rs, uint64_t now)
     const int selection = control_ & 0x03;
     switch (rs & 3) {
     case 0: {
-        uint8_t v = static_cast<uint8_t>((ready(now) ? 0x10 : 0) | (fault_ ? 0x80 : 0));
+        uint8_t v = static_cast<uint8_t>((ready(now) ? 0x10 : 0) | (fault_ ? 0x80 : 0) | (seekError_ ? 0x04 : 0));
         if (selection == 3 && pulse(now)) v |= 0x08;
         return v;
     }
@@ -79,8 +82,13 @@ uint8_t FixedDiskDrive::status(int rs, uint64_t now)
             return v;
         }
         uint8_t v = 0x20;
-        if (!seeking(now)) v |= 0x80 | 0x04;
-        if (pulse(now)) v |= 0x08;
+        if (!seeking(now)) {
+            v |= 0x40 | 0x80;
+            if (cylinder_ == 0) v |= 0x04;
+            if (pulse(now)) v |= 0x08;
+        } else if (settling(now)) {
+            v |= 0x80;
+        }
         if (index(now)) v |= 0x10;
         return static_cast<uint8_t>(v | gray(now));
     }
@@ -94,18 +102,19 @@ void FixedDiskDrive::command(int rs, uint8_t value, uint64_t now)
 {
     switch (rs & 3) {
     case 0:
-        if ((value & 0x40) != 0) {
-            cylinder_ = 0;
-            seekDoneAt_ = now + kRecalibrate;
-        }
+        seekAddress_ = value;
+        if ((value & 0x40) != 0) seek(0, now, kRecalibrate);
+        break;
+    case 1:
+        head_ = (seekAddress_ >> 2) & 0x03;
+        seek(((seekAddress_ & 0x03) << 8) | value, now, 0);
         break;
     case 2:
         control_ = value;
         if ((value & 0x80) != 0) {
             fault_ = false;
             started_ = false;
-            cylinder_ = 0;
-            seekDoneAt_ = now + kRecalibrate;
+            seek(0, now, kRecalibrate);
         }
         if ((value & 0x40) != 0) fault_ = true;
         if ((value & 0x20) != 0) {
@@ -117,6 +126,18 @@ void FixedDiskDrive::command(int rs, uint8_t value, uint64_t now)
     case 3: wrap_ = value; break;
     default: break;
     }
+}
+
+void FixedDiskDrive::seek(int cylinder, uint64_t now, uint64_t extra)
+{
+    if (cylinder >= kCylinders) {
+        seekError_ = true;
+        return;
+    }
+    if (extra != 0) seekError_ = false;   // a recalibration
+    const double distance = std::abs(cylinder - cylinder_);
+    seekDoneAt_ = now + extra + kSeekStart + kSettle + static_cast<uint64_t>(kSeekPerRoot * std::sqrt(distance));
+    cylinder_ = cylinder;
 }
 
 void FixedDiskDrive::readSector(long long linear, uint8_t* data) const

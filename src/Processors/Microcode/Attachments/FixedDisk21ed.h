@@ -58,16 +58,22 @@ namespace sim36::processors::microcode {
 // Status registers (read with the drive operation 00-03); the low two bits
 // of the last control byte choose what registers 1 and 3 and part of 0
 // show (the diagnostic selection, 18.5):
-//   0  10 ready (the motor up to speed), 80 the fault latch; with
+//   0  10 ready (the motor up to speed and no seek), 80 the fault latch,
+//      04 seek error (a cylinder the arm does not reach); with
 //      selection 3, 08 the sector pulse.
 //   1  C9; selection 2 shows the sector pulse in 80 and the bit clock in
 //      10, selection 3 the bit clock counter in 1F.
-//   2  20 the 30 MB drive, 80 seek complete, 04 on track, 08 the sector
-//      pulse, 10 index, 01/02 the sector counter's two Gray-coded bits.
+//   2  20 the 30 MB drive, 40 seek complete, 80 on track (also while a
+//      seek settles), 04 the arm at rest on cylinder 0, 08 the sector pulse (not while
+//      seeking), 10 index, 01/02 the sector counter's two Gray-coded bits.
 //   3  the sector counter's Gray-coded bits in 03; selection 2 the byte
 //      counter in 3C, otherwise 30.
 // Command registers (write with 04-07):
-//   0  a seek: 40 recalibrates (the arm to cylinder 0).
+//   0  80 | head << 2 | the cylinder's high bits: a write of register 1
+//      (the cylinder's low byte) then seeks there; a cylinder the arm does
+//      not reach leaves it where it is and sets the seek error.  40
+//      recalibrates (the arm to cylinder 0) at once and clears the seek
+//      error.
 //   2  control: 80 resets the fault latch and sets the start latch off and
 //      recalibrates, 40 sets the fault latch, 20 starts the motor (not
 //      ready while it comes up to speed; the start latch on), 10 sets the
@@ -79,18 +85,26 @@ public:
     static constexpr int kSectorsPerTrack = 68;
     static constexpr int kHeads = 4;
     // Data cylinders 0-442; 443 the spare cylinder, which also names the
-    // drive's capacity, 444 the customer engineer's cylinder (DK-F2).
+    // drive's capacity, 444 the customer engineer's cylinder (DK-F2); the
+    // arm reaches 445 and no further (ASSUMED: the drive test seeks to 445
+    // and expects a seek to 450 to leave the arm where it was).
     static constexpr int kDataCylinders = 443;
     static constexpr int kTypeCylinder = 443;
-    static constexpr int kCylinders = 445;
+    static constexpr int kCylinders = 446;
     // One turn at 3600 rpm with 70 sector slots a track, 68 used (the
     // 5247 manual's format; the speed ASSUMED).
     static constexpr uint64_t kTurn = 166'666'667ULL;
     static constexpr int kSectorSlots = 70;
     // The motor's time to come up to speed after a start (ASSUMED).
     static constexpr uint64_t kSpinUp = 1'000'000'000ULL;       // 100 ms
-    // A recalibration (ASSUMED).
-    static constexpr uint64_t kRecalibrate = 200'000'000ULL;    // 20 ms
+    // A seek over d cylinders moves the arm for kSeekStart + kSeekPerRoot x
+    // sqrt(d), then settles on the track for kSettle; a recalibration takes
+    // kRecalibrate more (ASSUMED values inside the drive test's limits,
+    // 18.5).
+    static constexpr uint64_t kSeekStart = 1'500'000ULL;        // 150 us
+    static constexpr uint64_t kSeekPerRoot = 800'000ULL;        // 80 us
+    static constexpr uint64_t kSettle = 800'000ULL;             // 80 us
+    static constexpr uint64_t kRecalibrate = 10'000'000ULL;     // 1 ms
 
     // `source`: sectors to read through, or null for a blank drive.  The
     // drive never writes to it: writes stay in memory.
@@ -99,7 +113,7 @@ public:
     void reset(uint64_t now);
     uint8_t status(int rs, uint64_t now);
     void command(int rs, uint8_t value, uint64_t now);
-    bool ready(uint64_t now) const { return now >= upToSpeedAt_; }
+    bool ready(uint64_t now) const { return now >= upToSpeedAt_ && !seeking(now); }
     bool startLatch() const { return started_; }
     bool wrapPending() const { return wrap_ >= 0; }
     int cylinder() const { return cylinder_; }
@@ -123,14 +137,19 @@ private:
     bool pulse(uint64_t now) const { return (sub(now, 2) & 1) == 0; }
     bool index(uint64_t now) const { return slot(now) % kSectorSlots == 0; }
     bool seeking(uint64_t now) const { return now < seekDoneAt_; }
+    bool settling(uint64_t now) const { return now < seekDoneAt_ && now + kSettle >= seekDoneAt_; }
+    void seek(int cylinder, uint64_t now, uint64_t extra);
 
     const storage::DiskBackend* source_;
     std::map<long long, std::vector<uint8_t>> written_;
     uint64_t upToSpeedAt_ = 0;
     uint64_t seekDoneAt_ = 0;
     int cylinder_ = 0;
+    int head_ = 0;
+    uint8_t seekAddress_ = 0;   // command register 0
     bool started_ = false;
     bool fault_ = false;
+    bool seekError_ = false;
     uint8_t control_ = 0;
     int wrap_ = -1;
 };
