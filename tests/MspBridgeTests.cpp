@@ -943,3 +943,35 @@ TEST_CASE("csp bridge: SB6 01 forces SB4 40 and an MSP check; a check reset clea
     r.b().writeMspRegister(0x46, 0x20);
     CHECK(r.b().readMspRegister(0x44) == 0x00);
 }
+
+TEST_CASE("csp bridge: with storage configured, an ATR or PACT naming storage beyond it is a storage exception (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    r.s.checksEnabled = true;
+    // Unconfigured: no check, the ATR keeps its held bits.
+    r.b().writeMspRegisterPair(0x81, 0x8001);
+    CHECK(r.b().readMspRegister(0x44) == 0x00);
+    r.b().writeMspRegister(0x36, 0x76);
+    r.b().writeMspRegisterPair(0x81, 0x0123);
+    const uint16_t kept = r.b().readMspRegisterPair(0x81);
+    for (uint16_t v : {0x8000, 0x4000, 0x0400}) {
+        r.s.processorErrorByte = 0;
+        r.b().writeMspRegisterPair(0x81, v);
+        CHECK(r.b().readMspRegister(0x44) == 0x01);
+        CHECK((r.s.processorErrorByte & 0x01) != 0);
+        CHECK(r.b().readMspRegisterPair(0x81) == kept);
+        r.b().writeMspRegister(0x46, 0x20);
+    }
+    for (uint16_t v : {0x03FE, 0xFFFF, 0x0000}) {
+        r.b().writeMspRegisterPair(0x81, v);
+        CHECK(r.b().readMspRegister(0x44) == 0x00);
+    }
+    r.b().writeMspRegister(0xA3, 0x40);
+    CHECK(r.b().readMspRegister(0x44) == 0x01);
+    r.b().writeMspRegister(0x46, 0x20);
+    for (uint8_t v : {0x10, 0x1F, 0x80}) {
+        r.b().writeMspRegister(0xA3, v);
+        CHECK(r.b().readMspRegister(0x44) == 0x00);
+        CHECK(r.b().readMspRegister(0xA3) == v);
+    }
+}

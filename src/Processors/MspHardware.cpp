@@ -273,6 +273,35 @@ void MspHardware::fastTaskLoad()
 
 // ---- the register space --------------------------------------------------------
 
+// Once the storage configuration register (36) is set, a CSP write of an
+// ATR naming a 2K frame beyond the storage installed, or of a PACT naming a
+// real 64K block beyond it, is a storage exception: SB4 01 and an MSP check,
+// and the register keeps its value.  The protecting
+// values (FFFF, or every held bit on) and translation (PACT 80) are not
+// addresses (section 18.4: INFERRED for ATRs and the IAR's PACT, ASSUMED for
+// the other PACTs and for the value being kept).
+bool MspHardware::atrBeyondStorage(uint16_t value) const
+{
+    if (other_[kRegStorageConfig] == 0) return false;
+    if (m_.atrFormat() != machine::MachineState::AtrFormat::Nine || value == 0xFFFF) return false;
+    const uint16_t held = m_.atrHeld(value);
+    if (held != value) return true;                     // a frame wider than the ATR
+    if (held == m_.atrHeld(0xFFFF)) return false;       // every held bit on: protects
+    return !m_.inRange(static_cast<int>(held) << 11, 1);
+}
+
+bool MspHardware::pactBeyondStorage(uint8_t value) const
+{
+    if (other_[kRegStorageConfig] == 0 || (value & MspRegisters::kPactPmrBit) != 0) return false;
+    return !m_.inRange(static_cast<int>(value & 0x7F) << 16, 1);
+}
+
+void MspHardware::storageException()
+{
+    status_.sb4 |= kSb4StorageException;
+    checkRequest_ = true;
+}
+
 uint16_t MspHardware::atrValue(uint16_t value) const
 {
     // A nine-bit ATR keeps bits 1FF only, so FFFF becomes the protecting
@@ -462,6 +491,12 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
             return;
         case kRegSb7: status_.sb7 = value; return;
         case kRegSb8: status_.sb8 = value; return;
+        case 0xA0: case 0xA1: case 0xA2: case 0xA3: case 0xA4: case 0xA5: case 0xA7:
+            if (pactBeyondStorage(value)) { storageException(); return; }
+            break;
+        default: break;
+    }
+    switch (a) {
         case 0xA0: r.pactDir = value; return;
         case 0xA1: r.pactXr1 = value; return;
         case 0xA2: r.pactXr2 = value; return;
@@ -502,7 +537,11 @@ uint16_t MspHardware::readRegisterPair(uint16_t address)
 void MspHardware::writeRegisterPair(uint16_t address, uint16_t value)
 {
     const uint16_t a = pairHigh(fold(address));
-    if (isAtrAddress(a)) { atrAt(a) = atrValue(value); return; }
+    if (isAtrAddress(a)) {
+        if (atrBeyondStorage(value)) { storageException(); return; }
+        atrAt(a) = atrValue(value);
+        return;
+    }
     if (isPactAddress(a)) { writeRegister(a, static_cast<uint8_t>(value)); return; }
     writeRegister(a, static_cast<uint8_t>(value >> 8));
     writeRegister(static_cast<uint16_t>((a - 1) & 0x1FF), static_cast<uint8_t>(value));

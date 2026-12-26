@@ -96,7 +96,11 @@ public:
 
 private:
     uint16_t fold(uint16_t address) const;
-    uint16_t atrValue(uint16_t value) const;   // what an ATR keeps of a value
+    uint16_t atrValue(uint16_t value) const;
+    static constexpr uint16_t kRegStorageConfig = 0x36;
+    bool atrBeyondStorage(uint16_t value) const;
+    bool pactBeyondStorage(uint8_t value) const;
+    void storageException();   // what an ATR keeps of a value
     bool isAtrAddress(uint16_t address) const;
     uint16_t& atrAt(uint16_t address);
     void refreshMsp();   // push the group and compare arming into the MSP
