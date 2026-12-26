@@ -57,6 +57,9 @@ public:
     virtual void mspAddressParityCheck(bool write) { (void)write; }
     // A CSP main storage store of a byte with bad parity (section 18.4).
     virtual void mainStorageDataParityCheck(uint16_t address) { (void)address; }
+    // True once after a main storage read that found an ECC error, which is
+    // an MSP check to the CSP (section 18.4).
+    virtual bool takeMainStorageCheck() { return false; }
 
     // A CSP main storage byte access at a 16-bit address, extended through
     // the PACT CSP register (real) or an ATR group (translated).  False

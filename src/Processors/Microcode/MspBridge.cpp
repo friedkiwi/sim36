@@ -132,7 +132,92 @@ bool MspBridge::readMain(uint16_t address, uint8_t& value)
     int real = 0;
     if (!resolveMain(address, false, real)) return false;
     value = m_.readByte(real);
+    if (!ecc_.empty()) value = eccRead(real, value);
     return true;
+}
+
+bool MspBridge::takeMainStorageCheck()
+{
+    const bool check = storageCheck_;
+    storageCheck_ = false;
+    return check;
+}
+
+namespace {
+
+// The main storage ECC: a (22,16) single-error-correcting, double-error-
+// detecting code on each halfword with six check bits.  Each data bit's
+// column (bit 15 first) has three of the six syndrome bits on; a check bit's
+// column is its own bit.  Derived from IBM's MS ECC test T2061 (DSKT01);
+// section 18.4, INFERRED.
+constexpr uint8_t kEccDataColumn[16] = {0x0B, 0x13, 0x23, 0x0D, 0x25, 0x0E, 0x16, 0x26,
+                                        0x19, 0x1A, 0x1C, 0x29, 0x2C, 0x31, 0x32, 0x34};
+
+uint8_t eccCheckBits(uint16_t data)
+{
+    uint8_t c = 0;
+    for (int bit = 0; bit < 16; ++bit)
+        if ((data >> (15 - bit)) & 1) c ^= kEccDataColumn[bit];
+    return c;
+}
+
+bool oddParity(uint8_t v)
+{
+    v ^= static_cast<uint8_t>(v >> 4);
+    v ^= static_cast<uint8_t>(v >> 2);
+    v ^= static_cast<uint8_t>(v >> 1);
+    return (v & 1) != 0;
+}
+
+}  // namespace
+
+// A CSP store in ECC mode (SB6 10) writes the check bits from the two bytes'
+// parities as they arrived, check bit 0 from the high byte and 1 from the
+// low, and the other four as zero, instead of generating them (section 18.4,
+// INFERRED).  Any other store generates them: nothing to keep.
+void MspBridge::eccStore(int real, bool badParity)
+{
+    const int half = real & ~1;
+    if ((hw_.statusBytes().sb6 & HW::kSb6EccMode) == 0) {
+        if (!ecc_.empty()) ecc_.erase(half);
+        return;
+    }
+    EccHalfword e;
+    if (auto it = ecc_.find(half); it != ecc_.end()) e = it->second;
+    if ((real & 1) != 0) e.badLow = badParity;
+    else e.badHigh = badParity;
+    e.data = static_cast<uint16_t>((m_.readByte(half) << 8) | m_.readByte(half + 1));
+    const bool high = oddParity(static_cast<uint8_t>(e.data >> 8)) != e.badHigh;
+    const bool low = oddParity(static_cast<uint8_t>(e.data)) != e.badLow;
+    e.check = static_cast<uint8_t>((high ? 0x01 : 0x00) | (low ? 0x02 : 0x00));
+    ecc_[half] = e;
+}
+
+// A CSP read of a halfword whose check bits disagree: a syndrome that names
+// one bit corrects it (a check bit's error leaves the data alone), any other
+// is uncorrectable and the data come as stored.  With SB6 08 or 04 on the
+// error is an MSP check (section 18.4, INFERRED).
+uint8_t MspBridge::eccRead(int real, uint8_t stored)
+{
+    const int half = real & ~1;
+    const auto it = ecc_.find(half);
+    if (it == ecc_.end()) return stored;
+    uint16_t data = static_cast<uint16_t>((m_.readByte(half) << 8) | m_.readByte(half + 1));
+    if (data != it->second.data) { ecc_.erase(it); return stored; }   // rewritten since
+    const uint8_t syndrome = static_cast<uint8_t>(eccCheckBits(data) ^ it->second.check);
+    if (syndrome == 0) return stored;
+    bool corrected = (syndrome & (syndrome - 1)) == 0;   // one check bit
+    for (int bit = 0; bit < 16 && !corrected; ++bit) {
+        if (kEccDataColumn[bit] == syndrome) {
+            data = static_cast<uint16_t>(data ^ (0x8000 >> bit));
+            corrected = true;
+        }
+    }
+    if ((hw_.statusBytes().sb6 & HW::kSb6StorageChecks) != 0) {
+        hw_.storageEccCheck(real, corrected);
+        storageCheck_ = true;
+    }
+    return static_cast<uint8_t>((real & 1) != 0 ? data : data >> 8);
 }
 
 bool MspBridge::writeMain(uint16_t address, uint8_t value)
@@ -141,6 +226,7 @@ bool MspBridge::writeMain(uint16_t address, uint8_t value)
     if (!resolveMain(address, true, real)) return false;
     m_.writeByte(real, value);
     lastWriteReal_ = real;
+    eccStore(real, false);
     return true;
 }
 
@@ -181,6 +267,7 @@ void MspBridge::mainStorageDataParityCheck(uint16_t address)
     sync_ = true;
     (void)address;   // the byte the last CSP store wrote
     hw_.storageDataParityCheck(lastWriteReal_);
+    eccStore(lastWriteReal_, true);
 }
 
 void MspBridge::resetMspByCsp()

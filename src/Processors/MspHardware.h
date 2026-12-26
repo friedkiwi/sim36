@@ -28,7 +28,16 @@ public:
     bool registerBadParity(uint16_t address) const override;
     void storageDataParityCheck(int real) override
     {
-        status_.sb4 |= kSb4StorageDataParity;
+        status_.sb4 |= kSb4SingleBit;
+        recordFailingFrame(real);
+    }
+    void storageEccCheck(int real, bool corrected) override
+    {
+        status_.sb4 |= corrected ? static_cast<uint8_t>(kSb4SingleBit | kSb4MultipleBit) : kSb4MultipleBit;
+        recordFailingFrame(real);
+    }
+    void recordFailingFrame(int real)
+    {
         const int frame = real >> 11;
         other_[0x35] = static_cast<uint8_t>(frame >> 8);
         other_[0x34] = static_cast<uint8_t>(frame);

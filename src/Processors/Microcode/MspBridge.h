@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <unordered_map>
 
 #include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/CspFamily.h"
@@ -42,6 +43,7 @@ public:
     void mspAddressParityCheck(bool write) override;
     void mainStorageDataParityCheck(uint16_t address) override;
     bool readMain(uint16_t address, uint8_t& value) override;
+    bool takeMainStorageCheck() override;
     bool writeMain(uint16_t address, uint8_t value) override;
     // An attachment's cycle steal (CH-06, M-04, SO-21): real while the PACT
     // CSP register's bit 80 is off, else through the I/O ATR group the
@@ -93,6 +95,19 @@ private:
     // A register write that raised an MSP check: PEB 01 and the machine check.
     void takeMspCheck();
     int lastWriteReal_ = 0;
+    // Main storage ECC (section 18.4).  Only halfwords whose check bits do
+    // not match their data are kept: those an ECC-mode store wrote.  A
+    // halfword whose data changed since is no longer one of them.
+    struct EccHalfword {
+        uint16_t data = 0;
+        uint8_t check = 0;
+        bool badHigh = false;
+        bool badLow = false;
+    };
+    std::unordered_map<int, EccHalfword> ecc_;
+    bool storageCheck_ = false;
+    void eccStore(int real, bool badParity);
+    uint8_t eccRead(int real, uint8_t stored);
     static constexpr uint16_t kRegStorageConfig = 0x36;
     static constexpr uint8_t kStorageConfigInhibit = 0x80;
     static constexpr uint8_t kPebMspCheck = 0x01;

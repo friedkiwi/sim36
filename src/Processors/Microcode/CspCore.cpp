@@ -476,7 +476,10 @@ bool CspCore::controlStorageOk(uint32_t word)
 
 bool CspCore::readMain(uint16_t address, uint8_t& value)
 {
-    if (msp_.readMain(address, value)) return true;
+    if (msp_.readMain(address, value)) {
+        if (msp_.takeMainStorageCheck()) machineCheck(kPebMspCheck);
+        return true;
+    }
     machineCheck(kPebStorageException);
     return false;
 }

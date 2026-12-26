@@ -8,6 +8,7 @@
 // register updates (the byte select, R2 - 1) are applied here by a small
 // helper, so the tests do not depend on the CSP core.  Everything is
 // synthetic, from the rules the ids name; no IBM bytes.
+#include <set>
 #include <doctest/doctest.h>
 
 #include <array>
@@ -804,4 +805,123 @@ TEST_CASE("csp bridge: CMR code 2 translates CSP accesses through the ATRs at 80
     r.b().writeMspRegister(0xA7, 0x80);         // translate
     CHECK(r.b().writeMain(0x0010, 0x5A));
     CHECK(r.m.readByte(5 * 2048 + 0x10) == 0x5A);
+}
+
+namespace {
+
+// Store a halfword at 0100 the way the CSP does, a byte at a time, with the
+// given bytes arriving with bad parity; then read it back.
+struct EccProbe {
+    uint16_t value = 0;
+    uint8_t sb4 = 0;
+    bool check = false;
+};
+
+EccProbe eccRoundTrip(Rig& r, uint16_t w, bool badHigh, bool badLow, uint8_t sb6 = 0x1C)
+{
+    r.b().writeMspRegister(0x46, sb6);
+    CHECK(r.b().writeMain(0x0100, static_cast<uint8_t>(w >> 8)));
+    if (badHigh) r.b().mainStorageDataParityCheck(0x0100);
+    CHECK(r.b().writeMain(0x0101, static_cast<uint8_t>(w)));
+    if (badLow) r.b().mainStorageDataParityCheck(0x0101);
+    r.b().writeMspRegister(0x46, static_cast<uint8_t>((sb6 & 0x0C) | 0x20));   // ECC mode off, check reset
+    (void)r.b().takeMainStorageCheck();
+    EccProbe p;
+    uint8_t hi = 0, lo = 0;
+    CHECK(r.b().readMain(0x0100, hi));
+    p.check = r.b().takeMainStorageCheck();
+    CHECK(r.b().readMain(0x0101, lo));
+    p.check = r.b().takeMainStorageCheck() || p.check;
+    p.value = static_cast<uint16_t>((hi << 8) | lo);
+    p.sb4 = r.b().readMspRegister(0x44);
+    return p;
+}
+
+int bitsDiffering(uint16_t a, uint16_t b)
+{
+    int n = 0;
+    for (uint16_t x = a ^ b; x != 0; x &= static_cast<uint16_t>(x - 1)) ++n;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("csp bridge: stores outside ECC mode leave no ECC error behind (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    for (uint16_t w : {0x0000, 0x0001, 0x8000, 0x1234, 0xFFFF}) {
+        const EccProbe p = eccRoundTrip(r, w, false, false, 0x0C);
+        CHECK(p.value == w);
+        CHECK_FALSE(p.check);
+        CHECK((p.sb4 & 0x0C) == 0);
+    }
+}
+
+TEST_CASE("csp bridge: ECC mode with good parity gives either no error or an uncorrectable one (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    int clean = 0, uncorrectable = 0;
+    for (int w = 0; w < 0x10000; w += 7) {
+        const EccProbe p = eccRoundTrip(r, static_cast<uint16_t>(w), false, false);
+        CHECK(p.value == w);   // nothing is "corrected"
+        if (!p.check) { ++clean; CHECK((p.sb4 & 0x0C) == 0); }
+        else { ++uncorrectable; CHECK((p.sb4 & 0x0C) == 0x04); }
+    }
+    CHECK(clean > 0);
+    CHECK(uncorrectable > clean);
+}
+
+TEST_CASE("csp bridge: ECC mode with one bad-parity byte gives a single-bit correction or an uncorrectable error (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    std::set<uint16_t> flipped;
+    int checkBitOnly = 0, uncorrectable = 0;
+    for (int w = 0; w < 0x10000; w += 3) {
+        const EccProbe p = eccRoundTrip(r, static_cast<uint16_t>(w), false, true);
+        CHECK(p.check);   // never clean
+        if ((p.sb4 & 0x08) != 0) {
+            CHECK((p.sb4 & 0x0C) == 0x0C);
+            CHECK(bitsDiffering(p.value, static_cast<uint16_t>(w)) <= 1);
+            if (p.value == w) ++checkBitOnly;
+            else flipped.insert(static_cast<uint16_t>(p.value ^ w));
+        } else {
+            CHECK((p.sb4 & 0x0C) == 0x04);
+            CHECK(p.value == w);
+            ++uncorrectable;
+        }
+    }
+    CHECK(flipped.size() == 16);   // every data bit can be the one corrected
+    CHECK(checkBitOnly > 0);
+    CHECK(uncorrectable > 0);
+    // The bad byte's side does not matter for that.
+    const EccProbe hi = eccRoundTrip(r, 0x0000, true, false);
+    CHECK(hi.check);
+}
+
+TEST_CASE("csp bridge: an ECC error is reported only with SB6 08 or 04, is corrected regardless, and goes once rewritten (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    // Find a pattern that one bad low byte turns into a data-bit correction.
+    uint16_t w = 0;
+    uint16_t corrected = 0;
+    for (int v = 1; v < 0x10000; ++v) {
+        const EccProbe p = eccRoundTrip(r, static_cast<uint16_t>(v), false, true);
+        if ((p.sb4 & 0x08) != 0 && p.value != v) { w = static_cast<uint16_t>(v); corrected = p.value; break; }
+    }
+    REQUIRE(w != 0);
+    const EccProbe quiet = eccRoundTrip(r, w, false, true, 0x10);
+    CHECK_FALSE(quiet.check);
+    CHECK(quiet.value == corrected);
+    CHECK((quiet.sb4 & 0x0C) == 0);
+    // An ordinary store over it, or a change of the data by anyone else, ends it.
+    (void)eccRoundTrip(r, w, false, true);
+    CHECK(r.b().writeMain(0x0100, static_cast<uint8_t>(w >> 8)));
+    uint8_t b = 0;
+    r.b().writeMspRegister(0x46, 0x2C);
+    CHECK(r.b().readMain(0x0101, b));
+    CHECK_FALSE(r.b().takeMainStorageCheck());
+    (void)eccRoundTrip(r, w, false, true);
+    r.m.writeByte(0x0100, static_cast<uint8_t>(~(w >> 8)));
+    CHECK(r.b().readMain(0x0101, b));
+    CHECK_FALSE(r.b().takeMainStorageCheck());
 }
