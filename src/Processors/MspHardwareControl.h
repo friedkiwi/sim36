@@ -84,6 +84,7 @@ public:
     static constexpr uint8_t kSb1TaskGroup1 = 0x40;      // MSP translates through ATRs 80-9F INFERRED
     static constexpr uint8_t kSb1ForceCheck = 0x01;      // force an MSP check (section 18.4) INFERRED/ASSUMED
     static constexpr uint8_t kSb2ForcedCheck = 0x40;     // shown after a forced MSP check (section 18.4) INFERRED
+    static constexpr uint8_t kSb2SoftStop = 0x40;        // and after a soft stop (section 18.4) INFERRED
     static constexpr uint8_t kSb2Invalid = 0x80;         // instruction not performed (SVC included) VERIFIED
     static constexpr uint8_t kSb2AddressCompare = 0x20;  // MS address compare stop VERIFIED
     static constexpr uint8_t kSb2FirstCycle = 0x08;      // VERIFIED (name)

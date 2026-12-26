@@ -199,6 +199,11 @@ void MspHardware::recordStop(MspStopCause cause, uint8_t op, uint8_t q, uint8_t 
             check = true;
             break;
         case MspStopCause::SoftStop:
+            // IBM's fast load test (T2054) expects SB2 40 after a soft stop
+            // (section 18.4, INFERRED); the nucleus's level 5 handler tests
+            // 80, 22 and 02 only, so it still takes it as a soft stop.
+            status_.sb2 |= kSb2SoftStop;
+            break;
         case MspStopCause::StepStop:
         case MspStopCause::Reset:
         case MspStopCause::None: break;   // no SB2 bit: the handler takes it as a soft stop (I-03)

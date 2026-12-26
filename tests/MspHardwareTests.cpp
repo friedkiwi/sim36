@@ -370,6 +370,7 @@ TEST_CASE("msp hardware: soft stop only after an instruction that loaded the IAR
     CHECK(r.host.stops[0] == MspStopCause::SoftStop);
     CHECK(r.m.msp.iar == 0x100A);
     CHECK((r.hw->readRegister(HW::kRegSb2) & (HW::kSb2Invalid | HW::kSb2AddressCompare)) == 0);
+    CHECK((r.hw->readRegister(HW::kRegSb2) & HW::kSb2SoftStop) != 0);   // T2054 (18.4)
     r.hw->startMsp();
     CHECK(r.run() == 0);
     CHECK(r.m.msp.iar == 0x1014);
