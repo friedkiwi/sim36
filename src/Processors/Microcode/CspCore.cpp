@@ -832,7 +832,11 @@ void CspCore::executeOp4(const CspInstruction& in)
             uint8_t high = 0;
             uint8_t low = 0;
             if (!readMain(a, high) || !readMain(static_cast<uint16_t>(a + 1), low)) return;
+            // With R1 = R2 the loaded halfword stays in the register: the
+            // address step is lost (section 18.4, INFERRED).
+            put(r2, static_cast<uint16_t>(a + 2));
             put(r1, static_cast<uint16_t>((high << 8) | low));
+            return;
         } else {
             const uint8_t bad = s_.lsrBadParity[r1 & 0x3F];
             const uint16_t v = get(r1);

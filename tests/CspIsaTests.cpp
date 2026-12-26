@@ -519,6 +519,8 @@ const std::vector<Vector> kStorage = {
     {"ST-15", 0x0100, {0x41DA}, "r1=00a5 r2=1000", 1, "ms1000=a5 r2=0fff", "fn D with C = 1 is STM stepping down"},
     {"ST-16", 0x0100, {0x49B2}, "r2=1000 ms1000=12 ms1001=34", 1, "r1=1234 r2=1002",
      "LMH: high byte at the lower address, R2 + 2"},
+    {"ST-16b", 0x0100, {0x49B1}, "r1=1000 ms1000=12 ms1001=34", 1, "r1=1234",
+     "LMH with R1 = R2 keeps the loaded halfword, not R2 + 2 (18.4, INFERRED)"},
     {"ST-17", 0x0100, {0x49F2}, "r1=5678 r2=1000", 1, "ms1000=56 ms1001=78 r2=1002", "STMH"},
     {"ST-18", 0x0100, {0x4282}, "r2=1000 ms1000=77", 1, "r2=1077", "C = 0 does not write R2, so R1 = R2 keeps the data"},
     {"ST-19", 0x0100, {0x41A4}, "csinstalled=8000 lsr0a=0700 r4=9000", 1, "level=mc mar=0700",
