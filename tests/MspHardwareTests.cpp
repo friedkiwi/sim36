@@ -674,3 +674,30 @@ TEST_CASE("msp hardware: AZ of decimal digits is ordinary decimal addition in bo
         CHECK(r.m.readByte(0x2003) == 0xF2);
     }
 }
+
+TEST_CASE("msp hardware: SZ subtracts through the same adder, complementing back a negative result (18.4)")
+{
+    Rig r;
+    // Operand 1 digits 0 9 4 E, operand 2 digits C E 3, both plus: SZ Q=12.
+    r.load(0x2000, {0xF0, 0xF9, 0xF4, 0xFE, 0xFC, 0xFE, 0xF3});
+    r.load(0x1000, {0x07, 0x12, 0x20, 0x03, 0x20, 0x06});   // SZ Q=12 $2003, $2006
+    r.startAt(0x1000);
+    CHECK(r.run(1) == 1);
+    // No carry out: complemented back to digits 0 3 9 F, minus.
+    CHECK(r.m.readByte(0x2000) == 0xF0);
+    CHECK(r.m.readByte(0x2001) == 0xF3);
+    CHECK(r.m.readByte(0x2002) == 0xF9);
+    CHECK(r.m.readByte(0x2003) == 0xDF);
+}
+
+TEST_CASE("msp hardware: SZ of decimal digits is ordinary subtraction")
+{
+    Rig r;
+    r.load(0x2000, {0xF1, 0xF4, 0xF8, 0xF2, 0xF3, 0xF9});   // 148 - 239
+    r.load(0x1000, {0x07, 0x02, 0x20, 0x02, 0x20, 0x05});
+    r.startAt(0x1000);
+    CHECK(r.run(1) == 1);
+    CHECK(r.m.readByte(0x2000) == 0xF0);
+    CHECK(r.m.readByte(0x2001) == 0xF9);
+    CHECK(r.m.readByte(0x2002) == 0xD1);
+}

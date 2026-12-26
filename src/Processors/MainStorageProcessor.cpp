@@ -981,26 +981,43 @@ void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
     if (subtract && !b.isZero()) b.negative = !b.negative;
 
     ZonedValue r;
-    if (hw_ && a.negative == b.negative) {
-        // The hardware mode adds like signs digit by digit in an excess-6
-        // adder on the digit nibbles as they stand: operand 2's digit plus 6
-        // (four bits), plus operand 1's digit and the carry; a carry out of
-        // four bits is the decimal carry, otherwise 6 comes off again.  For
-        // decimal digits that is ordinary decimal addition; for A-F nibbles
-        // it is what IBM's zoned add test expects (section 18.4, INFERRED).
-        // The native model weighs A-F nibbles at face value.
+    if (hw_) {
+        // The hardware mode runs AZ and SZ through an excess-6 digit adder on
+        // the digit nibbles as they stand.  Like signs: operand 1's digit +
+        // (operand 2's digit + 6, four bits) + carry.  Unlike signs: operand 1
+        // + the inverted operand 2 digit (its nines' complement + 6) with a
+        // first carry of 1; without a carry out of the top digit the result
+        // is complemented back the same way and takes the other sign.  A
+        // carry out of four bits is the decimal carry, otherwise 6 comes off.
+        // For decimal digits this is ordinary decimal arithmetic; for A-F
+        // nibbles it is what IBM's zoned add and subtract tests expect
+        // (section 18.4, INFERRED).  The native model weighs A-F nibbles at
+        // face value.
         const int l1 = std::min(dlen, kZonedDigits - 3);
         const int l2 = std::min(slen, kZonedDigits - 3);
-        int carry = 0;
+        const bool unlike = a.negative != b.negative;
+        const auto digit = [](int t, int& carry) {
+            carry = t > 0x0F ? 1 : 0;
+            return static_cast<uint8_t>(carry ? (t & 0x0F) : ((t - 6) & 0x0F));
+        };
+        int carry = unlike ? 1 : 0;
         for (int i = 0; i < l1; ++i) {
             const int x = readOperand(true, -i) & 0x0F;
             const int y = i < l2 ? (readOperand(false, -i) & 0x0F) : 0;
-            const int t = x + ((y + 6) & 0x0F) + carry;
-            carry = t > 0x0F ? 1 : 0;
-            r.digits[static_cast<std::size_t>(i)] = static_cast<uint8_t>(carry ? (t & 0x0F) : ((t - 6) & 0x0F));
+            const int t = x + (unlike ? (~y & 0x0F) : ((y + 6) & 0x0F)) + carry;
+            r.digits[static_cast<std::size_t>(i)] = digit(t, carry);
         }
-        if (l1 < static_cast<int>(r.digits.size())) r.digits[static_cast<std::size_t>(l1)] = static_cast<uint8_t>(carry);
         r.negative = a.negative;
+        if (!unlike) {
+            if (l1 < static_cast<int>(r.digits.size())) r.digits[static_cast<std::size_t>(l1)] = static_cast<uint8_t>(carry);
+        } else if (carry == 0) {
+            int c = 1;
+            for (int i = 0; i < l1; ++i) {
+                const int d = r.digits[static_cast<std::size_t>(i)];
+                r.digits[static_cast<std::size_t>(i)] = digit((~d & 0x0F) + c, c);
+            }
+            r.negative = !a.negative;
+        }
     } else if (a.negative == b.negative) {
         int carry = 0;
         for (std::size_t i = 0; i < r.digits.size(); ++i) {
