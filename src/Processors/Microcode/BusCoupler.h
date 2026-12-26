@@ -123,6 +123,7 @@ private:
     // level's request latch (the device's reset of its request, TM-10).  A
     // line that is up sets the latch at the channel's next sample.
     void followLines();
+    uint8_t heldLines() const;
     TwinaxHost hostAsTwinax() const;
     TwinaxHost cspiAsTwinax();
 

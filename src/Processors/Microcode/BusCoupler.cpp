@@ -339,9 +339,24 @@ uint8_t BusCoupler::interruptStatusByte() const
     return static_cast<uint8_t>(conditions_ | (request_ ? 0x02 : 0x00));
 }
 
+// The levels the coupler holds a request on.  The master enable gates the
+// line that sets the CSP/S's level request, but turning it off is not the
+// coupler's reset of its request: the level stays until the request latch
+// itself goes (IOL 3, IOCL 0, IOCL 6 02), so a handler that masks first
+// still runs on to its IOL 3 (section 18.2).
+uint8_t BusCoupler::heldLines() const
+{
+    bool held = false;
+    if (transparent_)
+        held = adapter_->level3Request() || adapter_->level4Request();
+    else
+        held = request_;
+    return held ? static_cast<uint8_t>(1u << level_) : 0;
+}
+
 void BusCoupler::followLines()
 {
-    const uint8_t now = interruptLines();
+    const uint8_t now = heldLines();
     const auto fell = static_cast<uint8_t>(lines_ & ~now);
     for (int k = 1; k <= 4; ++k)
         if ((fell & (1u << k)) && channel_ != nullptr) channel_->resetInterruptRequest(k);

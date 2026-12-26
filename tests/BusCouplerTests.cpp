@@ -225,7 +225,31 @@ TEST_CASE("work station controller: without the master enable the request does n
     r.l(0x6, 0x01);
     r.channel.advance(1);
     CHECK(r.s.request[4]);
-    r.l(0x7, 0x01);   // the line falls: the coupler resets the level's latch
+    // Turning the master enable off is not a reset of the request: the
+    // level keeps it, so a handler that masks first runs on to its IOL 3.
+    r.l(0x7, 0x01);
+    CHECK(r.s.request[4]);
+    r.l(0x3, 0x00);
+    CHECK_FALSE(r.s.request[4]);
+}
+
+TEST_CASE("work station controller: a handler that masks, then resets the request, leaves nothing to re-enable")
+{
+    Rig r;
+    // A condition A request, taken with the master and A enables on.
+    r.l(0x6, 0x09);
+    r.cl(0x6, 0x02);
+    r.channel.advance(1);
+    CHECK(r.s.request[4]);
+    // The handler: master off, then IOL 3.
+    r.l(0x7, 0x01);
+    CHECK(r.s.request[4]);
+    r.l(0x3, 0x00);
+    CHECK_FALSE(r.s.request[4]);
+    CHECK(r.sense(0x2) == 0x00);
+    // Back on with the same enables: no stale request comes back.
+    r.l(0x6, 0x09);
+    r.channel.advance(1);
     CHECK_FALSE(r.s.request[4]);
 }
 
