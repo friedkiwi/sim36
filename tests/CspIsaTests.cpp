@@ -555,8 +555,10 @@ const std::vector<Vector> kPrefix = {
     {"PFX-08", 0x0100, {0x3A00, 0x45A3}, "r2=0300 cs0300=0200 cs0200=abcd", 1, "r5=abcd",
      "op 4 with R2 = 3 goes through the word at EA"},
     {"PFX-09", 0x0100, {0x3210, 0x4182}, "r2=1000 ms1010=99", 1, "r1=0099", "main storage prefix, byte load"},
-    {"PFX-10", 0x0100, {0x3210, 0xE4EB}, "r2=1000 ms100f=12 ms1010=34", 1, "r4=1234",
-     "main storage word at EA is bytes EA - 1, EA (INFERRED)"},
+    {"PFX-10", 0x0100, {0x3210, 0xE4EB}, "r2=1000 ms1010=12 ms1011=34", 1, "r4=1234",
+     "main storage word at an even EA is bytes EA, EA + 1 (18.4, INFERRED)"},
+    {"PFX-10b", 0x0100, {0x3211, 0xE4EB}, "r2=1000 ms1010=12 ms1011=34", 1, "r4=1234",
+     "main storage word at an odd EA is bytes EA - 1, EA (18.4, INFERRED)"},
     {"PFX-11", 0x0100, {0x3A00, 0x6113}, "r2=0300 r1=000f cs0300=00ff", 1, "r1=00f0",
      "prefixed op 6 takes the storage byte as operand 2 (INFERRED)"},
 };
@@ -1054,17 +1056,17 @@ TEST_CASE("csp: a refused main storage access is a machine check, nothing stored
     CHECK(rig.regs().lsr(0x08) == 0x0101);   // the main level's MAR points past it
 }
 
-TEST_CASE("csp: a main storage prefix writes register 3 back to bytes EA - 1, EA (I-46, I-49)")
+TEST_CASE("csp: a main storage prefix writes register 3 back to the aligned halfword (I-46, 18.4)")
 {
     Rig rig;
-    rig.msp.main[0x100F] = 0x00;
-    rig.msp.main[0x1010] = 0x34;
-    rig.load(0x0100, {0x3210, 0xAB12});   // PFX ms[r2+10]; LIS (ea).high,12
+    rig.msp.main[0x1010] = 0x00;
+    rig.msp.main[0x1011] = 0x34;
+    rig.load(0x0100, {0x3211, 0xAB12});   // PFX ms[r2+11]; LIS (ea).high,12
     rig.regs().setWr(2, 0x1000);
     rig.regs().setMarValue(0x0100);
     REQUIRE(rig.core.step());
-    CHECK(rig.msp.main[0x100F] == 0x12);
-    CHECK(rig.msp.main[0x1010] == 0x34);
+    CHECK(rig.msp.main[0x1010] == 0x12);
+    CHECK(rig.msp.main[0x1011] == 0x34);
     CHECK(rig.regs().marValue() == 0x0102);
     CHECK_FALSE(rig.state.prefixPending);
 }
@@ -1462,4 +1464,39 @@ TEST_CASE("csp: the P3 local storage register map (P-01, P-03)")
     CHECK(r.lsr(0x2C) == 0x0777);
     r.setLsr(0x0B, 0xE085);
     CHECK(r.src() == 0xE085);
+}
+
+TEST_CASE("csp: under a main storage prefix a byte operation on the low byte works on the byte at EA (18.4)")
+{
+    // Even EA: the low byte is the byte at EA, the halfword's high byte.
+    Rig rig;
+    rig.msp.main[0x1010] = 0x00;
+    rig.msp.main[0x1011] = 0x00;
+    rig.load(0x0100, {0x3210, 0x93F0, 0x3211, 0x930F});   // PFX ms[r2+10]; SBNS (ea).low,f0; PFX ms[r2+11]; SBNS (ea).low,0f
+    rig.regs().setWr(2, 0x1000);
+    rig.regs().setMarValue(0x0100);
+    REQUIRE(rig.core.step());
+    CHECK(rig.msp.main[0x1010] == 0xF0);
+    CHECK(rig.msp.main[0x1011] == 0x00);
+    REQUIRE(rig.core.step());
+    CHECK(rig.msp.main[0x1010] == 0xF0);
+    CHECK(rig.msp.main[0x1011] == 0x0F);
+}
+
+TEST_CASE("csp: a main storage load or store takes one CSP cycle more; the instruction count does not change (18.4)")
+{
+    Rig rig;
+    rig.load(0x0100, {0x4182, 0x41C2, 0x49F2, 0x49B2, 0x7111});   // LM; STM; STMH; LMH; XR
+    rig.regs().setWr(2, 0x1000);
+    rig.regs().setMarValue(0x0100);
+    uint64_t t = rig.state.clockTime;
+    const uint64_t n = rig.state.instructions;
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(rig.core.step());
+        CHECK(rig.state.clockTime - t == kCspMainStorageExtraTenthNanos);
+        t = rig.state.clockTime;
+    }
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.clockTime == t);
+    CHECK(rig.state.instructions == n + 5);
 }

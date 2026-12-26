@@ -347,8 +347,18 @@ void CspCore::put(uint8_t lsr, uint16_t value)
     if (prefix_.active && lsr == kLsrWordAtAddress) prefix_.dirty = true;
 }
 
+bool CspCore::evenMainStorageWord(uint8_t lsr) const
+{
+    // Under a main storage prefix register 3 is the aligned halfword holding
+    // EA, and its byte selector names the byte at EA first: with EA even
+    // "low" is the halfword's high byte (section 18.4: INFERRED for low,
+    // ASSUMED for high).
+    return prefix_.active && !prefix_.controlStorage && (lsr & 0x3F) == kLsrWordAtAddress && (prefix_.ea & 1) == 0;
+}
+
 uint8_t CspCore::getByte(uint8_t lsr, bool high)
 {
+    if (evenMainStorageWord(lsr)) high = !high;
     lsr &= 0x3F;
     if (s_.lsrBadParity[lsr] & (high ? 2 : 1)) machineCheck(kPebDataFlowParity);
     const uint16_t v = s_.lsr[lsr];
@@ -358,6 +368,7 @@ uint8_t CspCore::getByte(uint8_t lsr, bool high)
 void CspCore::putByte(uint8_t lsr, bool high, uint8_t value)
 {
     // The other byte keeps its value and its parity.
+    if (evenMainStorageWord(lsr)) high = !high;
     lsr &= 0x3F;
     const uint16_t v = s_.lsr[lsr];
     const uint8_t keep = s_.lsrBadParity[lsr] & (high ? 1 : 2);
@@ -664,11 +675,12 @@ bool CspCore::executePrefix(const CspInstruction& in, uint16_t address, uint16_t
         if (cs_.badParity(ea)) machineCheck(kPebStorageCheck);
         s_.lsr[kLsrWordAtAddress] = cs_.word(ea);
     } else {
-        // The main storage word at EA is the halfword whose low byte is at
-        // EA (I-49, INFERRED).
+        // The main storage word at EA is the aligned halfword holding EA:
+        // bytes EA with bit 0 off and on (section 18.4, INFERRED; it was
+        // EA - 1, EA, I-49).
         uint8_t high = 0;
         uint8_t low = 0;
-        if (!readMain(static_cast<uint16_t>(ea - 1), high) || !readMain(ea, low)) return true;
+        if (!readMain(alignedHalfword(ea), high) || !readMain(static_cast<uint16_t>(ea | 1), low)) return true;
         s_.lsr[kLsrWordAtAddress] = static_cast<uint16_t>((high << 8) | low);
     }
     // The prefix and the instruction it modifies are two instructions to the
@@ -688,8 +700,8 @@ bool CspCore::executePrefix(const CspInstruction& in, uint16_t address, uint16_t
         const uint16_t v = s_.lsr[kLsrWordAtAddress];
         if (done.controlStorage) {
             cs_.setWord(done.ea, v);
-        } else if (writeMain(static_cast<uint16_t>(done.ea - 1), static_cast<uint8_t>(v >> 8))) {
-            writeMain(done.ea, static_cast<uint8_t>(v & 0xFF));
+        } else if (writeMain(alignedHalfword(done.ea), static_cast<uint8_t>(v >> 8))) {
+            writeMain(static_cast<uint16_t>(done.ea | 1), static_cast<uint8_t>(v & 0xFF));
         }
     }
     return ok;
@@ -705,6 +717,14 @@ void CspCore::executeOp4(const CspInstruction& in)
     const bool c = in.y();
     const uint8_t r1 = lsrOf(in.r1(), false);
     const uint8_t r2 = lsrOf(in.r2(), true);
+    // A main storage load or store (byte or halfword) takes one CSP cycle
+    // more than a control storage instruction: guest time moves on, the
+    // instruction count does not (section 18.4: INFERRED lower bound,
+    // ASSUMED value).
+    if (in.operation == Op::LoadMain || in.operation == Op::StoreMain || in.operation == Op::LoadMainHalfword ||
+        in.operation == Op::StoreMainHalfword) {
+        s_.clockTime += kCspMainStorageExtraTenthNanos;
+    }
     const bool mspRegister = in.operation == Op::ReadMspRegister || in.operation == Op::ReadMspRegisterPair ||
                              in.operation == Op::WriteMspRegister || in.operation == Op::WriteMspRegisterPair;
     if (mspRegister && s_.lsrBadParity[r2] != 0) {
@@ -789,10 +809,10 @@ void CspCore::executeOp4(const CspInstruction& in)
     case Op::LoadMainHalfword:
     case Op::StoreMainHalfword: {
         // High byte at the lower address; R2 += 2 (01 §5.1).  Under a main
-        // storage prefix with R2 = EA the halfword is the one whose low byte
-        // is at EA, as for every prefixed main storage word (I-49).
+        // storage prefix with R2 = EA the halfword is the aligned one holding
+        // EA, as for every prefixed main storage word (section 18.4).
         uint16_t a = a2;
-        if (prefix_.active && !prefix_.controlStorage && in.r2() == 2) a = static_cast<uint16_t>(a - 1);
+        if (prefix_.active && !prefix_.controlStorage && in.r2() == 2) a = alignedHalfword(a);
         if (in.operation == Op::LoadMainHalfword) {
             uint8_t high = 0;
             uint8_t low = 0;

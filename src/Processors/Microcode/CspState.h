@@ -161,4 +161,8 @@ struct CspState {
 // loop reads one tick too many.
 constexpr uint64_t kCspTenthNanosPerInstruction = 7499;
 
+// The extra guest time of a CSP main storage load or store (LM, STM, LMH,
+// STMH): one more CSP cycle (section 18.4).
+constexpr uint64_t kCspMainStorageExtraTenthNanos = kCspTenthNanosPerInstruction;
+
 }  // namespace sim36::processors::microcode

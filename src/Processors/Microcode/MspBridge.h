@@ -87,10 +87,6 @@ private:
     void setSb4(uint8_t bits);
     // A register write that raised an MSP check: PEB 01 and the machine check.
     void takeMspCheck();
-    // The extra time a CSP main storage access takes (section 18.4).
-    void storageCycleTime();
-    static constexpr uint16_t kRegStorageTiming = 0x36;
-    static constexpr uint8_t kStorageSlowCycle = 0x08;
     static constexpr uint8_t kPebMspCheck = 0x01;
 
     CspState& s_;

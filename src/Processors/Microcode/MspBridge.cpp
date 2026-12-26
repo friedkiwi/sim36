@@ -119,20 +119,11 @@ bool MspBridge::resolveMain(uint16_t address, bool forWrite, int& real)
     return true;
 }
 
-void MspBridge::storageCycleTime()
-{
-    // With MSP register 36 bit 08 on, a CSP main storage access takes one
-    // instruction time more (section 18.4, ASSUMED: IBM's storage timing
-    // test sets the bit and needs its store loop to take longer).
-    if ((hw_.readRegister(kRegStorageTiming) & kStorageSlowCycle) != 0) s_.clockTime += kCspTenthNanosPerInstruction;
-}
-
 bool MspBridge::readMain(uint16_t address, uint8_t& value)
 {
     int real = 0;
     if (!resolveMain(address, false, real)) return false;
     value = m_.readByte(real);
-    storageCycleTime();
     return true;
 }
 
@@ -141,7 +132,6 @@ bool MspBridge::writeMain(uint16_t address, uint8_t value)
     int real = 0;
     if (!resolveMain(address, true, real)) return false;
     m_.writeByte(real, value);
-    storageCycleTime();
     return true;
 }
 

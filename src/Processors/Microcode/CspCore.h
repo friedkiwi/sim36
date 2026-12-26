@@ -143,6 +143,9 @@ private:
 
     // ---- storage -----------------------------------------------------------
     // The word holding control storage byte address `a`, the BAR as bit 16 (I-28).
+    bool evenMainStorageWord(uint8_t lsr) const;
+    // The aligned main storage halfword holding a byte address (18.4).
+    static uint16_t alignedHalfword(uint16_t a) { return static_cast<uint16_t>(a & 0xFFFE); }
     uint32_t byteWord(uint16_t a) const;
     // A control storage word the running instruction reads or writes:
     // false (and a machine check) beyond the installed size (I-30).
