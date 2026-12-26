@@ -31,6 +31,7 @@ machine:
   task work area         60 sectors
   IPL type               unattend
   IPL source             disk
+  IPL option             0000
 media:
   disk0                  (none)  writable
   diskette0              (none)
