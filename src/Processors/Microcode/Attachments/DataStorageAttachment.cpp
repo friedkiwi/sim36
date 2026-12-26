@@ -100,6 +100,7 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
     if (eventsOn()) event(fmt::format("IOL {:X} <- {:02X}", m, value));
     load_[m] = value;
     switch (m) {
+    case 0x0: blockCounter_ = value; break;
     case 0x3:
         // The level's request latch off: level 4, and level 1 when a device
         // is routed there (ASSUMED: the research model resets level 4 only).
@@ -132,7 +133,8 @@ uint8_t DataStorageAttachment::ioSense(uint8_t, uint8_t m)
     m &= 0xF;
     uint8_t v = 0;
     switch (m) {
-    case 0x0: case 0x1: case 0x2: case 0x9: case 0xA: v = load_[m]; break;
+    case 0x0: v = blockCounter_; break;
+    case 0x1: case 0x2: case 0x9: case 0xA: v = load_[m]; break;
     case 0x3: v = load_[0x0] & 0x07; break;
     case 0x8: v = ios8_; break;
     // The data storage controller probe: no controller (ASSUMED).
@@ -267,7 +269,7 @@ int DataStorageAttachment::selectedBuffer() const
     return b == 0 || b == 3 ? 1 : b;
 }
 
-std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t length)
+std::size_t DataStorageAttachment::moveIntoStorage(const uint8_t* data, std::size_t length)
 {
     if (host_ == nullptr || length == 0) return 0;
     const uint8_t reg = addressRegister();
@@ -294,7 +296,7 @@ std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t 
     return moved;
 }
 
-std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length)
+std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t length)
 {
     if (host_ == nullptr || length == 0) return 0;
     const uint8_t reg = addressRegister();
@@ -324,6 +326,35 @@ std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length
     return moved;
 }
 
+// A device's transfer by cycle steal counts its blocks down (below).
+std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t length)
+{
+    const std::size_t moved = moveIntoStorage(data, length);
+    countBlocks(moved);
+    return moved;
+}
+
+std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length)
+{
+    const std::size_t moved = moveFromStorage(data, length);
+    countBlocks(moved);
+    return moved;
+}
+
+// The block counter (DK-12): IOL 0 loads it with the blocks less one, and
+// each 128-byte block (or part of one) a device moves by cycle steal counts
+// it down; IOS 0 reads it, FF once every block has moved.  The diagnostic
+// diskette's supervisor takes 80 x (IOS 0 + 1) as the bytes a read did not
+// move and reads those sectors again (INFERRED: one program, where a
+// counter that stays put makes it re-read every sector).  The buffer move
+// (IOL 8 40) is not counted (ASSUMED: no program we know of reads IOS 0
+// after one).
+void DataStorageAttachment::countBlocks(std::size_t bytes)
+{
+    const std::size_t blocks = (bytes + kBlockBytes - 1) / kBlockBytes;
+    blockCounter_ = static_cast<uint8_t>(blockCounter_ - blocks);
+}
+
 void DataStorageAttachment::transferEnded()
 {
     ios8_ = static_cast<uint8_t>((ios8_ & kIos8DmaCheck) | kIos8Ended);
@@ -337,10 +368,10 @@ void DataStorageAttachment::bufferTransfer()
     std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
     if ((control_[0xC] & kStorageToDevice) != 0) {
         buffer.assign(n, 0);
-        fromStorage(buffer.data(), n);
+        moveFromStorage(buffer.data(), n);
     } else {
         buffer.resize(std::max(buffer.size(), n), 0);
-        intoStorage(buffer.data(), n);
+        moveIntoStorage(buffer.data(), n);
     }
     ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8DmaCheck) | kIos8Ended);
 }
@@ -369,9 +400,9 @@ std::vector<std::string> DataStorageAttachment::describe() const
         "line {}{}",
         address_, select_, ios8_, requests(), enabled_, levelOne_, (load_[0x6] & 0x01) != 0 ? "open" : "closed",
         timerRunning_ ? ", timer running" : timerFired_ ? ", timer fired" : ""));
-    lines.push_back(fmt::format("  IOL 0 {:02X} 1 {:02X} 2 {:02X} 9 {:02X} A {:02X}; IOCL B {:02X} C {:02X} E {:02X}; "
+    lines.push_back(fmt::format("  IOL 0 {:02X} (count {:02X}) 1 {:02X} 2 {:02X} 9 {:02X} A {:02X}; IOCL B {:02X} C {:02X} E {:02X}; "
                                 "address LSR {:02X}",
-                                load_[0x0], load_[0x1], load_[0x2], load_[0x9], load_[0xA], control_[0xB],
+                                load_[0x0], blockCounter_, load_[0x1], load_[0x2], load_[0x9], load_[0xA], control_[0xB],
                                 control_[0xC], control_[0xE], addressRegister()));
     for (int d = 0; d < kDevices; ++d) {
         if (!devices_[d]) continue;

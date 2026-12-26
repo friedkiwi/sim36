@@ -421,11 +421,13 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage once
     b.toControlStorage(0x1000, 3, 128);   // 384 bytes: the first 512-byte sector, cut short
     b.iol(0x0, 0x07);                     // 8 x 128 = 1024 bytes: two sectors
     // At time 0 the index hole is under the head; R2, the second of 15
-    // sectors, has passed it two fifteenths of a turn later.
+    // sectors, starts a fifteenth of a turn later and has passed the head
+    // 0.8 of a fifteenth after that.
     REQUIRE(b.channel.time == 0);
     b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
     CHECK(b.get(0x1) == 0x10);   // busy in the execution phase
-    b.wait(2 * (FloppyController::kRevolutionTenthNanos / 15) - 1);
+    const uint64_t slot = FloppyController::kRevolutionTenthNanos / 15;
+    b.wait(slot + FloppyController::sectorPassing(slot) - 1);
     CHECK(b.channel.cs[0x1000] == 0x0000);
     CHECK((b.get(0x4) & 0x01) == 0);
     b.wait(1);
@@ -563,11 +565,12 @@ TEST_CASE("diskette: read data meets a deleted mark: the sector moves, ST2 contr
     CHECK(b.channel.lsrs[0x34] == 0x2300);
     CHECK(b.channel.cs[0x2200] == static_cast<uint16_t>(pattern(1, 0, 6, 0) << 8 | pattern(1, 0, 6, 1)));
 
-    // READ DELETED DATA of R4 and R5 alone: a normal end, R past the last.
+    // READ DELETED DATA of R4 and R5 alone, EOT 5: terminal count on the
+    // last sector, a normal end naming the next cylinder's R1.
     b.toControlStorage(0x3000, 8, 128);
     b.command({0x4C, 0x00, 0x01, 0x00, 0x04, 0x02, 0x05, 0x1B, 0xFF});
     b.wait(FloppyController::kRevolutionTenthNanos);
-    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x05, 0x02});
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
 }
 
 TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")
@@ -605,11 +608,13 @@ TEST_CASE("diskette: a data command waits for its sector to come round; the wrap
     b.wait(sector / 2);
     b.toControlStorage(0x1000, 4, 128);
     b.command({0x46, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
-    b.wait(turn - sector / 2 + sector - 1);
+    const uint64_t passing = FloppyController::sectorPassing(sector);
+    b.wait(turn - sector / 2 + passing - 1);
     CHECK((b.get(0x4) & 0x01) == 0);
     b.wait(1);
     CHECK((b.get(0x4) & 0x01) == 0x01);
-    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    // Terminal count on R1 = EOT: the result names cylinder 2's R1.
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
     // A write of R15 from the start of a turn: fourteen sectors to wait.
     b.wait(turn - (b.channel.time % turn));
     TestDiskette w;
@@ -618,7 +623,7 @@ TEST_CASE("diskette: a data command waits for its sector to come round; the wrap
     b.toControlStorage(0x1000, 4, 128);
     b.put(0x6, 0x80);   // storage -> controller
     b.command({0x45, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
-    b.wait(15 * sector - 1);
+    b.wait(14 * sector + passing - 1);
     CHECK((b.get(0x4) & 0x01) == 0);
     b.wait(1);
     CHECK((b.get(0x4) & 0x01) == 0x01);
@@ -648,7 +653,7 @@ TEST_CASE("diskette: a data command waits for its sector to come round; the wrap
     b.wait(turn - 1);
     CHECK((b.get(0x4) & 0x01) == 0);
     b.wait(1);
-    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
     CHECK(b.channel.cs[0x5000] == 0xE5E5);
 }
 
@@ -922,4 +927,115 @@ TEST_CASE("dsa machine: a register read of an empty device number sets the DPC p
         mm.csp().run(12);
         CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x00);
     }
+}
+
+// ---- the end of a multi-sector command and the block counter -------------------
+
+TEST_CASE("diskette: a multi-sector read ends on terminal count or at EOT as the uPD765 does")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(true));
+    b.ready();
+    b.seek(1);
+    const uint64_t turn = FloppyController::kRevolutionTenthNanos;
+    // Terminal count before EOT: the result names the next sector.
+    b.toControlStorage(0x1000, 8, 128);   // two sectors: R13 and R14
+    b.command({0x46, 0x00, 0x01, 0x00, 0x0D, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(turn);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x0F, 0x02});
+    // Terminal count on R = EOT: the next cylinder's R1, side kept.
+    b.toControlStorage(0x1000, 8, 128);
+    b.command({0x46, 0x04, 0x01, 0x01, 0x0E, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(turn);
+    CHECK(b.result() == std::vector<uint8_t>{0x04, 0x00, 0x00, 0x02, 0x01, 0x01, 0x02});
+    // EOT with transfer left: ST0 abnormal, ST1 end of cylinder, R = EOT,
+    // and only the track's sectors moved.
+    b.toControlStorage(0x2000, 16, 128);   // room for four sectors
+    b.command({0x46, 0x00, 0x01, 0x00, 0x0E, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(turn);
+    CHECK(b.result() == std::vector<uint8_t>{0x40, 0x80, 0x00, 0x01, 0x00, 0x0F, 0x02});
+    CHECK(b.channel.lsrs[0x34] == 0x2200);
+    CHECK(b.channel.cs[0x2100] == static_cast<uint16_t>(pattern(1, 0, 15, 0) << 8 | pattern(1, 0, 15, 1)));
+    // Multitrack from side 0's R15 with room for two: side 1's R1 follows,
+    // and terminal count there names side 1's R2.
+    b.toControlStorage(0x3000, 8, 128);
+    b.command({0xC6, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(turn);
+    CHECK(b.result() == std::vector<uint8_t>{0x04, 0x00, 0x00, 0x01, 0x01, 0x02, 0x02});
+    CHECK(b.channel.cs[0x3100] == static_cast<uint16_t>(pattern(1, 1, 1, 0) << 8 | pattern(1, 1, 1, 1)));
+    // Multitrack with terminal count on side 0's last sector: side 1's R1.
+    b.toControlStorage(0x3000, 4, 128);
+    b.command({0xC6, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(turn);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x02});
+    // Multitrack ending on side 1's last sector: the next cylinder, side 0.
+    b.toControlStorage(0x3000, 4, 128);
+    b.command({0xC6, 0x04, 0x01, 0x01, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(turn);
+    CHECK(b.result() == std::vector<uint8_t>{0x04, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
+}
+
+TEST_CASE("diskette: a read issued just after the last one ends catches the next sector")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(true));
+    b.ready();
+    b.seek(1);
+    const uint64_t slot = FloppyController::kRevolutionTenthNanos / 15;
+    // R3 from the index: it has passed at 2 slots + 0.8 of one.
+    b.toControlStorage(0x1000, 4, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x03, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(2 * slot + FloppyController::sectorPassing(slot));
+    REQUIRE(b.result()[5] == 0x04);
+    // Half a millisecond later R4 has not started yet: 0.2 of a slot (about
+    // 2.2 ms) of gap remains, and R4 ends 0.8 of a slot after it starts.
+    b.wait(5'000'000);
+    const uint64_t issued = b.channel.time;
+    b.toControlStorage(0x1000, 4, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x04, 0x02, 0x0F, 0x1B, 0xFF});
+    const uint64_t due = 3 * slot + FloppyController::sectorPassing(slot);
+    b.wait(due - issued - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK((b.get(0x4) & 0x01) == 0x01);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x05, 0x02});
+}
+
+TEST_CASE("dsa: IOS 0 is the block counter: IOL 0 loads it, a device's 128-byte blocks count it down to FF")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(true));
+    b.ready();
+    b.seek(1);
+    // Eight blocks for two sectors: both move, the counter is used up.
+    b.toControlStorage(0x1000, 8, 128);
+    CHECK(b.ios(0x0) == 0x07);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    b.result();
+    CHECK(b.ios(0x0) == 0xFF);
+    CHECK(b.ios(0x3) == 0x07);   // IOS 3 stays IOL 0's low bits
+    // Twelve blocks, but the read of R15 stops at EOT after one sector:
+    // four blocks counted down from 0B leave 07.
+    b.toControlStorage(0x1000, 12, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[1] == 0x80);
+    CHECK(b.ios(0x0) == 0x07);   // 80 x (07 + 1) = 1024 bytes not moved
+    // IOL 0 reloads it; the buffer move does not count.
+    b.iol(0x0, 0x01);
+    CHECK(b.ios(0x0) == 0x01);
+    b.iol(0x1, 0x7F);
+    b.iocl(0xB, 0x01);
+    b.iol(0x8, 0x40);
+    CHECK(b.ios(0x0) == 0x01);
+    // A part block counts as a block: 300 bytes of a 512-byte sector.
+    b.toControlStorage(0x1000, 3, 100);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x05, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    b.result();
+    CHECK(b.ios(0x0) == static_cast<uint8_t>(0x02 - 3));
 }

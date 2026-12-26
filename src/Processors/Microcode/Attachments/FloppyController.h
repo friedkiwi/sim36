@@ -12,7 +12,8 @@
 // one revolution (166.7 ms at 360 rpm) after the last command byte, and then
 // they move all their data at once (DT-14, ASSUMED time); on a diskette that
 // turns, READ and WRITE DATA end instead once their first sector has passed
-// the head (executionTime, INFERRED).  A reset raises
+// the head (executionTime, INFERRED).  A multi-sector command ends on
+// terminal count or at the end of the track, as the uPD765 does (readWrite).  A reset raises
 // the interrupt with ST0 C0 for the first sense interrupt status.  The
 // direction of a data command is the card's (C6 80), not the opcode's
 // (DT-13, INFERRED).
@@ -57,6 +58,9 @@ public:
     static constexpr uint8_t kBusy = 0x10;
     // One revolution in tenths of a nanosecond (DT-14).
     static constexpr uint64_t kRevolutionTenthNanos = 1'666'667'000ULL;
+    // How long a sector takes to pass the head: 0.8 of its slot of the
+    // turn, the rest being gap (ASSUMED).
+    static constexpr uint64_t sectorPassing(uint64_t slot) { return slot * 4 / 5; }
 
     FloppyController(FloppyControllerBus& bus, DisketteMedium& medium) : bus_(bus), medium_(medium) {}
 

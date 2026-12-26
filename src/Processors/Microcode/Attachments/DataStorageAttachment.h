@@ -7,8 +7,9 @@
 // The card's own parts:
 //   - the select byte (IOCL 0 / IOCS 0): device in bits E0, the device's
 //     register in bits 1F; IOCL 1 / IOCS 1 write and read that register;
-//   - the block counters and latches (IOL 0, 1, 2, 9, A read back by IOS;
-//     IOS 3 = IOL 0 & 07), the buffer control (IOL 8), its status (IOS 8:
+//   - the block counters and latches (IOL 1, 2, 9, A read back by IOS;
+//     IOS 0 is IOL 0 counted down by the blocks a device moves; IOS 3 =
+//     IOL 0 & 07), the buffer control (IOL 8), its status (IOS 8:
 //     80 DMA check, 10 device end, 08 channel end);
 //   - two buffers of their own (IOCL B selects one) with a buffer to
 //     storage move (IOL 8 40) and a byte serializer for the diskette card
@@ -91,6 +92,8 @@ class DataStorageAttachment final : public CspAttachment, private StorageDataPat
 public:
     static constexpr int kDevices = 8;
     static constexpr int kDisketteDevice = 6;
+    // The block the block counter counts (DK-12).
+    static constexpr std::size_t kBlockBytes = 128;
     // The time-out timer, tenths of a nanosecond (DK-19, ASSUMED 1.0 s).
     static constexpr uint64_t kTimeoutTenthNanos = 10'000'000'000ULL;
 
@@ -136,6 +139,10 @@ private:
     std::size_t intoStorage(const uint8_t* data, std::size_t length) override;
     std::size_t fromStorage(uint8_t* data, std::size_t length) override;
     void transferEnded() override;
+    // The cycle steal itself, counting nothing.
+    std::size_t moveIntoStorage(const uint8_t* data, std::size_t length);
+    std::size_t moveFromStorage(uint8_t* data, std::size_t length);
+    void countBlocks(std::size_t bytes);
     bool serializerStrobe(bool toDevice, uint8_t& value) override;
     bool eventsOn() const override { return logOn_ && logOn_(); }
     void event(const std::string& text) override;
@@ -159,6 +166,7 @@ private:
     std::map<uint8_t, uint8_t> unattachedRegisters_;
     uint8_t select_ = 0;
     std::array<uint8_t, 16> load_{};      // IOL latches
+    uint8_t blockCounter_ = 0;            // IOS 0: IOL 0 counted down by blocks moved
     std::array<uint8_t, 16> control_{};   // IOCL latches
     uint8_t ios8_ = 0x1C;
     uint8_t enabled_ = 0;      // by device, bit 0x80 >> device

@@ -1404,13 +1404,31 @@ through to the next halt at 02AB, SRC DD30, after 334.3 million
 instructions, where those rules alone stop too. The diskette rules are
 there for the module loader that comes after the MSP tests.
 
+On top of the MSP-test rules (2026-12-26, track B3), DSKT01 5.10 got past
+the halt at DD30 to SRC DFFC (340.01 million), A000 (342.26 million),
+CF01 and the probe of the controller at C0 (342.29 million). The module
+loader then read every sector twice, READ DATA and then READ DELETED
+DATA, one turn each, over the whole diskette, and stopped in a processor
+wait with SRC A001 at 917.29 million instructions. In that loop the
+time-out timer showed as running but never ran out. It was not stuck: the
+supervisor starts it again for every read, and each read ended within a
+turn, well inside the timer's second. The block counter, the end of a
+multi-sector command and the sector's 0.8 of a slot (below) fix the
+loader. The run now stops in a processor wait with SRC 1941 at 344.95
+million instructions, after the supervisor has gone on to the fixed disk,
+device 1, which the card does not have yet (track A: the 21ED adapter,
+parked for M3b).
+
 **Choices.** The grades are as in section 2.
 
 | Choice | Grade | Why |
 |---|---|---|
 | Panel sense 7 bit 20 selects the diskette path | INFERRED | the ROS's probe takes C0B0 with it. The research emulator does the same |
 | A data command executes one revolution (166.7 ms) after its last byte. All its data moves at once, then the interrupt is raised | ASSUMED | the ROS waits for the interrupt and never times the transfer |
-| On a diskette that turns, READ and WRITE DATA (deleted or not) end once their first sector has passed the head. The track turns once every 166.7 ms from time 0, and sector k of n passes from k/n of a turn. The command waits for its sector and then one sector time. The wrap, READ ID, FORMAT and a sector the track does not have keep the fixed turn | INFERRED | the diagnostic diskette's module loader reads its sectors one at a time, under a time-out shorter than a turn. The ROS's and the diagnostics' wrap tests time their commands by the fixed turn. The test "read data moves a track's sectors ..." now waits two fifteenths of a turn for R2 instead of a whole turn |
+| On a diskette that turns, READ and WRITE DATA (deleted or not) end once their first sector has passed the head. The track turns once every 166.7 ms from time 0, and sector k of n passes from k/n of a turn. The command waits for its sector and then for the sector to pass. The wrap, READ ID, FORMAT and a sector the track does not have keep the fixed turn | INFERRED | the diagnostic diskette's module loader reads its sectors one at a time, under a time-out shorter than a turn. The ROS's and the diagnostics' wrap tests time their commands by the fixed turn. The test "read data moves a track's sectors ..." waits for R2 to pass instead of a whole turn |
+| A sector takes 0.8 of its slot of the turn to pass the head; the rest is gap. A read issued within about a millisecond of the last one's end catches the next sector | ASSUMED | the module loader reads R, R+1, ... with one command each. With a whole slot per sector every read missed its sector and waited a turn. The test "a read issued just after the last one ends ..." |
+| A multi-sector READ or WRITE DATA ends on terminal count with a normal end naming the next sector. After the track's last sector (R = EOT) that is the next cylinder's R1, or side 1's R1 with the multitrack flag on side 0. At R = EOT with transfer left, the multitrack flag on side 0 goes on at side 1's R1; otherwise the command ends abnormally (ST0 40) with ST1 end of cylinder (80), the result naming R = EOT | HIGH (the uPD765 and MAME's upd765 behave so) | the diagnostic diskette's supervisor re-reads sector EOT whenever a result comes back with R = EOT. Before, every end was normal with R = EOT at the end of the track. The test "a multi-sector read ends on terminal count or at EOT ..." |
+| IOS 0 is the block counter: IOL 0 loads it with the blocks less one, and each 128-byte block (or part of one) a device moves by cycle steal counts it down; it reads FF once all have moved. The buffer move (IOL 8 40) does not count it. IOS 3 stays IOL 0's low three bits | INFERRED (one program) / ASSUMED (the buffer move) | the diagnostic diskette's supervisor takes 80 x (IOS 0 + 1) as the bytes a read did not move, unless IOS 0 is FF, and reads those sectors again. With IOS 0 reading back IOL 0 it re-read every sector with READ DELETED DATA and walked the whole diskette for about 575 million instructions, then stopped in a processor wait with SRC A001. The test "dsa: IOS 0 is the block counter ..." |
 | The time-out timer runs out 1.0 s after IOCL A | ASSUMED | the ROS only checks that it does run out |
 | Every IOCL A 01 starts the timer again, even while it runs. IOCL A 00 stops it | INFERRED | the diagnostic diskette's supervisor arms the timer for each operation with no IOCL A 00 between. With the first start kept, the timer ran out in the middle of a read (IOCS 8 80, IOCS B 81) and the recovery ended in SRC 1D0F. The ROS and the diskette's earlier code arm it once, so both readings fit them |
 | IOCL D loads the diagnostic requests (bit 01 is not kept). IOCL 6 80 also clears device 0's diagnostic request | INFERRED | the forced-interrupt test needs C4 00 to drop IOCS 8 after IOCL D FE and then 00 |

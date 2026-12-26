@@ -22,6 +22,7 @@ constexpr uint8_t kReadDeleted = 0x0C;
 constexpr uint8_t kFormatTrack = 0x0D;
 constexpr uint8_t kSeek = 0x0F;
 constexpr uint8_t kDensityFlag = 0x40;
+constexpr uint8_t kMultitrackFlag = 0x80;
 
 // Bytes in each command, the first included; 0 for a command the chip does
 // not have.
@@ -54,6 +55,7 @@ constexpr uint8_t kSt1MissingAddressMark = 0x01;
 constexpr uint8_t kSt1NotWritable = 0x02;
 constexpr uint8_t kSt1NoData = 0x04;
 constexpr uint8_t kSt1DataError = 0x20;
+constexpr uint8_t kSt1EndOfCylinder = 0x80;
 constexpr uint8_t kSt2ControlMark = 0x40;
 constexpr uint8_t kSt2DataError = 0x20;
 constexpr uint8_t kSt3WriteProtected = 0x40;
@@ -177,9 +179,12 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
 // READ and WRITE DATA (deleted or not) on a diskette that turns end once
 // their first sector has passed the head.  The track turns once a
 // revolution from time 0, sector k of n passing the head from k/n of a
-// turn; the command waits for its sector to come round and then for one
-// sector time (INFERRED: the diagnostic diskette's loader reads sectors one
-// by one under a time-out shorter than a turn).  Everything else, and a
+// turn; the command waits for its sector to come round and then for the
+// sector to pass (INFERRED: the diagnostic diskette's loader reads sectors
+// one by one under a time-out shorter than a turn).  The ID and data fill
+// 0.8 of a sector's slot and the rest is gap, so a command issued within
+// about a millisecond of the last one's end still catches the next sector
+// (ASSUMED: the loader reads R, R+1, ... back to back).  Everything else, and a
 // sector the track does not have, takes the fixed revolution: the
 // diagnostic wrap (no medium turns), READ ID and FORMAT (DT-14).
 uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
@@ -194,7 +199,7 @@ uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
     const uint64_t phase = bus_.clockTime() % kRevolutionTenthNanos;
     const uint64_t start = static_cast<uint64_t>(index) * sector;
     const uint64_t wait = (start + kRevolutionTenthNanos - phase) % kRevolutionTenthNanos;
-    return wait + sector;
+    return wait + sectorPassing(sector);
 }
 
 void FloppyController::executeData()
@@ -262,11 +267,24 @@ void FloppyController::formatTrack(const std::vector<uint8_t>& c)
     result(st0, 0, 0, last.c, last.h, last.r, last.n);
 }
 
+// The sectors from R up to the end of the track (EOT), while the transfer
+// lasts.  How the command ends (the uPD765's rules, as MAME's upd765 has
+// them):
+//   - terminal count (the transfer used up): normal end, and the result
+//     names the next sector; after the track's last one (R = EOT) that is
+//     the next cylinder's R1, or with the multitrack flag on side 0 side 1's
+//     R1;
+//   - R = EOT with transfer left: with the multitrack flag on side 0 the
+//     read goes on at side 1's R1; otherwise an abnormal end with ST1 end of
+//     cylinder (EN), the result naming the last sector.
+// HIGH: the diagnostic diskette's supervisor re-reads sector EOT whenever
+// the result comes back with R = EOT.
 void FloppyController::readWrite(const std::vector<uint8_t>& c)
 {
     const uint8_t op = c[0] & 0x1F;
-    const int head = (c[1] >> 2) & 1;
-    const auto st0 = static_cast<uint8_t>(c[1] & 0x07);
+    const bool multitrack = (c[0] & kMultitrackFlag) != 0;
+    int head = (c[1] >> 2) & 1;
+    auto st0 = static_cast<uint8_t>(c[1] & 0x07);
     DisketteMedium::SectorId id{c[2], c[3], c[4], c[5]};
     const uint8_t endOfTrack = c[6];
     const bool write = bus_.storageToController();
@@ -313,17 +331,34 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
                 return;
             }
         }
-        if (id.r >= endOfTrack || bus_.transferLeft() == 0) break;
+        if (bus_.transferLeft() == 0) break;   // terminal count
+        if (id.r >= endOfTrack) {
+            if (multitrack && head == 0) {
+                head = 1;
+                id.h = static_cast<uint8_t>(id.h | 1);
+                id.r = 1;
+                st0 = static_cast<uint8_t>(st0 | 0x04);
+                continue;
+            }
+            result(st0 | kSt0Abnormal, kSt1EndOfCylinder, 0, id.c, id.h, id.r, id.n);
+            return;
+        }
         ++id.r;
     }
-    const auto nextRecord = static_cast<uint8_t>(id.r < endOfTrack ? id.r + 1 : id.r);
     // A density-flagged read in the card's diagnostic wrap ends with a data
     // CRC error after the data (DT-18, INFERRED: one diagnostic needs it).
     if (!write && (c[0] & kDensityFlag) != 0 && bus_.diagnosticWrap()) {
-        result(st0 | kSt0Abnormal, kSt1DataError, kSt2DataError, id.c, id.h, nextRecord, id.n);
+        const auto r = static_cast<uint8_t>(id.r < endOfTrack ? id.r + 1 : id.r);
+        result(st0 | kSt0Abnormal, kSt1DataError, kSt2DataError, id.c, id.h, r, id.n);
         return;
     }
-    result(st0, 0, 0, id.c, id.h, nextRecord, id.n);
+    if (id.r < endOfTrack)
+        result(st0, 0, 0, id.c, id.h, static_cast<uint8_t>(id.r + 1), id.n);
+    else if (multitrack && head == 0)
+        result(st0, 0, 0, id.c, static_cast<uint8_t>(id.h | 1), 1, id.n);
+    else
+        result(st0, 0, 0, static_cast<uint8_t>(id.c + 1), multitrack ? static_cast<uint8_t>(id.h & ~1) : id.h, 1,
+               id.n);
 }
 
 std::string FloppyController::describe() const
