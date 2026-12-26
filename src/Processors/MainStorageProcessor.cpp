@@ -1164,17 +1164,22 @@ uint16_t MainStorageProcessor::getSelected(uint8_t q, uint8_t& pact, bool& hasPa
     const MspRegisters& r = m_.msp;
     pact = 0;
     hasPact = false;
+    // In the hardware mode the IAR as an operand of ST, A and S is the next
+    // instruction's address: the hardware's IAR has already stepped past the
+    // instruction (docs/hardware-csp.md section 18.4, INFERRED).  The native
+    // model keeps its own reading, the instruction's address.
+    const uint16_t iar = hw_ ? nextIar_ : r.iar;
     switch (q) {
         case 0x01: case 0x03: case 0x41: return r.xr1;
         case 0x02: case 0x42: return r.xr2;
         case 0x04: return r.psr();
         case 0x08: case 0x43: return r.arr;
-        case 0x10: case 0x20: case 0x40: return r.iar;
+        case 0x10: case 0x20: case 0x40: return iar;
         case 0x44: case 0x45: case 0x46: case 0x47: return r.wr[q - 0x40];
         case 0xA0: pact = r.pactDir; hasPact = true; return 0;
         case 0xA1: pact = r.pactXr1; hasPact = true; return r.xr1;
         case 0xA2: pact = r.pactXr2; hasPact = true; return r.xr2;
-        case 0xA3: pact = r.pactIar; hasPact = true; return r.iar;
+        case 0xA3: pact = r.pactIar; hasPact = true; return iar;
         default: return r.xr1;
     }
 }
@@ -1193,12 +1198,7 @@ void MainStorageProcessor::storeRegister(uint8_t q)
     if (hw_ && q == 0x00) return;
     uint8_t pact;
     bool hasPact;
-    uint16_t v = getSelected(q, pact, hasPact);
-    // In the hardware mode ST of the IAR stores the next instruction's
-    // address, as the hardware's IAR has already stepped past the ST
-    // (docs/hardware-csp.md section 18.4, INFERRED).  The native model
-    // keeps its own reading.
-    if (hw_ && (q == 0x10 || q == 0x20 || q == 0x40 || q == 0xA3)) v = nextIar_;
+    const uint16_t v = getSelected(q, pact, hasPact);
     writeField(v);
     if (hasPact) writeOperand(true, -2, pact);
 }
@@ -1238,6 +1238,10 @@ void MainStorageProcessor::addToRegister(uint8_t q, bool subtract)
     const uint16_t reg = getSelected(q, pact, hasPact);
     const int operand = readField();
     if (abort_ != Abort::None) return;
+    // In the hardware mode A and S with Q 00 change nothing, the PSR included
+    // (SA21-9436 3-32; section 18.4, INFERRED).  The native model sets the
+    // PSR from XR1 + operand and keeps doing so.
+    if (hw_ && q == 0x00) return;
     const int sum = reg + (subtract ? ((~operand) & 0xFFFF) + 1 : operand);
     const uint16_t result = static_cast<uint16_t>(sum);
     const bool carry = subtract ? operand <= reg : sum > 0xFFFF;

@@ -606,3 +606,35 @@ TEST_CASE("msp hardware: ST of the IAR stores the next instruction's address and
         }
     }
 }
+
+TEST_CASE("msp hardware: A to the IAR adds to the next instruction's address; native unchanged (18.4)")
+{
+    for (bool hardware : {true, false}) {
+        CAPTURE(hardware);
+        Rig r(hardware);
+        r.load(0x2000, {0x00, 0x03});
+        r.load(0x1000, {0x36, 0x10, 0x20, 0x01});   // A Q=10 $2001
+        r.startAt(0x1000);
+        CHECK(r.run(1) == 1);
+        CHECK(r.m.msp.iar == (hardware ? 0x1007 : 0x1003));
+    }
+}
+
+TEST_CASE("msp hardware: A and S with Q 00 leave the PSR alone; native unchanged (18.4)")
+{
+    for (bool hardware : {true, false}) {
+        CAPTURE(hardware);
+        Rig r(hardware);
+        r.load(0x2000, {0x00, 0x02});
+        r.load(0x1000, {0x36, 0x00, 0x20, 0x01, 0x37, 0x00, 0x20, 0x01});   // A Q=00 $2001; S Q=00 $2001
+        r.m.msp.xr1 = 0x0002;
+        r.m.msp.loadPsr(0x02);
+        const uint8_t before = r.m.msp.psr();
+        r.startAt(0x1000);
+        CHECK(r.run(1) == 1);
+        if (hardware) CHECK(r.m.msp.psr() == before);
+        CHECK(r.run(1) == 1);
+        if (hardware) CHECK(r.m.msp.psr() == before);
+        else CHECK(r.m.msp.psr() != before);
+    }
+}
