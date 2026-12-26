@@ -583,7 +583,7 @@ TEST_CASE("msp hardware: a control processor may resume from a hardware stop or 
     CHECK(s.msp.stopReason().find("stopped the machine") != std::string::npos);
 }
 
-TEST_CASE("msp hardware: ST of the IAR stores the next instruction's address and ST Q=00 stores nothing; native unchanged (18.4)")
+TEST_CASE("msp hardware: ST of the IAR stores the next instruction's address and ST Q=00 stores nothing, in both models (18.4)")
 {
     for (bool hardware : {true, false}) {
         CAPTURE(hardware);
@@ -595,19 +595,13 @@ TEST_CASE("msp hardware: ST of the IAR stores the next instruction's address and
         r.startAt(0x1000);
         CHECK(r.run(3) == 3);
         const auto word = [&](int rightmost) { return (r.m.readByte(rightmost - 1) << 8) | r.m.readByte(rightmost); };
-        if (hardware) {
-            CHECK(word(0x2001) == 0x1004);
-            CHECK(word(0x2003) == 0xFEFE);
-            CHECK(word(0x2005) == 0x100C);
-        } else {
-            CHECK(word(0x2001) == 0x1000);
-            CHECK(word(0x2003) == 0x1234);
-            CHECK(word(0x2005) == 0x1008);
-        }
+        CHECK(word(0x2001) == 0x1004);
+        CHECK(word(0x2003) == 0xFEFE);
+        CHECK(word(0x2005) == 0x100C);
     }
 }
 
-TEST_CASE("msp hardware: A to the IAR adds to the next instruction's address; native unchanged (18.4)")
+TEST_CASE("msp hardware: A to the IAR adds to the next instruction's address, in both models (18.4)")
 {
     for (bool hardware : {true, false}) {
         CAPTURE(hardware);
@@ -616,11 +610,11 @@ TEST_CASE("msp hardware: A to the IAR adds to the next instruction's address; na
         r.load(0x1000, {0x36, 0x10, 0x20, 0x01});   // A Q=10 $2001
         r.startAt(0x1000);
         CHECK(r.run(1) == 1);
-        CHECK(r.m.msp.iar == (hardware ? 0x1007 : 0x1003));
+        CHECK(r.m.msp.iar == 0x1007);
     }
 }
 
-TEST_CASE("msp hardware: A and S with Q 00 leave the PSR alone; native unchanged (18.4)")
+TEST_CASE("msp hardware: A and S with Q 00 leave the PSR alone, in both models (18.4)")
 {
     for (bool hardware : {true, false}) {
         CAPTURE(hardware);
@@ -632,10 +626,9 @@ TEST_CASE("msp hardware: A and S with Q 00 leave the PSR alone; native unchanged
         const uint8_t before = r.m.msp.psr();
         r.startAt(0x1000);
         CHECK(r.run(1) == 1);
-        if (hardware) CHECK(r.m.msp.psr() == before);
+        CHECK(r.m.msp.psr() == before);
         CHECK(r.run(1) == 1);
-        if (hardware) CHECK(r.m.msp.psr() == before);
-        else CHECK(r.m.msp.psr() != before);
+        CHECK(r.m.msp.psr() == before);
     }
 }
 
