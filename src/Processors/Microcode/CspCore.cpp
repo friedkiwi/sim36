@@ -347,6 +347,14 @@ void CspCore::put(uint8_t lsr, uint16_t value)
     if (prefix_.active && lsr == kLsrWordAtAddress) prefix_.dirty = true;
 }
 
+void CspCore::storedBadParity(uint16_t address)
+{
+    // Main storage checks the byte the CSP stored: an MSP check (PEB 01)
+    // that the MSP records (section 18.4, INFERRED).
+    machineCheck(kPebMspCheck);
+    msp_.mainStorageDataParityCheck(address);
+}
+
 bool CspCore::evenMainStorageWord(uint8_t lsr) const
 {
     // Under a main storage prefix register 3 is the aligned halfword holding
@@ -803,10 +811,13 @@ void CspCore::executeOp4(const CspInstruction& in)
         stepR2();
         return;
     }
-    case Op::StoreMain:
+    case Op::StoreMain: {
+        const bool bad = (s_.lsrBadParity[r1 & 0x3F] & (x ? 2 : 1)) != 0;
         if (!writeMain(a2, getByte(r1, x))) return;
+        if (bad) storedBadParity(a2);
         stepR2();
         return;
+    }
     case Op::LoadMainHalfword:
     case Op::StoreMainHalfword: {
         // High byte at the lower address; R2 += 2 (01 §5.1).  Under a main
@@ -820,10 +831,13 @@ void CspCore::executeOp4(const CspInstruction& in)
             if (!readMain(a, high) || !readMain(static_cast<uint16_t>(a + 1), low)) return;
             put(r1, static_cast<uint16_t>((high << 8) | low));
         } else {
+            const uint8_t bad = s_.lsrBadParity[r1 & 0x3F];
             const uint16_t v = get(r1);
             if (!writeMain(a, static_cast<uint8_t>(v >> 8)) ||
                 !writeMain(static_cast<uint16_t>(a + 1), static_cast<uint8_t>(v & 0xFF)))
                 return;
+            if (bad & 2) storedBadParity(a);
+            else if (bad & 1) storedBadParity(static_cast<uint16_t>(a + 1));
         }
         put(r2, static_cast<uint16_t>(a + 2));
         return;

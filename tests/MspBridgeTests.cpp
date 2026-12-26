@@ -782,3 +782,26 @@ TEST_CASE("csp bridge: with register 36 bit 80 a CSP storage access is not valid
     r.b().writeMspRegister(0x36, 0x00);
     CHECK(r.b().writeMain(0x0100, 0x22));
 }
+
+TEST_CASE("csp bridge: main storage taking a bad-parity byte sets SB4 08 and records the frame in 35/34 (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    CHECK(r.b().writeMain(0x0100, 0x11));   // real, PCSP 00
+    r.b().mainStorageDataParityCheck(0x0100);
+    CHECK((r.b().readMspRegister(0x44) & 0x08) != 0);
+    CHECK(r.b().readMspRegisterPair(0x35) == 0x0000);
+    r.b().writeMspRegister(0xA7, 0x10);      // real, high bits 10: 100000 + address
+    CHECK(r.b().writeMain(0x0100, 0x11));
+    r.b().mainStorageDataParityCheck(0x0100);
+    CHECK(r.b().readMspRegisterPair(0x35) == 0x0200);
+}
+
+TEST_CASE("csp bridge: CMR code 2 translates CSP accesses through the ATRs at 80 (18.4)")
+{
+    Rig r(2 * 1024 * 1024);
+    r.b().writeMspRegisterPair(0x80, 0x0005);   // ATR 80: frame 5
+    r.b().writeMspRegister(0x3E, 0x04);         // CMR code 2
+    r.b().writeMspRegister(0xA7, 0x80);         // translate
+    CHECK(r.b().writeMain(0x0010, 0x5A));
+    CHECK(r.m.readByte(5 * 2048 + 0x10) == 0x5A);
+}

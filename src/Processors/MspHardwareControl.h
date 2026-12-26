@@ -88,6 +88,7 @@ public:
     static constexpr uint8_t kSb2AddressCompare = 0x20;  // MS address compare stop VERIFIED
     static constexpr uint8_t kSb2FirstCycle = 0x08;      // VERIFIED (name)
     static constexpr uint8_t kSb2MspCheck = 0x02;        // SB4 or SB5 not zero VERIFIED
+    static constexpr uint8_t kSb4StorageDataParity = 0x08; // main storage took bad parity (section 18.4) INFERRED
     static constexpr uint8_t kSb4CspWriteParity = 0x80;  // a CSP register write through a bad-parity address (section 18.4) INFERRED
     static constexpr uint8_t kSb4NotValidAddress = 0x10; // VERIFIED
     static constexpr uint8_t kSb4BeyondStorage = 0x02;   // a CSP access beyond installed storage (section 18.4) INFERRED
@@ -160,6 +161,9 @@ public:
     // A CSP register-space access whose address byte had bad parity: SB5 01
     // on a read, SB4 80 on a write (section 18.4, INFERRED).
     virtual void cspAddressParityCheck(bool write) = 0;
+    // Main storage took a byte with bad parity at a real address: SB4 08,
+    // and registers 35/34 hold the failing 2K frame (section 18.4, INFERRED).
+    virtual void storageDataParityCheck(int real) = 0;
     virtual double levelFiveDelayMicros() const = 0;
     virtual void setLevelFiveMicrosPerInstruction(double micros) = 0;
     virtual void setLevelFiveListener(std::function<void(MspStopCause cause, double delayMicros)> listener) = 0;

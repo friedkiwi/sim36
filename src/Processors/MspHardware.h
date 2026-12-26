@@ -26,6 +26,13 @@ public:
     void markBadParity(uint16_t address) override;
     bool indexRegisterBadParity(int xr) const override;
     bool registerBadParity(uint16_t address) const override;
+    void storageDataParityCheck(int real) override
+    {
+        status_.sb4 |= kSb4StorageDataParity;
+        const int frame = real >> 11;
+        other_[0x35] = static_cast<uint8_t>(frame >> 8);
+        other_[0x34] = static_cast<uint8_t>(frame);
+    }
     void cspAddressParityCheck(bool write) override
     {
         if (write) status_.sb4 |= kSb4CspWriteParity;

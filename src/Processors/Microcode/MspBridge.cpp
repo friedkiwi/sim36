@@ -15,10 +15,11 @@ namespace {
 // The ATR group a translated CSP access goes through, by the CMR's bank code
 // (bits 06), as the index of the group's first ATR in MachineState::atr
 // (system address minus 80).  Code 0 is task group 0 (C0) and code 1 I/O
-// group 0 (E0), both INFERRED from IBM code that needs them; codes 2 and 3,
-// I/O group 1 (A0) and task group 1 (80), are ASSUMED: the four banks the
-// 5364's service program names, in the order left over (M-02).
-constexpr int kCmrGroupBase[4] = {0xC0 - 0x80, 0xE0 - 0x80, 0xA0 - 0x80, 0x80 - 0x80};
+// group 0 (E0), both INFERRED from IBM code that needs them; code 2 is
+// task group 1 (80), INFERRED from IBM's storage card test, which sets CMR 04
+// and the ATR at 80 for its CSP stores (section 18.4); code 3, I/O group 1
+// (A0), is what is left (ASSUMED) (M-02).
+constexpr int kCmrGroupBase[4] = {0xC0 - 0x80, 0xE0 - 0x80, 0x80 - 0x80, 0xA0 - 0x80};
 
 }  // namespace
 
@@ -139,6 +140,7 @@ bool MspBridge::writeMain(uint16_t address, uint8_t value)
     int real = 0;
     if (!resolveMain(address, true, real)) return false;
     m_.writeByte(real, value);
+    lastWriteReal_ = real;
     return true;
 }
 
@@ -172,6 +174,13 @@ void MspBridge::mspAddressParityCheck(bool write)
 {
     sync_ = true;
     hw_.cspAddressParityCheck(write);
+}
+
+void MspBridge::mainStorageDataParityCheck(uint16_t address)
+{
+    sync_ = true;
+    (void)address;   // the byte the last CSP store wrote
+    hw_.storageDataParityCheck(lastWriteReal_);
 }
 
 void MspBridge::resetMspByCsp()
