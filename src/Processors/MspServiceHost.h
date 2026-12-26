@@ -66,6 +66,7 @@ enum class MspStopCause : uint8_t {
     SoftStop,              // SB1 04
     StepStop,              // run control 08
     Reset,                 // the CSP's MSP reset (MPLF E,8)
+    RegisterParity,        // an index register byte with bad parity (hardware mode)
 };
 
 // Both causes are the same check to the main storage processor: the

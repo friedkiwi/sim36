@@ -844,10 +844,16 @@ void CspCore::executeOp4(const CspInstruction& in)
             // decrement (INFERRED, section 18.4).
             const bool same = r1 == r2;
             if (same) put(r2, static_cast<uint16_t>(a2 - 1));
-            if (in.operation == Op::WriteMspRegister)
+            const uint8_t bad = s_.lsrBadParity[r1 & 0x3F];
+            if (in.operation == Op::WriteMspRegister) {
                 msp_.writeMspRegister(reg, getByte(r1, x));
-            else
+                if (bad & (x ? 2 : 1)) msp_.markMspRegisterBadParity(reg);
+            } else {
                 msp_.writeMspRegisterPair(reg, get(r1));
+                // The pair's high byte is the odd register (R-03).
+                if (bad & 2) msp_.markMspRegisterBadParity(static_cast<uint16_t>(reg | 1));
+                if (bad & 1) msp_.markMspRegisterBadParity(static_cast<uint16_t>(reg & ~1));
+            }
             if (!same) put(r2, static_cast<uint16_t>(a2 - 1));
             return;
         }

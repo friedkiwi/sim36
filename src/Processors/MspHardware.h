@@ -23,6 +23,8 @@ public:
 
     void resetMsp() override;
     void raiseResetLevelFive() override { raiseLevelFive(MspStopCause::Reset, 0); }
+    void markBadParity(uint16_t address) override;
+    bool indexRegisterBadParity(int xr) const override;
     void startMsp() override;
     void setStopLatch(bool on) override;
     void setStepMode(bool on) override { stepMode_ = on; }
@@ -93,6 +95,7 @@ private:
     uint8_t q_ = 0;            // 43, the live Q register
     uint16_t psatr_ = 0, psreg_ = 0, dir_ = 0, prpct_ = 0;
     uint8_t lcrrLow_ = 0;      // 6E
+    uint32_t badLsr_ = 0;      // bit n: register 60 + n has bad parity
     std::array<uint16_t, 128> extendedAtr_{};   // 100-17F, I/O groups 2-5
     std::array<uint8_t, 0x200> other_{};        // undocumented addresses (R-10)
     bool stopLatch_ = false;

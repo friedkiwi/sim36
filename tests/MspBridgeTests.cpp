@@ -746,3 +746,13 @@ TEST_CASE("csp bridge: the CSP's MSP reset requests level 5 until SB1 10; a powe
     r.b().writeMspRegister(0x41, 0x10);
     CHECK_FALSE(r.b().hardware().levelFiveRequest());
 }
+
+TEST_CASE("csp bridge: a register byte written with bad parity keeps it for the MSP until rewritten (18.4)")
+{
+    Rig r;
+    r.b().writeMspRegisterPair(0x69, 0x120E);
+    r.b().markMspRegisterBadParity(0x69);
+    CHECK(r.b().hardware().indexRegisterBadParity(1));
+    r.b().writeMspRegisterPair(0x69, 0x000E);
+    CHECK_FALSE(r.b().hardware().indexRegisterBadParity(1));
+}

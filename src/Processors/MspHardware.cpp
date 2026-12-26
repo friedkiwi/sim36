@@ -190,6 +190,10 @@ void MspHardware::recordStop(MspStopCause cause, uint8_t op, uint8_t q, uint8_t 
             check = true;
             break;
         case MspStopCause::AddressCompare: status_.sb2 |= kSb2AddressCompare; break;
+        case MspStopCause::RegisterParity:
+            status_.sb5 |= kSb5RegisterParity;
+            check = true;
+            break;
         case MspStopCause::SoftStop:
         case MspStopCause::StepStop:
         case MspStopCause::Reset:
@@ -315,8 +319,22 @@ uint8_t MspHardware::readLsr(uint16_t a)
     return static_cast<uint8_t>((a & 1) != 0 ? v >> 8 : v);
 }
 
+void MspHardware::markBadParity(uint16_t address)
+{
+    const uint16_t a = fold(address);
+    if (a >= 0x60 && a <= 0x7F) badLsr_ |= 1u << (a - 0x60);
+}
+
+bool MspHardware::indexRegisterBadParity(int xr) const
+{
+    const uint16_t high = xr == 1 ? kRegXr1 : kRegXr2;
+    const uint32_t bits = 3u << ((high & ~1) - 0x60);
+    return (badLsr_ & bits) != 0;
+}
+
 void MspHardware::writeLsr(uint16_t a, uint8_t value)
 {
+    badLsr_ &= ~(1u << (a - 0x60));
     MspRegisters& r = m_.msp;
     auto merge = [&](uint16_t& reg) {
         reg = (a & 1) != 0 ? static_cast<uint16_t>((reg & 0x00FF) | (value << 8))

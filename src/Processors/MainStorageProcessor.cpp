@@ -444,6 +444,7 @@ const char* stopCauseName(MspStopCause cause)
         case MspStopCause::SoftStop: return "soft stop";
         case MspStopCause::StepStop: return "step stop";
         case MspStopCause::Reset: return "MSP reset";
+        case MspStopCause::RegisterParity: return "register parity check";
         case MspStopCause::None: break;
     }
     return "stop";
@@ -481,6 +482,20 @@ bool MainStorageProcessor::nextIsSupervisorCall()
     if (!m_.resolve(m_.msp.iar, m_.msp.pactIar, taskAtrBase_, false, real)) return false;
     if (!m_.inRange(real, 1)) return false;
     return InstructionSet::isSvc(m_.readByte(real));
+}
+
+// Hardware mode: an operand indexed through XR1 or XR2 while a byte of
+// that register has bad parity (section 18.4, INFERRED).  The instruction
+// is suppressed and the IAR stays on it (ASSUMED).
+bool MainStorageProcessor::indexesThroughBadRegister(const Instruction& insn) const
+{
+    OperandMode m1, m2;
+    InstructionSet::modes(insn.opcode, m1, m2);
+    const auto bad = [&](OperandMode m) {
+        return (m == OperandMode::Xr1 && hw_->indexRegisterBadParity(1)) ||
+               (m == OperandMode::Xr2 && hw_->indexRegisterBadParity(2));
+    };
+    return bad(m1) || bad(m2);
 }
 
 bool MainStorageProcessor::hardwareStop(MspStopCause cause, uint16_t iarAfter, uint8_t r, bool latchOpcode)
@@ -595,6 +610,7 @@ bool MainStorageProcessor::execute()
 
     const int next = (iar + insn.length) & 0xFFFF;
     nextIar_ = static_cast<uint16_t>(next);
+    if (hw_ && indexesThroughBadRegister(insn)) return hardwareStop(MspStopCause::RegisterParity, static_cast<uint16_t>(iar), 0, true);
     atPreemptionPoint_ = false;
     iarWritten_ = false;
 

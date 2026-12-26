@@ -49,6 +49,9 @@ public:
     virtual void writeMspRegister(uint16_t address, uint8_t value) = 0;
     virtual uint16_t readMspRegisterPair(uint16_t address) = 0;
     virtual void writeMspRegisterPair(uint16_t address, uint16_t value) = 0;
+    // A register byte just written came from a CSP register byte with bad
+    // parity: the MSP keeps the bad parity (section 18.4).
+    virtual void markMspRegisterBadParity(uint16_t address) { (void)address; }
 
     // A CSP main storage byte access at a 16-bit address, extended through
     // the PACT CSP register (real) or an ATR group (translated).  False

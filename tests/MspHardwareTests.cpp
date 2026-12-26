@@ -701,3 +701,24 @@ TEST_CASE("msp hardware: SZ of decimal digits is ordinary subtraction")
     CHECK(r.m.readByte(0x2001) == 0xF9);
     CHECK(r.m.readByte(0x2002) == 0xD1);
 }
+
+TEST_CASE("msp hardware: indexing through XR1 with a bad-parity byte is an MSP check (SB5 82); a rewrite clears it (18.4)")
+{
+    Rig r;
+    r.m.msp.xr1 = 0x2000;
+    r.hw->markBadParity(HW::kRegXr1);
+    CHECK(r.hw->indexRegisterBadParity(1));
+    CHECK_FALSE(r.hw->indexRegisterBadParity(2));
+    r.load(0x1000, {0x75, 0x44, 0x00});   // L Q=44 00(XR1)
+    r.startAt(0x1000);
+    CHECK(r.run() == 0);
+    CHECK(r.msp.stopped());
+    REQUIRE_FALSE(r.host.stops.empty());
+    CHECK(r.host.stops.back() == MspStopCause::RegisterParity);
+    CHECK(r.m.msp.iar == 0x1000);
+    CHECK(r.hw->readRegister(HW::kRegSb5) == HW::kSb5RegisterParity);
+    CHECK((r.hw->readRegister(HW::kRegSb2) & HW::kSb2MspCheck) != 0);
+    CHECK((r.hw->readRegister(HW::kRegSb2) & HW::kSb2Invalid) == 0);
+    r.hw->writeRegister(HW::kRegXr1, 0x20);
+    CHECK_FALSE(r.hw->indexRegisterBadParity(1));
+}

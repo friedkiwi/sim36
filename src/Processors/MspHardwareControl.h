@@ -91,7 +91,8 @@ public:
     static constexpr uint8_t kSb4NotValidAddress = 0x10; // VERIFIED
     static constexpr uint8_t kSb4BeyondStorage = 0x02;   // a CSP access beyond installed storage (section 18.4) INFERRED
     static constexpr uint8_t kSb4StorageException = 0x01;
-    static constexpr uint8_t kSb5StorageException = 0x01;  // MSP storage exception check VERIFIED
+    static constexpr uint8_t kSb5StorageException = 0x01;
+    static constexpr uint8_t kSb5RegisterParity = 0x82;    // an index register byte with bad parity (section 18.4) INFERRED value  // MSP storage exception check VERIFIED
     static constexpr uint8_t kSb6CompareEnable = 0x80;   // enable MS address compare stop HIGH
     static constexpr uint8_t kSb6CompareReset = 0x40;    // reset address compare stop HIGH
     static constexpr uint8_t kSb6CheckReset = 0x20;      // check reset HIGH
@@ -146,6 +147,12 @@ public:
     // given here; the research uses 4 us, an ASSUMED value.  The default, 0,
     // is no delay.  The CSP's interrupt sampling decides when to honour it.
     virtual bool levelFiveRequest() const = 0;
+    // Register bytes 60-7F with bad parity (a CSP write from a register byte
+    // with bad parity; any later write clears it).  An instruction that
+    // indexes through XR1 or XR2 with a bad byte is an MSP check (section
+    // 18.4, INFERRED).
+    virtual void markBadParity(uint16_t address) = 0;
+    virtual bool indexRegisterBadParity(int xr) const = 0;
     virtual double levelFiveDelayMicros() const = 0;
     virtual void setLevelFiveMicrosPerInstruction(double micros) = 0;
     virtual void setLevelFiveListener(std::function<void(MspStopCause cause, double delayMicros)> listener) = 0;
