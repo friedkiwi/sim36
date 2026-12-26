@@ -25,7 +25,7 @@
 //     requests;
 //   - the time-out timer (IOCL A 01 on, 00 off, DK-19): after 1.0 s
 //     (ASSUMED) it raises device 0's request and IOCS B 80; IOCL 6 80 clears
-//     both.
+//     both.  An IOCL A 01 while it runs starts it again (INFERRED).
 //
 // A device number with no device behind it keeps what its registers are
 // written and reads it back (ASSUMED, the research model's), with a DPC

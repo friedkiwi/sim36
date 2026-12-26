@@ -287,6 +287,25 @@ TEST_CASE("dsa: the time-out timer raises device 0 and IOCS B 80 after a second,
     CHECK((b.iocs(0xB) & 0x80) == 0);
 }
 
+TEST_CASE("dsa: IOCL A 01 while the timer runs starts it again; IOCL A 00 stops it")
+{
+    Bench b;
+    b.iocl(0x8, 0x01);
+    b.iocl(0xA, 0x01);
+    b.wait(DataStorageAttachment::kTimeoutTenthNanos / 2);
+    b.iocl(0xA, 0x01);   // again, with no IOCL A 00 between
+    b.wait(DataStorageAttachment::kTimeoutTenthNanos - 1);
+    CHECK(b.iocs(0x8) == 0x00);
+    CHECK((b.iocs(0xB) & 0x80) == 0);
+    b.wait(1);
+    CHECK(b.iocs(0x8) == 0x80);
+    b.iocl(0x6, 0x80);
+    b.iocl(0xA, 0x01);
+    b.iocl(0xA, 0x00);
+    b.wait(2 * DataStorageAttachment::kTimeoutTenthNanos);
+    CHECK(b.iocs(0x8) == 0x00);
+}
+
 TEST_CASE("dsa: IOL 8 40 moves a buffer from and to control storage at the address LSR the IOCL E value names")
 {
     Bench b;
