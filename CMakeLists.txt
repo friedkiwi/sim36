@@ -462,6 +462,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME csp_ros_5362 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/csp-ros-5362.py)
     set_tests_properties(csp_ros_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # IBM's 5362 customer setup diskette on the microcode CSP: the problem
+    # determination ends at SRC 194F, and the setup reaches its first menu
+    # on the console; skipped without SIM36_FIRMWARE_5362 and SIM36_DSKT01.
+    add_test(NAME selftest_5362 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py)
+    set_tests_properties(selftest_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")

@@ -1848,3 +1848,82 @@ machine does, with the banked counters (18.1):
 Two tests run a few CSP words of our own on a configured machine. One shows
 which cards and devices answer for 60 MB, 120 MB and 30 MB volumes. The other
 shows writes surviving a power-on, with a read-only file left unchanged.
+
+## 19. Verifying the self-test diskettes
+
+The 5362's customer setup diskette now runs on the microcode CSP from
+power-on. It runs the self tests of every device: the work station
+controller, the console, the data storage attachment, the fixed disk and
+the diskette drive. It loads the work station controller's own code, and
+ends at the Configure-Customize program's first menu on the system console.
+This section is how to run it yourself.
+
+### 19.1 What you need
+
+Both of these are IBM's and are not part of SIM/36:
+
+- **The 5362 IPL ROS**, `8264791.bin`. [firmware.md](firmware.md) says where
+  SIM/36 looks for it and how to fetch it from bitsavers.
+- **The customer setup diskette DSKT01** as an ImageDisk capture. Release
+  5.10, `S36_130_DKST01_1.IMD`, is in bitsavers' System/36 release 5 set.
+  SIM/36 reads ImageDisk files itself, with their deleted-data marks, which
+  the diskette's label track needs. A flat image loses those marks.
+
+### 19.2 Running it
+
+`images/selftest-5362.sim` is a template. Put the diskette capture next to
+it, and the ROS where [firmware.md](firmware.md) says, then:
+
+```text
+sim36 -c images/selftest-5362.sim
+sim36> ipl
+```
+
+Watch the console with `console screen`, or connect a TN5250 client to the
+station multiplexer (127.0.0.1:2300). The template does the setup guide's
+checkout, which on the real machine is: key in Service, panel function 3,
+IPL option 1000. For SIM/36 that is:
+
+| Setting | What it does |
+|---|---|
+| `set machine model 5362`, `set machine csp-type microcode` | the 5362 with its own microcode |
+| `set machine ipl-source diskette` | IPL from the diskette |
+| `set machine ipl-option 1000` | the panel's IPL option: the customer setup checkout |
+| `create disk0 selftest-5362-disk.img 30M --yes` | a fresh blank 30 MB fixed disk every run |
+| `attach diskette0 S36_130_DKST01_1.IMD` | the diskette, **read-write**: the setup writes its diagnostic cylinder. An ImageDisk capture changes only in memory; the file is never written. Attached `ro`, the diskette's own test fails on the write-protect status. |
+
+The setup takes a long time before the console shows anything: about
+450 million CSP instructions of device tests and loading, which SIM/36
+runs in well under a minute on a current host (the guide gives the real
+machine 10 to 20 minutes). The screen then clears and the menu appears.
+`show csp` shows the panel SRC, the CSP/I and the attachments at any
+point. `trace ws` logs every twinax message to the console.
+
+With **IPL option 0000** instead, the same diskette runs the fixed-disk
+problem determination. It ends with a processor wait and SRC 194F on the
+panel ("no failure found" for drive A; 195F for drives A and B on a
+two-drive machine, §18.6). That is also correct behaviour.
+
+### 19.3 The gate
+
+`ctest -R selftest_5362` (label `firmware`) runs both: option 0000 must
+end with SRC 194F, and option 1000 must reach the menu, with the CSP
+running, the controller's code running on the CSP/I, and a full screen with
+the cursor on the option field. It is skipped (77) unless
+`SIM36_FIRMWARE_5362` (or `SIM36_FIRMWARE_MEDIA`) and `SIM36_DSKT01` name
+the ROS and the diskette capture. `SIM36_SELFTEST_KEEP` keeps the monitor
+output. The checks read machine state only; no IBM screen text is in the
+repository.
+
+### 19.4 Not there yet
+
+- **Typing at the menu.** Any key is refused for now: the controller posts
+  device status 0005 and the CSP halts with SRC A1C2.
+- **The countdown.** The setup guide describes a number that appears and
+  disappears on the console during checkout. It does not appear in SIM/36
+  yet; where it comes from is still being traced.
+- **National characters** in the menu's country names show as other
+  characters. The menu writes each name in its own national code page, and
+  the console shows code page 500.
+- **DSKT02 and DSKT03** are continuation volumes that DSKT01 loads; they do
+  not IPL on their own.
