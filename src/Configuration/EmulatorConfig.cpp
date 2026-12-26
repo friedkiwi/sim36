@@ -155,6 +155,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     multiplexHost = other.multiplexHost;
     multiplexPort = other.multiplexPort;
     iplSourceName = other.iplSourceName;
+    iplOption = other.iplOption;
     model = other.model;
     modelOrigin = other.modelOrigin;
     modelEvidence = other.modelEvidence;

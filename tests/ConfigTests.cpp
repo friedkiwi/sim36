@@ -349,6 +349,10 @@ TEST_CASE("config: the panel's IPL option is four hex digits, 0000 by default")
     CHECK(session.definition().iplOption == 0x1000);
     CHECK_THROWS(session.execute("set machine ipl-option 10000"));
     CHECK(session.definition().iplOption == 0x1000);
+    // The machine is built from a copy of the definition.
+    sim36::configuration::EmulatorConfig copy;
+    copy = session.definition();
+    CHECK(copy.iplOption == 0x1000);
 }
 
 TEST_CASE("config: obsolete load_source aliases IPL source and cannot conflict")
