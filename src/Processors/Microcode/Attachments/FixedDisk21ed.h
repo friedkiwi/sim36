@@ -50,6 +50,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -188,12 +189,13 @@ private:
     void reset();
     void command(uint8_t c);
     void driveOperation();
-    void transfer(bool write);
+    void transfer(bool write, bool here = false);
     void diagnosticWrap();
     void diagnosticTag();
     void readId();
     void verify();
     bool addressValid(int cylinder) const;
+    bool eccChecked(long long first, int count);
     static bool oddOnes(uint8_t v);
 
     StorageDataPath& path_;
@@ -203,6 +205,8 @@ private:
     uint8_t latch_ = 0;      // 28
     int liveStatus_ = -1;    // the drive register 28 follows, or -1
     bool request_ = false;
+    bool dataCheck_ = false;         // the last command ended in a data check
+    std::set<long long> badEcc_;     // sectors written with a check field that does not match
 };
 
 }  // namespace sim36::processors::microcode

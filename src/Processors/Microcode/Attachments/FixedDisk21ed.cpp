@@ -36,6 +36,8 @@ constexpr uint8_t kStatusBadParity = 0x08;
 constexpr uint8_t kErrorInvalidCommand = 0x80;
 constexpr uint8_t kResultConflictingOperations = 0x02;
 constexpr uint8_t kResultBadAddress = 0x40;
+constexpr uint8_t kResultDataCheck = 0x80;
+constexpr uint8_t kSectorRaw = 0x80;   // 25
 constexpr uint8_t kCommandReadWrite = 0x30;
 constexpr uint8_t kAddressFlag = 0x80;   // 22
 constexpr uint8_t kCommandBits = 0x3F;
@@ -221,7 +223,7 @@ uint8_t Disk21edAdapter::readRegister(uint8_t reg)
     if (reg < 0x10) {
         liveStatus_ = -1;
         // 22 keeps its bit 80 (the address flag) but does not show it.
-        latch_ = reg == kRegOperation ? static_cast<uint8_t>(reg_[reg] & 0x7F) : reg_[reg];
+        latch_ = reg == kRegOperation || reg == kRegSector ? static_cast<uint8_t>(reg_[reg] & 0x7F) : reg_[reg];
         return latch_;
     }
     if (reg == kRegWrapParity && reg_[reg] == 0) return 0x0A;   // after a reset (DK-E4)
@@ -240,7 +242,7 @@ void Disk21edAdapter::writeRegister(uint8_t reg, uint8_t value)
         latch_ = value;
         liveStatus_ = -1;
         return;
-    case kRegSector: reg_[reg] = value & 0x7F; return;
+    case kRegSector: reg_[reg] = value; return;
     case kRegCommand:
         reg_[reg] = value;
         command(value);
@@ -261,10 +263,23 @@ void Disk21edAdapter::command(uint8_t c)
                                 reg_[5]));
     reg_[kRegResult] = 0;
     reg_[kRegError] = 0;
+    const bool lastDataCheck = dataCheck_;
+    dataCheck_ = false;
+    if (c == 0x14) dataCheck_ = lastDataCheck;
     switch (c) {
     case 0x10: transfer(false); break;
+    case 0x12: transfer(false, true); break;
     case 0x11: verify(); break;
     case 0x13: readId(); break;
+    case 0x14:
+        // The last command again, as far as its outcome: after a data check
+        // the same reject, otherwise nothing (INFERRED: one drive test
+        // expects a clean end, another the data check again).
+        if (dataCheck_) {
+            status_ |= kStatusRejected;
+            reg_[kRegResult] = kResultDataCheck;
+        }
+        break;
     case 0x20: transfer(true); break;
     case 0x02: driveOperation(); break;
     case 0x01:
@@ -331,6 +346,22 @@ bool Disk21edAdapter::addressValid(int cylinder) const
     return (reg_[kRegOperation] & kAddressFlag) != 0 || cylinder == drive_.cylinder();
 }
 
+// Sectors written with 25's bit 80 carry a check field that does not match
+// their data (ASSUMED: the drive test writes them so, reads them back with
+// the bit, and expects a verify without it to end in a data check, 26 80).
+bool Disk21edAdapter::eccChecked(long long first, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        if (badEcc_.count(first + i) != 0) {
+            status_ |= kStatusRejected;
+            reg_[kRegResult] = kResultDataCheck;
+            dataCheck_ = true;
+            return false;
+        }
+    }
+    return true;
+}
+
 // 11: the sectors read without moving their data, 24 counting them as a
 // negative number (FF one, FE two); the arm ends on the last one's
 // cylinder and head (INFERRED from the drive test that reads the last
@@ -342,18 +373,20 @@ void Disk21edAdapter::verify()
     const int cylinder = ((reg_[kRegOperation] & 0x03) << 8) | reg_[kRegByte];
     const int head = (reg_[kRegOperation] >> 2) & 0x03;
     const int count = 0x100 - reg_[kRegCount];
-    const long long last = FixedDiskDrive::linear(cylinder, head, reg_[kRegSector]) + count - 1;
+    const long long first = FixedDiskDrive::linear(cylinder, head, reg_[kRegSector] & 0x7F);
+    const long long last = first + count - 1;
     const int lastCylinder = static_cast<int>(last / (FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack));
     const int lastHead = static_cast<int>(last / FixedDiskDrive::kSectorsPerTrack % FixedDiskDrive::kHeads);
     if (path_.eventsOn())
         path_.event(fmt::format("21ED: verify {} sectors, cylinder {} head {} sector {}{}", count, cylinder, head,
-                                reg_[kRegSector], !addressValid(lastCylinder) ? ", rejected" : ""));
+                                reg_[kRegSector] & 0x7F, !addressValid(lastCylinder) ? ", rejected" : ""));
     if (!addressValid(lastCylinder)) {
         status_ |= kStatusRejected;
         reg_[kRegResult] = kResultBadAddress;
         return;
     }
     drive_.place(lastCylinder, lastHead);
+    if (!eccChecked(first, count)) return;
 }
 
 // 13: the IDs passing under the drive's selected head from the next one on,
@@ -379,12 +412,16 @@ void Disk21edAdapter::readId()
         path_.event(fmt::format("21ED: read ID, cylinder {} head {} sector {}", cylinder, head, sector));
 }
 
-void Disk21edAdapter::transfer(bool write)
+// 10 read, 20 write; 12 reads at the arm's cylinder and head, 22 and 23
+// not an address (ASSUMED: the drive test sends 12 with 22 = 01-03 and
+// 23 = 00 on a seeked cylinder and expects a read).
+void Disk21edAdapter::transfer(bool write, bool here)
 {
-    const int cylinder = ((reg_[kRegOperation] & 0x03) << 8) | reg_[kRegByte];
-    const int head = (reg_[kRegOperation] >> 2) & 0x03;
-    const int sector = reg_[kRegSector];
-    if (!addressValid(cylinder)) {
+    const int cylinder = here ? drive_.cylinder() : ((reg_[kRegOperation] & 0x03) << 8) | reg_[kRegByte];
+    const int head = here ? drive_.head() : (reg_[kRegOperation] >> 2) & 0x03;
+    const int sector = reg_[kRegSector] & 0x7F;
+    const bool raw = (reg_[kRegSector] & kSectorRaw) != 0;
+    if (!here && !addressValid(cylinder)) {
         status_ |= kStatusRejected;
         reg_[kRegResult] = kResultBadAddress;
         if (path_.eventsOn()) path_.event(fmt::format("21ED: {} cylinder {} rejected", write ? "write" : "read", cylinder));
@@ -396,9 +433,16 @@ void Disk21edAdapter::transfer(bool write)
     std::vector<uint8_t> data(sectors * FixedDiskDrive::kSectorBytes, 0);
     if (write) {
         path_.fromStorage(data.data(), n);
-        for (std::size_t i = 0; i < sectors; ++i)
-            drive_.writeSector(first + static_cast<long long>(i), data.data() + i * FixedDiskDrive::kSectorBytes);
+        for (std::size_t i = 0; i < sectors; ++i) {
+            const long long at = first + static_cast<long long>(i);
+            drive_.writeSector(at, data.data() + i * FixedDiskDrive::kSectorBytes);
+            if (raw)
+                badEcc_.insert(at);
+            else
+                badEcc_.erase(at);
+        }
     } else {
+        if (!raw && !eccChecked(first, static_cast<int>(sectors))) return;
         for (std::size_t i = 0; i < sectors; ++i)
             drive_.readSector(first + static_cast<long long>(i), data.data() + i * FixedDiskDrive::kSectorBytes);
         path_.intoStorage(data.data(), n);
