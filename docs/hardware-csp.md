@@ -1417,7 +1417,11 @@ multi-sector command and the sector's 0.8 of a slot (below) fix the
 loader. The run now stops in a processor wait with SRC 1941 at 344.95
 million instructions, after the supervisor has gone on to the fixed disk,
 device 1, which the card does not have yet (track A: the 21ED adapter,
-parked for M3b).
+parked for M3b). After an IOL 7 reset, its first read of device 1's
+register 00 (select 20) gets the DPC parity check (IOCS B 21), and the
+supervisor halts. Getting further needs a device 1 behind the card that
+passes the adapter tests DSKT01 runs next; the research model does not
+get through them either yet.
 
 **Choices.** The grades are as in section 2.
 
