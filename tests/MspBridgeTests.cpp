@@ -729,3 +729,17 @@ TEST_CASE("csp bridge: a CSP access beyond installed storage sets SB4 10 and 02 
     CHECK_FALSE(r.b().readMain(0x0000, v));
     CHECK((r.b().readMspRegister(0x44) & 0x12) == 0x12);
 }
+
+TEST_CASE("csp bridge: with register 36 bit 08 a CSP main storage access takes one instruction time more (18.4)")
+{
+    Rig r;
+    const uint64_t t0 = r.s.clockTime;
+    CHECK(r.b().writeMain(0x0010, 0x5A));
+    CHECK(r.s.clockTime == t0);
+    r.b().writeMspRegister(0x36, 0x08);
+    CHECK(r.b().writeMain(0x0010, 0x5A));
+    uint8_t v = 0;
+    CHECK(r.b().readMain(0x0010, v));
+    CHECK(v == 0x5A);
+    CHECK(r.s.clockTime == t0 + 2 * kCspTenthNanosPerInstruction);
+}
