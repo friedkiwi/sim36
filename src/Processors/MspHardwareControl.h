@@ -88,7 +88,8 @@ public:
     static constexpr uint8_t kSb2AddressCompare = 0x20;  // MS address compare stop VERIFIED
     static constexpr uint8_t kSb2FirstCycle = 0x08;      // VERIFIED (name)
     static constexpr uint8_t kSb2MspCheck = 0x02;        // SB4 or SB5 not zero VERIFIED
-    static constexpr uint8_t kSb4TaskParity = 0x40;      // task-0 parity VERIFIED (name)
+    static constexpr uint8_t kSb4TaskParity = 0x40;
+    static constexpr uint8_t kSb4FirstPage = 0x20;       // first 2K page accessed VERIFIED (name); set by the SB1 01 forced check (section 18.4) INFERRED      // task-0 parity VERIFIED (name)
     static constexpr uint8_t kSb4SingleBit = 0x08;      // single-bit error VERIFIED; also a bad-parity store (section 18.4) INFERRED
     static constexpr uint8_t kSb4MultipleBit = 0x04;    // multiple-bit error VERIFIED; also set with 08 on a corrected read (section 18.4) INFERRED
     static constexpr uint8_t kSb4CspWriteParity = 0x80;  // a CSP register write through a bad-parity address (section 18.4) INFERRED

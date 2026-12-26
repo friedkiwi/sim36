@@ -432,6 +432,7 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
                 // the CSP (the MSP tests' check test writes 41 and expects
                 // SB2 4A after a reset; which SB1 bit forces it is ASSUMED).
                 status_.sb2 |= kSb2ForcedCheck;
+                status_.sb4 |= kSb4FirstPage;   // IBM test T2092 (section 18.4, INFERRED)
                 forcedCheck_ = true;
                 checkRequest_ = true;
             }

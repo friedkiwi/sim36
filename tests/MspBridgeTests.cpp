@@ -662,13 +662,15 @@ TEST_CASE("csp bridge: a configured ROS path that is not there is an error namin
     CHECK(what.find("rom.bin") != std::string::npos);
 }
 
-TEST_CASE("csp bridge: SB1 01 forces an MSP check: SB2 40 and 02, PEB 01 and a machine check (18.4)")
+TEST_CASE("csp bridge: SB1 01 forces an MSP check: SB2 40 and 02, SB4 20, PEB 01 and a machine check (18.4)")
 {
     Rig r;
     r.s.checksEnabled = true;
     const uint8_t before = r.b().readMspRegister(0x42);
     r.b().writeMspRegister(0x41, 0x01);
     CHECK(r.b().readMspRegister(0x42) == static_cast<uint8_t>(before | 0x42));
+    CHECK(r.b().readMspRegister(0x44) == 0x20);
+    CHECK(r.b().readMspRegister(0x45) == 0x00);
     CHECK(r.s.processorErrorByte == 0x01);
     CHECK(r.s.machineCheckPending);
     // A check reset drops 02; a second SB1 write without 01 raises nothing.
