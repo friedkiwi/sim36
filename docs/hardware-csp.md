@@ -1424,6 +1424,8 @@ supervisor halts. Getting further needs a device 1 behind the card that
 passes the adapter tests DSKT01 runs next; the research model does not
 get through them either yet.
 
+**The customer setup (IPL option 1000).** DSKT01 5.10 with `set machine ipl-option 1000` runs autoconfig's device walk. On the diskette entry it runs the diskette segments one by one, and any failure halts with SRC CFD2. Attach the `.IMD` without `ro`: a setup segment wants a write-enabled diskette, and the setup later formats and writes the diskette's cylinder 76. Those writes stay in memory. With the rules below (2026-12-26), every diskette segment passes: drive status, speed, stepper phases, head-wear counter, the wrap format, write and read, the scan, and the label read. The supervisor then loads its next modules. From 426.37 million instructions the CSP waits at CS 31A7-31AE: it issues IOCL 7 02 to the bus coupler at C0 and polls its IOS 2 for bits 70, which never come (section 18.2). With the default option 0000 the run still ends at SRC 194F after 469.25 million instructions, with or without `ro`.
+
 **Choices.** The grades are as in section 2.
 
 | Choice | Grade | Why |
