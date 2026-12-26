@@ -18,6 +18,7 @@
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
+#include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
 
@@ -98,6 +99,10 @@ void MicrocodeControlProcessor::configureAttachments()
             return std::make_unique<Dlc6Diskette>(path, drive);
         });
     }
+    // The fixed disk, device 1 (section 18.5).  It reads the machine's disk
+    // volume, when there is one, and keeps its writes in memory.
+    const storage::DiskBackend* volume = media_ != nullptr ? &media_->disk() : nullptr;
+    dsa->addDevice(1, [volume](StorageDataPath& path) { return std::make_unique<Disk21edAdapter>(path, volume); });
     // `trace disk`: the card's commands, transfers and the diskette's bytes.
     dsa->setEventLog([this] { return trace_.on(monitor::TraceDisk); },
                      [this](const std::string& text) { trace_.diskIo("{} [{}]", text, state_.instructions); });

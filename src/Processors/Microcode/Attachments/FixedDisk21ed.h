@@ -1,0 +1,166 @@
+// The 5362's fixed disk: the 21ED disk adapter and its drive, storage device
+// 1 of the data storage attachment at B0 (DK-F1).  The drive is the one the
+// System/23's 5247 uses: two disks, four heads, the 30 MB version.
+//
+// Two halves, as on the hardware:
+//
+//   - the adapter (Disk21edAdapter): device 1's register window, registers
+//     20-3B at select 20 + r.  It takes commands in 21, moves data by the
+//     attachment's cycle steal, and passes drive operations between the
+//     processor and the drive;
+//   - the drive (FixedDiskDrive): a motor, an arm, a disk that turns, four
+//     status registers and four command registers reached over the drive
+//     interface (an 8-bit bus with two register select lines and odd
+//     parity), and the sectors.
+//
+// The adapter's registers:
+//   20  status: 04 busy, 10 command rejected, 02 the drive's start latch is
+//       off (after a reset, until a start; see FixedDiskDrive).  A write
+//       clears 10 and drops the device's request.
+//   21  command, written last: 10 read, 20 write, 02 a drive operation (22
+//       says which), 01 accepted with no effect, 03 accepted with no
+//       request; anything else is rejected (20 |= 10, 27 = 80).  Every
+//       command but 03 ends with the device's request.
+//   22  the address's first byte (80 | head << 2 | cylinder >> 8), or the
+//       drive operation: 00-03 read drive status register 0-3 into 28,
+//       04-07 write 23 to drive command register 0-3; with 08 more the
+//       byte goes with bad parity and the drive ignores it.  Seven bits.
+//   23  the cylinder's low byte, or the byte for the drive.
+//   25  the sector; seven bits.
+//   26, 27  the command's status: 27 80 rejected.
+//   28  the bus latch: a read of 21-27 or 29-2F loads it with that
+//       register; a drive status read loads it, and while it is read again
+//       it follows the drive's live status lines.
+//   30-3B  diagnostic lines: 31 <- 02 sends 33 round the adapter's wrap,
+//       3B = ~33, 3A = 74 | odd parity of 33 (inverted with 32 = 06), and
+//       raises no request.
+//   Every other register reads back what was written.
+// An IOL 7 with bit 01 resets adapter and drive: 21 = 02, 22 = 06, 23 =
+// 80, the diagnostic lines and 28 cleared.
+//
+// Each rule's evidence and grade is in docs/hardware-csp.md section 18.5.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Processors/Microcode/Attachments/DataStorageAttachment.h"
+
+namespace sim36::storage { class DiskBackend; }
+
+namespace sim36::processors::microcode {
+
+// The drive.  Time is guest time in tenths of a nanosecond.
+//
+// Status registers (read with the drive operation 00-03); the low two bits
+// of the last control byte choose what registers 1 and 3 and part of 0
+// show (the diagnostic selection, 18.5):
+//   0  10 ready (the motor up to speed), 80 the fault latch; with
+//      selection 3, 08 the sector pulse.
+//   1  C9; selection 2 shows the sector pulse in 80 and the bit clock in
+//      10, selection 3 the bit clock counter in 1F.
+//   2  20 the 30 MB drive, 80 seek complete, 04 on track, 08 the sector
+//      pulse, 10 index, 01/02 the sector counter's two Gray-coded bits.
+//   3  the sector counter's Gray-coded bits in 03; selection 2 the byte
+//      counter in 3C, otherwise 30.
+// Command registers (write with 04-07):
+//   0  a seek: 40 recalibrates (the arm to cylinder 0).
+//   2  control: 80 resets the fault latch and sets the start latch off and
+//      recalibrates, 40 sets the fault latch, 20 starts the motor (not
+//      ready while it comes up to speed; the start latch on), 10 sets the
+//      start latch off; 03 the diagnostic selection.
+//   3  the wrap: status register 2 shows its byte once.
+class FixedDiskDrive {
+public:
+    static constexpr int kSectorBytes = 256;
+    static constexpr int kSectorsPerTrack = 68;
+    static constexpr int kHeads = 4;
+    // Data cylinders 0-442; 443 the spare cylinder, which also names the
+    // drive's capacity, 444 the customer engineer's cylinder (DK-F2).
+    static constexpr int kDataCylinders = 443;
+    static constexpr int kTypeCylinder = 443;
+    static constexpr int kCylinders = 445;
+    // One turn at 3600 rpm with 70 sector slots a track, 68 used (the
+    // 5247 manual's format; the speed ASSUMED).
+    static constexpr uint64_t kTurn = 166'666'667ULL;
+    static constexpr int kSectorSlots = 70;
+    // The motor's time to come up to speed after a start (ASSUMED).
+    static constexpr uint64_t kSpinUp = 1'000'000'000ULL;       // 100 ms
+    // A recalibration (ASSUMED).
+    static constexpr uint64_t kRecalibrate = 200'000'000ULL;    // 20 ms
+
+    // `source`: sectors to read through, or null for a blank drive.  The
+    // drive never writes to it: writes stay in memory.
+    explicit FixedDiskDrive(const storage::DiskBackend* source = nullptr);
+
+    void reset(uint64_t now);
+    uint8_t status(int rs, uint64_t now);
+    void command(int rs, uint8_t value, uint64_t now);
+    bool ready(uint64_t now) const { return now >= upToSpeedAt_; }
+    bool startLatch() const { return started_; }
+    bool wrapPending() const { return wrap_ >= 0; }
+    int cylinder() const { return cylinder_; }
+
+    // Sectors by linear number, (cylinder x 4 + head) x 68 + sector.
+    void readSector(long long linear, uint8_t* data) const;
+    void writeSector(long long linear, const uint8_t* data);
+    static long long linear(int cylinder, int head, int sector)
+    {
+        return (static_cast<long long>(cylinder) * kHeads + head) * kSectorsPerTrack + sector;
+    }
+
+    std::string describe(uint64_t now) const;
+
+private:
+    uint64_t slot(uint64_t now) const { return now * kSectorSlots / kTurn; }
+    // Fractions of a sector slot: the pulse is the slot's first half; the
+    // byte counter counts 16 steps a slot, the bit clock counter 32.
+    uint64_t sub(uint64_t now, int steps) const { return now * kSectorSlots * steps / kTurn; }
+    uint8_t gray(uint64_t now) const;
+    bool pulse(uint64_t now) const { return (sub(now, 2) & 1) == 0; }
+    bool index(uint64_t now) const { return slot(now) % kSectorSlots == 0; }
+    bool seeking(uint64_t now) const { return now < seekDoneAt_; }
+
+    const storage::DiskBackend* source_;
+    std::map<long long, std::vector<uint8_t>> written_;
+    uint64_t upToSpeedAt_ = 0;
+    uint64_t seekDoneAt_ = 0;
+    int cylinder_ = 0;
+    bool started_ = false;
+    bool fault_ = false;
+    uint8_t control_ = 0;
+    int wrap_ = -1;
+};
+
+class Disk21edAdapter final : public StorageDevice {
+public:
+    Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source = nullptr);
+
+    uint8_t readRegister(uint8_t reg) override;
+    void writeRegister(uint8_t reg, uint8_t value) override;
+    bool requestLine() override { return request_; }
+    void attachmentLoad(uint8_t m, uint8_t value) override;
+    std::vector<std::string> describe() override;
+
+    FixedDiskDrive& drive() { return drive_; }
+
+private:
+    void reset();
+    void command(uint8_t c);
+    void driveOperation();
+    void transfer(bool write);
+    void diagnosticWrap();
+
+    StorageDataPath& path_;
+    FixedDiskDrive drive_;
+    std::array<uint8_t, 32> reg_{};
+    uint8_t status_ = 0;     // 20's own bits
+    uint8_t latch_ = 0;      // 28
+    int liveStatus_ = -1;    // the drive register 28 follows, or -1
+    bool request_ = false;
+};
+
+}  // namespace sim36::processors::microcode

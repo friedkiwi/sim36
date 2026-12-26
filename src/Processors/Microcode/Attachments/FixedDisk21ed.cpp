@@ -1,0 +1,317 @@
+#include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include <fmt/format.h>
+
+#include "Storage/DiskBackend.h"
+
+namespace sim36::processors::microcode {
+
+namespace {
+
+// Adapter registers (select 20 + r).
+constexpr uint8_t kRegStatus = 0x00;
+constexpr uint8_t kRegCommand = 0x01;
+constexpr uint8_t kRegOperation = 0x02;   // 22
+constexpr uint8_t kRegByte = 0x03;        // 23
+constexpr uint8_t kRegSector = 0x05;      // 25
+constexpr uint8_t kRegResult = 0x06;      // 26
+constexpr uint8_t kRegError = 0x07;       // 27
+constexpr uint8_t kRegLatch = 0x08;       // 28
+constexpr uint8_t kRegWrapControl = 0x11; // 31
+constexpr uint8_t kRegWrapMode = 0x12;    // 32
+constexpr uint8_t kRegWrapData = 0x13;    // 33
+constexpr uint8_t kRegWrapParity = 0x1A;  // 3A
+constexpr uint8_t kRegWrapResult = 0x1B;  // 3B
+
+constexpr uint8_t kStatusNotStarted = 0x02;
+constexpr uint8_t kStatusRejected = 0x10;
+
+constexpr uint8_t kErrorRejected = 0x80;
+
+// Drive operations in 22.
+constexpr uint8_t kOperationWrite = 0x04;
+constexpr uint8_t kOperationBadParity = 0x08;
+
+}  // namespace
+
+// ---- the drive -------------------------------------------------------------
+
+FixedDiskDrive::FixedDiskDrive(const storage::DiskBackend* source) : source_(source) {}
+
+void FixedDiskDrive::reset(uint64_t now)
+{
+    (void)now;
+    started_ = false;
+    fault_ = false;
+    control_ = 0;
+    wrap_ = -1;
+}
+
+// The sector counter's two low bits in Gray code, in the order the drive
+// test expects them to follow one another: 0, 2, 3, 1.
+uint8_t FixedDiskDrive::gray(uint64_t now) const
+{
+    static constexpr uint8_t kOrder[4] = {0, 2, 3, 1};
+    return kOrder[slot(now) & 3];
+}
+
+uint8_t FixedDiskDrive::status(int rs, uint64_t now)
+{
+    const int selection = control_ & 0x03;
+    switch (rs & 3) {
+    case 0: {
+        uint8_t v = static_cast<uint8_t>((ready(now) ? 0x10 : 0) | (fault_ ? 0x80 : 0));
+        if (selection == 3 && pulse(now)) v |= 0x08;
+        return v;
+    }
+    case 1:
+        if (selection == 2)
+            return static_cast<uint8_t>(0x49 | (pulse(now) ? 0x80 : 0) | ((sub(now, 32) & 1) != 0 ? 0x10 : 0));
+        if (selection == 3) return static_cast<uint8_t>(0xC0 | (sub(now, 32) & 0x1F));
+        return 0xC9;
+    case 2: {
+        if (wrap_ >= 0) {
+            const uint8_t v = static_cast<uint8_t>(wrap_);
+            wrap_ = -1;
+            return v;
+        }
+        uint8_t v = 0x20;
+        if (!seeking(now)) v |= 0x80 | 0x04;
+        if (pulse(now)) v |= 0x08;
+        if (index(now)) v |= 0x10;
+        return static_cast<uint8_t>(v | gray(now));
+    }
+    default:
+        if (selection == 2) return static_cast<uint8_t>(((sub(now, 16) & 0x0F) << 2) | gray(now));
+        return static_cast<uint8_t>(0x30 | gray(now));
+    }
+}
+
+void FixedDiskDrive::command(int rs, uint8_t value, uint64_t now)
+{
+    switch (rs & 3) {
+    case 0:
+        if ((value & 0x40) != 0) {
+            cylinder_ = 0;
+            seekDoneAt_ = now + kRecalibrate;
+        }
+        break;
+    case 2:
+        control_ = value;
+        if ((value & 0x80) != 0) {
+            fault_ = false;
+            started_ = false;
+            cylinder_ = 0;
+            seekDoneAt_ = now + kRecalibrate;
+        }
+        if ((value & 0x40) != 0) fault_ = true;
+        if ((value & 0x20) != 0) {
+            started_ = true;
+            upToSpeedAt_ = now + kSpinUp;
+        }
+        if ((value & 0x10) != 0) started_ = false;
+        break;
+    case 3: wrap_ = value; break;
+    default: break;
+    }
+}
+
+void FixedDiskDrive::readSector(long long linear, uint8_t* data) const
+{
+    const auto w = written_.find(linear);
+    if (w != written_.end()) {
+        std::memcpy(data, w->second.data(), kSectorBytes);
+        return;
+    }
+    if (linear / (kSectorsPerTrack * kHeads) == kTypeCylinder) {
+        // The spare cylinder names the drive's capacity in its first two
+        // bytes, EBCDIC "30", then blanks (DK-F2; the rest ASSUMED).
+        std::memset(data, 0x40, kSectorBytes);
+        data[0] = 0xF3;
+        data[1] = 0xF0;
+        return;
+    }
+    if (source_ != nullptr && linear < source_->sectorCount() && source_->readSector(linear, data)) return;
+    std::memset(data, 0, kSectorBytes);
+}
+
+void FixedDiskDrive::writeSector(long long linear, const uint8_t* data)
+{
+    written_[linear].assign(data, data + kSectorBytes);
+}
+
+std::string FixedDiskDrive::describe(uint64_t now) const
+{
+    return fmt::format("drive: {}, start latch {}, cylinder {}{}, control {:02X}{}, {} sector(s) written",
+                       ready(now) ? "ready" : "coming up to speed", started_ ? "on" : "off", cylinder_,
+                       seeking(now) ? " (seeking)" : "", control_, fault_ ? ", fault" : "", written_.size());
+}
+
+// ---- the adapter -----------------------------------------------------------
+
+Disk21edAdapter::Disk21edAdapter(StorageDataPath& path, const storage::DiskBackend* source)
+    : path_(path), drive_(source)
+{
+    reset();
+}
+
+void Disk21edAdapter::reset()
+{
+    for (int r = 0x10; r < 0x20; ++r) reg_[r] = 0;
+    reg_[kRegCommand] = 0x02;
+    reg_[kRegOperation] = 0x06;
+    reg_[kRegByte] = 0x80;
+    status_ = 0;
+    latch_ = 0;
+    liveStatus_ = -1;
+    request_ = false;
+    drive_.reset(path_.clockTime());
+}
+
+void Disk21edAdapter::attachmentLoad(uint8_t m, uint8_t value)
+{
+    if (m == 0x7 && (value & 0x01) != 0) reset();
+}
+
+uint8_t Disk21edAdapter::readRegister(uint8_t reg)
+{
+    reg &= 0x1F;
+    const uint64_t now = path_.clockTime();
+    if (reg == kRegStatus) {
+        return static_cast<uint8_t>(status_ | (drive_.startLatch() ? 0 : kStatusNotStarted));
+    }
+    if (reg == kRegLatch) {
+        if (liveStatus_ >= 0) latch_ = drive_.status(liveStatus_, now);
+        return latch_;
+    }
+    if (reg < 0x10) {
+        liveStatus_ = -1;
+        latch_ = reg_[reg];
+        return latch_;
+    }
+    if (reg == kRegWrapParity && reg_[reg] == 0) return 0x0A;   // after a reset (DK-E4)
+    return reg_[reg];
+}
+
+void Disk21edAdapter::writeRegister(uint8_t reg, uint8_t value)
+{
+    reg &= 0x1F;
+    switch (reg) {
+    case kRegStatus:
+        status_ &= static_cast<uint8_t>(~kStatusRejected);
+        request_ = false;
+        return;
+    case kRegLatch:
+        latch_ = value;
+        liveStatus_ = -1;
+        return;
+    case kRegOperation:
+    case kRegSector: reg_[reg] = value & 0x7F; return;
+    case kRegCommand:
+        reg_[reg] = value;
+        command(value);
+        return;
+    case kRegWrapControl:
+        reg_[reg] = value;
+        if ((value & 0x02) != 0) diagnosticWrap();
+        return;
+    default: reg_[reg] = value; return;
+    }
+}
+
+void Disk21edAdapter::command(uint8_t c)
+{
+    if (path_.eventsOn())
+        path_.event(fmt::format("21ED: command {:02X}, 22-25 {:02X} {:02X} {:02X} {:02X}", c, reg_[2], reg_[3], reg_[4],
+                                reg_[5]));
+    reg_[kRegResult] = 0;
+    reg_[kRegError] = 0;
+    switch (c) {
+    case 0x10: transfer(false); break;
+    case 0x20: transfer(true); break;
+    case 0x02: driveOperation(); break;
+    case 0x01: break;
+    case 0x03: return;   // no request (DK-E5)
+    default:
+        status_ |= kStatusRejected;
+        reg_[kRegError] = kErrorRejected;
+        break;
+    }
+    request_ = true;
+}
+
+void Disk21edAdapter::driveOperation()
+{
+    const uint64_t now = path_.clockTime();
+    const uint8_t op = reg_[kRegOperation];
+    const int rs = op & 0x03;
+    if ((op & kOperationBadParity) != 0) {
+        // A byte sent with bad parity: the drive ignores it, and the adapter
+        // reports no error (27 stays 00).
+        liveStatus_ = -1;
+    } else if ((op & kOperationWrite) != 0) {
+        drive_.command(rs, reg_[kRegByte], now);
+        liveStatus_ = -1;
+    } else {
+        const bool wrapped = rs == 2 && drive_.wrapPending();
+        latch_ = drive_.status(rs, now);
+        // The wrap's byte stays in the latch; otherwise the latch follows
+        // the drive's lines.
+        liveStatus_ = wrapped ? -1 : rs;
+    }
+    if (path_.eventsOn())
+        path_.event(fmt::format("21ED: drive {} {} {:02X}{}", (op & kOperationWrite) != 0 ? "command" : "status", rs,
+                                (op & kOperationWrite) != 0 ? reg_[kRegByte] : latch_,
+                                (op & kOperationBadParity) != 0 ? " (bad parity)" : ""));
+}
+
+void Disk21edAdapter::transfer(bool write)
+{
+    const int cylinder = ((reg_[kRegOperation] & 0x03) << 8) | reg_[kRegByte];
+    const int head = (reg_[kRegOperation] >> 2) & 0x03;
+    const int sector = reg_[kRegSector];
+    const long long first = FixedDiskDrive::linear(cylinder, head, sector);
+    const std::size_t n = path_.transferLength();
+    const std::size_t sectors = std::max<std::size_t>(1, (n + FixedDiskDrive::kSectorBytes - 1) / FixedDiskDrive::kSectorBytes);
+    std::vector<uint8_t> data(sectors * FixedDiskDrive::kSectorBytes, 0);
+    if (write) {
+        path_.fromStorage(data.data(), n);
+        for (std::size_t i = 0; i < sectors; ++i)
+            drive_.writeSector(first + static_cast<long long>(i), data.data() + i * FixedDiskDrive::kSectorBytes);
+    } else {
+        for (std::size_t i = 0; i < sectors; ++i)
+            drive_.readSector(first + static_cast<long long>(i), data.data() + i * FixedDiskDrive::kSectorBytes);
+        path_.intoStorage(data.data(), n);
+    }
+    path_.transferEnded();
+    if (path_.eventsOn())
+        path_.event(fmt::format("21ED: {} {} bytes, cylinder {} head {} sector {}", write ? "write" : "read", n,
+                                cylinder, head, sector));
+}
+
+// 31 <- 02: 33 round the adapter's wrap (DK-E4).
+void Disk21edAdapter::diagnosticWrap()
+{
+    const uint8_t d = reg_[kRegWrapData];
+    int ones = 0;
+    for (uint8_t b = d; b != 0; b = static_cast<uint8_t>(b & (b - 1))) ++ones;
+    uint8_t parity = (ones & 1) != 0 ? 0 : 1;
+    if (reg_[kRegWrapMode] == 0x06) parity ^= 1;
+    reg_[kRegWrapResult] = static_cast<uint8_t>(~d);
+    reg_[kRegWrapParity] = static_cast<uint8_t>(0x74 | parity);
+}
+
+std::vector<std::string> Disk21edAdapter::describe()
+{
+    const uint64_t now = path_.clockTime();
+    return {fmt::format("21ED adapter: 20 {:02X} 22-25 {:02X} {:02X} {:02X} {:02X} 27 {:02X} 28 {:02X}{}{}",
+                        readRegister(kRegStatus), reg_[2], reg_[3], reg_[4], reg_[5], reg_[7], latch_,
+                        liveStatus_ >= 0 ? fmt::format(" (status {} live)", liveStatus_) : std::string(),
+                        request_ ? ", request" : ""),
+            drive_.describe(now)};
+}
+
+}  // namespace sim36::processors::microcode
