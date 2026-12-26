@@ -24,6 +24,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -104,6 +105,19 @@ public:
     void setPower(bool on) override;
 
     void setObserver(Observer* observer) { observer_ = observer; }
+    // Told about every message on the guest thread: what the controller
+    // sent (command first) and what the station answered.  The machine
+    // feeds `trace ws` from here.  Asked first whether anyone listens, so
+    // a quiet log costs one call.
+    using MessageLog = std::function<void(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer)>;
+    void setMessageLog(std::function<bool()> enabled, MessageLog log)
+    {
+        logEnabled_ = std::move(enabled);
+        log_ = std::move(log);
+    }
+    // One message as a log line: "10 -> 00@0" style, hex bytes, the
+    // answer's frames as data@address.
+    static std::string messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer);
 
     // ---- the screen -----------------------------------------------------
     const std::array<uint8_t, kCells>& buffer() const { return buffer_; }
@@ -164,6 +178,7 @@ public:
     std::string statusText() const;
 
 private:
+    std::vector<TwinaxFrame> carryOut(const std::vector<uint8_t>& frames);
     void resetLogic();
     void touch() { generation_++; }
     std::vector<TwinaxFrame> answerPoll(bool acknowledge);
@@ -175,6 +190,8 @@ private:
     uint8_t address_;
     bool powered_ = true;
     Observer* observer_ = nullptr;
+    std::function<bool()> logEnabled_;
+    MessageLog log_;
 
     std::array<uint8_t, kCells> buffer_{};
     uint16_t addressCounter_ = 0;

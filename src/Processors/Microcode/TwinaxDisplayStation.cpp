@@ -150,6 +150,25 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
 std::vector<TwinaxFrame> TwinaxDisplayStation::receive(const std::vector<uint8_t>& frames)
 {
     if (!powered_ || frames.empty()) return {};
+    std::vector<TwinaxFrame> answer = carryOut(frames);
+    if (log_ && (!logEnabled_ || logEnabled_())) log_(frames, answer);
+    return answer;
+}
+
+std::string TwinaxDisplayStation::messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer)
+{
+    std::string text;
+    for (uint8_t b : sent) text += fmt::format("{}{:02X}", text.empty() ? "" : " ", b);
+    if (!sent.empty()) text += fmt::format(" ({})", commandName(sent[0]));
+    if (!answer.empty()) {
+        text += " ->";
+        for (const TwinaxFrame& f : answer) text += fmt::format(" {:02X}@{}", f.data, f.address);
+    }
+    return text;
+}
+
+std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_t>& frames)
+{
     const uint8_t command = frames[0];
     commandCounts_[command]++;
     auto byteAt = [&](std::size_t i) -> uint8_t { return i < frames.size() ? frames[i] : 0; };

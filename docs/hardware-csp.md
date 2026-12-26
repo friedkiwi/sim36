@@ -1515,6 +1515,8 @@ re-expressed in `tests/BusCouplerTests.cpp`.
 | Transparent mode (IOCL 5 10) sends every command to the card DB1 named. For C8 that is the adapter. For any other value every command but IOCL F gives CEB 40 and a machine check; IOCS gives CEB 20. IOL E leaves the mode | INFERRED |
 | SILSB answers 80 >> (IOCL 3 bits 07) while the line is up; in transparent mode the line is the adapter's requests | ASSUMED (transparent part) |
 | The master enable (IOL 6/7 bit 01) gates the line that sets the CSP/S's level request, not the request itself. Masking it on the request's level does not end the level: the level ends when the request latch goes (IOL 3, IOCL 0, IOCL 6 02), so a handler that masks and then issues IOL 3 runs to its IOL 3, and a request reset there does not come back when the enables are turned on again | INFERRED (the work station controller's coupler test on DSKT01 masks before IOL 3 and fails with a stale request otherwise; the research's T6103 rule that a masked request does not interrupt still holds) |
+| One op end latch serves both sides: the CSP/S's IOCL 6 80 clears the CSP/I's IOS 2 bit 80 as the CSP/I's IOCL 6 80 clears the CSP/S's | INFERRED (DSKT01's controller tests leave a CSP/I-started block's op end behind, and the next test's CSP/I program expects its IOS 2 without it after the CSP/S has reset op end) |
+| A SICB with no flags takes its data from main storage only for an odd IOL 8 select with bits 30 off (01, 03). With bits 30 on (30-33) it ends the chain, as for an even select, and the chain register stops past it | INFERRED (the research's one main-storage case uses 01/03; DSKT01's console tests run one write chain with selects 30-33 and expect the same end address from all four) |
 | Unloaded CSP/I storage holds processor-check halts (BEA3), as the CSP/S's does | ASSUMED (the research used zeros) |
 | The CSP/I has no main storage processor. Its main storage is a 64K scratch, and the MSP registers read 0 | ASSUMED |
 | The 5362's adapter is the direct-SERDES variant (IOL 2/F/7), on both sides | INFERRED |
@@ -1553,7 +1555,9 @@ things:
   through `WorkstationBackend::sendPut`.
 
 So the console log, `console screen` and a TN5250 mirror client show the
-station's buffer. On the native CSP none of this is built.
+station's buffer. `trace ws` logs each message the controller sends the
+console: the bytes, command first, the command's name, the answer frames
+as data@address, and the CSP instruction count. On the native CSP none of this is built.
 
 | What the operator does | What it does |
 |---|---|

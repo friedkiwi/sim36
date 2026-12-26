@@ -143,10 +143,12 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
         const auto command = static_cast<uint8_t>(w1 & 0xFF);
         const int extra = w1 >> 8;
         TwinaxStation* st = station(port, address);
-        if (!(flags & (kSicbReceive | kSicbChain | kSicbTransmit)) && (select & 1)) {
+        if (!(flags & (kSicbReceive | kSicbChain | kSicbTransmit)) && (select & 0x31) == 0x01) {
             // Data from main storage: the count comes from word 1's high
             // byte and the partner register (work register 4 + (select & 2))
-            // advances by it; the chain register stops on word 1.
+            // advances by it; the chain register stops on word 1.  Only
+            // with select bits 30 off: with them on (31, 33) a block with
+            // no flags ends the chain as it does for an even select.
             const uint8_t dataLsr = chainRegister(host, select & 2);
             s.lsr[dataLsr] = static_cast<uint16_t>(s.lsr[dataLsr] + extra + 1);
             a = static_cast<uint16_t>(a - 1);

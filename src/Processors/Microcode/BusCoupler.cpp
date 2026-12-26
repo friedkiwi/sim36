@@ -181,6 +181,13 @@ public:
         followLines();
     }
 
+    // The CSP/S's IOCL 6 80: the shared op end latch goes.
+    void resetOpEnd()
+    {
+        conditions_ &= static_cast<uint8_t>(~0x80);
+        followLines();
+    }
+
     // The CSP/S's IOCL 7 v: conditions v << 1 for the CSP/I.
     void attention(uint8_t v)
     {
@@ -638,7 +645,13 @@ void BusCoupler::ioControlLoad(uint8_t device, uint8_t m, uint8_t v)
         }
         break;
     case 0x6:
-        if (v & 0x80) conditions_ &= static_cast<uint8_t>(~kOpEnd);
+        if (v & 0x80) {
+            // One op end latch for both sides: the CSP/S's reset clears the
+            // CSP/I's view of it too, as the CSP/I's IOCL 6 80 clears the
+            // CSP/S's.
+            conditions_ &= static_cast<uint8_t>(~kOpEnd);
+            side_->resetOpEnd();
+        }
         if (v & 0x04) conditions_ &= static_cast<uint8_t>(~kConditionA);
         if (v & 0x08) conditions_ &= static_cast<uint8_t>(~kConditionB);
         if (v & 0x02) request_ = !request_;

@@ -219,6 +219,14 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
             twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
             microcode->twinaxCabling().plug(0, 0, twinaxConsole_.get());
+            // `trace ws`: each message the controller sends the console.
+            twinaxConsole_->setMessageLog([this] { return trace.on(monitor::TraceWs); },
+                                          [this, microcode](const std::vector<uint8_t>& sent,
+                                                 const std::vector<processors::microcode::TwinaxFrame>& answer) {
+                                              trace.ws("twinax 0 0: {} [{}]",
+                                                       processors::microcode::TwinaxDisplayStation::messageText(sent, answer),
+                                                       microcode->state().instructions);
+                                          });
             break;
         }
     }

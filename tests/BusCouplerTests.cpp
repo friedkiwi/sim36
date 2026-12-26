@@ -612,3 +612,64 @@ TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the di
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
     CHECK((r.bc->adapter().status1() & 0x80) == 0x00);   // no time-out
 }
+
+TEST_CASE("work station controller: a write chain ends past its last block for every select with bits 30 on")
+{
+    // A transmit block with one data byte, then a block with no flags that
+    // ends the chain.  With select bits 30 on, selects 30-33 end on the same
+    // word, whichever of the four registers holds the chain.
+    for (uint8_t select = 0x30; select <= 0x33; ++select) {
+        Rig r;
+        TwinaxDisplayStation console(0);
+        r.cabling.plug(0, 0, &console);
+        const CspRegisterFile regs(r.s, r.family);
+        r.load(0x0200, {0x0060, 0x0105, 0x0000, 0x2000, 0x6200});
+        const uint8_t reg = regs.workRegister(CspLevel::L4, 4 + (select & 3));
+        r.s.lsr[reg] = 0x0200;
+        r.l(0x1, 0xC8);
+        r.cl(0x5, 0x18);   // transparent to the adapter
+        r.l(0x8, select);
+        r.bc->advance(r.s.clockTime + 10000000, 0);
+        r.s.clockTime += 10000000;
+        r.bc->advance(r.s.clockTime, 0);
+        CAPTURE(select);
+        CHECK(r.s.lsr[reg] == 0x0205);
+        CHECK(console.commandCounts().at(TwinaxDisplayStation::kWriteControlData) == 1);
+    }
+}
+
+TEST_CASE("work station controller: an odd select with bits 30 off still takes main storage data")
+{
+    Rig r;
+    const CspRegisterFile regs(r.s, r.family);
+    r.load(0x0200, {0x0600, 0x0A10});
+    const uint8_t chain = regs.workRegister(CspLevel::L4, 5);
+    const uint8_t data = regs.workRegister(CspLevel::L4, 4);
+    r.s.lsr[chain] = 0x0200;
+    r.s.lsr[data] = 0x0054;
+    r.l(0x1, 0xC8);
+    r.cl(0x5, 0x18);
+    r.l(0x8, 0x01);
+    r.s.clockTime += 10000000;
+    r.bc->advance(r.s.clockTime, 0);
+    CHECK(r.s.lsr[chain] == 0x0201);
+    CHECK(r.s.lsr[data] == 0x005F);
+}
+
+TEST_CASE("work station controller: the CSP/S's op end reset clears the CSP/I's view of the shared latch")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    // The CSP/I starts a one-byte block to the CSP/S: both sides see op end.
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x3E), iol(0x0, 1), li(1, false, 0xC0),
+                              iol(0x5, 1), li(1, false, 0x01), iocl(0x2, 1), kWait});
+    r.cl(0x1, 0x80);
+    r.cl(0x1, 0x00);
+    r.cl(0x1, 0x20);
+    CHECK((r.sense(0x2) & 0x80) == 0x80);
+    CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x80);
+    // The CSP/S resets op end: the CSP/I no longer sees it either.
+    r.cl(0x6, 0x80);
+    CHECK((r.sense(0x2) & 0x80) == 0x00);
+    CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x00);
+}
