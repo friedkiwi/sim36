@@ -8,7 +8,8 @@
 //   - the select byte (IOCL 0 / IOCS 0): device in bits E0, the device's
 //     register in bits 1F; IOCL 1 / IOCS 1 write and read that register;
 //   - the block counters and latches (IOL 1, 2, 9, A read back by IOS;
-//     IOS 0 is IOL 0 counted down by the blocks a device moves; IOS 3 =
+//     IOS 0 is IOL 0 counted down by the blocks a device moves, IOS 1 and 2
+//     IOL 1 and 2 by its bytes, down to 7F; IOS 3 =
 //     IOL 0 & 07), the buffer control (IOL 8), its status (IOS 8:
 //     80 DMA check, 10 device end, 08 channel end);
 //   - two buffers of their own (IOCL B selects one) with a buffer to
@@ -167,6 +168,7 @@ private:
     uint8_t select_ = 0;
     std::array<uint8_t, 16> load_{};      // IOL latches
     uint8_t blockCounter_ = 0;            // IOS 0: IOL 0 counted down by blocks moved
+    std::array<uint8_t, 2> byteCounter_{};   // IOS 1, 2: IOL 1, 2 counted down by bytes moved
     std::array<uint8_t, 16> control_{};   // IOCL latches
     uint8_t ios8_ = 0x1C;
     uint8_t enabled_ = 0;      // by device, bit 0x80 >> device

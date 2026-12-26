@@ -101,6 +101,8 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
     load_[m] = value;
     switch (m) {
     case 0x0: blockCounter_ = value; break;
+    case 0x1: byteCounter_[0] = value; break;
+    case 0x2: byteCounter_[1] = value; break;
     case 0x3:
         // The level's request latch off: level 4, and level 1 when a device
         // is routed there (ASSUMED: the research model resets level 4 only).
@@ -134,7 +136,9 @@ uint8_t DataStorageAttachment::ioSense(uint8_t, uint8_t m)
     uint8_t v = 0;
     switch (m) {
     case 0x0: v = blockCounter_; break;
-    case 0x1: case 0x2: case 0x9: case 0xA: v = load_[m]; break;
+    case 0x1: v = byteCounter_[0]; break;
+    case 0x2: v = byteCounter_[1]; break;
+    case 0x9: case 0xA: v = load_[m]; break;
     case 0x3: v = load_[0x0] & 0x07; break;
     case 0x8: v = ios8_; break;
     // The data storage controller probe: no controller (ASSUMED).
@@ -353,6 +357,14 @@ void DataStorageAttachment::countBlocks(std::size_t bytes)
 {
     const std::size_t blocks = (bytes + kBlockBytes - 1) / kBlockBytes;
     blockCounter_ = static_cast<uint8_t>(blockCounter_ - blocks);
+    // The first block's byte counters (IOL 1, system side; IOL 2, device
+    // side) count its bytes down to 7F, where they stay (INFERRED: the drive
+    // test's ID read expects 7F in both afterwards; the bit 80 they were
+    // loaded with is kept, ASSUMED).
+    for (uint8_t& c : byteCounter_) {
+        const std::size_t left = c & 0x7F;
+        c = static_cast<uint8_t>((c & 0x80) | (bytes > left ? 0x7F : left - bytes));
+    }
 }
 
 void DataStorageAttachment::transferEnded()

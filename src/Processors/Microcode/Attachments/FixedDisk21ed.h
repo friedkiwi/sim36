@@ -124,6 +124,9 @@ public:
     bool startLatch() const { return started_; }
     bool wrapPending() const { return wrap_ >= 0; }
     int cylinder() const { return cylinder_; }
+    int head() const { return head_; }
+    // The sector whose ID passes under the heads next.
+    int nextSector(uint64_t now) const { return static_cast<int>((slot(now) + 1) % kSectorSlots) % kSectorsPerTrack; }
 
     // Sectors by linear number, (cylinder x 4 + head) x 68 + sector.
     void readSector(long long linear, uint8_t* data) const;
@@ -182,6 +185,7 @@ private:
     void transfer(bool write);
     void diagnosticWrap();
     void diagnosticTag();
+    void readId();
     static bool oddOnes(uint8_t v);
 
     StorageDataPath& path_;

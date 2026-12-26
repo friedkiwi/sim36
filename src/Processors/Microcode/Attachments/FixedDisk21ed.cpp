@@ -34,7 +34,8 @@ constexpr uint8_t kStatusBadParity = 0x08;
 
 constexpr uint8_t kErrorInvalidCommand = 0x80;
 constexpr uint8_t kResultConflictingOperations = 0x02;
-constexpr uint8_t kCommandOperationBits = 0x33;
+constexpr uint8_t kCommandReadWrite = 0x30;
+constexpr uint8_t kCommandBits = 0x3F;
 constexpr uint8_t kErrorBadParity = 0x40;
 
 // Drive operations in 22.
@@ -109,10 +110,10 @@ void FixedDiskDrive::command(int rs, uint8_t value, uint64_t now)
     switch (rs & 3) {
     case 0:
         seekAddress_ = value;
+        head_ = (value >> 2) & 0x03;   // the head is selected at once
         if ((value & 0x40) != 0) seek(0, now, kRecalibrate);
         break;
     case 1:
-        head_ = (seekAddress_ >> 2) & 0x03;
         seek(((seekAddress_ & 0x03) << 8) | value, now, 0);
         break;
     case 2:
@@ -259,6 +260,7 @@ void Disk21edAdapter::command(uint8_t c)
     reg_[kRegError] = 0;
     switch (c) {
     case 0x10: transfer(false); break;
+    case 0x13: readId(); break;
     case 0x20: transfer(true); break;
     case 0x02: driveOperation(); break;
     case 0x01: break;
@@ -268,7 +270,7 @@ void Disk21edAdapter::command(uint8_t c)
         // command, 27 80; operation bits in a combination that names no
         // command (several at once): 26 02.
         status_ |= kStatusRejected;
-        if (c != 0 && (c & ~kCommandOperationBits) == 0)
+        if ((c & kCommandReadWrite) == kCommandReadWrite && (c & ~kCommandBits) == 0)
             reg_[kRegResult] = kResultConflictingOperations;
         else
             reg_[kRegError] = kErrorInvalidCommand;
@@ -305,6 +307,27 @@ void Disk21edAdapter::driveOperation()
         path_.event(fmt::format("21ED: drive {} {} {:02X}{}", (op & kOperationWrite) != 0 ? "command" : "status", rs,
                                 (op & kOperationWrite) != 0 ? reg_[kRegByte] : latch_,
                                 (op & kOperationBadParity) != 0 ? " (bad parity)" : ""));
+}
+
+// 13: the next ID to pass under the drive's selected head, on the cylinder
+// the arm is on: flag 00, sector, head << 2 | cylinder >> 8, cylinder low.
+void Disk21edAdapter::readId()
+{
+    const uint64_t now = path_.clockTime();
+    const int head = drive_.head();
+    const int cylinder = drive_.cylinder();
+    const int sector = drive_.nextSector(now);
+    // The ID ends the transfer's length; what comes before it reads 00
+    // (ASSUMED).
+    const std::size_t n = std::max<std::size_t>(4, path_.transferLength());
+    std::vector<uint8_t> data(n, 0);
+    data[n - 3] = static_cast<uint8_t>(sector);
+    data[n - 2] = static_cast<uint8_t>(head << 2 | cylinder >> 8);
+    data[n - 1] = static_cast<uint8_t>(cylinder & 0xFF);
+    path_.intoStorage(data.data(), n);
+    path_.transferEnded();
+    if (path_.eventsOn())
+        path_.event(fmt::format("21ED: read ID, cylinder {} head {} sector {}", cylinder, head, sector));
 }
 
 void Disk21edAdapter::transfer(bool write)
