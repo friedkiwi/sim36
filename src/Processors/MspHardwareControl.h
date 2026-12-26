@@ -89,6 +89,7 @@ public:
     static constexpr uint8_t kSb2FirstCycle = 0x08;      // VERIFIED (name)
     static constexpr uint8_t kSb2MspCheck = 0x02;        // SB4 or SB5 not zero VERIFIED
     static constexpr uint8_t kSb4NotValidAddress = 0x10; // VERIFIED
+    static constexpr uint8_t kSb4BeyondStorage = 0x02;   // a CSP access beyond installed storage (section 18.4) INFERRED
     static constexpr uint8_t kSb4StorageException = 0x01;
     static constexpr uint8_t kSb5StorageException = 0x01;  // MSP storage exception check VERIFIED
     static constexpr uint8_t kSb6CompareEnable = 0x80;   // enable MS address compare stop HIGH

@@ -144,13 +144,13 @@ bool MachineState::translate(uint16_t logical, int atrBase, bool forWrite, int& 
     return true;
 }
 
-void MachineState::setAtrFormat(AtrFormat f)
+void MachineState::setAtrFormat(AtrFormat f, uint16_t width)
 {
     atrFormat_ = f;
     if (f == AtrFormat::Nine) {
         atrInvalidBits_ = 0;
-        atrProtectBits_ = 0x1FF;
-        atrFrameMask_ = 0x1FF;
+        atrProtectBits_ = width;
+        atrFrameMask_ = width;
     } else {
         atrInvalidBits_ = kAtrInvalidMask;
         atrProtectBits_ = 0x10000;

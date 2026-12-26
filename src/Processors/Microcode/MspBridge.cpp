@@ -28,7 +28,10 @@ MspBridge::MspBridge(CspState& state, const CspFamily& family, MainStorageProces
     // The microcode CSP's machine has the architected nine-bit ATRs
     // (SA21-9436 1-30): the MSP tests write A5A5 and read back 01A5.  The
     // native model keeps the extended format (section 18.4).
-    m_.setAtrFormat(machine::MachineState::AtrFormat::Nine);
+    // A machine with more than 1 MB holds one bit more, 0200, which IBM's
+    // storage sizing test looks for (section 18.4).
+    m_.setAtrFormat(machine::MachineState::AtrFormat::Nine,
+                    m_.installedMainStorageBytes() > 1024 * 1024 ? 0x3FF : 0x1FF);
     // The MSP raises its level 5 request when it stops itself (I-01).  It
     // reaches the CSP after the delay the surfaces give, in CSP instruction
     // units, and only through the gates sampleLevelFive() applies.
@@ -108,7 +111,7 @@ bool MspBridge::resolveMain(uint16_t address, bool forWrite, int& real)
     // (M-04).  That the access then fails like a storage exception is
     // ASSUMED; the research model wraps instead and counts it.
     if (!m_.inRange(real, 1)) {
-        setSb4(HW::kSb4NotValidAddress);
+        setSb4(HW::kSb4NotValidAddress | HW::kSb4BeyondStorage);
         return false;
     }
     // The access takes part in the MS address compare (CCR 10 inhibits it).

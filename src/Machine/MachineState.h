@@ -69,8 +69,16 @@ public:
     // Which family uses which width is OPEN (audit W3); the two agree on
     // every value below 01FF and on FFFF.
     enum class AtrFormat { Extended, Nine };
-    void setAtrFormat(AtrFormat f);
+    // Nine: `width` is the bits an ATR holds, 1FF by the manual; a machine
+    // with more than 1 MB holds one more, 3FF (section 18.4 of
+    // docs/hardware-csp.md).  An ATR with every held bit on protects.
+    void setAtrFormat(AtrFormat f, uint16_t width = 0x1FF);
     AtrFormat atrFormat() const { return atrFormat_; }
+    // What an ATR keeps of a value written to it.
+    uint16_t atrHeld(uint16_t value) const
+    {
+        return atrFormat_ == AtrFormat::Nine ? static_cast<uint16_t>(value & atrFrameMask_) : value;
+    }
 
     // The 128 ATRs share one system address space with the PACT registers,
     // and the base of each group is its system address minus 0x80

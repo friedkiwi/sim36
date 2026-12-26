@@ -62,7 +62,7 @@ public:
 // A bare machine: 256 KB of main storage, the MSP, the bridge, and the CSP's
 // eight work registers of the running level.
 struct Rig {
-    machine::MachineState m{256 * 1024};
+    machine::MachineState m;
     monitor::Tracer t;
     Level5Host host;
     MainStorageProcessor msp{m, host, t};
@@ -72,7 +72,7 @@ struct Rig {
     std::array<uint16_t, 8> wr{};
     bool storeOk = true;
 
-    Rig()
+    explicit Rig(int storageBytes = 256 * 1024) : m(storageBytes)
     {
         msp.reset();
         bridge = std::make_unique<MspBridge>(s, family, msp, m);
@@ -702,4 +702,30 @@ TEST_CASE("csp bridge: a machine without the microcode CSP keeps the extended AT
 {
     machine::MachineState m{64 * 1024};
     CHECK(m.atrFormat() == machine::MachineState::AtrFormat::Extended);
+}
+
+TEST_CASE("csp bridge: a machine with more than 1 MB holds ATR bit 0200 as well (18.4)")
+{
+    Rig big(2048 * 1024);
+    big.b().writeMspRegisterPair(0xC0, 0x0200);
+    CHECK(big.b().readMspRegisterPair(0xC0) == 0x0200);
+    big.b().writeMspRegisterPair(0xC0, 0xFFFF);
+    CHECK(big.m.atr[0xC0 - 0x80] == 0x03FF);
+    int real = 0;
+    CHECK_FALSE(big.m.translate(0x0000, 0xC0 - 0x80, false, real));   // all held bits on: protected
+    big.b().writeMspRegisterPair(0xC0, 0x0201);
+    CHECK(big.m.translate(0x0010, 0xC0 - 0x80, false, real));
+    CHECK(real == 0x100810);
+    Rig small(1024 * 1024);
+    small.b().writeMspRegisterPair(0xC0, 0x0200);
+    CHECK(small.b().readMspRegisterPair(0xC0) == 0x0000);
+}
+
+TEST_CASE("csp bridge: a CSP access beyond installed storage sets SB4 10 and 02 (18.4)")
+{
+    Rig r;
+    r.b().writeMspRegister(0xA7, 0x08);   // real, 64K bank 8: 512K, beyond the rig's 256K
+    uint8_t v = 0;
+    CHECK_FALSE(r.b().readMain(0x0000, v));
+    CHECK((r.b().readMspRegister(0x44) & 0x12) == 0x12);
 }

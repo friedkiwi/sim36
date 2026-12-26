@@ -268,7 +268,7 @@ uint16_t MspHardware::atrValue(uint16_t value) const
 {
     // A nine-bit ATR keeps bits 1FF only, so FFFF becomes the protecting
     // 1FF (SA21-9436 1-30, section 18.4).
-    return m_.atrFormat() == MachineState::AtrFormat::Nine ? static_cast<uint16_t>(value & 0x1FF) : value;
+    return m_.atrHeld(value);
 }
 
 uint16_t MspHardware::fold(uint16_t address) const
