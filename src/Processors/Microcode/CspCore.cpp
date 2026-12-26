@@ -743,7 +743,8 @@ void CspCore::executeOp4(const CspInstruction& in)
         // checked by the MSP, not the CSP's data flow: an MSP check (PEB 01)
         // and no access (INFERRED, section 18.4).
         machineCheck(kPebMspCheck);
-        msp_.mspAddressParityCheck(in.operation == Op::WriteMspRegister || in.operation == Op::WriteMspRegisterPair);
+        msp_.mspAddressParityCheck(in.operation == Op::WriteMspRegister || in.operation == Op::WriteMspRegisterPair,
+                                   (s_.lsrBadParity[r2] & 1) != 0);
         return;
     }
     // A storage address from a register byte with bad parity is also a

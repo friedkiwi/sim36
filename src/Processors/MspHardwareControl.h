@@ -162,8 +162,9 @@ public:
     // Either byte of the register pair holding `address` (60-7F).
     virtual bool registerBadParity(uint16_t address) const = 0;
     // A CSP register-space access whose address byte had bad parity: SB5 01
-    // on a read, SB4 80 on a write (section 18.4, INFERRED).
-    virtual void cspAddressParityCheck(bool write) = 0;
+    // on a read, SB4 80 on a write, 83 when the bad byte was the address's
+    // low byte (section 18.4, INFERRED).
+    virtual void cspAddressParityCheck(bool write, bool lowByte) = 0;
     // Main storage took a byte with bad parity at a real address: SB4 08,
     // and registers 35/34 hold the failing 2K frame (section 18.4, INFERRED).
     virtual void storageDataParityCheck(int real) = 0;

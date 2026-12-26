@@ -40,7 +40,7 @@ public:
     uint16_t readMspRegisterPair(uint16_t address) override;
     void writeMspRegisterPair(uint16_t address, uint16_t value) override;
     void markMspRegisterBadParity(uint16_t address) override;
-    void mspAddressParityCheck(bool write) override;
+    void mspAddressParityCheck(bool write, bool lowByte) override;
     void mainStorageDataParityCheck(uint16_t address) override;
     bool readMain(uint16_t address, uint8_t& value) override;
     bool takeMainStorageCheck() override;

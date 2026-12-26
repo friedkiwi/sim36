@@ -256,10 +256,10 @@ void MspBridge::markMspRegisterBadParity(uint16_t address)
     hw_.markBadParity(address);
 }
 
-void MspBridge::mspAddressParityCheck(bool write)
+void MspBridge::mspAddressParityCheck(bool write, bool lowByte)
 {
     sync_ = true;
-    hw_.cspAddressParityCheck(write);
+    hw_.cspAddressParityCheck(write, lowByte);
 }
 
 void MspBridge::mainStorageDataParityCheck(uint16_t address)

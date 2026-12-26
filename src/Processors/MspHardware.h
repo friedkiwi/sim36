@@ -42,9 +42,9 @@ public:
         other_[0x35] = static_cast<uint8_t>(frame >> 8);
         other_[0x34] = static_cast<uint8_t>(frame);
     }
-    void cspAddressParityCheck(bool write) override
+    void cspAddressParityCheck(bool write, bool lowByte) override
     {
-        if (write) status_.sb4 |= kSb4CspWriteParity;
+        if (write) status_.sb4 |= lowByte ? static_cast<uint8_t>(kSb4CspWriteParity | 0x03) : kSb4CspWriteParity;
         else status_.sb5 |= kSb5StorageException;
     }
     void startMsp() override;

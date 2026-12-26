@@ -758,16 +758,20 @@ TEST_CASE("csp bridge: a register byte written with bad parity keeps it for the 
     CHECK_FALSE(r.b().hardware().indexRegisterBadParity(1));
 }
 
-TEST_CASE("csp bridge: a register-space address with bad parity sets SB5 01 on a read, SB4 80 on a write (18.4)")
+TEST_CASE("csp bridge: a register-space address with bad parity sets SB5 01 on a read, SB4 80 on a write, 83 for its low byte (18.4)")
 {
     Rig r;
-    r.b().mspAddressParityCheck(false);
+    r.b().mspAddressParityCheck(false, false);
     CHECK(r.b().readMspRegister(0x45) == 0x01);
     CHECK(r.b().readMspRegister(0x44) == 0x00);
     CHECK((r.b().readMspRegister(0x42) & 0x02) != 0);
     r.b().writeMspRegister(0x46, 0x20);   // check reset
-    r.b().mspAddressParityCheck(true);
+    r.b().mspAddressParityCheck(true, false);
     CHECK(r.b().readMspRegister(0x44) == 0x80);
+    CHECK(r.b().readMspRegister(0x45) == 0x00);
+    r.b().writeMspRegister(0x46, 0x20);
+    r.b().mspAddressParityCheck(true, true);
+    CHECK(r.b().readMspRegister(0x44) == 0x83);
     CHECK(r.b().readMspRegister(0x45) == 0x00);
 }
 

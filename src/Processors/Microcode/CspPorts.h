@@ -54,7 +54,7 @@ public:
     virtual void markMspRegisterBadParity(uint16_t address) { (void)address; }
     // The CSP addressed the register space through a register byte with bad
     // parity: the MSP records the check too (section 18.4).
-    virtual void mspAddressParityCheck(bool write) { (void)write; }
+    virtual void mspAddressParityCheck(bool write, bool lowByte) { (void)write; (void)lowByte; }
     // A CSP main storage store of a byte with bad parity (section 18.4).
     virtual void mainStorageDataParityCheck(uint16_t address) { (void)address; }
     // True once after a main storage read that found an ECC error, which is
