@@ -12,7 +12,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
@@ -117,6 +119,35 @@ struct TestDiskette {
         return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
 };
+
+// An ImageDisk capture of a flat diskette, written by the test: every
+// sector stored in full (record type 1), or with a deleted-data mark (3)
+// when `deleted` names it as (cylinder, head, record).
+std::vector<uint8_t> imageDiskOf(storage::DisketteBackend& flat, const std::set<std::tuple<int, int, int>>& deleted)
+{
+    const std::string comment = "IMD 1.18: synthetic capture of a SIM/36 test diskette\r\n";
+    std::vector<uint8_t> b(comment.begin(), comment.end());
+    b.push_back(0x1A);
+    const storage::DisketteGeometry& g = flat.geometry();
+    for (int c = 0; c < g.cylinders(); ++c)
+        for (int h = 0; h < g.heads(); ++h) {
+            const int n = g.trackSectors(c, h);
+            const int size = g.trackSectorBytes(c, h);
+            b.push_back(c == 0 && h == 0 ? 0 : 3);   // mode: FM label track, else MFM
+            b.push_back(static_cast<uint8_t>(c));
+            b.push_back(static_cast<uint8_t>(h));
+            b.push_back(static_cast<uint8_t>(n));
+            b.push_back(DisketteMedium::sizeCode(size));
+            for (int r = 1; r <= n; ++r) b.push_back(static_cast<uint8_t>(r));
+            for (int r = 1; r <= n; ++r) {
+                std::vector<uint8_t> data;
+                REQUIRE(flat.readRecord(c, h, r, data));
+                b.push_back(deleted.count({c, h, r}) != 0 ? 3 : 1);
+                b.insert(b.end(), data.begin(), data.end());
+            }
+        }
+    return b;
+}
 
 constexpr uint8_t kB0 = 0xB0;
 
@@ -287,6 +318,25 @@ TEST_CASE("dsa: the time-out timer raises device 0 and IOCS B 80 after a second,
     CHECK((b.iocs(0xB) & 0x80) == 0);
 }
 
+TEST_CASE("dsa: IOCL A 01 while the timer runs starts it again; IOCL A 00 stops it")
+{
+    Bench b;
+    b.iocl(0x8, 0x01);
+    b.iocl(0xA, 0x01);
+    b.wait(DataStorageAttachment::kTimeoutTenthNanos / 2);
+    b.iocl(0xA, 0x01);   // again, with no IOCL A 00 between
+    b.wait(DataStorageAttachment::kTimeoutTenthNanos - 1);
+    CHECK(b.iocs(0x8) == 0x00);
+    CHECK((b.iocs(0xB) & 0x80) == 0);
+    b.wait(1);
+    CHECK(b.iocs(0x8) == 0x80);
+    b.iocl(0x6, 0x80);
+    b.iocl(0xA, 0x01);
+    b.iocl(0xA, 0x00);
+    b.wait(2 * DataStorageAttachment::kTimeoutTenthNanos);
+    CHECK(b.iocs(0x8) == 0x00);
+}
+
 TEST_CASE("dsa: IOL 8 40 moves a buffer from and to control storage at the address LSR the IOCL E value names")
 {
     Bench b;
@@ -361,7 +411,7 @@ TEST_CASE("dlc 6: the reset's interrupt reaches IOCS 8 only with C5 80, and a fo
     CHECK(b.iocs(0x8) == 0x00);
 }
 
-TEST_CASE("diskette: read data moves a track's sectors into control storage one revolution after the command")
+TEST_CASE("diskette: read data moves a track's sectors into control storage once the first has passed the head")
 {
     TestDiskette d;
     Bench b;
@@ -370,9 +420,12 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage one 
     b.seek(1);
     b.toControlStorage(0x1000, 3, 128);   // 384 bytes: the first 512-byte sector, cut short
     b.iol(0x0, 0x07);                     // 8 x 128 = 1024 bytes: two sectors
+    // At time 0 the index hole is under the head; R2, the second of 15
+    // sectors, has passed it two fifteenths of a turn later.
+    REQUIRE(b.channel.time == 0);
     b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
     CHECK(b.get(0x1) == 0x10);   // busy in the execution phase
-    b.wait(FloppyController::kRevolutionTenthNanos - 1);
+    b.wait(2 * (FloppyController::kRevolutionTenthNanos / 15) - 1);
     CHECK(b.channel.cs[0x1000] == 0x0000);
     CHECK((b.get(0x4) & 0x01) == 0);
     b.wait(1);
@@ -420,13 +473,183 @@ TEST_CASE("diskette: read deleted data of a normal-data label sector transfers i
     b.toControlStorage(0x2000, 1, 128);
     b.command({0x0C, 0x00, 0x00, 0x00, 0x07, 0x00, 0x1A, 0x07, 0x80});
     b.wait(FloppyController::kRevolutionTenthNanos);
-    const std::vector<uint8_t> r = b.result();
-    REQUIRE(r.size() == 7);
-    CHECK(r[0] == 0x40);
-    CHECK(r[2] == 0x40);
+    // ST0 a normal end, ST2 the control mark, R still 7.
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x00, 0x00, 0x07, 0x00});
     // EBCDIC "VOL1", which SIM/36's blank diskette writes.
     CHECK(b.channel.cs[0x2000] == 0xE5D6);
     CHECK(b.channel.cs[0x2001] == 0xD3F1);
+}
+
+TEST_CASE("diskette: an ImageDisk capture mounts read-only from memory and keeps its deleted-data marks")
+{
+    TestDiskette d;
+    const std::set<std::tuple<int, int, int>> marks = {{0, 0, 9}, {0, 0, 10}, {0, 1, 26}, {1, 0, 3}, {2, 1, 15}};
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, marks);
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    auto capture = storage::DisketteBackend::open(imd.string(), false, why);   // read-write asked
+    REQUIRE_MESSAGE(capture != nullptr, why);
+    CHECK(capture->isCapture());
+    CHECK(capture->readOnly());
+    auto flat = d.open(true);
+    CHECK_FALSE(flat->isCapture());
+    CHECK(capture->geometry().toString() == flat->geometry().toString());
+    int marked = 0;
+    const storage::DisketteGeometry& g = flat->geometry();
+    for (int c = 0; c < 3; ++c)
+        for (int h = 0; h < 2; ++h)
+            for (int r = 1; r <= g.trackSectors(c, h); ++r) {
+                std::vector<uint8_t> a, b;
+                REQUIRE(capture->readRecord(c, h, r, a));
+                REQUIRE(flat->readRecord(c, h, r, b));
+                CHECK(a == b);
+                CHECK(capture->deletedMark(c, h, r) == (marks.count({c, h, r}) != 0));
+                CHECK_FALSE(flat->deletedMark(c, h, r));
+                marked += capture->deletedMark(c, h, r) ? 1 : 0;
+            }
+    CHECK(marked == 5);
+    // A write is refused: the guest sees a write-protected diskette.
+    const std::vector<uint8_t> data(512, 0xAA);
+    CHECK_FALSE(capture->writeRecord(1, 0, 1, data.data(), 512, why));
+
+    // A capture that is not a whole diskette is refused with the reason.
+    const fs::path bad = d.dir / "bad.imd";
+    {
+        std::ofstream out(bad, std::ios::binary);
+        out << "IMD 1.18: truncated\r\n" << '\x1A' << '\x03';
+    }
+    CHECK(storage::DisketteBackend::open(bad.string(), true, why) == nullptr);
+    CHECK(why.find("ImageDisk") != std::string::npos);
+}
+
+TEST_CASE("diskette: read data meets a deleted mark: the sector moves, ST2 control mark, ST0 normal, R not advanced")
+{
+    TestDiskette d;
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, {{1, 0, 4}, {1, 0, 5}});
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    Bench b;
+    b.drive.insert(storage::DisketteBackend::open(imd.string(), true, why));
+    REQUIRE(b.drive.hasMedium());
+    b.ready();
+    b.seek(1);
+    // READ DATA from R2 to the end of the track, room for four sectors: R2
+    // and R3 are normal, R4 deleted.
+    b.toControlStorage(0x1000, 16, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x04, 0x02});
+    for (int rec = 2; rec <= 4; ++rec)
+        CHECK(b.channel.cs[0x1000 + (rec - 2) * 256] ==
+              static_cast<uint16_t>(pattern(1, 0, rec, 0) << 8 | pattern(1, 0, rec, 1)));
+    CHECK(b.channel.lsrs[0x34] == 0x1300);   // three sectors moved
+    CHECK(b.channel.cs[0x1300] == 0x0000);
+
+    // READ DELETED DATA of R4: R4 and R5 are deleted, R6 is normal.
+    b.toControlStorage(0x2000, 16, 128);
+    b.command({0x4C, 0x00, 0x01, 0x00, 0x04, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x06, 0x02});
+    CHECK(b.channel.lsrs[0x34] == 0x2300);
+    CHECK(b.channel.cs[0x2200] == static_cast<uint16_t>(pattern(1, 0, 6, 0) << 8 | pattern(1, 0, 6, 1)));
+
+    // READ DELETED DATA of R4 and R5 alone: a normal end, R past the last.
+    b.toControlStorage(0x3000, 8, 128);
+    b.command({0x4C, 0x00, 0x01, 0x00, 0x04, 0x02, 0x05, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x05, 0x02});
+}
+
+TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")
+{
+    DisketteMedium m(nullptr);
+    m.setWrap(true);
+    const DisketteMedium::SectorId one{0, 0, 1, 1}, two{0, 0, 2, 1};
+    m.format(0, 0, {one, two}, 0xE5);
+    std::vector<uint8_t> out;
+    bool deleted = true;
+    REQUIRE(m.read(0, 0, one, out, deleted));
+    CHECK_FALSE(deleted);
+    CHECK(out == std::vector<uint8_t>(256, 0xE5));
+    const std::vector<uint8_t> data(256, 0x42);
+    CHECK(m.write(0, 0, two, data.data(), data.size(), true) == DisketteMedium::WriteResult::Written);
+    REQUIRE(m.read(0, 0, two, out, deleted));
+    CHECK(deleted);
+    CHECK(out == data);
+    CHECK(m.write(0, 0, two, data.data(), data.size()) == DisketteMedium::WriteResult::Written);
+    REQUIRE(m.read(0, 0, two, out, deleted));
+    CHECK_FALSE(deleted);
+}
+
+TEST_CASE("diskette: a data command waits for its sector to come round; the wrap and read ID take a whole turn")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(true));
+    b.ready();
+    b.seek(1);
+    const uint64_t turn = FloppyController::kRevolutionTenthNanos;
+    const uint64_t sector = turn / 15;
+    // Half a sector into R1: R1 has gone by, so reading it takes the rest
+    // of the turn and then R1's own time.
+    b.wait(sector / 2);
+    b.toControlStorage(0x1000, 4, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
+    b.wait(turn - sector / 2 + sector - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK((b.get(0x4) & 0x01) == 0x01);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    // A write of R15 from the start of a turn: fourteen sectors to wait.
+    b.wait(turn - (b.channel.time % turn));
+    TestDiskette w;
+    b.drive.insert(w.open(false));
+    b.seek(1);
+    b.toControlStorage(0x1000, 4, 128);
+    b.put(0x6, 0x80);   // storage -> controller
+    b.command({0x45, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(15 * sector - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK((b.get(0x4) & 0x01) == 0x01);
+    CHECK(b.result()[0] == 0x00);
+    b.put(0x6, 0x00);
+    // READ ID keeps the fixed turn.
+    b.command({0x4A, 0x00});
+    b.wait(turn - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    // So does a read in the diagnostic wrap, where no diskette turns.
+    b.put(0xA, 0x80);
+    b.toControlStorage(0x4000, 1, 8);   // two IDs: C1 H0 R1 N2, C1 H0 R2 N2
+    b.channel.cs[0x4000] = 0x0100;
+    b.channel.cs[0x4001] = 0x0102;
+    b.channel.cs[0x4002] = 0x0100;
+    b.channel.cs[0x4003] = 0x0202;
+    b.put(0x6, 0x80);
+    b.command({0x4D, 0x00, 0x02, 0x02, 0x1B, 0xE5});
+    b.wait(turn);
+    CHECK(b.result()[0] == 0x00);
+    b.put(0x6, 0x00);
+    b.wait(turn - (b.channel.time % turn));   // at the index: R1 would take half a turn
+    b.toControlStorage(0x5000, 4, 128);
+    b.command({0x06, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
+    b.wait(turn - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    CHECK(b.channel.cs[0x5000] == 0xE5E5);
 }
 
 TEST_CASE("diskette: read ID, a missing sector, an empty drive and a write to a read-only diskette")
@@ -646,4 +869,57 @@ TEST_CASE("dsa machine: csp-attachments none empties the channel; by default the
     // A power-on brings the card up again, still there.
     mm.machine->reset();
     CHECK(mm.csp().channel().attachments().size() == 2);
+}
+
+TEST_CASE("dlc 6: a C2 read after a status read that shows a result byte takes it without a strobe")
+{
+    Bench b;
+    b.put(0x5, 0x04);
+    b.put(0x5, 0x80);
+    b.command({0x08});
+    std::vector<uint8_t> r;
+    while ((b.get(0x1) & 0xC0) == 0xC0) r.push_back(b.get(0x2));
+    CHECK(r == std::vector<uint8_t>{0xC0, 0x00});
+    // Without a status read first, C2 reads the latch again.
+    CHECK(b.get(0x2) == 0x00);
+    CHECK(b.get(0x1) == 0x80);
+}
+
+// The DPC parity check (IOCS B 20) as two short CSP programs see it.  Both
+// start with IOCL 6 08, the check's reset, then select a device register and
+// read it.  Device 0 has nothing behind it on the 5362's card, so its read
+// has bad parity; device 6 is the diskette card, whose read is good.  The
+// ROS's own test is the first kind, the diagnostic diskette's supervisor
+// runs the second and must not see the check (section 18.1).
+//   LI r0.low,B0; LI r1.low,08; IOCL 6,r1.low; LI r1.low,<select>;
+//   IOCL 0,r1.low; IOCS 1,r2.low; IOCS B,r2.low; ST r2,[10]; B 008.
+std::vector<uint16_t> parityProgram(uint8_t select)
+{
+    return {0xA0B0, 0xA108, 0xB681, static_cast<uint16_t>(0xA100 | select), 0xB081, 0xB1C2, 0xBBC2, 0xEA10, 0x0008};
+}
+
+TEST_CASE("dsa machine: a register read of an empty device number sets the DPC parity check, the diskette card's does not")
+{
+    {
+        MicrocodeMachine mm(parityProgram(0x00), "", false);
+        mm.csp().run(8);
+        CHECK(mm.csp().state().channelErrorByte == 0x00);
+        CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x20);
+    }
+    {
+        MicrocodeMachine mm(parityProgram(0xC4), "", false);
+        mm.csp().run(8);
+        CHECK(mm.csp().state().channelErrorByte == 0x00);
+        CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x00);
+    }
+    {
+        // A check left from an earlier read: IOCL 6 08 resets it before the
+        // diskette card's read, which sets none of its own.
+        std::vector<uint16_t> p = {0xA0B0, 0xA100, 0xB081, 0xB1C2};   // select 00, IOCS 1
+        for (uint16_t w : parityProgram(0xC4)) p.push_back(w);
+        p.back() = 0x000C;   // B 00C: the copy starts at word 4
+        MicrocodeMachine mm(p, "", false);
+        mm.csp().run(12);
+        CHECK((mm.csp().controlStore().word(0x0010) & 0x20) == 0x00);
+    }
 }

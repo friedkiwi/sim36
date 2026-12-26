@@ -13,7 +13,9 @@
 // (types 5-8) is refused unless the caller allows bad sectors; then an
 // unreadable sector is zero-filled, a data-error sector keeps the bytes read,
 // and both are reported.  A deleted-data mark (types 3, 4, 7, 8) is converted
-// as data and reported, because a flat image cannot carry it.
+// as data; a flat image cannot carry it, so the sectors that had one are
+// listed beside the image (DisketteBackend keeps them for a capture it
+// mounts).
 //
 // ImageDisk format (Dave Dunfield, public): an ASCII comment ended by 0x1A,
 // then per track a 5-byte header (mode, cylinder, head, sector count,
@@ -38,7 +40,12 @@ struct FlatDiskette {
     std::vector<uint8_t> image;
     std::string comment;            // the capture's ASCII comment
     int tracks = 0;
-    int deletedDataSectors = 0;     // converted as data; the mark is lost
+    // The sectors recorded with a deleted-data mark, in image order; the
+    // image holds their data like any other sector's.
+    struct SectorAddress {
+        int cylinder = 0, head = 0, record = 0;
+    };
+    std::vector<SectorAddress> deletedData;
     // One line per sector converted under allowBad ("c/h/s unreadable -
     // zero filled", "c/h/s data error - kept as read").
     std::vector<std::string> badSectors;

@@ -144,7 +144,7 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
                                                      "(record type {})", t.cylinder, t.head, id, s.kind));
                 out.badSectors.push_back(fmt::format("{}/{}/{} data error - kept as read", t.cylinder, t.head, id));
             }
-            if (s.deleted()) ++out.deletedDataSectors;
+            if (s.deleted()) out.deletedData.push_back({t.cylinder, t.head, id});
             if (s.repeated)
                 out.image.insert(out.image.end(), static_cast<std::size_t>(t.size), s.fill);
             else

@@ -57,6 +57,25 @@ bool DisketteMedium::firstId(int cylinder, int head, SectorId& id)
     return true;
 }
 
+bool DisketteMedium::position(int cylinder, int head, const SectorId& id, int& index, int& count)
+{
+    follow();
+    const auto t = tracks().find({cylinder, head});
+    if (t != tracks().end()) {
+        const auto& ids = t->second.ids;
+        const auto at = std::find(ids.begin(), ids.end(), id);
+        if (at == ids.end()) return false;
+        index = static_cast<int>(at - ids.begin());
+        count = static_cast<int>(ids.size());
+        return true;
+    }
+    const int record = imageRecord(cylinder, head, id);
+    if (record == 0) return false;
+    index = record - 1;
+    count = drive_->medium()->geometry().trackSectors(cylinder, head);
+    return true;
+}
+
 bool DisketteMedium::read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark)
 {
     follow();
@@ -66,15 +85,19 @@ bool DisketteMedium::read(int cylinder, int head, const SectorId& id, std::vecto
         const auto& ids = t->second.ids;
         const auto at = std::find(ids.begin(), ids.end(), id);
         if (at == ids.end()) return false;
-        out = t->second.data[static_cast<std::size_t>(at - ids.begin())];
+        const auto k = static_cast<std::size_t>(at - ids.begin());
+        out = t->second.data[k];
+        deletedMark = t->second.deleted[k];
         return true;
     }
     const int record = imageRecord(cylinder, head, id);
-    return record != 0 && drive_->medium()->readRecord(cylinder, head, record, out);
+    if (record == 0 || !drive_->medium()->readRecord(cylinder, head, record, out)) return false;
+    deletedMark = drive_->medium()->deletedMark(cylinder, head, record);
+    return true;
 }
 
 DisketteMedium::WriteResult DisketteMedium::write(int cylinder, int head, const SectorId& id, const uint8_t* data,
-                                                  std::size_t length)
+                                                  std::size_t length, bool deletedMark)
 {
     follow();
     if (!present()) return WriteResult::NotFound;
@@ -84,8 +107,10 @@ DisketteMedium::WriteResult DisketteMedium::write(int cylinder, int head, const 
         auto& ids = t->second.ids;
         const auto at = std::find(ids.begin(), ids.end(), id);
         if (at == ids.end()) return WriteResult::NotFound;
-        auto& field = t->second.data[static_cast<std::size_t>(at - ids.begin())];
+        const auto k = static_cast<std::size_t>(at - ids.begin());
+        auto& field = t->second.data[k];
         std::copy(data, data + std::min(length, field.size()), field.begin());
+        t->second.deleted[k] = deletedMark;
         return WriteResult::Written;
     }
     const int record = imageRecord(cylinder, head, id);
@@ -104,6 +129,7 @@ void DisketteMedium::format(int cylinder, int head, const std::vector<SectorId>&
     Track t;
     t.ids = ids;
     for (const SectorId& id : ids) t.data.emplace_back(static_cast<std::size_t>(128) << (id.n & 7), fill);
+    t.deleted.assign(ids.size(), false);
     tracks()[{cylinder, head}] = std::move(t);
 }
 
