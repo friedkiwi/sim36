@@ -71,6 +71,9 @@ void TwinaxDisplayStation::resetLogic()
     control_ = 0;
     indicators_ = 0;
     mode_ = 0;
+    modeSet_ = false;
+    busyNext_ = false;
+    lastWrite_ = 0;
     exception_ = kExceptionPowerOn;
     responseLevel_ = false;
     readQueue_.clear();
@@ -128,10 +131,14 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
     polls_++;
     if (observer_ != nullptr) observer_->polled(*this);
     // A key waiting goes out with this answer, once: the response level
-    // changes with every key, so the controller can tell a new one.
+    // changes with every key, so the controller can tell a new one.  Not
+    // while the station is busy storing a Write Activate's data: that poll
+    // sees busy, and the key waits for the next.
+    const bool busy = busyNext_;
+    busyNext_ = false;
     uint8_t key = 0;
     bool haveKey = false;
-    if (exception_ == 0) {
+    if (exception_ == 0 && !busy) {
         std::lock_guard<std::mutex> lock(keyGate_);
         if (!keys_.empty()) {
             key = keys_.front();
@@ -139,12 +146,19 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
             haveKey = true;
         }
     }
-    if (!haveKey) return {TwinaxFrame{pollStatus(), address_}};
-    responseLevel_ = !responseLevel_;
-    keysDelivered_++;
-    uint8_t status = static_cast<uint8_t>((exception_ & 7) << 1) | kStatusOutstanding;
-    if (responseLevel_) status |= kStatusResponseLevel;
-    return {TwinaxFrame{status, address_}, TwinaxFrame{key, address_}};
+    uint8_t status = pollStatus();
+    if (busy) status |= kStatusBusy;
+    if (haveKey) {
+        responseLevel_ = !responseLevel_;
+        keysDelivered_++;
+        status = static_cast<uint8_t>((exception_ & 7) << 1) | kStatusOutstanding;
+        if (responseLevel_) status |= kStatusResponseLevel;
+    }
+    // Before Set Mode the answer is the status frame alone.  After it every
+    // poll answer has two frames: the status, then a data frame with the
+    // end-of-message address that carries the key, or 00 with none.
+    if (!modeSet_ && !haveKey) return {TwinaxFrame{status, address_}};
+    return {TwinaxFrame{status, address_}, TwinaxFrame{key, kTwinaxEndOfMessage}};
 }
 
 std::vector<TwinaxFrame> TwinaxDisplayStation::receive(const std::vector<uint8_t>& frames)
@@ -183,10 +197,21 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         std::vector<TwinaxFrame> out;
         out.reserve(readQueue_.size());
         for (uint8_t b : readQueue_) out.push_back(TwinaxFrame{b, address_});
+        // With nothing queued the answer is one 00 data frame.
+        if (out.empty()) out.push_back(TwinaxFrame{0x00, address_});
+        out.back().address = kTwinaxEndOfMessage;
         readQueue_.clear();
         return out;
     }
     case kWriteActivate:
+        // The data for the last write command: written from the address
+        // counter on; after Write Data and Load Cursor the cursor follows.
+        // The station is busy storing it until the next poll has seen so.
+        for (std::size_t i = 1; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
+        if (lastWrite_ == kWriteDataLoadCursor) cursor_ = addressCounter_;
+        if (frames.size() > 1) busyNext_ = true;
+        touch();
+        return {};
     case kEndOfQueue:
     case kResetMagneticStripeReader:
     case kResetLightPen:
@@ -196,6 +221,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         return {};
     case kSetMode:
         mode_ = byteAt(1);
+        modeSet_ = true;
         exception_ = 0;
         readQueue_.clear();
         return {};
@@ -237,11 +263,16 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         // The characters that are there are written even when it disagrees.
         for (std::size_t i = 2; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
         cursor_ = addressCounter_;
+        lastWrite_ = command;
         touch();
         return {};
     }
     case kWriteImmediateData:
-        for (std::size_t i = 1; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
+        // Its first two frames are the position the data goes to, row x 80
+        // + column; the data follows, here or after a Write Activate.
+        if (frames.size() >= 3) addressCounter_ = wrap(operand16(frames, 1));
+        for (std::size_t i = 3; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
+        lastWrite_ = command;
         touch();
         return {};
     case kWriteControlData:

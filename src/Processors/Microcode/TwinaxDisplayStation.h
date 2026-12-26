@@ -205,6 +205,12 @@ private:
     uint8_t control_ = 0;
     uint8_t indicators_ = 0;
     uint8_t mode_ = 0;
+    // Set Mode received since power-on or Reset: polls get two frames.
+    bool modeSet_ = false;
+    // A Write Activate's data is being stored: the next poll sees busy.
+    bool busyNext_ = false;
+    // The last write command, whose data a Write Activate brings.
+    uint8_t lastWrite_ = 0;
     uint8_t exception_ = kExceptionPowerOn;
     bool responseLevel_ = false;
     std::vector<uint8_t> readQueue_;

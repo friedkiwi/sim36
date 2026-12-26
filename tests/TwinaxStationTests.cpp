@@ -208,10 +208,12 @@ TEST_CASE("twinax station: a powered-on display answers a poll with power-on exc
     CHECK(answer[0].address == 0);
     CHECK(s.polls() == 1);
 
-    // Set Mode clears it, and the next poll reads all clear.
+    // Set Mode clears it, and the next poll reads all clear.  From Set Mode
+    // on, a poll answer has a second frame: the key (00, none) with the
+    // end-of-message address.
     s.receive(msg({Station::kSetMode, 0x00}));
     CHECK(s.exceptionStatus() == 0);
-    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{0x00, 0}});
+    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{0x00, 0}, {0x00, 7}});
 
     // A station elsewhere on the cable answers with its own address.
     Station other(5);
@@ -245,7 +247,7 @@ TEST_CASE("twinax station: a message log sees what was sent and the answer")
     s.receive(msg({Station::kPoll}));
     REQUIRE(lines.size() == 2);
     CHECK(lines[0] == "13 00 (set mode)");
-    CHECK(lines[1] == "10 (poll) -> 00@0");
+    CHECK(lines[1] == "10 (poll) -> 00@0 00@7");
 }
 
 TEST_CASE("twinax station: write control data with the reset bit clears the exception status")
@@ -271,13 +273,50 @@ TEST_CASE("twinax station: write data puts characters at the address counter and
     s.receive(writeData(ebcdic(" WORLD")));
     CHECK(rtrim(s.renderRow(2)) == "     HELLO WORLD");
 
-    // Write Immediate Data writes without moving the cursor.
-    s.receive(loadAddress(3, 0));
-    std::vector<uint8_t> m = {Station::kWriteImmediateData};
+    // Write Immediate Data: its two operand frames are the position; the
+    // data follows a Write Activate.  The cursor stays.
+    s.receive(load(Station::kWriteImmediateData, 3, 2));
+    s.receive(msg({Station::kEndOfQueue}));
+    std::vector<uint8_t> m = {Station::kWriteActivate};
     for (uint8_t b : ebcdic("AB")) m.push_back(b);
     s.receive(m);
-    CHECK(rtrim(s.renderRow(3)) == "AB");
+    CHECK(rtrim(s.renderRow(3)) == "  AB");
     CHECK(s.cursorRow() == 2);
+    CHECK(s.addressCounter() == 3 * 80 + 4);
+}
+
+TEST_CASE("twinax station: after a Write Activate's data the next poll answers busy")
+{
+    Station s;
+    ready(s);
+    s.receive(load(Station::kWriteImmediateData, 0, 0));
+    s.receive(msg({Station::kWriteActivate, 0x40, 0x40}));
+    // A key pressed meanwhile waits for the poll after.
+    s.pressKey(0x2D);
+    std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    REQUIRE(a.size() == 2);
+    CHECK((a[0].data & Station::kStatusBusy) != 0);
+    CHECK(a[1].data == 0x00);
+    a = s.receive(msg({Station::kPoll}));
+    CHECK((a[0].data & Station::kStatusBusy) == 0);
+    CHECK(a[1].data == 0x2D);
+    // A Write Activate with no data leaves it not busy.
+    s.receive(msg({Station::kWriteActivate}));
+    CHECK((s.receive(msg({Station::kPoll}))[0].data & Station::kStatusBusy) == 0);
+}
+
+TEST_CASE("twinax station: Write Activate after Write Data and Load Cursor moves the cursor")
+{
+    Station s;
+    ready(s);
+    s.receive(loadAddress(5, 10));
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x00}));
+    std::vector<uint8_t> m = {Station::kWriteActivate};
+    for (uint8_t b : ebcdic("HI")) m.push_back(b);
+    s.receive(m);
+    CHECK(rtrim(s.renderRow(5)) == "          HI");
+    CHECK(s.cursorRow() == 5);
+    CHECK(s.cursorCol() == 12);
 }
 
 TEST_CASE("twinax station: a write past the last cell wraps to the first")
@@ -379,8 +418,11 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     REQUIRE(back.size() == 4);
     CHECK(back[0].data == ebcdic("W")[0]);
     CHECK(back[3].data == ebcdic("Z")[0]);
-    // Taken once.
-    CHECK(s.receive(msg({Station::kReadActivate})).empty());
+    // The last frame carries the end-of-message address.
+    CHECK(back[0].address == 0);
+    CHECK(back[3].address == 7);
+    // Taken once: with nothing queued the answer is one 00 frame.
+    CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
 
     // Read Data: the address counter to the reference counter.
     s.receive(loadAddress(3, 77));
@@ -393,7 +435,7 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     // Set Mode drops anything not yet read.
     s.receive(msg({Station::kReadToEndOfLine}));
     s.receive(msg({Station::kSetMode, 0x00}));
-    CHECK(s.receive(msg({Station::kReadActivate})).empty());
+    CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
 }
 
 TEST_CASE("twinax station: a key goes back once with a poll, the response level changing with each")
@@ -410,8 +452,9 @@ TEST_CASE("twinax station: a key goes back once with a poll, the response level 
     CHECK((a[0].data & Station::kStatusOutstanding) != 0);
     CHECK((a[0].data & Station::kStatusResponseLevel) != 0);
     CHECK(a[1].data == 0x2D);
+    CHECK(a[1].address == 7);
 
-    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{Station::kStatusResponseLevel, 0}});
+    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{Station::kStatusResponseLevel, 0}, {0x00, 7}});
 
     REQUIRE(s.typeText("1A"));
     a = s.receive(msg({Station::kPoll}));
@@ -563,7 +606,9 @@ TEST_CASE("twinax console host: an Enter from the console becomes the station's 
 
     // An AID with no key here is taken and counted, not left parked.
     REQUIRE(f.backend.injectConsoleInput(0xF4));
-    CHECK(f.station.receive(msg({Station::kPoll})).size() == 1);
+    a = f.station.receive(msg({Station::kPoll}));
+    REQUIRE(a.size() == 2);
+    CHECK(a[1].data == 0x00);
     CHECK(host.ignoredRecords() == 1);
     CHECK(f.backend.pendingInput() == 0);
 }

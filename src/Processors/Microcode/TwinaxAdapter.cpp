@@ -212,9 +212,12 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
                 break;
             }
             std::vector<uint8_t> answer;
-            for (const TwinaxFrame& f : frames) {
-                answer.push_back(f.data);
-                answer.push_back(f.address);
+            // Each frame goes to storage as its data, then its address
+            // field; the last frame, the one with the end-of-message
+            // address, as its data alone.
+            for (std::size_t k = 0; k < frames.size(); ++k) {
+                answer.push_back(frames[k].data);
+                if (k + 1 < frames.size() || frames[k].address != kTwinaxEndOfMessage) answer.push_back(frames[k].address);
             }
             receiving_ = true;
             const uint16_t base = a;
