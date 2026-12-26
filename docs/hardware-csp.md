@@ -1394,6 +1394,16 @@ expected the test to post its own code found the code unchanged. Track A
 reports that these tests need bridge rules (the PSR load, WMPRB with
 R1 = R2, MSP-register parity).
 
+With the deleted-data marks, the timer restart, the control-mark status
+and the rotational timing (2026-12-26), DSKT01 5.10 mounted as its `.IMD`
+still stops at the same place: processor check halt at 02AB, SRC DC10,
+after 24 243 184 CSP instructions (24.32 million before; the sectors now
+come round sooner than a whole turn). The flat image gives the same count.
+With the MSP-test rules of section 18.4 merged in as well, the run gets
+through to the next halt at 02AB, SRC DD30, after 334.3 million
+instructions, where those rules alone stop too. The diskette rules are
+there for the module loader that comes after the MSP tests.
+
 **Choices.** The grades are as in section 2.
 
 | Choice | Grade | Why |
