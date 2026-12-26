@@ -769,3 +769,16 @@ TEST_CASE("csp bridge: a register-space address with bad parity sets SB5 01 on a
     CHECK(r.b().readMspRegister(0x44) == 0x80);
     CHECK(r.b().readMspRegister(0x45) == 0x00);
 }
+
+TEST_CASE("csp bridge: with register 36 bit 80 a CSP storage access is not valid (SB4 10) (18.4)")
+{
+    Rig r;
+    CHECK(r.b().writeMain(0x0100, 0x11));
+    r.b().writeMspRegister(0x36, 0x80);
+    CHECK_FALSE(r.b().writeMain(0x0100, 0x22));
+    CHECK((r.b().readMspRegister(0x44) & 0x10) != 0);
+    CHECK(r.m.readByte(0x0100) == 0x11);
+    r.b().writeMspRegister(0x46, 0x20);
+    r.b().writeMspRegister(0x36, 0x00);
+    CHECK(r.b().writeMain(0x0100, 0x22));
+}

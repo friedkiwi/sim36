@@ -103,6 +103,13 @@ bool MspBridge::resolveMain(uint16_t address, bool forWrite, int& real)
     // SB4 01, which SB2 02 reflects, and the core's machine check (M-03,
     // I-06).  The ATR's width is the machine's AtrFormat.
     const int group = kCmrGroupBase[(r.cmr >> 1) & 0x03];
+    // Storage configuration register 36 with bit 80 on: no CSP access finds
+    // valid storage, SB4 10 (section 18.4, ASSUMED: one test, which sets the
+    // bit and expects a store to fail that way).
+    if ((hw_.readRegister(kRegStorageConfig) & kStorageConfigInhibit) != 0) {
+        setSb4(HW::kSb4NotValidAddress);
+        return false;
+    }
     if (!m_.resolve(address, r.pactCsp, group, forWrite, real)) {
         setSb4(HW::kSb4StorageException);
         return false;

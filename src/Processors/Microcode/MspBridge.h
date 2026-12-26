@@ -91,6 +91,8 @@ private:
     void setSb4(uint8_t bits);
     // A register write that raised an MSP check: PEB 01 and the machine check.
     void takeMspCheck();
+    static constexpr uint16_t kRegStorageConfig = 0x36;
+    static constexpr uint8_t kStorageConfigInhibit = 0x80;
     static constexpr uint8_t kPebMspCheck = 0x01;
 
     CspState& s_;
