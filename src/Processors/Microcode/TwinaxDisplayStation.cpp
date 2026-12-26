@@ -190,6 +190,16 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     switch (command) {
     case kPoll:
         return answerPoll(false);
+    case kPollModified: {
+        // One frame: the poll status alone, with the end-of-message address.
+        // A key waiting stays for a plain poll.
+        polls_++;
+        if (observer_ != nullptr) observer_->polled(*this);
+        uint8_t status = pollStatus();
+        if (busyNext_) status |= kStatusBusy;
+        busyNext_ = false;
+        return {TwinaxFrame{status, kTwinaxEndOfMessage}};
+    }
     case kAcknowledge:
     case kAcknowledgeModified:
         return answerPoll(true);
@@ -431,6 +441,7 @@ const char* TwinaxDisplayStation::commandName(uint8_t command)
     case kWriteImmediateData: return "write immediate data";
     case kAcknowledge: return "acknowledge";
     case kAcknowledgeModified: return "acknowledge (modifier 40)";
+    case kPollModified: return "poll (modifier 40)";
     case kWriteControlDataIndicators: return "write control data (indicators)";
     case kWriteDataLoadCursorIndicators: return "write indicators";
     case kEndOfQueue: return "end of queue";

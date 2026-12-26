@@ -66,6 +66,9 @@ public:
         // console with 70, acknowledge with bit 40; the station answers it
         // as it answers 30.
         kAcknowledgeModified = 0x70,
+        // Poll with bit 40, which the same code sends once the console is
+        // set up, is answered as a poll.
+        kPollModified = 0x50,
         kWriteControlDataIndicators = 0x45,
         kWriteDataLoadCursorIndicators = 0x51,
         kEndOfQueue = 0x62,

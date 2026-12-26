@@ -231,6 +231,22 @@ TEST_CASE("twinax station: acknowledge with modifier bit 40 is answered as ackno
     CHECK(s.unmodelledCounts().empty());
 }
 
+TEST_CASE("twinax station: poll with modifier bit 40 is answered with the status frame alone")
+{
+    Station s(2);
+    ready(s);
+    // One frame, the status, with the end-of-message address, even after
+    // Set Mode; a key waiting shows as outstanding and is left for a plain
+    // poll.
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{0x00, 7}});
+    s.pressKey(0x2D);
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusOutstanding, 7}});
+    CHECK(s.unmodelledCounts().empty());
+    std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    REQUIRE(a.size() == 2);
+    CHECK(a[1].data == 0x2D);
+}
+
 TEST_CASE("twinax station: a message log sees what was sent and the answer")
 {
     Station s(0);
