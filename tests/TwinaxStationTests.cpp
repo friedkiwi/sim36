@@ -638,10 +638,14 @@ TEST_CASE("twinax console: a microcode machine plugs its console into the twinax
 
     // Keys typed at the monitor go back with the next polls.
     CHECK(mm.run({"console", "type", "1"}).find("typed '1'") != std::string::npos);
-    CHECK(mm.run({"console", "key", "Enter"}).find("scan code 2D") != std::string::npos);
-    CHECK(mm.run({"console", "key", "zz"}).find("unknown key") != std::string::npos);
+    CHECK(mm.run({"console", "send", "Tab"}).find("scan code") != std::string::npos);
+    CHECK(mm.run({"console", "send", "zz"}).find("unknown key") != std::string::npos);
+    // `console key` is gone: `send` takes the station's keys too.
+    CHECK(mm.run({"console", "key", "Enter"}).find("console [show|screen") != std::string::npos);
+    uint8_t tab = 0;
+    REQUIRE(Station::scanCodeForKey("Tab", tab));
     CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x31);
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x2D);
+    CHECK(console->receive(msg({Station::kPoll}))[1].data == tab);
 
     // `console send Enter` goes the console attachment's way, and arrives
     // as the same key.
@@ -662,5 +666,9 @@ TEST_CASE("twinax console: the native CSP has no twinax console, and console scr
     const std::string screen = mm.run({"console", "screen"});
     CHECK(screen.find(" 1 |") != std::string::npos);
     CHECK(screen.find("console: cursor") != std::string::npos);
-    CHECK(mm.run({"console", "type", "x"}).find("console [show|screen|") != std::string::npos);
+    // `type` types at the cursor, as `put` does at a position: with no
+    // format table up there is no field under it.
+    const std::string typed = mm.run({"console", "type", "x"});
+    CAPTURE(typed);
+    CHECK((typed.find("no input field covers") != std::string::npos || typed.find("typed") != std::string::npos));
 }

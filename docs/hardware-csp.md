@@ -1521,9 +1521,9 @@ station's buffer. On the native CSP none of this is built.
 |---|---|
 | `console screen` | the 24 rows, numbered, with the station's status line (any CSP: on the native CSP it shows the attachment's screen) |
 | `console screen blocks` | the same, with reverse-image blanks drawn as `#` |
-| `console type <text>` | queues the scan codes for the text (twinax console only) |
-| `console key <name or hex>` | one key: Enter, F1-F10, Tab, Backspace, Space, Dup, or a scan code in hex |
+| `console type <text>` | queues the scan codes for the text; on the native CSP's console it types into the field under the cursor, as `put` does at a position |
 | `console send Enter` / `PF1`..`PF10`, a TN5250 client's Enter or PF key | reaches the station as that key's scan code |
+| `console send Tab\|Backspace\|Space\|Dup\|<hex>` | the station's other keys, or a scan code in hex (twinax console only) |
 
 The rules the station follows, and their grades. The command codes, the
 poll status layout and the keyboard's scan codes come from a public,
