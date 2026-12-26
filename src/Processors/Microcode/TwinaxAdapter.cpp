@@ -122,12 +122,53 @@ TwinaxStation* TwinaxAdapter::station(uint8_t port, uint8_t address) const
 // command (low byte).  The frames go out at once; the station's answer
 // reaches storage byte by byte, one frame time apart, and op end comes when
 // the chain is done.
+// A chain in diagnostic mode: the line is wrapped inside the adapter.  Every
+// byte the adapter fetches for the chain, from its first word on (the
+// blocks' own two words as well as their data), goes out and comes straight
+// back.  A receive block stores the next `count` bytes of that wrapped
+// stream after itself; the count is nine bits, word 0 bit 01 the ninth.  A
+// block without the receive flag sends `count - 1` data bytes after its two
+// words.  Nothing reaches a station, no time-out runs, and the whole chain
+// completes inside the IOL 8 that starts it, with op end at once.
+void TwinaxAdapter::wrapChain(const TwinaxHost& host, uint8_t chainLsr)
+{
+    CspState& s = *host.state;
+    ControlStore& cs = *host.controlStore;
+    const uint16_t start = s.lsr[chainLsr];
+    uint32_t wrapped = 2u * start;   // the next wrapped byte, as a byte address
+    uint16_t a = start;
+    for (int block = 0; block < kMaxBlocks; ++block) {
+        const uint16_t w0 = cs.word(a);
+        const uint16_t w1 = cs.word(static_cast<uint16_t>(a + 1));
+        a = static_cast<uint16_t>(a + 2);
+        const auto flags = static_cast<uint8_t>(w0 & 0xFF);
+        const int count = (((w0 & 0x01) << 8) | (w1 >> 8)) + 1;
+        if (flags & kSicbReceive) {
+            const uint32_t base = 2u * a;
+            for (int i = 0; i < count; ++i)
+                cs.setByte((base + static_cast<uint32_t>(i)) & 0x1FFFF, cs.byte((wrapped++) & 0x1FFFF));
+            a = static_cast<uint16_t>(a + (count + 1) / 2);
+        } else {
+            a = static_cast<uint16_t>(a + count / 2);
+        }
+        if (!(flags & kSicbChain)) break;
+    }
+    s.lsr[chainLsr] = a;
+    st1_ &= static_cast<uint8_t>(~0x07);
+    st2_ |= kSt2OpEnd;
+    updateRequests();
+}
+
 void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
 {
     st2_ &= static_cast<uint8_t>(~(kSt2OpEnd | kSt2AnyCheck));
     st1_ &= static_cast<uint8_t>(~0xFB);
     st1_ |= kSt1OpActive;
     const uint8_t chainLsr = chainRegister(host, select);
+    if (ctl_ & kCtlDiagnostic) {
+        wrapChain(host, chainLsr);
+        return;
+    }
     CspState& s = *host.state;
     ControlStore& cs = *host.controlStore;
     uint16_t a = s.lsr[chainLsr];

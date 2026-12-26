@@ -673,3 +673,43 @@ TEST_CASE("work station controller: the CSP/S's op end reset clears the CSP/I's 
     CHECK((r.sense(0x2) & 0x80) == 0x00);
     CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x00);
 }
+
+TEST_CASE("work station controller: in diagnostic mode a chain's own bytes come back to its receive block")
+{
+    // Our own pattern: a block that sends one command byte and no data,
+    // chained to a receive block for five bytes.  The wrapped stream starts
+    // at the chain's first word, so the receive block gets the first block's
+    // four bytes and the first byte of its own word 0.
+    Rig r;
+    TwinaxDisplayStation console(0);
+    r.cabling.plug(0, 0, &console);
+    const CspRegisterFile regs(r.s, r.family);
+    r.load(0x0300, {0x1240, 0x0077, 0x0080, 0x0404, 0xEEEE, 0xEEEE, 0xEEEE});
+    const uint8_t reg = regs.workRegister(CspLevel::L4, 6);
+    r.s.lsr[reg] = 0x0300;
+    r.l(0x1, 0xC8);
+    r.cl(0x5, 0x18);
+    r.l(0x0, 0x00);   // diagnostic mode on
+    r.l(0x8, 0x32);
+    CHECK(r.cs.word(0x0304) == 0x1240);
+    CHECK(r.cs.word(0x0305) == 0x0077);
+    CHECK(r.cs.word(0x0306) == 0x00EE);
+    CHECK(r.s.lsr[reg] == 0x0307);
+    CHECK((r.sense(0x3) & 0x60) == 0x40);   // op end at once, no check
+    CHECK(console.commandCounts().empty());   // nothing reached the station
+}
+
+TEST_CASE("work station controller: in diagnostic mode word 0 bit 01 is a count's ninth bit")
+{
+    Rig r;
+    const CspRegisterFile regs(r.s, r.family);
+    // A receive block for 0x1FF + 1 bytes: the chain register ends 256 words on.
+    r.load(0x0400, {0x0081, 0xFF00});
+    const uint8_t reg = regs.workRegister(CspLevel::L4, 6);
+    r.s.lsr[reg] = 0x0400;
+    r.l(0x1, 0xC8);
+    r.cl(0x5, 0x18);
+    r.l(0x0, 0x00);
+    r.l(0x8, 0x32);
+    CHECK(r.s.lsr[reg] == 0x0402 + 0x100);
+}

@@ -89,6 +89,7 @@ private:
     void updateRequests();
     void schedule(uint64_t at, std::function<void()> action);
     void startChain(const TwinaxHost& host, uint8_t select);
+    void wrapChain(const TwinaxHost& host, uint8_t chainLsr);
     // The LSR of the driving processor's level 4 work register 4 + k.
     static uint8_t chainRegister(const TwinaxHost& host, int k);
     // The station a block addresses, if one is plugged in and answers (none in diagnostic mode).
