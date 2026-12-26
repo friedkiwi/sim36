@@ -56,16 +56,17 @@ namespace sim36::processors::microcode {
 // The drive.  Time is guest time in tenths of a nanosecond.
 //
 // Status registers (read with the drive operation 00-03); the low two bits
-// of the last control byte choose what registers 1 and 3 and part of 0
-// show (the diagnostic selection, 18.5):
+// of the last control byte choose what registers 1 and 3 show (the
+// diagnostic selection, 18.5):
 //   0  10 ready (the motor up to speed and no seek), 80 the fault latch,
 //      04 seek error (a cylinder the arm does not reach); with
-//      selection 3, 08 the sector pulse.
-//   1  C9; selection 2 shows the sector pulse in 80 and the bit clock in
+//      08 on but for the sector mark, 20 on cylinder (no seek), 40 index
+//      (the turn's first sector slot).
+//   1  C9; selection 2 shows the sector mark in 80 and the bit clock in
 //      10, selection 3 the bit clock counter in 1F.
 //   2  20 the 30 MB drive, 40 seek complete, 80 on track (also while a
-//      seek settles), 04 the arm at rest on cylinder 0, 08 the sector pulse (not while
-//      seeking), 10 index, 01/02 the sector counter's two Gray-coded bits.
+//      seek settles), 04 the arm at rest on cylinder 0, 08 the sector mark (not while
+//      seeking), 10 index, 02 always on.
 //   3  the sector counter's Gray-coded bits in 03; selection 2 the byte
 //      counter in 3C, otherwise 30.
 // Command registers (write with 04-07):
@@ -130,11 +131,13 @@ public:
 
 private:
     uint64_t slot(uint64_t now) const { return now * kSectorSlots / kTurn; }
-    // Fractions of a sector slot: the pulse is the slot's first half; the
+    // Fractions of a sector slot: the sector mark is the slot's first 9 %
+    // (ASSUMED; the drive test wants the line in status register 0 off
+    // 7-11 % of the time); the
     // byte counter counts 16 steps a slot, the bit clock counter 32.
     uint64_t sub(uint64_t now, int steps) const { return now * kSectorSlots * steps / kTurn; }
     uint8_t gray(uint64_t now) const;
-    bool pulse(uint64_t now) const { return (sub(now, 2) & 1) == 0; }
+    bool sectorMark(uint64_t now) const { return sub(now, 100) % 100 < 9; }
     bool index(uint64_t now) const { return slot(now) % kSectorSlots == 0; }
     bool seeking(uint64_t now) const { return now < seekDoneAt_; }
     bool settling(uint64_t now) const { return now < seekDoneAt_ && now + kSettle >= seekDoneAt_; }

@@ -67,12 +67,14 @@ uint8_t FixedDiskDrive::status(int rs, uint64_t now)
     switch (rs & 3) {
     case 0: {
         uint8_t v = static_cast<uint8_t>((ready(now) ? 0x10 : 0) | (fault_ ? 0x80 : 0) | (seekError_ ? 0x04 : 0));
-        if (selection == 3 && pulse(now)) v |= 0x08;
+        if (!sectorMark(now)) v |= 0x08;
+        if (!seeking(now)) v |= 0x20;
+        if (index(now)) v |= 0x40;
         return v;
     }
     case 1:
         if (selection == 2)
-            return static_cast<uint8_t>(0x49 | (pulse(now) ? 0x80 : 0) | ((sub(now, 32) & 1) != 0 ? 0x10 : 0));
+            return static_cast<uint8_t>(0x49 | (sectorMark(now) ? 0x80 : 0) | ((sub(now, 32) & 1) != 0 ? 0x10 : 0));
         if (selection == 3) return static_cast<uint8_t>(0xC0 | (sub(now, 32) & 0x1F));
         return 0xC9;
     case 2: {
@@ -85,12 +87,12 @@ uint8_t FixedDiskDrive::status(int rs, uint64_t now)
         if (!seeking(now)) {
             v |= 0x40 | 0x80;
             if (cylinder_ == 0) v |= 0x04;
-            if (pulse(now)) v |= 0x08;
+            if (sectorMark(now)) v |= 0x08;
         } else if (settling(now)) {
             v |= 0x80;
         }
         if (index(now)) v |= 0x10;
-        return static_cast<uint8_t>(v | gray(now));
+        return static_cast<uint8_t>(v | 0x02);
     }
     default:
         if (selection == 2) return static_cast<uint8_t>(((sub(now, 16) & 0x0F) << 2) | gray(now));
