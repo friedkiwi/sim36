@@ -411,7 +411,7 @@ TEST_CASE("dlc 6: the reset's interrupt reaches IOCS 8 only with C5 80, and a fo
     CHECK(b.iocs(0x8) == 0x00);
 }
 
-TEST_CASE("diskette: read data moves a track's sectors into control storage one revolution after the command")
+TEST_CASE("diskette: read data moves a track's sectors into control storage once the first has passed the head")
 {
     TestDiskette d;
     Bench b;
@@ -420,9 +420,12 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage one 
     b.seek(1);
     b.toControlStorage(0x1000, 3, 128);   // 384 bytes: the first 512-byte sector, cut short
     b.iol(0x0, 0x07);                     // 8 x 128 = 1024 bytes: two sectors
+    // At time 0 the index hole is under the head; R2, the second of 15
+    // sectors, has passed it two fifteenths of a turn later.
+    REQUIRE(b.channel.time == 0);
     b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
     CHECK(b.get(0x1) == 0x10);   // busy in the execution phase
-    b.wait(FloppyController::kRevolutionTenthNanos - 1);
+    b.wait(2 * (FloppyController::kRevolutionTenthNanos / 15) - 1);
     CHECK(b.channel.cs[0x1000] == 0x0000);
     CHECK((b.get(0x4) & 0x01) == 0);
     b.wait(1);
@@ -586,6 +589,67 @@ TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write"
     CHECK(m.write(0, 0, two, data.data(), data.size()) == DisketteMedium::WriteResult::Written);
     REQUIRE(m.read(0, 0, two, out, deleted));
     CHECK_FALSE(deleted);
+}
+
+TEST_CASE("diskette: a data command waits for its sector to come round; the wrap and read ID take a whole turn")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(true));
+    b.ready();
+    b.seek(1);
+    const uint64_t turn = FloppyController::kRevolutionTenthNanos;
+    const uint64_t sector = turn / 15;
+    // Half a sector into R1: R1 has gone by, so reading it takes the rest
+    // of the turn and then R1's own time.
+    b.wait(sector / 2);
+    b.toControlStorage(0x1000, 4, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
+    b.wait(turn - sector / 2 + sector - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK((b.get(0x4) & 0x01) == 0x01);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    // A write of R15 from the start of a turn: fourteen sectors to wait.
+    b.wait(turn - (b.channel.time % turn));
+    TestDiskette w;
+    b.drive.insert(w.open(false));
+    b.seek(1);
+    b.toControlStorage(0x1000, 4, 128);
+    b.put(0x6, 0x80);   // storage -> controller
+    b.command({0x45, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(15 * sector - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK((b.get(0x4) & 0x01) == 0x01);
+    CHECK(b.result()[0] == 0x00);
+    b.put(0x6, 0x00);
+    // READ ID keeps the fixed turn.
+    b.command({0x4A, 0x00});
+    b.wait(turn - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    // So does a read in the diagnostic wrap, where no diskette turns.
+    b.put(0xA, 0x80);
+    b.toControlStorage(0x4000, 1, 8);   // two IDs: C1 H0 R1 N2, C1 H0 R2 N2
+    b.channel.cs[0x4000] = 0x0100;
+    b.channel.cs[0x4001] = 0x0102;
+    b.channel.cs[0x4002] = 0x0100;
+    b.channel.cs[0x4003] = 0x0202;
+    b.put(0x6, 0x80);
+    b.command({0x4D, 0x00, 0x02, 0x02, 0x1B, 0xE5});
+    b.wait(turn);
+    CHECK(b.result()[0] == 0x00);
+    b.put(0x6, 0x00);
+    b.wait(turn - (b.channel.time % turn));   // at the index: R1 would take half a turn
+    b.toControlStorage(0x5000, 4, 128);
+    b.command({0x06, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
+    b.wait(turn - 1);
+    CHECK((b.get(0x4) & 0x01) == 0);
+    b.wait(1);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02});
+    CHECK(b.channel.cs[0x5000] == 0xE5E5);
 }
 
 TEST_CASE("diskette: read ID, a missing sector, an empty drive and a write to a read-only diskette")

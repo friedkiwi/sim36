@@ -52,6 +52,11 @@ public:
     // The first ID on physical track (cylinder, head) in rotation order,
     // the one a read ID finds.  False on a track with none.
     bool firstId(int cylinder, int head, SectorId& id);
+    // Where the sector whose ID is `id` passes the head on physical track
+    // (cylinder, head): `index` of the track's `count` sectors in rotation
+    // order, counted from the index hole.  False when no such ID is
+    // recorded there.  A track of the image is in record order, 1..n.
+    bool position(int cylinder, int head, const SectorId& id, int& index, int& count);
     // The data field of the sector whose ID is `id` on physical track
     // (cylinder, head).  False when no such ID is recorded there.
     bool read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark);

@@ -57,6 +57,25 @@ bool DisketteMedium::firstId(int cylinder, int head, SectorId& id)
     return true;
 }
 
+bool DisketteMedium::position(int cylinder, int head, const SectorId& id, int& index, int& count)
+{
+    follow();
+    const auto t = tracks().find({cylinder, head});
+    if (t != tracks().end()) {
+        const auto& ids = t->second.ids;
+        const auto at = std::find(ids.begin(), ids.end(), id);
+        if (at == ids.end()) return false;
+        index = static_cast<int>(at - ids.begin());
+        count = static_cast<int>(ids.size());
+        return true;
+    }
+    const int record = imageRecord(cylinder, head, id);
+    if (record == 0) return false;
+    index = record - 1;
+    count = drive_->medium()->geometry().trackSectors(cylinder, head);
+    return true;
+}
+
 bool DisketteMedium::read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark)
 {
     follow();
