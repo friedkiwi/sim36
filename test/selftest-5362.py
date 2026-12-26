@@ -11,6 +11,9 @@ customer setup diskette (DSKT01) in the drive:
    show the Configure-Customize program's first menu: the CSP still
    running with no stop, the work station controller's code running on its
    own processor, and a full screen with the cursor on the option field.
+   Then the run types 18 and Enter (United States) at the console.  The
+   next menu must replace the first: three keys delivered, a full screen
+   again, and the cursor on a different row.
 
 The checks look at machine state only (SRC, stop, cursor, how many rows
 the screen fills); no IBM screen text is part of the repository.
@@ -38,10 +41,15 @@ SKIP = 77
 # its menu, so it is run a fixed number of CSP instructions past the point
 # where the menu appears.
 DETERMINATION_LIMIT = 600000000
-SETUP_INSTRUCTIONS = 480000000
+SETUP_INSTRUCTIONS = 520000000
+# After the keys: time for the controller to echo them, and for the setup to
+# take the option and write its next menu.
+TYPE_INSTRUCTIONS = 3000000
+NEXT_SCREEN_INSTRUCTIONS = 40000000
 CSP_LINE = re.compile(r'^CSP: (\d+) instructions, level \S+, SRC ([0-9A-F]{4}), (.*)$')
 CSP_I_LINE = re.compile(r'^CSP/I C0: (\d+) instructions')
 STATION_LINE = re.compile(r'cursor (\d+),(\d+)')
+DELIVERED_LINE = re.compile(r'(\d+) key\(s\) delivered')
 ROW_LINE = re.compile(r'^ ?(\d+) \|(.*)\|$')
 
 
@@ -57,7 +65,7 @@ def find_ros():
     return None
 
 
-def run(sim, work, name, ros, diskette, option, instructions):
+def run(sim, work, name, ros, diskette, option, instructions, after=''):
     disk = os.path.join(work, name + '-disk.img')
     script = os.path.join(work, name + '.sim')
     with open(script, 'w') as f:
@@ -73,7 +81,8 @@ def run(sim, work, name, ros, diskette, option, instructions):
                 'step %d\n'
                 'show csp\n'
                 'console screen\n'
-                'quit\n' % (option, ros, disk, diskette, instructions))
+                '%s'
+                'quit\n' % (option, ros, disk, diskette, instructions, after))
     # Each run in its own network namespace where available, so the
     # station listeners never meet another test's.
     cmd = [sim, '-s', script]
@@ -88,6 +97,22 @@ def run(sim, work, name, ros, diskette, option, instructions):
         with open(os.path.join(keep, name + '.out'), 'w') as f:
             f.write(text)
     return text
+
+
+def screens(text):
+    """Each `console screen` in the output: (cursor row, cursor column, keys
+    delivered, rows holding text)."""
+    found = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        c = STATION_LINE.search(line)
+        if not c or 'twinax display station' not in line:
+            continue
+        d = DELIVERED_LINE.search(line)
+        rows = [m.group(2) for m in map(ROW_LINE.match, lines[i + 1:i + 25]) if m]
+        found.append((int(c.group(1)), int(c.group(2)), int(d.group(1)) if d else 0,
+                      sum(1 for r in rows if r.strip())))
+    return found
 
 
 def last_csp(text):
@@ -118,7 +143,13 @@ def main():
         else:
             print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions' % csp[0])
 
-        text = run(sim, work, 'setup', ros, diskette, '1000', SETUP_INSTRUCTIONS)
+        after = ('console type 18\n'
+                 'step %d\n'
+                 'console send Enter\n'
+                 'step %d\n'
+                 'show csp\n'
+                 'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
+        text = run(sim, work, 'setup', ros, diskette, '1000', SETUP_INSTRUCTIONS, after)
         csp = last_csp(text)
         if csp is None or csp[2] != 'running':
             print('FAIL: option 1000: the CSP should still be running; got %s' % (csp,))
@@ -128,19 +159,31 @@ def main():
             print('FAIL: option 1000: the work station controller code should be running on the CSP/I; '
                   'it ran %s instructions' % (cspi[-1] if cspi else 'no'))
             failures += 1
-        rows = [m.group(2) for m in map(ROW_LINE.match, text.splitlines()) if m]
-        filled = sum(1 for r in rows[-24:] if r.strip())
-        cursor = [(int(m.group(1)), int(m.group(2))) for m in map(STATION_LINE.search, text.splitlines()) if m]
-        if filled < 10:
-            print('FAIL: option 1000: the console should show the menu; %d rows hold text' % filled)
+        shown = screens(text)
+        if len(shown) < 2:
+            print('FAIL: option 1000: expected two console screens, got %d' % len(shown))
             failures += 1
-        if not cursor or cursor[-1][0] < 16:
-            print('FAIL: option 1000: the cursor should be on the option field near the bottom; got %s'
-                  % (cursor[-1] if cursor else 'none'))
-            failures += 1
-        if failures == 0:
-            print('selftest-5362: option 1000 shows the setup menu (%d rows, cursor at %d,%d), CSP/I %d '
-                  'instructions' % (filled, cursor[-1][0], cursor[-1][1], cspi[-1]))
+        else:
+            menu, after_keys = shown[-2], shown[-1]
+            if menu[3] < 10:
+                print('FAIL: option 1000: the console should show the menu; %d rows hold text' % menu[3])
+                failures += 1
+            if menu[0] < 16:
+                print('FAIL: option 1000: the cursor should be on the option field near the bottom; got %d,%d'
+                      % (menu[0], menu[1]))
+                failures += 1
+            if after_keys[2] != 3:
+                print('FAIL: option 1000: 1, 8 and Enter should reach the controller; %d key(s) delivered'
+                      % after_keys[2])
+                failures += 1
+            if after_keys[3] < 10 or after_keys[0] == menu[0]:
+                print('FAIL: option 1000: after 18 and Enter the next menu should replace the first; '
+                      '%d rows hold text, cursor row %d (menu: %d)' % (after_keys[3], after_keys[0], menu[0]))
+                failures += 1
+            if failures == 0:
+                print('selftest-5362: option 1000 shows the setup menu (%d rows, cursor at %d,%d), CSP/I %d '
+                      'instructions; after 18 and Enter the next menu (%d rows, cursor at %d,%d)'
+                      % (menu[3], menu[0], menu[1], cspi[-1], after_keys[3], after_keys[0], after_keys[1]))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 1 if failures else 0
