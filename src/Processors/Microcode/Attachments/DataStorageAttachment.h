@@ -150,6 +150,10 @@ private:
     std::size_t moveIntoStorage(const uint8_t* data, std::size_t length);
     std::size_t moveFromStorage(uint8_t* data, std::size_t length);
     void countBlocks(std::size_t bytes);
+    // A scan: IOL 9 bits 30 (kScanMask) on a device -> storage transfer.
+    static constexpr uint8_t kScanMask = 0x30;
+    bool scanning() const { return (load_[0x9] & kScanMask) != 0; }
+    void finishScan();
     bool serializerStrobe(bool toDevice, uint8_t& value) override;
     bool eventsOn() const override { return logOn_ && logOn_(); }
     void event(const std::string& text) override;
@@ -201,6 +205,11 @@ private:
         std::size_t next = 0;
         std::size_t length = 0;
     } serializer_;
+    struct Scan {
+        std::vector<uint8_t> data;   // the device's bytes so far
+        bool done = false;
+        uint8_t pointer = 0;
+    } scan_;
     std::function<bool()> logOn_;
     std::function<void(const std::string&)> log_;
 };

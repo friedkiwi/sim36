@@ -11,6 +11,12 @@ namespace {
 constexpr uint8_t kIos8DmaCheck = 0x80;
 constexpr uint8_t kIos8Ended = 0x18;      // device end and channel end
 constexpr uint8_t kIos8AfterReset = 0x1C;
+constexpr uint8_t kIos8ScanEqual = 0x04;
+constexpr uint8_t kIos8ScanHit = 0x02;
+constexpr uint8_t kIos8ScanLow = 0x01;
+constexpr uint8_t kIos8ScanBits = 0x07;
+constexpr uint8_t kScanEqual = 0x30;
+constexpr uint8_t kScanLowOrEqual = 0x10;
 // IOL 8 values.
 constexpr uint8_t kBufferReset = 0x60;
 constexpr uint8_t kBufferMove = 0x40;
@@ -116,6 +122,7 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
         break;
     case 0x8:
         serializer_.running = false;
+        scan_ = Scan{};
         if (value == kBufferReset) {
             ios8_ = kIos8AfterReset;
         } else if (value == kBufferMove) {
@@ -138,7 +145,10 @@ uint8_t DataStorageAttachment::ioSense(uint8_t, uint8_t m)
     case 0x0: v = bank().block; break;
     case 0x1: v = bank().bytes[0]; break;
     case 0x2: v = bank().bytes[1]; break;
-    case 0x9: case 0xA: v = load_[m]; break;
+    case 0x9: v = load_[m]; break;
+    // After a scan, the buffer offset of the delimiter that ended the
+    // argument; else the delimiter IOL A loaded (DK-12).
+    case 0xA: v = scan_.done ? scan_.pointer : load_[m]; break;
     case 0x3: v = bank().load[0] & 0x07; break;
     case 0x8: v = ios8_; break;
     // The data storage controller probe: no controller (ASSUMED).
@@ -336,6 +346,7 @@ std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t le
 // A device's transfer by cycle steal counts its blocks down (below).
 std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t length)
 {
+    if (scanning()) scan_.data.insert(scan_.data.end(), data, data + length);
     const std::size_t moved = moveIntoStorage(data, length);
     countBlocks(moved);
     return moved;
@@ -373,6 +384,50 @@ void DataStorageAttachment::countBlocks(std::size_t bytes)
 void DataStorageAttachment::transferEnded()
 {
     ios8_ = static_cast<uint8_t>((ios8_ & kIos8DmaCheck) | kIos8Ended);
+    if (scanning()) finishScan();
+}
+
+// The scan (DK-13, DK-34): a device -> storage transfer with IOL 9 bits 30
+// on compares the device's data with a search argument in the selected
+// buffer.  The argument is the run of buffer bytes from the first that is
+// not the delimiter (IOL A) up to the next delimiter or the buffer's end.
+// It is compared, first byte first, with as many bytes from the start of
+// the device's data (ASSUMED: the one program we know of reads uniform
+// data, so where the data are taken from is not seen).  IOS 8 then shows
+// 04 for equal, 01 for the data low, and 02, the hit, when the condition
+// IOL 9 names holds: 30 equal, 10 low or equal, 20 high or equal (the
+// System/3 disk's three scans); IOS A reads the buffer offset of the
+// delimiter that ended the argument (INFERRED: the diskette diagnostic's
+// scan test wants 1E, 1B and 1A for equal, low and high, and IOS A at the
+// end of its argument each time).  The data still go to storage.
+void DataStorageAttachment::finishScan()
+{
+    const std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
+    const uint8_t delimiter = load_[0xA];
+    std::size_t from = 0;
+    while (from < buffer.size() && buffer[from] == delimiter) ++from;
+    std::size_t to = from;
+    while (to < buffer.size() && buffer[to] != delimiter) ++to;
+    int order = 0;
+    for (std::size_t i = from; i < to && order == 0; ++i) {
+        const std::size_t k = i - from;
+        if (k >= scan_.data.size()) break;
+        order = scan_.data[k] < buffer[i] ? -1 : scan_.data[k] > buffer[i] ? 1 : 0;
+    }
+    bool hit = false;
+    switch (load_[0x9] & kScanMask) {
+    case kScanEqual: hit = order == 0; break;
+    case kScanLowOrEqual: hit = order <= 0; break;
+    default: hit = order >= 0; break;   // high or equal
+    }
+    ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8ScanBits) | (order == 0 ? kIos8ScanEqual : 0) |
+                                 (order < 0 ? kIos8ScanLow : 0) | (hit ? kIos8ScanHit : 0));
+    scan_.done = true;
+    scan_.pointer = static_cast<uint8_t>(to & 0xFF);
+    scan_.data.clear();
+    if (eventsOn())
+        event(fmt::format("scan of {} argument byte(s) at buffer offset {:X}: {}{}", to - from, from,
+                          order == 0 ? "equal" : order < 0 ? "data low" : "data high", hit ? ", hit" : ""));
 }
 
 // IOL 8 40: the selected buffer to or from storage with no device; IOCL C

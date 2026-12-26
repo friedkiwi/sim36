@@ -444,6 +444,77 @@ TEST_CASE("dlc 6: the reset's interrupt reaches IOCS 8 only with C5 80, and a fo
     CHECK(b.iocs(0x8) == 0x00);
 }
 
+TEST_CASE("dsa: the scan compares the device's data with the buffer's argument; IOS 8 and IOS A show the result")
+{
+    // In the wrap: format cylinder 0 with one 128-byte sector of fill 55,
+    // then scan it against an argument of 16 bytes at buffer offset 40.
+    Bench b;
+    b.ready();
+    b.put(0xA, 0x80);
+    b.toControlStorage(0x4000, 1, 4);
+    b.channel.cs[0x4000] = 0x0000;
+    b.channel.cs[0x4001] = 0x0100;
+    b.put(0x6, 0x20);
+    b.command({0x0D, 0x00, 0x00, 0x01, 0x1B, 0x55});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    b.result();
+    struct Case { uint8_t argument, mode, ios8; };
+    for (const Case& k : {Case{0x55, 0x32, 0x1E}, Case{0x66, 0x12, 0x1B}, Case{0x44, 0x22, 0x1A},
+                          Case{0x66, 0x32, 0x19}, Case{0x44, 0x12, 0x18}}) {
+        CAPTURE(k.mode);
+        CAPTURE(k.argument);
+        // The buffer: 128 delimiters (FD) with the argument at 40-4F.
+        for (int i = 0; i < 64; ++i) b.channel.cs[0x5000 + i] = 0xFDFD;
+        for (int i = 0x20; i < 0x28; ++i) b.channel.cs[0x5000 + i] = static_cast<uint16_t>(k.argument * 0x101);
+        b.iol(0x8, 0x60);
+        b.iol(0x0, 0x00);
+        b.iol(0x1, 0x7F);
+        b.iol(0x2, 0x7F);
+        b.iocl(0xC, 0x06);
+        b.channel.lsrs[0x34] = 0x5000;
+        b.iol(0x8, 0x40);   // storage -> buffer
+        // The scan read into control storage at 6000.
+        b.iol(0x9, k.mode);
+        b.iol(0xA, 0xFD);
+        b.iocl(0xC, 0x02);
+        b.channel.lsrs[0x34] = 0x6000;
+        b.iol(0x8, 0x00);
+        b.put(0x6, 0x40);
+        b.command({0x06, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x07, 0x80});
+        b.wait(FloppyController::kRevolutionTenthNanos);
+        CHECK(b.result()[0] == 0x00);
+        CHECK(b.ios(0x8) == k.ios8);
+        CHECK(b.ios(0xA) == 0x50);
+        CHECK(b.channel.cs[0x6000] == 0x5555);   // the data reach storage
+        b.iol(0x8, 0x60);
+        CHECK(b.ios(0x8) == 0x1C);
+        CHECK(b.ios(0xA) == 0xFD);
+        b.iol(0x9, 0x02);
+    }
+}
+
+TEST_CASE("diskette: C6 60 is a write: the data go from storage to the diskette")
+{
+    // The diagnostic diskette writes its scratch cylinder with C6 60.
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(false));
+    b.ready();
+    b.seek(1);
+    for (int i = 0; i < 256; ++i) b.channel.cs[0x3000 + i] = static_cast<uint16_t>(0xE200 + i);
+    b.toControlStorage(0x3000, 4, 128);
+    b.put(0x6, 0x60);
+    b.command({0x45, 0x00, 0x01, 0x00, 0x02, 0x02, 0x02, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[0] == 0x00);
+    std::vector<uint8_t> sector;
+    REQUIRE(b.drive.medium()->readRecord(1, 0, 2, sector));
+    CHECK(sector[0] == 0xE2);
+    CHECK(sector[1] == 0x00);
+    CHECK(sector[3] == 0x01);
+    CHECK(b.channel.cs[0x3000] == 0xE200);   // storage untouched
+}
+
 TEST_CASE("dlc 6: IOCL D 01 clears the card's forced request")
 {
     // The customer setup leaves C4 10 on in one segment; the next, after

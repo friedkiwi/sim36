@@ -17,7 +17,8 @@
 //       the head-wear counter.
 //   C5  control: 80 interrupt enable, 04 chip reset (an edge), 02 read
 //       strobe (an edge).
-//   C6  the execution data path: 80 storage -> chip (a write), else chip ->
+//   C6  the execution data path: 80 or 20 storage -> chip (a write, or a
+//       format's IDs; the diagnostic diskette writes with 60), else chip ->
 //       storage.
 //   C9  the stepper phases by cylinder mod 4: 08, 88, C0, 48 (DT-11); 04
 //       more with C5 30, 00 with C5 01 and 30 (DT-19).
@@ -68,7 +69,7 @@ private:
     std::size_t transferLeft() const override { return left_; }
     std::size_t deliver(const uint8_t* data, std::size_t length) override;
     std::size_t fetch(uint8_t* data, std::size_t length) override;
-    bool storageToController() const override { return (reg_[0x6] & 0x80) != 0; }
+    bool storageToController() const override { return (reg_[0x6] & 0xA0) != 0; }
     bool diagnosticWrap() const override { return (reg_[0xA] & 0x80) != 0; }
 
     void indexPulse();
