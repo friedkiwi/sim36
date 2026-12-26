@@ -194,6 +194,10 @@ void MspHardware::recordStop(MspStopCause cause, uint8_t op, uint8_t q, uint8_t 
             status_.sb5 |= kSb5RegisterParity;
             check = true;
             break;
+        case MspStopCause::RegisterDataParity:
+            status_.sb5 |= kSb5RegisterDataParity;
+            check = true;
+            break;
         case MspStopCause::SoftStop:
         case MspStopCause::StepStop:
         case MspStopCause::Reset:
@@ -325,11 +329,12 @@ void MspHardware::markBadParity(uint16_t address)
     if (a >= 0x60 && a <= 0x7F) badLsr_ |= 1u << (a - 0x60);
 }
 
-bool MspHardware::indexRegisterBadParity(int xr) const
+bool MspHardware::indexRegisterBadParity(int xr) const { return registerBadParity(xr == 1 ? kRegXr1 : kRegXr2); }
+
+bool MspHardware::registerBadParity(uint16_t address) const
 {
-    const uint16_t high = xr == 1 ? kRegXr1 : kRegXr2;
-    const uint32_t bits = 3u << ((high & ~1) - 0x60);
-    return (badLsr_ & bits) != 0;
+    if (address < 0x60 || address > 0x7F) return false;
+    return (badLsr_ & (3u << ((address & ~1) - 0x60))) != 0;
 }
 
 void MspHardware::writeLsr(uint16_t a, uint8_t value)

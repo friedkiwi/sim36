@@ -445,6 +445,7 @@ const char* stopCauseName(MspStopCause cause)
         case MspStopCause::StepStop: return "step stop";
         case MspStopCause::Reset: return "MSP reset";
         case MspStopCause::RegisterParity: return "register parity check";
+        case MspStopCause::RegisterDataParity: return "register data parity check";
         case MspStopCause::None: break;
     }
     return "stop";
@@ -496,6 +497,22 @@ bool MainStorageProcessor::indexesThroughBadRegister(const Instruction& insn) co
                (m == OperandMode::Xr2 && hw_->indexRegisterBadParity(2));
     };
     return bad(m1) || bad(m2);
+}
+
+// Hardware mode: ST of a register one of whose bytes has bad parity
+// (section 18.4, INFERRED for XR1; the other registers by analogy, ASSUMED).
+bool MainStorageProcessor::storesBadRegister(const Instruction& insn) const
+{
+    if (insn.operation != Operation::ST) return false;
+    uint16_t reg = 0;
+    switch (insn.q) {
+        case 0x01: case 0x03: case 0x41: case 0xA1: reg = MspHardwareControl::kRegXr1; break;
+        case 0x02: case 0x42: case 0xA2: reg = MspHardwareControl::kRegXr2; break;
+        case 0x08: case 0x43: reg = MspHardwareControl::kRegArr; break;
+        case 0x44: case 0x45: case 0x46: case 0x47: reg = static_cast<uint16_t>(0x71 + 2 * (insn.q - 0x44)); break;
+        default: return false;
+    }
+    return hw_->registerBadParity(reg);
 }
 
 bool MainStorageProcessor::hardwareStop(MspStopCause cause, uint16_t iarAfter, uint8_t r, bool latchOpcode)
@@ -611,6 +628,7 @@ bool MainStorageProcessor::execute()
     const int next = (iar + insn.length) & 0xFFFF;
     nextIar_ = static_cast<uint16_t>(next);
     if (hw_ && indexesThroughBadRegister(insn)) return hardwareStop(MspStopCause::RegisterParity, static_cast<uint16_t>(iar), 0, true);
+    if (hw_ && storesBadRegister(insn)) return hardwareStop(MspStopCause::RegisterDataParity, static_cast<uint16_t>(iar), 0, true);
     atPreemptionPoint_ = false;
     iarWritten_ = false;
 

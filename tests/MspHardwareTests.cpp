@@ -722,3 +722,17 @@ TEST_CASE("msp hardware: indexing through XR1 with a bad-parity byte is an MSP c
     r.hw->writeRegister(HW::kRegXr1, 0x20);
     CHECK_FALSE(r.hw->indexRegisterBadParity(1));
 }
+
+TEST_CASE("msp hardware: ST of a register with a bad-parity byte is an MSP check (SB5 42) (18.4)")
+{
+    Rig r;
+    r.m.msp.xr1 = 0x1234;
+    r.hw->markBadParity(HW::kRegXr1 - 1);   // the low byte
+    r.load(0x1000, {0x34, 0x01, 0x20, 0x01});   // ST Q=01 $2001
+    r.startAt(0x1000);
+    CHECK(r.run() == 0);
+    REQUIRE_FALSE(r.host.stops.empty());
+    CHECK(r.host.stops.back() == MspStopCause::RegisterDataParity);
+    CHECK(r.hw->readRegister(HW::kRegSb5) == HW::kSb5RegisterDataParity);
+    CHECK(r.m.readByte(0x2001) == 0x00);   // suppressed
+}

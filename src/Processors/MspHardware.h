@@ -25,6 +25,7 @@ public:
     void raiseResetLevelFive() override { raiseLevelFive(MspStopCause::Reset, 0); }
     void markBadParity(uint16_t address) override;
     bool indexRegisterBadParity(int xr) const override;
+    bool registerBadParity(uint16_t address) const override;
     void startMsp() override;
     void setStopLatch(bool on) override;
     void setStepMode(bool on) override { stepMode_ = on; }

@@ -128,6 +128,7 @@ private:
     // The MSP stops itself (hardware surfaces on): set the IAR, latch, and
     // hand the stop to the control processor.  False unless it resumes.
     bool indexesThroughBadRegister(const Instruction& insn) const;
+    bool storesBadRegister(const Instruction& insn) const;
     bool hardwareStop(MspStopCause cause, uint16_t iarAfter, uint8_t r, bool latchOpcode);
     // A control processor deferred an event the MSP cannot defer.
     bool deferredWithoutSurfaces(const std::string& call);
