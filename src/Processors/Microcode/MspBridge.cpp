@@ -155,6 +155,12 @@ void MspBridge::resetMsp()
     hw_.resetMsp();
 }
 
+void MspBridge::resetMspByCsp()
+{
+    resetMsp();
+    hw_.raiseResetLevelFive();
+}
+
 void MspBridge::startMsp()
 {
     sync_ = true;

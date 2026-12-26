@@ -192,6 +192,7 @@ void MspHardware::recordStop(MspStopCause cause, uint8_t op, uint8_t q, uint8_t 
         case MspStopCause::AddressCompare: status_.sb2 |= kSb2AddressCompare; break;
         case MspStopCause::SoftStop:
         case MspStopCause::StepStop:
+        case MspStopCause::Reset:
         case MspStopCause::None: break;   // no SB2 bit: the handler takes it as a soft stop (I-03)
     }
     // SY31-9035 10-865: on a stop other than a check, with SB1 08, a fast

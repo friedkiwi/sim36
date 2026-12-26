@@ -51,6 +51,8 @@ public:
     // F,5 / F,1 stop latch, F,3 / E,F temporary stop request, E,1 / E,2
     // I/O service request (step).
     void resetMsp();
+    // MPLF E,8 from the CSP: the reset and its level 5 request (18.4).
+    void resetMspByCsp();
     void startMsp();
     void setStopLatch(bool on);
     void setTemporaryStopRequest(bool on);

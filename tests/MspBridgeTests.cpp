@@ -730,3 +730,19 @@ TEST_CASE("csp bridge: a CSP access beyond installed storage sets SB4 10 and 02 
     CHECK((r.b().readMspRegister(0x44) & 0x12) == 0x12);
 }
 
+
+TEST_CASE("csp bridge: the CSP's MSP reset requests level 5 until SB1 10; a power-on reset does not (18.4)")
+{
+    Rig r;
+    CHECK_FALSE(r.b().hardware().levelFiveRequest());
+    r.b().resetMsp();
+    CHECK_FALSE(r.b().hardware().levelFiveRequest());
+    r.s.externalIl5Enabled = true;
+    r.s.il5InterruptEnabled = true;
+    r.b().resetMspByCsp();
+    CHECK(r.b().hardware().levelFiveRequest());
+    CHECK(r.s.request[5]);
+    r.s.request[5] = false;
+    r.b().writeMspRegister(0x41, 0x10);
+    CHECK_FALSE(r.b().hardware().levelFiveRequest());
+}

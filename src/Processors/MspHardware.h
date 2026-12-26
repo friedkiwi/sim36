@@ -22,6 +22,7 @@ public:
     MspCardGeneration generation() const override { return generation_; }
 
     void resetMsp() override;
+    void raiseResetLevelFive() override { raiseLevelFive(MspStopCause::Reset, 0); }
     void startMsp() override;
     void setStopLatch(bool on) override;
     void setStepMode(bool on) override { stepMode_ = on; }

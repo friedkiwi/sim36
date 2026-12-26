@@ -443,6 +443,7 @@ const char* stopCauseName(MspStopCause cause)
         case MspStopCause::AddressCompare: return "MS address compare";
         case MspStopCause::SoftStop: return "soft stop";
         case MspStopCause::StepStop: return "step stop";
+        case MspStopCause::Reset: return "MSP reset";
         case MspStopCause::None: break;
     }
     return "stop";

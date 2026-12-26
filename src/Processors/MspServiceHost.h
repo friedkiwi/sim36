@@ -65,6 +65,7 @@ enum class MspStopCause : uint8_t {
     AddressCompare,        // MS address compare stop (SB2 20)
     SoftStop,              // SB1 04
     StepStop,              // run control 08
+    Reset,                 // the CSP's MSP reset (MPLF E,8)
 };
 
 // Both causes are the same check to the main storage processor: the

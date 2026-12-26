@@ -109,6 +109,10 @@ public:
     // take the generation's reset values.  Registers 60-7F, the PMR, the
     // PACT bytes and the ATRs keep their values (C-01).
     virtual void resetMsp() = 0;
+    // The CSP's MPLF E,8 also requests level 5, as any MSP stop does; the
+    // request stays until SB1 10 or a start (section 18.4, INFERRED).
+    // Power-on resets do not.
+    virtual void raiseResetLevelFive() = 0;
     // MPLF E,B: start at the IAR under PIAR; with SB1 02 the registers, then
     // the ATRs, are first loaded from main storage (C-02, C-02a, C-02b).  A
     // start drops an old level 5 request.  No effect while the stop latch is

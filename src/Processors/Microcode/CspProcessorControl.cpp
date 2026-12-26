@@ -32,7 +32,7 @@ constexpr uint8_t kRunBit02 = 0x02;
 class BridgeControl final : public CspMspControl {
 public:
     explicit BridgeControl(MspBridge& b) : b_(b) {}
-    void resetMsp() override { b_.resetMsp(); }
+    void resetMsp() override { b_.resetMspByCsp(); }
     void startMsp() override { b_.startMsp(); }
     void setStopLatch(bool on) override { b_.setStopLatch(on); }
     void setTemporaryStopRequest(bool on) override { b_.setTemporaryStopRequest(on); }
