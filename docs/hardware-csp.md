@@ -1399,7 +1399,7 @@ and the rotational timing (2026-12-26), DSKT01 5.10 mounted as its `.IMD`
 still stops at the same place: processor check halt at 02AB, SRC DC10,
 after 24 243 184 CSP instructions (24.32 million before; the sectors now
 come round sooner than a whole turn). The flat image gives the same count.
-With the MSP-test rules of section 18.4 merged in as well, the run gets
+With the MSP-test rules (section 18.4, from their branch) merged in, the run gets
 through to the next halt at 02AB, SRC DD30, after 334.3 million
 instructions, where those rules alone stop too. The diskette rules are
 there for the module loader that comes after the MSP tests.
