@@ -318,6 +318,25 @@ TEST_CASE("work station controller: tag bit 08 clear moves bytes from main stora
     CHECK(r.main.bytes[0x2001] == 0xC2);
 }
 
+TEST_CASE("work station controller: a count of zero moves the full 2048 bytes")
+{
+    Rig r;
+    const uint8_t wr4 = CspRegisterFile(r.s, r.family).workRegister(CspLevel::L4, 4);
+    for (int i = 0; i < 0x800; ++i) r.main.bytes[0x0400 + i] = static_cast<uint8_t>(i * 7 + 1);
+    r.s.lsr[wr4] = 0x0400;
+    r.l(0x0, 0x82);    // main storage
+    r.l(0x5, 0x80);    // count high 0
+    r.cl(0x2, 0x00);   // count low 0: the whole 2048
+    CHECK(r.s.lsr[wr4] == 0x0C00);
+    CHECK(r.cspi().state().lsr[ControllerProcessor::kLoadAddressLsr] == 0x0400);   // 1024 words
+    CHECK((r.cspi().controlStore().word(0) >> 8) == 0x01);
+    CHECK((r.cspi().controlStore().word(0x03FF) & 0xFF) == static_cast<uint8_t>(0x7FF * 7 + 1));
+    // The next block goes on where this one ended.
+    r.main.bytes[0x0C00] = 0xAB;
+    r.cl(0x2, 0x01);
+    CHECK((r.cspi().controlStore().word(0x0400) >> 8) == 0xAB);
+}
+
 // ---- the CSP/I: load, start, cycle steal both ways, condition A and the IL4
 // op end (the controller processor program load test) ------------------------------
 
@@ -470,9 +489,37 @@ TEST_CASE("work station controller: the CSP/I's own conditions, level 5 request 
     r.cl(0x1, 0x20);
     CHECK(c.waiting());
     CHECK_FALSE(c.state().request[5]);
-    r.cl(0x7, 0x08);   // CSP/S attention 08 -> CSP/I condition 10
+    r.cl(0x7, 0x01);   // CSP/S attention 01 -> CSP/I condition 10
     r.channel.advance(1);
     CHECK(c.state().request[5]);
+}
+
+TEST_CASE("work station controller: IOCL 7 raises the CSP/I's conditions in reverse bit order")
+{
+    // The CSP/I reads its IOS 2 at F0: each attention bit shows as one
+    // condition, and the same bit of its own IOCL 6 resets 01, 02 and 04.
+    const struct {
+        uint8_t attention;
+        uint8_t condition;
+    } cases[] = {{0x01, 0x10}, {0x02, 0x08}, {0x04, 0x04}, {0x08, 0x02}};
+    for (const auto& k : cases) {
+        Rig r;
+        ControllerProcessor& c = r.cspi();
+        // CSP/I: WR0 = F0; IOS 2 into r1; wait.
+        c.controlStore().load(0, {li(0, false, 0xF0), kWait, ios(0x2, 1), kWait});
+        r.cl(0x1, 0x20);
+        r.cl(0x7, k.attention);
+        r.cl(0x1, 0x20);   // resume: it senses IOS 2
+        CHECK((c.state().lsr[1] & 0xFF) == k.condition);
+    }
+    // Its IOCL 6 02 resets the new-command condition.
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x02), kWait, iocl(0x6, 1), ios(0x2, 1), kWait});
+    r.cl(0x1, 0x20);
+    r.cl(0x7, 0x02);
+    r.cl(0x1, 0x20);
+    CHECK((c.state().lsr[1] & 0xFF) == 0x00);
 }
 
 // ---- transparent mode and the adapter's latches (the adapter reset and latch

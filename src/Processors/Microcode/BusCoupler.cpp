@@ -22,6 +22,9 @@ constexpr uint8_t kEnableB = 0x10;
 
 uint16_t halfUp(uint16_t count) { return static_cast<uint16_t>((count + 1) / 2); }
 
+// A block's count: eleven bits, zero meaning all 2048 bytes.
+constexpr uint16_t kFullCount = 0x800;
+
 // The CSP/S's IOL 4: bits 0E the pause between blocks in microseconds,
 // -1 for "inhibit"; bit 80 block mode with bits 70 the block length.
 int pacerPause(int pacer)
@@ -120,7 +123,8 @@ public:
             // A block started by the CSP/I: its address register is LSR 14
             // + (count high bits 30); a low-byte start on the CSP/S's side
             // is tag bit 04.
-            const auto count = static_cast<uint16_t>(((countHigh_ & 0x07) << 8) | v);
+            auto count = static_cast<uint16_t>(((countHigh_ & 0x07) << 8) | v);
+            if (count == 0) count = kFullCount;
             const auto ar = static_cast<uint8_t>(ControllerProcessor::kLoadAddressLsr + ((countHigh_ >> 4) & 3));
             bc_.transfer((countHigh_ & 0x40) != 0, count, tag_, countHigh_, (tag_ & 0x04) != 0, c.lsr[ar], true);
             c.lsr[ar] = static_cast<uint16_t>(c.lsr[ar] + halfUp(count));
@@ -188,10 +192,16 @@ public:
         followLines();
     }
 
-    // The CSP/S's IOCL 7 v: conditions v << 1 for the CSP/I.
+    // The CSP/S's IOCL 7 v raises the CSP/I's conditions: bits 01, 02, 04,
+    // 08 set 10, 08, 04, 02, the low four bits in reverse order.  So 01, 02
+    // and 04 each name the condition the same bit of the CSP/I's IOCL 6
+    // resets, and 02 (a new command for the controller) is its 08.
     void attention(uint8_t v)
     {
-        conditions_ |= static_cast<uint8_t>((v & 0x0F) << 1);
+        if (v & 0x01) conditions_ |= 0x10;
+        if (v & 0x02) conditions_ |= 0x08;
+        if (v & 0x04) conditions_ |= 0x04;
+        if (v & 0x08) conditions_ |= 0x02;
         levelFive();
     }
 
@@ -486,7 +496,8 @@ void BusCoupler::opEndAfterPacer(uint16_t count)
 
 void BusCoupler::hostBlock(uint8_t countLow)
 {
-    const auto count = static_cast<uint16_t>(((countHigh_ & 0x07) << 8) | countLow);
+    auto count = static_cast<uint16_t>(((countHigh_ & 0x07) << 8) | countLow);
+    if (count == 0) count = kFullCount;
     transfer((countHigh_ & 0x40) != 0, count, tag_, countHigh_, false,
              cspi_->state().lsr[ControllerProcessor::kLoadAddressLsr], false);
 }

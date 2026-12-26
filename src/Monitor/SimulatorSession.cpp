@@ -429,10 +429,12 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
 {
     std::vector<std::string> b = a;
     const std::string v = toLower(b[0]);
-    if (v == "loadfile" && b.size() > 2 && eq(b[1], "cs")) b[2] = resolvePath(b[2]);
+    // `cs` or `cs:<selector>` names control storage; the file comes after it.
+    auto controlStorage = [&](const std::string& t) { return eq(t, "cs") || toLower(t).rfind("cs:", 0) == 0; };
+    if (v == "loadfile" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
     else if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "snapshot" && b.size() > 2) b[2] = resolvePath(b[2]);
-    else if (v == "savemain" && b.size() > 2 && eq(b[1], "cs")) b[2] = resolvePath(b[2]);
+    else if (v == "savemain" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
     else if (v == "savemain" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);
