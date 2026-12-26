@@ -264,7 +264,8 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         if (write) {
             std::vector<uint8_t> data(k);
             data.resize(bus_.fetch(data.data(), k));
-            const DisketteMedium::WriteResult w = medium_.write(pcn_, head, id, data.data(), data.size());
+            const DisketteMedium::WriteResult w =
+                medium_.write(pcn_, head, id, data.data(), data.size(), op == kWriteDeleted);
             if (w == DisketteMedium::WriteResult::Protected) {
                 result(st0 | kSt0Abnormal, kSt1NotWritable, 0, id.c, id.h, id.r, id.n);
                 return;
@@ -276,10 +277,16 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         } else {
             bus_.deliver(field.data(), k);
             // The other data mark than the command reads: the sector moves,
-            // ST2 control mark is set and the command ends (the chip with
-            // skip off; DT-20).  On a flat image every mark is normal data.
+            // ST2 has the control mark and the command ends there, R not
+            // advanced, with ST0 a normal termination (DT-20).  The
+            // diagnostic diskette's supervisor reads the label track's
+            // deleted HDR1 slots with READ DATA and takes an abnormal ST0
+            // without an error bit for an unknown error (INFERRED; the
+            // uPD765 behaves so with skip off).  The skip flag is not
+            // modelled: no S/36 code we know of sets it.  On a flat image
+            // every mark is normal data.
             if ((op == kReadData || op == kReadDeleted) && deleted != (op == kReadDeleted)) {
-                result(st0 | kSt0Abnormal, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
+                result(st0, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
                 return;
             }
         }

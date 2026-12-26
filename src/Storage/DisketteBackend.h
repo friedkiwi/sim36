@@ -7,8 +7,14 @@
 // so the user experience is "insert the image and it works" rather than
 // "insert the image and then describe it".
 //
-// Flat only: a container format belongs in a conversion tool, not in a
-// device model, so the drive has exactly one thing to understand.
+// A flat image is what the drive reads and writes.  The one container it
+// takes besides is an ImageDisk (.IMD) capture, recognised by its "IMD "
+// signature: it is converted in memory by install::ImageDisk (the same
+// rules as tools/imd2flat.py) and mounted READ-ONLY, because a capture is a
+// record of a real diskette, not a medium to change.  The capture's
+// deleted-data marks, which a flat image cannot hold, are kept beside the
+// converted image (deletedMark); the microcode CSP's diskette controller
+// needs them, SIM/36's native diskette reads every sector as data.
 //
 // Formatting.  The flat layout has one data-track format per volume, and
 // that is also all a System/36 diskette ever has: SSP's INIT formats the
@@ -31,7 +37,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace sim36::storage {
@@ -262,6 +270,12 @@ public:
     // when the image is shorter than its geometry declares.
     bool readRecord(int cylinder, int head, int record, std::vector<uint8_t>& out);
 
+    // The medium came from an ImageDisk capture, held in memory.
+    bool isCapture() const { return capture_; }
+    // The record was recorded with a deleted-data mark.  Only a capture has
+    // marks; on a flat image every record is normal data.
+    bool deletedMark(int cylinder, int head, int record) const;
+
     // Write one record.  `count` is the caller's record length, which may be
     // SHORTER than the physical sector: a 128-byte label lives in a 256-byte
     // sector on 5 1/4-inch media.  A short record is read-modify-written so
@@ -283,6 +297,9 @@ private:
     DisketteBackend(const std::string& path, bool readOnly, std::FILE* f, const DisketteGeometry& g)
         : path_(path), readOnly_(readOnly), file_(f), geometry_(g) {}
     bool reopen(std::string& why);
+    // Mount the capture in `bytes`, read from `path`.
+    static std::unique_ptr<DisketteBackend> openCapture(const std::string& path, const std::vector<uint8_t>& bytes,
+                                                        std::string& reason);
 
     std::string path_;
     bool readOnly_;
@@ -291,6 +308,11 @@ private:
     bool locked_ = false;
     bool dirty_ = false;
     bool formatted_ = true;
+    // An ImageDisk capture: the converted image and its deleted-data marks
+    // as (cylinder, head, record).
+    bool capture_ = false;
+    std::vector<uint8_t> image_;
+    std::set<std::tuple<int, int, int>> deleted_;
 };
 
 }  // namespace sim36::storage

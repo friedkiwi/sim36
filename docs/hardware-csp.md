@@ -1377,7 +1377,8 @@ executes and each cycle-steal block. `show csp` lists the card, the
 diskette card and the controller under `channel:`.
 
 **How far DSKT01 gets.** With the 5362 ROS, diskette IPL, and DSKT01 5.00
-or 5.10 converted to a flat image, the ROS gets through the following:
+or 5.10 (as a flat image then; the `.IMD` itself mounts now, see below),
+the ROS gets through the following:
 
 - the card's tests: DPC parity, diagnostic and forced requests, the
   timer;
@@ -1406,7 +1407,8 @@ R1 = R2, MSP-register parity).
 | In the wrap (CA 80) the drive reads as at speed when the diagnostic index pulses come in the nominal window. Outside the wrap it reads as at speed when the drive is on (CA 10) with a diskette in | INFERRED | the ROS's speed test |
 | In the wrap the controller works on scratch tracks and never on the mounted diskette | INFERRED | the wrap test formats and writes cylinder 0; on the real card that never reaches the drive |
 | Tracks formatted outside the wrap are kept in memory until the diskette is changed. Writes to sectors of the image's own geometry go to the image | ASSUMED | flat images cannot hold another format |
-| Flat images have no deleted-data marks. A read-deleted of a normal sector transfers it with the control mark | ASSUMED | IMD's deleted marks are lost by `imd2flat.py`. DSKT01 does not depend on them up to the halt |
+| An ImageDisk capture (`.IMD`, known by its signature) mounts read-only from memory and keeps each sector's data mark. A flat image has no marks: every sector is normal data. A track formatted in memory keeps the mark each write gave it | VERIFIED (the IMD format) / own design | DSKT01's label track has deleted marks on the unused HDR1 slots, and its loader reads them. `install::ImageDisk` is the one IMD reader; `storage::DisketteBackend` mounts a capture through it |
+| READ DATA meeting a deleted mark, or READ DELETED DATA meeting a normal one, moves that sector and ends: ST2 has the control mark (40), ST0 is a normal end (IC 00), and R is not advanced. The skip flag is not modelled | HIGH (the uPD765 with skip off behaves so) / INFERRED | the diagnostic diskette's supervisor reads the deleted HDR1 slots with READ DATA. It takes an abnormal ST0 with no error bit for an unknown error (SRC 1D0F). The ROS's read-deleted of the volume label checks only ST2. Before, ST0 was 40; the test of that read now expects 00. No S/36 code we know of sets the skip flag |
 | A C2 read after a C1 read that showed the controller had a byte for the processor takes the byte without the C5 02 strobe | INFERRED | the IPL loader reads every result this way. Track A found the same |
 | IOL 3 resets the level 4 latch, and level 1 too when a device is routed there | ASSUMED | |
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |

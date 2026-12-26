@@ -10,8 +10,11 @@
 // flat image of one data format cannot hold, so a formatted track is kept
 // here, in memory, until the medium changes (ASSUMED: the diagnostics that
 // format do so on a scratch diskette; nothing of SIM/36's needs the result
-// on the image).  A flat image records no deleted-data marks: every sector
-// reads as normal data.
+// on the image).  The data mark of a sector of the image is the medium's:
+// an ImageDisk capture keeps the marks it was recorded with
+// (storage::DisketteBackend::deletedMark), a flat image has none and every
+// sector reads as normal data.  A track kept here has a mark per sector,
+// normal when formatted and as the last write left it.
 //
 // In the card's diagnostic wrap (CA 80) the drive is not used: the data
 // loop back through the card, so what the diagnostics format, write and
@@ -52,9 +55,11 @@ public:
     // The data field of the sector whose ID is `id` on physical track
     // (cylinder, head).  False when no such ID is recorded there.
     bool read(int cylinder, int head, const SectorId& id, std::vector<uint8_t>& out, bool& deletedMark);
-    // Write it.  Short data keeps the rest of the field.
+    // Write it, with a deleted-data mark or a normal one.  Short data keeps
+    // the rest of the field.  A sector of a flat image keeps no mark.
     enum class WriteResult { Written, NotFound, Protected, Failed };
-    WriteResult write(int cylinder, int head, const SectorId& id, const uint8_t* data, std::size_t length);
+    WriteResult write(int cylinder, int head, const SectorId& id, const uint8_t* data, std::size_t length,
+                      bool deletedMark = false);
     // Give the track the IDs `ids`, every field filled with `fill`.
     void format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill);
 
@@ -64,6 +69,7 @@ private:
     struct Track {
         std::vector<SectorId> ids;
         std::vector<std::vector<uint8_t>> data;
+        std::vector<bool> deleted;
     };
     // Forget the formatted tracks when the drive's content changed.
     void follow();

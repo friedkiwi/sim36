@@ -12,7 +12,9 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
@@ -117,6 +119,35 @@ struct TestDiskette {
         return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
 };
+
+// An ImageDisk capture of a flat diskette, written by the test: every
+// sector stored in full (record type 1), or with a deleted-data mark (3)
+// when `deleted` names it as (cylinder, head, record).
+std::vector<uint8_t> imageDiskOf(storage::DisketteBackend& flat, const std::set<std::tuple<int, int, int>>& deleted)
+{
+    const std::string comment = "IMD 1.18: synthetic capture of a SIM/36 test diskette\r\n";
+    std::vector<uint8_t> b(comment.begin(), comment.end());
+    b.push_back(0x1A);
+    const storage::DisketteGeometry& g = flat.geometry();
+    for (int c = 0; c < g.cylinders(); ++c)
+        for (int h = 0; h < g.heads(); ++h) {
+            const int n = g.trackSectors(c, h);
+            const int size = g.trackSectorBytes(c, h);
+            b.push_back(c == 0 && h == 0 ? 0 : 3);   // mode: FM label track, else MFM
+            b.push_back(static_cast<uint8_t>(c));
+            b.push_back(static_cast<uint8_t>(h));
+            b.push_back(static_cast<uint8_t>(n));
+            b.push_back(DisketteMedium::sizeCode(size));
+            for (int r = 1; r <= n; ++r) b.push_back(static_cast<uint8_t>(r));
+            for (int r = 1; r <= n; ++r) {
+                std::vector<uint8_t> data;
+                REQUIRE(flat.readRecord(c, h, r, data));
+                b.push_back(deleted.count({c, h, r}) != 0 ? 3 : 1);
+                b.insert(b.end(), data.begin(), data.end());
+            }
+        }
+    return b;
+}
 
 constexpr uint8_t kB0 = 0xB0;
 
@@ -439,13 +470,122 @@ TEST_CASE("diskette: read deleted data of a normal-data label sector transfers i
     b.toControlStorage(0x2000, 1, 128);
     b.command({0x0C, 0x00, 0x00, 0x00, 0x07, 0x00, 0x1A, 0x07, 0x80});
     b.wait(FloppyController::kRevolutionTenthNanos);
-    const std::vector<uint8_t> r = b.result();
-    REQUIRE(r.size() == 7);
-    CHECK(r[0] == 0x40);
-    CHECK(r[2] == 0x40);
+    // ST0 a normal end, ST2 the control mark, R still 7.
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x00, 0x00, 0x07, 0x00});
     // EBCDIC "VOL1", which SIM/36's blank diskette writes.
     CHECK(b.channel.cs[0x2000] == 0xE5D6);
     CHECK(b.channel.cs[0x2001] == 0xD3F1);
+}
+
+TEST_CASE("diskette: an ImageDisk capture mounts read-only from memory and keeps its deleted-data marks")
+{
+    TestDiskette d;
+    const std::set<std::tuple<int, int, int>> marks = {{0, 0, 9}, {0, 0, 10}, {0, 1, 26}, {1, 0, 3}, {2, 1, 15}};
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, marks);
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    auto capture = storage::DisketteBackend::open(imd.string(), false, why);   // read-write asked
+    REQUIRE_MESSAGE(capture != nullptr, why);
+    CHECK(capture->isCapture());
+    CHECK(capture->readOnly());
+    auto flat = d.open(true);
+    CHECK_FALSE(flat->isCapture());
+    CHECK(capture->geometry().toString() == flat->geometry().toString());
+    int marked = 0;
+    const storage::DisketteGeometry& g = flat->geometry();
+    for (int c = 0; c < 3; ++c)
+        for (int h = 0; h < 2; ++h)
+            for (int r = 1; r <= g.trackSectors(c, h); ++r) {
+                std::vector<uint8_t> a, b;
+                REQUIRE(capture->readRecord(c, h, r, a));
+                REQUIRE(flat->readRecord(c, h, r, b));
+                CHECK(a == b);
+                CHECK(capture->deletedMark(c, h, r) == (marks.count({c, h, r}) != 0));
+                CHECK_FALSE(flat->deletedMark(c, h, r));
+                marked += capture->deletedMark(c, h, r) ? 1 : 0;
+            }
+    CHECK(marked == 5);
+    // A write is refused: the guest sees a write-protected diskette.
+    const std::vector<uint8_t> data(512, 0xAA);
+    CHECK_FALSE(capture->writeRecord(1, 0, 1, data.data(), 512, why));
+
+    // A capture that is not a whole diskette is refused with the reason.
+    const fs::path bad = d.dir / "bad.imd";
+    {
+        std::ofstream out(bad, std::ios::binary);
+        out << "IMD 1.18: truncated\r\n" << '\x1A' << '\x03';
+    }
+    CHECK(storage::DisketteBackend::open(bad.string(), true, why) == nullptr);
+    CHECK(why.find("ImageDisk") != std::string::npos);
+}
+
+TEST_CASE("diskette: read data meets a deleted mark: the sector moves, ST2 control mark, ST0 normal, R not advanced")
+{
+    TestDiskette d;
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, {{1, 0, 4}, {1, 0, 5}});
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    Bench b;
+    b.drive.insert(storage::DisketteBackend::open(imd.string(), true, why));
+    REQUIRE(b.drive.hasMedium());
+    b.ready();
+    b.seek(1);
+    // READ DATA from R2 to the end of the track, room for four sectors: R2
+    // and R3 are normal, R4 deleted.
+    b.toControlStorage(0x1000, 16, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x04, 0x02});
+    for (int rec = 2; rec <= 4; ++rec)
+        CHECK(b.channel.cs[0x1000 + (rec - 2) * 256] ==
+              static_cast<uint16_t>(pattern(1, 0, rec, 0) << 8 | pattern(1, 0, rec, 1)));
+    CHECK(b.channel.lsrs[0x34] == 0x1300);   // three sectors moved
+    CHECK(b.channel.cs[0x1300] == 0x0000);
+
+    // READ DELETED DATA of R4: R4 and R5 are deleted, R6 is normal.
+    b.toControlStorage(0x2000, 16, 128);
+    b.command({0x4C, 0x00, 0x01, 0x00, 0x04, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x06, 0x02});
+    CHECK(b.channel.lsrs[0x34] == 0x2300);
+    CHECK(b.channel.cs[0x2200] == static_cast<uint16_t>(pattern(1, 0, 6, 0) << 8 | pattern(1, 0, 6, 1)));
+
+    // READ DELETED DATA of R4 and R5 alone: a normal end, R past the last.
+    b.toControlStorage(0x3000, 8, 128);
+    b.command({0x4C, 0x00, 0x01, 0x00, 0x04, 0x02, 0x05, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x05, 0x02});
+}
+
+TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")
+{
+    DisketteMedium m(nullptr);
+    m.setWrap(true);
+    const DisketteMedium::SectorId one{0, 0, 1, 1}, two{0, 0, 2, 1};
+    m.format(0, 0, {one, two}, 0xE5);
+    std::vector<uint8_t> out;
+    bool deleted = true;
+    REQUIRE(m.read(0, 0, one, out, deleted));
+    CHECK_FALSE(deleted);
+    CHECK(out == std::vector<uint8_t>(256, 0xE5));
+    const std::vector<uint8_t> data(256, 0x42);
+    CHECK(m.write(0, 0, two, data.data(), data.size(), true) == DisketteMedium::WriteResult::Written);
+    REQUIRE(m.read(0, 0, two, out, deleted));
+    CHECK(deleted);
+    CHECK(out == data);
+    CHECK(m.write(0, 0, two, data.data(), data.size()) == DisketteMedium::WriteResult::Written);
+    REQUIRE(m.read(0, 0, two, out, deleted));
+    CHECK_FALSE(deleted);
 }
 
 TEST_CASE("diskette: read ID, a missing sector, an empty drive and a write to a read-only diskette")
