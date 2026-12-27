@@ -14,7 +14,10 @@
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
+
 #include "Configuration/EmulatorConfig.h"
+#include "Processors/Microcode/Attachments/DataStorageCoupler.h"
 #include "Devices/MediaSet.h"
 #include "Machine/Machine.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
@@ -573,4 +576,85 @@ TEST_CASE("6157: a checkpoint taken while a command runs carries the adapter, th
     CHECK(c.tape->describe() == b.tape->describe());
     CHECK((c.get(0x4) & 0x02) == 0);
     REQUIRE(c.until(0x02));   // the restored drive finishes the rewind
+}
+
+namespace {
+
+// A card behind the coupler that logs what reaches it.
+struct LoggingCard final : sim36::processors::microcode::CspAttachment {
+    std::vector<std::string> log;
+    uint8_t status = 0;
+    bool answers(uint8_t d) const override { return d == 0xB0; }
+    void ioLoad(uint8_t d, uint8_t m, uint8_t v) override { log.push_back(fmt::format("{:02X} IOL {:X} {:02X}", d, m, v)); }
+    uint8_t ioSense(uint8_t d, uint8_t m) override
+    {
+        log.push_back(fmt::format("{:02X} IOS {:X}", d, m));
+        return 0x5A;
+    }
+    void ioControlLoad(uint8_t d, uint8_t m, uint8_t v) override
+    {
+        log.push_back(fmt::format("{:02X} IOCL {:X} {:02X}", d, m, v));
+    }
+    uint8_t ioControlSense(uint8_t d, uint8_t m) override
+    {
+        log.push_back(fmt::format("{:02X} IOCS {:X}", d, m));
+        return 0x1F;
+    }
+    bool ioCondition(uint8_t, uint8_t) override { return true; }
+    void ioStorage(uint8_t, uint8_t, bool, uint8_t& v) override { v = 0x77; }
+    uint8_t interruptStatus(uint8_t a) const override { return a == 0x40 ? status : 0; }
+};
+
+}  // namespace
+
+TEST_CASE("6157: the data storage coupler at A0 reads 20 at IOS E and passes I/O to B0 in transparent mode")
+{
+    using sim36::processors::microcode::DataStorageCoupler;
+    LoggingCard card;
+    DataStorageCoupler c(&card, 0xB0);
+    CHECK(c.answers(0xA0));
+    // The setup's probe: 20 then 00 into the diagnostic register, 20 back both times.
+    c.ioLoad(0xA0, 0xE, 0x00);
+    c.ioControlLoad(0xA0, 0xE, 0x20);
+    CHECK(c.ioSense(0xA0, 0xE) == 0x20);
+    c.ioControlLoad(0xA0, 0xE, 0x00);
+    CHECK(c.ioSense(0xA0, 0xE) == 0x20);
+    CHECK(c.ioControlSense(0xA0, 0x1) == 0x00);
+    CHECK(card.log.empty());
+    // Into transparent mode to B0.
+    c.ioControlLoad(0xA0, 0x1, 0x80);
+    c.ioControlLoad(0xA0, 0x1, 0x40);
+    c.ioLoad(0xA0, 0x1, 0xB0);
+    c.ioControlLoad(0xA0, 0x5, 0x18);
+    REQUIRE(c.transparent());
+    c.ioLoad(0xA0, 0x6, 0x00);
+    c.ioControlLoad(0xA0, 0x0, 0x48);
+    CHECK(c.ioControlSense(0xA0, 0x1) == 0x1F);
+    CHECK(c.ioSense(0xA0, 0x8) == 0x5A);
+    CHECK(c.ioCondition(0xA0, 0x1));
+    uint8_t v = 0;
+    c.ioStorage(0xA0, 0x0, true, v);
+    CHECK(v == 0x77);
+    CHECK(card.log == std::vector<std::string>{"B0 IOL 6 00", "B0 IOCL 0 48", "B0 IOCS 1", "B0 IOS 8"});
+    // IOL E takes it out again.
+    c.ioLoad(0xA0, 0xE, 0x00);
+    CHECK_FALSE(c.transparent());
+    CHECK(c.ioSense(0xA0, 0xE) == 0x20);
+    CHECK(card.log.size() == 4);
+}
+
+TEST_CASE("6157: the coupler answers SILSB with 02 while the card behind it has its line up, and transparent mode reaches B0 whatever DB1 holds")
+{
+    using sim36::processors::microcode::DataStorageCoupler;
+    LoggingCard card;
+    DataStorageCoupler c(&card, 0xB0);
+    CHECK(c.interruptStatus(0x40) == 0x00);
+    card.status = 0x01;
+    CHECK(c.interruptStatus(0x40) == 0x02);
+    CHECK(c.interruptStatus(0x10) == 0x00);
+    c.ioLoad(0xA0, 0x1, 0xA8);
+    c.ioControlLoad(0xA0, 0x5, 0x18);
+    REQUIRE(c.transparent());
+    CHECK(c.ioSense(0xA0, 0x2) == 0x5A);
+    CHECK(card.log == std::vector<std::string>{"B0 IOS 2"});
 }

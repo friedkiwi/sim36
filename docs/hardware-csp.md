@@ -1994,6 +1994,7 @@ the type record is generated from the drive's capacity.
 | 30 MB (default) | SRC 194F, processor wait, 469,252,877 instructions (unchanged). MA2FF finds no disk B |
 | one 60 MB drive | SRC 194F at 558,608,859, after MA215-217 on disk A at A0 |
 | two 60 MB drives | MA215-217 on disk A, TA2FF finds disk B (A2 record A0 unit 02), MA215-217 on disk B. Then SRC 195F, processor wait, at 772,751,314. Each drive has 5 sectors written |
+| 30 MB with a tape (`attach tape0`), coupler at A0 | SRC 1945, processor wait, 355,623,916 instructions (18.7: the A0 picture is not right yet) |
 
 At that stop, the configuration list the supervisor built (MS 0D00) has:
 
@@ -2075,6 +2076,30 @@ own (its tape position is saved with the media).
 | Timings: handshake 20 µs, motion 2 ms, block 500 µs, reset 500 µs | ASSUMED | only order matters to the code seen so far |
 | A sense (IOS, IOCS) to an address no attachment answers reads 00 and loads it, with CEB 40 as before. It no longer leaves the register unchanged | ASSUMED (the value) / INFERRED (that it is not the old register) | the setup's probes load the expected answer into the target register before the sense (A0 coupler probe: 20 then IOS E). Keeping the register made an absent A0 look like a bus coupler, so the tape probe asked the absent A0 and never saw 1F. The ROS detects absence through CEB 40, not the value, so nothing seen tells 00 from FF |
 
+**The data storage controller's coupler at A0.** A 5362 with a 6157 has
+hardware at A0: the tape segment of the setup's walk (WB200) starts with an
+I/O to A0 while checks are on, where the diskette segment first tests B0
+and only then goes near A0. SIM/36 puts `DataStorageCoupler` at A0 whenever
+a tape is attached and no second attachment for 60 MB drives holds A0.
+Without a tape nothing is at A0, as before.
+
+| Rule | Grade | Evidence |
+|---|---|---|
+| A 5362 with a 6157 has a card answering at A0 | INFERRED | WB200's unguarded I/O to A0 with checks enabled; the research's model table puts the 5362's tape behind the data storage controller |
+| IOS E reads 20 whatever the diagnostic register was loaded with | INFERRED | the setup's disk segment loads 20, then 00, and wants 20 back both times |
+| IOL 1 loads DB1; IOCL 1 is taken; IOCL 5 with 10 enters transparent mode; IOL E leaves it | INFERRED | research DT-10 (the diskette reached through the A0 coupler in transparent mode) and the C0 coupler's rules (BC-13, CP-53) |
+| In transparent mode IOL, IOCL, IOS, IOCS, conditions and cycle steal reach the attachment at B0, whatever DB1 holds | ASSUMED | the setup loads B0 in some segments and A8 in others; only B0 is modelled behind the coupler |
+| The coupler answers SILSB with 02 while the attachment behind it has its line up | INFERRED | the ROS wants A0's bit 02 at 0434-043E when it IPLs through A0 |
+
+With a tape the setup now takes its A0 path throughout. Its disk segment then
+describes a data storage controller with the 21ED disk on a second
+attachment behind A0 (records 61 A0, DSA 2, disk A on A0). The walk stops at
+a processor-check halt in CF61 (CS 6457, about 406.9M instructions), where
+the walker wants the console's record after that 61 record. Option 0000
+with a tape ends at SRC 1945, processor wait, after 355,623,916
+instructions. Both show that SIM/36's picture of a data storage controller
+machine (what sits behind A0, and what DB1 B0 and A8 select) is still wrong.
+
 **How the setup finds the tape** (DSKT01 5.10, option 1000). Autoconfig
 runs a series of probe segments; each appends its UDT records to the
 system UDT. The tape segment asks A0 whether it is a bus coupler (IOS E
@@ -2096,7 +2121,7 @@ where the missing device 2's parity check takes 8 more. The 60 MB counts in
 **Where the walk stands.** With a tape attached, option 1000 writes the
 tape record and runs the 6157 tape segment (SRC CFB2). It ends in a
 processor-check halt at 00C1 at about 470M instructions, with CEB 40: an
-I/O to an absent address. This is the next thing to fix. Without a tape the
+I/O to an absent address. This is the halt the coupler at A0 (below) answers. Without a tape the
 walk is the same as before apart from the probe changes above.
 
 **Tests** (`tests/Tape6157Tests.cpp`, our own few-word programs on a

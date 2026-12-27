@@ -20,6 +20,7 @@
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+#include "Processors/Microcode/Attachments/DataStorageCoupler.h"
 #include "Processors/Microcode/Attachments/Tape6157.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
@@ -143,8 +144,15 @@ void MicrocodeControlProcessor::configureAttachments()
         card->setEventLog([this] { return trace_.on(monitor::TraceDisk); },
                           [this](const std::string& text) { trace_.diskIo("{} [{}]", text, state_.instructions); });
     }
+    // A 5362 with the 6157 has the data storage controller's bus coupler at
+    // A0, which passes through to B0 (section 18.7); a second attachment
+    // for 60 MB drives holds A0 itself.
+    std::unique_ptr<DataStorageCoupler> storageCoupler;
+    if (media_ != nullptr && cfg_.tape && !dsa2)
+        storageCoupler = std::make_unique<DataStorageCoupler>(dsa.get(), 0xB0);
     channel_->attach(std::move(dsa));
     if (dsa2) channel_->attach(std::move(dsa2));
+    if (storageCoupler) channel_->attach(std::move(storageCoupler));
 
     // The work station controller (section 18.2).
     BusCouplerHost host;

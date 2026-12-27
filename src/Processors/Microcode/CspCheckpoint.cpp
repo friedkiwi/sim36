@@ -15,6 +15,7 @@
 #include "Machine/MachineState.h"
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
+#include "Processors/Microcode/Attachments/DataStorageCoupler.h"
 #include "Processors/Microcode/Attachments/DisketteMedium.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
@@ -375,6 +376,16 @@ void FixedDiskDrive::checkpoint(CspArchive& a)
     // A store of its own; a shared one is the control processor's to save.
     a.expect(store_ == &ownStore_, "the drive keeping its own store");
     if (store_ == &ownStore_) a.io(ownStore_);
+}
+
+void DataStorageCoupler::checkpoint(CspArchive& a)
+{
+    a.section("data storage coupler");
+    a.io(db1_);
+    a.io(diagnostic_);
+    a.io(processorControl_);
+    a.io(transparent_);
+    a.io(transparentTarget_);
 }
 
 void Tape6157::checkpoint(CspArchive& a)
