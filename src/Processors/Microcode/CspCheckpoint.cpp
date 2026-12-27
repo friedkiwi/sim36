@@ -203,6 +203,8 @@ void DataStorageAttachment::checkpoint(CspArchive& a)
     for (Counters& c : banks_) {
         a.io(c.load);
         a.io(c.block);
+        a.io(c.moved);
+        a.io(c.exhausted);
         a.io(c.bytes);
         a.io(c.mode);
         a.io(c.device);

@@ -943,6 +943,49 @@ TEST_CASE("diskette: read data meets a deleted mark: the sector moves, ST2 contr
     CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
 }
 
+TEST_CASE("diskette: a transfer started again without IOL 0 continues from the block counter")
+{
+    TestDiskette d;
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, {{1, 0, 4}, {1, 0, 5}});
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    Bench b;
+    b.drive.insert(storage::DisketteBackend::open(imd.string(), true, why));
+    REQUIRE(b.drive.hasMedium());
+    b.ready();
+    b.seek(1);
+    // Room for four 512-byte sectors (16 blocks).  READ DATA from R2 stops
+    // at the deleted R4 with three sectors moved and four blocks left.
+    b.toControlStorage(0x1000, 16, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x04, 0x02});
+    // READ DELETED DATA from R5 with everything set up again but IOL 0: the
+    // four blocks left move R5 alone, ended by the terminal count, not by
+    // the normal R6.
+    b.iol(0x8, 0x60);
+    b.iol(0x1, 0x7F);
+    b.iocl(0xC, 0x02);
+    b.iocl(0xE, 0x00);
+    b.channel.lsrs[0x34] = 0x2000;
+    b.put(0x6, 0x00);
+    b.command({0x4C, 0x00, 0x01, 0x00, 0x05, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x02});
+    CHECK(b.channel.cs[0x2000] == static_cast<uint16_t>(pattern(1, 0, 5, 0) << 8 | pattern(1, 0, 5, 1)));
+    CHECK(b.channel.cs[0x2100] == 0x0000);
+    // With IOL 0 loaded again the full count applies: R5 and R6.
+    b.toControlStorage(0x3000, 8, 128);
+    b.command({0x4C, 0x00, 0x01, 0x00, 0x05, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x06, 0x02});
+}
+
 TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")
 {
     DisketteMedium m(nullptr);

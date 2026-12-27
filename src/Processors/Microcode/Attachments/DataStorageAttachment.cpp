@@ -107,7 +107,12 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
     if (eventsOn()) event(fmt::format("IOL {:X} <- {:02X}", m, value));
     load_[m] = value;
     switch (m) {
-    case 0x0: bank().load[0] = value; bank().block = value; break;
+    case 0x0:
+        bank().load[0] = value;
+        bank().block = value;
+        bank().moved = false;
+        bank().exhausted = false;
+        break;
     case 0x1: bank().load[1] = value; bank().bytes[0] = value; break;
     case 0x2: bank().load[2] = value; bank().bytes[1] = value; break;
     case 0x3:
@@ -297,7 +302,11 @@ uint8_t DataStorageAttachment::Steal::addressRegister() const
 std::size_t DataStorageAttachment::transferLength() const
 {
     const Counters& c = banks_[selectedBuffer()];
-    return (c.load[1] & 0x7FU) + 1 + kBlockBytes * c.load[0];
+    if (!c.moved) return (c.load[1] & 0x7FU) + 1 + kBlockBytes * c.load[0];
+    // A transfer started again with no IOL 0 since blocks moved continues
+    // from the block counter: what it has left, none once it went past zero
+    // (section 18.1).
+    return c.exhausted ? 0 : kBlockBytes * (static_cast<std::size_t>(c.block) + 1);
 }
 
 int DataStorageAttachment::selectedBuffer() const
@@ -390,6 +399,8 @@ std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length
 void DataStorageAttachment::countBlocks(std::size_t bytes)
 {
     const std::size_t blocks = (bytes + kBlockBytes - 1) / kBlockBytes;
+    if (blocks > 0) bank().moved = true;
+    if (blocks > static_cast<std::size_t>(bank().block)) bank().exhausted = true;
     bank().block = static_cast<uint8_t>(bank().block - blocks);
     // The first block's byte counters (IOL 1, system side; IOL 2, device
     // side) count its bytes down to 7F, where they stay (INFERRED: the drive

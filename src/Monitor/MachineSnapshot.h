@@ -71,7 +71,9 @@ public:
     // 51: a single-file tape image in its own section (tape0.file), and
     //     the 6157's wrap connector, cartridge position and motion counts
     //     in the microcode CSP record.
-    static constexpr int kVersion = 51;
+    // 52: the data storage attachment's block counter state per buffer:
+    //     blocks moved since IOL 0, and the counter past zero.
+    static constexpr int kVersion = 52;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

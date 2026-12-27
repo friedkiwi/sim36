@@ -254,6 +254,11 @@ private:
     struct Counters {
         std::array<uint8_t, 3> load{};
         uint8_t block = 0;
+        // Whether blocks have moved since IOL 0 loaded the counter, and
+        // whether the counter has gone past zero: a transfer started again
+        // without IOL 0 continues from the counter.
+        bool moved = false;
+        bool exhausted = false;
         std::array<uint8_t, 2> bytes{};
         uint8_t mode = 0;     // IOL 9
         uint8_t device = 0;   // IOCL 4
