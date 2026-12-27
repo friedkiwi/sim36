@@ -896,8 +896,11 @@ void CspCore::executeOp4(const CspInstruction& in)
     case Op::LoadMain: {
         uint8_t v = 0;
         if (!readMain(a2, v)) return;
-        putByte(r1, x, v);
+        // R2 steps before the byte is written: with R1 = R2 the byte keeps
+        // its half and the other half holds the stepped address, as for
+        // RMPRB (section 18.4).
         stepR2();
+        putByte(r1, x, v);
         return;
     }
     case Op::StoreMain: {
