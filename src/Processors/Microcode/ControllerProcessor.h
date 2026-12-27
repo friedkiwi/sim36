@@ -21,11 +21,14 @@
 #include "Processors/Microcode/CspProcessorControl.h"
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/ServiceProcessor.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
 class ControllerProcessor {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     // Installed control storage: 64K words.
     static constexpr uint32_t kControlStoreWords = 0x10000;
     // Its cycle-steal address register for the CSP/S's blocks (LSR 14).

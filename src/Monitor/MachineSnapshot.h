@@ -56,7 +56,49 @@ public:
     // 41: a display's 27x132 mode, as the controller tracks it for work
     //     station command 22's address conversion.
     // 42: PMR bit 0 on means dispatching disabled, and rb+19 bit 0x80 keeps it.
-    static constexpr int kVersion = 42;
+    // 43: the panel's IPL option and the microcode CSP's attachments
+    //     setting (csp-attachments).
+    // 44: named sections behind an index (docs/hardware-csp.md section 10),
+    //     and a constructed microcode CSP machine's record.
+    static constexpr int kVersion = 44;
+    static constexpr int kFirstIndexedVersion = 44;
+
+    // The sections, in the order a save writes them.  `runtime.native` or
+    // `runtime.microcode` follows only for a constructed machine.
+    static constexpr const char* kSectionDefinition = "definition";
+    static constexpr const char* kSectionMachine = "machine";
+    static constexpr const char* kSectionDisk = "disk0";
+    static constexpr const char* kSectionDiskette = "diskette0";
+    static constexpr const char* kSectionTape = "tape0";
+    static constexpr const char* kSectionNative = "runtime.native";
+    static constexpr const char* kSectionMicrocode = "runtime.microcode";
+
+    // One section of a checkpoint: its name, where its bytes start in the
+    // decompressed stream, and how many there are.
+    struct Section {
+        std::string name;
+        long long offset = 0;
+        long long length = 0;
+    };
+    struct Index {
+        int version = 0;
+        std::vector<Section> sections;
+    };
+    // The index of a checkpoint, read from its head without constructing a
+    // machine or extracting media.  Throws std::runtime_error on a file that
+    // is not a checkpoint of this version.
+    static Index readIndex(const std::string& path);
+    // One section's bytes, as they are in the stream; refused when larger
+    // than maxBytes.  Throws std::runtime_error when there is no such
+    // section.
+    static std::vector<uint8_t> readSection(const std::string& path, const std::string& name,
+                                            long long maxBytes = 256LL * 1024 * 1024);
+
+    // The definition a checkpoint holds, and a native machine's volatile
+    // state, read from the file without constructing a machine or
+    // extracting media (`snapshot info|dump|show`).  Throw
+    // std::runtime_error when the checkpoint has no such section.
+    static configuration::EmulatorConfig readDefinition(const std::string& path);
 
     struct StationState {
         std::string id;
@@ -106,7 +148,13 @@ public:
         bool hasTapePosition = false;
         std::vector<StationState> stations;
         std::vector<PrinterState> printers;
+        // A microcode CSP machine's record instead of all of the above
+        // (MicrocodeControlProcessor::saveCheckpoint).
+        bool microcode = false;
+        std::vector<uint8_t> microcodeRecord;
     };
+
+    static RuntimeState readNativeRuntime(const std::string& path);
 
     struct Loaded {
         configuration::EmulatorConfig config;
@@ -126,8 +174,9 @@ public:
     // removed.
     static Loaded load(const std::string& path);
     // The host side of a definition - whether the terminal multiplexer is
-    // on, where it listens, and where each station listens - belongs to the
-    // operator's session, not to the machine.  A checkpoint records it with
+    // on, where it listens, where each station listens, and the folders
+    // and files the host keeps (the IPL ROS files, the autoinstall cache) -
+    // belongs to the operator's session, not to the machine.  A checkpoint records it with
     // the definition, and a restore ignores the record: `restored` takes
     // these settings from `live`, station by station (by id), so a load never
     // rebinds to the address the saving session used.
@@ -147,6 +196,7 @@ private:
     static configuration::EmulatorConfig readConfig(Reader& r);
     static void writeRuntime(Writer& w, machine::Machine& m);
     static RuntimeState readRuntime(Reader& r);
+    static Index readIndex(Reader& r);
     static void writeDisplay(Writer& w, const host::ConsoleDisplay::RetainedState& d);
     static host::ConsoleDisplay::RetainedState readDisplay(Reader& r);
 };

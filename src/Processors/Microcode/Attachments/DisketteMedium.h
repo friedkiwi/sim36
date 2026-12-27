@@ -26,6 +26,7 @@
 #include <map>
 #include <utility>
 #include <vector>
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::devices { class DisketteDrive; }
 
@@ -33,6 +34,8 @@ namespace sim36::processors::microcode {
 
 class DisketteMedium {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     struct SectorId {
         uint8_t c = 0, h = 0, r = 0, n = 0;
         bool operator==(const SectorId& o) const { return c == o.c && h == o.h && r == o.r && n == o.n; }

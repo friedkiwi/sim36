@@ -398,6 +398,24 @@ namespace sim36::machine {
 
 bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s, std::string& failure)
 {
+    // A microcode CSP machine's record goes back whole into its control
+    // processor, which powers on first (docs/hardware-csp.md section 10).
+    auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get());
+    if (s.microcode != (microcode != nullptr)) {
+        failure = fmt::format("the checkpoint is a {} machine's, and this machine's control storage processor is {}",
+                              s.microcode ? "microcode CSP" : "native control storage model", csp_->modelName());
+        return false;
+    }
+    if (microcode != nullptr) {
+        scheduler.clear();
+        try {
+            microcode->restoreCheckpoint(s.microcodeRecord);
+        } catch (const std::exception& e) {
+            failure = e.what();
+            return false;
+        }
+        return true;
+    }
     if (s.main.size() != static_cast<std::size_t>(state.backingBytes())) {
         failure = "checkpoint main-storage size does not match its machine definition";
         return false;

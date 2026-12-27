@@ -24,12 +24,16 @@
 #include "Processors/InstructionSet.h"
 #include "Processors/MspHardware.h"
 
+namespace sim36::processors::microcode { class CspArchive; }
+
 namespace sim36::processors {
 
 class MspServiceHost;
 
 class MainStorageProcessor {
 public:
+    // Its part of a microcode CSP checkpoint (Microcode/CspArchive.h).
+    void checkpoint(microcode::CspArchive& a);
     MainStorageProcessor(machine::MachineState& m, MspServiceHost& csp, monitor::Tracer& trace)
         : m_(m), csp_(csp), trace_(trace) {}
 
