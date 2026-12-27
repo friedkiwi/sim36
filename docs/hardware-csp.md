@@ -2258,6 +2258,49 @@ while a rewind runs; and, on a configured machine, 48 reading 1F with a tape
 and 00 without. `tests/CspControlTests.cpp` checks that a sense to an absent
 address reads 00.
 
+### 18.8 Disk IPL
+
+**What the ROS does.** With `set machine ipl-source disk` the 5362 ROS
+checks the 21ED and its drive, writes the customer engineer's sector,
+reads the first 64 sectors of the disk into control storage 0000-1FFF
+and enters the code in the 63rd sector (control storage 1F00) with SRC
+2296. What it runs from there is whatever the disk holds.
+
+**Where a bootable disk comes from.**
+
+- A volume that SIM/36's native CSP built holds nothing at the 63rd
+  sector: the native CSP never needs the CSP's own disk bootstrap. The
+  ROS enters zeros there and the CSP loops at 1000 with SRC 2296 held.
+  Such a volume is not a disk the hardware CSP can start from.
+- The 5362's Configure-Customize (DSKT01 with option 1000, then its
+  second and third diskettes) writes the CSP's disk area itself: the
+  bootstrap, the directory and the microcode library, about 3,000
+  sectors on a 30 MB drive. On SIM/36 it runs to its completion panel
+  at about 1,335 million CSP instructions, and the disk it leaves starts
+  through the ROS. The run is deterministic: two runs leave the same
+  disk.
+- Installing SSP on that disk is panel function 2 (Reload): the CSP's
+  microcode comes from the disk, the MSP's system from the diskette.
+  A diagnostic diskette IPL (function 3) cannot start an SSP diskette:
+  the ROS reads the IPL program from cylinder 1 in 512-byte sectors,
+  the microcode diskettes' format, and an SSP volume 1 has 1024-byte
+  sectors, so the read fails with SRC 210F.
+
+**Where it stops.** The customized disk's IPL passes the storage test
+(SRC DFFF, about 24-330 million instructions) and the CSP/I tests, then
+stops at about 402 million instructions with SRC CC41: the work station
+adapter's error checks test. The test runs in the coupler's transparent
+mode against the twinax adapter, starts command chains (IOL 8) that are
+meant to fail, and expects check bits in the adapter's status bytes
+(IOS 2 bits 80, 40 and 20, IOS 3 bit 20), which SIM/36's adapter does
+not raise. Open (track D6).
+
+| Rule | Where | Grade | Evidence |
+|---|---|---|---|
+| The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source diskette` is function 3. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. A disk IPL with 10 has not got past CC41 yet |
+| Configure-Customize writes the CSP's disk area through the disk volume, so a read-write `disk0` keeps it after quitting | `FixedDiskDrive::writeSector` | VERIFIED (SIM/36 runs) | the finished disk read back from its file IPLs in a new process; the unit test writes, closes and reads back |
+| A SIM/36 native volume has no CSP bootstrap at the 63rd sector | `test/microcode-load.py` volumes | VERIFIED (SIM/36 runs) | the ROS enters 1F00 and loops at 1000 |
+
 ### 18.9 The operator panel as the built-in debugger
 
 The 5362 operates from a front panel on the control-panel interface card
