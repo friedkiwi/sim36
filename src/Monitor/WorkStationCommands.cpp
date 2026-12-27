@@ -612,15 +612,15 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         return;
     }
     // `console send <key>` on the twinax station: an AID key goes the
-    // attachment's way below and reaches the station as its scan code; the
-    // station's other keys (Space, or a scan code in hex)
-    // are pressed directly.
+    // attachment's way below and reaches the station as its key's codes;
+    // the station's other keys (Attn, Tab, Field Exit, ..., or a scan code
+    // in hex) are pressed directly.
     if (twinax != nullptr && sub == "send" && a.size() >= 3) {
         uint8_t aid = 0;
         std::string name = a[2];
         if (!host::ConsoleDisplay::tryParseAid(name, aid)) {
-            uint8_t code = 0;
-            if (!processors::microcode::TwinaxDisplayStation::scanCodeForKey(name, code)) {
+            std::vector<uint8_t> codes;
+            if (!processors::microcode::TwinaxDisplayStation::keyCodes(name, codes)) {
                 unsigned long v = 0x100;
                 try {
                     std::size_t used = 0;
@@ -630,13 +630,16 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
                     v = 0x100;
                 }
                 if (v > 0xFF) {
-                    fmt::print("console: unknown key '{}'\n", name);
+                    fmt::print("console: unknown key '{}'; the station's keys: {}, or a scan code in hex\n", name,
+                               processors::microcode::TwinaxDisplayStation::keyNames());
                     return;
                 }
-                code = static_cast<uint8_t>(v);
+                codes = {static_cast<uint8_t>(v)};
             }
-            twinax->pressKey(code);
-            fmt::print("console: sent {} (scan code {:02X}, {} key(s) queued)\n", upper(name), code,
+            twinax->pressKeys(codes);
+            std::string hex;
+            for (uint8_t c : codes) hex += fmt::format("{}{:02X}", hex.empty() ? "" : " ", c);
+            fmt::print("console: sent {} (scan code(s) {}, {} key(s) queued)\n", upper(name), hex,
                        twinax->pendingKeys());
             return;
         }
@@ -681,7 +684,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
     } else if (sub == "send") {
         if (a.size() < 3) {
             fmt::print("usage: console send <Enter|PF1..PF24|Clear|Help|RollUp|RollDown>{}\n",
-                       twinax != nullptr ? " or, on the twinax station, <Space|hex scan code>" : "");
+                       twinax != nullptr ? " or, on the twinax station, <Attn|Tab|FieldExit|...|hex scan code>" : "");
             return;
         }
         uint8_t aid;

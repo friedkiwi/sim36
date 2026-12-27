@@ -1,6 +1,9 @@
 #include "Machine/TwinaxConsoleHost.h"
 
+#include <algorithm>
+
 #include "Host/DataStream5250.h"
+#include "Storage/Ebcdic.h"
 
 namespace sim36::machine {
 
@@ -24,20 +27,75 @@ void TwinaxConsoleHost::takeInput()
 {
     host::WorkstationRecord r;
     while (backend_.tryReceive(r)) {
-        // A 5250 input record is cursor (two bytes), AID, then fields.  The
-        // station's screen has no fields of its own, so only the key counts.
-        uint8_t code = 0;
-        if (r.data.size() >= 3 && Station::scanCodeForAid(r.data[2], code)) {
-            station_.pressKey(code);
+        // A 5250 input record is cursor (two bytes), AID, then the input
+        // field's contents when the client sends them.
+        std::vector<uint8_t> codes;
+        if (r.data.size() >= 3 && Station::aidCodes(r.data[2], codes)) {
+            const std::vector<uint8_t> content(r.data.begin() + 3, r.data.end());
+            std::vector<uint8_t> typed = keysForContent(station_, shownField_, content);
+            typed.insert(typed.end(), codes.begin(), codes.end());
+            station_.pressKeys(typed);
             inputRecords_++;
         } else {
             ignored_++;
         }
     }
-    // Attn and Sys Req arrive out of band; the model has no scan code for
-    // either, so they are taken and counted rather than left parked.
+    // Attn and Sys Req arrive out of band: they are the station's Attn key
+    // and Shift with it.
     host::WorkstationRecordFlags flags;
-    while (backend_.tryTakeUnsolicitedRequest(flags)) ignored_++;
+    while (backend_.tryTakeUnsolicitedRequest(flags)) {
+        std::vector<uint8_t> codes;
+        const char* key = flags == host::WorkstationRecordFlags::SystemRequest ? "sysreq" : "attn";
+        if (Station::keyCodes(key, codes)) {
+            station_.pressKeys(codes);
+            inputRecords_++;
+        } else {
+            ignored_++;
+        }
+    }
+}
+
+TwinaxConsoleHost::InputField TwinaxConsoleHost::inputField(const Station& station)
+{
+    InputField f;
+    if (station.cursorHidden()) return f;
+    const int cursor = station.cursor();
+    const int rowStart = (cursor / Station::kCols) * Station::kCols;
+    const int rowEnd = rowStart + Station::kCols;
+    if (Station::isAttribute(station.buffer()[static_cast<std::size_t>(cursor)])) return f;
+    int attr = cursor - 1;
+    while (attr >= rowStart && !Station::isAttribute(station.buffer()[static_cast<std::size_t>(attr)])) attr--;
+    if (attr < rowStart) return f;
+    int end = cursor;
+    while (end < rowEnd && !Station::isAttribute(station.buffer()[static_cast<std::size_t>(end)])) end++;
+    f.start = attr + 1;
+    f.length = end - f.start;
+    return f;
+}
+
+std::vector<uint8_t> TwinaxConsoleHost::keysForContent(const Station& station, const InputField& field,
+                                                       const std::vector<uint8_t>& content)
+{
+    std::vector<uint8_t> keys;
+    if (field.length == 0 || content.empty()) return keys;
+    auto blank = [](uint8_t b) { return b == 0x00 || b == 0x40; };
+    const int n = std::min<int>(field.length, static_cast<int>(content.size()));
+    int last = n - 1;
+    while (last >= 0 && blank(content[static_cast<std::size_t>(last)])) last--;
+    int first = 0;
+    while (first <= last) {
+        const uint8_t shown = station.buffer()[static_cast<std::size_t>(field.start + first)];
+        const uint8_t typed = content[static_cast<std::size_t>(first)];
+        if (shown != typed && !(blank(shown) && blank(typed))) break;
+        first++;
+    }
+    for (int i = first; i <= last; i++) {
+        const uint8_t b = content[static_cast<std::size_t>(i)];
+        const std::string ch = blank(b) ? std::string(" ") : storage::Ebcdic::toAscii(&b, 1);
+        std::vector<uint8_t> codes;
+        if (!ch.empty() && Station::scanCodesForChar(ch[0], codes)) keys.insert(keys.end(), codes.begin(), codes.end());
+    }
+    return keys;
 }
 
 void TwinaxConsoleHost::refresh()
@@ -53,6 +111,10 @@ void TwinaxConsoleHost::repaintAll() { paint(true); }
 
 void TwinaxConsoleHost::paint(bool all)
 {
+    // A new input field needs a fresh format table: everything is painted.
+    const InputField field = inputField(station_);
+    if (!(field == shownField_)) all = true;
+    shownField_ = field;
     std::array<bool, Station::kRows> rows{};
     for (int r = 0; r < Station::kRows; r++) {
         bool changed = all;
@@ -73,6 +135,7 @@ std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const
                                                    bool clear)
 {
     std::vector<uint8_t> s;
+    const InputField field = inputField(station);
     if (clear) s.insert(s.end(), {ds::kEsc, ds::kClearUnit});
     s.insert(s.end(), {ds::kEsc, ds::kWriteToDisplay, 0x00, 0x00});
     for (int r = 0; r < Station::kRows; r++) {
@@ -81,7 +144,13 @@ std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const
         s.insert(s.end(), {ds::kSetBufferAddress, static_cast<uint8_t>(r + 1), 1});
         for (int c = 0; c < Station::kCols; c++) {
             const uint8_t b = station.cell(r, c);
-            if (ds::isOrder(b))
+            if (field.length > 0 && r * Station::kCols + c == field.start - 1)
+                // The input field's attribute byte: a Start of Field with
+                // no flags in its format word, the station's attribute and
+                // the field's length.
+                s.insert(s.end(), {ds::kStartOfField, 0x40, 0x00, b, static_cast<uint8_t>(field.length >> 8),
+                                   static_cast<uint8_t>(field.length & 0xFF)});
+            else if (ds::isOrder(b))
                 // A byte that reads as an order is written by a Repeat to
                 // Address that ends on its own cell.
                 s.insert(s.end(), {ds::kRepeatToAddress, static_cast<uint8_t>(r + 1), static_cast<uint8_t>(c + 1), b});

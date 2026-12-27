@@ -9,7 +9,14 @@
 // this host renders the buffer as a 5250 data stream (the changed rows, the
 // cursor) and sends that to the same console attachment, so `console
 // screen`, `console show` and a TN5250 client all show it.  An Enter or PF
-// key from either comes back as the station's scan code.
+// key from either comes back as the station's key codes.
+//
+// A 5250 client edits fields locally and sends only an AID key and the
+// fields' contents, so the host gives it one input field: the one the
+// cursor stands in on the station's screen, from the attribute byte before
+// the cursor to the next attribute byte or the end of the row.  What the
+// operator typed there comes back as the keys that type it, then the AID
+// key's codes; Attn and Sys Req become the station's Attn and Sys Req keys.
 //
 // The host runs on the guest thread: the station calls it each time the
 // controller polls, and the monitor calls `refresh` before showing the
@@ -60,6 +67,25 @@ public:
     static std::vector<uint8_t> dataStream(const Station& station, const std::array<bool, Station::kRows>& rows,
                                            bool clear);
 
+    // The input field a client is given: its first cell and its length,
+    // the attribute byte in the cell before the first.  None (length 0)
+    // when the cursor is hidden or no attribute byte comes before it on
+    // its row.
+    struct InputField {
+        int start = 0;
+        int length = 0;
+        friend bool operator==(const InputField& a, const InputField& b)
+        {
+            return a.start == b.start && a.length == b.length;
+        }
+    };
+    static InputField inputField(const Station& station);
+    // The keys that make the field show `content` (EBCDIC, as a client
+    // returns it): the characters from the first that differs from what
+    // the station shows there to the last that is not blank.
+    static std::vector<uint8_t> keysForContent(const Station& station, const InputField& field,
+                                               const std::vector<uint8_t>& content);
+
 private:
     void paint(bool all);
 
@@ -68,6 +94,7 @@ private:
     std::array<uint8_t, Station::kCells> shown_{};
     uint64_t shownGeneration_ = 0;
     bool painted_ = false;
+    InputField shownField_;
     long long repaints_ = 0;
     long long inputRecords_ = 0;
     long long ignored_ = 0;

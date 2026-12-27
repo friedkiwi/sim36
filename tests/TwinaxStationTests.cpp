@@ -8,6 +8,7 @@
 // the variables the case says SKIP and passes.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -219,7 +220,7 @@ TEST_CASE("twinax station: a powered-on display answers a poll with power-on exc
     // end-of-message address.
     s.receive(msg({Station::kSetMode, 0x00}));
     CHECK(s.exceptionStatus() == 0);
-    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{0x00, 0}, {0x00, 7}});
+    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{Station::kStatusAlternate, 0}, {0x00, 7}});
 
     // A station elsewhere on the cable answers with its own address in
     // the status frame once its mode is set.
@@ -259,7 +260,7 @@ TEST_CASE("twinax station: poll with modifier bit 40 is answered as a poll")
     ready(s);
     // After it: two frames, as for 10; a key waiting shows as outstanding
     // and waits for an acknowledge.
-    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{0x00, 2}, {0x00, 7}});
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusAlternate, 2}, {0x00, 7}});
     s.pressKey(0x2D);
     CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusOutstanding, 2}, {0x00, 7}});
     CHECK(s.unmodelledCounts().empty());
@@ -284,7 +285,8 @@ TEST_CASE("twinax station: a message log sees what was sent and the answer")
     s.receive(msg({Station::kPoll}));
     REQUIRE(lines.size() == 2);
     CHECK(lines[0] == "13 00 (set mode)");
-    CHECK(lines[1] == "10 (poll) -> 00@0 00@7");
+    // The second poll answer: bit 20 has changed since the first.
+    CHECK(lines[1] == "10 (poll) -> 20@0 00@7");
 }
 
 TEST_CASE("twinax station: write control data with the reset bit clears the exception status")
@@ -377,6 +379,25 @@ TEST_CASE("twinax station: Write Activate after Write Data and Load Cursor moves
     CHECK(rtrim(s.renderRow(5)) == "          HI");
     CHECK(s.cursorRow() == 5);
     CHECK(s.cursorCol() == 12);
+}
+
+TEST_CASE("twinax station: one message can queue several commands")
+{
+    Station s;
+    ready(s);
+    // Load the address counter, write three characters, end the queue.
+    s.receive(msg({Station::kLoadAddressCounter, 0x00, 0x50, Station::kWriteDataLoadCursor, 0x03, 0xC1, 0xC2, 0xC3,
+                   Station::kEndOfQueue}));
+    CHECK(rtrim(s.renderRow(1)) == "ABC");
+    CHECK(s.cursor() == 0x53);
+    // Load both counters and read between them: the read ends the queue.
+    s.receive(msg({Station::kLoadAddressCounter, 0x00, 0x50, Station::kLoadReferenceCounter, 0x00, 0x52,
+                   Station::kReadDataModified, Station::kEndOfQueue}));
+    const std::vector<TwinaxFrame> back = s.receive(msg({Station::kReadActivate}));
+    REQUIRE(back.size() == 3);
+    CHECK(back[2] == TwinaxFrame{0xC3, 7});
+    CHECK(s.commandCounts().at(Station::kLoadAddressCounter) == 2);
+    CHECK(s.unmodelledCounts().empty());
 }
 
 TEST_CASE("twinax station: a write past the last cell wraps to the first")
@@ -529,46 +550,162 @@ TEST_CASE("twinax station: a key goes back once with an acknowledge, the respons
     REQUIRE(s.typeText("1A"));
     a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
-    CHECK(a[1].data == 0x1D);
+    CHECK(a[1].data == 0x31);
     CHECK((a[0].data & Station::kStatusResponseLevel) != 0);
     a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
-    CHECK(a[1].data == 0x1C);
+    CHECK(a[1].data == 0x11);
     CHECK(s.keysDelivered() == 3);
 }
 
 TEST_CASE("twinax station: keyboard tables")
 {
-    // The 5255-layout codes: each row of the typewriter block starts at its
-    // own code, and Enter is the wide key right of the space bar.
+    // The typewriter keyboard's codes: each row of the typing block starts
+    // at its own code, the space bar is 0F, Enter the key right of it.
     std::vector<uint8_t> codes;
     REQUIRE(Station::scanCodesForChar('Q', codes));
-    CHECK(codes == std::vector<uint8_t>{0x19});
+    CHECK(codes == std::vector<uint8_t>{0x21});
     REQUIRE(Station::scanCodesForChar('a', codes));
-    CHECK(codes == std::vector<uint8_t>{0x1C});
+    CHECK(codes == std::vector<uint8_t>{0x11});
     REQUIRE(Station::scanCodesForChar('z', codes));
-    CHECK(codes == std::vector<uint8_t>{0x18});
+    CHECK(codes == std::vector<uint8_t>{0x01});
     REQUIRE(Station::scanCodesForChar('8', codes));
-    CHECK(codes == std::vector<uint8_t>{0x82});
+    CHECK(codes == std::vector<uint8_t>{0x38});
+    REQUIRE(Station::scanCodesForChar('0', codes));
+    CHECK(codes == std::vector<uint8_t>{0x3A});
     REQUIRE(Station::scanCodesForChar(' ', codes));
-    CHECK(codes == std::vector<uint8_t>{0x04});
-    // No shifted characters yet: their keys' labels are not settled.
+    CHECK(codes == std::vector<uint8_t>{0x0F});
+    // No shifted characters yet.
     CHECK_FALSE(Station::scanCodesForChar('?', codes));
     CHECK_FALSE(Station::scanCodesForChar('\x01', codes));
-    uint8_t c = 0;
-    REQUIRE(Station::scanCodeForKey("Enter", c));
-    CHECK(c == 0x01);
-    REQUIRE(Station::scanCodeForKey("1", c));
-    CHECK(c == 0x1D);
-    CHECK_FALSE(Station::scanCodeForKey("f3", c));
-    CHECK_FALSE(Station::scanCodeForKey("RollUp", c));
-    REQUIRE(Station::scanCodeForAid(0xF1, c));
-    CHECK(c == 0x01);
-    CHECK_FALSE(Station::scanCodeForAid(0x31, c));
+
+    REQUIRE(Station::keyCodes("Enter", codes));
+    CHECK(codes == std::vector<uint8_t>{0x68});
+    REQUIRE(Station::keyCodes("1", codes));
+    CHECK(codes == std::vector<uint8_t>{0x31});
+    // The command keys: CMD, then a digit-row key; PF13-PF24 in upper
+    // shift, with Shift pressed and released around them.
+    REQUIRE(Station::keyCodes("PF1", codes));
+    CHECK(codes == std::vector<uint8_t>{0x6F, 0x31});
+    REQUIRE(Station::keyCodes("f3", codes));
+    CHECK(codes == std::vector<uint8_t>{0x6F, 0x33});
+    REQUIRE(Station::keyCodes("PF12", codes));
+    CHECK(codes == std::vector<uint8_t>{0x6F, 0x3C});
+    REQUIRE(Station::keyCodes("PF13", codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x6F, 0x31, 0xD7});
+    REQUIRE(Station::keyCodes("PF24", codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x6F, 0x3C, 0xD7});
+    CHECK_FALSE(Station::keyCodes("PF25", codes));
+    // The editing and control keys.
+    const std::pair<const char*, std::vector<uint8_t>> named[] = {
+        {"Attn", {0x7C}},          {"SysReq", {0x57, 0x7C, 0xD7}}, {"Reset", {0x7E}},
+        {"Help", {0x7D}},          {"Tab", {0x20}},                {"FieldAdvance", {0x20}},
+        {"Backtab", {0x4B}},       {"Backspace", {0x3D}},          {"FieldExit", {0x2D}},
+        {"FieldPlus", {0x4D}},     {"FieldMinus", {0x4E}},         {"Dup", {0x4C}},
+        {"ErInp", {0x67}},         {"NewLine", {0x0C}},            {"Insert", {0x6C}},
+        {"Delete", {0x57, 0x6C, 0xD7}}, {"RollUp", {0x57, 0x71, 0xD7}}, {"RollDown", {0x57, 0x70, 0xD7}},
+        {"Print", {0x6E}},         {"Space", {0x0F}},
+    };
+    for (const auto& [name, want] : named) {
+        CAPTURE(name);
+        REQUIRE(Station::keyCodes(name, codes));
+        CHECK(codes == want);
+    }
+    CHECK_FALSE(Station::keyCodes("NoSuchKey", codes));
+    CHECK(Station::keyNames().find("attn") != std::string::npos);
+
+    // A TN5250 client's AID keys.
+    REQUIRE(Station::aidCodes(0xF1, codes));
+    CHECK(codes == std::vector<uint8_t>{0x68});
+    REQUIRE(Station::aidCodes(0x31, codes));
+    CHECK(codes == std::vector<uint8_t>{0x6F, 0x31});
+    REQUIRE(Station::aidCodes(0xB1, codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x6F, 0x31, 0xD7});
+    REQUIRE(Station::aidCodes(0xF3, codes));
+    CHECK(codes == std::vector<uint8_t>{0x7D});
+    REQUIRE(Station::aidCodes(0xF4, codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x70, 0xD7});
+    CHECK_FALSE(Station::aidCodes(0x00, codes));
 
     Station s;
     CHECK_FALSE(s.typeText("A\x01"));
     CHECK(s.pendingKeys() == 0);
+    // A key's codes queue in order.
+    REQUIRE(Station::keyCodes("PF13", codes));
+    s.pressKeys(codes);
+    CHECK(s.pendingKeys() == 4);
+}
+
+TEST_CASE("twinax station: the identification reads queue what an InfoWindow display answers")
+{
+    Station s;
+    ready(s);
+    auto read = [&](uint8_t command) {
+        s.receive(msg({command}));
+        return s.receive(msg({Station::kReadActivate}));
+    };
+    // Device ID: a display; keyboard ID: the typewriter keyboard; model ID:
+    // monochrome; each one frame with the end-of-message address.
+    CHECK(read(Station::kReadDeviceId) == std::vector<TwinaxFrame>{{Station::kDeviceIdDisplay, 7}});
+    CHECK(read(Station::kReadKeyboardId) == std::vector<TwinaxFrame>{{Station::kKeyboardIdTypewriter, 7}});
+    CHECK(read(Station::kReadModelId) == std::vector<TwinaxFrame>{{Station::kModelIdMonochrome, 7}});
+    CHECK(read(0x9C) == std::vector<TwinaxFrame>{{0x00, 7}});
+    CHECK(read(0x4C) == std::vector<TwinaxFrame>{{0x80, 7}});
+    // The extended ID: sixteen bytes.
+    const std::vector<TwinaxFrame> ext = read(Station::kReadExtendedId);
+    REQUIRE(ext.size() == 16);
+    CHECK(ext[0] == TwinaxFrame{Station::kModelIdMonochrome, 0});
+    CHECK(ext[1].data == 0xFF);
+    CHECK(ext[2].data == 0xFF);
+    CHECK(ext[15] == TwinaxFrame{0x00, 7});
+    // A second read in the same message is not looked at.
+    s.receive(msg({Station::kReadDeviceId, Station::kReadKeyboardId}));
+    CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{Station::kDeviceIdDisplay, 7}});
+    CHECK(s.unmodelledCounts().empty());
+    CHECK(std::string(Station::commandName(Station::kReadKeyboardId)) == "read keyboard id");
+}
+
+TEST_CASE("twinax station: Read Registers queues the address counter, the cursor and the reference counter")
+{
+    Station s;
+    ready(s);
+    s.receive(load(Station::kLoadAddressCounter, 1, 0));
+    s.receive(load(Station::kLoadReferenceCounter, 1, 4));
+    s.receive(load(Station::kLoadCursorRegister, 3, 51));
+    for (uint8_t command : std::vector<uint8_t>{Station::kReadRegisters, 0x7C}) {
+        CAPTURE(command);
+        s.receive(msg({command}));
+        CHECK(s.receive(msg({Station::kReadActivate})) ==
+              std::vector<TwinaxFrame>{{0x00, 0}, {0x50, 0}, {0x01, 0}, {0x23, 0}, {0x00, 0}, {0x54, 7}});
+    }
+}
+
+TEST_CASE("twinax station: status bit 20 changes with every poll answer")
+{
+    Station s;
+    auto bit = [&](uint8_t command) { return (s.receive(msg({command}))[0].data & Station::kStatusAlternate) != 0; };
+    // Before Set Mode too, and for polls that repeat an answer as for new ones.
+    CHECK_FALSE(bit(Station::kPoll));
+    CHECK(bit(Station::kPoll));
+    ready(s);
+    CHECK_FALSE(bit(Station::kAcknowledge));
+    CHECK(bit(Station::kPoll));
+    CHECK_FALSE(bit(Station::kPollModified));
+    CHECK(bit(Station::kAcknowledgeModified));
+    // Other answers leave it alone.
+    s.receive(msg({Station::kReadDeviceId}));
+    s.receive(msg({Station::kReadActivate}));
+    CHECK_FALSE(bit(Station::kAcknowledge));
+    // A reset starts it over.
+    s.receive(msg({Station::kReset}));
+    CHECK(bit(Station::kPoll));
+    uint64_t now = 0;
+    s.lineTime(now);
+    while (s.silent()) {
+        now += Station::kLineCheckPeriod;
+        s.lineTime(now);
+    }
+    CHECK_FALSE(bit(Station::kPoll));
 }
 
 TEST_CASE("twinax station: switched off it answers nothing; switched on it starts over")
@@ -787,11 +924,11 @@ TEST_CASE("twinax station: commands it does not carry out are counted, not guess
     writeText(s, 0, 0, "ABC");
     const std::array<uint8_t, Station::kCells> before = s.buffer();
     s.receive(msg({Station::kInsertCharacter, 0xC1}));
-    s.receive(msg({Station::kReadRegisters}));
+    s.receive(msg({0x3C}));
     s.receive(msg({0x7F}));
     CHECK(s.buffer() == before);
     CHECK(s.unmodelledCounts().at(Station::kInsertCharacter) == 1);
-    CHECK(s.unmodelledCounts().at(Station::kReadRegisters) == 1);
+    CHECK(s.unmodelledCounts().at(0x3C) == 1);
     CHECK(s.unmodelledCounts().at(0x7F) == 1);
     CHECK(s.commandCounts().at(Station::kEndOfQueue) == 2);
     CHECK(s.statusText().find("3 unmodelled") != std::string::npos);
@@ -869,16 +1006,91 @@ TEST_CASE("twinax console host: an Enter from the console becomes the station's 
     REQUIRE(f.backend.injectConsoleInput(0xF1));
     std::vector<TwinaxFrame> a = f.station.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
-    CHECK(a[1].data == 0x01);
+    CHECK(a[1].data == 0x68);
     CHECK(host.inputRecords() == 1);
 
     // An AID with no key here is taken and counted, not left parked.
-    REQUIRE(f.backend.injectConsoleInput(0xF4));
+    REQUIRE(f.backend.injectConsoleInput(0xF8));
     a = f.station.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK(a[1].data == 0x00);
     CHECK(host.ignoredRecords() == 1);
     CHECK(f.backend.pendingInput() == 0);
+}
+
+TEST_CASE("twinax console host: Attn and Sys Req from the console become the station's keys")
+{
+    ConsoleFixture f;
+    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    ready(f.station);
+    f.station.receive(msg({Station::kPoll}));
+    // One out-of-band key at a time, as a client sends them.
+    REQUIRE(f.backend.injectConsoleControl(sim36::host::WorkstationRecordFlags::Attention));
+    std::vector<uint8_t> got;
+    got.push_back(f.station.receive(msg({Station::kAcknowledge}))[1].data);
+    REQUIRE(f.backend.injectConsoleControl(sim36::host::WorkstationRecordFlags::SystemRequest));
+    for (int i = 0; i < 3; i++) got.push_back(f.station.receive(msg({Station::kAcknowledge}))[1].data);
+    CHECK(got == std::vector<uint8_t>{0x7C, 0x57, 0x7C, 0xD7});
+    CHECK(host.inputRecords() == 2);
+    CHECK(host.ignoredRecords() == 0);
+}
+
+TEST_CASE("twinax console host: a client gets one input field, where the station's cursor is")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    Station s;
+    ready(s);
+    // "OPTION:" then an attribute byte, the field's cells, and an attribute
+    // byte that ends it; the cursor on the field's first cell.
+    std::vector<uint8_t> row = ebcdic("OPTION:");
+    row.push_back(0x24);
+    row.insert(row.end(), 3, 0x00);
+    row.push_back(0x20);
+    s.receive(msg({Station::kWriteImmediateData, 0x05, 0xF1}));
+    std::vector<uint8_t> act = {Station::kWriteActivate};
+    act.insert(act.end(), row.begin(), row.end());
+    s.receive(act);
+    s.receive(load(Station::kLoadCursorRegister, 19, 9));
+    Host::InputField field = Host::inputField(s);
+    CHECK(field.start == 19 * 80 + 9);
+    CHECK(field.length == 3);
+    // The field's attribute byte goes out as a Start of Field.
+    std::array<bool, Station::kRows> rows{};
+    rows[19] = true;
+    const std::vector<uint8_t> d = Host::dataStream(s, rows, true);
+    const std::vector<uint8_t> sf = {0x1D, 0x40, 0x00, 0x24, 0x00, 0x03};
+    CHECK(std::search(d.begin(), d.end(), sf.begin(), sf.end()) != d.end());
+    // What a client typed there becomes keys: from the first character that
+    // differs from the station's, to the last that is not blank.
+    std::vector<uint8_t> content = ebcdic("18 ");
+    CHECK(Host::keysForContent(s, field, content) == std::vector<uint8_t>{0x31, 0x38});
+    content = {0x40, 0x40, 0x40};
+    CHECK(Host::keysForContent(s, field, content).empty());
+    // Hidden cursor, or a cursor with no attribute byte before it on its
+    // row: no field.
+    s.receive(load(Station::kLoadCursorRegister, 0, 5));
+    CHECK(Host::inputField(s).length == 0);
+    s.receive(load(Station::kLoadCursorRegister, 19, 9));
+    s.receive(msg({Station::kWriteControlData, Station::kControlHideCursor}));
+    CHECK(Host::inputField(s).length == 0);
+}
+
+TEST_CASE("twinax console host: Enter with the field as the station shows it is Enter alone")
+{
+    ConsoleFixture f;
+    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    ready(f.station);
+    f.station.receive(loadAddress(5, 0));
+    std::vector<uint8_t> row = {Station::kWriteImmediateData, 0x01, 0x90, 0x24, 0xF1, 0x00, 0x20};
+    f.station.receive(row);
+    f.station.receive(load(Station::kLoadCursorRegister, 5, 2));
+    // The first poll paints the screen and the field; the operator presses
+    // Enter without typing; the field comes back as the station shows it.
+    f.station.receive(msg({Station::kPoll}));
+    REQUIRE(f.backend.injectConsoleInput(0xF1));
+    std::vector<TwinaxFrame> a = f.station.receive(msg({Station::kAcknowledge}));
+    CHECK(a[1].data == 0x68);
+    CHECK(f.station.pendingKeys() == 0);
 }
 
 TEST_CASE("twinax console host: the data stream for a row")
@@ -985,13 +1197,16 @@ TEST_CASE("twinax console: a microcode machine plugs its console into the twinax
     CHECK(mm.run({"console", "send", "zz"}).find("unknown key") != std::string::npos);
     // `console key` is gone: `send` takes the station's keys too.
     CHECK(mm.run({"console", "key", "Enter"}).find("console [show|screen") != std::string::npos);
-    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x1D);
-    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x04);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x31);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x0F);
+    // Attn, which a 5250 keyboard has as a key of its own.
+    CHECK(mm.run({"console", "send", "Attn"}).find("7C") != std::string::npos);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x7C);
 
     // `console send Enter` goes the console attachment's way, and arrives
     // as the same key.
     mm.run({"console", "send", "Enter"});
-    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x01);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x68);
 
     // An IPL clears the attachment's screen; the next poll paints it again.
     mm.machine->reset();

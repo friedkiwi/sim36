@@ -54,6 +54,13 @@ public:
         kLoadReferenceCounter = 0x07,
         kReadData = 0x08,
         kReadToEndOfLine = 0x0A,
+        // Read Device ID and its relatives: commands whose low five bits
+        // are 0C queue one identification byte for Read Activate; 1C, Read
+        // Registers, with bit 60 (7C) queues the counters.
+        kReadDeviceId = 0x0C,
+        kReadKeyboardId = 0x2C,
+        kReadModelId = 0x8C,
+        kReadExtendedId = 0x88,
         // A read with bit 10: the work station controller's code loads the
         // address and reference counters around an input field, sends it,
         // and takes the field's cells with Read Activate.
@@ -86,11 +93,18 @@ public:
     // The poll answer's status byte.
     static constexpr uint8_t kStatusBusy = 0x80;
     static constexpr uint8_t kStatusLineParity = 0x40;
+    // Changes with every poll answer, whatever else the answer says.
+    static constexpr uint8_t kStatusAlternate = 0x20;
     static constexpr uint8_t kStatusOutstanding = 0x10;
     static constexpr uint8_t kStatusExceptionMask = 0x0E;
     static constexpr uint8_t kStatusResponseLevel = 0x01;
     // Exception status 7: powered on, mode not yet set.
     static constexpr uint8_t kExceptionPowerOn = 7;
+
+    // What the identification reads return.
+    static constexpr uint8_t kDeviceIdDisplay = 0xC2;
+    static constexpr uint8_t kKeyboardIdTypewriter = 0x02;
+    static constexpr uint8_t kModelIdMonochrome = 0x24;
 
     // The control byte (Write Control Data).
     static constexpr uint8_t kControlHideCursor = 0x80;
@@ -184,18 +198,29 @@ public:
     static bool isReverseImage(uint8_t attribute) { return !isNonDisplay(attribute) && (attribute & 0x01) != 0; }
 
     // ---- the keyboard ---------------------------------------------------
-    // Queue a key's scan code; any thread.
+    // The station's keyboard is the 122-key typewriter keyboard (keyboard
+    // ID 02): one code a key position; Shift goes as a key of its own,
+    // pressed (57) and released (D7) around the shifted key; the command
+    // keys (PF1-PF24) go as the CMD code 6F and then a digit-row key's code.
+    static constexpr uint8_t kShiftMake = 0x57;
+    static constexpr uint8_t kShiftBreak = 0xD7;
+    static constexpr uint8_t kCommandPrefix = 0x6F;
+    // Queue a key's scan code, or a key's codes in order; any thread.
     void pressKey(uint8_t scanCode);
+    void pressKeys(const std::vector<uint8_t>& codes);
     // Queue the scan codes that type `text` on the station's keyboard.
     // False, and nothing queued, when a character has no key.
     bool typeText(const std::string& text);
-    // The scan code of a named key ("Enter", "Space") or of a single
-    // character; false when there is none.
-    static bool scanCodeForKey(const std::string& name, uint8_t& scanCode);
+    // The codes a named key sends ("Enter", "PF1", "FieldExit", "Attn") or
+    // a single character; false when there is none.
+    static bool keyCodes(const std::string& name, std::vector<uint8_t>& codes);
     static bool scanCodesForChar(char ch, std::vector<uint8_t>& codes);
-    // The scan code for a 5250 AID byte, as a TN5250 client reports a key:
-    // Enter only so far; false for an AID with no key here.
-    static bool scanCodeForAid(uint8_t aid, uint8_t& scanCode);
+    // The codes of the key a TN5250 client reports by its 5250 AID byte
+    // (Enter, PF1-PF24, Help, Print, Roll Up and Down, Clear); false for
+    // an AID with no key here.
+    static bool aidCodes(uint8_t aid, std::vector<uint8_t>& codes);
+    // The key names `keyCodes` knows, for help and errors.
+    static std::string keyNames();
     int pendingKeys() const;
 
     // ---- accounting -----------------------------------------------------
@@ -224,6 +249,7 @@ private:
     uint16_t wrap(int position) const;
     void writeAt(uint16_t& counter, uint8_t value);
     void queueRead(int from, int to);
+    bool readIdentification(uint8_t command);
 
     uint8_t address_;
     bool powered_ = true;
@@ -246,6 +272,8 @@ private:
     uint8_t lastWrite_ = 0;
     uint8_t exception_ = kExceptionPowerOn;
     bool responseLevel_ = false;
+    // The status bit that changes with every poll answer.
+    bool alternate_ = false;
     std::vector<uint8_t> readQueue_;
     uint64_t generation_ = 0;
 
