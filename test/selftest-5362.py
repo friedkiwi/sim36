@@ -360,10 +360,7 @@ def main():
                 'show csp\n'
                 'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
         checkpoint = os.path.join(work, 'menu.s36')
-        # A snapshot cannot hold the panel card yet (docs/hardware-csp.md
-        # section 18.10): with the card the restore check is left out.
-        card = bool(os.environ.get('SIM36_FIRMWARE_5362_PANEL', ''))
-        after = ('' if card else 'snapshot save "%s"\n' % checkpoint) + keys
+        after = 'snapshot save "%s"\n' % checkpoint + keys
         watch = 'step %d\n' % COUNTDOWN_FROM
         for _ in range((COUNTDOWN_TO - COUNTDOWN_FROM) // COUNTDOWN_STEP):
             watch += 'step %d\nconsole screen blocks\n' % COUNTDOWN_STEP
@@ -376,9 +373,7 @@ def main():
         else:
             print('selftest-5362: option 1000 counts down with %d digits (%s reverse-image cells)'
                   % (len(draws), ', '.join(str(len(d)) for d in draws)))
-        if card:
-            print('selftest-5362: with the panel card, no snapshot check (snapshots do not hold the card yet)')
-        elif 'snapshot: saved' not in text:
+        if 'snapshot: saved' not in text:
             print('FAIL: option 1000: the snapshot at the menu was not saved')
             failures += 1
         elif whole:

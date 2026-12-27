@@ -69,6 +69,7 @@ public:
     uint8_t acc() const { return sfr(ACC); }
     uint16_t dptr() const { return static_cast<uint16_t>(sfr(DPH) << 8 | sfr(DPL)); }
     uint64_t cycles() const { return cycles_; }
+    void setCycles(uint64_t c) { cycles_ = c; }   // a checkpoint restore
     // The last opcode that was not defined (A5), or -1.
     int illegalOpcode() const { return illegal_; }
 

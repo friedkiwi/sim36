@@ -62,7 +62,9 @@ public:
     //     and a constructed microcode CSP machine's record.
     // 45: the twinax display station's line watch, held key and Reset
     //     state in its microcode CSP checkpoint part.
-    static constexpr int kVersion = 46;
+    // 48: the 5362 panel card's processor and latches, when its program runs
+    //     (47 is the twinax station's status bit, on its own branch).
+    static constexpr int kVersion = 48;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

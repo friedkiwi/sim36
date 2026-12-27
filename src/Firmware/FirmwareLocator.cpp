@@ -11,6 +11,11 @@
 
 namespace sim36::firmware {
 
+namespace {
+// The name the commands take; an entry built without one goes by its model.
+std::string itemName(const RosImage& image) { return image.item.empty() ? image.model : image.item; }
+}  // namespace
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -62,7 +67,7 @@ RosLookup FirmwareLocator::locate(const RosImage& image, const std::string& conf
         if (configured)
             r.problem = fmt::format("the {} configured at {} is not there (it should be {}, {} bytes); fix the "
                                     "path, or 'set firmware {} default' to look in the current folder",
-                                    firmwareNoun(image), r.path, image.fileName, image.fileBytes, image.item);
+                                    firmwareNoun(image), r.path, image.fileName, image.fileBytes, itemName(image));
         r.source = configured ? RosSource::Configured : RosSource::Missing;
         return r;
     }
@@ -118,7 +123,7 @@ std::string FirmwareLocator::missingMessage(const RosImage& image) const
                        "{}. 'firmware fetch {}' downloads it there; 'firmware extract {} <file>' takes it from a copy "
                        "you hold",
                        image.model, image.role == FirmwareRole::CspRos ? "IPL ROS" : "panel program", image.fileName,
-                       image.fileBytes, image.description, where, image.item, from, image.item, image.item);
+                       image.fileBytes, image.description, where, itemName(image), from, itemName(image), itemName(image));
 }
 
 std::string FirmwareLocator::place(const RosImage& image, const std::vector<uint8_t>& intact,

@@ -465,6 +465,11 @@ void PanelCard::checkpoint(CspArchive& a)
     uint16_t pc = cpu_.pc();
     a.io(pc);
     cpu_.setPc(pc);
+    uint64_t cycles = cpu_.cycles();
+    a.io(cycles);
+    cpu_.setCycles(cycles);
+    a.io(lastActivity_);
+    a.io(heldKey_);
     Mcs51Core::Hidden& h = cpu_.hidden();
     a.io(h.inService);
     a.io(h.blockOne);

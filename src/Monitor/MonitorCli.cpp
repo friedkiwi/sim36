@@ -1229,7 +1229,10 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         if (a.size() < 3) throw MonitorError("panel function <1-E>");
         const auto v = static_cast<int>(hexArgument(a[2], "panel function", 0xF));
         if (!card.selectFunction(v))
-            throw MonitorError(fmt::format("the panel did not reach function {:X}; it shows {}", v, shown()));
+            throw MonitorError(fmt::format("the panel did not reach function {:X}{}; it shows {}", v,
+                                           card.serviceSwitch() ? "" : " (at Normal it keeps function 1: "
+                                                                       "'panel key service' first)",
+                                           shown()));
         fmt::print("{}\n", shown());
     } else if (sub == "key") {
         if (a.size() < 3) throw MonitorError("panel key normal|service|manual");
@@ -1281,6 +1284,31 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
     MicrocodeControlProcessor* mc = microcodeCsp();
     if (mc == nullptr)
         throw MonitorError("the control panel belongs to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+    // Load in a run function (1 IPL, 2 Reload, 3 IPL diagnostic diskette):
+    // the whole machine is reset in place -- CSP, MSP, attachments, with the
+    // media left attached -- and IPLs with that function, as the panel's
+    // Load does.  With the panel card its program then does the IPL; without
+    // it the modelled panel gives the ROS the same senses.  `ipl` stays the
+    // monitor's own reset.
+    if (a.size() >= 3 && toLower(a[1]) == "press" && toLower(a[2]) == "load") {
+        processors::microcode::PanelCard* card = mc->panelCard();
+        const int fn = card != nullptr ? card->function() : mc->operatorPanel().function();
+        if (fn >= 0x1 && fn <= 0x3) {
+            processors::microcode::OperatorPanel& panel = mc->operatorPanel();
+            if (card == nullptr && fn == 0x3 && panel.key() != processors::microcode::OperatorPanel::Key::Service)
+                throw MonitorError("function 3 (IPL diagnostic diskette) needs the security key in Service");
+            if (refuseWhileRunning("panel press load")) return;
+            panel.setFunction(static_cast<uint8_t>(fn));
+            m_.reset();   // the card, if any, powers on again inside and IPLs with this function
+            resetHostEventState();
+            if (!m_.vtocsRead()) m_.readVtocs();
+            fmt::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place\n", fn,
+                       processors::microcode::OperatorPanel::functionName(static_cast<uint8_t>(fn)));
+            if (processors::microcode::PanelCard* again = mc->panelCard()) fmt::print("{}\n", again->describe());
+            startExecution(&m_.controlProcessor(), "panel Load");
+            return;
+        }
+    }
     if (processors::microcode::PanelCard* card = mc->panelCard()) {
         cardPanelCommand(*mc, *card, a);
         return;

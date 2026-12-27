@@ -377,8 +377,10 @@ void MicrocodeControlProcessor::powerOnPanelCard(const std::vector<uint16_t>& ro
     card_ = std::make_unique<PanelCard>(*cardHost_, std::move(programBytes), std::move(rosBytes));
     card_->powerOn(true);
 
-    // Function 2 (Reload) when the panel was left at it, as an operator would.
-    const int function = cfg_.loadsFromDiskette() ? 0x3 : (operatorPanel_.function() == 0x2 ? 0x2 : 0x1);
+    // The panel's selected run function (2 Reload, 3 diagnostic diskette),
+    // as an operator would leave it; else function 1.
+    const int selected = operatorPanel_.function();
+    const int function = cfg_.loadsFromDiskette() ? 0x3 : (selected >= 0x1 && selected <= 0x3 ? selected : 0x1);
     card_->selectFunction(function);
     card_->keyDigits(static_cast<uint16_t>(cfg_.iplOption));
     card_->press(PanelCard::StartFunction);

@@ -565,20 +565,10 @@ void MicrocodeControlProcessor::restoreCheckpoint(const std::vector<uint8_t>& re
     CspArchive a(record);
     checkpoint(a);
     if (!a.atEnd()) a.fail("the record goes on past its last part");
-    // A record never holds the panel card (a save refuses while it runs), so
-    // the restored machine has the modelled panel, whatever files are here.
-    card_.reset();
-    cardHost_.reset();
-    panel_->attachCard(nullptr);
 }
 
 void MicrocodeControlProcessor::checkpoint(CspArchive& a)
 {
-    // The panel card's own processor (its RAM, ports, timers and the program
-    // counter) is not in the record yet: rather than lose it, a save refuses.
-    if (!a.loading() && card_)
-        throw std::runtime_error("a snapshot cannot hold the panel card's program state yet; start the machine "
-                                 "with 'set firmware 5362-panel none' to snapshot it (the panel is then modelled)");
     a.section("microcode csp machine");
     std::string model = family_.model;
     a.io(model);
@@ -631,6 +621,24 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
     core_->checkpoint(a);
     bridge_->checkpoint(a);
     panel_->checkpoint(a);
+    // The panel card running its own program (section 18.10): its 8051's
+    // RAM, registers, timers and serial state, and the card's latches.  The
+    // program and the ROS are this host's files, as for every restore.
+    a.section("panel card present");
+    bool card = card_ != nullptr;
+    a.io(card);
+    if (a.loading()) {
+        if (card && !card_)
+            a.fail("the record holds the panel card running its program, and this session has no panel program "
+                   "(2462239.bin, docs/firmware.md); configure it with 'set firmware 5362-panel <path>'");
+        if (!card && card_) {
+            // Saved with the modelled panel: so it stays here.
+            card_.reset();
+            cardHost_.reset();
+            panel_->attachCard(nullptr);
+        }
+    }
+    if (card) card_->checkpoint(a);
     a.section("run loop");
     a.io(mspDue_);
     a.io(quantumRan_);

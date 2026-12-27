@@ -203,3 +203,60 @@ TEST_CASE("panel card: display/alter control storage and LSR agree with the mode
     op.enterHex("05");
     CHECK(op.press(OperatorPanel::Press::Enter, access).find("LSR 05 = BEEF") != std::string::npos);
 }
+
+TEST_CASE("panel card: a checkpoint mid-run holds the card, and the run goes on the same")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    Machine a(f, true, 0x0010);
+    // Mid-run: the ROS has asked the card for its senses and is on its way.
+    a.csp->run(300'000);
+    REQUIRE(a.csp->panelCard() != nullptr);
+    const std::vector<uint8_t> record = a.csp->saveCheckpoint();
+
+    Machine b(f, true, 0x0010);
+    b.csp->run(12'345);   // somewhere else entirely
+    b.csp->restoreCheckpoint(record);
+    REQUIRE(b.csp->panelCard() != nullptr);
+    CHECK(b.csp->panelCard()->cpu().pc() == a.csp->panelCard()->cpu().pc());
+    CHECK(b.csp->panelCard()->cpu().cycles() == a.csp->panelCard()->cpu().cycles());
+
+    // Both go on: the CSP, and the card through a key press, end alike.
+    a.runToStop();
+    b.runToStop();
+    CHECK(b.csp->state().instructions == a.csp->state().instructions);
+    CHECK(b.csp->state().stopAddress == a.csp->state().stopAddress);
+    for (Machine* m : {&a, &b}) {
+        m->csp->panelCard()->setServiceSwitch(true);
+        m->csp->panelCard()->press(PanelCard::SelectFunction);
+    }
+    CHECK(b.csp->panelCard()->describe() == a.csp->panelCard()->describe());
+    CHECK(b.csp->panelCard()->cpu().pc() == a.csp->panelCard()->cpu().pc());
+    CHECK(b.csp->saveCheckpoint() == a.csp->saveCheckpoint());
+
+    // A session without the program refuses the record rather than drop the card.
+    Machine c(f, false, 0x0010);
+    CHECK_THROWS(c.csp->restoreCheckpoint(record));
+}
+
+TEST_CASE("panel card: a reset in place with function 2 selected IPLs with Reload")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    Machine a(f, true);
+    a.csp->run(100'000);
+    // What `panel function 2` then `panel press load` do: the selected
+    // function, then the machine's power-on reset; the card IPLs with it.
+    // At Normal the panel keeps function 1: Reload is selected at Service.
+    CHECK_FALSE(a.csp->panelCard()->selectFunction(2));
+    a.csp->operatorPanel().setKey(OperatorPanel::Key::Service);
+    a.csp->panelCard()->setServiceSwitch(true);
+    a.csp->panelCard()->settle(50);
+    REQUIRE(a.csp->panelCard()->selectFunction(2));
+    a.csp->operatorPanel().setFunction(2);
+    a.csp->powerOnReset([] {});
+    REQUIRE(a.csp->panelCard() != nullptr);
+    CHECK(a.csp->panelCard()->function() == 2);
+    CHECK(a.csp->panel().iplStatusByte() == 0x10);
+    CHECK(a.csp->state().stop == CspStop::None);
+}
