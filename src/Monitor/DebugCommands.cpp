@@ -136,7 +136,7 @@ void MonitorCli::breakMspEvent(const std::vector<std::string>& a)
                            m_.config.cspType + " (use `trace svc`)");
     const char* usage = "break cpu svc [<hex R>] [report] | break cpu stop [report]";
     if (a.size() < 3) { fmt::print("{}\n", usage); return; }
-    MicrocodeControlProcessor::MspCondition c;
+    processors::microcode::MicrocodeControlProcessor::MspCondition c;
     std::size_t next = 3;
     if (equalsIgnoreCase(a[2], "svc")) {
         c.svcOnly = true;

@@ -1487,15 +1487,50 @@ forms and one modifier, and `set csp` one keyword. No new verb.
 | `break csp[:c0] src <hex>\|change` | stops after the instruction that sets the SRC to the value, or changes it |
 | `break csp[:c0] level <0-5\|m>` | stops after the instruction that entered the level (an interrupt is taken before its first instruction, so the stop is after that first instruction) |
 | `break csp[:c0] io <device>[-<device>]` | stops after an I/O instruction or SILSB on the processor's channel that addresses the device (or range) |
+| `break cpu svc [<R>]`, `break cpu stop` | the MSP's events on the microcode CSP: stops the run before the CSP's next instruction after the MSP stops itself for an SVC (with that R byte, or any) or for any reason (SVC, F5, invalid instruction, storage exception, address compare, soft or step stop), and requests level 5. On the native CSP it refuses: the native CSP serves SVCs itself, and `trace svc` shows them |
 | `... report` on any `break` form (`break cs 6495 report`, `break csp src change report`, `break 1234 report`) | the breakpoint prints one line and the processor runs on, as `watch` does: the count, the level, the SRC, the address and the running level's WR0-7 (MSP: IAR, XR1, XR2, ARR, PSR) |
 | `break list`, `break clear`, `break clear csp[:c0]` | list and clear the condition forms too; `break clear csp` only the conditions |
 | `trace io` | one line per operation on the microcode CSP's channel and on each CSP/I's: count, processor, level, instruction address, operation, device, modifier, value. Cheap enough to leave on for a slice |
 | `set csp[:c0] symbols <file>\|off` | loads a private symbol file (`<hex address> <name>` lines, `#` comments) for that processor's control storage at run time. `dis cs` prints a label line, `show ... history`, `hot`, breakpoint stops and reports name `name+off`. The file stays outside the repository; SIM/36 ships none |
 
+**The naming rule.** One letter apart, on purpose, and the same everywhere:
+`cs` is control storage, an address space (`break cs 6495`, `dis cs`,
+`watch cs`); `csp` is the CSP as a processor and its events (`show csp`,
+`break csp src change`, `trace csp`); `cpu` is the MSP (`show cpu`,
+`break cpu svc`, `show cpu history`); a bare address is main storage.
+`break list` shows every kind; `break clear` clears every kind; `break
+clear cs [a]`, `break clear csp[:c0]` and `break clear cpu` clear one kind.
+
 Rules: every condition stop is the usual one status line and `step` or
 `start` goes on, as from `break cs`. With none of these set, the CSP's loop
-pays one pointer test per instruction; the setup run is timed before and
+pays one flag test per instruction; the setup run is timed before and
 after (17.7).
+
+**No `step until`.** `step` (17.5) counts; "until" is a breakpoint. A
+condition plus `step <large>` does it, and a second way to say the same
+thing would be a duplicate form.
+
+**As built.** The report line of a CSP breakpoint or condition is
+`break cs 0003 (loop): 3 instructions, level 0, SRC 0000, MAR 0003, WR ...`
+(the running level's WR0-7; for a condition after the instruction, before
+it for an address); an I/O condition adds the operation:
+`break csp io 00: IOL 00 m 0 value 00 at cs 0001, ...`. A condition stop's
+status line ends `stopped: break csp src change after cs 0001`. The MSP's
+report is `break 0000: n instructions, IAR ..., XR1 ..., XR2 ..., ARR ...,
+PSR ..`. A `trace io` line is `io    csp 0000000001 0 0001 IOL   00 0 00`:
+processor, count (as in `trace csp`), level, instruction address,
+mnemonic (IOL, IOS, IOCL, IOCS, SILSB, JIO, IOBOC, RDM/WTM/RDCS/WTCS),
+device, modifier, the byte moved (1/0 for a condition). The value of a
+sense is read back without the operand parity check, so tracing never
+raises a check. The ring is 65536 entries a processor, allocated the
+first time `trace history` is on; turning it off keeps what it holds.
+`show csp history` marks a level change with `-- level n`. `hot` counts
+the ring, so it answers "where is it spinning" for the last 64K
+instructions. Symbols: `name` at the address, `name+off` up to 3FF words
+after it; `break cs`, `break clear cs` and `dis cs` take a name for an
+address. The debug state of the CSP/I (conditions, symbols, history)
+carries over a power-on, as its breakpoints do. Tests:
+`tests/MicrocodeDebugTests.cpp`, the cases after "section 17.6".
 
 ## 18. Milestone 3: the attachments
 

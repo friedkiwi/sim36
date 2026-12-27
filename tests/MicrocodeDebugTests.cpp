@@ -1077,3 +1077,16 @@ TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
     CHECK(contains(refusal([&] { cli.executeTokens({"break", "csp", "src", "change"}); }), "belong to the microcode CSP"));
     CHECK(contains(refusal([&] { cli.executeTokens({"set", "csp", "symbols", "x"}); }), "belong to the microcode CSP"));
 }
+
+TEST_CASE("csp debug: break cpu svc and stop watch the MSP's self-stops; list and clear cover them")
+{
+    MicrocodeMachine mm(srcProgram());
+    CHECK(contains(mm.run({"break", "cpu", "svc", "40", "report"}), "breakpoint set on cpu svc 40 report"));
+    CHECK(contains(mm.run({"break", "cpu", "stop"}), "breakpoint set on cpu stop"));
+    const std::string list = mm.run({"break", "list"});
+    CAPTURE(list);
+    CHECK(contains(list, "  cpu svc 40 report\n"));
+    CHECK(contains(list, "  cpu stop\n"));
+    CHECK(contains(mm.run({"break", "clear", "cpu"}), "cleared 2 event breakpoint(s) on cpu"));
+    CHECK(mm.csp().mspConditions().empty());
+}
