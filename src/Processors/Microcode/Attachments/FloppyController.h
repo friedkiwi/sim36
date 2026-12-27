@@ -99,6 +99,9 @@ private:
     uint64_t executionTime(const std::vector<uint8_t>& c);
     void executeData();
     void readWrite(const std::vector<uint8_t>& c);
+    // The command's density flag names the other recording than the track
+    // under the head has, so the chip finds no ID there.
+    bool wrongDensity(const std::vector<uint8_t>& c);
     void formatTrack(const std::vector<uint8_t>& c);
     void result(uint8_t st0, uint8_t st1, uint8_t st2, uint8_t c, uint8_t h, uint8_t r, uint8_t n);
     void interruptAfterPositioning(uint8_t st0);

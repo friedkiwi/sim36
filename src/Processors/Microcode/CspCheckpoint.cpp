@@ -267,6 +267,7 @@ void DisketteMedium::checkpoint(CspArchive& a)
             }
             a.io(t.data);
             a.io(t.deleted);
+            a.io(t.mfm);
         };
         if (!a.loading()) {
             for (auto& [key, t] : *tracks) {
