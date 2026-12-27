@@ -281,11 +281,22 @@ int MicrocodeControlProcessor::fixedDiskDrives(const storage::DiskBackend* volum
 // The panel's IPL selection.  An IPL from diskette is the IPL status byte's
 // bit 20, which sends the ROS down its diskette path (B-09, ROS step 4-5:
 // the probe takes C0B0, device 6 at B0).  INFERRED from the research's runs.
+// The status byte carries the run function's IPL type: 00 for function 1
+// (IPL), 10 for function 2 (Reload), 20 for function 3 (IPL diagnostic
+// diskette), as the control panel card's firmware sets it (section 18.8).
+// `set machine ipl-source diskette` is function 3 whatever the panel shows.
 // The IPL option is what the person keyed (`set machine ipl-option`); the
 // ROS senses it as processor sense 9 (high byte) and 5 (low byte).
+uint8_t MicrocodeControlProcessor::iplStatusFor(bool fromDiskette, uint8_t panelFunction)
+{
+    if (fromDiskette || panelFunction == 0x3) return 0x20;
+    if (panelFunction == 0x2) return 0x10;
+    return 0x00;
+}
+
 void MicrocodeControlProcessor::configurePanel()
 {
-    panel_->setIplStatusByte(cfg_.loadsFromDiskette() ? 0x20 : 0x00);
+    panel_->setIplStatusByte(iplStatusFor(cfg_.loadsFromDiskette(), operatorPanel_.function()));
     panel_->setIplOption(static_cast<uint16_t>(cfg_.iplOption));
 }
 
@@ -296,6 +307,8 @@ void MicrocodeControlProcessor::powerOnReset(const std::function<void()>& clearS
     msp_->reset();
     bridge_->resetMsp();
     clearScheduledEvents();
+    // The panel's run function at the moment of the IPL picks the IPL type.
+    configurePanel();
     // Power-on only: on the hardware nothing follows but the CSP running,
     // which is the run loop's work.  So `ipl pause` stops before the CSP's
     // first instruction, and `step` and `start` run it.

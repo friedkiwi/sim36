@@ -1394,6 +1394,7 @@ refusals, and checks completion.
 | `savemain cs <file>` | every installed word, big-endian |
 | `loadfile cs <path> <a>` | big-endian words; the path is resolved like `loadfile`'s |
 | `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
+| `show atr all` | every ATR by system address, eight a line with the group named: task group 1 (80), the PACT registers on the A0 line (dir, xr1, xr2, iar, reg, atr, csp; PCSP bit 80 is the CSP's own translation), I/O ATRs 40-63 (A8), task group 0 (C0), I/O ATRs 0-31 (E0). `show atr` alone stays the task's 32. It is how a cycle steal's target is checked against the CSP's own view of storage |
 | `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
 
 Every form takes a processor selector: `cs:c0`, `csp:c0` and `trace
@@ -1785,6 +1786,7 @@ get through them either yet.
 | A C2 read after a C1 read that showed the controller had a byte for the processor takes the byte without the C5 02 strobe | INFERRED | the IPL loader reads every result this way. Track A found the same |
 | IOL 3 resets the level 4 latch, and level 1 too when a device is routed there | ASSUMED | |
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |
+| A main storage cycle steal always goes through the attachment's I/O ATR group (IOCL E 40: A0, else E0), whether or not PCSP bit 80 (CMR 01) has the CSP's own accesses translated | VERIFIED (M-04, §3.4) | the bridge used to apply PCSP to cycle steals too. No program seen tells the two apart: the 5362 customer setup cycle-steals with PCSP on (it read a label as single density only while a 2-byte register write wrongly cleared CMR 01, fixed since). The ROS gate, option 0000 (194F) and the whole setup run the same with it. The test "csp bridge: M-04 an attachment's cycle steal goes through its I/O ATR group ..." |
 | IOL 0-2 and the counters they load are one set per buffer, the one IOCL B selects (DK-E6) | INFERRED | the ROS tests the banking only off the diskette path: on a disk IPL of the 60 MB machine it loads IOL 0 under each buffer and reads both back (section 18.6). Every diskette program we know keeps to buffer 1, and DSKT01's counts did not change |
 | READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and READ ID in the other density than the track's recording end after two index holes with ST0 40 and ST1 01 (missing address mark). The image's tracks are recorded as the S/36 formats lay them out: the 8-inch label track (cylinder 0, head 0) and 128-byte tracks in FM, every other track in MFM; a track the guest formats is recorded as its FORMAT TRACK said. Not in the card's wrap, and not on an unformatted 5.25-inch track, whose recording is not modelled | `FloppyController::wrongDensity`, `DisketteMedium::doubleDensity` | INFERRED (the chip's rule: uPD765 data sheet, read sequence; the 8-inch layout: the DSKT01-03 captures record each track's mode, label track FM 26x128, the rest MFM) | seen once: with the CMR pair fault (18.4), Configure-Customize took its second diskette for a single-density one and read cylinder 1 in FM, which succeeded. No guest is known to depend on the rule in a correct run |
 
@@ -2256,6 +2258,49 @@ while a rewind runs; and, on a configured machine, 48 reading 1F with a tape
 and 00 without. `tests/CspControlTests.cpp` checks that a sense to an absent
 address reads 00.
 
+### 18.8 Disk IPL
+
+**What the ROS does.** With `set machine ipl-source disk` the 5362 ROS
+checks the 21ED and its drive, writes the customer engineer's sector,
+reads the first 64 sectors of the disk into control storage 0000-1FFF
+and enters the code in the 63rd sector (control storage 1F00) with SRC
+2296. What it runs from there is whatever the disk holds.
+
+**Where a bootable disk comes from.**
+
+- A volume that SIM/36's native CSP built holds nothing at the 63rd
+  sector: the native CSP never needs the CSP's own disk bootstrap. The
+  ROS enters zeros there and the CSP loops at 1000 with SRC 2296 held.
+  Such a volume is not a disk the hardware CSP can start from.
+- The 5362's Configure-Customize (DSKT01 with option 1000, then its
+  second and third diskettes) writes the CSP's disk area itself: the
+  bootstrap, the directory and the microcode library, about 3,000
+  sectors on a 30 MB drive. On SIM/36 it runs to its completion panel
+  at about 1,335 million CSP instructions, and the disk it leaves starts
+  through the ROS. The run is deterministic: two runs leave the same
+  disk.
+- Installing SSP on that disk is panel function 2 (Reload): the CSP's
+  microcode comes from the disk, the MSP's system from the diskette.
+  A diagnostic diskette IPL (function 3) cannot start an SSP diskette:
+  the ROS reads the IPL program from cylinder 1 in 512-byte sectors,
+  the microcode diskettes' format, and an SSP volume 1 has 1024-byte
+  sectors, so the read fails with SRC 210F.
+
+**Where it stops.** The customized disk's IPL passes the storage test
+(SRC DFFF, about 24-330 million instructions) and the CSP/I tests, then
+stops at about 402 million instructions with SRC CC41: the work station
+adapter's error checks test. The test runs in the coupler's transparent
+mode against the twinax adapter, starts command chains (IOL 8) that are
+meant to fail, and expects check bits in the adapter's status bytes
+(IOS 2 bits 80, 40 and 20, IOS 3 bit 20), which SIM/36's adapter does
+not raise. Open (track D6).
+
+| Rule | Where | Grade | Evidence |
+|---|---|---|---|
+| The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source diskette` is function 3. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. A disk IPL with 10 has not got past CC41 yet |
+| Configure-Customize writes the CSP's disk area through the disk volume, so a read-write `disk0` keeps it after quitting | `FixedDiskDrive::writeSector` | VERIFIED (SIM/36 runs) | the finished disk read back from its file IPLs in a new process; the unit test writes, closes and reads back |
+| A SIM/36 native volume has no CSP bootstrap at the 63rd sector | `test/microcode-load.py` volumes | VERIFIED (SIM/36 runs) | the ROS enters 1F00 and loops at 1000 |
+
 ### 18.9 The operator panel as the built-in debugger
 
 The 5362 operates from a front panel on the control-panel interface card
@@ -2474,8 +2519,10 @@ The 5362's customer setup diskette now runs on the microcode CSP from
 power-on. It runs the self tests of every device: the work station
 controller, the console, the data storage attachment, the fixed disk and
 the diskette drive. It loads the work station controller's own code, and
-ends at the Configure-Customize program's first menu on the system console.
-This section is how to run it yourself.
+brings up the Configure-Customize program on the system console. Answered
+to the end, with the two continuation diskettes put in when it asks, it
+writes the configuration to the fixed disk and runs the checkout program to
+its end. This section is how to run it yourself.
 
 ### 19.1 What you need
 
@@ -2487,6 +2534,8 @@ Both of these are IBM's and are not part of SIM/36:
   5.10, `S36_130_DKST01_1.IMD`, is in bitsavers' System/36 release 5 set.
   SIM/36 reads ImageDisk files itself, with their deleted-data marks, which
   the diskette's label track needs. A flat image loses those marks.
+- **For the whole setup, the continuation diskettes DSKT02 and DSKT03**
+  (`S36_131_DSKT02_2.IMD`, `S36_132_DKT03_3.IMD`) from the same set.
 
 ### 19.2 Running it
 
@@ -2526,6 +2575,20 @@ character set selection. The console's keyboard is the code set the
 controller's code expects (§18.3): digits, letters, space, hyphen, comma,
 period and Enter so far.
 
+Answered to the end as a US customer would, the program takes, after 18:
+keyboard 23, location 3, then 1 three times to confirm the configuration
+and features shown and to install nothing more. It then asks for diskette 2,
+diskette 3, diskette 2 and diskette 3 again: at each request `diskette
+eject`, `diskette insert <capture>` and Enter. It writes the configuration
+to the fixed disk while it shows a processing screen (the longest wait,
+about 170 million instructions after the second diskette 2), reports it
+complete, and asks for diskette 1 back. With DSKT01 in again, Enter starts
+the checkout program. Its menu offers work station checkout (1) or ending
+the checkout (2). After 2 the guide says to remove the diskette and power
+off: the setup is done. That point is about 1.74 billion instructions from
+power-on, some four and a half minutes, and the fixed disk then holds about
+3000 written sectors (`show csp` counts them).
+
 With **IPL option 0000** instead, the same diskette runs the fixed-disk
 problem determination. It ends with a processor wait and SRC 194F on the
 panel ("no failure found" for drive A; 195F for drives A and B on a
@@ -2545,7 +2608,19 @@ full screen again, and the cursor on another row. It is skipped (77) unless
 `SIM36_FIRMWARE_5362` (or `SIM36_FIRMWARE_MEDIA`) and `SIM36_DSKT01` name
 the ROS and the diskette capture. `SIM36_SELFTEST_KEEP` keeps the monitor
 output. The checks read machine state only; no IBM screen text is in the
-repository.
+repository. It takes about two minutes.
+
+`ctest -R selftest_5362_setup` (labels `firmware` and `slow`, so `-LE slow`
+leaves it out) answers the whole setup. It runs option 1000 to the menu,
+saves a snapshot there, and then loads that snapshot in a second run that
+answers every screen and changes diskettes as in 19.2, looking at the
+console every 10 million instructions. Every answer must bring a new
+screen. The two requests for diskette 2 must match, and so must the two for
+diskette 3. At the end the CSP must still be running, all 21 keys must have
+reached the controller, and more than 1000 sectors must be written on the
+fixed disk. The gate prints how long each step took to settle. It is
+skipped unless `SIM36_DSKT02` and `SIM36_DSKT03` also name the captures. It
+costs about four and a half minutes.
 
 ### 19.4 Not there yet
 
@@ -2568,6 +2643,11 @@ repository.
   the console shows code page 500.
 - **DSKT02 and DSKT03** are continuation volumes that DSKT01 loads; they do
   not IPL on their own.
+- **Work station checkout** (option 1 on the checkout menu) shows the
+  console's port and address. Attn does not return from it to the checkout
+  menu yet; this is a keyboard question for the station's key rules.
+- **After the setup**, the guide's next step is an IPL from the fixed disk
+  the setup wrote. That is the fixed-disk IPL work, not this section.
 
 ## 20. Displaying and altering storage on a running system with the monitor
 
