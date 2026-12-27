@@ -2138,7 +2138,7 @@ the type record is generated from the drive's capacity.
 
 | Machine | Where it stops |
 |---|---|
-| 30 MB (default) | SRC 194F, processor wait, 469,252,877 instructions (unchanged). MA2FF finds no disk B |
+| 30 MB (default) | SRC 194F, processor wait, 469,252,875 instructions since the absent-device sense rule (section 18.7; 469,252,877 before). MA2FF finds no disk B |
 | one 60 MB drive | SRC 194F at 558,608,859, after MA215-217 on disk A at A0 |
 | two 60 MB drives | MA215-217 on disk A, TA2FF finds disk B (A2 record A0 unit 02), MA215-217 on disk B. Then SRC 195F, processor wait, at 772,751,314. Each drive has 5 sectors written |
 
