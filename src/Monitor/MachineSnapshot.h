@@ -60,7 +60,9 @@ public:
     //     setting (csp-attachments).
     // 44: named sections behind an index (docs/hardware-csp.md section 10),
     //     and a constructed microcode CSP machine's record.
-    static constexpr int kVersion = 44;
+    // 45: the twinax display station's line watch, held key and Reset
+    //     state in its microcode CSP checkpoint part.
+    static constexpr int kVersion = 45;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or
@@ -93,6 +95,12 @@ public:
     // section.
     static std::vector<uint8_t> readSection(const std::string& path, const std::string& name,
                                             long long maxBytes = 256LL * 1024 * 1024);
+
+    // The definition a checkpoint holds, and a native machine's volatile
+    // state, read from the file without constructing a machine or
+    // extracting media (`snapshot info|dump|show`).  Throw
+    // std::runtime_error when the checkpoint has no such section.
+    static configuration::EmulatorConfig readDefinition(const std::string& path);
 
     struct StationState {
         std::string id;
@@ -147,6 +155,8 @@ public:
         bool microcode = false;
         std::vector<uint8_t> microcodeRecord;
     };
+
+    static RuntimeState readNativeRuntime(const std::string& path);
 
     struct Loaded {
         configuration::EmulatorConfig config;

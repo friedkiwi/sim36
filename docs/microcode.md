@@ -198,6 +198,69 @@ csp   transient 03 (loader): area 8084 (a control storage module) -> sector 1610
 csp   transient 18: direct area word 664 = 00064A -> control storage module 8084 (a control storage module) at sector 1610, 8 sector(s); ...
 ```
 
+## Inspecting the media
+
+The monitor lists what the microcode media hold. These commands only read.
+Before IPL they work on the images that `attach` names: each command opens
+the image read-only, reads it and closes it again. They construct no
+machine, and `show config` still says `configuration editable` afterwards.
+On a constructed machine they read the mounted medium. For an ImageDisk
+capture mounted write-enabled, that includes the guest's changes in memory.
+
+| Command | What it shows |
+|---|---|
+| `diskette vtoc` | VOL1 (volume ID, system code, owner, data record length) and each label-track slot from record 8: the HDR1 labels, deleted slots (a leading `D` or a deleted-data mark), unused slots |
+| `diskette files` | each data set: first and last record, records, bytes; on a microcode diskette, its identification line |
+| `diskette map` | the layout track by track. On an ImageDisk capture it also shows each record with a deleted-data mark, the sectors the capture could not read, and the records changed in memory since the mount (compared with the capture file, which is never written) |
+| `diskette modules [name\|id]` | the module directory of a microcode or diagnostic diskette, or one module: its ID, selector, link type, class, origin, sizes, extent and external symbols |
+| `diskette extract <name\|id> <file> [text]` | the module's records, or its text alone, to a host file |
+| `lib cs [id]` | the fixed disk's load-module directory at sector 65 (above), with the module names from the inserted diskette's directory when it has one |
+| `lib cs <id> extract <file>` | that module's sectors to a host file |
+| `dis cs module <name\|id> [address] [count]` | the module's text disassembled at the control storage addresses it is linked for, as `dis cs` lists control storage. It looks on the diskette first, then in the disk's directory, where the address is the module's page |
+| `vtoc`, `lib <name>`, `sector <n>`, `tape vtoc`, `tape files` | as on a running machine; before IPL they read disk0 and tape0 |
+
+Module names, descriptions and symbols come from your media at run time.
+SIM/36 holds no names of its own for IBM's microcode.
+
+### The microcode diskette's module directory
+
+A microcode or diagnostic diskette (`DSKTnn`, `DIAGnn`) has an
+identification module in the first data record (cylinder 1, head 0,
+record 1). Its EBCDIC text from byte 16 names the diskette, its level and
+its part number. Bytes 6-7 give the first record of the module directory and
+bytes 10-11 its last record. Each is a cylinder byte, then a byte that
+holds the head in bit 6 and the record number in bits 0-5. This layout is
+INFERRED: it is the same on every 5360 and 5362 microcode and diagnostic
+diskette examined, and the two addresses bracket exactly the run of
+directory records.
+
+The directory has one 64-byte record a module. Fields by byte (hex):
+
+| Bytes | Field |
+|---|---|
+| 00-07 | module name, EBCDIC |
+| 08-09 | attribute |
+| 0A-29 | description, EBCDIC |
+| 2B | size in 256-byte pages, minus one |
+| 2C | link type: EBCDIC `N` or `O` for the functional microcode that SSP's generation links onto the disk. Any other value means the diskette's own loader reads the module, and the fields that only the linker uses are blank |
+| 2D | class; bit `08` marks a data area, which is allocated but not loaded |
+| 2E | the attachment selector that SSP tests in the attachment map (above) |
+| 2F-30 | module ID, the ID in the disk's load-module directory |
+| 31-33 | sectors to allocate for a data area |
+| 35 | text length in 256-byte sectors, minus one |
+| 36-37 | the module's first record on the diskette, in the form above |
+| 39 | where the external symbols start in the last text sector (0: in the next sector) |
+| 3A-3B | the module's last record |
+| 3C | flags: `80` means the symbol addresses count bytes, not words; `08` means the module carries a link table |
+| 3E-3F | origin: the control storage word address the module is linked for. Its high byte is the page; `4C` is the transient area and `00` means the module is placed at IPL |
+
+External symbols follow the text. Each is 12 bytes: a flag, an 8-byte EBCDIC
+name, a 2-byte address and a zero byte. Flags `40` and `41` define an entry.
+`8x` and `9x` refer to an entry in another module. `01` is skipped, and any
+other flag ends the list. These meanings come from how SSP's microcode
+linker reads the records (HIGH). The record, the directory and the
+symbols are SIM/36's reading of the diskette, not its own invention.
+
 ## Testing
 
 The `microcode_load` gate (`test/microcode-load.py`, label `media`) generates

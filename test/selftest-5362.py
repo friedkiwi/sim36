@@ -11,15 +11,20 @@ customer setup diskette (DSKT01) in the drive:
    show the Configure-Customize program's first menu: the CSP still
    running with no stop, the work station controller's code running on its
    own processor, and a full screen with the cursor on the option field.
-   Then the run types 18 and Enter (United States) at the console.  The
-   next menu must replace the first: three keys delivered, a full screen
-   again, and the cursor on a different row.
+   On the way the checkout counts down on the console: five large digits,
+   each drawn in reverse-image blanks and different from the one before.
+   Then the run types 18 (United States) at the console, at once, as fast
+   as the monitor queues keys: the option field must echo 1 and 8 where
+   the cursor was.  Then Enter: the next menu must replace the first:
+   three keys delivered, a full screen again, and the cursor on a
+   different row.
 3. The second run saves a snapshot at the menu, before the keys.  A third
    run loads it, types the same keys and steps as far: the CSP's status and
    the console screen must come out exactly as in the second run.
 
 The checks look at machine state only (SRC, stop, cursor, how many rows
-the screen fills); no IBM screen text is part of the repository.
+the screen fills, which cells are reverse-image blanks); no IBM screen
+text is part of the repository.
 
 Environment:
     SIM36                the sim36 executable (default build/linux/sim36)
@@ -45,6 +50,13 @@ SKIP = 77
 # where the menu appears.
 DETERMINATION_LIMIT = 600000000
 SETUP_INSTRUCTIONS = 520000000
+# The countdown: the console is looked at every million CSP instructions
+# from COUNTDOWN_FROM to COUNTDOWN_TO.  A digit stays up about three seconds
+# (some four million instructions) before the display is reset.
+COUNTDOWN_FROM = 330000000
+COUNTDOWN_TO = 480000000
+COUNTDOWN_STEP = 1000000
+COUNTDOWN_DIGITS = 5
 # After the keys: time for the controller to echo them, and for the setup to
 # take the option and write its next menu.
 TYPE_INSTRUCTIONS = 3000000
@@ -68,7 +80,7 @@ def find_ros():
     return None
 
 
-def run(sim, work, name, ros, diskette, option, instructions, after=''):
+def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''):
     disk = os.path.join(work, name + '-disk.img')
     script = os.path.join(work, name + '.sim')
     with open(script, 'w') as f:
@@ -81,11 +93,12 @@ def run(sim, work, name, ros, diskette, option, instructions, after=''):
                 'create disk0 "%s" 30M --yes\n'
                 'attach diskette0 "%s"\n'
                 'ipl pause\n'
+                '%s'
                 'step %d\n'
                 'show csp\n'
                 'console screen\n'
                 '%s'
-                'quit\n' % (option, ros, disk, diskette, instructions, after))
+                'quit\n' % (option, ros, disk, diskette, watch, instructions, after))
     # Each run in its own network namespace where available, so the
     # station listeners never meet another test's.
     cmd = [sim, '-s', script]
@@ -133,7 +146,7 @@ def tail(text):
 
 def screens(text):
     """Each `console screen` in the output: (cursor row, cursor column, keys
-    delivered, rows holding text)."""
+    delivered, rows holding text, the rows' text)."""
     found = []
     lines = text.splitlines()
     for i, line in enumerate(lines):
@@ -143,8 +156,37 @@ def screens(text):
         d = DELIVERED_LINE.search(line)
         rows = [m.group(2) for m in map(ROW_LINE.match, lines[i + 1:i + 25]) if m]
         found.append((int(c.group(1)), int(c.group(2)), int(d.group(1)) if d else 0,
-                      sum(1 for r in rows if r.strip())))
+                      sum(1 for r in rows if r.strip()), rows))
     return found
+
+
+def block_screens(text):
+    """Each `console screen blocks` in the output, as the set of cells
+    (row, column) that hold a reverse-image blank."""
+    found = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.startswith('console: twinax display station'):
+            continue
+        command = next((p for p in reversed(lines[:i]) if p.startswith('sim36>')), '')
+        if not command.endswith('console screen blocks'):
+            continue
+        cells = set()
+        for m in map(ROW_LINE.match, lines[i + 1:i + 25]):
+            if m:
+                cells.update((int(m.group(1)), c) for c, ch in enumerate(m.group(2)) if ch == '#')
+        found.append(frozenset(cells))
+    return found
+
+
+def digit_draws(shots):
+    """How many times a new block pattern came up: a non-empty pattern that
+    differs from the last non-empty one."""
+    draws = []
+    for cells in shots:
+        if cells and (not draws or cells != draws[-1]):
+            draws.append(cells)
+    return draws
 
 
 def last_csp(text):
@@ -177,13 +219,25 @@ def main():
 
         keys = ('console type 18\n'
                 'step %d\n'
+                'console screen\n'
                 'console send Enter\n'
                 'step %d\n'
                 'show csp\n'
                 'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
         checkpoint = os.path.join(work, 'menu.s36')
         after = 'snapshot save "%s"\n' % checkpoint + keys
-        text = run(sim, work, 'setup', ros, diskette, '1000', SETUP_INSTRUCTIONS, after)
+        watch = 'step %d\n' % COUNTDOWN_FROM
+        for _ in range((COUNTDOWN_TO - COUNTDOWN_FROM) // COUNTDOWN_STEP):
+            watch += 'step %d\nconsole screen blocks\n' % COUNTDOWN_STEP
+        text = run(sim, work, 'setup', ros, diskette, '1000', SETUP_INSTRUCTIONS - COUNTDOWN_TO, after, watch)
+        draws = digit_draws(block_screens(text))
+        if len(draws) != COUNTDOWN_DIGITS:
+            print('FAIL: option 1000: the checkout should draw %d countdown digits; it drew %d'
+                  % (COUNTDOWN_DIGITS, len(draws)))
+            failures += 1
+        else:
+            print('selftest-5362: option 1000 counts down with %d digits (%s reverse-image cells)'
+                  % (len(draws), ', '.join(str(len(d)) for d in draws)))
         if 'snapshot: saved' not in text:
             print('FAIL: option 1000: the snapshot at the menu was not saved')
             failures += 1
@@ -207,11 +261,18 @@ def main():
                   'it ran %s instructions' % (cspi[-1] if cspi else 'no'))
             failures += 1
         shown = screens(text)
-        if len(shown) < 2:
-            print('FAIL: option 1000: expected two console screens, got %d' % len(shown))
+        if len(shown) < 3:
+            print('FAIL: option 1000: expected three console screens, got %d' % len(shown))
             failures += 1
         else:
-            menu, after_keys = shown[-2], shown[-1]
+            menu, typed, after_keys = shown[-3], shown[-2], shown[-1]
+            # The controller echoes the typed digits in the option field,
+            # from where the cursor was on the menu.
+            row = typed[4][menu[0] - 1] if 0 < menu[0] <= len(typed[4]) else ''
+            echo = row[menu[1] - 1:menu[1] + 1]
+            if echo != '18':
+                print('FAIL: option 1000: the option field should echo 18; it shows %r' % echo)
+                failures += 1
             if menu[3] < 10:
                 print('FAIL: option 1000: the console should show the menu; %d rows hold text' % menu[3])
                 failures += 1

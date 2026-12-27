@@ -9,6 +9,8 @@
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/MediaInspection.h"
+#include "Monitor/SnapshotInspection.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/Microcode/CspInstructionSet.h"
@@ -203,60 +205,18 @@ void MonitorCli::show(const std::vector<std::string>& a)
     }
 }
 
-void MonitorCli::showVtoc(const std::vector<std::string>& a)
-{
-    if (!m_.vtocsRead()) m_.readVtocs();
-    const std::string which = a.size() > 1 ? toLower(a[1]) : "both";
-    if (which == "system" || which == "both") {
-        fmt::print("-- system-area VTOC (block {}) --\n", Vtoc::systemBlockOf(&m_.diskBackend()));
-        for (const auto& e : m_.systemVtoc()) fmt::print("  {}\n", e.toString());
-    }
-    if (which == "user" || which == "both") {
-        fmt::print("-- user VTOC (block {}), {} entries --\n",
-                   Vtoc::systemBlockOf(&m_.diskBackend()) + (Vtoc::kUserVtocBlock - Vtoc::kSystemVtocBlock),
-                   m_.userVtoc().size());
-        std::vector<storage::VtocEntry> sorted = m_.userVtoc();
-        std::stable_sort(sorted.begin(), sorted.end(),
-                         [](const storage::VtocEntry& x, const storage::VtocEntry& y) { return x.extentSector < y.extentSector; });
-        for (const auto& e : sorted) fmt::print("  {}\n", e.toString());
-    }
-}
+void MonitorCli::showVtoc(const std::vector<std::string>& a) { fmt::print("{}", media::vtocCommand(m_.diskBackend(), a)); }
 
 void MonitorCli::showLibrary(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("lib <name> [count]\n"); return; }
-    if (!m_.vtocsRead()) m_.readVtocs();
-    const storage::VtocEntry* lib = m_.find(a[1]);
-    if (lib == nullptr) { fmt::print("no such entry\n"); return; }
-    if (lib->type != storage::VtocEntryType::Library) {
-        fmt::print("{} is a {}\n", lib->name, storage::vtocEntryTypeName(lib->type));
+    if (media::isLibraryCsForm(a)) {
+        fmt::print("{}", media::libraryCommand(m_.diskBackend(), m_.media().diskette.medium(), a));
         return;
     }
-    const int count = a.size() > 2 ? intArgument(a[2], "member count", 0) : 20;
-    auto members = storage::LibraryDirectory::read(m_.diskBackend(), *lib, 64);
-    fmt::print("{}: extent {}, {} sectors, {} members found in the first 64 directory sectors\n",
-               lib->name, lib->extentSector, lib->allocatedSectors, members.size());
-    int shown = 0;
-    for (const auto& mm : members) {
-        if (shown++ >= count) break;
-        fmt::print("  {} {:<9} sector {:<7} {:>3} sectors  link {:04X}  attr {:02X}\n",
-                   mm.kind, mm.name, mm.relativeSector, mm.sectors, mm.linkAddress, mm.attributes);
-    }
+    fmt::print("{}", media::libraryCommand(m_.diskBackend(), nullptr, a));
 }
 
-void MonitorCli::dumpSector(const std::vector<std::string>& a)
-{
-    if (a.size() < 2) { fmt::print("sector <n> [count]\n"); return; }
-    const long long s = parseDecimalArgument(a[1], "sector", 0);
-    const int n = a.size() > 2 ? intArgument(a[2], "sector count", 0) : 1;
-    for (long long i = 0; i < n; ++i) {
-        uint8_t b[DiskBackend::kSectorBytes];
-        if (!m_.diskBackend().readSector(s + i, b))
-            throw MonitorError(unreadableSector(s + i, m_.diskBackend().sectorCount()));
-        fmt::print("-- sector {} --\n", s + i);
-        fmt::print("{}", hexDump(b, DiskBackend::kSectorBytes, 0));
-    }
-}
+void MonitorCli::dumpSector(const std::vector<std::string>& a) { fmt::print("{}", media::sectorCommand(m_.diskBackend(), a)); }
 
 void MonitorCli::dump(const std::vector<std::string>& a)
 {
@@ -456,6 +416,13 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
 
 void MonitorCli::disassemble(const std::vector<std::string>& a)
 {
+    if (media::isModuleDisassembly(a)) {
+        auto* csp = microcodeCsp();
+        fmt::print("{}", media::disassembleCommand(m_.media().diskette.medium(), &m_.diskBackend(), a,
+                                                   csp != nullptr ? csp->family().convention
+                                                                  : media::conventionForModel(m_.config.model)));
+        return;
+    }
     if (auto cp = controlStorageForm(a)) { disassembleControlStorage(*cp, a); return; }
     int addr = a.size() > 1 ? hexArgument(a[1], "disassembly address") : m_.state.msp.iar;
     const int count = a.size() > 2 ? intArgument(a[2], "instruction count", 0) : 16;
@@ -1046,8 +1013,6 @@ void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorVie
 // the interrupt requests and enables, and the error and control bytes.
 void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processors::microcode::CspProcessorView& cp)
 {
-    const CspState& s = *cp.state;
-    auto& regs = cp.core->registers();
     if (cp.coupler == nullptr) {
         fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, mc.statusText());
         for (processors::microcode::BusCoupler* c : mc.busCouplers())
@@ -1055,34 +1020,7 @@ void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processor
     } else {
         fmt::print("{}\n{}\n", MicrocodeControlProcessor::controllerStatusText(*cp.coupler), cp.coupler->statusText());
     }
-    std::string wr;
-    for (int n = 0; n < 8; ++n) wr += fmt::format(" {:04X}", regs.wr(n));
-    fmt::print("level {}  MAR {:04X}  MAB {:04X}  WR{}\n", CspTraceFile::levelChar(s.level), regs.marValue(),
-               regs.mabValue(), wr);
-    const auto& c = s.conditions[static_cast<int>(s.level)];
-    fmt::print("PCR flag={} positive={} negative={} zero={} carry={} equal={}\n", boolText(c.flag),
-               boolText(c.positive), boolText(c.negative), boolText(c.zero), boolText(c.carry), boolText(c.equal));
-    std::string levels;
-    for (int k = 0; k < processors::microcode::kCspLevels; ++k) {
-        const auto level = static_cast<CspLevel>(k);
-        levels += fmt::format("  {} {:04X}/{:04X}", CspTraceFile::levelChar(level), regs.lsr(regs.mar(level)),
-                              regs.lsr(regs.mab(level)));
-    }
-    fmt::print("MAR/MAB{}\n", levels);
-    for (int i = 0; i < 64; i += 8) {
-        std::string line = fmt::format("LSR {:02X}:", i);
-        for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", s.lsr[static_cast<std::size_t>(i + j)]);
-        fmt::print("{}\n", line);
-    }
-    std::string requests;
-    for (int k = 1; k <= 5; ++k) requests += s.levelRequest(k) ? fmt::format(" {}", k) : std::string();
-    fmt::print("requests{}  timer latch={} (level {})  interrupts enabled={}  checks enabled={}\n",
-               requests.empty() ? " none" : requests, boolText(s.timerLatch), s.timerLevel(),
-               boolText(s.interruptsEnabled), boolText(s.checksEnabled));
-    fmt::print("IL5 latch={}  IL5 enabled={}  external IL5 enabled={}\n", boolText(s.cspIl5Latch),
-               boolText(s.il5InterruptEnabled), boolText(s.externalIl5Enabled));
-    fmt::print("PEB {:02X}  CEB {:02X}  SEB {:02X}  SCB {:02X}  BAR {}\n", s.processorErrorByte, s.channelErrorByte,
-               s.storageErrorByte, s.storageControlByte, s.bankAddress ? 1 : 0);
+    fmt::print("{}", snapshotview::cspRegisters(*cp.state, *cp.family));
     // The cards on the channel: their latches, requests and devices.
     const auto& cards = cp.channel->attachments();
     if (cards.empty()) fmt::print("channel: no attachments\n");

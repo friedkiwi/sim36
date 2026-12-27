@@ -612,6 +612,38 @@ std::vector<uint8_t> MachineSnapshot::readSection(const std::string& path, const
     invalid("the checkpoint has no " + name + " section");
 }
 
+namespace {
+
+// Position `r` at the start of the named section.
+template <typename R, typename I>
+void seekSection(R& r, const I& index, const std::string& name)
+{
+    for (const auto& s : index.sections) {
+        if (s.name != name) continue;
+        r.skip(s.offset - r.position());
+        return;
+    }
+    invalid("the checkpoint has no " + name + " section");
+}
+
+}  // namespace
+
+EmulatorConfig MachineSnapshot::readDefinition(const std::string& path)
+{
+    Reader r(fs::absolute(path).string());
+    const Index index = readIndex(r);
+    seekSection(r, index, kSectionDefinition);
+    return readConfig(r);
+}
+
+MachineSnapshot::RuntimeState MachineSnapshot::readNativeRuntime(const std::string& path)
+{
+    Reader r(fs::absolute(path).string());
+    const Index index = readIndex(r);
+    seekSection(r, index, kSectionNative);
+    return readRuntime(r);
+}
+
 MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
 {
     fs::path full = fs::absolute(path);

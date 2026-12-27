@@ -902,7 +902,7 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
-### 10.1 As built: the checkpoint file (version 44)
+### 10.1 As built: the checkpoint file (version 45)
 
 `snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
 stream. Decompressed it is:
@@ -910,7 +910,7 @@ stream. Decompressed it is:
 | Part | Encoding |
 |---|---|
 | magic | the 8 bytes `S36CKPT\0` |
-| version | int32, 44 |
+| version | int32, 45 (44 is the first with the index; a 44 file is refused, since its station part predates the line watch) |
 | section count | int32 |
 | index | per section: its name (string), its length in bytes (int64) |
 | sections | each section's bytes, back to back, in index order |
@@ -999,6 +999,34 @@ and a cut-short record. `test/selftest-5362.py` saves DSKT01's setup at
 its first menu (520 M instructions, about 50 s to reach), restores it in a
 new process (about 10 s, including the keys), types 18 and Enter, and
 needs the same CSP status and console screen as the straight run.
+
+### 10.2 Inspecting a checkpoint without restoring it
+
+`snapshot info|dump|show <file>` reads a checkpoint through
+`MachineSnapshot::readIndex`, `readSection`, `readDefinition` and
+`readNativeRuntime` (`src/Monitor/SnapshotInspection.cpp`). It builds no
+machine and extracts no media, and it works with or without a constructed
+machine, which it does not touch.
+
+| Form | Prints |
+|---|---|
+| `snapshot info <file>` | the version; each section with its offset and size; the machine the definition describes (model, CSP type, attachments, IPL source and option); for a constructed machine, the CSP's level, MAR and instruction count, the MSP's IAR and run state, and each controller processor's level and MAR |
+| `snapshot show <file> csp[:<address>]` | the register part of `show csp` for the CSP or a controller processor: one formatter, shared with the live `show csp` |
+| `snapshot show <file> cpu` | the MSP's registers, as `show cpu` shows them |
+| `snapshot dump <file> <address> [length]` | main storage, in `dump`'s format |
+| `snapshot dump <file> cs[:<address>] <address> [length]` | control storage words, in `dump cs`'s format |
+
+On a microcode machine, it reads the `runtime.microcode` record part by
+part at its tags. A part tag is a uint64 length and the tag's bytes, and the
+record's other strings never hold one. It walks: the machine part (the
+model); main storage and the MSP's registers and run state; `csp state`
+through the archive's own `checkpointOf`; `control storage`. For a
+controller processor it finds the `bus coupler` part whose address matches,
+then the next `csp state` and `control storage`. A change to those parts'
+order or contents has to change the inspection too. The unit test
+(`snapshot inspection:` in `tests/MediaInspectionTests.cpp`) compares the
+registers read from the file with `show csp` on the machine that saved
+them.
 
 ## 11. Models
 
@@ -1317,7 +1345,7 @@ main storage, as it always has. This holds on both kinds of CSP.
 | `savemain <file>` | `savemain cs <file>` | the installed words, big-endian, as a ROS file is laid out |
 | `loadfile <path> <a>` | `loadfile cs <path> <a>` | big-endian words; sets nothing else (no IAR on the CSP) |
 | `breakm`, `whereis`, `addrmap`, `tasklist` and the other SSP-structure commands | none | they name SSP members, tasks and address translation. They read main storage and already work, or already refuse with "needs the native control storage model". No CSP counterpart: SIM/36 has no names for IBM's microcode |
-| `snapshot save\|load` | later | checkpointing the microcode CSP is a follow-up in §16; until then `snapshot` refuses on it with that reason |
+| `snapshot save\|load` | the same | the microcode CSP's record (section 10.1); `snapshot info\|dump\|show <file>` reads a checkpoint without restoring it (10.2) |
 | `patch` | none | research patches of the native model's host code |
 
 On the native CSP the `cs` forms refuse with one message: "control storage
@@ -1407,6 +1435,16 @@ Where the build differs from 17.1 and 17.2, and why:
   it. The run loop's CSP/MSP quantum carries on across a stop, so a run
   with breakpoints, the MSP's or the CSP's, runs the same instructions in
   the same order as one without (17.5).
+- **Media, not storage: `dis cs module`, `lib cs` and the `diskette`
+  inspection forms** (docs/microcode.md, "Inspecting the media"). `dis cs
+  module <name|id>` disassembles a microcode module from the diskette or
+  from the disk's load-module directory, at its linked addresses, with the
+  `dis cs` listing. It is a source word after `cs`, not a new verb. `lib cs`
+  lists the control storage library as `lib <name>` lists an SSP library.
+  These forms, and `vtoc`, `lib`, `sector`, `tape vtoc|files`, also work
+  before IPL on the attached images, read-only and without constructing a
+  machine. `dsktread` and `diskread` issue native SVCs and still refuse on
+  the microcode CSP; the media forms cover inspection there.
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
@@ -1668,7 +1706,7 @@ re-expressed in `tests/BusCouplerTests.cpp`.
 | Unloaded CSP/I storage holds processor-check halts (BEA3), as the CSP/S's does | ASSUMED (the research used zeros) |
 | The CSP/I has no main storage processor. Its main storage is a 64K scratch, and the MSP registers read 0 | ASSUMED |
 | The 5362's adapter is the direct-SERDES variant (IOL 2/F/7), on both sides | INFERRED |
-| A station's answer is stored as its frames' data bytes, in order; address fields are not stored. The count is the room the block leaves: an answer that ends (end-of-message frame) before the count is used up is no error and leaves the rest of the room untouched; more bytes than the count give a length check and overrun | INFERRED | DSKT01's controller code takes byte 2 of a poll or acknowledge answer as the key and tests it against 0, with a count of 3; it reads a two-cell field with a Read Activate count of 2 and two frames; it asks for one byte (70) and two (30) where one and two frames come back. The earlier rule (data, address, data) made every key read as "no key": outstanding status with no key is what the controller reports as device status 0005 (operator error 0005 on row 24) |
+| A station's answer is stored as its frames' data bytes, in order; address fields are not stored. The count is the room the block leaves: an answer that ends (end-of-message frame) before the count is used up is no error and leaves the rest of the room untouched. Frames past the count are taken off the line and not stored, and the adapter reports a length check, with no overrun and no time-out | INFERRED | DSKT01's controller code takes byte 2 of a poll or acknowledge answer as the key and tests it against 0, with a count of 3; it reads a two-cell field with a Read Activate count of 2 and two frames. Its receive check after every block treats a length check without overrun as a good end, and reports its error 0A when overrun is set; it sends 50 with a one-byte receive, which a real display answers with two frames after Set Mode. (The earlier rule, length check with overrun and time-out, made that recovery path fail.) |
 | A SICB chain is a byte stream: a block is four bytes (port and address, flags, count less one, command), its data bytes follow at once, and the next block starts at the next byte, even or odd. The chain register ends on the word after the last byte used | INFERRED | DSKT01's controller code echoes a typed key with one chain: write control data with one data byte, then load address counter starting at the odd byte after it, write data, end of queue. With blocks rounded to words the echo was never sent. The research's TC23C chain (`0060 0105 / 0000 / 2000 6200`, ending at the sixth word) fits both readings |
 | In diagnostic (wrap) mode the chain is still walked by words, as before | not changed | the wrap tests pass as they are; whether wrap mode packs bytes too is not known |
 | Frame time 12 µs, time-out 60 µs, adapter timer 1 ms | ASSUMED (the research's values) |
@@ -1727,22 +1765,23 @@ words.
 |---|---|---|
 | The regeneration buffer holds EBCDIC, with attribute bytes x'20'-x'3F' in cells of their own; x'07' bits all on means nondisplay, bit x'01' means reverse image | INFERRED | the converter writes EBCDIC and attribute bytes straight to the station; this matches the 5250 data stream's attributes (SA21-9247) |
 | The station command is the first frame of a message. Its operands and data are the frames that follow | INFERRED | the converter's framing: the last frame of a message carries address 7 |
-| Poll status byte: busy 80, line parity 40, outstanding 10, exception 0E, response level 01; the address is in the frame's address field | INFERRED | the converter decodes the poll answer this way |
-| Exception status 7 at power-on and after Reset. Set Mode, or Write Control Data with bit 04, clears it | INFERRED | the converter sends Set Mode on exception 7 and resets an exception with control bit 04 |
-| Reset keeps the buffer and clears the counters, the control byte and the queues | ASSUMED | no source says what Reset clears |
-| Command 70 (acknowledge 30 with modifier bit 40) is answered as 30 is | INFERRED (the converter's command set uses bits 40/80 as modifiers of a base command, as in 45 and 51; DSKT01's controller code polls the console with 70 about once a second and waits about 30 seconds for an answer before it goes on without the console) |
-| Before Set Mode a poll is answered with the status frame alone; after it with two frames, the status and then a data frame with the end-of-message address that carries the key, or 00 with none | INFERRED | the 5251 maintenance manual says every poll answer after Set Mode has two frames, the second with station address all ones; DSKT01's controller code receives three bytes for a poll after Set Mode |
-| Command 50 (poll 10 with modifier bit 40) is answered with one frame: the poll status with the end-of-message address. A key waiting shows as outstanding status and is not taken | INFERRED (one frame: DSKT01's controller code receives one byte for it, and a longer answer overruns into its own check) / ASSUMED (no key) | the controller sends it about once a second after it has set the console up |
-| A key goes back once, in the second frame of a poll answer with outstanding status set. The response level changes with every key, and with every answer to an acknowledge (30, 70), whatever it holds; a plain poll does not change it | ASSUMED (keys) / INFERRED (acknowledge) | DSKT01's controller code compares the level bit of each answer to an acknowledge with the last one and gives the console up, device status 02, after twelve answers without a change | the converter reads the key from the poll answer and tells a new key by the response level; when the hardware drops a key is not known |
+| Poll status byte: busy 80, line parity 40, outstanding 10, exception 0E, response level 01; the address is in the frame's address field | INFERRED | the converter decodes the poll answer this way. Not modelled: in em34xx the status also has bit 20, which changes with every answer (the terminal's own communications self-test needs it); whether DSKT01's controller code minds it is not known |
+| Exception status 7 at power-on and after a reset. Set Mode, or Write Control Data with bit 04, clears it | INFERRED / observed in the terminal firmware (em34xx) (power-on status after a reset) | the converter sends Set Mode on exception 7 and resets an exception with control bit 04 |
+| Reset (02): the next poll is answered busy, and then the display goes through the same reset as on a quiet line (below): an empty buffer, power-on status, and 9 s of silence | observed in the terminal firmware (em34xx) | under em34xx, the InfoWindow 3477's own code answered the poll after a Reset busy, then ran the same reset routine as for a quiet line, cleared its screen, and answered nothing until its recovery count ran out |
+| Command 70 (acknowledge 30 with bit 40) is answered as 30 is; bit 40 resets a line parity error first | observed in the terminal firmware (em34xx) (answer) / documented in em34xx's notes on IBM's twinax attachment manual (bit 40) | the terminal's line hardware runs the same program for every poll-class command (the command's low five bits pick it), and 70 got the same answer as 30. DSKT01's controller code polls the console with 70 about once a second and waits about 30 seconds for an answer |
+| Before Set Mode a poll is answered with the status frame alone, with the end-of-message address; after it with two frames, the status with the station's address and then a data frame with the end-of-message address that carries the key, or 00 with none | observed in the terminal firmware (em34xx) | the terminal answered 0E alone, with address 7, before Set Mode and two frames after it; the 5251 maintenance manual says the same of answers after Set Mode; DSKT01's controller code receives three bytes for a poll after Set Mode |
+| Command 50 (poll 10 with bit 40) is answered as 10 is: one status frame before Set Mode, two frames after it; bit 40 resets a line parity error first | observed in the terminal firmware (em34xx) | the 3477's line hardware runs one program for every poll-class command, and 50 got the same answer as 10. DSKT01's controller code sends 50 with a one-byte receive when it tries to recover a console that stopped answering; the adapter's length check (§18.2) is what it expects then |
+| A poll with the acknowledge bit (30, 70) takes the last answer: its answer is new, the response level changes, and it carries the next key (outstanding status set), or 00 with none. A poll without it (10) means the last answer was not taken: it gets the same key at the same level again. So a key is never lost to an answer the controller set aside | documented in em34xx's notes on IBM's twinax attachment manual (repeat without acknowledge) / observed in the terminal firmware (em34xx) (keys go out one an answer, from the terminal's own key buffer) / INFERRED (level on every acknowledge) | DSKT01's controller code takes a key from an acknowledge's answer, then sends plain polls while it echoes it; with the key given only once, a second key typed at once was lost (track S1). DSKT01 also compares the level bit of each answer to an acknowledge with the last one and gives the console up after twelve answers without a change |
 | The first poll after a Write Activate that brought data answers busy (80); a key waits for the poll after | ASSUMED | without a busy answer, DSKT01's controller code reports its first output to the console as failed; how long a real station stays busy is not known |
 | Keys wait while the exception status is not 0 | ASSUMED | no source says |
-| Write Data and Load Cursor: every data frame is written at the address counter, which advances; the cursor ends at the address counter | INFERRED | DSKT01's controller code echoes a typed key as load address counter, then 11 with the one character, and later reads the field back from those cells. (The converter's count byte belongs to its own serial protocol, not the line.) |
-| Write Immediate Data (1D): its two operand frames are the position, row × 80 + column, high byte first; data frames after them are written there, and the cursor stays | INFERRED (position) / ASSUMED (cursor) | DSKT01's controller code sends 1D with positions 80 apart, each followed by a Write Activate with a row of data |
+| The display watches the line on its own: every 200 ms it looks whether a poll came since the last look. A poll allows twelve quiet looks; each look without a poll uses one up; at the thirteenth it resets, unless it already shows power-on status. So it resets 2.6 to 2.8 s after the last poll. The reset clears the screen, sets power-on status and one-frame answers, and then the display answers nothing for 45 looks (9 s). Only poll-class commands (10, 30, 50, 70) count; before the first poll nothing is counted. SIM/36 runs the looks on the adapter's guest time, which reaches every station before each message and on each tick of the adapter's 1-ms timer | stated by the user (the reset) / observed in the terminal firmware (em34xx) (looks, counts, silence, what counts as a poll) / em34xx's hypothesis (the 50 Hz tick that makes a look 200 ms) | the machine's owner: when the host disappears or drops the line, the terminal resets itself as part of recovering. Under em34xx the 3477's code re-arms a count of 12 whenever its line hardware has cleared a polled flag (only the poll program does that), and calls its line reset when the count is used up; the silence ends at a second count of 45. DSKT01's checkout draws each countdown digit only on a display showing power-on status; with this rule 5, 4, 3, 2 and 1 all appear |
+| Write Data and Load Cursor (11) takes one data byte, or a count (01-0E) and that many bytes, written from the address counter, which advances; the cursor ends at the address counter. Frames after them are the next queued command | observed in the terminal firmware (em34xx) | the 3477 wrote three characters for 11 03 and three data bytes; with 11 and several characters it wrote the first and reported an exception for the next. DSKT01's controller code echoes a typed key as 11 with the one character |
+| Write Immediate Data (1D): its two operand frames are the position, row × 80 + column, high byte first; data frames after them are written there, and the cursor stays | observed in the terminal firmware (em34xx) | the 3477 put a Write Activate's data at the position 1D named and left the cursor where it was; DSKT01's controller code sends 1D with positions 80 apart, each followed by a Write Activate with a row of data |
 | Write Activate (01) brings the data of the last write command: its frames are written from the address counter on, and after Write Data and Load Cursor the cursor follows | INFERRED | the 5251 maintenance manual puts the activate commands between a read or write command and its data frames; the converter does not use them |
 | Load address counter, reference counter and cursor take a two-byte position, row × 80 + column, high byte first | INFERRED | the converter; the research's TC241 chain loads the address counter the same way |
 | Clear sets the cells from the address counter to the reference counter, both included, to x'00'. A reference counter behind the address counter clears to the end of the buffer | ASSUMED (fill, wrap) | the converter clears this range; it does not show the fill |
 | Move Data copies the byte at the address counter to the reference counter, both stepping towards the cursor register, which ends the source | INFERRED | the converter's insert-line and delete-line both fit this rule |
-| Read to End of Line queues the cells from the address counter to the end of its row; Read Data (08), and 1A, a read with bit 10, queue the cells from the address counter to the reference counter; Read Activate (00) returns what is queued, once, the last frame with the end-of-message address; with nothing queued it returns one 00 frame | INFERRED (end of line, the research's TC241 rule; 1A) / ASSUMED (Read Data, the empty answer) | after Enter, DSKT01's controller code loads the address and reference counters around the option field, sends 1A, and takes the field's cells with Read Activate; it reads one byte after each identifying command and goes on to set up the console only when it is 00; with 20 it polls again, and with no answer it drops the console |
+| Read to End of Line queues the cells from the address counter to the end of its row; Read Data (08) queues the one cell at the address counter; 1A, a read with bit 10, queues the cells from the address counter to the reference counter; Read Activate (00) returns what is queued, once, the last frame with the end-of-message address; with nothing queued it returns one 00 frame | INFERRED (end of line, the research's TC241 rule; the empty answer) / observed in the terminal firmware (em34xx) (08 and 1A) | the 3477 returned one cell for 08 and five for 1A over five cells. After Enter, DSKT01's controller code loads the address and reference counters around the option field, sends 1A, and takes the field's cells with Read Activate |
 | Write Control Data's first byte is the control byte (hide cursor 80, second frame 40, blink 20/10, reverse 08, reset exception 04, clicker 02, alarm 01); indicator writes set the indicator byte | INFERRED | the converter |
 | Insert Character, Read Registers, Read Field Immediate and unknown codes change nothing and are counted | — | no source; `console screen` shows the count |
 | 24 × 80 only | ASSUMED | the 5362's console is a 1920-cell display; 27 × 132 waits for a reference that needs it |
@@ -2054,10 +2093,13 @@ two-drive machine, §18.6). That is also correct behaviour.
 ### 19.3 The gate
 
 `ctest -R selftest_5362` (label `firmware`) runs both: option 0000 must
-end with SRC 194F, and option 1000 must reach the menu, with the CSP
+end with SRC 194F, and option 1000 must count down with five digits
+(the console is looked at every million instructions from 330M to 480M,
+and each new pattern of reverse-image blanks is a digit) and reach the
+menu, with the CSP
 running, the controller's code running on the CSP/I, and a full screen with
 the cursor on the option field. The setup run then types 18 and Enter
-and checks that the next menu replaced the first: three keys delivered, a
+and checks that the option field echoes 1 and 8 where the cursor was, and that the next menu replaced the first: three keys delivered, a
 full screen again, and the cursor on another row. It is skipped (77) unless
 `SIM36_FIRMWARE_5362` (or `SIM36_FIRMWARE_MEDIA`) and `SIM36_DSKT01` name
 the ROS and the diskette capture. `SIM36_SELFTEST_KEEP` keeps the monitor
@@ -2068,23 +2110,18 @@ repository.
 
 - **The rest of the keyboard.** Shifted characters, the function keys
   (and a TN5250 client's PF keys), Tab, Backspace and Field Exit have no
-  scan codes yet; `console send <hex>` presses any code by hand.
-- **The countdown, from 3 on.** During checkout the processor draws a
-  large digit, seven rows by eight columns of reverse-image blanks, in the
-  middle of the console. Each pass polls the console first, and it draws
-  only if the console answers with an exception and a single status frame,
-  the way a display does before Set Mode. After the digit it waits about
-  three seconds and resets the display, so the next pass finds it in that
-  state again. In SIM/36, 5 appears at about 344M and 4 at about 353M.
-  At about 374M another step sends Set Mode, and the station clears its
-  exception. The pass for 3 (about 392M) then gets a plain status, tries
-  14 times and draws nothing. The passes for 2 and 1 were not traced. For
-  3 to appear, something has to return the display to its power-on state
-  before that pass. A candidate is a display resetting itself after a long
-  quiet spell on the line: there are about 13 seconds with no poll here.
-  No source has been found for that, so it is not modelled (ASSUMED).
-  Keeping the exception after Set Mode does not fix it: the display then
-  answers with two frames, and the pass takes that as a length error.
+  scan codes yet; `console send <hex>` presses any code by hand. The
+  InfoWindow terminals in em34xx do not settle them: their 122-key
+  keyboard reports keyboard ID 02 and sends another code set, while
+  SIM/36's station answers the controller's keyboard identification with
+  00 and the 5255 codes DSKT01's code accepts.
+- **The countdown.** During checkout the processor draws a large digit,
+  seven rows by eight columns of reverse-image blanks, in the middle of
+  the console. Each pass polls the console until it answers with power-on
+  status (one status frame); after the digit it waits about three seconds
+  and resets the display, which then clears its screen and stays silent
+  for 9 s (§18.3). SIM/36 shows 5, 4, 3, 2 and 1, first drawn at about
+  344M, 363M, 403M, 422M and 447M CSP instructions.
 - **National characters** in the menu's country names show as other
   characters. The menu writes each name in its own national code page, and
   the console shows code page 500.

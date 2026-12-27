@@ -50,7 +50,7 @@ const std::vector<Command>& table()
          "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
-        {"snapshot", L::Any, "session", "snapshot save|load <file>", "save or restore a native checkpoint", {}},
+        {"snapshot", L::Any, "session", "snapshot save|load <file> | snapshot info|dump|show <file> ...", "save, restore or inspect a checkpoint", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
         {"firmware", L::Any, "session", "firmware [status|fetch|extract|load] [<model>] ...",
@@ -64,9 +64,9 @@ const std::vector<Command>& table()
         {"stations", L::Any, "inspection", "stations", "show station definitions and state", {}},
         {"trace", L::Any, "inspection", "trace <classes|assist [basic|fortran]|off>", "show or change tracing", {}},
 
-        {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents", {}},
-        {"lib", L::Machine, "inspection", "lib <name> [count]", "list library members", {}},
-        {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors", {}},
+        {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents (before IPL: of disk0)", {}},
+        {"lib", L::Machine, "inspection", "lib <name> [count] | lib cs [id] [extract <file>]", "list library members or the control storage library", {}},
+        {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors (before IPL: of disk0)", {}},
         {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length]", "dump guest storage", {}},
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
@@ -77,14 +77,14 @@ const std::vector<Command>& table()
         {"patch", L::Machine, "debug", "patch ...", "manage research patches", {}},
         {"boot", L::Machine, "debug", "boot", "run control-storage IPL and read boot record", {}},
         {"load", L::Machine, "debug", "load <library> <member>", "load an SSP member", {}},
-        {"dis", L::Machine, "inspection", "dis [cs[:c0]] [address] [count]", "disassemble guest storage", {}},
+        {"dis", L::Machine, "inspection", "dis [cs[:c0]] [address] [count] | dis cs module <name|id> [address] [count]", "disassemble guest storage or a microcode module on the media", {}},
         {"loadfile", L::Machine, "debug", "loadfile [cs[:c0]] <path> <address>", "load raw bytes into guest storage", {}},
         {"savemain", L::Machine, "inspection", "savemain [cs[:c0]] <file>", "export guest main or control storage", {}},
         {"ace", L::Machine, "inspection", "ace <address>|queue <n>", "decode action control elements", {}},
         {"iob", L::Machine, "inspection", "iob <address>", "decode an I/O block", {}},
         {"tu", L::Machine, "inspection", "tu <address>", "decode a terminal unit block", {"tub"}},
         {"diskread", L::Machine, "device", "diskread <sector> [count]", "issue an SVC 40 disk read", {}},
-        {"diskette", L::Machine, "device", "diskette [insert <image>|eject]", "inspect or change the diskette", {}},
+        {"diskette", L::Machine, "device", "diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]", "inspect or change the diskette", {}},
         {"tape", L::Machine, "device", "tape ...", "inspect or operate the tape drive", {}},
         {"dsktread", L::Machine, "device", "dsktread <c> <h> <r> [count]", "issue a diskette read", {}},
         {"dsktwrite", L::Machine, "device", "dsktwrite <c> <h> <r> <hex>", "issue a diskette write", {}},
@@ -286,8 +286,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 2) { words({"stdout"}); out.paths = true; }
         else if (pos == 3) words({"--force"});
     } else if (verb == "snapshot") {
-        if (pos == 1) words({"save", "load"});
+        if (pos == 1) words({"save", "load", "info", "dump", "show"});
         else if (pos == 2) out.paths = true;
+        else if (pos == 3 && at(1, "dump")) words({"cs", "cs:c0"});
+        else if (pos == 3 && at(1, "show")) words({"csp", "csp:c0", "cpu"});
     } else if (verb == "loadfile" || verb == "savemain") {
         // An optional `cs` names control storage; the path follows it.
         if (pos == 1) { words({"cs", "cs:c0"}); out.paths = true; }
@@ -351,9 +353,19 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"list", "clear"});
     } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {
         words({"cs", "cs:c0"});
+    } else if (verb == "dis" && pos == 2 && at(1, "cs")) {
+        words({"module"});
+    } else if (verb == "lib" && pos == 1) {
+        words({"cs"});
+    } else if (verb == "lib" && pos == 3 && at(1, "cs")) {
+        words({"extract"});
+    } else if (verb == "lib" && pos == 4 && at(1, "cs") && at(3, "extract")) {
+        out.paths = true;
     } else if (verb == "diskette") {
-        if (pos == 1) words({"insert", "eject"});
+        if (pos == 1) words({"insert", "eject", "vtoc", "files", "map", "modules", "extract"});
         else if (pos == 2 && at(1, "insert")) out.paths = true;
+        else if (pos == 3 && at(1, "extract")) out.paths = true;
+        else if (pos == 4 && at(1, "extract")) words({"text"});
     } else if (verb == "vtoc" && pos == 1) {
         words({"system", "user"});
     } else if ((verb == "tasklist" || verb == "mapstate") && pos == 1) {
