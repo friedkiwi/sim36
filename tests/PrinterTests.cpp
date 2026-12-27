@@ -22,6 +22,7 @@
 #include "Host/Telnet5250Session.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Storage/DiskBackend.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using host::PrinterBackend;
@@ -47,7 +48,7 @@ std::string slurp(const std::filesystem::path& path)
 std::filesystem::path scratch(const char* name, const void* key)
 {
     return std::filesystem::temp_directory_path() /
-           (std::string(name) + std::to_string(reinterpret_cast<std::uintptr_t>(key)));
+           (std::string(name) + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(key)));
 }
 
 }  // namespace

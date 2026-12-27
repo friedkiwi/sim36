@@ -14,6 +14,7 @@
 #include "Storage/SimhTapeBackend.h"
 #include "Storage/TapeBackend.h"
 #include "Storage/TapeBackendFactory.h"
+#include "TempPath.h"
 
 using namespace sim36;
 
@@ -22,7 +23,7 @@ namespace {
 struct TapeFolder
 {
     std::filesystem::path path = std::filesystem::temp_directory_path() /
-                                 ("sim36-tape-test-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+                                 ("sim36-tape-test-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
 
     TapeFolder()
     {
@@ -56,7 +57,7 @@ struct TapFile
 
     explicit TapFile(const char* extension = ".tap")
         : path(std::filesystem::temp_directory_path() /
-               ("sim36-simh-tape-test-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + extension))
+               ("sim36-simh-tape-test-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + extension))
     {
         std::filesystem::remove(path);
     }

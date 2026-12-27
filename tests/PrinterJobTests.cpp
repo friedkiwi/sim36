@@ -25,6 +25,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/VirtualPrinter.h"
 #include "Host/StationBackend.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using host::PrinterBackend;
@@ -79,7 +80,7 @@ struct LocalPrinter {
     explicit LocalPrinter(const std::string& output)
     {
         directory = fs::temp_directory_path() /
-                    ("sim36-printer-jobs-" + output + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+                    ("sim36-printer-jobs-" + output + "-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::remove_all(directory);
         owned = std::make_unique<PrinterBackend>("127.0.0.1", 0, "1.0", &trace, [] {}, output, directory.string());
         backend = owned.get();

@@ -44,6 +44,7 @@
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/CspInstructionSet.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::microcode;
@@ -60,7 +61,7 @@ namespace fs = std::filesystem;
 std::string output(const std::function<void()>& f)
 {
     static int serial = 0;
-    const fs::path path = fs::temp_directory_path() / ("sim36-csp-debug-out-" + std::to_string(serial++) + ".txt");
+    const fs::path path = fs::temp_directory_path() / ("sim36-csp-debug-out-" + sim36::test::processTag() + "-" + std::to_string(serial++) + ".txt");
     std::fflush(stdout);
     const int saved = SIM36_DUP(SIM36_FILENO(stdout));
     std::FILE* file = std::fopen(path.string().c_str(), "wb");
@@ -126,7 +127,7 @@ struct MicrocodeMachine {
     explicit MicrocodeMachine(const std::vector<uint16_t>& program)
     {
         dir = fs::temp_directory_path() /
-              ("sim36-csp-debug-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-csp-debug-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         const fs::path volume = dir / "volume.img";
         {
@@ -673,7 +674,7 @@ TEST_CASE("loadfile says how much of a file fit below the end of main storage")
 
 TEST_CASE("csp debug: the native CSP refuses every cs form and set csp")
 {
-    const fs::path dir = fs::temp_directory_path() / "sim36-csp-debug-native";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-csp-debug-native-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path volume = dir / "volume.img";
     {
@@ -1082,7 +1083,7 @@ TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
     CHECK(std::find(shows.begin(), shows.end(), "history") != shows.end());
     CHECK(monitor::parseTraceFlags("io,history") == (monitor::TraceIo | monitor::TraceHistory));
 
-    const fs::path dir = fs::temp_directory_path() / "sim36-csp-debug-native-events";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-csp-debug-native-events-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path volume = dir / "volume.img";
     {
@@ -1099,6 +1100,8 @@ TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
     MonitorCli cli(native);
     CHECK(contains(refusal([&] { cli.executeTokens({"break", "csp", "src", "change"}); }), "belong to the microcode CSP"));
     CHECK(contains(refusal([&] { cli.executeTokens({"set", "csp", "symbols", "x"}); }), "belong to the microcode CSP"));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 TEST_CASE("csp debug: break cpu svc and stop watch the MSP's self-stops; list and clear cover them")

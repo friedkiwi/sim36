@@ -11,6 +11,7 @@
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
 #include "Storage/Vtoc.h"
+#include "TempPath.h"
 
 using namespace sim36::storage;
 
@@ -21,7 +22,7 @@ struct TempVolume {
     explicit TempVolume(const std::vector<uint8_t>& image)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-vtoc-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-vtoc-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
     }

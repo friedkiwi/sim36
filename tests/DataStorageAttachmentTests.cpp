@@ -26,6 +26,7 @@
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DisketteBackend.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::microcode;
@@ -83,7 +84,7 @@ struct TestDiskette {
     {
         static int serial = 0;
         dir = fs::temp_directory_path() / ("sim36-dsa-" + std::to_string(serial++) + "-" +
-                                           std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+                                           sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         path = dir / "test.img";
         storage::BlankMedia::DisketteFormat f;
@@ -1024,7 +1025,7 @@ struct MicrocodeMachine {
                      const std::string& attachments = "default")
     {
         dir = fs::temp_directory_path() /
-              ("sim36-dsa-machine-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-dsa-machine-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         const fs::path volume = dir / "volume.img";
         {

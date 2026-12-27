@@ -17,6 +17,7 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
+#include "TempPath.h"
 
 using sim36::machine::Machine;
 using sim36::machine::MspRegisters;
@@ -61,7 +62,7 @@ struct ScratchMachine {
     ScratchMachine()
     {
         dir = std::filesystem::temp_directory_path() /
-              ("sim36-monitor-args-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-monitor-args-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         std::filesystem::create_directories(dir);
         const auto volume = dir / "volume.img";
         {

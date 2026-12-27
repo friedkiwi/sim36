@@ -30,6 +30,7 @@
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
 #include "TraceFile.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::controlstorage;
@@ -272,7 +273,7 @@ struct EmptyVolume {
     EmptyVolume()
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-a36only-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-a36only-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
