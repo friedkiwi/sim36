@@ -709,7 +709,7 @@ TEST_CASE("21ED: writes go to a writable volume, an overlay keeps them, a read-o
 
 TEST_CASE("21ED: a guest write to a read-write volume is in the file when the volume is opened again")
 {
-    const fs::path dir = fs::temp_directory_path() / "sim36-21ed-persist";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-persist-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path image = dir / "volume.img";
     {
