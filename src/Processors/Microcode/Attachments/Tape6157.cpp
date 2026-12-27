@@ -2,6 +2,8 @@
 
 #include <fmt/format.h>
 
+#include "Devices/MediaSet.h"
+
 namespace sim36::processors::microcode {
 
 namespace {
@@ -26,7 +28,7 @@ constexpr uint8_t kEventRead = 3;
 
 }  // namespace
 
-Tape6157::Tape6157(StorageDataPath& path, devices::TapeDrive* drive) : path_(path), drive_(drive)
+Tape6157::Tape6157(StorageDataPath& path, devices::TapeDrive* drive) : path_(path), drive_(drive), tape_(drive)
 {
     reg_[0x8] = kAttachmentId;
     readyWas_ = drive_.ready();
@@ -47,8 +49,19 @@ void Tape6157::note(const std::string& text)
 void Tape6157::poll()
 {
     drive_.step(path_.clockTime());
+    if (plugged()) {
+        // The drive is not on the cable: its edges are not seen, and none
+        // is left over for when it is plugged back.
+        exceptionWas_ = drive_.exception();
+        readyWas_ = drive_.ready();
+        return;
+    }
     const bool e = drive_.exception();
-    if (e && !exceptionWas_) {
+    // Exception rising while the host holds Reset is the drive answering
+    // the reset, not an event: it is seen on the line, not latched.  A
+    // checkout transient resets a drive whose status it has already read
+    // and must then see only the line, which falls when the status is read.
+    if (e && !exceptionWas_ && (control_ & kReset) == 0) {
         latch_ |= kException;
         requests_ |= kException;
     }
@@ -70,13 +83,30 @@ bool Tape6157::requestLine()
     // for the drive's interrupt lines.
     if (wrapMode()) return (wrap44_ & 0x0A) != 0 || (causes_ & kCauseInterrupts) != 0;
     poll();
+    if (plugged()) return (causes_ & kCauseInterrupts) != 0;
     return requests_ != 0 || (causes_ & kCauseInterrupts) != 0;
+}
+
+bool Tape6157::plugged() const { return tape_ != nullptr && tape_->wrapPlugged(); }
+
+// The wrap connector plugged in loops the host's lines back: Request
+// comes back as Ready, Reset as Exception, Online as 44 bit 20, and 45 bit 02
+// as 44 bits 02 and 01.  44 shows the looped lines alone, with no latches.
+uint8_t Tape6157::plugLines() const
+{
+    uint8_t v = 0;
+    if ((control_ & kRequest) != 0) v |= kReady;
+    if ((control_ & kReset) != 0) v |= kException;
+    if ((control_ & kOnline) != 0) v |= 0x20;
+    if ((control_ & 0x02) != 0) v |= 0x03;
+    return v;
 }
 
 uint8_t Tape6157::status()
 {
     if (wrapMode()) return wrap44_;
     poll();
+    if (plugged()) return plugLines();
     return static_cast<uint8_t>(latch_ | (drive_.ready() ? kReady : 0) | (drive_.exception() ? kException : 0));
 }
 
@@ -147,6 +177,7 @@ void Tape6157::writeRegister(uint8_t reg, uint8_t value)
             if ((sequencer_ == 1 || sequencer_ == 5) && (value & 0x08) != 0) ++sequencer_;
             return;
         }
+        if (plugged()) return;   // the lines go to the plug, not the drive
         if ((value & kRequest) != 0 && (old & kRequest) == 0) {
             // A new handshake ends the last ready end.
             latch_ &= static_cast<uint8_t>(~kReadyEnd);
@@ -164,6 +195,8 @@ void Tape6157::writeRegister(uint8_t reg, uint8_t value)
     case 0x9:
         if (wrapMode())
             wrapStrobe();
+        else if (plugged())
+            plugStrobe();
         else {
             poll();
             data_ = drive_.bus();
@@ -227,6 +260,17 @@ void Tape6157::wrapStrobe()
     }
     dataIn_ = data_;
     if ((wrap44_ & 0x02) != 0 && (wrap44_ & 0x01) == 0) causes_ |= kCauseParity;
+}
+
+// The 49 strobe through the wrap connector: the byte the adapter drives
+// comes back as data in, unchanged.  The plug does not loop the bus's parity
+// line; the adapter sees it held up, so a byte with an odd number of ones
+// arrives with bad parity (47 bit 10).
+void Tape6157::plugStrobe()
+{
+    unsigned ones = 0;
+    for (uint8_t b = data_; b != 0; b &= static_cast<uint8_t>(b - 1)) ++ones;
+    if ((ones & 1U) != 0) causes_ |= kCauseParity;
 }
 
 void Tape6157::attachmentControl(uint8_t m, uint8_t value) { controlLoads_[m & 0xF] = value; }
@@ -318,8 +362,10 @@ void Tape6157::moveRead()
 std::vector<std::string> Tape6157::describe()
 {
     poll();
-    return {fmt::format("6157 tape adapter: 44 {:02X} 45 {:02X} 46 {:02X} 47 {:02X} requests {:02X}{}", status(), control_,
-                        data_, causes_, requests_, wrapMode() ? fmt::format(", wrap mode, sequencer {}", sequencer_) : ""),
+    return {fmt::format("6157 tape adapter: 44 {:02X} 45 {:02X} 46 {:02X} 47 {:02X} requests {:02X}{}{}", status(),
+                        control_, data_, causes_, requests_,
+                        wrapMode() ? fmt::format(", wrap mode, sequencer {}", sequencer_) : "",
+                        plugged() ? ", wrap connector plugged in" : ""),
             drive_.describe()};
 }
 

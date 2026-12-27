@@ -35,6 +35,7 @@
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Processors/MspHardware.h"
 #include "Storage/DisketteBackend.h"
+#include "Storage/TapeBackend.h"
 
 namespace sim36::processors::microcode {
 
@@ -409,6 +410,32 @@ void Tape6157::checkpoint(CspArchive& a)
     a.io(buffer_);
     a.io(controlLoads_);
     drive_.checkpoint(a);
+    // What is on the cable, and where the cartridge's head is: the
+    // checkpoint's media section carries the cartridge itself, at load
+    // point, so the record puts the head back.
+    a.section("6157 cable and cartridge");
+    bool plug = tape_ != nullptr && tape_->wrapPlugged();
+    a.io(plug);
+    storage::ITapeBackend* medium = tape_ != nullptr ? tape_->medium() : nullptr;
+    bool cartridge = medium != nullptr;
+    a.io(cartridge);
+    storage::TapePosition at = cartridge && !a.loading() ? medium->readPosition() : storage::TapePosition{};
+    if (cartridge) {
+        a.io(at.fileNumber);
+        a.io(at.blockNumber);
+        a.io(at.atTapeMark);
+        a.io(at.beginningOfTape);
+        a.io(at.endOfData);
+    }
+    if (a.loading()) {
+        if (tape_ != nullptr) tape_->setWrapPlugged(plug);
+        medium = tape_ != nullptr ? tape_->medium() : nullptr;
+        if (cartridge && medium == nullptr)
+            throw std::runtime_error("microcode CSP checkpoint: the 6157's cartridge is not mounted");
+        std::string why;
+        if (cartridge && !storage::restoreTapePosition(*medium, at, why))
+            throw std::runtime_error("microcode CSP checkpoint: cannot restore the 6157's tape position: " + why);
+    }
 }
 
 void Qic02Drive::checkpoint(CspArchive& a)
@@ -432,6 +459,8 @@ void Qic02Drive::checkpoint(CspArchive& a)
     a.io(command_);
     a.io(inData_);
     a.io(erased_);
+    a.io(motions_);
+    a.io(blocks_);
     a.io(order_);
     uint64_t n = events_.size();
     a.io(n);

@@ -16,6 +16,7 @@
 #include "Monitor/SimulatorSession.h"
 #include "Machine/MspRegisters.h"
 #include "Machine/Scheduler.h"
+#include "Storage/TapeBackendFactory.h"
 #include "TempPath.h"
 
 using namespace sim36::machine;
@@ -372,6 +373,59 @@ TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and rest
     CHECK(read == written);
 }
 
+TEST_CASE("snapshot: a single-file tape image is carried with its framing and its position (native CSP)")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    for (const char* name : {"save.tap", "save.aws"}) {
+        CAPTURE(name);
+        auto config = overlayConfig(scratch);
+        const std::filesystem::path image = scratch.dir / name;
+        std::filesystem::remove(image);
+        // Two files of our own: two blocks and a mark, one block and a mark.
+        {
+            std::string why;
+            auto tape = sim36::storage::openTapeBackend(image.string(), false, why, true);
+            REQUIRE_MESSAGE(tape != nullptr, why);
+            tape->load();
+            const std::vector<uint8_t> a(512, 0x11), b(512, 0x22), c(300, 0x33);
+            REQUIRE(tape->writeBlock(a.data(), 0, 512) == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeBlock(b.data(), 0, 512) == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeTapeMark() == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeBlock(c.data(), 0, 300) == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeTapeMark() == sim36::storage::TapeResult::Ok);
+        }
+        config.tape = std::make_unique<sim36::configuration::TapeConfig>();
+        config.tape->path = image.string();
+        Machine first(config);
+        auto* medium = first.media().tape.medium();
+        REQUIRE(medium != nullptr);
+        int spaced = 0;
+        REQUIRE(medium->spaceFiles(1, spaced) == sim36::storage::TapeResult::Ok);
+        const sim36::storage::TapePosition at = medium->readPosition();
+        CHECK(at.fileNumber == 1);
+
+        MachineSnapshot::save(scratch.checkpoint.string(), config, &first, 0);
+        MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+        REQUIRE(loaded.config.tape != nullptr);
+        CHECK(std::filesystem::path(loaded.config.tape->path).extension() == std::filesystem::path(name).extension());
+        CHECK(std::filesystem::path(loaded.config.tape->path).parent_path() !=
+              std::filesystem::path(image).parent_path());   // a copy beside the checkpoint, not the original
+        REQUIRE(loaded.runtime != nullptr);
+        Machine second(loaded.config);
+        std::string failure;
+        REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+        auto* again = second.media().tape.medium();
+        REQUIRE(again != nullptr);
+        CHECK(again->readPosition().toString() == at.toString());
+        std::vector<uint8_t> block;
+        REQUIRE(again->readBlock(block) == sim36::storage::TapeResult::Ok);
+        CHECK(block == std::vector<uint8_t>(300, 0x33));
+        std::error_code ec;
+        std::filesystem::remove_all(loaded.mediaDirectory, ec);
+    }
+}
+
 TEST_CASE("machine: the control processor is the native model, reached through checked accessors")
 {
     SnapshotScratch scratch;
@@ -596,6 +650,32 @@ TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine a
     CHECK(session.definition().volumePath == volume);
     CHECK(std::filesystem::exists(volume));
     CHECK_NOTHROW(session.execute("show cpu"));
+}
+
+TEST_CASE("snapshot: the media a load unpacked go when the session ends")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    sim36::configuration::StationConfig console;
+    console.role = "console";
+    config.stations.push_back(console);
+    std::filesystem::path saved = scratch.dir / "ends.s36";
+    {
+        Machine m(config);
+        MachineSnapshot::save(saved.string(), config, &m, 0);
+    }
+    std::string volume;
+    {
+        sim36::monitor::SimulatorSession session;
+        session.execute("snapshot load " + saved.string());
+        volume = session.definition().volumePath;
+        REQUIRE(std::filesystem::exists(volume));
+    }
+    // Nothing of the unpacked copy is left beside the checkpoint.
+    CHECK_FALSE(std::filesystem::exists(volume));
+    for (const auto& entry : std::filesystem::directory_iterator(scratch.dir))
+        CHECK(entry.path().filename().string().find(".media-") == std::string::npos);
 }
 
 TEST_CASE("snapshot: local printers are saved with their unfinished output and restored")

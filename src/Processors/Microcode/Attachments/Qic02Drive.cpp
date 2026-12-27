@@ -117,32 +117,41 @@ void Qic02Drive::run(Event kind, uint8_t arg)
     case Event::Idle: idle(); break;
     case Event::DataPhase: dataPhase(); break;
     case Event::RewoundReady:
+        ++motions_;
         rewindMedium();
         ready_ = true;
         break;
     case Event::SelfTest:
-        if (arg == 0xCA) eraseMedium();
+        if (arg == 0xCA) {   // self test 2 runs the cartridge
+            ++motions_;
+            eraseMedium();
+        }
         rewindMedium();
         errors_ = kSelfTestGood;
         ready_ = true;
         break;
     case Event::Rewind:
+        ++motions_;
         rewindMedium();
         idle();
         break;
     case Event::Erase:
+        ++motions_;
         eraseMedium();
         idle();
         break;
     case Event::SpaceBlock:
+        ++motions_;
         spaceBlock();
         idle();
         break;
     case Event::SpaceReverse:
+        ++motions_;
         spaceReverse();
         idle();
         break;
     case Event::SpaceFile:
+        ++motions_;
         spaceFile(1);
         idle();
         break;
@@ -452,6 +461,7 @@ bool Qic02Drive::readBlock(std::vector<uint8_t>& block)
     std::vector<uint8_t> data;
     const Next k = next(data);
     if (k == Next::Data) {
+        ++blocks_;
         data.resize(kBlockBytes, 0);
         block = std::move(data);
         return true;
@@ -498,6 +508,7 @@ bool Qic02Drive::writeBlock(const std::vector<uint8_t>& block)
         return false;
     }
     erased_ = false;
+    ++blocks_;
     return true;
 }
 
@@ -508,10 +519,12 @@ std::string Qic02Drive::describe() const
         cart = fmt::format("{}{}, {}", drive_->medium()->path(), writeProtected() ? " (protected)" : "",
                            drive_->medium()->readPosition().toString());
     const char* mode = mode_ == Mode::Status ? "status" : mode_ == Mode::Read ? "read" : mode_ == Mode::Write ? "write" : "idle";
-    return fmt::format("QIC-02 drive: {}{}{}{}{}, {}, last command {}, status {:02X} {:02X}; {}",
+    return fmt::format("QIC-02 drive: {}{}{}{}{}, {}, last command {}, status {:02X} {:02X}, {} motion(s), {} block(s) "
+                       "moved; {}",
                        ready_ ? "ready" : "not ready", exception_ ? ", exception" : "", online_ ? ", online" : "",
                        request_ ? ", request" : "", resetting_ ? ", reset" : "", mode,
-                       command_ < 0 ? std::string("none") : fmt::format("{:02X}", command_), s0_, s1_, cart);
+                       command_ < 0 ? std::string("none") : fmt::format("{:02X}", command_), s0_, s1_, motions_,
+                       blocks_, cart);
 }
 
 }  // namespace sim36::processors::microcode

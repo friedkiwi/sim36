@@ -928,7 +928,8 @@ A loader passes over a section it does not know.
 | `machine` | always | constructed (bool), trace flags (int32), disk, diskette and tape read-only (bools) |
 | `disk0` | always | presence byte, length (int64), the fixed disk image with an overlay attach's sectors laid over it |
 | `diskette0` | always | presence byte, length, the diskette file as attached |
-| `tape0` | always | presence byte, file count, then per file its relative path, length and bytes |
+| `tape0` | always | presence byte, file count, then per file its relative path, length and bytes (a folder tape; for a one-file image the presence byte is 0) |
+| `tape0.file` | a one-file tape image (SIMH `.tap`, AWSTAPE `.aws`) | the file name's extension, then presence byte, length and the file as it is on the host. The loader restores it as `tape0<ext>` beside the other media, so the extension keeps the framing. Since version 51; older builds pass over it |
 | `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
 | `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
 
@@ -1402,6 +1403,7 @@ refusals, and checks completion.
 | `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
 | `show atr all` | every ATR by system address, eight a line with the group named: task group 1 (80), the PACT registers on the A0 line (dir, xr1, xr2, iar, reg, atr, csp; PCSP bit 80 is the CSP's own translation), I/O ATRs 40-63 (A8), task group 0 (C0), I/O ATRs 0-31 (E0). `show atr` alone stays the task's 32. It is how a cycle steal's target is checked against the CSP's own view of storage |
 | `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
+| `tape wrap [on\|off]` | the 6157's wrap connector: `on` unplugs the drive's signal cable at the adapter and puts the test plug in its place, as the 5362 checkout asks (18.7); `off` plugs the drive back. Prints where the plug is. The cartridge stays in the drive. A subcommand of the existing `tape` verb, beside `load` and `unload` |
 
 Every form takes a processor selector: `cs:c0`, `csp:c0` and `trace
 csp:c0` address the work station controller's processor (section 18.2).
@@ -2183,6 +2185,17 @@ the type record is generated from the drive's capacity.
 | one 60 MB drive | SRC 194F at 558,608,859, after MA215-217 on disk A at A0 (558,608,830 with a tape drive as well) |
 | two 60 MB drives | MA215-217 on disk A, TA2FF finds disk B (A2 record A0 unit 02), MA215-217 on disk B. Then SRC 195F, processor wait, at 772,751,314. Each drive has 5 sectors written |
 
+**Option 1000 on the larger machines** (2026-12-27, track T4). The setup
+runs to End Checkout on one 60 MB drive, on one 60 MB drive with a 6157,
+and on two drives (a 120 MB disk0). The answers are the same as on 30 MB
+(section 19.2). The 60 MB machines write 3104 sectors to disk A. The
+two-drive machine reports 120 MB of internal disk, but it also writes only
+disk A, 3028 sectors; disk B keeps its 5 test sectors. The features screen
+says the 6157 is supported only when the tape is attached. On the tape
+machine the checkout menu has three options: the work station, the tape
+(section 18.7) and the end. No new rule was needed until the disk IPL
+(18.8, W-8 in 18.11).
+
 At that stop, the configuration list the supervisor built (MS 0D00) has:
 
 - the system, CSP storage and MSP storage;
@@ -2303,8 +2316,8 @@ Configure-Customize menu is on the console by about 540 million. The halt at
 00C1 that the 30 MB machine with a tape gave (WB200's I/O to an absent A0)
 cannot happen any more: that machine has no tape adapter now. Option 0000
 on 60 MB with a tape ends at SRC 194F after 558,608,830 instructions. The
-tape was not moved in the walk; any tape test that moves the cartridge
-comes later, behind the menus, and has not been reached.
+tape is not moved in the walk. The test that moves the cartridge is the
+checkout's, behind the menus, below.
 
 **Tests** (`tests/Tape6157Tests.cpp`, our own few-word programs on a
 bench data storage attachment): the attachment ID and reset; Reset and
@@ -2315,6 +2328,46 @@ erase; wrap mode and the sequencer; the recycle latch; a checkpoint taken
 while a rewind runs; and, on a configured machine, 48 reading 1F with a tape
 and 00 without. `tests/CspControlTests.cpp` checks that a sense to an absent
 address reads 00.
+
+**The checkout's tape test** (DSKT01 5.10, option 1000, 2026-12-27, track
+T4). On the 60 MB machine with a tape the checkout menu after
+Configure-Customize offers the 6157. The route, from that menu:
+
+| The checkout | You do | What runs |
+|---|---|---|
+| shows its menu | `2` and Enter | the checkout asks for the wrap connector |
+| wants the wrap connector | `tape wrap on`, Enter | a transient tests the adapter's lines and data bus through the plug: data out comes back as data in, and Reset, Online, Request and 45 bit 02 come back on 44 |
+| wants the drive back on its cable with a scratch cartridge | `tape wrap off`, `tape load <file> new`, Enter | reset, status and self test 1 (C2), then reset, status, select, retension (24) and self test 2 (CA), which erases the cartridge |
+| wants the cartridge write-protected | `tape unload`, `tape load <file> ro`, Enter | the drive's own self test (CB), which needs a protected cartridge |
+| reports success | Attn | back to the menu; `3` and Enter ends the checkout |
+
+Each step answers as the real checkout does when the operator gets it
+wrong. If the cartridge is not write-protected, the error is CSU-5BFD. With
+no cartridge it is CSU-5B81. With the drive left on the cable during the
+plug test it is CSU-5BFE. The research harness's CSU runs give the same
+codes, FD and 81, for the first two (TP-34).
+
+| # | Rule | Grade | Evidence |
+|---|---|---|---|
+| T-1 | The wrap connector at the adapter's cable connector loops the host's lines back. Request comes back as Ready (44 10), Reset as Exception (44 04), Online as 44 bit 20, and 45 bit 02 as 44 bits 02 and 01. 44 then shows the looped lines and no latches. The drive sees nothing of it | INFERRED (masks) / ASSUMED (which line feeds which bit) | the plug test writes 45 14 and wants 44 24 under the mask F5, then 45 0A and wants 10 and 02 set and 11 under the mask, then 45 00 and wants 00. The pairing of 14 to 24 and of 0A to 13 is not unique; the one chosen follows the QIC-02 line names |
+| T-2 | Through the plug the 49 strobe brings data out back as data in, unchanged. A byte with an odd number of ones arrives with bad parity (47 bit 10). The plug does not loop the parity line, and the adapter sees it held up | INFERRED | the plug test sends AA, 55 and 00 and wants each back with 4B at 02 and at 01. It wants no parity error for FF and wants one for 01 and for 10 |
+| T-3 | Exception rising while the host holds Reset is the drive answering the reset: 44 shows it on the line but does not latch it. A rise at any other time latches 04 as before | INFERRED | the drive tests reset a drive whose status was already read, never write 44 10, and after the six status bytes want 44 without 04 (CSU-5BF4 otherwise). The first reset after power-on found Exception already up, so it latched nothing either way |
+| T-4 | The wrap connector is an operator action, `tape wrap on\|off` on the `tape` verb, and belongs to the machine's tape drive (`devices::TapeDrive`), like its cartridge | own design | the checkout tells the operator to plug it in and out. Nothing in the adapter can do it |
+
+`show csp`'s drive line now counts what the drive did to the cartridge:
+`n motion(s)`, which is rewinds, retensions, erases, spaces and self test 2,
+and `n block(s) moved`. The tape checkout above leaves 2 motions and no
+blocks: the retension and the erase. A checkpoint carries the plug, the
+counts and the cartridge's position. Before version 51 a snapshot dropped
+a one-file cartridge and kept no position on the microcode CSP. Now the
+image travels in its own section (section 10), and the 6157's part of the
+record winds the restored cartridge to where it was.
+
+Tests (`tests/Tape6157Tests.cpp`): the plug's lines, data and parity, with
+the drive untouched; Exception under Reset not latched; a checkpoint with
+the plug and a position, and one refused without a cartridge.
+`tests/MachineStateTests.cpp`: a native checkpoint with a one-file
+`.tap` and `.aws` cartridge, restored with its framing and its position.
 
 ### 18.8 Disk IPL
 
@@ -2352,6 +2405,21 @@ checks (§18.3). Function 1 then stops at about 479 million instructions
 with SRC 0015, the MSP finding no valid operation: the disk holds the
 CSP microcode but no SSP yet. Installing SSP through function 2 is the
 next step.
+
+**The 60 MB and two-drive disks** (track T4, 2026-12-27). Each disk that
+Configure-Customize wrote IPLs to the same stop: SRC 0015 with the Program
+Check light, 296 sectors written. The stops come at 494,707,360
+instructions on one 60 MB drive, 501,369,553 with a 6157 (its device walk
+also passes CFB2), and 513,177,544 on two drives. The 30 MB disk stops at
+479,063,365. The device walk from the disk is the diskette's: CF61, CFC2,
+CF65, CF67 (attachment 2), CFA2, CFD2. It needed one rule, W-8 in 18.11.
+Before it, the 60 MB machine's CF65 test of the attachment at B0 read
+IOCS B and found the buffer bit 01 off: on that machine nothing had
+selected a buffer at B0 since power-on, because its disk is at A0. The
+walk logged the attachment (entry `65 B0`) and the IPL loaded the work
+station controller's code instead of starting the MSP. The console then
+showed a reference code and a system message, and the IPL went no
+further.
 
 **Reload (function 2).** Past the adapter test the Reload loads its modules from the
 disk's control storage library through disk scans (section 18.5), then
@@ -2633,6 +2701,7 @@ arrived with what was sent:
 | W-5 | IOL 8 00 starts a whole transfer through the serializer. On the first strobe the giving buffer is loaded from storage; after the last strobe the taking buffer is stored. Each uses the IOCL C and IOCL E in force when its IOL 8 00 was given. Device end and channel end follow | `startSerializer`, `strobeBuffer` | INFERRED / ASSUMED (all at once rather than block by block) | segment 2. The real card steals as it goes; segment 4 polls the sender's IOS 0 for the prefetch and goes on without it when the poll times out, so the count is not modelled. A device's own strobe (the diskette's) never moves a whole transfer |
 | W-6 | A taking buffer with fewer bytes left than the giver lets bytes pass until the counts meet: the two transfers end together, and the shorter takes the last bytes | `diagnosticStrobe` | INFERRED (one program) | segment 4 gives 1792 bytes to a scan that takes 1280 and compares storage with the source from its 513th byte |
 | W-7 | A scan fed by the wrap takes the data aside, so the arguments in its buffer stay. All arguments, in turn, are compared with the data's first bytes, and the first that meets the condition is the hit; IOS A is the delimiter after it | `finishScan` | INFERRED | segment 4: equal at the second argument (IOS A CE) when the data are 55, and the first argument's low or high hit (IOS A 7E) for data of 44 and 77. Its data are uniform over their first 256 bytes, so this does not say which data bytes an argument meets (see 18.5 for the in-step scan) |
+| W-8 | IOCS B bits 03 read the buffer in use: 01 for buffer 1, 02 for buffer 2. A card that no IOCL B has selected on since power-on (or one given 00) uses buffer 1 and reads 01. Before, the bits read back the last IOCL B, 00 at power-on | `ioControlSense` | INFERRED (one test) | the disk IPL's CF65 test of the attachment at B0 wants IOCS B bit 01 on, then 04 with IOCL C 04 and off with IOCL C 00. On the 30 MB machine the disk driver had loaded IOCL B 01 at B0 before, so the test passed with either reading; on the 60 MB machine nothing had, and the test failed (18.8). Every IOCL B seen loads 01 or 02 |
 
 **Result.** With W-1 to W-7 the 60 MB setup's device walk passes every record (CF67 at
 426.25 million). It goes on through CFA2 and CFD2 and shows the
@@ -2650,7 +2719,8 @@ bench attachment):
   moving nothing;
 - the IOL 1 - IOL 2 offset;
 - a whole storage-to-storage transfer with a shorter taker;
-- a three-argument scan through the wrap in four cases.
+- a three-argument scan through the wrap in four cases;
+- IOCS B's buffer bits before and after IOCL B (W-8).
 
 `selftest_5362` now has a 60 MB run with a tape as well (section 19.3).
 
@@ -2730,6 +2800,17 @@ off: the setup is done. That point is about 1.74 billion instructions from
 power-on, some four and a half minutes, and the fixed disk then holds about
 3000 written sectors (`show csp` counts them).
 
+**On a 60 MB machine with a 6157** (`create disk0 <file> 60M`, `attach
+tape0 <file> new`) the same answers reach a checkout menu with a third
+option, the tape. Choosing it (2) runs the 6157 checkout, which asks you
+to work the hardware. When it wants the wrap connector, use `tape wrap
+on`. When it wants the drive back with a scratch cartridge, use `tape wrap
+off` and `tape load <file> new`. When it wants the cartridge protected, use
+`tape unload` and `tape load <file> ro`. Press Enter after each. Attn after
+the success screen returns to the menu, where 3 ends the checkout (section 18.7 has the
+table). The 60 MB and two-drive (120 MB) machines without a tape take
+exactly the 30 MB answers.
+
 With **IPL option 0000** instead, the same diskette runs the fixed-disk
 problem determination. It ends with a processor wait and SRC 194F on the
 panel ("no failure found" for drive A; 195F for drives A and B on a
@@ -2766,6 +2847,22 @@ fixed disk. The gate prints how long each step took to settle. It is
 skipped unless `SIM36_DSKT02` and `SIM36_DSKT03` also name the captures. It
 costs about four and a half minutes.
 
+`ctest -R selftest_5362_tape` (labels `firmware` and `slow`, same media)
+is the 60 MB machine with a 6157 and a blank cartridge. A first run takes
+option 1000 to the menu and saves a snapshot, which carries the cartridge.
+A second run loads it, checks that the cartridge came back, answers the
+whole setup and chooses the tape checkout. It plugs the wrap connector in
+and out, gives the drive a fresh scratch cartridge and then puts it in
+write-protected (19.2). Then it presses Attn and ends the checkout with 3.
+Every step must bring a new screen. No tape step may end on a checkout
+error, whose option field takes the cursor to row 23. All 27 keys must
+reach the controller. More than 1000 sectors must be written. The drive
+must report at least two motions, and the scratch cartridge on the host
+must have been written. It costs about five and a half minutes (5 min 22 s
+on the development host, 2.1 billion CSP instructions in the second run,
+24 MB of memory). It is opt-in like `selftest_5362_setup`: `-LE slow`
+leaves it out.
+
 ### 19.4 Not there yet
 
 - **The rest of the keyboard.** The station is an InfoWindow 3477 with its
@@ -2791,7 +2888,11 @@ costs about four and a half minutes.
 - **After the setup**, the guide's next step is an IPL from the fixed disk
   the setup wrote. That IPL passes the work station adapter's error-checks
   test and stops at SRC 0015, as expected with no SSP on the disk yet
-  (§18.8).
+  (§18.8). The 60 MB and two-drive disks stop there too.
+- **The tape's data path.** The checkout's tape test runs the drive's self
+  tests, a retension and an erase; it moves no blocks. The block transfer
+  rules of 18.7 are still only exercised by the unit tests and the
+  research harness.
 
 ## 20. Displaying and altering storage on a running system with the monitor
 
