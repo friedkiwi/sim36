@@ -1532,6 +1532,48 @@ address. The debug state of the CSP/I (conditions, symbols, history)
 carries over a power-on, as its breakpoints do. Tests:
 `tests/MicrocodeDebugTests.cpp`, the cases after "section 17.6".
 
+### 17.8 Worked example: finding a halt's cause with history, svc breaks and watch cs
+
+A real case from milestone 3, told with made-up addresses and values. The
+chain is what matters: each step's tool narrows the question for the next.
+Nothing here is IBM code.
+
+1. **The stop.** A run ends `stopped: processor check halt (BEA3) at
+   cs 2A00` with SRC 1234. `trace history` before the last `step`, then
+   `show csp history 60`, shows the last instructions: a level 5 entry
+   (`-- level 5`) right after the MSP stopped itself, then a path that
+   reads MSP registers (RMPR2), moves a register into LSR 0B (the SRC) and
+   halts. So the microcode is reporting something the MSP asked for.
+2. **What did the MSP ask?** `break cpu svc report` lists each SVC the
+   MSP made, with Q, R and its IAR. The last one before the halt is
+   `SVC at 5000 (op F4 Q 0E R 01)`, and `show cpu` at the halt shows XR1 =
+   1234. The MSP program chose the code; the microcode only posted it.
+3. **Why did the program give up?** `show cpu history 400` shows the MSP
+   path before that SVC: another SVC (Q 0D) returned, a status byte at
+   00(XR2) was compared with a few values, and the error branch was taken.
+   `break 4100` at that compare and `dump` of the status block show the
+   status (an "S", not found) next to the name the program asked for.
+4. **Where did "not found" come from?** Back on the CSP: `show csp
+   history 1600`, stopped at the compare, covers the whole second SVC.
+   The status comes from a word in control storage. `watch cs 000d` shows
+   which instruction stores the error code into it (`at cs 4300`).
+5. **Which check failed?** `break cs 41aa` (the error branch) and `show
+   csp` there give the registers: the check rejected a disk address of
+   sector 0, taken from a table in control storage. `dump cs 0080 20`
+   shows the table: good entries, then a run of repeating bytes.
+6. **Where did the table come from?** `trace disk` over the second SVC
+   shows the diskette reads: clean results, but the sector the table is
+   built from was read into main storage by a cycle steal. Repeating bytes
+   in the table mean it was built from bytes the read never wrote.
+7. **The cause.** The read had landed elsewhere: an MSP register-pair
+   write had set the CMR to a stray byte, which turned the cycle steal's
+   address translation off (an emulator bug, fixed in the MSP register
+   rules). With the fix, the same chain shows a good table entry, the
+   second SVC returns 00, and the program goes on to the next diskette.
+
+Each step used one existing command. Before section 17.6 the same answer
+took a 70 MB trace and a set of grep scripts.
+
 ## 18. Milestone 3: the attachments
 
 `set machine csp-attachments default|none` (config key `csp_attachments`)
