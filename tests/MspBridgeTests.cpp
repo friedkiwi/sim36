@@ -975,3 +975,40 @@ TEST_CASE("csp bridge: with storage configured, an ATR or PACT naming storage be
         CHECK(r.b().readMspRegister(0xA3) == v);
     }
 }
+
+TEST_CASE("csp bridge: M-04 an attachment's cycle steal goes through its I/O ATR group whatever PCSP says")
+{
+    Rig r;
+    // I/O group 1 (base A0): page 8, logical 4000-47FF, at frame 0; task
+    // group 0 and I/O group 0 leave page 8 where it is.
+    r.m.atr[0xA8 - 0x80] = 0x0000;
+    r.m.atr[0xC8 - 0x80] = 0x0008;
+    r.m.atr[0xE8 - 0x80] = 0x0003;
+    SUBCASE("PCSP off: the CSP's own access is real, the cycle steal still translates")
+    {
+        r.b().writeMspRegister(0xA7, 0x00);
+        uint8_t v = 0x5A;
+        CHECK(r.b().cycleStealMain(0x4400, 0xA0, true, v));
+        CHECK(r.m.readByte(0x000400) == 0x5A);
+        CHECK(r.m.readByte(0x004400) == 0x00);
+        uint8_t back = 0;
+        CHECK(r.b().readMain(0x0400, back));   // the CSP's own real access finds it there
+        CHECK(back == 0x5A);
+    }
+    SUBCASE("PCSP on: the same; and the group is the attachment's, not the CMR's")
+    {
+        r.b().writeMspRegister(0xA7, 0x80);
+        uint8_t v = 0x66;
+        CHECK(r.b().cycleStealMain(0x4401, 0xE0, true, v));
+        CHECK(r.m.readByte(0x001C01) == 0x66);
+        v = 0;
+        CHECK(r.b().cycleStealMain(0x4401, 0xE0, false, v));
+        CHECK(v == 0x66);
+    }
+    SUBCASE("a protected I/O ATR refuses the cycle steal")
+    {
+        r.m.atr[0xA8 - 0x80] = 0xFFFF;
+        uint8_t v = 1;
+        CHECK_FALSE(r.b().cycleStealMain(0x4400, 0xA0, true, v));
+    }
+}

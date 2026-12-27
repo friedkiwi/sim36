@@ -1639,6 +1639,7 @@ get through them either yet.
 | A C2 read after a C1 read that showed the controller had a byte for the processor takes the byte without the C5 02 strobe | INFERRED | the IPL loader reads every result this way. Track A found the same |
 | IOL 3 resets the level 4 latch, and level 1 too when a device is routed there | ASSUMED | |
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |
+| A main storage cycle steal always goes through the attachment's I/O ATR group (IOCL E 40: A0, else E0), whether or not PCSP bit 80 (CMR 01) has the CSP's own accesses translated | VERIFIED (M-04, §3.4) | the bridge used to apply PCSP to cycle steals too. No program seen tells the two apart: the 5362 customer setup cycle-steals with PCSP on (it read a label as single density only while a 2-byte register write wrongly cleared CMR 01, fixed since). The ROS gate, option 0000 (194F) and the whole setup run the same with it. The test "csp bridge: M-04 an attachment's cycle steal goes through its I/O ATR group ..." |
 | IOL 0-2 and the counters they load are one set per buffer, the one IOCL B selects (DK-E6) | INFERRED | the ROS tests the banking only off the diskette path: on a disk IPL of the 60 MB machine it loads IOL 0 under each buffer and reads both back (section 18.6). Every diskette program we know keeps to buffer 1, and DSKT01's counts did not change |
 
 ### 18.2 Work station controller
