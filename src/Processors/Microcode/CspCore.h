@@ -9,9 +9,13 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "Processors/Microcode/ControlStore.h"
+#include "Processors/Microcode/CspDebug.h"
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspInstructionSet.h"
 #include "Processors/Microcode/CspPorts.h"
@@ -65,10 +69,47 @@ public:
     // and after, and the address of the instruction that stored it (the MAR
     // for a store from outside an instruction, such as `poke cs`).
     std::function<void(uint16_t address, uint16_t before, uint16_t after, uint16_t at)> onWatchStore;
-    void setBreakpoint(uint16_t address, const std::string& name) { breakpoints_[address] = name; }
-    bool clearBreakpoint(uint16_t address) { return breakpoints_.erase(address) != 0; }
-    void clearBreakpoints() { breakpoints_.clear(); }
+    // `report`: the breakpoint prints a line through onReport and the CSP
+    // runs on, as a watchpoint does (`break cs <a> report`).
+    void setBreakpoint(uint16_t address, const std::string& name, bool report = false)
+    {
+        breakpoints_[address] = name;
+        if (report) reporting_.insert(address);
+        else reporting_.erase(address);
+    }
+    bool clearBreakpoint(uint16_t address)
+    {
+        reporting_.erase(address);
+        return breakpoints_.erase(address) != 0;
+    }
+    void clearBreakpoints()
+    {
+        breakpoints_.clear();
+        reporting_.clear();
+    }
     const std::map<uint16_t, std::string>& breakpoints() const { return breakpoints_; }
+    bool reportingBreakpoint(uint16_t address) const { return reporting_.count(address) != 0; }
+    const std::set<uint16_t>& reportingBreakpoints() const { return reporting_; }
+
+    // ---- the event conditions, the history ring, the I/O log, symbols
+    // (CspDebug, section 17.5).  Change them through debug(), then call
+    // debugChanged(): the core consults them only while one is set.
+    CspDebug& debug();
+    const CspDebug* debugState() const { return debug_.get(); }
+    void debugChanged();
+    // A controller processor's core is built again at each power-on; its
+    // debug state moves to the new one.
+    std::unique_ptr<CspDebug> takeDebug();
+    void adoptDebug(std::unique_ptr<CspDebug> debug);
+    // Where reporting breakpoints and conditions print, and `trace io`'s
+    // lines go.  Unset: reports are dropped.
+    std::function<void(const std::string&)> onReport;
+    std::function<void(const std::string&)> onIoTrace;
+    // The processor's names in those lines: "cs" / "csp", "cs:c0" / "csp:c0".
+    std::string spaceName = "cs";
+    std::string processorName = "csp";
+    // The one status a report shows: count, level, SRC, MAR, WR0-7.
+    std::string reportStatus() const;
     // Stop as at a breakpoint for a cause outside the CSP (the MSP reached
     // one of its own): the CSP's next instruction has not begun.
     void stopForBreakpoint(const std::string& detail);
@@ -117,6 +158,10 @@ private:
     bool executePrefix(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt, CspTraceRecord& record);
     // Fill in the record's reference code and hand it to the trace sink.
     void emit(CspTraceRecord& record);
+    void debugAfterInstruction(const CspTraceRecord& record);
+    // An I/O operation of the running instruction, for `trace io` and
+    // `break csp io`; called only while ioObserved_.
+    void ioSeen(const char* operation, uint8_t device, uint8_t m, uint16_t value);
     void executeOp4(const CspInstruction& in);
     void executeArithmetic(const CspInstruction& in);
     void executeOpB(const CspInstruction& in, uint16_t address);
@@ -169,6 +214,12 @@ private:
 
     // ---- the monitor's debug state ---------------------------------------
     std::map<uint16_t, std::string> breakpoints_;
+    std::set<uint16_t> reporting_;
+    std::unique_ptr<CspDebug> debug_;
+    bool debugActive_ = false;
+    bool ioObserved_ = false;
+    std::vector<const CspCondition*> hits_;
+    std::string pendingDebugStop_;
     // The instruction being executed, for a watched store's report.
     bool executing_ = false;
     uint16_t executingAddress_ = 0;

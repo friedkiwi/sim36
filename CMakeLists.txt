@@ -169,6 +169,7 @@ add_library(sim36core STATIC
     src/Monitor/PanicDump.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
+    src/Monitor/DebugCommands.cpp
     src/Monitor/NumberArgument.cpp
     src/Monitor/WorkStationCommands.cpp
     src/Monitor/MonitorCliLive.cpp
@@ -192,6 +193,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/CspRegisterFile.cpp
     src/Processors/Microcode/CspInstructionSet.cpp
     src/Processors/Microcode/CspCore.cpp
+    src/Processors/Microcode/CspDebug.cpp
     src/Processors/Microcode/MspBridge.cpp
     src/Processors/Microcode/Channel.cpp
     src/Processors/Microcode/ServiceProcessor.cpp

@@ -41,9 +41,11 @@ bool containsIgnoreCase(const std::string& haystack, const std::string& needle)
 
 // ---- breakpoints ---------------------------------------------------------
 
-void MainStorageProcessor::setBreakpoint(uint16_t address, const std::string& description)
+void MainStorageProcessor::setBreakpoint(uint16_t address, const std::string& description, bool report)
 {
     breakpoints_[address] = description;
+    if (report) reportingBreakpoints_.insert(address);
+    else reportingBreakpoints_.erase(address);
     // A fresh set means break next time, even if we halted here.
     if (haveResumePastBreak_ && resumePastBreak_ == address) haveResumePastBreak_ = false;
 }
@@ -51,7 +53,30 @@ void MainStorageProcessor::setBreakpoint(uint16_t address, const std::string& de
 bool MainStorageProcessor::clearBreakpoint(uint16_t address)
 {
     if (haveResumePastBreak_ && resumePastBreak_ == address) haveResumePastBreak_ = false;
+    reportingBreakpoints_.erase(address);
     return breakpoints_.erase(address) != 0;
+}
+
+void MainStorageProcessor::recordHistory(uint16_t iar, const Instruction& insn)
+{
+    if (history_.empty()) history_.resize(kHistoryCapacity);
+    HistoryEntry& e = history_[historyNext_];
+    e.count = instructions_;
+    e.iar = iar;
+    e.length = static_cast<uint8_t>(insn.length);
+    e.raw = insn.raw;
+    historyNext_ = (historyNext_ + 1) & (kHistoryCapacity - 1);
+    if (historyCount_ < kHistoryCapacity) ++historyCount_;
+}
+
+std::vector<MainStorageProcessor::HistoryEntry> MainStorageProcessor::history(std::size_t n) const
+{
+    n = std::min(n, historyCount_);
+    std::vector<HistoryEntry> out;
+    out.reserve(n);
+    const std::size_t first = (historyNext_ + kHistoryCapacity - n) & (kHistoryCapacity - 1);
+    for (std::size_t i = 0; i < n; ++i) out.push_back(history_[(first + i) & (kHistoryCapacity - 1)]);
+    return out;
 }
 
 void MainStorageProcessor::setMemberBreakpoint(uint16_t address, uint16_t offset, const std::string& member,
@@ -87,6 +112,7 @@ bool MainStorageProcessor::clearMemberBreakpoint(uint16_t address, const std::st
 void MainStorageProcessor::clearAllBreakpoints()
 {
     breakpoints_.clear();
+    reportingBreakpoints_.clear();
     memberBreakpoints_.clear();
     haveResumePastBreak_ = false;
 }
@@ -353,6 +379,15 @@ Instruction MainStorageProcessor::decodeFrom(ByteAt&& byteAt)
     return insn;
 }
 
+Instruction MainStorageProcessor::decodeHistory(const HistoryEntry& e)
+{
+    Instruction insn = decodeFrom([&](int i) -> uint8_t {
+        return i < InstructionSet::kMaxLength ? e.raw[static_cast<std::size_t>(i)] : uint8_t{0};
+    });
+    insn.address = e.iar;
+    return insn;
+}
+
 Instruction MainStorageProcessor::decode(int address)
 {
     Instruction insn = decodeFrom([&](int i) { return m_.readByte(address + i); });
@@ -559,12 +594,17 @@ bool MainStorageProcessor::execute()
     // operator inspects storage exactly as it stands on entry.
     std::string bpDescription;
     if (atActiveBreakpoint(static_cast<uint16_t>(iar), bpDescription)) {
-        haveResumePastBreak_ = true;
-        resumePastBreak_ = static_cast<uint16_t>(iar);
-        lastBreakpointDescription_ = bpDescription;
-        stop(fmt::format("breakpoint at {:04X}{}", iar, bpDescription.empty() ? "" : " (" + bpDescription + ")"));
-        stoppedAtBreakpoint_ = true;
-        return false;
+        if (reportingBreakpoints_.count(static_cast<uint16_t>(iar)) != 0) {
+            // A reporting breakpoint tells and runs on (section 17.5).
+            if (onBreakpointReport) onBreakpointReport(static_cast<uint16_t>(iar), bpDescription);
+        } else {
+            haveResumePastBreak_ = true;
+            resumePastBreak_ = static_cast<uint16_t>(iar);
+            lastBreakpointDescription_ = bpDescription;
+            stop(fmt::format("breakpoint at {:04X}{}", iar, bpDescription.empty() ? "" : " (" + bpDescription + ")"));
+            stoppedAtBreakpoint_ = true;
+            return false;
+        }
     }
 
     if (onBeforeInstruction) onBeforeInstruction(static_cast<uint16_t>(iar));
@@ -582,6 +622,8 @@ bool MainStorageProcessor::execute()
     if (m_.faulted()) { stopAddressing(); return false; }
     instructionOp_ = insn.opcode;
     instructionQ_ = insn.q;
+    // `trace history` (section 17.5): one relaxed flag test while it is off.
+    if (trace_.on(monitor::TraceHistory)) recordHistory(static_cast<uint16_t>(iar), insn);
     if (compareArmed_) {
         // Each byte is compared at its own real address: an instruction that
         // crosses a page edge has its tail in the next page's frame.

@@ -1,5 +1,7 @@
 #include "Processors/Microcode/CspCore.h"
 
+#include "Processors/Microcode/CspTrace.h"
+
 #include <cstdio>
 
 #include <fmt/format.h>
@@ -136,7 +138,12 @@ bool CspCore::executeNext(bool passBreakpoint)
     const uint16_t address = regs_.marValue();
     if (!breakpoints_.empty() && !passBreakpoint) {
         const auto bp = breakpoints_.find(address);
-        if (bp != breakpoints_.end()) {
+        if (bp != breakpoints_.end() && reporting_.count(address) != 0) {
+            // A reporting breakpoint prints and runs on (section 17.5).
+            if (onReport)
+                onReport(fmt::format("break {} {:04X}{}: {}", spaceName, address,
+                                     bp->second.empty() ? "" : " (" + bp->second + ")", reportStatus()));
+        } else if (bp != breakpoints_.end()) {
             stopAt(CspStop::Breakpoint, address,
                    fmt::format("breakpoint at cs {:04X}{}", address, bp->second.empty() ? "" : " (" + bp->second + ")"));
             stoppedBeforeInstruction_ = true;
@@ -205,6 +212,89 @@ void CspCore::emit(CspTraceRecord& record)
     // entry it caused.
     record.src = regs_.src();
     if (trace_ != nullptr) trace_->instruction(record);
+    if (debugActive_) debugAfterInstruction(record);
+}
+
+// ---- the monitor's debug state (CspDebug) ------------------------------------
+
+CspDebug& CspCore::debug()
+{
+    if (!debug_) debug_ = std::make_unique<CspDebug>();
+    return *debug_;
+}
+
+void CspCore::debugChanged()
+{
+    debugActive_ = debug_ && debug_->active();
+    ioObserved_ = debugActive_ && (debug_->ioTrace() || debug_->hasIoConditions());
+    if (debug_) debug_->seed(regs_.src(), s_.level);
+}
+
+std::unique_ptr<CspDebug> CspCore::takeDebug()
+{
+    debugActive_ = false;
+    ioObserved_ = false;
+    return std::move(debug_);
+}
+
+void CspCore::adoptDebug(std::unique_ptr<CspDebug> debug)
+{
+    debug_ = std::move(debug);
+    debugChanged();
+}
+
+std::string CspCore::reportStatus() const
+{
+    std::string wr;
+    for (int n = 0; n < 8; ++n) wr += fmt::format(" {:04X}", regs_.wr(n));
+    return fmt::format("{} instructions, level {}, SRC {:04X}, MAR {:04X}, WR{}", s_.instructions,
+                       CspTraceFile::levelChar(s_.level), regs_.src(), regs_.marValue(), wr);
+}
+
+void CspCore::debugAfterInstruction(const CspTraceRecord& record)
+{
+    if (debug_->historyOn()) debug_->record(record);
+    if (!debug_->conditions().empty()) {
+        hits_.clear();
+        debug_->afterInstruction(record, hits_);
+        for (const CspCondition* c : hits_) {
+            const std::string what = fmt::format("break {} {}", processorName, c->text());
+            if (c->report) {
+                if (onReport) onReport(fmt::format("{}: {}", what, reportStatus()));
+            } else if (pendingDebugStop_.empty()) {
+                pendingDebugStop_ = what;
+            }
+        }
+    }
+    if (pendingDebugStop_.empty()) return;
+    // After the instruction, as a watchpoint once stopped: the next one has
+    // not begun.  A stop the instruction itself caused (a BEA3, a wait) wins.
+    if (s_.stop == CspStop::None) {
+        stopAt(CspStop::Breakpoint, regs_.marValue(), pendingDebugStop_ + " after cs " + hex4(record.address));
+        stoppedBeforeInstruction_ = false;
+        resumeRequested_ = false;
+    }
+    pendingDebugStop_.clear();
+}
+
+void CspCore::ioSeen(const char* operation, uint8_t device, uint8_t m, uint16_t value)
+{
+    const CspIoEvent e{operation, device, m, value};
+    if (debug_->ioTrace() && onIoTrace)
+        onIoTrace(fmt::format("{} {:010} {} {:04X} {:<5} {:02X} {:X} {:02X}", processorName, s_.instructions,
+                              CspTraceFile::levelChar(s_.level), executingAddress_, operation, device, m, value));
+    hits_.clear();
+    debug_->io(e, hits_);
+    for (const CspCondition* c : hits_) {
+        const std::string what = fmt::format("break {} {}: {} {:02X} m {:X} value {:02X} at cs {:04X}", processorName,
+                                             c->text(), operation, device, m, value, executingAddress_);
+        if (c->report) {
+            if (onReport) onReport(fmt::format("{}, {}", what, reportStatus()));
+        } else if (pendingDebugStop_.empty()) {
+            pendingDebugStop_ = fmt::format("break {} {}: {} {:02X} m {:X} value {:02X}", processorName, c->text(),
+                                            operation, device, m, value);
+        }
+    }
 }
 
 uint64_t CspCore::run(uint64_t limit)
@@ -518,8 +608,9 @@ bool CspCore::execute(const CspInstruction& in, uint16_t address, uint16_t& unde
         break;
     case Op::IoJump: {   // I-22..I-24: the device in WR0 low answers
         const uint8_t device = getByte(lsrOf(0, false), false);
-        if (io_.ioCondition(device, in.nibble1()))
-            regs_.setMarValue(static_cast<uint16_t>((next & 0xFF00) | in.low8()));
+        const bool met = io_.ioCondition(device, in.nibble1());
+        if (ioObserved_) ioSeen("JIO", device, in.nibble1(), met ? 1 : 0);
+        if (met) regs_.setMarValue(static_cast<uint16_t>((next & 0xFF00) | in.low8()));
         break;
     }
     case Op::HexBranchNumeric:
@@ -922,6 +1013,7 @@ void CspCore::executeOp4(const CspInstruction& in)
             value = (a2 & 1) ? static_cast<uint8_t>(v & 0xFF) : static_cast<uint8_t>(v >> 8);
             const uint8_t before = value;
             io_.ioStorage(device, in.nibble1(), toStorage, value);
+            if (ioObserved_) ioSeen(toStorage ? "RDCS" : "WTCS", device, in.nibble1(), value);
             if (toStorage && value != before) {
                 cs_.setWord(word, (a2 & 1) ? static_cast<uint16_t>((v & 0xFF00) | value)
                                            : static_cast<uint16_t>((v & 0x00FF) | (value << 8)));
@@ -930,6 +1022,7 @@ void CspCore::executeOp4(const CspInstruction& in)
             if (!readMain(a2, value)) return;
             const uint8_t before = value;
             io_.ioStorage(device, in.nibble1(), toStorage, value);
+            if (ioObserved_) ioSeen(toStorage ? "RDM" : "WTM", device, in.nibble1(), value);
             if (toStorage && value != before && !writeMain(a2, value)) return;
         }
         if (w & 0x0008) put(r2, static_cast<uint16_t>(a2 + ((w & 0x0010) ? -1 : 1)));
@@ -1004,23 +1097,48 @@ void CspCore::executeOpB(const CspInstruction& in, uint16_t address)
     const uint8_t m = in.nibble1();
     const bool high = in.y();
     const uint8_t r = lsrOf(in.r2(), false);
+    // The byte as it stands, without the operand parity check (P-37).
+    const auto rawByte = [this](uint8_t lsr, bool hi) {
+        const uint16_t v = regs_.lsr(lsr);
+        return static_cast<uint8_t>(hi ? v >> 8 : v & 0xFF);
+    };
     switch (in.operation) {
-    case Op::IoLoad: io_.ioLoad(device, m, getByte(r, high)); break;
-    case Op::IoSense: loadSensed(r, high, io_.ioSenseDetail(device, m)); break;
-    case Op::SenseInterruptLevel: putByte(r, high, io_.senseInterruptLevelStatus(device)); break;   // I-67
+    case Op::IoLoad: {
+        const uint8_t v = getByte(r, high);
+        io_.ioLoad(device, m, v);
+        if (ioObserved_) ioSeen("IOL", device, m, v);
+        break;
+    }
+    case Op::IoSense:
+        loadSensed(r, high, io_.ioSenseDetail(device, m));
+        if (ioObserved_) ioSeen("IOS", device, m, rawByte(r, high));
+        break;
+    case Op::SenseInterruptLevel:   // I-67
+        putByte(r, high, io_.senseInterruptLevelStatus(device));
+        if (ioObserved_) ioSeen("SILSB", device, m, rawByte(r, high));
+        break;
     case Op::ProcessorSense: loadSensed(r, high, processor_.processorSenseDetail(m)); break;
-    case Op::IoControlLoad: io_.ioControlLoad(device, m, getByte(r, high)); break;
+    case Op::IoControlLoad: {
+        const uint8_t v = getByte(r, high);
+        io_.ioControlLoad(device, m, v);
+        if (ioObserved_) ioSeen("IOCL", device, m, v);
+        break;
+    }
     case Op::ProcessorLoad:
         processor_.processorLoad(m, CspInstructionSet::processorLoadTakesRegister(m) ? getByte(r, high)
                                                                                       : in.low4());
         break;
-    case Op::IoControlSense: loadSensed(r, high, io_.ioControlSenseDetail(device, m)); break;
+    case Op::IoControlSense:
+        loadSensed(r, high, io_.ioControlSenseDetail(device, m));
+        if (ioObserved_) ioSeen("IOCS", device, m, rawByte(r, high));
+        break;
     case Op::IoBranch: {
         // Two words; the 12-bit target in the second word replaces the low
         // bits of the address in the block of MAR + 1 (I-25).
         const auto next = static_cast<uint16_t>(address + 1);
-        if (io_.ioCondition(device, m))
-            regs_.setMarValue(static_cast<uint16_t>((next & 0xF000) | (in.secondWord & 0x0FFF)));
+        const bool met = io_.ioCondition(device, m);
+        if (ioObserved_) ioSeen("IOBOC", device, m, met ? 1 : 0);
+        if (met) regs_.setMarValue(static_cast<uint16_t>((next & 0xF000) | (in.secondWord & 0x0FFF)));
         break;
     }
     default: break;
