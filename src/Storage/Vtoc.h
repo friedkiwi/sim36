@@ -2,7 +2,8 @@
 //
 // The volume has two VTOCs: a system-area VTOC holding #LIBRARY and the
 // system files, and the 960-slot user VTOC two blocks after it.  Where they
-// are is a property of the volume: the VOL1 label at sector 8190 carries a
+// are is a property of the volume: the VOL1 label (at sector 8190 on the
+// reference volume, elsewhere on other drives; found, not assumed) carries a
 // three-byte VTOC pointer at +0x0D, the "sector address of VTOC on disk", and
 // the format-1 labels follow it after a run of FF-filled sectors.
 #pragma once
@@ -43,6 +44,12 @@ public:
     static constexpr int kUserVtocBlocks = 48;
     static constexpr int kEntryBytes = 128;
 
+    // The sector holding the volume's VOL1 label: 8190 on the reference
+    // volume; on another drive (a 30 MB volume generated on a 5362 has it at
+    // 6500) the first sector of the system area that starts with "VOL1".
+    // -1 when there is none.
+    static long long labelSectorOf(const DiskBackend* v);
+
     // The system VTOC block this volume actually uses, from its own VOL1.
     static int systemBlockOf(const DiskBackend* v);
 
@@ -59,6 +66,7 @@ public:
 
 private:
     static constexpr int kSearchSectors = 40;
+    static constexpr int kLabelSearchSectors = 16384;
 };
 
 }  // namespace sim36::storage

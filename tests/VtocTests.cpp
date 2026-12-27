@@ -45,10 +45,11 @@ void putLabel(std::vector<uint8_t>& img, long long sector, const char* name, uin
 
 // A volume whose VOL1 points the VTOC at sector 9000, with the first label
 // nine FF-filled sectors later, the way real volumes are laid out.
-std::vector<uint8_t> synthetic(int sectors, int vtocPointer, int labelSector)
+std::vector<uint8_t> synthetic(int sectors, int vtocPointer, int labelSector,
+                               int volSector = Vtoc::kVolumeLabelSector)
 {
     std::vector<uint8_t> img(static_cast<std::size_t>(sectors) * DiskBackend::kSectorBytes, 0);
-    uint8_t* vol1 = img.data() + Vtoc::kVolumeLabelSector * DiskBackend::kSectorBytes;
+    uint8_t* vol1 = img.data() + static_cast<std::size_t>(volSector) * DiskBackend::kSectorBytes;
     vol1[0] = 0xE5; vol1[1] = 0xD6; vol1[2] = 0xD3; vol1[3] = 0xF1;   // "VOL1"
     putBe24(vol1 + 0x0D, static_cast<uint32_t>(vtocPointer));
     for (int s = vtocPointer; s < labelSector; ++s)
@@ -82,11 +83,24 @@ TEST_CASE("vtoc: the system VTOC is found through VOL1, not assumed")
     CHECK(user[0].type == VtocEntryType::IndexedFile);
 }
 
+TEST_CASE("vtoc: a VOL1 away from sector 8190 is found and followed")
+{
+    // A smaller drive's volume: VOL1 at 6500, its VTOC from 6661.
+    TempVolume v(synthetic(12000, 6661, 6670, 6500));
+    DiskBackend disk(v.path.string(), VolumeMode::ReadOnly);
+    CHECK(Vtoc::labelSectorOf(&disk) == 6500);
+    CHECK(Vtoc::systemSectorOf(&disk) == 6670);
+    auto system = Vtoc::readSystem(disk);
+    REQUIRE(system.size() == 2);
+    CHECK(system[1].name == "#SYSWORK");
+}
+
 TEST_CASE("vtoc: a volume without VOL1 falls back to the reference layout")
 {
     std::vector<uint8_t> img(static_cast<std::size_t>(9000) * DiskBackend::kSectorBytes, 0);
     TempVolume v(img);
     DiskBackend disk(v.path.string(), VolumeMode::ReadOnly);
+    CHECK(Vtoc::labelSectorOf(&disk) == -1);
     CHECK(Vtoc::systemSectorOf(&disk) == Vtoc::kDefaultSystemVtocBlock * DiskBackend::kSectorsPerBlock);
     CHECK(Vtoc::readSystem(disk).empty());
 }
