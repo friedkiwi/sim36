@@ -16,6 +16,19 @@ uint8_t DisketteMedium::sizeCode(int bytes)
 
 bool DisketteMedium::present() const { return wrap_ || (drive_ != nullptr && drive_->hasMedium()); }
 
+void DisketteMedium::noteCommand(bool write, long long records)
+{
+    if (wrap_ || drive_ == nullptr) return;
+    devices::DisketteDrive::Traffic& t = drive_->controllerTraffic();
+    if (write) {
+        ++t.writesIssued;
+        t.recordsWritten += records;
+    } else {
+        ++t.readsIssued;
+        t.recordsRead += records;
+    }
+}
+
 bool DisketteMedium::writeProtected() const { return !wrap_ && present() && drive_->medium()->readOnly(); }
 
 bool DisketteMedium::twoSided() const { return wrap_ || (present() && drive_->medium()->geometry().heads() > 1); }

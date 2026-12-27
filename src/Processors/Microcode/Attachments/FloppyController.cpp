@@ -324,6 +324,15 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         return;
     }
     std::vector<uint8_t> field;
+    // The records moved, for the drive's traffic count, however the
+    // command ends.
+    long long moved = 0;
+    struct Note {
+        DisketteMedium& m;
+        bool write;
+        long long& n;
+        ~Note() { m.noteCommand(write, n); }
+    } note{medium_, write, moved};
     for (;;) {
         bool deleted = false;
         if (!medium_.read(head_, head, id, field, deleted)) {
@@ -346,8 +355,10 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
                 result(st0 | kSt0Abnormal, kSt1NoData, 0, id.c, id.h, id.r, id.n);
                 return;
             }
+            ++moved;
         } else {
             bus_.deliver(field.data(), k);
+            ++moved;
             // The other data mark than the command reads: the sector moves,
             // ST2 has the control mark and the command ends there, R not
             // advanced, with ST0 a normal termination (DT-20).  The

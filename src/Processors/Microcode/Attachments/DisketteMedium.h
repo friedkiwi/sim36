@@ -45,6 +45,10 @@ public:
     // The drive is borrowed; null is a drive with nothing in it.
     explicit DisketteMedium(devices::DisketteDrive* drive) : drive_(drive) {}
 
+    // A read or write command ended having moved `records` sectors: the
+    // drive's traffic count for `diskette` (not in the wrap).
+    void noteCommand(bool write, long long records);
+
     // The card's diagnostic wrap: on, every operation is on the wrap's own
     // tracks.
     void setWrap(bool on) { wrap_ = on; }

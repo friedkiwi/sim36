@@ -159,6 +159,10 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     const auto& device = m_.devices().diskette;
     fmt::print("  reads {} ({} record(s))   writes {} ({} record(s))\n", device.readsIssued(), device.recordsRead(),
                device.writesIssued(), device.recordsWritten());
+    const auto& t = drive.controllerTraffic();
+    if (t.readsIssued + t.writesIssued > 0)
+        fmt::print("  by the microcode CSP's diskette card: reads {} ({} record(s))   writes {} ({} record(s))\n",
+                   t.readsIssued, t.recordsRead, t.writesIssued, t.recordsWritten);
     if (device.protectedWrites() > 0)
         fmt::print("  write-protected: {} write request(s) answered 45, nothing written\n", device.protectedWrites());
 }

@@ -63,6 +63,14 @@ public:
     bool hasMedium() const { return medium_ != nullptr; }
 
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
+    // What the microcode CSP's diskette controller asked of the drive: its
+    // read and write commands and the records they moved (the native device
+    // layer counts its own).  For `diskette`; not part of a checkpoint.
+    struct Traffic {
+        long long readsIssued = 0, recordsRead = 0, writesIssued = 0, recordsWritten = 0;
+    };
+    Traffic& controllerTraffic() { return traffic_; }
+    const Traffic& controllerTraffic() const { return traffic_; }
     // False when the drive was already empty; nothing changes then.
     bool eject();
 
@@ -79,6 +87,7 @@ private:
 
     std::unique_ptr<storage::DisketteBackend> medium_;
     ChangeListener listener_;
+    Traffic traffic_;
     uint64_t changes_ = 0;
 };
 

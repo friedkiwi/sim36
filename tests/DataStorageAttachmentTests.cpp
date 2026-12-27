@@ -738,6 +738,10 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage once
         }
     CHECK(b.channel.lsrs[0x34] == 0x1200);
     CHECK((b.ios(0x8) & 0x18) == 0x18);
+    // The drive counts the command and its two records for `diskette`.
+    CHECK(b.drive.controllerTraffic().readsIssued == 1);
+    CHECK(b.drive.controllerTraffic().recordsRead == 2);
+    CHECK(b.drive.controllerTraffic().writesIssued == 0);
 }
 
 TEST_CASE("diskette: read data into main storage goes through the I/O ATR group IOCL E names")
