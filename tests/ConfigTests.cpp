@@ -14,6 +14,7 @@
 #include "Monitor/SimulatorSession.h"
 #include "Monitor/Tracer.h"
 #include "Storage/DiskBackend.h"
+#include "TempPath.h"
 
 using namespace sim36::configuration;
 using sim36::monitor::ConfigurationRenderer;
@@ -27,7 +28,7 @@ struct EmptyVolume {
     {
         path = std::filesystem::temp_directory_path() /
                ("sim36-media-default-" +
-                std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+                sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> image(9000 * sim36::storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(image.data()),
@@ -360,7 +361,7 @@ TEST_CASE("config: obsolete load_source aliases IPL source and cannot conflict")
     namespace fs = std::filesystem;
     int marker = 0;
     const fs::path path = fs::temp_directory_path() /
-        ("sim36-ipl-source-" + std::to_string(reinterpret_cast<std::uintptr_t>(&marker)) + ".conf");
+        ("sim36-ipl-source-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&marker)) + ".conf");
     auto write = [&](const std::string& sources) {
         std::ofstream out(path);
         out << "[machine]\nvolume = x.img\n" << sources
@@ -386,7 +387,7 @@ struct IniFile {
     explicit IniFile(const void* tag)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-ini-" + std::to_string(reinterpret_cast<std::uintptr_t>(tag)) + ".conf");
+               ("sim36-ini-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(tag)) + ".conf");
     }
     IniFile(const IniFile&) = delete;
     IniFile& operator=(const IniFile&) = delete;
@@ -582,7 +583,7 @@ TEST_CASE("printer file output appends the guest byte stream verbatim")
     sim36::monitor::Tracer trace;
     const fs::path path = fs::temp_directory_path() /
         ("sim36-printer-output-test-" +
-         std::to_string(reinterpret_cast<std::uintptr_t>(&trace)) + ".bin");
+         sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)) + ".bin");
     fs::remove(path);
     sim36::host::PrinterBackend printer("127.0.0.1", 0, "printer test", &trace, [] {}, "file", path.string());
     const uint8_t first[] = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6};
@@ -608,7 +609,7 @@ TEST_CASE("printer txtout creates one numbered decoded file per non-empty job")
     sim36::monitor::Tracer trace;
     const fs::path directory = fs::temp_directory_path() /
         ("sim36-printer-txtout-test-" +
-         std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+         sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     fs::remove_all(directory);
     fs::create_directories(directory);
     {
@@ -643,7 +644,7 @@ TEST_CASE("printer pdfout creates a numbered PDF with every supported paper colo
     sim36::monitor::Tracer trace;
     const fs::path directory = fs::temp_directory_path() /
         ("sim36-printer-pdfout-test-" +
-         std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+         sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     fs::remove_all(directory);
     const uint8_t text[] = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6, 0x0D};
     const std::vector<std::string> papers = {"green", "blue", "gray", "orange", "white"};

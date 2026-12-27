@@ -24,6 +24,7 @@
 #include "Storage/Ebcdic.h"
 #include "Storage/Library.h"
 #include "Storage/Vtoc.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using devices::IoBlock;
@@ -38,7 +39,7 @@ struct Volume {
     explicit Volume(int sectors)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-disk-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-disk-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> img(static_cast<std::size_t>(sectors) * DiskBackend::kSectorBytes, 0);
         for (int s = 0; s < sectors; ++s)
             for (int i = 0; i < DiskBackend::kSectorBytes; ++i)

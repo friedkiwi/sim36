@@ -191,6 +191,23 @@ private:
     // `panel`: the operator/CE control panel as the built-in debugger.
     void panelCommand(const std::vector<std::string>& a);
 
+    // ---- event breakpoints, reports, history, symbols (DebugCommands.cpp,
+    // docs/hardware-csp.md section 17.6)
+    static bool processorWord(const std::string& w);
+    static bool takeReportWord(const std::vector<std::string>& a, std::size_t at);
+    int controlStorageAddress(const processors::microcode::CspProcessorView& cp, const std::string& text,
+                              const std::string& what);
+    void breakProcessorEvent(const std::vector<std::string>& a);
+    void breakClearProcessor(const std::vector<std::string>& a);
+    void breakMspEvent(const std::vector<std::string>& a);
+    void breakClearMsp();
+    std::vector<std::string> processorEventLines();
+    void clearProcessorEvents();
+    void installMspBreakReporter();
+    void showCspHistory(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void showMspHistory(const std::vector<std::string>& a);
+    void setCspSymbols(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+
     // ---- diskette and tape (MediaCommands.cpp)
     void diskette(const std::vector<std::string>& a);
     void disketteRead(const std::vector<std::string>& a);
