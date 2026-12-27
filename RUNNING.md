@@ -82,6 +82,14 @@ test runs on the host network, one at a time across every suite of the same
 user (an exclusive lock on `/tmp/sim36-test-ports-<uid>.lock`), and says so
 on stderr.
 
+`sim36_tests` run by hand (outside `ctest`) isolates itself the same way
+before any test starts: a private network namespace on Linux, else the same
+port lock (`SIM36_TEST_NETNS=0` asks for the lock).  Several copies can then
+run at once, next to running SIM/36 instances, without meeting on a port.
+The 5362 firmware gates (`test/csp-ros-5362.py`, `test/selftest-5362.py`) run
+by hand put their SIM/36 runs through `test/netns-exec.py` for the same
+reason.
+
 The Linux test presets run four tests at a time (`ctest --preset linux`;
 `-j N` overrides it).  A whole run takes about as long as its longest test,
 the STARTREK acceptance gate (about four minutes), which starts first.
