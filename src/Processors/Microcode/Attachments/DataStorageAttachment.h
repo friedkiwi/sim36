@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "Processors/Microcode/Channel.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
@@ -74,6 +75,8 @@ public:
 // One storage device behind the attachment.
 class StorageDevice {
 public:
+    // Its part of a checkpoint (CspArchive.h).  A device that has none refuses.
+    virtual void checkpoint(CspArchive& a);
     virtual ~StorageDevice() = default;
     virtual uint8_t readRegister(uint8_t reg) = 0;
     virtual void writeRegister(uint8_t reg, uint8_t value) = 0;
@@ -97,6 +100,8 @@ public:
 
 class DataStorageAttachment final : public CspAttachment, private StorageDataPath {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a) override;
     static constexpr int kDevices = 8;
     static constexpr int kDisketteDevice = 6;
     // The block the block counter counts (DK-12).

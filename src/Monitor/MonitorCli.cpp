@@ -445,7 +445,13 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
                                        at, n, m_.state.backingBytes()));
     m_.state.write(at, b.data(), n);
     m_.state.msp.iar = static_cast<uint16_t>(at);
-    fmt::print("loaded {} bytes at {:04X}\n", b.size(), at);
+    // What does not fit is left out, and said so: the bytes up to the end of
+    // main storage are loaded.
+    if (static_cast<std::size_t>(n) < b.size())
+        fmt::print("loaded {} of {} bytes at {:04X}; the last {} did not fit below the end of main storage at {:06X}\n",
+                   n, b.size(), at, b.size() - static_cast<std::size_t>(n), m_.state.backingBytes());
+    else
+        fmt::print("loaded {} bytes at {:04X}\n", b.size(), at);
 }
 
 void MonitorCli::disassemble(const std::vector<std::string>& a)

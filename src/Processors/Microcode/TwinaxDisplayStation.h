@@ -31,11 +31,14 @@
 #include <vector>
 
 #include "Processors/Microcode/TwinaxStation.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
 class TwinaxDisplayStation final : public TwinaxStation {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     static constexpr int kRows = 24;
     static constexpr int kCols = 80;
     static constexpr int kCells = kRows * kCols;

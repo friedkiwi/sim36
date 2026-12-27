@@ -75,6 +75,7 @@
 #include <vector>
 
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::storage { class DiskBackend; }
 
@@ -150,6 +151,8 @@ struct FixedDiskStore {
 
 class FixedDiskDrive {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     static constexpr int kSectorBytes = 256;
     static constexpr int kSectorsPerTrack = 68;
     static constexpr int kHeads = 4;
@@ -239,6 +242,8 @@ private:
 
 class Disk21edAdapter final : public StorageDevice {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a) override;
     Disk21edAdapter(StorageDataPath& path, storage::DiskBackend* source = nullptr,
                     const FixedDiskCapacity& capacity = FixedDiskCapacity::kThirtyMegabytes,
                     long long firstSector = 0, FixedDiskStore* store = nullptr);
