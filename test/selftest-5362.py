@@ -97,6 +97,20 @@ DELIVERED_LINE = re.compile(r'(\d+) key\(s\) delivered')
 ROW_LINE = re.compile(r'^ ?(\d+) \|(.*)\|$')
 
 
+def simulate(cmd, work, name):
+    """Run one emulator process and return its output.  A process that
+    ends with a code other than 0 (killed, crashed, or refused its script)
+    is reported with its code and last lines, so a failed check after it
+    shows why the run had nothing to check."""
+    out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
+    text = out.stdout + out.stderr
+    if out.returncode != 0:
+        tail = '\n'.join(text.splitlines()[-15:])
+        print('selftest-5362: the %s run ended with code %d; its last lines:\n%s' % (name, out.returncode, tail),
+              file=sys.stderr)
+    return text
+
+
 def isolated(cmd):
     """The command, run where the station listeners (2301 and up while the
     multiplexer is off) cannot meet another process's ports.  Under ctest
@@ -140,8 +154,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 '%s'
                 'quit\n' % (option, ros, disk, diskette, watch, instructions, after))
     cmd = isolated([sim, '-s', script])
-    out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
-    text = out.stdout + out.stderr
+    text = simulate(cmd, work, name)
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
     if keep:
         os.makedirs(keep, exist_ok=True)
@@ -161,8 +174,7 @@ def run_restored(sim, work, ros, checkpoint, keys):
                 '%s'
                 'quit\n' % (ros, checkpoint, keys))
     cmd = isolated([sim, '-s', script])
-    out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
-    text = out.stdout + out.stderr
+    text = simulate(cmd, work, 'restored')
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
     if keep:
         with open(os.path.join(keep, 'restored.out'), 'w') as f:
@@ -191,8 +203,7 @@ def whole_setup(sim, work, ros, checkpoint, disks):
         f.write('set terminal multiplex off\nset firmware 5362 "%s"\nsnapshot load "%s"\n%squit\n'
                 % (ros, checkpoint, steps))
     cmd = isolated([sim, '-s', script])
-    out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
-    text = out.stdout + out.stderr
+    text = simulate(cmd, work, 'whole setup')
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
     if keep:
         with open(os.path.join(keep, 'whole.out'), 'w') as f:
