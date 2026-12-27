@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -504,6 +505,13 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
                                      : definition.tape == nullptr ? std::string()
                                                                   : definition.tape->path;
             parts.emplace_back(kSectionTape, [&](Writer& w) { w.directory(tape); });
+            // A one-file image goes in its own section with its extension,
+            // which says how it is framed (AWSTAPE for .aws, SIMH else).
+            if (!tape.empty() && fs::is_regular_file(tape))
+                parts.emplace_back(kSectionTapeFile, [&](Writer& w) {
+                    w.string(fs::path(tape).extension().string());
+                    w.file(tape);
+                });
             if (machine != nullptr) {
                 if (microcodeOf(*machine) != nullptr)
                     parts.emplace_back(kSectionMicrocode,
@@ -677,6 +685,18 @@ MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
                 std::string tape = r.directory(media, "tape0");
                 if (answer.config.tape == nullptr && !tape.empty()) answer.config.tape = std::make_unique<TapeConfig>();
                 if (answer.config.tape != nullptr) {
+                    answer.config.tape->path = tape;
+                    answer.config.tape->readOnly = tapeReadOnly;
+                }
+            } else if (n == kSectionTapeFile) {
+                const std::string extension = r.string();
+                if (extension.size() > 8 || (!extension.empty() && extension[0] != '.') ||
+                    !std::all_of(extension.begin() + (extension.empty() ? 0 : 1), extension.end(),
+                                 [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; }))
+                    invalid("unsafe tape image extension");
+                const std::string tape = r.file(media, "tape0" + extension);
+                if (!tape.empty()) {
+                    if (answer.config.tape == nullptr) answer.config.tape = std::make_unique<TapeConfig>();
                     answer.config.tape->path = tape;
                     answer.config.tape->readOnly = tapeReadOnly;
                 }

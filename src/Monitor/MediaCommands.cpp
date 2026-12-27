@@ -366,8 +366,24 @@ void MonitorCli::tape(const std::vector<std::string>& a)
                    medium->readPosition().toString());
         return;
     }
+    if (what == "wrap") {
+        // The wrap connector in place of the drive's signal cable, as the
+        // 5362 checkout asks for its 6157 adapter test; `off` plugs the
+        // drive back.
+        if (a.size() > 2) {
+            const std::string on = toLower(a[2]);
+            if (on != "on" && on != "off") {
+                fmt::print("tape wrap [on|off]\n");
+                return;
+            }
+            drive.setWrapPlugged(on == "on");
+        }
+        fmt::print("tape wrap connector: {}\n", drive.wrapPlugged() ? "plugged in at the adapter (the drive's cable is out)"
+                                                               : "out (the drive's cable is in)");
+        return;
+    }
     fmt::print("tape [load <path> [ro] | unload | init <path> <volid> [owner] | status | position | rewind | "
-               "space <block|file> <count> | mark [count] | vtoc | files]\n");
+               "space <block|file> <count> | mark [count] | wrap [on|off] | vtoc | files]\n");
 }
 
 void MonitorCli::tapeStatus()

@@ -43,6 +43,22 @@ customer setup diskette (DSKT01) in the drive:
    menu and on to the end is 1.74 billion CSP instructions, some four and a
    half minutes on a current host.
 
+5. With --tape-setup (the ctest test selftest_5362_tape, labels firmware
+   and slow) the machine is the 60 MB 5362 with a 6157 tape and a blank
+   cartridge.  A first run takes option 1000 to the menu and saves a
+   snapshot, which carries the cartridge.  A second run loads it, answers
+   the whole setup as in 4, and at the checkout menu chooses the tape
+   checkout instead of the end (2).  As the checkout asks, it plugs the
+   wrap connector in (`tape wrap on`) for the adapter's line test, plugs
+   the drive back with a blank scratch cartridge for the drive tests, and
+   then puts the cartridge in again write-protected.  Attn returns to the
+   menu, and 3 ends the checkout.  Every step must bring a new screen, no
+   step may end on an error's option field (the cursor on row 23), every
+   key must reach the controller, the configuration must be on the fixed
+   disk, the drive must have run the cartridge, and the scratch cartridge
+   on the host must have been written.  About 2.1 billion CSP
+   instructions after the menu, some five and a half minutes.
+
 The checks look at machine state only (SRC, stop, cursor, how many rows
 the screen fills, which cells are reverse-image blanks); no IBM screen
 text is part of the repository.
@@ -102,8 +118,16 @@ WHOLE_SETUP = [('18', 40), ('23', 40), ('3', 40), ('1', 40), ('1', 40), ('1', 40
                ('@DSKT02', 150), ('@DSKT03', 60), ('@DSKT02', 500), ('@DSKT03', 60),
                ('@DSKT01', 150), ('2', 40)]
 WHOLE_CHUNK = 10
-# The fixed disk, as `show csp` reports it.
-WRITTEN_LINE = re.compile(r'drive \(30 MB\):.*, (\d+) sector\(s\) written')
+# The 60 MB machine with a tape: the same answers to the checkout menu, then
+# its tape checkout (option 2 there) and the end (3).  '@wrap-on' plugs the
+# wrap connector in, '@scratch' plugs the drive back with a blank scratch
+# cartridge, '@protect' puts it back write-protected, '!Attn' presses Attn
+# with no Enter.
+TAPE_STEPS = WHOLE_SETUP[:-1] + [('2', 40), ('@wrap-on', 30), ('@scratch', 100), ('@protect', 100),
+                                 ('!Attn', 30), ('3', 40)]
+# The fixed disk and the tape drive, as `show csp` reports them.
+WRITTEN_LINE = re.compile(r'drive \(\d+ MB\):.*, (\d+) sector\(s\) written')
+MOTION_LINE = re.compile(r'QIC-02 drive:.*, (\d+) motion\(s\), (\d+) block\(s\) moved')
 CSP_LINE = re.compile(r'^CSP: (\d+) instructions, level \S+, SRC ([0-9A-F]{4}), (.*)$')
 CSP_I_LINE = re.compile(r'^CSP/I C0: (\d+) instructions')
 STATION_LINE = re.compile(r'cursor (\d+),(\d+)')
@@ -198,42 +222,54 @@ def run_restored(sim, work, ros, checkpoint, keys):
     return text
 
 
-def whole_setup(sim, work, ros, checkpoint, disks):
-    """The fourth run: the snapshot at the menu, then every answer and
-    diskette change of WHOLE_SETUP, the CSP and the console shown after each.
-    Returns the failures."""
-    steps = ''
+def answer_run(sim, work, ros, checkpoint, disks, steps, name):
+    """Load the menu snapshot and take `steps`: each an answer (keys, then
+    Enter), a diskette to put in, a tape action or a lone key, then the
+    millions of CSP instructions to run, the console shown every WHOLE_CHUNK
+    of them.  Returns the output, each step's last screen, how long each
+    took to settle and how many keys were sent."""
+    script = ''
     keys = 0
-    for answer, wait in WHOLE_SETUP:
-        if answer.startswith('@'):
-            steps += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+    scratch = os.path.join(work, 'scratch.tap')
+    for answer, wait in steps:
+        enter = True
+        if answer.startswith('@DSKT'):
+            script += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+        elif answer == '@wrap-on':
+            script += 'tape wrap on\n'
+        elif answer == '@scratch':
+            script += 'tape wrap off\ntape load "%s" new\n' % scratch
+        elif answer == '@protect':
+            script += 'tape unload\ntape load "%s" ro\n' % scratch
+        elif answer.startswith('!'):
+            script += 'console send %s\n' % answer[1:]
+            enter = False
+            keys += 1
         else:
-            steps += 'console type %s\nstep %d\n' % (answer, TYPE_INSTRUCTIONS)
+            script += 'console type %s\nstep %d\n' % (answer, TYPE_INSTRUCTIONS)
             keys += len(answer)
-        steps += 'console send Enter\n'
-        steps += ('step %d\nconsole screen\n' % (WHOLE_CHUNK * 1000000)) * (wait // WHOLE_CHUNK)
-        steps += 'show csp\n'
-        keys += 1
-    script = os.path.join(work, 'whole.sim')
-    with open(script, 'w') as f:
-        f.write('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\n%squit\n'
-                % (ros, panel_line(), checkpoint, steps))
-    cmd = isolated([sim, '-s', script])
+        if enter:
+            script += 'console send Enter\n'
+            keys += 1
+        script += ('step %d\nconsole screen\n' % (WHOLE_CHUNK * 1000000)) * (wait // WHOLE_CHUNK)
+        script += 'show csp\n'
+    path = os.path.join(work, name + '.sim')
+    with open(path, 'w') as f:
+        f.write('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\nshow csp\n%squit\n'
+                % (ros, panel_line(), checkpoint, script))
+    cmd = isolated([sim, '-s', path])
     out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
     text = out.stdout + out.stderr
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
     if keep:
-        with open(os.path.join(keep, 'whole.out'), 'w') as f:
+        with open(os.path.join(keep, name + '.out'), 'w') as f:
             f.write(text)
-    failures = 0
     every = screens(text)
-    if len(every) != sum(wait // WHOLE_CHUNK for _a, wait in WHOLE_SETUP):
-        print('FAIL: whole setup: the run stopped early; %d console screens' % len(every))
-        return 1
-    # Each step's last screen, and how many chunks it took to settle.
+    if len(every) != sum(wait // WHOLE_CHUNK for _a, wait in steps):
+        return text, None, None, keys
     shown, settled = [], []
     at = 0
-    for _answer, wait in WHOLE_SETUP:
+    for _answer, wait in steps:
         chunk = every[at:at + wait // WHOLE_CHUNK]
         at += len(chunk)
         shown.append(chunk[-1])
@@ -241,38 +277,105 @@ def whole_setup(sim, work, ros, checkpoint, disks):
         while first > 1 and chunk[first - 2][4] == chunk[-1][4]:
             first -= 1
         settled.append(first * WHOLE_CHUNK)
-    for i, (answer, _wait) in enumerate(WHOLE_SETUP):
+    return text, shown, settled, keys
+
+
+def setup_checks(label, steps, shown, text, keys):
+    """What the whole setup and the tape setup share: a new, full screen
+    after every step, the repeated diskette requests alike, the CSP running,
+    every key delivered and the configuration on the fixed disk."""
+    failures = 0
+    for i, (answer, _wait) in enumerate(steps):
         if i > 0 and shown[i][4] == shown[i - 1][4]:
-            print('FAIL: whole setup: step %d (%s) left the screen as it was' % (i + 1, answer))
+            print('FAIL: %s: step %d (%s) left the screen as it was' % (label, i + 1, answer))
             failures += 1
         if shown[i][3] < 3:
-            print('FAIL: whole setup: step %d (%s) shows a near-empty screen (%d rows)' % (i + 1, answer, shown[i][3]))
+            print('FAIL: %s: step %d (%s) shows a near-empty screen (%d rows)' % (label, i + 1, answer, shown[i][3]))
             failures += 1
     # The answer before each diskette change brings its request: diskette 2
     # after the feature screen (index 5) and after the first DSKT03 (7);
     # diskette 3 after each DSKT02 (6, 8).
     if shown[5][4] != shown[7][4]:
-        print('FAIL: whole setup: the two requests for diskette 2 differ')
+        print('FAIL: %s: the two requests for diskette 2 differ' % label)
         failures += 1
     if shown[6][4] != shown[8][4]:
-        print('FAIL: whole setup: the two requests for diskette 3 differ')
+        print('FAIL: %s: the two requests for diskette 3 differ' % label)
         failures += 1
     csp = last_csp(text)
     if csp is None or csp[2] != 'running':
-        print('FAIL: whole setup: the CSP should still be running; got %s' % (csp,))
+        print('FAIL: %s: the CSP should still be running; got %s' % (label, csp,))
         failures += 1
     if shown[-1][2] != keys:
-        print('FAIL: whole setup: %d keys should have reached the controller; %d did' % (keys, shown[-1][2]))
+        print('FAIL: %s: %d keys should have reached the controller; %d did' % (label, keys, shown[-1][2]))
         failures += 1
     written = [int(m.group(1)) for m in map(WRITTEN_LINE.search, text.splitlines()) if m]
     if not written or written[-1] < 1000:
-        print('FAIL: whole setup: the configuration should be on the fixed disk; %s sector(s) written'
-              % (written[-1] if written else 'no'))
+        print('FAIL: %s: the configuration should be on the fixed disk; %s sector(s) written'
+              % (label, written[-1] if written else 'no'))
         failures += 1
+    return failures, csp, written[-1] if written else 0
+
+
+def whole_setup(sim, work, ros, checkpoint, disks):
+    """The fourth run: the snapshot at the menu, then every answer and
+    diskette change of WHOLE_SETUP, the CSP and the console shown after each.
+    Returns the failures."""
+    text, shown, settled, keys = answer_run(sim, work, ros, checkpoint, disks, WHOLE_SETUP, 'whole')
+    if shown is None:
+        print('FAIL: whole setup: the run stopped early; %d console screens' % len(screens(text)))
+        return 1
+    failures, csp, written = setup_checks('whole setup', WHOLE_SETUP, shown, text, keys)
     if failures == 0:
         print('selftest-5362: the whole setup runs to the end of the checkout: %d screens, %d keys, '
-              '%d sectors written, %d CSP instructions' % (len(shown), keys, written[-1], csp[0]))
+              '%d sectors written, %d CSP instructions' % (len(shown), keys, written, csp[0]))
     print('selftest-5362: millions of CSP instructions each step took to settle: %s'
+          % ' '.join(str(n) for n in settled))
+    return failures
+
+
+def tape_setup(sim, work, ros, disks):
+    """The 60 MB machine with a tape: to the menu with a blank cartridge in
+    the drive, a snapshot, then the whole setup and the tape checkout from
+    it.  Returns the failures."""
+    checkpoint = os.path.join(work, 'tape-menu.s36')
+    text = run(sim, work, 'tape-menu', ros, disks['DSKT01'], '1000', TAPE_SETUP_INSTRUCTIONS,
+               'snapshot save "%s"\n' % checkpoint, size='60M', tape=True)
+    if 'snapshot: saved' not in text:
+        print('FAIL: 60 MB with tape: the snapshot at the menu was not saved')
+        return 1
+    text, shown, settled, keys = answer_run(sim, work, ros, checkpoint, disks, TAPE_STEPS, 'tape-setup')
+    failures = 0
+    # The snapshot carried the cartridge that was in the drive at the menu.
+    first = text[text.find('sim36> show csp'):]
+    if 'QIC-02 drive' not in first or 'no cartridge' in first.split('QIC-02 drive', 1)[1].splitlines()[0]:
+        print('FAIL: 60 MB with tape: the restored machine has no cartridge in the drive')
+        failures += 1
+    if shown is None:
+        print('FAIL: 60 MB with tape: the run stopped early; %d console screens' % len(screens(text)))
+        return failures + 1
+    more, csp, written = setup_checks('60 MB with tape', TAPE_STEPS, shown, text, keys)
+    failures += more
+    # A checkout error asks to bypass or retry on row 23, with the cursor
+    # there; none of the tape steps may end on it.
+    tape_from = len(WHOLE_SETUP) - 1
+    for i in range(tape_from, len(TAPE_STEPS)):
+        if shown[i][0] == 23:
+            print('FAIL: 60 MB with tape: step %d (%s) ends on an error\'s option field'
+                  % (i + 1, TAPE_STEPS[i][0]))
+            failures += 1
+    motion = [(int(m.group(1)), int(m.group(2))) for m in map(MOTION_LINE.search, text.splitlines()) if m]
+    if not motion or motion[-1][0] < 2:
+        print('FAIL: 60 MB with tape: the drive should have run the cartridge; %s' % (motion[-1:] or 'no drive',))
+        failures += 1
+    scratch = os.path.join(work, 'scratch.tap')
+    if not os.path.isfile(scratch) or os.path.getsize(scratch) == 0:
+        print('FAIL: 60 MB with tape: the scratch cartridge should have been written')
+        failures += 1
+    if failures == 0:
+        print('selftest-5362: 60 MB with tape: the whole setup and the tape checkout run to the end of the '
+              'checkout: %d screens, %d keys, %d sectors written, %d tape motion(s), %d CSP instructions'
+              % (len(shown), keys, written, motion[-1][0], csp[0]))
+    print('selftest-5362: 60 MB with tape: millions of CSP instructions each step took to settle: %s'
           % ' '.join(str(n) for n in settled))
     return failures
 
@@ -370,13 +473,20 @@ def main():
               '(docs/hardware-csp.md, "Verifying the self-test diskettes")')
         return SKIP
     whole = '--whole-setup' in sys.argv[1:]
+    tape = '--tape-setup' in sys.argv[1:]
     disks = {'DSKT01': diskette, 'DSKT02': os.environ.get('SIM36_DSKT02', ''),
              'DSKT03': os.environ.get('SIM36_DSKT03', '')}
-    if whole and not all(os.path.isfile(d) for d in disks.values()):
+    if (whole or tape) and not all(os.path.isfile(d) for d in disks.values()):
         print('skipped: the whole setup needs SIM36_DSKT02 and SIM36_DSKT03 as well')
         return SKIP
     failures = 0
     work = tempfile.mkdtemp(prefix='sim36-selftest-')
+    if tape:
+        try:
+            failures = tape_setup(sim, work, ros, disks)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return 1 if failures else 0
     try:
         if not whole:
             text = run(sim, work, 'determination', ros, diskette, '0000', DETERMINATION_LIMIT)

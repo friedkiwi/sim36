@@ -28,6 +28,10 @@
 //   41, 42  strobes: start a block write / read (in wrap mode, the
 //       sequencer's write / read sequence).  43: the recycle latch.
 //
+// With the wrap connector at the adapter's cable connector (`tape wrap on`, the machine's
+// tape drive holds the flag) the drive is off the cable: 44 shows the host's
+// own lines looped back and the 49 strobe returns data out (18.7, T-1/T-2).
+//
 // The device's request is any latched request or a 47 cause 02, 04 or 10.
 // A block moves between the drive and storage by the attachment's cycle
 // steal: IOL 8 00 with IOCL E 20 prepares the storage side (a write takes
@@ -70,6 +74,10 @@ public:
 
 private:
     bool wrapMode() const { return (wrap44_ & 0x08) != 0; }
+    // The wrap connector in place of the drive's cable (`tape wrap on`).
+    bool plugged() const;
+    uint8_t plugLines() const;
+    void plugStrobe();
     void poll();
     uint8_t status();
     void sequencerEdge(bool rise);
@@ -83,6 +91,7 @@ private:
 
     StorageDataPath& path_;
     Qic02Drive drive_;
+    devices::TapeDrive* tape_;   // the machine's drive: its cartridge and the wrap connector
     std::array<uint8_t, 32> reg_{};
     bool written4B_ = false;
     uint8_t control_ = 0;    // 45 as written

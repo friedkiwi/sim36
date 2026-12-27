@@ -533,7 +533,7 @@ TEST_CASE("21ED, two drives at A0: disk B is device 2, its request IOCS 8 20 bes
     dsa.ioControlLoad(0xA0, 0x0, 0x40);
     dsa.ioControlLoad(0xA0, 0x1, 0x00);
     CHECK(dsa.ioControlSense(0xA0, 0x8) == 0x40);
-    CHECK(dsa.ioControlSense(0xA0, 0xB) == 0x00);   // no DPC parity check: device 2 is there
+    CHECK((dsa.ioControlSense(0xA0, 0xB) & 0x20) == 0x00);   // no DPC parity check: device 2 is there
 }
 
 TEST_CASE("21ED: disk B reads the volume's second half; writes stay in memory")

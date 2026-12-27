@@ -491,6 +491,12 @@ if(Python3_Interpreter_FOUND)
     sim36_add_test(NAME selftest_5362_setup BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --whole-setup)
     set_tests_properties(selftest_5362_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The 60 MB 5362 with a 6157 tape: the whole setup, then the checkout's
+    # tape test with the wrap connector and a scratch cartridge, to the end
+    # of the checkout.  Same media as selftest_5362_setup; some six minutes.
+    sim36_add_test(NAME selftest_5362_tape BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --tape-setup)
+    set_tests_properties(selftest_5362_tape PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")

@@ -263,7 +263,10 @@ uint8_t DataStorageAttachment::ioControlSense(uint8_t, uint8_t m)
     case 0x4: v = bank().device; break;
     case 0x8: v = requests() & enabled_; break;
     case 0xB:
-        v = static_cast<uint8_t>((control_[0xB] & 0x03) | (control_[0xC] & kStorageToDevice) |
+        // Bits 03 are the buffer in use, 01 or 02: buffer 1 until an
+        // IOCL B selects buffer 2, so a card nothing has selected on yet
+        // reads 01 (section 18.11, W-8).
+        v = static_cast<uint8_t>(selectedBuffer() | (control_[0xC] & kStorageToDevice) |
                                  (timerFired_ ? 0x80 : 0) | (dpcParityCheck_ ? 0x20 : 0));
         break;
     case 0xE: v = 0x00; break;   // no data storage controller (ASSUMED)
