@@ -217,3 +217,15 @@ TEST_CASE("csp panel: the configured IPL option reaches the ROS as senses 9 and 
     CHECK(csp.panel().displayHigh() == 0x12);
     CHECK(csp.panel().displayLow() == 0x34);
 }
+
+TEST_CASE("csp panel: the IPL status byte follows the run function: 00 IPL, 10 Reload, 20 diagnostic diskette")
+{
+    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x1) == 0x00);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x2) == 0x10);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x3) == 0x20);
+    // `set machine ipl-source diskette` is function 3 whatever the panel shows.
+    CHECK(MicrocodeControlProcessor::iplStatusFor(true, 0x1) == 0x20);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(true, 0x2) == 0x20);
+    // A function that is not an IPL leaves the byte at 00.
+    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x4) == 0x00);
+}

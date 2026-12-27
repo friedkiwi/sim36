@@ -230,11 +230,14 @@ bool MspBridge::writeMain(uint16_t address, uint8_t value)
     return true;
 }
 
+// An attachment's cycle steal always goes through its I/O ATR group,
+// whatever PCSP and the CMR say about the CSP's own accesses (M-04).  No
+// program seen so far tells the two rules apart once the CMR is written
+// right: the 5362 customer setup keeps PCSP on while it cycle-steals.
 bool MspBridge::cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value)
 {
-    const machine::MspRegisters& r = m_.msp;
     int real = 0;
-    if (!m_.resolve(address, r.pactCsp, atrGroup - 0x80, write, real) || !m_.inRange(real, 1)) return false;
+    if (!m_.translate(address, atrGroup - 0x80, write, real) || !m_.inRange(real, 1)) return false;
     if (write)
         m_.writeByte(real, value);
     else
