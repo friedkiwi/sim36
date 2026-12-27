@@ -619,11 +619,13 @@ TEST_CASE("work station controller: a poll SICB from the CSP/I stores the statio
     CHECK(c.state().request[4]);
 }
 
-TEST_CASE("work station controller: an answer is stored as its frames' data bytes, and a short one is no check")
+TEST_CASE("work station controller: an answer is stored as its frames' data bytes; a short one is a length check with a time-out")
 {
     // A station that answers with a status frame and a data frame carrying
     // the end-of-message address: two bytes reach storage, the status and
     // the data, and the third byte the count leaves room for is untouched.
+    // The adapter waited for the third: a length check and a time-out, no
+    // overrun.
     struct TwoFrames final : TwinaxStation {
         uint8_t address() const override { return 2; }
         bool present() const override { return true; }
@@ -646,16 +648,16 @@ TEST_CASE("work station controller: an answer is stored as its frames' data byte
     r.run(BusCoupler::kStartBudget + 400);
     CHECK(c.controlStore().word(0x0102) == 0x405A);
     CHECK(c.controlStore().word(0x0103) == 0xFFFF);
-    CHECK((r.bc->adapter().status1() & 0xE0) == 0x00);   // no time-out, length check or overrun
+    CHECK((r.bc->adapter().status1() & 0xE0) == 0xC0);   // time-out and length check, no overrun
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
 }
 
-TEST_CASE("work station controller: an answer longer than the count stops at the count with a length check alone")
+TEST_CASE("work station controller: an answer longer than the count stops at the count with a length check and a time-out")
 {
     // A poll after Set Mode answered with two frames into a one-byte
     // receive: the status byte is stored, the data frame is taken off the
-    // line and dropped, and the adapter reports a length check with no
-    // overrun and no time-out (a controller treats that as a good end).
+    // line and dropped, and the adapter reports a length check and a
+    // time-out with no overrun (a controller treats that as a good end).
     struct TwoFrames final : TwinaxStation {
         uint8_t address() const override { return 2; }
         bool present() const override { return true; }
@@ -677,7 +679,7 @@ TEST_CASE("work station controller: an answer longer than the count stops at the
     r.cl(0x1, 0x20);
     r.run(BusCoupler::kStartBudget + 400);
     CHECK(c.controlStore().word(0x0102) == 0x01FF);
-    CHECK((r.bc->adapter().status1() & 0xE0) == 0x40);   // length check only
+    CHECK((r.bc->adapter().status1() & 0xE0) == 0xC0);   // length check and time-out, no overrun
     CHECK((r.bc->adapter().status2() & 0x60) == 0x60);   // op end, any check
 }
 
@@ -718,7 +720,41 @@ TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the di
     // The poll's answer: the status byte (power-on exception 7) alone.
     CHECK(c.controlStore().word(0x0109) == 0x0EFF);
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
-    CHECK((r.bc->adapter().status1() & 0x80) == 0x00);   // no time-out
+    // Its one frame in a two-byte receive: a length check with a time-out.
+    CHECK((r.bc->adapter().status1() & 0xE0) == 0xC0);
+}
+
+TEST_CASE("work station controller: an answer of exactly the count is no check; a count past 256 overruns")
+{
+    Rig r;
+    TwinaxDisplayStation console(0);
+    r.cabling.plug(0, 0, &console);
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    // Set mode, then a poll with a two-byte receive: two frames, no check.
+    c.controlStore().load(0x0100, {0x0060, 0x0113, 0x0000, 0x2000, 0x6200,   // 13 00, then 62
+                                   0x0080, 0x0110, 0xFFFF});                 // receive: poll, 2 bytes
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 400);
+    CHECK((r.bc->adapter().status2() & 0x60) == 0x40);   // op end, no check
+    CHECK((r.bc->adapter().status1() & 0xF8) == 0x00);
+
+    // A receive of 512 (count FF with word 0 bit 01): overrun, with the
+    // length check and time-out of the short answer.
+    Rig q;
+    TwinaxDisplayStation other(0);
+    q.cabling.plug(0, 0, &other);
+    ControllerProcessor& d = q.cspi();
+    const CspRegisterFile dregs(d.state(), d.family());
+    d.controlStore().load(0x0100, {0x0081, 0xFF10});
+    d.state().lsr[dregs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    d.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
+    q.cl(0x1, 0x20);
+    q.run(BusCoupler::kStartBudget + 400);
+    CHECK((q.bc->adapter().status1() & 0xE0) == 0xE0);
+    CHECK((q.bc->adapter().status2() & 0x60) == 0x60);
 }
 
 TEST_CASE("work station controller: a write chain ends past its last block for every select with bits 30 on")

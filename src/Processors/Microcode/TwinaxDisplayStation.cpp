@@ -10,42 +10,94 @@ namespace sim36::processors::microcode {
 
 namespace {
 
-// The keyboard.  The work station controller's code on the 5362's setup
-// diskette reads its console's keys in the scan code set of the 5255's
-// typewriter-style keyboard block, as a public keyboard reference
-// (sharktastica.co.uk's scan code diagrams, from IBM's public 5255
-// maintenance manual) lays the codes out by key position: the digit row
-// from 1D, the Q row from 19, the A row from 1C, the Z row from 18, the
-// space bar 04 and the wide key right of it 01, which the controller takes
-// as Enter.  Only the keys whose position settles their label are here:
-// letters (typed unshifted, the controller decides their case), digits,
-// space, hyphen, comma and period.  Other keys go by `console send <hex>`.
+// The keyboard: the 122-key typewriter keyboard the station reports with
+// keyboard ID 02, in the code set an IBM InfoWindow 3477 sends for it on the
+// cable (observed under em34xx, docs/hardware-csp.md section 18.3).  One code
+// a key position: the digit row 31-3C (1 to 9, 0, hyphen, equals), the Q row
+// from 21, the A row from 11, the Z row from 01, the space bar 0F.  Letters
+// go unshifted whatever their case: the controller decides their case.
 struct KeyCode {
     char ch;
     uint8_t code;
 };
 
 constexpr KeyCode kKeys[] = {
-    {'1', 0x1D}, {'2', 0x5D}, {'3', 0x2D}, {'4', 0x3D}, {'5', 0xBD}, {'6', 0x2F}, {'7', 0x8F},
-    {'8', 0x82}, {'9', 0x22}, {'0', 0xB0}, {'-', 0x30},
-    {'q', 0x19}, {'w', 0x59}, {'e', 0x29}, {'r', 0x39}, {'t', 0xB9}, {'y', 0x2B}, {'u', 0x8B},
-    {'i', 0x86}, {'o', 0x26}, {'p', 0xB4},
-    {'a', 0x1C}, {'s', 0x5C}, {'d', 0x2C}, {'f', 0x3C}, {'g', 0xBC}, {'h', 0x2E}, {'j', 0x8E},
-    {'k', 0x83}, {'l', 0x23},
-    {'z', 0x18}, {'x', 0x58}, {'c', 0x28}, {'v', 0x38}, {'b', 0xB8}, {'n', 0x2A}, {'m', 0x8A},
-    {',', 0x87}, {'.', 0x27},
-    {' ', 0x04},
+    {'1', 0x31}, {'2', 0x32}, {'3', 0x33}, {'4', 0x34}, {'5', 0x35}, {'6', 0x36}, {'7', 0x37},
+    {'8', 0x38}, {'9', 0x39}, {'0', 0x3A}, {'-', 0x3B}, {'=', 0x3C},
+    {'q', 0x21}, {'w', 0x22}, {'e', 0x23}, {'r', 0x24}, {'t', 0x25}, {'y', 0x26}, {'u', 0x27},
+    {'i', 0x28}, {'o', 0x29}, {'p', 0x2A},
+    {'a', 0x11}, {'s', 0x12}, {'d', 0x13}, {'f', 0x14}, {'g', 0x15}, {'h', 0x16}, {'j', 0x17},
+    {'k', 0x18}, {'l', 0x19}, {';', 0x1A}, {'\'', 0x1B},
+    {'z', 0x01}, {'x', 0x02}, {'c', 0x03}, {'v', 0x04}, {'b', 0x05}, {'n', 0x06}, {'m', 0x07},
+    {',', 0x08}, {'.', 0x09}, {'/', 0x0A},
+    {' ', 0x0F},
 };
 
+// The named keys: what each sends, and the 5250 AID a TN5250 client reports
+// for it (0: none, the client keeps the key to itself).  A key the keyboard
+// reaches in upper shift is sent with Shift around it, as the terminal
+// does; the command keys are CMD (6F) and a digit-row key.
 struct NamedKey {
-    const char* name;
-    uint8_t code;
-    uint8_t aid;   // the 5250 AID a TN5250 client reports for it; 0 = none
+    std::string name;
+    std::vector<uint8_t> codes;
+    uint8_t aid;
 };
 
-constexpr NamedKey kNamedKeys[] = {
-    {"enter", 0x01, 0xF1},
-    {"space", 0x04, 0},
+const std::vector<NamedKey>& namedKeys()
+{
+    using S = TwinaxDisplayStation;
+    static const std::vector<NamedKey> keys = [] {
+        std::vector<NamedKey> k = {
+            {"enter", {0x68}, 0xF1},
+            {"space", {0x0F}, 0},
+            {"fieldexit", {0x2D}, 0},
+            {"fieldplus", {0x4D}, 0},
+            {"fieldminus", {0x4E}, 0},
+            {"tab", {0x20}, 0},
+            {"backtab", {0x4B}, 0},
+            {"backspace", {0x3D}, 0},
+            {"reset", {0x7E}, 0},
+            {"attn", {0x7C}, 0},
+            {"sysreq", {S::kShiftMake, 0x7C, S::kShiftBreak}, 0},
+            {"help", {0x7D}, 0xF3},
+            {"print", {0x6E}, 0xF6},
+            {"dup", {0x4C}, 0},
+            {"erinp", {0x67}, 0},
+            {"newline", {0x0C}, 0},
+            {"insert", {0x6C}, 0},
+            {"delete", {S::kShiftMake, 0x6C, S::kShiftBreak}, 0},
+            {"up", {0x71}, 0},
+            {"down", {0x70}, 0},
+            {"left", {0x72}, 0},
+            {"right", {0x73}, 0},
+            {"rollup", {S::kShiftMake, 0x71, S::kShiftBreak}, 0xF5},
+            {"rolldown", {S::kShiftMake, 0x70, S::kShiftBreak}, 0xF4},
+            {"clear", {S::kShiftMake, S::kCommandPrefix, 0x3D, S::kShiftBreak}, 0xBD},
+        };
+        for (int n = 1; n <= 24; n++) {
+            const uint8_t digit = static_cast<uint8_t>(0x30 + (n - 1) % 12 + 1);
+            NamedKey key{fmt::format("pf{}", n), {}, static_cast<uint8_t>(n <= 12 ? 0x30 + n : 0xB0 + n - 12)};
+            // Upper shift for PF13-PF24.
+            if (n > 12) key.codes.push_back(S::kShiftMake);
+            key.codes.push_back(S::kCommandPrefix);
+            key.codes.push_back(digit);
+            if (n > 12) key.codes.push_back(S::kShiftBreak);
+            k.push_back(key);
+        }
+        return k;
+    }();
+    return keys;
+}
+
+// Other spellings of the named keys.
+struct Alias {
+    const char* alias;
+    const char* name;
+};
+
+constexpr Alias kAliases[] = {
+    {"fieldadvance", "tab"}, {"erase", "erinp"}, {"eraseinput", "erinp"}, {"attention", "attn"},
+    {"systemrequest", "sysreq"}, {"field+", "fieldplus"}, {"field-", "fieldminus"},
 };
 
 std::string lower(const std::string& s)
@@ -73,6 +125,7 @@ void TwinaxDisplayStation::resetLogic()
     lastWrite_ = 0;
     exception_ = kExceptionPowerOn;
     responseLevel_ = false;
+    alternate_ = false;
     lastKey_ = 0;
     resetPending_ = false;
     readQueue_.clear();
@@ -171,6 +224,7 @@ uint8_t TwinaxDisplayStation::pollStatus() const
 {
     uint8_t s = static_cast<uint8_t>((exception_ & 7) << 1);
     if (responseLevel_) s |= kStatusResponseLevel;
+    if (alternate_) s |= kStatusAlternate;
     if (exception_ == 0 && pendingKeys() > 0) s |= kStatusOutstanding;
     return s;
 }
@@ -205,6 +259,8 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
     uint8_t status = pollStatus();
     if (lastKey_ != 0) status |= kStatusOutstanding;
     if (busy || resetPending_) status |= kStatusBusy;
+    // Bit 20 changes with every poll answer, repeated or new.
+    alternate_ = !alternate_;
     // Before Set Mode the answer is the status frame alone, with the
     // end-of-message address.  After it every poll answer has two frames:
     // the status, then a data frame with the end-of-message address that
@@ -244,9 +300,48 @@ std::string TwinaxDisplayStation::messageText(const std::vector<uint8_t>& sent, 
     return text;
 }
 
+namespace {
+
+// The operand frames of the commands that can be followed by another in the
+// same message (the station's command queue); -1 for the others, which take
+// the rest of the message or end it.
+int queuedOperands(uint8_t command)
+{
+    switch (command) {
+    case TwinaxDisplayStation::kSetMode:
+    case TwinaxDisplayStation::kWriteControlData:
+    case TwinaxDisplayStation::kWriteControlDataIndicators:
+    case TwinaxDisplayStation::kWriteDataLoadCursorIndicators:
+        return 1;
+    case TwinaxDisplayStation::kLoadAddressCounter:
+    case TwinaxDisplayStation::kLoadReferenceCounter:
+    case TwinaxDisplayStation::kLoadCursorRegister:
+        return 2;
+    case TwinaxDisplayStation::kClear:
+    case TwinaxDisplayStation::kMoveData:
+    case TwinaxDisplayStation::kEndOfQueue:
+        return 0;
+    default:
+        return -1;
+    }
+}
+
+}  // namespace
+
 std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_t>& frames)
 {
     const uint8_t command = frames[0];
+    // A message can queue several commands: one with a fixed number of
+    // operands is carried out, then the frames after them are the next.
+    // A read, a write's data and the commands not listed end the message.
+    const int operands = queuedOperands(command);
+    if (operands >= 0 && frames.size() > static_cast<std::size_t>(operands) + 1) {
+        const auto split = frames.begin() + operands + 1;
+        std::vector<TwinaxFrame> answer = carryOut(std::vector<uint8_t>(frames.begin(), split));
+        std::vector<TwinaxFrame> rest = carryOut(std::vector<uint8_t>(split, frames.end()));
+        answer.insert(answer.end(), rest.begin(), rest.end());
+        return answer;
+    }
     commandCounts_[command]++;
     auto byteAt = [&](std::size_t i) -> uint8_t { return i < frames.size() ? frames[i] : 0; };
 
@@ -373,8 +468,56 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         queueRead(addressCounter_, (addressCounter_ / kCols) * kCols + kCols - 1);
         return {};
     default:
-        unmodelled_[command]++;
+        if (!readIdentification(command)) unmodelled_[command]++;
         return {};
+    }
+}
+
+bool TwinaxDisplayStation::readIdentification(uint8_t command)
+{
+    // The reads that identify the station and report its counters: each
+    // queues its answer for the next Read Activate, as the other reads do.
+    // Frames after the command in the same message are not looked at.
+    switch (command) {
+    case kReadDeviceId:
+        readQueue_.push_back(kDeviceIdDisplay);
+        return true;
+    case kReadKeyboardId:
+        readQueue_.push_back(kKeyboardIdTypewriter);
+        return true;
+    case kReadModelId:
+        readQueue_.push_back(kModelIdMonochrome);
+        return true;
+    case kReadExtendedId:
+        // Sixteen bytes: the model byte, two bytes all ones, thirteen zero.
+        readQueue_.push_back(kModelIdMonochrome);
+        readQueue_.insert(readQueue_.end(), {0xFF, 0xFF});
+        readQueue_.insert(readQueue_.end(), 13, 0x00);
+        return true;
+    case 0x4C:
+    case 0x6C:
+        readQueue_.push_back(0x80);
+        return true;
+    case 0x9C:
+    case 0xAC:
+    case 0xBC:
+    case 0xCC:
+    case 0xDC:
+    case 0xEC:
+    case 0xFC:
+        readQueue_.push_back(0x00);
+        return true;
+    case kReadRegisters:
+    case 0x7C:
+        // The address counter, the cursor and the reference counter, two
+        // bytes each, high byte first.
+        for (uint16_t v : {addressCounter_, cursor_, referenceCounter_}) {
+            readQueue_.push_back(static_cast<uint8_t>(v >> 8));
+            readQueue_.push_back(static_cast<uint8_t>(v & 0xFF));
+        }
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -423,6 +566,12 @@ void TwinaxDisplayStation::pressKey(uint8_t scanCode)
     keys_.push_back(scanCode);
 }
 
+void TwinaxDisplayStation::pressKeys(const std::vector<uint8_t>& codes)
+{
+    std::lock_guard<std::mutex> lock(keyGate_);
+    keys_.insert(keys_.end(), codes.begin(), codes.end());
+}
+
 int TwinaxDisplayStation::pendingKeys() const
 {
     std::lock_guard<std::mutex> lock(keyGate_);
@@ -450,36 +599,46 @@ bool TwinaxDisplayStation::typeText(const std::string& text)
         if (!scanCodesForChar(ch, codes)) return false;
         all.insert(all.end(), codes.begin(), codes.end());
     }
-    for (uint8_t c : all) pressKey(c);
+    pressKeys(all);
     return true;
 }
 
-bool TwinaxDisplayStation::scanCodeForKey(const std::string& name, uint8_t& scanCode)
+bool TwinaxDisplayStation::keyCodes(const std::string& name, std::vector<uint8_t>& codes)
 {
-    const std::string n = lower(name);
-    for (const NamedKey& k : kNamedKeys)
+    codes.clear();
+    std::string n = lower(name);
+    for (const Alias& al : kAliases)
+        if (n == al.alias) n = al.name;
+    // F1-F24 as well as PF1-PF24.
+    if (n.size() >= 2 && n[0] == 'f' && std::isdigit(static_cast<unsigned char>(n[1]))) n = "p" + n;
+    for (const NamedKey& k : namedKeys())
         if (n == k.name) {
-            scanCode = k.code;
+            codes = k.codes;
             return true;
         }
-    if (n.size() == 1) {
-        std::vector<uint8_t> codes;
-        if (scanCodesForChar(name[0], codes) && codes.size() == 1) {
-            scanCode = codes[0];
-            return true;
-        }
-    }
+    if (name.size() == 1) return scanCodesForChar(name[0], codes);
     return false;
 }
 
-bool TwinaxDisplayStation::scanCodeForAid(uint8_t aid, uint8_t& scanCode)
+bool TwinaxDisplayStation::aidCodes(uint8_t aid, std::vector<uint8_t>& codes)
 {
-    for (const NamedKey& k : kNamedKeys)
+    codes.clear();
+    for (const NamedKey& k : namedKeys())
         if (k.aid != 0 && k.aid == aid) {
-            scanCode = k.code;
+            codes = k.codes;
             return true;
         }
     return false;
+}
+
+std::string TwinaxDisplayStation::keyNames()
+{
+    std::string out;
+    for (const NamedKey& k : namedKeys()) {
+        if (k.name.rfind("pf", 0) == 0) continue;
+        out += (out.empty() ? "" : " ") + k.name;
+    }
+    return out + " PF1-PF24";
 }
 
 const char* TwinaxDisplayStation::commandName(uint8_t command)
@@ -495,6 +654,20 @@ const char* TwinaxDisplayStation::commandName(uint8_t command)
     case kReadData: return "read data";
     case kReadDataModified: return "read data (modifier 10)";
     case kReadToEndOfLine: return "read to end of line";
+    case kReadDeviceId: return "read device id";
+    case kReadKeyboardId: return "read keyboard id";
+    case kReadModelId: return "read model id";
+    case kReadExtendedId: return "read extended id";
+    case 0x4C:
+    case 0x6C:
+    case 0x9C:
+    case 0xAC:
+    case 0xBC:
+    case 0xCC:
+    case 0xDC:
+    case 0xEC:
+    case 0xFC: return "read id (modified)";
+    case 0x7C: return "read registers (modified)";
     case kPoll: return "poll";
     case kWriteDataLoadCursor: return "write data and load cursor";
     case kClear: return "clear";

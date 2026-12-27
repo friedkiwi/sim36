@@ -541,6 +541,8 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     a.io(quietCount_);
     a.io(silentChecks_);
     a.io(quietResets_);
+    // The status bit that changes with every poll answer.
+    a.io(alternate_);
     // A new generation, so the host repaints what was restored.
     if (a.loading()) touch();
 }
