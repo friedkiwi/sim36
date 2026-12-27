@@ -39,6 +39,17 @@ FIELDS = ('count', 'level', 'address', 'word', 'word2', 'src')
 RECORD = re.compile(r'^csp +(\d{10} [0-5M] [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4})$')
 
 
+def isolated(cmd):
+    """The command, run where the station listeners (2301 and up while the
+    multiplexer is off) cannot meet another process's ports.  Under ctest
+    (test/netns-exec.py, which sets SIM36_TEST_PORTS_ISOLATED) the gate is
+    isolated already; run by hand it goes through netns-exec.py itself: a
+    private network namespace, else the shared port lock."""
+    if os.environ.get('SIM36_TEST_PORTS_ISOLATED'):
+        return cmd
+    return [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'netns-exec.py')] + cmd
+
+
 def find_ros():
     path = os.environ.get('SIM36_FIRMWARE_5362', '')
     if path:
@@ -130,7 +141,7 @@ def main():
                     'quit\n' % (disk, os.path.abspath(ros), RUN_LIMIT))
         # About 2.5 million trace lines: to a file, not into memory.
         with open(output, 'w') as out:
-            p = subprocess.run([sim36, '-s', script], cwd=tmp, stdin=subprocess.DEVNULL,
+            p = subprocess.run(isolated([sim36, '-s', script]), cwd=tmp, stdin=subprocess.DEVNULL,
                                stdout=out, stderr=subprocess.STDOUT, timeout=1500)
         lines = 0
         other = []

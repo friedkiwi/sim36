@@ -470,19 +470,21 @@ if(Python3_Interpreter_FOUND)
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     # The 5362 IPL ROS on the microcode CSP against the research emulator's
     # trace; skipped without SIM36_FIRMWARE_5362 and SIM36_CSP_XCHECK_REF.
-    add_test(NAME csp_ros_5362 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/csp-ros-5362.py)
+    # BINDS_PORTS: with the multiplexer off each station listens on its own
+    # port (2301 and up); the self-test gate's runs do the same.
+    sim36_add_test(NAME csp_ros_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/csp-ros-5362.py)
     set_tests_properties(csp_ros_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     # IBM's 5362 customer setup diskette on the microcode CSP: the problem
     # determination ends at SRC 194F, and the setup reaches its first menu
     # on the console; skipped without SIM36_FIRMWARE_5362 and SIM36_DSKT01.
-    add_test(NAME selftest_5362 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py)
+    sim36_add_test(NAME selftest_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py)
     set_tests_properties(selftest_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS firmware
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     # The same setup answered to the end of its checkout, from the menu
     # snapshot, changing diskettes when asked; skipped without SIM36_DSKT02
     # and SIM36_DSKT03 as well.  A few minutes.
-    add_test(NAME selftest_5362_setup COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --whole-setup)
+    sim36_add_test(NAME selftest_5362_setup BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --whole-setup)
     set_tests_properties(selftest_5362_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
