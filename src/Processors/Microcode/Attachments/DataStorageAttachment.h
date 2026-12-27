@@ -85,7 +85,8 @@ public:
         (void)m;
         (void)value;
     }
-    // An I/O control load to the attachment that the device acts on as well.
+    // An I/O control load to the attachment (any but IOCL 1, the device's
+    // own register), which the device may act on or note.
     virtual void attachmentControl(uint8_t m, uint8_t value)
     {
         (void)m;

@@ -20,6 +20,7 @@
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+#include "Processors/Microcode/Attachments/Tape6157.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
 
@@ -109,6 +110,14 @@ void MicrocodeControlProcessor::configureAttachments()
         devices::DisketteDrive* drive = &media_->diskette;
         dsa->addDevice(DataStorageAttachment::kDisketteDevice, [drive](StorageDataPath& path) {
             return std::make_unique<Dlc6Diskette>(path, drive);
+        });
+    }
+    // The 6157 tape, device 2 at B0 (section 18.7), when the machine has a
+    // tape drive (`attach tape0`); the cartridge in it may come and go.
+    if (media_ != nullptr && cfg_.tape) {
+        devices::TapeDrive* tape = &media_->tape;
+        dsa->addDevice(Tape6157::kDevice, [tape](StorageDataPath& path) {
+            return std::make_unique<Tape6157>(path, tape);
         });
     }
     std::unique_ptr<DataStorageAttachment> dsa2;
