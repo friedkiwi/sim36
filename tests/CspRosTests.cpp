@@ -18,6 +18,7 @@
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/CspTrace.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::microcode;
@@ -38,7 +39,7 @@ CspTraceRecord record(uint64_t n, CspLevel level, uint16_t address, uint16_t wor
 
 std::filesystem::path scratchFile(const char* name)
 {
-    return std::filesystem::temp_directory_path() / (std::string("sim36-csp-ros-") + name);
+    return std::filesystem::temp_directory_path() / ("sim36-csp-ros-" + sim36::test::processTag() + "-" + name);
 }
 
 CspTraceComparison compareText(const std::string& a, const std::string& b, std::size_t context = 2)

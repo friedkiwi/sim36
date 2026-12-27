@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include "TempPath.h"
 
 namespace sim36::tests {
 
@@ -28,7 +29,7 @@ public:
         static std::atomic<int> serial{0};
         path_ = std::filesystem::temp_directory_path() /
                 ("sim36-trace-" + std::to_string(serial++) + "-" +
-                 std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".trace");
+                 sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".trace");
         file_ = std::fopen(path_.string().c_str(), "wb");
         REQUIRE(file_ != nullptr);
     }

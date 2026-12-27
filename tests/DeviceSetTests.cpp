@@ -19,6 +19,7 @@
 #include "Storage/DiskBackend.h"
 #include "Storage/DisketteBackend.h"
 #include "TraceFile.h"
+#include "TempPath.h"
 
 using namespace sim36;
 
@@ -31,7 +32,7 @@ struct EmptyVolume
     EmptyVolume()
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-device-set-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-device-set-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));

@@ -18,6 +18,7 @@
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using processors::controlstorage::As36ControlStorageProcessor;
@@ -47,7 +48,7 @@ struct SparseVolume {
     explicit SparseVolume(long long sectors)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-udt-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-udt-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         { std::ofstream out(path, std::ios::binary); }
         std::filesystem::resize_file(path, static_cast<std::uintmax_t>(sectors) * storage::DiskBackend::kSectorBytes);
     }

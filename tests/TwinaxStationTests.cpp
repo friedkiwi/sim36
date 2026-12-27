@@ -46,6 +46,7 @@
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Processors/Microcode/TwinaxStation.h"
 #include "Storage/Ebcdic.h"
+#include "TempPath.h"
 
 using sim36::processors::microcode::TwinaxCabling;
 using sim36::processors::microcode::TwinaxDisplayStation;
@@ -120,7 +121,7 @@ namespace fs = std::filesystem;
 std::string output(const std::function<void()>& f)
 {
     static int serial = 0;
-    const fs::path path = fs::temp_directory_path() / ("sim36-twinax-out-" + std::to_string(serial++) + ".txt");
+    const fs::path path = fs::temp_directory_path() / ("sim36-twinax-out-" + sim36::test::processTag() + "-" + std::to_string(serial++) + ".txt");
     std::fflush(stdout);
     const int saved = SIM36_DUP(SIM36_FILENO(stdout));
     std::FILE* file = std::fopen(path.string().c_str(), "wb");
@@ -149,7 +150,7 @@ struct ConsoleMachine {
 
     explicit ConsoleMachine(const std::string& cspType)
     {
-        dir = fs::temp_directory_path() / ("sim36-twinax-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        dir = fs::temp_directory_path() / ("sim36-twinax-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         const fs::path volume = dir / "volume.img";
         {

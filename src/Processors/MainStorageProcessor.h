@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,8 +58,28 @@ public:
         std::string member;
         std::string description;
     };
-    void setBreakpoint(uint16_t address, const std::string& description);
+    // `report`: the breakpoint calls onBreakpointReport and the MSP runs on
+    // (`break <a> report`, docs/hardware-csp.md section 17.6).
+    void setBreakpoint(uint16_t address, const std::string& description, bool report = false);
     bool clearBreakpoint(uint16_t address);
+    bool reportingBreakpoint(uint16_t address) const { return reportingBreakpoints_.count(address) != 0; }
+    std::function<void(uint16_t iar, const std::string& description)> onBreakpointReport;
+
+    // ---- the history ring (`trace history`, `show cpu history|hot`) ---
+    // The last kHistoryCapacity instructions fetched, while the tracer's
+    // TraceHistory flag is on: count, IAR and the instruction's bytes.
+    struct HistoryEntry {
+        long long count = 0;
+        uint16_t iar = 0;
+        uint8_t length = 0;
+        std::array<uint8_t, InstructionSet::kMaxLength> raw{};
+    };
+    static constexpr std::size_t kHistoryCapacity = 65536;
+    std::size_t historyCount() const { return historyCount_; }
+    // The last n entries, oldest first.
+    std::vector<HistoryEntry> history(std::size_t n) const;
+    // An entry's instruction, decoded from the bytes it recorded.
+    static Instruction decodeHistory(const HistoryEntry& e);
     void setMemberBreakpoint(uint16_t address, uint16_t offset, const std::string& member,
                              const std::string& description);
     bool clearMemberBreakpoint(uint16_t address, const std::string& member);
@@ -242,6 +263,11 @@ private:
     Abort abort_ = Abort::None;
     machine::StorageProtection protectionFault_;
     std::map<uint16_t, std::string> breakpoints_;
+    std::set<uint16_t> reportingBreakpoints_;
+    void recordHistory(uint16_t iar, const Instruction& insn);
+    std::vector<HistoryEntry> history_;
+    std::size_t historyNext_ = 0;
+    std::size_t historyCount_ = 0;
     std::map<uint16_t, std::vector<MemberBreakpoint>> memberBreakpoints_;
     bool haveResumePastBreak_ = false;
     bool stoppedAtBreakpoint_ = false;

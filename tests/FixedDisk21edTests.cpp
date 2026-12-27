@@ -20,6 +20,7 @@
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/DiskBackend.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::microcode;
@@ -537,7 +538,7 @@ TEST_CASE("21ED, two drives at A0: disk B is device 2, its request IOCS 8 20 bes
 
 TEST_CASE("21ED: disk B reads the volume's second half; writes stay in memory")
 {
-    const fs::path dir = fs::temp_directory_path() / "sim36-21ed-second-half";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-second-half-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path image = dir / "volume.img";
     {
@@ -573,7 +574,7 @@ struct MachineRun {
 MachineRun runOnMachine(const std::vector<uint16_t>& program, std::uintmax_t volumeBytes)
 {
     const fs::path dir = fs::temp_directory_path() /
-                         ("sim36-21ed-machine-" + std::to_string(reinterpret_cast<std::uintptr_t>(&program)) + "-" +
+                         ("sim36-21ed-machine-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&program)) + "-" +
                           std::to_string(volumeBytes));
     fs::create_directories(dir);
     const fs::path volume = dir / "volume.img";
@@ -650,7 +651,7 @@ TEST_CASE("21ED machine: a 60 MB volume puts one 60 MB drive at A0 device 1; a 1
 
 TEST_CASE("21ED: writes go to a writable volume, an overlay keeps them, a read-only volume's file is never changed")
 {
-    const fs::path dir = fs::temp_directory_path() / "sim36-21ed-volume-modes";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-volume-modes-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path image = dir / "volume.img";
     std::vector<uint8_t> sector(256);
@@ -758,7 +759,7 @@ TEST_CASE("21ED: a sector written with a bad check field still reads as one afte
 TEST_CASE("21ED machine: the fixed disk's writes survive a power-on; a read-only volume's file stays as it was")
 {
     for (const bool readOnly : {false, true}) {
-        const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-power-on-" + std::to_string(readOnly));
+        const fs::path dir = fs::temp_directory_path() / ("sim36-21ed-power-on-" + std::to_string(readOnly) + "-" + sim36::test::processTag());
         fs::create_directories(dir);
         const fs::path volume = dir / "volume.img";
         { std::ofstream out(volume, std::ios::binary); }

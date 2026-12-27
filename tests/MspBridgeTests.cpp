@@ -33,6 +33,7 @@
 #include "Processors/Microcode/MspBridge.h"
 #include "Processors/MspHardwareControl.h"
 #include "Processors/MspServiceHost.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors;
@@ -582,7 +583,7 @@ struct MicrocodeScratch {
     MicrocodeScratch()
     {
         dir = std::filesystem::temp_directory_path() /
-              ("sim36-microcode-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-microcode-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         std::filesystem::create_directories(dir);
         const auto volume = dir / "volume.img";
         {

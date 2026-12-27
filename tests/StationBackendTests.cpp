@@ -24,6 +24,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #endif
+#include "TempPath.h"
 
 using namespace sim36;
 using host::WorkstationBackend;
@@ -626,7 +627,7 @@ TEST_CASE("machine: the system powering off clears every display, keeps its conn
     monitor::Tracer trace;
     // A blank volume: nothing here reads it, the machine only opens it.
     const fs::path volume = fs::temp_directory_path() /
-                            ("sim36-poweroff-volume-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+                            ("sim36-poweroff-volume-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     {
         std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(volume, std::ios::binary);
@@ -700,7 +701,7 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
     namespace fs = std::filesystem;
     monitor::Tracer trace;
     const fs::path dir = fs::temp_directory_path() /
-                         ("sim36-console-restore-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+                         ("sim36-console-restore-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     fs::create_directories(dir);
     {
         std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
@@ -847,7 +848,7 @@ TEST_CASE("snapshot: a display in text (WP) mode keeps its text lines across a s
     namespace fs = std::filesystem;
     monitor::Tracer trace;
     const fs::path dir = fs::temp_directory_path() /
-                         ("sim36-text-restore-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+                         ("sim36-text-restore-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     fs::create_directories(dir);
     {
         std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
