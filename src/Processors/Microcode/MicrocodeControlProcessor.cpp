@@ -261,6 +261,7 @@ void MicrocodeControlProcessor::configureAttachments()
     host.controlStore = &cs_;
     host.family = &family_;
     host.mainStorage = bridge_.get();
+    host.cycleSteal = bridge_.get();
     host.clock = control_.get();
     host.machineCheck = [this](uint8_t peb) { core_->machineCheck(peb); };
     auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling_);

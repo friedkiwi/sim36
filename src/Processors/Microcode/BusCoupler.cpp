@@ -14,6 +14,9 @@ namespace {
 constexpr uint8_t kCebInvalidDeviceAddress = 0x40;
 constexpr uint8_t kCebBadParityIn = 0x20;
 
+// The I/O ATR group the coupler's main storage cycle steals go through.
+constexpr uint8_t kIoAtrGroup = 0xE0;
+
 // IOL 6 enable bits on the CSP/S side.
 constexpr uint8_t kEnableMaster = 0x01;
 constexpr uint8_t kEnableOpEnd = 0x02;
@@ -476,10 +479,17 @@ bool BusCoupler::transfer(bool toHost, uint16_t count, uint8_t tag, uint8_t coun
             const auto m = static_cast<uint16_t>(a + i);
             const uint32_t cb = (ci + i) & 0x1FFFF;
             if (toHost) {
-                if (host_.mainStorage != nullptr) host_.mainStorage->writeMain(m, ccs.byte(cb));
+                uint8_t b = ccs.byte(cb);
+                if (host_.cycleSteal != nullptr)
+                    host_.cycleSteal->cycleStealMain(m, kIoAtrGroup, true, b);
+                else if (host_.mainStorage != nullptr)
+                    host_.mainStorage->writeMain(m, b);
             } else {
                 uint8_t b = 0;
-                if (host_.mainStorage != nullptr) host_.mainStorage->readMain(m, b);
+                if (host_.cycleSteal != nullptr)
+                    host_.cycleSteal->cycleStealMain(m, kIoAtrGroup, false, b);
+                else if (host_.mainStorage != nullptr)
+                    host_.mainStorage->readMain(m, b);
                 ccs.setByte(cb, b);
             }
         }
