@@ -392,6 +392,24 @@ std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t 
 
 std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length)
 {
+    // A write in step (IOL 8 20, the serializer without storage) after
+    // one-block moves into the buffer, and with IOL 0 short of FF, takes
+    // its bytes from the buffer, the moved bytes over and over; there is no
+    // cycle steal and the address stays (INFERRED / ASSUMED, section 18.5).
+    // The microcode fills a run of sectors with one pattern this way.
+    Counters& c = bank();
+    if (c.serializer.running && !c.serializer.withStorage && c.preload > 0 && c.load[0] != 0xFF) {
+        const std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
+        const std::size_t origin = systemOrigin(c);
+        for (std::size_t i = 0; i < length; ++i) {
+            const std::size_t at = origin + static_cast<std::size_t>(i % c.preload);
+            data[i] = at < buffer.size() ? buffer[at] : 0;
+        }
+        if (eventsOn()) event(fmt::format("write repeats the {} byte(s) moved into the buffer, {} byte(s)", c.preload, length));
+        c.preload = 0;
+        countBlocks(length);
+        return length;
+    }
     const std::size_t moved = moveFromStorage(data, length);
     countBlocks(moved);
     return moved;
@@ -548,11 +566,15 @@ void DataStorageAttachment::bufferTransfer()
     if ((control_[0xC] & kStorageToDevice) != 0) {
         // Storage -> buffer fills on from where the last move ended
         // (section 18.5: the directory search's eight moves after one
-        // IOL 8 60).
+        // IOL 8 60).  Under IOL 9 0E a move carries one block: the first
+        // IOL 1 + 1 bytes, then 128 (INFERRED / ASSUMED, section 18.5).
+        const std::size_t one = bank().fill == 0 ? (bank().load[1] & 0x7FU) + 1 : kBlockBytes;
+        const std::size_t m = (bank().mode & 0x0E) == 0x0E ? std::min(n, one) : n;
         const std::size_t at = origin + static_cast<std::size_t>(bank().fill);
-        buffer.resize(std::max(buffer.size(), at + n), 0);
-        moveFromStorage(buffer.data() + at, n);
-        bank().fill += n;
+        buffer.resize(std::max(buffer.size(), at + m), 0);
+        moveFromStorage(buffer.data() + at, m);
+        bank().fill += m;
+        bank().preload = static_cast<std::size_t>(bank().fill);
     } else {
         buffer.resize(std::max(buffer.size(), origin + n), 0);
         moveIntoStorage(buffer.data() + origin, n);

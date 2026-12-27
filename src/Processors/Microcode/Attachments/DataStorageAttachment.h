@@ -267,6 +267,9 @@ private:
         // system side's origin: IOL 8 60 sets it back, each move advances
         // it (INFERRED, section 18.5).
         uint64_t fill = 0;
+        // The bytes the moves have put in since a write in step last took
+        // them (section 18.5).
+        uint64_t preload = 0;
     };
     std::array<Counters, 3> banks_{};   // index 1 and 2, as the buffers
     Counters& bank() { return banks_[selectedBuffer()]; }

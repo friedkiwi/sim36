@@ -1003,3 +1003,68 @@ TEST_CASE("21ED: a scan that misses leaves the arguments in the buffer for the n
     CHECK(b.channel.ms[0x6000] == 0x4D);
     CHECK(b.channel.ms[0x6001] == 0x22);
 }
+
+TEST_CASE("21ED: a write in step after one-block moves under IOL 9 0E repeats the moved bytes over its sectors")
+{
+    Bench b;
+    b.wait(2 * kMs);
+    // A 256-byte pattern of our own, and other bytes after it that must not
+    // be written.
+    for (int i = 0; i < 0x100; ++i) b.channel.ms[0x1000 + i] = static_cast<uint8_t>(0x30 + (i & 0x0F));
+    for (int i = 0x100; i < 0x1800; ++i) b.channel.ms[0x1000 + i] = 0x99;
+    // Eight moves of one block each, the address set back every second.
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x1000, 8, 128);
+    b.iol(0x9, 0x0E);
+    for (int m = 0; m < 8; ++m) {
+        if (m % 2 == 0) b.channel.lsrs[0x34] = 0x1000;
+        b.iol(0x8, 0x40);
+        CHECK(b.channel.lsrs[0x34] == 0x1000 + 0x80 * (m % 2 + 1));
+    }
+    // 20 sectors (40 blocks) written in step from cylinder 2 head 0 sector 5.
+    b.iol(0x8, 0x60);
+    b.channel.lsrs[0x34] = 0x1000;
+    b.iol(0x0, 0x27);
+    b.iol(0x9, 0x44);
+    b.iol(0x8, 0x20);
+    b.command(0x20, 0x80, 0x02, 0xEC, 0x05);
+    std::vector<uint8_t> got(FixedDiskDrive::kSectorBytes);
+    for (int s = 5; s < 25; ++s) {
+        CAPTURE(s);
+        b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, s), got.data());
+        CHECK(got[0] == 0x30);
+        CHECK(got[255] == 0x3F);
+    }
+    // No cycle steal: the address stays.
+    CHECK(b.channel.lsrs[0x34] == 0x1000);
+}
+
+TEST_CASE("21ED: after such moves a write with IOL 0 FF still takes its bytes from storage, and a move under 0C a whole transfer")
+{
+    Bench b;
+    b.wait(2 * kMs);
+    for (int i = 0; i < 0x100; ++i) b.channel.ms[0x1000 + i] = 0x11;
+    for (int i = 0; i < 0x400; ++i) b.channel.ms[0x3000 + i] = static_cast<uint8_t>(i / 4);
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x1000, 2, 128);
+    b.iol(0x9, 0x0E);
+    b.iol(0x8, 0x40);
+    // The ordinary single-sector write: IOL 0 FF, in step.
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x3000, 2, 128);
+    b.iol(0x0, 0xFF);
+    b.iol(0x8, 0x20);
+    b.command(0x20, 0x80, 0x02, 0x00, 0x05);
+    std::vector<uint8_t> got(FixedDiskDrive::kSectorBytes);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 5), got.data());
+    CHECK(got[0] == 0x00);
+    CHECK(got[255] == 0x3F);
+    CHECK(b.channel.lsrs[0x34] == 0x3100);
+    // Under IOL 9 0C a move carries the whole transfer.
+    b.clear();
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x3000, 8, 128);
+    b.iol(0x9, 0x0C);
+    b.iol(0x8, 0x40);
+    CHECK(b.channel.lsrs[0x34] == 0x3400);
+}

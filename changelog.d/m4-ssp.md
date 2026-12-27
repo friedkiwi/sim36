@@ -4,6 +4,8 @@
 - With `trace disk` on, the diskette card also logs the end of each command: the controller's result bytes and how much of the transfer was not moved.
 
 ### Fixes
+- The data storage attachment repeats a few moved bytes over a whole in-step disk write, as the microcode fills unused VTOC slots and the history file. A disk generated on the microcode 5362 now has a clean VTOC, and SSP's first IPL procedure no longer stops on it.
+- `vtoc` finds the volume label wherever the volume has it (sector 6500 on a 30 MB volume generated on a 5362).
 - The twinax display station carries out the two searches (next null, next attribute), addresses a 2000-position presentation space (the screen and its message line) and takes Write Control Data's second byte. SSP's IPL sign-on now accepts a full time field, and the console keeps working after it. Checkpoints are now version 53.
 - The microcode CSP's fixed disk and data storage attachment now behave the way SSP's install expects:
   - a disk command moves only as many sectors as its count register says;
