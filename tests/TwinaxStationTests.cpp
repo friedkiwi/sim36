@@ -1228,3 +1228,47 @@ TEST_CASE("twinax console: the native CSP has no twinax console, and console scr
     CAPTURE(typed);
     CHECK((typed.find("no input field covers") != std::string::npos || typed.find("typed") != std::string::npos));
 }
+
+TEST_CASE("twinax station: search next null finds the first null of a range or posts exception 02 for a full one")
+{
+    Station s;
+    ready(s);
+    writeText(s, 2, 10, "123456");
+    // A full field: no null from its first cell to its last.
+    s.receive(loadAddress(2, 10));
+    s.receive(load(Station::kLoadReferenceCounter, 2, 15));
+    s.receive(msg({Station::kSearchNextNull, Station::kEndOfQueue}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchNotFound);
+    s.receive(msg({Station::kWriteControlData, Station::kControlResetException}));
+    CHECK(s.exceptionStatus() == 0);
+    // A field with room: the reference counter stops one before the null.
+    writeText(s, 3, 10, "123");
+    s.receive(loadAddress(3, 10));
+    s.receive(load(Station::kLoadReferenceCounter, 3, 15));
+    s.receive(msg({Station::kSearchNextNull}));
+    CHECK(s.exceptionStatus() == 0);
+    CHECK(s.referenceCounter() == 3 * Station::kCols + 12);
+    // A reference counter before the address counter.
+    s.receive(loadAddress(3, 10));
+    s.receive(load(Station::kLoadReferenceCounter, 3, 5));
+    s.receive(msg({Station::kSearchNextNull}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchRange);
+    CHECK(s.unmodelledCounts().count(Station::kSearchNextNull) == 0);
+    CHECK(std::string(Station::commandName(Station::kSearchNextNull)) == "search next null");
+}
+
+TEST_CASE("twinax station: search next attribute stops one before the next attribute byte")
+{
+    Station s;
+    ready(s);
+    s.receive(loadAddress(4, 20));
+    s.receive(writeData({0x24}));
+    s.receive(loadAddress(4, 0));
+    s.receive(msg({Station::kSearchNextAttribute}));
+    CHECK(s.exceptionStatus() == 0);
+    CHECK(s.referenceCounter() == 4 * Station::kCols + 19);
+    // Past the last attribute: none to the end of the screen.
+    s.receive(loadAddress(4, 21));
+    s.receive(msg({Station::kSearchNextAttribute}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchNotFound);
+}

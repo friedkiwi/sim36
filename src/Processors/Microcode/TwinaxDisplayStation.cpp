@@ -320,6 +320,8 @@ int queuedOperands(uint8_t command)
     case TwinaxDisplayStation::kClear:
     case TwinaxDisplayStation::kMoveData:
     case TwinaxDisplayStation::kEndOfQueue:
+    case TwinaxDisplayStation::kSearchNextAttribute:
+    case TwinaxDisplayStation::kSearchNextNull:
         return 0;
     default:
         return -1;
@@ -467,6 +469,43 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kReadToEndOfLine:
         queueRead(addressCounter_, (addressCounter_ / kCols) * kCols + kCols - 1);
         return {};
+    case kSearchNextNull: {
+        // From the address counter to the reference counter, both
+        // included, for a 00 cell: found, the reference counter stops one
+        // before it; none (a full field), exception 02; a reference counter
+        // before the address counter, exception 0C.  The work station
+        // controller's code sends it when a field's last cell is typed, to
+        // learn whether the field is now full.
+        if (referenceCounter_ < addressCounter_) {
+            exception_ = kExceptionSearchRange;
+        } else {
+            bool found = false;
+            for (int p = addressCounter_; p <= referenceCounter_ && !found; p++)
+                if (buffer_[static_cast<std::size_t>(p)] == 0x00) {
+                    referenceCounter_ = static_cast<uint16_t>(p == 0 ? kCells - 1 : p - 1);
+                    found = true;
+                }
+            if (!found) exception_ = kExceptionSearchNotFound;
+        }
+        touch();
+        return {};
+    }
+    case kSearchNextAttribute: {
+        // From the address counter to the screen's end for an attribute
+        // byte (20-3F): found, the reference counter stops one before it;
+        // none, exception 02.
+        bool found = false;
+        for (int p = addressCounter_; p < kCells && !found; p++) {
+            const uint8_t b = buffer_[static_cast<std::size_t>(p)];
+            if (b >= 0x20 && b <= 0x3F) {
+                referenceCounter_ = static_cast<uint16_t>(p == 0 ? kCells - 1 : p - 1);
+                found = true;
+            }
+        }
+        if (!found) exception_ = kExceptionSearchNotFound;
+        touch();
+        return {};
+    }
     default:
         if (!readIdentification(command)) unmodelled_[command]++;
         return {};
@@ -651,6 +690,8 @@ const char* TwinaxDisplayStation::commandName(uint8_t command)
     case kWriteControlData: return "write control data";
     case kMoveData: return "move data";
     case kLoadReferenceCounter: return "load reference counter";
+    case kSearchNextAttribute: return "search next attribute";
+    case kSearchNextNull: return "search next null";
     case kReadData: return "read data";
     case kReadDataModified: return "read data (modifier 10)";
     case kReadToEndOfLine: return "read to end of line";

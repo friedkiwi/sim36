@@ -52,6 +52,11 @@ public:
         kWriteControlData = 0x05,
         kMoveData = 0x06,
         kLoadReferenceCounter = 0x07,
+        // The searches: 04 from the address counter to the screen's end for
+        // an attribute byte, 14 from the address counter to the reference
+        // counter for a null.
+        kSearchNextAttribute = 0x04,
+        kSearchNextNull = 0x14,
         kReadData = 0x08,
         kReadToEndOfLine = 0x0A,
         // Read Device ID and its relatives: commands whose low five bits
@@ -100,6 +105,10 @@ public:
     static constexpr uint8_t kStatusResponseLevel = 0x01;
     // Exception status 7: powered on, mode not yet set.
     static constexpr uint8_t kExceptionPowerOn = 7;
+    // A search that found nothing (status 02) or was given a reference
+    // counter before the address counter (status 0C).
+    static constexpr uint8_t kExceptionSearchNotFound = 1;
+    static constexpr uint8_t kExceptionSearchRange = 6;
 
     // What the identification reads return.
     static constexpr uint8_t kDeviceIdDisplay = 0xC2;
