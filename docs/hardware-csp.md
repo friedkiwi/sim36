@@ -2450,6 +2450,10 @@ same diagnostic the native CSP shows on an empty system area (see
 [Installing SSP 5.1](installing-ssp-5.1.md)); the native CSP and the
 microcode CSP see the same SVC sequence from that program.
 
+From the sign-on panel the install runs to the end of generation, and an
+IPL from disk (function 1) then reaches SSP's IPL sign-on panel: section 21
+has the route, the command file and the gate.
+
 | Rule | Where | Grade | Evidence |
 |---|---|---|---|
 | The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source` only sets the run function the machine is built with (diskette function 3, disk function 1); from then on the function the panel holds at a Load decides, on the modelled panel and on the card alike, so `panel function 2` and `panel press load` on a machine built from the diskette is a Reload. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. What a disk IPL with 10 does next is open |
@@ -2983,3 +2987,106 @@ and alters a word of main storage and reads it back, confirming the monitor
 displays and alters both. It needs a volume: `SIM36_RECOVERY_VOLUME` (any SSP
 volume; attached with an overlay) or the volume `autoinstall` builds via
 `SIM36_AUTOINSTALL_MEDIA`. Without one it exits 77 (SKIP). Label `autoinstall`.
+
+## 21. Installing SSP on the microcode CSP
+
+This is the route from a blank disk to SSP on a 5362 that runs IBM's own
+microcode: the customer setup writes the CSP's part of the disk, a Reload
+(panel function 2) installs SSP from its diskettes, and an IPL from the
+disk (function 1) starts it. The steps and panels are the ones the native
+CSP's install shows ([Installing SSP 5.1](installing-ssp-5.1.md)); what
+differs is how the machine is driven: through the operator panel and the
+diskette drive, as on the real machine.
+
+### 21.1 What you need
+
+All of it is IBM's and not part of SIM/36:
+
+- the 5362 IPL ROS and the customer setup diskettes DSKT01-03, as in §19.1;
+- SSP release 5.1's 8-inch volumes as ImageDisk captures. bitsavers' System/36
+  release 5 set has them; volume n is the one whose label's owner ends in
+  `Vnn`. The base install reads volumes 01, 02, 05, 06 and 07.
+
+### 21.2 Running it
+
+`images/ssp-install-5362.sim` is a template. It sets up the machine as
+`images/selftest-5362.sim` does and IPLs the setup checkout; the rest is
+typed at the monitor (or replayed with `do`). Configure-Customize writes part
+of its result for the customer engineer into the machine rather than the disk
+file, so the setup, the Reload and the disk IPL belong in one session, or
+continue from a checkpoint (`snapshot save` / `snapshot load`), which carries
+the disk with it.
+
+1. Answer Configure-Customize to the end of its checkout (§19.2).
+2. Put SSP volume 01 in and Reload:
+
+   ```text
+   diskette eject
+   diskette insert <volume 01>
+   panel function 2
+   panel press load
+   stop
+   ```
+
+   `panel press load` starts the machine; `stop` hands the monitor back so
+   that `step` (or `start`) runs it on. The Reload loads the CSP microcode
+   from the disk, then SSP's IPL program from the diskette, and comes to the
+   generation and reload sign-on panel about 560 million CSP instructions
+   later. The user ID is filled in; Tab moves to `Load functional
+   microcode?`.
+3. Type `N` and Enter, then Enter on the messages panel. SSP formats its
+   part of the disk (a single write of some 54,000 sectors, several hundred
+   million instructions) and reads volume 01.
+4. When the panel asks for the next volume, `diskette eject`, `diskette
+   insert` that volume, and Enter: 02, then 05, 06 and 07. A wrong volume
+   gets an out-of-sequence message and the request again. Each volume takes
+   up to about 260 million instructions.
+5. After volume 07 SSP finds its phase 1 IPL program in the new library,
+   copies it into the disk's IPL region, and the messages panel says the
+   reload and generation are complete and an IPL from disk is needed. The
+   whole Reload, from Load to here, is about 2.3 billion instructions. IPL
+   the disk:
+
+   ```text
+   diskette eject
+   panel function 1
+   panel enter 0000
+   panel press load
+   stop
+   ```
+
+   `panel enter 0000` keys option 0000: the machine was set up with the
+   setup's option 1000, which the disk IPL refuses (§18.10).
+
+The CSP loads its code from the disk, runs its device tests (the SRC
+steps through CF61 to CFD2), starts SSP's IPL program on the MSP (201C,
+then 1111 at about 520 million instructions), and SSP shows its IPL sign-on
+panel. From there it is an SSP IPL as on the native CSP.
+
+`console screen` shows the console at any point; `diskette` counts what the
+microcode's diskette card read; `show csp` shows the panel SRC and the
+disk's written sectors; `snapshot extract` writes a checkpoint's disk to a
+host file for the volume tools.
+
+The route needed these attachment rules, each graded in §18: the LM byte
+order (18.4), the coupler's op end for control storage (18.2), the DSA's
+continuation without IOL 0 (18.1), the 21ED's sector count and its
+registers after a transfer (18.5), the scan that misses keeping its
+arguments and the in-step scan storing nothing (18.5), and the modelled
+panel's keyed IPL option (18.10).
+
+### 21.3 The gate
+
+`test/ssp-install-5362.py` (ctest `ssp_install_5362`, labels `firmware` and
+`slow`) runs the route in four stages, each from the checkpoint the one
+before saved: the setup to its menu, Configure-Customize and the Reload to
+the sign-on panel, the Reload through every volume to generation complete,
+and the disk IPL. It checks machine state only: SRC and run state, the
+cursor, how full the screen is, whether each step changed it, the volume
+requests' common layout, the diskette traffic, and at the end that the
+sign-on panel waits with the cursor in a field while SSP runs on the MSP.
+From scratch it takes about 12 minutes (730 s on the development machine). With
+`SIM36_SSP_INSTALL_CHECKPOINTS` set to a folder it keeps each stage's
+checkpoint there and a later run starts from the last good one. It needs
+`SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder
+with the SSP volumes); without them it is skipped (77).

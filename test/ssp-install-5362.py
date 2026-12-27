@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""SSP installed on a 5362 running IBM's own microcode, and IPLed from disk.
+
+The ctest test ssp_install_5362 (labels firmware and slow).  It runs on the
+microcode CSP from power-on, in stages, each a run of the emulator that
+starts from the checkpoint the stage before saved:
+
+1. setup     IPL option 1000 from the customer setup diskette onto a blank
+             30 MB fixed disk, to the Configure-Customize program's first
+             menu (selftest-5362.py's second run).
+2. customize the whole Configure-Customize program answered as a US
+             customer would, with DSKT02 and DSKT03 when asked, to the end of
+             its checkout (selftest-5362.py --whole-setup); then SSP volume
+             01 in the drive, panel function 2 (Reload) and Load.  It ends at
+             the SSP generation and reload sign-on panel.
+3. reload    No to loading the functional microcode, then Enter through the
+             diagnostics for the empty system area, and every volume SSP asks
+             for in turn, to the panel that says generation is complete.
+4. ipl       the diskette out, panel function 1, option 0000 keyed (the
+             machine was set up with the setup's 1000) and Load: the IPL
+             from the disk SSP was just generated on, to SSP's IPL sign-on
+             panel.
+
+The customize stage and the reload stage share a session on purpose: what
+Configure-Customize writes for the customer engineer is kept in the
+machine, not in the disk image file, so the disk is carried from stage to
+stage inside the checkpoints.
+
+Every check looks at machine state only: the panel SRC and whether the CSP
+runs, where the console's cursor is, how many rows the screen fills, its
+input fields, how many keys reached the controller, whether a screen
+changed, and the diskette and disk traffic counts.  No IBM screen text is
+part of the repository.
+
+With SIM36_SSP_INSTALL_CHECKPOINTS set to a folder, each stage's checkpoint
+is kept there and a later run starts from the last one it finds (delete
+the folder to start over); a stage that fails leaves its output there too.
+
+Environment (all IBM's, never part of the repository):
+    SIM36                the sim36 executable (default build/linux/sim36)
+    SIM36_FIRMWARE_5362  the 5362 ROS, 8264791.bin (or SIM36_FIRMWARE_MEDIA)
+    SIM36_DSKT01..03     the customer setup diskettes as ImageDisk captures
+    SIM36_SSP_MEDIA      a folder holding SSP release 5.1's 8-inch volumes as
+                         ImageDisk captures; volume n is the file whose label
+                         names it, whatever the file is called
+    SIM36_FIRMWARE_5362_PANEL  optional: the panel card's program
+
+Without any of them the gate is skipped (77).
+"""
+import importlib.util
+import os
+import shutil
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location('selftest5362', os.path.join(HERE, 'selftest-5362.py'))
+st = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(st)
+
+SKIP = 77
+
+# Millions of CSP instructions.  A stage looks at the console every CHUNK
+# while it waits, and a step's screen is the last one it saw.
+CHUNK = 10
+# The Reload from Load to its sign-on panel.
+RELOAD_TO_SIGNON = 560
+# After N and Enter on the sign-on panel: the diagnostics panel.
+SIGNON_TO_MESSAGES = 30
+# Enter on the diagnostics: SSP formats its part of the disk and reads
+# volume 01, then asks for volume 02.
+FIRST_VOLUME = 700
+# Each later volume.
+NEXT_VOLUME = 260
+# The SSP volumes SSP asks for, in order.
+VOLUMES = [2, 5, 6, 7]
+# Setup diskettes SSP asks for after the last volume, in order, to install
+# the CSP microcode again.  A disk whose microcode the setup wrote whole
+# needs none (a damaged one had SSP ask for DSKT03 and DSKT02 here).
+MICROCODE = []
+# The IPL from disk to the IPL sign-on panel.
+DISK_IPL = 900
+
+
+def ebcdic(b):
+    return b.decode('cp037', errors='replace')
+
+
+def imd_label_owner(path):
+    """The owner field of an ImageDisk capture's volume label (VOL1 on the
+    label track), or None.  The owner of an SSP volume ends with its
+    volume number."""
+    try:
+        with open(path, 'rb') as f:
+            d = f.read()
+        i = d.index(b'\x1a') + 1
+        while i + 5 <= len(d):
+            _mode, _cyl, head, count, size = d[i:i + 5]
+            i += 5
+            numbers = d[i:i + count]
+            i += count
+            if head & 0x80:
+                i += count
+            if head & 0x40:
+                i += count
+            length = 128 << size
+            for _k in range(count):
+                kind = d[i]
+                i += 1
+                if kind == 0:
+                    continue
+                if kind % 2 == 1:
+                    data = d[i:i + length]
+                    i += length
+                else:
+                    data = bytes([d[i]]) * length
+                    i += 1
+                if data[:4] == 'VOL1'.encode('cp037'):
+                    return ebcdic(data[37:51]).strip()
+            del numbers
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def ssp_volumes(folder):
+    found = {}
+    if not folder or not os.path.isdir(folder):
+        return found
+    for name in sorted(os.listdir(folder)):
+        if not name.lower().endswith('.imd'):
+            continue
+        path = os.path.join(folder, name)
+        owner = imd_label_owner(path)
+        if owner and owner[-3:-2] == 'V' and owner[-2:].isdigit():
+            found.setdefault(int(owner[-2:]), path)
+    return found
+
+
+def stage_script(ros, start, body):
+    return ('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\n%squit\n'
+            % (ros, st.panel_line(), start, body))
+
+
+def wait(millions):
+    return ('step %d\nconsole screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\ndiskette\n'
+
+
+def run_stage(sim, work, keep, name, ros, start, body):
+    script = os.path.join(work, name + '.sim')
+    with open(script, 'w') as f:
+        f.write(stage_script(ros, start, body))
+    text = st.simulate(st.isolated([sim, '-s', script]), work, name)
+    if keep:
+        with open(os.path.join(keep, name + '.out'), 'w') as f:
+            f.write(text)
+    return text
+
+
+DISKETTE_READS = __import__('re').compile(r"diskette card: reads (\d+) \((\d+) record")
+MSP_INSTRUCTIONS = __import__('re').compile(r"\binstructions=(\d+)")
+
+
+def diskette_records(text):
+    found = [int(m.group(2)) for m in map(DISKETTE_READS.search, text.splitlines()) if m]
+    return found[-1] if found else 0
+
+
+def main():
+    sim = os.path.abspath(os.environ.get('SIM36', os.path.join('build', 'linux', 'sim36')))
+    ros = st.find_ros()
+    disks = {k: os.environ.get('SIM36_' + k, '') for k in ('DSKT01', 'DSKT02', 'DSKT03')}
+    volumes = ssp_volumes(os.environ.get('SIM36_SSP_MEDIA', ''))
+    needed = [1] + VOLUMES
+    if ros is None or not all(os.path.isfile(p) for p in disks.values()) or not all(v in volumes for v in needed):
+        print('skipped: set SIM36_FIRMWARE_5362, SIM36_DSKT01..03 and SIM36_SSP_MEDIA (SSP 5.1 volumes %s; '
+              'docs/hardware-csp.md, "Installing SSP on the microcode CSP")' % ', '.join('%02d' % v for v in needed))
+        return SKIP
+    keep = os.environ.get('SIM36_SSP_INSTALL_CHECKPOINTS', '')
+    if keep:
+        os.makedirs(keep, exist_ok=True)
+    work = tempfile.mkdtemp(prefix='sim36-ssp-install-')
+    folder = keep or work
+    point = lambda n: os.path.join(folder, n + '.s36')
+    # A stage saves under a working name and the checkpoint takes its real
+    # name only once the stage's checks pass, so a failed stage is run again.
+    pending = lambda n: os.path.join(folder, n + '-pending.s36')
+
+    def accept(n):
+        os.replace(pending(n), point(n))
+    failures = 0
+    try:
+        # 1. setup, to the menu checkpoint.
+        if not os.path.isfile(point('menu')):
+            text = st.run(sim, work, 'setup', ros, disks['DSKT01'], '1000', st.SETUP_INSTRUCTIONS,
+                          'snapshot save "%s"\n' % point('menu'))
+            if 'snapshot: saved' not in text:
+                print('FAIL: setup: no checkpoint at the Configure-Customize menu')
+                return 1
+            print('ssp-install-5362: setup reaches the menu')
+
+        # 2. customize to the end of the checkout, then the Reload to its
+        # sign-on panel.
+        if not os.path.isfile(point('signon')):
+            body = ''
+            for answer, millions in st.WHOLE_SETUP:
+                if answer.startswith('@'):
+                    body += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+                else:
+                    body += 'console type %s\nstep %d\n' % (answer, st.TYPE_INSTRUCTIONS)
+                body += 'console send Enter\nstep %d\n' % (millions * 1000000)
+            body += ('diskette eject\ndiskette insert "%s"\npanel function 2\npanel press load\nstop\n'
+                     % volumes[1])
+            body += wait(RELOAD_TO_SIGNON)
+            body += 'snapshot save "%s"\n' % pending('signon')
+            text = run_stage(sim, work, keep, 'customize', ros, point('menu'), body)
+            shown = st.screens(text)
+            csp = st.last_csp(text)
+            if 'snapshot: saved' not in text or not shown or csp is None or csp[2] != 'running':
+                print('FAIL: customize and Reload: no sign-on panel (CSP %s)' % (csp,))
+                return 1
+            signon = shown[-1]
+            # The sign-on panel: a filled screen, the cursor on its first
+            # input field, the user ID's.
+            if signon[3] < 5 or signon[0] < 4:
+                print('FAIL: Reload: the sign-on panel should fill the screen with the cursor on its first field; '
+                      'got %d rows, cursor %d,%d' % (signon[3], signon[0], signon[1]))
+                return 1
+            accept('signon')
+            print('ssp-install-5362: customize and Reload reach the sign-on panel (%d rows, cursor %d,%d), CSP %d'
+                  % (signon[3], signon[0], signon[1], csp[0]))
+
+        # 3. reload, through every volume, to generation complete.
+        if not os.path.isfile(point('generated')):
+            body = 'console send Tab\nstep 2000000\nconsole type N\nconsole send Enter\n' + wait(SIGNON_TO_MESSAGES)
+            body += 'console send Enter\n' + wait(FIRST_VOLUME)
+            media = [volumes[v] for v in VOLUMES] + [disks[k] for k in MICROCODE]
+            for path in media:
+                body += 'diskette eject\ndiskette insert "%s"\nconsole send Enter\n' % path + wait(NEXT_VOLUME)
+            body += 'snapshot save "%s"\n' % pending('generated')
+            text = run_stage(sim, work, keep, 'reload', ros, point('signon'), body)
+            shown = st.screens(text)
+            csp = st.last_csp(text)
+            records = diskette_records(text)
+            # One screen per wait; the last of each step must differ from
+            # the step before's.
+            per = [SIGNON_TO_MESSAGES, FIRST_VOLUME] + [NEXT_VOLUME] * (len(VOLUMES) + len(MICROCODE))
+            if len(shown) != sum(p // CHUNK for p in per):
+                print('FAIL: reload: the run stopped early; %d console screens' % len(shown))
+                return 1
+            last, at = [], 0
+            for p in per:
+                at += p // CHUNK
+                last.append(shown[at - 1])
+            for i in range(1, len(last)):
+                if last[i][4] == last[i - 1][4]:
+                    print('FAIL: reload: step %d left the screen as it was' % (i + 1))
+                    failures += 1
+            # Each SSP volume request is the same panel with another number.
+            requests = last[1:len(VOLUMES) + 1]
+            if any(r[0] != requests[0][0] or r[3] != requests[0][3] for r in requests):
+                print('FAIL: reload: the volume requests should share one layout')
+                failures += 1
+            if csp is None or csp[2] != 'running' or records < 4000:
+                print('FAIL: reload: the CSP should run on and the volumes be read; CSP %s, %d diskette records'
+                      % (csp, records))
+                failures += 1
+            if failures:
+                return 1
+            accept('generated')
+            print('ssp-install-5362: the Reload reads volumes 01, %s (%d records) to generation complete, CSP %d'
+                  % (', '.join('%02d' % v for v in VOLUMES), records, csp[0]))
+
+        # 4. the IPL from disk.
+        body = 'diskette eject\npanel function 1\npanel enter 0000\npanel press load\nstop\n' + wait(DISK_IPL)
+        body += 'show cpu\nsnapshot save "%s"\n' % point('ipl')
+        text = run_stage(sim, work, keep, 'ipl', ros, point('generated'), body)
+        shown = st.screens(text)
+        csp = st.last_csp(text)
+        if csp is None or csp[2] != 'running' or not shown:
+            print('FAIL: disk IPL: the CSP should be running at the sign-on panel; got %s' % (csp,))
+            return 1
+        signon = shown[-1]
+        msp = [int(m.group(1)) for m in MSP_INSTRUCTIONS.finditer(text)]
+        # The IPL sign-on panel: SSP itself runs on the MSP, the panel fills
+        # the screen and waits with the cursor in its first input field, and
+        # the last screens are the same (it waits for the operator).
+        if signon[3] < 5 or signon[0] < 4 or signon[1] < 2:
+            print('FAIL: disk IPL: the IPL sign-on panel should fill the screen with the cursor in a field; '
+                  '%d rows, cursor %d,%d' % (signon[3], signon[0], signon[1]))
+            return 1
+        if len(shown) < 2 or shown[-2][4] != signon[4]:
+            print('FAIL: disk IPL: the sign-on panel should wait for the operator; the screen still changes')
+            return 1
+        if not msp or msp[-1] < 100000:
+            print('FAIL: disk IPL: SSP should be running on the MSP; %s MSP instructions' % (msp[-1] if msp else 'no'))
+            return 1
+        print('ssp-install-5362: the disk IPL reaches the IPL sign-on panel (%d rows, cursor %d,%d), CSP %d, '
+              'MSP %d instructions' % (signon[3], signon[0], signon[1], csp[0], msp[-1]))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

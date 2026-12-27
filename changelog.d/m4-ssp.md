@@ -1,0 +1,16 @@
+### Features
+- SSP 5.1 now installs on a 5362 that runs IBM's own microcode. Do the customer setup, then a Reload from the SSP diskettes (panel function 2), then an IPL from the disk (function 1). That IPL reaches SSP's IPL sign-on panel. `images/ssp-install-5362.sim` is the command file, and docs/hardware-csp.md section 21 gives the route.
+- On the modelled control panel, digits keyed with `panel enter` before `panel press load` become the IPL option for that Load, as with the real panel's Input keys. This lets a machine set up with the setup's option 1000 IPL from disk with 0000.
+- With `trace disk` on, the diskette card also logs the end of each command: the controller's result bytes and how much of the transfer was not moved.
+
+### Fixes
+- The microcode CSP's fixed disk and data storage attachment now behave the way SSP's install expects:
+  - a disk command moves only as many sectors as its count register says;
+  - after the command, the registers name the last sector moved;
+  - a transfer started again without reloading the counters continues;
+  - a scan that misses keeps its search arguments;
+  - a scan in step with the serializer leaves main storage alone.
+- The microcode CSP's byte load with a stepped address register, and the bus coupler's end-of-operation for main-storage blocks from the work station controller, now match the microcode's use. Before, the Reload stopped with SRC 0015 at its first SVC, and the sign-on panel failed with 1C01 after Enter.
+
+### Testing
+- New gate `ssp_install_5362` (labels firmware;slow). It runs the setup, the Reload through SSP volumes 01, 02, 05, 06 and 07, and the disk IPL, from checkpoints. It checks machine state only, and is skipped without the 5362 ROS, the setup diskettes and `SIM36_SSP_MEDIA`.

@@ -1,0 +1,37 @@
+# SSP installed on an IBM 5362 running its own microcode.
+#
+# Machine configuration and the first IPL only.  The ROS, the customer
+# setup diskettes and the SSP volumes are IBM's and are supplied by you
+# (docs/hardware-csp.md section 21).  Paths are relative to this file.
+#
+# This IPLs the customer setup checkout onto a fresh blank 30 MB disk, as
+# images/selftest-5362.sim does.  Answer Configure-Customize to its end,
+# then, in the same session (or from a checkpoint of it):
+#
+#   diskette eject
+#   diskette insert <SSP 5.1 volume 01>
+#   panel function 2
+#   panel press load
+#   stop
+#   start
+#
+# At the sign-on panel: Tab, N, Enter; Enter on the messages panel; then
+# each volume SSP asks for (02, 05, 06, 07) with `diskette eject`,
+# `diskette insert` and Enter.  When generation is complete:
+#
+#   diskette eject
+#   panel function 1
+#   panel enter 0000
+#   panel press load
+#
+# Keep a checkpoint at each stage with `snapshot save <file>`.
+
+do ../etc/sim36.sim
+
+set machine model 5362
+set machine csp-type microcode
+set machine ipl-source diskette
+set machine ipl-option 1000
+
+create disk0 ssp-install-5362-disk.img 30M --yes
+attach diskette0 S36_130_DKST01_1.IMD
