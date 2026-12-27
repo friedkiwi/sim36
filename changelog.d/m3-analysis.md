@@ -11,3 +11,5 @@
 - `snapshot info|dump|show <file>` inspects a checkpoint without restoring
   it: its sections, the machine it holds, main or control storage, and the
   CSP's, a controller processor's or the MSP's registers.
+- `snapshot show <file> disk` lists the 21ED drives' writes since power-on,
+  including those kept only outside the volume (type and CE cylinders).

@@ -31,6 +31,7 @@
 #endif
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/MachineSnapshot.h"
 #include "Monitor/MediaInspection.h"
 #include "Monitor/SimulatorSession.h"
 #include "Storage/DiskBackend.h"
@@ -519,7 +520,7 @@ TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's c
     output([&] { session.execute("snapshot save " + ckpt.string()); });
 
     const std::string info = output([&] { session.execute("snapshot info " + ckpt.string()); });
-    CHECK(contains(info, "version 44"));
+    CHECK(contains(info, fmt::format("version {}", monitor::MachineSnapshot::kVersion)));
     CHECK(contains(info, "runtime.microcode"));
     CHECK(contains(info, "machine  model 5362, csp type microcode"));
     CHECK(contains(info, "constructed: microcode CSP (5362)"));
@@ -537,6 +538,8 @@ TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's c
     CHECK(contains(cs, "0008 "));
     CHECK(contains(output([&] { session.execute("snapshot dump " + ckpt.string() + " 0 10"); }), "000000  00"));
     CHECK(contains(output([&] { session.execute("snapshot show " + ckpt.string() + " cpu"); }), "IAR 0000"));
+    CHECK(contains(output([&] { session.execute("snapshot show " + ckpt.string() + " disk"); }),
+                   "no fixed disk has been written since power-on"));
     CHECK(contains(refusal([&] { session.execute("snapshot show " + ckpt.string() + " csp:c0"); }),
                    "no controller processor at C0"));
     CHECK(contains(refusal([&] { session.execute("snapshot dump " + ckpt.string() + " cs FFF0 20"); }),

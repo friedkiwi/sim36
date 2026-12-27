@@ -1013,6 +1013,7 @@ machine, which it does not touch.
 | `snapshot info <file>` | the version; each section with its offset and size; the machine the definition describes (model, CSP type, attachments, IPL source and option); for a constructed machine, the CSP's level, MAR and instruction count, the MSP's IAR and run state, and each controller processor's level and MAR |
 | `snapshot show <file> csp[:<address>]` | the register part of `show csp` for the CSP or a controller processor: one formatter, shared with the live `show csp` |
 | `snapshot show <file> cpu` | the MSP's registers, as `show cpu` shows them |
+| `snapshot show <file> disk` | each 21ED drive's writes since power-on, as cylinder/head/sector runs: how many sectors the volume took, how many only the in-memory store holds (the type and CE cylinders, a read-only volume) with the first 64 bytes of each, and the sectors written with a bad check field |
 | `snapshot dump <file> <address> [length]` | main storage, in `dump`'s format |
 | `snapshot dump <file> cs[:<address>] <address> [length]` | control storage words, in `dump cs`'s format |
 
@@ -1022,7 +1023,8 @@ record's other strings never hold one. It walks: the machine part (the
 model); main storage and the MSP's registers and run state; `csp state`
 through the archive's own `checkpointOf`; `control storage`. For a
 controller processor it finds the `bus coupler` part whose address matches,
-then the next `csp state` and `control storage`. A change to those parts'
+then the next `csp state` and `control storage`; `fixed disk stores` is read
+through the archive. A change to those parts'
 order or contents has to change the inspection too. The unit test
 (`snapshot inspection:` in `tests/MediaInspectionTests.cpp`) compares the
 registers read from the file with `show csp` on the machine that saved

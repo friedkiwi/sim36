@@ -289,7 +289,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         if (pos == 1) words({"save", "load", "info", "dump", "show"});
         else if (pos == 2) out.paths = true;
         else if (pos == 3 && at(1, "dump")) words({"cs", "cs:c0"});
-        else if (pos == 3 && at(1, "show")) words({"csp", "csp:c0", "cpu"});
+        else if (pos == 3 && at(1, "show")) words({"csp", "csp:c0", "cpu", "disk"});
     } else if (verb == "loadfile" || verb == "savemain") {
         // An optional `cs` names control storage; the path follows it.
         if (pos == 1) { words({"cs", "cs:c0"}); out.paths = true; }

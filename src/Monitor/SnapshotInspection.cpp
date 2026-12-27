@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <map>
 #include <optional>
 
 #include <fmt/format.h>
@@ -12,6 +13,7 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
+#include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/ControllerProcessor.h"
 #include "Processors/Microcode/CspArchive.h"
 #include "Processors/Microcode/CspRegisterFile.h"
@@ -20,6 +22,7 @@
 namespace sim36::processors::microcode {
 // Defined with the rest of the record's parts (CspCheckpoint.cpp).
 void checkpointOf(CspArchive& a, CspState& s);
+void checkpointOf(CspArchive& a, FixedDiskStore& s);
 }  // namespace sim36::processors::microcode
 
 namespace sim36::monitor::snapshotview {
@@ -320,9 +323,55 @@ std::string dump(const std::string& path, const std::vector<std::string>& a)
     return MonitorCli::hexDump(main.data() + addr, len, addr);
 }
 
+// The 21ED drives' writes, from the record's `fixed disk stores` part: each
+// drive's written sectors as cylinder/head/sector runs, which of them only
+// the store holds (the type and customer engineer's cylinders, a read-only
+// volume), and the sectors written with a bad check field.
+std::string fixedDisks(const MicrocodeRecord& rec)
+{
+    using processors::microcode::FixedDiskDrive;
+    using processors::microcode::FixedDiskStore;
+    auto at = rec.find("fixed disk stores");
+    if (!at) throw MonitorError("the microcode CSP record has no fixed disk stores part");
+    CspArchive a = rec.at(*at, "fixed disk stores");
+    std::map<std::pair<uint8_t, int>, FixedDiskStore> stores;
+    a.io(stores);
+    if (stores.empty()) return "no fixed disk has been written since power-on\n";
+    constexpr int perCylinder = FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack;
+    auto chs = [](long long l) {
+        return fmt::format("{}/{}/{}", l / perCylinder, (l / FixedDiskDrive::kSectorsPerTrack) % FixedDiskDrive::kHeads,
+                           l % FixedDiskDrive::kSectorsPerTrack);
+    };
+    std::string out;
+    for (const auto& [where, store] : stores) {
+        out += fmt::format("-- 21ED drive: card {:02X} device {}: {} sector(s) written, {} kept outside the volume, "
+                           "{} with a bad check field --\n",
+                           where.first, where.second, store.written.size(), store.sectors.size(), store.badCheck.size());
+        // Runs of consecutive linear sectors.
+        for (auto it = store.written.begin(); it != store.written.end();) {
+            long long first = *it, last = first;
+            for (++it; it != store.written.end() && *it == last + 1; ++it) last = *it;
+            int kept = 0, bad = 0;
+            for (long long l = first; l <= last; ++l) {
+                kept += store.sectors.count(l) ? 1 : 0;
+                bad += store.badCheck.count(l) ? 1 : 0;
+            }
+            out += fmt::format("  {:<12} - {:<12} {:>5} sector(s){}{}  (linear {}-{})\n", chs(first), chs(last),
+                               last - first + 1, kept ? fmt::format(", {} in the store", kept) : std::string(),
+                               bad ? fmt::format(", {} bad check", bad) : std::string(), first, last);
+        }
+        for (const auto& [l, bytes] : store.sectors) {
+            if (bytes.empty()) continue;
+            out += fmt::format("  sector {} (linear {}), held in the store:\n", chs(l), l);
+            out += MonitorCli::hexDump(bytes.data(), std::min<int>(64, static_cast<int>(bytes.size())), 0);
+        }
+    }
+    return out;
+}
+
 std::string show(const std::string& path, const std::vector<std::string>& a)
 {
-    if (a.size() != 4) throw MonitorError("snapshot show <file> csp[:<address>]|cpu");
+    if (a.size() != 4) throw MonitorError("snapshot show <file> csp[:<address>]|cpu|disk");
     const auto index = MachineSnapshot::readIndex(path);
     const std::string what = lower(a[3]);
     const bool micro = hasSection(index, MachineSnapshot::kSectionMicrocode);
@@ -361,7 +410,12 @@ std::string show(const std::string& path, const std::vector<std::string>& a)
         return fmt::format("{} of a {}, from {}: {} instruction(s)\n", p.name, v.model, path, p.state.instructions) +
                cspRegisters(p.state, p.family);
     }
-    throw MonitorError("snapshot show <file> csp[:<address>]|cpu");
+    if (what == "disk") {
+        if (!micro) throw MonitorError("the checkpoint holds no microcode CSP: its fixed disks keep nothing outside the volume");
+        const MicrocodeRecord rec(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode));
+        return fixedDisks(rec);
+    }
+    throw MonitorError("snapshot show <file> csp[:<address>]|cpu|disk");
 }
 
 }  // namespace
