@@ -99,6 +99,10 @@ uint8_t Tape6157::readRegister(uint8_t reg)
         break;
     case 0x6: v = wrapMode() ? dataIn_ : data_; break;
     case 0x7: v = causes_; break;
+    // 48 is the attachment ID and does not take writes: the setup's disk
+    // probe writes FF and 00 to 48 and must not see them back, and its tape
+    // probe, run after it, must still read 1F (section 18.7).
+    case 0x8: v = kAttachmentId; break;
     case 0xA: v = wrapMode() ? sequencer_ : reg_[reg]; break;
     case 0xB: {
         const uint8_t w = reg_[reg];

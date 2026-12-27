@@ -76,6 +76,19 @@ void Channel::absent(uint8_t)
     if (s_.checksEnabled) machineCheck(family_.absentDevicePeb);
 }
 
+// A sense to an address no attachment answers reads the undriven bus: 00
+// (section 18.7, ASSUMED value).  It is not "the register keeps its value":
+// the setup's probes load the expected answer into the target register
+// before the sense, and would then take every missing attachment for a
+// present one.
+CspSensed Channel::absentSense(uint8_t device)
+{
+    absent(device);
+    CspSensed r;
+    r.value = 0x00;
+    return r;
+}
+
 // On the 5360 before Stage 3 an I/O load or I/O control load sent in forced
 // even parity mode goes out with bad parity: CEB 04 and, with checks
 // enabled, a channel check (M-07).  The parity mode commands themselves
@@ -193,10 +206,7 @@ CspSensed Channel::ioSenseDetail(uint8_t device, uint8_t m)
         r.value = card->ioSense(device, m);
         return r;
     }
-    absent(device);
-    CspSensed r;
-    r.none = true;   // nothing answered: the register keeps its value
-    return r;
+    return absentSense(device);
 }
 
 CspSensed Channel::ioControlSenseDetail(uint8_t device, uint8_t m)
@@ -214,10 +224,7 @@ CspSensed Channel::ioControlSenseDetail(uint8_t device, uint8_t m)
         r.value = card->ioControlSense(device, m);
         return r;
     }
-    absent(device);
-    CspSensed r;
-    r.none = true;
-    return r;
+    return absentSense(device);
 }
 
 // I-67: every attachment whose interrupt line is up at the interrupt address

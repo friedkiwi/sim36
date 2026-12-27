@@ -187,14 +187,14 @@ struct Bench {
 
 }  // namespace
 
-TEST_CASE("6157: 48 reads the attachment ID 1F after power-on and the attachment reset, else what was written")
+TEST_CASE("6157: 48 always reads the attachment ID 1F; what is written there does not come back")
 {
     Bench b;
     CHECK(b.get(0x8) == 0x1F);
     b.put(0x8, 0xFF);
-    CHECK(b.get(0x8) == 0xFF);
+    CHECK(b.get(0x8) == 0x1F);
     b.put(0x8, 0x00);
-    CHECK(b.get(0x8) == 0x00);
+    CHECK(b.get(0x8) == 0x1F);
     // Register reads of device 2 take no DPC parity check.
     CHECK((b.iocs(0xB) & 0x20) == 0x00);
     b.iol(0x7, 0x01);
