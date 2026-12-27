@@ -4,6 +4,7 @@
 - With `trace disk` on, the diskette card also logs the end of each command: the controller's result bytes and how much of the transfer was not moved.
 
 ### Fixes
+- The twinax display station carries out the two searches (next null, next attribute), addresses a 2000-position presentation space (the screen and its message line) and takes Write Control Data's second byte. SSP's IPL sign-on now accepts a full time field, and the console keeps working after it. Checkpoints are now version 53.
 - The microcode CSP's fixed disk and data storage attachment now behave the way SSP's install expects:
   - a disk command moves only as many sectors as its count register says;
   - after the command, the registers name the last sector moved;

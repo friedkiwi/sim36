@@ -140,6 +140,7 @@ void TwinaxDisplayStation::powerOnState()
 {
     // A display switched on starts with an empty buffer.
     buffer_.fill(0x00);
+    messageLine_.fill(0x00);
     resetLogic();
     quietCount_ = -1;
     silentChecks_ = 0;
@@ -200,7 +201,19 @@ void TwinaxDisplayStation::lineTime(uint64_t now)
 
 uint16_t TwinaxDisplayStation::wrap(int position) const
 {
-    return static_cast<uint16_t>(((position % kCells) + kCells) % kCells);
+    return static_cast<uint16_t>(((position % kPresentationSpace) + kPresentationSpace) % kPresentationSpace);
+}
+
+uint8_t& TwinaxDisplayStation::at(int position)
+{
+    return position < kCells ? buffer_[static_cast<std::size_t>(position)]
+                             : messageLine_[static_cast<std::size_t>(position - kCells)];
+}
+
+uint8_t TwinaxDisplayStation::at(int position) const
+{
+    return position < kCells ? buffer_[static_cast<std::size_t>(position)]
+                             : messageLine_[static_cast<std::size_t>(position - kCells)];
 }
 
 uint16_t TwinaxDisplayStation::operand16(const std::vector<uint8_t>& f, std::size_t at)
@@ -211,13 +224,13 @@ uint16_t TwinaxDisplayStation::operand16(const std::vector<uint8_t>& f, std::siz
 
 void TwinaxDisplayStation::writeAt(uint16_t& counter, uint8_t value)
 {
-    buffer_[counter] = value;
+    at(counter) = value;
     counter = wrap(counter + 1);
 }
 
 void TwinaxDisplayStation::queueRead(int from, int to)
 {
-    for (int p = from; p <= to && p < kCells; p++) readQueue_.push_back(buffer_[static_cast<std::size_t>(p)]);
+    for (int p = from; p <= to && p < kPresentationSpace; p++) readQueue_.push_back(at(p));
 }
 
 uint8_t TwinaxDisplayStation::pollStatus() const
@@ -305,11 +318,14 @@ namespace {
 // The operand frames of the commands that can be followed by another in the
 // same message (the station's command queue); -1 for the others, which take
 // the rest of the message or end it.
-int queuedOperands(uint8_t command)
+int queuedOperands(const std::vector<uint8_t>& frames)
 {
+    const uint8_t command = frames[0];
     switch (command) {
-    case TwinaxDisplayStation::kSetMode:
     case TwinaxDisplayStation::kWriteControlData:
+        // Bit 40 of the first byte says a second byte follows.
+        return frames.size() > 1 && (frames[1] & 0x40) != 0 ? 2 : 1;
+    case TwinaxDisplayStation::kSetMode:
     case TwinaxDisplayStation::kWriteControlDataIndicators:
     case TwinaxDisplayStation::kWriteDataLoadCursorIndicators:
         return 1;
@@ -336,7 +352,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     // A message can queue several commands: one with a fixed number of
     // operands is carried out, then the frames after them are the next.
     // A read, a write's data and the commands not listed end the message.
-    const int operands = queuedOperands(command);
+    const int operands = queuedOperands(frames);
     if (operands >= 0 && frames.size() > static_cast<std::size_t>(operands) + 1) {
         const auto split = frames.begin() + operands + 1;
         std::vector<TwinaxFrame> answer = carryOut(std::vector<uint8_t>(frames.begin(), split));
@@ -402,8 +418,8 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kClear: {
         // From the address counter to the reference counter, both included;
         // a reference counter behind the address counter clears to the end.
-        const int last = referenceCounter_ >= addressCounter_ ? referenceCounter_ : kCells - 1;
-        for (int p = addressCounter_; p <= last; p++) buffer_[static_cast<std::size_t>(p)] = 0x00;
+        const int last = referenceCounter_ >= addressCounter_ ? referenceCounter_ : kPresentationSpace - 1;
+        for (int p = addressCounter_; p <= last; p++) at(p) = 0x00;
         touch();
         return {};
     }
@@ -412,12 +428,13 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         // both step towards the cursor register, which ends the source.
         const int step = cursor_ >= addressCounter_ ? 1 : -1;
         const int count = (cursor_ - addressCounter_) * step + 1;
-        std::array<uint8_t, kCells> before = buffer_;
+        std::array<uint8_t, kPresentationSpace> before{};
+        for (int p = 0; p < kPresentationSpace; p++) before[static_cast<std::size_t>(p)] = at(p);
         for (int i = 0; i < count; i++) {
             const int from = addressCounter_ + i * step;
             const int to = referenceCounter_ + i * step;
-            if (from < 0 || from >= kCells || to < 0 || to >= kCells) break;
-            buffer_[static_cast<std::size_t>(to)] = before[static_cast<std::size_t>(from)];
+            if (from < 0 || from >= kPresentationSpace || to < 0 || to >= kPresentationSpace) break;
+            at(to) = before[static_cast<std::size_t>(from)];
         }
         touch();
         return {};
@@ -451,6 +468,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         return {};
     case kWriteControlData:
         control_ = byteAt(1);
+        if ((control_ & 0x40) != 0) control2_ = byteAt(2);
         if ((control_ & kControlResetException) != 0) exception_ = 0;
         touch();
         return {};
@@ -464,7 +482,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         queueRead(addressCounter_, addressCounter_);
         return {};
     case kReadDataModified:
-        queueRead(addressCounter_, referenceCounter_ >= addressCounter_ ? referenceCounter_ : kCells - 1);
+        queueRead(addressCounter_, referenceCounter_ >= addressCounter_ ? referenceCounter_ : kPresentationSpace - 1);
         return {};
     case kReadToEndOfLine:
         queueRead(addressCounter_, (addressCounter_ / kCols) * kCols + kCols - 1);
@@ -481,8 +499,8 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         } else {
             bool found = false;
             for (int p = addressCounter_; p <= referenceCounter_ && !found; p++)
-                if (buffer_[static_cast<std::size_t>(p)] == 0x00) {
-                    referenceCounter_ = static_cast<uint16_t>(p == 0 ? kCells - 1 : p - 1);
+                if (at(p) == 0x00) {
+                    referenceCounter_ = static_cast<uint16_t>(p == 0 ? kPresentationSpace - 1 : p - 1);
                     found = true;
                 }
             if (!found) exception_ = kExceptionSearchNotFound;
@@ -491,14 +509,14 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         return {};
     }
     case kSearchNextAttribute: {
-        // From the address counter to the screen's end for an attribute
+        // From the address counter to the presentation space's end for an attribute
         // byte (20-3F): found, the reference counter stops one before it;
         // none, exception 02.
         bool found = false;
-        for (int p = addressCounter_; p < kCells && !found; p++) {
-            const uint8_t b = buffer_[static_cast<std::size_t>(p)];
+        for (int p = addressCounter_; p < kPresentationSpace && !found; p++) {
+            const uint8_t b = at(p);
             if (b >= 0x20 && b <= 0x3F) {
-                referenceCounter_ = static_cast<uint16_t>(p == 0 ? kCells - 1 : p - 1);
+                referenceCounter_ = static_cast<uint16_t>(p == 0 ? kPresentationSpace - 1 : p - 1);
                 found = true;
             }
         }
@@ -562,8 +580,9 @@ bool TwinaxDisplayStation::readIdentification(uint8_t command)
 
 uint8_t TwinaxDisplayStation::attributeAt(int position) const
 {
+    // The screen's own cells only: the message line governs nothing on it.
     for (int n = 1; n <= kCells; n++) {
-        const uint8_t b = buffer_[wrap(position - n)];
+        const uint8_t b = buffer_[static_cast<std::size_t>(((position - n) % kCells + kCells) % kCells)];
         if (isAttribute(b)) return b;
     }
     return 0x20;

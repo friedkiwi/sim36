@@ -42,6 +42,12 @@ public:
     static constexpr int kRows = 24;
     static constexpr int kCols = 80;
     static constexpr int kCells = kRows * kCols;
+    // The presentation space the station's addresses run over: the 24 x
+    // 80 screen and, after it, an 80-position message line (1920-1999).
+    // Addresses wrap at its end, not at the screen's.  The message line is
+    // kept but not drawn; buffer() and cell() are the screen alone.
+    static constexpr int kPresentationSpace = 2000;
+    static constexpr int kMessageLine = kPresentationSpace - kCells;
 
     // The station command codes (the command frame's data byte).
     enum Command : uint8_t {
@@ -52,9 +58,9 @@ public:
         kWriteControlData = 0x05,
         kMoveData = 0x06,
         kLoadReferenceCounter = 0x07,
-        // The searches: 04 from the address counter to the screen's end for
-        // an attribute byte, 14 from the address counter to the reference
-        // counter for a null.
+        // The searches: 04 from the address counter to the end of the
+        // presentation space for an attribute byte, 14 from the address
+        // counter to the reference counter for a null.
         kSearchNextAttribute = 0x04,
         kSearchNextNull = 0x14,
         kReadData = 0x08,
@@ -183,6 +189,9 @@ public:
     int cursorRow() const { return cursor_ / kCols; }
     int cursorCol() const { return cursor_ % kCols; }
     uint8_t controlByte() const { return control_; }
+    // Write Control Data's second byte (sent when the first has bit 40).
+    uint8_t controlByte2() const { return control2_; }
+    uint8_t messageLineCell(int col) const { return messageLine_[static_cast<std::size_t>(col)]; }
     uint8_t indicators() const { return indicators_; }
     uint8_t mode() const { return mode_; }
     uint8_t exceptionStatus() const { return exception_; }
@@ -256,6 +265,9 @@ private:
     std::vector<TwinaxFrame> answerPoll(bool acknowledge);
     static uint16_t operand16(const std::vector<uint8_t>& f, std::size_t at);
     uint16_t wrap(int position) const;
+    // A presentation space position: the screen, then the message line.
+    uint8_t& at(int position);
+    uint8_t at(int position) const;
     void writeAt(uint16_t& counter, uint8_t value);
     void queueRead(int from, int to);
     bool readIdentification(uint8_t command);
@@ -267,10 +279,12 @@ private:
     MessageLog log_;
 
     std::array<uint8_t, kCells> buffer_{};
+    std::array<uint8_t, kMessageLine> messageLine_{};
     uint16_t addressCounter_ = 0;
     uint16_t referenceCounter_ = 0;
     uint16_t cursor_ = 0;
     uint8_t control_ = 0;
+    uint8_t control2_ = 0;
     uint8_t indicators_ = 0;
     uint8_t mode_ = 0;
     // Set Mode received since power-on or Reset: polls get two frames.

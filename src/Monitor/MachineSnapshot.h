@@ -73,7 +73,9 @@ public:
     //     in the microcode CSP record.
     // 52: the data storage attachment's block counter state per buffer:
     //     blocks moved since IOL 0, and the counter past zero.
-    static constexpr int kVersion = 52;
+    // 53: the twinax display station's message line (positions 1920-1999
+    //     of its presentation space) and Write Control Data's second byte.
+    static constexpr int kVersion = 53;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

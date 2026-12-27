@@ -552,10 +552,12 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     a.expect(address_, "the station's address");
     a.io(powered_);
     a.io(buffer_);
+    a.io(messageLine_);
     a.io(addressCounter_);
     a.io(referenceCounter_);
     a.io(cursor_);
     a.io(control_);
+    a.io(control2_);
     a.io(indicators_);
     a.io(mode_);
     a.io(modeSet_);

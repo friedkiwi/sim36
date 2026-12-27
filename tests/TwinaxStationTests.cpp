@@ -400,14 +400,36 @@ TEST_CASE("twinax station: one message can queue several commands")
     CHECK(s.unmodelledCounts().empty());
 }
 
-TEST_CASE("twinax station: a write past the last cell wraps to the first")
+TEST_CASE("twinax station: past the screen's last cell comes the message line, then the first cell")
 {
     Station s;
     ready(s);
-    writeText(s, 23, 78, "XYZ");
-    CHECK(s.cell(23, 78) == ebcdic("X")[0]);
-    CHECK(s.cell(23, 79) == ebcdic("Y")[0]);
-    CHECK(s.cell(0, 0) == ebcdic("Z")[0]);
+    writeText(s, 23, 79, "WX");
+    CHECK(s.cell(23, 79) == ebcdic("W")[0]);
+    CHECK(s.messageLineCell(0) == ebcdic("X")[0]);
+    CHECK(s.cell(0, 0) == 0x00);
+    // Row 24 is the message line (positions 1920-1999); past it, cell 0.
+    writeText(s, 24, 78, "YZA");
+    CHECK(s.messageLineCell(78) == ebcdic("Y")[0]);
+    CHECK(s.messageLineCell(79) == ebcdic("Z")[0]);
+    CHECK(s.cell(0, 0) == ebcdic("A")[0]);
+    // The message line governs nothing on the screen.
+    s.receive(loadAddress(24, 10));
+    s.receive(writeData({0x21}));
+    CHECK(!Station::isReverseImage(s.attributeAt(0)));
+}
+
+TEST_CASE("twinax station: a read runs to the end of the presentation space, not the screen")
+{
+    // A whole-screen read in 256-position pieces: the last piece is 0700
+    // to 07CF, 208 positions.
+    Station s;
+    ready(s);
+    s.receive(msg({Station::kLoadAddressCounter, 0x07, 0x00, Station::kLoadReferenceCounter, 0x07, 0xCF,
+                   Station::kReadDataModified}));
+    const std::vector<TwinaxFrame> back = s.receive(msg({Station::kReadActivate}));
+    REQUIRE(back.size() == 208);
+    CHECK(back.back().address == 7);
 }
 
 TEST_CASE("twinax station: load cursor register moves the cursor and nothing else")
@@ -1271,4 +1293,23 @@ TEST_CASE("twinax station: search next attribute stops one before the next attri
     s.receive(loadAddress(4, 21));
     s.receive(msg({Station::kSearchNextAttribute}));
     CHECK(s.exceptionStatus() == Station::kExceptionSearchNotFound);
+}
+
+TEST_CASE("twinax station: write control data with bit 40 takes a second byte")
+{
+    Station s;
+    ready(s);
+    writeText(s, 0, 0, "AB");
+    s.receive(loadAddress(0, 0));
+    s.receive(msg({Station::kReadData}));
+    // Both bytes are the command's; the queue goes on after them, and a
+    // transmit-only message gets no answer and leaves the read alone.
+    CHECK(s.receive(msg({Station::kWriteControlData, 0x46, 0x01, Station::kEndOfQueue})).empty());
+    CHECK(s.controlByte() == 0x46);
+    CHECK(s.controlByte2() == 0x01);
+    CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{ebcdic("A")[0], 7}});
+    // Without bit 40 there is one byte, and the second byte keeps its value.
+    s.receive(msg({Station::kWriteControlData, 0x04, Station::kEndOfQueue}));
+    CHECK(s.controlByte() == 0x04);
+    CHECK(s.controlByte2() == 0x01);
 }
