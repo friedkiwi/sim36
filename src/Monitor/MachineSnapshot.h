@@ -68,7 +68,10 @@ public:
     // 49: the data storage attachment's buffer fill positions.
     // 50: the data storage attachment's per-buffer mode, device and
     //     serializer (the diagnostic strobe and whole transfers).
-    static constexpr int kVersion = 50;
+    // 51: a single-file tape image in its own section (tape0.file), and
+    //     the 6157's wrap connector, cartridge position and motion counts
+    //     in the microcode CSP record.
+    static constexpr int kVersion = 51;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or
@@ -78,6 +81,10 @@ public:
     static constexpr const char* kSectionDisk = "disk0";
     static constexpr const char* kSectionDiskette = "diskette0";
     static constexpr const char* kSectionTape = "tape0";
+    // A tape that is one image file (SIMH .tap, AWSTAPE .aws) rather than a
+    // folder: its name's extension, then the file.  Written only for such a
+    // tape; the tape0 section then says "no folder".
+    static constexpr const char* kSectionTapeFile = "tape0.file";
     static constexpr const char* kSectionNative = "runtime.native";
     static constexpr const char* kSectionMicrocode = "runtime.microcode";
 

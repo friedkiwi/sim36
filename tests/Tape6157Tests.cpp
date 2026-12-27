@@ -585,3 +585,104 @@ TEST_CASE("6157: a checkpoint taken while a command runs carries the adapter, th
     CHECK((c.get(0x4) & 0x02) == 0);
     REQUIRE(c.until(0x02));   // the restored drive finishes the rewind
 }
+
+TEST_CASE("6157: with the wrap connector in the cable socket the host's lines and data come back")
+{
+    TestTape t;
+    Bench b;
+    b.drive.load(t.open(false, true));
+    b.drive.setWrapPlugged(true);
+    b.iol(0x7, 0x01);
+    b.iol(0x7, 0x00);
+    b.put(0x4, 0x0C);   // the adapter's own wrap mode on, then off
+    b.put(0x4, 0x00);
+    // The lines: Reset and Online come back as Exception and 44 bit 20,
+    // Request as Ready, 45 bit 02 as 44 bits 02 and 01; no latches.
+    b.put(0x5, 0x14);
+    CHECK(b.get(0x4) == 0x24);
+    b.put(0x5, 0x0A);
+    CHECK(b.get(0x4) == 0x13);
+    b.put(0x5, 0x00);
+    CHECK(b.get(0x4) == 0x00);
+    // The drive did not see Reset: it still holds its power-on status.
+    CHECK(b.tape->drive().exception());
+    // Data out comes back as data in through the 49 strobe; a byte with an
+    // odd number of ones arrives with bad parity (47 bit 10).
+    for (uint8_t v : {0xAA, 0x55, 0x00, 0xFF}) {
+        b.put(0x7, 0x00);
+        b.put(0xB, 0x02);
+        b.put(0x6, v);
+        b.put(0x9, 0x02);
+        CHECK(b.get(0x6) == v);
+        CHECK((b.get(0x7) & 0x10) == 0);
+    }
+    for (uint8_t v : {0x01, 0x10, 0x07}) {
+        b.put(0x7, 0x00);
+        b.put(0x6, v);
+        b.put(0x9, 0x01);
+        CHECK(b.get(0x6) == v);
+        CHECK((b.get(0x7) & 0x10) == 0x10);
+    }
+    b.put(0x7, 0x00);
+    // Plugged back, the drive answers again.
+    b.drive.setWrapPlugged(false);
+    b.reset();
+    REQUIRE(b.until(0x10));
+    CHECK((b.status()[1] & 0x01) == 0x01);
+}
+
+TEST_CASE("6157: Exception rising under Reset is seen on the line but not latched in 44")
+{
+    TestTape t;
+    Bench b;
+    b.drive.load(t.open(false, true));
+    b.reset();
+    REQUIRE(b.until(0x10));
+    b.status();
+    CHECK((b.get(0x4) & 0x04) == 0);
+    // A second reset with the latches left alone, as a checkout program does.
+    b.put(0x5, 0x14);
+    CHECK((b.get(0x4) & 0x04) == 0x04);   // the line
+    b.wait(50 * kUs);
+    b.put(0x5, 0x04);
+    REQUIRE(b.until(0x10));
+    b.command(0xC0, false);
+    // Exception fell when the status command was taken: nothing latched.
+    CHECK((b.get(0x4) & 0x04) == 0);
+}
+
+TEST_CASE("6157: a checkpoint carries the wrap connector and the cartridge's position")
+{
+    TestTape t;
+    {
+        auto tape = t.open(false, true);
+        tape->load();
+        const auto a = block(1);
+        REQUIRE(tape->writeBlock(a.data(), 0, 512) == storage::TapeResult::Ok);
+        REQUIRE(tape->writeTapeMark() == storage::TapeResult::Ok);
+        REQUIRE(tape->writeBlock(a.data(), 0, 512) == storage::TapeResult::Ok);
+        REQUIRE(tape->writeBlock(a.data(), 0, 512) == storage::TapeResult::Ok);
+        REQUIRE(tape->writeTapeMark() == storage::TapeResult::Ok);
+    }
+    Bench b;
+    b.drive.load(t.open(false));
+    int spaced = 0;
+    REQUIRE(b.drive.medium()->spaceFiles(1, spaced) == storage::TapeResult::Ok);
+    REQUIRE(b.drive.medium()->spaceRecords(1, spaced) == storage::TapeResult::Ok);
+    b.drive.setWrapPlugged(true);
+    CspArchive w;
+    b.tape->checkpoint(w);
+
+    Bench c;
+    c.drive.load(t.open(false));   // at load point, as a restored checkpoint mounts it
+    CspArchive r(w.bytes());
+    c.tape->checkpoint(r);
+    CHECK(r.atEnd());
+    CHECK(c.drive.wrapPlugged());
+    CHECK(c.drive.medium()->readPosition().toString() == b.drive.medium()->readPosition().toString());
+
+    // A checkpoint of a machine with a cartridge refuses a drive without one.
+    Bench e;
+    CspArchive r2(w.bytes());
+    CHECK_THROWS(e.tape->checkpoint(r2));
+}

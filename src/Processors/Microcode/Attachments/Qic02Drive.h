@@ -97,6 +97,11 @@ public:
 
     // The last command byte the drive ran, for `show csp` and traces.
     int lastCommand() const { return command_; }
+    // How many times the cartridge was run (rewind, retension, erase, space,
+    // the self test that writes it) and how many blocks were read or
+    // written: what a checkout did to the tape, for `show csp`.
+    uint32_t motions() const { return motions_; }
+    uint32_t blocksMoved() const { return blocks_; }
     std::string describe() const;
     // A line for the trace, when someone wants one.
     void setLog(std::function<void(const std::string&)> log) { log_ = std::move(log); }
@@ -143,6 +148,8 @@ private:
     int command_ = -1;
     bool inData_ = false;
     bool erased_ = false;   // erased since the last write: blank from load point
+    uint32_t motions_ = 0;
+    uint32_t blocks_ = 0;
     std::function<void()> dataHook_;
     void run(Event kind, uint8_t arg);
     struct Pending {

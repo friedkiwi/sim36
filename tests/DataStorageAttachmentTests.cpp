@@ -1479,3 +1479,18 @@ TEST_CASE("dsa: IOS 0 is the block counter: IOL 0 loads it, a device's 128-byte 
     b.result();
     CHECK(b.ios(0x0) == static_cast<uint8_t>(0x02 - 3));
 }
+
+TEST_CASE("dsa: IOCS B bits 03 read the buffer in use: 01 before any IOCL B, 02 once buffer 2 is selected (W-8)")
+{
+    Bench b;
+    CHECK((b.iocs(0xB) & 0x03) == 0x01);   // nothing selected since power-on: buffer 1
+    b.iocl(0xC, 0x04);
+    CHECK((b.iocs(0xB) & 0x07) == 0x05);
+    b.iocl(0xC, 0x00);
+    b.iocl(0xB, 0x02);
+    CHECK((b.iocs(0xB) & 0x03) == 0x02);
+    b.iocl(0xB, 0x01);
+    CHECK((b.iocs(0xB) & 0x03) == 0x01);
+    b.iocl(0xB, 0x00);
+    CHECK((b.iocs(0xB) & 0x03) == 0x01);
+}
