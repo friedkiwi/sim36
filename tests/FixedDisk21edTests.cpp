@@ -923,3 +923,33 @@ TEST_CASE("21ED: a write moves at most the sectors 24 counts, however long the a
     b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 9), got.data());
     CHECK(got[0] == 0xEE);
 }
+
+TEST_CASE("21ED: after a read or write 22, 23 and 25 name the last sector moved and 24 has counted on by one less than the sectors")
+{
+    Bench b;
+    b.wait(2 * kMs);
+    for (int i = 0; i < 0x2000; ++i) b.channel.ms[0x1000 + i] = static_cast<uint8_t>(i / 256);
+    // 32 sectors from head 2 sector 58 of cylinder 2: ten on head 2, the
+    // rest on head 3 up to sector 21.
+    b.fromStorage(0x1000, 64, 128);
+    b.command(0x20, 0x80 | (2 << 2), 0x02, 0xE0, 0x3A);
+    CHECK(b.get(0x04) == 0xFF);
+    CHECK(b.get(0x05) == 0x15);
+    CHECK(b.get(0x02) == (3 << 2));   // bit 80 kept but read as seven bits
+    CHECK(b.get(0x03) == 0x02);
+    std::vector<uint8_t> got(FixedDiskDrive::kSectorBytes);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 3, 21), got.data());
+    CHECK(got[0] == 31);
+    // One sector with 24 = 00 leaves 00 and the same sector.
+    b.clear();
+    b.fromStorage(0x1000, 2, 128);
+    b.command(0x20, 0x80, 0x02, 0x00, 0x07);
+    CHECK(b.get(0x04) == 0x00);
+    CHECK(b.get(0x05) == 0x07);
+    // Two with FE: FF, and 25 one on.
+    b.clear();
+    b.fromStorage(0x1000, 4, 128);
+    b.command(0x20, 0x80, 0x02, 0xFE, 0x07);
+    CHECK(b.get(0x04) == 0xFF);
+    CHECK(b.get(0x05) == 0x08);
+}
