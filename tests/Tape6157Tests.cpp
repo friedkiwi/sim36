@@ -19,6 +19,7 @@
 #include "Machine/Machine.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Qic02Drive.h"
+#include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/Microcode/Attachments/Tape6157.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/TapeBackendFactory.h"
@@ -483,17 +484,16 @@ struct TapeMachine {
     std::unique_ptr<machine::Machine> machine;
 
     // LI r0.low,B0; LI r1.low,48; IOCL 0,r1.low; IOCS 1,r2.low; IOCS B,r3.low;
-    // ST r2,[10]; ST r3,[11]; B 007.
-    TapeMachine(bool withTape)
+    // ST r2,[10]; ST r3,[11]; B 007.  The disk volume is a 60 MB one, the
+    // machine a 6157 is sold with, unless `sixtyMegabytes` says no.
+    explicit TapeMachine(bool withTape, bool sixtyMegabytes = true)
     {
         dir = fs::temp_directory_path() /
               ("sim36-tape-machine-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         const fs::path volume = dir / "volume.img";
-        {
-            std::ofstream out(volume, std::ios::binary);
-            for (int i = 0; i < 64 * 256; i++) out.put('\0');
-        }
+        { std::ofstream out(volume, std::ios::binary); }
+        fs::resize_file(volume, sixtyMegabytes ? processors::controlstorage::GuestLowStorage::kSixtyMegabyteSectors * 256 : 64 * 256);
         const std::vector<uint16_t> program = {0xA0B0, 0xA148, 0xB081, 0xB1C2, 0xBBC3, 0xEA10, 0xEB11, 0x0007};
         const fs::path ros = dir / "ros.bin";
         {
@@ -545,6 +545,17 @@ TEST_CASE("6157 machine: device 2 at B0 answers 1F with a tape drive configured;
         CHECK((mm.csp().controlStore().word(0x0010) & 0xFF) == 0x00);
         CHECK((mm.csp().controlStore().word(0x0011) & 0x20) == 0x20);
     }
+}
+
+TEST_CASE("6157 machine: a 30 MB 5362 leaves the tape adapter out even with a tape drive configured")
+{
+    // The 6157 needs 60 MB or more of disk; the machine prints a note and
+    // device 2 at B0 is an empty device number.
+    TapeMachine mm(true, false);
+    mm.csp().run(8);
+    CHECK(mm.csp().state().channelErrorByte == 0x00);
+    CHECK((mm.csp().controlStore().word(0x0010) & 0xFF) == 0x00);
+    CHECK((mm.csp().controlStore().word(0x0011) & 0x20) == 0x20);
 }
 
 TEST_CASE("6157: a checkpoint taken while a command runs carries the adapter, the drive and its timed events")

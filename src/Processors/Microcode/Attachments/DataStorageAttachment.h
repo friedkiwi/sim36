@@ -12,9 +12,17 @@
 //     IOL 1 and 2 by its bytes, down to 7F; IOS 3 =
 //     IOL 0 & 07), the buffer control (IOL 8), its status (IOS 8:
 //     80 DMA check, 10 device end, 08 channel end);
-//   - two buffers of their own (IOCL B selects one) with a buffer to
-//     storage move (IOL 8 40) and a byte serializer for the diskette card
-//     (IOL 8 20, DT-new TD232);
+//   - two buffers of their own (IOCL B selects one), each with its own
+//     counters, mode (IOL 9) and device (IOCL 4), a buffer to storage move
+//     (IOL 8 40) and a byte serializer to a device (IOL 8 20).  A transfer
+//     is IOL 0 whole 128-byte blocks after a first block of IOL 1 + 1 bytes
+//     on the system side, IOL 2 + 1 on the device side; the first block
+//     ends at the buffer's first 128-byte boundary, so the two sides start
+//     IOL 1 - IOL 2 bytes apart (section 18.10);
+//   - the diagnostic strobe (IOCL F, a bit per device): one byte from the
+//     serializer of a buffer in write mode (IOL 9 04) whose device is
+//     strobed to that of a buffer in read mode whose device is strobed, the
+//     device bus wrapped (section 18.10);
 //   - cycle steal (DK-15, DK-16): the address register is the LSR the IOCL E
 //     value names (34 by default); control storage with IOCL C 02, one word
 //     address per 2 bytes, else main storage, one byte address per byte,
@@ -55,8 +63,9 @@ class StorageDataPath {
 public:
     virtual ~StorageDataPath() = default;
     virtual uint64_t clockTime() const = 0;
-    // The length the counters give a transfer: (IOL 0 + 1) x ((IOL 1 & 7F) + 1)
-    // bytes (DT-15, DK-E6).
+    // The length the counters give a transfer on the system side: IOL 0
+    // whole blocks of 128 bytes after a first block of (IOL 1 & 7F) + 1
+    // bytes (DK-12, section 18.10).
     virtual std::size_t transferLength() const = 0;
     // Cycle steal at the address register, which moves on; each returns the
     // bytes moved.
@@ -144,6 +153,9 @@ public:
 
     // IOS 8.
     uint8_t bufferStatus() const { return ios8_; }
+    // The selected buffer's bytes, from its first byte on the system side
+    // (for tests and `show csp`).
+    std::vector<uint8_t> bufferContents(int buffer) const;
 
 private:
     // StorageDataPath
@@ -152,25 +164,38 @@ private:
     std::size_t intoStorage(const uint8_t* data, std::size_t length) override;
     std::size_t fromStorage(uint8_t* data, std::size_t length) override;
     void transferEnded() override;
+    // What a cycle steal goes by: IOCL C (control storage, direction) and
+    // IOCL E (the address LSR, the I/O ATR group).
+    struct Steal {
+        uint8_t c = 0;
+        uint8_t e = 0;
+        bool toControlStorage() const { return (c & 0x02) != 0; }
+        uint8_t atrGroup() const { return (e & 0x40) != 0 ? 0xA0 : 0xE0; }
+        uint8_t addressRegister() const;
+    };
+    Steal steal() const { return {control_[0xC], control_[0xE]}; }
     // The cycle steal itself, counting nothing.
-    std::size_t moveIntoStorage(const uint8_t* data, std::size_t length);
-    std::size_t moveFromStorage(uint8_t* data, std::size_t length);
+    std::size_t moveIntoStorage(const uint8_t* data, std::size_t length) { return moveIntoStorage(data, length, steal()); }
+    std::size_t moveFromStorage(uint8_t* data, std::size_t length) { return moveFromStorage(data, length, steal()); }
+    std::size_t moveIntoStorage(const uint8_t* data, std::size_t length, const Steal& how);
+    std::size_t moveFromStorage(uint8_t* data, std::size_t length, const Steal& how);
     void countBlocks(std::size_t bytes);
     // A scan: IOL 9 bits 30 (kScanMask) on a device -> storage transfer.
     static constexpr uint8_t kScanMask = 0x30;
-    bool scanning() const { return (load_[0x9] & kScanMask) != 0; }
-    void finishScan();
+    bool scanning() { return (bank().mode & kScanMask) != 0; }
+    void finishScan(int buffer, const std::vector<uint8_t>& data);
     bool serializerStrobe(bool toDevice, uint8_t& value) override;
     bool eventsOn() const override { return logOn_ && logOn_(); }
     void event(const std::string& text) override;
 
     // Each device with a request, bit 0x80 >> device.
     uint8_t requests() const;
-    uint8_t addressRegister() const;
-    bool toControlStorage() const { return (control_[0xC] & 0x02) != 0; }
-    uint8_t atrGroup() const { return (control_[0xE] & 0x40) != 0 ? 0xA0 : 0xE0; }
+    uint8_t addressRegister() const { return steal().addressRegister(); }
     int selectedBuffer() const;
     void bufferTransfer();
+    void diagnosticStrobe(uint8_t devices);
+    void startSerializer(bool withStorage);
+    bool strobeBuffer(int buffer, bool toDevice, uint8_t& value);
     void resetDevices();
     void note(const std::string& what);
     static uint8_t bit(int device) { return static_cast<uint8_t>(0x80 >> (device & 7)); }
@@ -183,16 +208,48 @@ private:
     std::map<uint8_t, uint8_t> unattachedRegisters_;
     uint8_t select_ = 0;
     std::array<uint8_t, 16> load_{};      // IOL latches
-    // IOL 0-2 and the counters they load, one set per buffer, the one IOCL B
-    // selects (DK-E6; INFERRED, section 18.6): IOS 0 is IOL 0 counted down
-    // by the blocks moved, IOS 1 and 2 IOL 1 and 2 by the bytes.
+    // The serializer of one buffer (IOL 8 20, and IOL 8 00 for the
+    // diagnostic strobe): `next` counts the device side's bytes, from buffer
+    // offset `origin`, up to `length`.  Started by IOL 8 00 it is a whole
+    // transfer (`withStorage`): the buffer is loaded from storage before
+    // its first byte goes out, or stored once its last byte is in, by the
+    // cycle steal set up when it started (`how`; section 18.10).
+    struct Serializer {
+        bool running = false;
+        std::size_t origin = 0;
+        std::size_t next = 0;
+        std::size_t length = 0;
+        bool withStorage = false;
+        bool loaded = false;
+        Steal how;
+        std::vector<uint8_t> taken;   // a scan's data (IOL 9 30)
+    };
+    // IOL 0-2 and the counters they load, IOL 9, IOCL 4 and the serializer,
+    // one set per buffer, the one IOCL B selects (DK-E6; INFERRED, sections
+    // 18.6 and 18.10): IOS 0 is IOL 0 counted down by the blocks moved, IOS
+    // 1 and 2 IOL 1 and 2 by the bytes.
     struct Counters {
         std::array<uint8_t, 3> load{};
         uint8_t block = 0;
         std::array<uint8_t, 2> bytes{};
+        uint8_t mode = 0;     // IOL 9
+        uint8_t device = 0;   // IOCL 4
+        Serializer serializer;
     };
     std::array<Counters, 3> banks_{};   // index 1 and 2, as the buffers
     Counters& bank() { return banks_[selectedBuffer()]; }
+    // Where a side's first byte sits in a buffer: its first block ends at
+    // offset 128 (section 18.10).
+    static std::size_t systemOrigin(const Counters& c) { return kBlockBytes - 1 - (c.load[1] & 0x7F); }
+    static std::size_t deviceOrigin(const Counters& c) { return kBlockBytes - 1 - (c.load[2] & 0x7F); }
+    static std::size_t systemLength(const Counters& c)
+    {
+        return (c.load[1] & 0x7FU) + 1 + kBlockBytes * c.load[0];
+    }
+    static std::size_t deviceLength(const Counters& c)
+    {
+        return (c.load[2] & 0x7FU) + 1 + kBlockBytes * c.load[0];
+    }
     std::array<uint8_t, 16> control_{};   // IOCL latches
     uint8_t ios8_ = 0x1C;
     uint8_t enabled_ = 0;      // by device, bit 0x80 >> device
@@ -205,12 +262,9 @@ private:
     bool dpcParityCheck_ = false;  // IOCS B 20
     // The two buffers, 1 and 2 (index 0 unused).
     std::array<std::vector<uint8_t>, 3> buffers_;
-    struct Serializer {
-        bool running = false;
-        int buffer = 1;
-        std::size_t next = 0;
-        std::size_t length = 0;
-    } serializer_;
+    // The buffer whose serializer a device's strobe moves: the last one
+    // started.
+    int strobedBuffer_ = 1;
     struct Scan {
         std::vector<uint8_t> data;   // the device's bytes so far
         bool done = false;
