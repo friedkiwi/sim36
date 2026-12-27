@@ -2520,6 +2520,7 @@ function.
 | Address compare | observed in the panel firmware | function E: key the address, Display, set the rightmost digit to 1, Start Function; when the CSP reaches the address the card stops it, turns the compare off, selects function E and shows status 2 |
 | The `C`/`e` naming and that function `C` is the LSR display/alter | HIGH | from the manual's function index |
 | Load in a run function resets the machine in place and IPLs with that function, using the same reset as `ipl` | own design (the panel's Load) | one reset path; the selected function reaches the ROS as sense 7 |
+| Digits keyed on the modelled panel before Load are the IPL option for that Load | own design (the panel's Input keys) | the ROS reads the option from the panel's digits; at Normal the card's program clears them and the option reads 0000 |
 
 **The password-recovery scenario (acceptance, not target).** The realistic use
 of the built-in debugger is the lost sign-on recovery a customer engineer did —
@@ -2660,6 +2661,19 @@ the IPL. Without it the modelled panel answers sense 7 with 10 for
 function 2. With the card, function 2 and 3 are selected at Service (`panel
 key service` first), as on the real panel. Without it only function 3 asks
 for Service. `ipl` stays the monitor's own reset.
+
+**The IPL option at Load.** The ROS and the microcode read the IPL option
+from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the
+digits a machine starts with, and is fixed once the machine has IPLed.
+Without the card, digits keyed with `panel enter` after `panel function`
+(which clears them) become the option for that Load, and the answer to
+`panel press load` names it. With no digits keyed the machine's option
+stays. So a machine set up with option 1000 (the customer setup) does a
+normal disk IPL with `panel function 1`, `panel enter 0000`, `panel press
+load`. If it is left at 1000, the disk IPL's microcode refuses the option
+and stops with its own error SRC once it has loaded. With the card, its
+digits are keyed the same way, but the card's power-on at Load keys the
+machine's option again (open).
 
 | Rule | Grade | Why |
 |---|---|---|

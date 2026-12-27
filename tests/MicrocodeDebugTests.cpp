@@ -1169,6 +1169,26 @@ TEST_CASE("panel: Load in function 2 resets the machine in place and IPLs with R
     CHECK(contains(mm.run({"panel", "press", "load"}), "not a run function"));
 }
 
+TEST_CASE("panel: digits keyed before Load are the IPL option the ROS reads; none keyed keeps the machine's")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "function", "1"});
+    CHECK(contains(mm.run({"panel", "press", "load"}), "IPLs in place\n"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().iplOption() == 0x0000);
+    mm.run({"panel", "enter", "1234"});
+    CHECK(contains(mm.run({"panel", "press", "load"}), "IPLs in place, option 1234"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().iplOption() == 0x1234);
+    CHECK(mm.csp().panel().displayHigh() == 0x12);
+    CHECK(mm.csp().panel().displayLow() == 0x34);
+    // Cleared, the next Load takes the machine's option again.
+    mm.run({"panel", "clear"});
+    mm.run({"panel", "press", "load"});
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().iplOption() == 0x0000);
+}
+
 TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")
 {
     MicrocodeMachine mm(storeProgram());
