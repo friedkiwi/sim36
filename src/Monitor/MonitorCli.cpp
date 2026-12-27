@@ -688,8 +688,21 @@ void MonitorCli::installWatchReporter()
         // The writing instruction is attributed to a member once the loader
         // (milestone 5) can name the one running at the aliased 0x1000.
         const std::string where = m_.msp().memberResolver ? m_.msp().memberResolver() : std::string();
-        fmt::print("watch {:04X}..{:04X} <- {} (was {})  at IAR {:04X}{}\n", addr, addr + n - 1, hex(after),
-                   hex(before), m_.state.msp.iar, where.empty() ? "" : "  in " + where);
+        // On the microcode CSP a store by a CSP instruction names that
+        // instruction, its level and count, as `watch cs` does.
+        std::string by;
+        if (auto* microcode = microcodeCsp())
+            for (const auto& p : microcode->processors()) {
+                uint16_t at = 0;
+                if (p.core->executingInstruction(at)) {
+                    by = fmt::format("  by {} {:04X}, level {}, instruction {}", p.space, at,
+                                     processors::microcode::CspTraceFile::levelChar(p.state->level),
+                                     p.state->instructions);
+                    break;
+                }
+            }
+        fmt::print("watch {:04X}..{:04X} <- {} (was {})  at IAR {:04X}{}{}\n", addr, addr + n - 1, hex(after),
+                   hex(before), m_.state.msp.iar, where.empty() ? "" : "  in " + where, by);
         if (wsContractAutoWatch_) {
             const int added = refreshWsContractWatches();
             if (added != 0)

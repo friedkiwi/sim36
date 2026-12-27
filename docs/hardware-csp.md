@@ -1385,6 +1385,7 @@ refusals, and checks completion.
 | `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n word(s) at cs aaaa` |
 | `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n match(es) for m word(s)` |
 | `watch cs <a> [len]` | `len` hex words, default 1; each store prints `watch cs aaaa <- wwww (was wwww)  at cs iiii, level l` and the CSP runs on; `poke cs` is reported too |
+| `watch <a> [len]` | on the microcode CSP a write by a CSP instruction (a cycle steal or a store into main storage) ends its line with `by cs iiii, level l, instruction n`: the instruction that stored, its level and the CSP's count |
 | `watch list` | both kinds: MSP ranges, then `cs` ranges |
 | `watch off` | clears both kinds |
 | `break cs <a> [name]` | `breakpoint set at cs aaaa (name)` |
