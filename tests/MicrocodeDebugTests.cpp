@@ -412,6 +412,29 @@ TEST_CASE("csp debug: show csp shows the levels, registers, requests and error b
     CHECK(contains(text, "BAR 0"));
 }
 
+TEST_CASE("csp debug: show atr all lists every ATR group by system address and the PACT registers")
+{
+    MicrocodeMachine mm(storeProgram());
+    auto& st = mm.machine->state;
+    st.atr[0x28] = 0x0012;   // system address A8: I/O ATR 40, page 8 of group A0
+    st.atr[0x48] = 0x0034;   // C8: task group 0, page 8
+    st.atr[0x7F] = 0x0056;   // FF: I/O ATR 31
+    st.msp.pactCsp = 0x80;
+    st.msp.pactXr1 = 0x01;
+    const std::string all = mm.run({"show", "atr", "all"});
+    CAPTURE(all);
+    CHECK(contains(all, "80 task 1:"));
+    CHECK(contains(all, "A0 PACT  : dir 00 xr1 01 xr2 00 iar 00 reg 00 atr 00 csp 80\n"));
+    CHECK(contains(all, "A8 I/O 1 : 0012 "));
+    CHECK(contains(all, "C8 task 0: 0034 "));
+    CHECK(contains(all, "F8 I/O 0 : 0000 0000 0000 0000 0000 0000 0000 0056\n"));
+    // Without `all` it stays the task's 32, task group 0.
+    const std::string task = mm.run({"show", "atr"});
+    CHECK(contains(task, "ATR  8: 0034 "));
+    CHECK(!contains(task, "PACT"));
+    CHECK(contains(mm.run({"show", "atr", "io"}), "usage: show atr [all]"));
+}
+
 TEST_CASE("csp debug: set csp sets an LSR, the running level's MAR and the BAR")
 {
     MicrocodeMachine mm(storeProgram());

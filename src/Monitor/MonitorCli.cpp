@@ -184,6 +184,30 @@ void MonitorCli::show(const std::vector<std::string>& a)
                    d.readOnly() ? "read-only" : "writable");
     } else if (what == "atr") {
         // The task's 32 address translation registers.  FFFF is "not mapped".
+        // `show atr all` adds the other groups by system address: task group
+        // 1 at 80, the I/O ATRs 40-63 at A8 (a cycle steal with IOCL E bit 40
+        // reaches them from A0), task group 0 at C0, I/O ATRs 0-31 at E0.
+        if (a.size() > 2 && !equalsIgnoreCase(a[2], "all")) {
+            fmt::print("usage: show atr [all]\n");
+            return;
+        }
+        if (a.size() > 2) {
+            const machine::MspRegisters& r = m_.state.msp;
+            for (int i = 0; i < 128; i += 8) {
+                const int sys = 0x80 + i;
+                if (sys == 0xA0) {
+                    // The PACT registers are not ATRs; they share the address space.
+                    fmt::print("A0 PACT  : dir {:02X} xr1 {:02X} xr2 {:02X} iar {:02X} reg {:02X} atr {:02X} csp {:02X}\n", r.pactDir,
+                               r.pactXr1, r.pactXr2, r.pactIar, r.pactReg, r.pactAtr, r.pactCsp);
+                    continue;
+                }
+                const char* group = sys < 0xA0 ? "task 1" : sys < 0xC0 ? "I/O 1" : sys < 0xE0 ? "task 0" : "I/O 0";
+                std::string line = fmt::format("{:02X} {:<6}:", sys, group);
+                for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", m_.state.atr[i + j]);
+                fmt::print("{}\n", line);
+            }
+            return;
+        }
         for (int i = 0; i < 32; i += 8) {
             std::string line = fmt::format("ATR {:>2}:", i);
             for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", m_.state.atr[machine::MachineState::kAtrTaskGroup0 + i + j]);

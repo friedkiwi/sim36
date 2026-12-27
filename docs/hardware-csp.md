@@ -1392,6 +1392,7 @@ refusals, and checks completion.
 | `savemain cs <file>` | every installed word, big-endian |
 | `loadfile cs <path> <a>` | big-endian words; the path is resolved like `loadfile`'s |
 | `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
+| `show atr all` | every ATR by system address, eight a line with the group named: task group 1 (80), the PACT registers on the A0 line (dir, xr1, xr2, iar, reg, atr, csp; PCSP bit 80 is the CSP's own translation), I/O ATRs 40-63 (A8), task group 0 (C0), I/O ATRs 0-31 (E0). `show atr` alone stays the task's 32. It is how a cycle steal's target is checked against the CSP's own view of storage |
 | `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
 
 Every form takes a processor selector: `cs:c0`, `csp:c0` and `trace
