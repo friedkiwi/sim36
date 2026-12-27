@@ -9,7 +9,7 @@
 # then, in the same session (or from a checkpoint of it):
 #
 #   diskette eject
-#   diskette insert <SSP 5.1 volume 01>
+#   diskette insert <8-inch SSP 5.1 volume 01, S36_144>
 #   panel function 2
 #   panel press load
 #   stop

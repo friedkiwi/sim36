@@ -40,9 +40,12 @@ Environment (all IBM's, never part of the repository):
     SIM36                the sim36 executable (default build/linux/sim36)
     SIM36_FIRMWARE_5362  the 5362 ROS, 8264791.bin (or SIM36_FIRMWARE_MEDIA)
     SIM36_DSKT01..03     the customer setup diskettes as ImageDisk captures
-    SIM36_SSP_MEDIA      a folder holding SSP release 5.1's 8-inch volumes as
-                         ImageDisk captures; volume n is the file whose label
-                         names it, whatever the file is called
+    SIM36_SSP_MEDIA      a folder holding the 8-inch SSP 5.1 (5727-SS1 R5 M1)
+                         volumes as ImageDisk captures: S36_144-S36_154 of
+                         bitsavers' System/S36_R05.zip.  Volume n is the file
+                         whose label names it at level 5.1, whatever the file
+                         is called, so the zip's R5 M0 set (S36_158 on) can
+                         sit in the same folder
     SIM36_FIRMWARE_5362_PANEL  optional: the panel card's program
 
 Without any of them the gate is skipped (77).
@@ -132,7 +135,8 @@ def ssp_volumes(folder):
             continue
         path = os.path.join(folder, name)
         owner = imd_label_owner(path)
-        if owner and owner[-3:-2] == 'V' and owner[-2:].isdigit():
+        # The owner: the product, the level (51 for release 5.1), and Vnn.
+        if owner and owner[7:9] == '51' and owner[-3:-2] == 'V' and owner[-2:].isdigit():
             found.setdefault(int(owner[-2:]), path)
     return found
 
@@ -173,7 +177,7 @@ def main():
     volumes = ssp_volumes(os.environ.get('SIM36_SSP_MEDIA', ''))
     needed = [1] + VOLUMES
     if ros is None or not all(os.path.isfile(p) for p in disks.values()) or not all(v in volumes for v in needed):
-        print('skipped: set SIM36_FIRMWARE_5362, SIM36_DSKT01..03 and SIM36_SSP_MEDIA (SSP 5.1 volumes %s; '
+        print('skipped: set SIM36_FIRMWARE_5362, SIM36_DSKT01..03 and SIM36_SSP_MEDIA (8-inch SSP 5.1 volumes %s; '
               'docs/hardware-csp.md, "Installing SSP on the microcode CSP")' % ', '.join('%02d' % v for v in needed))
         return SKIP
     keep = os.environ.get('SIM36_SSP_INSTALL_CHECKPOINTS', '')

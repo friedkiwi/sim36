@@ -497,7 +497,7 @@ if(Python3_Interpreter_FOUND)
     sim36_add_test(NAME selftest_5362_tape BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --tape-setup)
     set_tests_properties(selftest_5362_tape PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
-    # SSP 5.1 installed by a Reload on the microcode CSP and IPLed from disk
+    # SSP 5.1 (8-inch) installed by a Reload on the microcode CSP and IPLed from disk
     # (docs/hardware-csp.md section 21); skipped without the setup
     # diskettes and SIM36_SSP_MEDIA.  About twelve minutes.
     sim36_add_test(NAME ssp_install_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ssp-install-5362.py)

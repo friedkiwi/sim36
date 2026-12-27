@@ -3003,9 +3003,13 @@ diskette drive, as on the real machine.
 All of it is IBM's and not part of SIM/36:
 
 - the 5362 IPL ROS and the customer setup diskettes DSKT01-03, as in §19.1;
-- SSP release 5.1's 8-inch volumes as ImageDisk captures. bitsavers' System/36
-  release 5 set has them; volume n is the one whose label's owner ends in
-  `Vnn`. The base install reads volumes 01, 02, 05, 06 and 07.
+- SSP 5.1's 8-inch volumes (5727-SS1 R5 M1, the 5360/5362 media; the
+  5.25-inch 5727-SS6 set of [Installing SSP 5.1](installing-ssp-5.1.md) is
+  for the 5364) as ImageDisk captures: S36_144 to S36_154 in bitsavers'
+  `System/S36_R05.zip`, volume n being S36_(143 + n). The same zip holds the
+  R5 M0 set from S36_158 on, which `autoinstall r5` uses; the gate tells the
+  two apart by the level in each volume label. The base install reads
+  volumes 01, 02, 05, 06 and 07.
 
 ### 21.2 Running it
 
