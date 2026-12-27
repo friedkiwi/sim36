@@ -326,6 +326,7 @@ int queuedOperands(const std::vector<uint8_t>& frames)
         // Bit 40 of the first byte says a second byte follows.
         return frames.size() > 1 && (frames[1] & 0x40) != 0 ? 2 : 1;
     case TwinaxDisplayStation::kSetMode:
+    case TwinaxDisplayStation::kLoadShadowCursor:
     case TwinaxDisplayStation::kWriteControlDataIndicators:
     case TwinaxDisplayStation::kWriteDataLoadCursorIndicators:
         return 1;
@@ -486,6 +487,8 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         return {};
     case kReadToEndOfLine:
         queueRead(addressCounter_, (addressCounter_ / kCols) * kCols + kCols - 1);
+        return {};
+    case kLoadShadowCursor:
         return {};
     case kSearchNextNull: {
         // From the address counter to the reference counter, both
@@ -711,6 +714,7 @@ const char* TwinaxDisplayStation::commandName(uint8_t command)
     case kLoadReferenceCounter: return "load reference counter";
     case kSearchNextAttribute: return "search next attribute";
     case kSearchNextNull: return "search next null";
+    case kLoadShadowCursor: return "load shadow cursor";
     case kReadData: return "read data";
     case kReadDataModified: return "read data (modifier 10)";
     case kReadToEndOfLine: return "read to end of line";

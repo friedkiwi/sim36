@@ -1313,3 +1313,16 @@ TEST_CASE("twinax station: write control data with bit 40 takes a second byte")
     CHECK(s.controlByte() == 0x04);
     CHECK(s.controlByte2() == 0x01);
 }
+
+TEST_CASE("twinax station: load shadow cursor takes its row and changes nothing shown")
+{
+    Station s;
+    ready(s);
+    writeText(s, 0, 0, "AB");
+    const std::array<uint8_t, Station::kCells> before = s.buffer();
+    CHECK(s.receive(msg({Station::kWriteControlData, 0x46, 0x00, Station::kLoadShadowCursor, 0x00,
+                         Station::kEndOfQueue})).empty());
+    CHECK(s.buffer() == before);
+    CHECK(s.unmodelledCounts().count(Station::kLoadShadowCursor) == 0);
+    CHECK(s.commandCounts().at(Station::kEndOfQueue) == 3);
+}

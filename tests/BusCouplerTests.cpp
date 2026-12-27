@@ -852,6 +852,35 @@ TEST_CASE("work station controller: a chain is a byte stream; a block after odd 
     CHECK(c.state().lsr[regs.workRegister(CspLevel::L4, 6)] == 0x010A);
 }
 
+TEST_CASE("work station controller: a transmit block's flag 01 is its count's ninth bit")
+{
+    // Write Activate with 256 data bytes (flags 61: transmit, chain and the
+    // ninth bit; count 00), then end of queue (flags 20, count 00): the
+    // station gets all 256, and the chain register ends past the second
+    // block, as the controller's code sends a screen's data.
+    Rig r;
+    TwinaxDisplayStation console(0);
+    r.cabling.plug(0, 0, &console);
+    console.receive({TwinaxDisplayStation::kSetMode, 0x00});
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    std::vector<uint8_t> bytes = {0x00, 0x61, 0x00, TwinaxDisplayStation::kWriteActivate};
+    for (int i = 0; i < 256; i++) bytes.push_back(static_cast<uint8_t>(0x80 + (i & 0x3F)));
+    for (uint8_t b : std::vector<uint8_t>{0x00, 0x20, 0x00, TwinaxDisplayStation::kEndOfQueue}) bytes.push_back(b);
+    std::vector<uint16_t> words;
+    for (std::size_t i = 0; i < bytes.size(); i += 2) words.push_back(static_cast<uint16_t>((bytes[i] << 8) | bytes[i + 1]));
+    c.controlStore().load(0x0100, words);
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 2000);
+    CHECK(console.commandCounts().at(TwinaxDisplayStation::kWriteActivate) == 1);
+    CHECK(console.commandCounts().at(TwinaxDisplayStation::kEndOfQueue) == 1);
+    CHECK(console.cell(0, 0) == 0x80);
+    CHECK(console.cell(3, 15) == static_cast<uint8_t>(0x80 + (255 & 0x3F)));
+    CHECK(c.state().lsr[regs.workRegister(CspLevel::L4, 6)] == 0x0100 + 132);
+}
+
 TEST_CASE("work station controller: the adapter stores data bytes and drops address fields")
 {
     using A = sim36::processors::microcode::TwinaxAdapter;

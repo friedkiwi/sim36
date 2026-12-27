@@ -260,9 +260,16 @@ def main():
                 if last[i][4] == last[i - 1][4]:
                     print('FAIL: reload: step %d left the screen as it was' % (i + 1))
                     failures += 1
-            # Each SSP volume request is the same panel with another number.
+            # Each SSP volume request is the same panel with another number:
+            # the same cursor and the same rows holding text, but for one
+            # message row (a request for the next volume in order has one, a
+            # request that skips volumes has none).
             requests = last[1:len(VOLUMES) + 1]
-            if any(r[0] != requests[0][0] or r[3] != requests[0][3] for r in requests):
+
+            def text_rows(r):
+                return {i for i, row in enumerate(r[4]) if row.strip()}
+
+            if any(r[0] != requests[0][0] or len(text_rows(r) ^ text_rows(requests[0])) > 1 for r in requests):
                 print('FAIL: reload: the volume requests should share one layout')
                 failures += 1
             if csp is None or csp[2] != 'running' or records < 4000:

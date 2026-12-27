@@ -63,6 +63,9 @@ public:
         // counter to the reference counter for a null.
         kSearchNextAttribute = 0x04,
         kSearchNextNull = 0x14,
+        // Load Shadow Cursor: one operand (a row, 0 for none).  Taken and
+        // not shown: the display draws no second cursor here.
+        kLoadShadowCursor = 0x0F,
         kReadData = 0x08,
         kReadToEndOfLine = 0x0A,
         // Read Device ID and its relatives: commands whose low five bits

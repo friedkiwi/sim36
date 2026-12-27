@@ -266,14 +266,17 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
             continue;
         }
         if (flags & kSicbTransmit) {
-            // The command, then `extra` data bytes straight after the block.
+            // The command, then its data bytes straight after the block: the
+            // count byte with flag 01 as its ninth bit, as for a receive (a
+            // 256-byte Write Activate is flags 21, count 00).
+            const int data = ((flags & 0x01) << 8) | extra;
             if (st != nullptr) {
                 std::vector<uint8_t> out{command};
-                for (int j = 0; j < extra; ++j) out.push_back(byteAt(at + static_cast<uint32_t>(j)));
+                for (int j = 0; j < data; ++j) out.push_back(byteAt(at + static_cast<uint32_t>(j)));
                 st->receive(out);
             }
-            at += extra;
-            t += kFrameTime * static_cast<uint64_t>(extra + 1);
+            at += static_cast<uint32_t>(data);
+            t += kFrameTime * static_cast<uint64_t>(data + 1);
         }
         if (!(flags & kSicbChain)) break;
     }
