@@ -240,7 +240,13 @@ void MonitorCli::showLibrary(const std::vector<std::string>& a)
     fmt::print("{}", media::libraryCommand(m_.diskBackend(), nullptr, a));
 }
 
-void MonitorCli::dumpSector(const std::vector<std::string>& a) { fmt::print("{}", media::sectorCommand(m_.diskBackend(), a)); }
+void MonitorCli::dumpSector(const std::vector<std::string>& a)
+{
+    // On the microcode CSP the 21ED drives keep their own cylinders, and what
+    // a read-only volume refuses, outside the volume: `sector` shows those too.
+    const processors::microcode::MicrocodeControlProcessor* cp = microcodeCsp();
+    fmt::print("{}", media::sectorCommand(m_.diskBackend(), a, cp != nullptr ? &cp->fixedDiskStores() : nullptr));
+}
 
 void MonitorCli::dump(const std::vector<std::string>& a)
 {

@@ -11,9 +11,11 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/CspFamily.h"
 
 namespace sim36::storage {
@@ -76,8 +78,17 @@ std::string disassembleModule(const MediaModule& m, long long address, int count
 std::string disketteCommand(storage::DisketteBackend& d, const std::vector<std::string>& a);
 // vtoc [system|user]
 std::string vtocCommand(const storage::DiskBackend& disk, const std::vector<std::string>& a);
-// sector <n> [count]
-std::string sectorCommand(const storage::DiskBackend& disk, const std::vector<std::string>& a);
+// The 21ED drives' writes since power-on, by card and device (the microcode
+// CSP's FixedDiskStores).
+using FixedDiskStores = std::map<std::pair<uint8_t, int>, processors::microcode::FixedDiskStore>;
+// Each drive's written sectors as cylinder/head/sector runs, which region
+// they are in, where on the volume, and which only the store holds.
+std::string fixedDiskWrites(const FixedDiskStores& stores);
+// sector <n> [count] | sector map.  With `stores` (a microcode CSP), a sector
+// a 21ED drive holds outside the volume is shown from the drive's store, and
+// `sector map` lists the drives' writes.
+std::string sectorCommand(const storage::DiskBackend& disk, const std::vector<std::string>& a,
+                          const FixedDiskStores* stores = nullptr);
 // lib <name> [count] | lib cs [id] | lib cs <id> extract <file>
 std::string libraryCommand(const storage::DiskBackend& disk, storage::DisketteBackend* names,
                            const std::vector<std::string>& a);
