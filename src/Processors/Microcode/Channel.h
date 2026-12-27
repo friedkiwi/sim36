@@ -144,6 +144,7 @@ public:
 private:
     CspAttachment* find(uint8_t device);
     void absent(uint8_t device);
+    CspSensed absentSense(uint8_t device);
     void machineCheck(uint8_t pebBits);
     bool evenParityLoadChecked(uint8_t device, bool control, uint8_t m);
     CspSensed channelSensed(uint16_t value, bool word);

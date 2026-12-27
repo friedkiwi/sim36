@@ -218,12 +218,12 @@ void DataStorageAttachment::ioControlLoad(uint8_t, uint8_t m, uint8_t value)
         // expects the diskette's request down with no device reset between
         // (SRC 2130, INFERRED).
         diagnostic_ = static_cast<uint8_t>(value & 0xFE);
-        for (auto& d : devices_)
-            if (d) d->attachmentControl(m, value);
         break;
     default: control_[m] = value; break;
     }
     if (eventsOn()) event(fmt::format("IOCL {:X} <- {:02X}", m, value));
+    for (auto& d : devices_)
+        if (d) d->attachmentControl(m, value);
 }
 
 uint8_t DataStorageAttachment::ioControlSense(uint8_t, uint8_t m)

@@ -2192,6 +2192,70 @@ Two tests run a few CSP words of our own on a configured machine. One shows
 which cards and devices answer for 60 MB, 120 MB and 30 MB volumes. The other
 shows writes surviving a power-on, with a read-only file left unchanged.
 
+### 18.7 The 6157 streaming tape: device 2 of the data storage attachment
+
+The 6157 is a QIC-24 cartridge drive behind a QIC-02 interface. On the 5362
+its adapter is device 2 of the data storage attachment at B0, with registers
+40-4C in the card's window. Two new classes in
+`src/Processors/Microcode/Attachments/` model it:
+
+| Class | What it is |
+|---|---|
+| `Tape6157` | the adapter: the register window, the latches that turn the drive's line edges into requests, the 512-byte block buffer and the strobes that move a block |
+| `Qic02Drive` | the drive behind the QIC-02 lines: the command handshake, the status bytes, motion and the cartridge. The cartridge is the machine's tape drive (`devices::TapeDrive`), so it is the same `attach tape0` image every other SIM/36 tape path uses |
+
+**Configuration.** The adapter is present only when the machine has a tape
+drive (`attach tape0`) on a microcode 5362 with `csp-attachments default`.
+Without one, device 2 is not there: 48 reads 00 with a DPC parity check, as
+before. The cartridge can come and go. Checkpoints carry the adapter, the
+drive and its pending timed events. The cartridge position is the machine's
+own (its tape position is saved with the media).
+
+| Rule | Grade | Evidence |
+|---|---|---|
+| 48 always reads the attachment ID 1F. Writes to it do not come back | INFERRED | the setup's disk probe writes FF and 00 to device 2's register 8 and must not read them back; the tape probe, run after it, must still read 1F |
+| 44: 10 Ready, 04 Exception, 08 taken latch, 02 ready end. Write 20 clears the ready-end request, 10 clears the taken/exception latches, 02/04 set them; a write with 08 enters wrap mode | INFERRED | the tape transients' use of the register; research TP rules |
+| 45: 10 Reset, 08 Request, 04 Online. Reads back 1E of what was written plus the recycle latch; whole in wrap mode | INFERRED | as above |
+| 46 data, 47 causes, 4A end of transfer and wrap sequencer, 4B reads 8F of what was written with 10 set when 80 is not, 4C clears latches, 41/42 write/read block strobes, 43 recycle | INFERRED | as above |
+| A block moves on IOL 8 00 with IOCL E 20 only while device 2 is selected; the adapter answers 47 02; one 512-byte block per strobe | INFERRED | without the select check the diskette's own IOL 8 00 starts a tape transfer and its ROS path halts |
+| QIC-02 handshake, the six status bytes, the command set (select, rewind, erase, retension, write, file mark, read, space, read file mark, status, self tests) and the end-of-data status 86 A0 | VERIFIED (interface) / INFERRED (which commands the 5362 code uses) | QIC-02 interface; the transients' command bytes |
+| Timings: handshake 20 µs, motion 2 ms, block 500 µs, reset 500 µs | ASSUMED | only order matters to the code seen so far |
+| A sense (IOS, IOCS) to an address no attachment answers reads 00 and loads it, with CEB 40 as before. It no longer leaves the register unchanged | ASSUMED (the value) / INFERRED (that it is not the old register) | the setup's probes load the expected answer into the target register before the sense (A0 coupler probe: 20 then IOS E). Keeping the register made an absent A0 look like a bus coupler, so the tape probe asked the absent A0 and never saw 1F. The ROS detects absence through CEB 40, not the value, so nothing seen tells 00 from FF |
+
+**How the setup finds the tape** (DSKT01 5.10, option 1000). Autoconfig
+runs a series of probe segments; each appends its UDT records to the
+system UDT. The tape segment asks A0 whether it is a bus coupler (IOS E
+must read 20), then reads device 2's register 8 through A0 or directly at
+B0. On 1F it appends a tape record (type B2, adapter B0, device 2) to the
+system UDT. The setup's installed-features screen shows "6157 supported"
+from that record; correcting the screen by hand is refused as a hardware
+mismatch, so the drive has to be detected. A separate segment flags a
+missing prerequisite for tape: the work station controller record and the
+main storage size.
+
+**Effect on the gates.** The ROS gate still agrees on 2,450,031. Option
+0000 now ends at SRC 194F after 469,252,875 instructions (was 877). The
+tape probe segment runs in option 0000 too. It now reads 00 from the absent
+A0, skips the coupler setup (10 instructions fewer) and asks B0 directly,
+where the missing device 2's parity check takes 8 more. The 60 MB counts in
+18.6 were not measured again.
+
+**Where the walk stands.** With a tape attached, option 1000 writes the
+tape record and runs the 6157 tape segment (SRC CFB2). It ends in a
+processor-check halt at 00C1 at about 470M instructions, with CEB 40: an
+I/O to an absent address. This is the next thing to fix. Without a tape the
+walk is the same as before apart from the probe changes above.
+
+**Tests** (`tests/Tape6157Tests.cpp`, our own few-word programs on a
+bench data storage attachment): the attachment ID and reset; Reset and
+power-on status; the read-backs of 45, 47 and 4B; the handshake latches and
+interrupts; illegal before status; the self tests; an empty drive; blocks
+written and read back with a file mark and end of data; write protect;
+erase; wrap mode and the sequencer; the recycle latch; a checkpoint taken
+while a rewind runs; and, on a configured machine, 48 reading 1F with a tape
+and 00 without. `tests/CspControlTests.cpp` checks that a sense to an absent
+address reads 00.
+
 ### 18.9 The operator panel as the built-in debugger
 
 The 5362 operates from a front panel on the control-panel interface card

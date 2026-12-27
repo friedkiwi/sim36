@@ -487,8 +487,15 @@ TEST_CASE("csp control: an I/O to an absent device sets CEB 40 and, with checks 
     r.ch.ioControlLoad(0xB0, 0x5, 0);
     CHECK(r.s.channelErrorByte == 0x40);
     CHECK(r.machineChecks.size() == 1);   // checks disabled: no machine check (P-35)
-    CspSensed none = r.ch.ioSenseDetail(0xB0, 0x2);
-    CHECK(none.none);                     // nothing answered: the register keeps its value
+    // Nothing answers: the sense reads the undriven bus, 00, and loads it
+    // (section 18.7); a probe that put the expected answer in the register
+    // first does not see it come back.
+    CspSensed io = r.ch.ioSenseDetail(0xB0, 0x2);
+    CHECK_FALSE(io.none);
+    CHECK(io.value == 0x00);
+    CspSensed ioc = r.ch.ioControlSenseDetail(0xA0, 0xE);
+    CHECK_FALSE(ioc.none);
+    CHECK(ioc.value == 0x00);
     CHECK_FALSE(r.ch.ioCondition(0xB0, 0x1));
     uint8_t v = 0x11;
     r.ch.ioStorage(0xB0, 0x0, true, v);

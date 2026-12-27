@@ -18,6 +18,8 @@
 #include "Processors/Microcode/Attachments/DisketteMedium.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+#include "Processors/Microcode/Attachments/Qic02Drive.h"
+#include "Processors/Microcode/Attachments/Tape6157.h"
 #include "Processors/Microcode/Attachments/FloppyController.h"
 #include "Processors/Microcode/BusCoupler.h"
 #include "Processors/Microcode/Channel.h"
@@ -373,6 +375,61 @@ void FixedDiskDrive::checkpoint(CspArchive& a)
     // A store of its own; a shared one is the control processor's to save.
     a.expect(store_ == &ownStore_, "the drive keeping its own store");
     if (store_ == &ownStore_) a.io(ownStore_);
+}
+
+void Tape6157::checkpoint(CspArchive& a)
+{
+    a.section("6157 tape adapter");
+    a.io(reg_);
+    a.io(written4B_);
+    a.io(control_);
+    a.io(data_);
+    a.io(causes_);
+    a.io(latch_);
+    a.io(requests_);
+    a.io(wrap44_);
+    a.io(sequencer_);
+    a.io(dataIn_);
+    a.io(recycle_);
+    a.io(readyWas_);
+    a.io(exceptionWas_);
+    a.io(armed_);
+    a.io(buffer_);
+    a.io(controlLoads_);
+    drive_.checkpoint(a);
+}
+
+void Qic02Drive::checkpoint(CspArchive& a)
+{
+    a.section("qic-02 drive");
+    a.io(ready_);
+    a.io(exception_);
+    a.io(online_);
+    a.io(request_);
+    a.io(resetting_);
+    a.io(s0_);
+    a.io(s1_);
+    a.io(errors_);
+    a.io(underruns_);
+    a.io(mode_);
+    a.io(statusBytes_);
+    a.io(snapshot_);
+    a.io(pending_);
+    a.io(requestByte_);
+    a.io(bus_);
+    a.io(command_);
+    a.io(inData_);
+    a.io(erased_);
+    a.io(order_);
+    uint64_t n = events_.size();
+    a.io(n);
+    if (a.loading()) events_.assign(static_cast<std::size_t>(n), Pending{});
+    for (Pending& e : events_) {
+        a.io(e.when);
+        a.io(e.order);
+        a.io(e.kind);
+        a.io(e.arg);
+    }
 }
 
 // ---- the work station controller -----------------------------------------------------
