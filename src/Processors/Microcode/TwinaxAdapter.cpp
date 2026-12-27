@@ -245,14 +245,14 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
                 });
             }
             if (static_cast<int>(answer.size()) > n) {
-                // More frames than the count: a length check and an
-                // overrun, and the adapter waits out the time-out.  A
-                // shorter answer is no error: the count is the room the
-                // block leaves, and the station's last frame ends the
-                // receive.
-                receiveErrors_ = static_cast<uint8_t>(kSt1LengthCheck | kSt1Overrun);
-                timeout = true;
-                t += kFrameTime * static_cast<uint64_t>(static_cast<int>(answer.size()) - n) + kTimeout;
+                // More frames than the count: the adapter stores no more
+                // than the count, takes the rest off the line and reports a
+                // length check, with no overrun (nothing was lost on the
+                // way to storage).  A shorter answer is no error: the count
+                // is the room the block leaves, and the station's last
+                // frame ends the receive.
+                receiveErrors_ = kSt1LengthCheck;
+                t += kFrameTime * static_cast<uint64_t>(static_cast<int>(answer.size()) - n);
             } else {
                 receiveErrors_ = 0;
             }

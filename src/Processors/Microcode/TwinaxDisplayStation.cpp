@@ -253,17 +253,10 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     switch (command) {
     case kPoll:
         return answerPoll(false);
-    case kPollModified: {
-        // One frame: the poll status alone, with the end-of-message address.
-        // A key waiting stays for a plain poll.
-        polls_++;
-        notePolled();
-        if (observer_ != nullptr) observer_->polled(*this);
-        uint8_t status = pollStatus();
-        if (busyNext_) status |= kStatusBusy;
-        busyNext_ = false;
-        return {TwinaxFrame{status, kTwinaxEndOfMessage}};
-    }
+    case kPollModified:
+        // Bit 40 resets a line parity error (none is modelled); otherwise it
+        // is answered as a poll.
+        return answerPoll(false);
     case kAcknowledge:
     case kAcknowledgeModified:
         return answerPoll(true);

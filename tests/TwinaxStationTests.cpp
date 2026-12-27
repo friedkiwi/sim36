@@ -41,6 +41,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "Processors/Microcode/CspArchive.h"
 #include "Processors/Microcode/TwinaxAdapter.h"
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Processors/Microcode/TwinaxStation.h"
@@ -249,16 +250,17 @@ TEST_CASE("twinax station: every answer to an acknowledge changes the response l
     CHECK(level(Station::kAcknowledge) == first);
 }
 
-TEST_CASE("twinax station: poll with modifier bit 40 is answered with the status frame alone")
+TEST_CASE("twinax station: poll with modifier bit 40 is answered as a poll")
 {
     Station s(2);
+    // Before Set Mode: the status frame alone.
+    CHECK(s.receive(msg({Station::kPollModified})).size() == 1);
     ready(s);
-    // One frame, the status, with the end-of-message address, even after
-    // Set Mode; a key waiting shows as outstanding and is left for an
-    // acknowledge.
-    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{0x00, 7}});
+    // After it: two frames, as for 10; a key waiting shows as outstanding
+    // and waits for an acknowledge.
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{0x00, 2}, {0x00, 7}});
     s.pressKey(0x2D);
-    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusOutstanding, 7}});
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusOutstanding, 2}, {0x00, 7}});
     CHECK(s.unmodelledCounts().empty());
     std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
@@ -738,6 +740,43 @@ TEST_CASE("twinax station: keys typed back to back all reach a controller that a
     CHECK(a[1].data == 0x00);
     CHECK((a[0].data & Station::kStatusOutstanding) == 0);
     CHECK(s.keysDelivered() == 3);
+}
+
+TEST_CASE("twinax station: a checkpoint keeps the line watch, the held key and a reset's silence")
+{
+    using sim36::processors::microcode::CspArchive;
+    auto copy = [](Station& from, Station& to) {
+        CspArchive out;
+        from.checkpoint(out);
+        CspArchive in(out.bytes());
+        to.checkpoint(in);
+    };
+    // A held key at its level, and a quiet count part used up.
+    Station s;
+    uint64_t now = 0;
+    s.lineTime(now);
+    ready(s);
+    s.pressKey(0x1D);
+    s.receive(msg({Station::kAcknowledge}));
+    checks(s, now, 5);
+    Station t;
+    copy(s, t);
+    const std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    CHECK(t.receive(msg({Station::kPoll})) == a);
+    checks(s, now, Station::kQuietChecks - 4);
+    uint64_t tnow = now - (Station::kQuietChecks - 4) * kCheck;
+    checks(t, tnow, Station::kQuietChecks - 4);
+    CHECK(s.quietResets() == 0);
+    CHECK(t.quietResets() == 0);
+    // Silent after the reset: still silent once restored.
+    checks(s, now, Station::kQuietChecks + 1);
+    REQUIRE(s.silent());
+    Station u;
+    copy(s, u);
+    CHECK(u.silent());
+    CHECK(u.receive(msg({Station::kPoll})).empty());
+    checks(u, now, Station::kSilentChecks);
+    CHECK_FALSE(u.silent());
 }
 
 TEST_CASE("twinax station: commands it does not carry out are counted, not guessed")

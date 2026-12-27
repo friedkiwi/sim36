@@ -650,6 +650,37 @@ TEST_CASE("work station controller: an answer is stored as its frames' data byte
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
 }
 
+TEST_CASE("work station controller: an answer longer than the count stops at the count with a length check alone")
+{
+    // A poll after Set Mode answered with two frames into a one-byte
+    // receive: the status byte is stored, the data frame is taken off the
+    // line and dropped, and the adapter reports a length check with no
+    // overrun and no time-out (a controller treats that as a good end).
+    struct TwoFrames final : TwinaxStation {
+        uint8_t address() const override { return 2; }
+        bool present() const override { return true; }
+        std::vector<TwinaxFrame> receive(const std::vector<uint8_t>&) override
+        {
+            return {TwinaxFrame{0x01, 2}, TwinaxFrame{0x5A, kTwinaxEndOfMessage}};
+        }
+        void setPower(bool) override {}
+    } station;
+    Rig r;
+    r.cabling.plug(0, 2, &station);
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    // SICB at CSP/I 0100: port 0, station 2, receive; count 1, command 50.
+    c.controlStore().load(0x0100, {0x0280, 0x0050, 0xFFFF});
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x00), iol(0x6, 1), iocl(0x0, 1),
+                              li(1, false, 0x02), iol(0x8, 1), branchTo(0x0006)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 400);
+    CHECK(c.controlStore().word(0x0102) == 0x01FF);
+    CHECK((r.bc->adapter().status1() & 0xE0) == 0x40);   // length check only
+    CHECK((r.bc->adapter().status2() & 0x60) == 0x60);   // op end, any check
+}
+
 TEST_CASE("work station controller: a receive from an absent station ends in a SERDES time-out")
 {
     Rig r;
