@@ -462,6 +462,9 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
 void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live)
 {
     restored.stationMultiplex = live.stationMultiplex;
+    // Where this host keeps the IPL ROS files and the autoinstall media.
+    restored.firmwarePaths = live.firmwarePaths;
+    restored.autoinstallCache = live.autoinstallCache;
     restored.multiplexHost = live.multiplexHost;
     restored.multiplexPort = live.multiplexPort;
     for (auto& s : restored.stations)
@@ -585,6 +588,8 @@ void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
     w.string(c.hostProcessorModel);
     w.string(c.iplType);
     w.string(c.iplSourceName);
+    w.i32(c.iplOption);
+    w.string(c.cspAttachments);
     w.boolean(c.listenerAutoSignOn);
     w.boolean(c.consoleSignOnUseRouter);
     w.boolean(c.consoleSignOnStatement);
@@ -638,6 +643,8 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     c.hostProcessorModel = r.string();
     c.iplType = r.string();
     c.iplSourceName = r.string();
+    c.iplOption = boundedInt(r.i32(), 0, 0xFFFF, "IPL option");
+    if (!EmulatorConfig::parseCspAttachments(r.string(), c.cspAttachments)) invalid("unknown CSP attachments setting");
     c.listenerAutoSignOn = r.boolean();
     c.consoleSignOnUseRouter = r.boolean();
     c.consoleSignOnStatement = r.boolean();

@@ -418,6 +418,39 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     CHECK(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.empty());
 }
 
+TEST_CASE("snapshot: the IPL option and the CSP attachments round-trip; the ROS files stay the session's")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    config.model = "5362";
+    config.cspType = "microcode";
+    config.iplSourceName = "diskette";
+    config.iplOption = 0x1000;
+    config.cspAttachments = "none";
+    config.firmwarePaths["5362"] = "/saving/host/8264791.bin";
+    MachineSnapshot::save(scratch.checkpoint.string(), config, nullptr, 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    CHECK(loaded.config.cspType == "microcode");
+    CHECK(loaded.config.iplSourceName == "diskette");
+    CHECK(loaded.config.iplOption == 0x1000);
+    CHECK(loaded.config.cspAttachments == "none");
+    // The ROS file is where this host keeps it, not where the saving one did.
+    sim36::configuration::EmulatorConfig live;
+    live.firmwarePaths["5362"] = "/this/host/8264791.bin";
+    live.autoinstallCache = "/this/host/cache";
+    MachineSnapshot::keepHostBindings(loaded.config, live);
+    CHECK(loaded.config.firmwarePaths == live.firmwarePaths);
+    CHECK(loaded.config.autoinstallCache == "/this/host/cache");
+
+    // The defaults round-trip too.
+    auto plain = overlayConfig(scratch);
+    MachineSnapshot::save(scratch.checkpoint.string(), plain, nullptr, 0);
+    MachineSnapshot::Loaded again = MachineSnapshot::load(scratch.checkpoint.string());
+    CHECK(again.config.iplOption == 0);
+    CHECK(again.config.cspAttachments == "default");
+}
+
 TEST_CASE("snapshot: a detected machine model is restored with its origin")
 {
     using sim36::monitor::MachineSnapshot;

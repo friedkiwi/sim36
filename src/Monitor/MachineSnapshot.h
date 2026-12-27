@@ -56,7 +56,9 @@ public:
     // 41: a display's 27x132 mode, as the controller tracks it for work
     //     station command 22's address conversion.
     // 42: PMR bit 0 on means dispatching disabled, and rb+19 bit 0x80 keeps it.
-    static constexpr int kVersion = 42;
+    // 43: the panel's IPL option and the microcode CSP's attachments
+    //     setting (csp-attachments).
+    static constexpr int kVersion = 43;
 
     struct StationState {
         std::string id;
@@ -126,8 +128,9 @@ public:
     // removed.
     static Loaded load(const std::string& path);
     // The host side of a definition - whether the terminal multiplexer is
-    // on, where it listens, and where each station listens - belongs to the
-    // operator's session, not to the machine.  A checkpoint records it with
+    // on, where it listens, where each station listens, and the folders
+    // and files the host keeps (the IPL ROS files, the autoinstall cache) -
+    // belongs to the operator's session, not to the machine.  A checkpoint records it with
     // the definition, and a restore ignores the record: `restored` takes
     // these settings from `live`, station by station (by id), so a load never
     // rebinds to the address the saving session used.
