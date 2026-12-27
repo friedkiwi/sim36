@@ -902,7 +902,7 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
-### 10.1 As built: the checkpoint file (version 45)
+### 10.1 As built: the checkpoint file (version 46)
 
 `snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
 stream. Decompressed it is:
@@ -910,7 +910,7 @@ stream. Decompressed it is:
 | Part | Encoding |
 |---|---|
 | magic | the 8 bytes `S36CKPT\0` |
-| version | int32, 45 (44 is the first with the index; a 44 file is refused, since its station part predates the line watch) |
+| version | int32, 46 (44 is the first with the index; a 44 file is refused, since its station part predates the line watch; a 45 file is refused, since its diskette tracks carry no recording density) |
 | section count | int32 |
 | index | per section: its name (string), its length in bytes (int64) |
 | sections | each section's bytes, back to back, in index order |
@@ -1639,6 +1639,7 @@ get through them either yet.
 | IOL 3 resets the level 4 latch, and level 1 too when a device is routed there | ASSUMED | |
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |
 | IOL 0-2 and the counters they load are one set per buffer, the one IOCL B selects (DK-E6) | INFERRED | the ROS tests the banking only off the diskette path: on a disk IPL of the 60 MB machine it loads IOL 0 under each buffer and reads both back (section 18.6). Every diskette program we know keeps to buffer 1, and DSKT01's counts did not change |
+| READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and READ ID in the other density than the track's recording end after two index holes with ST0 40 and ST1 01 (missing address mark). The image's tracks are recorded as the S/36 formats lay them out: the 8-inch label track (cylinder 0, head 0) and 128-byte tracks in FM, every other track in MFM; a track the guest formats is recorded as its FORMAT TRACK said. Not in the card's wrap, and not on an unformatted 5.25-inch track, whose recording is not modelled | `FloppyController::wrongDensity`, `DisketteMedium::doubleDensity` | INFERRED (the chip's rule: uPD765 data sheet, read sequence; the 8-inch layout: the DSKT01-03 captures record each track's mode, label track FM 26x128, the rest MFM) | seen once: with the CMR pair fault (18.4), Configure-Customize took its second diskette for a single-density one and read cylinder 1 in FM, which succeeded. No guest is known to depend on the rule in a correct run |
 
 ### 18.2 Work station controller
 
@@ -1819,7 +1820,7 @@ the suite. The test is named by the code the driver expects it to post.
 | A CSP load of the PSR (MSP register 40) takes 20/10/08 as given and makes the condition from the loaded 04 and 01 only: 01 on gives 01; 04 on gives 04; neither gives 02. 80/40 read 0. The native model's own PSR load (`loadPsr`) is unchanged | `MspRegisters::loadCspPsr`, used by `MspHardware` | VERIFIED | SY31-9035 10-650; the suite's PSR test (00 / FF / 3C read back 02 / 39 / 3C). SIM/36 had 00 → 04 |
 | WMPRB/WMPR2 with R1 = R2 write R1 as it is after the R2 decrement | `CspCore::executeOp4` | INFERRED | the suite's register-write test; the read form already decremented the value read |
 | An MSP register access whose address register has a byte with bad parity is an MSP check, PEB 01 alone, and the access does not happen. A main storage address with bad parity stays PEB 1C | `CspCore::executeOp4` | INFERRED (PEB 01: the suite's test; no access: ASSUMED) | the test senses a bad-parity byte in forced even parity mode and expects PEB 01 |
-| A 2-byte access (RMPR2/WMPR2) to 60-7F names the aligned pair whichever byte's address it uses: high byte at the odd address. Elsewhere a pair is the address and the one below | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | the suite's ARR test reads 6D:6C back through address 6C; the research found the same reading the IAR at 64 |
+| A 2-byte access (RMPR2/WMPR2) outside the ATRs and PACTs names the aligned pair whichever byte's address it uses: high byte at the odd address, low byte at the even one. At an odd address a this is the pair (a, a-1); at an even address it is (a+1, a). This refines the research's R-03 (03-msp-bridge.md), whose evidence is odd addresses only | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | in 60-7F: the suite's ARR test reads 6D:6C back through address 6C, and the research read the IAR at 64. Outside 60-7F: DSKT01's I/O code sets its translate mode with a 2-byte write at 3E, the CMR, whose low byte is 01 and whose high byte is left over from a main storage address. It then loads the ATRs of group C0 with a second-64K frame map, which only makes sense with CMR 01. Under (a, a-1) the CMR got the high byte, 0C, so translation went off; Configure-Customize then read a diskette label from the wrong 64K and stopped with SRC 2455 (18.8) |
 | A CSP write to SB6 (46) keeps every bit but 20 (check reset, which acts at once) and 02; both read 0 | `MspHardware::writeRegister` | INFERRED | the suite's status-byte test writes FE and expects DC |
 | The CMR (3E) holds 07 only: the CSP's ATR bank and translate. The other bits read 0 | `MspHardware::writeRegister` | VERIFIED (layout, SA21-9436 1-30) | the suite's PMR/CMR test writes FF and expects 07 |
 | Register 37 reads ACR1 (3A) with bits 07 off | `MspHardware::readRegister` | INFERRED | the suite writes FF, AA, 55, 00 to 3A and reads each back through 37 without bits 07. What 37 is called and what else it holds is open (the research's B-O3) |
@@ -1976,7 +1977,15 @@ which builds the cards again:
   machine (`MicrocodeControlProcessor`) owns one per drive.
 
 So these writes survive an IPL but not quitting, like the overlay. A
-read-only file is never changed.
+read-only file is never changed. Configure-Customize's writes (the
+microcode area, the directory and the libraries, all below the type
+cylinder) go to the file; the unit test writes a sector, closes the
+volume and reads it back through a new one.
+
+Follow-up: the customer engineer's and drive-type cylinders are not kept
+across quitting. A real drive keeps them. Nothing seen so far reads them
+across a power-off: the ROS writes the CE sector again at each IPL, and
+the type record is generated from the drive's capacity.
 
 **What DSKT01 5.10 does on it** (diskette IPL, 2026-12-26):
 

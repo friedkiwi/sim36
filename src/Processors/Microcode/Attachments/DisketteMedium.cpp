@@ -123,10 +123,23 @@ DisketteMedium::WriteResult DisketteMedium::write(int cylinder, int head, const 
     return WriteResult::Written;
 }
 
-void DisketteMedium::format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill)
+std::optional<bool> DisketteMedium::doubleDensity(int cylinder, int head)
+{
+    follow();
+    const auto t = tracks().find({cylinder, head});
+    if (t != tracks().end()) return t->second.mfm;
+    if (wrap_ || drive_ == nullptr || !drive_->hasMedium()) return std::nullopt;
+    const storage::DisketteGeometry& g = drive_->medium()->geometry();
+    if (!g.isEightInch()) return std::nullopt;
+    if (cylinder == 0 && head == 0) return false;
+    return g.trackSectorBytes(cylinder, head) > 128;
+}
+
+void DisketteMedium::format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill, bool mfm)
 {
     follow();
     Track t;
+    t.mfm = mfm;
     t.ids = ids;
     for (const SectorId& id : ids) t.data.emplace_back(static_cast<std::size_t>(128) << (id.n & 7), fill);
     t.deleted.assign(ids.size(), false);

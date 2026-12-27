@@ -136,6 +136,18 @@ TEST_CASE("msp hardware: reset values per card generation (C-01, SB0 10-554)")
     CHECK(s3.hw->readRegister(HW::kRegPsr) == 0x01);
 }
 
+TEST_CASE("msp hardware: a 2-byte write at the CMR's even address sets the CMR from the low byte (18.8)")
+{
+    Rig r;
+    // The IOCH sets its mode with LI r0.low,3E; LI r1.low,01; WMPR2 r1,(r0)-1
+    // while r1.high still holds a main storage address byte.  The low byte
+    // must reach the CMR: translated, ATR group C0.
+    r.hw->writeRegister(HW::kRegCmr, 0x00);
+    r.hw->writeRegisterPair(HW::kRegCmr, 0x0C01);
+    CHECK(r.hw->readRegister(HW::kRegCmr) == 0x01);
+    CHECK((r.hw->readRegisterPair(HW::kRegCmr) & 0xFF) == 0x01);
+}
+
 TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10, R-12)")
 {
     Rig r;
@@ -160,10 +172,18 @@ TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10,
     CHECK(r.hw->readRegisterPair(0xA2) == 0x0081);
     CHECK(r.m.msp.pactXr1 == 0x00);
     r.hw->writeRegisterPair(0xA2, 0x0000);
-    // Outside 60-7F a pair is still (a, a-1).
+    // Outside 60-7F an odd address is still the pair (a, a-1).
     r.hw->writeRegisterPair(0x3B, 0x0102);
     CHECK(r.hw->readRegister(0x3B) == 0x01);
     CHECK(r.hw->readRegister(0x3A) == 0x02);
+    CHECK(r.hw->readRegisterPair(0x3B) == 0x0102);
+    // An even address names the aligned pair (a+1, a) everywhere (18.8):
+    // the high byte goes to the odd address, the low byte to a itself.
+    r.hw->writeRegisterPair(0x3A, 0x0304);
+    CHECK(r.hw->readRegister(0x3B) == 0x03);
+    CHECK(r.hw->readRegister(0x3A) == 0x04);
+    CHECK(r.hw->readRegisterPair(0x3A) == 0x0304);
+    CHECK(r.hw->readRegister(0x39) == 0x00);
     // R-04: a 2-byte access at an ATR address is the whole ATR.
     r.hw->writeRegisterPair(0xC3, 0x0123);
     CHECK(r.m.atr[0x43] == 0x0123);

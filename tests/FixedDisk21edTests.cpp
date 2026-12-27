@@ -706,6 +706,37 @@ TEST_CASE("21ED: writes go to a writable volume, an overlay keeps them, a read-o
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("21ED: a guest write to a read-write volume is in the file when the volume is opened again")
+{
+    const fs::path dir = fs::temp_directory_path() / "sim36-21ed-persist";
+    fs::create_directories(dir);
+    const fs::path image = dir / "volume.img";
+    {
+        std::ofstream out(image, std::ios::binary | std::ios::trunc);
+        for (int i = 0; i < 64 * 272; ++i) out.write(std::string(256, '\0').data(), 256);
+    }
+    {
+        storage::DiskBackend volume(image.string(), storage::VolumeMode::ReadWrite);
+        Bench a(kB0, 1, FixedDiskCapacity::kThirtyMegabytes, &volume);
+        a.wait(2 * kMs);
+        for (int i = 0; i < 256; ++i) a.channel.ms[0x1000 + i] = static_cast<uint8_t>(0x5A ^ i);
+        a.fromStorage(0x1000, 2, 128);
+        a.command(0x20, 0x80 | (1 << 2), 0x03, 0xFF, 0x07);   // cylinder 3 head 1 sector 7
+        CHECK(a.get(0x00) == 0x02);
+    }   // the machine goes away: the volume is closed
+    {
+        storage::DiskBackend volume(image.string(), storage::VolumeMode::ReadWrite);
+        Bench b(kB0, 1, FixedDiskCapacity::kThirtyMegabytes, &volume);   // a fresh store
+        b.wait(2 * kMs);
+        b.toStorage(0x2000, 2, 128);
+        b.command(0x10, 0x80 | (1 << 2), 0x03, 0xFF, 0x07);
+        CHECK(b.get(0x00) == 0x02);
+        for (int i = 0; i < 256; ++i) CHECK(b.channel.ms[0x2000 + i] == static_cast<uint8_t>(0x5A ^ i));
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST_CASE("21ED: a sector written with a bad check field still reads as one after the drive is built again")
 {
     FixedDiskStore store;
