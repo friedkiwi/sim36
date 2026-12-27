@@ -686,8 +686,10 @@ MachineSnapshot::Extracted MachineSnapshot::extractMedium(const std::string& pat
         }
         if (r.position() != section->offset + section->length)
             invalid("checkpoint section " + name + " does not fill its length");
-        if (exists) fs::remove_all(target);
-        fs::rename(temp, target);
+        // A file replaces a file in one step; a folder tape's old copy (or
+        // whatever stood at its name) goes first.
+        if (exists && x.folder) fs::remove_all(target);
+        host::HostFile::replace(temp, target);
     } catch (...) {
         fs::remove_all(temp, ec);
         throw;
