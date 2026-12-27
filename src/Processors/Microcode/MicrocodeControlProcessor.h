@@ -28,6 +28,7 @@
 #include "Processors/Microcode/CspProcessorControl.h"
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/MspBridge.h"
+#include "Processors/Microcode/OperatorPanel.h"
 #include "Processors/Microcode/ServiceProcessor.h"
 #include "Processors/Microcode/TwinaxStation.h"
 
@@ -141,6 +142,10 @@ public:
     // A status line like statusText() for a controller processor.
     static std::string controllerStatusText(BusCoupler& coupler);
     PanelServiceProcessor& panel() { return *panel_; }
+    // The operator/CE control panel as the built-in debugger (section 18.9):
+    // its mode selector, security key, hex entry and the keys.  The monitor's
+    // `panel` verb drives it; its state lives with the machine.
+    OperatorPanel& operatorPanel() { return operatorPanel_; }
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
@@ -168,6 +173,7 @@ private:
     std::unique_ptr<MainStorageProcessor> msp_;
     std::unique_ptr<MspBridge> bridge_;
     std::unique_ptr<PanelServiceProcessor> panel_;
+    OperatorPanel operatorPanel_;
     std::unique_ptr<Channel> channel_;
     std::unique_ptr<CspProcessorControl> control_;
     std::unique_ptr<CspCore> core_;

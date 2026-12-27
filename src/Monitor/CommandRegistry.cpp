@@ -66,7 +66,7 @@ const std::vector<Command>& table()
 
         {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents", {}},
         {"lib", L::Machine, "inspection", "lib <name> [count]", "list library members", {}},
-        {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors", {}},
+        {"sector", L::Machine, "inspection", "sector <n> [count] | sector <n> <offset> <hex>", "display or alter disk sectors", {}},
         {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length]", "dump guest storage", {}},
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
@@ -93,6 +93,9 @@ const std::vector<Command>& table()
         {"wsoutput", L::Machine, "workstation", "wsoutput <id> ...", "select workstation rendering", {}},
         {"wswrite", L::Machine, "workstation", "wswrite <id> <data>", "issue workstation output", {}},
         {"console", L::Machine, "workstation", "console ...", "inspect or drive the operator console", {}},
+        {"panel", L::Machine, "execution",
+         "panel [function <1-E>|key normal|service|manual|enter <hex>|press load|start|stop|enter]",
+         "operate the control panel (the microcode CSP's built-in debugger)", {}},
         {"wsformat", L::Machine, "research", "wsformat <id> ...", "render an SSP display format", {}},
         {"wsinvite", L::Machine, "workstation", "wsinvite <id>", "invite workstation input", {}},
         {"wsinput", L::Machine, "workstation", "wsinput <id> <opcode> [hex]", "inject workstation input", {}},
@@ -351,6 +354,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"list", "clear"});
     } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {
         words({"cs", "cs:c0"});
+    } else if (verb == "panel") {
+        if (pos == 1) words({"function", "key", "enter", "clear", "press"});
+        else if (pos == 2 && at(1, "key")) words({"normal", "service", "manual"});
+        else if (pos == 2 && at(1, "press")) words({"load", "start", "stop", "enter"});
     } else if (verb == "diskette") {
         if (pos == 1) words({"insert", "eject"});
         else if (pos == 2 && at(1, "insert")) out.paths = true;
