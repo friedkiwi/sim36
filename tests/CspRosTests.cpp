@@ -218,14 +218,45 @@ TEST_CASE("csp panel: the configured IPL option reaches the ROS as senses 9 and 
     CHECK(csp.panel().displayLow() == 0x34);
 }
 
+TEST_CASE("csp panel: ipl-source sets the run function the machine is built with; the panel's function decides at a Load")
+{
+    configuration::EmulatorConfig cfg;
+    cfg.model = "5362";
+    cfg.cspType = "microcode";
+    cfg.cspAttachments = "none";
+    cfg.iplSourceName = "diskette";
+    // A ROS of our own, all fill words: the power-on reset only needs one
+    // to load.
+    const std::filesystem::path ros = std::filesystem::temp_directory_path() / "sim36-panel-function-ros.bin";
+    {
+        std::ofstream out(ros, std::ios::binary);
+        for (int i = 0; i < 8192; ++i) out.put(static_cast<char>(0xBE));
+    }
+    cfg.firmwarePaths["5362"] = ros.string();
+    machine::MachineState m(cfg.maxMainStorageKb() * 1024);
+    monitor::Tracer tracer;
+    MicrocodeControlProcessor csp(m, cfg, tracer);
+    CHECK(csp.operatorPanel().function() == 0x3);
+    CHECK(csp.panel().iplStatusByte() == 0x20);
+    // The operator selects Reload and presses Load: the power-on reset reads
+    // the panel's function, not the configuration.
+    csp.operatorPanel().setFunction(0x2);
+    csp.powerOnReset([] {});
+    CHECK(csp.panel().iplStatusByte() == 0x10);
+
+    cfg.iplSourceName = "disk";
+    machine::MachineState m2(cfg.maxMainStorageKb() * 1024);
+    MicrocodeControlProcessor fromDisk(m2, cfg, tracer);
+    CHECK(fromDisk.operatorPanel().function() == 0x1);
+    CHECK(fromDisk.panel().iplStatusByte() == 0x00);
+    std::filesystem::remove(ros);
+}
+
 TEST_CASE("csp panel: the IPL status byte follows the run function: 00 IPL, 10 Reload, 20 diagnostic diskette")
 {
-    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x1) == 0x00);
-    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x2) == 0x10);
-    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x3) == 0x20);
-    // `set machine ipl-source diskette` is function 3 whatever the panel shows.
-    CHECK(MicrocodeControlProcessor::iplStatusFor(true, 0x1) == 0x20);
-    CHECK(MicrocodeControlProcessor::iplStatusFor(true, 0x2) == 0x20);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(0x1) == 0x00);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(0x2) == 0x10);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(0x3) == 0x20);
     // A function that is not an IPL leaves the byte at 00.
-    CHECK(MicrocodeControlProcessor::iplStatusFor(false, 0x4) == 0x00);
+    CHECK(MicrocodeControlProcessor::iplStatusFor(0x4) == 0x00);
 }

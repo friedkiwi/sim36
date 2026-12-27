@@ -177,7 +177,7 @@ public:
     // `panel` verb drives it; its state lives with the machine.
     // The IPL status byte (processor sense 7) for an IPL from diskette or
     // the panel's run function (section 18.8).
-    static uint8_t iplStatusFor(bool fromDiskette, uint8_t panelFunction);
+    static uint8_t iplStatusFor(uint8_t panelFunction);
     OperatorPanel& operatorPanel() { return operatorPanel_; }
     // The control-panel interface card running its own program (section
     // 18.10), when the panel program file was found at power-on; null

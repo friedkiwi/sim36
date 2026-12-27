@@ -156,6 +156,10 @@ MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, c
     channel_->connectStorage(cs_, *bridge_);
     control_->setChannel(channel_.get());
     configureAttachments();
+    // `ipl-source` only sets the panel's run function the machine is built
+    // with: diskette is function 3, disk function 1.  From then on the
+    // function the panel holds at a Load decides (section 18.10).
+    operatorPanel_.setFunction(cfg_.loadsFromDiskette() ? 0x3 : 0x1);
     configurePanel();
     // The MSP begins stopped, as after an MSP reset: only the CSP starts it.
     bridge_->resetMsp();
@@ -298,16 +302,16 @@ int MicrocodeControlProcessor::fixedDiskDrives(const storage::DiskBackend* volum
 // `set machine ipl-source diskette` is function 3 whatever the panel shows.
 // The IPL option is what the person keyed (`set machine ipl-option`); the
 // ROS senses it as processor sense 9 (high byte) and 5 (low byte).
-uint8_t MicrocodeControlProcessor::iplStatusFor(bool fromDiskette, uint8_t panelFunction)
+uint8_t MicrocodeControlProcessor::iplStatusFor(uint8_t panelFunction)
 {
-    if (fromDiskette || panelFunction == 0x3) return 0x20;
+    if (panelFunction == 0x3) return 0x20;
     if (panelFunction == 0x2) return 0x10;
     return 0x00;
 }
 
 void MicrocodeControlProcessor::configurePanel()
 {
-    panel_->setIplStatusByte(iplStatusFor(cfg_.loadsFromDiskette(), operatorPanel_.function()));
+    panel_->setIplStatusByte(iplStatusFor(operatorPanel_.function()));
     panel_->setIplOption(static_cast<uint16_t>(cfg_.iplOption));
 }
 
@@ -389,9 +393,10 @@ void MicrocodeControlProcessor::powerOnPanelCard(const std::vector<uint16_t>& ro
     card_->powerOn(true);
 
     // The panel's selected run function (2 Reload, 3 diagnostic diskette),
-    // as an operator would leave it; else function 1.
+    // as an operator would leave it, `ipl-source` having set it when the
+    // machine was built; else function 1.
     const int selected = operatorPanel_.function();
-    const int function = cfg_.loadsFromDiskette() ? 0x3 : (selected >= 0x1 && selected <= 0x3 ? selected : 0x1);
+    const int function = selected >= 0x1 && selected <= 0x3 ? selected : 0x1;
     card_->selectFunction(function);
     card_->keyDigits(static_cast<uint16_t>(cfg_.iplOption));
     card_->press(PanelCard::StartFunction);
