@@ -428,7 +428,6 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
             bridge_->sampleLevelFive();
             const std::array<bool, 6> requests = pendingRequests();
             if (!core_->step()) {
-                if (core_->stepRanBeforeStop()) ++ran;
                 cspStopped = true;
                 break;
             }

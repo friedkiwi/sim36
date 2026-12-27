@@ -871,6 +871,25 @@ TEST_CASE("csp: BEA3 and undefined encodings stop with the address (I-05, 01 §9
     }
 }
 
+TEST_CASE("csp: a store into a watched word is reported, and the CSP runs on")
+{
+    Rig rig;
+    rig.load(0x0100, {0xA812, 0xA034, 0xE810, 0xA155});   // LI; LI; ST r0,[10]; LI
+    rig.regs().setMarValue(0x0100);
+    rig.cs.addWatch(0x0010, 0x0010);
+    std::vector<uint16_t> stores;
+    rig.core.onWatchStore = [&](uint16_t address, uint16_t, uint16_t after, uint16_t at) {
+        stores.push_back(address);
+        stores.push_back(after);
+        stores.push_back(at);
+    };
+    // The step that stores returns true like any other, and the run counts it.
+    CHECK(rig.core.run(4) == 4);
+    CHECK(rig.state.stop == CspStop::None);
+    CHECK(rig.state.instructions == 4);
+    CHECK(stores == std::vector<uint16_t>{0x0010, 0x1234, 0x0102});
+}
+
 TEST_CASE("csp: instructions are counted and traced, a prefix pair as two records")
 {
     Rig rig;
