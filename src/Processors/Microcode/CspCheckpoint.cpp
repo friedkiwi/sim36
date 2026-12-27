@@ -214,6 +214,7 @@ void DataStorageAttachment::checkpoint(CspArchive& a)
     a.io(timerRequest_);
     a.io(dpcParityCheck_);
     a.io(buffers_);
+    a.io(bufferFill_);
     a.io(serializer_.running);
     a.io(serializer_.buffer);
     auto next = static_cast<uint64_t>(serializer_.next);

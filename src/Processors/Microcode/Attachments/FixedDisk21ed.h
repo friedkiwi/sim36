@@ -260,6 +260,7 @@ private:
     void reset();
     void command(uint8_t c);
     void driveOperation();
+    void scan(long long first, std::size_t n);
     void transfer(bool write, bool here = false);
     void diagnosticWrap();
     void diagnosticTag();

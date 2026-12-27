@@ -64,7 +64,9 @@ public:
     //     state in its microcode CSP checkpoint part.
     // 46: the diskette's recording density in its checkpoint.
     // 47: the twinax display station's alternating status bit.
-    static constexpr int kVersion = 47;
+    // 48: reserved for the control panel card's state (m3/panel8051).
+    // 49: the data storage attachment's buffer fill positions.
+    static constexpr int kVersion = 49;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

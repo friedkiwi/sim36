@@ -70,6 +70,17 @@ public:
     // A line for the event log, when it is on.
     virtual bool eventsOn() const = 0;
     virtual void event(const std::string& text) = 0;
+    // A scan (IOL 9 bits 30): whether it is on, and whether a record of the
+    // device's would satisfy it, judged as the transfer's end judges it but
+    // changing nothing.  A device that reads record after record looking for
+    // a hit asks before it moves each one (section 18.5).
+    virtual bool scanning() const { return false; }
+    virtual bool scanSatisfied(const uint8_t* data, std::size_t length) const
+    {
+        (void)data;
+        (void)length;
+        return false;
+    }
 };
 
 // One storage device behind the attachment.
@@ -158,7 +169,19 @@ private:
     void countBlocks(std::size_t bytes);
     // A scan: IOL 9 bits 30 (kScanMask) on a device -> storage transfer.
     static constexpr uint8_t kScanMask = 0x30;
-    bool scanning() const { return (load_[0x9] & kScanMask) != 0; }
+    bool scanning() const override { return (load_[0x9] & kScanMask) != 0; }
+    bool scanSatisfied(const uint8_t* data, std::size_t length) const override;
+    // A scan's result for the device's data: the compare's order (-1 data
+    // low, 0 equal, 1 data high), whether IOL 9's condition holds, and the
+    // buffer offset of the delimiter that ended the argument compared.
+    struct ScanOutcome {
+        int order = 0;
+        bool hit = false;
+        std::size_t pointer = 0;
+        std::size_t from = 0;
+    };
+    ScanOutcome judgeScan(const uint8_t* data, std::size_t length) const;
+    bool satisfies(int order) const;
     void finishScan();
     bool serializerStrobe(bool toDevice, uint8_t& value) override;
     bool eventsOn() const override { return logOn_ && logOn_(); }
@@ -205,6 +228,10 @@ private:
     bool dpcParityCheck_ = false;  // IOCS B 20
     // The two buffers, 1 and 2 (index 0 unused).
     std::array<std::vector<uint8_t>, 3> buffers_;
+    // Where the next storage -> buffer move puts its bytes, per buffer:
+    // IOL 8 60 sets it to the start, and each move advances it (INFERRED,
+    // section 18.5).
+    std::array<uint64_t, 3> bufferFill_{};
     struct Serializer {
         bool running = false;
         int buffer = 1;
