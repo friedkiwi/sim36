@@ -184,6 +184,10 @@ SimulatorSession::~SimulatorSession()
     multiplexer_.reset();
     if (machine_) releaseMachine();
     disposeStationBackends();
+    // The media a restored checkpoint was unpacked into belong to this
+    // session, as they do until the next load: the machine that used them
+    // is gone, so they go too.
+    deleteSnapshotMedia();
 }
 
 void SimulatorSession::activateConfiguredServices()
