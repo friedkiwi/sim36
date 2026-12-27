@@ -1729,7 +1729,9 @@ so `attach diskette0` mounts the diskette the ROS reads. With
 needs. `set machine ipl-source diskette` sets the panel's IPL status byte
 to 20, and the ROS takes its diskette path. `trace disk` logs the card's
 loads and senses, the bytes to and from the controller, each command as it
-executes and each cycle-steal block. `show csp` lists the card, the
+executes (with the transfer length the counters give it), its end (the
+seven result bytes and what the transfer had left) and each cycle-steal
+block. `show csp` lists the card, the
 diskette card and the controller under `channel:`.
 
 **How far DSKT01 gets.** With the 5362 ROS, diskette IPL, and DSKT01 5.00
@@ -2083,7 +2085,9 @@ of a 60 MB or larger machine, which section 18.6 adds.
 | 31 <- 02 wraps 33: 3B ~33, 3A 74 with the odd parity of 33 in bit 01 (inverted when 32 is 06); no request (DK-E4) | INFERRED | the ROS's wrap |
 | 31 <- 01 sends 32 out on the tag lines: 3B ~32, 3A 14 with 32's odd parity. Its request comes up at the next write of 28 (corrected in section 18.6; it was "at once") | INFERRED | the parity adapter test sends 04 and wants 3B FB, 3A 14 or 15, and after it writes 28 waits for the request |
 | Command 01 with 22 bit 80 seeks to the head and cylinder in 22 and 23; without the bit it does nothing | INFERRED (the seek) / ASSUMED (no bit) | an adapter test seeks with 01 and then reads IDs of that cylinder; after a reset 22 and 23 hold 06 and 80, which would be a cylinder the arm cannot reach |
-| Commands 10 (read) and 20 (write) move sectors by cycle steal, the attachment's length. With 22 bit 80 the arm seeks first. Without it the arm must already be on the cylinder. Off it, or beyond cylinder 445, the command is rejected with 26 40. The arm stays on the last sector | INFERRED | an adapter test reads cylinder 444 without the bit while the arm is on 443 and wants 26 40; others write without the bit after a verify with it and want success |
+| Commands 10 (read) and 20 (write) move sectors by cycle steal: as many as 24 counts (negative as for a verify, 00 one), or fewer if the attachment's length holds fewer, and only those bytes. With 22 bit 80 the arm seeks first. Without it the arm must already be on the cylinder. Off it, or beyond cylinder 445, the command is rejected with 26 40. The arm stays on the last sector | INFERRED | an adapter test reads cylinder 444 without the bit while the arm is on 443 and wants 26 40; others write without the bit after a verify with it and want success |
+| A 10 or 20 moves no more sectors than 24 counts, however long the attachment's transfer | INFERRED | SSP's install writes the first part of its system area one sector at a time, 24 = 00, from a long buffer whose address runs on between commands. With the transfer's whole length per command, each write ran far past its sector, later sectors took data from too far on, and the arm ended on another cylinder, so the next write without 22 bit 80 was refused. With the count every sector holds the next part of the buffer and the refusals stop. Still open: a transfer that runs past the end of a cylinder, which SSP retries a sector later |
+| After a 10 or 20 the registers name the last sector moved: 22 and 23 its head and cylinder (22 keeping bit 80), 25 its sector, and 24 has counted up by one less than the sectors moved (00 stays 00 for one sector; E0 becomes FF after 32) | INFERRED | SSP's disk code works out how many sectors a command moved from 24 read back against 24 written, plus one, and the next sector from 25 read back plus one, stepping heads at 68 and cylinders at four heads. With the registers left as written each 32-sector write started one sector after the last and overwrote it; counting up by the sectors moved left a one-sector gap; one less makes the writes follow on. Open: whether the scan's 24 (counted up by the sectors read) is one too many by the same arithmetic |
 | Command 11 verifies: sectors read without moving data, 24 counting them as a negative number (FF one, FE two). The arm stays on the last one | INFERRED | an adapter test verifies the last sector of a cylinder with FE and then wants the next cylinder's IDs under head 0 |
 | Command 12 reads at the arm's cylinder and head; 22 and 23 are not an address | ASSUMED | an adapter test sends 12 with 22 01-03 and 23 00 after a seek and takes the first read that works |
 | Command 13 moves the IDs that pass under the drive's selected head, from the next one on, for the attachment's length. Each is 4 bytes: 00, sector, head << 2 with the cylinder's high bits, the cylinder's low byte | INFERRED | a drive test reads two IDs a sector and checks the second's head and cylinder for every head; an adapter test reads ten IDs after a seek. The flag byte's value is ASSUMED |
@@ -2524,6 +2528,7 @@ function.
 | Address compare | observed in the panel firmware | function E: key the address, Display, set the rightmost digit to 1, Start Function; when the CSP reaches the address the card stops it, turns the compare off, selects function E and shows status 2 |
 | The `C`/`e` naming and that function `C` is the LSR display/alter | HIGH | from the manual's function index |
 | Load in a run function resets the machine in place and IPLs with that function, using the same reset as `ipl` | own design (the panel's Load) | one reset path; the selected function reaches the ROS as sense 7 |
+| Digits keyed on the modelled panel before Load are the IPL option for that Load | own design (the panel's Input keys) | the ROS reads the option from the panel's digits; at Normal the card's program clears them and the option reads 0000 |
 
 **The password-recovery scenario (acceptance, not target).** The realistic use
 of the built-in debugger is the lost sign-on recovery a customer engineer did —
@@ -2664,6 +2669,19 @@ the IPL. Without it the modelled panel answers sense 7 with 10 for
 function 2. With the card, function 2 and 3 are selected at Service (`panel
 key service` first), as on the real panel. Without it only function 3 asks
 for Service. `ipl` stays the monitor's own reset.
+
+**The IPL option at Load.** The ROS and the microcode read the IPL option
+from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the
+digits a machine starts with, and is fixed once the machine has IPLed.
+Without the card, digits keyed with `panel enter` after `panel function`
+(which clears them) become the option for that Load, and the answer to
+`panel press load` names it. With no digits keyed the machine's option
+stays. So a machine set up with option 1000 (the customer setup) does a
+normal disk IPL with `panel function 1`, `panel enter 0000`, `panel press
+load`. If it is left at 1000, the disk IPL's microcode refuses the option
+and stops with its own error SRC once it has loaded. With the card, its
+digits are keyed the same way, but the card's power-on at Load keys the
+machine's option again (open).
 
 | Rule | Grade | Why |
 |---|---|---|

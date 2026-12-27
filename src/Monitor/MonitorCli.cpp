@@ -1311,12 +1311,20 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
             if (card == nullptr && fn == 0x3 && panel.key() != processors::microcode::OperatorPanel::Key::Service)
                 throw MonitorError("function 3 (IPL diagnostic diskette) needs the security key in Service");
             if (refuseWhileRunning("panel press load")) return;
+            // Digits keyed on the modelled panel (after `panel function`,
+            // which clears them) are the option the ROS reads (senses 5
+            // and 9), as on the real panel's Input keys; with none keyed it
+            // stays the machine's `ipl-option`.
+            const bool keyed = card == nullptr && !panel.entry().empty();
+            const uint32_t option = keyed ? static_cast<uint32_t>(std::stoul(panel.entry(), nullptr, 16)) : 0;
             panel.setFunction(static_cast<uint8_t>(fn));
             m_.reset();   // the card, if any, powers on again inside and IPLs with this function
+            if (keyed) mc->panel().setIplOption(static_cast<uint16_t>(option & 0xFFFF));
             resetHostEventState();
             if (!m_.vtocsRead()) m_.readVtocs();
-            fmt::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place\n", fn,
-                       processors::microcode::OperatorPanel::functionName(static_cast<uint8_t>(fn)));
+            fmt::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place{}\n", fn,
+                       processors::microcode::OperatorPanel::functionName(static_cast<uint8_t>(fn)),
+                       keyed ? fmt::format(", option {:04X}", option & 0xFFFF) : std::string());
             if (processors::microcode::PanelCard* again = mc->panelCard()) fmt::print("{}\n", again->describe());
             startExecution(&m_.controlProcessor(), "panel Load");
             return;

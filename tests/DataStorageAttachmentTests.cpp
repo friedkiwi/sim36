@@ -986,6 +986,33 @@ TEST_CASE("diskette: a transfer started again without IOL 0 continues from the b
     CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x06, 0x02});
 }
 
+TEST_CASE("diskette: with the event log on, a command's end shows its result bytes and what the transfer left")
+{
+    TestDiskette d;
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, {{1, 0, 4}});
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    Bench b;
+    std::vector<std::string> log;
+    b.dsa.setEventLog([] { return true; }, [&](const std::string& line) { log.push_back(line); });
+    b.drive.insert(storage::DisketteBackend::open(imd.string(), true, why));
+    REQUIRE(b.drive.hasMedium());
+    b.ready();
+    b.seek(1);
+    b.toControlStorage(0x1000, 16, 128);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    const auto ends = std::find_if(log.begin(), log.end(),
+                                   [](const std::string& l) { return l.find("diskette: command ends") != std::string::npos; });
+    REQUIRE(ends != log.end());
+    CHECK(ends->find("ST0 00 ST1 00 ST2 40, C/H/R/N 01/00/04/02, 512 byte(s) of the transfer left") != std::string::npos);
+}
+
 TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")
 {
     DisketteMedium m(nullptr);

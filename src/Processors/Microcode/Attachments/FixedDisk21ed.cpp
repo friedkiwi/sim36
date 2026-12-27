@@ -458,8 +458,19 @@ void Disk21edAdapter::transfer(bool write, bool here)
         return;
     }
     const long long first = FixedDiskDrive::linear(cylinder, head, sector);
-    const std::size_t n = path_.transferLength();
-    const std::size_t sectors = std::max<std::size_t>(1, (n + FixedDiskDrive::kSectorBytes - 1) / FixedDiskDrive::kSectorBytes);
+    if (!write && !here && path_.scanning()) {
+        scan(first, path_.transferLength());
+        return;
+    }
+    // At most as many sectors as 24 counts (negative, 00 one, as for the
+    // scan), and no more than the attachment's length holds; only those
+    // bytes move (INFERRED, section 18.5: SSP writes runs of single sectors
+    // with 24 = 00 from a 32 KB buffer whose address runs on).
+    const std::size_t counted = reg_[kRegCount] == 0 ? 1 : 0x100u - reg_[kRegCount];
+    const std::size_t room = path_.transferLength();
+    const std::size_t fit = std::max<std::size_t>(1, (room + FixedDiskDrive::kSectorBytes - 1) / FixedDiskDrive::kSectorBytes);
+    const std::size_t sectors = std::min(counted, fit);
+    const std::size_t n = std::min(room, sectors * FixedDiskDrive::kSectorBytes);
     std::vector<uint8_t> data(sectors * FixedDiskDrive::kSectorBytes, 0);
     if (write) {
         path_.fromStorage(data.data(), n);
@@ -471,9 +482,6 @@ void Disk21edAdapter::transfer(bool write, bool here)
             else
                 drive_.store().badCheck.erase(at);
         }
-    } else if (!here && path_.scanning()) {
-        scan(first, n);
-        return;
     } else {
         if (!raw && !eccChecked(first, static_cast<int>(sectors))) return;
         for (std::size_t i = 0; i < sectors; ++i)
@@ -481,10 +489,22 @@ void Disk21edAdapter::transfer(bool write, bool here)
         path_.intoStorage(data.data(), n);
     }
     path_.transferEnded();
-    // The arm stays on the last sector's cylinder and head.
+    // The arm stays on the last sector's cylinder and head, and the
+    // registers name that sector: 22 and 23 (not for 12), 25 its sector
+    // (keeping bit 80), and 24 has counted up by one less than the sectors
+    // moved, so 00 stays 00 for one and E0 becomes FF after 32 (INFERRED,
+    // section 18.5: SSP works out the sectors done from 24 and the next
+    // sector from 25).
     const long long last = first + static_cast<long long>(sectors) - 1;
-    drive_.place(static_cast<int>(last / (FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack)),
-                 static_cast<int>(last / FixedDiskDrive::kSectorsPerTrack % FixedDiskDrive::kHeads));
+    const int lastCylinder = static_cast<int>(last / (FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack));
+    const int lastHead = static_cast<int>(last / FixedDiskDrive::kSectorsPerTrack % FixedDiskDrive::kHeads);
+    drive_.place(lastCylinder, lastHead);
+    if (!here) {
+        reg_[kRegOperation] = static_cast<uint8_t>((reg_[kRegOperation] & 0x80) | lastHead << 2 | (lastCylinder >> 8 & 0x03));
+        reg_[kRegByte] = static_cast<uint8_t>(lastCylinder & 0xFF);
+    }
+    reg_[kRegSector] = static_cast<uint8_t>((reg_[kRegSector] & kSectorRaw) | static_cast<int>(last % FixedDiskDrive::kSectorsPerTrack));
+    reg_[kRegCount] = static_cast<uint8_t>(reg_[kRegCount] + sectors - 1);
     if (path_.eventsOn())
         path_.event(fmt::format("21ED: {} {} bytes, cylinder {} head {} sector {}", write ? "write" : "read", n,
                                 cylinder, head, sector));
