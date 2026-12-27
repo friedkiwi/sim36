@@ -552,7 +552,8 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
     } catch (const std::runtime_error& e) {
         message = e.what();
     }
-    CHECK(message == "unsupported checkpoint version 26: this build reads version " +
+    CHECK(message == "checkpoint version 26 was written before checkpoints had a section index (version 44); "
+                     "this build reads version " +
                          std::to_string(MachineSnapshot::kVersion) + " only, and checkpoints do not migrate");
 }
 

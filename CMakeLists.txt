@@ -208,6 +208,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Attachments/Dlc6Diskette.cpp
     src/Processors/Microcode/Attachments/FixedDisk21ed.cpp
     src/Processors/Microcode/TwinaxDisplayStation.cpp
+    src/Processors/Microcode/CspCheckpoint.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
     src/Processors/ControlStorage/ActionControlElementQueue.cpp

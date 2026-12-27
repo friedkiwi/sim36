@@ -8,11 +8,14 @@
 #include <functional>
 #include <utility>
 #include <vector>
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
 class ControlStore {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     static constexpr uint16_t kFill = 0xBEA3;
 
     explicit ControlStore(uint32_t installedWords);

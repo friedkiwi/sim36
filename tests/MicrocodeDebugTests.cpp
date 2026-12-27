@@ -13,6 +13,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,6 +37,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Machine/Machine.h"
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/MachineSnapshot.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/SimulatorSession.h"
 #include "Monitor/Tracer.h"
@@ -454,6 +456,15 @@ TEST_CASE("csp debug: an MSP breakpoint on the microcode CSP stops the run loop,
     CHECK(mm.machine->msp().stopReason().find("breakpoint") == std::string::npos);
 }
 
+// Where two records first differ, or -1: a short answer for a failed check.
+long long firstDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+{
+    const std::size_t n = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < n; ++i)
+        if (a[i] != b[i]) return static_cast<long long>(i);
+    return a.size() == b.size() ? -1 : static_cast<long long>(n);
+}
+
 // The MSP's own loop at main storage 0000: BC 87,0000, a branch to itself.
 void mspLoop(MicrocodeMachine& mm) { mm.run({"poke", "0000", "C0870000"}); }
 
@@ -529,6 +540,86 @@ TEST_CASE("csp debug: a run stopped at an MSP breakpoint and resumed ends where 
     CHECK(mm.state().instructions == plain.state().instructions);
     CHECK(mm.machine->msp().instructionsExecuted() == plain.machine->msp().instructionsExecuted());
     CHECK(mm.state().clockTime == plain.state().clockTime);
+}
+
+TEST_CASE("snapshot: a running microcode CSP machine is saved and restored, and runs on as if never stopped")
+{
+    using sim36::monitor::MachineSnapshot;
+    // The CSP starts the MSP and loops; the MSP loops on its own.  The
+    // channel carries the standard cards: both data storage attachments'
+    // worth of drives, the diskette, the coupler with its controller.
+    MicrocodeMachine first({kStartMsp, branchTo(0x001)});
+    mspLoop(first);
+    first.run({"poke", "cs", "0200", "BEEF"});
+    first.run({"step", "1001"});
+    const fs::path checkpoint = first.dir / "machine.s36";
+    MachineSnapshot::save(checkpoint.string(), first.cfg, first.machine.get(), 0);
+
+    // The index names the sections without a machine.
+    const MachineSnapshot::Index index = MachineSnapshot::readIndex(checkpoint.string());
+    CHECK(index.version == MachineSnapshot::kVersion);
+    std::vector<std::string> names;
+    for (const auto& section : index.sections) names.push_back(section.name);
+    CHECK(names == std::vector<std::string>{"definition", "machine", "disk0", "diskette0", "tape0", "runtime.microcode"});
+    const std::vector<uint8_t> record = MachineSnapshot::readSection(checkpoint.string(), "runtime.microcode");
+    CHECK(static_cast<long long>(record.size()) == index.sections.back().length);
+    CHECK(firstDifference(record, first.csp().saveCheckpoint()) == -1);
+
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(checkpoint.string());
+    REQUIRE(loaded.runtime != nullptr);
+    CHECK(loaded.runtime->microcode);
+    MicrocodeMachine second({kLiHigh12, branchTo(0x000)});   // a different program: the record replaces it
+    std::string failure;
+    REQUIRE_MESSAGE(second.machine->restoreCheckpoint(*loaded.runtime, failure), failure);
+    std::error_code ec;
+    fs::remove_all(loaded.mediaDirectory, ec);
+    CHECK(second.word(0x0200) == 0xBEEF);
+    CHECK(second.state().instructions == first.state().instructions);
+    CHECK(second.machine->msp().instructionsExecuted() == first.machine->msp().instructionsExecuted());
+    CHECK(firstDifference(second.csp().saveCheckpoint(), first.csp().saveCheckpoint()) == -1);
+
+    // Both run on alike.
+    first.run({"step", "777"});
+    second.run({"step", "777"});
+    CHECK(second.state().instructions == first.state().instructions);
+    CHECK(second.state().clockTime == first.state().clockTime);
+    CHECK(second.state().lsr == first.state().lsr);
+    CHECK(second.machine->msp().instructionsExecuted() == first.machine->msp().instructionsExecuted());
+    CHECK(second.machine->state.msp.iar == first.machine->state.msp.iar);
+    CHECK(firstDifference(second.csp().saveCheckpoint(), first.csp().saveCheckpoint()) == -1);
+}
+
+TEST_CASE("snapshot: a microcode CSP machine at a point it cannot be written down at is refused, nothing written")
+{
+    using sim36::monitor::MachineSnapshot;
+    MicrocodeMachine mm({kStartMsp, branchTo(0x001)});
+    mspLoop(mm);
+    mm.run({"break", "0000"});
+    mm.run({"step", "100"});
+    REQUIRE(mm.machine->msp().stoppedAtBreakpoint());
+    const fs::path checkpoint = mm.dir / "machine.s36";
+    std::string message;
+    try {
+        MachineSnapshot::save(checkpoint.string(), mm.cfg, mm.machine.get(), 0);
+    } catch (const std::runtime_error& e) {
+        message = e.what();
+    }
+    CHECK(contains(message, "the MSP is stopped at a breakpoint; step past it and save again"));
+    CHECK_FALSE(fs::exists(checkpoint));
+}
+
+TEST_CASE("snapshot: a record for another machine is refused and the reader names the part")
+{
+    MicrocodeMachine mm({kStartMsp, branchTo(0x001)});
+    std::vector<uint8_t> record = mm.csp().saveCheckpoint();
+    record.resize(record.size() / 2);
+    std::string message;
+    try {
+        mm.csp().restoreCheckpoint(record);
+    } catch (const std::runtime_error& e) {
+        message = e.what();
+    }
+    CHECK(contains(message, "microcode CSP checkpoint:"));
 }
 
 TEST_CASE("csp debug: start leaves the MSP to the microcode and passes a breakpoint stop")

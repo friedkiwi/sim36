@@ -17,11 +17,14 @@
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspRegisterFile.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
 class CspCore {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     // PEB bits the core itself raises (P-34).
     static constexpr uint8_t kPebStorageCheck = 0x80;     // a bad-parity control storage word read
     static constexpr uint8_t kPebDataFlowParity = 0x10;   // a bad-parity LSR byte read (P-37)

@@ -41,6 +41,7 @@
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/TwinaxAdapter.h"
 #include "Processors/Microcode/TwinaxStation.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
@@ -61,6 +62,8 @@ struct BusCouplerHost {
 
 class BusCoupler final : public CspAttachment {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a) override;
     static constexpr uint8_t kBroadcast = 0xF0;
     // The DB1 value that names the twinax adapter in transparent mode.
     static constexpr uint8_t kAdapterSelect = 0xC8;

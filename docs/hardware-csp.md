@@ -902,6 +902,104 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
+### 10.1 As built: the checkpoint file (version 44)
+
+`snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
+stream. Decompressed it is:
+
+| Part | Encoding |
+|---|---|
+| magic | the 8 bytes `S36CKPT\0` |
+| version | int32, 44 |
+| section count | int32 |
+| index | per section: its name (string), its length in bytes (int64) |
+| sections | each section's bytes, back to back, in index order |
+
+Integers are little-endian. A string is a presence byte (1), then a 7-bit
+variable-length byte count, then UTF-8. A section's offset is the end of the
+index plus the lengths before it. `MachineSnapshot::readIndex(path)` reads
+the magic, version and index; `MachineSnapshot::readSection(path, name)`
+reads one section's bytes. Neither constructs a machine or extracts media.
+A loader passes over a section it does not know.
+
+| Section | When | Contents |
+|---|---|---|
+| `definition` | always | the machine definition (`writeConfig`): model, CSP type, IPL source and option, CSP attachments, stations, lines, ... |
+| `machine` | always | constructed (bool), trace flags (int32), disk, diskette and tape read-only (bools) |
+| `disk0` | always | presence byte, length (int64), the fixed disk image with an overlay attach's sectors laid over it |
+| `diskette0` | always | presence byte, length, the diskette file as attached |
+| `tape0` | always | presence byte, file count, then per file its relative path, length and bytes |
+| `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
+| `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
+
+Version 43 and older have no index; this build refuses them by name
+("written before checkpoints had a section index"). Checkpoints never
+migrate.
+
+**The microcode CSP's record** (`MicrocodeControlProcessor::saveCheckpoint`,
+`src/Processors/Microcode/CspCheckpoint.cpp`) is a `CspArchive`
+(`CspArchive.h`): fixed-width host-order values (little-endian on every
+host SIM/36 builds for), containers with a uint64 count first, and named
+part tags (strings) between the parts. The parts, in order:
+
+1. `microcode csp machine`: the model (string).
+2. `main storage`: its size, the bytes, the 128 ATRs, the MSP's registers
+   (IAR, ARR, XR1, XR2, WR0-7, PSR, PMR, the PACT bytes, CMR), then `msp`:
+   the MSP's run state, then `msp hardware`: the status bytes, the event
+   latch, CCR, ACR, the LSR copies, the extended ATRs 100-17F, the stop,
+   step and level 5 latches.
+3. `csp state`: every field of `CspState` (LSRs, level, conditions,
+   requests and enables, error bytes, timer, the clock, instruction count,
+   stop). `control storage`: the installed size, every word, the
+   bad-parity marks. `csp core`: a prefix in progress and a debug resume.
+   `msp bridge`: the storage words with recorded checks and the level 5
+   timing. `panel`: the IPL option, status and lights. `run loop`: the
+   quantum position and a due MSP instruction (section 17.5).
+4. `channel`: the card count, then each card in channel order: `data storage
+   attachment` (latches, counters, buffers, timer, serializer, then each
+   device slot: present, and the device's part: `diskette card` with
+   `diskette medium` and `floppy controller`, or `21ed adapter` with `fixed
+   disk drive`); `bus coupler` with `controller processor` (its whole CSP
+   state, control storage, scratch main storage, its own channel's two
+   cards) and `twinax adapter`.
+5. `fixed disk stores`: the sectors each 21ED drive keeps outside the
+   volume, by card and device.
+6. `twinax stations`: the display stations by port and address, each with
+   its buffer, counters, cursor, indicators, read queue and typed keys.
+
+The diskette's part carries every record of an ImageDisk diskette that was
+attached writable. SIM/36 keeps an ImageDisk's writes in memory, so the
+file in `diskette0` is the one attached, not the one written. A flat
+diskette image is written through, so `diskette0` already holds it.
+
+**What a restore needs.** The IPL ROS, from this host: the ROS paths, like
+the listeners, are the session's (`set firmware 5362 <file>` before
+`snapshot load`). Restore powers the machine on, which builds the cards and
+loads the ROS, and then the record overwrites what it holds. A record that
+does not fit the machine its definition builds is refused, naming the part
+(for example "the number of cards on the channel differs").
+
+**When a save refuses.** A save takes the record before it opens the file,
+so a refusal writes nothing:
+
+- the MSP stopped at one of its breakpoints: step past it;
+- a twinax chain in flight: the adapter's pending bytes are host closures.
+  A chain lasts a few frame times; step a little and save again;
+- a card or a storage device with no checkpoint part yet: a new attachment
+  must add one (`checkpoint(CspArchive&)`) before it can be saved.
+
+The monitor's own marks (breakpoints, watchpoints, trace, event logs) and
+the machine's host-paced clock (`GuestClock`, which only the native model
+reads) are not in the record.
+
+**Tested.** `tests/MicrocodeDebugTests.cpp` saves a running machine with the
+standard cards, restores it into a machine built for another program, and
+checks that both run on to identical records. It also checks the refusals
+and a cut-short record. `test/selftest-5362.py` saves DSKT01's setup at
+its first menu (520 M instructions, about 50 s to reach), restores it in a
+new process (about 10 s, including the keys), types 18 and Enter, and
+needs the same CSP status and console screen as the straight run.
+
 ## 11. Models
 
 The 5362 is the first target. Everything that differs below must come from a
