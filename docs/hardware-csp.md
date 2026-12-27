@@ -1555,11 +1555,11 @@ Nothing here is IBM code.
    status (an "S", not found) next to the name the program asked for.
 4. **Where did "not found" come from?** Back on the CSP: `show csp
    history 1600`, stopped at the compare, covers the whole second SVC.
-   The status comes from a word in control storage. `watch cs 000d` shows
-   which instruction stores the error code into it (`at cs 4300`).
-5. **Which check failed?** `break cs 41aa` (the error branch) and `show
+   The status comes from a word in control storage. `watch cs 0123` shows
+   which instruction stores the error code into it (`at cs 3500`).
+5. **Which check failed?** `break cs 3456` (the error branch) and `show
    csp` there give the registers: the check rejected a disk address of
-   sector 0, taken from a table in control storage. `dump cs 0080 20`
+   sector 0, taken from a table in control storage. `dump cs 0200 20`
    shows the table: good entries, then a run of repeating bytes.
 6. **Where did the table come from?** `trace disk` over the second SVC
    shows the diskette reads: clean results, but the sector the table is
