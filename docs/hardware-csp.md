@@ -1599,6 +1599,7 @@ words.
 | A key goes back once, in the second frame of a poll answer with outstanding status set. The response level changes with every key, and with every answer to an acknowledge (30, 70), whatever it holds; a plain poll does not change it | ASSUMED (keys) / INFERRED (acknowledge) | DSKT01's controller code compares the level bit of each answer to an acknowledge with the last one and gives the console up, device status 02, after twelve answers without a change | the converter reads the key from the poll answer and tells a new key by the response level; when the hardware drops a key is not known |
 | The first poll after a Write Activate that brought data answers busy (80); a key waits for the poll after | ASSUMED | without a busy answer, DSKT01's controller code reports its first output to the console as failed; how long a real station stays busy is not known |
 | Keys wait while the exception status is not 0 | ASSUMED | no source says |
+| Once polled, a display that gets no poll for a quiet spell (the controller gone, the cable pulled) resets itself to its power-on state: exception status 7, polls answered with the status frame alone, an empty buffer, counters, control byte, indicators and keys cleared. Polls and acknowledges count, with or without their modifier bits; other commands do not. The spell is measured on the adapter's guest time, which it passes to every station before each message and on each tick of its 1-ms timer | stated by the user (the reset) / ASSUMED (2.4 s, what counts as a poll) | the machine's owner: when the host disappears or drops the line, the terminal resets itself as part of recovering. DSKT01's checkout draws each countdown digit only on a display in its power-on state, and leaves the line quiet for about 13 s before the digit 3; with this rule 5, 4, 3, 2 and 1 all appear |
 | Write Data and Load Cursor: every data frame is written at the address counter, which advances; the cursor ends at the address counter | INFERRED | DSKT01's controller code echoes a typed key as load address counter, then 11 with the one character, and later reads the field back from those cells. (The converter's count byte belongs to its own serial protocol, not the line.) |
 | Write Immediate Data (1D): its two operand frames are the position, row × 80 + column, high byte first; data frames after them are written there, and the cursor stays | INFERRED (position) / ASSUMED (cursor) | DSKT01's controller code sends 1D with positions 80 apart, each followed by a Write Activate with a row of data |
 | Write Activate (01) brings the data of the last write command: its frames are written from the address counter on, and after Write Data and Load Cursor the cursor follows | INFERRED | the 5251 maintenance manual puts the activate commands between a read or write command and its data frames; the converter does not use them |
@@ -1917,7 +1918,10 @@ two-drive machine, §18.6). That is also correct behaviour.
 ### 19.3 The gate
 
 `ctest -R selftest_5362` (label `firmware`) runs both: option 0000 must
-end with SRC 194F, and option 1000 must reach the menu, with the CSP
+end with SRC 194F, and option 1000 must count down with five digits
+(the console is looked at every million instructions from 330M to 480M,
+and each new pattern of reverse-image blanks is a digit) and reach the
+menu, with the CSP
 running, the controller's code running on the CSP/I, and a full screen with
 the cursor on the option field. The setup run then types 18 and Enter
 and checks that the next menu replaced the first: three keys delivered, a
@@ -1932,22 +1936,16 @@ repository.
 - **The rest of the keyboard.** Shifted characters, the function keys
   (and a TN5250 client's PF keys), Tab, Backspace and Field Exit have no
   scan codes yet; `console send <hex>` presses any code by hand.
-- **The countdown, from 3 on.** During checkout the processor draws a
-  large digit, seven rows by eight columns of reverse-image blanks, in the
-  middle of the console. Each pass polls the console first, and it draws
-  only if the console answers with an exception and a single status frame,
-  the way a display does before Set Mode. After the digit it waits about
-  three seconds and resets the display, so the next pass finds it in that
-  state again. In SIM/36, 5 appears at about 344M and 4 at about 353M.
-  At about 374M another step sends Set Mode, and the station clears its
-  exception. The pass for 3 (about 392M) then gets a plain status, tries
-  14 times and draws nothing. The passes for 2 and 1 were not traced. For
-  3 to appear, something has to return the display to its power-on state
-  before that pass. A candidate is a display resetting itself after a long
-  quiet spell on the line: there are about 13 seconds with no poll here.
-  No source has been found for that, so it is not modelled (ASSUMED).
-  Keeping the exception after Set Mode does not fix it: the display then
-  answers with two frames, and the pass takes that as a length error.
+- **The countdown.** During checkout the processor draws a large digit,
+  seven rows by eight columns of reverse-image blanks, in the middle of
+  the console. Each pass polls the console first, and it draws only if the
+  console answers with an exception and a single status frame, the way a
+  display does before Set Mode. After the digit it waits about three
+  seconds and resets the display. SIM/36 now shows 5, 4, 3, 2 and 1
+  (first drawn at about 344M, 353M, 392M, 401M and 426M CSP instructions):
+  the passes for 3 and later follow quiet spells of many seconds on the
+  line, after which the display has reset itself (§18.3). The quiet spell
+  is not settled yet: 2.4 s is ASSUMED.
 - **National characters** in the menu's country names show as other
   characters. The menu writes each name in its own national code page, and
   the console shows code page 500.

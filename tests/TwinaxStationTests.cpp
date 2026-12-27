@@ -41,6 +41,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "Processors/Microcode/TwinaxAdapter.h"
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Processors/Microcode/TwinaxStation.h"
 #include "Storage/Ebcdic.h"
@@ -570,6 +571,85 @@ TEST_CASE("twinax station: switched off it answers nothing; switched on it start
     s.receive(msg({Station::kReset}));
     CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
     CHECK(rtrim(s.renderRow(0)) == "KEPT");
+}
+
+TEST_CASE("twinax station: left unpolled, a display resets itself to its power-on state")
+{
+    // The rule as the machine's owner states it: when the controller stops
+    // polling (the host gone, the line dropped), the display resets itself.
+    const uint64_t quiet = Station::kQuietResetTime;
+    Station s;
+    s.lineTime(1000);
+    ready(s);
+    s.receive(msg({Station::kPoll}));
+    writeText(s, 3, 5, "SHOWN");
+    s.receive(msg({Station::kWriteControlDataIndicators, 0x02}));
+    s.receive(msg({Station::kLoadCursorRegister, 0x00, 0x51}));
+    s.pressKey(0x1D);
+
+    // Other commands keep nothing alive: only polls and acknowledges count.
+    s.lineTime(1000 + quiet / 2);
+    s.receive(msg({Station::kWriteControlData, 0x00}));
+    s.lineTime(1000 + quiet - 1);
+    CHECK(s.quietResets() == 0);
+    CHECK(s.exceptionStatus() == 0);
+    s.lineTime(1000 + quiet);
+    CHECK(s.quietResets() == 1);
+    CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
+    CHECK(rtrim(s.renderRow(3)) == "");
+    CHECK(s.indicators() == 0);
+    CHECK(s.cursor() == 0);
+    CHECK(s.controlByte() == 0);
+    CHECK(s.pendingKeys() == 0);
+    // It answers as before Set Mode: one status frame with the exception.
+    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{Station::kExceptionPowerOn << 1, 0}});
+
+    // The reset is armed by a poll: no second reset before one.
+    Station t;
+    t.lineTime(5 * quiet);
+    CHECK(t.quietResets() == 0);
+    t.receive(msg({Station::kPoll}));
+    t.lineTime(6 * quiet - 1);
+    CHECK(t.quietResets() == 0);
+    t.lineTime(6 * quiet);
+    CHECK(t.quietResets() == 1);
+    t.lineTime(9 * quiet);
+    CHECK(t.quietResets() == 1);
+}
+
+TEST_CASE("twinax station: a poll at least every quiet spell keeps the display as it is")
+{
+    const uint64_t quiet = Station::kQuietResetTime;
+    Station s;
+    ready(s);
+    writeText(s, 0, 0, "KEPT");
+    for (int i = 1; i <= 10; i++) {
+        s.lineTime(static_cast<uint64_t>(i) * (quiet - 1));
+        s.receive(msg({i % 2 ? Station::kAcknowledgeModified : Station::kPollModified}));
+    }
+    CHECK(s.quietResets() == 0);
+    CHECK(rtrim(s.renderRow(0)) == "KEPT");
+    CHECK(s.exceptionStatus() == 0);
+}
+
+TEST_CASE("twinax station: the adapter's timer carries the line's time to the stations")
+{
+    using sim36::processors::microcode::TwinaxAdapter;
+    TwinaxCabling cabling;
+    Station s;
+    cabling.plug(0, 0, &s);
+    TwinaxAdapter adapter(TwinaxAdapter::Variant::DirectSerdes, &cabling);
+    adapter.advanceTo(0);
+    s.receive(msg({Station::kPoll}));
+    s.receive(msg({Station::kSetMode, 0x00}));
+    writeText(s, 1, 0, "HELLO");
+    // Guest time moves on with no poll: the display resets on a timer tick,
+    // not at the next message.
+    for (uint64_t t = 0; t <= Station::kQuietResetTime + 2 * TwinaxAdapter::kTimerPeriod; t += TwinaxAdapter::kTimerPeriod)
+        adapter.advanceTo(t);
+    CHECK(s.quietResets() == 1);
+    CHECK(rtrim(s.renderRow(1)) == "");
+    CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
 }
 
 TEST_CASE("twinax station: commands it does not carry out are counted, not guessed")

@@ -81,15 +81,34 @@ void TwinaxDisplayStation::resetLogic()
     touch();
 }
 
+void TwinaxDisplayStation::powerOnState()
+{
+    // A display switched on starts with an empty buffer.
+    buffer_.fill(0x00);
+    resetLogic();
+    pollArmed_ = false;
+}
+
 void TwinaxDisplayStation::setPower(bool on)
 {
-    if (on && !powered_) {
-        // A display switched on starts with an empty buffer.
-        buffer_.fill(0x00);
-        resetLogic();
-    }
+    if (on && !powered_) powerOnState();
     powered_ = on;
     touch();
+}
+
+void TwinaxDisplayStation::notePolled()
+{
+    lastPollAt_ = lineNow_;
+    pollArmed_ = true;
+}
+
+void TwinaxDisplayStation::lineTime(uint64_t now)
+{
+    if (now > lineNow_) lineNow_ = now;
+    if (powered_ && pollArmed_ && lineNow_ - lastPollAt_ >= kQuietResetTime) {
+        powerOnState();
+        quietResets_++;
+    }
 }
 
 uint16_t TwinaxDisplayStation::wrap(int position) const
@@ -125,6 +144,7 @@ uint8_t TwinaxDisplayStation::pollStatus() const
 std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
 {
     polls_++;
+    notePolled();
     if (observer_ != nullptr) observer_->polled(*this);
     // A key waiting goes out with this answer, once: the response level
     // changes with every key, so the controller can tell a new one.  Not
@@ -193,6 +213,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         // One frame: the poll status alone, with the end-of-message address.
         // A key waiting stays for a plain poll.
         polls_++;
+        notePolled();
         if (observer_ != nullptr) observer_->polled(*this);
         uint8_t status = pollStatus();
         if (busyNext_) status |= kStatusBusy;
@@ -453,10 +474,10 @@ std::string TwinaxDisplayStation::statusText() const
     for (const auto& [code, n] : commandCounts_) messages += n;
     return fmt::format("twinax display station {}: {} mode {:02X} exception {} cursor {},{}{} control {:02X} "
                        "indicators {:02X}; {} message(s), {} poll(s), {} key(s) delivered, {} queued, "
-                       "{} unmodelled command(s)",
+                       "{} unmodelled command(s), {} quiet reset(s)",
                        address_, powered_ ? "on" : "off", mode_, exception_, cursorRow() + 1, cursorCol() + 1,
                        cursorHidden() ? " (hidden)" : "", control_, indicators_, messages, polls_, keysDelivered_,
-                       pendingKeys(), unmodelled);
+                       pendingKeys(), unmodelled, quietResets_);
 }
 
 }  // namespace sim36::processors::microcode

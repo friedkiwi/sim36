@@ -115,6 +115,14 @@ public:
     bool present() const override { return powered_; }
     std::vector<TwinaxFrame> receive(const std::vector<uint8_t>& frames) override;
     void setPower(bool on) override;
+    // A display left unpolled resets itself: once the controller has polled
+    // it, a spell of `kQuietResetTime` with no poll addressed to it (the
+    // controller gone, the cable pulled) puts it back in its power-on state,
+    // as switching it off and on does.  Polls and acknowledges, with or
+    // without their modifier bits, count; other commands do not.
+    void lineTime(uint64_t now) override;
+    // The quiet spell, guest time in tenths of a nanosecond: 2.4 s.
+    static constexpr uint64_t kQuietResetTime = 24000000000ULL;
 
     void setObserver(Observer* observer) { observer_ = observer; }
     // Told about every message on the guest thread: what the controller
@@ -185,6 +193,8 @@ public:
     const std::map<uint8_t, long long>& unmodelledCounts() const { return unmodelled_; }
     long long polls() const { return polls_; }
     long long keysDelivered() const { return keysDelivered_; }
+    // Times the display reset itself after a quiet spell on the line.
+    long long quietResets() const { return quietResets_; }
     static const char* commandName(uint8_t command);
     // One line for the monitor.
     std::string statusText() const;
@@ -192,6 +202,8 @@ public:
 private:
     std::vector<TwinaxFrame> carryOut(const std::vector<uint8_t>& frames);
     void resetLogic();
+    void powerOnState();
+    void notePolled();
     void touch() { generation_++; }
     std::vector<TwinaxFrame> answerPoll(bool acknowledge);
     static uint16_t operand16(const std::vector<uint8_t>& f, std::size_t at);
@@ -230,6 +242,13 @@ private:
     std::map<uint8_t, long long> unmodelled_;
     long long polls_ = 0;
     long long keysDelivered_ = 0;
+    long long quietResets_ = 0;
+
+    // The line's time as last told, and when the last poll came.  The quiet
+    // reset is armed by a poll and disarmed by the reset it causes.
+    uint64_t lineNow_ = 0;
+    uint64_t lastPollAt_ = 0;
+    bool pollArmed_ = false;
 };
 
 }  // namespace sim36::processors::microcode
