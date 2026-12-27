@@ -71,7 +71,8 @@ const std::vector<Command>& table()
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
         {"watch", L::Machine, "debug", "watch [cs[:c0]] <address> [length]|off|list", "watch guest writes", {}},
-        {"break", L::Machine, "debug", "break [cs[:c0]] <address>|list|clear", "manage MSP and CSP breakpoints", {"b"}},
+        {"break", L::Machine, "debug", "break [cs[:c0]] <address> [report]|csp[:c0] src|level|io ...|cpu svc|stop ...|list|clear",
+         "manage MSP and CSP breakpoints (cs: control storage, csp: the CSP's events, cpu: the MSP's)", {"b"}},
         {"breakm", L::Machine, "debug", "breakm <member> <offset>|list|clear", "manage member-relative breakpoints", {}},
         {"poke", L::Machine, "debug", "poke [cs[:c0]] <address> <bytes|words>", "write guest storage", {}},
         {"patch", L::Machine, "debug", "patch ...", "manage research patches", {}},
@@ -210,6 +211,8 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
 
     if (verb == "show" && pos == 1) {
         words({"config", "devices", "machine", "status", "terminal", "cpu", "storage", "csp", "csp:c0", "atr", "atrfiles", "workstation"});
+    } else if (verb == "show" && pos == 2 && (at(1, "cpu") || at(1, "csp") || at(1, "csp:c0"))) {
+        words({"history", "hot"});
     } else if (verb == "get" && pos == 1) {
         words({"terminal"});
     } else if (verb == "set") {
@@ -219,7 +222,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
                    "wr4", "wr5", "wr6", "wr7", "csp", "csp:c0"});
         } else if ((at(1, "csp") || at(1, "csp:c0")) && pos == 2) {
-            words({"mar", "bar"});
+            words({"mar", "bar", "symbols"});
             for (int lsr = 0; lsr < 0x40; ++lsr) out.words.push_back(fmt::format("lsr{:02X}", lsr));
         } else if (at(1, "machine") && pos == 2) {
             words({"model", "storage", "csp-type", "csp-attachments", "task-work-area", "host-model", "host-processor-model",
@@ -347,13 +350,17 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "listener-auto-signon" && pos == 1) {
         words({"on", "off"});
     } else if (verb == "trace" && pos == 1) {
-        words({"off", "workstation"});
+        words({"off", "workstation", "csp", "csp:c0", "msp", "io", "history", "disk", "ws", "src"});
     } else if (verb == "watch" && pos == 1) {
         words({"off", "list", "cs", "cs:c0"});
     } else if (verb == "break" && pos == 1) {
-        words({"list", "clear", "cs", "cs:c0"});
+        words({"list", "clear", "cs", "cs:c0", "csp", "csp:c0", "cpu"});
     } else if (verb == "break" && pos == 2 && at(1, "clear")) {
-        words({"cs", "cs:c0"});
+        words({"cs", "cs:c0", "csp", "csp:c0", "cpu"});
+    } else if (verb == "break" && pos == 2 && at(1, "cpu")) {
+        words({"svc", "stop"});
+    } else if (verb == "break" && pos == 2 && (at(1, "csp") || at(1, "csp:c0"))) {
+        words({"src", "level", "io"});
     } else if (verb == "breakm" && pos == 1) {
         words({"list", "clear"});
     } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {

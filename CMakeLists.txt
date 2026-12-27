@@ -170,6 +170,7 @@ add_library(sim36core STATIC
     src/Monitor/PanicDump.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
+    src/Monitor/DebugCommands.cpp
     src/Monitor/NumberArgument.cpp
     src/Monitor/WorkStationCommands.cpp
     src/Monitor/MonitorCliLive.cpp
@@ -194,6 +195,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/CspRegisterFile.cpp
     src/Processors/Microcode/CspInstructionSet.cpp
     src/Processors/Microcode/CspCore.cpp
+    src/Processors/Microcode/CspDebug.cpp
     src/Processors/Microcode/MspBridge.cpp
     src/Processors/Microcode/Channel.cpp
     src/Processors/Microcode/ServiceProcessor.cpp
@@ -210,6 +212,8 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Attachments/FloppyController.cpp
     src/Processors/Microcode/Attachments/Dlc6Diskette.cpp
     src/Processors/Microcode/Attachments/FixedDisk21ed.cpp
+    src/Processors/Microcode/Attachments/Qic02Drive.cpp
+    src/Processors/Microcode/Attachments/Tape6157.cpp
     src/Processors/Microcode/TwinaxDisplayStation.cpp
     src/Processors/Microcode/CspCheckpoint.cpp
     src/Processors/ControlStorage/SvcTable.cpp
@@ -342,6 +346,7 @@ add_executable(sim36_tests
     tests/BusCouplerTests.cpp
     tests/DataStorageAttachmentTests.cpp
     tests/FixedDisk21edTests.cpp
+    tests/Tape6157Tests.cpp
     tests/TwinaxStationTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp

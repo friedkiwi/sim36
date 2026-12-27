@@ -167,6 +167,8 @@ void MonitorCli::show(const std::vector<std::string>& a)
             return;
         }
         workstationPipeline(a[2]);
+    } else if (what == "cpu" && a.size() > 2 && (equalsIgnoreCase(a[2], "history") || equalsIgnoreCase(a[2], "hot"))) {
+        showMspHistory(a);
     } else if (what == "cpu") {
         const machine::MspRegisters& r = m_.state.msp;
         fmt::print("IAR {:04X}  ARR {:04X}  XR1 {:04X}  XR2 {:04X}  PSR {:02X}\n", r.iar, r.arr, r.xr1, r.xr2, r.psr());
@@ -218,6 +220,10 @@ void MonitorCli::show(const std::vector<std::string>& a)
         showAtrFiles();
     } else if (what == "csp" || what.rfind("csp:", 0) == 0) {
         if (auto* microcode = microcodeCsp()) {
+            if (a.size() > 2 && (equalsIgnoreCase(a[2], "history") || equalsIgnoreCase(a[2], "hot"))) {
+                showCspHistory(cspProcessor(what), a);
+                return;
+            }
             showMicrocodeCsp(*microcode, cspProcessor(what));
             return;
         }
@@ -544,11 +550,18 @@ void MonitorCli::step(const std::vector<std::string>& a)
 void MonitorCli::breakCommand(const std::vector<std::string>& a)
 {
     if (a.size() < 2) {
-        fmt::print("break [cs[:<address>]] <hexaddr> [name] | break list | break clear [cs[:<address>]] [hexaddr]\n");
+        fmt::print("break [cs[:<address>]] <hexaddr> [report] [name] | break csp[:<address>] src|level|io ... [report] | "
+                   "break cpu svc|stop ... [report] | break list | break clear [cs[:<address>] [hexaddr] | "
+                   "csp[:<address>] | cpu]\n"
+                   "  cs names control storage (an address space), csp the CSP's events, cpu the MSP's events\n");
         return;
     }
     if (auto cp = controlStorageForm(a)) { breakControlStorage(*cp, a); return; }
+    if (processorWord(a[1])) { breakProcessorEvent(a); return; }
     const std::string sub = toLower(a[1]);
+    if (sub == "cpu") { breakMspEvent(a); return; }
+    if (sub == "clear" && a.size() > 2 && processorWord(a[2])) { breakClearProcessor(a); return; }
+    if (sub == "clear" && a.size() > 2 && equalsIgnoreCase(a[2], "cpu")) { breakClearMsp(); return; }
     if (sub == "clear")
         if (auto cp = controlStorageForm(a, 2)) { breakControlStorage(*cp, a); return; }
     if (sub == "list") {
@@ -558,16 +571,20 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
         if (microcode != nullptr) processors = microcode->processors();
         std::size_t csCount = 0;
         for (const auto& p : processors) csCount += p.core->breakpoints().size();
-        if (bps.empty() && csCount == 0) { fmt::print("no breakpoints\n"); return; }
-        fmt::print("{} breakpoint(s):\n", bps.size() + csCount);
+        const std::vector<std::string> events = processorEventLines();
+        if (bps.empty() && csCount == 0 && events.empty()) { fmt::print("no breakpoints\n"); return; }
+        fmt::print("{} breakpoint(s):\n", bps.size() + csCount + events.size());
         for (const auto& bp : bps) {
             // The member at that IAR for the current task is named once the
             // loader (milestone 5) can attribute it.
-            fmt::print("  {:04X}{}\n", bp.first, bp.second.empty() ? "" : "  " + bp.second);
+            fmt::print("  {:04X}{}{}\n", bp.first, m_.msp().reportingBreakpoint(bp.first) ? " report" : "",
+                       bp.second.empty() ? "" : "  " + bp.second);
         }
         for (const auto& p : processors)
             for (const auto& bp : p.core->breakpoints())
-                fmt::print("  {} {:04X}{}\n", p.space, bp.first, bp.second.empty() ? "" : "  " + bp.second);
+                fmt::print("  {} {:04X}{}{}\n", p.space, bp.first, p.core->reportingBreakpoint(bp.first) ? " report" : "",
+                           bp.second.empty() ? "" : "  " + bp.second);
+        for (const std::string& line : events) fmt::print("{}\n", line);
         return;
     }
     if (sub == "member") {
@@ -593,6 +610,7 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
             m_.msp().clearAllBreakpoints();
             if (auto* microcode = microcodeCsp())
                 for (const auto& p : microcode->processors()) p.core->clearBreakpoints();
+            clearProcessorEvents();
             fmt::print("all breakpoints cleared\n");
         }
         return;
@@ -602,13 +620,16 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
         fmt::print("break: address must be a 16-bit guest IAR (0000-FFFF)\n");
         return;
     }
+    const bool report = takeReportWord(a, 2);
     std::string name;
-    for (std::size_t i = 2; i < a.size(); ++i) {
-        if (i != 2) name += " ";
+    for (std::size_t i = report ? 3 : 2; i < a.size(); ++i) {
+        if (!name.empty()) name += " ";
         name += a[i];
     }
-    m_.msp().setBreakpoint(static_cast<uint16_t>(addr), name);
-    fmt::print("breakpoint set at {:04X}{}\n", addr, name.empty() ? "" : " (" + name + ")");
+    m_.msp().setBreakpoint(static_cast<uint16_t>(addr), name, report);
+    if (report) installMspBreakReporter();
+    fmt::print("{} set at {:04X}{}\n", report ? "reporting breakpoint" : "breakpoint", addr,
+               name.empty() ? "" : " (" + name + ")");
 }
 
 // Watch guest storage: every write to the range is reported with the value
@@ -904,8 +925,9 @@ bool MonitorCli::parseHexWords(const std::vector<std::string>& a, std::size_t fr
 void MonitorCli::disassembleControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     ControlStore& cs = (*cp.controlStore);
-    long long addr = a.size() > 2 ? hexArgument(a[2], "disassembly address", 0xFFFF)
+    long long addr = a.size() > 2 ? controlStorageAddress(cp, a[2], "disassembly address")
                                   : (*cp.core).registers().marValue();
+    const processors::microcode::CspDebug* symbols = cp.core->debugState();
     const int count = a.size() > 3 ? intArgument(a[3], "instruction count", 0) : 16;
     requireInstalled(cs, addr, 1);
     bool prefixed = false;
@@ -917,6 +939,8 @@ void MonitorCli::disassembleControlStorage(const processors::microcode::CspProce
                                       cs.word(static_cast<uint16_t>(at - 1)), prefixed);
         std::string hex = fmt::format("{:04x}", word);
         if (insn.length == 2) hex += fmt::format(" {:04x}", insn.secondWord);
+        if (symbols != nullptr)
+            if (const std::string label = symbols->labelAt(at); !label.empty()) fmt::print("{}:\n", label);
         fmt::print("{:04x}  {:<14} {}\n", at, hex, CspInstructionSet::disassemble(insn, (*cp.family).convention));
         prefixed = insn.operation == CspOperation::Prefix;
         addr += insn.length;
@@ -1001,7 +1025,7 @@ void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorVi
     const ControlStore& cs = (*cp.controlStore);
     if (equalsIgnoreCase(a[1], "clear")) {
         if (a.size() > 3) {
-            const int at = hexArgument(a[3], "breakpoint address", 0xFFFF);
+            const int at = controlStorageAddress(cp, a[3], "breakpoint address");
             fmt::print("{}\n", (*cp.core).clearBreakpoint(static_cast<uint16_t>(at))
                                    ? fmt::format("cleared breakpoint at {} {:04X}", cp.space, at)
                                    : fmt::format("no breakpoint at {} {:04X}", cp.space, at));
@@ -1011,19 +1035,21 @@ void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorVi
         }
         return;
     }
-    if (a.size() < 3) { fmt::print("break cs <hexaddr> [name]\n"); return; }
-    const int addr = hexArgument(a[2], "breakpoint address");
+    if (a.size() < 3) { fmt::print("break cs <hexaddr> [report] [name]\n"); return; }
+    const int addr = controlStorageAddress(cp, a[2], "breakpoint address");
     if (addr >= static_cast<long long>(cs.installedWords())) {
         fmt::print("break: address must be in installed control storage (0000-{:04X})\n", cs.installedWords() - 1);
         return;
     }
+    const bool report = takeReportWord(a, 3);
     std::string name;
-    for (std::size_t i = 3; i < a.size(); ++i) {
-        if (i != 3) name += " ";
+    for (std::size_t i = report ? 4 : 3; i < a.size(); ++i) {
+        if (!name.empty()) name += " ";
         name += a[i];
     }
-    (*cp.core).setBreakpoint(static_cast<uint16_t>(addr), name);
-    fmt::print("breakpoint set at {} {:04X}{}\n", cp.space, addr, name.empty() ? "" : " (" + name + ")");
+    (*cp.core).setBreakpoint(static_cast<uint16_t>(addr), name, report);
+    fmt::print("{} set at {} {:04X}{}\n", report ? "reporting breakpoint" : "breakpoint", cp.space, addr,
+               name.empty() ? "" : " (" + name + ")");
 }
 
 // `savemain cs <file>`: the installed words, big-endian, as a ROS file is laid out.
@@ -1089,7 +1115,8 @@ void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processor
 void MonitorCli::setCspRegister(const std::vector<std::string>& a)
 {
     const processors::microcode::CspProcessorView cp = cspProcessor(a[1]);
-    if (a.size() < 4) { fmt::print("set csp[:<address>] lsr<00-3F>|mar|bar <hex>\n"); return; }
+    if (a.size() >= 3 && equalsIgnoreCase(a[2], "symbols")) { setCspSymbols(cp, a); return; }
+    if (a.size() < 4) { fmt::print("set csp[:<address>] lsr<00-3F>|mar|bar <hex> | symbols <file>|off\n"); return; }
     const std::string reg = toLower(a[2]);
     CspState& s = *cp.state;
     auto& regs = cp.core->registers();

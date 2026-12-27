@@ -16,6 +16,7 @@
 #include "Monitor/SimulatorSession.h"
 #include "Machine/MspRegisters.h"
 #include "Machine/Scheduler.h"
+#include "TempPath.h"
 
 using namespace sim36::machine;
 
@@ -307,7 +308,7 @@ struct SnapshotScratch {
     SnapshotScratch()
     {
         dir = std::filesystem::temp_directory_path() /
-              ("sim36-snapshot-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-snapshot-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         std::filesystem::create_directories(dir);
         volume = dir / "volume.img";
         checkpoint = dir / "machine.s36";

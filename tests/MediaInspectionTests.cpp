@@ -38,6 +38,7 @@
 #include "Storage/DisketteBackend.h"
 #include "Storage/Ebcdic.h"
 #include "Storage/MicrocodeDiskette.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using sim36::monitor::MonitorError;
@@ -53,7 +54,7 @@ bool contains(const std::string& text, const std::string& part) { return text.fi
 std::string output(const std::function<void()>& f)
 {
     static int serial = 0;
-    const fs::path path = fs::temp_directory_path() / ("sim36-media-out-" + std::to_string(serial++) + ".txt");
+    const fs::path path = fs::temp_directory_path() / ("sim36-media-out-" + sim36::test::processTag() + "-" + std::to_string(serial++) + ".txt");
     std::fflush(stdout);
     const int saved = SIM36_DUP(SIM36_FILENO(stdout));
     std::FILE* file = std::fopen(path.string().c_str(), "wb");
@@ -252,7 +253,7 @@ struct Media {
     {
         static int serial = 0;
         dir = fs::temp_directory_path() / ("sim36-media-" + std::to_string(serial++) + "-" +
-                                           std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+                                           sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         diskette = dir / "micro.img";
         imd = dir / "micro.imd";

@@ -44,6 +44,7 @@
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/CspInstructionSet.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::microcode;
@@ -60,7 +61,7 @@ namespace fs = std::filesystem;
 std::string output(const std::function<void()>& f)
 {
     static int serial = 0;
-    const fs::path path = fs::temp_directory_path() / ("sim36-csp-debug-out-" + std::to_string(serial++) + ".txt");
+    const fs::path path = fs::temp_directory_path() / ("sim36-csp-debug-out-" + sim36::test::processTag() + "-" + std::to_string(serial++) + ".txt");
     std::fflush(stdout);
     const int saved = SIM36_DUP(SIM36_FILENO(stdout));
     std::FILE* file = std::fopen(path.string().c_str(), "wb");
@@ -126,7 +127,7 @@ struct MicrocodeMachine {
     explicit MicrocodeMachine(const std::vector<uint16_t>& program)
     {
         dir = fs::temp_directory_path() /
-              ("sim36-csp-debug-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-csp-debug-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
         const fs::path volume = dir / "volume.img";
         {
@@ -696,7 +697,7 @@ TEST_CASE("loadfile says how much of a file fit below the end of main storage")
 
 TEST_CASE("csp debug: the native CSP refuses every cs form and set csp")
 {
-    const fs::path dir = fs::temp_directory_path() / "sim36-csp-debug-native";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-csp-debug-native-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path volume = dir / "volume.img";
     {
@@ -880,6 +881,263 @@ TEST_CASE("csp debug: csp-attachments and trace csp:c0 parse")
     CHECK(std::find(words.begin(), words.end(), "cs:c0") != words.end());
     const auto values = CommandRegistry::complete({"set", "machine", "csp-attachments"}).words;
     CHECK(values == std::vector<std::string>{"default", "none"});
+}
+
+// ---- section 17.6: event breakpoints, reports, history, the I/O log, symbols
+
+namespace {
+
+constexpr uint16_t kLi34 = 0xA034;       // LI r0.low,34
+constexpr uint16_t kLi35 = 0xA035;       // LI r0.low,35
+constexpr uint16_t kMvrSrc = 0xE08B;     // MVR r0->lsr0b: the SRC
+constexpr uint16_t kLiDevice0 = 0xA000;  // LI r0.low,00: the channel
+constexpr uint16_t kIolChannel = 0xB000; // IOL 0,r0.low: the channel register
+
+// The SRC set to 0034, then to 0035, then a loop at 0004.
+std::vector<uint16_t> srcProgram() { return {kLi34, kMvrSrc, kLi35, kMvrSrc, branchTo(0x004)}; }
+
+std::string traceOutput(MicrocodeMachine& mm, const std::vector<std::string>& a)
+{
+    mm.machine->trace.to(stdout);
+    return mm.run(a);
+}
+
+}  // namespace
+
+TEST_CASE("csp debug: the section 17.6 test programs decode as they say")
+{
+    CHECK(operationOf(kLi34) == CspOperation::LoadImmediate);
+    CHECK(operationOf(kMvrSrc) == CspOperation::MoveRegister);
+    CHECK(operationOf(kLiDevice0) == CspOperation::LoadImmediate);
+    CHECK(operationOf(kIolChannel) == CspOperation::IoLoad);
+}
+
+TEST_CASE("csp debug: break csp src change stops after each instruction that changes the SRC")
+{
+    MicrocodeMachine mm(srcProgram());
+    CHECK(contains(mm.run({"break", "csp", "src", "change"}), "breakpoint set on csp src change"));
+    const std::string first = mm.run({"step", "100"});
+    CAPTURE(first);
+    CHECK(mm.state().stop == CspStop::Breakpoint);
+    CHECK(mm.state().instructions == 2);
+    CHECK(mm.csp().core().registers().src() == 0x0034);
+    CHECK(contains(first, "stopped: break csp src change after cs 0001"));
+    CHECK(contains(first, "stepped 2 CSP instruction(s)"));
+    mm.run({"step", "100"});
+    CHECK(mm.state().instructions == 4);
+    CHECK(mm.csp().core().registers().src() == 0x0035);
+    // No more changes: the loop runs out the count.
+    const std::string last = mm.run({"step", "100"});
+    CHECK(mm.state().stop == CspStop::None);
+    CHECK(contains(last, "stepped 100 CSP instruction(s)"));
+}
+
+TEST_CASE("csp debug: break csp src <value> stops only at that value, and report runs on")
+{
+    MicrocodeMachine mm(srcProgram());
+    mm.run({"break", "csp", "src", "35"});
+    mm.run({"step", "100"});
+    CHECK(mm.state().stop == CspStop::Breakpoint);
+    CHECK(mm.state().instructions == 4);
+
+    MicrocodeMachine rp(srcProgram());
+    CHECK(contains(rp.run({"break", "csp", "src", "change", "report"}), "breakpoint set on csp src change report"));
+    const std::string out = rp.run({"step", "20"});
+    CAPTURE(out);
+    CHECK(rp.state().stop == CspStop::None);
+    CHECK(rp.state().instructions == 20);
+    CHECK(contains(out, "break csp src change report: 2 instructions, level 0, SRC 0034, MAR 0002, WR 0034"));
+    CHECK(contains(out, "break csp src change report: 4 instructions, level 0, SRC 0035, MAR 0004"));
+}
+
+TEST_CASE("csp debug: break cs <a> report prints the registers and runs on")
+{
+    MicrocodeMachine mm(storeProgram());
+    CHECK(contains(mm.run({"break", "cs", "3", "report", "loop"}), "reporting breakpoint set at cs 0003 (loop)"));
+    const std::string out = mm.run({"step", "6"});
+    CAPTURE(out);
+    CHECK(mm.state().stop == CspStop::None);
+    CHECK(mm.state().instructions == 6);
+    CHECK(contains(out, "break cs 0003 (loop): 3 instructions, level 0, SRC 0000, MAR 0003, WR 1234"));
+    CHECK(contains(out, "break cs 0003 (loop): 5 instructions"));
+    CHECK(contains(mm.run({"break", "list"}), "  cs 0003 report  loop\n"));
+}
+
+TEST_CASE("csp debug: break csp io stops after an I/O instruction to the device, and trace io logs it")
+{
+    MicrocodeMachine mm({kLiDevice0, kIolChannel, branchTo(0x002)});
+    mm.run({"break", "csp", "io", "00"});
+    const std::string out = mm.run({"step", "10"});
+    CAPTURE(out);
+    CHECK(mm.state().stop == CspStop::Breakpoint);
+    CHECK(mm.state().instructions == 2);
+    CHECK(contains(out, "stopped: break csp io 00: IOL 00 m 0 value 00 after cs 0001"));
+
+    // A range that leaves the device out does not stop.
+    MicrocodeMachine other({kLiDevice0, kIolChannel, branchTo(0x002)});
+    other.run({"break", "csp", "io", "b0-bf"});
+    other.run({"step", "10"});
+    CHECK(other.state().stop == CspStop::None);
+
+    MicrocodeMachine traced({kLiDevice0, kIolChannel, branchTo(0x002)});
+    traced.run({"trace", "io"});
+    const std::string log = traceOutput(traced, {"step", "5"});
+    CAPTURE(log);
+    CHECK(contains(log, "io    csp 0000000001 0 0001 IOL   00 0 00"));
+    traced.run({"trace", "off"});
+}
+
+TEST_CASE("csp debug: break list and break clear cover the event breakpoints; clear csp only those")
+{
+    MicrocodeMachine mm(srcProgram());
+    mm.run({"break", "cs", "2"});
+    mm.run({"break", "csp", "src", "change"});
+    mm.run({"break", "csp", "level", "m"});
+    mm.run({"break", "csp", "io", "b0-bf", "report"});
+    const std::string list = mm.run({"break", "list"});
+    CAPTURE(list);
+    CHECK(contains(list, "4 breakpoint(s):"));
+    CHECK(contains(list, "  csp src change\n"));
+    CHECK(contains(list, "  csp level m\n"));
+    CHECK(contains(list, "  csp io B0-BF report\n"));
+    CHECK(contains(mm.run({"break", "clear", "csp"}), "cleared 3 event breakpoint(s) on csp"));
+    CHECK(mm.csp().core().breakpoints().size() == 1);
+    mm.run({"break", "csp", "src", "change"});
+    mm.run({"break", "clear"});
+    CHECK(mm.csp().core().debug().conditions().empty());
+    CHECK(mm.csp().core().breakpoints().empty());
+    CHECK(contains(refusal([&] { mm.cli->executeTokens({"break", "csp", "level", "7"}); }), "from 0 to 5"));
+}
+
+TEST_CASE("csp debug: trace history keeps the last instructions; show csp history and hot show them")
+{
+    MicrocodeMachine mm(storeProgram());
+    CHECK(contains(mm.run({"show", "csp", "history"}), "no cs history"));
+    mm.run({"trace", "history"});
+    mm.run({"step", "9"});
+    const std::string h = mm.run({"show", "csp", "history", "4"});
+    CAPTURE(h);
+    CHECK(contains(h, "last 4 cs instruction(s)"));
+    CHECK(contains(h, "0000000008 0 0003 0003 0000 0000  B 003\n"));
+    const std::string hot = mm.run({"show", "csp", "hot", "2"});
+    CAPTURE(hot);
+    CHECK(contains(hot, "  cs 0003       6   66.7%"));
+    mm.run({"trace", "off"});
+    mm.run({"step", "5"});
+    // Off: nothing more is recorded.
+    CHECK(mm.csp().core().debug().historyCount() == 9);
+}
+
+TEST_CASE("csp debug: show csp history decodes a prefix and the instruction it modifies as dis cs does")
+{
+    constexpr uint16_t kPrefixMain = 0x3000;   // prefix: main storage, no base, displacement 00
+    MicrocodeMachine mm({kPrefixMain, kLiHigh12, branchTo(0x000)});
+    mm.run({"trace", "history"});
+    mm.run({"step", "3"});
+    const std::string h = mm.run({"show", "csp", "history", "3"});
+    const std::string dis = mm.run({"dis", "cs", "0", "2"});
+    CAPTURE(h);
+    CAPTURE(dis);
+    CHECK_FALSE(contains(h, "undefined"));
+    // The text after the words is the same as the disassembler's
+    // (`dis cs` prints it from column 21).
+    std::size_t at = 0;
+    for (int line = 0; line < 2; ++line) {
+        const std::size_t end = dis.find('\n', at);
+        const std::string text = dis.substr(at + 21, end - at - 21);
+        CHECK(contains(h, "  " + text + "\n"));
+        at = end + 1;
+    }
+    mm.run({"trace", "off"});
+}
+
+TEST_CASE("csp debug: trace history records the MSP too; show cpu history and hot; break <a> report")
+{
+    MicrocodeMachine mm({kStartMsp, branchTo(0x001)});
+    mm.run({"trace", "history"});
+    CHECK(contains(mm.run({"break", "0000", "report"}), "reporting breakpoint set at 0000"));
+    const std::string out = mm.run({"step", "200"});
+    CAPTURE(out);
+    CHECK(mm.state().stop == CspStop::None);
+    CHECK(contains(out, "break 0000: "));
+    CHECK(mm.machine->msp().historyCount() > 0);
+    const std::string h = mm.run({"show", "cpu", "history", "2"});
+    CAPTURE(h);
+    CHECK(contains(h, "MSP instruction(s), oldest first"));
+    CHECK(contains(mm.run({"show", "cpu", "hot", "1"}), "hottest IARs"));
+    mm.run({"trace", "off"});
+}
+
+TEST_CASE("csp debug: set csp symbols names addresses in dis cs, break cs and history")
+{
+    MicrocodeMachine mm(storeProgram());
+    const fs::path file = mm.dir / "names.sym";
+    {
+        std::ofstream out(file);
+        out << "# our own names\n0002 store_it\n0003 spin\n";
+    }
+    CHECK(contains(mm.run({"set", "csp", "symbols", file.string()}), "cs symbols: 2 loaded"));
+    const std::string dis = mm.run({"dis", "cs", "store_it", "2"});
+    CAPTURE(dis);
+    CHECK(contains(dis, "store_it:\n0002  e810"));
+    CHECK(contains(dis, "spin:\n0003"));
+    CHECK(contains(mm.run({"break", "cs", "spin"}), "breakpoint set at cs 0003"));
+    mm.run({"trace", "history"});
+    mm.run({"step", "10"});
+    CHECK(contains(mm.run({"show", "csp", "history", "2"}), "store_it"));
+    mm.run({"trace", "off"});
+    CHECK(contains(mm.run({"set", "csp", "symbols", "off"}), "cs symbols cleared"));
+    const fs::path bad = mm.dir / "bad.sym";
+    {
+        std::ofstream out(bad);
+        out << "zz9 name\n";
+    }
+    CHECK(contains(refusal([&] { mm.cli->executeTokens({"set", "csp", "symbols", bad.string()}); }), "line 1"));
+}
+
+TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
+{
+    using monitor::CommandRegistry;
+    const auto words = CommandRegistry::complete({"break"}).words;
+    CHECK(std::find(words.begin(), words.end(), "csp") != words.end());
+    const auto kinds = CommandRegistry::complete({"break", "csp"}).words;
+    CHECK(kinds == std::vector<std::string>{"src", "level", "io"});
+    const auto shows = CommandRegistry::complete({"show", "csp"}).words;
+    CHECK(std::find(shows.begin(), shows.end(), "history") != shows.end());
+    CHECK(monitor::parseTraceFlags("io,history") == (monitor::TraceIo | monitor::TraceHistory));
+
+    const fs::path dir = fs::temp_directory_path() / ("sim36-csp-debug-native-events-" + sim36::test::processTag());
+    fs::create_directories(dir);
+    const fs::path volume = dir / "volume.img";
+    {
+        std::ofstream out(volume, std::ios::binary);
+        for (int i = 0; i < 64 * 256; i++) out.put('\0');
+    }
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = volume.string();
+    cfg.volumeOverlay = true;
+    cfg.volumeReadOnly = true;
+    cfg.stationMultiplex = false;
+    machine::Machine native(cfg);
+    native.reset();
+    MonitorCli cli(native);
+    CHECK(contains(refusal([&] { cli.executeTokens({"break", "csp", "src", "change"}); }), "belong to the microcode CSP"));
+    CHECK(contains(refusal([&] { cli.executeTokens({"set", "csp", "symbols", "x"}); }), "belong to the microcode CSP"));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("csp debug: break cpu svc and stop watch the MSP's self-stops; list and clear cover them")
+{
+    MicrocodeMachine mm(srcProgram());
+    CHECK(contains(mm.run({"break", "cpu", "svc", "40", "report"}), "breakpoint set on cpu svc 40 report"));
+    CHECK(contains(mm.run({"break", "cpu", "stop"}), "breakpoint set on cpu stop"));
+    const std::string list = mm.run({"break", "list"});
+    CAPTURE(list);
+    CHECK(contains(list, "  cpu svc 40 report\n"));
+    CHECK(contains(list, "  cpu stop\n"));
+    CHECK(contains(mm.run({"break", "clear", "cpu"}), "cleared 2 event breakpoint(s) on cpu"));
+    CHECK(mm.csp().mspConditions().empty());
 }
 
 // ---- the 5362 operator panel as the built-in debugger (section 18.9) -----

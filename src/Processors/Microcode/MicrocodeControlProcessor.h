@@ -14,6 +14,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,20 @@ public:
     // Power on, then put the record's state in place.  Throws
     // std::runtime_error when the record does not fit this machine.
     void restoreCheckpoint(const std::vector<uint8_t>& record);
+    // ---- the MSP's event breakpoints (`break cpu svc|stop`, section 17.6)
+    // Checked when the MSP stops itself and requests level 5: `svc` an SVC
+    // (with R byte `r`, or any R when r < 0), `stop` any self-stop.  The
+    // CSP stops before its next instruction, or with `report` a line is
+    // printed and both run on.
+    struct MspCondition {
+        bool svcOnly = false;
+        int r = -1;
+        bool report = false;
+        std::string text() const;
+    };
+    void addMspCondition(const MspCondition& c);
+    std::size_t clearMspConditions();
+    const std::vector<MspCondition>& mspConditions() const { return mspConditions_; }
 
     // Go on from a breakpoint or a watchpoint stop at the next run(): the
     // CSP passes its own (CspCore::resume), and an MSP stopped at one of its
@@ -215,9 +230,15 @@ private:
     // Each fixed disk's store, by card address and device: it outlives the
     // attachments, which each power-on builds again (section 18.6).
     std::map<std::pair<uint8_t, int>, FixedDiskStore> fixedDiskStores_;
+    // The report and `trace io` lines of a core, and its names in them.
+    void wireDebug(CspCore& core, const std::string& selector);
+    // `trace history` and `trace io` on a core, from the tracer's flags.
+    static void followDebug(CspCore& core, bool history, bool io);
     // A controller processor stopped at a breakpoint: stop the run loop too.
     bool controllerDebugStop();
     uint64_t mspLastRun_ = 0;
+    std::vector<MspCondition> mspConditions_;
+    void checkMspConditions(MspStopCause cause);
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
     // the next CSP quantum, where the breakpoint had held it.
     bool mspStepFirst_ = false;

@@ -20,6 +20,7 @@
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+#include "Processors/Microcode/Attachments/Tape6157.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
 
@@ -57,6 +58,7 @@ MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, c
     control_ = std::make_unique<CspProcessorControl>(state_, family_, *bridge_, *panel_);
     core_ = std::make_unique<CspCore>(state_, cs_, family_, *bridge_, *channel_, *control_);
     channel_->setCore(core_.get());
+    wireDebug(*core_, "");
     channel_->connectStorage(cs_, *bridge_);
     control_->setChannel(channel_.get());
     configureAttachments();
@@ -84,11 +86,15 @@ void MicrocodeControlProcessor::configureAttachments()
     struct DebugMarks {
         uint8_t address;
         std::map<uint16_t, std::string> breakpoints;
+        std::set<uint16_t> reporting;
         std::vector<std::pair<uint16_t, uint16_t>> watches;
+        std::unique_ptr<CspDebug> debug;
     };
     std::vector<DebugMarks> marks;
     for (BusCoupler* c : couplers_)
-        marks.push_back({c->address(), c->controller().core().breakpoints(), c->controller().controlStore().watches()});
+        marks.push_back({c->address(), c->controller().core().breakpoints(),
+                         c->controller().core().reportingBreakpoints(), c->controller().controlStore().watches(),
+                         c->controller().core().takeDebug()});
     couplers_.clear();
     channel_->detachAll();
     if (!cfg_.standardCspAttachments() || family_.model != "5362") return;
@@ -109,6 +115,14 @@ void MicrocodeControlProcessor::configureAttachments()
         devices::DisketteDrive* drive = &media_->diskette;
         dsa->addDevice(DataStorageAttachment::kDisketteDevice, [drive](StorageDataPath& path) {
             return std::make_unique<Dlc6Diskette>(path, drive);
+        });
+    }
+    // The 6157 tape, device 2 at B0 (section 18.7), when the machine has a
+    // tape drive (`attach tape0`); the cartridge in it may come and go.
+    if (media_ != nullptr && cfg_.tape) {
+        devices::TapeDrive* tape = &media_->tape;
+        dsa->addDevice(Tape6157::kDevice, [tape](StorageDataPath& path) {
+            return std::make_unique<Tape6157>(path, tape);
         });
     }
     std::unique_ptr<DataStorageAttachment> dsa2;
@@ -146,10 +160,14 @@ void MicrocodeControlProcessor::configureAttachments()
     host.clock = control_.get();
     host.machineCheck = [this](uint8_t peb) { core_->machineCheck(peb); };
     auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling_);
-    for (const DebugMarks& m : marks)
+    CspCore& controllerCore = coupler->controller().core();
+    wireDebug(controllerCore, fmt::format("{:02x}", coupler->address()));
+    for (DebugMarks& m : marks)
         if (m.address == coupler->address()) {
-            for (const auto& [at, name] : m.breakpoints) coupler->controller().core().setBreakpoint(at, name);
+            for (const auto& [at, name] : m.breakpoints)
+                controllerCore.setBreakpoint(at, name, m.reporting.count(at) != 0);
             for (const auto& [first, last] : m.watches) coupler->controller().controlStore().addWatch(first, last);
+            if (m.debug) controllerCore.adoptDebug(std::move(m.debug));
         }
     couplers_.push_back(coupler.get());
     channel_->attach(std::move(coupler));
@@ -253,7 +271,77 @@ MspEventOutcome MicrocodeControlProcessor::onExtendedControlStore(uint8_t, uint8
 {
     return MspEventOutcome::Level5Pending;
 }
-MspEventOutcome MicrocodeControlProcessor::onHardwareStop(MspStopCause) { return MspEventOutcome::Level5Pending; }
+MspEventOutcome MicrocodeControlProcessor::onHardwareStop(MspStopCause cause)
+{
+    if (!mspConditions_.empty()) checkMspConditions(cause);
+    return MspEventOutcome::Level5Pending;
+}
+
+// ---- the MSP's event breakpoints ---------------------------------------------------
+
+namespace {
+
+const char* mspStopName(MspStopCause cause)
+{
+    switch (cause) {
+    case MspStopCause::SupervisorCall: return "SVC";
+    case MspStopCause::ExtendedControlStore: return "F5";
+    case MspStopCause::InvalidInstruction: return "invalid instruction";
+    case MspStopCause::StorageException: return "storage exception";
+    case MspStopCause::AddressCompare: return "address compare";
+    case MspStopCause::SoftStop: return "soft stop";
+    case MspStopCause::StepStop: return "step stop";
+    case MspStopCause::Reset: return "reset";
+    case MspStopCause::RegisterParity:
+    case MspStopCause::RegisterDataParity: return "register parity";
+    case MspStopCause::None: break;
+    }
+    return "stop";
+}
+
+}  // namespace
+
+std::string MicrocodeControlProcessor::MspCondition::text() const
+{
+    std::string t = !svcOnly ? std::string("stop") : r < 0 ? std::string("svc") : fmt::format("svc {:02X}", r);
+    return report ? t + " report" : t;
+}
+
+void MicrocodeControlProcessor::addMspCondition(const MspCondition& c)
+{
+    for (MspCondition& have : mspConditions_)
+        if (have.svcOnly == c.svcOnly && have.r == c.r) {
+            have.report = c.report;
+            return;
+        }
+    mspConditions_.push_back(c);
+}
+
+std::size_t MicrocodeControlProcessor::clearMspConditions()
+{
+    const std::size_t n = mspConditions_.size();
+    mspConditions_.clear();
+    return n;
+}
+
+void MicrocodeControlProcessor::checkMspConditions(MspStopCause cause)
+{
+    const MspHardwareControl* hw = msp_->hardware();
+    if (hw == nullptr) return;
+    const MspEventLatch& latch = hw->latch();
+    for (const MspCondition& c : mspConditions_) {
+        if (c.svcOnly && (cause != MspStopCause::SupervisorCall || (c.r >= 0 && latch.r != c.r))) continue;
+        const std::string what =
+            fmt::format("break cpu {}: {} at {:04X} (op {:02X} Q {:02X} R {:02X})", c.text(), mspStopName(cause),
+                        latch.instructionIar, latch.op, latch.q, latch.r);
+        if (c.report) {
+            fmt::print("{}, {} MSP instructions, {}\n", what, msp_->instructionsExecuted(), statusText());
+        } else if (state_.stop == CspStop::None) {
+            core_->stopForBreakpoint(what);
+            return;
+        }
+    }
+}
 
 // ---- the run loop ----------------------------------------------------------------
 
@@ -353,6 +441,25 @@ std::string MicrocodeControlProcessor::controllerStatusText(BusCoupler& coupler)
                        CspTraceFile::levelChar(s.level), p.core().registers().marValue(), p.runText());
 }
 
+void MicrocodeControlProcessor::wireDebug(CspCore& core, const std::string& selector)
+{
+    core.spaceName = selector.empty() ? "cs" : "cs:" + selector;
+    core.processorName = selector.empty() ? "csp" : "csp:" + selector;
+    core.onReport = [](const std::string& line) { fmt::print("{}\n", line); };
+    core.onIoTrace = [this](const std::string& line) { trace_.io("{}", line); };
+}
+
+void MicrocodeControlProcessor::followDebug(CspCore& core, bool history, bool io)
+{
+    const CspDebug* d = core.debugState();
+    const bool hadHistory = d != nullptr && d->historyOn();
+    const bool hadIo = d != nullptr && d->ioTrace();
+    if (hadHistory == history && hadIo == io) return;
+    core.debug().setHistory(history);
+    core.debug().setIoTrace(io);
+    core.debugChanged();
+}
+
 bool MicrocodeControlProcessor::controllerDebugStop()
 {
     for (BusCoupler* c : couplers_) {
@@ -376,6 +483,12 @@ uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
     };
     follow(*core_, &tracerSink_, trace_.on(monitor::TraceCsp));
     for (BusCoupler* c : couplers_) follow(c->controller().core(), &controllerSink_, trace_.on(monitor::TraceCspC0));
+    // `trace history` and `trace io` (section 17.6), the same way: the
+    // cores' debug state follows the tracer's flags once per slice.
+    const bool history = trace_.on(monitor::TraceHistory);
+    const bool io = trace_.on(monitor::TraceIo);
+    followDebug(*core_, history, io);
+    for (BusCoupler* c : couplers_) followDebug(c->controller().core(), history, io);
     return runLoop(cspInstructions, false);
 }
 
