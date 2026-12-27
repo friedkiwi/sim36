@@ -851,8 +851,8 @@ TEST_CASE("21ED: a scan started with IOL 8 20 walks the buffer in step with each
     CHECK(b.get(0x00) == 0x02);
     CHECK((b.ios(0x8) & 0x07) == 0x06);   // equal, hit
     CHECK(b.ios(0xA) == 12 * 8 + 2);      // the delimiter after entry 12's key
-    CHECK(b.channel.ms[0x5000 + 96] == 0x4D);   // sector 11 is the one in storage
-    CHECK(b.channel.ms[0x5000 + 97] == 0x2E);
+    CHECK(b.channel.ms[0x5000 + 96] == 0x00);   // the scan stored nothing
+    CHECK(b.channel.lsrs[0x34] == 0x5000);      // and left the address
     CHECK(b.get(0x05) == 11);
     CHECK(b.get(0x04) == 0xFE);   // two sectors read
     CHECK(b.disk->drive().head() == 1);
@@ -988,8 +988,10 @@ TEST_CASE("21ED: a scan that misses leaves the arguments in the buffer for the n
         b.iol(0x8, 0x20);
         b.command(0x10, 0x80 | (1 << 2), 0x03, 0xFF, sector);
     };
+    b.channel.ms[0x5000] = 0x77;
     scanOne(10);
     CHECK((b.ios(0x8) & 0x02) == 0x00);   // no hit in sector 10
+    CHECK(b.channel.ms[0x5000] == 0x77);  // a scan stores nothing
     b.clear();
     // Sector 11 alone, the arguments not loaded again: it hits at entry 12.
     scanOne(11);

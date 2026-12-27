@@ -375,7 +375,16 @@ std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t le
 // A device's transfer by cycle steal counts its blocks down (below).
 std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t length)
 {
-    if (scanning()) scan_.data.insert(scan_.data.end(), data, data + length);
+    // A device's scan in step with the serializer (IOL 8 20) passes its
+    // data through the buffer only: nothing is stored, the address stays
+    // and no block is counted, so the buffer -> storage move after a hit
+    // puts the hit sector where the request's buffer starts.  A scan
+    // started with IOL 8 00 still stores its data (section 18.5).
+    if (scanning()) {
+        scan_.data.insert(scan_.data.end(), data, data + length);
+        const Counters& c = banks_[selectedBuffer()];
+        if (c.serializer.running && !c.serializer.withStorage) return length;
+    }
     const std::size_t moved = moveIntoStorage(data, length);
     countBlocks(moved);
     return moved;
@@ -442,7 +451,8 @@ void DataStorageAttachment::transferEnded()
 // equal (the System/3 disk's three scans).  IOS 8 then shows 02, the hit,
 // with 04 for equal and 01 for the data low as that argument compared; IOS
 // A reads the buffer offset of the delimiter that ended it.  With no hit
-// they show the last argument (ASSUMED).  The data still go to storage.
+// they show the last argument (ASSUMED).  Started with IOL 8 00 the data
+// still go to storage; in step (IOL 8 20) only through the buffer.
 // How the data meet an argument depends on how the transfer was started:
 //   - IOL 8 20, the serializer (section 18.5): in step, buffer byte k
 //     against data byte k; with no hit IOS A is the data's length

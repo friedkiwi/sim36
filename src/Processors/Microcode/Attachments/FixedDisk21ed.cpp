@@ -513,7 +513,7 @@ void Disk21edAdapter::transfer(bool write, bool here)
 // 10 while the attachment scans (IOL 9 bits 30): sector after sector from
 // the address, at most as many as 24 counts (negative, as for a verify; 00 is
 // one), until one satisfies the scan.  That sector, or the last when none
-// does, is the one moved to storage and judged; 22, 23 and 25 then name it
+// does, is the one passed to the attachment and judged; 22, 23 and 25 then name it
 // and 24 has counted up by the sectors read (INFERRED, section 18.5: the load
 // module directory search scans ten sectors from the directory's first with
 // one read and finds a module whose entry is in the third).
