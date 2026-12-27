@@ -41,6 +41,8 @@
 #include "Monitor/Tracer.h"
 #include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "Processors/Microcode/CspArchive.h"
+#include "Processors/Microcode/TwinaxAdapter.h"
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Processors/Microcode/TwinaxStation.h"
 #include "Storage/Ebcdic.h"
@@ -69,10 +71,12 @@ std::vector<uint8_t> load(uint8_t command, int row, int col)
 }
 
 // Write Data and Load Cursor: the count, then the characters.
+// Write Data and Load Cursor for each byte, with a count of one, queued in
+// one message.
 std::vector<uint8_t> writeData(const std::vector<uint8_t>& data)
 {
-    std::vector<uint8_t> m = {Station::kWriteDataLoadCursor};
-    m.insert(m.end(), data.begin(), data.end());
+    std::vector<uint8_t> m;
+    for (uint8_t b : data) m.insert(m.end(), {Station::kWriteDataLoadCursor, 0x01, b});
     return m;
 }
 
@@ -205,7 +209,8 @@ TEST_CASE("twinax station: a powered-on display answers a poll with power-on exc
     const std::vector<TwinaxFrame> answer = s.receive(msg({Station::kPoll}));
     REQUIRE(answer.size() == 1);
     CHECK(answer[0].data == (Station::kExceptionPowerOn << 1));
-    CHECK(answer[0].address == 0);
+    // The one frame carries the end-of-message address.
+    CHECK(answer[0].address == 7);
     CHECK(s.polls() == 1);
 
     // Set Mode clears it, and the next poll reads all clear.  From Set Mode
@@ -215,8 +220,10 @@ TEST_CASE("twinax station: a powered-on display answers a poll with power-on exc
     CHECK(s.exceptionStatus() == 0);
     CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{0x00, 0}, {0x00, 7}});
 
-    // A station elsewhere on the cable answers with its own address.
+    // A station elsewhere on the cable answers with its own address in
+    // the status frame once its mode is set.
     Station other(5);
+    ready(other);
     CHECK(other.receive(msg({Station::kAcknowledge}))[0].address == 5);
 }
 
@@ -226,7 +233,7 @@ TEST_CASE("twinax station: acknowledge with modifier bit 40 is answered as ackno
     const std::vector<TwinaxFrame> answer = s.receive(msg({Station::kAcknowledgeModified}));
     REQUIRE(answer.size() == 1);
     CHECK(answer[0].data == ((Station::kExceptionPowerOn << 1) | Station::kStatusResponseLevel));
-    CHECK(answer[0].address == 3);
+    CHECK(answer[0].address == 7);
     CHECK(s.polls() == 1);
     CHECK(s.unmodelledCounts().empty());
 }
@@ -243,18 +250,19 @@ TEST_CASE("twinax station: every answer to an acknowledge changes the response l
     CHECK(level(Station::kAcknowledge) == first);
 }
 
-TEST_CASE("twinax station: poll with modifier bit 40 is answered with the status frame alone")
+TEST_CASE("twinax station: poll with modifier bit 40 is answered as a poll")
 {
     Station s(2);
+    // Before Set Mode: the status frame alone.
+    CHECK(s.receive(msg({Station::kPollModified})).size() == 1);
     ready(s);
-    // One frame, the status, with the end-of-message address, even after
-    // Set Mode; a key waiting shows as outstanding and is left for a plain
-    // poll.
-    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{0x00, 7}});
+    // After it: two frames, as for 10; a key waiting shows as outstanding
+    // and waits for an acknowledge.
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{0x00, 2}, {0x00, 7}});
     s.pressKey(0x2D);
-    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusOutstanding, 7}});
+    CHECK(s.receive(msg({Station::kPollModified})) == std::vector<TwinaxFrame>{{Station::kStatusOutstanding, 2}, {0x00, 7}});
     CHECK(s.unmodelledCounts().empty());
-    std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK(a[1].data == 0x2D);
 }
@@ -313,7 +321,7 @@ TEST_CASE("twinax station: write data puts characters at the address counter and
     CHECK(s.addressCounter() == 3 * 80 + 4);
 }
 
-TEST_CASE("twinax station: write data and load cursor writes every data frame, with no count")
+TEST_CASE("twinax station: write data and load cursor takes one byte, or a count and that many")
 {
     // As the controller's code echoes a typed key: load the address counter,
     // then one data frame.
@@ -324,6 +332,16 @@ TEST_CASE("twinax station: write data and load cursor writes every data frame, w
     CHECK(s.cell(19, 9) == ebcdic("1")[0]);
     CHECK(s.cursorRow() == 19);
     CHECK(s.cursorCol() == 10);
+    // A first data frame of 01-0E is a count.
+    s.receive(loadAddress(2, 0));
+    const std::vector<uint8_t> abc = ebcdic("ABC");
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x03, abc[0], abc[1], abc[2]}));
+    CHECK(rtrim(s.renderRow(2)) == "ABC");
+    CHECK(s.cursor() == 2 * 80 + 3);
+    // Frames after the data are the next command in the queue.
+    s.receive(msg({Station::kWriteDataLoadCursor, abc[0], Station::kLoadCursorRegister, 0x00, 0x05}));
+    CHECK(s.cell(2, 3) == abc[0]);
+    CHECK(s.cursor() == 5);
 }
 
 TEST_CASE("twinax station: after a Write Activate's data the next poll answers busy")
@@ -334,11 +352,11 @@ TEST_CASE("twinax station: after a Write Activate's data the next poll answers b
     s.receive(msg({Station::kWriteActivate, 0x40, 0x40}));
     // A key pressed meanwhile waits for the poll after.
     s.pressKey(0x2D);
-    std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK((a[0].data & Station::kStatusBusy) != 0);
     CHECK(a[1].data == 0x00);
-    a = s.receive(msg({Station::kPoll}));
+    a = s.receive(msg({Station::kAcknowledge}));
     CHECK((a[0].data & Station::kStatusBusy) == 0);
     CHECK(a[1].data == 0x2D);
     // A Write Activate with no data leaves it not busy.
@@ -465,13 +483,13 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     // Taken once: with nothing queued the answer is one 00 frame.
     CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
 
-    // Read Data: the address counter to the reference counter.
+    // Read Data: the one cell at the address counter.
     s.receive(loadAddress(3, 77));
     s.receive(load(Station::kLoadReferenceCounter, 3, 78));
     s.receive(msg({Station::kReadData}));
     back = s.receive(msg({Station::kReadActivate}));
-    REQUIRE(back.size() == 2);
-    CHECK(back[1].data == ebcdic("Y")[0]);
+    REQUIRE(back.size() == 1);
+    CHECK(back[0] == TwinaxFrame{ebcdic("X")[0], 7});
 
     // 1A, the read with bit 10, takes the same range, as the controller's
     // code reads an input field after Enter.
@@ -489,7 +507,7 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
 }
 
-TEST_CASE("twinax station: a key goes back once with a poll, the response level changing with each")
+TEST_CASE("twinax station: a key goes back once with an acknowledge, the response level changing with each answer")
 {
     Station s;
     // Keys wait while the station is in its power-on exception state.
@@ -498,20 +516,20 @@ TEST_CASE("twinax station: a key goes back once with a poll, the response level 
     ready(s);
     CHECK((s.pollStatus() & Station::kStatusOutstanding) != 0);
 
-    std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK((a[0].data & Station::kStatusOutstanding) != 0);
     CHECK((a[0].data & Station::kStatusResponseLevel) != 0);
     CHECK(a[1].data == 0x2D);
     CHECK(a[1].address == 7);
 
-    CHECK(s.receive(msg({Station::kPoll})) == std::vector<TwinaxFrame>{{Station::kStatusResponseLevel, 0}, {0x00, 7}});
+    CHECK(s.receive(msg({Station::kAcknowledge})) == std::vector<TwinaxFrame>{{0x00, 0}, {0x00, 7}});
 
     REQUIRE(s.typeText("1A"));
-    a = s.receive(msg({Station::kPoll}));
+    a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK(a[1].data == 0x1D);
-    CHECK((a[0].data & Station::kStatusResponseLevel) == 0);
+    CHECK((a[0].data & Station::kStatusResponseLevel) != 0);
     a = s.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK(a[1].data == 0x1C);
@@ -564,12 +582,201 @@ TEST_CASE("twinax station: switched off it answers nothing; switched on it start
     CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
     CHECK(rtrim(s.renderRow(0)) == "");
 
-    // Reset keeps the buffer but needs a new Set Mode.
+    // Switched on, it keeps no reset or silence from before.
+    CHECK_FALSE(s.silent());
+}
+
+namespace {
+constexpr uint64_t kCheck = Station::kLineCheckPeriod;
+// Tell the station the line's time, one check period at a time.
+void checks(Station& s, uint64_t& now, int n)
+{
+    for (int i = 0; i < n; i++) {
+        now += kCheck;
+        s.lineTime(now);
+    }
+}
+}  // namespace
+
+TEST_CASE("twinax station: left unpolled, a display resets itself and is silent for a while")
+{
+    Station s;
+    uint64_t now = 0;
+    s.lineTime(now);
+    ready(s);
+    s.receive(msg({Station::kPoll}));
+    writeText(s, 3, 5, "SHOWN");
+    s.receive(msg({Station::kWriteControlDataIndicators, 0x02}));
+    s.receive(msg({Station::kLoadCursorRegister, 0x00, 0x51}));
+    s.pressKey(0x1D);
+
+    // The check after the poll sets twelve quiet checks; other commands
+    // keep nothing alive; the thirteenth check without a poll resets.
+    checks(s, now, 1);
+    s.receive(msg({Station::kWriteControlData, 0x00}));
+    checks(s, now, Station::kQuietChecks);
+    CHECK(s.quietResets() == 0);
+    CHECK(s.exceptionStatus() == 0);
+    checks(s, now, 1);
+    CHECK(s.quietResets() == 1);
+    CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
+    CHECK(rtrim(s.renderRow(3)) == "");
+    CHECK(s.indicators() == 0);
+    CHECK(s.cursor() == 0);
+    CHECK(s.controlByte() == 0);
+    CHECK(s.pendingKeys() == 0);
+    // Silent: no answer, and commands are not taken.
+    CHECK(s.silent());
+    CHECK(s.receive(msg({Station::kPoll})).empty());
+    checks(s, now, Station::kSilentChecks - 1);
+    CHECK(s.receive(msg({Station::kAcknowledge})).empty());
+    checks(s, now, 1);
+    CHECK_FALSE(s.silent());
+    // Then it answers as before Set Mode: one status frame with the
+    // exception and the end-of-message address.
+    const std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    REQUIRE(a.size() == 1);
+    CHECK((a[0].data & Station::kStatusExceptionMask) == (Station::kExceptionPowerOn << 1));
+    CHECK(a[0].address == 7);
+    // Showing power-on status already, it does not reset again.
+    checks(s, now, 3 * Station::kQuietChecks);
+    CHECK(s.quietResets() == 1);
+}
+
+TEST_CASE("twinax station: before its first poll a display keeps no watch on the line")
+{
+    Station t;
+    uint64_t now = 0;
+    t.lineTime(now);
+    t.receive(msg({Station::kSetMode, 0x00}));
+    checks(t, now, 100);
+    CHECK(t.quietResets() == 0);
+    t.receive(msg({Station::kPollModified}));
+    checks(t, now, Station::kQuietChecks + 1);
+    CHECK(t.quietResets() == 0);
+    checks(t, now, 1);
+    CHECK(t.quietResets() == 1);
+}
+
+TEST_CASE("twinax station: a poll in every check period keeps the display as it is")
+{
+    Station s;
+    uint64_t now = 0;
+    s.lineTime(now);
     ready(s);
     writeText(s, 0, 0, "KEPT");
-    s.receive(msg({Station::kReset}));
-    CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
+    for (int i = 1; i <= 100; i++) {
+        checks(s, now, Station::kQuietChecks);
+        s.receive(msg({i % 2 ? Station::kAcknowledgeModified : Station::kPollModified}));
+    }
+    CHECK(s.quietResets() == 0);
     CHECK(rtrim(s.renderRow(0)) == "KEPT");
+    CHECK(s.exceptionStatus() == 0);
+}
+
+TEST_CASE("twinax station: Reset answers the next poll busy, then resets as a quiet line does")
+{
+    Station s;
+    ready(s);
+    writeText(s, 2, 0, "GONE");
+    s.receive(msg({Station::kReset}));
+    const std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
+    REQUIRE(a.size() == 2);
+    CHECK((a[0].data & Station::kStatusBusy) != 0);
+    CHECK(s.quietResets() == 1);
+    CHECK(s.silent());
+    CHECK(rtrim(s.renderRow(2)) == "");
+    CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
+}
+
+TEST_CASE("twinax station: the adapter's timer carries the line's time to the stations")
+{
+    using sim36::processors::microcode::TwinaxAdapter;
+    TwinaxCabling cabling;
+    Station s;
+    cabling.plug(0, 0, &s);
+    TwinaxAdapter adapter(TwinaxAdapter::Variant::DirectSerdes, &cabling);
+    adapter.advanceTo(0);
+    s.receive(msg({Station::kSetMode, 0x00}));
+    s.receive(msg({Station::kPoll}));
+    writeText(s, 1, 0, "HELLO");
+    // Guest time moves on with no poll: the display resets on a timer tick,
+    // not at the next message.
+    const uint64_t until = (Station::kQuietChecks + 2) * kCheck + 2 * TwinaxAdapter::kTimerPeriod;
+    for (uint64_t t = 0; t <= until; t += TwinaxAdapter::kTimerPeriod) adapter.advanceTo(t);
+    CHECK(s.quietResets() == 1);
+    CHECK(rtrim(s.renderRow(1)) == "");
+    CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
+}
+
+TEST_CASE("twinax station: keys typed back to back all reach a controller that acknowledges")
+{
+    Station s;
+    ready(s);
+    s.pressKey(0x1D);
+    s.pressKey(0x82);
+    s.pressKey(0x01);
+    auto poll = [&](uint8_t command) { return s.receive(msg({command})); };
+    // An acknowledge's answer carries the first key, the level changed.
+    std::vector<TwinaxFrame> a = poll(Station::kAcknowledge);
+    REQUIRE(a.size() == 2);
+    CHECK(a[1].data == 0x1D);
+    CHECK((a[0].data & Station::kStatusOutstanding) != 0);
+    const bool level = (a[0].data & Station::kStatusResponseLevel) != 0;
+    // Polls without the acknowledge bit repeat it at the same level: the
+    // controller has not taken that answer yet.
+    for (int i = 0; i < 3; i++) {
+        a = poll(Station::kPoll);
+        CHECK(a[1].data == 0x1D);
+        CHECK(((a[0].data & Station::kStatusResponseLevel) != 0) == level);
+    }
+    // Each acknowledge takes the last answer and gets the next key.
+    a = poll(Station::kAcknowledge);
+    CHECK(a[1].data == 0x82);
+    CHECK(((a[0].data & Station::kStatusResponseLevel) != 0) != level);
+    a = poll(Station::kAcknowledgeModified);
+    CHECK(a[1].data == 0x01);
+    a = poll(Station::kAcknowledge);
+    CHECK(a[1].data == 0x00);
+    CHECK((a[0].data & Station::kStatusOutstanding) == 0);
+    CHECK(s.keysDelivered() == 3);
+}
+
+TEST_CASE("twinax station: a checkpoint keeps the line watch, the held key and a reset's silence")
+{
+    using sim36::processors::microcode::CspArchive;
+    auto copy = [](Station& from, Station& to) {
+        CspArchive out;
+        from.checkpoint(out);
+        CspArchive in(out.bytes());
+        to.checkpoint(in);
+    };
+    // A held key at its level, and a quiet count part used up.
+    Station s;
+    uint64_t now = 0;
+    s.lineTime(now);
+    ready(s);
+    s.pressKey(0x1D);
+    s.receive(msg({Station::kAcknowledge}));
+    checks(s, now, 5);
+    Station t;
+    copy(s, t);
+    const std::vector<TwinaxFrame> a = s.receive(msg({Station::kPoll}));
+    CHECK(t.receive(msg({Station::kPoll})) == a);
+    checks(s, now, Station::kQuietChecks - 4);
+    uint64_t tnow = now - (Station::kQuietChecks - 4) * kCheck;
+    checks(t, tnow, Station::kQuietChecks - 4);
+    CHECK(s.quietResets() == 0);
+    CHECK(t.quietResets() == 0);
+    // Silent after the reset: still silent once restored.
+    checks(s, now, Station::kQuietChecks + 1);
+    REQUIRE(s.silent());
+    Station u;
+    copy(s, u);
+    CHECK(u.silent());
+    CHECK(u.receive(msg({Station::kPoll})).empty());
+    checks(u, now, Station::kSilentChecks);
+    CHECK_FALSE(u.silent());
 }
 
 TEST_CASE("twinax station: commands it does not carry out are counted, not guessed")
@@ -659,14 +866,14 @@ TEST_CASE("twinax console host: an Enter from the console becomes the station's 
     // operator presses Enter (as `console send Enter` does).
     f.station.receive(msg({Station::kPoll}));
     REQUIRE(f.backend.injectConsoleInput(0xF1));
-    std::vector<TwinaxFrame> a = f.station.receive(msg({Station::kPoll}));
+    std::vector<TwinaxFrame> a = f.station.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK(a[1].data == 0x01);
     CHECK(host.inputRecords() == 1);
 
     // An AID with no key here is taken and counted, not left parked.
     REQUIRE(f.backend.injectConsoleInput(0xF4));
-    a = f.station.receive(msg({Station::kPoll}));
+    a = f.station.receive(msg({Station::kAcknowledge}));
     REQUIRE(a.size() == 2);
     CHECK(a[1].data == 0x00);
     CHECK(host.ignoredRecords() == 1);
@@ -777,13 +984,13 @@ TEST_CASE("twinax console: a microcode machine plugs its console into the twinax
     CHECK(mm.run({"console", "send", "zz"}).find("unknown key") != std::string::npos);
     // `console key` is gone: `send` takes the station's keys too.
     CHECK(mm.run({"console", "key", "Enter"}).find("console [show|screen") != std::string::npos);
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x1D);
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x04);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x1D);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x04);
 
     // `console send Enter` goes the console attachment's way, and arrives
     // as the same key.
     mm.run({"console", "send", "Enter"});
-    CHECK(console->receive(msg({Station::kPoll}))[1].data == 0x01);
+    CHECK(console->receive(msg({Station::kAcknowledge}))[1].data == 0x01);
 
     // An IPL clears the attachment's screen; the next poll paints it again.
     mm.machine->reset();

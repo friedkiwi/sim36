@@ -29,6 +29,7 @@
 #include "Processors/Microcode/CspProcessorControl.h"
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/MspBridge.h"
+#include "Processors/Microcode/OperatorPanel.h"
 #include "Processors/Microcode/ServiceProcessor.h"
 #include "Processors/Microcode/TwinaxStation.h"
 
@@ -155,6 +156,10 @@ public:
     // A status line like statusText() for a controller processor.
     static std::string controllerStatusText(BusCoupler& coupler);
     PanelServiceProcessor& panel() { return *panel_; }
+    // The operator/CE control panel as the built-in debugger (section 18.9):
+    // its mode selector, security key, hex entry and the keys.  The monitor's
+    // `panel` verb drives it; its state lives with the machine.
+    OperatorPanel& operatorPanel() { return operatorPanel_; }
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
@@ -170,6 +175,10 @@ public:
     // (docs/hardware-csp.md section 18.6).
     static int fixedDiskDrives(const storage::DiskBackend* volume);
 
+    // The 21ED drives' writes since power-on, by card and device, read-only
+    // (`sector map`, `snapshot show <file> disk`).
+    const std::map<std::pair<uint8_t, int>, FixedDiskStore>& fixedDiskStores() const { return fixedDiskStores_; }
+
 private:
     bool stepMsp();
 
@@ -183,6 +192,7 @@ private:
     std::unique_ptr<MainStorageProcessor> msp_;
     std::unique_ptr<MspBridge> bridge_;
     std::unique_ptr<PanelServiceProcessor> panel_;
+    OperatorPanel operatorPanel_;
     std::unique_ptr<Channel> channel_;
     std::unique_ptr<CspProcessorControl> control_;
     std::unique_ptr<CspCore> core_;

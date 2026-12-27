@@ -9,6 +9,8 @@
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/MediaInspection.h"
+#include "Monitor/SnapshotInspection.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/Microcode/CspInstructionSet.h"
@@ -113,6 +115,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "prtend") printerEndJob(a);
     else if (verb == "wswrite") workstationWrite(a);
     else if (verb == "console") consoleCommand(a);
+    else if (verb == "panel") panelCommand(a);
     else if (verb == "wsformat") workstationFormat(a);
     else if (verb == "wsinvite") workstationInvite(a);
     else if (verb == "wsinput") workstationInput(a);
@@ -203,59 +206,49 @@ void MonitorCli::show(const std::vector<std::string>& a)
     }
 }
 
-void MonitorCli::showVtoc(const std::vector<std::string>& a)
-{
-    if (!m_.vtocsRead()) m_.readVtocs();
-    const std::string which = a.size() > 1 ? toLower(a[1]) : "both";
-    if (which == "system" || which == "both") {
-        fmt::print("-- system-area VTOC (block {}) --\n", Vtoc::systemBlockOf(&m_.diskBackend()));
-        for (const auto& e : m_.systemVtoc()) fmt::print("  {}\n", e.toString());
-    }
-    if (which == "user" || which == "both") {
-        fmt::print("-- user VTOC (block {}), {} entries --\n",
-                   Vtoc::systemBlockOf(&m_.diskBackend()) + (Vtoc::kUserVtocBlock - Vtoc::kSystemVtocBlock),
-                   m_.userVtoc().size());
-        std::vector<storage::VtocEntry> sorted = m_.userVtoc();
-        std::stable_sort(sorted.begin(), sorted.end(),
-                         [](const storage::VtocEntry& x, const storage::VtocEntry& y) { return x.extentSector < y.extentSector; });
-        for (const auto& e : sorted) fmt::print("  {}\n", e.toString());
-    }
-}
+void MonitorCli::showVtoc(const std::vector<std::string>& a) { fmt::print("{}", media::vtocCommand(m_.diskBackend(), a)); }
 
 void MonitorCli::showLibrary(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("lib <name> [count]\n"); return; }
-    if (!m_.vtocsRead()) m_.readVtocs();
-    const storage::VtocEntry* lib = m_.find(a[1]);
-    if (lib == nullptr) { fmt::print("no such entry\n"); return; }
-    if (lib->type != storage::VtocEntryType::Library) {
-        fmt::print("{} is a {}\n", lib->name, storage::vtocEntryTypeName(lib->type));
+    if (media::isLibraryCsForm(a)) {
+        fmt::print("{}", media::libraryCommand(m_.diskBackend(), m_.media().diskette.medium(), a));
         return;
     }
-    const int count = a.size() > 2 ? intArgument(a[2], "member count", 0) : 20;
-    auto members = storage::LibraryDirectory::read(m_.diskBackend(), *lib, 64);
-    fmt::print("{}: extent {}, {} sectors, {} members found in the first 64 directory sectors\n",
-               lib->name, lib->extentSector, lib->allocatedSectors, members.size());
-    int shown = 0;
-    for (const auto& mm : members) {
-        if (shown++ >= count) break;
-        fmt::print("  {} {:<9} sector {:<7} {:>3} sectors  link {:04X}  attr {:02X}\n",
-                   mm.kind, mm.name, mm.relativeSector, mm.sectors, mm.linkAddress, mm.attributes);
-    }
+    fmt::print("{}", media::libraryCommand(m_.diskBackend(), nullptr, a));
 }
 
 void MonitorCli::dumpSector(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("sector <n> [count]\n"); return; }
-    const long long s = parseDecimalArgument(a[1], "sector", 0);
-    const int n = a.size() > 2 ? intArgument(a[2], "sector count", 0) : 1;
-    for (long long i = 0; i < n; ++i) {
+    // Alter form: `sector <n> <byte-offset> <hex bytes>` writes bytes into the
+    // sector, the disk-storage counterpart of `poke` for main storage.  It is
+    // told apart from the display form by its third argument; the display form
+    // stays with media::sectorCommand.
+    if (a.size() >= 4) {
+        const long long s = parseDecimalArgument(a[1], "sector", 0);
+        const int offset = intArgument(a[2], "byte offset", 0);
+        std::vector<uint8_t> bytes;
+        if (!parseHexBytes(a, 3, bytes)) return;
+        if (offset < 0 || offset + static_cast<int>(bytes.size()) > DiskBackend::kSectorBytes)
+            throw MonitorError(fmt::format("sector write {}+{} outside the {}-byte sector", offset, bytes.size(),
+                                           DiskBackend::kSectorBytes));
+        // A read-only attach refuses; a writable or overlay attach accepts.
+        // An overlay holds the change in memory and never touches the file,
+        // which is how a licensed volume is altered safely.
+        if (m_.diskBackend().readOnly() && !m_.diskBackend().isOverlay())
+            throw MonitorError("the disk is attached read-only; attach it writable or with an overlay to alter it");
         uint8_t b[DiskBackend::kSectorBytes];
-        if (!m_.diskBackend().readSector(s + i, b))
-            throw MonitorError(unreadableSector(s + i, m_.diskBackend().sectorCount()));
-        fmt::print("-- sector {} --\n", s + i);
-        fmt::print("{}", hexDump(b, DiskBackend::kSectorBytes, 0));
+        if (!m_.diskBackend().readSector(s, b))
+            throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
+        for (std::size_t i = 0; i < bytes.size(); ++i) b[offset + static_cast<int>(i)] = bytes[i];
+        if (!m_.diskBackend().writeSector(s, b))
+            throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
+        fmt::print("wrote {} byte(s) at sector {} offset {}\n", bytes.size(), s, offset);
+        return;
     }
+    // On the microcode CSP the 21ED drives keep their own cylinders, and what
+    // a read-only volume refuses, outside the volume: `sector` shows those too.
+    const processors::microcode::MicrocodeControlProcessor* cp = microcodeCsp();
+    fmt::print("{}", media::sectorCommand(m_.diskBackend(), a, cp != nullptr ? &cp->fixedDiskStores() : nullptr));
 }
 
 void MonitorCli::dump(const std::vector<std::string>& a)
@@ -456,6 +449,13 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
 
 void MonitorCli::disassemble(const std::vector<std::string>& a)
 {
+    if (media::isModuleDisassembly(a)) {
+        auto* csp = microcodeCsp();
+        fmt::print("{}", media::disassembleCommand(m_.media().diskette.medium(), &m_.diskBackend(), a,
+                                                   csp != nullptr ? csp->family().convention
+                                                                  : media::conventionForModel(m_.config.model)));
+        return;
+    }
     if (auto cp = controlStorageForm(a)) { disassembleControlStorage(*cp, a); return; }
     int addr = a.size() > 1 ? hexArgument(a[1], "disassembly address") : m_.state.msp.iar;
     const int count = a.size() > 2 ? intArgument(a[2], "instruction count", 0) : 16;
@@ -1046,8 +1046,6 @@ void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorVie
 // the interrupt requests and enables, and the error and control bytes.
 void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processors::microcode::CspProcessorView& cp)
 {
-    const CspState& s = *cp.state;
-    auto& regs = cp.core->registers();
     if (cp.coupler == nullptr) {
         fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, mc.statusText());
         for (processors::microcode::BusCoupler* c : mc.busCouplers())
@@ -1055,34 +1053,7 @@ void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processor
     } else {
         fmt::print("{}\n{}\n", MicrocodeControlProcessor::controllerStatusText(*cp.coupler), cp.coupler->statusText());
     }
-    std::string wr;
-    for (int n = 0; n < 8; ++n) wr += fmt::format(" {:04X}", regs.wr(n));
-    fmt::print("level {}  MAR {:04X}  MAB {:04X}  WR{}\n", CspTraceFile::levelChar(s.level), regs.marValue(),
-               regs.mabValue(), wr);
-    const auto& c = s.conditions[static_cast<int>(s.level)];
-    fmt::print("PCR flag={} positive={} negative={} zero={} carry={} equal={}\n", boolText(c.flag),
-               boolText(c.positive), boolText(c.negative), boolText(c.zero), boolText(c.carry), boolText(c.equal));
-    std::string levels;
-    for (int k = 0; k < processors::microcode::kCspLevels; ++k) {
-        const auto level = static_cast<CspLevel>(k);
-        levels += fmt::format("  {} {:04X}/{:04X}", CspTraceFile::levelChar(level), regs.lsr(regs.mar(level)),
-                              regs.lsr(regs.mab(level)));
-    }
-    fmt::print("MAR/MAB{}\n", levels);
-    for (int i = 0; i < 64; i += 8) {
-        std::string line = fmt::format("LSR {:02X}:", i);
-        for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", s.lsr[static_cast<std::size_t>(i + j)]);
-        fmt::print("{}\n", line);
-    }
-    std::string requests;
-    for (int k = 1; k <= 5; ++k) requests += s.levelRequest(k) ? fmt::format(" {}", k) : std::string();
-    fmt::print("requests{}  timer latch={} (level {})  interrupts enabled={}  checks enabled={}\n",
-               requests.empty() ? " none" : requests, boolText(s.timerLatch), s.timerLevel(),
-               boolText(s.interruptsEnabled), boolText(s.checksEnabled));
-    fmt::print("IL5 latch={}  IL5 enabled={}  external IL5 enabled={}\n", boolText(s.cspIl5Latch),
-               boolText(s.il5InterruptEnabled), boolText(s.externalIl5Enabled));
-    fmt::print("PEB {:02X}  CEB {:02X}  SEB {:02X}  SCB {:02X}  BAR {}\n", s.processorErrorByte, s.channelErrorByte,
-               s.storageErrorByte, s.storageControlByte, s.bankAddress ? 1 : 0);
+    fmt::print("{}", snapshotview::cspRegisters(*cp.state, *cp.family));
     // The cards on the channel: their latches, requests and devices.
     const auto& cards = cp.channel->attachments();
     if (cards.empty()) fmt::print("channel: no attachments\n");
@@ -1115,6 +1086,125 @@ void MonitorCli::setCspRegister(const std::vector<std::string>& a)
     regs.setLsr(static_cast<uint8_t>(lsr), v);
     s.lsrBadParity[static_cast<std::size_t>(lsr)] = 0;   // a write leaves good parity, as the core's do
     fmt::print("{} {} = {:04X}\n", toLower(a[1]), a[2], v);
+}
+
+namespace {
+
+// The live machine behind the 5362 operator panel: the running MAR, the local
+// storage registers, control storage, the address-compare breakpoint and one
+// CSP step, reached through the very accessors `show csp`/`set csp`/`dump cs`/
+// `poke cs`/`break cs`/`step` use, so the panel and those commands agree by
+// construction.  (Function 7, Console Alter/Display, is a disk-loaded CSP
+// utility and is not modelled here; the monitor's dump/poke/sector are that
+// capability, section 20.)
+class LivePanelAccess final : public processors::microcode::PanelAccess {
+public:
+    LivePanelAccess(machine::Machine& m, const processors::microcode::CspProcessorView& cp,
+                    processors::microcode::PanelServiceProcessor& lights)
+        : m_(m), cp_(cp), lights_(lights)
+    {
+    }
+
+    uint16_t marValue() override { return cp_.core->registers().marValue(); }
+
+    uint16_t readLsr(uint8_t index) override { return cp_.core->registers().lsr(index); }
+    void writeLsr(uint8_t index, uint16_t value) override
+    {
+        cp_.core->registers().setLsr(index, value);
+        cp_.state->lsrBadParity[index & 0x3F] = 0;  // a write leaves good parity, as `set csp` does
+    }
+
+    uint32_t controlStoreWords() const override { return static_cast<uint32_t>(cp_.controlStore->installedWords()); }
+    uint16_t readControlStore(uint16_t addr) override { return cp_.controlStore->word(addr); }
+    void writeControlStore(uint16_t addr, uint16_t value) override
+    {
+        cp_.controlStore->load(addr, std::vector<uint16_t>{value});
+    }
+
+    void setAddressCompare(uint16_t addr) override { cp_.core->setBreakpoint(addr, "address-compare"); }
+
+    std::string cspStatusLine() override
+    {
+        return fmt::format("level {}  MAR {:04X}", static_cast<int>(cp_.state->level),
+                           cp_.core->registers().marValue());
+    }
+
+    // At the monitor prompt the processors are halted between commands.
+    bool cspStopped() const override { return true; }
+    void stepCsp() override { cp_.core->step(); }
+
+    bool programCheckLight() const override { return lights_.programCheckLight(); }
+    bool systemInUseLight() const override { return lights_.systemInUseLight(); }
+    bool consoleCheckLight() const override { return lights_.consoleCheckLight(); }
+    bool powerOffRequested() const override { return lights_.powerOffRequested(); }
+
+    std::string iplSourceText() const override { return m_.config.iplSourceName; }
+    uint16_t iplOption() const override { return static_cast<uint16_t>(m_.config.iplOption); }
+
+private:
+    machine::Machine& m_;
+    const processors::microcode::CspProcessorView& cp_;
+    processors::microcode::PanelServiceProcessor& lights_;
+};
+
+}  // namespace
+
+// `panel` drives the operator/customer-engineer control panel as the built-in
+// debugger: mode selector, security key, hex entry and the Load/Start/Stop/
+// Enter keys (docs/hardware-csp.md section 18.9).  It is the microcode CSP's
+// panel; the native CSP has none.
+void MonitorCli::panelCommand(const std::vector<std::string>& a)
+{
+    MicrocodeControlProcessor* mc = microcodeCsp();
+    if (mc == nullptr)
+        throw MonitorError("the control panel belongs to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+
+    processors::microcode::CspProcessorView cp = cspProcessor("csp");
+    LivePanelAccess bus(m_, cp, mc->panel());
+    processors::microcode::OperatorPanel& panel = mc->operatorPanel();
+
+    if (a.size() < 2) {
+        fmt::print("{}\n", panel.describe(bus));
+        return;
+    }
+
+    const std::string sub = toLower(a[1]);
+    if (sub == "function") {
+        if (a.size() < 3) throw MonitorError("panel function <1-E>");
+        const auto v = static_cast<uint8_t>(hexArgument(a[2], "panel function", 0xF));
+        panel.setFunction(v);
+        fmt::print("panel: function {:X} ({})\n", v, processors::microcode::OperatorPanel::functionName(v));
+    } else if (sub == "key") {
+        if (a.size() < 3) throw MonitorError("panel key normal|service|manual");
+        const std::string k = toLower(a[2]);
+        using K = processors::microcode::OperatorPanel::Key;
+        if (k == "normal") panel.setKey(K::Normal);
+        else if (k == "service") panel.setKey(K::Service);
+        else if (k == "manual") panel.setKey(K::Manual);
+        else throw MonitorError("panel key must be normal, service or manual");
+        fmt::print("panel: security key {}\n", k);
+    } else if (sub == "enter") {
+        std::string digits;
+        for (std::size_t i = 2; i < a.size(); ++i) digits += a[i];
+        fmt::print("{}\n", panel.enterHex(digits));
+    } else if (sub == "clear") {
+        panel.clearEntry();
+        fmt::print("panel: entry cleared\n");
+    } else if (sub == "press") {
+        if (a.size() < 3) throw MonitorError("panel press load|start|stop|enter");
+        const std::string k = toLower(a[2]);
+        using P = processors::microcode::OperatorPanel::Press;
+        P press{};
+        if (k == "load") press = P::Load;
+        else if (k == "start") press = P::Start;
+        else if (k == "stop") press = P::Stop;
+        else if (k == "enter") press = P::Enter;
+        else throw MonitorError("panel press must be load, start, stop or enter");
+        fmt::print("{}\n", panel.press(press, bus));
+    } else {
+        throw MonitorError(
+            "panel [function <1-E>|key normal|service|manual|enter <hex>|clear|press load|start|stop|enter]");
+    }
 }
 
 }  // namespace sim36::monitor

@@ -188,6 +188,8 @@ private:
     void showMicrocodeCsp(processors::microcode::MicrocodeControlProcessor& mc,
                           const processors::microcode::CspProcessorView& cp);
     void setCspRegister(const std::vector<std::string>& a);
+    // `panel`: the operator/CE control panel as the built-in debugger.
+    void panelCommand(const std::vector<std::string>& a);
 
     // ---- diskette and tape (MediaCommands.cpp)
     void diskette(const std::vector<std::string>& a);
@@ -200,7 +202,6 @@ private:
     void tapeTest(const std::vector<std::string>& a);
     void tapeSvc(const std::vector<std::string>& a);
     void saveMain(const std::vector<std::string>& a);
-    std::unique_ptr<storage::TapeManifest> loadTapeManifest(std::string& reason);
 
     // ---- the live monitor (MonitorCliLive.cpp)
     struct LiveWork {

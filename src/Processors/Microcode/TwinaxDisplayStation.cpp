@@ -73,6 +73,8 @@ void TwinaxDisplayStation::resetLogic()
     lastWrite_ = 0;
     exception_ = kExceptionPowerOn;
     responseLevel_ = false;
+    lastKey_ = 0;
+    resetPending_ = false;
     readQueue_.clear();
     {
         std::lock_guard<std::mutex> lock(keyGate_);
@@ -81,15 +83,66 @@ void TwinaxDisplayStation::resetLogic()
     touch();
 }
 
+void TwinaxDisplayStation::powerOnState()
+{
+    // A display switched on starts with an empty buffer.
+    buffer_.fill(0x00);
+    resetLogic();
+    quietCount_ = -1;
+    silentChecks_ = 0;
+    polledSinceCheck_ = false;
+    lineResetAfterAnswer_ = false;
+}
+
 void TwinaxDisplayStation::setPower(bool on)
 {
-    if (on && !powered_) {
-        // A display switched on starts with an empty buffer.
-        buffer_.fill(0x00);
-        resetLogic();
-    }
+    if (on && !powered_) powerOnState();
     powered_ = on;
     touch();
+}
+
+void TwinaxDisplayStation::notePolled() { polledSinceCheck_ = true; }
+
+void TwinaxDisplayStation::lineReset()
+{
+    // What the display does when its controller has gone quiet, and on a
+    // Reset command: power-on status and an empty screen, and for a while
+    // it answers nothing at all.
+    powerOnState();
+    silentChecks_ = kSilentChecks;
+    quietResets_++;
+    touch();
+}
+
+void TwinaxDisplayStation::lineCheck()
+{
+    // Every check period: while silent, count the silence down.  Otherwise
+    // a poll since the last check sets the count of quiet checks allowed;
+    // a check with no poll takes one off; a check with none left resets
+    // the display, unless it already shows power-on status.  Before the
+    // first poll there is no count, and nothing happens.
+    if (silentChecks_ > 0) {
+        silentChecks_--;
+        polledSinceCheck_ = false;
+        return;
+    }
+    if (polledSinceCheck_)
+        quietCount_ = kQuietChecks;
+    else if (quietCount_ > 0)
+        quietCount_--;
+    else if (quietCount_ == 0 && exception_ != kExceptionPowerOn)
+        lineReset();
+    polledSinceCheck_ = false;
+}
+
+void TwinaxDisplayStation::lineTime(uint64_t now)
+{
+    if (now > lineNow_) lineNow_ = now;
+    if (nextCheck_ == 0) nextCheck_ = (lineNow_ / kLineCheckPeriod + 1) * kLineCheckPeriod;
+    while (lineNow_ >= nextCheck_) {
+        nextCheck_ += kLineCheckPeriod;
+        if (powered_) lineCheck();
+    }
 }
 
 uint16_t TwinaxDisplayStation::wrap(int position) const
@@ -125,46 +178,57 @@ uint8_t TwinaxDisplayStation::pollStatus() const
 std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
 {
     polls_++;
+    notePolled();
     if (observer_ != nullptr) observer_->polled(*this);
-    // A key waiting goes out with this answer, once: the response level
-    // changes with every key, so the controller can tell a new one.  Not
-    // while the station is busy storing a Write Activate's data: that poll
-    // sees busy, and the key waits for the next.
     const bool busy = busyNext_;
     busyNext_ = false;
-    uint8_t key = 0;
-    bool haveKey = false;
-    if (exception_ == 0 && !busy) {
-        std::lock_guard<std::mutex> lock(keyGate_);
-        if (!keys_.empty()) {
-            key = keys_.front();
-            keys_.pop_front();
-            haveKey = true;
+    // A poll with the acknowledge bit confirms the last answer, and this
+    // answer is a new one: the response level changes, and it carries the
+    // next key, or 00 with none.  A poll without it means the controller
+    // did not take the last answer: this one repeats its key at the same
+    // level, so a key is never lost to an answer the controller set aside.
+    // A new key waits while the station is busy storing a Write Activate's
+    // data (that answer sees busy) and while the exception status is not 0.
+    if (acknowledge) {
+        uint8_t key = 0;
+        if (exception_ == 0 && !busy) {
+            std::lock_guard<std::mutex> lock(keyGate_);
+            if (!keys_.empty()) {
+                key = keys_.front();
+                keys_.pop_front();
+            }
         }
+        if (key != 0) keysDelivered_++;
+        lastKey_ = key;
+        responseLevel_ = !responseLevel_;
     }
-    // The response level changes with every key and with every answer to
-    // an acknowledge: an acknowledge takes the last answer, so the next one
-    // is new, even when it reads the same.
-    if (haveKey || acknowledge) responseLevel_ = !responseLevel_;
     uint8_t status = pollStatus();
-    if (busy) status |= kStatusBusy;
-    if (haveKey) {
-        keysDelivered_++;
-        status = static_cast<uint8_t>((exception_ & 7) << 1) | kStatusOutstanding;
-        if (responseLevel_) status |= kStatusResponseLevel;
-    }
-    // Before Set Mode the answer is the status frame alone.  After it every
-    // poll answer has two frames: the status, then a data frame with the
-    // end-of-message address that carries the key, or 00 with none.
-    if (!modeSet_ && !haveKey) return {TwinaxFrame{status, address_}};
-    return {TwinaxFrame{status, address_}, TwinaxFrame{key, kTwinaxEndOfMessage}};
+    if (lastKey_ != 0) status |= kStatusOutstanding;
+    if (busy || resetPending_) status |= kStatusBusy;
+    // Before Set Mode the answer is the status frame alone, with the
+    // end-of-message address.  After it every poll answer has two frames:
+    // the status, then a data frame with the end-of-message address that
+    // carries the key, or 00 with none.
+    std::vector<TwinaxFrame> answer;
+    if (!modeSet_)
+        answer = {TwinaxFrame{status, kTwinaxEndOfMessage}};
+    else
+        answer = {TwinaxFrame{status, address_}, TwinaxFrame{lastKey_, kTwinaxEndOfMessage}};
+    // A Reset command is carried out once the next poll has been answered
+    // (busy): the display then goes through the reset it does when its
+    // controller goes quiet.
+    if (resetPending_) lineResetAfterAnswer_ = true;
+    return answer;
 }
 
 std::vector<TwinaxFrame> TwinaxDisplayStation::receive(const std::vector<uint8_t>& frames)
 {
-    if (!powered_ || frames.empty()) return {};
+    // While it recovers from a reset the display takes nothing from the
+    // line and answers nothing.
+    if (!powered_ || frames.empty() || silentChecks_ > 0) return {};
     std::vector<TwinaxFrame> answer = carryOut(frames);
     if (log_ && (!logEnabled_ || logEnabled_())) log_(frames, answer);
+    if (lineResetAfterAnswer_) lineReset();
     return answer;
 }
 
@@ -189,16 +253,10 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     switch (command) {
     case kPoll:
         return answerPoll(false);
-    case kPollModified: {
-        // One frame: the poll status alone, with the end-of-message address.
-        // A key waiting stays for a plain poll.
-        polls_++;
-        if (observer_ != nullptr) observer_->polled(*this);
-        uint8_t status = pollStatus();
-        if (busyNext_) status |= kStatusBusy;
-        busyNext_ = false;
-        return {TwinaxFrame{status, kTwinaxEndOfMessage}};
-    }
+    case kPollModified:
+        // Bit 40 resets a line parity error (none is modelled); otherwise it
+        // is answered as a poll.
+        return answerPoll(false);
     case kAcknowledge:
     case kAcknowledgeModified:
         return answerPoll(true);
@@ -226,7 +284,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kResetLightPen:
         return {};
     case kReset:
-        resetLogic();
+        resetPending_ = true;
         return {};
     case kSetMode:
         mode_ = byteAt(1);
@@ -268,12 +326,22 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         return {};
     }
     case kWriteDataLoadCursor: {
-        // Every data frame is written at the address counter; the cursor
-        // follows it.
-        for (std::size_t i = 1; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
+        // One data byte, or a count (01-0E) and that many data bytes, go to
+        // the address counter; the cursor follows it.  Frames after them
+        // are the next command in the queue.
+        std::size_t next = 1;
+        if (frames.size() > 1) {
+            std::size_t count = 1;
+            if (frames[1] >= 0x01 && frames[1] <= 0x0E) {
+                count = frames[1];
+                next = 2;
+            }
+            for (std::size_t i = 0; i < count && next < frames.size(); i++) writeAt(addressCounter_, frames[next++]);
+        }
         cursor_ = addressCounter_;
         lastWrite_ = command;
         touch();
+        if (next < frames.size()) return carryOut(std::vector<uint8_t>(frames.begin() + static_cast<std::ptrdiff_t>(next), frames.end()));
         return {};
     }
     case kWriteImmediateData:
@@ -295,6 +363,9 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         touch();
         return {};
     case kReadData:
+        // The one cell at the address counter.
+        queueRead(addressCounter_, addressCounter_);
+        return {};
     case kReadDataModified:
         queueRead(addressCounter_, referenceCounter_ >= addressCounter_ ? referenceCounter_ : kCells - 1);
         return {};
@@ -453,10 +524,10 @@ std::string TwinaxDisplayStation::statusText() const
     for (const auto& [code, n] : commandCounts_) messages += n;
     return fmt::format("twinax display station {}: {} mode {:02X} exception {} cursor {},{}{} control {:02X} "
                        "indicators {:02X}; {} message(s), {} poll(s), {} key(s) delivered, {} queued, "
-                       "{} unmodelled command(s)",
+                       "{} unmodelled command(s), {} quiet reset(s)",
                        address_, powered_ ? "on" : "off", mode_, exception_, cursorRow() + 1, cursorCol() + 1,
                        cursorHidden() ? " (hidden)" : "", control_, indicators_, messages, polls_, keysDelivered_,
-                       pendingKeys(), unmodelled);
+                       pendingKeys(), unmodelled, quietResets_);
 }
 
 }  // namespace sim36::processors::microcode
