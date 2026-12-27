@@ -933,6 +933,11 @@ A loader passes over a section it does not know.
 | `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
 | `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
 
+`disk0`, `diskette0`, `tape0` and `tape0.file` are the media sections:
+`snapshot extract <file> <section> <out>` (10.2) writes any of them that
+holds a medium to a host file, or for `tape0` a folder, and `snapshot info`
+marks those as `(extractable)`.
+
 Version 43 and older have no index; this build refuses them by name
 ("written before checkpoints had a section index"). Checkpoints never
 migrate.
@@ -1012,7 +1017,8 @@ needs the same CSP status and console screen as the straight run.
 `MachineSnapshot::readIndex`, `readSection`, `readDefinition` and
 `readNativeRuntime` (`src/Monitor/SnapshotInspection.cpp`). It builds no
 machine and extracts no media, and it works with or without a constructed
-machine, which it does not touch.
+machine, which it does not touch. `snapshot extract` follows the same rule
+for the media: it writes one media section out and restores nothing.
 
 | Form | Prints |
 |---|---|
@@ -1022,6 +1028,7 @@ machine, which it does not touch.
 | `snapshot show <file> disk` | each 21ED drive's writes since power-on, as cylinder/head/sector runs: how many sectors the volume took, how many only the in-memory store holds (the type and CE cylinders, a read-only volume) with the first 64 bytes of each, and the sectors written with a bad check field |
 | `snapshot dump <file> <address> [length]` | main storage, in `dump`'s format |
 | `snapshot dump <file> cs[:<address>] <address> [length]` | control storage words, in `dump cs`'s format |
+| `snapshot extract <file> disk0\|diskette0\|tape0\|tape0.file <out> [--yes]` | writes that medium to `<out>`: the fixed disk image (an overlay attach's sectors laid over it, as saved), the diskette file, a folder tape as a folder at `<out>`, or a one-file tape image byte for byte (its extension, which says how it is framed, is printed). The bytes stream from the checkpoint in 1 MB pieces, bounded as a load bounds them (4 GB a file), into a `<out>.part-*` file beside `<out>` that is renamed into place, so a failure leaves nothing under the name. An existing `<out>` is replaced only after a yes, or with `--yes`; a command file or piped input without `--yes` is refused, as `create` does. A media section without a medium is refused by name ("the checkpoint holds no diskette"; for `tape0`, "the checkpoint's tape is a single-file image; extract tape0.file", and the reverse) |
 
 On a microcode machine, it reads the `runtime.microcode` record part by
 part at its tags. A part tag is a uint64 length and the tag's bytes, and the
@@ -1034,7 +1041,8 @@ through the archive. A change to those parts'
 order or contents has to change the inspection too. The unit test
 (`snapshot inspection:` in `tests/MediaInspectionTests.cpp`) compares the
 registers read from the file with `show csp` on the machine that saved
-them.
+them; the `snapshot extract:` tests compare each extracted disk, diskette,
+one-file tape and folder tape with the media the checkpoint was saved from.
 
 ## 11. Models
 
@@ -1353,7 +1361,7 @@ main storage, as it always has. This holds on both kinds of CSP.
 | `savemain <file>` | `savemain cs <file>` | the installed words, big-endian, as a ROS file is laid out |
 | `loadfile <path> <a>` | `loadfile cs <path> <a>` | big-endian words; sets nothing else (no IAR on the CSP) |
 | `breakm`, `whereis`, `addrmap`, `tasklist` and the other SSP-structure commands | none | they name SSP members, tasks and address translation. They read main storage and already work, or already refuse with "needs the native control storage model". No CSP counterpart: SIM/36 has no names for IBM's microcode |
-| `snapshot save\|load` | the same | the microcode CSP's record (section 10.1); `snapshot info\|dump\|show <file>` reads a checkpoint without restoring it (10.2) |
+| `snapshot save\|load` | the same | the microcode CSP's record (section 10.1); `snapshot info\|dump\|show <file>` reads a checkpoint without restoring it, and `snapshot extract <file> <section> <out>` writes one of its media to a host file (10.2) |
 | `patch` | none | research patches of the native model's host code |
 
 On the native CSP the `cs` forms refuse with one message: "control storage

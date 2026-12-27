@@ -81,6 +81,12 @@ std::string output(const std::function<void()>& f)
     return text;
 }
 
+std::vector<uint8_t> fileBytes(const fs::path& p)
+{
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
 std::string refusal(const std::function<void()>& f)
 {
     try {
@@ -520,6 +526,9 @@ TEST_CASE("media: completion offers the inspection forms")
     CHECK(has(CommandRegistry::complete({"lib", "cs", "8123"}), "extract"));
     CHECK(has(CommandRegistry::complete({"dis", "cs"}), "module"));
     CHECK(CommandRegistry::complete({"diskette", "extract", "PROGA"}).paths);
+    CHECK(has(CommandRegistry::complete({"snapshot"}), "extract"));
+    CHECK(has(CommandRegistry::complete({"snapshot", "extract", "x.ckpt"}), "tape0.file"));
+    CHECK(CommandRegistry::complete({"snapshot", "extract", "x.ckpt", "disk0"}).paths);
 }
 
 TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's checkpoint from the file")
@@ -579,4 +588,111 @@ TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's c
                    "no controller processor at C0"));
     CHECK(contains(refusal([&] { session.execute("snapshot dump " + ckpt.string() + " cs FFF0 20"); }),
                    "outside 10000 words"));
+    // The constructed machine's fixed disk comes out of its checkpoint too.
+    const fs::path disk = m.dir / "from-ckpt.img";
+    output([&] { session.execute("snapshot extract " + ckpt.string() + " disk0 " + disk.string()); });
+    CHECK(fs::file_size(disk) == fs::file_size(m.dir / "c.img"));
+    CHECK(fileBytes(disk) == fileBytes(m.dir / "c.img"));
+}
+
+namespace {
+
+// One line run from a command file: a confirmation is refused, never asked.
+void fromFile(monitor::SimulatorSession& session, const fs::path& dir, const std::string& line)
+{
+    const fs::path file = dir / "commands.sim";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << line << "\n";
+    }
+    session.executeFile(file.string(), false);
+}
+
+}  // namespace
+
+TEST_CASE("snapshot extract: a checkpoint's disk, diskette and one-file tape come out as they went in")
+{
+    Media m;
+    // A one-record SIMH tape of our own, then a tape mark.
+    const fs::path tape = m.dir / "t.tap";
+    Media::write(tape, {4, 0, 0, 0, 'a', 'b', 'c', 'd', 4, 0, 0, 0, 0, 0, 0, 0});
+    const fs::path ckpt = m.dir / "media.ckpt";
+    monitor::SimulatorSession session;
+    session.execute("set terminal multiplex off");
+    session.execute("attach disk0 " + m.disk.string());
+    session.execute("attach diskette0 " + m.diskette.string());
+    session.execute("attach tape0 " + tape.string());
+    output([&] { session.execute("snapshot save " + ckpt.string()); });
+
+    // `snapshot info` names the sections that can be written out.
+    const std::string info = output([&] { session.execute("snapshot info " + ckpt.string()); });
+    for (const char* s : {"disk0", "diskette0", "tape0.file"})
+        CHECK(contains(info, std::string("  ") + s + " "));
+    CHECK(contains(info, "(extractable)"));
+    CHECK(contains(info, "snapshot extract <file> <section> <out>"));
+    // The folder-tape section holds only its "no folder" flag here.
+    const auto tapeLine = info.find("  tape0  ");
+    REQUIRE(tapeLine != std::string::npos);
+    CHECK_FALSE(contains(info.substr(tapeLine, info.find('\n', tapeLine) - tapeLine), "extractable"));
+
+    const fs::path disk = m.dir / "out-disk.img";
+    const std::string said = output([&] { session.execute("snapshot extract " + ckpt.string() + " disk0 " + disk.string()); });
+    CHECK(contains(said, fmt::format("extracted disk0 from {}: {} bytes to", ckpt.string(), fs::file_size(m.disk))));
+    CHECK(fileBytes(disk) == fileBytes(m.disk));
+    const fs::path floppy = m.dir / "out-diskette.img";
+    output([&] { session.execute("snapshot extract " + ckpt.string() + " diskette0 " + floppy.string()); });
+    CHECK(fileBytes(floppy) == fileBytes(m.diskette));
+    const fs::path tapeOut = m.dir / "out.tap";
+    CHECK(contains(output([&] { session.execute("snapshot extract " + ckpt.string() + " tape0.file " + tapeOut.string()); }),
+                   "tape0.file (.tap image)"));
+    CHECK(fileBytes(tapeOut) == fileBytes(tape));
+
+    // An existing output is kept without --yes, and replaced with it.
+    Media::write(floppy, {1, 2, 3});
+    CHECK_THROWS_WITH(fromFile(session, m.dir, "snapshot extract " + ckpt.string() + " diskette0 " + floppy.string()),
+                      doctest::Contains("exists and will be replaced"));
+    CHECK(fileBytes(floppy) == std::vector<uint8_t>{1, 2, 3});
+    fromFile(session, m.dir, "snapshot extract " + ckpt.string() + " diskette0 " + floppy.string() + " --yes");
+    CHECK(fileBytes(floppy) == fileBytes(m.diskette));
+    // Nothing half-written is left beside it.
+    for (const auto& e : fs::directory_iterator(m.dir)) CHECK_FALSE(contains(e.path().filename().string(), ".part-"));
+
+    // A section that is not a medium, and a medium the checkpoint lacks.
+    CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " definition " + (m.dir / "x").string()); }),
+                   "definition is not a media section"));
+    CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " disk1 " + (m.dir / "x").string()); }),
+                   "disk1 is not a media section"));
+    CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " tape0 " + (m.dir / "x").string()); }),
+                   "tape is a single-file image; extract tape0.file"));
+    CHECK_FALSE(fs::exists(m.dir / "x"));
+    CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " disk0"); }), "snapshot extract <checkpoint>"));
+}
+
+TEST_CASE("snapshot extract: a folder tape comes out as a folder")
+{
+    Media m;
+    const fs::path tape = m.dir / "tapedir";
+    fs::create_directories(tape / "sub");
+    Media::write(tape / "one.bin", {1, 2, 3, 4, 5});
+    Media::write(tape / "sub" / "two.bin", {9, 8, 7});
+    const fs::path ckpt = m.dir / "folder.ckpt";
+    monitor::SimulatorSession session;
+    session.execute("set terminal multiplex off");
+    session.execute("attach disk0 " + m.disk.string());
+    session.execute("attach tape0 " + tape.string());
+    output([&] { session.execute("snapshot save " + ckpt.string()); });
+    const fs::path out = m.dir / "tape-out";
+    CHECK(contains(output([&] { session.execute("snapshot extract " + ckpt.string() + " tape0 " + out.string()); }),
+                   "2 file(s), 8 bytes, to folder"));
+    CHECK(fileBytes(out / "one.bin") == fileBytes(tape / "one.bin"));
+    CHECK(fileBytes(out / "sub" / "two.bin") == fileBytes(tape / "sub" / "two.bin"));
+    CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " diskette0 " + (m.dir / "f").string()); }),
+                   "holds no diskette"));
+    CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " tape0.file " + (m.dir / "f").string()); }),
+                   "tape is a folder; extract tape0"));
+    // Replacing the folder with --yes leaves only the extracted members.
+    Media::write(out / "stale.bin", {0});
+    fromFile(session, m.dir, "snapshot extract " + ckpt.string() + " tape0 " + out.string() + " --yes");
+    CHECK_FALSE(fs::exists(out / "stale.bin"));
+    CHECK(fs::exists(out / "one.bin"));
 }

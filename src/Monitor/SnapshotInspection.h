@@ -11,7 +11,8 @@
 namespace sim36::monitor::snapshotview {
 
 // snapshot info <file>
-//   the version, each section and its size, the machine the definition
+//   the version, each section and its size (marking the media sections
+//   `snapshot extract` can write out), the machine the definition
 //   describes, and for a constructed machine where it stood.
 // snapshot dump <file> [cs[:<address>]] <address> [length]
 //   main storage, or control storage (the CSP's, or a controller

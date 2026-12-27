@@ -234,8 +234,16 @@ std::string info(const std::string& path)
     const auto index = MachineSnapshot::readIndex(path);
     std::string out = fmt::format("-- checkpoint {}: version {}, {} section(s) --\n", path, index.version,
                                   index.sections.size());
-    for (const auto& s : index.sections)
-        out += fmt::format("  {:<18} offset {:>10}  {}\n", s.name, s.offset, sizeText(s.length));
+    // A media section holding more than its "no medium" flag can be written
+    // out with `snapshot extract`.
+    bool anyMedia = false;
+    for (const auto& s : index.sections) {
+        const bool extractable = MachineSnapshot::isMediaSection(s.name) && s.length > 1;
+        anyMedia = anyMedia || extractable;
+        out += fmt::format("  {:<18} offset {:>10}  {}{}\n", s.name, s.offset, sizeText(s.length),
+                           extractable ? "  (extractable)" : "");
+    }
+    if (anyMedia) out += "  extract a medium with: snapshot extract <file> <section> <out>\n";
     const configuration::EmulatorConfig def = MachineSnapshot::readDefinition(path);
     out += fmt::format("machine  model {}, csp type {}, csp attachments {}, IPL source {}, IPL option {:04X}\n",
                        def.model, def.cspType, def.cspAttachments, def.iplSourceName, def.iplOption);
@@ -403,7 +411,7 @@ std::string command(const std::vector<std::string>& a)
     } catch (const std::exception& e) {
         throw MonitorError(e.what());
     }
-    throw MonitorError("snapshot save|load|info|dump|show <file> ...");
+    throw MonitorError("snapshot save|load|info|dump|show|extract <file> ...");
 }
 
 }  // namespace sim36::monitor::snapshotview

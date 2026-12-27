@@ -50,7 +50,7 @@ const std::vector<Command>& table()
          "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
-        {"snapshot", L::Any, "session", "snapshot save|load <file> | snapshot info|dump|show <file> ...", "save, restore or inspect a checkpoint", {}},
+        {"snapshot", L::Any, "session", "snapshot save|load <file> | snapshot info|dump|show <file> ... | snapshot extract <file> <section> <out> [--yes]", "save, restore or inspect a checkpoint, or write one of its media to a file", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
         {"firmware", L::Any, "session", "firmware [status|fetch|extract|load] [<model>] ...",
@@ -294,8 +294,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "sector") {
         if (pos == 1) words({"map"});
     } else if (verb == "snapshot") {
-        if (pos == 1) words({"save", "load", "info", "dump", "show"});
+        if (pos == 1) words({"save", "load", "info", "dump", "show", "extract"});
         else if (pos == 2) out.paths = true;
+        else if (pos == 3 && at(1, "extract")) words({"disk0", "diskette0", "tape0", "tape0.file"});
+        else if (pos == 4 && at(1, "extract")) out.paths = true;
+        else if (pos == 5 && at(1, "extract")) words({"--yes"});
         else if (pos == 3 && at(1, "dump")) words({"cs", "cs:c0"});
         else if (pos == 3 && at(1, "show")) words({"csp", "csp:c0", "cpu", "disk"});
     } else if (verb == "loadfile" || verb == "savemain") {
@@ -499,7 +502,10 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
         verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
         verb == "autoinstall" || verb == "firmware")
         return true;
-    if (verb == "snapshot") return a.size() > 1 && equalsIgnoreCase(a[1], "load");
+    // `snapshot extract` reads only the file, and may ask before replacing
+    // its output: it stays on the monitor thread like `create`.
+    if (verb == "snapshot")
+        return a.size() > 1 && (equalsIgnoreCase(a[1], "load") || equalsIgnoreCase(a[1], "extract"));
     // Ordinary trace-category changes only update an atomic logging mask.
     // Keep them off the guest-thread command queue: queueing rings the same
     // doorbell as a terminal and can otherwise advance a pending workstation
