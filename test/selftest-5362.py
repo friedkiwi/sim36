@@ -21,6 +21,21 @@ customer setup diskette (DSKT01) in the drive:
 3. The second run saves a snapshot at the menu, before the keys.  A third
    run loads it, types the same keys and steps as far: the CSP's status and
    the console screen must come out exactly as in the second run.
+4. With --whole-setup (the ctest test selftest_5362_setup, labels firmware
+   and slow) the option 0000 run and the restore check are left out, and
+   with the continuation diskettes DSKT02 and DSKT03 as well, a run
+   loads the menu snapshot and answers the whole Configure-Customize
+   program as a US customer would: keyboard 23, location 3, the
+   configuration and features confirmed (1, 1) and no feature to install
+   (1).  It then changes diskettes when asked (2, 3, 2, 3), puts DSKT01
+   back for the checkout program and ends the checkout (2).  Every answer
+   and every diskette change must bring a new screen.  The program asks
+   for diskette 2 twice and for diskette 3 twice, and both requests must
+   look the same.  At the end the CSP must still be running, every key
+   must have reached the controller, and the configuration must have been
+   written: more than a thousand sectors on the fixed disk.  The run to the
+   menu and on to the end is 1.74 billion CSP instructions, some four and a
+   half minutes on a current host.
 
 The checks look at machine state only (SRC, stop, cursor, how many rows
 the screen fills, which cells are reverse-image blanks); no IBM screen
@@ -32,6 +47,9 @@ Environment:
                          looked for under SIM36_FIRMWARE_MEDIA
     SIM36_DSKT01         the customer setup diskette as an ImageDisk capture
                          (S36_130_DKST01_1.IMD, release 5.10)
+    SIM36_DSKT02         the continuation diskettes, S36_131_DSKT02_2.IMD and
+    SIM36_DSKT03         S36_132_DKT03_3.IMD; --whole-setup is skipped without
+                         them
     SIM36_SELFTEST_KEEP  if set, a folder to keep the monitor output in
 
 Without the ROS or the diskette the gate is skipped (77).  Both are IBM's:
@@ -61,6 +79,17 @@ COUNTDOWN_DIGITS = 5
 # take the option and write its next menu.
 TYPE_INSTRUCTIONS = 3000000
 NEXT_SCREEN_INSTRUCTIONS = 40000000
+# The whole setup from the menu snapshot: (keys typed, or a diskette to put
+# in the drive, then the millions of CSP instructions to run after Enter).
+# The console is looked at every WHOLE_CHUNK of them, and the screen a step
+# leads to is the last one; each wait is well past the time the screen took
+# to settle (the gate prints those times).
+WHOLE_SETUP = [('18', 40), ('23', 40), ('3', 40), ('1', 40), ('1', 40), ('1', 40),
+               ('@DSKT02', 150), ('@DSKT03', 60), ('@DSKT02', 500), ('@DSKT03', 60),
+               ('@DSKT01', 150), ('2', 40)]
+WHOLE_CHUNK = 10
+# The fixed disk, as `show csp` reports it.
+WRITTEN_LINE = re.compile(r'drive \(30 MB\):.*, (\d+) sector\(s\) written')
 CSP_LINE = re.compile(r'^CSP: (\d+) instructions, level \S+, SRC ([0-9A-F]{4}), (.*)$')
 CSP_I_LINE = re.compile(r'^CSP/I C0: (\d+) instructions')
 STATION_LINE = re.compile(r'cursor (\d+),(\d+)')
@@ -138,6 +167,88 @@ def run_restored(sim, work, ros, checkpoint, keys):
     return text
 
 
+def whole_setup(sim, work, ros, checkpoint, disks):
+    """The fourth run: the snapshot at the menu, then every answer and
+    diskette change of WHOLE_SETUP, the CSP and the console shown after each.
+    Returns the failures."""
+    steps = ''
+    keys = 0
+    for answer, wait in WHOLE_SETUP:
+        if answer.startswith('@'):
+            steps += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+        else:
+            steps += 'console type %s\nstep %d\n' % (answer, TYPE_INSTRUCTIONS)
+            keys += len(answer)
+        steps += 'console send Enter\n'
+        steps += ('step %d\nconsole screen\n' % (WHOLE_CHUNK * 1000000)) * (wait // WHOLE_CHUNK)
+        steps += 'show csp\n'
+        keys += 1
+    script = os.path.join(work, 'whole.sim')
+    with open(script, 'w') as f:
+        f.write('set terminal multiplex off\nset firmware 5362 "%s"\nsnapshot load "%s"\n%squit\n'
+                % (ros, checkpoint, steps))
+    cmd = [sim, '-s', script]
+    if shutil.which('unshare') and subprocess.run(['unshare', '-rn', 'true'],
+                                                   capture_output=True).returncode == 0:
+        cmd = ['unshare', '-rn', 'sh', '-c', 'ip link set lo up 2>/dev/null; exec "$0" "$@"'] + cmd
+    out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
+    text = out.stdout + out.stderr
+    keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
+    if keep:
+        with open(os.path.join(keep, 'whole.out'), 'w') as f:
+            f.write(text)
+    failures = 0
+    every = screens(text)
+    if len(every) != sum(wait // WHOLE_CHUNK for _a, wait in WHOLE_SETUP):
+        print('FAIL: whole setup: the run stopped early; %d console screens' % len(every))
+        return 1
+    # Each step's last screen, and how many chunks it took to settle.
+    shown, settled = [], []
+    at = 0
+    for _answer, wait in WHOLE_SETUP:
+        chunk = every[at:at + wait // WHOLE_CHUNK]
+        at += len(chunk)
+        shown.append(chunk[-1])
+        first = len(chunk)
+        while first > 1 and chunk[first - 2][4] == chunk[-1][4]:
+            first -= 1
+        settled.append(first * WHOLE_CHUNK)
+    for i, (answer, _wait) in enumerate(WHOLE_SETUP):
+        if i > 0 and shown[i][4] == shown[i - 1][4]:
+            print('FAIL: whole setup: step %d (%s) left the screen as it was' % (i + 1, answer))
+            failures += 1
+        if shown[i][3] < 3:
+            print('FAIL: whole setup: step %d (%s) shows a near-empty screen (%d rows)' % (i + 1, answer, shown[i][3]))
+            failures += 1
+    # The answer before each diskette change brings its request: diskette 2
+    # after the feature screen (index 5) and after the first DSKT03 (7);
+    # diskette 3 after each DSKT02 (6, 8).
+    if shown[5][4] != shown[7][4]:
+        print('FAIL: whole setup: the two requests for diskette 2 differ')
+        failures += 1
+    if shown[6][4] != shown[8][4]:
+        print('FAIL: whole setup: the two requests for diskette 3 differ')
+        failures += 1
+    csp = last_csp(text)
+    if csp is None or csp[2] != 'running':
+        print('FAIL: whole setup: the CSP should still be running; got %s' % (csp,))
+        failures += 1
+    if shown[-1][2] != keys:
+        print('FAIL: whole setup: %d keys should have reached the controller; %d did' % (keys, shown[-1][2]))
+        failures += 1
+    written = [int(m.group(1)) for m in map(WRITTEN_LINE.search, text.splitlines()) if m]
+    if not written or written[-1] < 1000:
+        print('FAIL: whole setup: the configuration should be on the fixed disk; %s sector(s) written'
+              % (written[-1] if written else 'no'))
+        failures += 1
+    if failures == 0:
+        print('selftest-5362: the whole setup runs to the end of the checkout: %d screens, %d keys, '
+              '%d sectors written, %d CSP instructions' % (len(shown), keys, written[-1], csp[0]))
+    print('selftest-5362: millions of CSP instructions each step took to settle: %s'
+          % ' '.join(str(n) for n in settled))
+    return failures
+
+
 def tail(text):
     """What the last `show csp` and the screen after it print."""
     at = text.rfind('sim36> show csp')
@@ -206,16 +317,23 @@ def main():
         print('skipped: set SIM36_FIRMWARE_5362 (or SIM36_FIRMWARE_MEDIA) and SIM36_DSKT01 '
               '(docs/hardware-csp.md, "Verifying the self-test diskettes")')
         return SKIP
+    whole = '--whole-setup' in sys.argv[1:]
+    disks = {'DSKT01': diskette, 'DSKT02': os.environ.get('SIM36_DSKT02', ''),
+             'DSKT03': os.environ.get('SIM36_DSKT03', '')}
+    if whole and not all(os.path.isfile(d) for d in disks.values()):
+        print('skipped: the whole setup needs SIM36_DSKT02 and SIM36_DSKT03 as well')
+        return SKIP
     failures = 0
     work = tempfile.mkdtemp(prefix='sim36-selftest-')
     try:
-        text = run(sim, work, 'determination', ros, diskette, '0000', DETERMINATION_LIMIT)
-        csp = last_csp(text)
-        if csp is None or csp[1] != '194F' or 'processor wait' not in csp[2]:
-            print('FAIL: option 0000 should end in a processor wait with SRC 194F; got %s' % (csp,))
-            failures += 1
-        else:
-            print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions' % csp[0])
+        if not whole:
+            text = run(sim, work, 'determination', ros, diskette, '0000', DETERMINATION_LIMIT)
+            csp = last_csp(text)
+            if csp is None or csp[1] != '194F' or 'processor wait' not in csp[2]:
+                print('FAIL: option 0000 should end in a processor wait with SRC 194F; got %s' % (csp,))
+                failures += 1
+            else:
+                print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions' % csp[0])
 
         keys = ('console type 18\n'
                 'step %d\n'
@@ -241,6 +359,8 @@ def main():
         if 'snapshot: saved' not in text:
             print('FAIL: option 1000: the snapshot at the menu was not saved')
             failures += 1
+        elif whole:
+            failures += whole_setup(sim, work, ros, checkpoint, disks)
         else:
             restored = run_restored(sim, work, ros, checkpoint, keys)
             if 'snapshot: restored' not in restored:

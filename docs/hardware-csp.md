@@ -2129,8 +2129,10 @@ The 5362's customer setup diskette now runs on the microcode CSP from
 power-on. It runs the self tests of every device: the work station
 controller, the console, the data storage attachment, the fixed disk and
 the diskette drive. It loads the work station controller's own code, and
-ends at the Configure-Customize program's first menu on the system console.
-This section is how to run it yourself.
+brings up the Configure-Customize program on the system console. Answered
+to the end, with the two continuation diskettes put in when it asks, it
+writes the configuration to the fixed disk and runs the checkout program to
+its end. This section is how to run it yourself.
 
 ### 19.1 What you need
 
@@ -2142,6 +2144,8 @@ Both of these are IBM's and are not part of SIM/36:
   5.10, `S36_130_DKST01_1.IMD`, is in bitsavers' System/36 release 5 set.
   SIM/36 reads ImageDisk files itself, with their deleted-data marks, which
   the diskette's label track needs. A flat image loses those marks.
+- **For the whole setup, the continuation diskettes DSKT02 and DSKT03**
+  (`S36_131_DSKT02_2.IMD`, `S36_132_DKT03_3.IMD`) from the same set.
 
 ### 19.2 Running it
 
@@ -2181,6 +2185,20 @@ character set selection. The console's keyboard is the code set the
 controller's code expects (§18.3): digits, letters, space, hyphen, comma,
 period and Enter so far.
 
+Answered to the end as a US customer would, the program takes, after 18:
+keyboard 23, location 3, then 1 three times to confirm the configuration
+and features shown and to install nothing more. It then asks for diskette 2,
+diskette 3, diskette 2 and diskette 3 again: at each request `diskette
+eject`, `diskette insert <capture>` and Enter. It writes the configuration
+to the fixed disk while it shows a processing screen (the longest wait,
+about 170 million instructions after the second diskette 2), reports it
+complete, and asks for diskette 1 back. With DSKT01 in again, Enter starts
+the checkout program. Its menu offers work station checkout (1) or ending
+the checkout (2). After 2 the guide says to remove the diskette and power
+off: the setup is done. That point is about 1.74 billion instructions from
+power-on, some four and a half minutes, and the fixed disk then holds about
+3000 written sectors (`show csp` counts them).
+
 With **IPL option 0000** instead, the same diskette runs the fixed-disk
 problem determination. It ends with a processor wait and SRC 194F on the
 panel ("no failure found" for drive A; 195F for drives A and B on a
@@ -2200,7 +2218,19 @@ full screen again, and the cursor on another row. It is skipped (77) unless
 `SIM36_FIRMWARE_5362` (or `SIM36_FIRMWARE_MEDIA`) and `SIM36_DSKT01` name
 the ROS and the diskette capture. `SIM36_SELFTEST_KEEP` keeps the monitor
 output. The checks read machine state only; no IBM screen text is in the
-repository.
+repository. It takes about two minutes.
+
+`ctest -R selftest_5362_setup` (labels `firmware` and `slow`, so `-LE slow`
+leaves it out) answers the whole setup. It runs option 1000 to the menu,
+saves a snapshot there, and then loads that snapshot in a second run that
+answers every screen and changes diskettes as in 19.2, looking at the
+console every 10 million instructions. Every answer must bring a new
+screen. The two requests for diskette 2 must match, and so must the two for
+diskette 3. At the end the CSP must still be running, all 21 keys must have
+reached the controller, and more than 1000 sectors must be written on the
+fixed disk. The gate prints how long each step took to settle. It is
+skipped unless `SIM36_DSKT02` and `SIM36_DSKT03` also name the captures. It
+costs about four and a half minutes.
 
 ### 19.4 Not there yet
 
@@ -2223,6 +2253,11 @@ repository.
   the console shows code page 500.
 - **DSKT02 and DSKT03** are continuation volumes that DSKT01 loads; they do
   not IPL on their own.
+- **Work station checkout** (option 1 on the checkout menu) shows the
+  console's port and address. Attn does not return from it to the checkout
+  menu yet; this is a keyboard question for the station's key rules.
+- **After the setup**, the guide's next step is an IPL from the fixed disk
+  the setup wrote. That is the fixed-disk IPL work, not this section.
 
 ## 20. Displaying and altering storage on a running system with the monitor
 
