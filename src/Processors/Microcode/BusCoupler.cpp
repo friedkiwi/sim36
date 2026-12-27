@@ -440,12 +440,13 @@ bool BusCoupler::transfer(bool toHost, uint16_t count, uint8_t tag, uint8_t coun
     CspState& c = cspi_->state();
     ControlStore& ccs = cspi_->controlStore();
     // A block the CSP/I starts raises the CSP/S's op end only when it moves
-    // data into the CSP/S's side; a fetch from it ends on the CSP/I's side
+    // data into the CSP/S's control storage (tag bit 08); a fetch from the
+    // CSP/S, or a block into its main storage, ends on the CSP/I's side
     // alone (section 18.2).
     auto opEnd = [&]() {
         if (!cspiStarted)
             opEndAfterPacer(count);
-        else if (toHost)
+        else if (toHost && (tag & 0x08))
             conditions_ |= kOpEnd;
         updateRequest();
     };

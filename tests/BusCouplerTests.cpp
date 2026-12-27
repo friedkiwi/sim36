@@ -911,6 +911,28 @@ TEST_CASE("work station controller: a block the CSP/I starts to fetch from the C
     CHECK((r.sense(0x2) & 0x80) == 0x00);
 }
 
+TEST_CASE("work station controller: a block the CSP/I starts into the CSP/S's main storage ends on the CSP/I's side only")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    const uint8_t wr4 = CspRegisterFile(r.s, r.family).workRegister(CspLevel::L4, 4);
+    r.s.lsr[wr4] = 0x0400;
+    // Our own program: a two-byte block with tag 00 (main storage, work
+    // register 4) and count high C0 (bit 40 on), from the CSP/I's word 0x10
+    // into the CSP/S's main storage.
+    c.controlStore().load(0x10, {0x1234});
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x00), iol(0x0, 1), li(1, false, 0xC0),
+                              iol(0x5, 1), li(1, false, 0x02), iocl(0x2, 1), kWait});
+    r.cl(0x1, 0x80);
+    r.cl(0x1, 0x00);
+    c.state().lsr[ControllerProcessor::kLoadAddressLsr] = 0x10;
+    r.cl(0x1, 0x20);
+    CHECK(r.main.bytes[0x0400] == 0x12);
+    CHECK(r.main.bytes[0x0401] == 0x34);
+    CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x80);
+    CHECK((r.sense(0x2) & 0x80) == 0x00);
+}
+
 TEST_CASE("work station controller: in diagnostic mode a chain's own bytes come back to its receive block")
 {
     // Our own pattern: a block that sends one command byte and no data,
