@@ -64,6 +64,8 @@ public:
     //     state in its microcode CSP checkpoint part.
     // 46: the diskette's recording density in its checkpoint.
     // 47: the twinax display station's alternating status bit.
+    // 48: reserved for the control panel card's state (m3/panel8051).
+    // 49: the data storage attachment's buffer fill positions.
     // 50: the data storage attachment's per-buffer mode, device and
     //     serializer (the diagnostic strobe and whole transfers).
     static constexpr int kVersion = 50;

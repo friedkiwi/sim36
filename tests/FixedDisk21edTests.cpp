@@ -809,3 +809,80 @@ TEST_CASE("21ED machine: the fixed disk's writes survive a power-on; a read-only
         fs::remove_all(dir, ec);
     }
 }
+
+TEST_CASE("21ED: a scan started with IOL 8 20 walks the buffer in step with each sector and stops at the first hit")
+{
+    // A directory of our own: 8-byte entries, a 2-byte key first.  Sectors
+    // 10-12 of cylinder 3 head 1; the key 4D2E is entry 12 of sector 11, past
+    // the first storage -> buffer move.
+    Bench b;
+    b.wait(2 * kMs);
+    auto writeSector = [&](uint8_t sector, uint16_t firstKey) {
+        for (int e = 0; e < 32; ++e) {
+            const auto key = static_cast<uint16_t>(firstKey + e);
+            b.channel.ms[0x1000 + e * 8] = static_cast<uint8_t>(key >> 8);
+            b.channel.ms[0x1000 + e * 8 + 1] = static_cast<uint8_t>(key & 0xFF);
+            for (int k = 2; k < 8; ++k) b.channel.ms[0x1000 + e * 8 + k] = static_cast<uint8_t>(sector + k);
+        }
+        b.fromStorage(0x1000, 2, 128);
+        b.command(0x20, 0x80 | (1 << 2), 0x03, 0xFF, sector);
+        b.clear();
+    };
+    writeSector(10, 0x4D00);
+    writeSector(11, 0x4D22);
+    writeSector(12, 0x4D60);
+    // The argument: the key and six delimiters, once for each entry, put in
+    // the buffer by four storage -> buffer moves of 64 bytes after one reset.
+    for (int e = 0; e < 32; ++e) {
+        b.channel.ms[0x4000 + e * 8] = 0x4D;
+        b.channel.ms[0x4000 + e * 8 + 1] = 0x2E;
+        for (int k = 2; k < 8; ++k) b.channel.ms[0x4000 + e * 8 + k] = 0xFF;
+    }
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x4000, 1, 64);
+    for (int i = 0; i < 4; ++i) b.iol(0x8, 0x40);
+    CHECK(b.channel.lsrs[0x34] == 0x4100);
+    // The scan: equal, delimiter FF, one sector's length, at most four sectors.
+    b.toStorage(0x5000, 2, 128);
+    b.iol(0x9, 0x30);
+    b.iol(0xA, 0xFF);
+    b.iol(0x8, 0x20);
+    b.command(0x10, 0x80 | (1 << 2), 0x03, 0xFC, 10);
+    CHECK(b.get(0x00) == 0x02);
+    CHECK((b.ios(0x8) & 0x07) == 0x06);   // equal, hit
+    CHECK(b.ios(0xA) == 12 * 8 + 2);      // the delimiter after entry 12's key
+    CHECK(b.channel.ms[0x5000 + 96] == 0x4D);   // sector 11 is the one in storage
+    CHECK(b.channel.ms[0x5000 + 97] == 0x2E);
+    CHECK(b.get(0x05) == 11);
+    CHECK(b.get(0x04) == 0xFE);   // two sectors read
+    CHECK(b.disk->drive().head() == 1);
+    b.clear();
+    // A key no sector holds: all four sectors are read, no hit.
+    for (int e = 0; e < 32; ++e) b.channel.ms[0x4000 + e * 8 + 1] = 0x9F;
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x4000, 1, 64);
+    for (int i = 0; i < 4; ++i) b.iol(0x8, 0x40);
+    b.toStorage(0x5000, 2, 128);
+    b.iol(0x9, 0x30);
+    b.iol(0xA, 0xFF);
+    b.iol(0x8, 0x20);
+    b.command(0x10, 0x80 | (1 << 2), 0x03, 0xFC, 10);
+    CHECK((b.ios(0x8) & 0x02) == 0x00);
+    CHECK(b.get(0x05) == 13);
+    CHECK(b.get(0x04) == 0x00);
+}
+
+TEST_CASE("21ED: a read without a scan moves one transfer's sectors whatever 24 holds")
+{
+    Bench b;
+    b.wait(2 * kMs);
+    for (int i = 0; i < 256; ++i) b.channel.ms[0x1000 + i] = 0x11;
+    b.fromStorage(0x1000, 2, 128);
+    b.command(0x20, 0x80, 0x02, 0xFF, 0x07);
+    b.clear();
+    b.toStorage(0x2000, 2, 128);
+    b.command(0x10, 0x80, 0x02, 0xF6, 0x07);
+    CHECK(b.channel.ms[0x2000] == 0x11);
+    CHECK(b.get(0x05) == 0x07);
+    CHECK(b.get(0x04) == 0xF6);
+}

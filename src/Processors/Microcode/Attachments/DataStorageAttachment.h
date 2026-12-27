@@ -79,6 +79,17 @@ public:
     // A line for the event log, when it is on.
     virtual bool eventsOn() const = 0;
     virtual void event(const std::string& text) = 0;
+    // A scan (IOL 9 bits 30): whether it is on, and whether a record of the
+    // device's would satisfy it, judged as the transfer's end judges it but
+    // changing nothing.  A device that reads record after record looking for
+    // a hit asks before it moves each one (section 18.5).
+    virtual bool scanning() const { return false; }
+    virtual bool scanSatisfied(const uint8_t* data, std::size_t length) const
+    {
+        (void)data;
+        (void)length;
+        return false;
+    }
 };
 
 // One storage device behind the attachment.
@@ -182,7 +193,19 @@ private:
     void countBlocks(std::size_t bytes);
     // A scan: IOL 9 bits 30 (kScanMask) on a device -> storage transfer.
     static constexpr uint8_t kScanMask = 0x30;
-    bool scanning() { return (bank().mode & kScanMask) != 0; }
+    bool scanning() const override { return (banks_[selectedBuffer()].mode & kScanMask) != 0; }
+    bool scanSatisfied(const uint8_t* data, std::size_t length) const override;
+    // A scan's result for the device's data: the compare's order (-1 data
+    // low, 0 equal, 1 data high), whether IOL 9's condition holds, the
+    // buffer offset (from the system side's first byte) of the delimiter
+    // that ended the argument judged, and where that argument began.
+    struct ScanOutcome {
+        int order = 0;
+        bool hit = false;
+        std::size_t pointer = 0;
+        std::size_t from = 0;
+    };
+    ScanOutcome judgeScan(int buffer, const uint8_t* data, std::size_t length) const;
     void finishScan(int buffer, const std::vector<uint8_t>& data);
     bool serializerStrobe(bool toDevice, uint8_t& value) override;
     bool eventsOn() const override { return logOn_ && logOn_(); }
@@ -235,6 +258,10 @@ private:
         uint8_t mode = 0;     // IOL 9
         uint8_t device = 0;   // IOCL 4
         Serializer serializer;
+        // Where the next storage -> buffer move puts its bytes, from the
+        // system side's origin: IOL 8 60 sets it back, each move advances
+        // it (INFERRED, section 18.5).
+        uint64_t fill = 0;
     };
     std::array<Counters, 3> banks_{};   // index 1 and 2, as the buffers
     Counters& bank() { return banks_[selectedBuffer()]; }

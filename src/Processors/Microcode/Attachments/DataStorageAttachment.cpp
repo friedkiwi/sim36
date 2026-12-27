@@ -126,6 +126,7 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
         scan_ = Scan{};
         if (value == kBufferReset) {
             ios8_ = kIos8AfterReset;
+            bank().fill = 0;
         } else if (value == kBufferMove) {
             bufferTransfer();
         } else if (value == kSerializerStart) {
@@ -408,80 +409,117 @@ void DataStorageAttachment::transferEnded()
 
 // The scan (DK-13, DK-34): a device -> storage transfer with IOL 9 bits 30
 // on compares the device's data with search arguments in the buffer.  An
-// argument is a run of buffer bytes that are not the delimiter (IOL A),
-// compared, first byte first, with as many bytes from the start of the
-// device's data; the buffer's first argument comes first.  The
-// scan stops at the first argument that meets the condition IOL 9 names:
-// 30 equal, 10 low or equal, 20 high or equal (the System/3 disk's three
-// scans).  IOS 8 then shows 02, the hit, with 04 for equal and 01 for the
-// data low as that argument compared; IOS A reads the buffer offset of the
-// delimiter that ended it.  With no hit they show the last argument
-// (ASSUMED).  The data still go to storage.  INFERRED from two programs:
-// the diskette diagnostic's scan of a sector of 55 against one argument
-// (IOS 8 1E, 1B, 1A, IOS A at its end), and the 60 MB setup's scan wrap
-// of attachment 2, whose buffer holds three arguments and whose data
-// differ from one 256-byte stretch to the next: it wants equal at the
-// second argument, whose bytes equal the data's first ones where the
-// first argument's are higher, and the first argument's hit, low or high,
-// as the data are made lower or higher (section 18.10).  Both programs'
-// data are uniform over their first 256 bytes, so whether an argument meets
-// the data's first bytes or those at its own offset is not seen; the
-// diskette's 128 bytes of data do not reach its argument's offset A0, so
-// the first is taken.  A data byte the transfer did not reach ends that
-// argument's compare (ASSUMED).
-void DataStorageAttachment::finishScan(int b, const std::vector<uint8_t>& data)
+// argument is a run of buffer bytes that are not the delimiter (IOL A);
+// the buffer's first comes first, and the scan stops at the first that
+// meets the condition IOL 9 names: 30 equal, 10 low or equal, 20 high or
+// equal (the System/3 disk's three scans).  IOS 8 then shows 02, the hit,
+// with 04 for equal and 01 for the data low as that argument compared; IOS
+// A reads the buffer offset of the delimiter that ended it.  With no hit
+// they show the last argument (ASSUMED).  The data still go to storage.
+// How the data meet an argument depends on how the transfer was started:
+//   - IOL 8 20, the serializer (section 18.5): in step, buffer byte k
+//     against data byte k; with no hit IOS A is the data's length
+//     (ASSUMED).  INFERRED: the load module directory search fills the
+//     buffer with one pattern per directory entry and takes IOS A - 1 as
+//     the hit entry's offset;
+//   - IOL 8 00 (sections 18.1, 18.10): each argument against the data's
+//     first bytes.  INFERRED: the diskette diagnostic's scan of 128 bytes
+//     of 55 against one argument at A0 (IOS 8 1E, 1B, 1A, IOS A at its
+//     end), beyond the data's reach in step; and the 60 MB setup's scan
+//     wrap of attachment 2, three arguments, equal at the second when the
+//     data are 55 and the first argument's low or high hit for 44 and 77.
+//     Both have data uniform over their first 256 bytes, so which data
+//     bytes an argument meets here is ASSUMED.
+// A data byte the transfer did not reach ends that argument's compare
+// (ASSUMED).
+DataStorageAttachment::ScanOutcome DataStorageAttachment::judgeScan(int b, const uint8_t* data,
+                                                                     std::size_t length) const
 {
     const std::vector<uint8_t>& buffer = buffers_[b];
     const Counters& c = banks_[b];
     const std::size_t origin = std::min(systemOrigin(c), buffer.size());
     const uint8_t delimiter = load_[0xA];
-    const uint8_t condition = c.mode & kScanMask;
-    int order = 0;
-    bool hit = false;
-    std::size_t from = origin;
-    std::size_t to = origin;
-    for (std::size_t at = origin; at < buffer.size() && !hit;) {
-        while (at < buffer.size() && buffer[at] == delimiter) ++at;
-        if (at >= buffer.size()) break;
-        from = at;
-        while (at < buffer.size() && buffer[at] != delimiter) ++at;
-        to = at;
-        order = 0;
+    auto satisfies = [&](int order) {
+        switch (c.mode & kScanMask) {
+        case kScanEqual: return order == 0;
+        case kScanLowOrEqual: return order <= 0;
+        default: return order >= 0;   // high or equal
+        }
+    };
+    // Buffer bytes [from, to) against data from `dataFrom`, first byte first.
+    auto compare = [&](std::size_t from, std::size_t to, std::size_t dataFrom) {
+        int order = 0;
         for (std::size_t i = from; i < to && order == 0; ++i) {
-            const std::size_t k = i - from;
-            if (k >= data.size()) break;
+            const std::size_t k = dataFrom + (i - from);
+            if (k >= length) break;
             order = data[k] < buffer[i] ? -1 : data[k] > buffer[i] ? 1 : 0;
         }
-        switch (condition) {
-        case kScanEqual: hit = order == 0; break;
-        case kScanLowOrEqual: hit = order <= 0; break;
-        default: hit = order >= 0; break;   // high or equal
-        }
+        return order;
+    };
+    ScanOutcome out;
+    // In step (IOL 8 20): buffer byte k against data byte k, so only as far
+    // as the data go; with no hit IOS A is the data's length (ASSUMED).
+    const bool inStep = c.serializer.running && !c.serializer.withStorage;
+    const std::size_t end = inStep ? std::min(buffer.size(), origin + length) : buffer.size();
+    std::size_t to = origin;
+    if (inStep) out.pointer = length;
+    for (std::size_t at = origin; at < end;) {
+        while (at < end && buffer[at] == delimiter) ++at;
+        if (at >= end) break;
+        to = at;
+        while (to < end && buffer[to] != delimiter) ++to;
+        out.order = compare(at, to, inStep ? at - origin : 0);
+        out.from = at - origin;
+        out.hit = satisfies(out.order);
+        if (!inStep || out.hit) out.pointer = to - origin;
+        if (out.hit) break;
+        at = to;
     }
-    ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8ScanBits) | (order == 0 ? kIos8ScanEqual : 0) |
-                                 (order < 0 ? kIos8ScanLow : 0) | (hit ? kIos8ScanHit : 0));
+    return out;
+}
+
+bool DataStorageAttachment::scanSatisfied(const uint8_t* data, std::size_t length) const
+{
+    return scanning() && judgeScan(selectedBuffer(), data, length).hit;
+}
+
+void DataStorageAttachment::finishScan(int b, const std::vector<uint8_t>& data)
+{
+    const ScanOutcome out = judgeScan(b, data.data(), data.size());
+    ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8ScanBits) | (out.order == 0 ? kIos8ScanEqual : 0) |
+                                 (out.order < 0 ? kIos8ScanLow : 0) | (out.hit ? kIos8ScanHit : 0));
     scan_.done = true;
-    scan_.pointer = static_cast<uint8_t>((to - origin) & 0xFF);
+    scan_.pointer = static_cast<uint8_t>(out.pointer & 0xFF);
     if (eventsOn())
-        event(fmt::format("scan of buffer {}: stopped at the argument of {} byte(s) at offset {:X}: {}{}", b, to - from,
-                          from - origin, order == 0 ? "equal" : order < 0 ? "data low" : "data high",
-                          hit ? ", hit" : ""));
+        event(fmt::format("scan of buffer {} {}: argument at offset {:X}, IOS A {:02X}: {}{}", b,
+                          banks_[b].serializer.running && !banks_[b].serializer.withStorage ? "in step"
+                                                                                             : "from the data's start",
+                          out.from, scan_.pointer,
+                          out.order == 0 ? "equal" : out.order < 0 ? "data low" : "data high", out.hit ? ", hit" : ""));
 }
 
 // IOL 8 40: the selected buffer to or from storage with no device; IOCL C
 // 04 is storage -> buffer (the ROS's buffer wrap, INFERRED).  The system
-// side's bytes start at its origin (systemOrigin).  A buffer keeps what the
-// rest of it held (ASSUMED).
+// side's bytes start at its origin (systemOrigin); moves into the buffer
+// follow one another from there until the next IOL 8 60, and the buffer
+// keeps what the rest of it held (INFERRED, section 18.5).
 void DataStorageAttachment::bufferTransfer()
 {
     const std::size_t n = transferLength();
     const std::size_t origin = systemOrigin(bank());
     std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
-    buffer.resize(std::max(buffer.size(), origin + n), 0);
-    if ((control_[0xC] & kStorageToDevice) != 0)
-        moveFromStorage(buffer.data() + origin, n);
-    else
+    if ((control_[0xC] & kStorageToDevice) != 0) {
+        // Storage -> buffer fills on from where the last move ended
+        // (section 18.5: the directory search's eight moves after one
+        // IOL 8 60).
+        const std::size_t at = origin + static_cast<std::size_t>(bank().fill);
+        buffer.resize(std::max(buffer.size(), at + n), 0);
+        moveFromStorage(buffer.data() + at, n);
+        bank().fill += n;
+    } else {
+        buffer.resize(std::max(buffer.size(), origin + n), 0);
         moveIntoStorage(buffer.data() + origin, n);
+    }
     ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8DmaCheck) | kIos8Ended);
 }
 
