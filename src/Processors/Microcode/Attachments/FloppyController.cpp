@@ -129,6 +129,7 @@ void FloppyController::result(uint8_t st0, uint8_t st1, uint8_t st2, uint8_t c, 
     result_ = {st0, st1, st2, c, h, r, n};
     interrupt_ = true;
     senseStatus_.clear();
+    bus_.resultReady({st0, st1, st2, c, h, r, n});
 }
 
 void FloppyController::interruptAfterPositioning(uint8_t st0)

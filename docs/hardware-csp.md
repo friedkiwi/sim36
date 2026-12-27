@@ -1721,7 +1721,9 @@ so `attach diskette0` mounts the diskette the ROS reads. With
 needs. `set machine ipl-source diskette` sets the panel's IPL status byte
 to 20, and the ROS takes its diskette path. `trace disk` logs the card's
 loads and senses, the bytes to and from the controller, each command as it
-executes and each cycle-steal block. `show csp` lists the card, the
+executes (with the transfer length the counters give it), its end (the
+seven result bytes and what the transfer had left) and each cycle-steal
+block. `show csp` lists the card, the
 diskette card and the controller under `channel:`.
 
 **How far DSKT01 gets.** With the 5362 ROS, diskette IPL, and DSKT01 5.00
