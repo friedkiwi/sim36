@@ -1578,9 +1578,62 @@ std::string SimulatorSession::panicAnswer(const std::string& answer)
     return answer.substr(b, e - b + 1);
 }
 
+// snapshot extract <checkpoint> <section> <out> [--yes]
+//
+// One media section written to a host file (a folder for a folder tape)
+// straight from the checkpoint; nothing is restored and the machine, if
+// any, is not touched.  An existing <out> is replaced only on confirmation,
+// as `create` replaces an image.
+void SimulatorSession::snapshotExtract(const Args& a)
+{
+    const char* usage = "snapshot extract <checkpoint> disk0|diskette0|tape0|tape0.file <out> [--yes]";
+    Args words;
+    bool yes = false;
+    for (std::size_t i = 1; i < a.size(); ++i) {
+        if (eq(a[i], "--yes")) yes = true;
+        else words.push_back(a[i]);
+    }
+    if (words.size() != 4) throw MonitorError(usage);
+    const std::string section = toLower(words[2]);
+    if (!MachineSnapshot::isMediaSection(section))
+        throw MonitorError("snapshot extract: " + words[2] + " is not a media section; extract disk0, diskette0, "
+                           "tape0 or tape0.file");
+    const std::string path = resolvePath(words[1]);
+    const std::string out = resolvePath(words[3]);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) throw MonitorError("snapshot extract: there is no " + path);
+    if (std::filesystem::exists(std::filesystem::symlink_status(out, ec)) && !yes) {
+        const std::string what = out + " exists and will be replaced";
+        if (!confirm(what + ". Continue?",
+                     what + ": not done; use 'snapshot extract ... --yes' to confirm from a command file or piped input")) {
+            fmt::print("snapshot extract cancelled\n");
+            return;
+        }
+    }
+    MachineSnapshot::Extracted x;
+    try {
+        x = MachineSnapshot::extractMedium(path, section, out, true);
+    } catch (const std::runtime_error& e) {
+        throw MonitorError(std::string("snapshot extract: ") + e.what());
+    }
+    if (x.folder)
+        fmt::print("snapshot: extracted {} from {}: {} file(s), {} bytes, to folder {}\n", section, path, x.files,
+                   x.bytes, std::filesystem::absolute(out).string());
+    else if (!x.extension.empty())
+        fmt::print("snapshot: extracted {} ({} image) from {}: {} bytes to {}\n", section, x.extension, path, x.bytes,
+                   std::filesystem::absolute(out).string());
+    else
+        fmt::print("snapshot: extracted {} from {}: {} bytes to {}\n", section, path, x.bytes,
+                   std::filesystem::absolute(out).string());
+}
+
 void SimulatorSession::snapshot(const Args& a)
 {
-    need(a, 3, "snapshot save|load|info|dump|show <checkpoint> ...");
+    need(a, 3, "snapshot save|load|info|dump|show|extract <checkpoint> ...");
+    if (eq(a[1], "extract")) {
+        snapshotExtract(a);
+        return;
+    }
     if (eq(a[1], "info") || eq(a[1], "dump") || eq(a[1], "show")) {
         // Read from the file; the machine, if any, is not touched.
         Args b = a;

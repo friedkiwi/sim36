@@ -582,6 +582,13 @@ the same configuration.  Live TN5250 sessions and pending host callbacks
 are not serialisable: detach the client at the boundary you want, save,
 then reconnect after loading.
 
+`snapshot info <file>` lists a checkpoint's sections and marks the media
+ones `(extractable)`; `snapshot extract <file> disk0|diskette0|tape0|tape0.file
+<out> [--yes]` writes one of them to a host file (a folder for a folder tape)
+without restoring the checkpoint, for example to compare two checkpoints'
+disks.  It refuses to replace an existing `<out>` from a command file
+without `--yes`.
+
 `panic` asks two questions (what happened, how to reproduce it), writes an
 owner-only zip with the configuration replay, trace settings, station
 state, main storage, the runtime and control processor state, the last I/O

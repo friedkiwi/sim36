@@ -111,6 +111,26 @@ public:
     static std::vector<uint8_t> readSection(const std::string& path, const std::string& name,
                                             long long maxBytes = 256LL * 1024 * 1024);
 
+    // Whether `name` is a media section `extractMedium` writes out: disk0,
+    // diskette0, tape0 (a folder tape) or tape0.file (a one-file tape).
+    static bool isMediaSection(const std::string& name);
+    // What `extractMedium` wrote.
+    struct Extracted {
+        long long bytes = 0;
+        int files = 1;               // a folder tape's members
+        bool folder = false;
+        std::string extension;       // tape0.file: the image's extension
+    };
+    // Write one media section of a checkpoint to `out` without restoring
+    // it: an image file, or for tape0 a folder.  The bytes are streamed
+    // from the file, never held whole; the section is bounded as a load
+    // bounds it.  The result is written beside `out` and renamed into
+    // place, so a failure leaves nothing behind.  An existing `out` is
+    // replaced only when `replace` is set.  Throws std::runtime_error when
+    // the section is unknown or holds no medium.
+    static Extracted extractMedium(const std::string& path, const std::string& name, const std::string& out,
+                                   bool replace);
+
     // The definition a checkpoint holds, and a native machine's volatile
     // state, read from the file without constructing a machine or
     // extracting media (`snapshot info|dump|show`).  Throw

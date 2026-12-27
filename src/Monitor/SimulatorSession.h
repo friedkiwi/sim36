@@ -101,6 +101,7 @@ private:
     void panic(const Args& a);
     static std::string panicAnswer(const std::string& answer);
     void snapshot(const Args& a);
+    void snapshotExtract(const Args& a);
     void deleteSnapshotMedia();
     void setDefinition(const Args& a);
     void setTerminal(const Args& a);

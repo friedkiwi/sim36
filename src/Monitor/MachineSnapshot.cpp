@@ -620,6 +620,83 @@ std::vector<uint8_t> MachineSnapshot::readSection(const std::string& path, const
     invalid("the checkpoint has no " + name + " section");
 }
 
+bool MachineSnapshot::isMediaSection(const std::string& name)
+{
+    return name == kSectionDisk || name == kSectionDiskette || name == kSectionTape || name == kSectionTapeFile;
+}
+
+MachineSnapshot::Extracted MachineSnapshot::extractMedium(const std::string& path, const std::string& name,
+                                                          const std::string& out, bool replace)
+{
+    if (!isMediaSection(name))
+        invalid(fmt::format("{} is not a media section; extract {}, {}, {} or {}", name, kSectionDisk, kSectionDiskette,
+                            kSectionTape, kSectionTapeFile));
+    const fs::path target = fs::absolute(out).lexically_normal();
+    std::error_code ec;
+    const bool exists = fs::exists(fs::symlink_status(target, ec));
+    if (exists && !replace) invalid(target.string() + " exists");
+    // An image never replaces a folder; only a folder tape does.
+    if (exists && name != kSectionTape && fs::is_directory(target, ec)) invalid(target.string() + " is a folder");
+    const fs::path folder = target.parent_path();
+    if (!fs::is_directory(folder, ec)) invalid("there is no folder " + folder.string());
+
+    Reader r(fs::absolute(path).string());
+    const Index index = readIndex(r);
+    auto find = [&index](const std::string& n) -> const Section* {
+        for (const Section& s : index.sections)
+            if (s.name == n) return &s;
+        return nullptr;
+    };
+    // A section holding only its "no medium" flag.
+    auto holdsMedium = [&find](const std::string& n) {
+        const Section* s = find(n);
+        return s != nullptr && s->length > 1;
+    };
+    const Section* section = find(name);
+    if (section == nullptr || !holdsMedium(name)) {
+        if (name == kSectionDiskette) invalid("the checkpoint holds no diskette");
+        if (name == kSectionTape && holdsMedium(kSectionTapeFile))
+            invalid(fmt::format("the checkpoint's tape is a single-file image; extract {}", kSectionTapeFile));
+        if (name == kSectionTapeFile && holdsMedium(kSectionTape))
+            invalid(fmt::format("the checkpoint's tape is a folder; extract {}", kSectionTape));
+        if (name == kSectionTape || name == kSectionTapeFile) invalid("the checkpoint holds no tape");
+        invalid("the checkpoint has no " + name + " section");
+    }
+    r.skip(section->offset - r.position());
+
+    // Written beside the target and renamed into place: a failure partway
+    // leaves no half-written image under the name asked for.
+    const fs::path temp = folder / (target.filename().string() + ".part-" + host::HostFile::randomHex(16));
+    Extracted x;
+    try {
+        if (name == kSectionTape) {
+            x.folder = true;
+            if (r.directory(folder.string(), temp.filename().string()).empty()) invalid("the checkpoint holds no tape");
+            x.files = 0;
+            for (const auto& entry : fs::recursive_directory_iterator(temp))
+                if (entry.is_regular_file()) {
+                    ++x.files;
+                    x.bytes += static_cast<long long>(entry.file_size());
+                }
+        } else {
+            if (name == kSectionTapeFile) x.extension = r.string();
+            if (r.file(folder.string(), temp.filename().string()).empty())
+                invalid("the checkpoint holds no " + name + " medium");
+            x.bytes = static_cast<long long>(fs::file_size(temp));
+        }
+        if (r.position() != section->offset + section->length)
+            invalid("checkpoint section " + name + " does not fill its length");
+        // A file replaces a file in one step; a folder tape's old copy (or
+        // whatever stood at its name) goes first.
+        if (exists && x.folder) fs::remove_all(target);
+        host::HostFile::replace(temp, target);
+    } catch (...) {
+        fs::remove_all(temp, ec);
+        throw;
+    }
+    return x;
+}
+
 namespace {
 
 // Position `r` at the start of the named section.
