@@ -4,6 +4,7 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <system_error>
 
 #include <fmt/format.h>
@@ -37,10 +38,103 @@ std::string firmwareFolder()
     return ec ? std::string(".") : here.u8string();
 }
 
+constexpr const char* kPanelHeld = "stopped by the control panel";
+constexpr const char* kAddressCompareName = "address compare (control panel)";
+
 constexpr const char* kLevelFiveAnswer =
     "the microcode control storage processor serves MSP events through level 5, not as host calls";
 
 }  // namespace
+
+// The panel card's service interface into this CSP, through the same public
+// accessors the monitor's CSP commands use (docs/hardware-csp.md 18.10).
+class CardHost final : public PanelCardHost {
+public:
+    CardHost(CspState& s, ControlStore& cs, CspCore& core, CspProcessorControl& control, MspBridge& bridge)
+        : s_(s), cs_(cs), core_(core), control_(control), bridge_(bridge)
+    {
+    }
+    uint16_t lsr(uint8_t n) override { return core_.registers().lsr(n & 0x3F); }
+    void setLsr(uint8_t n, uint16_t v) override
+    {
+        core_.registers().setLsr(n & 0x3F, v);
+        s_.lsrBadParity[n & 0x3F] = 0;
+    }
+    uint16_t controlStore(uint16_t a) override { return cs_.word(a); }
+    void setControlStore(uint16_t a, uint16_t v) override { cs_.load(a, std::vector<uint16_t>{v}); }
+    uint8_t levelCode() override
+    {
+        switch (s_.level) {
+        case CspLevel::Main: return 0;
+        case CspLevel::MachineCheck: return 1;
+        case CspLevel::L1: return 2;
+        case CspLevel::L2: return 3;
+        case CspLevel::L3: return 4;
+        case CspLevel::L4: return 6;
+        case CspLevel::L5: return 7;
+        }
+        return 0;
+    }
+    uint8_t processorErrorByte() override { return s_.processorErrorByte; }
+    uint8_t channelErrorByte() override { return s_.channelErrorByte; }
+    uint8_t conditionRegister() override { return control_.processorSense(0xB); }
+    uint8_t storageErrorByte() override { return s_.storageErrorByte; }
+    uint8_t interruptLevelBackup() override { return control_.processorSense(0x3); }
+    uint8_t mspRegister(uint16_t a) override { return bridge_.readMspRegister(a); }
+    bool hardwareCheck() override { return s_.stop == CspStop::NestedMachineCheck; }
+    void hold() override
+    {
+        if (s_.stop != CspStop::None) return;
+        s_.stop = CspStop::Wait;
+        s_.stopAddress = core_.registers().marValue();
+        s_.stopDetail = kPanelHeld;
+    }
+    void release() override
+    {
+        switch (s_.stop) {
+        case CspStop::Wait:
+        case CspStop::ProgramCheckLight:
+        case CspStop::ProcessorCheckHalt:
+        case CspStop::ServiceRequest:
+            s_.stop = CspStop::None;
+            s_.stopAddress = 0;
+            s_.stopDetail.clear();
+            break;
+        default: break;
+        }
+    }
+    void resetCsp() override { core_.reset(); }
+    void stepCsp() override
+    {
+        if (s_.stop == CspStop::Wait) {
+            s_.stop = CspStop::None;
+            s_.stopDetail.clear();
+        }
+        core_.step();
+        hold();
+    }
+    void setMachineCheck() override { s_.machineCheckSetRequest = true; }
+    void setAddressCompare(bool on, uint16_t addr) override
+    {
+        if (compare_) {
+            auto it = core_.breakpoints().find(*compare_);
+            if (it != core_.breakpoints().end() && it->second == kAddressCompareName) core_.clearBreakpoint(*compare_);
+            compare_.reset();
+        }
+        if (on) {
+            core_.setBreakpoint(addr, kAddressCompareName);
+            compare_ = addr;
+        }
+    }
+
+private:
+    CspState& s_;
+    ControlStore& cs_;
+    CspCore& core_;
+    CspProcessorControl& control_;
+    MspBridge& bridge_;
+    std::optional<uint16_t> compare_;
+};
 
 MicrocodeControlProcessor::MicrocodeControlProcessor(machine::MachineState& m, const configuration::EmulatorConfig& cfg,
                                                      monitor::Tracer& trace, devices::MediaSet* media)
@@ -232,12 +326,85 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
     Bootstrap::powerOn(cs_, family_, ros);
     bridge_->resetMsp();
     core_->reset();
+    powerOnPanelCard(ros.words);
+}
+
+// The 5362's panel card, when the user has its program (2462239.bin): it
+// powers on with the machine and runs its self test, which resets the CSP
+// and exercises the service interface.  Then the configured IPL is done
+// as an operator does it: the switch at Service, the IPL function selected
+// (1, or 3 for the diagnostic diskette), the IPL option keyed on the Input
+// keys, Start Function.  The card's program loads the ROS into control
+// storage and starts the CSP, and from then on answers the CSP's panel
+// senses with that IPL function and option.  Last the switch goes where
+// the panel's key is set (Normal unless `panel key` said otherwise).
+void MicrocodeControlProcessor::powerOnPanelCard(const std::vector<uint16_t>& rosWords)
+{
+    card_.reset();
+    panel_->attachCard(nullptr);
+    const firmware::RosImage* image = firmware::findPanelImage(family_.firmwareModel);
+    if (image == nullptr) return;
+    const firmware::FirmwareLocator locator(firmwareFolder());
+    const auto configured = cfg_.firmwarePaths.find(image->item);
+    if (configured != cfg_.firmwarePaths.end() && configured->second == "none") return;
+    const firmware::RosLookup found =
+        locator.locate(*image, configured == cfg_.firmwarePaths.end() ? std::string() : configured->second);
+    if (!found.found()) return;   // optional: the panel's functions are modelled instead
+    const firmware::RosLoad program = firmware::FirmwareLocator::load(found);
+    std::vector<uint8_t> programBytes, rosBytes;
+    for (uint16_t w : program.words) {
+        programBytes.push_back(static_cast<uint8_t>(w >> 8));
+        programBytes.push_back(static_cast<uint8_t>(w));
+    }
+    for (uint16_t w : rosWords) {
+        rosBytes.push_back(static_cast<uint8_t>(w >> 8));
+        rosBytes.push_back(static_cast<uint8_t>(w));
+    }
+    cardHost_ = std::make_unique<CardHost>(state_, cs_, *core_, *control_, *bridge_);
+    card_ = std::make_unique<PanelCard>(*cardHost_, std::move(programBytes), std::move(rosBytes));
+    card_->powerOn(true);
+
+    // Function 2 (Reload) when the panel was left at it, as an operator would.
+    const int function = cfg_.loadsFromDiskette() ? 0x3 : (operatorPanel_.function() == 0x2 ? 0x2 : 0x1);
+    card_->selectFunction(function);
+    card_->keyDigits(static_cast<uint16_t>(cfg_.iplOption));
+    card_->press(PanelCard::StartFunction);
+    // At Normal the card's program clears the Input digits, and with them
+    // the option the ROS reads (senses 5 and 9 then answer 00).  So the
+    // switch goes to Normal only when that loses nothing; an IPL with an
+    // option leaves it at Service, as an operator keying one would.
+    if (operatorPanel_.key() == OperatorPanel::Key::Normal && cfg_.iplOption == 0) card_->setServiceSwitch(false);
+    else operatorPanel_.setKey(OperatorPanel::Key::Service);
+    operatorPanel_.setFunction(static_cast<uint8_t>(function));
+    panel_->attachCard(card_.get());
+}
+
+void MicrocodeControlProcessor::panelCardAfterRun()
+{
+    if (!card_) return;
+    int breakAt = -1;
+    if (state_.stop == CspStop::Breakpoint) {
+        const uint16_t mar = core_->registers().marValue();
+        if (card_->addressCompare() == mar) {
+            // The card's address compare stop: the CSP is held, as the panel
+            // holds it, rather than at a monitor breakpoint.
+            breakAt = mar;
+            state_.stop = CspStop::Wait;
+            state_.stopAddress = mar;
+            state_.stopDetail = fmt::format("address compare stop at {:04X} (control panel)", mar);
+        }
+    }
+    card_->cspStopped(breakAt, state_.stop == CspStop::ProcessorCheckHalt);
+    if (state_.stop == CspStop::None) card_->cspRunning();
 }
 
 void MicrocodeControlProcessor::iplMainProcessor() { runLoop(kIplInstructionCap, true); }
 
 void MicrocodeControlProcessor::controlStorageTerminate() {}
-bool MicrocodeControlProcessor::powerOffRequested() const { return state_.stop == CspStop::PowerOff; }
+bool MicrocodeControlProcessor::powerOffRequested() const
+{
+    return state_.stop == CspStop::PowerOff || (card_ && card_->powerOffRequested());
+}
 
 // ---- MSP events ----------------------------------------------------------------
 // With its hardware surfaces on, the MSP stops itself, latches the cause and
@@ -489,7 +656,9 @@ uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
     const bool io = trace_.on(monitor::TraceIo);
     followDebug(*core_, history, io);
     for (BusCoupler* c : couplers_) followDebug(c->controller().core(), history, io);
-    return runLoop(cspInstructions, false);
+    const uint64_t ran = runLoop(cspInstructions, false);
+    panelCardAfterRun();
+    return ran;
 }
 
 // One guest thread, one clock in CSP instruction units (spec 00 section 5).

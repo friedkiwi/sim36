@@ -60,9 +60,9 @@ RosLookup FirmwareLocator::locate(const RosImage& image, const std::string& conf
     const bool exists = fs::is_regular_file(path, ec);
     if (!exists) {
         if (configured)
-            r.problem = fmt::format("the {} ROS configured at {} is not there (it should be {}, {} bytes); fix the "
+            r.problem = fmt::format("the {} configured at {} is not there (it should be {}, {} bytes); fix the "
                                     "path, or 'set firmware {} default' to look in the current folder",
-                                    image.model, r.path, image.fileName, image.fileBytes, image.model);
+                                    firmwareNoun(image), r.path, image.fileName, image.fileBytes, image.item);
         r.source = configured ? RosSource::Configured : RosSource::Missing;
         return r;
     }
@@ -73,8 +73,8 @@ RosLookup FirmwareLocator::locate(const RosImage& image, const std::string& conf
         return r;
     }
     if (r.bytes != image.fileBytes) {
-        r.problem = fmt::format("{} holds {} bytes; the {} ROS file {} is {} bytes, so it is not used", r.path,
-                                r.bytes, image.model, image.fileName, image.fileBytes);
+        r.problem = fmt::format("{} holds {} bytes; the {} file {} is {} bytes, so it is not used", r.path,
+                                r.bytes, firmwareNoun(image), image.fileName, image.fileBytes);
         return r;
     }
     try {
@@ -89,7 +89,8 @@ RosLoad FirmwareLocator::load(const RosLookup& lookup)
 {
     if (lookup.image == nullptr) throw FirmwareError("no ROS entry");
     if (!lookup.found())
-        throw FirmwareError(lookup.problem.empty() ? "the " + lookup.image->model + " ROS is missing" : lookup.problem);
+        throw FirmwareError(lookup.problem.empty() ? "the " + firmwareNoun(*lookup.image) + " is missing"
+                                                   : lookup.problem);
     const RosImage& image = *lookup.image;
     std::ifstream in(fs::u8path(lookup.path), std::ios::binary);
     std::vector<uint8_t> bytes(image.rosBytes);
@@ -112,12 +113,12 @@ std::string FirmwareLocator::missingMessage(const RosImage& image) const
                            ? image.download.url
                            : fmt::format("{} (the file {} on the diskette {} inside it)", image.download.url,
                                          image.disketteFile, image.zipMember);
-    return fmt::format("the {} needs its IPL ROS, {} ({} bytes, {}), and it is not there. Put the file at {} (or "
+    return fmt::format("the {} needs its {}, {} ({} bytes, {}), and it is not there. Put the file at {} (or "
                        "configure its path: set firmware {} <path>). SIM/36 ships no IBM code; bitsavers has it at "
                        "{}. 'firmware fetch {}' downloads it there; 'firmware extract {} <file>' takes it from a copy "
                        "you hold",
-                       image.model, image.fileName, image.fileBytes, image.description, where, image.model, from,
-                       image.model, image.model);
+                       image.model, image.role == FirmwareRole::CspRos ? "IPL ROS" : "panel program", image.fileName,
+                       image.fileBytes, image.description, where, image.item, from, image.item, image.item);
 }
 
 std::string FirmwareLocator::place(const RosImage& image, const std::vector<uint8_t>& intact,
@@ -189,8 +190,8 @@ RosLoad FirmwareLocator::require(const RosImage& image, const std::string& confi
     if (!found.found() && !found.problem.empty()) throw FirmwareError(found.problem);
     if (found.source == RosSource::Missing) {
         const std::string question =
-            fmt::format("The {} IPL ROS {} is not in {}. Download {} ({} bytes) from bitsavers and put {} there?",
-                        image.model, image.fileName, folder_, image.download.url, image.download.bytes,
+            fmt::format("The {} {} is not in {}. Download {} ({} bytes) from bitsavers and put {} there?",
+                        firmwareNoun(image), image.fileName, folder_, image.download.url, image.download.bytes,
                         image.fileName);
         if (!ask || !ask(question)) throw FirmwareError(missingMessage(image));
         fetch(image, cache, progress);

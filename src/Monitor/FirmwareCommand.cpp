@@ -49,11 +49,11 @@ std::string currentFolder()
 
 const firmware::RosImage& rosFor(const std::string& model)
 {
-    const firmware::RosImage* r = firmware::findRosImage(model);
+    const firmware::RosImage* r = firmware::findFirmwareItem(model);
     if (r == nullptr) {
         std::string names;
-        for (const firmware::RosImage& i : firmware::rosImages()) names += (names.empty() ? "" : ", ") + i.model;
-        throw MonitorError(fmt::format("no IPL ROS file is known for model '{}'; the models with one are {}", model,
+        for (const firmware::RosImage& i : firmware::rosImages()) names += (names.empty() ? "" : ", ") + i.item;
+        throw MonitorError(fmt::format("no firmware file is known for '{}'; the known ones are {}", model,
                                        names));
     }
     return *r;
@@ -94,16 +94,27 @@ std::string SimulatorSession::firmwarePath(const std::string& model) const
 
 void SimulatorSession::setFirmware(const Args& a)
 {
-    if (a.size() != 4) throw MonitorError("set firmware <model> <path>|default");
+    if (a.size() != 4) throw MonitorError("set firmware <model> <path>|default  (5362-panel also takes none)");
     const firmware::RosImage& r = rosFor(a[2]);
-    if (eq(a[3], "default")) {
-        definition_.firmwarePaths.erase(r.model);
-        fmt::print("firmware {}: {} in the current folder\n", r.model, r.fileName);
+    if (eq(a[3], "none")) {
+        // Only an optional file can be left out: the panel program (the
+        // panel's functions are then modelled).  A ROS cannot.
+        if (r.role != firmware::FirmwareRole::PanelProgram)
+            throw MonitorError(fmt::format("the {} cannot be left out; 'none' is for an optional file such as "
+                                           "5362-panel",
+                                           firmware::firmwareNoun(r)));
+        definition_.firmwarePaths[r.item] = "none";
+        fmt::print("firmware {}: not used; the panel's functions are modelled\n", r.item);
         return;
     }
-    definition_.firmwarePaths[r.model] = fs::absolute(fs::u8path(resolvePath(a[3]))).lexically_normal().u8string();
-    const firmware::RosLookup found = firmware::FirmwareLocator(currentFolder()).locate(r, firmwarePath(r.model));
-    fmt::print("firmware {}: {}\n", r.model, found.describe());
+    if (eq(a[3], "default")) {
+        definition_.firmwarePaths.erase(r.item);
+        fmt::print("firmware {}: {} in the current folder\n", r.item, r.fileName);
+        return;
+    }
+    definition_.firmwarePaths[r.item] = fs::absolute(fs::u8path(resolvePath(a[3]))).lexically_normal().u8string();
+    const firmware::RosLookup found = firmware::FirmwareLocator(currentFolder()).locate(r, firmwarePath(r.item));
+    fmt::print("firmware {}: {}\n", r.item, found.describe());
 }
 
 firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool yes)
@@ -120,11 +131,11 @@ firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool ye
             throw MonitorError(locator.missingMessage(r) +
                                fmt::format(". Not downloaded: no one was asked, as input is a command file or a "
                                            "pipe; 'firmware load {} --yes' or 'firmware fetch {}' says yes",
-                                           r.model, r.model));
+                                           r.item, r.item));
         return confirm(question, "");
     };
     try {
-        return locator.require(r, firmwarePath(r.model), ask, cache, say);
+        return locator.require(r, firmwarePath(r.item), ask, cache, say);
     } catch (const firmware::FirmwareError& e) {
         throw MonitorError(e.what());
     }
@@ -145,16 +156,30 @@ void SimulatorSession::firmwareCommand(const Args& a)
     const std::string verb = words.empty() ? std::string("status") : toLower(words[0]);
     const firmware::FirmwareLocator locator(currentFolder());
 
-    if (verb == "status" || (words.size() == 1 && firmware::findRosImage(words[0]) != nullptr)) {
+    if (verb == "status" || (words.size() == 1 && firmware::findFirmwareItem(words[0]) != nullptr)) {
         if (yes || offline) throw MonitorError(usage);
         const std::string only = verb == "status" ? (words.size() == 2 ? words[1] : "") : words[0];
         if (words.size() > 2) throw MonitorError(usage);
         for (const firmware::RosImage& r : firmware::rosImages()) {
-            if (!only.empty() && &r != &rosFor(only)) continue;
-            const firmware::RosLookup found = locator.locate(r, firmwarePath(r.model));
-            fmt::print("{}  {:<11}  bytes {:04X}-{:04X} -> CS {:04X}-{:04X}  {}\n", r.model, r.fileName, r.rosOffset,
-                       r.rosOffset + r.rosBytes - 1, r.loadAddress, r.loadAddress + r.rosWords() - 1,
-                       found.describe());
+            if (!only.empty()) {
+                // A model shows all its files; an item such as 5362-panel only itself.
+                const firmware::RosImage& sel = rosFor(only);
+                const bool model = eq(only, sel.model.c_str());
+                if (&r != &sel && !(model && r.model == sel.model)) continue;
+            }
+            if (firmwarePath(r.item) == "none") {
+                fmt::print("{}  {:<11}  not used ('set firmware {} none'); the panel is modelled\n", r.item,
+                           r.fileName, r.item);
+                continue;
+            }
+            const firmware::RosLookup found = locator.locate(r, firmwarePath(r.item));
+            if (r.role == firmware::FirmwareRole::PanelProgram)
+                fmt::print("{}  {:<11}  the panel processor's program (optional)  {}\n", r.item, r.fileName,
+                           found.describe());
+            else
+                fmt::print("{}  {:<11}  bytes {:04X}-{:04X} -> CS {:04X}-{:04X}  {}\n", r.item, r.fileName,
+                           r.rosOffset, r.rosOffset + r.rosBytes - 1, r.loadAddress,
+                           r.loadAddress + r.rosWords() - 1, found.describe());
         }
         fmt::print("lookup: the configured path, else the file in {}; 'firmware fetch <model>' downloads a missing "
                    "one from bitsavers\n",
@@ -172,19 +197,19 @@ void SimulatorSession::firmwareCommand(const Args& a)
         for (const firmware::RosImage* r : which) {
             const firmware::RosLookup found = locator.locate(*r, "");
             if (found.found()) {
-                say(fmt::format("firmware {}: {}", r->model, found.describe()));
+                say(fmt::format("firmware {}: {}", r->item, found.describe()));
                 continue;
             }
             try {
                 locator.fetch(*r, cache, say);
             } catch (const firmware::FirmwareError& e) {
-                throw MonitorError(fmt::format("firmware fetch {}: {}", r->model, e.what()));
+                throw MonitorError(fmt::format("firmware fetch {}: {}", r->item, e.what()));
             }
-            const std::string configured = firmwarePath(r->model);
+            const std::string configured = firmwarePath(r->item);
             if (!configured.empty())
                 say(fmt::format("firmware {}: note: the configured path {} is used before it; 'set firmware {} "
                                 "default' uses the file in the current folder",
-                                r->model, configured, r->model));
+                                r->item, configured, r->item));
         }
         return;
     }
@@ -194,7 +219,7 @@ void SimulatorSession::firmwareCommand(const Args& a)
         try {
             locator.installFrom(r, resolvePath(words[2]), say);
         } catch (const firmware::FirmwareError& e) {
-            throw MonitorError(fmt::format("firmware extract {}: {}", r.model, e.what()));
+            throw MonitorError(fmt::format("firmware extract {}: {}", r.item, e.what()));
         }
         return;
     }

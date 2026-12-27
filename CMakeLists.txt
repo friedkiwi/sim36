@@ -200,6 +200,8 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Channel.cpp
     src/Processors/Microcode/ServiceProcessor.cpp
     src/Processors/Microcode/OperatorPanel.cpp
+    src/Processors/Microcode/Mcs51Core.cpp
+    src/Processors/Microcode/PanelCard.cpp
     src/Processors/Microcode/CspProcessorControl.cpp
     src/Processors/Microcode/Bootstrap.cpp
     src/Processors/Microcode/CspTrace.cpp
@@ -343,6 +345,8 @@ add_executable(sim36_tests
     tests/MspBridgeTests.cpp
     tests/CspControlTests.cpp
     tests/MicrocodeDebugTests.cpp
+    tests/Mcs51Tests.cpp
+    tests/PanelCardTests.cpp
     tests/BusCouplerTests.cpp
     tests/DataStorageAttachmentTests.cpp
     tests/FixedDisk21edTests.cpp

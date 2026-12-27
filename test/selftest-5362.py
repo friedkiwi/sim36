@@ -33,6 +33,11 @@ Environment:
     SIM36_DSKT01         the customer setup diskette as an ImageDisk capture
                          (S36_130_DKST01_1.IMD, release 5.10)
     SIM36_SELFTEST_KEEP  if set, a folder to keep the monitor output in
+    SIM36_FIRMWARE_5362_PANEL  the panel card's program, 2462239.bin: the
+                         panel is then the real one, which keys the option
+                         at Service as an operator does (at Normal the
+                         panel clears the option).  Without it the run
+                         says 'set firmware 5362-panel none'.
 
 Without the ROS or the diskette the gate is skipped (77).  Both are IBM's:
 never part of the repository.
@@ -80,6 +85,16 @@ def find_ros():
     return None
 
 
+def panel_line():
+    """The panel card is used only when SIM36_FIRMWARE_5362_PANEL names its
+    program (2462239.bin); otherwise it is left out explicitly, so files in
+    the current folder never change the run."""
+    panel = os.environ.get('SIM36_FIRMWARE_5362_PANEL', '')
+    if panel:
+        return 'set firmware 5362-panel "%s"\n' % os.path.abspath(panel)
+    return 'set firmware 5362-panel none\n'
+
+
 def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''):
     disk = os.path.join(work, name + '-disk.img')
     script = os.path.join(work, name + '.sim')
@@ -90,6 +105,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'set machine ipl-source diskette\n'
                 'set machine ipl-option %s\n'
                 'set firmware 5362 "%s"\n'
+                '%s'
                 'create disk0 "%s" 30M --yes\n'
                 'attach diskette0 "%s"\n'
                 'ipl pause\n'
@@ -98,7 +114,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'show csp\n'
                 'console screen\n'
                 '%s'
-                'quit\n' % (option, ros, disk, diskette, watch, instructions, after))
+                'quit\n' % (option, ros, panel_line(), disk, diskette, watch, instructions, after))
     # Each run in its own network namespace where available, so the
     # station listeners never meet another test's.
     cmd = [sim, '-s', script]
@@ -122,9 +138,10 @@ def run_restored(sim, work, ros, checkpoint, keys):
     with open(script, 'w') as f:
         f.write('set terminal multiplex off\n'
                 'set firmware 5362 "%s"\n'
+                '%s'
                 'snapshot load "%s"\n'
                 '%s'
-                'quit\n' % (ros, checkpoint, keys))
+                'quit\n' % (ros, panel_line(), checkpoint, keys))
     cmd = [sim, '-s', script]
     if shutil.which('unshare') and subprocess.run(['unshare', '-rn', 'true'],
                                                    capture_output=True).returncode == 0:
@@ -225,7 +242,10 @@ def main():
                 'show csp\n'
                 'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
         checkpoint = os.path.join(work, 'menu.s36')
-        after = 'snapshot save "%s"\n' % checkpoint + keys
+        # A snapshot cannot hold the panel card yet (docs/hardware-csp.md
+        # section 18.10): with the card the restore check is left out.
+        card = bool(os.environ.get('SIM36_FIRMWARE_5362_PANEL', ''))
+        after = ('' if card else 'snapshot save "%s"\n' % checkpoint) + keys
         watch = 'step %d\n' % COUNTDOWN_FROM
         for _ in range((COUNTDOWN_TO - COUNTDOWN_FROM) // COUNTDOWN_STEP):
             watch += 'step %d\nconsole screen blocks\n' % COUNTDOWN_STEP
@@ -238,7 +258,9 @@ def main():
         else:
             print('selftest-5362: option 1000 counts down with %d digits (%s reverse-image cells)'
                   % (len(draws), ', '.join(str(len(d)) for d in draws)))
-        if 'snapshot: saved' not in text:
+        if card:
+            print('selftest-5362: with the panel card, no snapshot check (snapshots do not hold the card yet)')
+        elif 'snapshot: saved' not in text:
             print('FAIL: option 1000: the snapshot at the menu was not saved')
             failures += 1
         else:

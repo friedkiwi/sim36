@@ -10,6 +10,7 @@
 #include "Processors/Microcode/CspArchive.h"
 
 #include <mutex>
+#include <stdexcept>
 
 #include "Devices/MediaSet.h"
 #include "Machine/MachineState.h"
@@ -564,10 +565,20 @@ void MicrocodeControlProcessor::restoreCheckpoint(const std::vector<uint8_t>& re
     CspArchive a(record);
     checkpoint(a);
     if (!a.atEnd()) a.fail("the record goes on past its last part");
+    // A record never holds the panel card (a save refuses while it runs), so
+    // the restored machine has the modelled panel, whatever files are here.
+    card_.reset();
+    cardHost_.reset();
+    panel_->attachCard(nullptr);
 }
 
 void MicrocodeControlProcessor::checkpoint(CspArchive& a)
 {
+    // The panel card's own processor (its RAM, ports, timers and the program
+    // counter) is not in the record yet: rather than lose it, a save refuses.
+    if (!a.loading() && card_)
+        throw std::runtime_error("a snapshot cannot hold the panel card's program state yet; start the machine "
+                                 "with 'set firmware 5362-panel none' to snapshot it (the panel is then modelled)");
     a.section("microcode csp machine");
     std::string model = family_.model;
     a.io(model);
