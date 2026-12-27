@@ -69,6 +69,13 @@ public:
     // and after, and the address of the instruction that stored it (the MAR
     // for a store from outside an instruction, such as `poke cs`).
     std::function<void(uint16_t address, uint16_t before, uint16_t after, uint16_t at)> onWatchStore;
+    // While an instruction runs: true, and `at` is its control storage
+    // address.  A main storage watch names the CSP instruction that stored.
+    bool executingInstruction(uint16_t& at) const
+    {
+        at = executingAddress_;
+        return executing_;
+    }
     // `report`: the breakpoint prints a line through onReport and the CSP
     // runs on, as a watchpoint does (`break cs <a> report`).
     void setBreakpoint(uint16_t address, const std::string& name, bool report = false)

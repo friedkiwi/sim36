@@ -52,6 +52,9 @@ struct BusCouplerHost {
     const CspFamily* family = nullptr;
     // Main storage, for blocks whose tag names it.
     CspMspPort* mainStorage = nullptr;
+    // A block to or from main storage is a cycle steal: it goes through
+    // the I/O ATR group, as every attachment's does (section 18.2).
+    CspCycleStealPort* cycleSteal = nullptr;
     // The CSP/S's processor control: its clock moves on by the instructions
     // a synchronous CSP/I start ran.
     CspProcessorPort* clock = nullptr;

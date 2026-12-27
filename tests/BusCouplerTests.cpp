@@ -107,7 +107,7 @@ struct Rig {
     BusCoupler* bc = nullptr;
     std::vector<uint8_t> machineChecks;
 
-    Rig()
+    explicit Rig(CspCycleStealPort* steal = nullptr)
     {
         channel.setCore(&core);
         control.setChannel(&channel);
@@ -116,6 +116,7 @@ struct Rig {
         host.controlStore = &cs;
         host.family = &family;
         host.mainStorage = &main;
+        host.cycleSteal = steal;
         host.clock = &control;
         host.machineCheck = [this](uint8_t peb) {
             machineChecks.push_back(peb);
@@ -316,6 +317,49 @@ TEST_CASE("work station controller: tag bit 08 clear moves bytes from main stora
     r.cl(0x2, 0x02);
     CHECK(r.main.bytes[0x2000] == 0xC1);
     CHECK(r.main.bytes[0x2001] == 0xC2);
+}
+
+namespace {
+// Our own stand-in for the I/O address translation: group E0 maps the
+// logical page 58xx onto real 10xx; every access records its group.
+struct FakeSteal final : CspCycleStealPort {
+    std::vector<uint8_t> real = std::vector<uint8_t>(0x10000, 0);
+    std::vector<uint8_t> groups;
+    bool cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value) override
+    {
+        groups.push_back(atrGroup);
+        uint16_t at = address;
+        if (atrGroup == 0xE0 && (address & 0xF800) == 0x5800) at = static_cast<uint16_t>(0x1000 | (address & 0x07FF));
+        if (write) real[at] = value;
+        else value = real[at];
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("work station controller: a block to or from main storage goes through the I/O ATRs, group E0")
+{
+    FakeSteal steal;
+    Rig r(&steal);
+    const uint8_t wr4 = CspRegisterFile(r.s, r.family).workRegister(CspLevel::L4, 4);
+    steal.real[0x1008] = 0x5A;
+    steal.real[0x1009] = 0xA5;
+    r.main.bytes[0x5808] = 0xEE;   // the untranslated address must not be read
+    r.s.lsr[wr4] = 0x5808;
+    r.l(0x0, 0x00);
+    r.l(0x5, 0x80);
+    r.cl(0x2, 0x02);
+    CHECK(r.cspi().controlStore().word(0) == 0x5AA5);
+    // And back to main storage: the translated page gets the bytes.
+    r.s.lsr[wr4] = 0x5810;
+    r.cspi().state().lsr[ControllerProcessor::kLoadAddressLsr] = 0;
+    r.l(0x5, 0xC0);
+    r.cl(0x2, 0x02);
+    CHECK(steal.real[0x1010] == 0x5A);
+    CHECK(steal.real[0x1011] == 0xA5);
+    CHECK(r.main.bytes[0x5810] == 0x00);
+    REQUIRE(!steal.groups.empty());
+    for (uint8_t g : steal.groups) CHECK(g == 0xE0);
 }
 
 TEST_CASE("work station controller: a count of zero moves the full 2048 bytes")
@@ -850,6 +894,21 @@ TEST_CASE("work station controller: the CSP/S's op end reset clears the CSP/I's 
     r.cl(0x6, 0x80);
     CHECK((r.sense(0x2) & 0x80) == 0x00);
     CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x00);
+}
+
+TEST_CASE("work station controller: a block the CSP/I starts to fetch from the CSP/S ends on the CSP/I's side only")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    // Our own program: a one-byte block with count high 80 (bit 40 off), a
+    // move from the CSP/S's control storage into the CSP/I.
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x3E), iol(0x0, 1), li(1, false, 0x80),
+                              iol(0x5, 1), li(1, false, 0x01), iocl(0x2, 1), kWait});
+    r.cl(0x1, 0x80);
+    r.cl(0x1, 0x00);
+    r.cl(0x1, 0x20);
+    CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x80);
+    CHECK((r.sense(0x2) & 0x80) == 0x00);
 }
 
 TEST_CASE("work station controller: in diagnostic mode a chain's own bytes come back to its receive block")

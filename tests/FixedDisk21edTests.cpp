@@ -856,6 +856,13 @@ TEST_CASE("21ED: a scan started with IOL 8 20 walks the buffer in step with each
     CHECK(b.get(0x05) == 11);
     CHECK(b.get(0x04) == 0xFE);   // two sectors read
     CHECK(b.disk->drive().head() == 1);
+    // The data went through the buffer: a buffer -> storage move now gives
+    // sector 11, not the arguments.
+    b.toStorage(0x6000, 2, 128);
+    b.iol(0x8, 0x40);
+    CHECK(b.channel.ms[0x6000] == 0x4D);
+    CHECK(b.channel.ms[0x6001] == 0x22);
+    CHECK(b.channel.ms[0x6002] == 11 + 2);
     b.clear();
     // A key no sector holds: all four sectors are read, no hit.
     for (int e = 0; e < 32; ++e) b.channel.ms[0x4000 + e * 8 + 1] = 0x9F;

@@ -405,7 +405,15 @@ void DataStorageAttachment::transferEnded()
 {
     ios8_ = static_cast<uint8_t>((ios8_ & kIos8DmaCheck) | kIos8Ended);
     if (scanning()) {
-        finishScan(selectedBuffer(), scan_.data);
+        const int b = selectedBuffer();
+        finishScan(b, scan_.data);
+        // A device's scan passes its data through the buffer: afterwards the
+        // buffer holds them from its system origin, not the arguments
+        // (section 18.5; a scan fed by the wrap keeps them, 18.11 W-7).
+        std::vector<uint8_t>& buffer = buffers_[b];
+        const std::size_t origin = systemOrigin(banks_[b]);
+        buffer.resize(std::max(buffer.size(), origin + scan_.data.size()), 0);
+        std::copy(scan_.data.begin(), scan_.data.end(), buffer.begin() + static_cast<std::ptrdiff_t>(origin));
         scan_.data.clear();
     }
 }
