@@ -24,7 +24,7 @@ constexpr uint8_t kSerializerStart = 0x20;
 constexpr uint8_t kTransferStart = 0x00;
 // IOCL C bits.
 constexpr uint8_t kStorageToDevice = 0x04;
-// IOL 9: the buffer gives its bytes to the device (section 18.10).
+// IOL 9: the buffer gives its bytes to the device (section 18.11).
 constexpr uint8_t kModeToDevice = 0x04;
 
 }  // namespace
@@ -290,7 +290,7 @@ uint8_t DataStorageAttachment::Steal::addressRegister() const
 // is the first block's bytes less one).  The reading that multiplies the
 // two gives the same for every program that loads IOL 1 with 7F; the 60 MB
 // setup's wrap of attachment 2 (IOL 0 06, IOL 1 63) moves and compares 868
-// bytes, 64 + 6 x 128 (section 18.10, INFERRED).
+// bytes, 100 + 6 x 128 (section 18.11, INFERRED).
 std::size_t DataStorageAttachment::transferLength() const
 {
     const Counters& c = banks_[selectedBuffer()];
@@ -422,7 +422,7 @@ void DataStorageAttachment::transferEnded()
 //     (ASSUMED).  INFERRED: the load module directory search fills the
 //     buffer with one pattern per directory entry and takes IOS A - 1 as
 //     the hit entry's offset;
-//   - IOL 8 00 (sections 18.1, 18.10): each argument against the data's
+//   - IOL 8 00 (sections 18.1, 18.11): each argument against the data's
 //     first bytes.  INFERRED: the diskette diagnostic's scan of 128 bytes
 //     of 55 against one argument at A0 (IOS 8 1E, 1B, 1A, IOS A at its
 //     end), beyond the data's reach in step; and the 60 MB setup's scan
@@ -549,7 +549,7 @@ void DataStorageAttachment::startSerializer(bool withStorage)
 // first block of IOL 2 + 1 device bytes inside one of IOL 1 + 1 system
 // bytes starts IOL 1 - IOL 2 bytes in: the diskette test that loads 12
 // bytes (IOL 1 0B) and strobes 9 (IOL 2 08) reads and writes buffer bytes
-// 3-11 (section 18.10, INFERRED).
+// 3-11 (section 18.11, INFERRED).
 namespace {
 bool strobeSerializer(std::vector<uint8_t>& buffer, std::size_t origin, std::size_t& next, std::size_t length,
                       bool toDevice, uint8_t& value)
@@ -639,7 +639,7 @@ bool DataStorageAttachment::strobeBuffer(int b, bool toDevice, uint8_t& value)
 // take device 2 with IOL 9 00 or 02, strobe once per byte and compare what
 // buffer 2 got with what buffer 1 was given: first buffer to buffer (IOL 8
 // 20, with the buffer moves IOL 8 40 around it), then storage to storage
-// (IOL 8 00) (section 18.10, INFERRED).  A strobe with no buffer giving a
+// (IOL 8 00) (section 18.11, INFERRED).  A strobe with no buffer giving a
 // byte moves nothing (ASSUMED).
 void DataStorageAttachment::diagnosticStrobe(uint8_t devices)
 {
@@ -662,7 +662,7 @@ void DataStorageAttachment::diagnosticStrobe(uint8_t devices)
     // A taker with fewer bytes to take than the giver has left lets the
     // byte pass: the two transfers end together, the shorter one taking the
     // last bytes.  The setup's scan wrap gives 1792 bytes to a scan that
-    // takes 1280 and wants the last 1280 in storage (section 18.10,
+    // takes 1280 and wants the last 1280 in storage (section 18.11,
     // INFERRED); in its other wraps the two lengths are the same.
     for (int b = 1; b <= 2; ++b) {
         if (!strobed(b, false)) continue;

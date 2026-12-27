@@ -60,6 +60,24 @@ const std::vector<RosImage>& rosImages()
         r5362.loadAddress = 0x0000;
         t.push_back(r5362);
 
+        // The control-panel interface card's own program (the card in slot
+        // F2 of the 5362, beside the ROS).  Its microcontroller reads the ROS
+        // chip at 2000-3FFF of its program space.
+        RosImage p5362;
+        p5362.model = "5362";
+        p5362.item = "5362-panel";
+        p5362.role = FirmwareRole::PanelProgram;
+        p5362.fileName = "2462239.bin";
+        p5362.fileBytes = 8192;
+        p5362.fileSha256 = "3b480f662b4e786dbddceac57e5852aed096fe13cd0e00da0132e2712fb5a654";
+        p5362.description = "5362 control panel card EPROM 2462239 (the panel processor's program)";
+        p5362.download = bits("bits/IBM/System_36/firmware/5362_ctl_panel_slot_F_8264792/2462239.bin",
+                              p5362.fileSha256, p5362.fileBytes);
+        p5362.rosOffset = 0;
+        p5362.rosBytes = 0x2000;
+        p5362.loadAddress = 0x0000;
+        t.push_back(p5362);
+
         RosImage r5363;
         r5363.model = "5363";
         r5363.fileName = "92X7338.bin";
@@ -88,6 +106,8 @@ const std::vector<RosImage>& rosImages()
         r5364.rosBytes = 0x2800;
         r5364.loadAddress = 0x0000;
         t.push_back(r5364);
+        for (RosImage& r : t)
+            if (r.item.empty()) r.item = r.model;
         return t;
     }();
     return table;
@@ -98,8 +118,35 @@ const RosImage* findRosImage(const std::string& model)
     const configuration::MachineModel* m = configuration::ModelTable::find(model);
     const std::string name = m != nullptr ? m->name : model;
     for (const RosImage& r : rosImages())
-        if (r.model == name) return &r;
+        if (r.model == name && r.role == FirmwareRole::CspRos) return &r;
     return nullptr;
+}
+
+const RosImage* findPanelImage(const std::string& model)
+{
+    const configuration::MachineModel* m = configuration::ModelTable::find(model);
+    const std::string name = m != nullptr ? m->name : model;
+    for (const RosImage& r : rosImages())
+        if (r.model == name && r.role == FirmwareRole::PanelProgram) return &r;
+    return nullptr;
+}
+
+const RosImage* findFirmwareItem(const std::string& name)
+{
+    for (const RosImage& r : rosImages()) {
+        if (r.item.size() != name.size()) continue;
+        bool same = true;
+        for (std::size_t i = 0; i < name.size(); ++i)
+            if (std::tolower(static_cast<unsigned char>(r.item[i])) != std::tolower(static_cast<unsigned char>(name[i])))
+                same = false;
+        if (same) return &r;
+    }
+    return findRosImage(name);
+}
+
+std::string firmwareNoun(const RosImage& image)
+{
+    return image.model + (image.role == FirmwareRole::CspRos ? " ROS" : " panel program");
 }
 
 std::vector<std::string> checkRosImage(const RosImage& r)

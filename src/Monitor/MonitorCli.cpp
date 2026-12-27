@@ -1204,11 +1204,115 @@ private:
 // debugger: mode selector, security key, hex entry and the Load/Start/Stop/
 // Enter keys (docs/hardware-csp.md section 18.9).  It is the microcode CSP's
 // panel; the native CSP has none.
+namespace {
+
+// `panel` with the panel card's own program running (section 18.10): the
+// same words, done on the card's keys and switch.  Function, enter and clear
+// are key sequences an operator would press; Load, Start and Enter are the
+// Start Function key (it runs the selected function: display, alter and
+// step in C and D, set the compare in E, IPL in 1-3); Display is the
+// Display key, which flips C, D and E between the address and the value.
+// The answer is what the panel shows afterwards.
+void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::PanelCard& card,
+                      const std::vector<std::string>& a)
+{
+    using processors::microcode::OperatorPanel;
+    using processors::microcode::PanelCard;
+    auto shown = [&card]() { return card.describe(); };
+    if (a.size() < 2) {
+        card.settle();
+        fmt::print("{}\n", shown());
+        return;
+    }
+    const std::string sub = toLower(a[1]);
+    if (sub == "function") {
+        if (a.size() < 3) throw MonitorError("panel function <1-E>");
+        const auto v = static_cast<int>(hexArgument(a[2], "panel function", 0xF));
+        if (!card.selectFunction(v))
+            throw MonitorError(fmt::format("the panel did not reach function {:X}{}; it shows {}", v,
+                                           card.serviceSwitch() ? "" : " (at Normal it keeps function 1: "
+                                                                       "'panel key service' first)",
+                                           shown()));
+        fmt::print("{}\n", shown());
+    } else if (sub == "key") {
+        if (a.size() < 3) throw MonitorError("panel key normal|service|manual");
+        const std::string k = toLower(a[2]);
+        using K = OperatorPanel::Key;
+        if (k == "normal") mc.operatorPanel().setKey(K::Normal);
+        else if (k == "service") mc.operatorPanel().setKey(K::Service);
+        else if (k == "manual") mc.operatorPanel().setKey(K::Manual);
+        else throw MonitorError("panel key must be normal, service or manual");
+        // The 5362's switch has two positions: Manual is Service there.
+        card.setServiceSwitch(k != "normal");
+        card.settle(50);
+        fmt::print("panel: security switch {}\n{}\n", k == "normal" ? "Normal" : "Service", shown());
+    } else if (sub == "enter") {
+        std::string digits;
+        for (std::size_t i = 2; i < a.size(); ++i) digits += a[i];
+        if (digits.empty() || digits.size() > 8 ||
+            digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+            throw MonitorError("panel enter <hex>: up to four digits are keyed on the Input keys");
+        if (digits.size() > 4) digits = digits.substr(digits.size() - 4);
+        if (!card.keyDigits(static_cast<uint16_t>(std::stoul(digits, nullptr, 16))))
+            throw MonitorError(fmt::format("the panel did not take {}; it shows {}", digits, shown()));
+        fmt::print("{}\n", shown());
+    } else if (sub == "clear") {
+        if (!card.keyDigits(0)) throw MonitorError(fmt::format("the panel did not clear; it shows {}", shown()));
+        fmt::print("{}\n", shown());
+    } else if (sub == "press") {
+        if (a.size() < 3) throw MonitorError("panel press load|start|stop|enter|display");
+        const std::string k = toLower(a[2]);
+        if (k == "load" || k == "start" || k == "enter") card.press(PanelCard::StartFunction);
+        else if (k == "display") card.press(PanelCard::Display);
+        else if (k == "stop")
+            throw MonitorError("the 5362 panel has no Stop key: functions B-E stop the CSP, 9 starts it "
+                               "(or use the monitor's `stop`)");
+        else throw MonitorError("panel press must be load, start, stop, enter or display");
+        fmt::print("{}\n", shown());
+    } else {
+        throw MonitorError(
+            "panel [function <1-E>|key normal|service|manual|enter <hex>|clear|press load|start|stop|enter|display]");
+    }
+    // Kept in step, so the IPL path and `show` read the function the card shows.
+    if (card.function() > 0) mc.operatorPanel().setFunction(static_cast<uint8_t>(card.function()));
+}
+
+}  // namespace
+
 void MonitorCli::panelCommand(const std::vector<std::string>& a)
 {
     MicrocodeControlProcessor* mc = microcodeCsp();
     if (mc == nullptr)
         throw MonitorError("the control panel belongs to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+    // Load in a run function (1 IPL, 2 Reload, 3 IPL diagnostic diskette):
+    // the whole machine is reset in place -- CSP, MSP, attachments, with the
+    // media left attached -- and IPLs with that function, as the panel's
+    // Load does.  With the panel card its program then does the IPL; without
+    // it the modelled panel gives the ROS the same senses.  `ipl` stays the
+    // monitor's own reset.
+    if (a.size() >= 3 && toLower(a[1]) == "press" && toLower(a[2]) == "load") {
+        processors::microcode::PanelCard* card = mc->panelCard();
+        const int fn = card != nullptr ? card->function() : mc->operatorPanel().function();
+        if (fn >= 0x1 && fn <= 0x3) {
+            processors::microcode::OperatorPanel& panel = mc->operatorPanel();
+            if (card == nullptr && fn == 0x3 && panel.key() != processors::microcode::OperatorPanel::Key::Service)
+                throw MonitorError("function 3 (IPL diagnostic diskette) needs the security key in Service");
+            if (refuseWhileRunning("panel press load")) return;
+            panel.setFunction(static_cast<uint8_t>(fn));
+            m_.reset();   // the card, if any, powers on again inside and IPLs with this function
+            resetHostEventState();
+            if (!m_.vtocsRead()) m_.readVtocs();
+            fmt::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place\n", fn,
+                       processors::microcode::OperatorPanel::functionName(static_cast<uint8_t>(fn)));
+            if (processors::microcode::PanelCard* again = mc->panelCard()) fmt::print("{}\n", again->describe());
+            startExecution(&m_.controlProcessor(), "panel Load");
+            return;
+        }
+    }
+    if (processors::microcode::PanelCard* card = mc->panelCard()) {
+        cardPanelCommand(*mc, *card, a);
+        return;
+    }
 
     processors::microcode::CspProcessorView cp = cspProcessor("csp");
     LivePanelAccess bus(m_, cp, mc->panel());
@@ -1250,6 +1354,9 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "start") press = P::Start;
         else if (k == "stop") press = P::Stop;
         else if (k == "enter") press = P::Enter;
+        else if (k == "display")
+            throw MonitorError("the Display key belongs to the panel card's own program (2462239.bin, "
+                               "docs/firmware.md); the modelled panel shows values with enter");
         else throw MonitorError("panel press must be load, start, stop or enter");
         fmt::print("{}\n", panel.press(press, bus));
     } else {

@@ -18,11 +18,11 @@
 //     is IOL 0 whole 128-byte blocks after a first block of IOL 1 + 1 bytes
 //     on the system side, IOL 2 + 1 on the device side; the first block
 //     ends at the buffer's first 128-byte boundary, so the two sides start
-//     IOL 1 - IOL 2 bytes apart (section 18.10);
+//     IOL 1 - IOL 2 bytes apart (section 18.11);
 //   - the diagnostic strobe (IOCL F, a bit per device): one byte from the
 //     serializer of a buffer in write mode (IOL 9 04) whose device is
 //     strobed to that of a buffer in read mode whose device is strobed, the
-//     device bus wrapped (section 18.10);
+//     device bus wrapped (section 18.11);
 //   - cycle steal (DK-15, DK-16): the address register is the LSR the IOCL E
 //     value names (34 by default); control storage with IOCL C 02, one word
 //     address per 2 bytes, else main storage, one byte address per byte,
@@ -65,7 +65,7 @@ public:
     virtual uint64_t clockTime() const = 0;
     // The length the counters give a transfer on the system side: IOL 0
     // whole blocks of 128 bytes after a first block of (IOL 1 & 7F) + 1
-    // bytes (DK-12, section 18.10).
+    // bytes (DK-12, section 18.11).
     virtual std::size_t transferLength() const = 0;
     // Cycle steal at the address register, which moves on; each returns the
     // bytes moved.
@@ -236,7 +236,7 @@ private:
     // offset `origin`, up to `length`.  Started by IOL 8 00 it is a whole
     // transfer (`withStorage`): the buffer is loaded from storage before
     // its first byte goes out, or stored once its last byte is in, by the
-    // cycle steal set up when it started (`how`; section 18.10).
+    // cycle steal set up when it started (`how`; section 18.11).
     struct Serializer {
         bool running = false;
         std::size_t origin = 0;
@@ -249,7 +249,7 @@ private:
     };
     // IOL 0-2 and the counters they load, IOL 9, IOCL 4 and the serializer,
     // one set per buffer, the one IOCL B selects (DK-E6; INFERRED, sections
-    // 18.6 and 18.10): IOS 0 is IOL 0 counted down by the blocks moved, IOS
+    // 18.6 and 18.11): IOS 0 is IOL 0 counted down by the blocks moved, IOS
     // 1 and 2 IOL 1 and 2 by the bytes.
     struct Counters {
         std::array<uint8_t, 3> load{};
@@ -266,7 +266,7 @@ private:
     std::array<Counters, 3> banks_{};   // index 1 and 2, as the buffers
     Counters& bank() { return banks_[selectedBuffer()]; }
     // Where a side's first byte sits in a buffer: its first block ends at
-    // offset 128 (section 18.10).
+    // offset 128 (section 18.11).
     static std::size_t systemOrigin(const Counters& c) { return kBlockBytes - 1 - (c.load[1] & 0x7F); }
     static std::size_t deviceOrigin(const Counters& c) { return kBlockBytes - 1 - (c.load[2] & 0x7F); }
     static std::size_t systemLength(const Counters& c)

@@ -360,7 +360,7 @@ TEST_CASE("dsa: IOL 8 40 moves a buffer from and to control storage at the addre
     CHECK(b.channel.lsrs[0x16] == 0x7508);
 }
 
-// ---- the wrap of the device bus (section 18.10) -----------------------------------
+// ---- the wrap of the device bus (section 18.11) -----------------------------------
 
 namespace {
 

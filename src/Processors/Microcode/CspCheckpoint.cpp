@@ -10,6 +10,7 @@
 #include "Processors/Microcode/CspArchive.h"
 
 #include <mutex>
+#include <stdexcept>
 
 #include "Devices/MediaSet.h"
 #include "Machine/MachineState.h"
@@ -633,6 +634,24 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
     core_->checkpoint(a);
     bridge_->checkpoint(a);
     panel_->checkpoint(a);
+    // The panel card running its own program (section 18.10): its 8051's
+    // RAM, registers, timers and serial state, and the card's latches.  The
+    // program and the ROS are this host's files, as for every restore.
+    a.section("panel card present");
+    bool card = card_ != nullptr;
+    a.io(card);
+    if (a.loading()) {
+        if (card && !card_)
+            a.fail("the record holds the panel card running its program, and this session has no panel program "
+                   "(2462239.bin, docs/firmware.md); configure it with 'set firmware 5362-panel <path>'");
+        if (!card && card_) {
+            // Saved with the modelled panel: so it stays here.
+            card_.reset();
+            cardHost_.reset();
+            panel_->attachCard(nullptr);
+        }
+    }
+    if (card) card_->checkpoint(a);
     a.section("run loop");
     a.io(mspDue_);
     a.io(quantumRan_);
