@@ -25,6 +25,7 @@
 #include "Processors/Microcode/CspRegisterFile.h"
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/TwinaxStation.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
@@ -39,6 +40,8 @@ struct TwinaxHost {
 
 class TwinaxAdapter {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     // The register layout of the card.  The 5362's adapter has no
     // transmit-low and receive registers on IOL 5 / IOL 4: it loads the
     // SERDES directly (`variant B` in section 18.2).

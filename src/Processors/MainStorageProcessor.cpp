@@ -595,7 +595,7 @@ bool MainStorageProcessor::execute()
     std::string bpDescription;
     if (atActiveBreakpoint(static_cast<uint16_t>(iar), bpDescription)) {
         if (reportingBreakpoints_.count(static_cast<uint16_t>(iar)) != 0) {
-            // A reporting breakpoint tells and runs on (section 17.5).
+            // A reporting breakpoint tells and runs on (section 17.6).
             if (onBreakpointReport) onBreakpointReport(static_cast<uint16_t>(iar), bpDescription);
         } else {
             haveResumePastBreak_ = true;
@@ -622,7 +622,7 @@ bool MainStorageProcessor::execute()
     if (m_.faulted()) { stopAddressing(); return false; }
     instructionOp_ = insn.opcode;
     instructionQ_ = insn.q;
-    // `trace history` (section 17.5): one relaxed flag test while it is off.
+    // `trace history` (section 17.6): one relaxed flag test while it is off.
     if (trace_.on(monitor::TraceHistory)) recordHistory(static_cast<uint16_t>(iar), insn);
     if (compareArmed_) {
         // Each byte is compared at its own real address: an instruction that

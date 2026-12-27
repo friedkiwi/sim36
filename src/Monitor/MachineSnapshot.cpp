@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -13,6 +14,7 @@
 
 #include "Host/HostFile.h"
 #include "Machine/Machine.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/DiskBackend.h"
 
 namespace sim36::monitor {
@@ -29,6 +31,13 @@ namespace {
 const uint8_t kMagic[8] = {'S', '3', '6', 'C', 'K', 'P', 'T', 0};
 constexpr int kCopyBufferBytes = 1024 * 1024;
 constexpr long long kMaxMediaBytes = 1024LL * 1024 * 1024 * 4;
+constexpr long long kMaxMicrocodeRecord = 1024LL * 1024 * 1024;
+
+// A constructed microcode CSP machine's control processor, or null.
+processors::microcode::MicrocodeControlProcessor* microcodeOf(machine::Machine& m)
+{
+    return dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m.controlProcessor());
+}
 
 [[noreturn]] void invalid(const std::string& what) { throw std::runtime_error(what); }
 
@@ -55,6 +64,10 @@ public:
     {
         if (file_ == nullptr) invalid("cannot create " + path);
     }
+    // A writer that writes nothing and counts: how long a section will be,
+    // for the index ahead of it.
+    Writer() : file_(nullptr), counting_(true) {}
+    long long written() const { return written_; }
     ~Writer()
     {
         if (file_ != nullptr) gzclose(file_);
@@ -73,6 +86,8 @@ public:
 
     void raw(const void* data, std::size_t length)
     {
+        written_ += static_cast<long long>(length);
+        if (counting_) return;
         const char* p = static_cast<const char*>(data);
         while (length > 0) {
             unsigned chunk = static_cast<unsigned>(std::min<std::size_t>(length, 1u << 30));
@@ -145,10 +160,14 @@ public:
         bool present = !path.empty() && fs::exists(path) && fs::is_regular_file(path);
         boolean(present);
         if (!present) return;
-        std::FILE* f = std::fopen(path.c_str(), "rb");
-        if (f == nullptr) invalid("cannot read " + path);
         long long length = static_cast<long long>(fs::file_size(path));
         i64(length);
+        if (counting_) {
+            written_ += length;
+            return;
+        }
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (f == nullptr) invalid("cannot read " + path);
         copyFrom(f, length, path);
         std::fclose(f);
     }
@@ -158,11 +177,15 @@ public:
     void overlaidFile(const std::string& path, const std::map<long long, std::vector<uint8_t>>& overlay)
     {
         constexpr long long kSector = storage::DiskBackend::kSectorBytes;
-        std::FILE* f = std::fopen(path.c_str(), "rb");
-        if (f == nullptr) invalid("cannot read " + path);
         long long length = static_cast<long long>(fs::file_size(path));
         boolean(true);
         i64(length);
+        if (counting_) {
+            written_ += length;
+            return;
+        }
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (f == nullptr) invalid("cannot read " + path);
         std::vector<char> buf(kCopyBufferBytes);   // a whole number of sectors
         long long at = 0;
         auto next = overlay.begin();
@@ -200,10 +223,14 @@ public:
         for (const auto& f : files) {
             std::string rel = fs::relative(f, root).generic_string();
             string(rel);
-            std::FILE* in = std::fopen(f.string().c_str(), "rb");
-            if (in == nullptr) invalid("cannot read " + f.string());
             long long length = static_cast<long long>(fs::file_size(f));
             i64(length);
+            if (counting_) {
+                written_ += length;
+                continue;
+            }
+            std::FILE* in = std::fopen(f.string().c_str(), "rb");
+            if (in == nullptr) invalid("cannot read " + f.string());
             copyFrom(in, length, f.string());
             std::fclose(in);
         }
@@ -222,6 +249,8 @@ private:
         }
     }
     gzFile file_;
+    bool counting_ = false;
+    long long written_ = 0;
 };
 
 class MachineSnapshot::Reader {
@@ -244,8 +273,23 @@ public:
             unsigned chunk = static_cast<unsigned>(std::min<std::size_t>(length, 1u << 30));
             int n = gzread(file_, p, chunk);
             if (n <= 0) invalid("short " + what);
+            position_ += n;
             p += n;
             length -= static_cast<std::size_t>(n);
+        }
+    }
+    // Bytes of the decompressed stream read so far.
+    long long position() const { return position_; }
+    // Read and drop `bytes`: a section this reader does not take.
+    void skip(long long bytes)
+    {
+        std::vector<char> buf(kCopyBufferBytes);
+        while (bytes > 0) {
+            const auto want = static_cast<unsigned>(std::min<long long>(bytes, kCopyBufferBytes));
+            const int n = gzread(file_, buf.data(), want);
+            if (n <= 0) invalid("short checkpoint section");
+            position_ += n;
+            bytes -= n;
         }
     }
     bool atEnd()
@@ -367,29 +411,33 @@ private:
             std::size_t want = static_cast<std::size_t>(std::min<long long>(bytes, kCopyBufferBytes));
             int n = gzread(file_, buf.data(), static_cast<unsigned>(want));
             if (n <= 0) invalid("short checkpoint media");
+            position_ += n;
             if (std::fwrite(buf.data(), 1, static_cast<std::size_t>(n), out) != static_cast<std::size_t>(n))
                 invalid("cannot write checkpoint media");
             bytes -= n;
         }
     }
     gzFile file_;
+    long long position_ = 0;
 };
 
 void MachineSnapshot::save(const std::string& path, const EmulatorConfig& definition, machine::Machine* machine,
                            uint32_t pendingTrace)
 {
+    std::vector<uint8_t> microcodeRecord;
     if (definition.volumePath.empty() || !fs::exists(definition.volumePath))
         throw std::runtime_error("snapshot requires the configured fixed disk");
     if (!definition.diskettePath.empty() && !fs::exists(definition.diskettePath) &&
         (machine == nullptr || !machine->media().diskette.hasMedium()))
         throw std::runtime_error("configured diskette is absent");
     if (machine != nullptr) {
-        // The runtime record is the native model's own state.  Refuse before
+        // The runtime record is the native model's own state or the microcode
+        // CSP's record; any other control processor has none.  Refuse before
         // anything is written rather than fail partway through the archive.
-        if (machine->controlProcessor().nativeModel() == nullptr)
+        if (machine->controlProcessor().nativeModel() == nullptr && microcodeOf(*machine) == nullptr)
             throw std::runtime_error(fmt::format(
-                "snapshot save needs the native control storage model; the {} control storage processor cannot be "
-                "checkpointed yet",
+                "snapshot save needs the native control storage model or the microcode CSP; the {} control storage "
+                "processor cannot be checkpointed yet",
                 machine->controlProcessor().modelName()));
         if (machine->scheduler.pending() != 0)
             throw std::runtime_error("snapshot save requires an empty scheduler queue; run to a device boundary first");
@@ -419,6 +467,10 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         // The archive copies the tape medium from disk: what the guest wrote
         // must be there first.
         machine->media().tape.sync();
+        // The microcode CSP's record is taken whole before the file is
+        // opened: a machine at a point it cannot be written down at refuses
+        // here, with nothing written.
+        if (auto* microcode = microcodeOf(*machine)) microcodeRecord = microcode->saveCheckpoint();
     }
 
     fs::path full = fs::absolute(path);
@@ -427,28 +479,58 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
     std::string temp = full.string() + ".tmp-" + host::HostFile::randomHex(32);
     try {
         {
+            // The sections, each written by one function: once into a
+            // counting writer for the index, then into the file.
+            std::vector<std::pair<std::string, std::function<void(Writer&)>>> parts;
+            parts.emplace_back(kSectionDefinition, [&](Writer& w) { writeConfig(w, definition); });
+            parts.emplace_back(kSectionMachine, [&](Writer& w) {
+                w.boolean(machine != nullptr);
+                w.i32(static_cast<int32_t>(machine == nullptr ? pendingTrace : machine->trace.flags.load()));
+                w.boolean(machine == nullptr ? definition.volumeReadOnly : machine->diskBackend().readOnly());
+                w.boolean(machine != nullptr && machine->media().diskette.hasMedium()
+                              ? machine->media().diskette.medium()->readOnly()
+                              : definition.disketteReadOnly);
+                w.boolean(machine != nullptr && machine->media().tape.medium() != nullptr
+                              ? machine->media().tape.medium()->readOnly()
+                              : definition.tape == nullptr ? false : definition.tape->readOnly);
+            });
+            parts.emplace_back(kSectionDisk, [&](Writer& w) { writeVolume(w, definition, machine); });
+            const std::string diskette = machine != nullptr && machine->media().diskette.hasMedium()
+                                             ? machine->media().diskette.medium()->path()
+                                             : definition.diskettePath;
+            parts.emplace_back(kSectionDiskette, [&](Writer& w) { w.file(diskette); });
+            const std::string tape = machine != nullptr && machine->media().tape.medium() != nullptr
+                                         ? machine->media().tape.medium()->path()
+                                     : definition.tape == nullptr ? std::string()
+                                                                  : definition.tape->path;
+            parts.emplace_back(kSectionTape, [&](Writer& w) { w.directory(tape); });
+            if (machine != nullptr) {
+                if (microcodeOf(*machine) != nullptr)
+                    parts.emplace_back(kSectionMicrocode,
+                                       [&](Writer& w) { w.raw(microcodeRecord.data(), microcodeRecord.size()); });
+                else
+                    parts.emplace_back(kSectionNative, [&](Writer& w) { writeRuntime(w, *machine); });
+            }
+            std::vector<long long> lengths;
+            for (auto& [name, body] : parts) {
+                Writer counter;
+                body(counter);
+                lengths.push_back(counter.written());
+            }
             Writer w(temp);
             w.raw(kMagic, sizeof kMagic);
             w.i32(kVersion);
-            writeConfig(w, definition);
-            w.boolean(machine != nullptr);
-            w.i32(static_cast<int32_t>(machine == nullptr ? pendingTrace : machine->trace.flags.load()));
-            w.boolean(machine == nullptr ? definition.volumeReadOnly : machine->diskBackend().readOnly());
-            w.boolean(machine != nullptr && machine->media().diskette.hasMedium()
-                          ? machine->media().diskette.medium()->readOnly()
-                          : definition.disketteReadOnly);
-            w.boolean(machine != nullptr && machine->media().tape.medium() != nullptr
-                          ? machine->media().tape.medium()->readOnly()
-                          : definition.tape == nullptr ? false : definition.tape->readOnly);
-            writeVolume(w, definition, machine);
-            w.file(machine != nullptr && machine->media().diskette.hasMedium()
-                       ? machine->media().diskette.medium()->path()
-                       : definition.diskettePath);
-            std::string tape = machine != nullptr && machine->media().tape.medium() != nullptr
-                                   ? machine->media().tape.medium()->path()
-                                   : definition.tape == nullptr ? std::string() : definition.tape->path;
-            w.directory(tape);
-            if (machine != nullptr) writeRuntime(w, *machine);
+            w.i32(static_cast<int32_t>(parts.size()));
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                w.string(parts[i].first);
+                w.i64(lengths[i]);
+            }
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                const long long before = w.written();
+                parts[i].second(w);
+                if (w.written() - before != lengths[i])
+                    invalid("the " + parts[i].first + " section changed while it was written");
+            }
             w.close();
         }
         host::HostFile::replace(temp, full);
@@ -462,6 +544,9 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
 void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live)
 {
     restored.stationMultiplex = live.stationMultiplex;
+    // Where this host keeps the IPL ROS files and the autoinstall media.
+    restored.firmwarePaths = live.firmwarePaths;
+    restored.autoinstallCache = live.autoinstallCache;
     restored.multiplexHost = live.multiplexHost;
     restored.multiplexPort = live.multiplexPort;
     for (auto& s : restored.stations)
@@ -473,6 +558,60 @@ void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, 
             }
 }
 
+MachineSnapshot::Index MachineSnapshot::readIndex(Reader& r)
+{
+    uint8_t magic[sizeof kMagic];
+    r.raw(magic, sizeof magic, "header");
+    if (std::memcmp(magic, kMagic, sizeof kMagic) != 0) invalid("not a SIM/36 checkpoint");
+    Index index;
+    index.version = r.i32();
+    if (index.version != kVersion) {
+        if (index.version > 0 && index.version < kFirstIndexedVersion)
+            invalid(fmt::format("checkpoint version {} was written before checkpoints had a section index "
+                                "(version {}); this build reads version {} only, and checkpoints do not migrate",
+                                index.version, kFirstIndexedVersion, kVersion));
+        invalid(fmt::format("unsupported checkpoint version {}: this build reads version {} only, and checkpoints "
+                            "do not migrate",
+                            index.version, kVersion));
+    }
+    const int count = boundedInt(r.i32(), 0, 1024, "checkpoint section count");
+    for (int i = 0; i < count; ++i) {
+        Section s;
+        s.name = r.string();
+        s.length = boundedLong(r.i64(), 0, 64 * kMaxMediaBytes, "checkpoint section " + s.name + " length");
+        index.sections.push_back(s);
+    }
+    long long at = r.position();
+    for (Section& s : index.sections) {
+        s.offset = at;
+        at += s.length;
+    }
+    return index;
+}
+
+MachineSnapshot::Index MachineSnapshot::readIndex(const std::string& path)
+{
+    Reader r(fs::absolute(path).string());
+    return readIndex(r);
+}
+
+std::vector<uint8_t> MachineSnapshot::readSection(const std::string& path, const std::string& name, long long maxBytes)
+{
+    Reader r(fs::absolute(path).string());
+    const Index index = readIndex(r);
+    for (const Section& s : index.sections) {
+        if (s.name != name) continue;
+        if (s.length > maxBytes)
+            invalid(fmt::format("checkpoint section {} holds {} bytes, more than the {} asked for", name, s.length,
+                                maxBytes));
+        r.skip(s.offset - r.position());
+        std::vector<uint8_t> bytes(static_cast<std::size_t>(s.length));
+        if (!bytes.empty()) r.raw(bytes.data(), bytes.size(), "checkpoint section " + name);
+        return bytes;
+    }
+    invalid("the checkpoint has no " + name + " section");
+}
+
 MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
 {
     fs::path full = fs::absolute(path);
@@ -480,30 +619,60 @@ MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
     fs::create_directories(media);
     try {
         Reader r(full.string());
-        uint8_t magic[sizeof kMagic];
-        r.raw(magic, sizeof magic, "header");
-        if (std::memcmp(magic, kMagic, sizeof kMagic) != 0) invalid("not a SIM/36 checkpoint");
-        int version = r.i32();
-        if (version != kVersion)
-            invalid(fmt::format("unsupported checkpoint version {}: this build reads version {} only, and checkpoints "
-                                "do not migrate",
-                                version, kVersion));
+        const Index index = readIndex(r);
         Loaded answer;
-        answer.config = readConfig(r);
-        answer.powered = r.boolean();
-        answer.trace = static_cast<uint32_t>(r.i32());
-        answer.config.volumeReadOnly = r.boolean();
-        answer.config.disketteReadOnly = r.boolean();
-        bool tapeReadOnly = r.boolean();
-        answer.config.volumePath = r.file(media, "disk0.img");
-        answer.config.diskettePath = r.file(media, "diskette0.img");
-        std::string tape = r.directory(media, "tape0");
-        if (answer.config.tape == nullptr && !tape.empty()) answer.config.tape = std::make_unique<TapeConfig>();
-        if (answer.config.tape != nullptr) {
-            answer.config.tape->path = tape;
-            answer.config.tape->readOnly = tapeReadOnly;
+        bool tapeReadOnly = false;
+        bool haveRuntime = false;
+        // Each section where its index says, and exactly as long; a section
+        // this build does not know is passed over.
+        std::vector<std::string> seen;
+        for (const Section& section : index.sections) {
+            if (r.position() != section.offset) invalid("checkpoint section " + section.name + " is misplaced");
+            const std::string& n = section.name;
+            if (n == kSectionDefinition) {
+                answer.config = readConfig(r);
+            } else if (n == kSectionMachine) {
+                answer.powered = r.boolean();
+                answer.trace = static_cast<uint32_t>(r.i32());
+                answer.config.volumeReadOnly = r.boolean();
+                answer.config.disketteReadOnly = r.boolean();
+                tapeReadOnly = r.boolean();
+            } else if (n == kSectionDisk) {
+                answer.config.volumePath = r.file(media, "disk0.img");
+            } else if (n == kSectionDiskette) {
+                answer.config.diskettePath = r.file(media, "diskette0.img");
+            } else if (n == kSectionTape) {
+                std::string tape = r.directory(media, "tape0");
+                if (answer.config.tape == nullptr && !tape.empty()) answer.config.tape = std::make_unique<TapeConfig>();
+                if (answer.config.tape != nullptr) {
+                    answer.config.tape->path = tape;
+                    answer.config.tape->readOnly = tapeReadOnly;
+                }
+            } else if (n == kSectionNative) {
+                answer.runtime = std::make_unique<RuntimeState>(readRuntime(r));
+                haveRuntime = true;
+            } else if (n == kSectionMicrocode) {
+                answer.runtime = std::make_unique<RuntimeState>();
+                answer.runtime->microcode = true;
+                if (section.length > kMaxMicrocodeRecord) invalid("the microcode CSP record is too large");
+                answer.runtime->microcodeRecord.resize(static_cast<std::size_t>(section.length));
+                if (section.length != 0)
+                    r.raw(answer.runtime->microcodeRecord.data(), answer.runtime->microcodeRecord.size(),
+                          "microcode CSP record");
+                haveRuntime = true;
+            } else {
+                r.skip(section.length);
+            }
+            if (r.position() != section.offset + section.length)
+                invalid("checkpoint section " + n + " does not fill its length");
+            seen.push_back(n);
         }
-        if (answer.powered) answer.runtime = std::make_unique<RuntimeState>(readRuntime(r));
+        for (const char* required : {kSectionDefinition, kSectionMachine, kSectionDisk, kSectionDiskette, kSectionTape})
+            if (std::find(seen.begin(), seen.end(), required) == seen.end())
+                invalid(std::string("the checkpoint has no ") + required + " section");
+        if (answer.powered != haveRuntime)
+            invalid(answer.powered ? "the checkpoint's machine is constructed but it has no runtime section"
+                                   : "the checkpoint has a runtime section but no constructed machine");
         // The stream must end exactly here: the trailer is checked by the
         // decompressor before the record is accepted.
         if (!r.atEnd()) invalid("trailing checkpoint data");
@@ -585,6 +754,8 @@ void MachineSnapshot::writeConfig(Writer& w, const EmulatorConfig& c)
     w.string(c.hostProcessorModel);
     w.string(c.iplType);
     w.string(c.iplSourceName);
+    w.i32(c.iplOption);
+    w.string(c.cspAttachments);
     w.boolean(c.listenerAutoSignOn);
     w.boolean(c.consoleSignOnUseRouter);
     w.boolean(c.consoleSignOnStatement);
@@ -638,6 +809,8 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     c.hostProcessorModel = r.string();
     c.iplType = r.string();
     c.iplSourceName = r.string();
+    c.iplOption = boundedInt(r.i32(), 0, 0xFFFF, "IPL option");
+    if (!EmulatorConfig::parseCspAttachments(r.string(), c.cspAttachments)) invalid("unknown CSP attachments setting");
     c.listenerAutoSignOn = r.boolean();
     c.consoleSignOnUseRouter = r.boolean();
     c.consoleSignOnStatement = r.boolean();

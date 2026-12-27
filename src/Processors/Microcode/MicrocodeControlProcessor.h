@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "Processors/IControlProcessor.h"
+#include "Processors/Microcode/CspArchive.h"
 #include "Processors/MspServiceHost.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
 #include "Processors/Microcode/BusCoupler.h"
@@ -104,7 +105,19 @@ public:
     // guest clock, for up to `cspInstructions` CSP instructions.  Returns
     // how many ran; fewer when the CSP stopped.
     uint64_t run(uint64_t cspInstructions);
-    // ---- the MSP's event breakpoints (`break cpu svc|stop`, section 17.5)
+    // ---- checkpoints (docs/hardware-csp.md section 10) ---------------------
+    // The machine's whole volatile state as one record: main storage and
+    // the MSP, the CSP and its control storage, every card on the channel
+    // with its drives' stores and the diskette's written records, the
+    // controller processor, the twinax adapter and the display stations.
+    // Throws std::runtime_error, saying why, when the machine is at a point
+    // that cannot be written down (a twinax chain in flight, the MSP at a
+    // breakpoint) or has a part that has no checkpoint yet.
+    std::vector<uint8_t> saveCheckpoint();
+    // Power on, then put the record's state in place.  Throws
+    // std::runtime_error when the record does not fit this machine.
+    void restoreCheckpoint(const std::vector<uint8_t>& record);
+    // ---- the MSP's event breakpoints (`break cpu svc|stop`, section 17.6)
     // Checked when the MSP stops itself and requests level 5: `svc` an SVC
     // (with R byte `r`, or any R when r < 0), `stop` any self-stop.  The
     // CSP stops before its next instruction, or with `report` a line is
@@ -160,6 +173,7 @@ public:
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
+    void checkpoint(CspArchive& a);
     // The configured machine's cards on the channel and the panel's IPL
     // selection (docs/hardware-csp.md section 18.1).
     void configureAttachments();
@@ -218,6 +232,12 @@ private:
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
     // the next CSP quantum, where the breakpoint had held it.
     bool mspStepFirst_ = false;
+    // The MSP instruction that follows a finished quantum, when the run
+    // ended right after the quantum's last CSP instruction: the next run
+    // starts with it.
+    bool mspDue_ = false;
+    // CSP instructions run so far in the current quantum.
+    uint64_t quantumRan_ = 0;
 };
 
 }  // namespace sim36::processors::microcode

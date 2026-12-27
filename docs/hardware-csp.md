@@ -902,6 +902,104 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
+### 10.1 As built: the checkpoint file (version 44)
+
+`snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
+stream. Decompressed it is:
+
+| Part | Encoding |
+|---|---|
+| magic | the 8 bytes `S36CKPT\0` |
+| version | int32, 44 |
+| section count | int32 |
+| index | per section: its name (string), its length in bytes (int64) |
+| sections | each section's bytes, back to back, in index order |
+
+Integers are little-endian. A string is a presence byte (1), then a 7-bit
+variable-length byte count, then UTF-8. A section's offset is the end of the
+index plus the lengths before it. `MachineSnapshot::readIndex(path)` reads
+the magic, version and index; `MachineSnapshot::readSection(path, name)`
+reads one section's bytes. Neither constructs a machine or extracts media.
+A loader passes over a section it does not know.
+
+| Section | When | Contents |
+|---|---|---|
+| `definition` | always | the machine definition (`writeConfig`): model, CSP type, IPL source and option, CSP attachments, stations, lines, ... |
+| `machine` | always | constructed (bool), trace flags (int32), disk, diskette and tape read-only (bools) |
+| `disk0` | always | presence byte, length (int64), the fixed disk image with an overlay attach's sectors laid over it |
+| `diskette0` | always | presence byte, length, the diskette file as attached |
+| `tape0` | always | presence byte, file count, then per file its relative path, length and bytes |
+| `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
+| `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
+
+Version 43 and older have no index; this build refuses them by name
+("written before checkpoints had a section index"). Checkpoints never
+migrate.
+
+**The microcode CSP's record** (`MicrocodeControlProcessor::saveCheckpoint`,
+`src/Processors/Microcode/CspCheckpoint.cpp`) is a `CspArchive`
+(`CspArchive.h`): fixed-width host-order values (little-endian on every
+host SIM/36 builds for), containers with a uint64 count first, and named
+part tags (strings) between the parts. The parts, in order:
+
+1. `microcode csp machine`: the model (string).
+2. `main storage`: its size, the bytes, the 128 ATRs, the MSP's registers
+   (IAR, ARR, XR1, XR2, WR0-7, PSR, PMR, the PACT bytes, CMR), then `msp`:
+   the MSP's run state, then `msp hardware`: the status bytes, the event
+   latch, CCR, ACR, the LSR copies, the extended ATRs 100-17F, the stop,
+   step and level 5 latches.
+3. `csp state`: every field of `CspState` (LSRs, level, conditions,
+   requests and enables, error bytes, timer, the clock, instruction count,
+   stop). `control storage`: the installed size, every word, the
+   bad-parity marks. `csp core`: a prefix in progress and a debug resume.
+   `msp bridge`: the storage words with recorded checks and the level 5
+   timing. `panel`: the IPL option, status and lights. `run loop`: the
+   quantum position and a due MSP instruction (section 17.5).
+4. `channel`: the card count, then each card in channel order: `data storage
+   attachment` (latches, counters, buffers, timer, serializer, then each
+   device slot: present, and the device's part: `diskette card` with
+   `diskette medium` and `floppy controller`, or `21ed adapter` with `fixed
+   disk drive`); `bus coupler` with `controller processor` (its whole CSP
+   state, control storage, scratch main storage, its own channel's two
+   cards) and `twinax adapter`.
+5. `fixed disk stores`: the sectors each 21ED drive keeps outside the
+   volume, by card and device.
+6. `twinax stations`: the display stations by port and address, each with
+   its buffer, counters, cursor, indicators, read queue and typed keys.
+
+The diskette's part carries every record of an ImageDisk diskette that was
+attached writable. SIM/36 keeps an ImageDisk's writes in memory, so the
+file in `diskette0` is the one attached, not the one written. A flat
+diskette image is written through, so `diskette0` already holds it.
+
+**What a restore needs.** The IPL ROS, from this host: the ROS paths, like
+the listeners, are the session's (`set firmware 5362 <file>` before
+`snapshot load`). Restore powers the machine on, which builds the cards and
+loads the ROS, and then the record overwrites what it holds. A record that
+does not fit the machine its definition builds is refused, naming the part
+(for example "the number of cards on the channel differs").
+
+**When a save refuses.** A save takes the record before it opens the file,
+so a refusal writes nothing:
+
+- the MSP stopped at one of its breakpoints: step past it;
+- a twinax chain in flight: the adapter's pending bytes are host closures.
+  A chain lasts a few frame times; step a little and save again;
+- a card or a storage device with no checkpoint part yet: a new attachment
+  must add one (`checkpoint(CspArchive&)`) before it can be saved.
+
+The monitor's own marks (breakpoints, watchpoints, trace, event logs) and
+the machine's host-paced clock (`GuestClock`, which only the native model
+reads) are not in the record.
+
+**Tested.** `tests/MicrocodeDebugTests.cpp` saves a running machine with the
+standard cards, restores it into a machine built for another program, and
+checks that both run on to identical records. It also checks the refusals
+and a cut-short record. `test/selftest-5362.py` saves DSKT01's setup at
+its first menu (520 M instructions, about 50 s to reach), restores it in a
+new process (about 10 s, including the keys), types 18 and Enter, and
+needs the same CSP status and console screen as the straight run.
+
 ## 11. Models
 
 The 5362 is the first target. Everything that differs below must come from a
@@ -1123,8 +1221,8 @@ show csp
 The monitor's ordinary commands drive it; there is no command of its own.
 On the microcode CSP, power-on loads the ROS and resets the CSP and runs
 nothing, so `ipl pause` stops before the CSP's first instruction and the
-trace starts there. `step` counts CSP instructions and, like `start`, runs
-the MSP only once the microcode has started it. `step` and `show csp` report
+trace starts there. `step` counts CSP instructions (section 17.5) and,
+like `start`, runs the MSP only once the microcode has started it. `step` and `show csp` report
 the instruction count, the level, the SRC and the stop.
 
 **The gate.** `test/csp-ros-5362.py` (ctest `csp_ros_5362`, label
@@ -1204,7 +1302,7 @@ main storage, as it always has. This holds on both kinds of CSP.
 
 | MSP tool | CSP form | Notes |
 |---|---|---|
-| `step [n]` | `step [n]` | CSP instructions on the microcode CSP (done) |
+| `step [n]` | `step [n]` | CSP instructions on the microcode CSP (done; what it counts: 17.5) |
 | `start`, `stop` | the same | `start`, like `step`, must not start the MSP itself: the microcode does |
 | `trace msp`, `isn` | `trace csp` | one line per CSP instruction (done) |
 | `show cpu` | `show csp` | level, the local storage registers of the level that is running and of each level, the PCR conditions, the interrupt requests and enables, the PEB/CEB, the BAR, the stop |
@@ -1294,8 +1392,10 @@ Where the build differs from 17.1 and 17.2, and why:
 - **`break clear cs` with no address** clears the control storage
   breakpoints only, as `break clear` clears all.
 - **`loadfile cs` refuses** a file of an odd size or one that does not fit
-  in installed control storage. `loadfile` truncates silently at the end of
-  main storage; a CSP program cut short is worse than none.
+  in installed control storage; a CSP program cut short is worse than
+  none. `loadfile` still loads what fits below the end of main storage, as
+  it always has, but now says so: `loaded n of m bytes at aaaa; the last k
+  did not fit ...` (it used to report all m bytes loaded).
 - **`cs` is a keyword in the first position.** A file literally named `cs`
   for `savemain` or `loadfile` is written `./cs`.
 - **`set csp` on the native CSP** refuses with "the CSP registers belong to
@@ -1304,15 +1404,52 @@ Where the build differs from 17.1 and 17.2, and why:
 - **Resuming.** From a control storage breakpoint the instruction there
   runs without a second clock tick or interrupt sampling. From an MSP
   breakpoint the MSP's instruction runs first, where the breakpoint held
-  it. The run loop's CSP/MSP quantum restarts at a resume, so while the MSP
-  runs, its next instruction can come up to three CSP instructions later
-  than in an uninterrupted run. With the MSP stopped, a run with
-  breakpoints traces the same as one without.
+  it. The run loop's CSP/MSP quantum carries on across a stop, so a run
+  with breakpoints, the MSP's or the CSP's, runs the same instructions in
+  the same order as one without (17.5).
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
 
-### 17.5 Audit after the attachments' bring-up (milestone 3)
+### 17.5 What `step N` counts
+
+On the native CSP `step N` runs N MSP instructions: the MSP is the only
+processor that runs instructions. On the microcode CSP the CSP is the
+processor the run loop drives, and the MSP runs only while the microcode
+has it started, so `step N` counts **CSP instructions, and only those**:
+
+- **N CSP instructions as the core counts them**, the number `show csp`
+  and the status line give. A prefix and the instruction it modifies are
+  two. They run as one step (I-51: no interrupt, no clock tick between), and
+  a step never splits them, so a step that would end between them runs
+  both and reports N+1. `stepped n CSP instruction(s)` is always the true
+  count.
+- **The MSP runs as it would in an uninterrupted run.** While it runs, the
+  loop gives it one instruction after each quantum of up to four CSP
+  instructions (section 8). The quantum is counted in steps, as the CSP's
+  clock is. It and an MSP instruction that is due after it outlive the
+  command. A step ends right after its last CSP instruction; if that
+  instruction finished a quantum, the MSP instruction that follows is the
+  first thing the next `step` or `start` runs. So `step a` then `step b`
+  runs exactly the instructions, CSP and MSP, of `step a+b`. The monitor's
+  slices (`start` runs in slices of 16384) no longer show in the guest's
+  timing either.
+- **Stops end a step early** as before: a breakpoint, the MSP's or the
+  CSP's, a BEA3, a wait, a power-off request.
+
+Before this (2026-12-27), the limit counted steps, so each prefixed pair
+in a step added one instruction to it. Each call also started a fresh
+quantum and ran the MSP after the last, partial one. `step 1` eight times
+after the MSP started had run seven MSP instructions; one `step 8` ran two.
+The DSKT01 and ROS gate counts did not move: option 0000 still ends at
+SRC 194F after 469,252,877 instructions, and the ROS gate still agrees on
+2,450,031.
+
+`ipl pause`, as before, stops before the CSP's first instruction.
+`tests/MicrocodeDebugTests.cpp` checks the sums, the prefix pair, and a run
+resumed from an MSP breakpoint against one never stopped.
+
+### 17.6 Audit after the attachments' bring-up (milestone 3)
 
 Bring-up of the DSA, the diskette, the fixed disk, the work station
 controller and the console ran the microcode for hundreds of millions of
@@ -1358,7 +1495,7 @@ forms and one modifier, and `set csp` one keyword. No new verb.
 Rules: every condition stop is the usual one status line and `step` or
 `start` goes on, as from `break cs`. With none of these set, the CSP's loop
 pays one pointer test per instruction; the setup run is timed before and
-after (17.6).
+after (17.7).
 
 ## 18. Milestone 3: the attachments
 

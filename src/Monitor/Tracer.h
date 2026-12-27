@@ -57,7 +57,7 @@ enum TraceFlags : uint32_t {
     TraceCspC0 = 1u << 24,
     // Every I/O operation on the microcode CSP's channel and each CSP/I's:
     // processor, count, level, instruction address, mnemonic, device,
-    // modifier, value (docs/hardware-csp.md section 17.5).
+    // modifier, value (docs/hardware-csp.md section 17.6).
     TraceIo = 1u << 25,
     // A MODIFIER-like recorder, not an output: keep the last instructions of
     // each processor (the MSP, the microcode CSP, each CSP/I) in a ring for

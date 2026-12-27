@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "Processors/Microcode/Attachments/DisketteMedium.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
@@ -52,6 +53,8 @@ public:
 
 class FloppyController {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     // Main status register bits.
     static constexpr uint8_t kRequestForMaster = 0x80;
     static constexpr uint8_t kDataToProcessor = 0x40;

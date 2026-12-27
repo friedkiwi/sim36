@@ -1,5 +1,5 @@
 // The debug forms added after the attachments' bring-up
-// (docs/hardware-csp.md section 17.5): the processor event breakpoints
+// (docs/hardware-csp.md section 17.6): the processor event breakpoints
 // (`break csp[:c0] src|level|io`), reporting breakpoints (`report`), the
 // history ring (`show cpu|csp history|hot`) and the run-time symbol file
 // (`set csp symbols`).

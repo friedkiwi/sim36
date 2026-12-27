@@ -25,12 +25,16 @@
 #include "Processors/InstructionSet.h"
 #include "Processors/MspHardware.h"
 
+namespace sim36::processors::microcode { class CspArchive; }
+
 namespace sim36::processors {
 
 class MspServiceHost;
 
 class MainStorageProcessor {
 public:
+    // Its part of a microcode CSP checkpoint (Microcode/CspArchive.h).
+    void checkpoint(microcode::CspArchive& a);
     MainStorageProcessor(machine::MachineState& m, MspServiceHost& csp, monitor::Tracer& trace)
         : m_(m), csp_(csp), trace_(trace) {}
 
@@ -55,7 +59,7 @@ public:
         std::string description;
     };
     // `report`: the breakpoint calls onBreakpointReport and the MSP runs on
-    // (`break <a> report`, docs/hardware-csp.md section 17.5).
+    // (`break <a> report`, docs/hardware-csp.md section 17.6).
     void setBreakpoint(uint16_t address, const std::string& description, bool report = false);
     bool clearBreakpoint(uint16_t address);
     bool reportingBreakpoint(uint16_t address) const { return reportingBreakpoints_.count(address) != 0; }

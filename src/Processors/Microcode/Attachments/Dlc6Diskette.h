@@ -41,11 +41,14 @@
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/DisketteMedium.h"
 #include "Processors/Microcode/Attachments/FloppyController.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
 class Dlc6Diskette final : public StorageDevice, private FloppyControllerBus {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a) override;
     // One index period at 360 rpm and the speed check's window either side
     // (DT-16: the window is ASSUMED, any value from 0.4 to 3.6 % fits).
     static constexpr uint64_t kIndexPeriodTenthNanos = 1'666'667'000ULL;

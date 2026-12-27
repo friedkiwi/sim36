@@ -1,6 +1,6 @@
 // The monitor's debug state for one CSP (the CSP/S or a controller
 // processor), beyond the address breakpoints and watchpoints the core keeps
-// itself (docs/hardware-csp.md section 17.5):
+// itself (docs/hardware-csp.md section 17.6):
 //
 //   - the history ring (`trace history`, `show csp history|hot`): the last
 //     kHistoryCapacity instruction records;

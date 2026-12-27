@@ -190,7 +190,7 @@ private:
     void setCspRegister(const std::vector<std::string>& a);
 
     // ---- event breakpoints, reports, history, symbols (DebugCommands.cpp,
-    // docs/hardware-csp.md section 17.5)
+    // docs/hardware-csp.md section 17.6)
     static bool processorWord(const std::string& w);
     static bool takeReportWord(const std::vector<std::string>& a, std::size_t at);
     int controlStorageAddress(const processors::microcode::CspProcessorView& cp, const std::string& text,

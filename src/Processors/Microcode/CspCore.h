@@ -21,11 +21,14 @@
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspRegisterFile.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
 class CspCore {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     // PEB bits the core itself raises (P-34).
     static constexpr uint8_t kPebStorageCheck = 0x80;     // a bad-parity control storage word read
     static constexpr uint8_t kPebDataFlowParity = 0x10;   // a bad-parity LSR byte read (P-37)
@@ -44,15 +47,12 @@ public:
     void reset();
 
     // Take a pending interrupt if one is due, then run one instruction.
-    // False when the CSP is stopped (CspState::stop says why) and nothing ran,
-    // or when the instruction it ran stored into a watched word: then
-    // stepRanBeforeStop() is true and the CSP is stopped after it.
+    // False when the CSP is stopped (CspState::stop says why) and nothing
+    // ran.  A stop the instruction itself makes (a wait, a power-off
+    // request) comes after it: that step returns true, the next false.
     // An op-3 prefix and the instruction it modifies run as one step (no
     // interrupt, one clock tick between them) but count and trace as two.
     bool step();
-    // Whether the last step() that returned false ran its instruction first
-    // (a watchpoint stop).
-    bool stepRanBeforeStop() const { return ranBeforeStop_; }
     // Run up to `limit` instructions; returns how many ran.
     uint64_t run(uint64_t limit);
 
@@ -92,7 +92,7 @@ public:
     const std::set<uint16_t>& reportingBreakpoints() const { return reporting_; }
 
     // ---- the event conditions, the history ring, the I/O log, symbols
-    // (CspDebug, section 17.5).  Change them through debug(), then call
+    // (CspDebug, section 17.6).  Change them through debug(), then call
     // debugChanged(): the core consults them only while one is set.
     CspDebug& debug();
     const CspDebug* debugState() const { return debug_.get(); }
@@ -227,7 +227,6 @@ private:
     // The stop is at a control storage breakpoint: the instruction at
     // stopAddress has had its tick and sampling and not yet run.
     bool stoppedBeforeInstruction_ = false;
-    bool ranBeforeStop_ = false;
 };
 
 }  // namespace sim36::processors::microcode
