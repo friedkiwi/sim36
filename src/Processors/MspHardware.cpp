@@ -518,11 +518,12 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
 
 namespace {
 
-// The high byte's address of a 2-byte access.  In 60-7F the registers are
-// pairs with the high byte at the odd address, and either byte's address
-// names the whole pair (section 18.4, INFERRED); elsewhere the pair is the
-// address and the one below it.
-uint16_t pairHigh(uint16_t a) { return (a >= 0x60 && a <= 0x7F) ? static_cast<uint16_t>(a | 1) : a; }
+// The high byte's address of a 2-byte access outside the ATRs and PACTs:
+// registers pair as 2-byte registers with the high byte at the odd address,
+// and either byte's address names the whole pair (section 18.4 for 60-7F,
+// section 18.8 elsewhere, INFERRED).  At an odd address this is the
+// research's pair (a, a-1); at an even one it is (a+1, a).
+uint16_t pairHigh(uint16_t a) { return static_cast<uint16_t>(a | 1); }
 // The PACT registers sit among the ATRs, and like an ATR each address is one
 // register to a 2-byte access: the low byte is the register (18.4, INFERRED).
 bool isPactAddress(uint16_t a) { return a >= 0xA0 && a <= 0xA7; }
@@ -531,9 +532,10 @@ bool isPactAddress(uint16_t a) { return a >= 0xA0 && a <= 0xA7; }
 
 uint16_t MspHardware::readRegisterPair(uint16_t address)
 {
-    const uint16_t a = pairHigh(fold(address));
-    if (isAtrAddress(a)) return atrAt(a);
-    if (isPactAddress(a)) return readRegister(a);   // one register, high byte 00 (18.4)
+    const uint16_t named = fold(address);
+    if (isAtrAddress(named)) return atrAt(named);
+    if (isPactAddress(named)) return readRegister(named);   // one register, high byte 00 (18.4)
+    const uint16_t a = pairHigh(named);
     const uint8_t hi = readRegister(a);
     const uint8_t lo = readRegister(static_cast<uint16_t>((a - 1) & 0x1FF));
     return static_cast<uint16_t>((hi << 8) | lo);
@@ -541,13 +543,14 @@ uint16_t MspHardware::readRegisterPair(uint16_t address)
 
 void MspHardware::writeRegisterPair(uint16_t address, uint16_t value)
 {
-    const uint16_t a = pairHigh(fold(address));
-    if (isAtrAddress(a)) {
+    const uint16_t named = fold(address);
+    if (isAtrAddress(named)) {
         if (atrBeyondStorage(value)) { storageException(); return; }
-        atrAt(a) = atrValue(value);
+        atrAt(named) = atrValue(value);
         return;
     }
-    if (isPactAddress(a)) { writeRegister(a, static_cast<uint8_t>(value)); return; }
+    if (isPactAddress(named)) { writeRegister(named, static_cast<uint8_t>(value)); return; }
+    const uint16_t a = pairHigh(named);
     writeRegister(a, static_cast<uint8_t>(value >> 8));
     writeRegister(static_cast<uint16_t>((a - 1) & 0x1FF), static_cast<uint8_t>(value));
 }
