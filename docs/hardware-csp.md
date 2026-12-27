@@ -1312,6 +1312,54 @@ Where the build differs from 17.1 and 17.2, and why:
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
 
+### 17.5 Audit after the attachments' bring-up (milestone 3)
+
+Bring-up of the DSA, the diskette, the fixed disk, the work station
+controller and the console ran the microcode for hundreds of millions of
+instructions. The questions agents asked of the monitor, and the shell and
+Python scripts they wrote when it could not answer, show what is missing.
+
+| Question bring-up asked | How it was answered | Gap |
+|---|---|---|
+| What led to this stop (a BEA3, a wait, an unexpected level)? | rerun to N minus a few thousand, `trace csp`, step the rest, read the tail | no record of the recent past without a rerun and a full trace |
+| Where is it spinning? | sort and count a trace's addresses | no profile |
+| Which segment or test step is running, each time it changes? | a script that steps in chunks and dumps a control storage word; or a breakpoint at the dispatcher, then 80 times `step`, `show csp`, and a parse of the output | a breakpoint can only stop; it cannot report and run on as `watch` does |
+| When does the SRC change, and to what? | step in chunks and read `show csp` | no SRC condition |
+| When does it enter level n? | trace and grep | no level condition |
+| When does the microcode talk to device xx? | `trace disk` (only the disk cards), trace and grep for IO instructions | no channel-wide I/O log, no stop on a device |
+| What does this code do? | `dis cs` plus a private notes file read beside it | no private names at run time |
+| The state of each card | `show devices` (each card's describe()), `show csp`, `show csp:c0` | none: already there |
+| Every console write | `trace ws` | none: already there |
+| Stores into a control storage word (segment id, step table) | `watch cs` (cycle-steal stores go through it too) | none: already there |
+| Run until an address or a count | `break cs` then `step <large>`; `step n` | none for the address; `step` itself belongs to the follow-up track (exactness), so no `step until` here |
+
+The MSP side has the same gaps for history, profile and reporting
+breakpoints. It has no SRC, levels or channel, so those conditions are the
+microcode CSP's only.
+
+**Decided additions.** All extend existing verbs: `trace` gets two
+classes, `show cpu` and `show csp` get sub-words, `break` gets condition
+forms and one modifier, and `set csp` one keyword. No new verb.
+
+| Form | Does |
+|---|---|
+| `trace history` (a class, combined with others as usual, e.g. `trace csp,history`) | keeps the last 65536 instructions of each processor in a ring: for the microcode CSP and each CSP/I the trace record (count, level, address, words, SRC); for the MSP its IAR, instruction bytes and count. Off by default; nothing is recorded and nothing costs while it is off |
+| `show csp[:c0] history [n]` | the last n (default 32) recorded instructions, oldest first, in the trace line format with the disassembly, and a marker where the level changes |
+| `show cpu history [n]` | the same for the MSP: count, IAR, bytes, disassembly |
+| `show csp[:c0] hot [n]` / `show cpu hot [n]` | the n (default 16) addresses that occur most in the ring, with counts and shares: where it spins |
+| `break csp[:c0] src <hex>\|change` | stops after the instruction that sets the SRC to the value, or changes it |
+| `break csp[:c0] level <0-5\|m>` | stops after the instruction that entered the level (an interrupt is taken before its first instruction, so the stop is after that first instruction) |
+| `break csp[:c0] io <device>[-<device>]` | stops after an I/O instruction or SILSB on the processor's channel that addresses the device (or range) |
+| `... report` on any `break` form (`break cs 6495 report`, `break csp src change report`, `break 1234 report`) | the breakpoint prints one line and the processor runs on, as `watch` does: the count, the level, the SRC, the address and the running level's WR0-7 (MSP: IAR, XR1, XR2, ARR, PSR) |
+| `break list`, `break clear`, `break clear csp[:c0]` | list and clear the condition forms too; `break clear csp` only the conditions |
+| `trace io` | one line per operation on the microcode CSP's channel and on each CSP/I's: count, processor, level, instruction address, operation, device, modifier, value. Cheap enough to leave on for a slice |
+| `set csp[:c0] symbols <file>\|off` | loads a private symbol file (`<hex address> <name>` lines, `#` comments) for that processor's control storage at run time. `dis cs` prints a label line, `show ... history`, `hot`, breakpoint stops and reports name `name+off`. The file stays outside the repository; SIM/36 ships none |
+
+Rules: every condition stop is the usual one status line and `step` or
+`start` goes on, as from `break cs`. With none of these set, the CSP's loop
+pays one pointer test per instruction; the setup run is timed before and
+after (17.6).
+
 ## 18. Milestone 3: the attachments
 
 `set machine csp-attachments default|none` (config key `csp_attachments`)
