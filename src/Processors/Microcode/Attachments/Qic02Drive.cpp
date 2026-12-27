@@ -89,9 +89,9 @@ void Qic02Drive::post(uint8_t s0, uint8_t s1)
 
 // ---- events ----------------------------------------------------------------------
 
-void Qic02Drive::at(uint64_t when, std::function<void()> action)
+void Qic02Drive::at(uint64_t when, Event kind, uint8_t arg)
 {
-    events_.push_back({when, order_++, std::move(action)});
+    events_.push_back({when, order_++, kind, arg});
 }
 
 void Qic02Drive::step(uint64_t now)
@@ -103,9 +103,52 @@ void Qic02Drive::step(uint64_t now)
                                    (e->when == due->when && e->order < due->order)))
                 due = e;
         if (due == events_.end()) return;
-        std::function<void()> action = std::move(due->action);
+        const Pending p = *due;
         events_.erase(due);
-        action();
+        run(p.kind, p.arg);
+    }
+}
+
+void Qic02Drive::run(Event kind, uint8_t arg)
+{
+    switch (kind) {
+    case Event::Take: take(); break;
+    case Event::NextStatus: nextStatus(); break;
+    case Event::Idle: idle(); break;
+    case Event::DataPhase: dataPhase(); break;
+    case Event::RewoundReady:
+        rewindMedium();
+        ready_ = true;
+        break;
+    case Event::SelfTest:
+        if (arg == 0xCA) eraseMedium();
+        rewindMedium();
+        errors_ = kSelfTestGood;
+        ready_ = true;
+        break;
+    case Event::Rewind:
+        rewindMedium();
+        idle();
+        break;
+    case Event::Erase:
+        eraseMedium();
+        idle();
+        break;
+    case Event::SpaceBlock:
+        spaceBlock();
+        idle();
+        break;
+    case Event::SpaceReverse:
+        spaceReverse();
+        idle();
+        break;
+    case Event::SpaceFile:
+        spaceFile(1);
+        idle();
+        break;
+    case Event::Adapter:
+        if (adapterHook_) adapterHook_(arg);
+        break;
     }
 }
 
@@ -135,7 +178,7 @@ void Qic02Drive::setReset(bool on, uint64_t now)
         s0_ = 0;
         s1_ = kS1PowerOnReset;
         exception_ = true;
-        at(now + kResetInit, [this] { idle(); });
+        at(now + kResetInit, Event::Idle);
     }
 }
 
@@ -155,10 +198,7 @@ void Qic02Drive::setOnline(bool on, uint64_t now)
         mode_ = Mode::Idle;
         inData_ = false;
         ready_ = false;
-        at(now + kMotion, [this] {
-            rewindMedium();
-            ready_ = true;
-        });
+        at(now + kMotion, Event::RewoundReady);
     }
     online_ = on;
 }
@@ -176,13 +216,13 @@ void Qic02Drive::setRequest(bool on, uint8_t byte, uint64_t now)
         requestByte_ = byte;
         if (ready_) {
             ready_ = false;
-            at(now + kHandshake, [this] { take(); });
+            at(now + kHandshake, Event::Take);
         }
         // Busy (resetting, moving): the byte is taken when it ends (idle()).
         return;
     }
     if (mode_ == Mode::Status) {
-        at(now + kHandshake, [this] { nextStatus(); });
+        at(now + kHandshake, Event::NextStatus);
         return;
     }
     if (pending_ >= 0) {
@@ -222,7 +262,7 @@ void Qic02Drive::idle()
 void Qic02Drive::illegal(uint64_t now)
 {
     post(0, kS1Illegal);
-    at(now + kHandshake, [this] { idle(); });
+    at(now + kHandshake, Event::Idle);
 }
 
 void Qic02Drive::nextStatus()
@@ -257,7 +297,7 @@ void Qic02Drive::command(uint8_t c, uint64_t now)
             statusBytes_.assign(6, 0);
         }
         mode_ = Mode::Status;
-        at(now + kHandshake, [this] { nextStatus(); });
+        at(now + kHandshake, Event::NextStatus);
         return;
     }
     if (exception_) {   // a command before the status is read
@@ -270,49 +310,38 @@ void Qic02Drive::command(uint8_t c, uint64_t now)
     }
     if (!present() && (needsOnline(c) || c == 0x21 || c == 0x22 || c == 0x24)) {
         post(kS0NoCartridge, 0);
-        at(now + kHandshake, [this] { idle(); });
+        at(now + kHandshake, Event::Idle);
         return;
     }
     const bool protectedCartridge = writeProtected();
     auto refuseWrite = [&] {
         post(kS0WriteProtected, 0);
-        at(now + kHandshake, [this] { idle(); });
+        at(now + kHandshake, Event::Idle);
     };
     switch (c) {
     case 0xC2: case 0xCA: case 0xCB:
         // Self tests; the result goes to status byte 3.  CA writes the
         // cartridge and is refused on a protected one.
         if (c == 0xCA && protectedCartridge) { refuseWrite(); return; }
-        at(now + kMotion, [this, c] {
-            if (c == 0xCA) eraseMedium();
-            rewindMedium();
-            errors_ = kSelfTestGood;
-            ready_ = true;
-        });
+        at(now + kMotion, Event::SelfTest, c);
         return;
     case 0x01: case 0x02: case 0x04: case 0x08: case 0x11: case 0x12: case 0x14: case 0x18:
-        at(now + kHandshake, [this] { idle(); });   // select drive (and lock the cartridge)
+        at(now + kHandshake, Event::Idle);   // select drive (and lock the cartridge)
         return;
     case 0x2E:
-        at(now + kHandshake, [this] { idle(); });   // vendor unique: accepted, nothing done
+        at(now + kHandshake, Event::Idle);   // vendor unique: accepted, nothing done
         return;
     case 0x21: case 0x24:   // to load point; initialise (to the end and back)
-        at(now + kMotion, [this] {
-            rewindMedium();
-            idle();
-        });
+        at(now + kMotion, Event::Rewind);
         return;
     case 0x22:
         if (protectedCartridge) { refuseWrite(); return; }
-        at(now + kMotion, [this] {
-            eraseMedium();
-            idle();
-        });
+        at(now + kMotion, Event::Erase);
         return;
     case 0x40: case 0x41:
         if (protectedCartridge) { refuseWrite(); return; }
         mode_ = Mode::Write;
-        at(now + kHandshake, [this] { dataPhase(); });
+        at(now + kHandshake, Event::DataPhase);
         return;
     case 0x60: case 0x62:
         if (protectedCartridge) { refuseWrite(); return; }
@@ -323,29 +352,20 @@ void Qic02Drive::command(uint8_t c, uint64_t now)
             note(fmt::format("file mark: {}", e.what()));
         }
         mode_ = Mode::Idle;
-        at(now + kMotion, [this] { idle(); });
+        at(now + kMotion, Event::Idle);
         return;
     case 0x80: case 0x82:
         mode_ = Mode::Read;
-        at(now + kMotion, [this] { dataPhase(); });
+        at(now + kMotion, Event::DataPhase);
         return;
     case 0x81:
-        at(now + kMotion, [this] {
-            spaceBlock();
-            idle();
-        });
+        at(now + kMotion, Event::SpaceBlock);
         return;
     case 0x89:
-        at(now + kMotion, [this] {
-            spaceReverse();
-            idle();
-        });
+        at(now + kMotion, Event::SpaceReverse);
         return;
     case 0xA0:
-        at(now + kMotion, [this] {
-            spaceFile(1);
-            idle();
-        });
+        at(now + kMotion, Event::SpaceFile);
         return;
     default: break;
     }

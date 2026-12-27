@@ -65,6 +65,8 @@ public:
     std::vector<std::string> describe() override;
 
     Qic02Drive& drive() { return drive_; }
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a) override;
 
 private:
     bool wrapMode() const { return (wrap44_ & 0x08) != 0; }
@@ -74,6 +76,7 @@ private:
     void wrapStrobe();
     void arm(bool write);
     void go();
+    void adapterEvent(uint8_t code);
     void moveWrite();
     void moveRead();
     void note(const std::string& text);

@@ -546,3 +546,31 @@ TEST_CASE("6157 machine: device 2 at B0 answers 1F with a tape drive configured;
         CHECK((mm.csp().controlStore().word(0x0011) & 0x20) == 0x20);
     }
 }
+
+TEST_CASE("6157: a checkpoint taken while a command runs carries the adapter, the drive and its timed events")
+{
+    TestTape t;
+    Bench b;
+    b.drive.load(t.open(false, true));
+    b.reset();
+    REQUIRE(b.until(0x10));
+    b.status();
+    // Rewind taken and running: its end is a pending event.
+    b.put(0x6, 0x21);
+    b.put(0x5, 0x0C);
+    REQUIRE(b.until(0x08));
+    b.put(0x4, 0x30);
+    b.put(0x5, 0x04);
+    CspArchive w;
+    b.tape->checkpoint(w);
+
+    Bench c;
+    c.drive.load(t.open(false));
+    c.channel.time = b.channel.time;
+    CspArchive r(w.bytes());
+    c.tape->checkpoint(r);
+    CHECK(r.atEnd());
+    CHECK(c.tape->describe() == b.tape->describe());
+    CHECK((c.get(0x4) & 0x02) == 0);
+    REQUIRE(c.until(0x02));   // the restored drive finishes the rewind
+}

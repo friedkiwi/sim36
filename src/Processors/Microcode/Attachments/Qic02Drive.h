@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "Processors/Microcode/CspArchive.h"
+
 namespace sim36::devices {
 class TapeDrive;
 }
@@ -81,8 +83,17 @@ public:
     bool writeBlock(const std::vector<uint8_t>& block);
     // The adapter takes Ready down while it moves a block and gives it back.
     void setReady(bool on) { ready_ = on; }
-    // Schedule an adapter action on the drive's clock.
-    void at(uint64_t when, std::function<void()> action);
+    // The drive's timed events.  Adapter events carry the adapter's own
+    // code and come back through the adapter hook.
+    enum class Event : uint8_t {
+        Take, NextStatus, Idle, DataPhase, RewoundReady, SelfTest, Rewind, Erase, SpaceBlock, SpaceReverse, SpaceFile,
+        Adapter
+    };
+    void at(uint64_t when, Event kind, uint8_t arg = 0);
+    void setAdapterHook(std::function<void(uint8_t)> hook) { adapterHook_ = std::move(hook); }
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp); the
+    // cartridge's position is the machine's to save.
+    void checkpoint(CspArchive& a);
 
     // The last command byte the drive ran, for `show csp` and traces.
     int lastCommand() const { return command_; }
@@ -133,12 +144,15 @@ private:
     bool inData_ = false;
     bool erased_ = false;   // erased since the last write: blank from load point
     std::function<void()> dataHook_;
-    struct Event {
+    void run(Event kind, uint8_t arg);
+    struct Pending {
         uint64_t when;
         uint64_t order;
-        std::function<void()> action;
+        Event kind;
+        uint8_t arg;
     };
-    std::vector<Event> events_;
+    std::vector<Pending> events_;
+    std::function<void(uint8_t)> adapterHook_;
     uint64_t order_ = 0;
     std::function<void(const std::string&)> log_;
 };

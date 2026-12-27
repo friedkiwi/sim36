@@ -19,6 +19,10 @@ constexpr uint8_t kCauseBufferReady = 0x02;
 constexpr uint8_t kCauseWritten = 0x08;
 constexpr uint8_t kCauseParity = 0x10;
 constexpr uint8_t kCauseInterrupts = 0x16;
+// The adapter's timed events on the drive's clock.
+constexpr uint8_t kEventBufferReady = 1;
+constexpr uint8_t kEventWrite = 2;
+constexpr uint8_t kEventRead = 3;
 
 }  // namespace
 
@@ -29,6 +33,7 @@ Tape6157::Tape6157(StorageDataPath& path, devices::TapeDrive* drive) : path_(pat
     exceptionWas_ = drive_.exception();
     drive_.setLog([this](const std::string& text) { note("drive: " + text); });
     drive_.setDataHook([this] { go(); });
+    drive_.setAdapterHook([this](uint8_t code) { adapterEvent(code); });
 }
 
 void Tape6157::note(const std::string& text)
@@ -250,7 +255,7 @@ void Tape6157::attachmentLoad(uint8_t m, uint8_t value)
             buffer_.resize(path_.fromStorage(buffer_.data(), n));
         }
         path_.transferEnded();
-        drive_.at(path_.clockTime() + Qic02Drive::kHandshake, [this] { causes_ |= kCauseBufferReady; });
+        drive_.at(path_.clockTime() + Qic02Drive::kHandshake, Qic02Drive::Event::Adapter, kEventBufferReady);
         note(fmt::format("block of {} bytes prepared{}", n, (controlLoads_[0xC] & 0x04) != 0 ? " from storage" : ""));
     }
 }
@@ -272,12 +277,17 @@ void Tape6157::go()
     armed_ = -1;
     drive_.setReady(false);
     poll();
-    drive_.at(path_.clockTime() + Qic02Drive::kBlock, [this, write] {
-        if (write)
-            moveWrite();
-        else
-            moveRead();
-    });
+    drive_.at(path_.clockTime() + Qic02Drive::kBlock, Qic02Drive::Event::Adapter, write ? kEventWrite : kEventRead);
+}
+
+void Tape6157::adapterEvent(uint8_t code)
+{
+    switch (code) {
+    case kEventBufferReady: causes_ |= kCauseBufferReady; break;
+    case kEventWrite: moveWrite(); break;
+    case kEventRead: moveRead(); break;
+    default: break;
+    }
 }
 
 void Tape6157::moveWrite()
