@@ -23,6 +23,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/MediaInspection.h"
+#include "Monitor/SnapshotInspection.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/FileNotFoundError.h"
@@ -1572,7 +1573,14 @@ std::string SimulatorSession::panicAnswer(const std::string& answer)
 
 void SimulatorSession::snapshot(const Args& a)
 {
-    need(a, 3, "snapshot save|load <checkpoint>");
+    need(a, 3, "snapshot save|load|info|dump|show <checkpoint> ...");
+    if (eq(a[1], "info") || eq(a[1], "dump") || eq(a[1], "show")) {
+        // Read from the file; the machine, if any, is not touched.
+        Args b = a;
+        b[2] = resolvePath(a[2]);
+        fmt::print("{}", snapshotview::command(b));
+        return;
+    }
     if (a.size() != 3 || (!eq(a[1], "save") && !eq(a[1], "load"))) throw MonitorError("snapshot save|load <checkpoint>");
     std::string path = resolvePath(a[2]);
     if (eq(a[1], "save")) {

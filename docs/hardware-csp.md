@@ -1000,6 +1000,34 @@ its first menu (520 M instructions, about 50 s to reach), restores it in a
 new process (about 10 s, including the keys), types 18 and Enter, and
 needs the same CSP status and console screen as the straight run.
 
+### 10.2 Inspecting a checkpoint without restoring it
+
+`snapshot info|dump|show <file>` reads a checkpoint through
+`MachineSnapshot::readIndex`, `readSection`, `readDefinition` and
+`readNativeRuntime` (`src/Monitor/SnapshotInspection.cpp`). It builds no
+machine and extracts no media, and it works with or without a constructed
+machine, which it does not touch.
+
+| Form | Prints |
+|---|---|
+| `snapshot info <file>` | the version; each section with its offset and size; the machine the definition describes (model, CSP type, attachments, IPL source and option); for a constructed machine, the CSP's level, MAR and instruction count, the MSP's IAR and run state, and each controller processor's level and MAR |
+| `snapshot show <file> csp[:<address>]` | the register part of `show csp` for the CSP or a controller processor: one formatter, shared with the live `show csp` |
+| `snapshot show <file> cpu` | the MSP's registers, as `show cpu` shows them |
+| `snapshot dump <file> <address> [length]` | main storage, in `dump`'s format |
+| `snapshot dump <file> cs[:<address>] <address> [length]` | control storage words, in `dump cs`'s format |
+
+On a microcode machine, it reads the `runtime.microcode` record part by
+part at its tags. A part tag is a uint64 length and the tag's bytes, and the
+record's other strings never hold one. It walks: the machine part (the
+model); main storage and the MSP's registers and run state; `csp state`
+through the archive's own `checkpointOf`; `control storage`. For a
+controller processor it finds the `bus coupler` part whose address matches,
+then the next `csp state` and `control storage`. A change to those parts'
+order or contents has to change the inspection too. The unit test
+(`snapshot inspection:` in `tests/MediaInspectionTests.cpp`) compares the
+registers read from the file with `show csp` on the machine that saved
+them.
+
 ## 11. Models
 
 The 5362 is the first target. Everything that differs below must come from a
@@ -1317,7 +1345,7 @@ main storage, as it always has. This holds on both kinds of CSP.
 | `savemain <file>` | `savemain cs <file>` | the installed words, big-endian, as a ROS file is laid out |
 | `loadfile <path> <a>` | `loadfile cs <path> <a>` | big-endian words; sets nothing else (no IAR on the CSP) |
 | `breakm`, `whereis`, `addrmap`, `tasklist` and the other SSP-structure commands | none | they name SSP members, tasks and address translation. They read main storage and already work, or already refuse with "needs the native control storage model". No CSP counterpart: SIM/36 has no names for IBM's microcode |
-| `snapshot save\|load` | later | checkpointing the microcode CSP is a follow-up in §16; until then `snapshot` refuses on it with that reason |
+| `snapshot save\|load` | the same | the microcode CSP's record (section 10.1); `snapshot info\|dump\|show <file>` reads a checkpoint without restoring it (10.2) |
 | `patch` | none | research patches of the native model's host code |
 
 On the native CSP the `cs` forms refuse with one message: "control storage

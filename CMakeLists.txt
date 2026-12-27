@@ -175,6 +175,7 @@ add_library(sim36core STATIC
     src/Monitor/MonitorCliLive.cpp
     src/Monitor/SelfTest.cpp
     src/Monitor/SimulatorSession.cpp
+    src/Monitor/SnapshotInspection.cpp
     src/Monitor/SrcCode.cpp
     src/Monitor/Tracer.cpp
     src/Machine/Machine.cpp

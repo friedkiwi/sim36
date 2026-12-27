@@ -8,3 +8,6 @@
   Before IPL these, and `vtoc`, `lib`, `sector`, `tape vtoc|files`, read the
   attached images read-only without constructing a machine. See
   docs/microcode.md, "Inspecting the media".
+- `snapshot info|dump|show <file>` inspects a checkpoint without restoring
+  it: its sections, the machine it holds, main or control storage, and the
+  CSP's, a controller processor's or the MSP's registers.

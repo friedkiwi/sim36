@@ -10,6 +10,7 @@
 
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MediaInspection.h"
+#include "Monitor/SnapshotInspection.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/Microcode/CspInstructionSet.h"
@@ -1012,8 +1013,6 @@ void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorVie
 // the interrupt requests and enables, and the error and control bytes.
 void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processors::microcode::CspProcessorView& cp)
 {
-    const CspState& s = *cp.state;
-    auto& regs = cp.core->registers();
     if (cp.coupler == nullptr) {
         fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, mc.statusText());
         for (processors::microcode::BusCoupler* c : mc.busCouplers())
@@ -1021,34 +1020,7 @@ void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processor
     } else {
         fmt::print("{}\n{}\n", MicrocodeControlProcessor::controllerStatusText(*cp.coupler), cp.coupler->statusText());
     }
-    std::string wr;
-    for (int n = 0; n < 8; ++n) wr += fmt::format(" {:04X}", regs.wr(n));
-    fmt::print("level {}  MAR {:04X}  MAB {:04X}  WR{}\n", CspTraceFile::levelChar(s.level), regs.marValue(),
-               regs.mabValue(), wr);
-    const auto& c = s.conditions[static_cast<int>(s.level)];
-    fmt::print("PCR flag={} positive={} negative={} zero={} carry={} equal={}\n", boolText(c.flag),
-               boolText(c.positive), boolText(c.negative), boolText(c.zero), boolText(c.carry), boolText(c.equal));
-    std::string levels;
-    for (int k = 0; k < processors::microcode::kCspLevels; ++k) {
-        const auto level = static_cast<CspLevel>(k);
-        levels += fmt::format("  {} {:04X}/{:04X}", CspTraceFile::levelChar(level), regs.lsr(regs.mar(level)),
-                              regs.lsr(regs.mab(level)));
-    }
-    fmt::print("MAR/MAB{}\n", levels);
-    for (int i = 0; i < 64; i += 8) {
-        std::string line = fmt::format("LSR {:02X}:", i);
-        for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", s.lsr[static_cast<std::size_t>(i + j)]);
-        fmt::print("{}\n", line);
-    }
-    std::string requests;
-    for (int k = 1; k <= 5; ++k) requests += s.levelRequest(k) ? fmt::format(" {}", k) : std::string();
-    fmt::print("requests{}  timer latch={} (level {})  interrupts enabled={}  checks enabled={}\n",
-               requests.empty() ? " none" : requests, boolText(s.timerLatch), s.timerLevel(),
-               boolText(s.interruptsEnabled), boolText(s.checksEnabled));
-    fmt::print("IL5 latch={}  IL5 enabled={}  external IL5 enabled={}\n", boolText(s.cspIl5Latch),
-               boolText(s.il5InterruptEnabled), boolText(s.externalIl5Enabled));
-    fmt::print("PEB {:02X}  CEB {:02X}  SEB {:02X}  SCB {:02X}  BAR {}\n", s.processorErrorByte, s.channelErrorByte,
-               s.storageErrorByte, s.storageControlByte, s.bankAddress ? 1 : 0);
+    fmt::print("{}", snapshotview::cspRegisters(*cp.state, *cp.family));
     // The cards on the channel: their latches, requests and devices.
     const auto& cards = cp.channel->attachments();
     if (cards.empty()) fmt::print("channel: no attachments\n");

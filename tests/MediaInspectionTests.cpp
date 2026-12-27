@@ -485,3 +485,60 @@ TEST_CASE("media: completion offers the inspection forms")
     CHECK(has(CommandRegistry::complete({"dis", "cs"}), "module"));
     CHECK(CommandRegistry::complete({"diskette", "extract", "PROGA"}).paths);
 }
+
+TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's checkpoint from the file")
+{
+    Media m;
+    // A ROS of our own: two loads, a store into word 0010, a loop.
+    const fs::path ros = m.dir / "ros.bin";
+    {
+        std::vector<uint8_t> bytes;
+        for (int i = 0; i < 4096; ++i) {
+            const uint16_t w = i < static_cast<int>(kProgram.size()) ? kProgram[static_cast<std::size_t>(i)] : 0xBEA3;
+            bytes.push_back(static_cast<uint8_t>(w >> 8));
+            bytes.push_back(static_cast<uint8_t>(w));
+        }
+        Media::write(ros, bytes);
+    }
+    const fs::path ckpt = m.dir / "machine.ckpt";
+    monitor::SimulatorSession session;
+    session.execute("set terminal multiplex off");
+    session.execute("set machine model 5362");
+    session.execute("set machine csp-type microcode");
+    session.execute("set machine csp-attachments none");
+    session.execute("set firmware 5362 " + ros.string());
+    output([&] { session.execute("create disk0 " + (m.dir / "c.img").string() + " 30M --yes"); });
+    output([&] { session.execute("snapshot save " + (m.dir / "blank.ckpt").string()); });
+    const std::string blank = output([&] { session.execute("snapshot info " + (m.dir / "blank.ckpt").string()); });
+    CHECK(contains(blank, "not constructed"));
+    CHECK(contains(refusal([&] { session.execute("snapshot dump " + (m.dir / "blank.ckpt").string() + " 0"); }),
+                   "holds no constructed machine"));
+    output([&] { session.execute("ipl pause"); });
+    output([&] { session.execute("step 3"); });
+    const std::string live = output([&] { session.execute("show csp"); });
+    output([&] { session.execute("snapshot save " + ckpt.string()); });
+
+    const std::string info = output([&] { session.execute("snapshot info " + ckpt.string()); });
+    CHECK(contains(info, "version 44"));
+    CHECK(contains(info, "runtime.microcode"));
+    CHECK(contains(info, "machine  model 5362, csp type microcode"));
+    CHECK(contains(info, "constructed: microcode CSP (5362)"));
+    CHECK(contains(info, "3 instruction(s)"));
+    // The registers read from the file are those `show csp` showed live.
+    const std::string shown = output([&] { session.execute("snapshot show " + ckpt.string() + " csp"); });
+    const auto line = live.find("\nlevel ");
+    REQUIRE(line != std::string::npos);
+    const auto from = line + 1;
+    const auto to = live.find("channel:", from);
+    CHECK(contains(shown, live.substr(from, to == std::string::npos ? std::string::npos : to - from)));
+    CHECK(contains(shown, "LSR 00: 1234"));
+    const std::string cs = output([&] { session.execute("snapshot dump " + ckpt.string() + " cs 0 10"); });
+    CHECK(contains(cs, "0000  a812 a034 e810 0003 bea3"));
+    CHECK(contains(cs, "0008 "));
+    CHECK(contains(output([&] { session.execute("snapshot dump " + ckpt.string() + " 0 10"); }), "000000  00"));
+    CHECK(contains(output([&] { session.execute("snapshot show " + ckpt.string() + " cpu"); }), "IAR 0000"));
+    CHECK(contains(refusal([&] { session.execute("snapshot show " + ckpt.string() + " csp:c0"); }),
+                   "no controller processor at C0"));
+    CHECK(contains(refusal([&] { session.execute("snapshot dump " + ckpt.string() + " cs FFF0 20"); }),
+                   "outside 10000 words"));
+}

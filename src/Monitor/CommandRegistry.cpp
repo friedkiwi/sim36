@@ -50,7 +50,7 @@ const std::vector<Command>& table()
          "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
-        {"snapshot", L::Any, "session", "snapshot save|load <file>", "save or restore a native checkpoint", {}},
+        {"snapshot", L::Any, "session", "snapshot save|load <file> | snapshot info|dump|show <file> ...", "save, restore or inspect a checkpoint", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
         {"firmware", L::Any, "session", "firmware [status|fetch|extract|load] [<model>] ...",
@@ -286,8 +286,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 2) { words({"stdout"}); out.paths = true; }
         else if (pos == 3) words({"--force"});
     } else if (verb == "snapshot") {
-        if (pos == 1) words({"save", "load"});
+        if (pos == 1) words({"save", "load", "info", "dump", "show"});
         else if (pos == 2) out.paths = true;
+        else if (pos == 3 && at(1, "dump")) words({"cs", "cs:c0"});
+        else if (pos == 3 && at(1, "show")) words({"csp", "csp:c0", "cpu"});
     } else if (verb == "loadfile" || verb == "savemain") {
         // An optional `cs` names control storage; the path follows it.
         if (pos == 1) { words({"cs", "cs:c0"}); out.paths = true; }
