@@ -150,6 +150,7 @@ struct MicrocodeMachine {
         cfg.model = "5362";
         cfg.cspType = "microcode";
         cfg.firmwarePaths["5362"] = ros.string();
+        cfg.firmwarePaths["5362-panel"] = "none";   // the modelled panel, whatever files are around
         machine = std::make_unique<machine::Machine>(cfg);
         machine->reset();
         cli = std::make_unique<MonitorCli>(*machine);
@@ -1146,6 +1147,28 @@ TEST_CASE("csp debug: break cpu svc and stop watch the MSP's self-stops; list an
 // stopped CSP.  Each is checked against SIM/36's own show csp / set csp /
 // dump cs / poke cs / break cs / step on the same machine: they must agree.
 
+TEST_CASE("panel: Load in function 2 resets the machine in place and IPLs with Reload")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"step", "3"});
+    REQUIRE(mm.state().instructions == 3);
+    CHECK(mm.csp().panel().iplStatusByte() == 0x00);   // function 1 at power-on
+    mm.run({"panel", "function", "2"});
+    const std::string out = mm.run({"panel", "press", "load"});
+    CAPTURE(out);
+    CHECK(contains(out, "function 2 (Reload): the machine is reset and IPLs in place"));
+    mm.run({"stop"});
+    // The CSP started again from its power-on state, and the ROS reads Reload.
+    CHECK(mm.csp().panel().iplStatusByte() == 0x10);
+    CHECK(mm.csp().operatorPanel().function() == 0x2);
+    // Function 3 wants the key at Service; Load in a function that is no run
+    // function still only reports.
+    mm.run({"panel", "function", "3"});
+    CHECK(contains(refusal([&] { mm.cli->executeTokens({"panel", "press", "load"}); }), "needs the security key"));
+    mm.run({"panel", "function", "5"});
+    CHECK(contains(mm.run({"panel", "press", "load"}), "not a run function"));
+}
+
 TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")
 {
     MicrocodeMachine mm(storeProgram());
@@ -1227,12 +1250,13 @@ TEST_CASE("panel: the security key gates the service functions")
     CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05"));
 }
 
-TEST_CASE("panel: a run function points to ipl, not a second boot path")
+TEST_CASE("panel: Load in a run function resets in place, the way ipl does")
 {
     MicrocodeMachine mm(storeProgram());
     mm.run({"panel", "function", "1"});             // IPL
-    CHECK(contains(mm.run({"panel"}), "boots with `ipl`"));
-    CHECK(contains(mm.run({"panel", "press", "load"}), "boots with `ipl`"));
+    CHECK(contains(mm.run({"panel"}), "press load resets the machine and IPLs"));
+    CHECK(contains(mm.run({"panel", "press", "load"}), "the machine is reset and IPLs in place"));
+    mm.run({"stop"});
 }
 
 TEST_CASE("panel: the native CSP has no control panel")

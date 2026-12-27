@@ -31,6 +31,7 @@
 #include "Processors/Microcode/CspState.h"
 #include "Processors/Microcode/MspBridge.h"
 #include "Processors/Microcode/OperatorPanel.h"
+#include "Processors/Microcode/PanelCard.h"
 #include "Processors/Microcode/ServiceProcessor.h"
 #include "Processors/Microcode/TwinaxStation.h"
 
@@ -178,6 +179,10 @@ public:
     // the panel's run function (section 18.8).
     static uint8_t iplStatusFor(bool fromDiskette, uint8_t panelFunction);
     OperatorPanel& operatorPanel() { return operatorPanel_; }
+    // The control-panel interface card running its own program (section
+    // 18.10), when the panel program file was found at power-on; null
+    // otherwise, and the panel's functions are then modelled (OperatorPanel).
+    PanelCard* panelCard() { return card_.get(); }
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
@@ -186,6 +191,11 @@ private:
     // selection (docs/hardware-csp.md section 18.1).
     void configureAttachments();
     void configurePanel();
+    // Power the panel card on, when its program is there: self test, then
+    // the configured IPL done the way an operator does it on the panel.
+    void powerOnPanelCard(const std::vector<uint16_t>& rosWords);
+    // After the run loop stopped: what the card must see.
+    void panelCardAfterRun();
 
 public:
     // How many 60 MB drives the 5362's fixed disk is for a disk volume: 1
@@ -211,6 +221,8 @@ private:
     std::unique_ptr<MspBridge> bridge_;
     std::unique_ptr<PanelServiceProcessor> panel_;
     OperatorPanel operatorPanel_;
+    std::unique_ptr<PanelCardHost> cardHost_;
+    std::unique_ptr<PanelCard> card_;
     std::unique_ptr<Channel> channel_;
     std::unique_ptr<CspProcessorControl> control_;
     std::unique_ptr<CspCore> core_;

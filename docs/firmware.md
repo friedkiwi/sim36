@@ -29,6 +29,21 @@ when the file is not there.
 - **5364**: the PC writes `S36ROS.CSP` into control storage at power-on. It
   is a file on the PC-DOS support diskette *PC CODE 01*.
 
+**The 5362 panel program (optional).** Beside the ROS, the 5362's
+control-panel card has an EPROM of its own for its microcontroller, an 8031:
+
+| Item | File | Size | What uses it |
+|---|---|---|---|
+| `5362-panel` | `2462239.bin` | 8 192 bytes | the panel card's processor, which SIM/36 emulates (an 8051 core, docs/hardware-csp.md §18.10); not loaded into control storage |
+
+With the file, the 5362's panel is the real one: its program runs the
+self test, the IPL and every panel function, and answers the CSP's panel
+requests. Without it, SIM/36 models the panel's functions itself (§18.9), and
+everything else works the same. `set firmware 5362-panel none` leaves the
+file out even when it is there. The test scripts use the card only when
+`SIM36_FIRMWARE_5362_PANEL` names the file, so a file in the current folder
+never changes a test run.
+
 Control storage holds 16-bit words, stored big-endian: byte 2n of the file
 is the high half of word n.
 
@@ -43,6 +58,7 @@ reachable.
 | Model | URL | SHA-256 |
 |---|---|---|
 | 5362 | `https://www.bitsavers.org/bits/IBM/System_36/firmware/5362_ctl_panel_slot_F_8264792/8264791.bin` | `35911a18baabbf1ec90ea3afa4613a29493237ae8ae61756cf3ca4469764d5c3` |
+| 5362-panel | `https://www.bitsavers.org/bits/IBM/System_36/firmware/5362_ctl_panel_slot_F_8264792/2462239.bin` | `3b480f662b4e786dbddceac57e5852aed096fe13cd0e00da0132e2712fb5a654` |
 | 5363 | `https://www.bitsavers.org/pdf/ibm/system36/5363/firmware/92X7338.bin` | `1646a26218c1c44a97a1204ed59f5fe14e17745c5fae06964672fc020f573f4a` |
 | 5364 | `https://www.bitsavers.org/bits/IBM/System_36/5363/S36-5.25.zip` (10 278 755 bytes) | zip `cd78333bc930c5fb1f8d3b2273a9733d725fd38809d3172adf2d90a52d14c8e5` |
 
@@ -112,6 +128,10 @@ set firmware <model> <path>|default
 | `firmware extract <model> <file>` | Does the same from a copy you hold: the ROS file itself, the bitsavers ZIP, the diskette as `.IMD`, or a flat diskette image. |
 | `firmware load <model>` | Takes the power-on path of a hardware CSP: it finds the file and loads the words, and reports what it loaded. If the file is missing, it asks at the interactive prompt; from a script it fails unless `--yes` is given. |
 | `set firmware <model> <path>` | Configures the file's path; `default` goes back to the current folder. `save config` keeps the setting. In a legacy INI file, the setting is `[machine] csp_ros_<model> = <path>`. |
+
+Every `<model>` above also takes the item `5362-panel`, the panel program.
+`firmware status 5362` lists both 5362 files. `set firmware 5362-panel none`
+leaves the panel program out (only an optional file takes `none`).
 
 The downloads use the same machinery and certificate rules as
 [autoinstall](autoinstall.md): libcurl with the host's own certificate trust,

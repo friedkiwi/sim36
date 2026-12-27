@@ -42,8 +42,15 @@ public:
 // does not perform: it stops the CSP and says so.  The research
 // emulator's panel stand-in answers the same way, so a run here stops where
 // it stops.
+class PanelCard;
+
+// With the panel card's program present (PanelCard, section 18.10) the
+// answers and the actions come from the card instead: each of these
+// requests stops the CSP for panel service, the card's program reads the
+// instruction, answers, and restarts the CSP or leaves it stopped.
 class PanelServiceProcessor final : public ServiceProcessor {
 public:
+    void attachCard(PanelCard* card) { card_ = card; }
     // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
     void checkpoint(CspArchive& a);
     explicit PanelServiceProcessor(const CspFamily& family);
@@ -73,6 +80,7 @@ private:
     bool systemInUse_ = false;
     bool consoleCheck_ = false;
     bool powerOff_ = false;
+    PanelCard* card_ = nullptr;
 };
 
 }  // namespace sim36::processors::microcode

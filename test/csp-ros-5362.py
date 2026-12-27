@@ -70,16 +70,31 @@ def records(path):
                 yield line
 
 
-def compare(ref, sim):
-    """0 when identical; else print the first difference and return 1."""
+def compare(ref, sim, card=False):
+    """0 when identical; else print the first difference and return 1.
+
+    With the panel card the CSP starts with the registers the card's own
+    self test left (docs/hardware-csp.md section 18.10), where the reference
+    started from zeros.  The only one a trace line shows is the SRC (LSR
+    0B): until the ROS first writes it, the SRC field is not compared."""
     before = collections.deque(maxlen=CONTEXT)
     a, b = records(ref), records(sim)
     n = 0
+    leftover = None
     while True:
         la, lb = next(a, None), next(b, None)
         if la is None and lb is None:
             print('csp-ros-5362: %d instructions agree with the reference' % n)
             return 0
+        if card and la is not None and lb is not None:
+            fa, fb = la.split(), lb.split()
+            if n == 0:
+                leftover = fb[-1]
+            if leftover is not None and fb[-1] == leftover and fa[:-1] == fb[:-1]:
+                n += 1
+                before.append(la)
+                continue
+            leftover = None
         if la is not None and la == lb:
             n += 1
             before.append(la)
@@ -101,6 +116,17 @@ def compare(ref, sim):
     print('>>> reference: %s' % (la if la is not None else '(end)'))
     print('>>> SIM/36:    %s' % (lb if lb is not None else '(end)'))
     return 1
+
+
+def panel_line():
+    """The panel card is used only when SIM36_FIRMWARE_5362_PANEL names its
+    program (2462239.bin); otherwise it is left out explicitly, so files in
+    the current folder never change the run."""
+    panel = os.environ.get('SIM36_FIRMWARE_5362_PANEL', '')
+    if panel:
+        print('the panel card runs its program %s' % panel)
+        return 'set firmware 5362-panel "%s"\n' % os.path.abspath(panel)
+    return 'set firmware 5362-panel none\n'
 
 
 def main():
@@ -133,12 +159,13 @@ def main():
                     'set machine csp-attachments none\n'
                     'create disk0 "%s" 20M\n'
                     'set firmware 5362 "%s"\n'
+                '%s'
                     'trace csp\n'
                     'ipl pause\n'
                     'step %d\n'
                     'trace off\n'
                     'show csp\n'
-                    'quit\n' % (disk, os.path.abspath(ros), RUN_LIMIT))
+                    'quit\n' % (disk, os.path.abspath(ros), panel_line(), RUN_LIMIT))
         # About 2.5 million trace lines: to a file, not into memory.
         with open(output, 'w') as out:
             p = subprocess.run(isolated([sim36, '-s', script]), cwd=tmp, stdin=subprocess.DEVNULL,
@@ -162,7 +189,7 @@ def main():
             return 1
         if 'stopped:' not in ''.join(other):
             print('FAIL: the CSP did not stop within %d instructions' % RUN_LIMIT)
-        rc = compare(ref, trace)
+        rc = compare(ref, trace, bool(os.environ.get('SIM36_FIRMWARE_5362_PANEL', '')))
         keep = os.environ.get('SIM36_CSP_TRACE_KEEP', '')
         if keep:
             os.makedirs(keep, exist_ok=True)

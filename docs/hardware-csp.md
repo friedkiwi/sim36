@@ -902,7 +902,7 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
-### 10.1 As built: the checkpoint file (version 46)
+### 10.1 As built: the checkpoint file (version 48)
 
 `snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
 stream. Decompressed it is:
@@ -953,7 +953,12 @@ part tags (strings) between the parts. The parts, in order:
    stop). `control storage`: the installed size, every word, the
    bad-parity marks. `csp core`: a prefix in progress and a debug resume.
    `msp bridge`: the storage words with recorded checks and the level 5
-   timing. `panel`: the IPL option, status and lights. `run loop`: the
+   timing. `panel`: the IPL option, status and lights. `panel card
+   present`: whether the 5362 panel card ran its program, then (if it did)
+   `panel card`: its 8051's RAM, special registers, program counter, cycle
+   count and interrupt/serial state, and the card's latches (since version
+   48; a session without the program refuses such a record, and a record
+   without the card drops a card this session has). `run loop`: the
    quantum position and a due MSP instruction (section 17.5).
 4. `channel`: the card count, then each card in channel order: `data storage
    attachment` (latches, counters, buffers, timer, serializer, then each
@@ -2326,7 +2331,8 @@ it with one verb.
 **Where the functions live.** The control-panel interface card carries its own
 microcontroller with its own firmware; that firmware runs the panel functions
 by driving the stopped CSP over the service interface (stop, sense and load
-registers, step). The CSP IPL ROS sits on the same card but holds none of
+registers, step). With the card's program file SIM/36 runs that firmware
+itself (§18.10); without it SIM/36 uses the model below. The CSP IPL ROS sits on the same card but holds none of
 them — a static read of the ROS finds only the IPL-status and load-option
 senses on one straight-line path, no function dispatch and no display/alter or
 step routine, and the ROS is overlaid once IPL finishes. On the 5364 the PC
@@ -2350,7 +2356,7 @@ same state. On the native CSP it refuses, as the `cs` forms do.
 
 | Fn | What it is | What `panel` does |
 |---|---|---|
-| `1`–`4` | IPL, Reload, IPL diagnostic diskette, Dump | `press load` boots with `ipl` (source/option from `set machine`); `3` needs the key in Service; no second boot path |
+| `1`–`4` | IPL, Reload, IPL diagnostic diskette, Dump | `press load` in 1-3 resets the machine in place (the same reset as `ipl`) and IPLs with that function: sense 7 is 00, 10 or 20; `3` needs the key in Service |
 | `5`,`6`,`8` | System Reset, Power Off, Lamp Test | reported |
 | `7` | Console Alter/Display | a CSP microcode utility loaded from disk (main storage, control storage, disk, I/O storage, MSP registers from the console): the panel only starts it; SIM/36 does not emulate it. The monitor's `dump`/`poke`/`sector` are that capability (§20), and function 7 runs unmodified once an SSP system runs on the CSP |
 | `9` | Start CSP | resumes; `start` runs it |
@@ -2381,15 +2387,160 @@ function.
 | Function 7 (Console Alter/Display) is CSP microcode loaded from disk, covering main storage, control storage, disk, I/O storage and MSP registers | HIGH | the manual describes it stopping the MSP and using the system console, distinct from the panel functions; the panel only starts it |
 | Each modelled function reads/writes exactly the state `show csp`/`set csp`/`dump cs`/`poke cs`/`break cs`/`step` address | VERIFIED (by construction + tests) | the panel calls the same accessors; the `panel:` tests assert equality |
 | The security key gates the service functions (Service or Manual) and function 3 (Service) | INFERRED | the manual states the gate for the diagnostic IPL; extending it to the other service functions is operational judgement |
-| The hex-entry/display protocol: one datum at a time, latched on the first Enter, altered on the next, Start steps | ASSUMED | a faithful, operable model of the panel card's firmware, which SIM/36 does not run; the firmware's exact key handling is not reproduced (a later option is to emulate the panel card's 8051) |
+| The hex-entry/display protocol: one datum at a time, latched on the first Enter, altered on the next, Start steps | observed in the panel firmware (the modelled form differs in keys, not in results) | the real panel (§18.10) keys four digits with four Input keys, runs the function with Start Function and flips address/value with Display. D: Start shows the word, Start again writes the keyed value (when changed) and moves to the next word. C: Start shows the LSR, Start again steps the CSP one instruction and shows it again. The modelled `press enter` gives the same values; `tests/PanelCardTests.cpp` checks C and D on one state |
+| The security key gates the panel's keys | observed in the panel firmware | at Normal only Select Function and Start Function work, and Select Function keeps function 1 (so Reload and the diagnostic IPL are selected at Service), the panel IPLs by itself at power-on with function 1, and the Input digits (the IPL option) are cleared; at Service every key works and power-on does not IPL. So an IPL with an option, such as option 1000 of the self-test diskette, is done at Service |
+| Function 2 (Reload) and 3 reach the ROS as the IPL status sense | observed in the panel firmware | sense 7 answers 00, 10 or 20 for functions 1, 2 and 3 (bits 6-7 are two card inputs, 0 here); senses 5 and 9 answer the low and high byte of the keyed digits |
+| Processor load F,C (hardware IPL request) | observed in the panel firmware (differs from the model) | the panel program acknowledges it and restarts the CSP; the modelled panel stops for it. The modelled form is kept as is for now, as the gates' paths never reach it |
+| Address compare | observed in the panel firmware | function E: key the address, Display, set the rightmost digit to 1, Start Function; when the CSP reaches the address the card stops it, turns the compare off, selects function E and shows status 2 |
 | The `C`/`e` naming and that function `C` is the LSR display/alter | HIGH | from the manual's function index |
-| Load/Start in a run function drive the machine's existing `ipl`/run, not a panel-private boot | own design | avoids a second boot command path; the run-function boot is §18.1/§19 |
+| Load in a run function resets the machine in place and IPLs with that function, using the same reset as `ipl` | own design (the panel's Load) | one reset path; the selected function reaches the ROS as sense 7 |
 
 **The password-recovery scenario (acceptance, not target).** The realistic use
 of the built-in debugger is the lost sign-on recovery a customer engineer did —
 with function 7, Console Alter/Display, which needs SSP running on the CSP, not
 yet there on the microcode CSP. The same goal with SIM/36's own monitor tools,
 on a running SSP system, is §20.
+
+### 18.10 The control-panel card running its own program
+
+The 5362's control-panel card (slot F) is a small computer: an Intel 8031
+with 128 bytes of RAM, an 8 KiB program EPROM (2462239) and, in the same
+program space just after it, the CSP's IPL ROS (8264791). The two EPROM
+images close with the same checksum rule, which is how they were matched.
+When the user has the program file (docs/firmware.md, item `5362-panel`)
+SIM/36 runs it unmodified on its own 8051 core, and the panel is the real
+one. Without it the panel is modelled (§18.9). SIM/36 holds no byte of either
+file; the tests that need them skip without them.
+
+**The 8051 core** (`Mcs51Core`) is clean-room work from the public MCS-51
+instruction set and peripheral descriptions:
+- every opcode, with its cycle count;
+- port reads of the pins, but of the latch for read-modify-write;
+- timers 0 and 1 in modes 0-3;
+- the serial port in modes 0-3, with the baud rate from timer 1;
+- external interrupts;
+- two interrupt priorities.
+
+`tests/Mcs51Tests.cpp` has its own vectors: hand-assembled programs for the
+flags, DA, MUL/DIV, banks, bit space, MOVX/MOVC, ports, a timer interrupt and
+a serial frame.
+
+**The card around it** (`PanelCard`), all observed in the panel firmware:
+- **Display and keys.** Port 1 selects one of five display digits (four data
+  digits and the function digit) and one of seven key lines. A segment latch
+  drives the digit, active low. One input bit reads the selected key.
+- **Inputs.** Port 3 reads the CSP stopped line and the security switch.
+- **Service interface.** A set of external registers:
+  - two data bytes with their odd-parity bits;
+  - a command register and a strobe;
+  - a status byte with the CSP's level code and a check bit;
+  - the lights;
+  - a parity-latch reset;
+  - the system reset and power-off pulses.
+- **Commands.** Through the interface the program can:
+  - stop, start, reset or step the CSP, or quiesce it;
+  - read the processor and channel error bytes and the condition register;
+  - load the data, mode and address registers;
+  - run a mode word, a small operation on the CSP: read or write a local
+    storage register or a control-storage word, set the run control and the
+    compare address, or read the interrupt level backup or an MSP register.
+
+  The command set is the same as the one the 5364's PC uses on that machine
+  (the research's PC-side notes).
+- **The serial port** is a remote panel for the service position. It works
+  only at Service and is not connected here.
+
+**What it does.** Observed in the panel firmware unless the line says otherwise:
+- **Power-on.** The program checks its RAM, timer and EPROM checksums, then
+  tests the service interface on the CSP. It resets the CSP, writes and reads
+  back registers and control storage, and checks the parity, wrap and
+  condition-register paths. A failure shows a code E0xx on the display.
+- **IPL (functions 1, 2, 3 with Start Function).** The program:
+  1. stops the CSP;
+  2. saves the CSP's state to control storage if the CSP stopped on a check;
+  3. resets the CSP and runs the interface test again;
+  4. writes the whole ROS from its own program space into control storage,
+     a word at a time;
+  5. resets the CSP and starts it.
+
+  SIM/36 drives this the way an operator does. It sets the switch to Service,
+  selects the function (3 for the diagnostic diskette, 2 if the panel was
+  left at Reload, else 1), keys the option and presses Start Function. Then it
+  turns the switch to Normal, unless an option was keyed: Normal clears the
+  option.
+- **Serving the CSP.** When the CSP stops on a panel request (processor sense
+  5, 7 or 9, processor load E,x or F,x), the program reads the stopped
+  instruction from the interrupt level backup, answers into the CSP's
+  register, and either starts the CSP again or leaves it stopped:
+
+  | Request | Card's answer |
+  |---|---|
+  | E,0 | Program light; SRC shown; CSP left stopped |
+  | E,3 | Processor light; SRC shown; CSP left stopped |
+  | E,9 / E,A | CSP restarted |
+  | E,C / E,D | Console light on / off; CSP restarted |
+  | F,C | acknowledged; CSP restarted |
+  | F,E | SRC shown; CSP left stopped |
+  | F,F | power off |
+
+  SIM/36 routes these requests from `PanelServiceProcessor` to the card. If
+  the card leaves the CSP stopped, that becomes the same stop the modelled
+  panel would give.
+- **Functions B-E** act on the stopped CSP as §18.9's grades describe.
+  Function 9 starts the CSP. Function 8 lights every lamp and segment.
+  Function F (beyond the list) shows a level number.
+
+**Determinism.** The card runs in the CSP's thread:
+- at power-on, for a key press, and for each panel request;
+- in 8051 cycles, at 12 MHz;
+- until its program has gone quiet.
+
+It runs only at those points, so a run with the card is as repeatable as one
+without. The gates say which they use: `SIM36_FIRMWARE_5362_PANEL` names the
+program, or the scripts set `set firmware 5362-panel none`.
+
+With the card, `csp_ros_5362` still matches the reference trace line for line:
+2,450,031 instructions, the same stop. There is one difference. The CSP starts
+with the registers that the card's self test left, while the reference started
+from zeros. In the trace this shows only as the SRC field of the first two
+lines, before the ROS sets LSR 0B. The script leaves that field out until the
+ROS first changes it, and compares everything else.
+
+**Snapshots** hold the card (section 10.1, since version 48). This includes
+its processor, so a restore goes on exactly where the save was. The program and
+the ROS come from this session's files. Restoring a card record without the
+program is refused, with the command that configures it.
+
+**The `panel` verb** keeps its words, which work the card's keys and switch:
+
+| Words | What they do on the card |
+|---|---|
+| `function X` | presses Select Function until X shows |
+| `enter <hex>` | presses each Input key until its digit shows |
+| `clear` | keys 0000 |
+| `key` | turns the two-position switch (Manual is Service) |
+| `press load`, `start`, `enter` | Start Function |
+| `press display` | the Display key |
+| `press stop` | explains that the 5362 panel has no Stop key |
+
+The answer is the panel as it then shows: digits, function, lights and
+switch.
+
+**Load in a run function**, with or without the card, does what the panel's
+Load does: `panel function 2` then `panel press load` resets the whole machine
+in place and IPLs with function 2. The reset covers the CSP, the MSP and the
+attachments; the media stay attached. With the card its program then does
+the IPL. Without it the modelled panel answers sense 7 with 10 for
+function 2. With the card, function 2 and 3 are selected at Service (`panel
+key service` first), as on the real panel. Without it only function 3 asks
+for Service. `ipl` stays the monitor's own reset.
+
+| Rule | Grade | Why |
+|---|---|---|
+| The panel card's processor is an 8031 running 2462239, with the ROS in the same program space | VERIFIED | the program's reset and interrupt vectors, its use of the 8051's peripherals, and its ROS load from that space all run correctly on the core; the checksum rule is the same for both images |
+| The card's I/O, keys, display and service-interface commands as modelled | observed in the panel firmware | the unmodified program passes its own power-on tests on them and drives every function in the tests |
+| The CSP state after the card's IPL equals the modelled power-on for the ROS's path | observed in the panel firmware | with nothing attached the ROS stops at the same address with the same SRC either way (`tests/PanelCardTests.cpp`) |
+| The two card inputs in the IPL status sense (bits 6-7) read 0 | ASSUMED | their source on the card is not known |
 
 ## 19. Verifying the self-test diskettes
 
