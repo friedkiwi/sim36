@@ -1326,3 +1326,36 @@ TEST_CASE("twinax station: load shadow cursor takes its row and changes nothing 
     CHECK(s.unmodelledCounts().count(Station::kLoadShadowCursor) == 0);
     CHECK(s.commandCounts().at(Station::kEndOfQueue) == 3);
 }
+
+TEST_CASE("twinax station: Write Control Data's byte 2 bit 08 widens the presentation space to 3696 positions")
+{
+    Station s;
+    ready(s);
+    s.receive(msg({Station::kWriteControlData, 0x46, Station::kControl2Wide, Station::kEndOfQueue}));
+    CHECK(s.presentationSpace() == Station::kWidePresentationSpace);
+    s.receive(msg({Station::kLoadAddressCounter, 0x0C, 0xE4, Station::kWriteActivate, 0xC1, 0xC2, 0xC3}));
+    CHECK(s.addressCounter() == 0x0CE7);
+    s.receive(msg({Station::kLoadAddressCounter, 0x0C, 0xE3, Station::kLoadReferenceCounter, 0x0C, 0xE7,
+                   Station::kReadDataModified}));
+    CHECK(s.receive(msg({Station::kReadActivate})) ==
+          std::vector<TwinaxFrame>{{0x00, 0}, {0xC1, 0}, {0xC2, 0}, {0xC3, 0}, {0x00, 7}});
+    // Nothing landed on the screen: 0CE4 is past the narrow space, not
+    // wrapped onto it.
+    for (int p = 0; p < Station::kCells; p++) CHECK(s.buffer()[static_cast<std::size_t>(p)] == 0x00);
+    // Back to 24 x 80: addresses wrap at 2000 again.
+    s.receive(msg({Station::kWriteControlData, 0x46, 0x00, Station::kEndOfQueue}));
+    CHECK(s.presentationSpace() == Station::kPresentationSpace);
+}
+
+TEST_CASE("twinax station: move data goes one byte at a time, so a null moved along a range clears it")
+{
+    Station s;
+    ready(s);
+    writeText(s, 0, 11, "ABCDEFGHI");
+    // A null at 10, letters at 11-19; move 10..20 to 11.
+    s.receive(msg({Station::kLoadAddressCounter, 0x00, 10, Station::kLoadReferenceCounter, 0x00, 11,
+                   Station::kLoadCursorRegister, 0x00, 20, Station::kMoveData}));
+    for (int c = 10; c <= 21; c++) CHECK(s.cell(0, c) == 0x00);
+    CHECK(s.addressCounter() == 21);
+    CHECK(s.referenceCounter() == 22);
+}

@@ -48,6 +48,14 @@ public:
     // kept but not drawn; buffer() and cell() are the screen alone.
     static constexpr int kPresentationSpace = 2000;
     static constexpr int kMessageLine = kPresentationSpace - kCells;
+    // Write Control Data's second byte with bit 08 selects 27 x 132: a
+    // 3696-position space (its message line at 3564-3695).  It is kept and
+    // addressed, not drawn: the console still shows the first 1920.
+    static constexpr int kWidePresentationSpace = 3696;
+    static constexpr int kWideCols = 132;
+    static constexpr uint8_t kControl2Wide = 0x08;
+    int presentationSpace() const { return (control2_ & kControl2Wide) != 0 ? kWidePresentationSpace : kPresentationSpace; }
+    int rowLength() const { return (control2_ & kControl2Wide) != 0 ? kWideCols : kCols; }
 
     // The station command codes (the command frame's data byte).
     enum Command : uint8_t {
@@ -283,6 +291,7 @@ private:
 
     std::array<uint8_t, kCells> buffer_{};
     std::array<uint8_t, kMessageLine> messageLine_{};
+    std::array<uint8_t, kWidePresentationSpace - kPresentationSpace> wide_{};
     uint16_t addressCounter_ = 0;
     uint16_t referenceCounter_ = 0;
     uint16_t cursor_ = 0;

@@ -554,6 +554,7 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     a.io(powered_);
     a.io(buffer_);
     a.io(messageLine_);
+    a.io(wide_);
     a.io(addressCounter_);
     a.io(referenceCounter_);
     a.io(cursor_);
