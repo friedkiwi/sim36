@@ -31,6 +31,7 @@
 #endif
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/MachineSnapshot.h"
 #include "Monitor/MediaInspection.h"
 #include "Monitor/SimulatorSession.h"
 #include "Storage/DiskBackend.h"
@@ -519,7 +520,7 @@ TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's c
     output([&] { session.execute("snapshot save " + ckpt.string()); });
 
     const std::string info = output([&] { session.execute("snapshot info " + ckpt.string()); });
-    CHECK(contains(info, "version 44"));
+    CHECK(contains(info, "version " + std::to_string(sim36::monitor::MachineSnapshot::kVersion)));
     CHECK(contains(info, "runtime.microcode"));
     CHECK(contains(info, "machine  model 5362, csp type microcode"));
     CHECK(contains(info, "constructed: microcode CSP (5362)"));

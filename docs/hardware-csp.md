@@ -902,7 +902,7 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
-### 10.1 As built: the checkpoint file (version 44)
+### 10.1 As built: the checkpoint file (version 45)
 
 `snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
 stream. Decompressed it is:
@@ -910,7 +910,7 @@ stream. Decompressed it is:
 | Part | Encoding |
 |---|---|
 | magic | the 8 bytes `S36CKPT\0` |
-| version | int32, 44 |
+| version | int32, 45 (44 is the first with the index; a 44 file is refused, since its station part predates the line watch) |
 | section count | int32 |
 | index | per section: its name (string), its length in bytes (int64) |
 | sections | each section's bytes, back to back, in index order |
