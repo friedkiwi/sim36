@@ -1308,6 +1308,16 @@ Where the build differs from 17.1 and 17.2, and why:
   runs, its next instruction can come up to three CSP instructions later
   than in an uninterrupted run. With the MSP stopped, a run with
   breakpoints traces the same as one without.
+- **Media, not storage: `dis cs module`, `lib cs` and the `diskette`
+  inspection forms** (docs/microcode.md, "Inspecting the media"). `dis cs
+  module <name|id>` disassembles a microcode module from the diskette or
+  from the disk's load-module directory, at its linked addresses, with the
+  `dis cs` listing. It is a source word after `cs`, not a new verb. `lib cs`
+  lists the control storage library as `lib <name>` lists an SSP library.
+  These forms, and `vtoc`, `lib`, `sector`, `tape vtoc|files`, also work
+  before IPL on the attached images, read-only and without constructing a
+  machine. `dsktread` and `diskread` issue native SVCs and still refuse on
+  the microcode CSP; the media forms cover inspection there.
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).

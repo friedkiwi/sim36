@@ -64,9 +64,9 @@ const std::vector<Command>& table()
         {"stations", L::Any, "inspection", "stations", "show station definitions and state", {}},
         {"trace", L::Any, "inspection", "trace <classes|assist [basic|fortran]|off>", "show or change tracing", {}},
 
-        {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents", {}},
-        {"lib", L::Machine, "inspection", "lib <name> [count]", "list library members", {}},
-        {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors", {}},
+        {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents (before IPL: of disk0)", {}},
+        {"lib", L::Machine, "inspection", "lib <name> [count] | lib cs [id] [extract <file>]", "list library members or the control storage library", {}},
+        {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors (before IPL: of disk0)", {}},
         {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length]", "dump guest storage", {}},
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
@@ -77,14 +77,14 @@ const std::vector<Command>& table()
         {"patch", L::Machine, "debug", "patch ...", "manage research patches", {}},
         {"boot", L::Machine, "debug", "boot", "run control-storage IPL and read boot record", {}},
         {"load", L::Machine, "debug", "load <library> <member>", "load an SSP member", {}},
-        {"dis", L::Machine, "inspection", "dis [cs[:c0]] [address] [count]", "disassemble guest storage", {}},
+        {"dis", L::Machine, "inspection", "dis [cs[:c0]] [address] [count] | dis cs module <name|id> [address] [count]", "disassemble guest storage or a microcode module on the media", {}},
         {"loadfile", L::Machine, "debug", "loadfile [cs[:c0]] <path> <address>", "load raw bytes into guest storage", {}},
         {"savemain", L::Machine, "inspection", "savemain [cs[:c0]] <file>", "export guest main or control storage", {}},
         {"ace", L::Machine, "inspection", "ace <address>|queue <n>", "decode action control elements", {}},
         {"iob", L::Machine, "inspection", "iob <address>", "decode an I/O block", {}},
         {"tu", L::Machine, "inspection", "tu <address>", "decode a terminal unit block", {"tub"}},
         {"diskread", L::Machine, "device", "diskread <sector> [count]", "issue an SVC 40 disk read", {}},
-        {"diskette", L::Machine, "device", "diskette [insert <image>|eject]", "inspect or change the diskette", {}},
+        {"diskette", L::Machine, "device", "diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]", "inspect or change the diskette", {}},
         {"tape", L::Machine, "device", "tape ...", "inspect or operate the tape drive", {}},
         {"dsktread", L::Machine, "device", "dsktread <c> <h> <r> [count]", "issue a diskette read", {}},
         {"dsktwrite", L::Machine, "device", "dsktwrite <c> <h> <r> <hex>", "issue a diskette write", {}},
@@ -351,9 +351,19 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"list", "clear"});
     } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {
         words({"cs", "cs:c0"});
+    } else if (verb == "dis" && pos == 2 && at(1, "cs")) {
+        words({"module"});
+    } else if (verb == "lib" && pos == 1) {
+        words({"cs"});
+    } else if (verb == "lib" && pos == 3 && at(1, "cs")) {
+        words({"extract"});
+    } else if (verb == "lib" && pos == 4 && at(1, "cs") && at(3, "extract")) {
+        out.paths = true;
     } else if (verb == "diskette") {
-        if (pos == 1) words({"insert", "eject"});
+        if (pos == 1) words({"insert", "eject", "vtoc", "files", "map", "modules", "extract"});
         else if (pos == 2 && at(1, "insert")) out.paths = true;
+        else if (pos == 3 && at(1, "extract")) out.paths = true;
+        else if (pos == 4 && at(1, "extract")) words({"text"});
     } else if (verb == "vtoc" && pos == 1) {
         words({"system", "user"});
     } else if ((verb == "tasklist" || verb == "mapstate") && pos == 1) {

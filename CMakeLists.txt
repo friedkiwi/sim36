@@ -165,6 +165,7 @@ add_library(sim36core STATIC
     src/Monitor/CspCommands.cpp
     src/Monitor/MachineCommands.cpp
     src/Monitor/MachineSnapshot.cpp
+    src/Monitor/MediaInspection.cpp
     src/Monitor/MediaCommands.cpp
     src/Monitor/PanicDump.cpp
     src/Monitor/ConfigurationRenderer.cpp
@@ -244,6 +245,7 @@ add_library(sim36core STATIC
     src/Storage/TapeManifest.cpp
     src/Storage/Ebcdic.cpp
     src/Storage/Library.cpp
+    src/Storage/MicrocodeDiskette.cpp
     src/Storage/Vtoc.cpp
     src/Storage/WorkStationConfiguration.cpp
 )
@@ -348,6 +350,7 @@ add_executable(sim36_tests
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/WorkSpaceTests.cpp
+    tests/MediaInspectionTests.cpp
     tests/VtocTests.cpp
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp

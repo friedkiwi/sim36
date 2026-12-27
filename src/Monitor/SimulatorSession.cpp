@@ -22,6 +22,7 @@
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
+#include "Monitor/MediaInspection.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/FileNotFoundError.h"
@@ -397,6 +398,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
 
+    // Media inspection reads the attached images without a machine.
+    if (!machineConstructed() && media::inspectAttached(definition_, resolveRuntimePaths(a))) return;
     if (!machineConstructed() && verb == "ipl") constructMachine();
     if (!machineConstructed()) {
         if (verb == "show") {
@@ -437,6 +440,8 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
     else if (v == "savemain" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
     else if (v == "savemain" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
+    else if (v == "diskette" && b.size() > 3 && eq(b[1], "extract")) b[3] = resolvePath(b[3]);
+    else if (v == "lib" && b.size() > 4 && eq(b[1], "cs") && eq(b[3], "extract")) b[4] = resolvePath(b[4]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);
     else if ((v == "tapetest" || v == "tapesvc") && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "wswrite" && b.size() > 2 && !b[2].empty() && b[2][0] == '@') b[2] = "@" + resolvePath(b[2].substr(1));
