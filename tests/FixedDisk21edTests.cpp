@@ -893,3 +893,33 @@ TEST_CASE("21ED: a read without a scan moves one transfer's sectors whatever 24 
     CHECK(b.get(0x05) == 0x07);
     CHECK(b.get(0x04) == 0xF6);
 }
+
+TEST_CASE("21ED: a write moves at most the sectors 24 counts, however long the attachment's transfer")
+{
+    Bench b;
+    b.wait(2 * kMs);
+    std::vector<uint8_t> mark(FixedDiskDrive::kSectorBytes, 0xEE);
+    for (int s = 5; s <= 9; ++s) b.disk->drive().writeSector(FixedDiskDrive::linear(2, 0, s), mark.data());
+    // Our own pattern: each 256 bytes of a 2 KB transfer different.
+    for (int i = 0; i < 0x800; ++i) b.channel.ms[0x1000 + i] = static_cast<uint8_t>(0x10 + i / 256);
+    // 24 = 00: one sector, the transfer's first 256 bytes.
+    b.fromStorage(0x1000, 16, 128);
+    b.command(0x20, 0x80, 0x02, 0x00, 0x05);
+    std::vector<uint8_t> got(FixedDiskDrive::kSectorBytes);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 5), got.data());
+    CHECK(got[0] == 0x10);
+    CHECK(got[255] == 0x10);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 6), got.data());
+    CHECK(got[0] == 0xEE);
+    CHECK(b.disk->drive().cylinder() == 2);
+    // 24 = FE: two sectors of the 2 KB, and the third left as it was.
+    b.clear();
+    b.fromStorage(0x1000, 16, 128);
+    b.command(0x20, 0x80, 0x02, 0xFE, 0x07);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 7), got.data());
+    CHECK(got[0] == 0x10);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 8), got.data());
+    CHECK(got[0] == 0x11);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 9), got.data());
+    CHECK(got[0] == 0xEE);
+}
