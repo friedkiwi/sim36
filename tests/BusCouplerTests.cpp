@@ -852,6 +852,21 @@ TEST_CASE("work station controller: the CSP/S's op end reset clears the CSP/I's 
     CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x00);
 }
 
+TEST_CASE("work station controller: a block the CSP/I starts to fetch from the CSP/S ends on the CSP/I's side only")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    // Our own program: a one-byte block with count high 80 (bit 40 off), a
+    // move from the CSP/S's control storage into the CSP/I.
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x3E), iol(0x0, 1), li(1, false, 0x80),
+                              iol(0x5, 1), li(1, false, 0x01), iocl(0x2, 1), kWait});
+    r.cl(0x1, 0x80);
+    r.cl(0x1, 0x00);
+    r.cl(0x1, 0x20);
+    CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x80);
+    CHECK((r.sense(0x2) & 0x80) == 0x00);
+}
+
 TEST_CASE("work station controller: in diagnostic mode a chain's own bytes come back to its receive block")
 {
     // Our own pattern: a block that sends one command byte and no data,
