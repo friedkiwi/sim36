@@ -487,7 +487,9 @@ MediaModule findModule(DisketteBackend* diskette, const DiskBackend* disk, const
         if (readDirectory(*diskette, dir)) {
             if (const MicrocodeModule* m = MicrocodeDiskette::find(dir.modules, key)) {
                 MediaModule out;
-                out.label = fmt::format("{} {} ({:04X})", diskette->geometry().volumeId(), m->name, m->id);
+                out.label = m->linkType == 0x40
+                                ? fmt::format("{} {}", diskette->geometry().volumeId(), m->name)
+                                : fmt::format("{} {} ({:04X})", diskette->geometry().volumeId(), m->name, m->id);
                 out.origin = m->origin;
                 out.words = toWords(MicrocodeDiskette::text(*diskette, *m));
                 return out;
