@@ -360,6 +360,179 @@ TEST_CASE("dsa: IOL 8 40 moves a buffer from and to control storage at the addre
     CHECK(b.channel.lsrs[0x16] == 0x7508);
 }
 
+// ---- the wrap of the device bus (section 18.11) -----------------------------------
+
+namespace {
+
+// Buffer `b` set up for a transfer of `blocks` whole blocks after a first
+// block of `first` bytes (both sides), in mode `mode`, for device `device`.
+void setUpBuffer(Bench& b, uint8_t buffer, int blocks, int first, uint8_t mode, int device)
+{
+    b.iocl(0xB, buffer);
+    b.iol(0x8, 0x60);
+    b.iol(0x9, mode);
+    b.iol(0x0, static_cast<uint8_t>(blocks));
+    b.iol(0x1, static_cast<uint8_t>(first - 1));
+    b.iol(0x2, static_cast<uint8_t>(first - 1));
+    b.iocl(0x4, static_cast<uint8_t>(device << 5));
+}
+
+// The buffer selected now to or from control storage at `at`, address LSR 37.
+void moveBuffer(Bench& b, bool fromStorage, uint16_t at)
+{
+    b.iocl(0xC, fromStorage ? 0x06 : 0x02);
+    b.iocl(0xE, 0x30);
+    b.channel.lsrs[0x37] = at;
+    b.iol(0x8, 0x40);
+}
+
+}  // namespace
+
+TEST_CASE("dsa: a transfer is IOL 0 whole blocks after a first block of IOL 1 + 1 bytes")
+{
+    Bench b;
+    for (int i = 0; i < 0x100; ++i) b.channel.cs[0x7100 + i] = static_cast<uint16_t>(i);
+    b.iocl(0xB, 0x01);
+    b.iol(0x0, 0x02);
+    b.iol(0x1, 0x0F);   // 16 + 2 x 128 = 272 bytes, not 3 x 16
+    moveBuffer(b, true, 0x7100);
+    CHECK(b.channel.lsrs[0x37] == 0x7100 + 136);
+    moveBuffer(b, false, 0x7400);
+    CHECK(b.channel.lsrs[0x37] == 0x7400 + 136);
+    for (int i = 0; i < 136; ++i) CHECK(b.channel.cs[0x7400 + i] == i);
+    CHECK(b.channel.cs[0x7400 + 136] == 0);
+}
+
+TEST_CASE("dsa: IOL 9 and IOCL 4 are kept per buffer")
+{
+    Bench b;
+    b.iocl(0xB, 0x01);
+    b.iol(0x9, 0x06);
+    b.iocl(0x4, 0x20);
+    b.iocl(0xB, 0x02);
+    b.iol(0x9, 0x00);
+    b.iocl(0x4, 0x40);
+    CHECK(b.ios(0x9) == 0x00);
+    CHECK(b.iocs(0x4) == 0x40);
+    b.iocl(0xB, 0x81);
+    CHECK(b.ios(0x9) == 0x06);
+    CHECK(b.iocs(0x4) == 0x20);
+}
+
+TEST_CASE("dsa: IOCL F strobes a byte from a buffer giving to its device to one taking from its device")
+{
+    // Buffer 1 loaded with 868 bytes of our own, given to device 1; buffer 2
+    // takes device 2; 868 strobes of devices 1 and 2 (IOCL F 60); buffer 2
+    // then holds what buffer 1 was loaded with.
+    Bench b;
+    for (int i = 0; i < 434; ++i) b.channel.cs[0x7100 + i] = static_cast<uint16_t>(0x0101 * (i & 0x7F) + 0x8000);
+    setUpBuffer(b, 0x01, 6, 100, 0x06, 1);
+    moveBuffer(b, true, 0x7100);
+    b.iol(0x8, 0x20);
+    setUpBuffer(b, 0x02, 6, 100, 0x00, 2);
+    b.iol(0x8, 0x20);
+    for (int i = 0; i < 867; ++i) b.iocl(0xF, 0x60);
+    CHECK(b.dsa.bufferContents(2).at(866) == 0x80 + (433 & 0x7F));
+    b.iocl(0xF, 0x60);
+    CHECK((b.ios(0x8) & 0x98) == 0x18);
+    moveBuffer(b, false, 0x7300);
+    for (int i = 0; i < 434; ++i) CHECK(b.channel.cs[0x7300 + i] == b.channel.cs[0x7100 + i]);
+    // Strobing another device moves nothing.
+    setUpBuffer(b, 0x01, 0, 4, 0x06, 1);
+    b.iol(0x8, 0x20);
+    setUpBuffer(b, 0x02, 0, 4, 0x00, 2);
+    b.iol(0x8, 0x20);
+    b.iocl(0xF, 0x10);   // device 3
+    for (int i = 0; i < 4; ++i) b.iocl(0xF, 0x60);
+    const std::vector<uint8_t> given = b.dsa.bufferContents(1);
+    const std::vector<uint8_t> taken = b.dsa.bufferContents(2);
+    REQUIRE(given.size() >= 4);
+    REQUIRE(taken.size() >= 4);
+    for (int i = 0; i < 4; ++i) CHECK(taken[i] == given[i]);
+}
+
+TEST_CASE("dsa: the first block ends at the buffer's 128-byte boundary, so the device side starts IOL 1 - IOL 2 in")
+{
+    // 12 bytes loaded (IOL 1 0B), 9 strobed out (IOL 2 08): bytes 3-11.
+    Bench b;
+    for (int i = 0; i < 6; ++i) b.channel.cs[0x7100 + i] = static_cast<uint16_t>(((2 * i) << 8) | (2 * i + 1));
+    setUpBuffer(b, 0x01, 0, 12, 0x06, 1);
+    b.iol(0x2, 0x08);
+    moveBuffer(b, true, 0x7100);
+    b.iol(0x8, 0x20);
+    setUpBuffer(b, 0x02, 0, 9, 0x00, 2);
+    b.iol(0x8, 0x20);
+    for (int i = 0; i < 9; ++i) b.iocl(0xF, 0x60);
+    const std::vector<uint8_t> got = b.dsa.bufferContents(2);
+    REQUIRE(got.size() >= 9);
+    for (int i = 0; i < 9; ++i) CHECK(got[i] == i + 3);
+}
+
+TEST_CASE("dsa: IOL 8 00 with the strobe moves storage to storage; a shorter taker takes the last bytes")
+{
+    // Buffer 1 gives 3 blocks from CS 7100 (LSR 37); buffer 2 takes 2 blocks
+    // into CS 7500 (LSR 36): the last 256 of the 384 bytes.
+    Bench b;
+    for (int i = 0; i < 192; ++i) b.channel.cs[0x7100 + i] = static_cast<uint16_t>(0x1000 + i);
+    setUpBuffer(b, 0x81, 2, 128, 0x06, 1);
+    b.iocl(0xC, 0x06);
+    b.iocl(0xE, 0x30);
+    b.channel.lsrs[0x37] = 0x7100;
+    b.iol(0x8, 0x00);
+    setUpBuffer(b, 0x82, 1, 128, 0x02, 2);
+    b.iocl(0xC, 0x02);
+    b.iocl(0xE, 0x20);
+    b.channel.lsrs[0x36] = 0x7500;
+    b.iol(0x8, 0x00);
+    for (int i = 0; i < 383; ++i) b.iocl(0xF, 0x60);
+    CHECK(b.channel.cs[0x7500] == 0);   // stored only at its end
+    b.iocl(0xF, 0x60);
+    CHECK((b.ios(0x8) & 0x98) == 0x18);
+    for (int i = 0; i < 128; ++i) CHECK(b.channel.cs[0x7500 + i] == 0x1000 + 64 + i);
+    CHECK(b.channel.lsrs[0x36] == 0x7500 + 128);
+    CHECK(b.channel.lsrs[0x37] == 0x7100 + 192);
+}
+
+TEST_CASE("dsa: a scan through the wrap stops at the first argument that meets its condition")
+{
+    // Buffer 1 holds three arguments among delimiters FD: 4 x 66 at 10, 4 x
+    // 55 at 20 and 4 x 66 at 30.  Buffer 2 gives 128 bytes of `fill`.
+    struct Case { uint8_t fill, mode, ios8, pointer; };
+    for (const Case& k : {Case{0x55, 0x32, 0x1E, 0x24}, Case{0x44, 0x12, 0x1B, 0x14}, Case{0x77, 0x22, 0x1A, 0x14},
+                          Case{0x77, 0x12, 0x18, 0x34}}) {
+        CAPTURE(k.mode);
+        CAPTURE(k.fill);
+        Bench b;
+        for (int i = 0; i < 64; ++i) b.channel.cs[0x7000 + i] = 0xFDFD;
+        for (int i = 0; i < 2; ++i) {
+            b.channel.cs[0x7008 + i] = 0x6666;
+            b.channel.cs[0x7010 + i] = 0x5555;
+            b.channel.cs[0x7018 + i] = 0x6666;
+        }
+        for (int i = 0; i < 64; ++i) b.channel.cs[0x7100 + i] = static_cast<uint16_t>(k.fill * 0x101);
+        setUpBuffer(b, 0x01, 0, 128, 0x0C, 0);
+        b.iol(0xA, 0xFD);
+        moveBuffer(b, true, 0x7000);
+        // Buffer 1 scans device 1's data into CS 7500 (LSR 36).
+        setUpBuffer(b, 0x81, 0, 128, k.mode, 1);
+        b.iocl(0xC, 0x02);
+        b.iocl(0xE, 0x20);
+        b.channel.lsrs[0x36] = 0x7500;
+        b.iol(0x8, 0x00);
+        setUpBuffer(b, 0x82, 0, 128, 0x06, 2);
+        b.iocl(0xC, 0x06);
+        b.iocl(0xE, 0x30);
+        b.channel.lsrs[0x37] = 0x7100;
+        b.iol(0x8, 0x00);
+        for (int i = 0; i < 128; ++i) b.iocl(0xF, 0x60);
+        b.iocl(0xB, 0x01);
+        CHECK(b.ios(0x8) == k.ios8);
+        CHECK(b.ios(0xA) == k.pointer);
+        CHECK(b.channel.cs[0x7500] == k.fill * 0x101);   // the data reach storage
+        CHECK(b.dsa.bufferContents(1).at(0x20) == 0x55);  // and leave the arguments alone
+    }
+}
+
 // ---- the diskette card ------------------------------------------------------------
 
 TEST_CASE("dlc 6: the card's registers hold patterns, and C2 without a status read is a plain latch")

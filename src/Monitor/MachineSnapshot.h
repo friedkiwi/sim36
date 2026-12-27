@@ -66,7 +66,9 @@ public:
     // 47: the twinax display station's alternating status bit.
     // 48: the 5362 panel card's processor and latches, when its program runs.
     // 49: the data storage attachment's buffer fill positions.
-    static constexpr int kVersion = 49;
+    // 50: the data storage attachment's per-buffer mode, device and
+    //     serializer (the diagnostic strobe and whole transfers).
+    static constexpr int kVersion = 50;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

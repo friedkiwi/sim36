@@ -2102,10 +2102,12 @@ own on a configured 5362 to read 20 at B0 device 1.
 ### 18.6 The 60 MB 5362: two drives at data storage attachment 2
 
 A 5362 with 60 MB drives has two data storage attachments. Attachment 1 at
-B0 keeps the diskette (device 6; on the real machine the tape adapter is its
-device 2, which SIM/36 does not have). Attachment 2 at A0 has disk A as
-device 1 and disk B as device 2. A 30 MB 5362 has disk A at B0 device 1, and a
-jumper card stands in the slot of attachment 2. Both are the same classes:
+B0 keeps the diskette (device 6) and, when there is one, the 6157 tape
+adapter (device 2, section 18.7). Attachment 2 at A0 has disk A as
+device 1 and disk B as device 2. It is a plain attachment: there is no bus
+coupler at A0 on any base 5362. A 30 MB 5362 has disk A at B0 device 1 and
+nothing at A0; the card in the slot that a data storage controller would
+take is a pass-through card. Both attachments are the same classes:
 `DataStorageAttachment` at either address, and `Disk21edAdapter` with a
 `FixedDiskCapacity` (`FixedDiskCapacity::kThirtyMegabytes` or
 `kSixtyMegabytes`).
@@ -2130,11 +2132,14 @@ its table follows the same sizes as before. The one difference is 120 MB.
 There the native table keeps the Advanced/36 records, because the native CSP
 has one disk. The microcode CSP has the real two-drive machine.
 
-**What a 30 MB machine's jumper card answers.** Nothing that we can see. The
-ROS and DSKT01's configuration step probe A0 and take the channel error (CEB
-40) as "no attachment 2", and both go on. SIM/36 leaves A0 empty on a 30 MB
-machine. That this is all the jumper card does is ASSUMED; nothing we have
-reads anything else from it. Open.
+**What a 30 MB machine has at A0.** Nothing. The ROS and DSKT01's
+configuration step probe A0 and take the channel error (CEB 40) as "no
+attachment 2", and both go on. SIM/36 leaves A0 empty on a 30 MB machine.
+The maintenance manuals' overview diagrams show the pass-through card in the
+path on every base machine and a data storage controller in its place only
+with external 9332 disks (track T2's configuration note, findings A-2 and
+A-4: VERIFIED from the diagram, INFERRED that the pass-through card answers
+no address of its own).
 
 **Writes that last.** A fixed disk keeps what it is written across an IPL,
 which builds the cards again:
@@ -2164,7 +2169,7 @@ the type record is generated from the drive's capacity.
 | Machine | Where it stops |
 |---|---|
 | 30 MB (default) | SRC 194F, processor wait, 469,252,875 instructions since the absent-device sense rule (section 18.7; 469,252,877 before). MA2FF finds no disk B |
-| one 60 MB drive | SRC 194F at 558,608,859, after MA215-217 on disk A at A0 |
+| one 60 MB drive | SRC 194F at 558,608,859, after MA215-217 on disk A at A0 (558,608,830 with a tape drive as well) |
 | two 60 MB drives | MA215-217 on disk A, TA2FF finds disk B (A2 record A0 unit 02), MA215-217 on disk B. Then SRC 195F, processor wait, at 772,751,314. Each drive has 5 sectors written |
 
 At that stop, the configuration list the supervisor built (MS 0D00) has:
@@ -2199,7 +2204,8 @@ machine does, with the banked counters (18.1):
 | Disk B reads the second 60 MB of a 120 MB volume | own design | one disk0 holds both drives, so no second disk device is needed |
 | The configuration follows disk0's size (table above) | own design | the native CSP's rule. No new setting |
 | The tag lines (31 01) raise the device's request at the next write of 28, not at once. 31 03 (with the wrap) is the same | INFERRED (two tests on disk B) / ASSUMED (what the 28 write stands for) | TA207 sends the tag, waits for the request and fails if one comes, then writes 28 and waits for one. TA203 sends the tag again and again with no request allowed in between. The waiting routine compares its select with 20, so for disk A (select 3x) it watches bit 20, and the test passed with any rule. For disk B it watches bit 20, which is disk B's own. Correction to section 18.5's "at once" |
-| A 30 MB machine has nothing at A0 | ASSUMED | the probes take the channel error and go on. Open |
+| A 30 MB machine has nothing at A0 | VERIFIED (the manuals' card table and diagrams) / INFERRED (that the pass-through card answers nothing) | the probes take the channel error and go on |
+| A0 is a plain data storage attachment: no bus coupler, IOS E reads 00 | VERIFIED (configuration) / INFERRED (the IOS E value) | track T2: the setup's tape probe takes A0 for a data storage controller when IOS E reads 20 after IOCL E 20, so a real attachment 2 cannot read 20 there; the controller belongs to the 9332 machine only |
 | A drive's writes go to disk0 as its attach mode allows. The rest goes to a store the machine owns, which lasts until quitting | own design (the native disk's modes) | a fixed disk keeps its data across an IPL. Before, a second IPL repeated the first run exactly |
 
 **Unit tests.** `tests/FixedDisk21edTests.cpp` covers:
@@ -2230,9 +2236,19 @@ its adapter is device 2 of the data storage attachment at B0, with registers
 | `Qic02Drive` | the drive behind the QIC-02 lines: the command handshake, the status bytes, motion and the cartridge. The cartridge is the machine's tape drive (`devices::TapeDrive`), so it is the same `attach tape0` image every other SIM/36 tape path uses |
 
 **Configuration.** The adapter is present only when the machine has a tape
-drive (`attach tape0`) on a microcode 5362 with `csp-attachments default`.
-Without one, device 2 is not there: 48 reads 00 with a DPC parity check, as
-before. The cartridge can come and go. Checkpoints carry the adapter, the
+drive (`attach tape0`) on a microcode 5362 with `csp-attachments default`
+**and a disk of 60 MB or more** (a 60 MB or 120 MB disk0, section 18.6).
+The 6157 is a feature only of the 60 MB and larger 5362: its card table
+gives the tape adapter's slot as "feature; if 60 Mb or more of disk storage"
+(VERIFIED, track T2's note, A-2). Such a machine has attachment 2 at A0, and
+the setup's tape segment WB200 starts with an I/O to A0 that only that
+machine answers; a 30 MB machine with a tape was never sold. So on a 30 MB
+machine with `attach tape0` SIM/36 leaves the adapter out and prints once:
+`note: the 6157 tape feature needs a 60 MB or larger disk0 (create disk0
+<file> 60M); this 30 MB 5362 has no tape adapter`. Without a tape drive,
+device 2 is not there: 48 reads 00 with a DPC parity check, as before.
+There is no bus coupler at A0 (section 18.6), and the tape's UDT record
+names no controller in front of it (byte 1 FF). The cartridge can come and go. Checkpoints carry the adapter, the
 drive and its pending timed events. The cartridge position is the machine's
 own (its tape position is saved with the media).
 
@@ -2265,11 +2281,19 @@ A0, skips the coupler setup (10 instructions fewer) and asks B0 directly,
 where the missing device 2's parity check takes 8 more. The 60 MB counts in
 18.6 were not measured again.
 
-**Where the walk stands.** With a tape attached, option 1000 writes the
-tape record and runs the 6157 tape segment (SRC CFB2). It ends in a
-processor-check halt at 00C1 at about 470M instructions, with CEB 40: an
-I/O to an absent address. This is the next thing to fix. Without a tape the
-walk is the same as before apart from the probe changes above.
+**Where the walk stands** (2026-12-27). On a 60 MB machine with a tape,
+option 1000 builds the unit definition table track T2 recorded (65 B0, 67
+A0, A2 FF A0 01, D2 B0 06, B2 FF B0 02 "6157 TAPE"). Since the wrap rules of
+section 18.11 its device walk passes every record: CF61, CFC2, CF65, CF67
+(attachment 2, its wraps), CFA2, CFD2 and CFB2. The tape record's test
+segment runs WB200's register and wrap tests on device 2 (wrap mode, no
+cartridge motion) and passes at about 488.6 million instructions, and the
+Configure-Customize menu is on the console by about 540 million. The halt at
+00C1 that the 30 MB machine with a tape gave (WB200's I/O to an absent A0)
+cannot happen any more: that machine has no tape adapter now. Option 0000
+on 60 MB with a tape ends at SRC 194F after 558,608,830 instructions. The
+tape was not moved in the walk; any tape test that moves the cartridge
+comes later, behind the menus, and has not been reached.
 
 **Tests** (`tests/Tape6157Tests.cpp`, our own few-word programs on a
 bench data storage attachment): the attachment ID and reset; Reset and
@@ -2550,6 +2574,65 @@ for Service. `ipl` stays the monitor's own reset.
 | The CSP state after the card's IPL equals the modelled power-on for the ROS's path | observed in the panel firmware | with nothing attached the ROS stops at the same address with the same SRC either way (`tests/PanelCardTests.cpp`) |
 | The two card inputs in the IPL status sense (bits 6-7) read 0 | ASSUMED | their source on the card is not known |
 
+### 18.11 The data storage attachment's wraps (the 60 MB setup)
+
+**What stopped.** On every 60 MB machine the customer setup (DSKT01 5.10,
+option 1000) halted at CS 6457 with SRC CF67 at about 426.0 million
+instructions: the device walk's third phase for attachment 2 (the `67 A0`
+record) found a fault. Track T2 traced it to a wrap test that loads one of
+the card's buffers from control storage and compares the other with it, and
+found the second buffer still empty. The attachment at B0 never runs those
+tests: its record's segment (`65 B0`) only moves a buffer to storage and
+back (IOL 8 40), which already worked, so the 30 MB setup passed.
+
+Attachment 2's segments, in the order they run, each phase comparing what
+arrived with what was sent:
+
+1. **Buffer to buffer.** Buffer 1 is loaded from storage (IOL 8 40,
+   IOL 0 06, IOL 1 63: 868 bytes). Buffer 1 gives to device 1 (IOCL 4 20,
+   IOL 9 06), buffer 2 takes from device 2 (IOCL 4 40, IOL 9 00); both
+   serializers are started (IOL 8 20). There are 868 strobes of IOCL F 60,
+   and then buffer 2 is moved to storage and compared.
+2. **Storage to storage.** The same, with IOL 8 00 on both buffers, the
+   address LSRs set per buffer (IOCL E 30 and 20) and the transfers in
+   control storage and then main storage. The count is 1928 or 2048 bytes;
+   there is no buffer move.
+3. **Buffer moves** under IOL 9 0C/08 and IOL B 02/01/00, as at B0.
+4. **The scan through the wrap.** Buffer 1 holds three search arguments
+   between delimiters FD and scans (IOL 9 30, 10, 22) 1280 bytes that
+   buffer 2 gives from 1792 bytes of storage. The expected IOS A and IOS 8
+   are given for each case, and the data must arrive in storage.
+
+| # | Rule | Where | Grade | Evidence |
+|---|---|---|---|---|
+| W-1 | A transfer is IOL 0 whole 128-byte blocks after a first block of (IOL 1 & 7F) + 1 bytes on the system side, (IOL 2 & 7F) + 1 on the device side. It used to be read as (IOL 0 + 1) x (IOL 1 + 1); the two agree whenever IOL 1 is 7F, as in every program run before | `transferLength`, `deviceLength` | INFERRED (one program) / VERIFIED (IBM's name for IOL 1: "the number of bytes in the first block") | segment 1 loads 868 bytes with IOL 0 06, IOL 1 63 and compares 434 words (100 + 6 x 128 = 868), with 868 strobes |
+| W-2 | A buffer's first block ends at its first 128-byte boundary: the system side starts at offset 127 - (IOL 1 & 7F), the device side at 127 - (IOL 2 & 7F). So the two start IOL 1 - IOL 2 bytes apart | `systemOrigin`, `deviceOrigin` | INFERRED | this explains the offset of 3 that the diskette test TD232 showed (the research's diskette rules): it loads 12 bytes (IOL 1 0B) and strobes 9 (IOL 2 08), and they are bytes 3-11. The fixed origin of 3 is gone. In segment 1, buffer 2's IOL 1 is not loaded before it takes its bytes, so the device side cannot depend on the system side's count |
+| W-3 | IOL 9 (the buffer mode), IOCL 4 (the buffer's device) and the serializer are one set per buffer, like IOL 0-2 (DK-E6) | `Counters` | INFERRED | segment 1 sets IOL 9 06 / IOCL 4 20 under buffer 1 and IOL 9 00 / IOCL 4 40 under buffer 2 before strobing both |
+| W-4 | IOCL F ("set diagnostic storage device reads and writes") strobes the device bus once for the devices it names, one bit per device (80 >> device), as in IOCL D. A buffer whose serializer runs and whose device is named gives its next byte if its IOL 9 has 04, and otherwise takes the byte | `diagnosticStrobe` | VERIFIED (the name, SY31-9035's table) / INFERRED (the rest) | segments 1, 2 and 4: 60 names devices 1 and 2 under either bit reading. In phase 3 the receiving buffer has IOL 9 02 and IOCL C 02, the sender 06 and 06 |
+| W-5 | IOL 8 00 starts a whole transfer through the serializer. On the first strobe the giving buffer is loaded from storage; after the last strobe the taking buffer is stored. Each uses the IOCL C and IOCL E in force when its IOL 8 00 was given. Device end and channel end follow | `startSerializer`, `strobeBuffer` | INFERRED / ASSUMED (all at once rather than block by block) | segment 2. The real card steals as it goes; segment 4 polls the sender's IOS 0 for the prefetch and goes on without it when the poll times out, so the count is not modelled. A device's own strobe (the diskette's) never moves a whole transfer |
+| W-6 | A taking buffer with fewer bytes left than the giver lets bytes pass until the counts meet: the two transfers end together, and the shorter takes the last bytes | `diagnosticStrobe` | INFERRED (one program) | segment 4 gives 1792 bytes to a scan that takes 1280 and compares storage with the source from its 513th byte |
+| W-7 | A scan fed by the wrap takes the data aside, so the arguments in its buffer stay. All arguments, in turn, are compared with the data's first bytes, and the first that meets the condition is the hit; IOS A is the delimiter after it | `finishScan` | INFERRED | segment 4: equal at the second argument (IOS A CE) when the data are 55, and the first argument's low or high hit (IOS A 7E) for data of 44 and 77. Its data are uniform over their first 256 bytes, so this does not say which data bytes an argument meets (see 18.5 for the in-step scan) |
+
+**Result.** With W-1 to W-7 the 60 MB setup's device walk passes every record (CF67 at
+426.25 million). It goes on through CFA2 and CFD2 and shows the
+Configure-Customize menu, as the 30 MB setup does. With a tape attached the
+walk also passes CFB2 (section 18.7) and the menu follows by about 540 million.
+The 30 MB setup, the ROS gate (2,450,031 instructions), option 0000 (SRC 194F
+at 469,252,875) and `selftest_5362_setup` are unchanged.
+
+**Tests** (`tests/DataStorageAttachmentTests.cpp`, our own data on the
+bench attachment):
+
+- the first-block length;
+- the per-buffer mode and device;
+- buffer-to-buffer strobes of 868 bytes, with a strobe of another device
+  moving nothing;
+- the IOL 1 - IOL 2 offset;
+- a whole storage-to-storage transfer with a shorter taker;
+- a three-argument scan through the wrap in four cases.
+
+`selftest_5362` now has a 60 MB run with a tape as well (section 19.3).
+
 ## 19. Verifying the self-test diskettes
 
 The 5362's customer setup diskette now runs on the microcode CSP from
@@ -2633,7 +2716,10 @@ two-drive machine, §18.6). That is also correct behaviour.
 
 ### 19.3 The gate
 
-`ctest -R selftest_5362` (label `firmware`) runs both: option 0000 must
+`ctest -R selftest_5362` (label `firmware`) runs option 0000, option
+1000 and, since section 18.11, option 1000 on a 60 MB machine with an empty
+tape drive (the configuration a 6157 is sold with), which must pass its
+device walk and reach the same menu by 580 million instructions. Option 0000 must
 end with SRC 194F, and option 1000 must count down with five digits
 (the console is looked at every million instructions from 330M to 480M,
 and each new pattern of reverse-image blanks is a digit) and reach the
@@ -2645,7 +2731,7 @@ full screen again, and the cursor on another row. It is skipped (77) unless
 `SIM36_FIRMWARE_5362` (or `SIM36_FIRMWARE_MEDIA`) and `SIM36_DSKT01` name
 the ROS and the diskette capture. `SIM36_SELFTEST_KEEP` keeps the monitor
 output. The checks read machine state only; no IBM screen text is in the
-repository. It takes about two minutes.
+repository. It takes about three minutes.
 
 `ctest -R selftest_5362_setup` (labels `firmware` and `slow`, so `-LE slow`
 leaves it out) answers the whole setup. It runs option 1000 to the menu,

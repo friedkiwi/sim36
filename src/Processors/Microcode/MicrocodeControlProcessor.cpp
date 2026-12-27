@@ -212,8 +212,18 @@ void MicrocodeControlProcessor::configureAttachments()
         });
     }
     // The 6157 tape, device 2 at B0 (section 18.7), when the machine has a
-    // tape drive (`attach tape0`); the cartridge in it may come and go.
-    if (media_ != nullptr && cfg_.tape) {
+    // tape drive (`attach tape0`); the cartridge in it may come and go.  The
+    // 6157 is a feature only of a 5362 with 60 MB or more of disk (the
+    // maintenance manuals' card table); a 30 MB machine with a tape was
+    // never built, and the setup's tape test halts on it (its unguarded I/O
+    // to A0, which only the larger machine has).  So the 30 MB machine
+    // leaves the adapter out and says why, once.
+    if (media_ != nullptr && cfg_.tape && sixtyMegabyteDrives == 0) {
+        if (!tapeNoteShown_)
+            fmt::print("note: the 6157 tape feature needs a 60 MB or larger disk0 (create disk0 <file> 60M); "
+                       "this 30 MB 5362 has no tape adapter\n");
+        tapeNoteShown_ = true;
+    } else if (media_ != nullptr && cfg_.tape) {
         devices::TapeDrive* tape = &media_->tape;
         dsa->addDevice(Tape6157::kDevice, [tape](StorageDataPath& path) {
             return std::make_unique<Tape6157>(path, tape);

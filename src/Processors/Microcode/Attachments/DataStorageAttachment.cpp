@@ -21,10 +21,11 @@ constexpr uint8_t kScanLowOrEqual = 0x10;
 constexpr uint8_t kBufferReset = 0x60;
 constexpr uint8_t kBufferMove = 0x40;
 constexpr uint8_t kSerializerStart = 0x20;
-// The serializer's first byte is buffer offset 3 (TD232, INFERRED).
-constexpr std::size_t kSerializerOrigin = 3;
+constexpr uint8_t kTransferStart = 0x00;
 // IOCL C bits.
 constexpr uint8_t kStorageToDevice = 0x04;
+// IOL 9: the buffer gives its bytes to the device (section 18.11).
+constexpr uint8_t kModeToDevice = 0x04;
 
 }  // namespace
 
@@ -121,17 +122,23 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
         if ((value & 0x01) != 0) resetDevices();
         break;
     case 0x8:
-        serializer_.running = false;
+        bank().serializer.running = false;
         scan_ = Scan{};
         if (value == kBufferReset) {
             ios8_ = kIos8AfterReset;
-            bufferFill_[selectedBuffer()] = 0;
+            bank().fill = 0;
         } else if (value == kBufferMove) {
             bufferTransfer();
         } else if (value == kSerializerStart) {
-            serializer_ = Serializer{true, selectedBuffer(), kSerializerOrigin, transferLength()};
+            startSerializer(false);
+            strobedBuffer_ = selectedBuffer();
+        } else if (value == kTransferStart) {
+            // A device's transfer, which the device carries out by cycle
+            // steal; only the diagnostic strobe moves this serializer.
+            startSerializer(true);
         }
         break;
+    case 0x9: bank().mode = value; break;
     default: break;
     }
     for (auto& d : devices_)
@@ -146,7 +153,7 @@ uint8_t DataStorageAttachment::ioSense(uint8_t, uint8_t m)
     case 0x0: v = bank().block; break;
     case 0x1: v = bank().bytes[0]; break;
     case 0x2: v = bank().bytes[1]; break;
-    case 0x9: v = load_[m]; break;
+    case 0x9: v = bank().mode; break;
     // After a scan, the buffer offset of the delimiter that ended the
     // argument; else the delimiter IOL A loaded (DK-12).
     case 0xA: v = scan_.done ? scan_.pointer : load_[m]; break;
@@ -213,6 +220,11 @@ void DataStorageAttachment::ioControlLoad(uint8_t, uint8_t m, uint8_t value)
             timerRunning_ = false;
         }
         break;
+    case 0x4: bank().device = value; break;
+    case 0xF:
+        control_[m] = value;
+        diagnosticStrobe(value);
+        break;
     case 0xD:
         // The diagnostic request register, one bit per device (DK-17,
         // DK-F1).  A load replaces it: the ROS sets FE, later 81, and then
@@ -248,7 +260,7 @@ uint8_t DataStorageAttachment::ioControlSense(uint8_t, uint8_t m)
         if (eventsOn()) event(fmt::format("IOCS 1 -> {:02X}  device {} register {:02X}", v, d, select_ & 0x1F));
         return v;
     }
-    case 0x4: v = control_[0x4]; break;
+    case 0x4: v = bank().device; break;
     case 0x8: v = requests() & enabled_; break;
     case 0xB:
         v = static_cast<uint8_t>((control_[0xB] & 0x03) | (control_[0xC] & kStorageToDevice) |
@@ -269,16 +281,20 @@ void DataStorageAttachment::ioStorage(uint8_t, uint8_t, bool, uint8_t&) {}
 
 // The LSR the IOCL E value names: 34 for 00, and the rule that fits the
 // ROS's four pairs, E 40 -> bit 20, E 30 -> bits 03 (P-06, INFERRED).
-uint8_t DataStorageAttachment::addressRegister() const
+uint8_t DataStorageAttachment::Steal::addressRegister() const
 {
-    const uint8_t e = control_[0xE];
     return static_cast<uint8_t>(0x34 ^ ((e & 0x40) >> 1) ^ ((e & 0x30) >> 4));
 }
 
+// IOL 0 whole blocks after a first block of IOL 1 + 1 bytes (DK-12: IOL 1
+// is the first block's bytes less one).  The reading that multiplies the
+// two gives the same for every program that loads IOL 1 with 7F; the 60 MB
+// setup's wrap of attachment 2 (IOL 0 06, IOL 1 63) moves and compares 868
+// bytes, 100 + 6 x 128 (section 18.11, INFERRED).
 std::size_t DataStorageAttachment::transferLength() const
 {
     const Counters& c = banks_[selectedBuffer()];
-    return static_cast<std::size_t>(c.load[0] + 1) * static_cast<std::size_t>((c.load[1] & 0x7F) + 1);
+    return (c.load[1] & 0x7FU) + 1 + kBlockBytes * c.load[0];
 }
 
 int DataStorageAttachment::selectedBuffer() const
@@ -287,13 +303,13 @@ int DataStorageAttachment::selectedBuffer() const
     return b == 0 || b == 3 ? 1 : b;
 }
 
-std::size_t DataStorageAttachment::moveIntoStorage(const uint8_t* data, std::size_t length)
+std::size_t DataStorageAttachment::moveIntoStorage(const uint8_t* data, std::size_t length, const Steal& how)
 {
     if (host_ == nullptr || length == 0) return 0;
-    const uint8_t reg = addressRegister();
+    const uint8_t reg = how.addressRegister();
     const uint16_t at = host_->lsr(reg);
     std::size_t moved = 0;
-    if (toControlStorage()) {
+    if (how.toControlStorage()) {
         for (std::size_t i = 0; i < length; i += 2) {
             uint16_t w = static_cast<uint16_t>(data[i] << 8 | (i + 1 < length ? data[i + 1] : 0));
             if (!host_->cycleStealControl(static_cast<uint16_t>(at + i / 2), true, w)) break;
@@ -303,24 +319,24 @@ std::size_t DataStorageAttachment::moveIntoStorage(const uint8_t* data, std::siz
     } else {
         for (; moved < length; ++moved) {
             uint8_t b = data[moved];
-            if (!host_->cycleStealMain(static_cast<uint16_t>(at + moved), atrGroup(), true, b)) break;
+            if (!host_->cycleStealMain(static_cast<uint16_t>(at + moved), how.atrGroup(), true, b)) break;
         }
         host_->setLsr(reg, static_cast<uint16_t>(at + moved));
     }
     if (moved < length) ios8_ |= kIos8DmaCheck;   // ASSUMED: a refused cycle steal is a DMA check
     if (eventsOn())
         event(fmt::format("cycle steal {} bytes -> {} {:04X} (LSR {:02X}){}", moved,
-                          toControlStorage() ? "CS" : "MS", at, reg, moved < length ? ", refused" : ""));
+                          how.toControlStorage() ? "CS" : "MS", at, reg, moved < length ? ", refused" : ""));
     return moved;
 }
 
-std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t length)
+std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t length, const Steal& how)
 {
     if (host_ == nullptr || length == 0) return 0;
-    const uint8_t reg = addressRegister();
+    const uint8_t reg = how.addressRegister();
     const uint16_t at = host_->lsr(reg);
     std::size_t moved = 0;
-    if (toControlStorage()) {
+    if (how.toControlStorage()) {
         for (std::size_t i = 0; i < length; i += 2) {
             uint16_t w = 0;
             if (!host_->cycleStealControl(static_cast<uint16_t>(at + i / 2), false, w)) break;
@@ -332,7 +348,7 @@ std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t le
     } else {
         for (; moved < length; ++moved) {
             uint8_t b = 0;
-            if (!host_->cycleStealMain(static_cast<uint16_t>(at + moved), atrGroup(), false, b)) break;
+            if (!host_->cycleStealMain(static_cast<uint16_t>(at + moved), how.atrGroup(), false, b)) break;
             data[moved] = b;
         }
         host_->setLsr(reg, static_cast<uint16_t>(at + moved));
@@ -340,7 +356,7 @@ std::size_t DataStorageAttachment::moveFromStorage(uint8_t* data, std::size_t le
     if (moved < length) ios8_ |= kIos8DmaCheck;
     if (eventsOn())
         event(fmt::format("cycle steal {} bytes <- {} {:04X} (LSR {:02X}){}", moved,
-                          toControlStorage() ? "CS" : "MS", at, reg, moved < length ? ", refused" : ""));
+                          how.toControlStorage() ? "CS" : "MS", at, reg, moved < length ? ", refused" : ""));
     return moved;
 }
 
@@ -385,35 +401,52 @@ void DataStorageAttachment::countBlocks(std::size_t bytes)
 void DataStorageAttachment::transferEnded()
 {
     ios8_ = static_cast<uint8_t>((ios8_ & kIos8DmaCheck) | kIos8Ended);
-    if (scanning()) finishScan();
+    if (scanning()) {
+        finishScan(selectedBuffer(), scan_.data);
+        scan_.data.clear();
+    }
 }
 
 // The scan (DK-13, DK-34): a device -> storage transfer with IOL 9 bits 30
-// on compares the device's data with a search argument in the selected
-// buffer.  IOS 8 then shows 04 for equal, 01 for the data low, and 02, the
-// hit, when the condition IOL 9 names holds: 30 equal, 10 low or equal, 20
-// high or equal (the System/3 disk's three scans).  IOS A reads the buffer
-// offset of the delimiter that ended the argument judged.  The data still go
-// to storage.  How the data meet the argument depends on how the transfer
-// was started (section 18.5):
-//   - IOL 8 00: the argument is the run of buffer bytes from the first that
-//     is not the delimiter (IOL A) up to the next delimiter or the buffer's
-//     end, compared first byte first with as many bytes from the start of
-//     the device's data (INFERRED: the setup's scan segment; ASSUMED where
-//     the data bytes come from, its data being uniform);
-//   - IOL 8 20, the byte serializer: the buffer walks in step with the data,
-//     buffer byte k against data byte k.  Delimiter bytes compare nothing;
-//     each run of other bytes is one argument, judged in turn, and the first
-//     whose compare satisfies the condition is the hit (INFERRED: the load
-//     module directory search fills the buffer with one 8-byte pattern per
-//     directory entry, the module ID and six delimiters, and takes IOS A - 1
-//     as the hit entry's offset).  With no hit the last argument's compare
-//     is shown and IOS A is the data's length.
-DataStorageAttachment::ScanOutcome DataStorageAttachment::judgeScan(const uint8_t* data, std::size_t length) const
+// on compares the device's data with search arguments in the buffer.  An
+// argument is a run of buffer bytes that are not the delimiter (IOL A);
+// the buffer's first comes first, and the scan stops at the first that
+// meets the condition IOL 9 names: 30 equal, 10 low or equal, 20 high or
+// equal (the System/3 disk's three scans).  IOS 8 then shows 02, the hit,
+// with 04 for equal and 01 for the data low as that argument compared; IOS
+// A reads the buffer offset of the delimiter that ended it.  With no hit
+// they show the last argument (ASSUMED).  The data still go to storage.
+// How the data meet an argument depends on how the transfer was started:
+//   - IOL 8 20, the serializer (section 18.5): in step, buffer byte k
+//     against data byte k; with no hit IOS A is the data's length
+//     (ASSUMED).  INFERRED: the load module directory search fills the
+//     buffer with one pattern per directory entry and takes IOS A - 1 as
+//     the hit entry's offset;
+//   - IOL 8 00 (sections 18.1, 18.11): each argument against the data's
+//     first bytes.  INFERRED: the diskette diagnostic's scan of 128 bytes
+//     of 55 against one argument at A0 (IOS 8 1E, 1B, 1A, IOS A at its
+//     end), beyond the data's reach in step; and the 60 MB setup's scan
+//     wrap of attachment 2, three arguments, equal at the second when the
+//     data are 55 and the first argument's low or high hit for 44 and 77.
+//     Both have data uniform over their first 256 bytes, so which data
+//     bytes an argument meets here is ASSUMED.
+// A data byte the transfer did not reach ends that argument's compare
+// (ASSUMED).
+DataStorageAttachment::ScanOutcome DataStorageAttachment::judgeScan(int b, const uint8_t* data,
+                                                                     std::size_t length) const
 {
-    const std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
+    const std::vector<uint8_t>& buffer = buffers_[b];
+    const Counters& c = banks_[b];
+    const std::size_t origin = std::min(systemOrigin(c), buffer.size());
     const uint8_t delimiter = load_[0xA];
-    ScanOutcome out;
+    auto satisfies = [&](int order) {
+        switch (c.mode & kScanMask) {
+        case kScanEqual: return order == 0;
+        case kScanLowOrEqual: return order <= 0;
+        default: return order >= 0;   // high or equal
+        }
+    };
+    // Buffer bytes [from, to) against data from `dataFrom`, first byte first.
     auto compare = [&](std::size_t from, std::size_t to, std::size_t dataFrom) {
         int order = 0;
         for (std::size_t i = from; i < to && order == 0; ++i) {
@@ -423,99 +456,220 @@ DataStorageAttachment::ScanOutcome DataStorageAttachment::judgeScan(const uint8_
         }
         return order;
     };
-    if (!serializer_.running) {
-        std::size_t from = 0;
-        while (from < buffer.size() && buffer[from] == delimiter) ++from;
-        std::size_t to = from;
-        while (to < buffer.size() && buffer[to] != delimiter) ++to;
-        out.order = compare(from, to, 0);
-        out.hit = satisfies(out.order);
-        out.pointer = to;
-        out.from = from;
-        return out;
-    }
-    const std::size_t end = std::min(buffer.size(), length);
-    std::size_t at = 0;
-    out.pointer = length;
-    while (at < end) {
+    ScanOutcome out;
+    // In step (IOL 8 20): buffer byte k against data byte k, so only as far
+    // as the data go; with no hit IOS A is the data's length (ASSUMED).
+    const bool inStep = c.serializer.running && !c.serializer.withStorage;
+    const std::size_t end = inStep ? std::min(buffer.size(), origin + length) : buffer.size();
+    std::size_t to = origin;
+    if (inStep) out.pointer = length;
+    for (std::size_t at = origin; at < end;) {
         while (at < end && buffer[at] == delimiter) ++at;
         if (at >= end) break;
-        std::size_t to = at;
+        to = at;
         while (to < end && buffer[to] != delimiter) ++to;
-        out.order = compare(at, to, at);
-        out.from = at;
-        if (satisfies(out.order)) {
-            out.hit = true;
-            out.pointer = to;
-            return out;
-        }
+        out.order = compare(at, to, inStep ? at - origin : 0);
+        out.from = at - origin;
+        out.hit = satisfies(out.order);
+        if (!inStep || out.hit) out.pointer = to - origin;
+        if (out.hit) break;
         at = to;
     }
     return out;
 }
 
-bool DataStorageAttachment::satisfies(int order) const
-{
-    switch (load_[0x9] & kScanMask) {
-    case kScanEqual: return order == 0;
-    case kScanLowOrEqual: return order <= 0;
-    default: return order >= 0;   // high or equal
-    }
-}
-
 bool DataStorageAttachment::scanSatisfied(const uint8_t* data, std::size_t length) const
 {
-    return scanning() && judgeScan(data, length).hit;
+    return scanning() && judgeScan(selectedBuffer(), data, length).hit;
 }
 
-void DataStorageAttachment::finishScan()
+void DataStorageAttachment::finishScan(int b, const std::vector<uint8_t>& data)
 {
-    const ScanOutcome out = judgeScan(scan_.data.data(), scan_.data.size());
+    const ScanOutcome out = judgeScan(b, data.data(), data.size());
     ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8ScanBits) | (out.order == 0 ? kIos8ScanEqual : 0) |
                                  (out.order < 0 ? kIos8ScanLow : 0) | (out.hit ? kIos8ScanHit : 0));
     scan_.done = true;
     scan_.pointer = static_cast<uint8_t>(out.pointer & 0xFF);
-    scan_.data.clear();
     if (eventsOn())
-        event(fmt::format("scan {}: argument at buffer offset {:X}, IOS A {:02X}: {}{}",
-                          serializer_.running ? "in step" : "from the data's start", out.from, scan_.pointer,
+        event(fmt::format("scan of buffer {} {}: argument at offset {:X}, IOS A {:02X}: {}{}", b,
+                          banks_[b].serializer.running && !banks_[b].serializer.withStorage ? "in step"
+                                                                                             : "from the data's start",
+                          out.from, scan_.pointer,
                           out.order == 0 ? "equal" : out.order < 0 ? "data low" : "data high", out.hit ? ", hit" : ""));
 }
 
 // IOL 8 40: the selected buffer to or from storage with no device; IOCL C
-// 04 is storage -> buffer (the ROS's buffer wrap, INFERRED).
+// 04 is storage -> buffer (the ROS's buffer wrap, INFERRED).  The system
+// side's bytes start at its origin (systemOrigin); moves into the buffer
+// follow one another from there until the next IOL 8 60, and the buffer
+// keeps what the rest of it held (INFERRED, section 18.5).
 void DataStorageAttachment::bufferTransfer()
 {
     const std::size_t n = transferLength();
+    const std::size_t origin = systemOrigin(bank());
     std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
     if ((control_[0xC] & kStorageToDevice) != 0) {
-        // Storage -> buffer fills from where the last move ended (section
-        // 18.5: the directory search's eight moves after one IOL 8 60).
-        const auto at = static_cast<std::size_t>(bufferFill_[selectedBuffer()]);
-        if (buffer.size() < at + n) buffer.resize(at + n, 0);
+        // Storage -> buffer fills on from where the last move ended
+        // (section 18.5: the directory search's eight moves after one
+        // IOL 8 60).
+        const std::size_t at = origin + static_cast<std::size_t>(bank().fill);
+        buffer.resize(std::max(buffer.size(), at + n), 0);
         moveFromStorage(buffer.data() + at, n);
-        bufferFill_[selectedBuffer()] = at + n;
+        bank().fill += n;
     } else {
-        buffer.resize(std::max(buffer.size(), n), 0);
-        moveIntoStorage(buffer.data(), n);
+        buffer.resize(std::max(buffer.size(), origin + n), 0);
+        moveIntoStorage(buffer.data() + origin, n);
     }
     ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8DmaCheck) | kIos8Ended);
 }
 
+std::vector<uint8_t> DataStorageAttachment::bufferContents(int buffer) const
+{
+    const int b = buffer == 2 ? 2 : 1;
+    const std::vector<uint8_t>& data = buffers_[b];
+    const std::size_t origin = std::min(systemOrigin(banks_[b]), data.size());
+    return {data.begin() + static_cast<std::ptrdiff_t>(origin), data.end()};
+}
+
+// IOL 8 20 (`withStorage` false) or 00 (true) starts the selected buffer's
+// serializer.
+void DataStorageAttachment::startSerializer(bool withStorage)
+{
+    Serializer s;
+    s.running = true;
+    s.origin = deviceOrigin(bank());
+    s.length = deviceLength(bank());
+    s.withStorage = withStorage;
+    s.how = steal();
+    bank().serializer = std::move(s);
+}
+
+// One byte of a buffer's serializer: the next of the device side's bytes,
+// from the buffer's device origin.  The last one ends the transfer.  So a
+// first block of IOL 2 + 1 device bytes inside one of IOL 1 + 1 system
+// bytes starts IOL 1 - IOL 2 bytes in: the diskette test that loads 12
+// bytes (IOL 1 0B) and strobes 9 (IOL 2 08) reads and writes buffer bytes
+// 3-11 (section 18.11, INFERRED).
+namespace {
+bool strobeSerializer(std::vector<uint8_t>& buffer, std::size_t origin, std::size_t& next, std::size_t length,
+                      bool toDevice, uint8_t& value)
+{
+    if (next < length) {
+        const std::size_t at = origin + next;
+        if (buffer.size() <= at) buffer.resize(at + 1, 0);
+        if (toDevice)
+            value = buffer[at];
+        else
+            buffer[at] = value;
+        ++next;
+    }
+    return next >= length;
+}
+}  // namespace
+
 bool DataStorageAttachment::serializerStrobe(bool toDevice, uint8_t& value)
 {
-    if (!serializer_.running) return false;
-    std::vector<uint8_t>& buffer = buffers_[serializer_.buffer];
-    if (buffer.size() < serializer_.length) buffer.resize(serializer_.length, 0);
-    if (serializer_.next < serializer_.length) {
-        if (toDevice)
-            value = buffer[serializer_.next];
-        else
-            buffer[serializer_.next] = value;
-        ++serializer_.next;
-    }
-    if (serializer_.next >= serializer_.length) ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8DmaCheck) | kIos8Ended);
+    const Serializer& s = banks_[strobedBuffer_].serializer;
+    if (!s.running || s.withStorage) return false;
+    strobeBuffer(strobedBuffer_, toDevice, value);
     return true;
+}
+
+// One byte through buffer `b`'s serializer.  A whole transfer (IOL 8 00)
+// loads the buffer from storage before its first byte goes to the device,
+// and stores it once its last byte has come in; either way its end is
+// device end and channel end (INFERRED: the 60 MB setup's second wrap of
+// attachment 2 wants IOS 8 18 and the data in storage after its strobes;
+// the real card steals as it goes, which no program we know of can tell).
+// True at the transfer's end.
+bool DataStorageAttachment::strobeBuffer(int b, bool toDevice, uint8_t& value)
+{
+    Counters& c = banks_[b];
+    Serializer& s = c.serializer;
+    std::vector<uint8_t>& buffer = buffers_[b];
+    if (s.withStorage && toDevice && !s.loaded) {
+        const std::size_t origin = systemOrigin(c);
+        const std::size_t n = systemLength(c);
+        buffer.resize(std::max(buffer.size(), origin + n), 0);
+        moveFromStorage(buffer.data() + origin, n, s.how);
+        s.loaded = true;
+    }
+    // A scan's data are compared with the buffer, not written into it.
+    const bool scan = s.withStorage && !toDevice && (c.mode & kScanMask) != 0;
+    bool ended = false;
+    if (scan) {
+        if (s.next < s.length) {
+            s.taken.push_back(value);
+            ++s.next;
+        }
+        ended = s.next >= s.length;
+    } else {
+        ended = strobeSerializer(buffer, s.origin, s.next, s.length, toDevice, value);
+    }
+    if (!ended) return false;
+    if (s.withStorage && !toDevice && !s.loaded) {
+        if (scan) {
+            moveIntoStorage(s.taken.data(), s.taken.size(), s.how);
+        } else {
+            const std::size_t origin = systemOrigin(c);
+            const std::size_t n = systemLength(c);
+            buffer.resize(std::max(buffer.size(), origin + n), 0);
+            moveIntoStorage(buffer.data() + origin, n, s.how);
+        }
+        s.loaded = true;
+    }
+    if (scan) {
+        ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8DmaCheck) | kIos8Ended);
+        finishScan(b, s.taken);
+        s.taken.clear();
+        return true;
+    }
+    ios8_ = static_cast<uint8_t>((ios8_ & ~kIos8DmaCheck) | kIos8Ended);
+    return true;
+}
+
+// IOCL F, "set diagnostic storage device reads and writes": one strobe of
+// the device bus for the devices the value names, a bit per device as IOCL
+// D's (80 >> device; the setup's 60 names devices 1 and 2 in either
+// reading).  A buffer whose serializer runs and whose device (IOCL 4) is
+// strobed puts its next byte on the bus when its mode (IOL 9) has 04, and
+// takes the bus byte otherwise; the bus carries the byte from the one to
+// the other with no device in between.  The 60 MB setup's wraps of
+// attachment 2 give buffer 1 to device 1 with IOL 9 06 and have buffer 2
+// take device 2 with IOL 9 00 or 02, strobe once per byte and compare what
+// buffer 2 got with what buffer 1 was given: first buffer to buffer (IOL 8
+// 20, with the buffer moves IOL 8 40 around it), then storage to storage
+// (IOL 8 00) (section 18.11, INFERRED).  A strobe with no buffer giving a
+// byte moves nothing (ASSUMED).
+void DataStorageAttachment::diagnosticStrobe(uint8_t devices)
+{
+    auto strobed = [&](int b, bool giving) {
+        const Counters& c = banks_[b];
+        return c.serializer.running && (devices & bit(c.device >> 5)) != 0 &&
+               ((c.mode & kModeToDevice) != 0) == giving;
+    };
+    uint8_t value = 0;
+    bool driven = false;
+    std::size_t left = 0;   // the giver's bytes still to go, this one included
+    for (int b = 1; b <= 2; ++b) {
+        if (!strobed(b, true)) continue;
+        const Serializer& s = banks_[b].serializer;
+        left = s.length > s.next ? s.length - s.next : 0;
+        strobeBuffer(b, true, value);
+        driven = true;
+    }
+    if (!driven) return;
+    // A taker with fewer bytes to take than the giver has left lets the
+    // byte pass: the two transfers end together, the shorter one taking the
+    // last bytes.  The setup's scan wrap gives 1792 bytes to a scan that
+    // takes 1280 and wants the last 1280 in storage (section 18.11,
+    // INFERRED); in its other wraps the two lengths are the same.
+    for (int b = 1; b <= 2; ++b) {
+        if (!strobed(b, false)) continue;
+        const Serializer& s = banks_[b].serializer;
+        if (s.length - std::min(s.length, s.next) < left) continue;
+        strobeBuffer(b, false, value);
+    }
 }
 
 std::vector<std::string> DataStorageAttachment::describe() const
@@ -526,11 +680,14 @@ std::vector<std::string> DataStorageAttachment::describe() const
         "line {}{}",
         address_, select_, ios8_, requests(), enabled_, levelOne_, (load_[0x6] & 0x01) != 0 ? "open" : "closed",
         timerRunning_ ? ", timer running" : timerFired_ ? ", timer fired" : ""));
-    lines.push_back(fmt::format("  IOL 0 {:02X} (count {:02X}) 1 {:02X} 2 {:02X} 9 {:02X} A {:02X}; IOCL B {:02X} C {:02X} E {:02X}; "
-                                "address LSR {:02X}",
-                                banks_[selectedBuffer()].load[0], banks_[selectedBuffer()].block,
-                                banks_[selectedBuffer()].load[1], banks_[selectedBuffer()].load[2], load_[0x9], load_[0xA], control_[0xB],
-                                control_[0xC], control_[0xE], addressRegister()));
+    const Counters& c = banks_[selectedBuffer()];
+    lines.push_back(fmt::format("  buffer {}: IOL 0 {:02X} (count {:02X}) 1 {:02X} 2 {:02X} 9 {:02X}, IOCL 4 {:02X}{}; IOL A {:02X}; "
+                                "IOCL B {:02X} C {:02X} E {:02X}; address LSR {:02X}",
+                                selectedBuffer(), c.load[0], c.block, c.load[1], c.load[2], c.mode, c.device,
+                                c.serializer.running
+                                    ? fmt::format(", serializer at {} of {}", c.serializer.next, c.serializer.length)
+                                    : std::string(),
+                                load_[0xA], control_[0xB], control_[0xC], control_[0xE], addressRegister()));
     for (int d = 0; d < kDevices; ++d) {
         if (!devices_[d]) continue;
         for (const std::string& l : devices_[d]->describe()) lines.push_back(fmt::format("  device {}: {}", d, l));

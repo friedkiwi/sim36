@@ -245,6 +245,8 @@ private:
     // Each fixed disk's store, by card address and device: it outlives the
     // attachments, which each power-on builds again (section 18.6).
     std::map<std::pair<uint8_t, int>, FixedDiskStore> fixedDiskStores_;
+    // The 30 MB machine's note that it leaves the tape adapter out, shown once.
+    bool tapeNoteShown_ = false;
     // The report and `trace io` lines of a core, and its names in them.
     void wireDebug(CspCore& core, const std::string& selector);
     // `trace history` and `trace io` on a core, from the tracer's flags.

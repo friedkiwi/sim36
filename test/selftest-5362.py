@@ -21,6 +21,12 @@ customer setup diskette (DSKT01) in the drive:
 3. The second run saves a snapshot at the menu, before the keys.  A third
    run loads it, types the same keys and steps as far: the CSP's status and
    the console screen must come out exactly as in the second run.
+3a. A fourth run does the option 1000 checkout on the machine a 6157 tape
+   comes with: a blank 60 MB fixed disk (data storage attachment 2 at A0)
+   and an empty tape drive (device 2 at B0).  Its device walk tests
+   attachment 2 with its wraps and the tape adapter, and it must reach the
+   same menu: the CSP running, the controller's code running, a full
+   screen with the cursor on the option field.
 4. With --whole-setup (the ctest test selftest_5362_setup, labels firmware
    and slow) the option 0000 run and the restore check are left out, and
    with the continuation diskettes DSKT02 and DSKT03 as well, a run
@@ -73,6 +79,9 @@ SKIP = 77
 # where the menu appears.
 DETERMINATION_LIMIT = 600000000
 SETUP_INSTRUCTIONS = 520000000
+# The 60 MB machine with a tape tests two more units and shows the menu by
+# about 540 million.
+TAPE_SETUP_INSTRUCTIONS = 580000000
 # The countdown: the console is looked at every million CSP instructions
 # from COUNTDOWN_FROM to COUNTDOWN_TO.  A digit stays up about three seconds
 # (some four million instructions) before the display is reset.
@@ -149,8 +158,9 @@ def panel_line():
     return 'set firmware 5362-panel none\n'
 
 
-def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''):
+def run(sim, work, name, ros, diskette, option, instructions, after='', watch='', size='30M', tape=False):
     disk = os.path.join(work, name + '-disk.img')
+    tape_line = 'attach tape0 "%s" new\n' % os.path.join(work, name + '.tap') if tape else ''
     script = os.path.join(work, name + '.sim')
     with open(script, 'w') as f:
         f.write('set terminal multiplex off\n'
@@ -160,15 +170,16 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'set machine ipl-option %s\n'
                 'set firmware 5362 "%s"\n'
                 '%s'
-                'create disk0 "%s" 30M --yes\n'
+                'create disk0 "%s" %s --yes\n'
                 'attach diskette0 "%s"\n'
+                '%s'
                 'ipl pause\n'
                 '%s'
                 'step %d\n'
                 'show csp\n'
                 'console screen\n'
                 '%s'
-                'quit\n' % (option, ros, panel_line(), disk, diskette, watch, instructions, after))
+                'quit\n' % (option, ros, panel_line(), disk, size, diskette, tape_line, watch, instructions, after))
     cmd = isolated([sim, '-s', script])
     text = simulate(cmd, work, name)
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -337,6 +348,30 @@ def last_csp(text):
     return found
 
 
+def tape_machine(sim, work, ros, diskette):
+    """Option 1000 on a 60 MB 5362 with a tape drive must reach the menu."""
+    text = run(sim, work, 'tape', ros, diskette, '1000', TAPE_SETUP_INSTRUCTIONS, size='60M', tape=True)
+    failures = 0
+    csp = last_csp(text)
+    if csp is None or csp[2] != 'running':
+        print('FAIL: 60 MB with tape, option 1000: the CSP should still be running; got %s' % (csp,))
+        failures += 1
+    cspi = [int(m.group(1)) for m in map(CSP_I_LINE.match, text.splitlines()) if m]
+    if not cspi or cspi[-1] < 1000000:
+        print('FAIL: 60 MB with tape, option 1000: the controller code should be running on the CSP/I')
+        failures += 1
+    shown = screens(text)
+    if not shown or shown[-1][3] < 10 or shown[-1][0] < 16:
+        print('FAIL: 60 MB with tape, option 1000: the console should show the menu with the cursor on '
+              'the option field; got %s' % (shown[-1][:4] if shown else 'no screen',))
+        failures += 1
+    if failures == 0:
+        print('selftest-5362: 60 MB with tape, option 1000 passes the device walk and shows the setup menu '
+              '(%d rows, cursor at %d,%d) at %d CSP instructions'
+              % (shown[-1][3], shown[-1][0], shown[-1][1], csp[0]))
+    return failures
+
+
 def main():
     sim = os.path.abspath(os.environ.get('SIM36', os.path.join('build', 'linux', 'sim36')))
     ros = find_ros()
@@ -436,6 +471,8 @@ def main():
                 print('FAIL: option 1000: after 18 and Enter the next menu should replace the first; '
                       '%d rows hold text, cursor row %d (menu: %d)' % (after_keys[3], after_keys[0], menu[0]))
                 failures += 1
+            if not whole:
+                failures += tape_machine(sim, work, ros, diskette)
             if failures == 0:
                 print('selftest-5362: option 1000 shows the setup menu (%d rows, cursor at %d,%d), CSP/I %d '
                       'instructions; after 18 and Enter the next menu (%d rows, cursor at %d,%d)'
