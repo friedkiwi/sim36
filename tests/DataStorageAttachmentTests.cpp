@@ -881,6 +881,40 @@ TEST_CASE("diskette: read ID, a missing sector, an empty drive and a write to a 
     CHECK(r[1] == 0x02);
 }
 
+TEST_CASE("diskette: a read in the other density finds no address mark after two turns")
+{
+    TestDiskette d;
+    Bench b;
+    b.ready();
+    b.drive.insert(d.open(true));
+    // The 8-inch label track is single density: read ID in FM finds it,
+    // read ID in MFM does not.
+    b.command({0x0A, 0x00});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[0] == 0x00);
+    b.command({0x4A, 0x00});
+    b.wait(2 * FloppyController::kRevolutionTenthNanos);
+    std::vector<uint8_t> r = b.result();
+    CHECK(r[0] == 0x40);
+    CHECK(r[1] == 0x01);
+    // A 512-byte data track is double density: a single-density read of it
+    // takes two turns and ends with missing address mark.
+    b.seek(1);
+    b.toControlStorage(0x2000, 4, 128);
+    b.command({0x06, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result().empty());
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    r = b.result();
+    CHECK(r.size() == 7);
+    CHECK(r[0] == 0x40);
+    CHECK(r[1] == 0x01);
+    // The same read in MFM succeeds.
+    b.command({0x46, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF});
+    b.wait(2 * FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[0] == 0x00);
+}
+
 TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, write and read never touch it")
 {
     TestDiskette d;

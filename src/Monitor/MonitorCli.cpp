@@ -115,6 +115,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "prtend") printerEndJob(a);
     else if (verb == "wswrite") workstationWrite(a);
     else if (verb == "console") consoleCommand(a);
+    else if (verb == "panel") panelCommand(a);
     else if (verb == "wsformat") workstationFormat(a);
     else if (verb == "wsinvite") workstationInvite(a);
     else if (verb == "wsinput") workstationInput(a);
@@ -242,6 +243,32 @@ void MonitorCli::showLibrary(const std::vector<std::string>& a)
 
 void MonitorCli::dumpSector(const std::vector<std::string>& a)
 {
+    // Alter form: `sector <n> <byte-offset> <hex bytes>` writes bytes into the
+    // sector, the disk-storage counterpart of `poke` for main storage.  It is
+    // told apart from the display form by its third argument; the display form
+    // stays with media::sectorCommand.
+    if (a.size() >= 4) {
+        const long long s = parseDecimalArgument(a[1], "sector", 0);
+        const int offset = intArgument(a[2], "byte offset", 0);
+        std::vector<uint8_t> bytes;
+        if (!parseHexBytes(a, 3, bytes)) return;
+        if (offset < 0 || offset + static_cast<int>(bytes.size()) > DiskBackend::kSectorBytes)
+            throw MonitorError(fmt::format("sector write {}+{} outside the {}-byte sector", offset, bytes.size(),
+                                           DiskBackend::kSectorBytes));
+        // A read-only attach refuses; a writable or overlay attach accepts.
+        // An overlay holds the change in memory and never touches the file,
+        // which is how a licensed volume is altered safely.
+        if (m_.diskBackend().readOnly() && !m_.diskBackend().isOverlay())
+            throw MonitorError("the disk is attached read-only; attach it writable or with an overlay to alter it");
+        uint8_t b[DiskBackend::kSectorBytes];
+        if (!m_.diskBackend().readSector(s, b))
+            throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
+        for (std::size_t i = 0; i < bytes.size(); ++i) b[offset + static_cast<int>(i)] = bytes[i];
+        if (!m_.diskBackend().writeSector(s, b))
+            throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
+        fmt::print("wrote {} byte(s) at sector {} offset {}\n", bytes.size(), s, offset);
+        return;
+    }
     // On the microcode CSP the 21ED drives keep their own cylinders, and what
     // a read-only volume refuses, outside the volume: `sector` shows those too.
     const processors::microcode::MicrocodeControlProcessor* cp = microcodeCsp();
@@ -1083,6 +1110,125 @@ void MonitorCli::setCspRegister(const std::vector<std::string>& a)
     regs.setLsr(static_cast<uint8_t>(lsr), v);
     s.lsrBadParity[static_cast<std::size_t>(lsr)] = 0;   // a write leaves good parity, as the core's do
     fmt::print("{} {} = {:04X}\n", toLower(a[1]), a[2], v);
+}
+
+namespace {
+
+// The live machine behind the 5362 operator panel: the running MAR, the local
+// storage registers, control storage, the address-compare breakpoint and one
+// CSP step, reached through the very accessors `show csp`/`set csp`/`dump cs`/
+// `poke cs`/`break cs`/`step` use, so the panel and those commands agree by
+// construction.  (Function 7, Console Alter/Display, is a disk-loaded CSP
+// utility and is not modelled here; the monitor's dump/poke/sector are that
+// capability, section 20.)
+class LivePanelAccess final : public processors::microcode::PanelAccess {
+public:
+    LivePanelAccess(machine::Machine& m, const processors::microcode::CspProcessorView& cp,
+                    processors::microcode::PanelServiceProcessor& lights)
+        : m_(m), cp_(cp), lights_(lights)
+    {
+    }
+
+    uint16_t marValue() override { return cp_.core->registers().marValue(); }
+
+    uint16_t readLsr(uint8_t index) override { return cp_.core->registers().lsr(index); }
+    void writeLsr(uint8_t index, uint16_t value) override
+    {
+        cp_.core->registers().setLsr(index, value);
+        cp_.state->lsrBadParity[index & 0x3F] = 0;  // a write leaves good parity, as `set csp` does
+    }
+
+    uint32_t controlStoreWords() const override { return static_cast<uint32_t>(cp_.controlStore->installedWords()); }
+    uint16_t readControlStore(uint16_t addr) override { return cp_.controlStore->word(addr); }
+    void writeControlStore(uint16_t addr, uint16_t value) override
+    {
+        cp_.controlStore->load(addr, std::vector<uint16_t>{value});
+    }
+
+    void setAddressCompare(uint16_t addr) override { cp_.core->setBreakpoint(addr, "address-compare"); }
+
+    std::string cspStatusLine() override
+    {
+        return fmt::format("level {}  MAR {:04X}", static_cast<int>(cp_.state->level),
+                           cp_.core->registers().marValue());
+    }
+
+    // At the monitor prompt the processors are halted between commands.
+    bool cspStopped() const override { return true; }
+    void stepCsp() override { cp_.core->step(); }
+
+    bool programCheckLight() const override { return lights_.programCheckLight(); }
+    bool systemInUseLight() const override { return lights_.systemInUseLight(); }
+    bool consoleCheckLight() const override { return lights_.consoleCheckLight(); }
+    bool powerOffRequested() const override { return lights_.powerOffRequested(); }
+
+    std::string iplSourceText() const override { return m_.config.iplSourceName; }
+    uint16_t iplOption() const override { return static_cast<uint16_t>(m_.config.iplOption); }
+
+private:
+    machine::Machine& m_;
+    const processors::microcode::CspProcessorView& cp_;
+    processors::microcode::PanelServiceProcessor& lights_;
+};
+
+}  // namespace
+
+// `panel` drives the operator/customer-engineer control panel as the built-in
+// debugger: mode selector, security key, hex entry and the Load/Start/Stop/
+// Enter keys (docs/hardware-csp.md section 18.9).  It is the microcode CSP's
+// panel; the native CSP has none.
+void MonitorCli::panelCommand(const std::vector<std::string>& a)
+{
+    MicrocodeControlProcessor* mc = microcodeCsp();
+    if (mc == nullptr)
+        throw MonitorError("the control panel belongs to the microcode CSP; this machine's CSP is " + m_.config.cspType);
+
+    processors::microcode::CspProcessorView cp = cspProcessor("csp");
+    LivePanelAccess bus(m_, cp, mc->panel());
+    processors::microcode::OperatorPanel& panel = mc->operatorPanel();
+
+    if (a.size() < 2) {
+        fmt::print("{}\n", panel.describe(bus));
+        return;
+    }
+
+    const std::string sub = toLower(a[1]);
+    if (sub == "function") {
+        if (a.size() < 3) throw MonitorError("panel function <1-E>");
+        const auto v = static_cast<uint8_t>(hexArgument(a[2], "panel function", 0xF));
+        panel.setFunction(v);
+        fmt::print("panel: function {:X} ({})\n", v, processors::microcode::OperatorPanel::functionName(v));
+    } else if (sub == "key") {
+        if (a.size() < 3) throw MonitorError("panel key normal|service|manual");
+        const std::string k = toLower(a[2]);
+        using K = processors::microcode::OperatorPanel::Key;
+        if (k == "normal") panel.setKey(K::Normal);
+        else if (k == "service") panel.setKey(K::Service);
+        else if (k == "manual") panel.setKey(K::Manual);
+        else throw MonitorError("panel key must be normal, service or manual");
+        fmt::print("panel: security key {}\n", k);
+    } else if (sub == "enter") {
+        std::string digits;
+        for (std::size_t i = 2; i < a.size(); ++i) digits += a[i];
+        fmt::print("{}\n", panel.enterHex(digits));
+    } else if (sub == "clear") {
+        panel.clearEntry();
+        fmt::print("panel: entry cleared\n");
+    } else if (sub == "press") {
+        if (a.size() < 3) throw MonitorError("panel press load|start|stop|enter");
+        const std::string k = toLower(a[2]);
+        using P = processors::microcode::OperatorPanel::Press;
+        P press{};
+        if (k == "load") press = P::Load;
+        else if (k == "start") press = P::Start;
+        else if (k == "stop") press = P::Stop;
+        else if (k == "enter") press = P::Enter;
+        else throw MonitorError("panel press must be load, start, stop or enter");
+        fmt::print("{}\n", panel.press(press, bus));
+    } else {
+        throw MonitorError(
+            "panel [function <1-E>|key normal|service|manual|enter <hex>|clear|press load|start|stop|enter]");
+    }
 }
 
 }  // namespace sim36::monitor

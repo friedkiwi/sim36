@@ -201,6 +201,9 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
 uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
 {
     const uint8_t op = c[0] & 0x1F;
+    if ((op == kReadData || op == kReadDeleted || op == kWriteData || op == kWriteDeleted || op == kReadId) &&
+        wrongDensity(c))
+        return 2 * kRevolutionTenthNanos;
     if (op != kReadData && op != kReadDeleted && op != kWriteData && op != kWriteDeleted) return kRevolutionTenthNanos;
     if (bus_.diagnosticWrap() || !medium_.present()) return kRevolutionTenthNanos;
     int index = 0, count = 0;
@@ -211,6 +214,19 @@ uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
     const uint64_t start = static_cast<uint64_t>(index) * sector;
     const uint64_t wait = (start + kRevolutionTenthNanos - phase) % kRevolutionTenthNanos;
     return wait + sectorPassing(sector);
+}
+
+// A track recorded in the other density holds no ID the chip can read:
+// after two index holes it ends with missing address mark (the uPD765's
+// rule, section 18.1); before this rule a read in either density
+// succeeded.  Not in the card's wrap, whose tracks are the diagnostics'
+// own.
+bool FloppyController::wrongDensity(const std::vector<uint8_t>& c)
+{
+    if (bus_.diagnosticWrap() || !medium_.present()) return false;
+    const bool mfm = (c[0] & kDensityFlag) != 0;
+    const std::optional<bool> recorded = medium_.doubleDensity(head_, (c[1] >> 2) & 1);
+    return recorded.has_value() && *recorded != mfm;
 }
 
 void FloppyController::executeData()
@@ -225,7 +241,7 @@ void FloppyController::executeData()
     switch (op) {
     case kReadId: {
         DisketteMedium::SectorId id;
-        if (!medium_.present() || !medium_.firstId(head_, head, id))
+        if (!medium_.present() || wrongDensity(c) || !medium_.firstId(head_, head, id))
             result(st0 | kSt0Abnormal, kSt1MissingAddressMark, 0, pcn_, static_cast<uint8_t>(head), 1, 0);
         else
             result(st0, 0, 0, id.c, id.h, id.r, id.n);
@@ -273,7 +289,7 @@ void FloppyController::formatTrack(const std::vector<uint8_t>& c)
             track.push_back(id);
         }
     }
-    medium_.format(head_, head, track, fill);
+    medium_.format(head_, head, track, fill, (c[0] & kDensityFlag) != 0);
     const DisketteMedium::SectorId& last = track.empty() ? DisketteMedium::SectorId{} : track.back();
     result(st0, 0, 0, last.c, last.h, last.r, last.n);
 }
@@ -301,6 +317,10 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
     const bool write = bus_.storageToController();
     if (!medium_.present()) {
         result(st0 | kSt0Abnormal | kSt0NotReady, 0, 0, id.c, id.h, id.r, id.n);
+        return;
+    }
+    if (wrongDensity(c)) {
+        result(st0 | kSt0Abnormal, kSt1MissingAddressMark, 0, id.c, id.h, id.r, id.n);
         return;
     }
     std::vector<uint8_t> field;

@@ -66,7 +66,7 @@ const std::vector<Command>& table()
 
         {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents (before IPL: of disk0)", {}},
         {"lib", L::Machine, "inspection", "lib <name> [count] | lib cs [id] [extract <file>]", "list library members or the control storage library", {}},
-        {"sector", L::Machine, "inspection", "sector <n> [count] | sector map", "dump disk sectors (before IPL: of disk0); map: the 21ED drives' writes", {}},
+        {"sector", L::Machine, "inspection", "sector <n> [count] | sector <n> <offset> <hex> | sector map", "display or alter disk sectors (before IPL: of disk0); map: the 21ED drives' writes", {}},
         {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length]", "dump guest storage", {}},
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
@@ -93,6 +93,9 @@ const std::vector<Command>& table()
         {"wsoutput", L::Machine, "workstation", "wsoutput <id> ...", "select workstation rendering", {}},
         {"wswrite", L::Machine, "workstation", "wswrite <id> <data>", "issue workstation output", {}},
         {"console", L::Machine, "workstation", "console ...", "inspect or drive the operator console", {}},
+        {"panel", L::Machine, "execution",
+         "panel [function <1-E>|key normal|service|manual|enter <hex>|press load|start|stop|enter]",
+         "operate the control panel (the microcode CSP's built-in debugger)", {}},
         {"wsformat", L::Machine, "research", "wsformat <id> ...", "render an SSP display format", {}},
         {"wsinvite", L::Machine, "workstation", "wsinvite <id>", "invite workstation input", {}},
         {"wsinput", L::Machine, "workstation", "wsinput <id> <opcode> [hex]", "inject workstation input", {}},
@@ -355,6 +358,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"list", "clear"});
     } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {
         words({"cs", "cs:c0"});
+    } else if (verb == "panel") {
+        if (pos == 1) words({"function", "key", "enter", "clear", "press"});
+        else if (pos == 2 && at(1, "key")) words({"normal", "service", "manual"});
+        else if (pos == 2 && at(1, "press")) words({"load", "start", "stop", "enter"});
     } else if (verb == "dis" && pos == 2 && at(1, "cs")) {
         words({"module"});
     } else if (verb == "lib" && pos == 1) {

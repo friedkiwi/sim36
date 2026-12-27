@@ -902,7 +902,7 @@ spends 16.9 M of its first 17 M instructions clearing storage).
 part (definition, media, main storage, ATR file, MSP state, clock) is common;
 the As36 record and the hardware record are alternatives.
 
-### 10.1 As built: the checkpoint file (version 45)
+### 10.1 As built: the checkpoint file (version 46)
 
 `snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
 stream. Decompressed it is:
@@ -910,7 +910,7 @@ stream. Decompressed it is:
 | Part | Encoding |
 |---|---|
 | magic | the 8 bytes `S36CKPT\0` |
-| version | int32, 45 (44 is the first with the index; a 44 file is refused, since its station part predates the line watch) |
+| version | int32, 46 (44 is the first with the index; a 44 file is refused, since its station part predates the line watch; a 45 file is refused, since its diskette tracks carry no recording density) |
 | section count | int32 |
 | index | per section: its name (string), its length in bytes (int64) |
 | sections | each section's bytes, back to back, in index order |
@@ -1641,6 +1641,7 @@ get through them either yet.
 | A refused cycle steal sets the DMA check (IOS 8). Cycle steal sets no SB4 status, checks no address compare and does not sync the MSP | ASSUMED | |
 | A main storage cycle steal always goes through the attachment's I/O ATR group (IOCL E 40: A0, else E0), whether or not PCSP bit 80 (CMR 01) has the CSP's own accesses translated | VERIFIED (M-04, §3.4) | the bridge used to apply PCSP to cycle steals too. No program seen tells the two apart: the 5362 customer setup cycle-steals with PCSP on (it read a label as single density only while a 2-byte register write wrongly cleared CMR 01, fixed since). The ROS gate, option 0000 (194F) and the whole setup run the same with it. The test "csp bridge: M-04 an attachment's cycle steal goes through its I/O ATR group ..." |
 | IOL 0-2 and the counters they load are one set per buffer, the one IOCL B selects (DK-E6) | INFERRED | the ROS tests the banking only off the diskette path: on a disk IPL of the 60 MB machine it loads IOL 0 under each buffer and reads both back (section 18.6). Every diskette program we know keeps to buffer 1, and DSKT01's counts did not change |
+| READ DATA, READ DELETED DATA, WRITE DATA, WRITE DELETED DATA and READ ID in the other density than the track's recording end after two index holes with ST0 40 and ST1 01 (missing address mark). The image's tracks are recorded as the S/36 formats lay them out: the 8-inch label track (cylinder 0, head 0) and 128-byte tracks in FM, every other track in MFM; a track the guest formats is recorded as its FORMAT TRACK said. Not in the card's wrap, and not on an unformatted 5.25-inch track, whose recording is not modelled | `FloppyController::wrongDensity`, `DisketteMedium::doubleDensity` | INFERRED (the chip's rule: uPD765 data sheet, read sequence; the 8-inch layout: the DSKT01-03 captures record each track's mode, label track FM 26x128, the rest MFM) | seen once: with the CMR pair fault (18.4), Configure-Customize took its second diskette for a single-density one and read cylinder 1 in FM, which succeeded. No guest is known to depend on the rule in a correct run |
 
 ### 18.2 Work station controller
 
@@ -1978,7 +1979,15 @@ which builds the cards again:
   machine (`MicrocodeControlProcessor`) owns one per drive.
 
 So these writes survive an IPL but not quitting, like the overlay. A
-read-only file is never changed.
+read-only file is never changed. Configure-Customize's writes (the
+microcode area, the directory and the libraries, all below the type
+cylinder) go to the file; the unit test writes a sector, closes the
+volume and reads it back through a new one.
+
+Follow-up: the customer engineer's and drive-type cylinders are not kept
+across quitting. A real drive keeps them. Nothing seen so far reads them
+across a power-off: the ROS writes the CE sector again at each IPL, and
+the type record is generated from the drive's capacity.
 
 **What DSKT01 5.10 does on it** (diskette IPL, 2026-12-26):
 
@@ -2037,6 +2046,82 @@ machine does, with the banked counters (18.1):
 Two tests run a few CSP words of our own on a configured machine. One shows
 which cards and devices answer for 60 MB, 120 MB and 30 MB volumes. The other
 shows writes surviving a power-on, with a read-only file left unchanged.
+
+### 18.9 The operator panel as the built-in debugger
+
+The 5362 operates from a front panel on the control-panel interface card
+(slot F). A customer engineer selects a numbered **function**, and the panel
+displays and changes the machine's state: this is the hardware's built-in
+debugger. SIM/36 models the panel as the microcode CSP's debugger and operates
+it with one verb.
+
+**Where the functions live.** The control-panel interface card carries its own
+microcontroller with its own firmware; that firmware runs the panel functions
+by driving the stopped CSP over the service interface (stop, sense and load
+registers, step). The CSP IPL ROS sits on the same card but holds none of
+them — a static read of the ROS finds only the IPL-status and load-option
+senses on one straight-line path, no function dispatch and no display/alter or
+step routine, and the ROS is overlaid once IPL finishes. On the 5364 the PC
+replaces this panel processor and drives the same interface. So the panel
+functions are a separate processor's code, outside the CSP: modelling them in
+SIM/36's panel model is the correct layering, not a stopgap. The one exception
+is function 7 (below), which is CSP microcode loaded from disk.
+
+**The `panel` verb.** `panel` shows the panel; `panel function <1-E>` selects
+the function; `panel key normal|service|manual` turns the security key;
+`panel enter <hex>` keys digits into the entry/display; `panel clear` clears
+the entry; `panel press load|start|stop|enter` presses a key. It is a
+device-operation verb, beside `console` and `station`, not beside the
+monitor's own `show`/`dump`/`poke`/`break`/`step`: those are SIM/36's view of
+the machine, while `panel` operates the guest's panel the way an operator
+does. So it adds no second debugging command family (the user's standing
+rule), and the §18.9 tests prove its results equal the monitor's own on the
+same state. On the native CSP it refuses, as the `cs` forms do.
+
+**The 5362 functions** (SY31‑9016, in our own words):
+
+| Fn | What it is | What `panel` does |
+|---|---|---|
+| `1`–`4` | IPL, Reload, IPL diagnostic diskette, Dump | `press load` boots with `ipl` (source/option from `set machine`); `3` needs the key in Service; no second boot path |
+| `5`,`6`,`8` | System Reset, Power Off, Lamp Test | reported |
+| `7` | Console Alter/Display | a CSP microcode utility loaded from disk (main storage, control storage, disk, I/O storage, MSP registers from the console): the panel only starts it; SIM/36 does not emulate it. The monitor's `dump`/`poke`/`sector` are that capability (§20), and function 7 runs unmodified once an SSP system runs on the CSP |
+| `9` | Start CSP | resumes; `start` runs it |
+| `A` | Communications line status | reserved here |
+| `B` | Display CSP status | shows the running level and MAR |
+| `C` (`e`) | Display/Alter LSR | `enter` an LSR number 00–3F, `press enter` to show it; `enter` a value and `press enter` to alter it |
+| `D` | Display/Alter control storage | `enter` an address, `press enter` to show the word; `enter` a value and `press enter` to alter it and step on |
+| `E` | Address Compare and Stop | `enter` a control-storage address, `press enter` to set a stop there |
+
+In functions `B`–`E` the Start key steps the CSP one instruction ("Start
+Function steps CSP"); the CSP is restored on Start CSP (`9`). The service
+functions (`7`, `B`–`E`) need the security key in Service or Manual.
+
+**How the modelled functions are checked.** The panel-processor functions act
+on the stopped CSP's own state, which the monitor already reaches: the panel
+reads and writes through the very accessors `show csp`/`set csp lsr`/`dump cs`/
+`poke cs`/`break cs`/`step` use, so the two agree by construction. The
+`panel:` cases in `tests/MicrocodeDebugTests.cpp` assert the equality for every
+function.
+
+**Grades.**
+
+| Rule | Grade | Why |
+|---|---|---|
+| The panel functions run on the control-panel card's own microcontroller, driving the stopped CSP, not in the CSP IPL ROS | VERIFIED | the card carries a microcontroller + its own EPROM beside the CSP ROS (card photo); the ROS has no function dispatch or service routine (static read); the 5364 PC replaces this processor and drives the same interface |
+| The 5362 function list (1–E) and what each does | VERIFIED | SY31‑9016 (5362 Maintenance Information Manual), restated in our own words |
+| Functions `B`–`E` stop the CSP and display/alter an LSR, a control-storage word or a breakpoint, and Start steps the CSP | VERIFIED (what they do) / INFERRED (that modelling them as service-processor ops on the stopped CSP is faithful) | the manual's text for each function; the service-interface mechanism is the same one the 5364 PC uses |
+| Function 7 (Console Alter/Display) is CSP microcode loaded from disk, covering main storage, control storage, disk, I/O storage and MSP registers | HIGH | the manual describes it stopping the MSP and using the system console, distinct from the panel functions; the panel only starts it |
+| Each modelled function reads/writes exactly the state `show csp`/`set csp`/`dump cs`/`poke cs`/`break cs`/`step` address | VERIFIED (by construction + tests) | the panel calls the same accessors; the `panel:` tests assert equality |
+| The security key gates the service functions (Service or Manual) and function 3 (Service) | INFERRED | the manual states the gate for the diagnostic IPL; extending it to the other service functions is operational judgement |
+| The hex-entry/display protocol: one datum at a time, latched on the first Enter, altered on the next, Start steps | ASSUMED | a faithful, operable model of the panel card's firmware, which SIM/36 does not run; the firmware's exact key handling is not reproduced (a later option is to emulate the panel card's 8051) |
+| The `C`/`e` naming and that function `C` is the LSR display/alter | HIGH | from the manual's function index |
+| Load/Start in a run function drive the machine's existing `ipl`/run, not a panel-private boot | own design | avoids a second boot command path; the run-function boot is §18.1/§19 |
+
+**The password-recovery scenario (acceptance, not target).** The realistic use
+of the built-in debugger is the lost sign-on recovery a customer engineer did —
+with function 7, Console Alter/Display, which needs SSP running on the CSP, not
+yet there on the microcode CSP. The same goal with SIM/36's own monitor tools,
+on a running SSP system, is §20.
 
 ## 19. Verifying the self-test diskettes
 
@@ -2138,3 +2223,64 @@ repository.
   the console shows code page 500.
 - **DSKT02 and DSKT03** are continuation volumes that DSKT01 loads; they do
   not IPL on their own.
+
+## 20. Displaying and altering storage on a running system with the monitor
+
+The 5362's panel function 7, Console Alter/Display, is run from the system
+console with the keylock in Service; it displays and alters main storage,
+control storage, disk storage, the I/O controller's storage and the MSP
+registers. It is a CSP microcode utility loaded from disk, not panel-card code
+(§18.9), so the panel only starts it and SIM/36 does not emulate it: it runs
+unmodified once an SSP system runs on the microcode CSP. The best-documented
+field use of the service aid is recovering a lost sign-on by reading the
+security file off the disk — the aid displays the word of main storage that
+holds the security file's disk address, then displays that disk sector, whose
+records hold the stored sign-on data.
+
+SIM/36's monitor does everything that aid does, and more, on any running
+system — a volume `autoinstall` built, or a real volume attached with an
+overlay so the file on disk is never touched. This section is the generic
+capability, not a credential recipe.
+
+**Main storage.** `dump <addr> [len]` displays it; `poke <addr> <bytes>` alters
+it; `findmem <hex>` searches it — the aid's "Alter/Display Storage" with a
+search the aid does not have.
+
+**Disk storage.** `vtoc [system|user]` lists the volume's files and where each
+one lives; `lib <name>` lists a library's members; `sector <n> [count]`
+displays a disk sector; and `sector <n> <byte-offset> <hex bytes>` alters one —
+the disk-storage counterpart of `poke`, and the aid's "Alter/Display Disk
+Storage". A read-only attach refuses the alter; an overlay accepts it and keeps
+it in memory, so a licensed volume is never changed on disk.
+
+So the goal the aid is used for — find the file that holds the sign-on data
+from a pointer in main storage, read its disk sector, and, to reset a lost
+sign-on, change it — is `findmem`/`dump` to locate the pointer, `vtoc` to find
+the file, `sector` to display the record, and `sector <n> <off> <hex>` to
+change it. The monitor adds what the panel and the aid cannot: `findmem`
+searches, `whereis`/`lib`/`vtoc` name what is where, and `break`/`watch` stop
+the machine when a chosen word is used or changed.
+
+**Why a disk-sector alter was added.** The monitor already displayed disk
+sectors (`sector`) and displayed and altered main storage (`dump`/`poke`), but
+it could not alter a disk sector — the one thing the aid's "Alter/Display Disk
+Storage" does that SIM/36 could not. The alter form of `sector` closes that
+gap. It is not a new verb or command family (the user's standing rule): it is
+`sector` with a write, told apart from the display form by its third argument,
+exactly as `poke` is the write beside `dump`.
+
+**What still waits.** Function 7 itself — IBM's own Console Alter/Display —
+runs from the console and needs an SSP system on the microcode CSP, which is
+not there yet (the disk IPL route is in progress). On the native CSP, running
+the aid end to end needs a signed-on console session; that path is the sign-on
+work, not this track's. Until then the monitor tools above are the equivalent,
+on both kinds of CSP.
+
+### 20.1 The gate
+
+`test/alter-display-recovery.sh` runs the generic procedure on a running SSP
+system and checks the round trip: it alters a disk sector and reads it back,
+and alters a word of main storage and reads it back, confirming the monitor
+displays and alters both. It needs a volume: `SIM36_RECOVERY_VOLUME` (any SSP
+volume; attached with an overlay) or the volume `autoinstall` builds via
+`SIM36_AUTOINSTALL_MEDIA`. Without one it exits 77 (SKIP). Label `autoinstall`.

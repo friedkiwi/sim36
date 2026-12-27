@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 #include "Processors/Microcode/CspArchive.h"
@@ -69,8 +70,16 @@ public:
     enum class WriteResult { Written, NotFound, Protected, Failed };
     WriteResult write(int cylinder, int head, const SectorId& id, const uint8_t* data, std::size_t length,
                       bool deletedMark = false);
-    // Give the track the IDs `ids`, every field filled with `fill`.
-    void format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill);
+    // Give the track the IDs `ids`, every field filled with `fill`, recorded
+    // in double density (MFM) or single (FM) as the format command said.
+    void format(int cylinder, int head, const std::vector<SectorId>& ids, uint8_t fill, bool mfm = true);
+    // Whether physical track (cylinder, head) is recorded in double density.
+    // A track formatted here is as its format command said.  A track of an
+    // 8-inch image is as the S/36 formats record it: the label track
+    // (cylinder 0, head 0) and 128-byte data tracks in FM, every other track
+    // in MFM.  Unknown (no answer) on 5.25-inch media, in the wrap and with
+    // no diskette.
+    std::optional<bool> doubleDensity(int cylinder, int head);
 
     static uint8_t sizeCode(int bytes);
 
@@ -79,6 +88,7 @@ private:
         std::vector<SectorId> ids;
         std::vector<std::vector<uint8_t>> data;
         std::vector<bool> deleted;
+        bool mfm = true;
     };
     // Forget the formatted tracks when the drive's content changed.
     void follow();

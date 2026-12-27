@@ -197,6 +197,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/MspBridge.cpp
     src/Processors/Microcode/Channel.cpp
     src/Processors/Microcode/ServiceProcessor.cpp
+    src/Processors/Microcode/OperatorPanel.cpp
     src/Processors/Microcode/CspProcessorControl.cpp
     src/Processors/Microcode/Bootstrap.cpp
     src/Processors/Microcode/CspTrace.cpp
@@ -542,7 +543,7 @@ set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
 # registered when no interpreter was found.
 set(SIM36_VOLUME_GATES config_volume volume_inspection udt_walk disk_write_wrap command_files ipl_command
     workstation_actions wsc_config workstation_seam live_monitor snapshot panic_command tape tape_svc
-    tape_operator ipl_source task_termination_probes comm_line comm_enable)
+    tape_operator ipl_source task_termination_probes comm_line comm_enable alter_display_recovery)
 set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient timer_expiry csp_query_transient
     program_block_svcs work_area_svcs task_creation task_dispatcher action_controller resource_svcs
     relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex
@@ -666,6 +667,11 @@ sim36_autoinstall_gates(RELEASES r5 GATES stop_system_message_waiting)
 # to one volume; wsc_config finds the WSC table through the volume's system
 # configuration record, and every release builds W1's record.
 sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES live_monitor snapshot wsc_config)
+
+# docs/hardware-csp.md section 20: the monitor displays and alters main storage
+# and disk storage on a running system, on any release's volume (attached as an
+# overlay, so the image is never changed).
+sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES alter_display_recovery)
 
 # STARTREK from tape: BLDLIBR, FORMAT, RPGC, play, FROMLIBR to a new tape and
 # BLDLIBR back.  R5 has RPG II, SDA and tape support (TAPESUP); the r5

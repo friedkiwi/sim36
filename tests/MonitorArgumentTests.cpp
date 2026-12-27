@@ -170,6 +170,25 @@ TEST_CASE("monitor arguments: commands name the bad argument and its range")
     CHECK(s.refused({"wspost", "1000", "10000"}) == "event type '10000' is not a hexadecimal number from 0 to FFFF");
 }
 
+TEST_CASE("sector: the alter form writes disk storage, like poke for main storage")
+{
+    ScratchMachine s;
+    // `sector <n> <offset> <hex>` alters; the display form still works.
+    s.run({"sector", "5", "2", "DE", "AD", "BE", "EF"});
+    uint8_t b[256] = {0};
+    REQUIRE(s.machine->diskBackend().readSector(5, b));
+    CHECK(b[2] == 0xDE);
+    CHECK(b[3] == 0xAD);
+    CHECK(b[4] == 0xBE);
+    CHECK(b[5] == 0xEF);
+    // The volume is an overlay, so the change is held in memory, not the file.
+    CHECK(s.machine->diskBackend().isOverlay());
+    // Past the sector end is refused and writes nothing.
+    CHECK(s.refused({"sector", "5", "254", "DE", "AD", "BE", "EF"}) ==
+          "sector write 254+4 outside the 256-byte sector");
+    CHECK(s.refused({"sector", "5", "0", "1G"}) == "byte '1G' is not a hexadecimal number from 00 to FF");
+}
+
 TEST_CASE("psr: loads keep exactly one of the high, low and equal bits")
 {
     // SA21-9436 1-26..1-32: bit 7 on forces 5 and 6 off; 6 and 7 off force

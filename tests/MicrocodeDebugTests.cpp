@@ -881,3 +881,134 @@ TEST_CASE("csp debug: csp-attachments and trace csp:c0 parse")
     const auto values = CommandRegistry::complete({"set", "machine", "csp-attachments"}).words;
     CHECK(values == std::vector<std::string>{"default", "none"});
 }
+
+// ---- the 5362 operator panel as the built-in debugger (section 18.9) -----
+//
+// The 5362 panel functions run on the panel card's own processor over the
+// stopped CSP.  Each is checked against SIM/36's own show csp / set csp /
+// dump cs / poke cs / break cs / step on the same machine: they must agree.
+
+TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "key", "service"});
+    mm.run({"set", "csp", "lsr05", "1234"});
+    mm.run({"panel", "function", "C"});             // Display/Alter LSR
+    mm.run({"panel", "enter", "05"});
+    CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05 = 1234"));
+    mm.run({"panel", "enter", "BEEF"});
+    CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05 = BEEF"));
+    CHECK(contains(mm.run({"show", "csp"}), "BEEF"));  // the same register, through show csp
+}
+
+TEST_CASE("panel: function D displays and alters control storage, like poke cs")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "key", "manual"});
+    mm.run({"panel", "function", "D"});             // Display/Alter control storage
+    mm.run({"panel", "enter", "0005"});
+    mm.run({"panel", "press", "enter"});            // latch cs 5, show, await
+    mm.run({"panel", "enter", "BEEF"});
+    mm.run({"panel", "press", "enter"});            // write cs 5, step on
+    CHECK(mm.word(0x0005) == 0xBEEF);
+    CHECK(contains(mm.run({"dump", "cs", "0005", "1"}), "beef"));
+}
+
+TEST_CASE("panel: function E sets an address-compare breakpoint, like break cs")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "key", "service"});
+    mm.run({"panel", "function", "E"});             // Address Compare and Stop
+    mm.run({"panel", "enter", "0003"});
+    CHECK(contains(mm.run({"panel", "press", "enter"}), "address compare set at control storage 0003"));
+    const std::string list = mm.run({"break", "list"});
+    CHECK(contains(list, "cs 0003"));
+    CHECK(contains(list, "address-compare"));
+}
+
+TEST_CASE("panel: the Start key steps the CSP in a display function, like step")
+{
+    MicrocodeMachine panel(storeProgram());
+    MicrocodeMachine plain(storeProgram());
+    panel.run({"panel", "key", "service"});
+    panel.run({"panel", "function", "B"});          // Display CSP status; Start steps
+    panel.run({"panel", "press", "start"});
+    plain.run({"step", "1"});
+    CHECK(panel.csp().core().registers().marValue() == plain.csp().core().registers().marValue());
+    panel.run({"panel", "press", "start"});
+    plain.run({"step", "1"});
+    CHECK(panel.csp().core().registers().marValue() == plain.csp().core().registers().marValue());
+}
+
+TEST_CASE("panel: function B displays CSP status with the running MAR, like show csp")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "key", "service"});
+    mm.run({"panel", "function", "B"});
+    CHECK(contains(mm.run({"panel", "press", "enter"}), "MAR"));
+}
+
+TEST_CASE("panel: function 7 points to the microcode utility and the monitor, not an emulation")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "key", "service"});
+    mm.run({"panel", "function", "7"});             // Console Alter/Display
+    const std::string out = mm.run({"panel", "press", "enter"});
+    CHECK(contains(out, "loaded from disk"));
+    CHECK(contains(out, "section 20"));
+}
+
+TEST_CASE("panel: the security key gates the service functions")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "key", "normal"});
+    mm.run({"panel", "function", "C"});
+    mm.run({"panel", "enter", "05"});
+    CHECK(contains(mm.run({"panel", "press", "enter"}), "Service or Manual"));
+    mm.run({"panel", "key", "service"});
+    CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05"));
+}
+
+TEST_CASE("panel: a run function points to ipl, not a second boot path")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"panel", "function", "1"});             // IPL
+    CHECK(contains(mm.run({"panel"}), "boots with `ipl`"));
+    CHECK(contains(mm.run({"panel", "press", "load"}), "boots with `ipl`"));
+}
+
+TEST_CASE("panel: the native CSP has no control panel")
+{
+    const fs::path dir = fs::temp_directory_path() / "sim36-panel-native";
+    fs::create_directories(dir);
+    const fs::path volume = dir / "volume.img";
+    {
+        std::ofstream out(volume, std::ios::binary);
+        for (int i = 0; i < 64 * 256; i++) out.put('\0');
+    }
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = volume.string();
+    cfg.volumeOverlay = true;
+    cfg.volumeReadOnly = true;
+    cfg.stationMultiplex = false;
+    {
+        machine::Machine m(cfg);
+        MonitorCli cli(m);
+        CHECK(refusal([&] { cli.executeTokens({"panel", "function", "C"}); }) ==
+              "the control panel belongs to the microcode CSP; this machine's CSP is advanced36");
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("panel: completion offers the panel subcommands")
+{
+    using monitor::CommandRegistry;
+    auto has = [](const CommandRegistry::Completion& c, const std::string& w) {
+        return std::find(c.words.begin(), c.words.end(), w) != c.words.end();
+    };
+    CHECK(has(CommandRegistry::complete({"panel"}), "function"));
+    CHECK(has(CommandRegistry::complete({"panel"}), "press"));
+    CHECK(has(CommandRegistry::complete({"panel", "key"}), "service"));
+    CHECK(has(CommandRegistry::complete({"panel", "press"}), "enter"));
+}
