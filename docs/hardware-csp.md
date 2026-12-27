@@ -1579,6 +1579,28 @@ address. The debug state of the CSP/I (conditions, symbols, history)
 carries over a power-on, as its breakpoints do. Tests:
 `tests/MicrocodeDebugTests.cpp`, the cases after "section 17.6".
 
+### 17.7 What the additions cost
+
+Every new hook is one test of a flag the CSP or the MSP already holds:
+`debugActive_` after each CSP instruction, `ioObserved_` after each I/O
+instruction, `trace history` in the MSP fetch, and a non-empty list before
+`break cpu` looks at a self-stop. With none of them set, the run loop does
+what it did before.
+
+The measure is the first 300 million CSP instructions of a Configure-Customize
+run from IPL. The host is shared and noisy, so the three builds ran in
+interleaved rounds, and the best of three counts:
+
+| build | best of three |
+|---|---|
+| before the additions (the merged `step N` build) | 25.03 s |
+| with the additions, all off | 24.78 s |
+| with the additions, `trace history` on | 27.28 s |
+
+All off is within the noise of the build before them. The history ring
+costs about 9 % while it is on. Event breakpoints cost about the same,
+since they evaluate on the same path.
+
 ### 17.8 Worked example: finding a halt's cause with history, svc breaks and watch cs
 
 A real case from milestone 3, told with made-up addresses and values. The
