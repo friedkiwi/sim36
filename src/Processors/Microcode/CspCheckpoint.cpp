@@ -471,6 +471,17 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     a.io(unmodelled_);
     a.io(polls_);
     a.io(keysDelivered_);
+    // The key the last answer carried, a Reset waiting for its poll, and
+    // the line watch: its time, next check, quiet count and silence.
+    a.io(lastKey_);
+    a.io(resetPending_);
+    a.io(lineResetAfterAnswer_);
+    a.io(lineNow_);
+    a.io(nextCheck_);
+    a.io(polledSinceCheck_);
+    a.io(quietCount_);
+    a.io(silentChecks_);
+    a.io(quietResets_);
     // A new generation, so the host repaints what was restored.
     if (a.loading()) touch();
 }
