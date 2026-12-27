@@ -2301,17 +2301,17 @@ and enters the code in the 63rd sector (control storage 1F00) with SRC
   sectors, so the read fails with SRC 210F.
 
 **Where it stops.** The customized disk's IPL passes the storage test
-(SRC DFFF, about 24-330 million instructions) and the CSP/I tests, then
-stops at about 402 million instructions with SRC CC41: the work station
-adapter's error checks test. The test runs in the coupler's transparent
-mode against the twinax adapter, starts command chains (IOL 8) that are
-meant to fail, and expects check bits in the adapter's status bytes
-(IOS 2 bits 80, 40 and 20, IOS 3 bit 20), which SIM/36's adapter does
-not raise. Open (track D6).
+(SRC DFFF, about 24-330 million instructions), the CSP/I tests and the
+work station adapter's error-checks test, which starts command chains
+that are meant to fail and expects the adapter's length and time-out
+checks (§18.3). Function 1 then stops at about 479 million instructions
+with SRC 0015, the MSP finding no valid operation: the disk holds the
+CSP microcode but no SSP yet. Installing SSP through function 2 is the
+next step.
 
 | Rule | Where | Grade | Evidence |
 |---|---|---|---|
-| The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source diskette` is function 3. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. A disk IPL with 10 has not got past CC41 yet |
+| The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source diskette` is function 3. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. What a disk IPL with 10 does next is open |
 | Configure-Customize writes the CSP's disk area through the disk volume, so a read-write `disk0` keeps it after quitting | `FixedDiskDrive::writeSector` | VERIFIED (SIM/36 runs) | the finished disk read back from its file IPLs in a new process; the unit test writes, closes and reads back |
 | A SIM/36 native volume has no CSP bootstrap at the 63rd sector | `test/microcode-load.py` volumes | VERIFIED (SIM/36 runs) | the ROS enters 1F00 and loops at 1000 |
 
