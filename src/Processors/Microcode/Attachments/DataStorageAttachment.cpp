@@ -418,9 +418,14 @@ void DataStorageAttachment::transferEnded()
     if (scanning()) {
         const int b = selectedBuffer();
         finishScan(b, scan_.data);
-        // A device's scan passes its data through the buffer: afterwards the
-        // buffer holds them from its system origin, not the arguments
+        // A device's scan that hits leaves its data in the buffer from its
+        // system origin, not the arguments; one that ends without a hit
+        // leaves the arguments, so the next sector's scan meets them again
         // (section 18.5; a scan fed by the wrap keeps them, 18.11 W-7).
+        if (!(ios8_ & kIos8ScanHit)) {
+            scan_.data.clear();
+            return;
+        }
         std::vector<uint8_t>& buffer = buffers_[b];
         const std::size_t origin = systemOrigin(banks_[b]);
         buffer.resize(std::max(buffer.size(), origin + scan_.data.size()), 0);

@@ -953,3 +953,51 @@ TEST_CASE("21ED: after a read or write 22, 23 and 25 name the last sector moved 
     CHECK(b.get(0x04) == 0xFF);
     CHECK(b.get(0x05) == 0x08);
 }
+
+TEST_CASE("21ED: a scan that misses leaves the arguments in the buffer for the next sector's scan")
+{
+    // Our own directory as above: the key 4D2E is in sector 11, not 10.
+    Bench b;
+    b.wait(2 * kMs);
+    auto writeSector = [&](uint8_t sector, uint16_t firstKey) {
+        for (int e = 0; e < 32; ++e) {
+            const auto key = static_cast<uint16_t>(firstKey + e);
+            b.channel.ms[0x1000 + e * 8] = static_cast<uint8_t>(key >> 8);
+            b.channel.ms[0x1000 + e * 8 + 1] = static_cast<uint8_t>(key & 0xFF);
+            for (int k = 2; k < 8; ++k) b.channel.ms[0x1000 + e * 8 + k] = static_cast<uint8_t>(sector + k);
+        }
+        b.fromStorage(0x1000, 2, 128);
+        b.command(0x20, 0x80 | (1 << 2), 0x03, 0xFF, sector);
+        b.clear();
+    };
+    writeSector(10, 0x4D00);
+    writeSector(11, 0x4D22);
+    for (int e = 0; e < 32; ++e) {
+        b.channel.ms[0x4000 + e * 8] = 0x4D;
+        b.channel.ms[0x4000 + e * 8 + 1] = 0x2E;
+        for (int k = 2; k < 8; ++k) b.channel.ms[0x4000 + e * 8 + k] = 0xFF;
+    }
+    // The arguments go into the buffer once.
+    b.iol(0x8, 0x60);
+    b.fromStorage(0x4000, 1, 64);
+    for (int i = 0; i < 4; ++i) b.iol(0x8, 0x40);
+    auto scanOne = [&](uint8_t sector) {
+        b.toStorage(0x5000, 2, 128);
+        b.iol(0x9, 0x30);
+        b.iol(0xA, 0xFF);
+        b.iol(0x8, 0x20);
+        b.command(0x10, 0x80 | (1 << 2), 0x03, 0xFF, sector);
+    };
+    scanOne(10);
+    CHECK((b.ios(0x8) & 0x02) == 0x00);   // no hit in sector 10
+    b.clear();
+    // Sector 11 alone, the arguments not loaded again: it hits at entry 12.
+    scanOne(11);
+    CHECK((b.ios(0x8) & 0x07) == 0x06);
+    CHECK(b.ios(0xA) == 12 * 8 + 2);
+    // After the hit the buffer holds sector 11.
+    b.toStorage(0x6000, 2, 128);
+    b.iol(0x8, 0x40);
+    CHECK(b.channel.ms[0x6000] == 0x4D);
+    CHECK(b.channel.ms[0x6001] == 0x22);
+}
