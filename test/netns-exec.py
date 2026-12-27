@@ -26,6 +26,9 @@ Environment:
                            tests of every suite of this user still run one at
                            a time; the default is /tmp/sim36-test-ports-<uid>.lock
                            (not TMPDIR, which CTest makes private to each test)
+
+The command gets SIM36_TEST_PORTS_ISOLATED (`netns` or `lock`), so a test
+binary that isolates itself (sim36_tests does) knows it already is.
 """
 import ctypes
 import fcntl
@@ -127,6 +130,7 @@ def run_serialised(argv, reason):
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     os.set_inheritable(fd, True)   # the lock lives as long as the command
+    os.environ["SIM36_TEST_PORTS_ISOLATED"] = "lock"
     os.execvp(argv[0], argv)
 
 
@@ -147,6 +151,7 @@ def main(argv):
     if reason is not None:
         run_serialised(argv, reason)
     enter_private_network()
+    os.environ["SIM36_TEST_PORTS_ISOLATED"] = "netns"
     os.execvp(argv[0], argv)
 
 
