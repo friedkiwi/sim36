@@ -68,6 +68,17 @@ DELIVERED_LINE = re.compile(r'(\d+) key\(s\) delivered')
 ROW_LINE = re.compile(r'^ ?(\d+) \|(.*)\|$')
 
 
+def isolated(cmd):
+    """The command, run where the station listeners (2301 and up while the
+    multiplexer is off) cannot meet another process's ports.  Under ctest
+    (test/netns-exec.py, which sets SIM36_TEST_PORTS_ISOLATED) the gate is
+    isolated already; run by hand it goes through netns-exec.py itself: a
+    private network namespace, else the shared port lock."""
+    if os.environ.get('SIM36_TEST_PORTS_ISOLATED'):
+        return cmd
+    return [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'netns-exec.py')] + cmd
+
+
 def find_ros():
     path = os.environ.get('SIM36_FIRMWARE_5362', '')
     if path:
@@ -99,12 +110,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'console screen\n'
                 '%s'
                 'quit\n' % (option, ros, disk, diskette, watch, instructions, after))
-    # Each run in its own network namespace where available, so the
-    # station listeners never meet another test's.
-    cmd = [sim, '-s', script]
-    if shutil.which('unshare') and subprocess.run(['unshare', '-rn', 'true'],
-                                                   capture_output=True).returncode == 0:
-        cmd = ['unshare', '-rn', 'sh', '-c', 'ip link set lo up 2>/dev/null; exec "$0" "$@"'] + cmd
+    cmd = isolated([sim, '-s', script])
     out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
     text = out.stdout + out.stderr
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -125,10 +131,7 @@ def run_restored(sim, work, ros, checkpoint, keys):
                 'snapshot load "%s"\n'
                 '%s'
                 'quit\n' % (ros, checkpoint, keys))
-    cmd = [sim, '-s', script]
-    if shutil.which('unshare') and subprocess.run(['unshare', '-rn', 'true'],
-                                                   capture_output=True).returncode == 0:
-        cmd = ['unshare', '-rn', 'sh', '-c', 'ip link set lo up 2>/dev/null; exec "$0" "$@"'] + cmd
+    cmd = isolated([sim, '-s', script])
     out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
     text = out.stdout + out.stderr
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -199,7 +202,7 @@ def last_csp(text):
 
 
 def main():
-    sim = os.environ.get('SIM36', os.path.join('build', 'linux', 'sim36'))
+    sim = os.path.abspath(os.environ.get('SIM36', os.path.join('build', 'linux', 'sim36')))
     ros = find_ros()
     diskette = os.environ.get('SIM36_DSKT01', '')
     if ros is None or not diskette or not os.path.isfile(diskette):
