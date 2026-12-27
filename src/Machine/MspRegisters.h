@@ -37,6 +37,8 @@ public:
     // 04 on gives 04 with 02 off; both off gives 02 (low).  SY31-9035
     // 10-650; the native model keeps loadPsr.
     void loadCspPsr(uint8_t value) { psr_ = cspLoadedPsr(value); }
+    // A checkpoint's PSR, exactly as it was saved.
+    void restorePsr(uint8_t value) { psr_ = value; }
     static uint8_t cspLoadedPsr(uint8_t value);
 
     // What a reset of the processor leaves in the PSR: Equal.

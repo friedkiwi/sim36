@@ -216,6 +216,8 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
 
     state_ = CspState{};
     mspStepFirst_ = false;
+    mspDue_ = false;
+    quantumRan_ = 0;
     // The cards come up in their power-on state with the CSP.
     configureAttachments();
     Bootstrap::powerOn(cs_, family_, ros);
@@ -421,38 +423,56 @@ bool MicrocodeControlProcessor::stepMsp()
 
 uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
 {
+    // The quantum and an MSP instruction due after it outlive the call: a
+    // run ends right after its last CSP instruction, and the next run goes
+    // on from there.  So `step a` then `step b` runs the same instructions,
+    // CSP and MSP, in the same order, as `step a+b`, and the monitor's
+    // slices do not show in the guest's timing.  `limit` and the count
+    // returned are CSP instructions as the core counts them: a prefix and
+    // the instruction it modifies are two, and run as one step that a run
+    // never splits, so a run can end one past its limit.  The quantum
+    // counts steps, as the CSP's clock does.
+    const uint64_t start = state_.instructions;
     uint64_t ran = 0;
     mspLastRun_ = 0;
-    if (mspStepFirst_) {
-        mspStepFirst_ = false;
-        if (bridge_->mspRunning() && !bridge_->mspHeld() && !stepMsp()) return 0;
-    }
     while (ran < limit) {
+        if (mspStepFirst_) {
+            // Resuming from an MSP breakpoint: the MSP's instruction there.
+            mspStepFirst_ = false;
+            mspDue_ = false;
+            if (bridge_->mspRunning() && !bridge_->mspHeld() && !stepMsp()) break;
+        } else if (mspDue_) {
+            mspDue_ = false;
+            if (!stepMsp()) break;
+        }
         if (untilMspStarts && bridge_->mspRunning()) break;
         const bool mspRuns = bridge_->mspRunning() && !bridge_->mspHeld();
-        const uint64_t quantum = mspRuns ? std::min<uint64_t>(kCspPerMspInstruction, limit - ran) : limit - ran;
-        bridge_->takeSynchronisation();
+        if (quantumRan_ == 0) bridge_->takeSynchronisation();
         bool cspStopped = false;
-        for (uint64_t i = 0; i < quantum; ++i) {
+        bool quantumEnds = false;
+        while (ran < limit) {
             bridge_->sampleLevelFive();
             const std::array<bool, 6> requests = pendingRequests();
-            if (!core_->step()) {
-                if (core_->stepRanBeforeStop()) ++ran;
+            const bool stepped = core_->step();
+            ran = state_.instructions - start;
+            if (!stepped) {
                 cspStopped = true;
                 break;
             }
-            ++ran;
+            ++quantumRan_;
             if (!couplers_.empty() && controllerDebugStop()) {
                 cspStopped = true;
                 break;
             }
-            if (bridge_->takeSynchronisation() || pendingRequests() != requests) break;
-            // While the MSP is stopped there is nothing to interleave, but
-            // the stage B search still ends at its start.
-            if (!mspRuns && (bridge_->mspRunning() || ran >= limit)) break;
+            quantumEnds = bridge_->takeSynchronisation() || pendingRequests() != requests ||
+                          (mspRuns ? quantumRan_ >= kCspPerMspInstruction : bridge_->mspRunning());
+            if (quantumEnds) break;
         }
         if (cspStopped) break;
-        if (mspRuns && !stepMsp()) break;
+        if (quantumEnds) {
+            quantumRan_ = 0;
+            mspDue_ = mspRuns;
+        }
     }
     return ran;
 }

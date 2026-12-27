@@ -11,12 +11,16 @@
 
 namespace sim36::machine { class MachineState; }
 
+namespace sim36::processors::microcode { class CspArchive; }
+
 namespace sim36::processors {
 
 class MainStorageProcessor;
 
 class MspHardware final : public MspHardwareControl {
 public:
+    // Its part of a microcode CSP checkpoint (Microcode/CspArchive.h).
+    void checkpoint(microcode::CspArchive& a);
     MspHardware(MainStorageProcessor& msp, machine::MachineState& m, MspCardGeneration generation);
 
     MspCardGeneration generation() const override { return generation_; }

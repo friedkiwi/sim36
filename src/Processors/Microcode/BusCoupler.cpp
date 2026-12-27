@@ -70,6 +70,9 @@ protected:
         last_ = now;
     }
 
+    // The lines as last followed (CspCheckpoint.cpp has the card's part).
+    void checkpointLines(CspArchive& a) { a.io(last_); }
+
 private:
     CspChannelHost* host_ = nullptr;
     uint8_t last_ = 0;
@@ -78,6 +81,19 @@ private:
 class BusCoupler::ControllerSide final : public LinedCard {
 public:
     explicit ControllerSide(BusCoupler& bc) : bc_(bc) {}
+
+    void checkpoint(CspArchive& a) override
+    {
+        a.section("bus coupler controller side");
+        checkpointLines(a);
+        a.io(tag_);
+        a.io(countHigh_);
+        a.io(conditions_);
+        a.io(enables_);
+        a.io(request_);
+        a.io(level1Request_);
+        a.io(level1Enabled_);
+    }
 
     bool answers(uint8_t device) const override { return device == kBroadcast; }
 
@@ -246,6 +262,13 @@ private:
 class BusCoupler::AdapterPort final : public LinedCard {
 public:
     explicit AdapterPort(BusCoupler& bc) : bc_(bc) {}
+
+    // The adapter's own state is the coupler's to save.
+    void checkpoint(CspArchive& a) override
+    {
+        a.section("bus coupler adapter port");
+        checkpointLines(a);
+    }
 
     bool answers(uint8_t device) const override { return device == 0xC0; }
     void ioLoad(uint8_t, uint8_t m, uint8_t v) override

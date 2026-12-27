@@ -20,6 +20,7 @@
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
@@ -64,6 +65,8 @@ public:
 // and work station attachments implement this.
 class CspAttachment {
 public:
+    // Its part of a checkpoint (CspArchive.h).  A card that has none refuses.
+    virtual void checkpoint(CspArchive& a);
     virtual ~CspAttachment() = default;
     // The channel it is on: Channel::attach() calls it once.
     virtual void connect(CspChannelHost& host) { (void)host; }
@@ -102,6 +105,8 @@ public:
 
 class Channel final : public CspIoPort, private CspChannelHost {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     Channel(CspState& state, const CspFamily& family);
 
     void ioLoad(uint8_t device, uint8_t m, uint8_t value) override;

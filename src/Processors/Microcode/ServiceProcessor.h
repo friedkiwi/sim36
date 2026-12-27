@@ -9,6 +9,7 @@
 
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
@@ -43,6 +44,8 @@ public:
 // it stops.
 class PanelServiceProcessor final : public ServiceProcessor {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     explicit PanelServiceProcessor(const CspFamily& family);
 
     uint8_t iplStatusByte() const override;

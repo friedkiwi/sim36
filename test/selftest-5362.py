@@ -14,6 +14,9 @@ customer setup diskette (DSKT01) in the drive:
    Then the run types 18 and Enter (United States) at the console.  The
    next menu must replace the first: three keys delivered, a full screen
    again, and the cursor on a different row.
+3. The second run saves a snapshot at the menu, before the keys.  A third
+   run loads it, types the same keys and steps as far: the CSP's status and
+   the console screen must come out exactly as in the second run.
 
 The checks look at machine state only (SRC, stop, cursor, how many rows
 the screen fills); no IBM screen text is part of the repository.
@@ -99,6 +102,35 @@ def run(sim, work, name, ros, diskette, option, instructions, after=''):
     return text
 
 
+def run_restored(sim, work, ros, checkpoint, keys):
+    """Load the checkpoint and run `keys` on it; the ROS path is this
+    host's, as it is for every restore."""
+    script = os.path.join(work, 'restored.sim')
+    with open(script, 'w') as f:
+        f.write('set terminal multiplex off\n'
+                'set firmware 5362 "%s"\n'
+                'snapshot load "%s"\n'
+                '%s'
+                'quit\n' % (ros, checkpoint, keys))
+    cmd = [sim, '-s', script]
+    if shutil.which('unshare') and subprocess.run(['unshare', '-rn', 'true'],
+                                                   capture_output=True).returncode == 0:
+        cmd = ['unshare', '-rn', 'sh', '-c', 'ip link set lo up 2>/dev/null; exec "$0" "$@"'] + cmd
+    out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
+    text = out.stdout + out.stderr
+    keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
+    if keep:
+        with open(os.path.join(keep, 'restored.out'), 'w') as f:
+            f.write(text)
+    return text
+
+
+def tail(text):
+    """What the last `show csp` and the screen after it print."""
+    at = text.rfind('sim36> show csp')
+    return [l for l in text[at:].splitlines() if not l.startswith('sim36>')] if at >= 0 else None
+
+
 def screens(text):
     """Each `console screen` in the output: (cursor row, cursor column, keys
     delivered, rows holding text)."""
@@ -143,13 +175,28 @@ def main():
         else:
             print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions' % csp[0])
 
-        after = ('console type 18\n'
-                 'step %d\n'
-                 'console send Enter\n'
-                 'step %d\n'
-                 'show csp\n'
-                 'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
+        keys = ('console type 18\n'
+                'step %d\n'
+                'console send Enter\n'
+                'step %d\n'
+                'show csp\n'
+                'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
+        checkpoint = os.path.join(work, 'menu.s36')
+        after = 'snapshot save "%s"\n' % checkpoint + keys
         text = run(sim, work, 'setup', ros, diskette, '1000', SETUP_INSTRUCTIONS, after)
+        if 'snapshot: saved' not in text:
+            print('FAIL: option 1000: the snapshot at the menu was not saved')
+            failures += 1
+        else:
+            restored = run_restored(sim, work, ros, checkpoint, keys)
+            if 'snapshot: restored' not in restored:
+                print('FAIL: the snapshot taken at the menu does not restore')
+                failures += 1
+            elif tail(restored) != tail(text):
+                print('FAIL: after a restore at the menu, the keys lead somewhere else than in the straight run')
+                failures += 1
+            else:
+                print('selftest-5362: restored at the menu, the keys reach the same screen and CSP state')
         csp = last_csp(text)
         if csp is None or csp[2] != 'running':
             print('FAIL: option 1000: the CSP should still be running; got %s' % (csp,))
