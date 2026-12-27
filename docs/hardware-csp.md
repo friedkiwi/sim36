@@ -1598,8 +1598,8 @@ interleaved rounds, and the best of three counts:
 | with the additions, `trace history` on | 27.28 s |
 
 All off is within the noise of the build before them. The history ring
-costs about 9 % while it is on. Event breakpoints cost about the same,
-since they evaluate on the same path.
+costs about 9 % while it is on. Event breakpoints run on the same path,
+but they were not timed separately.
 
 ### 17.8 Worked example: finding a halt's cause with history, svc breaks and watch cs
 
