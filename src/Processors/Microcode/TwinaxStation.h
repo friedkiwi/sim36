@@ -66,6 +66,14 @@ public:
     // power-on state (the poll answer reports power-on exception status
     // until the controller sets its mode).
     virtual void setPower(bool on) = 0;
+    // The line's time: guest time in tenths of a nanosecond, as the adapter
+    // that drives the cable has it (the simulated time base, never the
+    // host's clock).  The adapter tells every station on its cable before
+    // each message it sends one, and on each tick of its timer, so a
+    // station can keep time-outs of its own, such as the reset a display
+    // does when its controller has stopped polling it.  Never earlier than
+    // the last time told.
+    virtual void lineTime(uint64_t now) { (void)now; }
 };
 
 // The cables of one work station adapter: up to eight ports, seven stations
@@ -89,6 +97,13 @@ public:
     {
         if (port < 0 || port >= kPorts || address < 0 || address >= kAddresses) return nullptr;
         return stations_[static_cast<std::size_t>(port)][static_cast<std::size_t>(address)];
+    }
+    // Tell every station plugged in the line's time (TwinaxStation::lineTime).
+    void lineTime(uint64_t now) const
+    {
+        for (const auto& port : stations_)
+            for (TwinaxStation* st : port)
+                if (st != nullptr) st->lineTime(now);
     }
 
 private:

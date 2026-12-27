@@ -87,6 +87,8 @@ void TwinaxAdapter::advanceTo(uint64_t now)
     if (now_ >= timerDue_) {
         timer_ = true;
         timerDue_ = now_ + kTimerPeriod - ((now_ - timerDue_) % kTimerPeriod);
+        // The stations keep their own time-outs on the line's time.
+        if (stations_ != nullptr) stations_->lineTime(now_);
     }
     while (!pending_.empty() && pending_.front().at <= now_) {
         Event e = std::move(pending_.front());
@@ -192,6 +194,7 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
         const auto port = static_cast<uint8_t>(portAddress >> 4);
         const auto address = static_cast<uint8_t>(portAddress & 7);
         TwinaxStation* st = station(port, address);
+        if (st != nullptr) st->lineTime(t);
         if (!(flags & (kSicbReceive | kSicbChain | kSicbTransmit)) && (select & 0x31) == 0x01) {
             // Data from main storage: the count comes from the block's third
             // byte and the partner register (work register 4 + (select & 2))
@@ -242,14 +245,14 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
                 });
             }
             if (static_cast<int>(answer.size()) > n) {
-                // More frames than the count: a length check and an
-                // overrun, and the adapter waits out the time-out.  A
-                // shorter answer is no error: the count is the room the
-                // block leaves, and the station's last frame ends the
-                // receive.
-                receiveErrors_ = static_cast<uint8_t>(kSt1LengthCheck | kSt1Overrun);
-                timeout = true;
-                t += kFrameTime * static_cast<uint64_t>(static_cast<int>(answer.size()) - n) + kTimeout;
+                // More frames than the count: the adapter stores no more
+                // than the count, takes the rest off the line and reports a
+                // length check, with no overrun (nothing was lost on the
+                // way to storage).  A shorter answer is no error: the count
+                // is the room the block leaves, and the station's last
+                // frame ends the receive.
+                receiveErrors_ = kSt1LengthCheck;
+                t += kFrameTime * static_cast<uint64_t>(static_cast<int>(answer.size()) - n);
             } else {
                 receiveErrors_ = 0;
             }
