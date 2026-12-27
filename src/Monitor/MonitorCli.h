@@ -217,7 +217,6 @@ private:
     void tapeTest(const std::vector<std::string>& a);
     void tapeSvc(const std::vector<std::string>& a);
     void saveMain(const std::vector<std::string>& a);
-    std::unique_ptr<storage::TapeManifest> loadTapeManifest(std::string& reason);
 
     // ---- the live monitor (MonitorCliLive.cpp)
     struct LiveWork {

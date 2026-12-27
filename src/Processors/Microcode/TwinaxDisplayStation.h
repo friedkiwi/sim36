@@ -118,6 +118,23 @@ public:
     bool present() const override { return powered_; }
     std::vector<TwinaxFrame> receive(const std::vector<uint8_t>& frames) override;
     void setPower(bool on) override;
+    // The display keeps its own watch on the line, on the line's time: every
+    // check period it looks whether it has been polled since the last
+    // check.  A poll sets the number of quiet checks it allows; each check
+    // with no poll takes one off, and the check after the last one resets
+    // the display (`lineReset`), unless it already shows power-on status.
+    // Polls and acknowledges count, with or without the modifier bit 40;
+    // other commands do not.  So a display reset itself 2.6 to 2.8 s after
+    // the last poll.
+    void lineTime(uint64_t now) override;
+    // The check period, guest time in tenths of a nanosecond: 200 ms.
+    static constexpr uint64_t kLineCheckPeriod = 2000000000ULL;
+    // Quiet checks allowed after a poll.
+    static constexpr int kQuietChecks = 12;
+    // Checks a display stays silent after a reset: 9 s.
+    static constexpr int kSilentChecks = 45;
+    // True while the display recovers from a reset and answers nothing.
+    bool silent() const { return silentChecks_ > 0; }
 
     void setObserver(Observer* observer) { observer_ = observer; }
     // Told about every message on the guest thread: what the controller
@@ -188,6 +205,8 @@ public:
     const std::map<uint8_t, long long>& unmodelledCounts() const { return unmodelled_; }
     long long polls() const { return polls_; }
     long long keysDelivered() const { return keysDelivered_; }
+    // Times the display reset itself after a quiet spell on the line.
+    long long quietResets() const { return quietResets_; }
     static const char* commandName(uint8_t command);
     // One line for the monitor.
     std::string statusText() const;
@@ -195,6 +214,10 @@ public:
 private:
     std::vector<TwinaxFrame> carryOut(const std::vector<uint8_t>& frames);
     void resetLogic();
+    void powerOnState();
+    void notePolled();
+    void lineReset();
+    void lineCheck();
     void touch() { generation_++; }
     std::vector<TwinaxFrame> answerPoll(bool acknowledge);
     static uint16_t operand16(const std::vector<uint8_t>& f, std::size_t at);
@@ -233,6 +256,22 @@ private:
     std::map<uint8_t, long long> unmodelled_;
     long long polls_ = 0;
     long long keysDelivered_ = 0;
+    long long quietResets_ = 0;
+
+    // The key the last poll answer carried (00: none); a poll without the
+    // acknowledge bit sends it again.
+    uint8_t lastKey_ = 0;
+    // A Reset command waits for the next poll's answer.
+    bool resetPending_ = false;
+    bool lineResetAfterAnswer_ = false;
+    // The line watch: the line's time as last told, the next check, a poll
+    // since the last check, the quiet checks left (-1: none counted yet),
+    // and the checks left to stay silent after a reset.
+    uint64_t lineNow_ = 0;
+    uint64_t nextCheck_ = 0;
+    bool polledSinceCheck_ = false;
+    int quietCount_ = -1;
+    int silentChecks_ = 0;
 };
 
 }  // namespace sim36::processors::microcode

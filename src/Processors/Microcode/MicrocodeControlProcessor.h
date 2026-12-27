@@ -185,6 +185,10 @@ public:
     // (docs/hardware-csp.md section 18.6).
     static int fixedDiskDrives(const storage::DiskBackend* volume);
 
+    // The 21ED drives' writes since power-on, by card and device, read-only
+    // (`sector map`, `snapshot show <file> disk`).
+    const std::map<std::pair<uint8_t, int>, FixedDiskStore>& fixedDiskStores() const { return fixedDiskStores_; }
+
 private:
     bool stepMsp();
 
