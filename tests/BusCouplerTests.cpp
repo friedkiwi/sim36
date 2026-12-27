@@ -671,11 +671,12 @@ TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the di
     r.cabling.plug(0, 0, &console);
     ControllerProcessor& c = r.cspi();
     const CspRegisterFile regs(c.state(), c.family());
-    // Port 0, station 0: load address counter 0000; write data ('H' 'I' in
-    // EBCDIC); poll.  The answer lands in word 0108.
-    c.controlStore().load(0x0100, {0x0060, 0x0215, 0x0000,   // transmit, chain: 15 00 00
-                                   0x0060, 0x0211, 0xC8C9,   // transmit, chain: 11 C8 C9
-                                   0x0080, 0x0110, 0xFFFF}); // receive: poll, 2 bytes
+    // Port 0, station 0: load address counter 0000; write data with a
+    // count of two ('H' 'I' in EBCDIC) and end of queue; poll.  The answer
+    // lands in word 0109.
+    c.controlStore().load(0x0100, {0x0060, 0x0215, 0x0000,           // transmit, chain: 15 00 00
+                                   0x0060, 0x0411, 0x02C8, 0xC962,   // transmit, chain: 11 02 C8 C9 62
+                                   0x0080, 0x0110, 0xFFFF});         // receive: poll, 2 bytes
     c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
     c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x02), iol(0x8, 1), branchTo(0x0003)});
     r.cl(0x1, 0x20);
@@ -684,7 +685,7 @@ TEST_CASE("work station controller: a SICB chain from the CSP/I writes to the di
     CHECK(console.cell(0, 1) == 0xC9);
     CHECK(console.renderRow(0).rfind("HI", 0) == 0);
     // The poll's answer: the status byte (power-on exception 7) alone.
-    CHECK(c.controlStore().word(0x0108) == 0x0EFF);
+    CHECK(c.controlStore().word(0x0109) == 0x0EFF);
     CHECK((r.bc->adapter().status2() & 0x40) == 0x40);
     CHECK((r.bc->adapter().status1() & 0x80) == 0x00);   // no time-out
 }

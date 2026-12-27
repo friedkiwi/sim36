@@ -13,9 +13,11 @@ customer setup diskette (DSKT01) in the drive:
    own processor, and a full screen with the cursor on the option field.
    On the way the checkout counts down on the console: five large digits,
    each drawn in reverse-image blanks and different from the one before.
-   Then the run types 18 and Enter (United States) at the console.  The
-   next menu must replace the first: three keys delivered, a full screen
-   again, and the cursor on a different row.
+   Then the run types 18 (United States) at the console, at once, as fast
+   as the monitor queues keys: the option field must echo 1 and 8 where
+   the cursor was.  Then Enter: the next menu must replace the first:
+   three keys delivered, a full screen again, and the cursor on a
+   different row.
 
 The checks look at machine state only (SRC, stop, cursor, how many rows
 the screen fills, which cells are reverse-image blanks); no IBM screen
@@ -112,7 +114,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
 
 def screens(text):
     """Each `console screen` in the output: (cursor row, cursor column, keys
-    delivered, rows holding text)."""
+    delivered, rows holding text, the rows' text)."""
     found = []
     lines = text.splitlines()
     for i, line in enumerate(lines):
@@ -122,7 +124,7 @@ def screens(text):
         d = DELIVERED_LINE.search(line)
         rows = [m.group(2) for m in map(ROW_LINE.match, lines[i + 1:i + 25]) if m]
         found.append((int(c.group(1)), int(c.group(2)), int(d.group(1)) if d else 0,
-                      sum(1 for r in rows if r.strip())))
+                      sum(1 for r in rows if r.strip()), rows))
     return found
 
 
@@ -185,6 +187,7 @@ def main():
 
         after = ('console type 18\n'
                  'step %d\n'
+                 'console screen\n'
                  'console send Enter\n'
                  'step %d\n'
                  'show csp\n'
@@ -211,11 +214,18 @@ def main():
                   'it ran %s instructions' % (cspi[-1] if cspi else 'no'))
             failures += 1
         shown = screens(text)
-        if len(shown) < 2:
-            print('FAIL: option 1000: expected two console screens, got %d' % len(shown))
+        if len(shown) < 3:
+            print('FAIL: option 1000: expected three console screens, got %d' % len(shown))
             failures += 1
         else:
-            menu, after_keys = shown[-2], shown[-1]
+            menu, typed, after_keys = shown[-3], shown[-2], shown[-1]
+            # The controller echoes the typed digits in the option field,
+            # from where the cursor was on the menu.
+            row = typed[4][menu[0] - 1] if 0 < menu[0] <= len(typed[4]) else ''
+            echo = row[menu[1] - 1:menu[1] + 1]
+            if echo != '18':
+                print('FAIL: option 1000: the option field should echo 18; it shows %r' % echo)
+                failures += 1
             if menu[3] < 10:
                 print('FAIL: option 1000: the console should show the menu; %d rows hold text' % menu[3])
                 failures += 1
