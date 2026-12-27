@@ -1214,7 +1214,7 @@ TEST_CASE("panel: a run function points to ipl, not a second boot path")
 
 TEST_CASE("panel: the native CSP has no control panel")
 {
-    const fs::path dir = fs::temp_directory_path() / "sim36-panel-native";
+    const fs::path dir = fs::temp_directory_path() / ("sim36-panel-native-" + sim36::test::processTag());
     fs::create_directories(dir);
     const fs::path volume = dir / "volume.img";
     {
