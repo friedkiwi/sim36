@@ -13,3 +13,5 @@
   CSP's, a controller processor's or the MSP's registers.
 - `snapshot show <file> disk` lists the 21ED drives' writes since power-on,
   including those kept only outside the volume (type and CE cylinders).
+- `sector map` on a microcode machine lists the 21ED drives' writes, and
+  `sector <n>` shows a sector the drive holds outside the volume.

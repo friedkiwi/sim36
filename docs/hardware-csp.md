@@ -1447,6 +1447,13 @@ Where the build differs from 17.1 and 17.2, and why:
   before IPL on the attached images, read-only and without constructing a
   machine. `dsktread` and `diskread` issue native SVCs and still refuse on
   the microcode CSP; the media forms cover inspection there.
+- **The 21ED drives' own sectors: `sector map` and `sector <n>`.** A drive
+  keeps its type and CE cylinders, and any write a read-only volume
+  refuses, in its in-memory store (18.6), outside the disk image.
+  `sector map` lists each drive's writes and where they went, and
+  `sector <n>` shows a held sector from the drive. Both go through
+  `MicrocodeControlProcessor::fixedDiskStores()`, which is read-only.
+  `snapshot show <file> disk` reads the same store from a checkpoint.
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).

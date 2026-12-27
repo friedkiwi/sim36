@@ -17,6 +17,7 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
+#include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/MicrocodeDirectory.h"
 #include "Processors/Microcode/CspInstructionSet.h"
 #include "Storage/DiskBackend.h"
@@ -653,21 +654,126 @@ std::string vtocCommand(const DiskBackend& disk, const std::vector<std::string>&
     return out;
 }
 
-std::string sectorCommand(const DiskBackend& disk, const std::vector<std::string>& a)
+namespace {
+
+using processors::microcode::FixedDiskCapacity;
+using processors::microcode::FixedDiskDrive;
+
+constexpr long long kTrackSectors = FixedDiskDrive::kSectorsPerTrack;
+constexpr long long kCylinderSectors = FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack;
+
+// The drive a store belongs to: the 30 MB drive on the first card, 60 MB
+// drives on the second, each unit from its own part of the volume
+// (MicrocodeControlProcessor's wiring).
+const FixedDiskCapacity& capacityOf(const std::pair<uint8_t, int>& where)
 {
-    if (a.size() < 2) return "sector <n> [count]\n";
+    return where.first == 0xA0 ? FixedDiskCapacity::kSixtyMegabytes : FixedDiskCapacity::kThirtyMegabytes;
+}
+
+long long firstSectorOf(const std::pair<uint8_t, int>& where)
+{
+    return where.first == 0xA0 ? (where.second - 1) * processors::controlstorage::GuestLowStorage::kSixtyMegabyteSectors
+                               : 0;
+}
+
+std::string chs(long long linear)
+{
+    return fmt::format("{}/{}/{}", linear / kCylinderSectors, (linear / kTrackSectors) % FixedDiskDrive::kHeads,
+                       linear % kTrackSectors);
+}
+
+std::string regionOf(const FixedDiskCapacity& c, long long linear)
+{
+    const long long cylinder = linear / kCylinderSectors;
+    if (cylinder < c.typeCylinder) return "data";
+    if (cylinder == c.typeCylinder) return "type cylinder";
+    if (cylinder == c.ceCylinder()) return "CE cylinder";
+    return "beyond the CE cylinder";
+}
+
+}  // namespace
+
+std::string fixedDiskWrites(const FixedDiskStores& stores)
+{
+    std::string out;
+    bool any = false;
+    for (const auto& [where, store] : stores) {
+        if (store.written.empty()) continue;
+        any = true;
+        const FixedDiskCapacity& c = capacityOf(where);
+        const long long first = firstSectorOf(where);
+        out += fmt::format("-- 21ED {} MB drive, card {:02X} device {}: {} sector(s) written, {} held outside the "
+                           "volume, {} with a bad check field --\n",
+                           c.megabytes, where.first, where.second, store.written.size(), store.sectors.size(),
+                           store.badCheck.size());
+        out += "  cyl/head/sec range          sectors  region          volume sectors       held  bad\n";
+        // Runs of consecutive sectors in one region.
+        for (auto it = store.written.begin(); it != store.written.end();) {
+            const long long from = *it;
+            const std::string region = regionOf(c, from);
+            long long to = from;
+            for (++it; it != store.written.end() && *it == to + 1 && regionOf(c, *it) == region; ++it) to = *it;
+            int held = 0, bad = 0;
+            for (long long l = from; l <= to; ++l) {
+                held += store.sectors.count(l) ? 1 : 0;
+                bad += store.badCheck.count(l) ? 1 : 0;
+            }
+            const std::string range = from == to ? chs(from) : chs(from) + " - " + chs(to);
+            const std::string volume = region == "data"
+                                           ? (from == to ? fmt::format("{}", first + from)
+                                                         : fmt::format("{}-{}", first + from, first + to))
+                                           : std::string("-");
+            out += fmt::format("  {:<27} {:>7}  {:<15} {:<20} {:>4} {:>4}\n", range, to - from + 1, region, volume,
+                               held, bad);
+        }
+    }
+    if (!any) return "no 21ED drive has written a sector since power-on\n";
+    out += "Data-area writes go to the volume when it takes them (a read-write file or an overlay); the type and\n"
+           "CE cylinders, and what a read-only volume refuses, stay with the drive: `sector <n>` shows them.\n";
+    return out;
+}
+
+std::string sectorCommand(const DiskBackend& disk, const std::vector<std::string>& a, const FixedDiskStores* stores)
+{
+    if (a.size() < 2) return "sector <n> [count] | sector map\n";
+    if (lower(a[1]) == "map") {
+        if (stores == nullptr)
+            throw MonitorError("sector map lists the 21ED drives' writes: it needs a constructed microcode CSP machine");
+        return fixedDiskWrites(*stores);
+    }
     const long long s = parseDecimalArgument(a[1], "sector", 0);
     const int n = a.size() > 2 ? intArgument(a[2], "sector count", 0) : 1;
     std::string out;
     for (long long i = 0; i < n; ++i) {
-        uint8_t b[DiskBackend::kSectorBytes];
-        if (!disk.readSector(s + i, b)) {
-            const long long sectors = disk.sectorCount();
-            if (s + i >= sectors)
-                throw MonitorError(fmt::format("sector {} is outside the volume: sectors run from 0 to {}", s + i, sectors - 1));
-            throw MonitorError(fmt::format("sector {} could not be read from the volume image", s + i));
+        const long long at = s + i;
+        // A sector a drive holds outside the volume (its own cylinders, or a
+        // write the volume refused) is the drive's copy.
+        const std::vector<uint8_t>* held = nullptr;
+        std::string whose;
+        if (stores != nullptr) {
+            for (const auto& [where, store] : *stores) {
+                const long long linear = at - firstSectorOf(where);
+                const auto w = store.sectors.find(linear);
+                if (linear < 0 || w == store.sectors.end()) continue;
+                held = &w->second;
+                whose = fmt::format("held by the 21ED drive on card {:02X} device {} ({}, {}), not the volume",
+                                    where.first, where.second, chs(linear), regionOf(capacityOf(where), linear));
+                break;
+            }
         }
-        out += fmt::format("-- sector {} --\n", s + i);
+        if (held != nullptr) {
+            out += fmt::format("-- sector {}: {} --\n", at, whose);
+            out += MonitorCli::hexDump(held->data(), static_cast<int>(held->size()), 0);
+            continue;
+        }
+        uint8_t b[DiskBackend::kSectorBytes];
+        if (!disk.readSector(at, b)) {
+            const long long sectors = disk.sectorCount();
+            if (at >= sectors)
+                throw MonitorError(fmt::format("sector {} is outside the volume: sectors run from 0 to {}", at, sectors - 1));
+            throw MonitorError(fmt::format("sector {} could not be read from the volume image", at));
+        }
+        out += fmt::format("-- sector {} --\n", at);
         out += MonitorCli::hexDump(b, DiskBackend::kSectorBytes, 0);
     }
     return out;

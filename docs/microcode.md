@@ -218,6 +218,8 @@ capture mounted write-enabled, that includes the guest's changes in memory.
 | `lib cs <id> extract <file>` | that module's sectors to a host file |
 | `dis cs module <name\|id> [address] [count]` | the module's text disassembled at the control storage addresses it is linked for, as `dis cs` lists control storage. It looks on the diskette first, then in the disk's directory, where the address is the module's page |
 | `vtoc`, `lib <name>`, `sector <n>`, `tape vtoc`, `tape files` | as on a running machine; before IPL they read disk0 and tape0 |
+| `sector map` | on a running microcode machine, each 21ED drive's writes since power-on as cylinder/head/sector runs: the region (data, type cylinder, CE cylinder), the volume sectors of a data run, how many sectors only the drive holds, and those written with a bad check field. `snapshot show <file> disk` prints the same from a checkpoint |
+| `sector <n>` (microcode machine) | a sector the drive holds outside the volume comes from the drive, and says so: the type and CE cylinders, which lie past the volume's last sector, and a data write a read-only volume refused. `vtoc` and `lib` read the volume alone, so they do not see a refused write |
 
 Module names, descriptions and symbols come from your media at run time.
 SIM/36 holds no names of its own for IBM's microcode.

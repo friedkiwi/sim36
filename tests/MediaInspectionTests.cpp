@@ -451,6 +451,40 @@ TEST_CASE("media: a disk with no directory says so")
     CHECK(contains(monitor::media::controlStorageLibrary(disk, nullptr, ""), "holds no load-module directory at sector 65"));
 }
 
+TEST_CASE("media: sector map and sector show the 21ED drives' writes, the ones held outside the volume too")
+{
+    Media m;
+    const fs::path blank = m.dir / "blank.img";
+    Media::write(blank, std::vector<uint8_t>(200 * 256, 0));
+    storage::DiskBackend disk(blank.string(), storage::VolumeMode::ReadOnly);
+    using processors::microcode::FixedDiskDrive;
+    constexpr long long cylinder = FixedDiskDrive::kHeads * FixedDiskDrive::kSectorsPerTrack;
+    monitor::media::FixedDiskStores stores;
+    CHECK(contains(monitor::media::fixedDiskWrites(stores), "no 21ED drive has written a sector since power-on"));
+    auto& store = stores[{0xB0, 1}];
+    // Two data sectors the volume took, one it refused, and the CE cylinder's
+    // first sector, written with a bad check field.
+    store.written = {10, 11, 12, 444 * cylinder};
+    store.sectors[12] = std::vector<uint8_t>(256, 0x5A);
+    store.sectors[444 * cylinder] = std::vector<uint8_t>(256, 0xA5);
+    store.badCheck = {444 * cylinder};
+    const std::string map = monitor::media::fixedDiskWrites(stores);
+    CHECK(contains(map, "21ED 30 MB drive, card B0 device 1: 4 sector(s) written, 2 held outside the volume, 1 with a bad check field"));
+    CHECK(contains(map, "  0/0/10 - 0/0/12" + std::string(19, ' ') + "3  data            10-12                   1    0"));
+    CHECK(contains(map, "444/0/0                           1  CE cylinder     -                       1    1"));
+    CHECK(contains(monitor::media::sectorCommand(disk, {"sector", "map"}, &stores), "0/0/10 - 0/0/12"));
+    CHECK(contains(refusal([&] { monitor::media::sectorCommand(disk, {"sector", "map"}); }), "needs a constructed microcode CSP"));
+    // The refused write shows from the drive; its neighbour from the volume.
+    const std::string two = monitor::media::sectorCommand(disk, {"sector", "11", "2"}, &stores);
+    CHECK(contains(two, "-- sector 11 --\n000000  00"));
+    CHECK(contains(two, "-- sector 12: held by the 21ED drive on card B0 device 1 (0/0/12, data), not the volume --\n000000  5a"));
+    // The CE cylinder is past the end of the volume, and only the drive has it.
+    CHECK(contains(monitor::media::sectorCommand(disk, {"sector", std::to_string(444 * cylinder)}, &stores),
+                   "(444/0/0, CE cylinder), not the volume --\n000000  a5"));
+    CHECK(contains(refusal([&] { monitor::media::sectorCommand(disk, {"sector", std::to_string(444 * cylinder)}); }),
+                   "outside the volume"));
+}
+
 TEST_CASE("media: before IPL the commands read the attached images and construct nothing")
 {
     Media m;
@@ -539,7 +573,7 @@ TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's c
     CHECK(contains(output([&] { session.execute("snapshot dump " + ckpt.string() + " 0 10"); }), "000000  00"));
     CHECK(contains(output([&] { session.execute("snapshot show " + ckpt.string() + " cpu"); }), "IAR 0000"));
     CHECK(contains(output([&] { session.execute("snapshot show " + ckpt.string() + " disk"); }),
-                   "no fixed disk has been written since power-on"));
+                   "no 21ED drive has written a sector since power-on"));
     CHECK(contains(refusal([&] { session.execute("snapshot show " + ckpt.string() + " csp:c0"); }),
                    "no controller processor at C0"));
     CHECK(contains(refusal([&] { session.execute("snapshot dump " + ckpt.string() + " cs FFF0 20"); }),

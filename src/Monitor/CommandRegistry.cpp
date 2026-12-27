@@ -66,7 +66,7 @@ const std::vector<Command>& table()
 
         {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents (before IPL: of disk0)", {}},
         {"lib", L::Machine, "inspection", "lib <name> [count] | lib cs [id] [extract <file>]", "list library members or the control storage library", {}},
-        {"sector", L::Machine, "inspection", "sector <n> [count]", "dump disk sectors (before IPL: of disk0)", {}},
+        {"sector", L::Machine, "inspection", "sector <n> [count] | sector map", "dump disk sectors (before IPL: of disk0); map: the 21ED drives' writes", {}},
         {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length]", "dump guest storage", {}},
         {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
@@ -285,6 +285,8 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         if (pos == 1) words({"config"});
         else if (pos == 2) { words({"stdout"}); out.paths = true; }
         else if (pos == 3) words({"--force"});
+    } else if (verb == "sector") {
+        if (pos == 1) words({"map"});
     } else if (verb == "snapshot") {
         if (pos == 1) words({"save", "load", "info", "dump", "show"});
         else if (pos == 2) out.paths = true;
