@@ -484,7 +484,7 @@ if(Python3_Interpreter_FOUND)
     # The same setup answered to the end of its checkout, from the menu
     # snapshot, changing diskettes when asked; skipped without SIM36_DSKT02
     # and SIM36_DSKT03 as well.  A few minutes.
-    add_test(NAME selftest_5362_setup COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --whole-setup)
+    sim36_add_test(NAME selftest_5362_setup BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --whole-setup)
     set_tests_properties(selftest_5362_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)

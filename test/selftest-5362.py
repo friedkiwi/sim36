@@ -190,10 +190,7 @@ def whole_setup(sim, work, ros, checkpoint, disks):
     with open(script, 'w') as f:
         f.write('set terminal multiplex off\nset firmware 5362 "%s"\nsnapshot load "%s"\n%squit\n'
                 % (ros, checkpoint, steps))
-    cmd = [sim, '-s', script]
-    if shutil.which('unshare') and subprocess.run(['unshare', '-rn', 'true'],
-                                                   capture_output=True).returncode == 0:
-        cmd = ['unshare', '-rn', 'sh', '-c', 'ip link set lo up 2>/dev/null; exec "$0" "$@"'] + cmd
+    cmd = isolated([sim, '-s', script])
     out = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=3000)
     text = out.stdout + out.stderr
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
