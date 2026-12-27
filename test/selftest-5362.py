@@ -51,6 +51,11 @@ Environment:
     SIM36_DSKT03         S36_132_DKT03_3.IMD; --whole-setup is skipped without
                          them
     SIM36_SELFTEST_KEEP  if set, a folder to keep the monitor output in
+    SIM36_FIRMWARE_5362_PANEL  the panel card's program, 2462239.bin: the
+                         panel is then the real one, which keys the option
+                         at Service as an operator does (at Normal the
+                         panel clears the option).  Without it the run
+                         says 'set firmware 5362-panel none'.
 
 Without the ROS or the diskette the gate is skipped (77).  Both are IBM's:
 never part of the repository.
@@ -134,6 +139,16 @@ def find_ros():
     return None
 
 
+def panel_line():
+    """The panel card is used only when SIM36_FIRMWARE_5362_PANEL names its
+    program (2462239.bin); otherwise it is left out explicitly, so files in
+    the current folder never change the run."""
+    panel = os.environ.get('SIM36_FIRMWARE_5362_PANEL', '')
+    if panel:
+        return 'set firmware 5362-panel "%s"\n' % os.path.abspath(panel)
+    return 'set firmware 5362-panel none\n'
+
+
 def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''):
     disk = os.path.join(work, name + '-disk.img')
     script = os.path.join(work, name + '.sim')
@@ -144,6 +159,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'set machine ipl-source diskette\n'
                 'set machine ipl-option %s\n'
                 'set firmware 5362 "%s"\n'
+                '%s'
                 'create disk0 "%s" 30M --yes\n'
                 'attach diskette0 "%s"\n'
                 'ipl pause\n'
@@ -152,7 +168,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'show csp\n'
                 'console screen\n'
                 '%s'
-                'quit\n' % (option, ros, disk, diskette, watch, instructions, after))
+                'quit\n' % (option, ros, panel_line(), disk, diskette, watch, instructions, after))
     cmd = isolated([sim, '-s', script])
     text = simulate(cmd, work, name)
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -170,9 +186,10 @@ def run_restored(sim, work, ros, checkpoint, keys):
     with open(script, 'w') as f:
         f.write('set terminal multiplex off\n'
                 'set firmware 5362 "%s"\n'
+                '%s'
                 'snapshot load "%s"\n'
                 '%s'
-                'quit\n' % (ros, checkpoint, keys))
+                'quit\n' % (ros, panel_line(), checkpoint, keys))
     cmd = isolated([sim, '-s', script])
     text = simulate(cmd, work, 'restored')
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -200,8 +217,8 @@ def whole_setup(sim, work, ros, checkpoint, disks):
         keys += 1
     script = os.path.join(work, 'whole.sim')
     with open(script, 'w') as f:
-        f.write('set terminal multiplex off\nset firmware 5362 "%s"\nsnapshot load "%s"\n%squit\n'
-                % (ros, checkpoint, steps))
+        f.write('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\n%squit\n'
+                % (ros, panel_line(), checkpoint, steps))
     cmd = isolated([sim, '-s', script])
     text = simulate(cmd, work, 'whole setup')
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')

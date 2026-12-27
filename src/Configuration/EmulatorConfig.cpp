@@ -487,15 +487,15 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                     throw ConfigError(path, lineNo, fmt::format(
                         "csp_attachments must be default or none, not '{}'", v));
             } else if (k.rfind("csp_ros_", 0) == 0) {
-                const firmware::RosImage* ros = firmware::findRosImage(k.substr(8));
+                const firmware::RosImage* ros = firmware::findFirmwareItem(k.substr(8));
                 if (ros == nullptr) {
                     std::string names;
-                    for (const firmware::RosImage& r : firmware::rosImages()) names += " csp_ros_" + r.model;
+                    for (const firmware::RosImage& r : firmware::rosImages()) names += " csp_ros_" + r.item;
                     throw ConfigError(path, lineNo, fmt::format(
                         "unknown key '{}'; the models with an IPL ROS file are:{}", k, names));
                 }
-                if (v.empty()) c.firmwarePaths.erase(ros->model);
-                else c.firmwarePaths[ros->model] = v;
+                if (v.empty()) c.firmwarePaths.erase(ros->item);
+                else c.firmwarePaths[ros->item] = v;
             } else if (k == "csp_model")
                 throw ConfigError(path, lineNo,
                     "'csp_model' is obsolete: it conflated the machine model, the CSP "
