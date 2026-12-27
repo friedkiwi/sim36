@@ -20,6 +20,7 @@
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspState.h"
 #include "Processors/MspServiceHost.h"
+#include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::machine { class MachineState; }
 namespace sim36::processors { class MainStorageProcessor; class MspHardwareControl; }
@@ -28,6 +29,8 @@ namespace sim36::processors::microcode {
 
 class MspBridge final : public CspMspPort, public CspCycleStealPort {
 public:
+    // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
+    void checkpoint(CspArchive& a);
     // Enables the MSP's hardware surfaces for the family's card and listens
     // for the MSP's level 5 request.
     MspBridge(CspState& state, const CspFamily& family, MainStorageProcessor& msp, machine::MachineState& m);

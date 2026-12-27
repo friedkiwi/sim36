@@ -75,7 +75,6 @@ void CspCore::reset()
     prefix_ = PrefixState{};
     resumeRequested_ = false;
     stoppedBeforeInstruction_ = false;
-    ranBeforeStop_ = false;
     // The only hard-wired address (P-39).
     regs_.setLsr(regs_.mar(CspLevel::Main), 0x0000);
 }
@@ -101,7 +100,6 @@ bool CspCore::step()
 // breakpoint or a watchpoint.
 bool CspCore::resumeStep()
 {
-    ranBeforeStop_ = false;
     if (!resumeRequested_ || !atDebugStop()) return false;
     resumeRequested_ = false;
     const bool beforeInstruction = stoppedBeforeInstruction_;
@@ -140,8 +138,7 @@ bool CspCore::executeNext(bool passBreakpoint)
             stopAt(CspStop::Breakpoint, address,
                    fmt::format("breakpoint at cs {:04X}{}", address, bp->second.empty() ? "" : " (" + bp->second + ")"));
             stoppedBeforeInstruction_ = true;
-            ranBeforeStop_ = false;
-            return false;
+                    return false;
         }
     }
     const uint16_t word = cs_.word(address);
@@ -211,10 +208,7 @@ uint64_t CspCore::run(uint64_t limit)
 {
     uint64_t ran = 0;
     while (ran < limit) {
-        if (!step()) {
-            if (ranBeforeStop_) ++ran;
-            break;
-        }
+        if (!step()) break;
         ++ran;
     }
     return ran;
