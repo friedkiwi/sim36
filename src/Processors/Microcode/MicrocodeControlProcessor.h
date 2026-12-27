@@ -196,6 +196,12 @@ private:
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
     // the next CSP quantum, where the breakpoint had held it.
     bool mspStepFirst_ = false;
+    // The MSP instruction that follows a finished quantum, when the run
+    // ended right after the quantum's last CSP instruction: the next run
+    // starts with it.
+    bool mspDue_ = false;
+    // CSP instructions run so far in the current quantum.
+    uint64_t quantumRan_ = 0;
 };
 
 }  // namespace sim36::processors::microcode

@@ -454,6 +454,83 @@ TEST_CASE("csp debug: an MSP breakpoint on the microcode CSP stops the run loop,
     CHECK(mm.machine->msp().stopReason().find("breakpoint") == std::string::npos);
 }
 
+// The MSP's own loop at main storage 0000: BC 87,0000, a branch to itself.
+void mspLoop(MicrocodeMachine& mm) { mm.run({"poke", "0000", "C0870000"}); }
+
+TEST_CASE("csp debug: step counts CSP instructions only, and steps add up while the MSP runs")
+{
+    // Start the MSP, then loop; the MSP loops on its own.
+    MicrocodeMachine whole({kStartMsp, branchTo(0x001)});
+    mspLoop(whole);
+    const std::string once = whole.run({"step", "30"});
+    CAPTURE(once);
+    CHECK(contains(once, "stepped 30 CSP instruction(s)"));
+    CHECK(whole.state().instructions == 30);
+    // The start, then quanta of four CSP instructions, each followed by one
+    // MSP instruction: the MSP has run after instructions 5, 9, ... 29.
+    CHECK(whole.machine->msp().instructionsExecuted() == 7);
+
+    // The same 30 one at a time, and in uneven parts: the MSP has run exactly
+    // as often, and the CSP is where the single run left it.
+    for (const std::vector<int>& parts : {std::vector<int>(30, 1), std::vector<int>{4, 1, 7, 3, 15}}) {
+        MicrocodeMachine split({kStartMsp, branchTo(0x001)});
+        mspLoop(split);
+        for (int n : parts) {
+            const std::string out = split.run({"step", std::to_string(n)});
+            CHECK(contains(out, "stepped " + std::to_string(n) + " CSP instruction(s)"));
+        }
+        CHECK(split.state().instructions == 30);
+        CHECK(split.machine->msp().instructionsExecuted() == whole.machine->msp().instructionsExecuted());
+        CHECK(split.state().clockTime == whole.state().clockTime);
+        CHECK(split.state().lsr == whole.state().lsr);
+    }
+
+    // The MSP instruction that follows the last quantum comes first in the
+    // next step, not at the end of this one.
+    whole.run({"step", "3"});   // instructions 31-33 finish the quantum
+    CHECK(whole.machine->msp().instructionsExecuted() == 7);
+    whole.run({"step", "1"});
+    CHECK(whole.machine->msp().instructionsExecuted() == 8);
+}
+
+TEST_CASE("csp debug: step does not split a prefix from its instruction, and counts both")
+{
+    // A main storage prefix on LI, then a branch back: three instructions a
+    // pass, of which the prefixed pair is one step.
+    constexpr uint16_t kPrefixMain = 0x3000;   // prefix: main storage, no base, displacement 00
+    REQUIRE(CspInstructionSet::decode(kPrefixMain, kLiHigh12, CspConvention::P3).operation == CspOperation::Prefix);
+    REQUIRE(CspInstructionSet::decode(kLiHigh12, 0, CspConvention::P3, kPrefixMain, true).defined);
+    MicrocodeMachine mm({kPrefixMain, kLiHigh12, branchTo(0x000)});
+    const std::string three = mm.run({"step", "3"});
+    CAPTURE(three);
+    CHECK(contains(three, "stepped 3 CSP instruction(s)"));
+    CHECK(mm.state().instructions == 3);
+    // Stopping inside the pair is not possible: one step runs both.
+    const std::string one = mm.run({"step", "1"});
+    CAPTURE(one);
+    CHECK(contains(one, "stepped 2 CSP instruction(s)"));
+    CHECK(mm.state().instructions == 5);
+}
+
+TEST_CASE("csp debug: a run stopped at an MSP breakpoint and resumed ends where an uninterrupted run does")
+{
+    MicrocodeMachine plain({kStartMsp, branchTo(0x001)});
+    mspLoop(plain);
+    plain.run({"step", "41"});
+
+    MicrocodeMachine mm({kStartMsp, branchTo(0x001)});
+    mspLoop(mm);
+    mm.run({"break", "0000"});
+    mm.run({"step", "41"});
+    REQUIRE(mm.state().stop == CspStop::Breakpoint);
+    mm.run({"break", "clear"});
+    const uint64_t first = mm.state().instructions;
+    mm.run({"step", std::to_string(41 - first)});
+    CHECK(mm.state().instructions == plain.state().instructions);
+    CHECK(mm.machine->msp().instructionsExecuted() == plain.machine->msp().instructionsExecuted());
+    CHECK(mm.state().clockTime == plain.state().clockTime);
+}
+
 TEST_CASE("csp debug: start leaves the MSP to the microcode and passes a breakpoint stop")
 {
     // A loop that never starts the MSP.

@@ -1123,8 +1123,8 @@ show csp
 The monitor's ordinary commands drive it; there is no command of its own.
 On the microcode CSP, power-on loads the ROS and resets the CSP and runs
 nothing, so `ipl pause` stops before the CSP's first instruction and the
-trace starts there. `step` counts CSP instructions and, like `start`, runs
-the MSP only once the microcode has started it. `step` and `show csp` report
+trace starts there. `step` counts CSP instructions (section 17.5) and,
+like `start`, runs the MSP only once the microcode has started it. `step` and `show csp` report
 the instruction count, the level, the SRC and the stop.
 
 **The gate.** `test/csp-ros-5362.py` (ctest `csp_ros_5362`, label
@@ -1204,7 +1204,7 @@ main storage, as it always has. This holds on both kinds of CSP.
 
 | MSP tool | CSP form | Notes |
 |---|---|---|
-| `step [n]` | `step [n]` | CSP instructions on the microcode CSP (done) |
+| `step [n]` | `step [n]` | CSP instructions on the microcode CSP (done; what it counts: 17.5) |
 | `start`, `stop` | the same | `start`, like `step`, must not start the MSP itself: the microcode does |
 | `trace msp`, `isn` | `trace csp` | one line per CSP instruction (done) |
 | `show cpu` | `show csp` | level, the local storage registers of the level that is running and of each level, the PCR conditions, the interrupt requests and enables, the PEB/CEB, the BAR, the stop |
@@ -1304,13 +1304,50 @@ Where the build differs from 17.1 and 17.2, and why:
 - **Resuming.** From a control storage breakpoint the instruction there
   runs without a second clock tick or interrupt sampling. From an MSP
   breakpoint the MSP's instruction runs first, where the breakpoint held
-  it. The run loop's CSP/MSP quantum restarts at a resume, so while the MSP
-  runs, its next instruction can come up to three CSP instructions later
-  than in an uninterrupted run. With the MSP stopped, a run with
-  breakpoints traces the same as one without.
+  it. The run loop's CSP/MSP quantum carries on across a stop, so a run
+  with breakpoints, the MSP's or the CSP's, runs the same instructions in
+  the same order as one without (17.5).
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
+
+### 17.5 What `step N` counts
+
+On the native CSP `step N` runs N MSP instructions: the MSP is the only
+processor that runs instructions. On the microcode CSP the CSP is the
+processor the run loop drives, and the MSP runs only while the microcode
+has it started, so `step N` counts **CSP instructions, and only those**:
+
+- **N CSP instructions as the core counts them**, the number `show csp`
+  and the status line give. A prefix and the instruction it modifies are
+  two. They run as one step (I-51: no interrupt, no clock tick between), and
+  a step never splits them, so a step that would end between them runs
+  both and reports N+1. `stepped n CSP instruction(s)` is always the true
+  count.
+- **The MSP runs as it would in an uninterrupted run.** While it runs, the
+  loop gives it one instruction after each quantum of up to four CSP
+  instructions (section 8). The quantum is counted in steps, as the CSP's
+  clock is. It and an MSP instruction that is due after it outlive the
+  command. A step ends right after its last CSP instruction; if that
+  instruction finished a quantum, the MSP instruction that follows is the
+  first thing the next `step` or `start` runs. So `step a` then `step b`
+  runs exactly the instructions, CSP and MSP, of `step a+b`. The monitor's
+  slices (`start` runs in slices of 16384) no longer show in the guest's
+  timing either.
+- **Stops end a step early** as before: a breakpoint, the MSP's or the
+  CSP's, a BEA3, a wait, a power-off request.
+
+Before this (2026-12-27), the limit counted steps, so each prefixed pair
+in a step added one instruction to it. Each call also started a fresh
+quantum and ran the MSP after the last, partial one. `step 1` eight times
+after the MSP started had run seven MSP instructions; one `step 8` ran two.
+The DSKT01 and ROS gate counts did not move: option 0000 still ends at
+SRC 194F after 469,252,877 instructions, and the ROS gate still agrees on
+2,450,031.
+
+`ipl pause`, as before, stops before the CSP's first instruction.
+`tests/MicrocodeDebugTests.cpp` checks the sums, the prefix pair, and a run
+resumed from an MSP breakpoint against one never stopped.
 
 ## 18. Milestone 3: the attachments
 
