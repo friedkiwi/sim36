@@ -1004,6 +1004,29 @@ TEST_CASE("csp debug: trace history keeps the last instructions; show csp histor
     CHECK(mm.csp().core().debug().historyCount() == 9);
 }
 
+TEST_CASE("csp debug: show csp history decodes a prefix and the instruction it modifies as dis cs does")
+{
+    constexpr uint16_t kPrefixMain = 0x3000;   // prefix: main storage, no base, displacement 00
+    MicrocodeMachine mm({kPrefixMain, kLiHigh12, branchTo(0x000)});
+    mm.run({"trace", "history"});
+    mm.run({"step", "3"});
+    const std::string h = mm.run({"show", "csp", "history", "3"});
+    const std::string dis = mm.run({"dis", "cs", "0", "2"});
+    CAPTURE(h);
+    CAPTURE(dis);
+    CHECK_FALSE(contains(h, "undefined"));
+    // The text after the words is the same as the disassembler's
+    // (`dis cs` prints it from column 21).
+    std::size_t at = 0;
+    for (int line = 0; line < 2; ++line) {
+        const std::size_t end = dis.find('\n', at);
+        const std::string text = dis.substr(at + 21, end - at - 21);
+        CHECK(contains(h, "  " + text + "\n"));
+        at = end + 1;
+    }
+    mm.run({"trace", "off"});
+}
+
 TEST_CASE("csp debug: trace history records the MSP too; show cpu history and hot; break <a> report")
 {
     MicrocodeMachine mm({kStartMsp, branchTo(0x001)});

@@ -227,14 +227,26 @@ void MonitorCli::showCspHistory(const CspProcessorView& cp, const std::vector<st
     for (std::size_t i = 0; i < records.size(); ++i) {
         const CspTraceRecord& r = records[i];
         if (i != 0 && records[i - 1].level != r.level) fmt::print("-- level {}\n", CspTraceFile::levelChar(r.level));
-        const uint16_t previous = (i != 0 && records[i - 1].address == r.address - 1)
-                                      ? records[i - 1].word
-                                      : cp.controlStore->word(static_cast<uint16_t>(r.address - 1));
+        // The words around it as they ran: the record before and after when
+        // they are the neighbouring words, else control storage as it is
+        // now.  An op 3 needs both: the word before decides JIO, the word
+        // after is the instruction a prefix modifies.
+        const auto wordBefore = [&](std::size_t k) {
+            const CspTraceRecord& x = records[k];
+            return (k != 0 && records[k - 1].address == x.address - 1)
+                       ? records[k - 1].word
+                       : cp.controlStore->word(static_cast<uint16_t>(x.address - 1));
+        };
+        const uint16_t next = r.secondWord != 0 ? r.secondWord
+                              : (i + 1 < records.size() && records[i + 1].address == r.address + 1)
+                                  ? records[i + 1].word
+                                  : cp.controlStore->word(static_cast<uint16_t>(r.address + 1));
         const bool prefixed = i != 0 && records[i - 1].address == r.address - 1 &&
-                              CspInstructionSet::decode(records[i - 1].word, r.word, cp.family->convention).operation ==
-                                  processors::microcode::CspOperation::Prefix;
+                              CspInstructionSet::decode(records[i - 1].word, r.word, cp.family->convention,
+                                                        wordBefore(i - 1))
+                                      .operation == processors::microcode::CspOperation::Prefix;
         const CspInstruction insn =
-            CspInstructionSet::decode(r.word, r.secondWord, cp.family->convention, previous, prefixed);
+            CspInstructionSet::decode(r.word, next, cp.family->convention, wordBefore(i), prefixed);
         const std::string name = d->name(r.address);
         const std::string text = CspInstructionSet::disassemble(insn, cp.family->convention);
         if (name.empty()) fmt::print("{}  {}\n", CspTraceFile::format(r), text);
