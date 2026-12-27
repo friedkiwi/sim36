@@ -213,7 +213,7 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
             // The command goes out, then up to count bytes come back into
             // the bytes after the block.
             t += kFrameTime;
-            const int n = extra + 1;
+            const int n = (((flags & 0x01) << 8) | extra) + 1;   // nine bits, word 0 bit 01 the ninth
             st1_ |= kSt1ReceiveEnable;
             ctl_ |= kCtlSampledReceive;
             const std::vector<TwinaxFrame> frames =
@@ -244,18 +244,20 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
                     if (target & 1) h.state->lsr[chainLsr] = static_cast<uint16_t>((target + 1) / 2);
                 });
             }
-            if (static_cast<int>(answer.size()) > n) {
-                // More frames than the count: the adapter stores no more
-                // than the count, takes the rest off the line and reports a
-                // length check, with no overrun (nothing was lost on the
-                // way to storage).  A shorter answer is no error: the count
-                // is the room the block leaves, and the station's last
-                // frame ends the receive.
-                receiveErrors_ = kSt1LengthCheck;
+            // The receive checks.  An answer of another length than the
+            // count is a length check with a time-out: past the count the
+            // adapter stores no more and takes the rest off the line; short
+            // of it, it waits for frames that never come.  A count past the
+            // 256 bytes of the receive buffer (word 0 bit 01 set) also
+            // overruns it.
+            uint8_t errors = 0;
+            if (static_cast<int>(answer.size()) != n) errors |= kSt1LengthCheck | kSt1SerdesTimeout;
+            if (static_cast<int>(answer.size()) > n)
                 t += kFrameTime * static_cast<uint64_t>(static_cast<int>(answer.size()) - n);
-            } else {
-                receiveErrors_ = 0;
-            }
+            else if (static_cast<int>(answer.size()) < n)
+                t += kTimeout;
+            if (n > 256) errors |= kSt1Overrun;
+            receiveErrors_ = errors;
             if (!(flags & kSicbChain)) {
                 at = base + static_cast<uint32_t>(stored);
                 break;
