@@ -2520,10 +2520,12 @@ costs about four and a half minutes.
 - **DSKT02 and DSKT03** are continuation volumes that DSKT01 loads; they do
   not IPL on their own.
 - **Work station checkout** (option 1 on the checkout menu) shows the
-  console's port and address. Attn does not return from it to the checkout
-  menu yet; this is a keyboard question for the station's key rules.
+  console's port and address; Attn returns from it to the checkout menu
+  (§18.3, the station's keyboard).
 - **After the setup**, the guide's next step is an IPL from the fixed disk
-  the setup wrote. That is the fixed-disk IPL work, not this section.
+  the setup wrote. That IPL passes the work station adapter's error-checks
+  test and stops at SRC 0015, as expected with no SSP on the disk yet
+  (§18.8).
 
 ## 20. Displaying and altering storage on a running system with the monitor
 
