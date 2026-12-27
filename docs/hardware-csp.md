@@ -1294,8 +1294,10 @@ Where the build differs from 17.1 and 17.2, and why:
 - **`break clear cs` with no address** clears the control storage
   breakpoints only, as `break clear` clears all.
 - **`loadfile cs` refuses** a file of an odd size or one that does not fit
-  in installed control storage. `loadfile` truncates silently at the end of
-  main storage; a CSP program cut short is worse than none.
+  in installed control storage; a CSP program cut short is worse than
+  none. `loadfile` still loads what fits below the end of main storage, as
+  it always has, but now says so: `loaded n of m bytes at aaaa; the last k
+  did not fit ...` (it used to report all m bytes loaded).
 - **`cs` is a keyword in the first position.** A file literally named `cs`
   for `savemain` or `loadfile` is written `./cs`.
 - **`set csp` on the native CSP** refuses with "the CSP registers belong to

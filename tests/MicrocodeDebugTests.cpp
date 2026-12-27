@@ -561,6 +561,25 @@ TEST_CASE("csp debug: start leaves the MSP to the microcode and passes a breakpo
     CHECK(mm.machine->msp().stopped());
 }
 
+TEST_CASE("loadfile says how much of a file fit below the end of main storage")
+{
+    MicrocodeMachine mm({branchTo(0x000)});
+    const fs::path file = mm.dir / "sixteen.bin";
+    {
+        std::ofstream out(file, std::ios::binary);
+        for (int i = 0; i < 16; i++) out.put(static_cast<char>(0xA0 + i));
+    }
+    const int end = mm.machine->state.backingBytes();
+    const std::string whole = mm.run({"loadfile", file.string(), "100"});
+    CHECK(contains(whole, "loaded 16 bytes at 0100"));
+    const std::string cut = mm.run({"loadfile", file.string(), fmt::format("{:x}", end - 4)});
+    CAPTURE(cut);
+    CHECK(contains(cut, fmt::format("loaded 4 of 16 bytes at {:04X}; the last 12 did not fit below the end of main "
+                                    "storage at {:06X}",
+                                    end - 4, end)));
+    CHECK(mm.machine->state.readByte(end - 1) == 0xA3);
+}
+
 TEST_CASE("csp debug: the native CSP refuses every cs form and set csp")
 {
     const fs::path dir = fs::temp_directory_path() / "sim36-csp-debug-native";
