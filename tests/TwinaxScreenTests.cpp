@@ -312,7 +312,7 @@ TEST_CASE("twinax screen: the Enhanced keyboard's codes")
     Operator o;
     o.screen.setKeyboard(0x82);
     o.panel(field(0x4000, 8));
-    for (const uint8_t code : {0x1C, 0x9C, 0x12, 0x32, 0xB2, 0x92, 0x1E}) o.screen.key(static_cast<uint8_t>(code));
+    for (const int code : {0x1C, 0x9C, 0x12, 0x32, 0xB2, 0x92, 0x1E}) o.screen.key(static_cast<uint8_t>(code));
     o.screen.key(0x58);
     CHECK(o.read() == Bytes{5, 14, 0xF1, 0x11, 5, 11} + text("aB2"));
 }
