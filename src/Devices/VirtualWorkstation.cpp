@@ -102,33 +102,8 @@ bool VirtualWorkstation::outputDataWithInvite(const uint8_t* dataStream, int off
 
 bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, int length, bool withInvite)
 {
-    outputDataStreams_++;
-    outputDataBytes_ += length;
-    lastOutputDataStream_.assign(dataStream + offset, dataStream + offset + length);
-    hasLastOutput_ = true;
-
-    // SC30-3533: D9/34 enters WP mode. In that mode the matching input
-    // operation is D9/32 READ TEXT SCREEN, not READ MDT/READ INPUT FIELDS.
-    // WRITE TO DISPLAY is DP-only and therefore marks the inverse mode
-    // transition. The structured fields themselves remain terminal-owned
-    // and cross this seam byte-for-byte.
-    if (containsTextAssistFormat(dataStream, offset, length)) {
-        inviteReadMode_ = PutWithInviteReadMode::StructuredField21;
-        trace_.ws("station {}: D934 DEFINE TEXT SCREEN FORMAT selected Controller Text Assist read mode D932", id());
-    } else if (containsWriteToDisplay(dataStream, offset, length)) {
-        inviteReadMode_ = PutWithInviteReadMode::ReadInputFields20;
-        trace_.ws("station {}: DP-mode WRITE TO DISPLAY selected ordinary read mode 0x20", id());
-    }
-
-    // The 5250 display's internal put keeps the display's
-    // screen size from the guest's own buffer: one that begins 04 40 (Clear
-    // Unit) sets the display object's +0x110 to 0, one that begins 04 20 (Clear Unit
-    // Alternate) sets it to 1.  Nothing else is looked at.  Command 22 and
-    // the read status use it (DeviceSet::tryCompletePendingInput).
-    if (length > 1 && dataStream[offset] == 0x04) {
-        if (dataStream[offset + 1] == 0x40) deviceDisplay_.setWideScreen(false);
-        else if (dataStream[offset + 1] == 0x20) deviceDisplay_.setWideScreen(true);
-    }
+    noteOutput(dataStream + offset, length);
+    selectReadMode(dataStream, offset, length);
 
     std::vector<uint8_t> wrapped;
     const uint8_t* wire = dataStream;
@@ -171,6 +146,40 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
     trace_.ws("station {}: {}, {} source bytes{}", id(), withInvite ? "atomic put with invite" : "put", length,
               wireLength == length ? std::string() : fmt::format(" -> {} wire bytes", wireLength));
     return backend_->sendPut(wire, wireOffset, wireLength, withInvite);
+}
+
+void VirtualWorkstation::noteOutput(const uint8_t* data, int length)
+{
+    outputDataStreams_++;
+    outputDataBytes_ += length;
+    lastOutputDataStream_.assign(data, data + length);
+    hasLastOutput_ = true;
+}
+
+void VirtualWorkstation::selectReadMode(const uint8_t* dataStream, int offset, int length)
+{
+    // SC30-3533: D9/34 enters WP mode. In that mode the matching input
+    // operation is D9/32 READ TEXT SCREEN, not READ MDT/READ INPUT FIELDS.
+    // WRITE TO DISPLAY is DP-only and therefore marks the inverse mode
+    // transition. The structured fields themselves remain terminal-owned
+    // and cross this seam byte-for-byte.
+    if (containsTextAssistFormat(dataStream, offset, length)) {
+        inviteReadMode_ = PutWithInviteReadMode::StructuredField21;
+        trace_.ws("station {}: D934 DEFINE TEXT SCREEN FORMAT selected Controller Text Assist read mode D932", id());
+    } else if (containsWriteToDisplay(dataStream, offset, length)) {
+        inviteReadMode_ = PutWithInviteReadMode::ReadInputFields20;
+        trace_.ws("station {}: DP-mode WRITE TO DISPLAY selected ordinary read mode 0x20", id());
+    }
+
+    // The 5250 display's internal put keeps the display's
+    // screen size from the guest's own buffer: one that begins 04 40 (Clear
+    // Unit) sets the display object's +0x110 to 0, one that begins 04 20 (Clear Unit
+    // Alternate) sets it to 1.  Nothing else is looked at.  Command 22 and
+    // the read status use it (DeviceSet::tryCompletePendingInput).
+    if (length > 1 && dataStream[offset] == 0x04) {
+        if (dataStream[offset + 1] == 0x40) deviceDisplay_.setWideScreen(false);
+        else if (dataStream[offset + 1] == 0x20) deviceDisplay_.setWideScreen(true);
+    }
 }
 
 // The exact construction of the display's write-only-message renderer for
@@ -469,16 +478,9 @@ bool VirtualWorkstation::restoreCheckpoint(int tub, WorkstationOutputMode mode, 
                                            const std::vector<uint8_t>* lastOutput)
 {
     if (activeReadMode != 0 && activeReadMode != 1 && activeReadMode != 0x20 && activeReadMode != 0x21) return false;
-    tubAddress = tub;
-    outputMode_ = mode;
-    inviteReadMode_ = readMode;
+    restoreCounters(tub, mode, readMode, outputStreams, outputBytes, inputRecords, lastOutput);
     inviteOutstanding_ = inviteOutstanding;
     activeReadMode_ = inviteOutstanding ? activeReadMode : static_cast<uint8_t>(0);
-    outputDataStreams_ = outputStreams;
-    outputDataBytes_ = outputBytes;
-    inputRecords_ = inputRecords;
-    hasLastOutput_ = lastOutput != nullptr;
-    lastOutputDataStream_ = lastOutput != nullptr ? *lastOutput : std::vector<uint8_t>();
     hasRetainedInput_ = false;
     retainedDeviceInput_.clear();
     retainedReadMode_ = 0;
@@ -490,5 +492,27 @@ bool VirtualWorkstation::restoreCheckpoint(int tub, WorkstationOutputMode mode, 
         backend_->setInputEnabled(inviteOutstanding);
     return true;
 }
+
+void VirtualWorkstation::restoreCounters(int tub, WorkstationOutputMode mode, PutWithInviteReadMode readMode,
+                                         long long outputStreams, long long outputBytes, long long inputRecords,
+                                         const std::vector<uint8_t>* lastOutput)
+{
+    tubAddress = tub;
+    outputMode_ = mode;
+    inviteReadMode_ = readMode;
+    outputDataStreams_ = outputStreams;
+    outputDataBytes_ = outputBytes;
+    inputRecords_ = inputRecords;
+    hasLastOutput_ = lastOutput != nullptr;
+    lastOutputDataStream_ = lastOutput != nullptr ? *lastOutput : std::vector<uint8_t>();
+}
+
+bool VirtualWorkstation::tryTakeRequest(host::WorkstationRecordFlags& request)
+{
+    return backend_->tryTakeUnsolicitedRequest(request);
+}
+
+bool VirtualWorkstation::presentNotice(const std::vector<std::string>& lines) { return backend_->presentHostNotice(lines); }
+void VirtualWorkstation::endSession(const std::string& why) { backend_->endSession(why); }
 
 }  // namespace sim36::devices

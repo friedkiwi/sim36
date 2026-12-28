@@ -457,6 +457,10 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("snapshot save cannot capture a live TN5250 transport; detach station " +
                                          s->id() + " first");
+        for (auto& a : machine->twinaxAddresses())
+            if (a.printer->attached())
+                throw std::runtime_error("snapshot save cannot capture a live twinax printer; unplug printer " +
+                                         a.printer->name() + " first");
         // A printer writing to the console, a file or a job directory is
         // local state the checkpoint carries; only a TN5250 printer client
         // that is actually connected cannot be.
@@ -1198,8 +1202,12 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
         w.boolean(p.beginningOfTape);
         w.boolean(p.endOfData);
     }
-    w.i32(static_cast<int32_t>(m.stations().size()));
+    // The definition does not name every address of a TWX1 bus; the ones it
+    // does not have nothing to restore into.
+    w.i32(static_cast<int32_t>(std::count_if(m.stations().begin(), m.stations().end(),
+                                             [](const auto& ws) { return ws->declared(); })));
     for (auto& ws : m.stations()) {
+        if (!ws->declared()) continue;
         w.string(ws->id());
         w.i32(ws->tubAddress);
         w.i32(static_cast<int32_t>(ws->outputMode()));
