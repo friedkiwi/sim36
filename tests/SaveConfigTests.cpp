@@ -263,6 +263,15 @@ TEST_CASE("save config: storage the default model does not take is chosen with a
     checkReplays(s, folder.path);
 }
 
+TEST_CASE("save config: a TWX1 bus is written and read back")
+{
+    SimulatorSession s;
+    s.execute("set terminal twx1 2 listen 127.0.0.1:47251");
+    CHECK(replayOf(s) == "set terminal twx1 2 listen 127.0.0.1:47251\n");
+    s.execute("set terminal twx1 2 off");
+    CHECK(replayOf(s) == std::string(ConfigurationRenderer::kAllDefaultsComment) + "\n");
+}
+
 TEST_CASE("save config: the multiplex endpoint precedes the switch")
 {
     SimulatorSession s;

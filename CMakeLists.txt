@@ -380,6 +380,11 @@ target_link_libraries(sim36_snusnu_probe PRIVATE sim36core)
 # (test/snusnu-partner-close.py).
 add_executable(sim36_snusnu_partner tests/SnusnuScriptedPartner.cpp)
 target_link_libraries(sim36_snusnu_partner PRIVATE sim36core)
+# A stand-in terminal on a TWX1 cable (test/twx1-*.py).
+if(UNIX)
+    add_executable(sim36_twx1_terminal tests/Twx1Terminal.cpp)
+    target_link_libraries(sim36_twx1_terminal PRIVATE sim36core)
+endif()
 
 enable_testing()
 # Fixed-port tests run in private network namespaces where Linux allows it,
