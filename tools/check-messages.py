@@ -12,15 +12,10 @@ and checks each against the rules:
   caps       all-caps verdict words such as REFUSED or NOT (rule 5)
   plural     "(s)" plurals after a placeholder (rule 6)
 
-Existing violations are listed in tools/message-baseline.txt as
-path<TAB>rule<TAB>sha1(text)[:12].  The check fails on a violation that is
-not in the baseline, and on a baseline line that no longer matches one, so
-the baseline can only shrink.
+The check fails on any violation.
 
 usage: check-messages.py [--root DIR]            check (the ctest)
-       check-messages.py --update                drop baseline lines that no longer match
-       check-messages.py --init                  write the baseline from scratch (once, when it was created)
-       check-messages.py --list [--all]          print violations (--all: baselined too)
+       check-messages.py --list                  print violations as file:line: rule: text
        check-messages.py --dump                  print every extracted message with its kind
 """
 
@@ -341,39 +336,12 @@ def clip(s):
     return s if len(s) <= 100 else s[:97] + "..."
 
 
-def read_baseline(path):
-    entries = []
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.rstrip("\r\n")
-                if line and not line.startswith("#"):
-                    entries.append(tuple(line.split("\t")))
-    return entries
-
-
-HEADER = ("# Message-style violations that predate docs/messages.md: path<TAB>rule<TAB>sha1(text)[:12].\n"
-          "# Fix a message, then run tools/check-messages.py --update; lines are only ever removed.\n")
-
-
-def write_baseline(path, entries):
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(HEADER)
-        for e in entries:
-            fh.write("\t".join(e) + "\n")
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    ap.add_argument("--baseline")
-    ap.add_argument("--update", action="store_true")
-    ap.add_argument("--init", action="store_true")
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("--all", action="store_true")
     ap.add_argument("--dump", action="store_true")
     a = ap.parse_args()
-    baseline = a.baseline or os.path.join(a.root, "tools", "message-baseline.txt")
 
     if a.dump:
         for rel, ln, kind, func, s, exempt in scan(a.root):
@@ -381,51 +349,16 @@ def main():
         return 0
 
     found = found_violations(a.root)
-    keys = sorted({(rel, rule, h) for rel, ln, rule, s, h in found})
-
-    if a.init:
-        write_baseline(baseline, keys)
-        print(f"message-style: baseline written with {len(keys)} entries")
-        return 0
-
-    old = read_baseline(baseline)
-    oldset = set(old)
-    keyset = set(keys)
-
-    if a.update:
-        kept = [e for e in old if e in keyset]
-        write_baseline(baseline, kept)
-        print(f"message-style: baseline {len(old)} -> {len(kept)} entries")
-        new = [f for f in found if (f[0], f[2], f[4]) not in oldset]
-        if new:
-            print("message-style: --update only removes lines; these violations are new:")
-            for rel, ln, rule, s, h in new:
-                print(f"  {rel}:{ln}: {rule}: {clip(s)}")
-            return 1
-        return 0
-
     if a.list:
         for rel, ln, rule, s, h in found:
-            if a.all or (rel, rule, h) not in oldset:
-                print(f"{rel}:{ln}: {rule}: {clip(s)}")
+            print(f"{rel}:{ln}: {rule}: {clip(s)}")
         return 0
-
-    bad = 0
-    for rel, ln, rule, s, h in found:
-        if (rel, rule, h) not in oldset:
-            if not bad:
-                print("message-style: messages that break docs/messages.md:")
-            bad += 1
+    if found:
+        print("message-style: messages that break docs/messages.md:")
+        for rel, ln, rule, s, h in found:
             print(f"  {rel}:{ln}: {rule}: {clip(s)}")
-    stale = [e for e in old if e not in keyset]
-    if stale:
-        print("message-style: baseline lines that no longer match a message "
-              "(run tools/check-messages.py --update):")
-        for e in stale:
-            print("  " + "\t".join(e))
-    if bad or stale:
         return 1
-    print(f"message-style: ok ({len(old)} baselined violations left)")
+    print("message-style: ok")
     return 0
 
 

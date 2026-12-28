@@ -1,2 +1,0 @@
-# Message-style violations that predate docs/messages.md: path<TAB>rule<TAB>sha1(text)[:12].
-# Fix a message, then run tools/check-messages.py --update; lines are only ever removed.
