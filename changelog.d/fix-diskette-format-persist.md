@@ -28,3 +28,5 @@
 ### Testing
 - New unit tests format diskettes track by track: same and new layouts,
   unfinished formats, blank and protected diskettes, checkpoints and export.
+- The 5362 install gate formats two diskettes, saves a library to each, ejects
+  them and restores it.
