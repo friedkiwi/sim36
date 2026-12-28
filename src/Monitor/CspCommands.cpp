@@ -176,7 +176,7 @@ void MonitorCli::taskList(const std::vector<std::string>& a)
         return;
     }
 
-    fmt::print("{} task(s) on queue 39  (* = current)\n", tasks.size());
+    fmt::print("{} tasks on queue 39  (* = current)\n", tasks.size());
     fmt::print("  tb     id    pri  tb+4 tb+5  rb      state\n");
     for (int tb : tasks) {
         uint8_t st = m_.state.readByte(tb + TaskBlock::kOffState);
@@ -218,7 +218,7 @@ void MonitorCli::taskDetail(int tb, int current)
         fmt::print("    JCB+36 class-state {:02X}; current-task {:06X}; JCBWSWA {:06X}\n",
                    st.readByte(jcb + JobControlBlock::kOffClassState), st.readAddr24(jcb + JobControlBlock::kOffCurrentTask),
                    st.readAddr24(jcb + JobControlBlock::kOffWorkSpaceDiskAddress));
-        fmt::print("    region current/limit {}/{} page(s); ceiling {}; growth {:04X}\n",
+        fmt::print("    region current/limit {}/{} pages; ceiling {}; growth {:04X}\n",
                    JobControlBlock::currentPages(st, jcb), JobControlBlock::regionPages(st, jcb),
                    st.readByte(jcb + JobControlBlock::kOffRegionCeiling), st.readHalf(jcb + JobControlBlock::kOffGrowthCounter));
     }
@@ -324,9 +324,9 @@ void MonitorCli::systemQueueSpaceState(const std::vector<std::string>& a)
     bool valid = heap.checkInvariants(failures);
     auto allocated = heap.allocatedExtents();
     auto free = heap.freeExtents();
-    fmt::print("system queue {:04X}..{:04X}: {}/{} used, {} free; {} allocation fragment(s), {} free extent(s), op {}; {}\n",
+    fmt::print("system queue {:04X}..{:04X}: {}/{} used, {} free; {} fragments, {} free extents, op {}; {}\n",
                heap.low(), heap.high(), heap.used(), heap.capacity(), heap.available(), allocated.size(), free.size(),
-               heap.operationSequence(), valid ? std::string("invariants OK") : fmt::format("{} invariant failure(s)", failures.size()));
+               heap.operationSequence(), valid ? std::string("invariants OK") : fmt::format("{} invariant failures", failures.size()));
     for (const auto& failure : failures) fmt::print("  INVALID: {}\n", failure);
     for (const auto& failure : heap.invariantFailures()) fmt::print("  HISTORY: {}\n", failure);
 
@@ -418,7 +418,7 @@ void MonitorCli::modulesActive(const std::string& name)
         at = st.readAddr24(tb + TaskBlock::kOffQueue39Link);
     }
 
-    fmt::print("active modules: {} queue-39 task(s){}  (* = current)\n", matchedTasks, name.empty() ? "" : " matching " + name);
+    fmt::print("active modules: {} queue-39 tasks{}  (* = current)\n", matchedTasks, name.empty() ? "" : " matching " + name);
     fmt::print("  tb     id    state  rb     pb     resume  jcb:status/class member+offset\n");
     for (const auto& row : rows) fmt::print("{}\n", row);
 }
@@ -436,7 +436,7 @@ void MonitorCli::modulesLoaded(const std::string& name)
         return x.programBlock < y.programBlock;
     });
 
-    fmt::print("loaded modules: {} program block(s){}\n", modules.size(), name.empty() ? "" : " matching " + name);
+    fmt::print("loaded modules: {} program blocks{}\n", modules.size(), name.empty() ? "" : " matching " + name);
     fmt::print("  pb     name   extent  logical physical pb-sector attr pages ready owners(id/tb@rb-depth)\n");
     for (const auto& p : modules)
         fmt::print("  {:06X} {:<5}  {:>6}  {:06X}  {:06X}  {:06X}    {:02X}   {}/{} {}  {}\n", p.programBlock, p.name,
@@ -566,7 +566,7 @@ void MonitorCli::printSystemMeasurementStatus(int selector)
     if (selector >= 0 && matched == 0)
         fmt::print("  no task with id/address {:X}\n", selector);
     else
-        fmt::print("  {} task measurement record(s)\n", matched);
+        fmt::print("  {} task measurement records\n", matched);
 }
 
 void MonitorCli::printTaskMeasurementStatus(int tb, int id)
@@ -672,7 +672,7 @@ void MonitorCli::breakMember(const std::vector<std::string>& a)
             fmt::print("no member breakpoints\n");
             return;
         }
-        fmt::print("{} member breakpoint(s):\n", bps.size());
+        fmt::print("{} member breakpoints:\n", bps.size());
         for (const auto& bp : bps)
             fmt::print("  {}+{:04X} -> IAR {:04X}{}\n", bp.member, bp.offset, bp.address,
                        bp.description.empty() ? std::string() : "  " + bp.description);
@@ -703,8 +703,7 @@ void MonitorCli::breakMember(const std::vector<std::string>& a)
     if (matches.empty()) {
         if (!clear) {
             pendingMemberBreaks_.push_back({memberName, offset, description});
-            fmt::print("breakm: '{}' is not loaded yet - breakpoint PENDING at {}+{:04X}; it arms when the loader attributes the "
-                       "member\n",
+            fmt::print("breakm: '{}' is not loaded yet; breakpoint pending at {}+{:04X}, armed when it loads\n",
                        memberName, memberName, offset);
         } else {
             fmt::print("breakm: member '{}' is not loader-attributed\n", memberName);

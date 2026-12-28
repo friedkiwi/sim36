@@ -437,8 +437,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         // anything is written rather than fail partway through the archive.
         if (machine->controlProcessor().nativeModel() == nullptr && microcodeOf(*machine) == nullptr)
             throw std::runtime_error(fmt::format(
-                "snapshot save needs the native control storage model or the microcode CSP; the {} control storage "
-                "processor cannot be checkpointed yet",
+                "snapshot save: the {} control storage processor cannot be checkpointed",
                 machine->controlProcessor().modelName()));
         if (machine->scheduler.pending() != 0)
             throw std::runtime_error("snapshot save requires an empty scheduler queue; run to a device boundary first");
@@ -575,8 +574,7 @@ MachineSnapshot::Index MachineSnapshot::readIndex(Reader& r)
     index.version = r.i32();
     if (index.version != kVersion) {
         if (index.version > 0 && index.version < kFirstIndexedVersion)
-            invalid(fmt::format("checkpoint version {} was written before checkpoints had a section index "
-                                "(version {}); this build reads version {} only, and checkpoints do not migrate",
+            invalid(fmt::format("checkpoint version {} predates the section index (version {}); this build reads version {} only",
                                 index.version, kFirstIndexedVersion, kVersion));
         invalid(fmt::format("unsupported checkpoint version {}: this build reads version {} only, and checkpoints "
                             "do not migrate",
