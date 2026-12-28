@@ -1480,13 +1480,10 @@ Where the build differs from 17.1 and 17.2, and why:
   `sector <n>` shows a held sector from the drive. Both go through
   `MicrocodeControlProcessor::fixedDiskStores()`, which is read-only.
   `snapshot show <file> disk` reads the same store from a checkpoint.
-- **`diskette` counts the microcode CSP's reads.** Its `reads` and
-  `writes` line is the native device layer's count; on the microcode CSP
-  a second line, `by the microcode CSP's diskette card`, counts the READ
-  and WRITE DATA commands the card's controller ran on the drive and the
-  records they moved (the wrap's own tracks are not counted). Before, a
-  Reload that read the IPL program from the diskette still showed
-  `reads 0`.
+- **`trace disk` counts the microcode CSP's diskette reads and writes.**
+  After each READ or WRITE DATA command a line gives the records it moved
+  and the totals of commands and records so far (the wrap's own tracks are
+  not counted).
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
@@ -3139,8 +3136,8 @@ fix the lines draw clean too, so the install was never at fault; stage 5
 of `ssp_install_5362` checks that the heading rows stay blank where the
 pieces landed.
 
-`console screen` shows the console at any point; `diskette` counts what the
-microcode's diskette card read; `show csp` shows the panel SRC and the
+`console screen` shows the console at any point; `trace disk` counts what
+the microcode's diskette card read; `show csp` shows the panel SRC and the
 disk's written sectors; `snapshot extract` writes a checkpoint's disk to a
 host file for the volume tools.
 

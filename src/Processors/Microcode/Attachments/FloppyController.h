@@ -52,6 +52,8 @@ public:
     // A command's seven result bytes are ready (ST0 ST1 ST2 C H R N), for
     // the event log.
     virtual void resultReady(const std::vector<uint8_t>& result) { (void)result; }
+    // A read or write command ended having moved `records` sectors.
+    virtual void recordsMoved(bool write, long long records) { (void)write; (void)records; }
 };
 
 class FloppyController {
