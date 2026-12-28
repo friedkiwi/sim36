@@ -35,7 +35,7 @@
 #include "Processors/Microcode/ServiceProcessor.h"
 #include "Processors/Microcode/TwinaxStation.h"
 
-namespace sim36::configuration { struct EmulatorConfig; }
+namespace sim36::configuration { class EmulatorConfig; }
 namespace sim36::devices { class MediaSet; }
 namespace sim36::machine { class MachineState; }
 namespace sim36::monitor { class Tracer; }
