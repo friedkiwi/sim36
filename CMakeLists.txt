@@ -408,6 +408,13 @@ if(Python3_Interpreter_FOUND)
                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/create-media.py)
     set_tests_properties(create_media PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool tn5250drive_replies create_media)
+    # Commands typed while the monitor is busy, on a pseudo-terminal.
+    if(UNIX)
+        sim36_add_test(NAME monitor_type_ahead BINDS_PORTS
+                       COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/monitor-type-ahead.py)
+        set_tests_properties(monitor_type_ahead PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+        list(APPEND SIM36_SELF_CONTAINED_GATES monitor_type_ahead)
+    endif()
     # A whole installation from a local copy of the bitsavers media, with
     # downloads off; skipped without SIM36_AUTOINSTALL_MEDIA.
     sim36_add_test(NAME autoinstall_offline BINDS_PORTS
