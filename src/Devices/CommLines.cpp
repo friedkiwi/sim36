@@ -76,6 +76,7 @@ void CommLines::attachBackend(int number, std::unique_ptr<CommLinkBackend> backe
         if (doorbell) doorbell();
     });
     l->backend = std::move(backend);
+    mlcaConnectPeer(*l);
 }
 
 void CommLines::announce(Line& l, const std::string& state, const std::string& message)
@@ -510,7 +511,7 @@ std::string CommLines::openLine(Line& l)
     announce(l, "attached", fmt::format("SDLC line opened by the system (2609 CMN{:02d}), {}", l.number, attached));
     if (l.backend) {
         l.linkReady = false;
-        l.partnerReady = false;
+        l.peer.setPartnerReady(false);
         l.backend->enable();
     }
     return fmt::format("line {} open (SDLC line allocated); {}", l.number, attached);
@@ -681,7 +682,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         case CommLinkSend::Accepted:
             return complete(iob, kGood, 0, fmt::format("PIU of {} byte(s) sent", piu.size()));
         case CommLinkSend::Busy:
-            l->writeBlocked = true;
+            l->peer.setWriteBlocked(true);
             retain(*l, iob, op, -1);
             trace_.comm("SVC 44 iob={:06X}: the link's send queue is full; the write waits for room", iob);
             return Outcome::Retained;
@@ -732,7 +733,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         // inactive.  A primary's station is then gone (open it again before
         // the next XID); a secondary's is inactive until the next enable.
         l->station = l->primary ? Station::AwaitingContact : Station::Inactive;
-        l->partnerReady = false;
+        l->peer.setPartnerReady(false);
         l->xidSent = false;
         l->receivedXid.clear();
         {
@@ -792,7 +793,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             // out (21).
             const bool circuit = l->backend && l->backend->status().circuitOpen;
             if (l->backend) l->backend->contact();
-            if (circuit || l->partnerReady) {
+            if (circuit || l->peer.partnerReady()) {
                 l->station = Station::Contacted;
                 l->receivedXid.clear();   // no XID exchange after contact
                 l->xidSent = false;
@@ -1029,8 +1030,8 @@ void CommLines::terminate(Line& l, bool detach)
     l.enabled = false;
     if (detach) l.linkReady = false;
     l.silentUntil = -1;
-    l.partnerReady = false;
-    l.writeBlocked = false;
+    l.peer.setPartnerReady(false);
+    l.peer.setWriteBlocked(false);
     l.station = Station::Inactive;
     l.inbound.clear();
     l.receivedXid.clear();
@@ -1043,7 +1044,7 @@ void CommLines::terminate(Line& l, bool detach)
 
 void CommLines::carrierLost(Line& l, const std::string& why)
 {
-    l.partnerReady = false;
+    l.peer.setPartnerReady(false);
     l.receivedXid.clear();
     l.xidSent = false;
     // The MLCA form's own model handles the silence (CommLinesMlca.cpp).
@@ -1077,7 +1078,7 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown, bool
     // enable.
     if (l.primary) l.station = lineDown ? Station::AwaitingContact : Station::AwaitingDisconnect;
     else l.station = Station::Inactive;
-    l.partnerReady = false;
+    l.peer.setPartnerReady(false);
     l.xidSent = false;
     l.receivedXid.clear();
     trace_.comm("line {}: station {:02X} inoperative: {}", l.number, l.stationAddress, why);
@@ -1160,7 +1161,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
                 p.retryAt = std::min(now() + kReplyTimerNs, p.deadline);
         return;
     case CommLinkEventKind::Writable: {
-        l.writeBlocked = false;
+        l.peer.setWriteBlocked(false);
         std::vector<Pending> pending = l.pending;
         for (const Pending& p : pending) {
             if (p.op != kOpWrite) continue;
@@ -1175,7 +1176,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
                 for (int i = 0; i < length; i++) piu.push_back(m_.readByte(real + i));
             const CommLinkSend sent = l.backend->sendPiu(piu);
             if (sent == CommLinkSend::Busy) {
-                l.writeBlocked = true;
+                l.peer.setWriteBlocked(true);
                 break;
             }
             completeLater(l, p.iob, sent == CommLinkSend::Accepted ? kGood : kLineNotAvailable,
@@ -1238,7 +1239,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
         }
         break;
     case CommLinkEventKind::ContactReceived:
-        l.partnerReady = true;
+        l.peer.setPartnerReady(true);
         if (l.primary) {
             if (Pending* p = findPending(l, kOpSnrm)) {
                 l.station = Station::Contacted;
@@ -1271,7 +1272,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
             // which is then good at once.  A secondary posts the DISC
             // (15), ends the pending writes with 41, cleans the station
             // up and makes it inactive until the next enable.
-            l.partnerReady = false;
+            l.peer.setPartnerReady(false);
             if (l.primary) {
                 l.station = Station::AwaitingDisconnect;
                 queueInbound(l, kNoBuffer, kRequestDisconnect, {});
@@ -1283,7 +1284,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
                 queueInbound(l, kNoBuffer, kDisc, {});
             }
         }
-        l.partnerReady = false;
+        l.peer.setPartnerReady(false);
         announce(l, "ended", "call ended" + (e.detail.empty() ? std::string() : ": " + e.detail));
         break;
     default:
@@ -1361,8 +1362,8 @@ bool CommLines::service()
                     // Hold the partner's PIUs off while no receive IOB is
                     // free for them.
                     // A primary guest takes them when it polls.
-                    const bool room = l.primary ? l.mlcaPartnerPius.size() < 8
-                                                : mlcaFreeReceives(l) > static_cast<int>(l.mlcaToGuest.size());
+                    const bool room = l.primary ? l.peer.waitingPius() < 8
+                                                : mlcaFreeReceives(l) > static_cast<int>(l.peer.toGuest().size());
                     CommLinkEvent e;
                     if (!l.backend->pollEvent(e, room)) break;
                     if (!mlcaTakeEvent(l, e)) takeEvent(l, e, posted);
@@ -1640,7 +1641,7 @@ bool CommLines::restore(const std::vector<int>& v, std::string& failure)
         // when the snapshot was taken is not resumed.
         if (l->backend && l->open) {
             l->linkReady = false;
-            l->partnerReady = false;
+            l->peer.setPartnerReady(false);
             l->backend->enable();
             stationLost(*l, "restored from a snapshot; calls are not resumed");
         }

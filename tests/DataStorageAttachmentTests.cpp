@@ -1456,6 +1456,13 @@ TEST_CASE("dsa machine: csp-attachments none empties the channel; by default the
         mm.csp().run(5);
         CHECK(mm.csp().state().channelErrorByte == 0x00);
     }
+    {
+        // The line card is there only when asked for.
+        MicrocodeMachine mm(kReadPhases, "", false, "slca-e");
+        REQUIRE(mm.csp().channel().attachments().size() == 3);
+        CHECK(mm.csp().channel().attachments()[2]->answers(0x40));
+        CHECK(mm.csp().channel().attachments()[2]->ioSense(0x40, 1) == 0x30);
+    }
     TestDiskette d;
     MicrocodeMachine mm(kReadPhases, d.path.string(), true);
     REQUIRE(mm.csp().channel().attachments().size() == 2);

@@ -121,6 +121,10 @@ add_library(sim36core STATIC
     src/Devices/DeviceCodes.cpp
     src/Devices/CommLines.cpp
     src/Devices/CommLinesMlca.cpp
+    src/Devices/SdlcFraming.cpp
+    src/Devices/SdlcLine.cpp
+    src/Devices/SdlcLineStation.cpp
+    src/Devices/SdlcStation.cpp
     src/Devices/DeviceSet.cpp
     src/Devices/DisketteCompression.cpp
     src/Devices/FakeCommLink.cpp
@@ -222,6 +226,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Attachments/FixedDisk21ed.cpp
     src/Processors/Microcode/Attachments/Qic02Drive.cpp
     src/Processors/Microcode/Attachments/Tape6157.cpp
+    src/Processors/Microcode/Attachments/LineCard.cpp
     src/Processors/Microcode/TwinaxDisplayStation.cpp
     src/Processors/Microcode/CspCheckpoint.cpp
     src/Processors/ControlStorage/SvcTable.cpp
@@ -359,6 +364,9 @@ add_executable(sim36_tests
     tests/DataStorageAttachmentTests.cpp
     tests/FixedDisk21edTests.cpp
     tests/Tape6157Tests.cpp
+    tests/LineCardTests.cpp
+    tests/SdlcStationTests.cpp
+    tests/LineCardModuleTests.cpp
     tests/TwinaxStationTests.cpp
     tests/TwinaxControllerTests.cpp
     tests/TwinaxScreenTests.cpp
@@ -516,6 +524,15 @@ if(Python3_Interpreter_FOUND)
     # on the console; skipped without SIM36_FIRMWARE_5362 and SIM36_DSKT01.
     sim36_add_test(NAME selftest_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py)
     set_tests_properties(selftest_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The problem determination once more, with the communications line card.
+    sim36_add_test(NAME selftest_5362_line BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --line)
+    set_tests_properties(selftest_5362_line PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The whole setup with the communications line card: the checkout tests
+    # the card.  Same media as selftest_5362_setup; some five minutes.
+    sim36_add_test(NAME selftest_5362_line_setup BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --line-setup)
+    set_tests_properties(selftest_5362_line_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     # The same setup answered to the end of its checkout, from the menu
     # snapshot, changing diskettes when asked; skipped without SIM36_DSKT02

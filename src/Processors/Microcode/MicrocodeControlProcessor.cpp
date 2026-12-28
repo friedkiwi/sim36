@@ -21,6 +21,7 @@
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+#include "Processors/Microcode/Attachments/LineCard.h"
 #include "Processors/Microcode/Attachments/Tape6157.h"
 #include "Processors/Microcode/Bootstrap.h"
 #include "Processors/Microcode/CspTrace.h"
@@ -280,6 +281,15 @@ void MicrocodeControlProcessor::configureAttachments()
         }
     couplers_.push_back(coupler.get());
     channel_->attach(std::move(coupler));
+
+    // The communications line card, SLCA-E (section 18.12), a feature.  Its
+    // modem is there when the machine has a line 1.
+    if (!cfg_.cspLineCard()) return;
+    auto card = std::make_unique<LineCard>(
+        LineCard::kSlcaEAddress, cfg_.findCommLine(1) != nullptr ? std::make_unique<devices::SdlcLine>() : nullptr);
+    card->setEventLog([this] { return trace_.on(monitor::TraceComm); },
+                      [this](const std::string& text) { trace_.comm("{} [{}]", text, state_.instructions); });
+    channel_->attach(std::move(card));
 }
 
 // The 5362's 60 MB drives a disk volume of `volumeSectors` makes: one for a

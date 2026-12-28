@@ -639,7 +639,7 @@ void SimulatorSession::setMachine(const Args& a)
         definition_.cspType = a[3];
     } else if (key == "csp-attachments") {
         if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
-            throw MonitorError("csp-attachments must be default or none, not '" + a[3] + "'");
+            throw MonitorError("csp-attachments must be default, slca-e or none, not '" + a[3] + "'");
     } else if (key == "task-work-area" || key == "task-work-area-sectors") definition_.taskWorkAreaSectors = parseInt(a[3]);
     else if (key == "host-model") definition_.hostModel = a[3];
     else if (key == "host-processor-model") definition_.hostProcessorModel = a[3];

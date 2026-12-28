@@ -222,14 +222,17 @@ public:
     // The attachments on the microcode CSP's channel: `default`, the
     // model's standard set (on the 5362 the data storage attachment at B0
     // with the configured drives, and the work station controller at C0),
-    // or `none`, an empty channel.  The native CSP has no channel and
-    // ignores it.
+    // `slca-e`, that set and the 5362's communications line card at 40, or
+    // `none`, an empty channel.  The native CSP has no channel and ignores
+    // it.
     std::string cspAttachments = "default";
-    // Whether the text is `default` or `none` (any case); normalises it
+    // Whether the text is one of the three (any case); normalises it
     // into `out`.
     static bool parseCspAttachments(const std::string& text, std::string& out);
     // Whether the channel carries the model's standard attachments.
     bool standardCspAttachments() const { return cspAttachments != "none"; }
+    // Whether the communications line card is on it too.
+    bool cspLineCard() const { return cspAttachments == "slca-e"; }
     // The main storage installed, in K; 0 presents the model's largest size.
     // A chosen size must be one the model was sold with
     // (ModelTable::storageSizesKb); `set machine model` drops a size the new

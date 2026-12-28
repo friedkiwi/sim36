@@ -48,6 +48,11 @@ starts from the checkpoint the stage before saved:
              TESTLIB, gets the diskette (the image, or the exported ImageDisk
              file) and RESTLIBR brings the library back.
 
+With --line the machine has the communications line card (`set machine
+csp-attachments slca-e`), which the setup and the Reload then test, and the run
+ends after stage 5.  It is run by hand, not by ctest; give it a checkpoint
+folder of its own.
+
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
 machine, not in the disk image file, so the disk is carried from stage to
@@ -99,6 +104,8 @@ SKIP = 77
 CHUNK = 10
 # The Reload from Load to its sign-on panel.
 RELOAD_TO_SIGNON = 560
+# More with the communications line card, whose tests take their time.
+LINE_TESTS = 100
 # After N and Enter on the sign-on panel: the diagnostics panel.
 SIGNON_TO_MESSAGES = 30
 # Enter on the diagnostics: SSP formats its part of the disk and reads
@@ -342,6 +349,7 @@ def main():
         print('skipped: set SIM36_FIRMWARE_5362, SIM36_DSKT01..03 and SIM36_SSP_MEDIA (8-inch SSP 5.1 volumes %s; '
               'docs/hardware-csp.md, "Installing SSP on the microcode CSP")' % ', '.join('%02d' % v for v in needed))
         return SKIP
+    line = '--line' in sys.argv[1:]
     keep = os.environ.get('SIM36_SSP_INSTALL_CHECKPOINTS', '')
     if keep:
         os.makedirs(keep, exist_ok=True)
@@ -358,10 +366,14 @@ def main():
     try:
         # 1. setup, to the menu checkpoint.
         if not os.path.isfile(point('menu')):
-            text = st.run(sim, work, 'setup', ros, disks['DSKT01'], '1000', st.SETUP_INSTRUCTIONS,
-                          'save snapshot "%s"\n' % point('menu'))
+            text = st.run(sim, work, 'setup', ros, disks['DSKT01'], '1000',
+                          st.LINE_SETUP_INSTRUCTIONS if line else st.SETUP_INSTRUCTIONS,
+                          'save snapshot "%s"\n' % point('menu'), cards='slca-e' if line else 'default')
             if 'snapshot: saved' not in text:
                 print('FAIL: setup: no checkpoint at the Configure-Customize menu')
+                return 1
+            if line and 'communications line card' not in text:
+                print('FAIL: setup: the machine should have the communications line card')
                 return 1
             print('ssp-install-5362: setup reaches the menu')
 
@@ -377,7 +389,7 @@ def main():
                 body += 'send console Enter\nstep %d\n' % (millions * 1000000)
             body += ('eject diskette0\nattach diskette0 "%s"\nset panel function 2\npress panel load\nstop\n'
                      % volumes[1])
-            body += wait(RELOAD_TO_SIGNON)
+            body += wait(RELOAD_TO_SIGNON + (LINE_TESTS if line else 0))
             body += 'save snapshot "%s"\n' % pending('signon')
             text = run_stage(sim, work, keep, 'customize', ros, point('menu'), body)
             shown = st.screens(text)
@@ -576,6 +588,9 @@ def main():
             return 1
         print('ssp-install-5362: BLDLIBR %s adds it to the user VTOC (%d entries), and a second is refused (%s)'
               % (LIBRARY, vtocs[0][0], EXISTS))
+        if line:
+            print('ssp-install-5362: all of it with the communications line card')
+            return 0
         # 6. the same sign-on at a terminal on a TWX1 cable.
         terminal = os.environ.get('SIM36_TWX1_TERMINAL', '')
         if not terminal:

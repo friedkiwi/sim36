@@ -171,9 +171,9 @@ EOS
   check "the line is carried by snusnu         " 'line1: SDLC line enabled by the system (MLCA, secondary station 01), carried by line1 snusnu'
   check "the link comes up                     " 'line1: link up (line1 snusnu)'
   check "the probe's call connects             " 'line1: call connected to router'
-  check "the partner's XID goes to #SDLC       " 'line 1: -> guest XID P/F, 0 byte(s) (the partner'"'"'s XID)'
+  check "the partner's XID goes to #SDLC       " 'line 1: -> guest XID P/F, 0 bytes (the partner'"'"'s XID)'
   check "#SDLC answers with its XID            " 'line 1: guest -> XID P/F,'
-  check "which goes to the link                " 'byte(s) sent to the link'
+  check "which goes to the link                " 'bytes sent to the link'
   check "the partner's link ready is an SNRM   " "line 1: -> guest SNRM P/F (the partner's link is ready)"
   check "#SDLC answers UA                      " 'the guest accepted SNRM: normal response mode, link ready sent to the partner'
   check "the probe sees the link ready         " 'probe: partner link ready'

@@ -172,6 +172,8 @@ TEST_CASE("save config: csp-attachments none is written and read back")
     for (const char* line : {"set machine csp-attachments none"}) back.execute(line);
     CHECK(back.definition().cspAttachments == "none");
     CHECK_THROWS(s.execute("set machine csp-attachments c0"));
+    s.execute("set machine csp-attachments slca-e");
+    CHECK(replayOf(s) == "set machine csp-attachments slca-e\n");
 }
 
 TEST_CASE("save config: machine settings are written only when changed")
