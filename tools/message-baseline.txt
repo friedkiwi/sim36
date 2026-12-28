@@ -576,17 +576,6 @@ src/Processors/ControlStorage/As36WorkStation.cpp	plural	8da1187c6ee3
 src/Processors/ControlStorage/As36WorkStation.cpp	plural	a139ead4feb8
 src/Processors/ControlStorage/As36WorkStation.cpp	reasoning	4e185596f9d3
 src/Processors/ControlStorage/As36WorkStation.cpp	reasoning	68919e33bdc8
-src/Processors/ControlStorage/GuestLowStorage.cpp	caps	562804110275
-src/Processors/ControlStorage/GuestLowStorage.cpp	caps	62457e9cf9f5
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	2388e778b37d
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	4d2d95a53539
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	562804110275
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	62457e9cf9f5
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	654bc3c7b2b4
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	8de1b76c5f75
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	98922acfb251
-src/Processors/ControlStorage/GuestLowStorage.cpp	length	fd296c63e1ad
-src/Processors/ControlStorage/GuestLowStorage.cpp	plural	819aa5175fab
 src/Processors/Microcode/Attachments/DataStorageAttachment.cpp	plural	e05cee370492
 src/Processors/Microcode/Attachments/Dlc6Diskette.cpp	length	7475c069a9a8
 src/Processors/Microcode/Attachments/Dlc6Diskette.cpp	plural	7475c069a9a8
