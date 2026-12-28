@@ -283,6 +283,7 @@ void MonitorCli::stations()
                    m_.config.multiplexHost, m_.config.multiplexPort);
     for (auto& sp : m_.stations()) {
         VirtualWorkstation& s = *sp;
+        if (m_.config.twx1Bus(s.port())) continue;
         host::WorkstationBackend& b = s.backend();
         // Resolve a not-yet-linked station's guest TUB from the guest's own
         // TUB+12 unit field (the IPL built one per configured station), so
@@ -314,6 +315,19 @@ void MonitorCli::stations()
         if (b.sessionsRejected() > 0)
             fmt::print("        {} session(s) REFUSED for announcing a printer terminal type at a display slot\n",
                        b.sessionsRejected());
+    }
+
+    for (const auto& a : m_.twinaxAddresses()) {
+        VirtualWorkstation& s = *a.display;
+        const bool printer = a.printer->attached();
+        if (!printer && !a.display->answering() && !s.declared()) continue;
+        const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit((s.port() << 4) | s.address());
+        fmt::print("  {}  twinax  {}{}\n", s.id(), printer ? a.printer->statusText() : a.display->statusText(),
+                   s.isConsole() ? "  (console)" : "");
+        fmt::print("        tub {:<10} invite {:<12} out {} streams, {} bytes; in {} records, {} waiting\n",
+                   tub == 0 ? std::string("not built") : fmt::format("{:06X}", tub),
+                   s.inviteOutstanding() ? "outstanding" : "none", s.outputDataStreams(), s.outputDataBytes(),
+                   s.inputRecords(), s.pendingInput());
     }
 
     for (auto& pp : m_.printers()) {

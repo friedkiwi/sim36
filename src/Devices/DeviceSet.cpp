@@ -82,6 +82,33 @@ void DeviceSet::addPrinter(VirtualPrinter& p)
                                                            std::make_unique<VirtualPrinterBackend>(p)));
 }
 
+namespace {
+
+// The machine owns the printer model; the slot borrows it.
+class CablePrinter final : public IPrinterBackend {
+public:
+    explicit CablePrinter(TwinaxPrinter& p) : p_(p) {}
+    std::string name() const override { return p_.name(); }
+    bool attached() const override { return p_.attached(); }
+    bool ready() const override { return p_.ready(); }
+    bool sendDataStream(const uint8_t* data, int offset, int length) override { return p_.sendDataStream(data, offset, length); }
+    bool endJob() override { return p_.endJob(); }
+
+private:
+    TwinaxPrinter& p_;
+};
+
+}  // namespace
+
+void DeviceSet::addCableAddress(TwinaxWorkstation& display, TwinaxPrinter& printer, bool printerDeclared)
+{
+    stations_.set(display.id(), &display);
+    workStations_.attach(std::make_unique<WorkStationSlot>(
+        display.port(), display.address(), display.deviceCode(), printerDeclared,
+        std::make_unique<VirtualWorkstationBackend>(display), std::make_unique<CablePrinter>(printer), display.signOnAtIpl(),
+        [&printer] { return printer.deviceCode(); }));
+}
+
 std::vector<VirtualWorkstation*> DeviceSet::stations()
 {
     std::vector<VirtualWorkstation*> out;
@@ -141,6 +168,7 @@ void DeviceSet::resetPendingIo()
 void DeviceSet::activateIplWorkStations()
 {
     for (WorkStationSlot* slot : workStations_.slots()) {
+        slot->settleKind();
         const bool acquiredPhysicalPrinter = slot->isPrinter && slot->backendAttached();
         slot->activateAtIpl(acquiredPhysicalPrinter);
     }
@@ -148,10 +176,12 @@ void DeviceSet::activateIplWorkStations()
 
 void DeviceSet::acquireAttachedPrinters()
 {
-    for (WorkStationSlot* slot : workStations_.slots())
+    for (WorkStationSlot* slot : workStations_.slots()) {
+        slot->settleKind();
         if (slot->isPrinter && slot->backendAttached() && slot->acquirePrinterHri())
             trace_.ws("  printer {}.{} (unit {:02X}) came into session after the IPL station walk; present for the read-configuration command",
                       slot->port, slot->address, slot->unitAddress());
+    }
 }
 
 DeviceSet::PendingCheckpoint DeviceSet::capturePendingCheckpoint() const

@@ -119,9 +119,6 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     if (!configuration::CspTypeTable::supportsModel(cfg.cspType, cfg.model))
         throw std::runtime_error(fmt::format(
             "CSP type {} does not support machine model {}", cfg.cspType, cfg.model));
-    if (cfg.cspKind() == CspKind::Virtual)
-        for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
-            if (cfg.twx1Bus(bus)) throw std::runtime_error("twx1 needs csp-type microcode");
     // The control processor is built by kind.  The microcode CSP owns its
     // MSP and meets the devices through its own attachments, not the
     // native device set.
@@ -171,7 +168,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     }
 
     std::vector<host::PrinterBackend*> sessionPrinters;
+    const auto onOurTwinax = [&cfg](int port) { return cfg.cspKind() == CspKind::Virtual && cfg.twx1Bus(port); };
     for (const auto& s : cfg.stations) {
+        if (onOurTwinax(s.port)) continue;
         // The slot's type is fixed here, once, and it reaches both ends: the
         // six-byte configuration record `82` reports, and the listener that
         // decides which 5250 client it will serve.
@@ -234,6 +233,8 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         }
     }
     for (host::PrinterBackend* pb : sessionPrinters) pb->bindMachine(&trace, signal);
+    for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
+        if (onOurTwinax(bus)) addTwinaxBus(bus, cables[static_cast<std::size_t>(bus)]);
 
     // The buses that are TWX1 cables.
     for (std::size_t bus = 0; bus < cables.size(); bus++)
@@ -269,8 +270,43 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     }
 }
 
+// A TWX1 bus on the native control storage model: any of its addresses may
+// have a display or a printer, whatever the definition declares.
+void Machine::addTwinaxBus(int bus, host::TwinaxCable* cable)
+{
+    std::array<devices::TwinaxController::Address, devices::TwinaxController::kAddresses> addresses;
+    for (int a = 0; a < devices::TwinaxController::kAddresses; a++) {
+        configuration::StationConfig s;
+        s.port = bus;
+        s.address = a;
+        if (bus == 0 && a == 0) s.role = "console";
+        bool declared = false;
+        for (const auto& given : config.stations) {
+            if (given.port != bus || given.address != a) continue;
+            s = given;
+            declared = true;
+        }
+        // The display model at an address declared a printer is still a display.
+        const bool printerDeclared = s.isPrinter();
+        if (printerDeclared) s.role = "display";
+        // The station model's host end, which nothing here connects to.
+        auto idle = std::make_unique<host::WorkstationBackend>("127.0.0.1", 0, "station " + s.id(), &trace, [] {});
+        auto display = std::make_unique<devices::TwinaxWorkstation>(s, declared, *idle, trace, [this] { signalNativeEvent(); });
+        media_->attachDisplay(s, std::move(idle));
+        auto printer = std::make_unique<devices::TwinaxPrinter>(s.id(), trace);
+        devices_->addCableAddress(*display, *printer, printerDeclared);
+        addresses[static_cast<std::size_t>(a)] = {display.get(), printer.get()};
+        twinaxAddresses_.push_back({display.get(), std::move(printer)});
+        stations_.push_back(std::move(display));
+    }
+    if (cable != nullptr)
+        twinaxControllers_.push_back(std::make_unique<devices::TwinaxController>(*cable, bus, addresses, trace));
+}
+
 Machine::~Machine()
 {
+    // The controllers' threads use the station models and the doorbell.
+    twinaxControllers_.clear();
     // The station models go first, then the backends the machine created
     // for them, displays before printers.  All of it happens before the
     // native-event doorbell is destroyed (it is declared first, so it goes
@@ -282,6 +318,7 @@ Machine::~Machine()
     twinaxConsole_.reset();
     stations_.clear();
     printers_.clear();
+    twinaxAddresses_.clear();
     media_->releaseStationBackends();
 }
 
@@ -314,6 +351,7 @@ devices::VirtualPrinter* Machine::findPrinter(const std::string& id)
 
 void Machine::startListeners()
 {
+    for (auto& c : twinaxControllers_) c->start();
     if (config.stationMultiplex) {
         // The multiplexer itself is owned by the monitor chassis and outlives
         // the machine, so a client can attach before power-on and still be
@@ -420,7 +458,7 @@ std::vector<std::string> Machine::mediaLines() const
 void Machine::endDisplaySessions(const std::string& why)
 {
     for (auto& s : stations_)
-        if (!s->isPrinter()) s->backend().endSession(why);
+        s->endSession(why);
 }
 
 void Machine::reset()
@@ -516,7 +554,8 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
         ws->deviceDisplay().restoreState(saved.deviceDisplay);
         // After the read is re-armed above: the console's image then goes to
         // a client with the keyboard state the guest left it in.
-        if (saved.hasConsole) ws->backend().restoreConsoleCheckpoint(saved.console);
+        if (saved.hasConsole && ws->backend().isConsoleAttachment()) ws->backend().restoreConsoleCheckpoint(saved.console);
+        ws->repaintFromImage();
     }
     for (const auto& saved : s.printers) {
         devices::VirtualPrinter* printer = findPrinter(saved.id);
