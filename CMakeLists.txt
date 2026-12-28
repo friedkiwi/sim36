@@ -384,6 +384,7 @@ target_link_libraries(sim36_snusnu_partner PRIVATE sim36core)
 if(UNIX)
     add_executable(sim36_twx1_terminal tests/Twx1Terminal.cpp)
     target_link_libraries(sim36_twx1_terminal PRIVATE sim36core)
+    set(SIM36_TWX1_TERMINAL_FILE "$<TARGET_FILE:sim36_twx1_terminal>")
 endif()
 
 enable_testing()
@@ -518,7 +519,7 @@ if(Python3_Interpreter_FOUND)
     # twelve minutes.
     sim36_add_test(NAME ssp_install_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ssp-install-5362.py)
     set_tests_properties(ssp_install_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
-        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_TWX1_TERMINAL=${SIM36_TWX1_TERMINAL_FILE}")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
