@@ -148,8 +148,11 @@ def ssp_volumes(folder):
             continue
         path = os.path.join(folder, name)
         owner = imd_label_owner(path)
-        # The owner: the product, the level (51 for release 5.1), and Vnn.
-        if owner and owner[7:9] == '51' and owner[-3:-2] == 'V' and owner[-2:].isdigit():
+        # The owner: the product (5727-SS1, SSP for the 5360/5362; the same
+        # zip holds other products' release 5.1 volumes), the level (51 for
+        # release 5.1), and Vnn.
+        if (owner and owner.startswith('5727SS1') and owner[7:9] == '51' and owner[-3:-2] == 'V'
+                and owner[-2:].isdigit()):
             found.setdefault(int(owner[-2:]), path)
     return found
 

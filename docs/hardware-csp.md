@@ -3031,9 +3031,11 @@ continue from a checkpoint (`snapshot save` / `snapshot load`), which carries
 the disk with it.
 
 1. Answer Configure-Customize to the end of its checkout (§19.2).
-2. Put SSP volume 01 in and Reload:
+2. Put SSP volume 01 in and Reload. The panel's keys are refused while
+   the machine runs, so stop it first if the setup is still running:
 
    ```text
+   stop
    diskette eject
    diskette insert <volume 01>
    panel function 2
@@ -3061,6 +3063,7 @@ the disk with it.
    the disk:
 
    ```text
+   stop
    diskette eject
    panel function 1
    panel enter 0000
@@ -3088,7 +3091,11 @@ console type 120000
 console send Enter
 ```
 
-The date and time fields fill and the cursor moves on by itself. SSP's IPL
+The date and time fields fill and the cursor moves on by itself. A
+TN5250 client on the console is given only the field the cursor stands in
+(§18.3), so it can fill one field at a time; on the multi-field sign-on
+panels (the Reload's and the IPL's) move between fields with
+`console send tab` at the monitor. SSP's IPL
 procedure rebuilds its files and comes to the main help menu, the cursor
 in its command field, within about 100 million instructions. `STATUS` and
 Enter show the session's status; `CATALOG` lists the disk on a 27 x 132
