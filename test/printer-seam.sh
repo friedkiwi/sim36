@@ -280,12 +280,12 @@ sleep 3
 "${PYTHON:-python3}" "$TMP/client.py" 12394 1 IBM-3180-2 > /dev/null 2>&1 || true
 wait "$emu2" 2>/dev/null || true
 
-check "a display client at a printer slot is REFUSED" "$TMP/mismatch.out" \
+check "a display client at a printer slot is refused" "$TMP/mismatch.out" \
       "session refused: terminal type IBM-3180-2 is a display, this is a printer station"
 check "the refusal is counted where an operator will see it" "$TMP/mismatch.out" \
-      "session(s) REFUSED for announcing a display terminal type at a printer slot"
+      "sessions refused: display terminal type at a printer slot"
 check "and no startup response was sent to it" "$TMP/mismatch.out" \
-      "0 startup response(s)"
+      "0 startup responses"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

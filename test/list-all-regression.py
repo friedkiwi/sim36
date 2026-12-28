@@ -390,14 +390,14 @@ def main():
             while time.monotonic() < drain_deadline:
                 inventory_mark = len(transcript)
                 command("stations")
-                wait_monitor("print record(s)", timeout=10, after=inventory_mark)
+                wait_monitor("print records", timeout=10, after=inventory_mark)
                 with changed:
                     inventory = "".join(transcript[inventory_mark:])
                 match = re.search(
                     r"^  " + re.escape(printer_drain) +
-                    r"\s+device[^\n]*\n(?:[^\n]*\n)*?\s+out (\d+) print record\(s\) "
-                    r"(\d+) byte\(s\), \d+ dropped; \d+ startup response\(s\), "
-                    r"(\d+) job\(s\) ended,",
+                    r"\s+device[^\n]*\n(?:[^\n]*\n)*?\s+out (\d+) print records "
+                    r"(\d+) bytes, \d+ dropped; \d+ startup responses, "
+                    r"(\d+) jobs ended,",
                     inventory, re.MULTILINE)
                 # A specific report can be required on the printer, followed
                 # by its own end of job: the first small spool job to drain
