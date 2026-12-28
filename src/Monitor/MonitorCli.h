@@ -71,18 +71,29 @@ public:
     // A hex dump in the monitor's format: address, 16 bytes, EBCDIC text.
     static std::string hexDump(const uint8_t* b, int len, int baseAddr);
 
-    // What `console put R C TEXT` types: the words after the column, as the
+    // What `put console R C TEXT` types: the words after the column, as the
     // monitor's lexer left them (CommandLine::tokenize), joined by one
     // blank.  Quoting is the lexer's: one outer pair of quotes is removed and
     // everything inside it is kept, quotes included, so
-    // `console put 23 2 'PRINT "X"'` types PRINT "X".
+    // `put console 23 2 'PRINT "X"'` types PRINT "X".
     static std::string consolePutText(const std::vector<std::string>& a);
 
 private:
     void show(const std::vector<std::string>& a);
+    void showStorage();
+    // The verbs that act on several objects: the object picks the handler.
+    void readCommand(const std::vector<std::string>& a);
+    void writeCommand(const std::vector<std::string>& a);
+    void setCommand(const std::vector<std::string>& a);
+    void loadCommand(const std::vector<std::string>& a);
+    void extractCommand(const std::vector<std::string>& a);
+    void postCommand(const std::vector<std::string>& a);
+    void callCommand(const std::vector<std::string>& a);
+    void testCommand(const std::vector<std::string>& a);
     void showVtoc(const std::vector<std::string>& a);
     void showLibrary(const std::vector<std::string>& a);
-    void dumpSector(const std::vector<std::string>& a);
+    void showDisk(const std::vector<std::string>& a);
+    void writeSector(const std::vector<std::string>& a);
     void dump(const std::vector<std::string>& a);
     void setRegister(const std::vector<std::string>& a);
     void setTrace(const std::vector<std::string>& a);
@@ -124,6 +135,7 @@ private:
     void modulesLoaded(const std::string& name);
     void residency(const std::vector<std::string>& a);
     void systemMeasurement(const std::vector<std::string>& a);
+    void showSystemMeasurement(const std::vector<std::string>& a);
     void printSystemMeasurementStatus(int selector);
     void printTaskMeasurementStatus(int tb, int id);
     void allocationChain(const std::vector<std::string>& a);
@@ -134,6 +146,7 @@ private:
     void terminationDependencyScan(const std::vector<std::string>& a);
     void actions();
     void timers(const std::vector<std::string>& a);
+    void serviceTimers(const std::vector<std::string>& a);
     void commLines(const std::vector<std::string>& a);
     void showAtrFiles();
     std::vector<PendingMemberBreak> pendingMemberBreaks_;
@@ -191,7 +204,8 @@ private:
     void showMicrocodeCsp(processors::microcode::MicrocodeControlProcessor& mc,
                           const processors::microcode::CspProcessorView& cp);
     void setCspRegister(const std::vector<std::string>& a);
-    // `panel`: the operator/CE control panel as the built-in debugger.
+    // `show|set|clear|press panel`: the operator/CE control panel as the
+    // built-in debugger.
     void panelCommand(const std::vector<std::string>& a);
 
     // ---- event breakpoints, reports, history, symbols (DebugCommands.cpp,
@@ -212,10 +226,15 @@ private:
     void setCspSymbols(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
 
     // ---- diskette and tape (MediaCommands.cpp)
-    void diskette(const std::vector<std::string>& a);
+    void attachMedium(const std::vector<std::string>& a);
+    void detachMedium(const std::vector<std::string>& a);
+    void showDiskette(const std::vector<std::string>& a);
+    void exportMedia(const std::vector<std::string>& a);
     void disketteRead(const std::vector<std::string>& a);
     void disketteWrite(const std::vector<std::string>& a);
-    void tape(const std::vector<std::string>& a);
+    void showTape(const std::vector<std::string>& a);
+    void operateTape(const std::vector<std::string>& a);
+    void setTapeWrap(const std::vector<std::string>& a);
     void tapeStatus();
     void tapeVtoc();
     void tapeFiles();
@@ -309,7 +328,6 @@ private:
         bool operator()(const std::string& a, const std::string& b) const;
     };
     void stations();
-    void listenerAutoSignOn(const std::vector<std::string>& a);
     devices::VirtualWorkstation* findStation(const std::string& id);
     devices::VirtualPrinter* findPrinter(const std::string& id);
     devices::VirtualWorkstation* findDisplayStation(const std::string& name);
@@ -320,6 +338,7 @@ private:
     void printerWrite(const std::vector<std::string>& a);
     bool printerDataStream(const std::vector<std::string>& a, std::size_t from, std::vector<uint8_t>& out);
     void printerEndJob(const std::vector<std::string>& a);
+    // `show|clear|type|put|send console ...`.
     void consoleCommand(const std::vector<std::string>& a);
     void workstationWrite(const std::vector<std::string>& a);
     void workstationFormat(const std::vector<std::string>& a);
@@ -332,6 +351,7 @@ private:
     void wsPresentStation(const std::vector<std::string>& a);
     void tfrM36(const std::vector<std::string>& a);
     void wsAid(const std::vector<std::string>& a);
+    void setWsAid(const std::vector<std::string>& a);
     void wsOc(const std::vector<std::string>& a);
     void wsUser(const std::vector<std::string>& a);
     void wsPost(const std::vector<std::string>& a);
@@ -374,7 +394,9 @@ private:
     void addWorkstationTaskFields(WorkstationLifecycleTrace& trace, int task);
     std::string guestHex(int address, int length);
     void cptcClassifierTraceForStation(devices::VirtualWorkstation& station);
-    void wsContract(const std::vector<std::string>& a);
+    void showWsContract(const std::vector<std::string>& a);
+    void watchWsContract(const std::vector<std::string>& a);
+    void traceWsContract(const std::vector<std::string>& a);
     void armWsContractWatches(const std::string& stationId);
     int addWsContractWatch(int address, int length);
     int refreshWsContractWatches();
@@ -386,7 +408,7 @@ private:
     void workStationScanSurvey(const std::vector<std::string>& a);
     void tuTopology(const std::vector<std::string>& a);
     void printTuChain(const char* name, int queueNumber, int nextOffset, int published);
-    void workstationSessionState(const std::vector<std::string>& a);
+    void workstationSessionState(bool arm);
     bool occursOnQueue(int wanted, int headerField, int nextField);
     void svtubDecisionState(const std::vector<std::string>& a);
 

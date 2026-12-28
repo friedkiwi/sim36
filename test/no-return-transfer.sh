@@ -12,9 +12,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
-loadfile $TMP/target.bin 2000
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
+load main $TMP/target.bin 2000
 trace csp
 set iar 1000
 step 5
@@ -26,7 +26,7 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 [ -n "$VERBOSE" ] && echo "$out"
 
 check "10  no-return carries request area " \
-      'no-return transfer carried 16 byte(s) of program request area'
+      'no-return transfer carried 16 bytes of program request area'
 check "10  replacement observes the marker" \
       'IAR 2028'
 

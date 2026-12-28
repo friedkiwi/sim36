@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -13,6 +15,8 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Host/HostClock.h"
+#include "Host/HostFile.h"
 #include "Install/ImageDisk.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
@@ -317,7 +321,11 @@ std::string disketteMap(DisketteBackend& d)
         return out;
     }
 
-    // Deleted-data marks: only a capture keeps them.
+    if (d.heldTracks() > 0)
+        out += fmt::format("  held tracks     {} (formatted in another layout, in memory only)\n", d.heldTracks());
+
+    // Deleted-data marks: a capture brings them, a flat image has only the
+    // ones written since it was inserted.
     std::vector<std::string> deleted;
     for (int c = 0; c < g.cylinders(); ++c)
         for (int h = 0; h < g.heads(); ++h)
@@ -325,6 +333,7 @@ std::string disketteMap(DisketteBackend& d)
                 if (d.deletedMark(c, h, r)) deleted.push_back(DisketteAddress{c, h, r}.toString());
     if (!d.isCapture()) {
         out += "  container       flat image: it keeps no deleted-data marks, and the guest's writes reach the file\n";
+        if (!deleted.empty()) out += fmt::format("  deleted marks   {} written, kept until eject\n", deleted.size());
         return out;
     }
     out += "  container       ImageDisk capture, mounted from memory";
@@ -345,6 +354,10 @@ std::string disketteMap(DisketteBackend& d)
     out += fmt::format("  capture faults  {}", fresh.badSectors.size());
     for (const auto& b : fresh.badSectors) out += "\n    " + b;
     out += "\n";
+    if (static_cast<long long>(fresh.image.size()) != g.totalBytes()) {
+        out += "  changed records all (formatted in another layout since the capture was mounted)\n";
+        return out;
+    }
     std::vector<std::string> changed;
     for (int c = 0; c < g.cylinders(); ++c)
         for (int h = 0; h < g.heads(); ++h)
@@ -602,19 +615,98 @@ std::string lower(std::string s)
 
 }  // namespace
 
-std::string disketteCommand(DisketteBackend& d, const std::vector<std::string>& a)
+std::string unsavedOn(const DisketteBackend& d)
 {
-    const std::string what = a.size() > 1 ? lower(a[1]) : "";
-    if (what == "vtoc") return disketteVtoc(d);
-    if (what == "files") return disketteFiles(d);
-    if (what == "map") return disketteMap(d);
-    if (what == "modules") return disketteModules(d, a.size() > 2 ? a[2] : std::string());
-    if (what == "extract") {
-        if (a.size() < 4 || a.size() > 5 || (a.size() == 5 && lower(a[4]) != "text"))
-            throw MonitorError("diskette extract <name|id> <file> [text]");
-        return disketteExtract(d, a[2], a[3], a.size() == 5);
+    std::string what;
+    if (d.heldTracks() > 0) what = fmt::format("{} formatted track{}", d.heldTracks(), d.heldTracks() == 1 ? "" : "s");
+    if (d.capturedWrites())
+        what += what.empty() ? "changes to the ImageDisk capture" : " and changes to the ImageDisk capture";
+    return what;
+}
+
+void warnUnsaved(const DisketteBackend* d)
+{
+    const std::string what = d == nullptr ? std::string() : unsavedOn(*d);
+    if (!what.empty()) fmt::print("diskette0: {} lost; use 'export diskette0' before eject\n", what);
+}
+
+std::string disketteExport(DisketteBackend& d, const std::string& path, bool replace)
+{
+    const storage::DisketteGeometry& g = d.geometry();
+    if (!d.formatted() && d.heldTracks() == 0) throw MonitorError("export diskette0: the diskette is not formatted");
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) {
+        if (std::filesystem::equivalent(path, d.path(), ec))
+            throw MonitorError("export diskette0: " + path + " is the diskette in the drive; use another file");
+        if (!replace) throw MonitorError("export diskette0: " + path + " exists; use --yes to replace it");
     }
-    throw MonitorError("diskette vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]");
+    std::vector<install::ImageDiskTrack> tracks;
+    for (int c = 0; c < g.cylinders(); ++c)
+        for (int h = 0; h < g.heads(); ++h) {
+            install::ImageDiskTrack t;
+            t.cylinder = c;
+            t.head = h;
+            if (const storage::DisketteTrack* held = d.heldTrack(c, h)) {
+                t.mfm = held->mfm;
+                for (std::size_t k = 0; k < held->ids.size(); ++k)
+                    t.sectors.push_back({held->ids[k].c, held->ids[k].h, held->ids[k].r, held->deleted[k], held->data[k]});
+            } else {
+                t.mfm = d.doubleDensity(c, h).value_or(true);
+                for (int r = 1; d.formatted() && r <= g.trackSectors(c, h); ++r) {
+                    install::ImageDiskTrack::Sector s{c, h, r, d.deletedMark(c, h, r), {}};
+                    if (!d.readRecord(c, h, r, s.data))
+                        throw MonitorError(fmt::format("export diskette0: cannot read cylinder {} head {} record {}", c, h, r));
+                    t.sectors.push_back(std::move(s));
+                }
+            }
+            tracks.push_back(std::move(t));
+        }
+    const std::tm now = host::HostClock::local(std::time(nullptr));
+    const std::string comment =
+        fmt::format("IMD 1.18: {:02}/{:02}/{:04} {:02}:{:02}:{:02}\r\nWritten by SIM/36\r\n", now.tm_mday, now.tm_mon + 1,
+                    now.tm_year + 1900, now.tm_hour, now.tm_min, now.tm_sec);
+    std::vector<uint8_t> bytes;
+    try {
+        bytes = install::ImageDisk::fromTracks(comment, tracks);
+    } catch (const install::ImageDiskError& e) {
+        throw MonitorError(std::string("export diskette0: ") + e.what());
+    }
+    // Written beside the file and renamed over it, so a failed write leaves
+    // what was there.
+    const std::string part = path + "." + host::HostFile::randomHex(8);
+    try {
+        writeFile(part, bytes);
+        host::HostFile::replace(part, path);
+    } catch (const std::exception&) {
+        std::filesystem::remove(part, ec);
+        throw MonitorError("export diskette0: cannot write " + path);
+    }
+    std::string out = fmt::format("export diskette0: {} tracks, {} bytes to {}\n", tracks.size(), bytes.size(), path);
+    if (d.heldTracks() > 0) out += "export diskette0: the format is not complete; SIM/36 cannot mount this file\n";
+    return out;
+}
+
+std::string disketteShowCommand(DisketteBackend& d, const std::vector<std::string>& a)
+{
+    const std::string what = a.size() > 2 ? lower(a[2]) : "";
+    if (what == "files" && a.size() == 3) return disketteFiles(d);
+    if (what == "map" && a.size() == 3) return disketteMap(d);
+    if (what == "modules" && a.size() <= 4) return disketteModules(d, a.size() > 3 ? a[3] : std::string());
+    throw MonitorError("show diskette0 [files|map|modules [name|id]]");
+}
+
+std::string disketteExtractCommand(DisketteBackend& d, const std::vector<std::string>& a)
+{
+    if (a.size() < 4 || a.size() > 5 || (a.size() == 5 && lower(a[4]) != "text"))
+        throw MonitorError("extract diskette0 <name|id> <file> [text]");
+    return disketteExtract(d, a[2], a[3], a.size() == 5);
+}
+
+std::string exportCommand(DisketteBackend& d, const std::vector<std::string>& a)
+{
+    if (a.size() < 3 || a.size() > 4 || lower(a[1]) != "diskette0" || (a.size() == 4 && lower(a[3]) != "--yes"))
+        throw MonitorError("export diskette0 <file.imd> [--yes]");
+    return disketteExport(d, a[2], a.size() == 4);
 }
 
 processors::microcode::CspConvention conventionForModel(const std::string& model)
@@ -625,7 +717,7 @@ processors::microcode::CspConvention conventionForModel(const std::string& model
 
 bool isLibraryCsForm(const std::vector<std::string>& a)
 {
-    return a.size() > 1 && lower(a[0]) == "lib" && lower(a[1]) == "cs";
+    return a.size() > 2 && lower(a[1]) == "lib" && lower(a[2]) == "cs";
 }
 
 bool isModuleDisassembly(const std::vector<std::string>& a)
@@ -635,7 +727,10 @@ bool isModuleDisassembly(const std::vector<std::string>& a)
 
 std::string vtocCommand(const DiskBackend& disk, const std::vector<std::string>& a)
 {
-    const std::string which = a.size() > 1 ? lower(a[1]) : "both";
+    const std::size_t at = a.size() > 1 && lower(a[1]) == "disk0" ? 2 : 1;
+    const std::string which = a.size() > at ? lower(a[at]) : "both";
+    if (a.size() > at + 1 || (a.size() > at && which != "system" && which != "user"))
+        throw MonitorError("vtoc [disk0] [system|user] | vtoc diskette0|tape0");
     std::string out;
     if (which == "system" || which == "both") {
         out += fmt::format("-- system-area VTOC (block {}) --\n", storage::Vtoc::systemBlockOf(&disk));
@@ -729,20 +824,21 @@ std::string fixedDiskWrites(const FixedDiskStores& stores)
     }
     if (!any) return "no 21ED drive has written a sector since power-on\n";
     out += "Data-area writes go to the volume when it takes them (a read-write file or an overlay); the type and\n"
-           "CE cylinders, and what a read-only volume refuses, stay with the drive: `sector <n>` shows them.\n";
+           "CE cylinders, and what a read-only volume refuses, stay with the drive: `show disk0 sector <n>` shows them.\n";
     return out;
 }
 
 std::string sectorCommand(const DiskBackend& disk, const std::vector<std::string>& a, const FixedDiskStores* stores)
 {
-    if (a.size() < 2) return "sector <n> [count] | sector map\n";
-    if (lower(a[1]) == "map") {
-        if (stores == nullptr)
-            throw MonitorError("sector map lists the 21ED drives' writes: it needs a constructed microcode CSP machine");
+    const std::string what = a.size() > 2 ? lower(a[2]) : "";
+    if (what == "map" && a.size() == 3) {
+        if (stores == nullptr) throw MonitorError("show disk0 map: needs a constructed microcode CSP machine");
         return fixedDiskWrites(*stores);
     }
-    const long long s = parseDecimalArgument(a[1], "sector", 0);
-    const int n = a.size() > 2 ? intArgument(a[2], "sector count", 0) : 1;
+    if (what != "sector" || a.size() < 4 || a.size() > 5)
+        throw MonitorError("show disk0 [sector <n> [count]|map]");
+    const long long s = parseDecimalArgument(a[3], "sector", 0);
+    const int n = a.size() > 4 ? intArgument(a[4], "sector count", 0) : 1;
     std::string out;
     for (long long i = 0; i < n; ++i) {
         const long long at = s + i;
@@ -782,7 +878,7 @@ std::string sectorCommand(const DiskBackend& disk, const std::vector<std::string
 std::string libraryCommand(const DiskBackend& disk, DisketteBackend* names, const std::vector<std::string>& a)
 {
     if (!isLibraryCsForm(a)) {
-        if (a.size() < 2) return "lib <name> [count] | lib cs [id] | lib cs <id> extract <file>\n";
+        if (a.size() < 3) return "show lib <name> [count] | show lib cs [id]\n";
         auto bare = [](std::string n) {
             while (!n.empty() && n[0] == '#') n.erase(n.begin());
             for (char& c : n) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -793,11 +889,11 @@ std::string libraryCommand(const DiskBackend& disk, DisketteBackend* names, cons
         all.insert(all.end(), user.begin(), user.end());
         const storage::VtocEntry* lib = nullptr;
         for (const auto& e : all)
-            if (bare(e.name) == bare(a[1])) { lib = &e; break; }
+            if (bare(e.name) == bare(a[2])) { lib = &e; break; }
         if (lib == nullptr) return "no such entry\n";
         if (lib->type != storage::VtocEntryType::Library)
             return fmt::format("{} is a {}\n", lib->name, storage::vtocEntryTypeName(lib->type));
-        const int count = a.size() > 2 ? intArgument(a[2], "member count", 0) : 20;
+        const int count = a.size() > 3 ? intArgument(a[3], "member count", 0) : 20;
         auto members = storage::LibraryDirectory::read(disk, *lib, 64);
         std::string out = fmt::format("{}: extent {}, {} sectors, {} members found in the first 64 directory sectors\n",
                                       lib->name, lib->extentSector, lib->allocatedSectors, members.size());
@@ -809,9 +905,14 @@ std::string libraryCommand(const DiskBackend& disk, DisketteBackend* names, cons
         }
         return out;
     }
-    if (a.size() <= 3) return controlStorageLibrary(disk, names, a.size() > 2 ? a[2] : std::string());
-    if (a.size() == 5 && lower(a[3]) == "extract") return controlStorageExtract(disk, a[2], a[4]);
-    throw MonitorError("lib cs [id] | lib cs <id> extract <file>");
+    if (a.size() > 4) throw MonitorError("show lib cs [id]");
+    return controlStorageLibrary(disk, names, a.size() > 3 ? a[3] : std::string());
+}
+
+std::string libraryExtractCommand(const DiskBackend& disk, const std::vector<std::string>& a)
+{
+    if (!isLibraryCsForm(a) || a.size() != 5) throw MonitorError("extract lib cs <id> <file>");
+    return controlStorageExtract(disk, a[3], a[4]);
 }
 
 std::string disassembleCommand(DisketteBackend* diskette, const DiskBackend* disk, const std::vector<std::string>& a,
@@ -834,7 +935,7 @@ std::unique_ptr<DisketteBackend> openAttachedDiskette(const configuration::Emula
     }
     std::string why;
     auto d = DisketteBackend::open(config.diskettePath, true, why);
-    if (!d) throw MonitorError("REFUSED " + config.diskettePath + ": " + why);
+    if (!d) throw MonitorError("diskette: " + config.diskettePath + ": " + why);
     return d;
 }
 
@@ -858,30 +959,41 @@ bool inspectAttached(const configuration::EmulatorConfig& config, const std::vec
     if (a.empty()) return false;
     const std::string verb = lower(a[0]);
     const std::string what = a.size() > 1 ? lower(a[1]) : "";
-    if (verb == "diskette" &&
-        (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract")) {
+    const std::string view = a.size() > 2 ? lower(a[2]) : "";
+    if (what == "diskette0" && (verb == "vtoc" || verb == "extract" || (verb == "show" && !view.empty()))) {
         auto d = openAttachedDiskette(config, true);
-        fmt::print("{}", disketteCommand(*d, a));
+        fmt::print("{}", verb == "vtoc"   ? disketteVtoc(*d)
+                         : verb == "show" ? disketteShowCommand(*d, a)
+                                          : disketteExtractCommand(*d, a));
         return true;
     }
-    if (verb == "tape" && (what == "vtoc" || what == "files")) {
+    if (verb == "export" && what == "diskette0") {
+        auto d = openAttachedDiskette(config, true);
+        fmt::print("{}", exportCommand(*d, a));
+        return true;
+    }
+    if (what == "tape0" && (verb == "vtoc" || (verb == "show" && view == "files"))) {
         if (!config.tape || config.tape->path.empty())
             throw MonitorError("no tape is attached; use 'attach tape0 <path>'");
         std::string why;
         auto t = storage::openTapeBackend(config.tape->path, true, why);
-        if (!t) throw MonitorError("REFUSED " + config.tape->path + ": " + why);
-        fmt::print("{}", what == "vtoc" ? tapeVtoc(*t) : tapeFiles(*t));
+        if (!t) throw MonitorError("tape: " + config.tape->path + ": " + why);
+        fmt::print("{}", verb == "vtoc" ? tapeVtoc(*t) : tapeFiles(*t));
         return true;
     }
     if (verb == "vtoc") {
         fmt::print("{}", vtocCommand(*openAttachedDisk(config, true), a));
         return true;
     }
-    if (verb == "sector") {
+    if (verb == "show" && what == "disk0" && !view.empty()) {
         fmt::print("{}", sectorCommand(*openAttachedDisk(config, true), a));
         return true;
     }
-    if (verb == "lib") {
+    if (verb == "extract" && what == "lib") {
+        fmt::print("{}", libraryExtractCommand(*openAttachedDisk(config, true), a));
+        return true;
+    }
+    if (verb == "show" && what == "lib") {
         auto disk = openAttachedDisk(config, true);
         std::unique_ptr<DisketteBackend> names;
         if (isLibraryCsForm(a)) {

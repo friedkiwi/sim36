@@ -1,17 +1,17 @@
-// `firmware`: the IPL ROS files a hardware CSP loads at power-on.
+// The IPL ROS files a hardware CSP loads at power-on.
 //
-//   firmware [status] [<model>]          what is found where, and whether it is the bitsavers copy
-//   firmware fetch <model>|all [--offline]
+//   show firmware [<model>]              what is found where, and whether it is the bitsavers copy
+//   fetch firmware <model>|all [--offline]
 //                                        download from bitsavers (through the autoinstall media
 //                                        cache) and put the intact file in the current folder
-//   firmware extract <model> <file>      the same from a copy the user holds (the file, its ZIP,
+//   extract firmware <model> <file>      the same from a copy the user holds (the file, its ZIP,
 //                                        the diskette as .IMD or a flat image)
-//   firmware load <model> [--yes]        the power-on path a hardware CSP takes: find the file,
+//   load firmware <model> [--yes]        the power-on path a hardware CSP takes: find the file,
 //                                        offer the download when it is missing, load the words
 //   set firmware <model> <path>|default  configure the file's path (`save config` keeps it)
 //
-// The command is the only way SIM/36 downloads a ROS: `fetch` is an explicit
-// request, and `load` (like the power-on of a future hardware CSP) asks first
+// SIM/36 never downloads a ROS unasked: `fetch` is an explicit request, and
+// `load` (like the power-on of a hardware CSP) asks first
 // at the interactive prompt.  From a command file or piped input it never
 // asks: it fails with the file, where to get it and where to put it, unless
 // --yes says to download.  See docs/firmware.md.
@@ -129,7 +129,7 @@ firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool ye
         }
         if (!sourceDirectories_.empty() || inputRedirected())
             throw MonitorError(locator.missingMessage(r) +
-                               fmt::format("; not asked from a command file or pipe; 'firmware load {} --yes' says yes",
+                               fmt::format("; not asked from a command file or pipe; 'load firmware {} --yes' says yes",
                                            r.item));
         return confirm(question, "");
     };
@@ -142,23 +142,25 @@ firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool ye
 
 void SimulatorSession::firmwareCommand(const Args& a)
 {
-    const char* usage = "firmware [status] [<model>] | firmware fetch <model>|all [--offline] | "
-                        "firmware extract <model> <file> | firmware load <model> [--yes]";
+    const std::string verb = toLower(a[0]);
+    const char* usage = verb == "show"      ? "show firmware [<model>]"
+                        : verb == "fetch"   ? "fetch firmware <model>|all [--offline]"
+                        : verb == "extract" ? "extract firmware <model> <file>"
+                                            : "load firmware <model> [--yes]";
+    if (a.size() < 2 || !eq(a[1], "firmware")) throw MonitorError(usage);
     Args words;
     bool yes = false, offline = false;
-    for (std::size_t i = 1; i < a.size(); ++i) {
+    for (std::size_t i = 2; i < a.size(); ++i) {
         if (eq(a[i], "--yes")) yes = true;
         else if (eq(a[i], "--offline")) offline = true;
         else if (a[i].rfind("--", 0) == 0) throw MonitorError("unknown option '" + a[i] + "'; " + usage);
         else words.push_back(a[i]);
     }
-    const std::string verb = words.empty() ? std::string("status") : toLower(words[0]);
     const firmware::FirmwareLocator locator(currentFolder());
 
-    if (verb == "status" || (words.size() == 1 && firmware::findFirmwareItem(words[0]) != nullptr)) {
-        if (yes || offline) throw MonitorError(usage);
-        const std::string only = verb == "status" ? (words.size() == 2 ? words[1] : "") : words[0];
-        if (words.size() > 2) throw MonitorError(usage);
+    if (verb == "show") {
+        if (yes || offline || words.size() > 1) throw MonitorError(usage);
+        const std::string only = words.empty() ? std::string() : words[0];
         for (const firmware::RosImage& r : firmware::rosImages()) {
             if (!only.empty()) {
                 // A model shows all its files; an item such as 5362-panel only itself.
@@ -180,18 +182,17 @@ void SimulatorSession::firmwareCommand(const Args& a)
                            r.rosOffset, r.rosOffset + r.rosBytes - 1, r.loadAddress,
                            r.loadAddress + r.rosWords() - 1, found.describe());
         }
-        fmt::print("lookup: the configured path, else the file in {}; 'firmware fetch <model>' downloads a missing "
-                   "one from bitsavers\n",
+        fmt::print("lookup: the configured path, else the file in {}; 'fetch firmware <model>' downloads it\n",
                    locator.folder());
         return;
     }
     if (verb == "fetch") {
-        if (words.size() != 2 || yes) throw MonitorError(usage);
+        if (words.size() != 1 || yes) throw MonitorError(usage);
         std::vector<const firmware::RosImage*> which;
-        if (eq(words[1], "all"))
+        if (eq(words[0], "all"))
             for (const firmware::RosImage& r : firmware::rosImages()) which.push_back(&r);
         else
-            which.push_back(&rosFor(words[1]));
+            which.push_back(&rosFor(words[0]));
         install::MediaCache cache(autoinstallCacheFolder(), offline ? nullptr : networkFetcher(), say);
         for (const firmware::RosImage* r : which) {
             const firmware::RosLookup found = locator.locate(*r, "");
@@ -202,35 +203,29 @@ void SimulatorSession::firmwareCommand(const Args& a)
             try {
                 locator.fetch(*r, cache, say);
             } catch (const firmware::FirmwareError& e) {
-                throw MonitorError(fmt::format("firmware fetch {}: {}", r->item, e.what()));
+                throw MonitorError(fmt::format("fetch firmware {}: {}", r->item, e.what()));
             }
             const std::string configured = firmwarePath(r->item);
             if (!configured.empty())
-                say(fmt::format("firmware {}: note: the configured path {} is used before it; 'set firmware {} "
-                                "default' uses the file in the current folder",
+                say(fmt::format("firmware {}: the configured path {} comes first; 'set firmware {} default' uses this file",
                                 r->item, configured, r->item));
         }
         return;
     }
     if (verb == "extract") {
-        if (words.size() != 3 || yes || offline) throw MonitorError(usage);
-        const firmware::RosImage& r = rosFor(words[1]);
+        if (words.size() != 2 || yes || offline) throw MonitorError(usage);
+        const firmware::RosImage& r = rosFor(words[0]);
         try {
-            locator.installFrom(r, resolvePath(words[2]), say);
+            locator.installFrom(r, resolvePath(words[1]), say);
         } catch (const firmware::FirmwareError& e) {
-            throw MonitorError(fmt::format("firmware extract {}: {}", r.item, e.what()));
+            throw MonitorError(fmt::format("extract firmware {}: {}", r.item, e.what()));
         }
         return;
     }
-    if (verb == "load") {
-        if (words.size() != 2 || offline) throw MonitorError(usage);
-        const firmware::RosLoad load = requireRos(words[1], yes);
-        fmt::print("firmware {}: {} words for CS {:04X}-{:04X} from {}\n", load.lookup.image->model,
-                   load.words.size(), load.loadAddress, load.loadAddress + load.words.size() - 1,
-                   load.lookup.describe());
-        return;
-    }
-    throw MonitorError(usage);
+    if (words.size() != 1 || offline) throw MonitorError(usage);
+    const firmware::RosLoad load = requireRos(words[0], yes);
+    fmt::print("firmware {}: {} words for CS {:04X}-{:04X} from {}\n", load.lookup.image->model, load.words.size(),
+               load.loadAddress, load.loadAddress + load.words.size() - 1, load.lookup.describe());
 }
 
 }  // namespace sim36::monitor

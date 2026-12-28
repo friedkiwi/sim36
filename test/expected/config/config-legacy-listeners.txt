@@ -104,7 +104,7 @@ terminal transport per-station listeners
   0.5 display off                      inactive
   0.6 display off                      inactive
   1.0 printer 127.0.0.1:2497           listening
-sim36> stations
+sim36> show stations
   0.0  device 11  127.0.0.1:0          attached  (console)
   0.1  device 11  127.0.0.1:2491       idle
   0.2  device 11  127.0.0.1:2492       idle

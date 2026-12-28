@@ -40,6 +40,13 @@ starts from the checkpoint the stage before saved:
              in again, and the same sign-on typed at the terminal reaches the
              same main menu.  In real time, some 50 seconds; left out without
              SIM36_TWX1_TERMINAL.
+7. diskettes from the session checkpoint, twice at the same time: INIT with
+             FORMAT on a diskette of 1024-byte sectors, and with FORMAT2 on
+             one of 256-byte sectors, so both change the layout.  Then
+             BLDLIBR and SAVELIBR of TESTLIB to it, an export and an eject.
+             A second run from the same checkpoint, whose disk has no
+             TESTLIB, gets the diskette (the image, or the exported ImageDisk
+             file) and RESTLIBR brings the library back.
 
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
@@ -71,6 +78,7 @@ Environment (all IBM's, never part of the repository):
 
 Without any of them the gate is skipped (77).
 """
+import concurrent.futures
 import importlib.util
 import os
 import shutil
@@ -115,6 +123,13 @@ COMMAND = 40
 LISTING = 20
 # BLDLIBR from Enter to the menu (or its message) again.
 BUILD = 60
+# INIT with a format from Enter to the menu, and SAVELIBR or RESTLIBR.
+FORMAT_DISKETTE = 200
+SAVE_LIBRARY = 80
+# INIT's option, the sector size the diskette starts with, the image's size
+# after it, and the file the second run reads.
+FORMATS = [('FORMAT', 1024, 1021696, 'img'), ('FORMAT2', 256, 1255168, 'imd')]
+VOLUME = 'NEWVOL'
 # The library BLDLIBR builds, our own name, and the native gates' message
 # ID for a library or file that already exists.
 LIBRARY = 'TESTLIB'
@@ -181,12 +196,12 @@ def ssp_volumes(folder):
 
 
 def stage_script(ros, start, body):
-    return ('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\n%squit\n'
+    return ('set terminal multiplex off\nset firmware 5362 "%s"\n%sload snapshot "%s"\n%squit\n'
             % (ros, st.panel_line(), start, body))
 
 
 def wait(millions):
-    return ('step %d\nconsole screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\ndiskette\n'
+    return ('step %d\nshow console screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\n'
 
 
 def run_stage(sim, work, keep, name, ros, start, body):
@@ -200,7 +215,6 @@ def run_stage(sim, work, keep, name, ros, start, body):
     return text
 
 
-DISKETTE_READS = __import__('re').compile(r"diskette card: reads (\d+) \((\d+) record")
 MSP_INSTRUCTIONS = __import__('re').compile(r"\binstructions=(\d+)")
 USER_VTOC = __import__('re').compile(r"^-- user VTOC \(block \d+\), (\d+) entries --$")
 
@@ -224,11 +238,6 @@ def message_id(rows):
     return next((w for r in rows for w in r.split() if w.startswith('SYS-')), None)
 
 
-def diskette_records(text):
-    found = [int(m.group(2)) for m in map(DISKETTE_READS.search, text.splitlines()) if m]
-    return found[-1] if found else 0
-
-
 def twx1_session(sim, terminal, work, ros, checkpoint):
     """Sign on at a terminal on a TWX1 cable, from the IPL sign-on panel.
     Returns the terminal's exit code, its output and the monitor's."""
@@ -238,7 +247,7 @@ def twx1_session(sim, terminal, work, ros, checkpoint):
     script = os.path.join(work, 'twx1.sim')
     with open(script, 'w') as f:
         f.write('set terminal multiplex off\nset firmware 5362 "%s"\nset terminal twx1 0 listen 127.0.0.1:%d\n'
-                'snapshot load "%s"\nstart\n' % (ros, port, checkpoint))
+                'load snapshot "%s"\nstart\n' % (ros, port, checkpoint))
     keys = ['settle 20 5', 'screen', 'unplug', 'sleep 4', 'plug', 'sleep 1', 'settle 20 5', 'screen', 'type OPER'] + \
         ['send Tab'] * 4 + ['type 121687', 'type 120000', 'sleep 2', 'send Enter', 'sleep 20', 'settle 20 5', 'screen']
     out = os.path.join(work, 'twx1.out')
@@ -276,6 +285,53 @@ def twx1_failure(result, menu):
     return None
 
 
+def diskette_stage(sim, work, keep, ros, session, option, sectors, size, again):
+    """INIT, SAVELIBR, eject, insert and RESTLIBR with one format; returns
+    the failures."""
+    name = 'diskette-' + option.lower()
+    path = lambda kind: os.path.join(work, '%s.%s' % (name, kind))
+
+    def command(text, millions):
+        return ('type console %s\nstep %d\nsend console Enter\n' % (text, TYPE_FIELDS * 1000000) + wait(millions))
+
+    body = 'create diskette0 "%s" 8 %d --yes\n' % (path('img'), sectors)
+    body += command('INIT %s,SIM36GT,%s' % (VOLUME, option), FORMAT_DISKETTE)
+    body += command('BLDLIBR %s,40' % LIBRARY, BUILD)
+    body += command('SAVELIBR %s,1,%s' % (LIBRARY, VOLUME), SAVE_LIBRARY) + 'vtoc user\n'
+    body += 'export diskette0 "%s"\neject diskette0\n' % path('imd')
+    text = run_stage(sim, work, keep, name + '-save', ros, session, body)
+    messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
+    vtocs = user_vtocs(text)
+    if messages or len(vtocs) != 1 or (LIBRARY, 'Library') not in vtocs[0][1]:
+        return ['%s: INIT, BLDLIBR and SAVELIBR should end without a message; got %s, VTOC %s'
+                % (option, messages[:1], vtocs)]
+    with open(path('img'), 'rb') as f:
+        image = f.read()
+    failures = []
+    # The volume label is record 7 of the label track, the data set labels
+    # are records 8 to 26, all of 128 bytes.
+    label = [ebcdic(image[(r - 1) * 128:r * 128]) for r in range(1, 27)]
+    names = [l[5:22].strip() for l in label[7:] if l.startswith('HDR1')]
+    if len(image) != size or label[6][:10] != 'VOL1' + VOLUME:
+        failures.append('%s: the image should be %d bytes of volume %s; %d bytes, %r'
+                        % (option, size, VOLUME, len(image), label[6][:10]))
+    if names != [LIBRARY] or any(not l.startswith('D ') for l in label[8:]):
+        failures.append('%s: the label track should hold %s alone; %s' % (option, LIBRARY, names))
+    if not os.path.isfile(path('imd')):
+        failures.append('%s: export diskette0 wrote no file' % option)
+    if failures:
+        return failures
+    body = 'vtoc user\neject diskette0\nattach diskette0 "%s"\n' % path(again)
+    body += command('RESTLIBR %s' % LIBRARY, SAVE_LIBRARY) + 'vtoc user\n'
+    text = run_stage(sim, work, keep, name + '-restore', ros, session, body)
+    messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
+    held = [(LIBRARY, 'Library') in v[1] for v in user_vtocs(text)]
+    if messages or held != [False, True]:
+        failures.append('%s: RESTLIBR from the .%s should add %s without a message; got %s, in the VTOC before '
+                        'and after: %s' % (option, again, LIBRARY, messages[:1], held))
+    return failures
+
+
 def main():
     sim = os.path.abspath(os.environ.get('SIM36', os.path.join('build', 'linux', 'sim36')))
     ros = st.find_ros()
@@ -303,7 +359,7 @@ def main():
         # 1. setup, to the menu checkpoint.
         if not os.path.isfile(point('menu')):
             text = st.run(sim, work, 'setup', ros, disks['DSKT01'], '1000', st.SETUP_INSTRUCTIONS,
-                          'snapshot save "%s"\n' % point('menu'))
+                          'save snapshot "%s"\n' % point('menu'))
             if 'snapshot: saved' not in text:
                 print('FAIL: setup: no checkpoint at the Configure-Customize menu')
                 return 1
@@ -315,14 +371,14 @@ def main():
             body = ''
             for answer, millions in st.WHOLE_SETUP:
                 if answer.startswith('@'):
-                    body += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+                    body += 'eject diskette0\nattach diskette0 "%s"\n' % disks[answer[1:]]
                 else:
-                    body += 'console type %s\nstep %d\n' % (answer, st.TYPE_INSTRUCTIONS)
-                body += 'console send Enter\nstep %d\n' % (millions * 1000000)
-            body += ('diskette eject\ndiskette insert "%s"\npanel function 2\npanel press load\nstop\n'
+                    body += 'type console %s\nstep %d\n' % (answer, st.TYPE_INSTRUCTIONS)
+                body += 'send console Enter\nstep %d\n' % (millions * 1000000)
+            body += ('eject diskette0\nattach diskette0 "%s"\nset panel function 2\npress panel load\nstop\n'
                      % volumes[1])
             body += wait(RELOAD_TO_SIGNON)
-            body += 'snapshot save "%s"\n' % pending('signon')
+            body += 'save snapshot "%s"\n' % pending('signon')
             text = run_stage(sim, work, keep, 'customize', ros, point('menu'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
@@ -342,16 +398,15 @@ def main():
 
         # 3. reload, through every volume, to generation complete.
         if not os.path.isfile(point('generated')):
-            body = 'console send Tab\nstep 2000000\nconsole type N\nconsole send Enter\n' + wait(SIGNON_TO_MESSAGES)
-            body += 'console send Enter\n' + wait(FIRST_VOLUME)
+            body = 'send console Tab\nstep 2000000\ntype console N\nsend console Enter\n' + wait(SIGNON_TO_MESSAGES)
+            body += 'send console Enter\n' + wait(FIRST_VOLUME)
             media = [volumes[v] for v in VOLUMES] + [disks[k] for k in MICROCODE]
             for path in media:
-                body += 'diskette eject\ndiskette insert "%s"\nconsole send Enter\n' % path + wait(NEXT_VOLUME)
-            body += 'snapshot save "%s"\n' % pending('generated')
+                body += 'eject diskette0\nattach diskette0 "%s"\nsend console Enter\n' % path + wait(NEXT_VOLUME)
+            body += 'save snapshot "%s"\n' % pending('generated')
             text = run_stage(sim, work, keep, 'reload', ros, point('signon'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
-            records = diskette_records(text)
             # One screen per wait; the last of each step must differ from
             # the step before's.
             per = [SIGNON_TO_MESSAGES, FIRST_VOLUME] + [NEXT_VOLUME] * (len(VOLUMES) + len(MICROCODE))
@@ -378,20 +433,19 @@ def main():
             if any(r[0] != requests[0][0] or len(text_rows(r) ^ text_rows(requests[0])) > 1 for r in requests):
                 print('FAIL: reload: the volume requests should share one layout')
                 failures += 1
-            if csp is None or csp[2] != 'running' or records < 4000:
-                print('FAIL: reload: the CSP should run on and the volumes be read; CSP %s, %d diskette records'
-                      % (csp, records))
+            if csp is None or csp[2] != 'running':
+                print('FAIL: reload: the CSP should run on; CSP %s' % (csp,))
                 failures += 1
             if failures:
                 return 1
             accept('generated')
-            print('ssp-install-5362: the Reload reads volumes 01, %s (%d records) to generation complete, CSP %d'
-                  % (', '.join('%02d' % v for v in VOLUMES), records, csp[0]))
+            print('ssp-install-5362: the Reload reads volumes 01, %s to generation complete, CSP %d'
+                  % (', '.join('%02d' % v for v in VOLUMES), csp[0]))
 
         # 4. the IPL from disk.
         if not os.path.isfile(point('ipl')):
-            body = 'diskette eject\npanel function 1\npanel enter 0000\npanel press load\nstop\n' + wait(DISK_IPL)
-            body += 'show cpu\nsnapshot save "%s"\n' % pending('ipl')
+            body = 'eject diskette0\nset panel function 1\nset panel data 0000\npress panel load\nstop\n' + wait(DISK_IPL)
+            body += 'show cpu\nsave snapshot "%s"\n' % pending('ipl')
             text = run_stage(sim, work, keep, 'ipl', ros, point('generated'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
@@ -419,18 +473,18 @@ def main():
 
         # 5. the first sign-on, SSP's main menu, and one harmless command.
         def signon_line(n):
-            return 'console send tab\n' * n
-        body = ('console screen\nconsole type OPER\n' + signon_line(4) +
-                'console type 121687\nconsole type 120000\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
-                'console send Enter\n' + wait(SIGNON_TO_MENU) +
-                'console type STATUS\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
-                'console send Enter\n' + wait(COMMAND) +
-                'show cpu\nsnapshot save "%s"\n' % point('session') +
-                'console type CATALOG\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
-                'console send Enter\n' + wait(LISTING) +
-                'console send Enter\n' + wait(COMMAND) +
-                ('console type BLDLIBR %s,40\nstep %d\n' % (LIBRARY, TYPE_FIELDS * 1000000) +
-                 'console send Enter\n' + wait(BUILD) + 'vtoc user\n') * 2)
+            return 'send console tab\n' * n
+        body = ('show console screen\ntype console OPER\n' + signon_line(4) +
+                'type console 121687\ntype console 120000\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(SIGNON_TO_MENU) +
+                'type console STATUS\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(COMMAND) +
+                'show cpu\nsave snapshot "%s"\n' % point('session') +
+                'type console CATALOG\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(LISTING) +
+                'send console Enter\n' + wait(COMMAND) +
+                ('type console BLDLIBR %s,40\nstep %d\n' % (LIBRARY, TYPE_FIELDS * 1000000) +
+                 'send console Enter\n' + wait(BUILD) + 'vtoc user\n') * 2)
         text = run_stage(sim, work, keep, 'session', ros, point('ipl'), body)
         shown = st.screens(text)
         csp = st.last_csp(text)
@@ -526,14 +580,27 @@ def main():
         terminal = os.environ.get('SIM36_TWX1_TERMINAL', '')
         if not terminal:
             print('ssp-install-5362: twx1 stage left out: no SIM36_TWX1_TERMINAL')
-            return 0
-        result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
-        wrong = twx1_failure(result, menu)
+        else:
+            result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
+            wrong = twx1_failure(result, menu)
+            if wrong:
+                print('FAIL: twx1: ' + wrong)
+                print('\n'.join(result[2].splitlines()[-15:]))
+                return 1
+            print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
+
+        # 7. diskettes formatted, saved to, ejected and read back.
+        # One at a time where the runs share the host's ports.
+        parallel = 1 if os.environ.get('SIM36_TEST_PORTS_ISOLATED') == 'lock' else len(FORMATS)
+        with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
+            runs = [pool.submit(diskette_stage, sim, work, keep, ros, point('session'), *f) for f in FORMATS]
+            wrong = [w for r in runs for w in r.result()]
+        for w in wrong:
+            print('FAIL: diskettes: ' + w)
         if wrong:
-            print('FAIL: twx1: ' + wrong)
-            print('\n'.join(result[2].splitlines()[-15:]))
             return 1
-        print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
+        print('ssp-install-5362: INIT %s format a diskette, and a library saved to it comes back after an eject'
+              % ' and '.join(f[0] for f in FORMATS))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 0

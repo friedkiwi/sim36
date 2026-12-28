@@ -1,4 +1,4 @@
-// `selftest`: IBM's own worked examples from SA21-9436 chapter 3 as vectors.
+// `test cpu`: IBM's own worked examples from SA21-9436 chapter 3 as vectors.
 // Every one is transcribed from the printed "Example" panel: the instruction
 // bytes, the "before" operands, the "after" operands and, where IBM printed
 // one, the program status byte.  Nothing here is inferred.

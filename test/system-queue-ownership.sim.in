@@ -1,7 +1,7 @@
 do @HERE@/test/advanced36-nolisten.sim
 attach disk0 @VOLUME@ ro
 ipl pause
-loadfile @TMP@/sqs-ownership.bin 1000
+load main @TMP@/sqs-ownership.bin 1000
 trace csp
 
 # Shape the lists so a 432-byte assign like a program task's at F970 is
@@ -32,5 +32,5 @@ set xr1 FA30
 set wr6 0110
 set iar 1003
 step 1
-sqsstate FB70
+show sqsstate FB70
 quit

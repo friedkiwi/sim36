@@ -149,33 +149,33 @@ TEST_CASE("monitor arguments: commands name the bad argument and its range")
     CHECK(s.refused({"set", "xr1", "g"}) == "xr1 value 'g' is not a hexadecimal number from 0 to FFFF");
     CHECK(s.refused({"set", "psr", "100"}) == "psr value '100' is not a hexadecimal number from 0 to FF");
     CHECK(s.refused({"set", "pxr1", "1FF"}) == "pxr1 value '1FF' is not a hexadecimal number from 0 to FF");
-    CHECK(s.refused({"sector", "x"}) == "sector 'x' is not a decimal number from 0 to 2147483647");
-    CHECK(s.refused({"sector", "-1"}) == "sector '-1' is not a decimal number from 0 to 2147483647");
-    CHECK(s.refused({"sector", "64"}) == "sector 64 is outside the volume: sectors run from 0 to 63");
-    CHECK(s.refused({"sector", "62", "3"}) == "sector 64 is outside the volume: sectors run from 0 to 63");
-    CHECK(s.refused({"sector", "0", "many"}) == "sector count 'many' is not a decimal number from 0 to 2147483647");
-    CHECK(s.refused({"diskread", "16777215"}) == "sector '16777215' is not a decimal number from 0 to 16777214");
-    CHECK(s.refused({"diskread", "0", "0"}) == "sector count '0' is not a decimal number from 1 to 16777216");
+    CHECK(s.refused({"show", "disk0", "sector", "x"}) == "sector 'x' is not a decimal number from 0 to 2147483647");
+    CHECK(s.refused({"show", "disk0", "sector", "-1"}) == "sector '-1' is not a decimal number from 0 to 2147483647");
+    CHECK(s.refused({"show", "disk0", "sector", "64"}) == "sector 64 is outside the volume: sectors run from 0 to 63");
+    CHECK(s.refused({"show", "disk0", "sector", "62", "3"}) == "sector 64 is outside the volume: sectors run from 0 to 63");
+    CHECK(s.refused({"show", "disk0", "sector", "0", "many"}) == "sector count 'many' is not a decimal number from 0 to 2147483647");
+    CHECK(s.refused({"read", "disk0", "16777215"}) == "sector '16777215' is not a decimal number from 0 to 16777214");
+    CHECK(s.refused({"read", "disk0", "0", "0"}) == "sector count '0' is not a decimal number from 1 to 16777216");
     CHECK(s.refused({"poke", "1000", "1G"}) == "byte '1G' is not a hexadecimal number from 00 to FF");
     CHECK(s.refused({"poke", "q", "00"}) == "poke address 'q' is not a hexadecimal number from 0 to 7FFFFFFF");
     CHECK(s.refused({"step", "x"}) == "step count 'x' is not a decimal number from 1 to 9223372036854775807");
     CHECK(s.refused({"step", "0"}) == "step count '0' is not a decimal number from 1 to 9223372036854775807");
     CHECK(s.refused({"step", "0xZ"}) ==
           "step count '0xZ' is not a hexadecimal number from 0 to 7FFFFFFFFFFFFFFF");
-    CHECK(s.refused({"xferid", "100"}) == "transfer id '100' is not a hexadecimal number from 0 to FF");
-    CHECK(s.refused({"ace", "queue", "100"}) == "queue header '100' is not a hexadecimal number from 0 to FF");
-    CHECK(s.refused({"iob", "-5"}) == "IOB address '-5' is not a hexadecimal number from 0 to 7FFFFFFF");
+    CHECK(s.refused({"call", "svc", "04", "100"}) == "transfer id '100' is not a hexadecimal number from 0 to FF");
+    CHECK(s.refused({"show", "ace", "queue", "100"}) == "queue header '100' is not a hexadecimal number from 0 to FF");
+    CHECK(s.refused({"show", "iob", "-5"}) == "IOB address '-5' is not a hexadecimal number from 0 to 7FFFFFFF");
     CHECK(s.refused({"patch", "1000", "mem", "20"}) == "patch mem: missing value");
     CHECK(s.refused({"patch", "1000", "mem", "zz", "1"}) ==
           "patch address 'zz' is not a hexadecimal number from 0 to 7FFFFFFF");
-    CHECK(s.refused({"wspost", "1000", "10000"}) == "event type '10000' is not a hexadecimal number from 0 to FFFF");
+    CHECK(s.refused({"post", "event", "1000", "10000"}) == "event type '10000' is not a hexadecimal number from 0 to FFFF");
 }
 
 TEST_CASE("sector: the alter form writes disk storage, like poke for main storage")
 {
     ScratchMachine s;
-    // `sector <n> <offset> <hex>` alters; the display form still works.
-    s.run({"sector", "5", "2", "DE", "AD", "BE", "EF"});
+    // `write disk0 sector <n> <offset> <hex>` alters; the display form still works.
+    s.run({"write", "disk0", "sector", "5", "2", "DE", "AD", "BE", "EF"});
     uint8_t b[256] = {0};
     REQUIRE(s.machine->diskBackend().readSector(5, b));
     CHECK(b[2] == 0xDE);
@@ -185,9 +185,9 @@ TEST_CASE("sector: the alter form writes disk storage, like poke for main storag
     // The volume is an overlay, so the change is held in memory, not the file.
     CHECK(s.machine->diskBackend().isOverlay());
     // Past the sector end is refused and writes nothing.
-    CHECK(s.refused({"sector", "5", "254", "DE", "AD", "BE", "EF"}) ==
+    CHECK(s.refused({"write", "disk0", "sector", "5", "254", "DE", "AD", "BE", "EF"}) ==
           "sector write 254+4 outside the 256-byte sector");
-    CHECK(s.refused({"sector", "5", "0", "1G"}) == "byte '1G' is not a hexadecimal number from 00 to FF");
+    CHECK(s.refused({"write", "disk0", "sector", "5", "0", "1G"}) == "byte '1G' is not a hexadecimal number from 00 to FF");
 }
 
 TEST_CASE("psr: loads keep exactly one of the high, low and equal bits")
@@ -218,26 +218,26 @@ TEST_CASE("psr: loads keep exactly one of the high, low and equal bits")
     CHECK(s.machine->state.msp.psr() == 0x22);
 }
 
-TEST_CASE("console put types the text the monitor's lexer leaves, quotes inside it included")
+TEST_CASE("put console types the text the monitor's lexer leaves, quotes inside it included")
 {
     using sim36::monitor::CommandLine;
     auto typed = [](const std::string& line) { return MonitorCli::consolePutText(CommandLine::tokenize(line)); };
     // One outer pair of quotes goes; the closing quote of a BASIC string
     // literal stays.
-    CHECK(typed(R"(console put 23 2 '0080 PRINT "X"')") == R"(0080 PRINT "X")");
-    CHECK(typed(R"(console put 23 2 "PRINT 'X'")") == "PRINT 'X'");
-    CHECK(typed(R"(console put 23 2 '"QUOTED"')") == R"("QUOTED")");
+    CHECK(typed(R"(put console 23 2 '0080 PRINT "X"')") == R"(0080 PRINT "X")");
+    CHECK(typed(R"(put console 23 2 "PRINT 'X'")") == "PRINT 'X'");
+    CHECK(typed(R"(put console 23 2 '"QUOTED"')") == R"("QUOTED")");
     // A quote at either end needs no outer pair when escaped.
     // MSVC's preprocessor misreads a raw string holding \" inside a macro
     // argument (C2017), so these inputs are built outside CHECK.
-    const std::string escapedEnds = R"(console put 23 2 \"X\")";
-    const std::string escapedInner = R"(console put 23 2 "say \"hi\"")";
+    const std::string escapedEnds = R"(put console 23 2 \"X\")";
+    const std::string escapedInner = R"(put console 23 2 "say \"hi\"")";
     CHECK(typed(escapedEnds) == R"("X")");
     CHECK(typed(escapedInner) == R"(say "hi")");
     // Unquoted words are joined by one blank; quoting keeps the spacing and
     // a `;`, which otherwise starts a comment.
-    CHECK(typed("console put 22 3 ENABLE  APPCSUBS,#CNFGLIB,1") == "ENABLE APPCSUBS,#CNFGLIB,1");
-    CHECK(typed("console put 22 3 'A  B;'") == "A  B;");
-    CHECK(typed("console put 22 3 A B; comment") == "A B");
-    CHECK(typed("console put 6 56 'QSECOFR'") == "QSECOFR");
+    CHECK(typed("put console 22 3 ENABLE  APPCSUBS,#CNFGLIB,1") == "ENABLE APPCSUBS,#CNFGLIB,1");
+    CHECK(typed("put console 22 3 'A  B;'") == "A  B;");
+    CHECK(typed("put console 22 3 A B; comment") == "A B");
+    CHECK(typed("put console 6 56 'QSECOFR'") == "QSECOFR");
 }

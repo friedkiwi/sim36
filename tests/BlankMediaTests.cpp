@@ -304,7 +304,7 @@ TEST_CASE("create: argument errors name the fix")
     SimulatorSession session;
     CHECK(message([&] { session.execute("create floppy0 " + (dir / "f.img") + " 8"); })
               .find("diskette0") != std::string::npos);
-    CHECK(message([&] { session.execute("create tape0 " + (dir / "t") + " 8"); }).find("attach tape0") !=
+    CHECK(message([&] { session.execute("create tape0 " + (dir / "t.tap")); }).find("create tape0 <path>") !=
           std::string::npos);
     CHECK_THROWS(session.execute("create"));
     CHECK_THROWS(session.execute("create disk0 " + (dir / "d.img")));
@@ -319,7 +319,7 @@ TEST_CASE("create: argument errors name the fix")
 TEST_CASE("create: completion offers the slots, sizes and types")
 {
     std::vector<std::string> v = complete("create ");
-    CHECK(v == std::vector<std::string>{"disk0", "diskette0"});
+    CHECK(v == std::vector<std::string>{"disk0", "diskette0", "tape0"});
     CHECK(complete("cre") == std::vector<std::string>{"create"});
     v = complete("create disk0 x.img ");
     CHECK(std::find(v.begin(), v.end(), "200M") != v.end());

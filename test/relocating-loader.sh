@@ -30,9 +30,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $TMP/vol.img rw
 ipl pause
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
-loadfile $TMP/stage.bin 3800
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
+load main $TMP/stage.bin 3800
 trace csp
 # --- stage the module and its relocation directory on the volume -----------
 set pxr1 09
@@ -93,7 +93,7 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 # load and link addresses are both 002000, which is why it says "relocation of
 # the subroutine is not necessary".
 check "52  3-146: sector 010342, 15 sectors " \
-      '15 sector(s) from 1-based 66370 to 002000'
+      '15 sectors from 1-based 66370 to 002000'
 check "52  3-146: no relocation required    " \
       'load address 002000 equals link address 002000'
 check "52  3-146: the volume's bytes arrive " "002000  $IBM_SECTOR"
@@ -104,7 +104,7 @@ check "52  load to address is byte-exact    " \
 
 # The relocation directory on disk moved BOTH address fields by the difference
 # between the load and link addresses, and left everything else alone.
-check "52  the relocation directory ran     " 'relocated 2 address(es) by 2000'
+check "52  the relocation directory ran     " 'relocated 2 addresses by 2000'
 check "52  both address fields moved        " \
       '003000  c2 10 30 00 d4 d6 c4 e4 d3 00 32 34 00 00 00 00'
 
@@ -120,7 +120,7 @@ check "52  ... start control address        " 'IAR 3040'
 check "52  system request updates the TB    " \
       'relocation factor := 2000, loader disk address := 0927C1'
 check "52  plain fetch uses the factor      " \
-      'type 04 fetch - 1 sector(s) from 1-based 600001 to 003000'
+      'type 04 fetch - 1 sectors from 1-based 600001 to 003000'
 
 # And the one path that is refused says why.
 check "52  overlays refused, with a reason  " 'memory resident overlay'

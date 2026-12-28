@@ -9,7 +9,7 @@ and the disk file SIM36FIL are made on the guest first (test/gate_content.py),
 so nothing from IBM media is involved.
 
 A read-only diskette (`attach diskette0 <img> ro`, or `set diskette0
-readonly` before `diskette insert`) is SIM/36's write-protect tab.  The diskette driver
+readonly` before `attach diskette0`) is SIM/36's write-protect tab.  The diskette driver
 answers every write that reaches a protected diskette with completion 45,
 and SSP handles it: the record 3 write at the start of each diskette job
 (#CSVJ) gets 45, SSP reads record 3 back and notes the diskette is
@@ -181,7 +181,7 @@ def gate(floppy):
             return enter()
 
         out = monitor("create diskette0 %s 8 1024 --yes" % sim36env.monitor_path(floppy))
-        out += monitor("diskette")
+        out += monitor("show diskette0")
         check("the monitor made a writable diskette", "(read-only" not in out and "diskette drive:" in out, out)
         message, screen = run("FROMLIBR %s,PROC,%s,I1,1,%s,%s" % (gate_content.PROCEDURE, SAVED, VOLID,
                                                                gate_content.LIBRARY))
@@ -189,10 +189,10 @@ def gate(floppy):
         check("FROMLIBR wrote %s" % SAVED, SAVED in label_names(floppy), repr(label_names(floppy)))
 
         # The tab is set while the diskette is out of the drive.
-        monitor("diskette eject")
+        monitor("eject diskette0")
         monitor("set diskette0 readonly")
-        out = monitor("diskette insert %s" % sim36env.monitor_path(floppy))
-        out += monitor("diskette")
+        out = monitor("attach diskette0 %s" % sim36env.monitor_path(floppy))
+        out += monitor("show diskette0")
         check("the diskette is attached read-only, shown as write-protected",
               "write-protected diskette" in out, out)
         before = digest(floppy)
@@ -224,9 +224,9 @@ def gate(floppy):
         check("TOLIBR reads the protected diskette without a message", message is None, screen)
 
         check("the protected image is unchanged", digest(floppy) == before)
-        out = monitor("diskette")
-        check("the drive answered the writes 45", "write request(s) answered 45, nothing written" in out, out)
-        answered = re.search(r"write-protected: (\d+) write request", out)
+        out = monitor("show diskette0")
+        check("the drive answered the writes 45", "write requests answered 45, nothing written" in out, out)
+        answered = re.search(r"write-protected: (\d+) write requests", out)
         check("the protected writes were answered 45, not refused with a stop",
               answered is not None and int(answered.group(1)) > 0 and proc.poll() is None
               and "CHECK [" not in "".join(transcript[mark:]), tail(transcript))
@@ -234,7 +234,7 @@ def gate(floppy):
         # The operator's way out: make the diskette writable and retry.
         message, screen = run("SAVE %s,1,,%s" % (gate_content.FILE, VOLID))
         check("SAVE again: SYS-1468", message == "SYS-1468", screen)
-        monitor("diskette eject")
+        monitor("eject diskette0")
         monitor("attach diskette0 %s rw" % sim36env.monitor_path(floppy))
         message, screen = answer("1")
         check("option 1 retries the SAVE on the now writable diskette", message is None, screen)

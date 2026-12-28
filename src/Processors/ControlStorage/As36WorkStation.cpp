@@ -82,8 +82,7 @@ bool As36ControlStorageProcessor::deliverWorkStationInputStatus(int unitBlock)
     // stranded in the host queue (most visibly when Cmd3 returns a menu).
     int owner = findTaskById(kConsoleOwnerTaskId, 0);
     if (owner == 0) {
-        trace_.csp("work-station input status reached TU {:06X}, but command-router task {:04X} is not present; status "
-                   "remains in the TU for SSP to inspect",
+        trace_.csp("work-station input status reached TU {:06X}; command-router task {:04X} not present, status left in TU",
                    unitBlock, kConsoleOwnerTaskId);
         return true;
     }
@@ -161,17 +160,15 @@ bool As36ControlStorageProcessor::postRetainedWorkStationCompletion(
     int target = m_.readAddr24(ace + ActionControlElement::kOffTaskBlock);
     if (deferred != nullptr && TaskBlock::isTaskBlock(m_, target)) {
         deferredWsInput_[target] = *deferred;
-        trace_.csp("work-station Read Input Fields: {} field byte(s) held for task block {:04X} at work-space block "
-                   "displacement {:03X}, to be delivered onto the block's resident frame when #WDDG's SVC 2F action 4 "
-                   "maps it (logical workspace replay)",
+        trace_.csp("work-station Read Input Fields: {} field bytes held for task block {:04X}, displacement {:03X}, "
+                   "until SVC 2F maps it",
                    deferred->bytes.size(), target, deferred->blockDisplacement);
     }
     if (TaskBlock::isTaskBlock(m_, target)) {
         bool posted = completeToTask(ace, static_cast<uint8_t>(indicators), call);
         if (!posted)
-            trace_.csp("work-station device response: task block {:04X} is not in an event wait; the completed element "
-                       "stays on its complete queue for the task's own release/wait code (the post's standard "
-                       "enqueue, then the task-check post)",
+            trace_.csp("work-station device response: task block {:04X} not in an event wait; element stays on its "
+                       "complete queue",
                        target);
         // A stopped machine crosses back into the dispatcher to deliver the
         // completion; the interrupted program may have left task switching
@@ -277,8 +274,7 @@ bool As36ControlStorageProcessor::beginM36WorkStationTransfer(int tub, bool auto
     if (controllerWorkPending) {
         pendingTransferredWorkStationTub_ = tub;
         pendingTransferAutoSignOn_ = autoSignOn;
-        trace_.csp("{}: transfer-machine bind for TU {:06X} pended behind work-station controller work (emulator-layer "
-                   "pending-bind analogue)",
+        trace_.csp("{}: transfer-machine bind for TU {:06X} pended behind work-station controller work",
                    call, tub);
         pending = true;
         return true;
@@ -336,8 +332,7 @@ bool As36ControlStorageProcessor::tryDeliverAction0ActivationStatus(const std::s
         return false;
     }
 
-    trace_.csp("{}: action response: the invite-complete check -> activation F7 for unit {:02X}, unit-fetch TUB {:06X}; no guest "
-               "unit-FF IOB required",
+    trace_.csp("{}: action response: invite complete -> activation F7 for unit {:02X}, unit-fetch TUB {:06X}",
                call, unit, tub);
     return deliverWorkStationControllerFunction(tub, 0xF7, true, true, call + " controller post", resumeFromMonitor);
 }
@@ -441,8 +436,7 @@ bool As36ControlStorageProcessor::postPowerOnInternalCondition(const std::string
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsInternalCondition |
                                       ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, kPowerOnInternalCondition);
-    trace_.csp("{}: internal-condition post ACE {:04X} -> task {:04X}; condition {:06X}, event 0000, flags C8, returned XR1 {:06X}, saved "
-               "XR2 000000",
+    trace_.csp("{}: internal-condition post ACE {:04X} -> task {:04X}; condition {:06X}, flags C8, XR1 {:06X}, XR2 000000",
                call, ace, tb, kPowerOnInternalCondition, kPowerOnInternalCondition);
     // This is an asynchronous controller interrupt, not a supervisor call
     // made by the currently dispatched task.  The interrupted program may
@@ -504,8 +498,7 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     // task ran does receive the condition.
     if (routerParked && woke) {
         putSaveAreaImage(parkedRb, parkedImage);
-        trace_.csp("{}: task 0009 was the last task to run before the no-task exit; it resumes from request block "
-                   "{:06X} with the registers its wait left, not the condition the event wait returned",
+        trace_.csp("{}: task 0009, last before the no-task exit, resumes from request block {:06X} with its wait's registers",
                    call, parkedRb);
     }
     return accepted;
@@ -635,8 +628,7 @@ bool As36ControlStorageProcessor::synthesizeJcb(int tubAddress, const std::strin
 
     int existing = m_.readAddr24(tub + kTubJobPointer);
     if (existing != 0) {
-        trace_.csp("{}: console TUB {:06X} already links a JCB at {:06X} (TUB+0x63..0x65 non-null); #CPON's build is "
-                   "idempotent - relinking into the job tasks only",
+        trace_.csp("{}: console TUB {:06X} already links JCB {:06X} (TUB+0x63..0x65); relinking into the job tasks only",
                    call, tub, existing);
         experimentLinkJcbIntoTasks(existing, call);
         return true;
@@ -665,9 +657,8 @@ bool As36ControlStorageProcessor::synthesizeJcb(int tubAddress, const std::strin
     m_.writeByte(jcb + 0x35, static_cast<uint8_t>(m_.readByte(jcb + 0x35) | 0x40));
     m_.writeByte(jcb + 0x36, 0x88);
 
-    trace_.csp("{}: EXPERIMENTAL - synthesized #CPON-style JCB at guest {:06X} (256B, zero-formatted, fields copied from "
-               "console TUB {:06X}); JCB+0x35=0x{:02X} (bit 0x20 #CPON, bit 0x40 #CLSS map gate EXPERIMENTAL), JCB+0x36=0x88 "
-               "(#CI* settled, EXPERIMENTAL); linked at TUB+0x63..0x65. UNFAITHFUL - #CPON was never dispatched.",
+    trace_.csp("{}: stand-in #CPON JCB at {:06X} from console TUB {:06X}: +0x35=0x{:02X}, +0x36=0x88, linked at "
+               "TUB+0x63..0x65",
                call, jcb, tub, m_.readByte(jcb + 0x35));
 
     experimentLinkJcbIntoTasks(jcb, call);
@@ -687,7 +678,7 @@ void As36ControlStorageProcessor::experimentLinkJcbIntoTasks(int jcb, const std:
         at = m_.readAddr24(at + TaskBlock::kOffQueue39Link);
     }
     if (linked > 0)
-        trace_.csp("{}: EXPERIMENTAL - linked JCB {:06X} into {} task(s)' tb+0x15..0x17 (#SVAT 0x10EB copy; UNFAITHFUL)", call,
+        trace_.csp("{}: linked JCB {:06X} into {} tasks' tb+0x15..0x17", call,
                    jcb, linked);
 }
 
@@ -720,8 +711,7 @@ bool As36ControlStorageProcessor::postConsoleSignOnRequest(int tubAddress, const
     }
     m_.writeByte(tub + 0x8D, 0xF1);
     m_.writeByte(tub + 0x81, static_cast<uint8_t>(m_.readByte(tub + 0x81) | 0x08));
-    trace_.csp("{}: console TUB {:06X} request state stamped - +0x8D=F1, +0x81 bit 0x08 (inbound sign-on request; drives "
-               "#CPRT past its 0x1058 exit to #CPTS)",
+    trace_.csp("{}: console TUB {:06X} request state set: +0x8D=F1, +0x81 bit 0x08 (inbound sign-on request)",
                call, tub);
     return true;
 }
@@ -743,8 +733,7 @@ bool As36ControlStorageProcessor::postConsoleDeviceAttach(int tubAddress, const 
         return true;
     }
     m_.writeByte(tub + kAttachStatusByte, static_cast<uint8_t>(v | kAttachComplete));
-    trace_.csp("{}: COUNTERFACTUAL console TUB {:06X} status +0x79 |= 0x20; normal successful #WDDA clears this bit and "
-               "skips its 0x200B setter. This probe selects #SVAT's alternate #ICDB arm only.",
+    trace_.csp("{}: counterfactual probe: console TUB {:06X} status +0x79 |= 0x20",
                call, tub);
     return true;
 }
@@ -836,8 +825,8 @@ bool As36ControlStorageProcessor::postConsoleDbElement(int tubAddress, const std
     }
 
     if (x != 0 && spliceField == 0) {
-        trace_.csp("{}: the console TUB {:06X} forward link X={:06X} is not a live queue-50 node - cannot thread the TUB "
-                   "acyclically; unmodeled topology. Element {:06X} (SB {:06X}, area {:06X}) built but not spliced.",
+        trace_.csp("{}: console TUB {:06X} link {:06X} is not a live queue-50 node; element {:06X} (SB {:06X}, "
+                   "area {:06X}) not spliced",
                    call, tub, x, e, sb, area);
         return false;
     }
@@ -854,22 +843,19 @@ bool As36ControlStorageProcessor::postConsoleDbElement(int tubAddress, const std
         m_.writeAddr24(prevField, e);
     }
 
-    trace_.csp("{}: console-DB element {:06X} spliced before the console TUB {:06X} on queue 50 (... element -> TUB -> {:06X} "
-               "...) - +0=E3, +0x4B..4D={:06X} (TUB key/chain), +0x3C={:06X} (SB), +0x13 area={:06X}. #ICDB@0x1047 SVC 1B "
-               "finds it as the TUB's predecessor.",
-               call, e, tub, x, tub, sb, area);
+    trace_.csp("{}: console-DB element {:06X} spliced before console TUB {:06X} on queue 50, then {:06X}", call, e,
+               tub, x);
+    trace_.csp("{}: console-DB element {:06X}: +0=E3, +0x4B..4D={:06X}, +0x3C={:06X} (SB), +0x13={:06X} (area)", call, e,
+               tub, sb, area);
 
     int consoleHead = m_.readAddr24(headField);
     if (consoleHead != 0 && m_.readAddr24(consoleHead + kConsoleActiveSessionField) == tub)
-        trace_.csp("{}: NOTE - queue-50 head {:06X} names the console TUB {:06X} through +0x91 (expected: the timing model "
-                   "keeps the active-session pointer aliasing the TUB so #SVAT/#ICDB resolve it; MSIPL's phase-3 walk "
-                   "already ran, so no element<->TUB cycle forms).",
+        trace_.csp("{}: queue-50 head {:06X} names console TUB {:06X} through +0x91",
                    call, consoleHead, tub);
 
     m_.writeByte(tub + 0x79, static_cast<uint8_t>(m_.readByte(tub + 0x79) | 0x20));
     m_.writeByte(0x08B7, static_cast<uint8_t>(m_.readByte(0x08B7) | 0x04));
-    trace_.csp("{}: console-command-env arm stand-in - set [0x08B7] |= 0x04 (the #CIML 0x101D gate; makes #CIML run #CI* so "
-               "JCB+0x35.40 sets and #CLSS passes) and TUB {:06X}+0x79 |= 0x20 (device-attach gate).",
+    trace_.csp("{}: console-command stand-in: [0x08B7] |= 0x04, TUB {:06X}+0x79 |= 0x20",
                call, tub);
     return true;
 }
@@ -961,8 +947,8 @@ bool As36ControlStorageProcessor::postNativeSspCall(const std::string& program, 
                                       ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, kRouterKey);
 
-    trace_.csp("{}: SSP call request CF {:06X} ('{}', request {:06X}) via ACE {:04X} -> task {:04X}; XR1 00001C, XR2 {:06X}, event "
-               "0000, flags C8",
+    trace_.csp("{}: SSP call request CF {:06X} ('{}', request {:06X}) via ACE {:04X} -> task {:04X}; XR1 00001C, "
+               "XR2 {:06X}",
                call, cf, name, requestBlock & 0xFFFFFF, ace, tb, cf);
     bool ok = completeToTask(ace, 0, call, true);
     if (ok) enableDispatchingAtPark(call, "native SSP call resume");
@@ -997,8 +983,7 @@ void As36ControlStorageProcessor::returnNativeSspCall(int taskBlock, int request
                    taskBlock, cf, token);
         return;
     }
-    trace_.csp("SVC 11: task termination - native call worker {:04X} ended with CF {:06X}; its caller {:016X} is scheduled and "
-               "the 16-byte prefix at {:06X} is freed",
+    trace_.csp("SVC 11: native call worker {:04X} ended with CF {:06X}; caller {:016X} scheduled, prefix {:06X} freed",
                taskBlock, cf, token, prefix);
     heap_.free(prefix, kPrefixBytes, "native SSP call prefix");
 }
@@ -1022,8 +1007,8 @@ bool As36ControlStorageProcessor::postNativeS36ConsoleCall(uint16_t messageId, u
     m_.writeByte(request + 16, line408);
     m_.writeAddr24(request + 17, request + 32);
     m_.writeHalf(request + 30, messageId);
-    trace_.csp("{}: console message request {:06X}: message {:04X}, line+410 {:02X}, line+408 {:02X}, tags {:02X}/{:02X}; "
-               "LI/C, tail {:06X}",
+    trace_.csp("{}: console message request {:06X}: message {:04X}, line+410 {:02X}, line+408 {:02X}, "
+               "tags {:02X}/{:02X}, tail {:06X}",
                call, request, messageId, line410, line408, tag0, tag1, request + 32);
     return postNativeSspCall("#CLSG", request, call, cf);
 }
@@ -1049,9 +1034,8 @@ bool As36ControlStorageProcessor::wakeJobTaskSelfEvent(int taskId, const std::st
     }
     uint8_t q = m_.readByte(rb + RequestBlock::kOffQByte);
     int key = RequestBlock::readXr1Field(m_, rb);
-    trace_.csp("{}: EXPERIMENTAL job-task wake - task {:04X} rb {:04X} Q {:02X} (multiple-wait bit {}); posting specific-wait "
-               "element keyed on its saved XR1 {:06X}",
-               call, tb, rb, q, (q & 0x08) != 0 ? "SET - not a specific wait, wake may not match" : "clear", key);
+    trace_.csp("{}: job-task wake: task {:04X} rb {:04X} Q {:02X} (multiple-wait bit {}), specific wait on XR1 {:06X}",
+               call, tb, rb, q, (q & 0x08) != 0 ? "set" : "clear", key);
     int ace = aces_.allocate();
     if (ace == 0) return false;
     m_.writeHalf(ace + ActionControlElement::kOffEyecatcher, ActionControlElement::kEyecatcher);
@@ -1161,8 +1145,7 @@ int As36ControlStorageProcessor::installMessageSessionOc(int key, const std::str
     m_.writeHalf(oc + 2, static_cast<uint16_t>(key));
     m_.writeByte(oc + 0x0E, 0x80);
     queueOperation(header, oc, 7, 0x40);
-    trace_.csp("{}: installed 32B OC block at {:06X} keyed {:04X} (+0x0E=0x80) on QH53 (header {:04X}); #CPSC SVC 1B @0x1D62 "
-               "will now FIND it -> 0x196D branch",
+    trace_.csp("{}: installed 32-byte OC block at {:06X} keyed {:04X} (+0x0E=0x80) on QH53 (header {:04X})",
                call, oc, key, header);
     return oc;
 }
@@ -1200,8 +1183,7 @@ bool As36ControlStorageProcessor::postConsoleMessage(int taskBlock, int type, in
     m_.writeByte(ace + ActionControlElement::kOffFlags,
                  static_cast<uint8_t>(ActionControlElement::kFlagsBase | ActionControlElement::kFlagsMultipleWait));
     m_.writeAddr24(ace + ActionControlElement::kOffXr1Copy, type & 0xFFFFFF);
-    trace_.csp("{}: injected console message ACE {:04X} -> task {:04X} (type {:X}, p1 {:06X}, p2 {:04X}); the event wait delivers "
-               "XR1=type, XR2=p1, WR6=p2",
+    trace_.csp("{}: injected console message ACE {:04X} -> task {:04X}: XR1 = type {:X}, XR2 = p1 {:06X}, WR6 = p2 {:04X}",
                call, ace, taskBlock, type, p1, p2);
     return completeToTask(ace, 0, call);
 }
@@ -1244,29 +1226,29 @@ void As36ControlStorageProcessor::deliverDeferredWorkStationInput(int taskBlock,
     if (requiredPages > oldHighWater && requiredPages <= capacity) {
         m_.writeHalf(block + StorageBlock::kOffPagesMapped, static_cast<uint16_t>(requiredPages));
         m_.writeHalf(block + ControlBlock::kOffPagesMappedCopy, static_cast<uint16_t>(requiredPages));
-        trace_.csp("deferred WS input: storage block {:06X} mapped/high-water pages raised {} -> {} for {} returned "
-                   "field byte(s) at displacement {:04X}",
+        trace_.csp("deferred WS input: storage block {:06X} mapped pages raised {} -> {} for {} field bytes at "
+                   "displacement {:04X}",
                    block, oldHighWater, requiredPages, copied, disp);
     }
 
     const std::vector<int>* resident = workSpaceResidentPages(block, "deferred WS input", firstPage, pageCount);
     if (resident == nullptr || lastPage >= static_cast<int>(resident->size())) {
-        trace_.csp("SVC 2F: deferred Read Input Fields result for task {:04X} not delivered - block {:06X} pages {}..{} "
-                   "have no complete resident mapping",
+        trace_.csp("SVC 2F: deferred Read Input Fields for task {:04X} not delivered: block {:06X} pages {}..{} not all "
+                   "resident",
                    taskBlock, block, firstPage, lastPage);
         deferredWsInput_.erase(it);
         return;
     }
     if (!m_.writePageFrames(*resident, disp, it->second.bytes.data(), copied)) {
-        trace_.csp("SVC 2F: deferred Read Input Fields result for task {:04X} not delivered - block {:06X} pages {}..{} "
-                   "do not form a valid independently resident logical range",
+        trace_.csp("SVC 2F: deferred Read Input Fields for task {:04X} not delivered: block {:06X} pages {}..{} not a "
+                   "valid range",
                    taskBlock, block, firstPage, lastPage);
         deferredWsInput_.erase(it);
         return;
     }
     deferredWsInput_.erase(it);
-    trace_.csp("SVC 2F: delivered {} Read Input Fields byte(s) onto work-space block {:06X} pages {}..{} at displacement "
-               "{:04X} (each independently resident frame followed; no host-contiguous-page assumption)",
+    trace_.csp("SVC 2F: delivered {} Read Input Fields bytes onto work-space block {:06X} pages {}..{} at displacement "
+               "{:04X}",
                copied, block, firstPage, lastPage, disp);
 }
 

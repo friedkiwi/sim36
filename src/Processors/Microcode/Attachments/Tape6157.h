@@ -28,7 +28,7 @@
 //   41, 42  strobes: start a block write / read (in wrap mode, the
 //       sequencer's write / read sequence).  43: the recycle latch.
 //
-// With the wrap connector at the adapter's cable connector (`tape wrap on`, the machine's
+// With the wrap connector at the adapter's cable connector (`set tape0 wrap on`, the machine's
 // tape drive holds the flag) the drive is off the cable: 44 shows the host's
 // own lines looped back and the 49 strobe returns data out (18.7, T-1/T-2).
 //
@@ -74,7 +74,7 @@ public:
 
 private:
     bool wrapMode() const { return (wrap44_ & 0x08) != 0; }
-    // The wrap connector in place of the drive's cable (`tape wrap on`).
+    // The wrap connector in place of the drive's cable (`set tape0 wrap on`).
     bool plugged() const;
     uint8_t plugLines() const;
     void plugStrobe();

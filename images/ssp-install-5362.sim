@@ -10,31 +10,31 @@
 # (the panel's keys are refused while it runs) and Reload:
 #
 #   stop
-#   diskette eject
-#   diskette insert <8-inch SSP 5.1 volume 01, S36_144>
-#   panel function 2
-#   panel press load
+#   eject diskette0
+#   attach diskette0 <8-inch SSP 5.1 volume 01, S36_144>
+#   set panel function 2
+#   press panel load
 #   stop
 #   start
 #
 # At the sign-on panel: Tab, N, Enter; Enter on the messages panel; then
-# each volume SSP asks for (02, 05, 06, 07) with `diskette eject`,
-# `diskette insert` and Enter.  When generation is complete:
+# each volume SSP asks for (02, 05, 06, 07) with `eject diskette0`,
+# `attach diskette0` and Enter.  When generation is complete:
 #
 #   stop
-#   diskette eject
-#   panel function 1
-#   panel enter 0000
-#   panel press load
+#   eject diskette0
+#   set panel function 1
+#   set panel data 0000
+#   press panel load
 #   stop
 #   start
 #
-# At the IPL sign-on panel: `console type OPER`, Tab four times, `console
-# type 121687`, `console type 120000`, Enter; the main menu follows.  A
+# At the IPL sign-on panel: `type console OPER`, Tab four times, `show console
+# type 121687`, `type console 120000`, Enter; the main menu follows.  A
 # TN5250 client is given only the field under the cursor, so on these
-# multi-field panels use `console send tab` at the monitor to move on.
+# multi-field panels use `send console tab` at the monitor to move on.
 #
-# Keep a checkpoint at each stage with `snapshot save <file>`.
+# Keep a checkpoint at each stage with `save snapshot <file>`.
 
 do ../etc/sim36.sim
 

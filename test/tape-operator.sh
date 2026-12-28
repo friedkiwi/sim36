@@ -1,13 +1,13 @@
 #!/bin/sh
 # The tape OPERATOR surface: the `attach tape0` definition and the monitor
-# `tape` command (load/unload/init, and the vtoc/files listings). test/tape.sh
+# `show tape0` command (load/unload/init, and the vtoc/files listings). test/tape.sh
 # covers the backend and test/tape-svc.sh the SVC 46 path; this proves an
 # operator can create, mount, inspect and dismount a tape, and that a tape
 # attached in the machine definition is in the drive at power-on.
 #
 # It drives the real command surface, not a diagnostic.  An earlier version of
 # this gate predates the monitor command language (it appended a `[tape]`
-# section to a `.conf` file, and ran `tape` commands before the machine was
+# section to a `.conf` file, and ran `show tape0` commands before the machine was
 # constructed, which is refused); the definition half is expressed here with
 # `attach tape0`, and every script constructs the machine with `ipl pause`
 # first.  The "unknown tape key" check has no counterpart in the command
@@ -27,35 +27,38 @@ instantiate default-machine
 # 1. init / load / status / vtoc / files / unload - the full run-time surface.
 #
 # A fresh tape is inited, mounted and inspected; then a data file is appended
-# through the SVC path (tapesvc, which flushes on its own unload) and the TAP
-# file is re-loaded so `tape files` catalogs the resulting tape files.
+# through the SVC path (test tape-svc, which flushes on its own unload) and the TAP
+# file is re-loaded so `show tape0 files` catalogs the resulting tape files.
 # ---------------------------------------------------------------------------
-echo "-- tape init / load / vtoc / files / unload --"
+echo "-- tape create / attach / vtoc / files / eject --"
 cat > "$TMP/ops.sim" <<EOF
 ipl pause
-tape
-tape load $TMP/mistyped.tap
-tape load $TMP/created.tap new
-tape unload
-tape load $TMP/created.aws new
-tape unload
-tape init $TMP/tp.tap TAP07 ACME
-tape load $TMP/tp.tap
-tape
-tape vtoc
-tape files
+show tape0
+attach tape0 $TMP/created.tap new
+eject tape0
+attach tape0 $TMP/created.aws new
+eject tape0
+create tape0 $TMP/tp.tap TAP07 ACME
+attach tape0 $TMP/tp.tap
+show tape0
+vtoc tape0
+show tape0 files
 boot
-tapesvc $TMP/tp.tap
-tape load $TMP/tp.tap
-tape files
-tape unload
-tape
+test tape-svc $TMP/tp.tap
+attach tape0 $TMP/tp.tap
+show tape0 files
+eject tape0
+show tape0
 quit
 EOF
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ops.sim" 2>&1)
+# A refused attach ends a command file, so it has a run of its own.
+printf 'ipl pause\nattach tape0 %s/mistyped.tap\nquit\n' "$TMP" > "$TMP/refused.sim"
+out="$out
+$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/refused.sim" 2>&1)"
 
-check "an empty drive reports itself empty     " "tape drive: EMPTY"
-check "a missing path is refused, not created    " "tape load: $TMP/mistyped.tap: $TMP/mistyped.tap does not exist"
+check "an empty drive reports itself empty     " "tape drive: empty"
+check "a missing path is refused, not created    " "attach tape0: $TMP/mistyped.tap: $TMP/mistyped.tap does not exist"
 check "  ... and \`new\` creates a blank TAP      " "mounted $TMP/created.tap, volume (unlabeled)"
 check "  ... or a blank AWSTAPE by its name     " "mounted $TMP/created.aws, volume (unlabeled)"
 [ ! -e "$TMP/mistyped.tap" ] && ok "the mistyped path was not created        " \
@@ -85,18 +88,18 @@ check "unload dismounts and flushes             " "tape unloaded (writes flushed
 # alter the listing fixture above.
 cat > "$TMP/position.sim" <<EOF
 ipl pause
-tape init $TMP/pos.tap POS001 TEST
-tape load $TMP/pos.tap
-tape position
-tape space block 1
-tape space file 1
-tape rewind
-tape space file 1
-tape mark 2
-tape position
-tape unload
-tape load $TMP/pos.tap ro
-tape mark
+create tape0 $TMP/pos.tap POS001 TEST
+attach tape0 $TMP/pos.tap
+show tape0 position
+space tape0 block 1
+space tape0 file 1
+rewind tape0
+space tape0 file 1
+mark tape0 2
+show tape0 position
+eject tape0
+attach tape0 $TMP/pos.tap ro
+mark tape0
 quit
 EOF
 out=$($SIM36 -c "$TMP/default-machine.sim" -s "$TMP/position.sim" 2>&1)
@@ -112,11 +115,11 @@ check "read-only filemark writes are refused     " "tape mark 1: WriteProtected,
 # 2. A tape attached in the definition is in the drive at power-on.
 #
 # `attach tape0` pointing at the TAP from part 1 must mount at construction,
-# so `tape` shows it loaded with no explicit `tape load`.
+# so `show tape0` shows it loaded with no explicit `attach tape0`.
 # ---------------------------------------------------------------------------
 echo "-- an attached tape0 mounts at power-on --"
 { cat "$TMP/default-machine.sim"; printf 'attach tape0 %s/tp.tap rw\n' "$TMP"; } > "$TMP/tape.sim"
-printf 'ipl pause\ntape\ntape files\nquit\n' > "$TMP/mounted.sim"
+printf 'ipl pause\nshow tape0\nshow tape0 files\nquit\n' > "$TMP/mounted.sim"
 out=$("$SIM36" -c "$TMP/tape.sim" -s "$TMP/mounted.sim" 2>&1)
 check "the declared tape is mounted at startup  " "tape drive: $TMP/tp.tap"
 check "  ... with its volume serial             " "volume      TAP07"
@@ -141,9 +144,9 @@ check "  ... and contains no tape files        " "the tape has no files"
 mkdir "$TMP/folder"
 cat > "$TMP/folder.sim" <<EOF
 ipl pause
-tape init $TMP/folder FOLD01 LEGACY
-tape load $TMP/folder
-tape status
+create tape0 $TMP/folder FOLD01 LEGACY --yes
+attach tape0 $TMP/folder
+show tape0
 quit
 EOF
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/folder.sim" 2>&1)
@@ -177,9 +180,9 @@ check "malformed existing TAP is refused       " "cannot be used as a tape"
 # 4. The default machine has no tape, so the drive is empty and nothing changed.
 # ---------------------------------------------------------------------------
 echo "-- the default machine ships with an empty drive --"
-printf 'ipl pause\ntape\nquit\n' > "$TMP/ship.sim"
+printf 'ipl pause\nshow tape0\nquit\n' > "$TMP/ship.sim"
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ship.sim" 2>&1)
-check "the default machine leaves the drive empty" "tape drive: EMPTY"
+check "the default machine leaves the drive empty" "tape drive: empty"
 
 echo
 echo "$pass passed, $fail failed"

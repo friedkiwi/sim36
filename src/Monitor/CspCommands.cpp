@@ -1,6 +1,6 @@
 // Monitor commands over the control storage processor's task, module and
 // allocation state: whereis, tasklist, mapstate, sqsstate, modules,
-// modstorage, residency, smf, allocchain, breakm, xferid, xferterm,
+// modstorage, residency, smf, allocchain, breakm, call svc 04, xferterm,
 // termscan, actions, timers and `show atrfiles`.  All of them read guest
 // storage and the processor's own bookkeeping; none writes guest state.
 #include "Monitor/MonitorCli.h"
@@ -176,7 +176,7 @@ void MonitorCli::taskList(const std::vector<std::string>& a)
         return;
     }
 
-    fmt::print("{} task(s) on queue 39  (* = current)\n", tasks.size());
+    fmt::print("{} tasks on queue 39  (* = current)\n", tasks.size());
     fmt::print("  tb     id    pri  tb+4 tb+5  rb      state\n");
     for (int tb : tasks) {
         uint8_t st = m_.state.readByte(tb + TaskBlock::kOffState);
@@ -218,7 +218,7 @@ void MonitorCli::taskDetail(int tb, int current)
         fmt::print("    JCB+36 class-state {:02X}; current-task {:06X}; JCBWSWA {:06X}\n",
                    st.readByte(jcb + JobControlBlock::kOffClassState), st.readAddr24(jcb + JobControlBlock::kOffCurrentTask),
                    st.readAddr24(jcb + JobControlBlock::kOffWorkSpaceDiskAddress));
-        fmt::print("    region current/limit {}/{} page(s); ceiling {}; growth {:04X}\n",
+        fmt::print("    region current/limit {}/{} pages; ceiling {}; growth {:04X}\n",
                    JobControlBlock::currentPages(st, jcb), JobControlBlock::regionPages(st, jcb),
                    st.readByte(jcb + JobControlBlock::kOffRegionCeiling), st.readHalf(jcb + JobControlBlock::kOffGrowthCounter));
     }
@@ -242,7 +242,7 @@ void MonitorCli::taskDetail(int tb, int current)
 void MonitorCli::mapState(const std::vector<std::string>& a)
 {
     if (a.size() > 2) {
-        fmt::print("usage: mapstate [current|task-id|task-address]\n");
+        fmt::print("usage: show mapstate [current|task-id|task-address]\n");
         return;
     }
     auto& csp = m_.nativeControlStorage();
@@ -316,7 +316,7 @@ void MonitorCli::mapState(const std::vector<std::string>& a)
 void MonitorCli::systemQueueSpaceState(const std::vector<std::string>& a)
 {
     if (a.size() > 2) {
-        fmt::print("usage: sqsstate [all|hex-address]\n");
+        fmt::print("usage: show sqsstate [all|hex-address]\n");
         return;
     }
     auto& heap = m_.nativeControlStorage().heap();
@@ -324,9 +324,9 @@ void MonitorCli::systemQueueSpaceState(const std::vector<std::string>& a)
     bool valid = heap.checkInvariants(failures);
     auto allocated = heap.allocatedExtents();
     auto free = heap.freeExtents();
-    fmt::print("system queue {:04X}..{:04X}: {}/{} used, {} free; {} allocation fragment(s), {} free extent(s), op {}; {}\n",
+    fmt::print("system queue {:04X}..{:04X}: {}/{} used, {} free; {} fragments, {} free extents, op {}; {}\n",
                heap.low(), heap.high(), heap.used(), heap.capacity(), heap.available(), allocated.size(), free.size(),
-               heap.operationSequence(), valid ? std::string("invariants OK") : fmt::format("{} invariant failure(s)", failures.size()));
+               heap.operationSequence(), valid ? std::string("invariants OK") : fmt::format("{} invariant failures", failures.size()));
     for (const auto& failure : failures) fmt::print("  INVALID: {}\n", failure);
     for (const auto& failure : heap.invariantFailures()) fmt::print("  HISTORY: {}\n", failure);
 
@@ -355,7 +355,7 @@ void MonitorCli::systemQueueSpaceState(const std::vector<std::string>& a)
 void MonitorCli::modules(const std::vector<std::string>& a)
 {
     if (a.size() > 2) {
-        fmt::print("usage: modules [active|loaded|<name>]\n");
+        fmt::print("usage: show modules [active|loaded|<name>]\n");
         return;
     }
     std::string selector = a.size() == 2 ? a[1] : std::string();
@@ -369,7 +369,7 @@ void MonitorCli::modules(const std::vector<std::string>& a)
 void MonitorCli::moduleStorage(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
-        fmt::print("usage: modstorage\n");
+        fmt::print("usage: show modstorage\n");
         return;
     }
     for (const auto& row : m_.nativeControlStorage().moduleStorageDiagnostics()) fmt::print("{}\n", row);
@@ -418,7 +418,7 @@ void MonitorCli::modulesActive(const std::string& name)
         at = st.readAddr24(tb + TaskBlock::kOffQueue39Link);
     }
 
-    fmt::print("active modules: {} queue-39 task(s){}  (* = current)\n", matchedTasks, name.empty() ? "" : " matching " + name);
+    fmt::print("active modules: {} queue-39 tasks{}  (* = current)\n", matchedTasks, name.empty() ? "" : " matching " + name);
     fmt::print("  tb     id    state  rb     pb     resume  jcb:status/class member+offset\n");
     for (const auto& row : rows) fmt::print("{}\n", row);
 }
@@ -436,7 +436,7 @@ void MonitorCli::modulesLoaded(const std::string& name)
         return x.programBlock < y.programBlock;
     });
 
-    fmt::print("loaded modules: {} program block(s){}\n", modules.size(), name.empty() ? "" : " matching " + name);
+    fmt::print("loaded modules: {} program blocks{}\n", modules.size(), name.empty() ? "" : " matching " + name);
     fmt::print("  pb     name   extent  logical physical pb-sector attr pages ready owners(id/tb@rb-depth)\n");
     for (const auto& p : modules)
         fmt::print("  {:06X} {:<5}  {:>6}  {:06X}  {:06X}  {:06X}    {:02X}   {}/{} {}  {}\n", p.programBlock, p.name,
@@ -450,7 +450,7 @@ void MonitorCli::modulesLoaded(const std::string& name)
 void MonitorCli::residency(const std::vector<std::string>& a)
 {
     if (a.size() != 3) {
-        fmt::print("usage: residency program <exact-name> | residency transient <hex-id>\n");
+        fmt::print("usage: show residency program <exact-name> | show residency transient <hex-id>\n");
         return;
     }
     auto& csp = m_.nativeControlStorage();
@@ -480,7 +480,7 @@ void MonitorCli::residency(const std::vector<std::string>& a)
     }
 
     if (!equalsIgnoreCase(a[1], "program")) {
-        fmt::print("usage: residency program <exact-name> | residency transient <hex-id>\n");
+        fmt::print("usage: show residency program <exact-name> | show residency transient <hex-id>\n");
         return;
     }
 
@@ -506,22 +506,24 @@ void MonitorCli::residency(const std::vector<std::string>& a)
     }
 }
 
-// `smf status [task]` joins the three independent parts of the measurement
-// contract without changing any of them; the action verbs drive the native
-// system-measurement action.
+// `show smf [task]` joins the three independent parts of the measurement
+// contract without changing any of them.
+void MonitorCli::showSystemMeasurement(const std::vector<std::string>& a)
+{
+    if (a.size() > 2) {
+        fmt::print("usage: show smf [task-id-or-address-hex]\n");
+        return;
+    }
+    printSystemMeasurementStatus(a.size() == 2 ? hexArgument(a[1], "task id or address") : -1);
+}
+
+// `post smf <action>` drives the native system-measurement action.
 void MonitorCli::systemMeasurement(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    std::string verb = a.size() > 1 ? toLower(a[1]) : "status";
+    std::string verb = a.size() > 1 ? toLower(a[1]) : std::string();
     uint8_t action;
-    if (verb == "status") {
-        if (a.size() > 3) {
-            fmt::print("usage: smf status [task-id-or-address-hex]\n");
-            return;
-        }
-        printSystemMeasurementStatus(a.size() == 3 ? hexArgument(a[2], "task id or address") : -1);
-        return;
-    } else if (verb == "size1") {
+    if (verb == "size1") {
         action = 1;
     } else if (verb == "start") {
         action = 2;
@@ -532,10 +534,10 @@ void MonitorCli::systemMeasurement(const std::vector<std::string>& a)
     } else if (verb == "size5") {
         action = 5;
     } else {
-        fmt::print("usage: smf [status [id|addr]|size1|size5|start|retrieve|stop]\n");
+        fmt::print("usage: post smf size1|size5|start|retrieve|stop\n");
         return;
     }
-    bool accepted = csp.applySystemMeasurementAction(action, "monitor smf " + verb);
+    bool accepted = csp.applySystemMeasurementAction(action, "monitor post smf " + verb);
     fmt::print("$NUSMF action {} {}; native SM sizing {}\n", action, accepted ? "accepted" : "rejected",
                csp.systemMeasurementEnabled() ? "initialized" : "not initialized");
 }
@@ -566,7 +568,7 @@ void MonitorCli::printSystemMeasurementStatus(int selector)
     if (selector >= 0 && matched == 0)
         fmt::print("  no task with id/address {:X}\n", selector);
     else
-        fmt::print("  {} task measurement record(s)\n", matched);
+        fmt::print("  {} task measurement records\n", matched);
 }
 
 void MonitorCli::printTaskMeasurementStatus(int tb, int id)
@@ -604,7 +606,7 @@ void MonitorCli::printTaskMeasurementStatus(int tb, int id)
 void MonitorCli::allocationChain(const std::vector<std::string>& a)
 {
     if (a.size() != 2) {
-        fmt::print("usage: allocchain <task-id-or-address-hex>\n");
+        fmt::print("usage: show allocchain <task-id-or-address-hex>\n");
         return;
     }
     auto& st = m_.state;
@@ -672,7 +674,7 @@ void MonitorCli::breakMember(const std::vector<std::string>& a)
             fmt::print("no member breakpoints\n");
             return;
         }
-        fmt::print("{} member breakpoint(s):\n", bps.size());
+        fmt::print("{} member breakpoints:\n", bps.size());
         for (const auto& bp : bps)
             fmt::print("  {}+{:04X} -> IAR {:04X}{}\n", bp.member, bp.offset, bp.address,
                        bp.description.empty() ? std::string() : "  " + bp.description);
@@ -703,8 +705,7 @@ void MonitorCli::breakMember(const std::vector<std::string>& a)
     if (matches.empty()) {
         if (!clear) {
             pendingMemberBreaks_.push_back({memberName, offset, description});
-            fmt::print("breakm: '{}' is not loaded yet - breakpoint PENDING at {}+{:04X}; it arms when the loader attributes the "
-                       "member\n",
+            fmt::print("breakm: '{}' is not loaded yet; breakpoint pending at {}+{:04X}, armed when it loads\n",
                        memberName, memberName, offset);
         } else {
             fmt::print("breakm: member '{}' is not loader-attributed\n", memberName);
@@ -766,10 +767,10 @@ void MonitorCli::armPendingMemberBreaks()
 void MonitorCli::transferById(const std::vector<std::string>& a)
 {
     if (a.size() != 2) {
-        fmt::print("xferid <hex-id>\n");
+        fmt::print("call svc 04 <hex-id>\n");
         return;
     }
-    if (refuseWithoutNativeSvc("xferid")) return;
+    if (refuseWithoutNativeSvc("call svc 04")) return;
     int id = hexArgument(a[1], "transfer id", 0xFF);
     auto& csp = m_.nativeControlStorage();
     if (csp.currentRequestBlock() == 0) {
@@ -782,7 +783,7 @@ void MonitorCli::transferById(const std::vector<std::string>& a)
     req.inline1 = static_cast<uint8_t>(id);
     req.dispatch = m_.controlStorage().classify(0x04);
     bool ok = m_.controlStorage().svc(req);
-    fmt::print("EXPERIMENT xferid {:02X}: SVC 04 from current task -> {}; live XR1={:04X} XR2={:04X}\n", id,
+    fmt::print("call svc 04 {:02X}: from current task -> {}; live XR1={:04X} XR2={:04X}\n", id,
                ok ? "transferred" : "rejected", m_.state.msp.xr1, m_.state.msp.xr2);
 }
 
@@ -830,25 +831,29 @@ void MonitorCli::actions()
 void MonitorCli::commLines(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
-        fmt::print("usage: comm\n");
+        fmt::print("usage: show comm\n");
         return;
     }
     fmt::print("{}", m_.devices().comm.describe());
 }
 
-// Read the guest timer queue (system queue 54), or explicitly service its
-// due entries as a diagnostic.
+// `service timers`: run the guest timer queue's due entries, then show it.
+void MonitorCli::serviceTimers(const std::vector<std::string>& a)
+{
+    if (a.size() != 2 || !equalsIgnoreCase(a[1], "timers")) throw MonitorError("service timers");
+    int expired = 0;
+    const bool readied = m_.nativeControlStorage().serviceDueNativeTimers(expired);
+    fmt::print("serviced {} due native timer callbacks; SSP task readied={}\n", expired, readied ? "yes" : "no");
+    timers({"timers"});
+}
+
+// The guest timer queue (system queue 54).
 void MonitorCli::timers(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    if (a.size() > 2 || (a.size() == 2 && !equalsIgnoreCase(a[1], "service"))) {
-        fmt::print("usage: timers [service]\n");
+    if (a.size() != 1) {
+        fmt::print("usage: show timers\n");
         return;
-    }
-    if (a.size() == 2) {
-        int expired = 0;
-        bool readied = csp.serviceDueNativeTimers(expired);
-        fmt::print("serviced {} due native timer callback(s); SSP task readied={}\n", expired, readied ? "yes" : "no");
     }
     auto timers = csp.nativeTimerState();
     fmt::print("native timers: {}; next due in {} ms\n", timers.size(), csp.millisecondsUntilNextNativeTimer());

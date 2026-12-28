@@ -1,5 +1,5 @@
 ### Changes
-- `wsconfig set` finds the work station's configuration record through the
+- `set wsconfig` finds the work station's configuration record through the
   volume's own system configuration record, so it works on volumes built by
   `autoinstall` (R1 through SSP 5.1) as well as on SSP 7.5, and it takes any
   configured display station ID rather than only W1 to W7.  It reports where

@@ -28,9 +28,9 @@ cat > "$TMP/discover.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
-loadfile $TMP/module.bin 2000
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
+load main $TMP/module.bin 2000
 trace csp
 set iar 1000
 step 1
@@ -65,9 +65,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
-loadfile $TMP/module.bin 2000
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
+load main $TMP/module.bin 2000
 trace csp
 # --- SVC 10 Q bit 2: the asynchronous transfer builds a whole new task --------
 set iar 1000
@@ -161,7 +161,7 @@ check "rb  the new TASK is relinked, not us" "SVC 10: transferred to 2000 - modu
 # The child is now built WAITING and readied later by the transfer completion (deferred), so the
 # caller keeps the processor and resumes at 1006 (the next check). This asserts the
 # deferral itself; "keeps the processor" is what 1006 proves.
-check "10  the child is deferred, caller runs " 'waiting on TB_STAT2 40 until the deferred program load posts it'
+check "10  the child is deferred, caller runs " 'waiting on TB_STAT2 40 for the deferred program load'
 check "10  ...and resumes at 1006          " 'IAR 1006'
 
 # --- the second call: Q bit 7 buys an action control element ------------------

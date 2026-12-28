@@ -55,8 +55,8 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
         if (size == 0) throw ImageDiskError(fmt::format("bad sector-size code {} at {}", code, p));
         const int maps = 1 + ((head & 0x80) ? 1 : 0) + ((head & 0x40) ? 1 : 0);
         if (p + static_cast<std::size_t>(maps * count) > n)
-            throw ImageDiskError(fmt::format("cylinder {} head {}: truncated sector map at {} ({} sector(s) declared, "
-                                             "{} byte(s) left)", cylinder, head & 0x3F, p, count, n - p));
+            throw ImageDiskError(fmt::format("cylinder {} head {}: truncated sector map at {} ({} sectors declared, "
+                                             "{} bytes left)", cylinder, head & 0x3F, p, count, n - p));
         std::vector<int> ids(data.begin() + static_cast<std::ptrdiff_t>(p),
                              data.begin() + static_cast<std::ptrdiff_t>(p + static_cast<std::size_t>(count)));
         p += static_cast<std::size_t>(maps * count);
@@ -150,6 +150,43 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
             else
                 out.image.insert(out.image.end(), data.begin() + static_cast<std::ptrdiff_t>(s.offset),
                                  data.begin() + static_cast<std::ptrdiff_t>(s.offset + static_cast<std::size_t>(t.size)));
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> ImageDisk::fromTracks(const std::string& comment, const std::vector<ImageDiskTrack>& tracks)
+{
+    constexpr uint8_t kFm500 = 0, kMfm500 = 3;
+    constexpr uint8_t kCylinderMap = 0x80, kHeadMap = 0x40;
+    std::vector<uint8_t> out(comment.begin(), comment.end());
+    out.push_back(0x1A);
+    for (const ImageDiskTrack& t : tracks) {
+        const std::size_t size = t.sectors.empty() ? 128 : t.sectors.front().data.size();
+        int code = 0;
+        while (code < 6 && static_cast<std::size_t>(sectorSize(code)) < size) ++code;
+        bool cylinders = false, heads = false;
+        for (const ImageDiskTrack::Sector& s : t.sectors) {
+            if (s.data.size() != size || static_cast<std::size_t>(sectorSize(code)) != size)
+                throw ImageDiskError(fmt::format("cylinder {} head {} mixes sector sizes", t.cylinder, t.head));
+            cylinders |= s.cylinder != t.cylinder;
+            heads |= s.head != t.head;
+        }
+        out.push_back(t.mfm ? kMfm500 : kFm500);
+        out.push_back(static_cast<uint8_t>(t.cylinder));
+        out.push_back(static_cast<uint8_t>(t.head | (cylinders ? kCylinderMap : 0) | (heads ? kHeadMap : 0)));
+        out.push_back(static_cast<uint8_t>(t.sectors.size()));
+        out.push_back(static_cast<uint8_t>(code));
+        for (const auto& s : t.sectors) out.push_back(static_cast<uint8_t>(s.record));
+        if (cylinders)
+            for (const auto& s : t.sectors) out.push_back(static_cast<uint8_t>(s.cylinder));
+        if (heads)
+            for (const auto& s : t.sectors) out.push_back(static_cast<uint8_t>(s.head));
+        for (const auto& s : t.sectors) {
+            const bool repeated = std::all_of(s.data.begin(), s.data.end(), [&s](uint8_t b) { return b == s.data.front(); });
+            out.push_back(static_cast<uint8_t>((s.deleted ? 3 : 1) + (repeated ? 1 : 0)));
+            if (repeated) out.push_back(s.data.front());
+            else out.insert(out.end(), s.data.begin(), s.data.end());
         }
     }
     return out;

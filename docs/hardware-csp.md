@@ -904,7 +904,7 @@ the As36 record and the hardware record are alternatives.
 
 ### 10.1 As built: the checkpoint file (version 48)
 
-`snapshot save <file>` writes, and `snapshot load <file>` reads, one gzip
+`save snapshot <file>` writes, and `load snapshot <file>` reads, one gzip
 stream. Decompressed it is:
 
 | Part | Encoding |
@@ -934,12 +934,12 @@ A loader passes over a section it does not know.
 | `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
 
 `disk0`, `diskette0`, `tape0` and `tape0.file` are the media sections:
-`snapshot extract <file> <section> <out>` (10.2) writes any of them that
-holds a medium to a host file, or for `tape0` a folder, and `snapshot info`
+`extract snapshot <file> <section> <out>` (10.2) writes any of them that
+holds a medium to a host file, or for `tape0` a folder, and `show snapshot`
 marks those as `(extractable)`.
 
 Version 43 and older have no index; this build refuses them by name
-("written before checkpoints had a section index"). Checkpoints never
+("predates the section index"). Checkpoints never
 migrate.
 
 **The microcode CSP's record** (`MicrocodeControlProcessor::saveCheckpoint`,
@@ -985,7 +985,7 @@ diskette image is written through, so `diskette0` already holds it.
 
 **What a restore needs.** The IPL ROS, from this host: the ROS paths, like
 the listeners, are the session's (`set firmware 5362 <file>` before
-`snapshot load`). Restore powers the machine on, which builds the cards and
+`load snapshot`). Restore powers the machine on, which builds the cards and
 loads the ROS, and then the record overwrites what it holds. A record that
 does not fit the machine its definition builds is refused, naming the part
 (for example "the number of cards on the channel differs").
@@ -1013,22 +1013,22 @@ needs the same CSP status and console screen as the straight run.
 
 ### 10.2 Inspecting a checkpoint without restoring it
 
-`snapshot info|dump|show <file>` reads a checkpoint through
+`show snapshot <file>` and `dump snapshot <file>` read a checkpoint through
 `MachineSnapshot::readIndex`, `readSection`, `readDefinition` and
 `readNativeRuntime` (`src/Monitor/SnapshotInspection.cpp`). It builds no
 machine and extracts no media, and it works with or without a constructed
-machine, which it does not touch. `snapshot extract` follows the same rule
+machine, which it does not touch. `extract snapshot` follows the same rule
 for the media: it writes one media section out and restores nothing.
 
 | Form | Prints |
 |---|---|
-| `snapshot info <file>` | the version; each section with its offset and size; the machine the definition describes (model, CSP type, attachments, IPL source and option); for a constructed machine, the CSP's level, MAR and instruction count, the MSP's IAR and run state, and each controller processor's level and MAR |
-| `snapshot show <file> csp[:<address>]` | the register part of `show csp` for the CSP or a controller processor: one formatter, shared with the live `show csp` |
-| `snapshot show <file> cpu` | the MSP's registers, as `show cpu` shows them |
-| `snapshot show <file> disk` | each 21ED drive's writes since power-on, as cylinder/head/sector runs: how many sectors the volume took, how many only the in-memory store holds (the type and CE cylinders, a read-only volume) with the first 64 bytes of each, and the sectors written with a bad check field |
-| `snapshot dump <file> <address> [length]` | main storage, in `dump`'s format |
-| `snapshot dump <file> cs[:<address>] <address> [length]` | control storage words, in `dump cs`'s format |
-| `snapshot extract <file> disk0\|diskette0\|tape0\|tape0.file <out> [--yes]` | writes that medium to `<out>`: the fixed disk image (an overlay attach's sectors laid over it, as saved), the diskette file, a folder tape as a folder at `<out>`, or a one-file tape image byte for byte (its extension, which says how it is framed, is printed). The bytes stream from the checkpoint in 1 MB pieces, bounded as a load bounds them (4 GB a file), into a `<out>.part-*` file beside `<out>` that is renamed into place, so a failure leaves nothing under the name. An existing `<out>` is replaced only after a yes, or with `--yes`; a command file or piped input without `--yes` is refused, as `create` does. A media section without a medium is refused by name ("the checkpoint holds no diskette"; for `tape0`, "the checkpoint's tape is a single-file image; extract tape0.file", and the reverse) |
+| `show snapshot <file>` | the version; each section with its offset and size; the machine the definition describes (model, CSP type, attachments, IPL source and option); for a constructed machine, the CSP's level, MAR and instruction count, the MSP's IAR and run state, and each controller processor's level and MAR |
+| `show snapshot <file> csp[:<address>]` | the register part of `show csp` for the CSP or a controller processor: one formatter, shared with the live `show csp` |
+| `show snapshot <file> cpu` | the MSP's registers, as `show cpu` shows them |
+| `show snapshot <file> disk` | each 21ED drive's writes since power-on, as cylinder/head/sector runs: how many sectors the volume took, how many only the in-memory store holds (the type and CE cylinders, a read-only volume) with the first 64 bytes of each, and the sectors written with a bad check field |
+| `dump snapshot <file> <address> [length]` | main storage, in `dump`'s format |
+| `dump snapshot <file> cs[:<address>] <address> [length]` | control storage words, in `dump cs`'s format |
+| `extract snapshot <file> disk0\|diskette0\|tape0\|tape0.file <out> [--yes]` | writes that medium to `<out>`: the fixed disk image (an overlay attach's sectors laid over it, as saved), the diskette file, a folder tape as a folder at `<out>`, or a one-file tape image byte for byte (its extension, which says how it is framed, is printed). The bytes stream from the checkpoint in 1 MB pieces, bounded as a load bounds them (4 GB a file), into a `<out>.part-*` file beside `<out>` that is renamed into place, so a failure leaves nothing under the name. An existing `<out>` is replaced only after a yes, or with `--yes`; a command file or piped input without `--yes` is refused, as `create` does. A media section without a medium is refused by name ("the checkpoint holds no diskette"; for `tape0`, "the checkpoint's tape is a single-file image; extract tape0.file", and the reverse) |
 
 On a microcode machine, it reads the `runtime.microcode` record part by
 part at its tags. A part tag is a uint64 length and the tag's bytes, and the
@@ -1237,6 +1237,13 @@ and their instruction traces must be the same line for line up to the CSP's
 first stop. The reference trace is derived from IBM's ROS, so it is made on
 the user's machine and kept outside the repository, like the ROS itself.
 
+**The reference codes.** `trace src` prints a line, tagged `src`, for each
+system reference code that stays up for 100,000 CSP instructions, or that
+the CSP stops with: `SRC E080 after 3 CSP instructions`. Programs flip
+through codes too fast to read; `break csp src change report` shows them all.
+The microcode CSP starts with it on, so an IPL shows its progress on the
+console; `trace off` turns it off, and choosing other classes replaces it.
+
 **The trace.** `trace csp` writes one line per CSP instruction through the
 monitor's tracer, tagged `csp` (the format is in
 `src/Processors/Microcode/CspTrace.h`):
@@ -1272,7 +1279,7 @@ like `start`, runs the MSP only once the microcode has started it. `step` and `s
 the instruction count, the level, the SRC and the stop.
 
 **The gate.** `test/csp-ros-5362.py` (ctest `csp_ros_5362`, label
-`firmware`) does the same, takes the `csp` lines out of the output and
+`show firmware`) does the same, takes the `csp` lines out of the output and
 compares them with the reference. It
 needs:
 
@@ -1360,10 +1367,10 @@ main storage, as it always has. This holds on both kinds of CSP.
 | `watch <a> [len]\|off\|list` | `watch cs <a> [len]` | reports each store to control storage and runs on, as `watch` reports writes to main storage; `watch off` clears both kinds |
 | `break <a>\|list\|clear` | `break cs <a> [name]` | stops before the instruction at that control storage address, at any level; `break list` lists both kinds; `break clear` clears both, `break clear cs <a>` one |
 | MSP `break` on the microcode CSP | the same | today it stops the MSP and the microcode runs on; it must stop the run loop instead (a bug, fixed here) |
-| `savemain <file>` | `savemain cs <file>` | the installed words, big-endian, as a ROS file is laid out |
-| `loadfile <path> <a>` | `loadfile cs <path> <a>` | big-endian words; sets nothing else (no IAR on the CSP) |
-| `breakm`, `whereis`, `addrmap`, `tasklist` and the other SSP-structure commands | none | they name SSP members, tasks and address translation. They read main storage and already work, or already refuse with "needs the native control storage model". No CSP counterpart: SIM/36 has no names for IBM's microcode |
-| `snapshot save\|load` | the same | the microcode CSP's record (section 10.1); `snapshot info\|dump\|show <file>` reads a checkpoint without restoring it, and `snapshot extract <file> <section> <out>` writes one of its media to a host file (10.2) |
+| `save main <file>` | `save cs <file>` | the installed words, big-endian, as a ROS file is laid out |
+| `load main <path> <a>` | `load cs <path> <a>` | big-endian words; sets nothing else (no IAR on the CSP) |
+| `breakm`, `whereis`, `show addrmap`, `show tasklist` and the other SSP-structure commands | none | they name SSP members, tasks and address translation. They read main storage and already work, or already refuse with "needs the native control storage model". No CSP counterpart: SIM/36 has no names for IBM's microcode |
+| `save snapshot`, `load snapshot` | the same | the microcode CSP's record (section 10.1); `show snapshot <file>` and `dump snapshot <file>` read a checkpoint without restoring it, and `extract snapshot <file> <section> <out>` writes one of its media to a host file (10.2) |
 | `patch` | none | research patches of the native model's host code |
 
 On the native CSP the `cs` forms refuse with one message: "control storage
@@ -1398,8 +1405,8 @@ refusals, and checks completion.
 |---|---|
 | `dis cs [a] [n]` | `aaaa  wwww [wwww]  <instruction>`; default the running level's MAR, 16 instructions; the word after a prefix is shown as the prefix modifies it |
 | `dump cs <a> [len]` | `aaaa  wwww ...`, eight words a line; `len` hex words, default 40 |
-| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n word(s) at cs aaaa` |
-| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n match(es) for m word(s)` |
+| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n words at cs aaaa` |
+| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n matches for m words` |
 | `watch cs <a> [len]` | `len` hex words, default 1; each store prints `watch cs aaaa <- wwww (was wwww)  at cs iiii, level l` and the CSP runs on; `poke cs` is reported too |
 | `watch <a> [len]` | on the microcode CSP a write by a CSP instruction (a cycle steal or a store into main storage) ends its line with `by cs iiii, level l, instruction n`: the instruction that stored, its level and the CSP's count |
 | `watch list` | both kinds: MSP ranges, then `cs` ranges |
@@ -1408,12 +1415,12 @@ refusals, and checks completion.
 | `break list` | MSP breakpoints, then `cs aaaa  name` lines, one count for both |
 | `break clear` | clears both kinds |
 | `break clear cs [a]` | one control storage breakpoint, or all of them without `a` |
-| `savemain cs <file>` | every installed word, big-endian |
-| `loadfile cs <path> <a>` | big-endian words; the path is resolved like `loadfile`'s |
+| `save cs <file>` | every installed word, big-endian |
+| `load cs <path> <a>` | big-endian words; the path is resolved like `load main`'s |
 | `show csp` | the status line; the running level, MAR, MAB, WR0-7 and PCR; each level's MAR/MAB; LSR 00-3F; the requests, timer latch and enables; the IL5 latch and enables; PEB, CEB, SEB, SCB, BAR |
 | `show atr all` | every ATR by system address, eight a line with the group named: task group 1 (80), the PACT registers on the A0 line (dir, xr1, xr2, iar, reg, atr, csp; PCSP bit 80 is the CSP's own translation), I/O ATRs 40-63 (A8), task group 0 (C0), I/O ATRs 0-31 (E0). `show atr` alone stays the task's 32. It is how a cycle steal's target is checked against the CSP's own view of storage |
 | `set csp lsr<nn>\|mar\|bar <hex>` | `mar` is the running level's; `bar` takes 0 or 1 |
-| `tape wrap [on\|off]` | the 6157's wrap connector: `on` unplugs the drive's signal cable at the adapter and puts the test plug in its place, as the 5362 checkout asks (18.7); `off` plugs the drive back. Prints where the plug is. The cartridge stays in the drive. A subcommand of the existing `tape` verb, beside `load` and `unload` |
+| `set tape0 wrap on\|off` | the 6157's wrap connector: `on` unplugs the drive's signal cable at the adapter and puts the test plug in its place, as the 5362 checkout asks (18.7); `off` plugs the drive back. `show tape0` says where the plug is. The cartridge stays in the drive. |
 
 Every form takes a processor selector: `cs:c0`, `csp:c0` and `trace
 csp:c0` address the work station controller's processor (section 18.2).
@@ -1429,10 +1436,10 @@ Where the build differs from 17.1 and 17.2, and why:
   stopped on a watched store, as 17.2 had it. That made one verb behave two
   ways, so it reports instead; `break cs` on the instruction after the store
   is the way to stop there. `poke cs` goes through the store path and is
-  reported, as `poke` is to `watch`. `loadfile cs`, like the ROS load at
+  reported, as `poke` is to `watch`. `load cs`, like the ROS load at
   power-on, is a bulk load and is not.
-- **Paths.** `savemain` and `savemain cs` resolve a relative path against
-  the command file's folder, as `loadfile` and `snapshot` already did.
+- **Paths.** `save main` and `save cs` resolve a relative path against
+  the command file's folder, as `load main` and the snapshot commands already did.
 - **`set machine csp-type` completion** offers every CSP type, not only
   `advanced36`. The CSP's own stop details print hex in capitals, as every
   other monitor message does.
@@ -1440,13 +1447,13 @@ Where the build differs from 17.1 and 17.2, and why:
   handler took `list` for an address.
 - **`break clear cs` with no address** clears the control storage
   breakpoints only, as `break clear` clears all.
-- **`loadfile cs` refuses** a file of an odd size or one that does not fit
+- **`load cs` refuses** a file of an odd size or one that does not fit
   in installed control storage; a CSP program cut short is worse than
-  none. `loadfile` still loads what fits below the end of main storage, as
+  none. `load main` still loads what fits below the end of main storage, as
   it always has, but now says so: `loaded n of m bytes at aaaa; the last k
   did not fit ...` (it used to report all m bytes loaded).
 - **`cs` is a keyword in the first position.** A file literally named `cs`
-  for `savemain` or `loadfile` is written `./cs`.
+  for `save main` or `load main` is written `./cs`.
 - **`set csp` on the native CSP** refuses with "the CSP registers belong to
   the microcode CSP; this machine's CSP is <type>", the same pattern as the
   `cs` forms' message.
@@ -1456,30 +1463,27 @@ Where the build differs from 17.1 and 17.2, and why:
   it. The run loop's CSP/MSP quantum carries on across a stop, so a run
   with breakpoints, the MSP's or the CSP's, runs the same instructions in
   the same order as one without (17.5).
-- **Media, not storage: `dis cs module`, `lib cs` and the `diskette`
+- **Media, not storage: `dis cs module`, `show lib cs` and the diskette
   inspection forms** (docs/microcode.md, "Inspecting the media"). `dis cs
   module <name|id>` disassembles a microcode module from the diskette or
   from the disk's load-module directory, at its linked addresses, with the
-  `dis cs` listing. It is a source word after `cs`, not a new verb. `lib cs`
-  lists the control storage library as `lib <name>` lists an SSP library.
-  These forms, and `vtoc`, `lib`, `sector`, `tape vtoc|files`, also work
+  `dis cs` listing. It is a source word after `cs`, not a new verb. `show lib cs`
+  lists the control storage library as `show lib <name>` lists an SSP library.
+  These forms, and `vtoc`, `show lib`, `show disk0 sector`, `show tape0 files`, also work
   before IPL on the attached images, read-only and without constructing a
-  machine. `dsktread` and `diskread` issue native SVCs and still refuse on
+  machine. `read diskette0` and `read disk0` issue native SVCs and still refuse on
   the microcode CSP; the media forms cover inspection there.
-- **The 21ED drives' own sectors: `sector map` and `sector <n>`.** A drive
+- **The 21ED drives' own sectors: `show disk0 map` and `show disk0 sector <n>`.** A drive
   keeps its type and CE cylinders, and any write a read-only volume
   refuses, in its in-memory store (18.6), outside the disk image.
-  `sector map` lists each drive's writes and where they went, and
-  `sector <n>` shows a held sector from the drive. Both go through
+  `show disk0 map` lists each drive's writes and where they went, and
+  `show disk0 sector <n>` shows a held sector from the drive. Both go through
   `MicrocodeControlProcessor::fixedDiskStores()`, which is read-only.
-  `snapshot show <file> disk` reads the same store from a checkpoint.
-- **`diskette` counts the microcode CSP's reads.** Its `reads` and
-  `writes` line is the native device layer's count; on the microcode CSP
-  a second line, `by the microcode CSP's diskette card`, counts the READ
-  and WRITE DATA commands the card's controller ran on the drive and the
-  records they moved (the wrap's own tracks are not counted). Before, a
-  Reload that read the IPL program from the diskette still showed
-  `reads 0`.
+  `show snapshot <file> disk` reads the same store from a checkpoint.
+- **`trace disk` counts the microcode CSP's diskette reads and writes.**
+  After each READ or WRITE DATA command a line gives the records it moved
+  and the totals of commands and records so far (the wrap's own tracks are
+  not counted).
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
@@ -1495,7 +1499,7 @@ has it started, so `step N` counts **CSP instructions, and only those**:
   and the status line give. A prefix and the instruction it modifies are
   two. They run as one step (I-51: no interrupt, no clock tick between), and
   a step never splits them, so a step that would end between them runs
-  both and reports N+1. `stepped n CSP instruction(s)` is always the true
+  both and reports N+1. `stepped n CSP instructions` is always the true
   count.
 - **The MSP runs as it would in an uninterrupted run.** While it runs, the
   loop gives it one instruction after each quantum of up to four CSP
@@ -1711,7 +1715,7 @@ channel. Its device 6 is the diskette (DT-10a). The code is in
 | `StorageDevice` / `StorageDataPath` | the seam between the card and a device. A device has registers, a request line and time. The path moves bytes between the card's buffers and storage, and ends the transfer |
 | `Dlc6Diskette` | device 6, the DLC 6 diskette card: registers C1-CB, the stepper phase, the at-speed and wrap logic, and the bytes to and from the controller |
 | `FloppyController` | a uPD765-style controller: the command, execution and result phases, the commands the ROS and diagnostics use, and its interrupt |
-| `DisketteMedium` | an ID-addressed view of `devices::DisketteDrive`. It holds tracks formatted in memory and the wrap's scratch tracks |
+| `DisketteMedium` | an ID-addressed view of `devices::DisketteDrive`. It holds the wrap's scratch tracks; `storage::DisketteBackend` holds a track formatted in a layout the image does not have |
 
 The channel side, in `Channel.h`, is what any attachment gets:
 
@@ -1802,8 +1806,11 @@ get through them either yet.
 | A register read of a device number with nothing behind it sets the DPC parity check (IOCS B 20). IOCL 6 08 clears it. A read of the diskette card's registers (select C0 and up) never sets it | INFERRED | two programs fix it. The ROS resets the check, reads select 00 and must see 20. The diagnostic diskette's supervisor resets it, reads select C4 and must not. Track A's reading is a one-shot armed by IOCL 6 08 that only a read below C0 takes. Both readings pass both programs, so SIM/36 keeps its own. They part only on a read of device 1-5 with something behind it, which the 5362 does not have yet. The test "dsa machine: a register read of an empty device number ..." runs both programs |
 | In the wrap (CA 80) the drive reads as at speed when the diagnostic index pulses come in the nominal window. Outside the wrap it reads as at speed when the drive is on (CA 10) with a diskette in | INFERRED | the ROS's speed test |
 | In the wrap the controller works on scratch tracks and never on the mounted diskette | INFERRED | the wrap test formats and writes cylinder 0; on the real card that never reaches the drive |
-| Tracks formatted outside the wrap are kept in memory until the diskette is changed. Writes to sectors of the image's own geometry go to the image | ASSUMED | flat images cannot hold another format |
-| An ImageDisk capture (`.IMD`, known by its signature) mounts from memory and keeps each sector's data mark. Inserted read-only it is a write-protected diskette; inserted read-write it is write-enabled, and its writes (and the marks they give) change only the copy in memory, never the `.IMD` file, and are gone at eject. A flat image has no marks: every sector is normal data. A track formatted in memory keeps the mark each write gave it | VERIFIED (the IMD format) / own design | DSKT01's label track has deleted marks on the unused HDR1 slots, and its loader reads them. `install::ImageDisk` is the one IMD reader; `storage::DisketteBackend` mounts a capture through it. Before, a capture was always read-only |
+| A FORMAT TRACK outside the wrap in the image's own layout (records 1 to n under the physical cylinder and head, the size, count and density the layout gives) fills that track of the image. Any other track is held in memory and answers in the image's place. Once cylinders 1-74 are all held in one known layout, on both heads, the image is rewritten in it and resized, and nothing is held any more | own design | a flat image has one layout, and SSP's INIT formats every cylinder alike (77 of them, both heads, FORMAT and FORMAT2). Until the last primary track the image is untouched, so an interrupted format loses only the held tracks |
+| A rewritten image keeps cylinder 0 unless it was formatted too, and spare cylinders 75 and 76 that were not get the fill F6. A diskette that was never formatted needs cylinder 0 formatted as well | ASSUMED | a real diskette would keep the spares' old tracks, or have none; a flat image cannot |
+| Held tracks and the data marks written to a flat image go into the checkpoint (version 55), with a capture's content and layout. They are gone at eject, detach, `reset` and `quit`, which name what is lost; `export diskette0 <file.imd>` writes the diskette with both | own design | a flat image has no data marks |
+| FORMAT TRACK on a write-protected diskette ends with ST0 40 and ST1 02, and with no diskette in the drive with ST0 48. An image the host does not write gives ST1 02 as well | the uPD765 / ASSUMED (the host failure) | writes already did this; a format succeeded in memory |
+| An ImageDisk capture (`.IMD`, known by its signature) mounts from memory and keeps each sector's data mark. Inserted read-only it is a write-protected diskette; inserted read-write it is write-enabled, and its writes (and the marks they give) change only the copy in memory, never the `.IMD` file, and are gone at eject. A flat image file has no marks: every sector reads as normal data, except one written with a deleted-data mark since the diskette was inserted | VERIFIED (the IMD format) / own design | DSKT01's label track has deleted marks on the unused HDR1 slots, and its loader reads them. `install::ImageDisk` is the one IMD reader; `storage::DisketteBackend` mounts a capture through it. Before, a capture was always read-only |
 | SENSE DRIVE STATUS shows ST3 40 (write protected) only for a diskette inserted read-only. The diagnostic diskette in the customer setup is write-enabled | INFERRED (one program) | the 5362 customer setup (DSKT01 5.10, IPL option 1000) runs a drive-status segment on the diskette entry: it resets the controller, issues SENSE DRIVE STATUS away from cylinder 0 and wants ST3 exactly 28 (ready, two-sided), then C4 with nothing but 08. With the capture always read-only it read 68 and halted (SRC CFD2, CS 603A D234). Whether the real diskette is write-enabled or the card does not wire write protect into ST3 is not known; the first keeps `ro` meaning a protected diskette. Run the setup with the `.IMD` attached without `ro`. The test "diskette: sense drive status shows write protect only ..." |
 | READ DATA meeting a deleted mark, or READ DELETED DATA meeting a normal one, moves that sector and ends: ST2 has the control mark (40), ST0 is a normal end (IC 00), and R is not advanced. The skip flag is not modelled | HIGH (the uPD765 with skip off behaves so) / INFERRED | the diagnostic diskette's supervisor reads the deleted HDR1 slots with READ DATA. It takes an abnormal ST0 with no error bit for an unknown error (SRC 1D0F). The ROS's read-deleted of the volume label checks only ST2. Before, ST0 was 40; the test of that read now expects 00. No S/36 code we know of sets the skip flag |
 | A controller reset (C5 04) sets the present cylinder to 0 but leaves the head where it is. The card's stepper phases (C9) follow the present cylinder; track 0 in ST3 and the cylinder the drive reads and writes follow the head. A seek moves the head by the steps from the present cylinder; a recalibrate brings both to 0 | INFERRED (one program) | the customer setup resets the chip and then runs two segments with no recalibrate, the head at cylinder 65 where the module loader left it. The drive-status segment wants ST3 without track 0, so the head has not moved. The stepper-phase segment wants C9 08 at once and then the phases of cylinders 1, 2 and 3 after seeks to them; with the present cylinder kept at 65 the first read was 88 and halted (CS 603A D236). The uPD765 datasheet says a reset keeps the specify times, which we read as clearing the rest; MAME's upd765 keeps the present cylinder over a reset. The test "dlc 6: a controller reset clears the present cylinder ..." |
@@ -1852,7 +1859,7 @@ colon; there is no new verb:
 
 | Form | For the CSP/I at C0 |
 |---|---|
-| `dis`, `dump`, `poke`, `findmem`, `watch`, `break`, `break clear`, `savemain`, `loadfile` with `cs:c0` | its control storage; messages say `cs:c0 aaaa` |
+| `dis`, `dump`, `poke`, `findmem`, `watch`, `break`, `break clear`, `save main`, `load main` with `cs:c0` | its control storage; messages say `cs:c0 aaaa` |
 | `show csp:c0` | its status line, the coupler's line, then the same register view as `show csp`, and its channel's cards |
 | `set csp:c0 lsr<nn>\|mar\|bar <hex>` | its registers |
 | `trace csp:c0` | its instructions, in the `csp` trace format, tagged `csp:c0` |
@@ -1949,19 +1956,19 @@ things:
 - it repaints the rows that changed, as a 5250 Write to Display stream
   through `WorkstationBackend::sendPut`.
 
-So the console log, `console screen` and a TN5250 mirror client show the
+So the console log, `show console screen` and a TN5250 mirror client show the
 station's buffer. `trace ws` logs each message the controller sends the
 console: the bytes, command first, the command's name, the answer frames
 as data@address, and the CSP instruction count. On the native CSP none of this is built.
 
 | What the operator does | What it does |
 |---|---|
-| `console screen` | the 24 rows (27 rows of 132 in the station's wide mode), numbered, with the station's status line (any CSP: on the native CSP it shows the attachment's screen) |
-| `console screen blocks` | the same, with reverse-image blanks drawn as `#` |
-| `console type <text>` | queues the scan codes for the text; on the native CSP's console it types into the field under the cursor, as `put` does at a position |
-| `console send Enter` / `PF1`..`PF24` / `Help` / `RollUp` / `RollDown` / `Clear`, a TN5250 client's AID key | reaches the station as that key's codes |
-| `console send Attn\|SysReq\|Reset\|Tab\|Backtab\|Backspace\|FieldExit\|FieldPlus\|FieldMinus\|Dup\|ErInp\|NewLine\|Insert\|Delete\|Up\|Down\|Left\|Right\|Print\|Space\|<hex>` | the station's other keys, or a scan code in hex (twinax console only); an unknown name lists them |
-| `console attn` / `console sysreq`, a TN5250 client's Attn or Sys Req | the station's Attn key, or Shift and Attn |
+| `show console screen` | the 24 rows (27 rows of 132 in the station's wide mode), numbered, with the station's status line (any CSP: on the native CSP it shows the attachment's screen) |
+| `show console screen blocks` | the same, with reverse-image blanks drawn as `#` |
+| `type console <text>` | queues the scan codes for the text; on the native CSP's console it types into the field under the cursor, as `put console` does at a position |
+| `send console Enter` / `PF1`..`PF24` / `Help` / `RollUp` / `RollDown` / `Clear`, a TN5250 client's AID key | reaches the station as that key's codes |
+| `send console Attn\|SysReq\|Reset\|Tab\|Backtab\|Backspace\|FieldExit\|FieldPlus\|FieldMinus\|Dup\|ErInp\|NewLine\|Insert\|Delete\|Up\|Down\|Left\|Right\|Print\|Space\|<hex>` | the station's other keys, or a scan code in hex (twinax console only); an unknown name lists them |
+| `send console attn` / `send console sysreq`, a TN5250 client's Attn or Sys Req | the station's Attn key, or Shift and Attn |
 | typing into the input field a TN5250 client is given, then an AID key | the typed characters as keys, then the AID key's codes (below) |
 
 The rules the station follows, and their grades. The command codes and the
@@ -2002,11 +2009,11 @@ described here in our own words.
 | The search for the next null cell (14) looks from the address counter to the reference counter, both included, for a 00 cell: found, the reference counter stops one before it; none, exception 02; a reference counter before the address counter, exception 0C. The search for the next attribute (04) looks from the address counter to the screen's end for a byte 20-3F, the same way, exception 02 when there is none. Neither takes an operand | documented in em34xx's notes on IBM's twinax attachment manual / observed in the terminal firmware (em34xx) (both searches) | SSP's IPL sign-on: when the time field's sixth digit is typed, the work station controller's code loads the address and reference counters with the field's first and last cells and sends 14. Without it the station posted nothing, the code took the full field for one with room and refused the key with operator error 0014, and every key after that went to the error. With it the field fills and the cursor moves on, as on the date field (whose last digit sends no search) |
 | Load Shadow Cursor (0F) takes one operand (a row, 0 for none) and the queue goes on after it; the model shows no second cursor | documented in em34xx's notes on IBM's twinax attachment manual (the operand) / own design (not shown) | the work station controller's code sends 0F 00 after Write Control Data with each SSP message; it was counted as unmodelled |
 | At 24 x 80 the station's addresses run over a 2000-position presentation space: the 1920 screen cells, then an 80-position message line (1920-1999). A write that runs past 1999 stops there with exception 0A and leaves the address counter at 2000 (see the 27 x 132 row); a read with the reference counter behind the address counter runs to 1999, and the searches run to it. The message line is kept in the checkpoint (version 53) but not drawn, and its attributes govern nothing on the screen. Counter loads at or past 2000 (exception 0C in the notes) are not modelled; a load wraps instead | documented in em34xx's notes on IBM's twinax attachment manual / observed in the terminal firmware (em34xx) (the size) / own design (not drawing it) | after SSP's first sign-on the work station controller's code reads the whole screen back in 256-position pieces, the last 0700-07CF. Wrapping at 1920 the station answered 128 positions, not 208; the adapter saw a length check, the code retried four times, then marked the station and polled it every 100 timer ticks (about 3 s). That is longer than the station's silence watch, so it reset itself and SSP reported it not communicating (SRC 0106) |
-| Write Control Data's second byte with bit 08 selects 27 x 132: a 3696-position presentation space (message line at 3564-3695), 132-position rows for Read to End of Line, no clear on the switch. The model keeps and addresses all 3696 positions (checkpoint version 54), and while the bit is on the station's screen is the first 3564 of them as 27 rows of 132: `console screen` shows 27 numbered rows and `screen 27x132` in the status line, the cursor's row and column count 132 a row, and the console host sends the screen as the native path sends a wide display's: Clear Unit Alternate, then 27 rows of 132 through the console attachment to its TN5250 client unchanged. A client has to negotiate a 27 x 132 terminal type (`IBM-3477-FG`, `IBM-3477-FC`, `IBM-3180-2`); one that negotiated a 24 x 80 type is reported once, as on any display. The attachment's own decoded image stays 24 x 80, so a client that attaches (or is given the image after a checkpoint restore) while the screen is wide gets the whole wide screen again at the next poll. Every 3477 offers 27 x 132, the monochrome one (model ID 24) included, so the station needs no wide or narrow setting: SSP's own configuration of the console decides, as on the native machine | observed in the terminal firmware (em34xx) (a write at 0CE4 refused with exception 0C at 24 x 80, accepted and read back after the switch; 27 x 132 mode records and fonts for all six display types) / documented in em34xx's notes (message line, no clear; the 3477 PAI offers 27 x 132 on every model) / own design (the drawing follows the native wide display's stream) | SSP's CATALOG lists to the display at 27 x 132: new lines at rows 24-25, scrolling by 132-position moves, the prompt at row 26. Wrapping at 2000 scattered the lines, and the prompt's field read back old text, so Enter there was refused (SYS-5568). With it the listing completes and Enter returns to the menu, and `console screen` shows the listing's columns past 80 and its rows below 24 |
+| Write Control Data's second byte with bit 08 selects 27 x 132: a 3696-position presentation space (message line at 3564-3695), 132-position rows for Read to End of Line, no clear on the switch. The model keeps and addresses all 3696 positions (checkpoint version 54), and while the bit is on the station's screen is the first 3564 of them as 27 rows of 132: `show console screen` shows 27 numbered rows and `screen 27x132` in the status line, the cursor's row and column count 132 a row, and the console host sends the screen as the native path sends a wide display's: Clear Unit Alternate, then 27 rows of 132 through the console attachment to its TN5250 client unchanged. A client has to negotiate a 27 x 132 terminal type (`IBM-3477-FG`, `IBM-3477-FC`, `IBM-3180-2`); one that negotiated a 24 x 80 type is reported once, as on any display. The attachment's own decoded image stays 24 x 80, so a client that attaches (or is given the image after a checkpoint restore) while the screen is wide gets the whole wide screen again at the next poll. Every 3477 offers 27 x 132, the monochrome one (model ID 24) included, so the station needs no wide or narrow setting: SSP's own configuration of the console decides, as on the native machine | observed in the terminal firmware (em34xx) (a write at 0CE4 refused with exception 0C at 24 x 80, accepted and read back after the switch; 27 x 132 mode records and fonts for all six display types) / documented in em34xx's notes (message line, no clear; the 3477 PAI offers 27 x 132 on every model) / own design (the drawing follows the native wide display's stream) | SSP's CATALOG lists to the display at 27 x 132: new lines at rows 24-25, scrolling by 132-position moves, the prompt at row 26. Wrapping at 2000 scattered the lines, and the prompt's field read back old text, so Enter there was refused (SYS-5568). With it the listing completes and Enter returns to the menu, and `show console screen` shows the listing's columns past 80 and its rows below 24 |
 | A write (Write Data and Load Cursor, or a Write Activate's data) that runs past the end of the presentation space writes up to its last position and stops there with exception 0A; the address counter, and after Write Data and Load Cursor the cursor, stay one past the end (2000 or 3696). Nothing wraps to position 0. Write Immediate Data's own data stop the same way | observed in the terminal firmware (em34xx) | under em34xx (2026-12-28) the 3477 at 27 x 132 took 11 03 with three characters at 3694, wrote 3694 and 3695, answered exception 0A, and Read Registers then gave 0E70 for the address counter and the cursor; positions 0-3 kept their text. 1D at 3694 with a Write Activate of three characters did the same. At 24 x 80, 11 03 at 1998 stopped at 2000 the same way. SSP's 27 x 132 listing never writes past 3431, so its screen is unchanged; before, the station wrapped such writes to the top. The test "a write that runs past position 3695 stops there with exception 0A" and "past the screen's last cell comes the message line, and there writing stops" |
 | Write Immediate Data (1D) leaves the address counter where it was: its data go to the position it names, but the counter does not move | observed in the terminal firmware (em34xx) / not modelled | under em34xx (2026-12-28) the address counter read 0004 before and after 1D 0E6E and a Write Activate of three characters. SIM/36 still loads the address counter from 1D's position and advances it, because the position has to be kept between 1D and its Write Activate and the checkpoint (version 54) has no place for it. SSP's and DSKT01's controller code loads the address counter before each Write Data and Load Cursor, so nothing they draw depends on it |
 | A message can queue several commands: a command with fixed operands (Set Mode, Write Control Data and the indicator writes one; the three counter loads two; Clear, Move Data and End of Queue none) is carried out, and the frames after its operands are the next command. Write Data and Load Cursor goes on after its data. A read, a Write Activate's or Write Immediate Data's data and any other command end the message | observed in the terminal firmware (em34xx) (counter loads, then a write or a read, in one message) / INFERRED (which commands take how many operands) | the 3477 carried out a counter load followed by Write Data and Load Cursor, and two counter loads followed by a read, each sent as one message. DSKT01's controller code sends one command a transmission, so this does not change its run |
-| Insert Character, Read Field Immediate and unknown codes change nothing and are counted. 3C, 5C and 1F are not modelled: the 3477 refuses 3C and 1F with exception status 4, and answers 5C with its vital product data | — / observed in the terminal firmware (em34xx) (3C, 1F, 5C) | `console screen` shows the count; DSKT01 sends none of these |
+| Insert Character, Read Field Immediate and unknown codes change nothing and are counted. 3C, 5C and 1F are not modelled: the 3477 refuses 3C and 1F with exception status 4, and answers 5C with its vital product data | — / observed in the terminal firmware (em34xx) (3C, 1F, 5C) | `show console screen` shows the count; DSKT01 sends none of these |
 | 24 × 80 only | ASSUMED | the 5362's console is a 1920-cell display; 27 × 132 waits for a reference that needs it |
 | Keyboard: the 122-key typewriter keyboard, keyboard ID 02, in the code set the 3477 sends for it: one code a key position. Digit row 31-3C (1 to 9, 0, hyphen, equals), Q row from 21, A row from 11 (then semicolon 1A, apostrophe 1B), Z row from 01 (comma 08, period 09, slash 0A), space bar 0F, Enter 68 (right of the space bar), Field Exit 2D, Tab (Field Advance) 20, Backtab (Field Backspace) 4B, Backspace 3D, Reset 7E, Attn 7C, Help 7D, Print 6E, Dup 4C, Erase Input 67, New Line 0C, Insert 6C, cursor up 71, down 70, left 72, right 73, Field+ 4D, Field- 4E | observed in the terminal firmware (em34xx) (letters, digits, Enter, Field Exit, Tab, Backspace, Reset, Attn, Shift, F1-F12 checked key by key; the rest from em34xx's own key-by-key table of the same firmware) / documented in em34xx's notes on IBM's twinax attachment manual (the code set, figure 105) | under em34xx the 3477 reported keyboard ID 02 and sent these codes. With keyboard ID 02 answered, DSKT01's controller code echoes the digits, takes 68 as Enter (18 then Enter goes on to the next menu, as before), and takes 3D as Backspace: 9, Backspace, 1 and Enter chose option 1. The 5255 code set the station used before (keyboard ID 00, which the empty answer gave) is gone |
 | Shift goes as a key of its own: 57 when pressed, D7 when released, around the shifted key. A key in the upper shift position is sent with Shift around it: Sys Req (Shift with Attn), Delete (Shift with Insert), Roll Up and Roll Down (Shift with cursor up and down) | observed in the terminal firmware (em34xx) | the 3477 sent 57 before and D7 after a shifted key. Letters still go unshifted whatever their case; shifted punctuation has no table yet |
@@ -2123,10 +2130,11 @@ of a 60 MB or larger machine, which section 18.6 adds.
 | A write with 25 bit 80 leaves sectors whose check field does not match their data. A read with the bit gets them; a read or verify without it is rejected with 26 80 (data check). A plain write makes the sector good again | ASSUMED (the meaning) / INFERRED (the outcomes) | the same adapter test writes three sectors that way, reads one back with the bit, verifies it without and wants the data check, then writes it plainly and verifies it cleanly |
 | Bad parity on a register read of device 1 does not occur: the DPC check stays for device numbers with nothing behind them (18.1) | INFERRED | the supervisor reads 20 right after the reset and halted on the check when device 1 was empty |
 | Storage-to-buffer moves (IOL 8 40 with IOCL C 04) fill the selected buffer one after another: each starts where the last ended, and IOL 8 60 sets the position back to the buffer's start. The buffer keeps its bytes across IOL 8 60 | INFERRED (one program) | the load module directory search (Reload, function 2) resets the buffer once, then makes eight 1024-byte moves while its storage address walks through its argument area, and its scan then needs the argument's first 256 bytes at buffer offsets 0-FF. The setup's scan segment makes one move after a reset, which this leaves as it was. A buffer-to-storage move still starts at the buffer's start (ASSUMED) |
-| Under IOL 9 0E a storage-to-buffer move carries one block (the first IOL 1 + 1 bytes, then 128), not the whole transfer. A 21ED write started in step (IOL 8 20) after such moves, with IOL 0 short of FF, takes its bytes from the buffer, the moved bytes over and over, with no cycle steal and the address left as it was; IOL 8 60 between the moves and the write keeps the bytes. The moved count is in the checkpoint (version 54) | `DataStorageAttachment::bufferTransfer`, `fromStorage` | INFERRED (the rule, from the microcode's own fill routine) / ASSUMED (the two limits, mode 0E and IOL 0 short of FF: each the narrowest that separates the runs seen) | the generation fills the VTOC's unused slots and the history file with one 256-byte pattern: eight one-block moves with the address set back every second, then one in-step write of 20 sectors (IOL 0 27, and F3 for the history file). Copying the whole transfer from storage put control-storage data in 18 VTOC sectors, and SSP's IPL procedure stopped on them (SYS-1966); with the rule the VTOC and the history file match a natively installed 5.1 disk. Applied to IOL 0 FF writes too, it caught ordinary single-sector writes after the same routine and put the library one sector late; applied to any IOL 9 with bit 08, it broke the IPL's two 0C moves of a whole 1024 bytes (SRC CFD2) |
+| Under IOL 9 0E a storage-to-buffer move carries one block (the first IOL 1 + 1 bytes, then 128), not the whole transfer. A 21ED write started in step (IOL 8 20) after such moves, with IOL 0 short of FF, takes its bytes from the buffer, the moved bytes over and over, with no cycle steal and the address left as it was; IOL 8 60 between the moves and the write keeps the bytes. The diskette card asks for them a sector at a time, and each sector goes on where the one before stopped, until the last block or the next IOL 8 (INIT writes its label track this way). The moved count is in the checkpoint (version 54) | `DataStorageAttachment::bufferTransfer`, `fromStorage` | INFERRED (the rule, from the microcode's own fill routine) / ASSUMED (the two limits, mode 0E and IOL 0 short of FF: each the narrowest that separates the runs seen) | the generation fills the VTOC's unused slots and the history file with one 256-byte pattern: eight one-block moves with the address set back every second, then one in-step write of 20 sectors (IOL 0 27, and F3 for the history file). Copying the whole transfer from storage put control-storage data in 18 VTOC sectors, and SSP's IPL procedure stopped on them (SYS-1966); with the rule the VTOC and the history file match a natively installed 5.1 disk. Applied to IOL 0 FF writes too, it caught ordinary single-sector writes after the same routine and put the library one sector late; applied to any IOL 9 with bit 08, it broke the IPL's two 0C moves of a whole 1024 bytes (SRC CFD2) |
 | A scan started with IOL 8 20 (the byte serializer) walks the buffer in step with the data: buffer byte k against data byte k. Delimiter bytes (IOL A) compare nothing; each run of other bytes is one argument, judged in turn, and the first whose compare satisfies IOL 9's condition is the hit. IOS 8 shows that argument's compare and the hit; IOS A is the buffer offset of the delimiter after it. With no hit IOS 8 shows the last argument's compare without the hit, and IOS A the data's length (ASSUMED) | INFERRED (one program) | the directory search fills the buffer with one 8-byte pattern per directory entry (the 2-byte module ID, six FF delimiters), scans with IOL 9 30 and IOL 8 20, posts completion 44 on IOS 8 equal and hit, and takes IOS A - 1, halved, as the word offset of the hit entry, whose next words it reads as the module's sector and length from the sector the scan left in storage. Without it the search found no module and the Reload halted with SRC 0001 at 479 million instructions |
 | A device's scan that hits passes its data through the buffer: afterwards the buffer holds the data from its system origin, and a buffer -> storage move (IOL 8 40) gives them, not the arguments. A scan fed by the wrap keeps its arguments (18.11 W-7) | INFERRED (one program) | right after the directory search's hit the Reload moves the buffer to control storage where the scan's storage address was left, and soon after tests a word in that area (two bits of it send the Reload down its dump path, SRC 0041 and the System Termination Utility). With the arguments (the module ID and FF delimiters) left in the buffer the word read FFFF and the Reload took the dump path; with the sector's data it goes on (SRC 2031-2036). The setup's diskette scan and the wrap tests are unchanged |
 | A device's scan in step with the serializer (IOL 8 20) stores nothing in main storage: its data go only through the buffer, the storage address stays where it was and no block is counted. The CSP's buffer -> storage move after a hit puts the hit sector at the request's buffer. This reverses, for in-step scans only, the earlier assumption that a scan's data always go to storage; a scan started with IOL 8 00 (the setup's scan segment) still stores them, and with the reversal applied to it too the setup's checkout halted with SRC CFD2 | INFERRED (one program; the reversal) / ASSUMED (IOL 8 00 still storing, kept because the setup passes with it) | SSP's library directory search starts each sector's scan without loading the storage address again. With each scanned sector stored and the address running on, some 34 KB of directory data overwrote the request's own block in main storage, the completion matched no request and the MSP was never resumed. With scans kept out of storage the hit sector lands at the request's buffer, SSP reads the phase 1 program from the library and writes it to the IPL region, as the native install does |
+| Any other device to storage transfer in step with the serializer (IOL 8 20) stores nothing either: the storage address stays. Its blocks are counted. Whether the buffer keeps the data afterwards is not modelled | INFERRED (one program) / ASSUMED (the count) | SSP's INIT reads every track back this way after it formats it, with the storage address still at the end of the ID table it formatted from. Stored, the fill bytes ran over the table (128 bytes a sector, 6656 on cylinder 0 head 1), the next track was formatted with B8 B6 B7 B9 for IDs, and INIT called three cylinders defective and gave up (SYS-1684, SYS-1671). It builds each track's IDs by adding to the last track's, so the table has to survive the read |
 | A device's scan that ends without a hit leaves the arguments in the buffer, so the next sector's scan, started without loading them again, meets them | INFERRED (two programs) | SSP's search of the library directory loads its arguments once and scans one sector at a time. With the data left in the buffer after a miss, the second sector was compared with the first sector's data, a false hit at its first argument, and SSP took the program it looked for as missing. With the arguments kept the search walks on to the entry, 133 sectors in, as the native install's single scan finds it |
 | Command 10 while the attachment scans reads sector after sector from the address, at most as many as 24 counts (a negative number as for a verify, 00 one), and stops at the first that satisfies the scan. That sector, or the last one when none does, is the one passed to the attachment and judged. 22, 23 and 25 then name it (head, cylinder, sector); 24 is the next row's. Sectors run on across heads and cylinders in linear order (ASSUMED) | INFERRED (one program) | the directory search sets 24 to F6 (ten sectors, the directory's allocation) with one read and the attachment's length one sector, then reads 22-25 back; the module it wants is in the directory's third sector. A read without a scan still moves the attachment's length whatever 24 holds |
 | After a scan by command 10, 24 has counted up by the sectors that did not satisfy it: on a hit the sectors before the hit sector, on a miss all of them. So a hit in the range's last sector leaves FF (from EB over 21 sectors), a miss over the same range 00, and a one-sector scan (24 = 00) 00 on a hit and 01 on a miss. This replaces "counted up by the sectors read", which counted the hit sector too | INFERRED (two programs) | SSP's BLDLIBR scans the VTOC's 21 sectors for a free slot, which was in the last of them. The microcode gives SSP the hit sector as the range's first plus how far 24 moved; with the hit sector counted that was one past the range, SSP took its out-of-range path, wrote no VTOC entry and reported nothing, and a second BLDLIBR of the same name was accepted. The native model's SVC gives the hit sector itself (1-based). With this rule the entry is written and the second BLDLIBR is refused, as natively. "Sectors read minus one" (the read and write rule) fits SSP's case too, but it broke the microcode's own one-sector loop in the library directory search, which needs a miss to move 24 from 00: the loop then walked the whole library without the hit it found before |
@@ -2313,8 +2321,8 @@ gives the tape adapter's slot as "feature; if 60 Mb or more of disk storage"
 the setup's tape segment WB200 starts with an I/O to A0 that only that
 machine answers; a 30 MB machine with a tape was never sold. So on a 30 MB
 machine with `attach tape0` SIM/36 leaves the adapter out and prints once:
-`note: the 6157 tape feature needs a 60 MB or larger disk0 (create disk0
-<file> 60M); this 30 MB 5362 has no tape adapter`. Without a tape drive,
+`note: this 30 MB 5362 has no tape adapter; the 6157 needs a 60 MB disk0
+(create disk0 <file> 60M)`. Without a tape drive,
 device 2 is not there: 48 reads 00 with a DPC parity check, as before.
 There is no bus coupler at A0 (section 18.6), and the tape's UDT record
 names no controller in front of it (byte 1 FF). The cartridge can come and go. Checkpoints carry the adapter, the
@@ -2381,9 +2389,9 @@ Configure-Customize offers the 6157. The route, from that menu:
 | The checkout | You do | What runs |
 |---|---|---|
 | shows its menu | `2` and Enter | the checkout asks for the wrap connector |
-| wants the wrap connector | `tape wrap on`, Enter | a transient tests the adapter's lines and data bus through the plug: data out comes back as data in, and Reset, Online, Request and 45 bit 02 come back on 44 |
-| wants the drive back on its cable with a scratch cartridge | `tape wrap off`, `tape load <file> new`, Enter | reset, status and self test 1 (C2), then reset, status, select, retension (24) and self test 2 (CA), which erases the cartridge |
-| wants the cartridge write-protected | `tape unload`, `tape load <file> ro`, Enter | the drive's own self test (CB), which needs a protected cartridge |
+| wants the wrap connector | `set tape0 wrap on`, Enter | a transient tests the adapter's lines and data bus through the plug: data out comes back as data in, and Reset, Online, Request and 45 bit 02 come back on 44 |
+| wants the drive back on its cable with a scratch cartridge | `set tape0 wrap off`, `attach tape0 <file> new`, Enter | reset, status and self test 1 (C2), then reset, status, select, retension (24) and self test 2 (CA), which erases the cartridge |
+| wants the cartridge write-protected | `eject tape0`, `attach tape0 <file> ro`, Enter | the drive's own self test (CB), which needs a protected cartridge |
 | reports success | Attn | back to the menu; `3` and Enter ends the checkout |
 
 Each step answers as the real checkout does when the operator gets it
@@ -2397,7 +2405,7 @@ codes, FD and 81, for the first two (TP-34).
 | T-1 | The wrap connector at the adapter's cable connector loops the host's lines back. Request comes back as Ready (44 10), Reset as Exception (44 04), Online as 44 bit 20, and 45 bit 02 as 44 bits 02 and 01. 44 then shows the looped lines and no latches. The drive sees nothing of it | INFERRED (masks) / ASSUMED (which line feeds which bit) | the plug test writes 45 14 and wants 44 24 under the mask F5, then 45 0A and wants 10 and 02 set and 11 under the mask, then 45 00 and wants 00. The pairing of 14 to 24 and of 0A to 13 is not unique; the one chosen follows the QIC-02 line names |
 | T-2 | Through the plug the 49 strobe brings data out back as data in, unchanged. A byte with an odd number of ones arrives with bad parity (47 bit 10). The plug does not loop the parity line, and the adapter sees it held up | INFERRED | the plug test sends AA, 55 and 00 and wants each back with 4B at 02 and at 01. It wants no parity error for FF and wants one for 01 and for 10 |
 | T-3 | Exception rising while the host holds Reset is the drive answering the reset: 44 shows it on the line but does not latch it. A rise at any other time latches 04 as before | INFERRED | the drive tests reset a drive whose status was already read, never write 44 10, and after the six status bytes want 44 without 04 (CSU-5BF4 otherwise). The first reset after power-on found Exception already up, so it latched nothing either way |
-| T-4 | The wrap connector is an operator action, `tape wrap on\|off` on the `tape` verb, and belongs to the machine's tape drive (`devices::TapeDrive`), like its cartridge | own design | the checkout tells the operator to plug it in and out. Nothing in the adapter can do it |
+| T-4 | The wrap connector is an operator action, `set tape0 wrap on\|off`, and belongs to the machine's tape drive (`devices::TapeDrive`), like its cartridge | own design | the checkout tells the operator to plug it in and out. Nothing in the adapter can do it |
 
 `show csp`'s drive line now counts what the drive did to the cartridge:
 `n motion(s)`, which is rewinds, retensions, erases, spaces and self test 2,
@@ -2486,7 +2494,7 @@ has the route, the command file and the gate.
 
 | Rule | Where | Grade | Evidence |
 |---|---|---|---|
-| The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source` only sets the run function the machine is built with (diskette function 3, disk function 1); from then on the function the panel holds at a Load decides, on the modelled panel and on the card alike, so `panel function 2` and `panel press load` on a machine built from the diskette is a Reload. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. What a disk IPL with 10 does next is open |
+| The IPL status byte (processor sense 7) carries the run function's IPL type: 00 for function 1, 10 for function 2 (Reload), 20 for function 3. `set machine ipl-source` only sets the run function the machine is built with (diskette function 3, disk function 1); from then on the function the panel holds at a Load decides, on the modelled panel and on the card alike, so `set panel function 2` and `press panel load` on a machine built from the diskette is a Reload. The panel's function is read again at each power-on reset | `MicrocodeControlProcessor::iplStatusFor`, `configurePanel`, `powerOnReset` | VERIFIED (the bytes: the control panel card's own firmware, run on SIM/36's 8051 core, answers sense 7 with 00/10/20 for functions 1/2/3) / INFERRED (what the microcode does with 10) | track P2's measurement. What a disk IPL with 10 does next is open |
 | Configure-Customize writes the CSP's disk area through the disk volume, so a read-write `disk0` keeps it after quitting | `FixedDiskDrive::writeSector` | VERIFIED (SIM/36 runs) | the finished disk read back from its file IPLs in a new process; the unit test writes, closes and reads back |
 | A SIM/36 native volume has no CSP bootstrap at the 63rd sector | `test/microcode-load.py` volumes | VERIFIED (SIM/36 runs) | the ROS enters 1F00 and loops at 1000 |
 
@@ -2511,24 +2519,24 @@ functions are a separate processor's code, outside the CSP: modelling them in
 SIM/36's panel model is the correct layering, not a stopgap. The one exception
 is function 7 (below), which is CSP microcode loaded from disk.
 
-**The `panel` verb.** `panel` shows the panel; `panel function <1-E>` selects
-the function; `panel key normal|service|manual` turns the security key;
-`panel enter <hex>` keys digits into the entry/display; `panel clear` clears
-the entry; `panel press load|start|stop|enter` presses a key. It is a
-device-operation verb, beside `console` and `station`, not beside the
+**The panel commands.** `show panel` shows the panel; `set panel function <1-E>` selects
+the function; `set panel key normal|service|manual` turns the security key;
+`set panel data <hex>` keys digits into the entry/display; `clear panel` clears
+the entry; `press panel load|start|stop|enter` presses a key. It is a
+device-operation command, beside the console and station ones, not beside the
 monitor's own `show`/`dump`/`poke`/`break`/`step`: those are SIM/36's view of
-the machine, while `panel` operates the guest's panel the way an operator
+the machine, while the panel commands operate the guest's panel the way an operator
 does. So it adds no second debugging command family (the user's standing
 rule), and the §18.9 tests prove its results equal the monitor's own on the
 same state. On the native CSP it refuses, as the `cs` forms do.
 
 **The 5362 functions** (SY31‑9016, in our own words):
 
-| Fn | What it is | What `panel` does |
+| Fn | What it is | What the panel commands do |
 |---|---|---|
 | `1`–`4` | IPL, Reload, IPL diagnostic diskette, Dump | `press load` in 1-3 resets the machine in place (the same reset as `ipl`) and IPLs with that function: sense 7 is 00, 10 or 20; `3` needs the key in Service |
 | `5`,`6`,`8` | System Reset, Power Off, Lamp Test | reported |
-| `7` | Console Alter/Display | a CSP microcode utility loaded from disk (main storage, control storage, disk, I/O storage, MSP registers from the console): the panel only starts it; SIM/36 does not emulate it. The monitor's `dump`/`poke`/`sector` are that capability (§20), and function 7 runs unmodified once an SSP system runs on the CSP |
+| `7` | Console Alter/Display | a CSP microcode utility loaded from disk (main storage, control storage, disk, I/O storage, MSP registers from the console): the panel only starts it; SIM/36 does not emulate it. The monitor's `dump`, `poke`, `show disk0 sector` and `write disk0 sector` are that capability (§20), and function 7 runs unmodified once an SSP system runs on the CSP |
 | `9` | Start CSP | resumes; `start` runs it |
 | `A` | Communications line status | reserved here |
 | `B` | Display CSP status | shows the running level and MAR |
@@ -2682,7 +2690,7 @@ its processor, so a restore goes on exactly where the save was. The program and
 the ROS come from this session's files. Restoring a card record without the
 program is refused, with the command that configures it.
 
-**The `panel` verb** keeps its words, which work the card's keys and switch:
+**The panel commands** stay the same and work the card's keys and switch:
 
 | Words | What they do on the card |
 |---|---|
@@ -2698,22 +2706,22 @@ The answer is the panel as it then shows: digits, function, lights and
 switch.
 
 **Load in a run function**, with or without the card, does what the panel's
-Load does: `panel function 2` then `panel press load` resets the whole machine
+Load does: `set panel function 2` then `press panel load` resets the whole machine
 in place and IPLs with function 2. The reset covers the CSP, the MSP and the
 attachments; the media stay attached. With the card its program then does
 the IPL. Without it the modelled panel answers sense 7 with 10 for
-function 2. With the card, function 2 and 3 are selected at Service (`panel
+function 2. With the card, function 2 and 3 are selected at Service (`set panel
 key service` first), as on the real panel. Without it only function 3 asks
 for Service. `ipl` stays the monitor's own reset.
 
 **The IPL option at Load.** The ROS and the microcode read the IPL option
 from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the
 digits a machine starts with, and is fixed once the machine has IPLed.
-Without the card, digits keyed with `panel enter` after `panel function`
+Without the card, digits keyed with `set panel data` after `set panel function`
 (which clears them) become the option for that Load, and the answer to
-`panel press load` names it. With no digits keyed the machine's option
+`press panel load` names it. With no digits keyed the machine's option
 stays. So a machine set up with option 1000 (the customer setup) does a
-normal disk IPL with `panel function 1`, `panel enter 0000`, `panel press
+normal disk IPL with `set panel function 1`, `set panel data 0000`, `press panel
 load`. If it is left at 1000, the disk IPL's microcode refuses the option
 and stops with its own error SRC once it has loaded. With the card, its
 digits are keyed the same way, but the card's power-on at Load keys the
@@ -2821,7 +2829,7 @@ sim36 -c images/selftest-5362.sim
 sim36> ipl
 ```
 
-Watch the console with `console screen`, or connect a TN5250 client to the
+Watch the console with `show console screen`, or connect a TN5250 client to the
 station multiplexer (127.0.0.1:2300). The template does the setup guide's
 checkout, which on the real machine is: key in Service, panel function 3,
 IPL option 1000. For SIM/36 that is:
@@ -2842,7 +2850,7 @@ machine 10 to 20 minutes). The screen then clears and the menu appears.
 `show csp` shows the panel SRC, the CSP/I and the attachments at any
 point. `trace ws` logs every twinax message to the console.
 
-At the menu, `console type 18` and `console send Enter` (or a TN5250
+At the menu, `type console 18` and `send console Enter` (or a TN5250
 client's Enter) choose United States; the controller echoes the digits in
 the option field, and the setup goes on to its next menu, the keyboard
 character set selection. The console's keyboard is the code set the
@@ -2852,8 +2860,8 @@ period and Enter so far.
 Answered to the end as a US customer would, the program takes, after 18:
 keyboard 23, location 3, then 1 three times to confirm the configuration
 and features shown and to install nothing more. It then asks for diskette 2,
-diskette 3, diskette 2 and diskette 3 again: at each request `diskette
-eject`, `diskette insert <capture>` and Enter. It writes the configuration
+diskette 3, diskette 2 and diskette 3 again: at each request `eject
+diskette0`, `attach diskette0 <capture>` and Enter. It writes the configuration
 to the fixed disk while it shows a processing screen (the longest wait,
 about 170 million instructions after the second diskette 2), reports it
 complete, and asks for diskette 1 back. With DSKT01 in again, Enter starts
@@ -2866,10 +2874,10 @@ power-on, some four and a half minutes, and the fixed disk then holds about
 **On a 60 MB machine with a 6157** (`create disk0 <file> 60M`, `attach
 tape0 <file> new`) the same answers reach a checkout menu with a third
 option, the tape. Choosing it (2) runs the 6157 checkout, which asks you
-to work the hardware. When it wants the wrap connector, use `tape wrap
-on`. When it wants the drive back with a scratch cartridge, use `tape wrap
-off` and `tape load <file> new`. When it wants the cartridge protected, use
-`tape unload` and `tape load <file> ro`. Press Enter after each. Attn after
+to work the hardware. When it wants the wrap connector, use `set tape0 wrap
+on`. When it wants the drive back with a scratch cartridge, use `set tape0 wrap
+off` and `attach tape0 <file> new`. When it wants the cartridge protected, use
+`eject tape0` and `attach tape0 <file> ro`. Press Enter after each. Attn after
 the success screen returns to the menu, where 3 ends the checkout (section 18.7 has the
 table). The 60 MB and two-drive (120 MB) machines without a tape take
 exactly the 30 MB answers.
@@ -2932,7 +2940,7 @@ leaves it out.
   122-key typewriter keyboard (§18.3): letters, digits, Enter, the PF
   keys, Attn, Sys Req, Tab, Backspace, Field Exit and the other editing
   keys have their codes. Shifted punctuation has no table yet, and the
-  keyboard is the US one; `console send <hex>` presses any code by hand.
+  keyboard is the US one; `send console <hex>` presses any code by hand.
 - **The countdown.** During checkout the processor draws a large digit,
   seven rows by eight columns of reverse-image blanks, in the middle of
   the console. Each pass polls the console until it answers with power-on
@@ -2980,8 +2988,8 @@ it; `findmem <hex>` searches it — the aid's "Alter/Display Storage" with a
 search the aid does not have.
 
 **Disk storage.** `vtoc [system|user]` lists the volume's files and where each
-one lives; `lib <name>` lists a library's members; `sector <n> [count]`
-displays a disk sector; and `sector <n> <byte-offset> <hex bytes>` alters one —
+one lives; `show lib <name>` lists a library's members; `show disk0 sector <n> [count]`
+displays a disk sector; and `write disk0 sector <n> <byte-offset> <hex bytes>` alters one —
 the disk-storage counterpart of `poke`, and the aid's "Alter/Display Disk
 Storage". A read-only attach refuses the alter; an overlay accepts it and keeps
 it in memory, so a licensed volume is never changed on disk.
@@ -2989,18 +2997,16 @@ it in memory, so a licensed volume is never changed on disk.
 So the goal the aid is used for — find the file that holds the sign-on data
 from a pointer in main storage, read its disk sector, and, to reset a lost
 sign-on, change it — is `findmem`/`dump` to locate the pointer, `vtoc` to find
-the file, `sector` to display the record, and `sector <n> <off> <hex>` to
+the file, `show disk0 sector` to display the record, and `write disk0 sector <n> <off> <hex>` to
 change it. The monitor adds what the panel and the aid cannot: `findmem`
-searches, `whereis`/`lib`/`vtoc` name what is where, and `break`/`watch` stop
+searches, `whereis`, `show lib` and `vtoc` name what is where, and `break`/`watch` stop
 the machine when a chosen word is used or changed.
 
 **Why a disk-sector alter was added.** The monitor already displayed disk
-sectors (`sector`) and displayed and altered main storage (`dump`/`poke`), but
+sectors and displayed and altered main storage (`dump`/`poke`), but
 it could not alter a disk sector — the one thing the aid's "Alter/Display Disk
-Storage" does that SIM/36 could not. The alter form of `sector` closes that
-gap. It is not a new verb or command family (the user's standing rule): it is
-`sector` with a write, told apart from the display form by its third argument,
-exactly as `poke` is the write beside `dump`.
+Storage" does that SIM/36 could not. `write disk0 sector` closes that gap: it is
+to `show disk0 sector` what `poke` is to `dump`.
 
 **What still waits.** Function 7 itself — IBM's own Console Alter/Display —
 runs from the console and needs an SSP system on the microcode CSP, which is
@@ -3048,7 +3054,7 @@ All of it is IBM's and not part of SIM/36:
 typed at the monitor (or replayed with `do`). Configure-Customize writes part
 of its result for the customer engineer into the machine rather than the disk
 file, so the setup, the Reload and the disk IPL belong in one session, or
-continue from a checkpoint (`snapshot save` / `snapshot load`), which carries
+continue from a checkpoint (`save snapshot` / `load snapshot`), which carries
 the disk with it.
 
 1. Answer Configure-Customize to the end of its checkout (§19.2).
@@ -3057,14 +3063,14 @@ the disk with it.
 
    ```text
    stop
-   diskette eject
-   diskette insert <volume 01>
-   panel function 2
-   panel press load
+   eject diskette0
+   attach diskette0 <volume 01>
+   set panel function 2
+   press panel load
    stop
    ```
 
-   `panel press load` starts the machine; `stop` hands the monitor back so
+   `press panel load` starts the machine; `stop` hands the monitor back so
    that `step` (or `start`) runs it on. The Reload loads the CSP microcode
    from the disk, then SSP's IPL program from the diskette, and comes to the
    generation and reload sign-on panel about 560 million CSP instructions
@@ -3073,8 +3079,8 @@ the disk with it.
 3. Type `N` and Enter, then Enter on the messages panel. SSP formats its
    part of the disk (a single write of some 54,000 sectors, several hundred
    million instructions) and reads volume 01.
-4. When the panel asks for the next volume, `diskette eject`, `diskette
-   insert` that volume, and Enter: 02, then 05, 06 and 07. A wrong volume
+4. When the panel asks for the next volume, `eject diskette0`, `attach diskette0`
+   that volume, and Enter: 02, then 05, 06 and 07. A wrong volume
    gets an out-of-sequence message and the request again. Each volume takes
    up to about 260 million instructions.
 5. After volume 07 SSP finds its phase 1 IPL program in the new library,
@@ -3085,14 +3091,14 @@ the disk with it.
 
    ```text
    stop
-   diskette eject
-   panel function 1
-   panel enter 0000
-   panel press load
+   eject diskette0
+   set panel function 1
+   set panel data 0000
+   press panel load
    stop
    ```
 
-   `panel enter 0000` keys option 0000: the machine was set up with the
+   `set panel data 0000` keys option 0000: the machine was set up with the
    setup's option 1000, which the disk IPL refuses (§18.10).
 
 The CSP loads its code from the disk, runs its device tests (the SRC
@@ -3102,25 +3108,25 @@ panel. From there it is an SSP IPL as on the native CSP. Sign on as
 [Installing SSP 5.1](installing-ssp-5.1.md) does on the native machine:
 
 ```text
-console type OPER
-console send tab
-console send tab
-console send tab
-console send tab
-console type 121687
-console type 120000
-console send Enter
+type console OPER
+send console tab
+send console tab
+send console tab
+send console tab
+type console 121687
+type console 120000
+send console Enter
 ```
 
 The date and time fields fill and the cursor moves on by itself. A
 TN5250 client on the console is given only the field the cursor stands in
 (§18.3), so it can fill one field at a time; on the multi-field sign-on
 panels (the Reload's and the IPL's) move between fields with
-`console send tab` at the monitor. SSP's IPL
+`send console tab` at the monitor. SSP's IPL
 procedure rebuilds its files and comes to the main help menu, the cursor
 in its command field, within about 100 million instructions. `STATUS` and
 Enter show the session's status; `CATALOG` lists the disk on a 27 x 132
-screen, and Enter at its prompt brings the menu back. `console screen`
+screen, and Enter at its prompt brings the menu back. `show console screen`
 then shows 27 rows of 132; a TN5250 client on the console needs a
 27 x 132 terminal type to show them (`tn5250 env.TERM=IBM-3477-FG ...`,
 RUNNING.md "Screen size: 24x80 or 27x132").
@@ -3132,9 +3138,9 @@ fix the lines draw clean too, so the install was never at fault; stage 5
 of `ssp_install_5362` checks that the heading rows stay blank where the
 pieces landed.
 
-`console screen` shows the console at any point; `diskette` counts what the
-microcode's diskette card read; `show csp` shows the panel SRC and the
-disk's written sectors; `snapshot extract` writes a checkpoint's disk to a
+`show console screen` shows the console at any point; `trace disk` counts what
+the microcode's diskette card read; `show csp` shows the panel SRC and the
+disk's written sectors; `extract snapshot` writes a checkpoint's disk to a
 host file for the volume tools.
 
 The route needed these attachment rules, each graded in §18: the LM byte
@@ -3151,7 +3157,7 @@ the adapter's ninth count bit on transmit (18.3).
 ### 21.3 The gate
 
 `test/ssp-install-5362.py` (ctest `ssp_install_5362`, labels `firmware` and
-`slow`) runs the route in six stages, each from the checkpoint the one
+`slow`) runs the route in seven stages, each from the checkpoint the one
 before saved: the setup to its menu, Configure-Customize and the Reload to
 the sign-on panel, the Reload through every volume to generation complete,
 the disk IPL to the IPL sign-on panel, and the session: the first sign-on to
@@ -3167,7 +3173,12 @@ line's size, 27 rows of 132 drawn, text past column 80, the cursor below
 row 24, waiting), and Enter has to bring the menu back at 24 x 80 with the
 cursor in its command field. A sixth stage signs on from the IPL checkpoint
 at a stand-in terminal on a TWX1 cable (`sim36_twx1_terminal`), after
-unplugging and replugging it, and has to reach the same menu. From scratch it takes about 12 minutes (725 s on the development machine; the session stage alone about 40 s). With
+unplugging and replugging it, and has to reach the same menu. A seventh
+stage formats a diskette with `INIT ...,FORMAT` and another with `FORMAT2`,
+saves a library to each, ejects it, and in a second run from the session
+checkpoint restores the library from the image (`FORMAT`) or from the
+exported ImageDisk file (`FORMAT2`). It checks the image's size and labels
+and the VTOC. From scratch the gate takes about 15 minutes. With
 `SIM36_SSP_INSTALL_CHECKPOINTS` set to a folder it keeps each stage's
 checkpoint there and a later run starts from the last good one. It needs
 `SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder

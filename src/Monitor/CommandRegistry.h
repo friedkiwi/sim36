@@ -19,6 +19,21 @@ struct Command {
     std::vector<const char*> aliases;
 };
 
+// What `show` takes: its object, whether that needs a constructed machine,
+// and its arguments.
+struct ShowTarget {
+    const char* name;
+    bool machine;
+    const char* arguments;
+    const char* summary;
+};
+
+// A removed form's leading words, and the command that replaced it.
+struct OldForm {
+    const char* words;
+    const char* replacement;
+};
+
 class CommandRegistry {
 public:
     // Case-insensitive lookup by name or alias; nullptr when unknown.
@@ -28,6 +43,12 @@ public:
     static std::vector<std::string> canonicalize(std::vector<std::string> tokens);
 
     static const std::vector<Command>& all();
+    static const std::vector<ShowTarget>& showTargets();
+    static const std::vector<OldForm>& removedForms();
+    // "diskette eject: use 'eject diskette0'" for a removed form, else empty.
+    static std::string removedFormMessage(const std::vector<std::string>& tokens);
+    // Why `tokens` names no command; a removed form names its replacement.
+    static std::string unknownCommandMessage(const std::vector<std::string>& tokens);
 
     static bool isMachineShowTarget(const std::string& target);
     static bool isShowTarget(const std::string& target);

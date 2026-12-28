@@ -12,7 +12,7 @@ deliverWorkStationControllerFunction, so this gate does not press it.)
 
 Asserted on the TN5250 client of station 0.0 and on the monitor:
   - the client receives RFC 1205 opcode 0B, Turn On Message Light;
-  - `console show` says the indicator is on;
+  - `show console` says the indicator is on;
   - the trace shows the display check issuing command 33 for the console's unit.
 
 SIM36_VOLUME  an SSP volume that signs on user YVANJ at the console (skipped
@@ -113,12 +113,12 @@ def main():
         while not lit() and time.monotonic() < deadline:
             time.sleep(0.1)
         check("client receives Turn On Message Light (0B)", lit() and session.message_waiting)
-        wait_monitor("issues command 33 (set message waiting on)", timeout=30)
+        wait_monitor(") command 33 (set message waiting on)", timeout=30)
         check("trace: the display check issues command 33", True)
         mark = len(transcript)
-        command("console show")
+        command("show console")
         wait_monitor("console: message waiting indicator is ON", timeout=30, after=mark)
-        check("`console show` reports the indicator on", True)
+        check("`show console` reports the indicator on", True)
     except Exception as e:  # noqa: BLE001 - report and fail
         print("FAIL: %s" % e)
         if session is not None:

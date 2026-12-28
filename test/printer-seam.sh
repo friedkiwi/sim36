@@ -14,7 +14,7 @@
 # figure 4 print record and the section 10.3 figure 6 null print record. That is
 # the part that is evidence. The client is deliberately not the one the
 # emulator was developed against, so agreement between them is not a tautology
-# the way `wsioch` and the model are.
+# the way `call svc` and the model are.
 #
 # `lp5250d` itself is the interoperability check and is run by hand, because
 # it needs to be installed and it forks.
@@ -65,11 +65,11 @@ check() {   # check <name> <file> <fixed-string pattern>
 cat > "$TMP/idle.sim" <<'EOF'
 ipl pause
 trace ws
-wsconfig
+show wsconfig
 boot
-prtwrite 0.4 C1C2C3
-prtend 0.4
-stations
+write 0.4 C1C2C3
+end 0.4
+show stations
 quit
 EOF
 
@@ -100,9 +100,9 @@ check "with nothing attached the printer answers not ready" "$TMP/idle.out" \
 check "and the guest sees device not attached, completion 41" "$TMP/idle.out" \
       "completion 41, +13=28 +17/18=02 03"
 
-# prtend ends the job by hand, and the trace names it.
-check "prtend ends the job and names itself" "$TMP/idle.out" \
-      "printer 0.4: end of job (the monitor's prtend)"
+# `end` ends the job by hand, and the trace names it.
+check "end ends the job and names itself" "$TMP/idle.out" \
+      "printer 0.4: end of job (the monitor's end)"
 
 # ---------------------------------------------------------------------------
 # 2. The configuration refuses what it cannot honestly express.
@@ -117,7 +117,7 @@ refuse() {   # refuse <name> <sed-expression-applied-to-printer.conf> <pattern>
 refuse "an unemulated printer personality is refused, with the reason" \
        's|^  role             = printer$|  role             = printer\
   device_code      = PD|' \
-       "different physical printer personality that sim36 does not emulate"
+       "a printer's device_code is PB; PD is not emulated"
 # signon_at_ipl is valid native display ownership policy. It is deliberately
 # not tested as printer behavior here: it is neither a printer protocol option
 # nor TFRM36 AUTOSIGNON.
@@ -208,9 +208,9 @@ feed_live_monitor() {
     sleep 6
     echo "boot"
     sleep 2
-    echo "prtwrite 0.4 C1C2C3"
+    echo "write 0.4 C1C2C3"
     sleep 2
-    echo "prtend 0.4"
+    echo "end 0.4"
     sleep 3
     echo "quit"
 }
@@ -267,7 +267,7 @@ check "the startup response is sent once negotiation completes" "$TMP/live.out" 
 feed_mismatch_monitor() {
     echo "ipl pause"
     sleep 7
-    echo "stations"
+    echo "show stations"
     sleep 1
     echo "quit"
 }
@@ -280,12 +280,12 @@ sleep 3
 "${PYTHON:-python3}" "$TMP/client.py" 12394 1 IBM-3180-2 > /dev/null 2>&1 || true
 wait "$emu2" 2>/dev/null || true
 
-check "a display client at a printer slot is REFUSED" "$TMP/mismatch.out" \
+check "a display client at a printer slot is refused" "$TMP/mismatch.out" \
       "session refused: terminal type IBM-3180-2 is a display, this is a printer station"
 check "the refusal is counted where an operator will see it" "$TMP/mismatch.out" \
-      "session(s) REFUSED for announcing a display terminal type at a printer slot"
+      "sessions refused: display terminal type at a printer slot"
 check "and no startup response was sent to it" "$TMP/mismatch.out" \
-      "0 startup response(s)"
+      "0 startup responses"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

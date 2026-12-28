@@ -23,23 +23,23 @@ trace csp,comm
 ipl
 wait idle 120
 trace off
-console clear
-console put 6 56 QSECOFR
-console put 16 56 010196
-console put 17 56 120000
-console send Enter
+clear console
+put console 6 56 QSECOFR
+put console 16 56 010196
+put console 17 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
-console clear
-console put 22 3 STATUS COMM
-console send Enter
+clear console
+put console 22 3 STATUS COMM
+send console Enter
 wait idle 120
-console show
-console clear
-console send RollUp
+show console
+clear console
+send console RollUp
 wait idle 120
-console show
+show console
 quit
 EOS
 
@@ -54,7 +54,7 @@ else
     echo "  save config leaves the default line out PASS"; pass=$((pass + 1))
 fi
 check "save config writes what differs       " 'set machine ipl-type attend'
-check "power-on replaces the volume's lines  " 'its line records were replaced by the configured line(s) [1]'
+check "power-on replaces the volume's lines  " 'replaced by configured lines [1], other records kept'
 check "walk: line 1 record, bits filed      " '0820/0821/0822 |= 80 (unit bit), interface code EC -> 086F |= 80'
 check "STATUS COMM shows line 1             " "console: PUT 1,75 ' 1'"
 check "line 1 hardware is EIA/CCITT         " "console: PUT 3,34 'EIA/CCITT"

@@ -98,9 +98,7 @@ std::string MediaCache::file(const MediaFile& f)
     const std::string sha = Sha256::fileHex(part.u8string());
     if (sha != f.sha256) {
         fs::remove(part, ec);
-        throw MediaError(fmt::format("{}: SHA-256 mismatch: got {}, the definition pins {}. The download was "
-                                     "discarded. Either it was damaged on the way, or the file on the server is not "
-                                     "the one this SIM/36 release was made for.",
+        throw MediaError(fmt::format("{}: SHA-256 mismatch: got {}, expected {}; the download was discarded",
                                      f.url, sha, f.sha256));
     }
     host::HostFile::replace(part, target, ec);
@@ -144,7 +142,7 @@ std::map<std::string, std::string> MediaCache::prepare(const ReleaseDefinition& 
             throw MediaError(fmt::format("volume {} ({}): {}", v.key, source, e.what()));
         }
         if (!flat.badSectors.empty())
-            progress_(fmt::format("volume {}: {} damaged sector(s) accepted: {}", v.key, flat.badSectors.size(),
+            progress_(fmt::format("volume {}: {} damaged sectors accepted: {}", v.key, flat.badSectors.size(),
                                   v.allowBadReason));
         // A licensed-program key ("5727-WP7/FEAT-6067, 1") is no file name.
         std::string name = v.key;
@@ -154,7 +152,7 @@ std::map<std::string, std::string> MediaCache::prepare(const ReleaseDefinition& 
         writeReplacing(image, flat.image);
         volumes[v.key] = image.u8string();
     }
-    progress_(fmt::format("{} volume(s) converted into {}", volumes.size(), media.u8string()));
+    progress_(fmt::format("{} volumes converted into {}", volumes.size(), media.u8string()));
     return volumes;
 }
 

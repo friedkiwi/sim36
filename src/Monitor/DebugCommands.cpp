@@ -120,7 +120,7 @@ void MonitorCli::breakClearProcessor(const std::vector<std::string>& a)
         n = cp.core->debug().clearConditions();
         cp.core->debugChanged();
     }
-    fmt::print("cleared {} event breakpoint(s) on {}\n", n, toLower(a[2]));
+    fmt::print("cleared {} event breakpoints on {}\n", n, toLower(a[2]));
 }
 
 // `break cpu svc [<r>] [report]`, `break cpu stop [report]`: the MSP's
@@ -129,7 +129,7 @@ void MonitorCli::breakMspEvent(const std::vector<std::string>& a)
 {
     auto* microcode = microcodeCsp();
     if (microcode == nullptr)
-        throw MonitorError("break cpu watches the MSP's requests to the microcode CSP; this machine's CSP is " +
+        throw MonitorError("break cpu needs the microcode CSP; this machine's CSP is " +
                            m_.config.cspType + " (use `trace svc`)");
     const char* usage = "break cpu svc [<hex R>] [report] | break cpu stop [report]";
     if (a.size() < 3) { fmt::print("{}\n", usage); return; }
@@ -155,7 +155,7 @@ void MonitorCli::breakClearMsp()
 {
     auto* microcode = microcodeCsp();
     const std::size_t n = microcode != nullptr ? microcode->clearMspConditions() : 0;
-    fmt::print("cleared {} event breakpoint(s) on cpu\n", n);
+    fmt::print("cleared {} event breakpoints on cpu\n", n);
 }
 
 // The event breakpoints of every processor, for `break list`.
@@ -219,7 +219,7 @@ void MonitorCli::showCspHistory(const CspProcessorView& cp, const std::vector<st
     }
     const std::size_t n = countArgument(a, 3, kDefaultHistoryLines, "instruction count");
     const std::vector<CspTraceRecord> records = d->history(n);
-    fmt::print("last {} {} instruction(s), oldest first (count level address word word2 src):\n", records.size(),
+    fmt::print("last {} {} instructions, oldest first (count level address word word2 src):\n", records.size(),
                cp.space);
     fmt::print("{}", cspreport::historyRows(cp, n));
 }
@@ -251,7 +251,7 @@ void MonitorCli::showMspHistory(const std::vector<std::string>& a)
     }
     const std::size_t n = countArgument(a, 3, kDefaultHistoryLines, "instruction count");
     const auto entries = msp.history(n);
-    fmt::print("last {} MSP instruction(s), oldest first (count IAR bytes):\n", entries.size());
+    fmt::print("last {} MSP instructions, oldest first (count IAR bytes):\n", entries.size());
     for (const auto& e : entries) {
         const processors::Instruction insn = processors::MainStorageProcessor::decodeHistory(e);
         std::string hex;

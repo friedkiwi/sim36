@@ -290,9 +290,17 @@ void FloppyController::formatTrack(const std::vector<uint8_t>& c)
             track.push_back(id);
         }
     }
-    medium_.format(head_, head, track, fill, (c[0] & kDensityFlag) != 0);
-    const DisketteMedium::SectorId& last = track.empty() ? DisketteMedium::SectorId{} : track.back();
-    result(st0, 0, 0, last.c, last.h, last.r, last.n);
+    const DisketteMedium::SectorId last = track.empty() ? DisketteMedium::SectorId{} : track.back();
+    switch (medium_.format(head_, head, track, fill, (c[0] & kDensityFlag) != 0)) {
+    case DisketteMedium::WriteResult::Written: result(st0, 0, 0, last.c, last.h, last.r, last.n); return;
+    case DisketteMedium::WriteResult::NotFound:
+        result(st0 | kSt0Abnormal | kSt0NotReady, 0, 0, last.c, last.h, last.r, last.n);
+        return;
+    default:
+        // A protected diskette, or an image the host would not write (ASSUMED).
+        result(st0 | kSt0Abnormal, kSt1NotWritable, 0, last.c, last.h, last.r, last.n);
+        return;
+    }
 }
 
 // The sectors from R up to the end of the track (EOT), while the transfer
@@ -329,11 +337,11 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
     // command ends.
     long long moved = 0;
     struct Note {
-        DisketteMedium& m;
+        FloppyControllerBus& bus;
         bool write;
         long long& n;
-        ~Note() { m.noteCommand(write, n); }
-    } note{medium_, write, moved};
+        ~Note() { bus.recordsMoved(write, n); }
+    } note{bus_, write, moved};
     for (;;) {
         bool deleted = false;
         if (!medium_.read(head_, head, id, field, deleted)) {

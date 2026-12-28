@@ -199,12 +199,12 @@ def main():
             emu.stdin.flush()
 
         # The monitor reads its input on its own thread, so a key pressed on
-        # W1 right after a bare "diskette insert" can reach SSP first, and
+        # W1 right after a bare "attach diskette0" can reach SSP first, and
         # SSP then reads the diskette still in the drive (SYS-3904).  Wait
         # for the monitor's report of the new medium before going on.
         def insert(path, timeout=60):
             at = len(transcript)
-            command("diskette insert %s" % path)
+            command("attach diskette0 %s" % path)
             deadline = time.time() + timeout
             with changed:
                 while "diskette drive: " not in "".join(transcript[at:]):
@@ -227,7 +227,8 @@ def main():
         command("set machine ipl-source diskette")
         command("set machine ipl-type attend")
         command("attach disk0 %s" % sim36env.monitor_path(disk))
-        command("attach diskette0 %s ro" % image("SSP51-01"))
+        command("set diskette0 readonly")
+        command("attach diskette0 %s" % image("SSP51-01"))
         time.sleep(1)
         if emu.poll() is not None:
             raise RuntimeError("sim36 exited at start-up:\n" + monitor_text())
@@ -313,7 +314,7 @@ def main():
         # SSP writes label record 3 of every diskette a job reads, so the
         # licensed-program diskettes go into a writable drive.
         def ipl_from_disk():
-            command("diskette eject")
+            command("eject diskette0")
             command("reset --yes")
             command("set machine ipl-source disk")
             command("set diskette0 writable")

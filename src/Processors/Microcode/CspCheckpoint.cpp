@@ -225,6 +225,7 @@ void DataStorageAttachment::checkpoint(CspArchive& a)
         a.io(c.serializer.taken);
         a.io(c.fill);
         a.io(c.preload);
+        a.io(c.repeated);
     }
     a.io(control_);
     a.io(ios8_);
@@ -265,83 +266,73 @@ void Dlc6Diskette::checkpoint(CspArchive& a)
     fdc_.checkpoint(a);
 }
 
+namespace {
+
+void ioTracks(CspArchive& a, std::map<std::pair<int, int>, storage::DisketteTrack>& tracks)
+{
+    uint64_t n = tracks.size();
+    a.io(n);
+    auto one = [&a](std::pair<int, int>& at, storage::DisketteTrack& t) {
+        a.io(at);
+        uint64_t ids = t.ids.size();
+        a.io(ids);
+        if (a.loading()) t.ids.assign(static_cast<std::size_t>(ids), storage::DisketteSectorId{});
+        for (storage::DisketteSectorId& id : t.ids) {
+            a.io(id.c);
+            a.io(id.h);
+            a.io(id.r);
+            a.io(id.n);
+        }
+        a.io(t.data);
+        a.io(t.deleted);
+        a.io(t.mfm);
+    };
+    if (!a.loading()) {
+        for (auto& [key, t] : tracks) {
+            std::pair<int, int> at = key;
+            one(at, t);
+        }
+        return;
+    }
+    tracks.clear();
+    for (uint64_t i = 0; i < n; ++i) {
+        storage::DisketteTrack t;
+        std::pair<int, int> at{};
+        one(at, t);
+        tracks[at] = std::move(t);
+    }
+}
+
+}  // namespace
+
 void DisketteMedium::checkpoint(CspArchive& a)
 {
     a.section("diskette medium");
     a.io(wrap_);
-    for (auto* tracks : {&formatted_, &wrapTracks_}) {
-        uint64_t n = tracks->size();
-        a.io(n);
-        auto one = [&a](std::pair<int, int>& at, Track& t) {
-            a.io(at);
-            uint64_t ids = t.ids.size();
-            a.io(ids);
-            if (a.loading()) t.ids.assign(static_cast<std::size_t>(ids), SectorId{});
-            for (SectorId& id : t.ids) {
-                a.io(id.c);
-                a.io(id.h);
-                a.io(id.r);
-                a.io(id.n);
-            }
-            a.io(t.data);
-            a.io(t.deleted);
-            a.io(t.mfm);
-        };
-        if (!a.loading()) {
-            for (auto& [key, t] : *tracks) {
-                std::pair<int, int> at = key;
-                one(at, t);
-            }
-        } else {
-            tracks->clear();
-            for (uint64_t i = 0; i < n; ++i) {
-                Track t;
-                std::pair<int, int> at{};
-                one(at, t);
-                (*tracks)[at] = std::move(t);
-            }
-        }
-    }
-    // The image's records as the guest left them.  A diskette read from an
-    // ImageDisk file keeps its writes in memory, so the file in the
-    // checkpoint's media is the one attached, not the one written: every
-    // record goes into the record, and back into the image on the way back.
-    // A flat image is written through, and the media carry it whole.
-    storage::DisketteBackend* image = drive_ != nullptr && drive_->hasMedium() ? drive_->medium() : nullptr;
-    const bool takes = image != nullptr && image->isCapture() && !image->readOnly() && image->formatted();
-    bool records = takes;
-    a.io(records);
-    if (records) {
-        if (!takes) a.fail("the checkpoint holds the diskette's written records, but this diskette cannot take them");
-        const storage::DisketteGeometry& g = image->geometry();
-        a.expect(g.cylinders(), "the diskette's cylinders");
-        a.expect(g.heads(), "the diskette's heads");
-        for (int c = 0; c < g.cylinders(); ++c)
-            for (int h = 0; h < g.heads(); ++h) {
-                const int sectors = g.trackSectors(c, h);
-                a.expect(sectors, "the diskette's sectors a track");
-                for (int r = 1; r <= sectors; ++r) {
-                    std::vector<uint8_t> data;
-                    bool deleted = false;
-                    if (!a.loading()) {
-                        image->readRecord(c, h, r, data);
-                        deleted = image->deletedMark(c, h, r);
-                    }
-                    a.io(data);
-                    a.io(deleted);
-                    if (a.loading()) {
-                        std::string why;
-                        if (!image->writeRecord(c, h, r, data.data(), static_cast<int>(data.size()), why, deleted))
-                            a.fail("the diskette record at " + std::to_string(c) + "/" + std::to_string(h) + "/" +
-                                   std::to_string(r) + " cannot be restored: " + why);
-                    }
-                }
-            }
-    }
-    // The medium is the one in the drive now: what it last saw is this
-    // drive's count, not the saving machine's, or the first access would
-    // take the restore for a diskette change and drop the formatted tracks.
-    if (a.loading()) seen_ = drive_ != nullptr ? drive_->changes() : 0;
+    ioTracks(a, wrapTracks_);
+    // What the image file does not hold: the tracks and data marks kept in
+    // memory, and the whole of an ImageDisk capture, whose file is never
+    // written.  A flat image is written through, and the checkpoint's media
+    // carry it whole.
+    storage::DisketteBackend* medium = drive_ != nullptr ? drive_->medium() : nullptr;
+    bool present = medium != nullptr;
+    a.io(present);
+    if (!present) return;
+    if (medium == nullptr) a.fail("the checkpoint has a diskette in the drive, but this drive is empty");
+    storage::DisketteBackend::Memory m;
+    if (!a.loading()) m = medium->memory();
+    a.io(m.capture);
+    a.io(m.written);
+    a.io(m.formatted);
+    a.io(m.labelSectorBytes);
+    a.io(m.dataSectorBytes);
+    a.io(m.heads);
+    a.io(m.cylinders);
+    a.io(m.image);
+    a.io(m.deleted);
+    ioTracks(a, m.held);
+    std::string why;
+    if (a.loading() && !medium->restoreMemory(m, why)) a.fail("the diskette cannot be restored: " + why);
 }
 
 void FloppyController::checkpoint(CspArchive& a)
@@ -524,7 +515,7 @@ void TwinaxAdapter::checkpoint(CspArchive& a)
     // down.  It lasts a few frame times: run on and save again.
     if (!a.loading() && !pending_.empty())
         a.fail("the twinax adapter has a chain in flight (" + std::to_string(pending_.size()) +
-               " event(s)); step on a little and save again");
+               " events); step on a little and save again");
     a.expect(variant_, "the twinax adapter's kind");
     a.io(now_);
     a.io(timerDue_);

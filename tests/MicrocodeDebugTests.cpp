@@ -1,5 +1,5 @@
 // The monitor's debugging commands on the microcode CSP: the `cs` forms of
-// dis, dump, poke, findmem, watch, break, savemain and loadfile, `show csp`
+// dis, dump, poke, findmem, watch, break, save and load, `show csp`
 // and `set csp`, the MSP's breakpoints on a microcode machine, and the
 // refusals on the native CSP.  The programs are a few words of our own,
 // written into a stand-in ROS file: no IBM code is involved.
@@ -206,7 +206,7 @@ TEST_CASE("csp debug: break cs stops before the instruction, and step goes on pa
     CHECK(mm.state().instructions == 2);
     CHECK(mm.word(0x0010) == ControlStore::kFill);   // the store has not run
     CHECK(contains(first, "stopped: breakpoint at cs 0002 (the store)"));
-    CHECK(contains(first, "stepped 2 CSP instruction(s)"));
+    CHECK(contains(first, "stepped 2 CSP instructions"));
 
     // The first instruction after the stop does not stop again.
     const std::string second = mm.run({"step", "1"});
@@ -214,7 +214,7 @@ TEST_CASE("csp debug: break cs stops before the instruction, and step goes on pa
     CHECK(mm.state().stop == CspStop::None);
     CHECK(mm.state().instructions == 3);
     CHECK(mm.word(0x0010) == 0x1234);
-    CHECK(contains(second, "stepped 1 CSP instruction(s)"));
+    CHECK(contains(second, "stepped 1 CSP instructions"));
 
     // The stop cost the CSP nothing: no second clock tick, the same state as
     // a run with no breakpoint.
@@ -256,7 +256,7 @@ TEST_CASE("csp debug: break list, break clear cs and break clear cover both kind
     mm.run({"break", "0100"});
     const std::string list = mm.run({"break", "list"});
     CAPTURE(list);
-    CHECK(contains(list, "3 breakpoint(s):"));
+    CHECK(contains(list, "3 breakpoints:"));
     CHECK(contains(list, "  0100\n"));
     CHECK(contains(list, "  cs 0002\n"));
     CHECK(contains(list, "  cs 0003  loop\n"));
@@ -279,25 +279,25 @@ TEST_CASE("csp debug: break list, break clear cs and break clear cover both kind
 TEST_CASE("csp debug: watch cs reports each store and runs on, as watch does")
 {
     MicrocodeMachine mm(storeProgram());
-    CHECK(contains(mm.run({"watch", "cs", "0010"}), "watching cs 0010..0010 (1 control storage watchpoint(s))"));
+    CHECK(contains(mm.run({"watch", "cs", "0010"}), "watching cs 0010..0010 (1 control storage watchpoints)"));
     const std::string first = mm.run({"step", "3"});
     CAPTURE(first);
     CHECK(mm.state().stop == CspStop::None);      // reported, not stopped
     CHECK(mm.state().instructions == 3);
     CHECK(mm.word(0x0010) == 0x1234);
     CHECK(contains(first, "watch cs 0010 <- 1234 (was BEA3)  at cs 0002, level 0"));
-    CHECK(contains(first, "stepped 3 CSP instruction(s)"));
+    CHECK(contains(first, "stepped 3 CSP instructions"));
 
     // The operator's own write is reported too, as `poke` is to `watch`.
     const std::string poked = mm.run({"poke", "cs", "0010", "abcd"});
     CAPTURE(poked);
     CHECK(contains(poked, "watch cs 0010 <- ABCD (was 1234)"));
-    CHECK(contains(poked, "poked 1 word(s) at cs 0010"));
+    CHECK(contains(poked, "poked 1 words at cs 0010"));
     CHECK(mm.word(0x0010) == 0xABCD);
 
     const std::string list = mm.run({"watch", "list"});
     CAPTURE(list);
-    CHECK(contains(list, "1 watchpoint(s):"));
+    CHECK(contains(list, "1 watchpoints:"));
     CHECK(contains(list, "  cs 0010..0010"));
     CHECK(contains(mm.run({"watch", "OFF"}), "watchpoints cleared"));
     CHECK(mm.csp().controlStore().watches().empty());
@@ -344,7 +344,7 @@ TEST_CASE("csp debug: dump cs shows eight words a line, and refuses beyond insta
 TEST_CASE("csp debug: poke cs and findmem cs work in 16-bit words")
 {
     MicrocodeMachine mm(storeProgram());
-    CHECK(contains(mm.run({"poke", "cs", "100", "1234", "abcd5678"}), "poked 3 word(s) at cs 0100"));
+    CHECK(contains(mm.run({"poke", "cs", "100", "1234", "abcd5678"}), "poked 3 words at cs 0100"));
     CHECK(mm.word(0x100) == 0x1234);
     CHECK(mm.word(0x101) == 0xABCD);
     CHECK(mm.word(0x102) == 0x5678);
@@ -358,15 +358,15 @@ TEST_CASE("csp debug: poke cs and findmem cs work in 16-bit words")
     const std::string found = mm.run({"findmem", "cs", "a034e810"});
     CAPTURE(found);
     CHECK(contains(found, "findmem cs 0001\n"));
-    CHECK(contains(found, "findmem: 1 match(es) for 2 word(s)"));
+    CHECK(contains(found, "findmem: 1 matches for 2 words"));
     CHECK(contains(mm.run({"findmem", "cs", "abcd"}), "findmem cs 0101\n"));
 }
 
-TEST_CASE("csp debug: savemain cs and loadfile cs move big-endian words")
+TEST_CASE("csp debug: save cs and load cs move big-endian words")
 {
     MicrocodeMachine mm(storeProgram());
     const fs::path saved = mm.dir / "cs.bin";
-    CHECK(contains(mm.run({"savemain", "cs", saved.string()}), "wrote 65536 word(s) of installed control storage"));
+    CHECK(contains(mm.run({"save", "cs", saved.string()}), "wrote 65536 words of installed control storage"));
     REQUIRE(fs::file_size(saved) == 0x10000 * 2);
     {
         std::ifstream in(saved, std::ios::binary);
@@ -384,7 +384,7 @@ TEST_CASE("csp debug: savemain cs and loadfile cs move big-endian words")
         out.write("\x12\x34\xab\xcd", 4);
     }
     const uint16_t mar = mm.csp().core().registers().marValue();
-    CHECK(contains(mm.run({"loadfile", "cs", words.string(), "200"}), "loaded 2 words at cs 0200"));
+    CHECK(contains(mm.run({"load", "cs", words.string(), "200"}), "loaded 2 words at cs 0200"));
     CHECK(mm.word(0x200) == 0x1234);
     CHECK(mm.word(0x201) == 0xABCD);
     CHECK(mm.csp().core().registers().marValue() == mar);   // sets nothing else
@@ -394,9 +394,9 @@ TEST_CASE("csp debug: savemain cs and loadfile cs move big-endian words")
         std::ofstream out(odd, std::ios::binary);
         out.write("\x12\x34\x56", 3);
     }
-    CHECK(contains(refusal([&] { mm.cli->executeTokens({"loadfile", "cs", odd.string(), "200"}); }),
+    CHECK(contains(refusal([&] { mm.cli->executeTokens({"load", "cs", odd.string(), "200"}); }),
                    "holds 3 bytes, not whole 16-bit words"));
-    CHECK(contains(refusal([&] { mm.cli->executeTokens({"loadfile", "cs", words.string(), "ffff"}); }),
+    CHECK(contains(refusal([&] { mm.cli->executeTokens({"load", "cs", words.string(), "ffff"}); }),
                    "outside 10000 words of installed control storage"));
 }
 
@@ -481,7 +481,7 @@ TEST_CASE("csp debug: an MSP breakpoint on the microcode CSP stops the run loop,
     CAPTURE(second);
     CHECK_FALSE(mm.machine->msp().stoppedAtBreakpoint());
     CHECK(mm.state().stop == CspStop::None);
-    CHECK(contains(second, "stepped 100 CSP instruction(s)"));
+    CHECK(contains(second, "stepped 100 CSP instructions"));
     CHECK(mm.machine->msp().instructionsExecuted() >= mspBefore);
     CHECK(mm.machine->msp().stopReason().find("breakpoint") == std::string::npos);
 }
@@ -505,7 +505,7 @@ TEST_CASE("csp debug: step counts CSP instructions only, and steps add up while 
     mspLoop(whole);
     const std::string once = whole.run({"step", "30"});
     CAPTURE(once);
-    CHECK(contains(once, "stepped 30 CSP instruction(s)"));
+    CHECK(contains(once, "stepped 30 CSP instructions"));
     CHECK(whole.state().instructions == 30);
     // The start, then quanta of four CSP instructions, each followed by one
     // MSP instruction: the MSP has run after instructions 5, 9, ... 29.
@@ -518,7 +518,7 @@ TEST_CASE("csp debug: step counts CSP instructions only, and steps add up while 
         mspLoop(split);
         for (int n : parts) {
             const std::string out = split.run({"step", std::to_string(n)});
-            CHECK(contains(out, "stepped " + std::to_string(n) + " CSP instruction(s)"));
+            CHECK(contains(out, "stepped " + std::to_string(n) + " CSP instructions"));
         }
         CHECK(split.state().instructions == 30);
         CHECK(split.machine->msp().instructionsExecuted() == whole.machine->msp().instructionsExecuted());
@@ -544,12 +544,12 @@ TEST_CASE("csp debug: step does not split a prefix from its instruction, and cou
     MicrocodeMachine mm({kPrefixMain, kLiHigh12, branchTo(0x000)});
     const std::string three = mm.run({"step", "3"});
     CAPTURE(three);
-    CHECK(contains(three, "stepped 3 CSP instruction(s)"));
+    CHECK(contains(three, "stepped 3 CSP instructions"));
     CHECK(mm.state().instructions == 3);
     // Stopping inside the pair is not possible: one step runs both.
     const std::string one = mm.run({"step", "1"});
     CAPTURE(one);
-    CHECK(contains(one, "stepped 2 CSP instruction(s)"));
+    CHECK(contains(one, "stepped 2 CSP instructions"));
     CHECK(mm.state().instructions == 5);
 }
 
@@ -696,7 +696,7 @@ TEST_CASE("csp debug: start leaves the MSP to the microcode and passes a breakpo
     CHECK(mm.machine->msp().stopped());
 }
 
-TEST_CASE("loadfile says how much of a file fit below the end of main storage")
+TEST_CASE("load main says how much of a file fit below the end of main storage")
 {
     MicrocodeMachine mm({branchTo(0x000)});
     const fs::path file = mm.dir / "sixteen.bin";
@@ -705,9 +705,9 @@ TEST_CASE("loadfile says how much of a file fit below the end of main storage")
         for (int i = 0; i < 16; i++) out.put(static_cast<char>(0xA0 + i));
     }
     const int end = mm.machine->state.backingBytes();
-    const std::string whole = mm.run({"loadfile", file.string(), "100"});
+    const std::string whole = mm.run({"load", "main", file.string(), "100"});
     CHECK(contains(whole, "loaded 16 bytes at 0100"));
-    const std::string cut = mm.run({"loadfile", file.string(), fmt::format("{:x}", end - 4)});
+    const std::string cut = mm.run({"load", "main", file.string(), fmt::format("{:x}", end - 4)});
     CAPTURE(cut);
     CHECK(contains(cut, fmt::format("loaded 4 of 16 bytes at {:04X}; the last 12 did not fit below the end of main "
                                     "storage at {:06X}",
@@ -741,8 +741,8 @@ TEST_CASE("csp debug: the native CSP refuses every cs form and set csp")
             {"watch", "cs", "0"},
             {"break", "cs", "0"},
             {"break", "clear", "cs", "0"},
-            {"savemain", "cs", (dir / "out.bin").string()},
-            {"loadfile", "cs", volume.string(), "0"},
+            {"save", "cs", (dir / "out.bin").string()},
+            {"load", "cs", volume.string(), "0"},
         };
         for (const auto& form : forms) {
             CAPTURE(form[0]);
@@ -772,12 +772,12 @@ TEST_CASE("csp debug: completion offers cs and the CSP registers")
     auto has = [](const CommandRegistry::Completion& c, const std::string& w) {
         return std::find(c.words.begin(), c.words.end(), w) != c.words.end();
     };
-    for (const char* verb : {"dis", "dump", "poke", "findmem", "watch", "break", "savemain", "loadfile"}) {
+    for (const char* verb : {"dis", "dump", "poke", "findmem", "watch", "break", "save", "load"}) {
         CAPTURE(verb);
         CHECK(has(CommandRegistry::complete({verb}), "cs"));
     }
-    CHECK(CommandRegistry::complete({"savemain"}).paths);
-    CHECK(CommandRegistry::complete({"loadfile", "cs"}).paths);
+    CHECK(CommandRegistry::complete({"save", "main"}).paths);
+    CHECK(CommandRegistry::complete({"load", "cs"}).paths);
     CHECK(has(CommandRegistry::complete({"break", "clear"}), "cs"));
     CHECK(has(CommandRegistry::complete({"set"}), "csp"));
     const CommandRegistry::Completion regs = CommandRegistry::complete({"set", "csp"});
@@ -811,7 +811,7 @@ TEST_CASE("csp debug: cs:c0 forms address the controller processor's control sto
 {
     MicrocodeMachine mm(storeProgram());
     ControllerProcessor& cspi = mm.csp().busCouplers().at(0)->controller();
-    CHECK(contains(mm.run({"poke", "cs:c0", "10", "A812A034"}), "poked 2 word(s) at cs:c0 0010"));
+    CHECK(contains(mm.run({"poke", "cs:c0", "10", "A812A034"}), "poked 2 words at cs:c0 0010"));
     CHECK(cspi.controlStore().word(0x0010) == 0xA812);
     CHECK(mm.word(0x0010) == ControlStore::kFill);   // the CSP/S's storage is untouched
     CHECK(contains(mm.run({"dump", "cs:c0", "10", "2"}), "0010  a812 a034"));
@@ -824,9 +824,9 @@ TEST_CASE("csp debug: cs:c0 forms address the controller processor's control sto
     CHECK(cspi.controlStore().watches().empty());
 
     const fs::path file = mm.dir / "cspi.bin";
-    mm.run({"savemain", "cs:c0", file.string()});
+    mm.run({"save", "cs:c0", file.string()});
     CHECK(fs::file_size(file) == 2 * 0x10000);
-    CHECK(contains(mm.run({"loadfile", "cs:c0", file.string(), "0"}), "loaded 65536 words at cs:c0 0000"));
+    CHECK(contains(mm.run({"load", "cs:c0", file.string(), "0"}), "loaded 65536 words at cs:c0 0000"));
 }
 
 TEST_CASE("csp debug: show csp:c0 and set csp:c0 show and set the controller processor's registers")
@@ -942,14 +942,14 @@ TEST_CASE("csp debug: break csp src change stops after each instruction that cha
     CHECK(mm.state().instructions == 2);
     CHECK(mm.csp().core().registers().src() == 0x0034);
     CHECK(contains(first, "stopped: break csp src change after cs 0001"));
-    CHECK(contains(first, "stepped 2 CSP instruction(s)"));
+    CHECK(contains(first, "stepped 2 CSP instructions"));
     mm.run({"step", "100"});
     CHECK(mm.state().instructions == 4);
     CHECK(mm.csp().core().registers().src() == 0x0035);
     // No more changes: the loop runs out the count.
     const std::string last = mm.run({"step", "100"});
     CHECK(mm.state().stop == CspStop::None);
-    CHECK(contains(last, "stepped 100 CSP instruction(s)"));
+    CHECK(contains(last, "stepped 100 CSP instructions"));
 }
 
 TEST_CASE("csp debug: break csp src <value> stops only at that value, and report runs on")
@@ -1016,11 +1016,11 @@ TEST_CASE("csp debug: break list and break clear cover the event breakpoints; cl
     mm.run({"break", "csp", "io", "b0-bf", "report"});
     const std::string list = mm.run({"break", "list"});
     CAPTURE(list);
-    CHECK(contains(list, "4 breakpoint(s):"));
+    CHECK(contains(list, "4 breakpoints:"));
     CHECK(contains(list, "  csp src change\n"));
     CHECK(contains(list, "  csp level m\n"));
     CHECK(contains(list, "  csp io B0-BF report\n"));
-    CHECK(contains(mm.run({"break", "clear", "csp"}), "cleared 3 event breakpoint(s) on csp"));
+    CHECK(contains(mm.run({"break", "clear", "csp"}), "cleared 3 event breakpoints on csp"));
     CHECK(mm.csp().core().breakpoints().size() == 1);
     mm.run({"break", "csp", "src", "change"});
     mm.run({"break", "clear"});
@@ -1037,7 +1037,7 @@ TEST_CASE("csp debug: trace history keeps the last instructions; show csp histor
     mm.run({"step", "9"});
     const std::string h = mm.run({"show", "csp", "history", "4"});
     CAPTURE(h);
-    CHECK(contains(h, "last 4 cs instruction(s)"));
+    CHECK(contains(h, "last 4 cs instructions"));
     CHECK(contains(h, "0000000008 0 0003 0003 0000 0000  B 003\n"));
     const std::string hot = mm.run({"show", "csp", "hot", "2"});
     CAPTURE(hot);
@@ -1083,7 +1083,7 @@ TEST_CASE("csp debug: trace history records the MSP too; show cpu history and ho
     CHECK(mm.machine->msp().historyCount() > 0);
     const std::string h = mm.run({"show", "cpu", "history", "2"});
     CAPTURE(h);
-    CHECK(contains(h, "MSP instruction(s), oldest first"));
+    CHECK(contains(h, "MSP instructions, oldest first"));
     CHECK(contains(mm.run({"show", "cpu", "hot", "1"}), "hottest IARs"));
     mm.run({"trace", "off"});
 }
@@ -1113,6 +1113,51 @@ TEST_CASE("csp debug: set csp symbols names addresses in dis cs, break cs and hi
         out << "zz9 name\n";
     }
     CHECK(contains(refusal([&] { mm.cli->executeTokens({"set", "csp", "symbols", bad.string()}); }), "line 1"));
+}
+
+TEST_CASE("csp debug: trace src shows a reference code that stays up, once")
+{
+    MicrocodeMachine mm(srcProgram());
+    const auto lines = [](const std::string& text) {
+        std::size_t n = 0;
+        for (std::size_t at = text.find("src   SRC "); at != std::string::npos; at = text.find("src   SRC ", at + 1)) n++;
+        return n;
+    };
+    CHECK(contains(mm.run({"trace", "src"}), "trace = Src"));
+    CHECK(lines(mm.run({"step", "20"})) == 0);
+    // 0034 is gone after two instructions; 0035 stays.
+    const std::string out = mm.run({"step", "100000"});
+    CAPTURE(out);
+    CHECK(contains(out, "src   SRC 0035 after 4 CSP instructions"));
+    CHECK(lines(out) == 1);
+    CHECK(lines(mm.run({"step", "100000"})) == 0);
+
+    // The code the CSP stops with is shown at once.
+    MicrocodeMachine halt(srcProgram());
+    halt.run({"trace", "src"});
+    halt.run({"break", "csp", "src", "34"});
+    const std::string stopped = halt.run({"step", "20"});
+    CAPTURE(stopped);
+    CHECK(contains(stopped, "src   SRC 0034 after 2 CSP instructions"));
+    CHECK(lines(stopped) == 1);
+
+    // A change made while the class is off is not shown late.
+    MicrocodeMachine off(srcProgram());
+    CHECK(lines(off.run({"step", "100020"})) == 0);
+    off.run({"trace", "src"});
+    CHECK(lines(off.run({"step", "20"})) == 0);
+}
+
+TEST_CASE("csp debug: the microcode CSP starts with trace src, unless the operator chose")
+{
+    monitor::SimulatorSession session;
+    const auto run = [&](const std::string& line) { return output([&] { session.execute(line); }); };
+    CHECK(contains(run("trace"), "trace is None"));
+    run("set machine model 5362");
+    run("set machine csp-type microcode");
+    CHECK(contains(run("trace"), "trace is Src"));
+    run("trace off");
+    CHECK(contains(run("trace"), "trace is None"));
 }
 
 TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
@@ -1156,7 +1201,7 @@ TEST_CASE("csp debug: break cpu svc and stop watch the MSP's self-stops; list an
     CAPTURE(list);
     CHECK(contains(list, "  cpu svc 40 report\n"));
     CHECK(contains(list, "  cpu stop\n"));
-    CHECK(contains(mm.run({"break", "clear", "cpu"}), "cleared 2 event breakpoint(s) on cpu"));
+    CHECK(contains(mm.run({"break", "clear", "cpu"}), "cleared 2 event breakpoints on cpu"));
     CHECK(mm.csp().mspConditions().empty());
 }
 
@@ -1172,8 +1217,8 @@ TEST_CASE("panel: Load in function 2 resets the machine in place and IPLs with R
     mm.run({"step", "3"});
     REQUIRE(mm.state().instructions == 3);
     CHECK(mm.csp().panel().iplStatusByte() == 0x00);   // function 1 at power-on
-    mm.run({"panel", "function", "2"});
-    const std::string out = mm.run({"panel", "press", "load"});
+    mm.run({"set", "panel", "function", "2"});
+    const std::string out = mm.run({"press", "panel", "load"});
     CAPTURE(out);
     CHECK(contains(out, "function 2 (Reload): the machine is reset and IPLs in place"));
     mm.run({"stop"});
@@ -1182,28 +1227,28 @@ TEST_CASE("panel: Load in function 2 resets the machine in place and IPLs with R
     CHECK(mm.csp().operatorPanel().function() == 0x2);
     // Function 3 wants the key at Service; Load in a function that is no run
     // function still only reports.
-    mm.run({"panel", "function", "3"});
-    CHECK(contains(refusal([&] { mm.cli->executeTokens({"panel", "press", "load"}); }), "needs the security key"));
-    mm.run({"panel", "function", "5"});
-    CHECK(contains(mm.run({"panel", "press", "load"}), "not a run function"));
+    mm.run({"set", "panel", "function", "3"});
+    CHECK(contains(refusal([&] { mm.cli->executeTokens({"press", "panel", "load"}); }), "needs the security key"));
+    mm.run({"set", "panel", "function", "5"});
+    CHECK(contains(mm.run({"press", "panel", "load"}), "not a run function"));
 }
 
 TEST_CASE("panel: digits keyed before Load are the IPL option the ROS reads; none keyed keeps the machine's")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "function", "1"});
-    CHECK(contains(mm.run({"panel", "press", "load"}), "IPLs in place\n"));
+    mm.run({"set", "panel", "function", "1"});
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place\n"));
     mm.run({"stop"});
     CHECK(mm.csp().panel().iplOption() == 0x0000);
-    mm.run({"panel", "enter", "1234"});
-    CHECK(contains(mm.run({"panel", "press", "load"}), "IPLs in place, option 1234"));
+    mm.run({"set", "panel", "data", "1234"});
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place, option 1234"));
     mm.run({"stop"});
     CHECK(mm.csp().panel().iplOption() == 0x1234);
     CHECK(mm.csp().panel().displayHigh() == 0x12);
     CHECK(mm.csp().panel().displayLow() == 0x34);
     // Cleared, the next Load takes the machine's option again.
-    mm.run({"panel", "clear"});
-    mm.run({"panel", "press", "load"});
+    mm.run({"clear", "panel"});
+    mm.run({"press", "panel", "load"});
     mm.run({"stop"});
     CHECK(mm.csp().panel().iplOption() == 0x0000);
 }
@@ -1211,25 +1256,25 @@ TEST_CASE("panel: digits keyed before Load are the IPL option the ROS reads; non
 TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "key", "service"});
+    mm.run({"set", "panel", "key", "service"});
     mm.run({"set", "csp", "lsr05", "1234"});
-    mm.run({"panel", "function", "C"});             // Display/Alter LSR
-    mm.run({"panel", "enter", "05"});
-    CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05 = 1234"));
-    mm.run({"panel", "enter", "BEEF"});
-    CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05 = BEEF"));
+    mm.run({"set", "panel", "function", "C"});             // Display/Alter LSR
+    mm.run({"set", "panel", "data", "05"});
+    CHECK(contains(mm.run({"press", "panel", "enter"}), "LSR 05 = 1234"));
+    mm.run({"set", "panel", "data", "BEEF"});
+    CHECK(contains(mm.run({"press", "panel", "enter"}), "LSR 05 = BEEF"));
     CHECK(contains(mm.run({"show", "csp"}), "BEEF"));  // the same register, through show csp
 }
 
 TEST_CASE("panel: function D displays and alters control storage, like poke cs")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "key", "manual"});
-    mm.run({"panel", "function", "D"});             // Display/Alter control storage
-    mm.run({"panel", "enter", "0005"});
-    mm.run({"panel", "press", "enter"});            // latch cs 5, show, await
-    mm.run({"panel", "enter", "BEEF"});
-    mm.run({"panel", "press", "enter"});            // write cs 5, step on
+    mm.run({"set", "panel", "key", "manual"});
+    mm.run({"set", "panel", "function", "D"});             // Display/Alter control storage
+    mm.run({"set", "panel", "data", "0005"});
+    mm.run({"press", "panel", "enter"});            // latch cs 5, show, await
+    mm.run({"set", "panel", "data", "BEEF"});
+    mm.run({"press", "panel", "enter"});            // write cs 5, step on
     CHECK(mm.word(0x0005) == 0xBEEF);
     CHECK(contains(mm.run({"dump", "cs", "0005", "1"}), "beef"));
 }
@@ -1237,10 +1282,10 @@ TEST_CASE("panel: function D displays and alters control storage, like poke cs")
 TEST_CASE("panel: function E sets an address-compare breakpoint, like break cs")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "key", "service"});
-    mm.run({"panel", "function", "E"});             // Address Compare and Stop
-    mm.run({"panel", "enter", "0003"});
-    CHECK(contains(mm.run({"panel", "press", "enter"}), "address compare set at control storage 0003"));
+    mm.run({"set", "panel", "key", "service"});
+    mm.run({"set", "panel", "function", "E"});             // Address Compare and Stop
+    mm.run({"set", "panel", "data", "0003"});
+    CHECK(contains(mm.run({"press", "panel", "enter"}), "address compare set at control storage 0003"));
     const std::string list = mm.run({"break", "list"});
     CHECK(contains(list, "cs 0003"));
     CHECK(contains(list, "address-compare"));
@@ -1250,12 +1295,12 @@ TEST_CASE("panel: the Start key steps the CSP in a display function, like step")
 {
     MicrocodeMachine panel(storeProgram());
     MicrocodeMachine plain(storeProgram());
-    panel.run({"panel", "key", "service"});
-    panel.run({"panel", "function", "B"});          // Display CSP status; Start steps
-    panel.run({"panel", "press", "start"});
+    panel.run({"set", "panel", "key", "service"});
+    panel.run({"set", "panel", "function", "B"});          // Display CSP status; Start steps
+    panel.run({"press", "panel", "start"});
     plain.run({"step", "1"});
     CHECK(panel.csp().core().registers().marValue() == plain.csp().core().registers().marValue());
-    panel.run({"panel", "press", "start"});
+    panel.run({"press", "panel", "start"});
     plain.run({"step", "1"});
     CHECK(panel.csp().core().registers().marValue() == plain.csp().core().registers().marValue());
 }
@@ -1263,38 +1308,38 @@ TEST_CASE("panel: the Start key steps the CSP in a display function, like step")
 TEST_CASE("panel: function B displays CSP status with the running MAR, like show csp")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "key", "service"});
-    mm.run({"panel", "function", "B"});
-    CHECK(contains(mm.run({"panel", "press", "enter"}), "MAR"));
+    mm.run({"set", "panel", "key", "service"});
+    mm.run({"set", "panel", "function", "B"});
+    CHECK(contains(mm.run({"press", "panel", "enter"}), "MAR"));
 }
 
 TEST_CASE("panel: function 7 points to the microcode utility and the monitor, not an emulation")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "key", "service"});
-    mm.run({"panel", "function", "7"});             // Console Alter/Display
-    const std::string out = mm.run({"panel", "press", "enter"});
-    CHECK(contains(out, "loaded from disk"));
-    CHECK(contains(out, "section 20"));
+    mm.run({"set", "panel", "key", "service"});
+    mm.run({"set", "panel", "function", "7"});             // Console Alter/Display
+    const std::string out = mm.run({"press", "panel", "enter"});
+    CHECK(contains(out, "microcode utility on the disk"));
+    CHECK(contains(out, "show|write disk0 sector"));
 }
 
 TEST_CASE("panel: the security key gates the service functions")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "key", "normal"});
-    mm.run({"panel", "function", "C"});
-    mm.run({"panel", "enter", "05"});
-    CHECK(contains(mm.run({"panel", "press", "enter"}), "Service or Manual"));
-    mm.run({"panel", "key", "service"});
-    CHECK(contains(mm.run({"panel", "press", "enter"}), "LSR 05"));
+    mm.run({"set", "panel", "key", "normal"});
+    mm.run({"set", "panel", "function", "C"});
+    mm.run({"set", "panel", "data", "05"});
+    CHECK(contains(mm.run({"press", "panel", "enter"}), "Service or Manual"));
+    mm.run({"set", "panel", "key", "service"});
+    CHECK(contains(mm.run({"press", "panel", "enter"}), "LSR 05"));
 }
 
 TEST_CASE("panel: Load in a run function resets in place, the way ipl does")
 {
     MicrocodeMachine mm(storeProgram());
-    mm.run({"panel", "function", "1"});             // IPL
-    CHECK(contains(mm.run({"panel"}), "press load resets the machine and IPLs"));
-    CHECK(contains(mm.run({"panel", "press", "load"}), "the machine is reset and IPLs in place"));
+    mm.run({"set", "panel", "function", "1"});             // IPL
+    CHECK(contains(mm.run({"show", "panel"}), "press load resets the machine and IPLs"));
+    CHECK(contains(mm.run({"press", "panel", "load"}), "the machine is reset and IPLs in place"));
     mm.run({"stop"});
 }
 
@@ -1315,7 +1360,7 @@ TEST_CASE("panel: the native CSP has no control panel")
     {
         machine::Machine m(cfg);
         MonitorCli cli(m);
-        CHECK(refusal([&] { cli.executeTokens({"panel", "function", "C"}); }) ==
+        CHECK(refusal([&] { cli.executeTokens({"set", "panel", "function", "C"}); }) ==
               "the control panel belongs to the microcode CSP; this machine's CSP is advanced36");
     }
     std::error_code ec;
@@ -1328,10 +1373,10 @@ TEST_CASE("panel: completion offers the panel subcommands")
     auto has = [](const CommandRegistry::Completion& c, const std::string& w) {
         return std::find(c.words.begin(), c.words.end(), w) != c.words.end();
     };
-    CHECK(has(CommandRegistry::complete({"panel"}), "function"));
-    CHECK(has(CommandRegistry::complete({"panel"}), "press"));
-    CHECK(has(CommandRegistry::complete({"panel", "key"}), "service"));
-    CHECK(has(CommandRegistry::complete({"panel", "press"}), "enter"));
+    CHECK(has(CommandRegistry::complete({"set", "panel"}), "function"));
+    CHECK(has(CommandRegistry::complete({"press"}), "panel"));
+    CHECK(has(CommandRegistry::complete({"set", "panel", "key"}), "service"));
+    CHECK(has(CommandRegistry::complete({"press", "panel"}), "enter"));
 }
 
 TEST_CASE("panic: a dump of the microcode CSP holds its state, control storage and history")

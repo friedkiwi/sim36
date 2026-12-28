@@ -357,8 +357,7 @@ bool GuestHeap::extendBySegment()
     extensionPages_++;
     lastCheckClean_ = false;   // the capacity changed; the next check is a full one
     enqueue(off, segmentBytes - kGranularity);
-    trace_.csp("sqs: the emulator heap extension committed {:06X}..{:06X}; "
-               "reserved the first 16 bytes and enqueued {} bytes, new limit {:06X}",
+    trace_.csp("sqs: emulator heap extension committed {:06X}..{:06X}; {} bytes enqueued, new limit {:06X}",
                oldHigh, high_ - 1, segmentBytes - kGranularity, high_);
     return true;
 }

@@ -28,9 +28,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/trb-1e8.bin 0C00
-loadfile $TMP/trb-f4.bin 0D00
-loadfile $TMP/code.bin 1000
+load main $TMP/trb-1e8.bin 0C00
+load main $TMP/trb-f4.bin 0D00
+load main $TMP/code.bin 1000
 # Put the issuing IPL task into the event wait that a post of 08 to the task block
 # should satisfy.
 poke 0F04 80
@@ -45,8 +45,8 @@ step 1
 dump 0F00 8
 dump 0C00 14
 dump 0D00 14
-tasklist
-sched
+show tasklist
+show sched
 quit
 EOF
 
@@ -55,9 +55,9 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 
 
 check "op20 registers exact CPTC shape       " \
-  'operation 20 registered TRB 000C00, TB 000F00, key 01, control 82, interval 488 unit(s) (8.192 ms), new registration'
+  'operation 20 registered TRB 000C00, TB 000F00, key 01, control 82, 488 units, new'
 check "op20 replaces same task/key           " \
-  'operation 20 registered TRB 000D00, TB 000F00, key 01, control 82, interval 244 unit(s) (8.192 ms), replaced prior registration'
+  'operation 20 registered TRB 000D00, TB 000F00, key 01, control 82, 244 units, replaced'
 check "replacement frees the first element   " \
   'transient 0A timer purge (replacement): element'
 check "0x82 takes immediate post             " \

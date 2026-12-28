@@ -111,29 +111,29 @@ attach disk0 $SIM36_VOLUME overlay
 $1
 ipl
 wait idle 120
-console clear
-console put 6 56 QSECOFR
-console put 16 56 010196
-console put 17 56 120000
-console send Enter
+clear console
+put console 6 56 QSECOFR
+put console 16 56 010196
+put console 17 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
-console clear
-console put 22 3 CNFIGICF
-console send Enter
+clear console
+put console 22 3 CNFIGICF
+send console Enter
 wait idle 120
-console clear
-console put 4 67 APPCLINE
-console put 6 67 #CNFGLIB
-console put 14 67 2
-console send Enter
+clear console
+put console 4 67 APPCLINE
+put console 6 67 #CNFGLIB
+put console 14 67 2
+send console Enter
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
 EOS
 }
@@ -143,28 +143,28 @@ cat > "$TMP/b.sim" <<EOS
 $(signon_and_edit "set line1 snusnu ws://127.0.0.1:$port/router/v1/ws
 set line1 snusnu-token file:$TMP/bob.token
 set line1 snusnu-cp QABOB.LOCLOC")
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console put 11 4 2
-console send Enter
+clear console
+put console 11 4 2
+send console Enter
 wait idle 120
-console show
-console clear
-console put 9 67 03E
-console send Enter
+show console
+clear console
+put console 9 67 03E
+send console Enter
 wait idle 120
-console clear
-console send F7
+clear console
+send console F7
 wait idle 120
-console clear
-console send F7
+clear console
+send console F7
 wait idle 120
 trace comm
-console clear
-console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
-console send Enter
+clear console
+put console 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+send console Enter
 wait idle 120
 wait 240
 quit
@@ -179,81 +179,81 @@ $(signon_and_edit "set line1 snusnu ws://127.0.0.1:$port/router/v1/ws
 set line1 snusnu-token file:$TMP/alice.token
 set line1 snusnu-cp QAALICE.RMTLOC
 set line1 snusnu-partner QABOB.LOCLOC")
-console clear
-console put 3 67 1
-console put 17 67 05D02
-console send Enter
+clear console
+put console 3 67 1
+put console 17 67 05D02
+send console Enter
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console put 6 67 1
-console put 7 67 REMSYS
-console send Enter
+clear console
+put console 6 67 1
+put console 7 67 REMSYS
+send console Enter
 wait idle 120
-console clear
-console put 7 67 01
-console put 11 67 05D01
-console send Enter
+clear console
+put console 7 67 01
+put console 11 67 05D01
+send console Enter
 wait idle 120
-console show
-console clear
-console send F7
+show console
+clear console
+send console F7
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console put 4 67 APPCSUBS
-console put 6 67 #CNFGLIB
-console put 14 67 2
-console send Enter
+clear console
+put console 4 67 APPCSUBS
+put console 6 67 #CNFGLIB
+put console 14 67 2
+send console Enter
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console send Enter
+clear console
+send console Enter
 wait idle 120
-console clear
-console put 4 67 RMTLOC
-console send Enter
+clear console
+put console 4 67 RMTLOC
+send console Enter
 wait idle 120
-console clear
-console put 6 67 1
-console put 7 67 LOCLOC
-console put 8 67 REMSYS
-console send Enter
+clear console
+put console 6 67 1
+put console 7 67 LOCLOC
+put console 8 67 REMSYS
+send console Enter
 wait idle 120
-console show
-console clear
-console send F7
+show console
+clear console
+send console F7
 wait idle 120
-console clear
-console send F7
+clear console
+send console F7
 wait idle 120
 wait 20
 trace comm-data
-console clear
-console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
-console send Enter
+clear console
+put console 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+send console Enter
 wait idle 120
 wait 20
-console clear
-console put 22 3 STRTGRP LOCLOC
-console send Enter
+clear console
+put console 22 3 STRTGRP LOCLOC
+send console Enter
 wait idle 120
 wait 20
 trace off
-console clear
-console put 22 3 STATUS APPC,LOCLOC
-console send Enter
+clear console
+put console 22 3 STATUS APPC,LOCLOC
+send console Enter
 wait idle 120
-console show
+show console
 quit
 EOS
 

@@ -1,5 +1,5 @@
 // Monitor commands that reach into the control storage processor: the
-// device path (diskread), the guest structure decoders (ace, iob, tu), the
+// device path (`read disk0`), the guest structure decoders (ace, iob, tu), the
 // scheduler view and the control-storage IPL conformance vectors.
 #include "Monitor/MonitorCli.h"
 
@@ -55,8 +55,8 @@ void report(const std::string& what, bool ok, Score& s)
 void MonitorCli::diskRead(const std::vector<std::string>& a)
 {
     constexpr int kDiskReadBuffer = 0x20000;
-    if (a.size() < 2) { fmt::print("diskread <sector> [count]\n"); return; }
-    if (refuseWithoutNativeSvc("diskread")) return;
+    if (a.size() < 2) { fmt::print("read disk0 <sector> [count]\n"); return; }
+    if (refuseWithoutNativeSvc("read disk0")) return;
     // The IOB holds 24-bit fields: a 1-based sector and a count less one.
     int sector = intArgument(a[1], "sector", 0, 0xFFFFFE);
     int count = a.size() > 2 ? intArgument(a[2], "sector count", 1, 0x1000000) : 1;
@@ -127,18 +127,18 @@ void MonitorCli::showAce(const std::vector<std::string>& a)
     if (a.size() > 2 && equalsIgnoreCase(a[1], "queue")) {
         int h = hexArgument(a[2], "queue header", 0xFF);
         std::vector<int> els = csp.aces().elements(static_cast<uint8_t>(h));
-        fmt::print("queue header {:02X} at guest {:04X}: {} element(s)\n", h, ActionControlElementQueue::headerAddress(h),
+        fmt::print("queue header {:02X} at guest {:04X}: {} elements\n", h, ActionControlElementQueue::headerAddress(h),
                    els.size());
         for (int e : els) fmt::print("  {:04X}\n", e);
         return;
     }
-    if (a.size() < 2) { fmt::print("ace <hexaddr> | ace queue <hex header>\n"); return; }
+    if (a.size() < 2) { fmt::print("show ace <hexaddr> | show ace queue <hex header>\n"); return; }
     csp.aces().dump(stdout, hexArgument(a[1], "ACE address"));
 }
 
 void MonitorCli::showIob(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("iob <hexaddr>\n"); return; }
+    if (a.size() < 2) { fmt::print("show iob <hexaddr>\n"); return; }
     fmt::print("{}", devices::IoBlock::dump(m_.state, hexArgument(a[1], "IOB address")));
 }
 
@@ -147,7 +147,7 @@ void MonitorCli::showIob(const std::vector<std::string>& a)
 // by SSP.  No field is repaired or synthesised.
 void MonitorCli::showUnitBlock(const std::vector<std::string>& a)
 {
-    if (a.size() != 2) { fmt::print("usage: tu <hexaddr>\n"); return; }
+    if (a.size() != 2) { fmt::print("usage: show tu <hexaddr>\n"); return; }
     std::string h = a[1];
     bool hex = !h.empty();
     for (char c : h)
@@ -231,7 +231,7 @@ void MonitorCli::conformance()
     int executed = 0;
     while (executed < 100000 && m_.msp().step()) executed++;
     report("MSP executes phase 1 without external help", executed > 0, sc);
-    fmt::print("     {} instruction(s), then: {}\n", executed,
+    fmt::print("     {} instructions, then: {}\n", executed,
                m_.msp().stopReason().empty() ? std::string("still running") : m_.msp().stopReason());
 
     fmt::print("{} passed, {} failed\n", sc.pass, sc.fail);

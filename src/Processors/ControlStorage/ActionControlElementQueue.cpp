@@ -131,8 +131,7 @@ void ActionControlElementQueue::release(int ace)
     // hand back an area the pool has since re-assigned.  The allocation id,
     // not the address, is what tells the two apart.
     if (heap_.liveAllocationAt(ace, ActionControlElement::kSize) != allocation) {
-        trace_.ace("ACE {:04X} was already freed out of the system queue space "
-                   "(allocation #{} is gone); ownership dropped without a second free",
+        trace_.ace("ACE {:04X}: allocation #{} already freed from the system queue space; not freed again",
                    ace, allocation);
         return;
     }

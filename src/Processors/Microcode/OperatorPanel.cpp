@@ -146,9 +146,8 @@ std::string OperatorPanel::pressEnter(PanelAccess& bus)
         return display_;
 
     case 0x7:  // Console Alter/Display: a disk-loaded CSP utility, not ours
-        return "Console Alter/Display is a CSP microcode utility loaded from disk; it runs once an SSP system runs "
-               "on the microcode CSP. Meanwhile display/alter main storage with dump/poke and disk with sector "
-               "(see docs/hardware-csp.md section 20)";
+        return "Console Alter/Display is a microcode utility on the disk; "
+               "use dump, poke and show|write disk0 sector";
 
     default:
         if (isRunFunction(function_))
@@ -210,7 +209,7 @@ std::string OperatorPanel::describe(PanelAccess& bus) const
         out += fmt::format("run function: press load resets the machine and IPLs with it, in place (source {}, "
                            "option {:04X})\n",
                            bus.iplSourceText(), bus.iplOption());
-    out += "keys: load start stop enter   set function/key/entry with `panel function|key|enter`";
+    out += "keys: load start stop enter   set function/key/entry with `set panel function|key|data`";
     return out;
 }
 

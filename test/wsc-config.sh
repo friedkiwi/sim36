@@ -1,6 +1,6 @@
 #!/bin/sh
 # The monitor changes the SSP work-station configuration input, not a runtime
-# QH53 object.  `wsconfig` finds the station's WSC record through the
+# QH53 object.  `show wsconfig` finds the station's WSC record through the
 # volume's own system configuration record (the table is at a different
 # sector on SSP 7.5 than on the releases autoinstall builds), so this gate
 # takes the location from the command, then checks the exact fields #SVTUB
@@ -46,7 +46,7 @@ changed() {
 
 # W1, the console's record, is on every volume: autoinstall builds it on
 # every release, and the r5 fixture adds W2..W7.
-out=$(run_command 'wsconfig set W1 message-session 1234')
+out=$(run_command 'set wsconfig W1 message-session 1234')
 where=$(echo "$out" | sed -n 's/.*volume WSC W1 at sector \([0-9]*\) offset \([0-9A-F]*\):.*/\1 \2/p' | tail -1)
 if [ -z "$where" ]; then
     echo "$out" | grep -E 'error|WSC' || true
@@ -66,7 +66,7 @@ unexpected=$(for offset in $(changed "$record"); do
 done)
 check "nothing but cfg+4 and cfg+11..12 changed around the record" "$unexpected" ""
 
-out=$(run_command 'wsconfig set W1 physical')
+out=$(run_command 'set wsconfig W1 physical')
 check "physical command reports the inverse selection" \
       "$(echo "$out" | grep -o 'cfg+4=C0, alternate QH53 key=0000' | tail -1)" \
       "cfg+4=C0, alternate QH53 key=0000"
@@ -79,7 +79,7 @@ check "still nothing but cfg+4 and cfg+11..12 changed around the record" "$unexp
 
 # A station the volume does not configure is refused and nothing is written.
 cp "$TMP/volume.img" "$TMP/before.img"
-out=$(run_command 'wsconfig set Z9 physical')
+out=$(run_command 'set wsconfig Z9 physical')
 check "an unconfigured station is refused" \
       "$(echo "$out" | grep -o 'no WSC record for Z9: the WSC table at sector [0-9]* has no record for work station Z9' | sed 's/sector [0-9]*/sector N/' | tail -1)" \
       "no WSC record for Z9: the WSC table at sector N has no record for work station Z9"

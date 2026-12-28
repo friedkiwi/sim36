@@ -77,7 +77,9 @@ public:
     //     of its presentation space) and Write Control Data's second byte.
     // 54: the station's 27 x 132 positions past 2000, and the data storage
     //     attachment's bytes moved in for a repeated write.
-    static constexpr int kVersion = 54;
+    // 55: the diskette's layout, data marks and held tracks, as its medium
+    //     keeps them (storage::DisketteBackend::Memory).
+    static constexpr int kVersion = 55;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or
@@ -137,7 +139,7 @@ public:
 
     // The definition a checkpoint holds, and a native machine's volatile
     // state, read from the file without constructing a machine or
-    // extracting media (`snapshot info|dump|show`).  Throw
+    // extracting media (`show snapshot`, `dump snapshot`).  Throw
     // std::runtime_error when the checkpoint has no such section.
     static configuration::EmulatorConfig readDefinition(const std::string& path);
 

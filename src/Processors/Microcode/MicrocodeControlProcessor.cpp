@@ -30,7 +30,7 @@ namespace sim36::processors::microcode {
 namespace {
 
 // Where the well-known firmware files live: the current folder, as for the
-// `firmware` commands.
+// firmware commands.
 std::string firmwareFolder()
 {
     std::error_code ec;
@@ -224,8 +224,8 @@ void MicrocodeControlProcessor::configureAttachments()
     // leaves the adapter out and says why, once.
     if (media_ != nullptr && cfg_.tape && sixtyMegabyteDrives == 0) {
         if (!tapeNoteShown_)
-            fmt::print("note: the 6157 tape feature needs a 60 MB or larger disk0 (create disk0 <file> 60M); "
-                       "this 30 MB 5362 has no tape adapter\n");
+            fmt::print("note: this 30 MB 5362 has no tape adapter; the 6157 needs a 60 MB disk0 "
+                       "(create disk0 <file> 60M)\n");
         tapeNoteShown_ = true;
     } else if (media_ != nullptr && cfg_.tape) {
         devices::TapeDrive* tape = &media_->tape;
@@ -330,7 +330,7 @@ void MicrocodeControlProcessor::powerOnReset(const std::function<void()>& clearS
     bringUpControlProcessor();
 }
 
-// Stage A.  The ROS is found the way `firmware status` finds it, without
+// Stage A.  The ROS is found the way `show firmware` finds it, without
 // asking: a ROS that is missing is an error that names the file and the
 // commands that fetch it, and nothing is downloaded at power-on.
 void MicrocodeControlProcessor::bringUpControlProcessor()
@@ -365,7 +365,7 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
 // keys, Start Function.  The card's program loads the ROS into control
 // storage and starts the CSP, and from then on answers the CSP's panel
 // senses with that IPL function and option.  Last the switch goes where
-// the panel's key is set (Normal unless `panel key` said otherwise).
+// the panel's key is set (Normal unless `set panel key` said otherwise).
 void MicrocodeControlProcessor::powerOnPanelCard(const std::vector<uint16_t>& rosWords)
 {
     card_.reset();
@@ -725,6 +725,22 @@ bool MicrocodeControlProcessor::stepMsp()
     return false;
 }
 
+// `trace src`: a line for each system reference code that stays up for
+// kSrcHoldInstructions, or that the CSP stops with.  Programs flip through
+// codes faster than a panel could be read.  The code is followed with the
+// class off too, so turning it on shows no old change.
+void MicrocodeControlProcessor::traceReferenceCode(bool stopped)
+{
+    const uint16_t src = core_->registers().src();
+    if (src != lastSrc_) {
+        lastSrc_ = src;
+        srcSince_ = state_.instructions;
+    }
+    if (src == shownSrc_ || (!stopped && state_.instructions - srcSince_ < kSrcHoldInstructions)) return;
+    shownSrc_ = src;
+    trace_.src("SRC {:04X} after {} CSP instructions", src, srcSince_);
+}
+
 uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
 {
     // The quantum and an MSP instruction due after it outlive the call: a
@@ -763,6 +779,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                 cspStopped = true;
                 break;
             }
+            traceReferenceCode(false);
             ++quantumRan_;
             if (!couplers_.empty() && controllerDebugStop()) {
                 cspStopped = true;
@@ -772,7 +789,10 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                           (mspRuns ? quantumRan_ >= kCspPerMspInstruction : bridge_->mspRunning());
             if (quantumEnds) break;
         }
-        if (cspStopped) break;
+        if (cspStopped) {
+            traceReferenceCode(true);
+            break;
+        }
         if (quantumEnds) {
             quantumRan_ = 0;
             mspDue_ = mspRuns;

@@ -9,7 +9,7 @@
   client negotiated a 24x80 terminal type such as `IBM-3179-2`, the monitor now
   says so once per session and names the fixes: connect with a 27x132 type, or
   give the station a 24x80 device code in CNFIGSSP.  The data stream still goes
-  to the client unchanged.  `stations` shows each client's screen size and
+  to the client unchanged.  `show stations` shows each client's screen size and
   counts these requests.  RUNNING.md explains how SSP picks the screen size.
 
 ### Testing

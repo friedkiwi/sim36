@@ -85,7 +85,7 @@ std::unique_ptr<SimhTapeBackend> SimhTapeBackend::open(const std::string& path, 
             return nullptr;
         }
         if (!create) {
-            reason = path + " does not exist; a blank tape is created only when asked for (`tape load <path> new`)";
+            reason = path + " does not exist; use 'attach tape0 <path> new' for a blank tape";
             return nullptr;
         }
         std::ofstream blank(path, std::ios::binary | std::ios::app);

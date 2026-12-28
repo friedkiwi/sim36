@@ -189,7 +189,7 @@ fi
 # assertion guards.
 checkno "no clobbered-ATR fault at resume   " "storage protection violation at $resume" "$ipl"
 # The count was once read from a `stopped after N` line; `step` now reports
-# `stepped N instruction(s)`, and an empty grep under `set -e` would abort the
+# `stepped N instructions`, and an empty grep under `set -e` would abort the
 # gate before its last check.  Both phrasings are accepted here.
 reached=$(echo "$ipl" | grep -oE '(stopped after|stepped) [0-9]+' | grep -oE '[0-9]+' | tail -1 || true)
 if [ -n "$reached" ] && [ "$reached" -gt 10900 ]; then
@@ -214,10 +214,10 @@ cat > "$TMP/bad.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
 trace csp
-loadfile $TMP/badhandle.bin 0E38
+load main $TMP/badhandle.bin 0E38
 set pxr1 80
 set xr1 0000
 set xr2 0D48

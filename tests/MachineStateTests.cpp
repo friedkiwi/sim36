@@ -607,9 +607,8 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
     } catch (const std::runtime_error& e) {
         message = e.what();
     }
-    CHECK(message == "checkpoint version 26 was written before checkpoints had a section index (version 44); "
-                     "this build reads version " +
-                         std::to_string(MachineSnapshot::kVersion) + " only, and checkpoints do not migrate");
+    CHECK(message == "checkpoint version 26 predates the section index (version 44); this build reads version " +
+                         std::to_string(MachineSnapshot::kVersion) + " only");
 }
 
 TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine alone")
@@ -642,10 +641,10 @@ TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine a
     sim36::monitor::SimulatorSession session;
     // Native spelling on purpose: on Windows the path carries backslashes,
     // which the command line must pass through unchanged.
-    session.execute("snapshot load " + good.string());
+    session.execute("load snapshot " + good.string());
     const std::string volume = session.definition().volumePath;
     CHECK(volume != scratch.volume.string());   // the checkpoint's own media copy
-    CHECK_THROWS_AS(session.execute("snapshot load " + bad.string()), sim36::monitor::MonitorError);
+    CHECK_THROWS_AS(session.execute("load snapshot " + bad.string()), sim36::monitor::MonitorError);
     // Same machine, same media: the failed load released nothing.
     CHECK(session.definition().volumePath == volume);
     CHECK(std::filesystem::exists(volume));
@@ -737,7 +736,7 @@ TEST_CASE("snapshot: a load keeps the session's listeners, not the saving sessio
     live.stations = {console, display};
     sim36::monitor::SimulatorSession session(live);
     REQUIRE(session.multiplexerEndpoint() == "127.0.0.1:25507");
-    session.execute("snapshot load " + scratch.checkpoint.string());
+    session.execute("load snapshot " + scratch.checkpoint.string());
     CHECK(session.definition().stationMultiplex);
     CHECK(session.definition().multiplexHost == "127.0.0.1");
     CHECK(session.definition().multiplexPort == 25507);

@@ -12,6 +12,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
 #include "Devices/MediaSet.h"
+#include "Devices/TwinaxController.h"
 #include "Devices/VirtualPrinter.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
@@ -51,7 +52,7 @@ public:
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
 
-    // Mutable: `listener-auto-signon` changes the running machine's policy.
+    // Mutable: `set machine listener-auto-signon` changes the running machine's policy.
     configuration::EmulatorConfig config;
     MachineState state;
     Scheduler scheduler;
@@ -132,6 +133,13 @@ public:
     TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;
+    // The addresses of the buses that SIM/36's own controller drives (a TWX1
+    // bus on the native control storage model), and what is there.
+    struct TwinaxAddress {
+        devices::TwinaxWorkstation* display;
+        std::unique_ptr<devices::TwinaxPrinter> printer;
+    };
+    const std::vector<TwinaxAddress>& twinaxAddresses() const { return twinaxAddresses_; }
 
     void endDisplaySessions(const std::string& why);
 
@@ -165,6 +173,9 @@ private:
     std::unique_ptr<TwinaxConsoleHost> twinaxConsoleHost_;
     // The TWX1 cables plugged into the controller, traced.
     std::vector<std::unique_ptr<host::TwinaxCable>> twinaxCables_;
+    void addTwinaxBus(int bus, host::TwinaxCable* cable);
+    std::vector<TwinaxAddress> twinaxAddresses_;
+    std::vector<std::unique_ptr<devices::TwinaxController>> twinaxControllers_;
 };
 
 }  // namespace sim36::machine

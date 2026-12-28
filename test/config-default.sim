@@ -4,13 +4,13 @@ save config stdout
 get terminal
 show terminal
 show status
-stations
+show stations
 trace msp,svc
 trace
 trace all,defer
 trace off
-listener-auto-signon
-listener-auto-signon on
+show machine
+set machine listener-auto-signon on
 set machine ipl-type attended
 set machine signon-router-key 0x17
 set machine host-processor-feature 1234

@@ -33,9 +33,7 @@ bool TransientArea::run(const Request& r)
     busy_ = true;
     if (isErrorStub(r.id)) {
         busy_ = false;
-        return fail(fmt::format("transient {:02X}: its table entry is the error stub on this model; the error the stub "
-                                "raises is not modelled",
-                                r.id));
+        return fail(fmt::format("transient {:02X}: table entry is the error stub on this model", r.id));
     }
     trace_.csp("transient {:02X} ({})", r.id, name(r.id));
     // SA21-9436 3-142: "control is passed to the transient... Control is
@@ -49,11 +47,9 @@ bool TransientArea::run(const Request& r)
     if (!host_.runTransient(r.id, r.p2, r.p3, r.xr1, r.xr2, r.taskBlock, r.requestBlock)) {
         busy_ = false;
         if (!hasEmulatedBody(r.id))
-            return fail(fmt::format("transient {:02X} ({}): no body here, inline {:02X} {:02X} - the caller's blocks at "
-                                    "XR1 = {:06X}, XR2 = {:06X} would be read back UNCHANGED",
+            return fail(fmt::format("transient {:02X} ({}): no body here, inline {:02X} {:02X}, XR1 = {:06X}, XR2 = {:06X}",
                                     r.id, name(r.id), r.p2, r.p3, r.xr1, r.xr2));
-        return fail(fmt::format("transient {:02X} ({}): the body did not complete the request (inline {:02X} {:02X}, "
-                                "XR1 = {:06X}, XR2 = {:06X})",
+        return fail(fmt::format("transient {:02X} ({}): body failed, inline {:02X} {:02X}, XR1 = {:06X}, XR2 = {:06X}",
                                 r.id, name(r.id), r.p2, r.p3, r.xr1, r.xr2));
     }
     // Control returns to the caller only after the transient has executed

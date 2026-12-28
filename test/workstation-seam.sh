@@ -21,12 +21,12 @@ cat > "$TMP/ws.sim" <<'EOF'
 ipl pause
 boot
 trace ws
-wswrite console demo
-wsinput console 00 00c3f1
-wsread console
-wsread console
-wsinvite 0.1
-stations
+write console demo
+send console input 00 00c3f1
+read console
+read console
+invite 0.1
+show stations
 quit
 EOF
 
@@ -50,19 +50,19 @@ check "SVC 43 reaches the device through the control processor" \
 
 # ... and the backend is asked for the bytes, and says it had nowhere to put
 # them.  A station nobody has attached to is not a device error.
-# The suite's original check expected `108 byte(s) dropped, no session
+# The suite's original check expected `108 bytes dropped, no session
 # attached`, but the console is an intrinsic attachment (it is present without
 # a socket), so the record is accepted and accounted, not dropped.  SIM/36
 # prints the accounting line below, which is what is asserted.
 check "the data stream reaches the console backend and is accounted" \
-      "out 1 record(s) 108 byte(s), 0 dropped; in 1 record(s) 3 byte(s)"
+      "out 1 records 108 bytes, 0 dropped; in 1 records 3 bytes"
 
 # The inbound half delivers a record to the guest side unchanged.
 # The opcode and flags no longer cross the seam - they are RFC 1205 transport
 # and the backend derives them - so what the model receives is the data stream
 # alone.
 check "an injected record is delivered to the device model" \
-      "3 byte(s) of input data stream"
+      "3 bytes of input data stream"
 check "the queue drains once" \
       "nothing waiting"
 
@@ -72,7 +72,7 @@ check "an invite with no session is dropped, not lost silently" \
 
 # The monitor reports the state the seam introduced.
 check "stations reports the endpoint" "127.0.0.1:2300"
-check "stations reports output accounting" "out 0 record(s) 0 byte(s), 1 dropped"
+check "stations reports output accounting" "out 0 records 0 bytes, 1 dropped"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

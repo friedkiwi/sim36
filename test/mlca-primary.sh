@@ -114,33 +114,33 @@ set line1 snusnu-cp QAALICE.SIM36
 set line1 snusnu-partner SNUSNU.PING
 ipl
 wait idle 120
-console put 6 56 QSECOFR
-console put 16 56 121726
-console put 18 56 120000
-console send Enter
+put console 6 56 QSECOFR
+put console 16 56 121726
+put console 18 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
 trace comm
-console clear
-console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
-console send Enter
+clear console
+put console 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+send console Enter
 wait idle 120
 wait 15
-console clear
-console put 22 3 STRTGRP PING
-console send Enter
+clear console
+put console 22 3 STRTGRP PING
+send console Enter
 wait idle 120
 wait 15
 trace off
-console clear
-console put 22 3 STATUS APPC,PING
-console send Enter
+clear console
+put console 22 3 STATUS APPC,PING
+send console Enter
 wait idle 120
-console show
-console send Cmd7
+show console
+send console Cmd7
 wait idle 60
-comm
+show comm
 quit
 EOS
 "$SIM36" -c "$TMP/run.sim" >"$TMP/sim.log" 2>&1

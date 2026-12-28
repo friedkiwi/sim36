@@ -20,8 +20,8 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/trb.bin 0C00
-loadfile $TMP/code.bin 1000
+load main $TMP/trb.bin 0C00
+load main $TMP/code.bin 1000
 trace csp
 set pxr2 00
 set xr2 0C00
@@ -29,9 +29,9 @@ set iar 1000
 step 1
 show cpu
 dump 0C00 16
-residency transient 0A
-sched
-tasklist
+show residency transient 0A
+show sched
+show tasklist
 quit
 EOF
 
@@ -42,7 +42,16 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 check "0A/40 body is recognized              " 'transient 0A (timer): XR2 TRB 000C00, operation 40, representation 8'
 check "call returns past six-byte SVC         " 'IAR 1006'
 check "transient area is synchronously idle   " 'emulator body implemented; transient area busy no; queue depth 0'
-check "trace states no scheduling side effect " 'no task post, wait, or scheduling side effect'
+if echo "$out" | grep -qE 'representation 8 -> [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{2}/[0-9]{2}/[0-9]{2} '; then
+  echo "  trace shows the zoned time and date    PASS"; pass=$((pass + 1))
+else
+  echo "  trace shows the zoned time and date    FAIL"; fail=$((fail + 1))
+fi
+if echo "$out" | grep -qE 'post\(|task post|general wait'; then
+  echo "  no task post or wait is traced         FAIL"; fail=$((fail + 1))
+else
+  echo "  no task post or wait is traced         PASS"; pass=$((pass + 1))
+fi
 check "host scheduler receives no event        " 'now = 0, 0 pending'
 check "same IPL task remains current            " '* 0F00  0009'
 

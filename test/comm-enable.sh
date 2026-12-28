@@ -45,45 +45,45 @@ $1
 show devices
 ipl
 wait idle 120
-console clear
-console put 6 56 QSECOFR
-console put 16 56 010196
-console put 17 56 120000
-console send Enter
+clear console
+put console 6 56 QSECOFR
+put console 16 56 010196
+put console 17 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
-console clear
-console put 22 3 STATUS COMM
-console send Enter
+clear console
+put console 22 3 STATUS COMM
+send console Enter
 wait idle 120
-console show
+show console
 trace comm
-console clear
-console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
-console send Enter
+clear console
+put console 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+send console Enter
 wait idle 120
 wait 5
 trace off
-console clear
-console put 22 3 STATUS SUBSYS
-console send Enter
+clear console
+put console 22 3 STATUS SUBSYS
+send console Enter
 wait idle 120
-console show
-comm
+show console
+show comm
 trace comm
-console clear
-console put 22 3 DISABLE APPCSUBS
-console send Enter
+clear console
+put console 22 3 DISABLE APPCSUBS
+send console Enter
 wait idle 120
 wait 5
-console clear
-console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
-console send Enter
+clear console
+put console 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+send console Enter
 wait idle 120
 wait 5
 trace off
-comm
+show comm
 quit
 EOS
 "$SIM36" -c "$TMP/run.sim" 2>&1

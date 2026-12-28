@@ -28,6 +28,7 @@
 #include "Storage/DiskBackend.h"
 #include "Storage/FileNotFoundError.h"
 #include "Storage/TapeBackendFactory.h"
+#include "Storage/TapeManifest.h"
 #include "Storage/Vtoc.h"
 
 namespace sim36::monitor {
@@ -266,7 +267,7 @@ void SimulatorSession::executeTokens(std::vector<std::string> a)
     a = CommandRegistry::canonicalize(std::move(a));
     // With a guest thread owning the machine, every command that touches
     // machine state runs on that thread at its next safe boundary, so a
-    // live `console send` sees exactly what a scripted one sees.  Host
+    // live `send console` sees exactly what a scripted one sees.  Host
     // control verbs (`stop`, `wait`, `quit`, ...) stay on the monitor
     // thread.
     if (monitor_ && monitor_->shouldMarshal() && !CommandRegistry::isHostControl(a)) {
@@ -282,15 +283,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (a.empty()) return;
     const std::string verb = toLower(a[0]);
     const Command* command = CommandRegistry::find(verb);
-    if (command == nullptr && verb == "power")
-        throw MonitorError("unknown command 'power'; use 'reset' to release a constructed machine and 'ipl' to construct one");
-    if (command == nullptr && (verb == "run" || verb == "go" || verb == "halt" ||
-                               verb == "live" || verb == "bg"))
-        throw MonitorError("unknown command '" + a[0] +
-                           "'; use ipl/start/stop, step N, wait idle, or show status");
-    if (command == nullptr && verb == "security")
-        throw MonitorError("'security' has been removed; 'security on' is now 'listener-auto-signon off'");
-    if (command == nullptr) throw MonitorError("unknown command '" + a[0] + "' - try help");
+    if (command == nullptr) throw MonitorError(CommandRegistry::unknownCommandMessage(a));
 
     if (verb == "quit") { quitRequested_ = true; return; }
     if (verb == "panic") { panic(a); return; }
@@ -301,10 +294,18 @@ void SimulatorSession::executeTokensCore(const Args& a)
         return;
     }
     if (verb == "reset") { resetMachine(a); return; }
-    if (verb == "snapshot") { snapshot(a); return; }
+    const std::string object = a.size() > 1 ? toLower(a[1]) : "";
+    if (object == "snapshot" && (verb == "show" || verb == "dump" || verb == "save" || verb == "load" || verb == "extract")) {
+        snapshot(a);
+        return;
+    }
+    if (verb == "fetch" || (object == "firmware" && (verb == "show" || verb == "load" || verb == "extract"))) {
+        firmwareCommand(a);
+        return;
+    }
     if (verb == "show" && (a.size() < 2 || !CommandRegistry::isShowTarget(a[1])))
         throw MonitorError(a.size() < 2
-            ? std::string("show what? config|devices|machine|status|terminal|cpu|storage|csp|atr|atrfiles|workstation")
+            ? std::string("show what? config|devices|status|disk0|cpu|... - 'help' lists them")
             : "unknown show target '" + a[1] + "'");
     if (verb == "show" && a.size() > 1 && eq(a[1], "devices")) {
         if (a.size() != 2) throw MonitorError("show devices");
@@ -321,7 +322,20 @@ void SimulatorSession::executeTokensCore(const Args& a)
         fmt::print("{}", ConfigurationRenderer::renderMachine(definition_));
         return;
     }
-    if (verb == "save") { saveConfig(a); return; }
+    const bool storage = object == "main" || object == "cs" || object.rfind("cs:", 0) == 0;
+    if (verb == "save" && !storage) {
+        if (object != "config")
+            throw MonitorError("save config stdout|<file> [--force] | save snapshot <file> | save main|cs[:c0] <file>");
+        saveConfig(a);
+        return;
+    }
+    if (verb == "load" && !storage && object != "member") {
+        // `load <library> <member>` named no object.
+        if (a.size() == 3) throw MonitorError(fmt::format("load {}: use 'load member <library> <member>'", a[1]));
+        throw MonitorError("load snapshot|firmware|main|cs[:c0]|member ...");
+    }
+    if (verb == "extract" && object != "diskette0" && object != "lib")
+        throw MonitorError("extract snapshot|diskette0|lib|firmware ...");
     if (verb == "show" && a.size() > 1 && eq(a[1], "status")) {
         if (a.size() != 2) throw MonitorError("show status");
         showStatus();
@@ -348,6 +362,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         return;
     }
     if (verb == "set" && a.size() > 1 &&
+        !(object == "tape0" && a.size() > 2 && eq(a[2], "wrap")) &&
         (eq(a[1], "machine") || eq(a[1], "disk0") || eq(a[1], "diskette0") ||
          eq(a[1], "tape0") || eq(a[1], "station") || eq(a[1], "terminal") ||
          CommandRegistry::commLineNumber(a[1]) != 0)) {
@@ -355,15 +370,14 @@ void SimulatorSession::executeTokensCore(const Args& a)
         return;
     }
     if (verb == "remove" && a.size() > 1 && eq(a[1], "station")) { removeStation(a); return; }
-    if (verb == "attach" || verb == "detach") { media(a); return; }
+    if ((verb == "attach" || verb == "detach") && !(verb == "attach" && object == "tu")) { media(a); return; }
     if (verb == "create") { createMedia(a); return; }
     if (verb == "autoinstall") { autoinstall(a); return; }
-    if (verb == "firmware") { firmwareCommand(a); return; }
     if (verb == "trace" && !machineConstructed()) {
-        if (a.size() > 1 && eq(a[1], "workstation"))
-            throw MonitorError("'trace workstation' requires a constructed machine; use 'ipl pause' for a zero-instruction boundary");
+        if (object == "workstation" || object == "wscontract")
+            throw MonitorError(fmt::format("'trace {}' requires a constructed machine; use 'ipl pause' first", object));
         if (a.size() == 1) {
-            fmt::print("trace is {}\n", traceFlagsToString(pendingTrace_));
+            fmt::print("trace is {}\n", traceFlagsToString(startingTrace()));
         } else {
             std::string joined;
             for (std::size_t i = 1; i < a.size(); ++i) {
@@ -379,24 +393,32 @@ void SimulatorSession::executeTokensCore(const Args& a)
             // already exist before IPL.  Keep their tracers in step with the
             // pending machine trace so transport negotiation can be captured
             // while diagnosing clients that never reach a workstation.
+            traceChosen_ = true;
             listenerTrace_.flags.store(pendingTrace_);
             multiplexerTrace_.flags.store(pendingTrace_);
             fmt::print("trace = {} (applies at next IPL)\n", traceFlagsToString(pendingTrace_));
         }
         return;
     }
-    if (verb == "listener-auto-signon" && !machineConstructed()) {
-        if (a.size() == 1) {
-            fmt::print("listener-auto-signon {}\n", definition_.listenerAutoSignOn ? "on" : "off");
-        } else {
-            need(a, 2, "listener-auto-signon [on|off]");
-            definition_.listenerAutoSignOn = parseBool(a[1]);
-            fmt::print("listener-auto-signon {}; applies at next IPL\n",
-                       definition_.listenerAutoSignOn ? "on" : "off");
+    if (verb == "show" && object == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
+
+    if (verb == "export" && a.size() == 3 && eq(a[1], "diskette0")) {
+        // An existing file is replaced only on confirmation, as `create`
+        // replaces an image.
+        const std::string out = resolvePath(a[2]);
+        std::error_code ec;
+        if (std::filesystem::exists(out, ec)) {
+            if (!confirm(out + " exists and will be replaced. Continue?",
+                         "export diskette0: " + out + " exists; use --yes to replace it")) {
+                fmt::print("export cancelled\n");
+                return;
+            }
+            Args confirmed = a;
+            confirmed.push_back("--yes");
+            executeTokensCore(confirmed);
+            return;
         }
-        return;
     }
-    if (verb == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
 
     // Media inspection reads the attached images without a machine.
     if (!machineConstructed() && media::inspectAttached(definition_, resolveRuntimePaths(a))) return;
@@ -414,7 +436,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (verb == "set") {
             std::string target = a.size() > 1 ? toLower(a[1]) : "";
             for (const char* r : {"iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2",
-                                  "pdir", "piar", "wr4", "wr5", "wr6", "wr7", "csp"})
+                                  "pdir", "piar", "wr4", "wr5", "wr6", "wr7", "csp", "panel", "tape0", "wsconfig",
+                                  "wsaid", "wsoc", "wsuser"})
                 if (target == r || (std::string(r) == "csp" && target.rfind("csp:", 0) == 0))
                     throw MonitorError("'set " + target + "' requires a constructed machine; use 'ipl pause' first");
             throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal|line<n>")
@@ -422,6 +445,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
         }
         if (command->lifecycle == Lifecycle::Machine)
             throw MonitorError("'" + a[0] + "' requires a constructed machine; use 'ipl' or 'ipl pause' first");
+        if (verb == "save" || verb == "load" || verb == "attach")
+            throw MonitorError(fmt::format("'{} {}' requires a constructed machine; use 'ipl' or 'ipl pause' first", verb, object));
         throw MonitorError("command '" + a[0] + "' is incomplete or unavailable before IPL - try help");
     }
 
@@ -432,22 +457,18 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
 {
     std::vector<std::string> b = a;
     const std::string v = toLower(b[0]);
-    // `cs` or `cs:<selector>` names control storage; the file comes after it.
+    // `cs` or `cs:<selector>` names control storage.
     auto controlStorage = [&](const std::string& t) { return eq(t, "cs") || toLower(t).rfind("cs:", 0) == 0; };
-    if (v == "loadfile" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
-    else if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
-    else if (v == "snapshot" && b.size() > 2) b[2] = resolvePath(b[2]);
-    else if (v == "savemain" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
-    else if (v == "savemain" && b.size() > 1) b[1] = resolvePath(b[1]);
+    if ((v == "load" || v == "save") && b.size() > 2 && (eq(b[1], "main") || controlStorage(b[1])))
+        b[2] = resolvePath(b[2]);
     else if (v == "set" && b.size() > 3 && (eq(b[1], "csp") || toLower(b[1]).rfind("csp:", 0) == 0) &&
              eq(b[2], "symbols") && !eq(b[3], "off"))
         b[3] = resolvePath(b[3]);
-    else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
-    else if (v == "diskette" && b.size() > 3 && eq(b[1], "extract")) b[3] = resolvePath(b[3]);
-    else if (v == "lib" && b.size() > 4 && eq(b[1], "cs") && eq(b[3], "extract")) b[4] = resolvePath(b[4]);
-    else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);
-    else if ((v == "tapetest" || v == "tapesvc") && b.size() > 1) b[1] = resolvePath(b[1]);
-    else if (v == "wswrite" && b.size() > 2 && !b[2].empty() && b[2][0] == '@') b[2] = "@" + resolvePath(b[2].substr(1));
+    else if (v == "export" && b.size() > 2) b[2] = resolvePath(b[2]);
+    else if (v == "extract" && b.size() > 3 && eq(b[1], "diskette0")) b[3] = resolvePath(b[3]);
+    else if (v == "extract" && b.size() > 4 && eq(b[1], "lib")) b[4] = resolvePath(b[4]);
+    else if (v == "test" && b.size() > 2) b[2] = resolvePath(b[2]);
+    else if (v == "write" && b.size() > 2 && !b[2].empty() && b[2][0] == '@') b[2] = "@" + resolvePath(b[2].substr(1));
     return b;
 }
 
@@ -490,6 +511,7 @@ void SimulatorSession::constructMachine(bool detectModel)
         for (auto& kv : stationBackends_) kv.second->bindMachine(&listenerTrace_, [this] { signalConstructedMachine(); });
         throw MonitorError(e.what());
     }
+    pendingTrace_ = startingTrace();
     listenerTrace_.flags.store(pendingTrace_);
     multiplexerTrace_.flags.store(pendingTrace_);
     candidate->trace.flags.store(pendingTrace_);
@@ -509,11 +531,20 @@ void SimulatorSession::constructMachine(bool detectModel)
     machine_->startListeners();
 }
 
+uint32_t SimulatorSession::startingTrace() const
+{
+    if (traceChosen_) return pendingTrace_;
+    return definition_.cspKind() == configuration::CspKind::Virtual ? TraceNone : TraceSrc;
+}
+
 void SimulatorSession::releaseMachine()
 {
     if (!machine_) return;
     monitor_->stopExecutionForTeardown();
-    pendingTrace_ = machine_->trace.flags.load();
+    media::warnUnsaved(machine_->media().diskette.medium());
+    const uint32_t set = machine_->trace.flags.load();
+    if (set != pendingTrace_) traceChosen_ = true;
+    pendingTrace_ = set;
     // The session that ran on this machine has ended: attached displays are
     // cleared and locked, and keys typed on them are not carried into the
     // next machine.
@@ -573,6 +604,14 @@ void SimulatorSession::setMachine(const Args& a)
 {
     need(a, 4, "set machine <property> <value>");
     const std::string key = normal(a[2]);
+    if (key == "listener-auto-signon" && machine_) {
+        // The one property a constructed machine takes.
+        definition_.listenerAutoSignOn = parseBool(a[3]);
+        machine_->config.listenerAutoSignOn = definition_.listenerAutoSignOn;
+        fmt::print("listener-auto-signon {}; applies to the next listener bind\n",
+                   definition_.listenerAutoSignOn ? "on" : "off");
+        return;
+    }
     requireConfigurable();
     if (key == "model") {
         if (eq(a[3], "auto")) {
@@ -600,8 +639,7 @@ void SimulatorSession::setMachine(const Args& a)
         definition_.cspType = a[3];
     } else if (key == "csp-attachments") {
         if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
-            throw MonitorError("csp-attachments takes default (the model's standard attachments) or none "
-                               "(an empty channel), not '" + a[3] + "'");
+            throw MonitorError("csp-attachments must be default or none, not '" + a[3] + "'");
     } else if (key == "task-work-area" || key == "task-work-area-sectors") definition_.taskWorkAreaSectors = parseInt(a[3]);
     else if (key == "host-model") definition_.hostModel = a[3];
     else if (key == "host-processor-model") definition_.hostProcessorModel = a[3];
@@ -623,7 +661,7 @@ void SimulatorSession::setMachine(const Args& a)
         throw MonitorError("'set machine load-source' has been removed; use 'set machine ipl-source disk|diskette|tape'");
     } else if (key == "listener-auto-signon") definition_.listenerAutoSignOn = parseBool(a[3]);
     else if (key == "security")
-        throw MonitorError("'set machine security' has been removed; 'security on' is now 'listener-auto-signon off'");
+        throw MonitorError("'set machine security' has been removed; 'security on' is now 'set machine listener-auto-signon off'");
     else if (key == "signon-use-router") definition_.consoleSignOnUseRouter = parseBool(a[3]);
     else if (key == "signon-statement") definition_.consoleSignOnStatement = parseBool(a[3]);
     else if (key == "signon-request") definition_.consoleSignOnRequest = parseBool(a[3]);
@@ -671,7 +709,7 @@ void SimulatorSession::dropStorageTheModelLacks()
 void SimulatorSession::setDevice(const Args& a)
 {
     need(a, 3, "set disk0 <overlay|readonly|writable> | "
-               "set <diskette0|tape0> <readonly|writable>");
+               "set <diskette0|tape0> <readonly|writable> | set tape0 wrap on|off");
     bool ro;
     bool overlay = false;
     if (eq(a[2], "overlay") || eq(a[2], "cow") || eq(a[2], "snapshot")) { overlay = true; ro = true; }
@@ -688,10 +726,12 @@ void SimulatorSession::setDevice(const Args& a)
         // tab it cannot be moved while the diskette is in the drive, so the
         // one inserted now keeps its mode until it is ejected.
         definition_.disketteReadOnly = ro;
+        disketteTab_ = ro;
         if (machine_) machine_->config.disketteReadOnly = ro;
     } else {
         if (!definition_.tape) definition_.tape = std::make_unique<TapeConfig>();
         definition_.tape->readOnly = ro;
+        tapeTab_ = ro;
     }
 }
 
@@ -709,8 +749,16 @@ void SimulatorSession::setStation(const Args& a)
         reconcileListeners();
         return;
     }
-    need(a, 5, "set station <port.address> <role|device-code|listen|output|paper|signon-at-ipl> <value> | "
+    need(a, 5, "set station <port.address> <role|device-code|listen|output|paper|signon-at-ipl|render|invite-read> <value> | "
                "set station default");
+    // How the running machine drives a display, not part of its definition.
+    if (eq(a[3], "render") || eq(a[3], "invite-read")) {
+        if (!machine_)
+            throw MonitorError(fmt::format("'set station {} {}' requires a constructed machine; use 'ipl pause' first",
+                                           a[2], toLower(a[3])));
+        monitor_->executeTokens(a);
+        return;
+    }
     requireConfigurable();
     StationConfig& s = findOrCreateStation(a[2]);
     const std::string key = normal(a[3]);
@@ -744,8 +792,7 @@ void SimulatorSession::setStation(const Args& a)
         if (mode == "pdfout") {
             std::string searched;
             if (host::findPrinterFont(searched).empty())
-                throw MonitorError("pdfout output needs the bundled font fonts/IBMPlexMono-Regular.ttf, which is not "
-                                   "installed (looked in " + searched + ")");
+                throw MonitorError("pdfout needs fonts/IBMPlexMono-Regular.ttf, not found (looked in " + searched + ")");
         }
         if (mode == "file" || mode == "txtout" || mode == "pdfout") {
             need(a, 6, "set station <port.address> output <file|txtout|pdfout> <path>");
@@ -854,8 +901,7 @@ void SimulatorSession::setLine(const Args& a)
             // history.
             line.snusnuTokenSource.clear();
             line.snusnuToken = std::make_shared<const configuration::Secret>(value);
-            fmt::print("{}: router credential held in memory for this session only; it is not shown or saved "
-                       "(env:NAME or file:PATH survive 'save config')\n", id);
+            fmt::print("{}: router credential kept in memory, not saved; env:NAME or file:PATH survive 'save config'\n", id);
         }
     } else if (key == "snusnu-ca-file") {
         if (eq(value, "default") || eq(value, "none")) {
@@ -917,6 +963,8 @@ void SimulatorSession::setTwx1(const Args& a)
     }
     definition_.twx1[static_cast<std::size_t>(a[3][0] - '0')] = next;
     reconcileTwx1();
+    // The bus's own stations stop listening, or start again.
+    reconcileListeners();
 }
 
 void SimulatorSession::reconcileTwx1()
@@ -965,7 +1013,7 @@ void SimulatorSession::setMultiplex(const Args& a)
         startMultiplexer();
         if (alreadyRunning) reportMultiplexer();
         for (const StationConfig& s : definition_.stations)
-            if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0)
+            if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0 && !definition_.twx1Bus(s.port))
                 fmt::print("station {}: per-station listener disabled (terminal multiplex is on)\n", s.id());
     } else {
         stopMultiplexer();
@@ -1037,7 +1085,7 @@ void SimulatorSession::showTerminals()
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
         bool console = s.isConsole();
-        bool multiplexed = definition_.stationMultiplex && !s.isPrinter() && !console;
+        bool multiplexed = definition_.stationMultiplex && !s.isPrinter() && !console && !definition_.twx1Bus(s.port);
         bool attached = multiplexed && multiplexer_ ? !multiplexer_->isFree(s.id())
                                                     : backend != nullptr && backend->attached();
         std::string endpoint = console ? "operator console"
@@ -1069,7 +1117,8 @@ void SimulatorSession::reconcileListeners()
         // backend, which has no console attachment.
         bool console = s.isConsole() && !printer;
         bool shouldListen = !console && (!printer || s.printerOutput == "tn5250") &&
-                            (printer || !definition_.stationMultiplex) && s.listenPort != 0;
+                            (printer || !definition_.stationMultiplex) && s.listenPort != 0 &&
+                            !definition_.twx1Bus(s.port);
         std::string endpoint = s.listenHost + ":" + std::to_string(s.listenPort);
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
@@ -1221,7 +1270,7 @@ void SimulatorSession::startMultiplexer()
     auto mux = std::make_unique<host::StationMultiplexer>(definition_.multiplexHost,
                                                           definition_.multiplexPort, &multiplexerTrace_, this);
     // A port that is already taken is not fatal: the session comes up
-    // without the multiplexer and `station multiplex on` retries later.
+    // without the multiplexer and `set terminal multiplex on` retries later.
     try {
         mux->listen();
     } catch (const std::runtime_error& e) {
@@ -1298,15 +1347,14 @@ void SimulatorSession::media(const Args& a)
         if (attach) {
             need(a, 3, "attach diskette0 <image> [ro|rw]");
             std::string path = resolvePath(a[2]);
-            definition_.disketteReadOnly = a.size() > 3 ? parseMode(a[3]) : false;
+            const bool readOnly = a.size() > 3 ? parseMode(a[3]) : disketteTab_.value_or(false);
+            // A refused image leaves the drive and the definition as they were.
+            if (machine_) monitor_->executeTokens({"attach", target, path, readOnly ? "ro" : "rw"});
+            definition_.disketteReadOnly = readOnly;
             definition_.diskettePath = path;
-            if (machine_) {
-                machine_->config.disketteReadOnly = definition_.disketteReadOnly;
-                monitor_->executeTokens({"diskette", "insert", path});
-            }
         } else {
             definition_.diskettePath.clear();
-            if (machine_) monitor_->executeTokens({"diskette", "eject"});
+            if (machine_) monitor_->executeTokens({"detach", target});
         }
         return;
     }
@@ -1315,23 +1363,22 @@ void SimulatorSession::media(const Args& a)
         if (attach) {
             need(a, 3, "attach tape0 <path> [ro|rw|new]");
             std::string path = resolvePath(a[2]);
+            bool readOnly = tapeTab_.value_or(false);
             if (a.size() > 3 && eq(a[3], "new")) {
                 // `new` asks for a blank writable tape when the path does
                 // not exist yet; without it a missing path is refused.
                 std::string why;
                 if (!storage::openTapeBackend(path, false, why, true)) throw MonitorError(why);
-                definition_.tape->readOnly = false;
+                readOnly = false;
             } else if (a.size() > 3) {
-                definition_.tape->readOnly = parseMode(a[3]);
+                readOnly = parseMode(a[3]);
             }
+            if (machine_) monitor_->executeTokens({"attach", target, path, readOnly ? "ro" : "rw"});
+            definition_.tape->readOnly = readOnly;
             definition_.tape->path = path;
-            if (machine_) {
-                if (definition_.tape->readOnly) monitor_->executeTokens({"tape", "load", path, "ro"});
-                else monitor_->executeTokens({"tape", "load", path});
-            }
         } else {
             definition_.tape->path.clear();
-            if (machine_) monitor_->executeTokens({"tape", "unload"});
+            if (machine_) monitor_->executeTokens({"detach", target});
         }
         return;
     }
@@ -1350,13 +1397,15 @@ bool SimulatorSession::confirm(const std::string& question, const std::string& r
 
 // create disk0 <image> <size> [--yes]
 // create diskette0 <image> <type> [sector-bytes] [--yes]
+// create tape0 <path> <volid> [owner] [--yes]
 //
-// Writes a blank image and attaches it exactly as `attach` would.  Making it
-// is an action, not configuration: the definition only ever records the
-// resulting attachment, so `save config` writes an `attach` line.
+// Writes a blank image (for a tape, one VOL1 label and two tape marks) and
+// attaches it as `attach` would.  The definition records the attachment only,
+// so `save config` writes an `attach` line.
 void SimulatorSession::createMedia(const Args& a)
 {
-    const char* usage = "create disk0 <image> <size> [--yes] | create diskette0 <image> 8|5.25|2D|1 [sector-bytes] [--yes]";
+    const char* usage = "create disk0 <image> <size> [--yes] | create diskette0 <image> 8|5.25|2D|1 [sector-bytes] [--yes] | "
+                        "create tape0 <path> <volid> [owner] [--yes]";
     Args words;
     bool yes = false;
     for (std::size_t i = 1; i < a.size(); ++i) {
@@ -1367,15 +1416,16 @@ void SimulatorSession::createMedia(const Args& a)
     const std::string target = toLower(words[0]);
     if (target == "floppy0" || target == "floppy")
         throw MonitorError("unknown device '" + words[0] + "'; the diskette drive is diskette0");
-    if (target == "tape0")
-        throw MonitorError("create makes disk0 and diskette0 images; for a blank tape use 'attach tape0 <path> new'");
+    const bool tape = target == "tape0";
     const bool disk = target == "disk0";
-    if (!disk && target != "diskette0") throw MonitorError("unknown device '" + words[0] + "'");
+    if (!disk && !tape && target != "diskette0") throw MonitorError("unknown device '" + words[0] + "'");
 
     long long diskBytes = 0;
     storage::BlankMedia::DisketteFormat format;
     try {
-        if (disk) {
+        if (tape) {
+            if (words.size() < 3 || words.size() > 4) throw MonitorError("create tape0 <path> <volid> [owner] [--yes]");
+        } else if (disk) {
             if (words.size() != 3) throw MonitorError("create disk0 <image> <size> [--yes]   (size: 20M, 30M, 60M, 200M, ...)");
             diskBytes = storage::BlankMedia::parseDiskBytes(words[2]);
         } else {
@@ -1392,18 +1442,25 @@ void SimulatorSession::createMedia(const Args& a)
 
     const std::string path = resolvePath(words[1]);
     std::error_code ec;
-    if (std::filesystem::is_directory(path, ec)) throw MonitorError(path + " is a folder");
-    const bool exists = std::filesystem::exists(path, ec);
+    // A tape may be a folder; an empty one holds nothing to lose.
+    const bool folder = std::filesystem::is_directory(path, ec);
+    if (folder && !tape) throw MonitorError(path + " is a folder");
+    const bool exists = folder ? !std::filesystem::is_empty(path, ec) : std::filesystem::exists(path, ec);
 
-    // What is in the slot now.  The diskette drive can also have been
-    // loaded with `diskette insert`, which the definition does not record,
-    // so a constructed machine is asked; on the guest thread when it owns
-    // the machine.
-    std::string occupant = disk ? definition_.volumePath : definition_.diskettePath;
+    // What is in the slot now.  A guest can unload its tape, so a constructed
+    // machine is asked; on the guest thread when it owns the machine.
+    std::string occupant = disk   ? definition_.volumePath
+                           : tape ? (definition_.tape ? definition_.tape->path : std::string())
+                                  : definition_.diskettePath;
     if (!disk && machine_) {
-        auto look = [this, &occupant] {
-            const auto* medium = machine_->media().diskette.medium();
-            occupant = medium != nullptr ? medium->path() : std::string();
+        auto look = [this, &occupant, tape] {
+            if (tape) {
+                const auto* medium = machine_->media().tape.medium();
+                occupant = medium != nullptr ? medium->path() : std::string();
+            } else {
+                const auto* medium = machine_->media().diskette.medium();
+                occupant = medium != nullptr ? medium->path() : std::string();
+            }
         };
         if (monitor_->shouldMarshal()) monitor_->runOnGuestThread(look);
         else look();
@@ -1428,9 +1485,18 @@ void SimulatorSession::createMedia(const Args& a)
     // emulator would pull the medium out from under its guest.
     if (!occupant.empty()) executeTokens({"detach", target});
     std::string why;
-    if (exists && storage::BlankMedia::inUse(path, why))
+    if (exists && !folder && storage::BlankMedia::inUse(path, why))
         throw MonitorError(path + " is attached by another emulator (" + why + "); it was not overwritten" +
                            (occupant.empty() ? std::string() : "; " + target + " is now empty"));
+
+    if (tape) {
+        const std::string owner = words.size() > 3 ? words[3] : "S36REFEMU";
+        if (!storage::initializeTape(path, words[2], owner, why)) throw MonitorError("create tape0: " + path + ": " + why);
+        fmt::print("initialised tape {}: volume {}, owner {} (one VOL1 label, then two tape marks)\n", path,
+                   storage::TapeLabel::normaliseVolumeId(words[2]), owner);
+        executeTokens({"attach", target, path, "rw"});
+        return;
+    }
 
     try {
         if (disk) storage::BlankMedia::writeDisk(path, diskBytes, exists);
@@ -1539,7 +1605,7 @@ bool SimulatorSession::checkFile(const std::string& path)
             }
             if (a.empty()) continue;
             if (CommandRegistry::find(a[0]) == nullptr) {
-                fmt::print("{}:{}: unknown command '{}'\n", key, lineNo, a[0]);
+                fmt::print("{}:{}: {}\n", key, lineNo, CommandRegistry::unknownCommandMessage(a));
                 ok = false;
                 continue;
             }
@@ -1624,7 +1690,7 @@ std::string SimulatorSession::panicAnswer(const std::string& answer)
     return answer.substr(b, e - b + 1);
 }
 
-// snapshot extract <checkpoint> <section> <out> [--yes]
+// extract snapshot <checkpoint> <section> <out> [--yes]
 //
 // One media section written to a host file (a folder for a folder tape)
 // straight from the checkpoint; nothing is restored and the machine, if
@@ -1632,7 +1698,7 @@ std::string SimulatorSession::panicAnswer(const std::string& answer)
 // as `create` replaces an image.
 void SimulatorSession::snapshotExtract(const Args& a)
 {
-    const char* usage = "snapshot extract <checkpoint> disk0|diskette0|tape0|tape0.file <out> [--yes]";
+    const char* usage = "extract snapshot <checkpoint> disk0|diskette0|tape0|tape0.file <out> [--yes]";
     Args words;
     bool yes = false;
     for (std::size_t i = 1; i < a.size(); ++i) {
@@ -1642,17 +1708,17 @@ void SimulatorSession::snapshotExtract(const Args& a)
     if (words.size() != 4) throw MonitorError(usage);
     const std::string section = toLower(words[2]);
     if (!MachineSnapshot::isMediaSection(section))
-        throw MonitorError("snapshot extract: " + words[2] + " is not a media section; extract disk0, diskette0, "
+        throw MonitorError("extract snapshot: " + words[2] + " is not a media section; use disk0, diskette0, "
                            "tape0 or tape0.file");
     const std::string path = resolvePath(words[1]);
     const std::string out = resolvePath(words[3]);
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) throw MonitorError("snapshot extract: there is no " + path);
+    if (!std::filesystem::exists(path, ec)) throw MonitorError("extract snapshot: there is no " + path);
     if (std::filesystem::exists(std::filesystem::symlink_status(out, ec)) && !yes) {
         const std::string what = out + " exists and will be replaced";
         if (!confirm(what + ". Continue?",
-                     what + ": not done; use 'snapshot extract ... --yes' to confirm from a command file or piped input")) {
-            fmt::print("snapshot extract cancelled\n");
+                     what + ": not done; use 'extract snapshot ... --yes' to confirm from a command file or piped input")) {
+            fmt::print("extract snapshot cancelled\n");
             return;
         }
     }
@@ -1660,10 +1726,10 @@ void SimulatorSession::snapshotExtract(const Args& a)
     try {
         x = MachineSnapshot::extractMedium(path, section, out, true);
     } catch (const std::runtime_error& e) {
-        throw MonitorError(std::string("snapshot extract: ") + e.what());
+        throw MonitorError(std::string("extract snapshot: ") + e.what());
     }
     if (x.folder)
-        fmt::print("snapshot: extracted {} from {}: {} file(s), {} bytes, to folder {}\n", section, path, x.files,
+        fmt::print("snapshot: extracted {} from {}: {} files, {} bytes, to folder {}\n", section, path, x.files,
                    x.bytes, std::filesystem::absolute(out).string());
     else if (!x.extension.empty())
         fmt::print("snapshot: extracted {} ({} image) from {}: {} bytes to {}\n", section, x.extension, path, x.bytes,
@@ -1675,25 +1741,25 @@ void SimulatorSession::snapshotExtract(const Args& a)
 
 void SimulatorSession::snapshot(const Args& a)
 {
-    need(a, 3, "snapshot save|load|info|dump|show|extract <checkpoint> ...");
-    if (eq(a[1], "extract")) {
+    need(a, 3, a[0] + " snapshot <checkpoint> ...");
+    if (eq(a[0], "extract")) {
         snapshotExtract(a);
         return;
     }
-    if (eq(a[1], "info") || eq(a[1], "dump") || eq(a[1], "show")) {
+    if (eq(a[0], "dump") || eq(a[0], "show")) {
         // Read from the file; the machine, if any, is not touched.
         Args b = a;
         b[2] = resolvePath(a[2]);
         fmt::print("{}", snapshotview::command(b));
         return;
     }
-    if (a.size() != 3 || (!eq(a[1], "save") && !eq(a[1], "load"))) throw MonitorError("snapshot save|load <checkpoint>");
+    if (a.size() != 3) throw MonitorError("save|load snapshot <checkpoint>");
     std::string path = resolvePath(a[2]);
-    if (eq(a[1], "save")) {
+    if (eq(a[0], "save")) {
         // The record is read from the monitor thread: the guest thread must
         // not be changing it underneath.
         if (monitor_ && monitor_->executionActive())
-            throw MonitorError("snapshot save requires a stopped machine; 'stop' first");
+            throw MonitorError("save snapshot requires a stopped machine; 'stop' first");
         try {
             MachineSnapshot::save(path, definition_, machine_.get(), pendingTrace_);
         } catch (const std::runtime_error& e) {
@@ -1751,6 +1817,7 @@ void SimulatorSession::snapshot(const Args& a)
                 line.protocol = protocol;
             }
     pendingTrace_ = saved.trace;
+    traceChosen_ = true;
     snapshotMediaDirectory_ = saved.mediaDirectory;
     if (!definition_.volumePath.empty()) reportVolume(definition_.volumePath);
     if (!saved.powered) {
@@ -1767,7 +1834,7 @@ void SimulatorSession::snapshot(const Args& a)
         constructMachine(false);
         std::string failure;
         if (!machine_->restoreCheckpoint(*saved.runtime, failure)) throw MonitorError(failure);
-        fmt::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instruction(s)\n",
+        fmt::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instructions\n",
                    machine_->state.msp.iar, machine_->msp().instructionsExecuted());
     } catch (...) {
         if (machine_) releaseMachine();

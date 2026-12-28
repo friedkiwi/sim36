@@ -6,7 +6,7 @@
 # switch, and the work-station I/O action's jump table - and that it
 # refuses everything outside them.
 #
-# > `wsioch` is not evidence. It is the model's only caller and it is ours, so
+# > `call svc` is not evidence. It is the model's only caller and it is ours, so
 # > agreement between them is a tautology. What this
 # > suite is for is regression: the tables were read once, out of the
 # > Advanced/36's internal code, and a
@@ -43,26 +43,26 @@ set station 0.4 listen 127.0.0.1:12484
 ipl pause
 boot
 trace ws
-wsioch 43 27 8
-wsioch 43 A7 8
-wsioch 42 40 8 04
-wsioch 43 40 8
-wsioch 43 C3 8
+call svc 43 27 8
+call svc 43 A7 8
+call svc 42 40 8 04
+call svc 43 40 8
+call svc 43 C3 8
 # RFC-1205 response body: two-byte cursor, then AID (Enter).  The previous
 # F1C1C2 vector put the AID first, contrary to the 5250 display's AID handling.
-wsinput 0.0 00 0000F1
-wsioch 43 22 8
-wsioch 43 62 8
-wsioch 43 47 8 04
-wsioch 43 21 8
-wsioch 43 41 8
-wsioch 43 FF 8
-wsioch 43 27 8 FF
-wsoutput 0.0 wtd
-wswrite 0.0 C8C5D3D3D6
-wsoutput 0.0 write-only-message
-wswrite 0.0 C8C5D3D3D6
-wsoutput 0.0 passthrough
+send 0.0 input 00 0000F1
+call svc 43 22 8
+call svc 43 62 8
+call svc 43 47 8 04
+call svc 43 21 8
+call svc 43 41 8
+call svc 43 FF 8
+call svc 43 27 8 FF
+set station 0.0 render wtd
+write 0.0 C8C5D3D3D6
+set station 0.0 render write-only-message
+write 0.0 C8C5D3D3D6
+set station 0.0 render passthrough
 quit
 EOF
 
