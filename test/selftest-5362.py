@@ -59,6 +59,11 @@ customer setup diskette (DSKT01) in the drive:
    on the host must have been written.  About 2.1 billion CSP
    instructions after the menu, some five and a half minutes.
 
+6. With --line (the ctest test selftest_5362_line, label firmware) the
+   machine has the communications line card as well (`set machine
+   csp-attachments slca-e`), and only the option 0000 run is made: it must
+   end with SRC 194F as in 1.
+
 The checks look at machine state only (SRC, stop, cursor, how many rows
 the screen fills, which cells are reverse-image blanks); no IBM screen
 text is part of the repository.
@@ -183,7 +188,7 @@ def panel_line():
     return 'set firmware 5362-panel none\n'
 
 
-def run(sim, work, name, ros, diskette, option, instructions, after='', watch='', size='30M', tape=False):
+def run(sim, work, name, ros, diskette, option, instructions, after='', watch='', size='30M', tape=False, cards='default'):
     disk = os.path.join(work, name + '-disk.img')
     tape_line = 'attach tape0 "%s" new\n' % os.path.join(work, name + '.tap') if tape else ''
     script = os.path.join(work, name + '.sim')
@@ -193,6 +198,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'set machine csp-type microcode\n'
                 'set machine ipl-source diskette\n'
                 'set machine ipl-option %s\n'
+                'set machine csp-attachments %s\n'
                 'set firmware 5362 "%s"\n'
                 '%s'
                 'create disk0 "%s" %s --yes\n'
@@ -204,7 +210,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'show csp\n'
                 'console screen\n'
                 '%s'
-                'quit\n' % (option, ros, panel_line(), disk, size, diskette, tape_line, watch, instructions, after))
+                'quit\n' % (option, cards, ros, panel_line(), disk, size, diskette, tape_line, watch, instructions, after))
     cmd = isolated([sim, '-s', script])
     text = simulate(cmd, work, name)
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -500,6 +506,7 @@ def main():
         return SKIP
     whole = '--whole-setup' in sys.argv[1:]
     tape = '--tape-setup' in sys.argv[1:]
+    line = '--line' in sys.argv[1:]
     disks = {'DSKT01': diskette, 'DSKT02': os.environ.get('SIM36_DSKT02', ''),
              'DSKT03': os.environ.get('SIM36_DSKT03', '')}
     if (whole or tape) and not all(os.path.isfile(d) for d in disks.values()):
@@ -515,13 +522,20 @@ def main():
         return 1 if failures else 0
     try:
         if not whole:
-            text = run(sim, work, 'determination', ros, diskette, '0000', DETERMINATION_LIMIT)
+            text = run(sim, work, 'determination', ros, diskette, '0000', DETERMINATION_LIMIT,
+                       cards='slca-e' if line else 'default')
             csp = last_csp(text)
             if csp is None or csp[1] != '194F' or 'processor wait' not in csp[2]:
                 print('FAIL: option 0000 should end in a processor wait with SRC 194F; got %s' % (csp,))
                 failures += 1
             else:
-                print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions' % csp[0])
+                print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions%s'
+                      % (csp[0], ' with the line card' if line else ''))
+            if line:
+                if 'communications line card' not in text:
+                    print('FAIL: the machine should have the communications line card')
+                    failures += 1
+                return 1 if failures else 0
 
         keys = ('console type 18\n'
                 'step %d\n'

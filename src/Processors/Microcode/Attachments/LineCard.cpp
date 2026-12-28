@@ -490,7 +490,9 @@ void LineCard::refill()
         if (!sdlc && transmitText_.transparent && (b == kDle || (transmitCount_ == 0 && (end_ & kLastSegment) != 0)))
             queueByte(kDle);
         queueByte(b);
-        if (!sdlc && b != lineCode(control_[0xD]).syn) transmitText_.add(b, lineCode(control_[0xD]).etb);
+        // A sync does not count in the check, but in a transparent text it is data.
+        if (!sdlc && (transmitText_.transparent || b != lineCode(control_[0xD]).syn))
+            transmitText_.add(b, lineCode(control_[0xD]).etb);
         if (transmitCount_ == 0 && end_ == 0) segments_ |= kTransmitSegment;
         if (sdlc || transmitCount_ != 0 || end_ == 0) return;
     }

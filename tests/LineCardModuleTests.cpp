@@ -325,11 +325,6 @@ public:
         const int a = receiveIob(i);
         return get(kBuffers + 0x200 * i, at(a + 0x14) << 8 | at(a + 0x15));
     }
-    std::string show(int a) const
-    {
-        return fmt::format("+06 {:02X} status {:02X} length {:02X}{:02X} control {:02X}", at(a + 6), at(a + 0x12), at(a + 0x14),
-                           at(a + 0x15), at(a + 0x40));
-    }
     void event(Kind kind, Bytes data = {}, bool response = false)
     {
         link->inject(devices::CommLinkEvent{kind, std::move(data), response, true, "test"});

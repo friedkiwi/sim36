@@ -528,6 +528,144 @@ TEST_CASE("line card: the block check of a text")
     CHECK(status(0x88, {0x16, 0x16, 0x02, 0xC1, 0xC2, 0x83, 0x01}) == 0x03);
 }
 
+// Steps the clock and reads the line, from the fourth bit on.
+static std::vector<uint8_t> sampled(uint8_t transmitter, const std::vector<uint8_t>& data, int bytes, bool send = true)
+{
+    Bench b;
+    b.iocl(0x4, 0x80);
+    b.iocl(0xF, 0x83);
+    b.iocl(0xC, 0x81);
+    b.iocl(0xD, transmitter);
+    b.channel.lsrs[0x37] = 0x100;
+    b.put(data);
+    if (send) {
+        b.iol(8, static_cast<uint8_t>(data.size()));
+        b.iol(0xD, 0x90);
+    }
+    const auto clock = [&] {
+        b.iocl(0xB, 0x01);
+        const bool level = (b.iocs(0xB) & 0x04) != 0;
+        b.iocl(0xB, 0x00);
+        return level;
+    };
+    for (int i = 0; i < 3; i++) clock();
+    std::vector<uint8_t> out;
+    for (int i = 0; i < bytes; i++) {
+        uint8_t v = 0;
+        for (int k = 0; k < 8; k++)
+            if (clock()) v = static_cast<uint8_t>(v | (1 << k));
+        out.push_back(v);
+    }
+    return out;
+}
+
+TEST_CASE("line card: what characters look like on the line")
+{
+    using Bytes = std::vector<uint8_t>;
+    CHECK(sampled(0x80, {0x3D}, 7) == Bytes{0xAA, 0xAA, 0x32, 0x32, 0x3D, 0xFF, 0xFF});
+    CHECK(sampled(0x81, {0x3D}, 8) == Bytes{0xAA, 0xAA, 0xAA, 0x32, 0x32, 0x3D, 0xFF, 0xFF});
+    // ASCII with odd parity.
+    CHECK(sampled(0x88, {0x06}, 6) == Bytes{0xAA, 0xAA, 0x16, 0x16, 0x86, 0xFF});
+    // A transparent text: DLE before its own DLE and before the end, neither
+    // in the check.
+    const Bytes text = sampled(0x80, {0x10, 0x02, 0x10, 0xC1, 0x03}, 13);
+    CHECK(Bytes(text.begin() + 4, text.begin() + 11) == Bytes{0x10, 0x02, 0x10, 0x10, 0xC1, 0x10, 0x03});
+    const Bytes plain = sampled(0x80, {0x02, 0x10, 0xC1, 0x03}, 10);
+    CHECK(Bytes(text.end() - 2, text.end()) == Bytes(plain.end() - 2, plain.end()));
+}
+
+TEST_CASE("line card: the line at rest")
+{
+    CHECK(sampled(0x90, {}, 2, false) == std::vector<uint8_t>{0xFF, 0xFF});
+    CHECK(sampled(0x94, {}, 2, false) == std::vector<uint8_t>{0x00, 0x00});
+}
+
+TEST_CASE("line card: a transparent text in wrap")
+{
+    Bench b;
+    b.wrapSdlc(0x80, 0x80);
+    b.iol(4, 0xFE);
+    b.put({0x10, 0x02, 0x03, 0x10, 0x32, 0x03});
+    b.iol(8, 6);
+    b.iol(0xD, 0x90);
+    b.pass(200 * kMs);
+    CHECK(b.iocs(2) == 0x01);
+    // Its ETX and SYN are data, and every DLE put in is gone.
+    const std::vector<uint8_t> want{0x10, 0x02, 0x03, 0x10, 0x32, 0x03};
+    for (std::size_t i = 0; i < want.size(); i++) CHECK(b.channel.main[static_cast<uint16_t>(0x200 + i)] == want[i]);
+    CHECK(b.channel.main.count(0x206) == 0);
+}
+
+TEST_CASE("line card: a long text has syncs in it, and the receiver takes them out")
+{
+    Bench b;
+    b.wrapSdlc(0x80, 0x80);
+    std::vector<uint8_t> text(200, 0xC1);
+    text.front() = 0x02;
+    text.back() = 0x03;
+    b.put(text);
+    b.iol(4, 0xFE);
+    b.iol(8, 200);
+    b.iol(0xD, 0x90);
+    const uint64_t from = b.channel.time;
+    while (b.iocs(2) == 0 && b.channel.time < from + 10'000 * kMs) b.pass(kMs);
+    CHECK(b.iocs(2) == 0x01);
+    CHECK(b.channel.main[0x200 + 199] == 0x03);
+    CHECK(b.channel.main.count(0x200 + 200) == 0);
+    // Two pads, two syncs, the text, the check, and a pair for the second.
+    const uint64_t bits = (b.channel.time - from) / LineCard::kWrapBit;
+    CHECK(bits >= 8 * (2 + 2 + 200 + 2 + 2));
+}
+
+TEST_CASE("line card: overrun")
+{
+    Bench b;
+    b.wrapSdlc();
+    b.put({0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17});
+    b.iol(8, 8);
+    SUBCASE("four bytes wait, and a count takes them")
+    {
+        b.iol(8, 2);   // with the check
+        b.iol(4, 0);
+        b.iol(0xD, 0x90);
+        b.pass(150 * kMs);
+        CHECK(b.iocs(2) == 0x80);
+        b.iol(4, 4);
+        CHECK(b.iocs(2) == 0x81);
+        CHECK(b.channel.main[0x200] == 0x10);
+    }
+    SUBCASE("more are lost, and the frame's end still shows")
+    {
+        b.iol(4, 2);
+        b.iol(0xD, 0x90);
+        b.pass(200 * kMs);
+        CHECK(b.iocs(2) == 0xC1);
+        CHECK(b.channel.main.count(0x202) == 0);
+    }
+}
+
+TEST_CASE("line card: X.21 call control")
+{
+    // Sent as SDLC bits, with the parity written here.
+    const auto status = [](std::vector<uint8_t> signal, uint8_t& last) {
+        Bench b;
+        b.wrapSdlc(0x90, 0x89);
+        b.iol(4, 0xFE);
+        signal.insert(signal.begin(), {0x16, 0x16});
+        b.put(signal);
+        b.iol(8, static_cast<uint8_t>(signal.size()));
+        b.iol(0xD, 0x90);
+        b.pass(150 * kMs);
+        last = static_cast<uint8_t>(b.channel.main[0x201]);
+        return b.iocs(2);
+    };
+    uint8_t last = 0;
+    CHECK(status({0x31, 0xAB}, last) == 0x01);
+    CHECK(last == 0x2B);
+    CHECK(status({0x31, 0x2B}, last) == 0x02);
+    CHECK(last == 0x00);
+}
+
 TEST_CASE("line card: a reset into wrap shows only the receive clock")
 {
     // As the customer setup's test of the card does, with a modem attached.
