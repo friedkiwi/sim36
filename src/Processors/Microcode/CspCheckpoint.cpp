@@ -695,7 +695,16 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
     // The channel, then the drives' stores the cards share.
     channel_->checkpoint(a);
     a.section("fixed disk stores");
-    a.io(fixedDiskStores_);
+    if (a.loading()) {
+        // The drives hold pointers to their stores: what the record says goes
+        // into the stores in place.
+        std::map<std::pair<uint8_t, int>, FixedDiskStore> saved;
+        a.io(saved);
+        for (auto& [drive, store] : fixedDiskStores_) store = FixedDiskStore{};
+        for (auto& [drive, store] : saved) fixedDiskStores_[drive] = std::move(store);
+    } else {
+        a.io(fixedDiskStores_);
+    }
 
     // The display stations on the twinax cables, by port and address.
     a.section("twinax stations");

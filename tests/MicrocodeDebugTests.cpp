@@ -633,6 +633,20 @@ TEST_CASE("snapshot: a microcode CSP machine at a point it cannot be written dow
     CHECK_FALSE(fs::exists(checkpoint));
 }
 
+TEST_CASE("snapshot: a restore keeps the fixed disk stores where the drives look for them")
+{
+    // The drives were built with pointers to their stores, so a restore may
+    // change what the stores hold but not where they are.
+    MicrocodeMachine mm({kStartMsp, branchTo(0x001)});
+    std::vector<const sim36::processors::microcode::FixedDiskStore*> before;
+    for (const auto& drive : mm.csp().fixedDiskStores()) before.push_back(&drive.second);
+    REQUIRE_FALSE(before.empty());
+    mm.csp().restoreCheckpoint(mm.csp().saveCheckpoint());
+    std::vector<const sim36::processors::microcode::FixedDiskStore*> after;
+    for (const auto& drive : mm.csp().fixedDiskStores()) after.push_back(&drive.second);
+    CHECK(after == before);
+}
+
 TEST_CASE("snapshot: a record for another machine is refused and the reader names the part")
 {
     MicrocodeMachine mm({kStartMsp, branchTo(0x001)});
