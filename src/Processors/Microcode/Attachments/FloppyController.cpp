@@ -329,11 +329,11 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
     // command ends.
     long long moved = 0;
     struct Note {
-        DisketteMedium& m;
+        FloppyControllerBus& bus;
         bool write;
         long long& n;
-        ~Note() { m.noteCommand(write, n); }
-    } note{medium_, write, moved};
+        ~Note() { bus.recordsMoved(write, n); }
+    } note{bus_, write, moved};
     for (;;) {
         bool deleted = false;
         if (!medium_.read(head_, head, id, field, deleted)) {

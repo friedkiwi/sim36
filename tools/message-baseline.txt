@@ -262,8 +262,6 @@ src/Monitor/MachineCommands.cpp	plural	17ad47a44915
 src/Monitor/MachineSnapshot.cpp	length	12ab8ca1f323
 src/Monitor/MachineSnapshot.cpp	length	658833280619
 src/Monitor/MediaCommands.cpp	length	9ff40f012d2c
-src/Monitor/MediaCommands.cpp	plural	1c4dd08c475f
-src/Monitor/MediaCommands.cpp	plural	3fbfce4b535d
 src/Monitor/MediaCommands.cpp	plural	5fd82ec8f3dd
 src/Monitor/MediaCommands.cpp	plural	d58abb5e70c1
 src/Monitor/MediaCommands.cpp	plural	fbd33b62e9b7
