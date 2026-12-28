@@ -131,9 +131,13 @@ public:
     // Exception status 7: powered on, mode not yet set.
     static constexpr uint8_t kExceptionPowerOn = 7;
     // A search that found nothing (status 02) or was given a reference
-    // counter before the address counter (status 0C).
+    // counter before the address counter (status 0C); 0C also refuses a
+    // Move Data given a register outside the presentation space.
     static constexpr uint8_t kExceptionSearchNotFound = 1;
     static constexpr uint8_t kExceptionSearchRange = 6;
+    // A write or a Move Data that ran past the end of the presentation
+    // space (status 0A).
+    static constexpr uint8_t kExceptionOverrun = 5;
 
     // What the identification reads return.
     static constexpr uint8_t kDeviceIdDisplay = 0xC2;

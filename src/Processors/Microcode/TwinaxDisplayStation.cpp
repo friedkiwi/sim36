@@ -228,8 +228,15 @@ uint16_t TwinaxDisplayStation::operand16(const std::vector<uint8_t>& f, std::siz
 
 void TwinaxDisplayStation::writeAt(uint16_t& counter, uint8_t value)
 {
+    // A write that runs past the end of the presentation space stops there
+    // with exception 0A; the counter stays one past the last position and
+    // nothing wraps to the top.
+    if (counter >= presentationSpace()) {
+        exception_ = kExceptionOverrun;
+        return;
+    }
     at(counter) = value;
-    counter = wrap(counter + 1);
+    counter = static_cast<uint16_t>(counter + 1);
 }
 
 void TwinaxDisplayStation::queueRead(int from, int to)
@@ -424,7 +431,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         // From the address counter to the reference counter, both included;
         // a reference counter behind the address counter clears to the end.
         const int last = referenceCounter_ >= addressCounter_ ? referenceCounter_ : presentationSpace() - 1;
-        for (int p = addressCounter_; p <= last; p++) at(p) = 0x00;
+        for (int p = addressCounter_; p <= last && p < presentationSpace(); p++) at(p) = 0x00;
         touch();
         return {};
     }
@@ -432,22 +439,28 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
         // The byte at the address counter goes to the reference counter;
         // both step towards the cursor register, which ends the source.
         // One byte at a time, each read after the one before was written
-        // (a null moved one cell along a range clears it); afterwards the
-        // address counter is one past the cursor register and the
-        // reference counter one past the last byte written.
-        const int step = cursor_ >= addressCounter_ ? 1 : -1;
-        const int count = (cursor_ - addressCounter_) * step + 1;
+        // (a null moved one cell along a range clears it); afterwards both
+        // counters are one past the last byte moved, so the address
+        // counter is one past the cursor register.  A counter or cursor
+        // outside the presentation space (left there by an earlier
+        // overrun) refuses the move with exception 0C.  A target range
+        // that would run off either end is cut there, with exception 0A;
+        // nothing wraps.
         const int ps = presentationSpace();
-        int done = 0;
-        for (int i = 0; i < count; i++) {
-            const int from = addressCounter_ + i * step;
-            const int to = referenceCounter_ + i * step;
-            if (from < 0 || from >= ps || to < 0 || to >= ps) break;
-            at(to) = at(from);
-            done++;
+        if (addressCounter_ >= ps || referenceCounter_ >= ps || cursor_ >= ps) {
+            exception_ = kExceptionSearchRange;
+            return {};
         }
-        referenceCounter_ = wrap(referenceCounter_ + done * step);
-        addressCounter_ = wrap(cursor_ + step);
+        const int step = cursor_ >= addressCounter_ ? 1 : -1;
+        int count = (cursor_ - addressCounter_) * step + 1;
+        const int room = step > 0 ? ps - referenceCounter_ : referenceCounter_ + 1;
+        if (count > room) {
+            exception_ = kExceptionOverrun;
+            count = room;
+        }
+        for (int i = 0; i < count; i++) at(referenceCounter_ + i * step) = at(addressCounter_ + i * step);
+        referenceCounter_ = static_cast<uint16_t>(referenceCounter_ + count * step);
+        addressCounter_ = static_cast<uint16_t>(addressCounter_ + count * step);
         touch();
         return {};
     }
@@ -512,7 +525,7 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
             exception_ = kExceptionSearchRange;
         } else {
             bool found = false;
-            for (int p = addressCounter_; p <= referenceCounter_ && !found; p++)
+            for (int p = addressCounter_; p <= referenceCounter_ && p < presentationSpace() && !found; p++)
                 if (at(p) == 0x00) {
                     referenceCounter_ = static_cast<uint16_t>(p == 0 ? presentationSpace() - 1 : p - 1);
                     found = true;

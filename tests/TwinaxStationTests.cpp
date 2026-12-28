@@ -400,7 +400,7 @@ TEST_CASE("twinax station: one message can queue several commands")
     CHECK(s.unmodelledCounts().empty());
 }
 
-TEST_CASE("twinax station: past the screen's last cell comes the message line, then the first cell")
+TEST_CASE("twinax station: past the screen's last cell comes the message line, and there writing stops")
 {
     Station s;
     ready(s);
@@ -408,11 +408,17 @@ TEST_CASE("twinax station: past the screen's last cell comes the message line, t
     CHECK(s.cell(23, 79) == ebcdic("W")[0]);
     CHECK(s.messageLineCell(0) == ebcdic("X")[0]);
     CHECK(s.cell(0, 0) == 0x00);
-    // Row 24 is the message line (positions 1920-1999); past it, cell 0.
+    // Row 24 is the message line (positions 1920-1999).  A write that
+    // runs past it stops with exception 0A and does not wrap to cell 0.
     writeText(s, 24, 78, "YZA");
     CHECK(s.messageLineCell(78) == ebcdic("Y")[0]);
     CHECK(s.messageLineCell(79) == ebcdic("Z")[0]);
-    CHECK(s.cell(0, 0) == ebcdic("A")[0]);
+    CHECK(s.cell(0, 0) == 0x00);
+    CHECK(s.exceptionStatus() == Station::kExceptionOverrun);
+    CHECK(s.addressCounter() == Station::kPresentationSpace);
+    CHECK((s.pollStatus() & Station::kStatusExceptionMask) == 0x0A);
+    s.receive(msg({Station::kWriteControlData, Station::kControlResetException, Station::kEndOfQueue}));
+    CHECK(s.exceptionStatus() == 0);
     // The message line governs nothing on the screen.
     s.receive(loadAddress(24, 10));
     s.receive(writeData({0x21}));
@@ -1479,4 +1485,116 @@ TEST_CASE("twinax console host: a change of screen size repaints the whole scree
     d = last();
     CHECK(d[1] == 0x40);
     CHECK(trimmedLines(f.backend.console()->renderText()) == trimmedLines(f.station.renderText()));
+}
+
+namespace {
+
+int widePosition(int row, int col) { return row * Station::kWideCols + col; }
+
+uint8_t wideAt(const Station& s, int p) { return s.cell(p / Station::kWideCols, p % Station::kWideCols); }
+
+std::vector<uint8_t> load16(uint8_t command, int p)
+{
+    return msg({command, static_cast<uint8_t>(p >> 8), static_cast<uint8_t>(p & 0xFF)});
+}
+
+void moveData(Station& s, int from, int last, int to)
+{
+    s.receive(load16(Station::kLoadReferenceCounter, to));
+    s.receive(load16(Station::kLoadAddressCounter, from));
+    s.receive(load16(Station::kLoadCursorRegister, last));
+    s.receive(msg({Station::kMoveData, Station::kEndOfQueue}));
+}
+
+void resetException(Station& s)
+{
+    s.receive(msg({Station::kWriteControlData, 0x40 | Station::kControlResetException, Station::kControl2Wide,
+                   Station::kEndOfQueue}));
+}
+
+}  // namespace
+
+TEST_CASE("twinax station: a 132-position row move scrolls a wide row up and leaves both counters past it")
+{
+    Station s;
+    ready(s);
+    widen(s, true);
+    writeWide(s, 25, 0, "ABC");
+    writeWide(s, 25, 129, "XYZ");
+    moveData(s, widePosition(25, 0), widePosition(25, 131), widePosition(24, 0));
+    CHECK(wideAt(s, widePosition(24, 0)) == ebcdic("A")[0]);
+    CHECK(wideAt(s, widePosition(24, 131)) == ebcdic("Z")[0]);
+    // The source row keeps its text.
+    CHECK(wideAt(s, widePosition(25, 0)) == ebcdic("A")[0]);
+    CHECK(s.addressCounter() == widePosition(26, 0));
+    CHECK(s.referenceCounter() == widePosition(25, 0));
+    CHECK(s.cursor() == widePosition(25, 131));
+    CHECK(s.exceptionStatus() == 0);
+}
+
+TEST_CASE("twinax station: a write that runs past position 3695 stops there with exception 0A")
+{
+    Station s;
+    ready(s);
+    widen(s, true);
+    writeWide(s, 0, 0, "WXYZ");
+    s.receive(load16(Station::kLoadAddressCounter, 3694));
+    const std::vector<uint8_t> d = ebcdic("DEF");
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x03, d[0], d[1], d[2], Station::kEndOfQueue}));
+    CHECK(wideAt(s, 3694) == d[0]);
+    CHECK(wideAt(s, 3695) == d[1]);
+    CHECK(s.exceptionStatus() == Station::kExceptionOverrun);
+    CHECK(s.addressCounter() == Station::kWidePresentationSpace);
+    CHECK(s.cursor() == Station::kWidePresentationSpace);
+    // Nothing wrapped to the top.
+    CHECK(wideAt(s, 0) == ebcdic("W")[0]);
+    CHECK(wideAt(s, 1) == ebcdic("X")[0]);
+}
+
+TEST_CASE("twinax station: a Move Data whose target runs past either end is cut there, with exception 0A")
+{
+    Station s;
+    ready(s);
+    widen(s, true);
+    writeWide(s, 0, 0, "WXYZ");
+    writeWide(s, 25, 128, "QRSTUV");  // 3428-3433
+    // Forward, to 3692: four bytes fit.
+    moveData(s, 3428, 3433, 3692);
+    CHECK(s.exceptionStatus() == Station::kExceptionOverrun);
+    CHECK(s.addressCounter() == 3432);
+    CHECK(s.cursor() == 3433);
+    CHECK(s.referenceCounter() == Station::kWidePresentationSpace);
+    CHECK(wideAt(s, 0) == ebcdic("W")[0]);
+    // With the reference counter outside the space the next move is refused
+    // (exception 0C) and nothing moves.
+    resetException(s);
+    s.receive(msg({Station::kMoveData, Station::kEndOfQueue}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchRange);
+    CHECK(s.addressCounter() == 3432);
+    resetException(s);
+
+    // Backward, from 3433 down to 3428, to 2: three bytes fit (2, 1, 0).
+    moveData(s, 3433, 3428, 2);
+    CHECK(s.exceptionStatus() == Station::kExceptionOverrun);
+    CHECK(wideAt(s, 0) == ebcdic("T")[0]);
+    CHECK(wideAt(s, 1) == ebcdic("U")[0]);
+    CHECK(wideAt(s, 2) == ebcdic("V")[0]);
+    CHECK(wideAt(s, 3) == ebcdic("Z")[0]);
+    CHECK(s.addressCounter() == 3430);
+    CHECK(s.referenceCounter() == 0xFFFF);
+}
+
+TEST_CASE("twinax station: at 24 x 80 a Move Data is cut at position 2000")
+{
+    Station s;
+    ready(s);
+    s.receive(load16(Station::kLoadAddressCounter, 1998));
+    const std::vector<uint8_t> d = ebcdic("AB");
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x02, d[0], d[1], Station::kEndOfQueue}));
+    moveData(s, 1998, 1999, 1999);
+    CHECK(s.exceptionStatus() == Station::kExceptionOverrun);
+    CHECK(s.messageLineCell(78) == ebcdic("A")[0]);
+    CHECK(s.messageLineCell(79) == ebcdic("A")[0]);
+    CHECK(s.addressCounter() == 1999);
+    CHECK(s.referenceCounter() == Station::kPresentationSpace);
 }
