@@ -168,7 +168,8 @@ TEST_CASE("svc44: the trace decodes PL and IS blocks, and dumps data only at the
     r.m.writeByte(0x5000, 0xAB);
     r.issue(r.request(0x4200, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 1));
     std::string text = r.capture.text();
-    CHECK(text.find("PL line open, line +9=1 kind +7=90 params +10..16=00 00 EC") != std::string::npos);
+    CHECK(text.find("PL line open, line +9=1 kind +7=90") != std::string::npos);
+    CHECK(text.find("  params +10..16=00 00 EC") != std::string::npos);
     CHECK(text.find("complete: PL+8=00, code 0") != std::string::npos);
     CHECK(text.find("IS op +38=10 (enable) line +42=1 type +7=02 station +12=C1 task +44=00B5") != std::string::npos);
     CHECK(text.find("complete: status +39=10 (good), code 0") != std::string::npos);
@@ -177,7 +178,7 @@ TEST_CASE("svc44: the trace decodes PL and IS blocks, and dumps data only at the
     // The same file goes on taking lines after it has been read.
     r.trace.flags = monitor::TraceComm | monitor::TraceCommData;
     r.issue(r.request(0x4300, CommLines::kOpChangeXid, 2, 1, 0xC1, 0x5000, 1));
-    CHECK(r.capture.text().find("local XID, 1 byte(s): AB") != std::string::npos);
+    CHECK(r.capture.text().find("local XID, 1 bytes: AB") != std::string::npos);
 }
 
 TEST_CASE("svc44: the line open waits for #CARW, then answers 00; 11 when already open, and 10 for no line")

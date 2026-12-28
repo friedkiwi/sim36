@@ -89,8 +89,8 @@ TEST_CASE("virtual CSP acknowledges diskette control-storage operations")
     CHECK(diskette.virtualCspOperations() == 2);
 
     const std::string output = log.text();
-    CHECK(output.find("control-storage operation DE acknowledged successfully") != std::string::npos);
-    CHECK(output.find("control-storage operation DF acknowledged successfully") != std::string::npos);
+    CHECK(output.find("control-storage operation DE acknowledged") != std::string::npos);
+    CHECK(output.find("control-storage operation DF acknowledged") != std::string::npos);
 }
 
 TEST_CASE("diskette: the CHRNX completion address follows the diskette driver's arithmetic")

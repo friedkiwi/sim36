@@ -284,8 +284,7 @@ bool StationBackend::sendRecord(const std::vector<uint8_t>& record, int payloadB
     }
     if (!s->ready()) {
         recordsDropped_++;
-        trace_->ws("{}: {} dropped, Telnet negotiation incomplete (RFC 1205 section 2 needs BINARY, EOR and "
-                   "TERMINAL-TYPE)",
+        trace_->ws("{}: {} dropped, Telnet negotiation incomplete (needs BINARY, EOR and TERMINAL-TYPE)",
                    label_, what);
         return false;
     }
@@ -455,7 +454,7 @@ bool WorkstationBackend::presentHostNotice(const std::vector<std::string>& lines
         std::lock_guard<std::mutex> lock(gate_);
         staleScreen_ = true;
     }
-    trace_->ws("{}: host notice sent to the client ({} line(s))", label(), lines.size());
+    trace_->ws("{}: host notice sent to the client ({} lines)", label(), lines.size());
     return true;
 }
 
@@ -507,7 +506,7 @@ void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const 
     const WorkstationOpcode opcode = reading ? WorkstationOpcode::PutGet : WorkstationOpcode::OutputOnly;
     session.send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
     consoleImages_++;
-    trace_->ws("{}: console image sent to {} ({} byte(s), keyboard {})", label(), why, image.size(),
+    trace_->ws("{}: console image sent to {} ({} bytes, keyboard {})", label(), why, image.size(),
                reading ? "unlocked" : "locked");
     // The indicator is not in the image.  The A/36 host re-applies it to a
     // display it creates for a station whose active-station +0x330 is set
@@ -785,8 +784,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
     if (overran && kind == InboundClass::Control)
         trace_->ws("{}: unsolicited control slot overwritten by newer {}", label(), flagsName(r.flags));
     else if (overran && kind == InboundClass::Input)
-        trace_->ws("{}: park slot overwritten - a newer response arrived before the guest read the previous one, which "
-                   "A/36 also discards (the park is one AID byte plus one cursor halfword, last writer wins)",
+        trace_->ws("{}: park slot overwritten: a newer response arrived before the guest read the last one",
                    label());
     // Publish the queued record/control before raising its latch.  The guest
     // thread may poll immediately at a preemption point; exposing the latch
@@ -900,7 +898,7 @@ bool WorkstationBackend::sendSaveScreen()
                                body.data(), 0, static_cast<int>(body.size()));
         saveResponses_.push_back(WorkstationRecord(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, body));
     }
-    trace_->ws("{}: console Save Screen answered from the console display ({} byte(s))", label(), body.size());
+    trace_->ws("{}: console Save Screen answered from the console display ({} bytes)", label(), body.size());
     signalMachine();
     return true;
 }
@@ -1001,7 +999,7 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
             std::lock_guard<std::mutex> lock(gate_);
             appendDiagnosticLocked("out", mirrored ? "console+sent" : "console", opcode, flags, data, offset, length);
         }
-        trace_->ws("{}: console record out {} flags={} {} byte(s)", label(), opcodeName(opcode), flagsName(flags), length);
+        trace_->ws("{}: console record out {} flags={} {} bytes", label(), opcodeName(opcode), flagsName(flags), length);
         return true;
     }
     noteOutput(opcode);
@@ -1012,7 +1010,7 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
             std::lock_guard<std::mutex> lock(gate_);
             appendDiagnosticLocked("out", "dropped-no-session", opcode, flags, data, offset, length);
         }
-        trace_->ws("{}: {} byte(s) dropped, no session attached", label(), length);
+        trace_->ws("{}: {} bytes dropped, no session attached", label(), length);
         return false;
     }
     if (!s->ready()) {
@@ -1021,8 +1019,7 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
             std::lock_guard<std::mutex> lock(gate_);
             appendDiagnosticLocked("out", "dropped-not-ready", opcode, flags, data, offset, length);
         }
-        trace_->ws("{}: {} byte(s) dropped, Telnet negotiation incomplete (RFC 1205 section 2 needs BINARY, EOR and "
-                   "TERMINAL-TYPE)",
+        trace_->ws("{}: {} bytes dropped, Telnet negotiation incomplete (needs BINARY, EOR and TERMINAL-TYPE)",
                    label(), length);
         return false;
     }
@@ -1038,7 +1035,7 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         std::lock_guard<std::mutex> lock(gate_);
         appendDiagnosticLocked("out", "sent", opcode, flags, data, offset, length);
     }
-    trace_->ws("{}: record out {} flags={} {} byte(s)", label(), opcodeName(opcode), flagsName(flags), length);
+    trace_->ws("{}: record out {} flags={} {} bytes", label(), opcodeName(opcode), flagsName(flags), length);
     if (opcode != WorkstationOpcode::SaveScreen) noteScreenSize(s, data, offset, length);
     return true;
 }
@@ -1557,8 +1554,7 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
     }
     const std::vector<std::vector<uint8_t>> records = printRecords(data, offset, length);
     if (records.size() > 1)
-        trace_->ws("{}: {}-byte data stream exceeds one print record's 16-bit length, sent as a chain of {} records "
-                   "(RFC 2877 section 10 first/last of chain flags)",
+        trace_->ws("{}: {}-byte data stream sent as a chain of {} print records",
                    label(), length, records.size());
     for (const std::vector<uint8_t>& record : records) {
         const int payload = static_cast<int>(record.size()) - kPrintRecordHeaderBytes;
@@ -1638,12 +1634,10 @@ void PrinterBackend::preserveFailedJob(const std::string& reason, const std::str
         fs::remove(candidate, error);
     }
     if (!saved.empty())
-        trace_->ws("{}: PRINTER JOB FAILED ({}): its {} raw byte(s) of data stream are saved as {}; the printer goes "
-                   "on with the next job",
+        trace_->ws("{}: printer job failed ({}); its {} raw bytes are saved as {}",
                    label(), reason, jobBytes_.size(), saved);
     else
-        trace_->ws("{}: PRINTER JOB FAILED ({}) and its {} raw byte(s) could not be saved anywhere - the job is LOST; "
-                   "the printer goes on with the next job",
+        trace_->ws("{}: printer job failed ({}); its {} raw bytes could not be saved, the job is lost",
                    label(), reason, jobBytes_.size());
     jobBytes_.clear();
 }
@@ -1654,7 +1648,7 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
     if (jobBytes_.empty()) return true;
     const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
     if (text.empty()) {
-        trace_->ws("{}: end of job, but its {} byte(s) of data stream print nothing - no job file", label(),
+        trace_->ws("{}: end of job, but its {} bytes of data stream print nothing - no job file", label(),
                    jobBytes_.size());
         jobBytes_.clear();
         return true;
@@ -1710,10 +1704,8 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
         if (!writePrinterPdf(temporaryPath.string(), text, paper_, pdfError, truncatedLines))
             return fail(fmt::format("write to printer output file {} failed: {}", temporaryPath.string(), pdfError));
         if (truncatedLines > 0)
-            trace_->ws("{}: {} line(s) of {} are wider than the {}-column form; the text past column {} is not "
-                       "printed, as on a {}-column printer",
-                       label(), truncatedLines, finalPath.string(), kPrinterPdfColumns, kPrinterPdfColumns,
-                       kPrinterPdfColumns);
+            trace_->ws("{}: {} lines of {} are wider than the {}-column form, cut at column {}",
+                       label(), truncatedLines, finalPath.string(), kPrinterPdfColumns, kPrinterPdfColumns);
     } else {
         std::ofstream out(temporaryPath, std::ios::binary | std::ios::trunc);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -1818,8 +1810,7 @@ void PrinterBackend::onRecord(const WorkstationRecord& r)
                    label());
         return;
     }
-    trace_->ws("{}: record in with printer operation code {:02X}, which is neither Print ({:02X}) nor Clear ({:02X}) - "
-               "RFC 2877 section 10 names no other",
+    trace_->ws("{}: record in with printer operation code {:02X}, not Print ({:02X}) or Clear ({:02X})",
                label(), op, kOpcodePrint, kOpcodeClear);
 }
 
