@@ -503,6 +503,11 @@ if(Python3_Interpreter_FOUND)
     sim36_add_test(NAME csp_ros_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/csp-ros-5362.py)
     set_tests_properties(csp_ros_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The IPL messages and listeners with bus 0 given to TWX1; skipped without
+    # SIM36_FIRMWARE_5362.
+    sim36_add_test(NAME twx1_ipl BINDS_PORTS COMMAND sh ${CMAKE_SOURCE_DIR}/test/twx1-ipl.sh)
+    set_tests_properties(twx1_ipl PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     # IBM's 5362 customer setup diskette on the microcode CSP: the problem
     # determination ends at SRC 194F, and the setup reaches its first menu
     # on the console; skipped without SIM36_FIRMWARE_5362 and SIM36_DSKT01.

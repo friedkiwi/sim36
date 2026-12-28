@@ -358,18 +358,22 @@ void Machine::startListeners()
         // present when the guest IPLs.  What belongs to the machine is only
         // this: with one port serving every display station, the per-station
         // listeners are NOT opened, and a station that also declares a
-        // `listen` says so rather than quietly not existing.
+        // `listen` says so rather than quietly not existing.  A bus given to
+        // TWX1 has no stations of ours, so nothing on it listens either way.
         for (auto& s : stations_)
-            if (!s->isConsole() && s->backend().port() != 0)
+            if (!s->isConsole() && s->backend().port() != 0 && !config.twx1Bus(s->port()))
                 fmt::print("station {}: per-station listener disabled (terminal multiplex is on)\n", s->id());
         // Printers are untouched: a different 5250 family with different
         // record framing, and multiplexed printer attachment is not
         // implemented.
-        for (auto& p : printers_) p->start();
+        for (auto& p : printers_)
+            if (!config.twx1Bus(p->port())) p->start();
         return;
     }
-    for (auto& s : stations_) s->start();
-    for (auto& p : printers_) p->start();
+    for (auto& s : stations_)
+        if (!config.twx1Bus(s->port())) s->start();
+    for (auto& p : printers_)
+        if (!config.twx1Bus(p->port())) p->start();
 }
 
 std::vector<host::MultiplexStationView> Machine::multiplexStations()
