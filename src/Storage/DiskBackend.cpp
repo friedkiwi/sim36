@@ -48,13 +48,11 @@ DiskBackend::DiskBackend(const std::string& path, VolumeMode mode)
             file_ = nullptr;
             if (exclusive)
                 throw std::runtime_error(fmt::format(
-                    "{} is already attached by another emulator ({}). Two emulators writing one image "
-                    "corrupt each other's runs. Use a private copy; if the other emulator only reads it, "
-                    "attach this one `overlay` to keep its writes in memory without touching the file.",
+                    "{} is already attached by another emulator ({}); use a private copy or attach it overlay",
                     path, why));
             throw std::runtime_error(fmt::format(
-                "{} is attached read-write by another emulator ({}). Detach it there, or use a "
-                "private copy.", path, why));
+                "{} is attached read-write by another emulator ({}); detach it there or use a private copy", path,
+                why));
     }
 
     long long length = HostFile::length(file_);
@@ -63,10 +61,8 @@ DiskBackend::DiskBackend(const std::string& path, VolumeMode mode)
         HostFile::unlock(file_);
         std::fclose(file_);
         file_ = nullptr;
-        throw std::runtime_error(fmt::format(
-            "{} is {} bytes, which is not a whole number of {}-byte sectors: the last {} byte(s) are a "
-            "partial sector. The image is truncated or is not a raw volume image.",
-            path, length, kSectorBytes, length % kSectorBytes));
+        throw std::runtime_error(fmt::format("{}: {} bytes is not a whole number of {}-byte sectors ({} bytes left over)",
+                                             path, length, kSectorBytes, length % kSectorBytes));
     }
     sectorCount_ = length / kSectorBytes;
 }

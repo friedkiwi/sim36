@@ -502,7 +502,7 @@ Alternate to a client that negotiated a 24x80 terminal type, the monitor
 says so once per session:
 
 ```
-station 0.2: SSP switched this station to 27x132 (Clear Unit Alternate), but the client negotiated IBM-3179-2, a 24x80 display. ...
+station 0.2: SSP set 27x132, but IBM-3179-2 is a 24x80 display; connect as IBM-3477-FC or use a 24x80 device code
 ```
 
 `stations` shows each client's terminal type with its screen size

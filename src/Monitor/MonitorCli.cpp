@@ -1376,8 +1376,7 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "stop") press = P::Stop;
         else if (k == "enter") press = P::Enter;
         else if (k == "display")
-            throw MonitorError("the Display key belongs to the panel card's own program (2462239.bin, "
-                               "docs/firmware.md); the modelled panel shows values with enter");
+            throw MonitorError("panel press: Display is a key of the panel card program (2462239.bin); use enter");
         else throw MonitorError("panel press must be load, start, stop or enter");
         fmt::print("{}\n", panel.press(press, bus));
     } else {
