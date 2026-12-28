@@ -1,20 +1,5 @@
 # Message-style violations that predate docs/messages.md: path<TAB>rule<TAB>sha1(text)[:12].
 # Fix a message, then run tools/check-messages.py --update; lines are only ever removed.
-src/Configuration/EmulatorConfig.cpp	citation	243c60c91bee
-src/Configuration/EmulatorConfig.cpp	citation	aa598fbc9936
-src/Configuration/EmulatorConfig.cpp	length	203474caf1fb
-src/Configuration/EmulatorConfig.cpp	length	2197d3d4661e
-src/Configuration/EmulatorConfig.cpp	length	243c60c91bee
-src/Configuration/EmulatorConfig.cpp	length	318aedd8c638
-src/Configuration/EmulatorConfig.cpp	length	3e56f9bd959d
-src/Configuration/EmulatorConfig.cpp	length	9d4a394790c9
-src/Configuration/EmulatorConfig.cpp	length	aa598fbc9936
-src/Configuration/EmulatorConfig.cpp	length	c29871a8607d
-src/Configuration/EmulatorConfig.cpp	length	c84d65dc74f0
-src/Configuration/EmulatorConfig.cpp	length	ca47fefcac7c
-src/Configuration/EmulatorConfig.cpp	length	d005b736292a
-src/Configuration/EmulatorConfig.cpp	length	dbb8ca8c10ac
-src/Configuration/EmulatorConfig.cpp	reasoning	dbb8ca8c10ac
 src/Devices/CommLines.cpp	length	0a6f3cf3c14d
 src/Devices/CommLines.cpp	length	8a43a6f28da1
 src/Devices/CommLines.cpp	length	ee893c2426a9
