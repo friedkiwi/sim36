@@ -16,7 +16,7 @@ checkin "the I/O-queue purge removes the Q30 entry" \
 checkin "the I/O-queue purge removes the Q29 entry" \
       "task termination: I/O-queue purge dequeued task 0F00 element 090300 from queue 29" "$out"
 checkin "the cleanup summary accounts for all four" \
-      "timer/I-O queue cleanup removed 4 element(s) for task 0F00" "$out"
+      "timer/I-O cleanup removed 4 elements for task 0F00" "$out"
 checkin "all four queue heads are empty" \
       "000b70  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" "$out"
 
@@ -32,7 +32,7 @@ set_=$(run task-termination-retain-status-set)
 checkin "root SVC 11 with TB_STAT A0 still takes the retain arm (bit 0x40 clear)" \
       "task termination: no-return-ACE task 0F00 has tb+32=A0, so the status-derived value is 0" "$set_"
 checkin "bit 0x80 set: tb+32 = A0 & 7F = 20 and the task is posted 08" \
-      "task termination retained context: tb+32 bit 80 was set, so it stores tb+32 = A0 & 7F = 20 and posts the task block with 08" "$set_"
+      "task termination retained context: tb+32 bit 80 set; tb+32 = A0 & 7F = 20, task block posted 08" "$set_"
 checkin "the post reached the task" \
       "task termination retained-context task post: task block 0F00 posted 08" "$set_"
 checkin "TB_STAT is 20 afterwards" \

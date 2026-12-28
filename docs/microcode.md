@@ -192,7 +192,7 @@ control storage logging tables, which the native processor does not keep.
 ```text
 csp   microcode: identity 8F and no load-module directory at sector 65 -> wrote the baseline ...
 csp   microcode: attachment map 0E00: FF at selector(s) [0F 42 8F] (model 5362, identity 8F)
-csp   SVC 0F: direct area word 41 (area 0, displacement 29) = 000041 -> XR2, 2 byte(s) - the load-module directory's sector (the control storage microcode's word 0029)
+csp   SVC 0F: direct area word 41 (area 0, displacement 29) = 000041 -> XR2, 2 bytes: load-module directory's sector (microcode word 0029)
 csp   microcode: identity 8F; load-module directory at sector 65 has 109 entries
 csp   transient 03 (loader): area 8084 (a control storage module) -> sector 1610, +8 = 8, from the load-module directory
 csp   transient 18: direct area word 664 = 00064A -> control storage module 8084 (a control storage module) at sector 1610, 8 sectors; no action
@@ -200,7 +200,7 @@ csp   transient 18: direct area word 664 = 00064A -> control storage module 8084
 
 ## Inspecting the media
 
-The monitor lists what the microcode media hold. These commands only read.
+The monitor lists what the microcode media hold. These commands only read the media.
 Before IPL they work on the images that `attach` names: each command opens
 the image read-only, reads it and closes it again. They construct no
 machine, and `show config` still says `configuration editable` afterwards.
@@ -214,6 +214,7 @@ capture mounted write-enabled, that includes the guest's changes in memory.
 | `diskette map` | the layout track by track. On an ImageDisk capture it also shows each record with a deleted-data mark, the sectors the capture could not read, and the records changed in memory since the mount (compared with the capture file, which is never written) |
 | `diskette modules [name\|id]` | the module directory of a microcode or diagnostic diskette, or one module: its ID, selector, link type, class, origin, sizes, extent and external symbols |
 | `diskette extract <name\|id> <file> [text]` | the module's records, or its text alone, to a host file |
+| `export diskette0 <file.imd> [--yes]` | writes the whole diskette to an ImageDisk file, with its deleted-data marks and any changes in memory. An existing file needs `--yes` or a confirmation |
 | `lib cs [id]` | the fixed disk's load-module directory at sector 65 (above), with the module names from the inserted diskette's directory when it has one |
 | `lib cs <id> extract <file>` | that module's sectors to a host file |
 | `dis cs module <name\|id> [address] [count]` | the module's text disassembled at the control storage addresses it is linked for, as `dis cs` lists control storage. It looks on the diskette first, then in the disk's directory, where the address is the module's page |

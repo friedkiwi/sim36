@@ -42,7 +42,16 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 check "0A/40 body is recognized              " 'transient 0A (timer): XR2 TRB 000C00, operation 40, representation 8'
 check "call returns past six-byte SVC         " 'IAR 1006'
 check "transient area is synchronously idle   " 'emulator body implemented; transient area busy no; queue depth 0'
-check "trace states no scheduling side effect " 'no task post, wait, or scheduling side effect'
+if echo "$out" | grep -qE 'representation 8 -> [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{2}/[0-9]{2}/[0-9]{2} '; then
+  echo "  trace shows the zoned time and date    PASS"; pass=$((pass + 1))
+else
+  echo "  trace shows the zoned time and date    FAIL"; fail=$((fail + 1))
+fi
+if echo "$out" | grep -qE 'post\(|task post|general wait'; then
+  echo "  no task post or wait is traced         FAIL"; fail=$((fail + 1))
+else
+  echo "  no task post or wait is traced         PASS"; pass=$((pass + 1))
+fi
 check "host scheduler receives no event        " 'now = 0, 0 pending'
 check "same IPL task remains current            " '* 0F00  0009'
 

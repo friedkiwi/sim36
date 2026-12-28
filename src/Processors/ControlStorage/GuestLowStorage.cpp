@@ -151,8 +151,7 @@ void GuestLowStorage::setHostProcessorInfo(machine::MachineState& m, monitor::Tr
     m.writeByte(kHostFeatureLow08E7, static_cast<uint8_t>(host.processorFeature & 0xFF));
     writeEbcdic3(m, kHostProcModel0A88, host.processorModel);
     trace.csp("host processor info: 08E2..08E4 = \"{}\", 08E6/08E7 = {:04X} packed BCD, "
-              "0A88..0A8A = \"{}\" (measured by DUMP MAIN "
-              "on a running A/36). 08E5 is not written - nothing stores it.",
+              "0A88..0A8A = \"{}\"; 08E5 not written",
               host.model, host.processorFeature, host.processorModel);
 }
 
@@ -179,8 +178,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // malformed, nonblank third-party UDT omits that record.
     m.writeByte(kMaxDevices08C3,
                 static_cast<uint8_t>(devices::WorkStationController::kMaxDevices));
-    trace.csp("low storage: {:04X} = {} - emulator work-station controller maximum capacity, "
-              "independent of the number of configured stations",
+    trace.csp("low storage: {:04X} = {}, the work-station controller's maximum device count",
               kMaxDevices08C3, devices::WorkStationController::kMaxDevices);
 
     // One register holding -1 is stored as a halfword to BOTH guest 0x0904
@@ -225,9 +223,8 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
                 static_cast<uint8_t>(devices::WorkStationController::kPortCount));
     m.writeByte(kWsAddressableDevices,
                 static_cast<uint8_t>(devices::WorkStationController::kAddressableDevices));
-    trace.csp("low storage: main-storage size block 0840..0846, 084B, 084C, 0852 "
-              "(the IPL) - 0841/0843 = {:04X} ({}K), 0845 = {:04X}; "
-              "084E/084F = {}/{} work-station ports/addressable devices",
+    trace.csp("low storage: main-storage size 0841/0843 = {:04X} ({}K), 0845 = {:04X}; "
+              "084E/084F = {}/{} work-station ports/devices",
               m.readHalf(kMainStoragePages), mainStorageKb, m.readHalf(kUserAreaPages),
               devices::WorkStationController::kPortCount,
               devices::WorkStationController::kAddressableDevices);
@@ -250,9 +247,8 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     }
     int fixedDiskExclusiveEnd = volumeSectors + 1;
     m.writeAddr24(kFixedDiskEnd, fixedDiskExclusiveEnd);
-    trace.csp("low storage: disk extents - {:04X} = {} (IPL region end, a literal), "
-              "{:04X} = {} (fixed disk exclusive 1-based end = "
-              "{} image sectors + 1)",
+    trace.csp("low storage: disk extents - {:04X} = {} (IPL region end), "
+              "{:04X} = {} (fixed disk end, {} sectors + 1)",
               kTransientRegionEnd, kTransientRegionLastSector,
               kFixedDiskEnd, fixedDiskExclusiveEnd, volumeSectors);
 
@@ -277,10 +273,8 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // built on demand by the control storage processor's task work area
     // code, so that a caller which has already put its own chain at 0x0BB9
     // keeps it - exactly the condition the IPL's own build is under.
-    trace.csp("low storage: the 0x2000/0x4000 region sentinels, ace+5 and the "
-              "error recovery blocks are NOT built - the IPL's writes for them are "
-              "mapped but their contents are only partly read. Queue header 46's "
-              "\"QH\" blocks are the task work area queue and are built on first use");
+    trace.csp("low storage: 2000/4000 region sentinels, ace+5 and error recovery blocks not built; "
+              "queue 46 QH blocks on first use");
     return true;
 }
 
@@ -824,7 +818,7 @@ void GuestLowStorage::walkUnitDefinitionTable(machine::MachineState& m, monitor:
         off += r.length;
     }
 
-    trace.csp("UDT: {} record(s) walked, {} bytes, terminator at +{}", n, off, off);
+    trace.csp("UDT: {} records walked, {} bytes, terminator at +{}", n, off, off);
 }
 
 // The device id dispatch, which is a comparison tree and not a table until it
@@ -897,8 +891,7 @@ void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& 
         trace.csp("UDT: 08E0 bit 80 set - Advanced/36 hosted-M36 personality "
                   "(the IPL / the A/36 host personality)");
     } else {
-        trace.csp("UDT: 08E0 bit 80 left clear - the machine model is a System/36 system unit, not a "
-                  "hosted M36 (the IPL / the A/36 host personality)");
+        trace.csp("UDT: 08E0 bit 80 left clear: a System/36 system unit, not a hosted M36");
     }
 
     // The serial number, out of the name field.  "S/36 SN/10590MG" splits as
@@ -999,10 +992,7 @@ void GuestLowStorage::controllerClassArm(machine::MachineState& m, monitor::Trac
     // device count for.
     m.writeByte(kMaxDevices08C3,
                 static_cast<uint8_t>(devices::WorkStationController::kMaxDevices));
-    trace.csp("UDT: {:04X} = {} - the device count for the work station "
-              "controller. Phase 2 tests it at logical 1DCB/1DF3 to choose "
-              "the controller base it subtracts from a unit address; zero here selects "
-              "0x88 and makes every station's Configure record fail with reason 3.",
+    trace.csp("UDT: {:04X} = {}, the work station controller's device count",
               kMaxDevices08C3, devices::WorkStationController::kMaxDevices);
 }
 
@@ -1167,9 +1157,7 @@ void GuestLowStorage::tapeUnitArm(machine::MachineState& m, monitor::Tracer& tra
 // table carries the answer, and inventing a device count is a guess.
 void GuestLowStorage::skipMaxDevices(monitor::Tracer& trace, int addr)
 {
-    trace.csp("UDT: {:04X} NOT written - it is the device count of the "
-              "controller the host's controller map returns, a live host "
-              "object with nothing on the volume behind it", addr);
+    trace.csp("UDT: {:04X} not written: a host controller's device count, not on the volume", addr);
 }
 
 // ---- tracing -----------------------------------------------------------

@@ -288,12 +288,13 @@ largest size is 4095M, because low storage holds the disk end in 24 bits.
 as `truncate -s 209715200 x.img`. Other suffixes (K, G, MB) are refused.
 
 **Diskette types.** A diskette image is mountable only if its label track
-(cylinder 0) has a VOL1 label. The drive cannot format a track, so the new
-diskette is written already initialized. It has the ERMAP and VOL1 labels
+(cylinder 0) has a VOL1 label, so the new diskette is written already
+initialized. It has the ERMAP and VOL1 labels
 (volume ID `IBMIRD`, the ID on IBM's pre-initialized diskettes), every
 data-set label slot deleted, and zeroed data tracks. SSP's `INIT ...,RENAME`
 or `INIT ...,DELETE` can then name it, and `SAVE` and `FROMLIBR` can write to
-it. `INIT ...,FORMAT|FORMAT2` cannot reformat it.
+it. `INIT ...,FORMAT` (256-byte sectors) and `FORMAT2` (1024-byte sectors)
+format it again.
 
 | type   | media                       | label track      | data                          | bytes   |
 |--------|-----------------------------|------------------|-------------------------------|---------|
@@ -334,6 +335,17 @@ image:
 truncate -s 1255168 blank8.img     # 8-inch 2D
 truncate -s 1258496 blank525.img   # 5 1/4-inch
 ```
+
+With `set machine csp-type microcode` the guest formats one track at a time.
+Tracks in a new sector size stay in memory until cylinders 1 to 74 are done;
+then the image is rewritten. If the format stops before that, the image is
+unchanged and `diskette` lists the tracks as `unsaved`.
+
+`export diskette0 <file.imd> [--yes]` writes the diskette in the drive (before
+IPL, the attached one) as an ImageDisk file. It includes what an image file
+cannot hold: unfinished formats, deleted-data marks, and the changes made to a
+mounted `.IMD`, which are in memory only. `diskette eject`, `detach`, `reset`
+and `quit` print a line when they discard unsaved tracks or changes.
 
 `set machine model <name>` chooses the System/36 machine type SIM/36 presents
 to SSP: `advanced36`, `9402-236`, `9402-436`, `5360`, `5360-s3`, `5362`,

@@ -31,6 +31,14 @@
 // label track's head-0 sectors: that is the medium (8-inch FM 128 or
 // 5 1/4-inch 256), not the format.
 //
+// The microcode CSP formats track by track instead (formatTrack).  A track
+// formatted in the image's own layout goes straight to the image.  Any other
+// is held beside the image, in memory, and answers in the image's place;
+// once every primary track (cylinders 1-74) is held in one known layout the
+// whole image is rewritten in it and nothing is held any more.  Until then
+// the image is as it was, so an interrupted format loses only the held
+// tracks.
+//
 // An image that carries no VOL1 is mounted when its length is the length of
 // a known layout: an image of nothing but zero bytes is an UNFORMATTED
 // diskette, which mounts but whose every record is "not found" until it is
@@ -40,10 +48,13 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace sim36::storage {
@@ -225,6 +236,25 @@ private:
     friend class DisketteBackend;
 };
 
+// A sector's ID field as recorded: cylinder, head, record, size code
+// (128 << n bytes).
+struct DisketteSectorId {
+    uint8_t c = 0, h = 0, r = 0, n = 0;
+    bool operator==(const DisketteSectorId& o) const { return c == o.c && h == o.h && r == o.r && n == o.n; }
+};
+
+// One track as a format command laid it out: its IDs in rotation order, and
+// the data field and deleted-data mark of each.
+struct DisketteTrack {
+    std::vector<DisketteSectorId> ids;
+    std::vector<std::vector<uint8_t>> data;
+    std::vector<bool> deleted;
+    bool mfm = true;
+
+    // The place of `id` in `ids`, or -1.
+    int find(const DisketteSectorId& id) const;
+};
+
 class DisketteBackend {
 public:
     ~DisketteBackend();
@@ -246,6 +276,44 @@ public:
     // The volume ID and owner are gone with the label.  False on a read-only
     // medium or a host failure; `why` says which.
     bool reformat(const DisketteGeometry& g, std::string& why);
+
+    // One physical track (cylinder, head) formatted: written to the image,
+    // or held until the image can take it (see the header).  The spare
+    // cylinders 75 and 76 an image is rewritten without having them held get
+    // the format fill, and a formatted image's cylinder 0 is carried over
+    // (both ASSUMED: a flat image has one layout).  False on a read-only
+    // medium, or when the host refuses; the track is held in that last case.
+    bool formatTrack(int cylinder, int head, DisketteTrack track, std::string& why);
+    // The track as held, or null when the image has it.
+    const DisketteTrack* heldTrack(int cylinder, int head) const;
+    int heldTracks() const { return static_cast<int>(held_.size()); }
+    // Write the sector `id` of a held track.  False when the track is not
+    // held, has no such sector, or the medium is read-only.
+    bool writeHeld(int cylinder, int head, const DisketteSectorId& id, const uint8_t* data, std::size_t length,
+                   bool deletedMark);
+    // How the image's own track is recorded: double density (MFM) or single
+    // (FM).  An 8-inch diskette has its label track (cylinder 0, head 0) and
+    // 128-byte tracks in FM, every other in MFM.  Unknown on 5.25-inch media.
+    std::optional<bool> doubleDensity(int cylinder, int head) const;
+
+    // What ejecting the diskette would lose: held tracks, or on a capture
+    // anything written since it was mounted.
+    bool capturedWrites() const { return capture_ && dirty_; }
+
+    // What the image file does not hold, for a checkpoint.  A capture's
+    // whole content and layout are in it.  restoreMemory is false, and
+    // changes nothing, when this medium cannot take the state.
+    struct Memory {
+        bool capture = false;
+        bool written = false;
+        bool formatted = true;
+        int labelSectorBytes = 0, dataSectorBytes = 0, heads = 0, cylinders = 0;
+        std::vector<uint8_t> image;
+        std::vector<std::vector<int>> deleted;   // cylinder, head, record
+        std::map<std::pair<int, int>, DisketteTrack> held;
+    };
+    Memory memory() const;
+    bool restoreMemory(const Memory& m, std::string& why);
 
     // Open an image, lock it (exclusive when writable, shared when
     // read-only; see host::HostFile::lock) and derive its geometry.  Returns null with a reason
@@ -271,13 +339,15 @@ public:
     bool findDataSet(const std::string& name, DataSet& out);
 
     // Read one record.  `record` is the 1-based recorded sector ID.  False
-    // when the image is shorter than its geometry declares.
+    // when the image is shorter than its geometry declares.  A held track
+    // answers with its own record, whose size may not be the geometry's.
     bool readRecord(int cylinder, int head, int record, std::vector<uint8_t>& out);
 
     // The medium came from an ImageDisk capture, held in memory.
     bool isCapture() const { return capture_; }
-    // The record was recorded with a deleted-data mark.  Only a capture has
-    // marks; on a flat image every record is normal data.
+    // The record was recorded with a deleted-data mark.  A capture brings
+    // its marks.  A flat image has none: a mark written to it is remembered
+    // only while the diskette is in the drive.
     bool deletedMark(int cylinder, int head, int record) const;
 
     // Write one record.  `count` is the caller's record length, which may be
@@ -285,8 +355,8 @@ public:
     // sector on 5 1/4-inch media.  A short record is read-modify-written so
     // the rest of the sector keeps whatever the medium already had.  False on
     // a read-only medium, a record longer than its sector, or a host I/O
-    // failure; `why` says which.  On a capture the record takes the data
-    // mark `deletedMark`; a flat image keeps no marks.
+    // failure; `why` says which.  The record takes the data mark
+    // `deletedMark` (see deletedMark()).
     bool writeRecord(int cylinder, int head, int record, const uint8_t* src, int count, std::string& why,
                      bool deletedMark = false);
 
@@ -303,6 +373,20 @@ private:
     DisketteBackend(const std::string& path, bool readOnly, std::FILE* f, const DisketteGeometry& g)
         : path_(path), readOnly_(readOnly), file_(f), geometry_(g) {}
     bool reopen(std::string& why);
+    // The whole image replaced by `bytes`, the file resized to fit.  On a
+    // failure the old bytes are put back as far as the host allows.
+    bool replaceImage(std::vector<uint8_t> bytes, std::string& why);
+    bool readImage(std::vector<uint8_t>& out) const;
+    bool writeImageAt(long long at, const uint8_t* bytes, std::size_t count, std::string& why);
+    // `t` is what `g` records on (cylinder, head).
+    bool fits(const DisketteGeometry& g, int cylinder, int head, const DisketteTrack& t) const;
+    // Put `t`'s bytes and marks at (cylinder, head) of `image`.
+    static void place(const DisketteGeometry& g, int cylinder, int head, const DisketteTrack& t,
+                      std::vector<uint8_t>& image, std::set<std::tuple<int, int, int>>& deleted);
+    // Rewrite the image in the held tracks' layout if they are complete.
+    bool convertHeld(std::string& why);
+    // The volume ID and owner as VOL1 has them now.
+    void readLabel();
     // Mount the capture in `bytes`, read from `path`.
     static std::unique_ptr<DisketteBackend> openCapture(const std::string& path, const std::vector<uint8_t>& bytes,
                                                         bool readOnly, std::string& reason);
@@ -314,11 +398,14 @@ private:
     bool locked_ = false;
     bool dirty_ = false;
     bool formatted_ = true;
-    // An ImageDisk capture: the converted image and its deleted-data marks
-    // as (cylinder, head, record).
+    // An ImageDisk capture: the converted image, in memory.  dirty_ then
+    // says that it was written.
     bool capture_ = false;
     std::vector<uint8_t> image_;
+    // The records with a deleted-data mark, as (cylinder, head, record).
     std::set<std::tuple<int, int, int>> deleted_;
+    // Tracks formatted in a layout the image does not have.
+    std::map<std::pair<int, int>, DisketteTrack> held_;
 };
 
 }  // namespace sim36::storage

@@ -157,8 +157,7 @@ void As36ControlStorageProcessor::bringUpControlProcessor()
     // writes it: IPL phase 2 hands it to SVC 33 as the task work area's
     // region size.  Same stage and same reason as the IPL source.
     directArea_.write(DirectArea::kTaskWorkAreaSize, cfg_.taskWorkAreaSectors);
-    trace_.csp("machine: task work area {} sector(s) -> direct area word {} (SA21-9436 TWAL's default is 60; "
-               "which machine property supplies it is emulator policy)",
+    trace_.csp("machine: task work area {} sectors -> direct area word {}",
                cfg_.taskWorkAreaSectors, DirectArea::kTaskWorkAreaSize);
 }
 
@@ -229,13 +228,12 @@ GuestLowStorage::DiskRecords As36ControlStorageProcessor::unitDefinitionDiskReco
     const std::string model = cfg_.machineModel().name;
     if (model == "5364") {
         if (GuestLowStorage::isSolarDisk(disk_.sectorCount())) {
-            trace_.csp("UDT: a 5364 with a {}-sector fixed disk, its Solar II drive -> the disk record with its "
-                       "geometry and the 5.25-inch diskette record",
+            trace_.csp("UDT: a 5364 with a {}-sector fixed disk (Solar II) -> disk record with geometry, 5.25-inch "
+                       "diskette record",
                        disk_.sectorCount());
             return DiskRecords::SolarII;
         }
-        trace_.csp("UDT: a 5364 with a {}-sector fixed disk keeps the Advanced/36 records: only the Solar II "
-                   "drive's ({} sectors) are known",
+        trace_.csp("UDT: a 5364 with a {}-sector fixed disk keeps the Advanced/36 records; Solar II is {} sectors",
                    disk_.sectorCount(), GuestLowStorage::kSolarSectors);
         return DiskRecords::Advanced36;
     }
@@ -245,8 +243,8 @@ GuestLowStorage::DiskRecords As36ControlStorageProcessor::unitDefinitionDiskReco
         return DiskRecords::ThirtyMegabyte;
     }
     if (!GuestLowStorage::isSixtyMegabyteDisk(disk_.sectorCount())) {
-        trace_.csp("UDT: a 5362 with a {}-sector fixed disk keeps the Advanced/36 records: only the 30 MB and 60 MB "
-                   "drives ({} and {} sectors) have their own",
+        trace_.csp("UDT: a 5362 with a {}-sector fixed disk keeps the Advanced/36 records; 30 MB and 60 MB are {} "
+                   "and {} sectors",
                    disk_.sectorCount(), GuestLowStorage::kThirtyMegabyteSectors,
                    GuestLowStorage::kSixtyMegabyteSectors);
         return DiskRecords::Advanced36;
@@ -326,8 +324,8 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
         uint8_t oldPersonality = rec[11];
         rec = generated;
         int written = persist();
-        trace_.csp("UDT: sector {} began with device id {:02X}, personality {:02X}; power-on {} the emulator "
-                   "hardware table with personality {:02X} and persisted {}/{} sectors at {} and its mirror {}{}",
+        trace_.csp("UDT: sector {} had id {:02X} personality {:02X}; table {} as personality {:02X}, persisted {}/{} "
+                   "sectors at {} and {}{}",
                    kUdtSector, oldId, oldPersonality, emulatorTable ? "refreshed" : "synthesized",
                    rec[11], written, 2 * kUdtPersistedSectors, kUdtSector, kUdtMirrorSector,
                    written == 0 ? " (attachment is read-only)" : "");
@@ -343,16 +341,15 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
         if (declared != configuredLines) {
             std::vector<uint8_t> replaced = GuestLowStorage::replaceCommLines(rec, configuredLines);
             if (replaced.empty()) {
-                trace_.csp("UDT: the volume's own table declares communications line(s) [{}]; the configured line(s) "
-                           "[{}] do not fit its {} persisted bytes, so the table is kept as it stands",
+                trace_.csp("UDT: volume's table declares lines [{}]; configured lines [{}] do not fit its {} bytes, "
+                           "table kept",
                            fmt::join(declared, " "), fmt::join(configuredLines, " "),
                            kUdtPersistedSectors * storage::DiskBackend::kSectorBytes);
             } else {
                 rec = replaced;
                 int written = persist();
-                trace_.csp("UDT: the volume's own table declared communications line(s) [{}]; its line records were "
-                           "replaced by the configured line(s) [{}], every other record kept, and persisted {}/{} "
-                           "sectors at {} and its mirror {}{}",
+                trace_.csp("UDT: volume's lines [{}] replaced by configured lines [{}], other records kept; persisted "
+                           "{}/{} sectors at {} and {}{}",
                            fmt::join(declared, " "), fmt::join(configuredLines, " "), written,
                            2 * kUdtPersistedSectors, kUdtSector, kUdtMirrorSector,
                            written == 0 ? " (attachment is read-only)" : "");
@@ -388,15 +385,13 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
                    cfg_.iplSourceName);
     }
 
-    trace_.csp("UDT: system entry byte {} on the volume = {:02X} - NOT read as an input: the IPL stamps it 0xFF every IPL "
-               "and the power-on regenerates the UDT before the emulated IPL, so it is last run's output",
+    trace_.csp("UDT: system entry byte {} on the volume = {:02X}, not used as input",
                kUdtIplParameter, rec[kUdtIplParameter]);
 
     // The first-IPL counter lives in the persistent machine object and has
     // no representation on the volume, so this models an already-installed
     // machine and leaves the bit clear.
-    trace_.csp("UDT: 08B1 bit {:02X} left clear - it needs the IPL count to be 1, a persistent counter with nothing on the "
-               "volume to derive it from",
+    trace_.csp("UDT: 08B1 bit {:02X} left clear: no IPL count on the volume",
                kB1FirstIplBit);
 }
 
@@ -470,7 +465,7 @@ void As36ControlStorageProcessor::prepareMicrocodeArea()
     const auto words = MicrocodeDirectory::transientWords(*directory);
     for (const auto& [word, value] : words) directArea_.write(word, value);
     if (!words.empty())
-        trace_.csp("microcode: direct area words {}..{}: {} transient word(s) set from the directory",
+        trace_.csp("microcode: direct area words {}..{}: {} transient words set from the directory",
                    MicrocodeDirectory::kTransientWordBase, MicrocodeDirectory::kTransientWordLast, words.size());
 }
 
@@ -491,8 +486,7 @@ std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::ensureMi
     for (int i = 0; i < MicrocodeDirectory::kSectors; i++)
         disk_.readSector(first + i, bytes.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes);
     if (!MicrocodeDirectory::blank(bytes)) {
-        trace_.csp("microcode: identity {:02X}; sectors {}..{} hold data that is not a load-module directory, so "
-                   "none is written and the loader keeps the constant answers",
+        trace_.csp("microcode: identity {:02X}; sectors {}..{} hold other data, no load-module directory written",
                    identity, MicrocodeDirectory::kFirstSector,
                    MicrocodeDirectory::kFirstSector + MicrocodeDirectory::kSectors - 1);
         return std::nullopt;
@@ -504,13 +498,14 @@ std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::ensureMi
         const uint8_t* sector = baseline.data() + static_cast<std::ptrdiff_t>(i) * MicrocodeDirectory::kSectorBytes;
         if (disk_.writeSector(first + i, sector)) written++;
     }
-    trace_.csp("microcode: identity {:02X} and no load-module directory at sector {} -> wrote the baseline "
-               "(8080 image base {}, C104 sector {} length {}, FEFE limit {} control record {}) over {}/{} "
-               "sectors{}; SSP generation writes the modules and the rest",
-               identity, MicrocodeDirectory::kFirstSector, MicrocodeDirectory::kBaselineImageBase,
-               MicrocodeDirectory::kBaselineUdtSector, MicrocodeDirectory::kBaselineUdtLength,
-               MicrocodeDirectory::kBaselineLimit, MicrocodeDirectory::kBaselineControlRecord, written,
-               MicrocodeDirectory::kSectors, written == 0 ? " (attachment is read-only)" : "");
+    trace_.csp("microcode: identity {:02X} and no load-module directory at sector {} -> wrote the baseline over "
+               "{}/{} sectors{}",
+               identity, MicrocodeDirectory::kFirstSector, written, MicrocodeDirectory::kSectors,
+               written == 0 ? " (attachment is read-only)" : "");
+    trace_.csp("microcode: baseline 8080 image base {}, C104 sector {} length {}, FEFE limit {} control record {}",
+               MicrocodeDirectory::kBaselineImageBase, MicrocodeDirectory::kBaselineUdtSector,
+               MicrocodeDirectory::kBaselineUdtLength, MicrocodeDirectory::kBaselineLimit,
+               MicrocodeDirectory::kBaselineControlRecord);
     return MicrocodeDirectory::parse(baseline);
 }
 
@@ -525,8 +520,7 @@ void As36ControlStorageProcessor::buildSystemUnitBlock(bool terminal)
 
     int block = heap_.allocate(bytes);
     if (block == 0) {
-        trace_.csp("unit block: the system queue space could not supply {} bytes; the {} unit block is NOT built and "
-                   "guest {:04X} stays zero",
+        trace_.csp("unit block: no system queue space for {} bytes; {} unit block not built, guest {:04X} stays zero",
                    bytes, terminal ? "console terminal" : "printer",
                    terminal ? GuestLowStorage::kSystemConsoleUnitBlockPointer
                             : GuestLowStorage::kSystemPrinterUnitBlockPointer);
@@ -574,8 +568,7 @@ void As36ControlStorageProcessor::buildSystemUnitBlock(bool terminal)
     queueOperation(GuestLowStorage::queueHeader(ownQueue), block, kOwnQueueChainField, kUnitBlockQueueFlags);
     queueOperation(GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue), block,
                    kSharedQueueChainField, kUnitBlockQueueFlags);
-    trace_.csp("unit block: queued onto headers {} (chain field +{}) and {} (chain field +{}); flags 40, FIFO because "
-               "Priority and Lifo are clear",
+    trace_.csp("unit block: queued onto headers {} (chain field +{}) and {} (chain field +{}); flags 40, FIFO",
                ownQueue, kOwnQueueChainField, GuestLowStorage::kSharedUnitBlockQueue, kSharedQueueChainField);
 }
 
@@ -613,16 +606,14 @@ void As36ControlStorageProcessor::loadPhase1FromDiskette(uint8_t* buf, int bytes
 {
     auto& drive = devices_.media().diskette;
     if (!drive.hasMedium())
-        throw std::runtime_error("ipl_source = diskette, but the diskette drive is empty: the control processor has "
-                                 "nowhere to read phase 1 from. Insert a volume carrying " +
+        throw std::runtime_error("ipl_source = diskette, but the diskette drive is empty; insert a volume carrying " +
                                  std::string(kIplDataSet));
 
     storage::DisketteBackend* medium = drive.medium();
     storage::DisketteBackend::DataSet ds;
     if (!medium->findDataSet(kIplDataSet, ds))
         throw std::runtime_error(fmt::format(
-            "ipl_source = diskette, but {} carries no {} data set, so it is not an IPL volume (volume {}, owner {}). "
-            "Base-SSP volume 01 carries one; a program-product volume does not",
+            "ipl_source = diskette, but {} has no {} data set (volume {}, owner {}); use base SSP volume 01",
             medium->path(), kIplDataSet, medium->geometry().volumeId(), medium->geometry().ownerId()));
 
     if (ds.recordBytes <= 0 || bytes % ds.recordBytes != 0)
@@ -642,12 +633,12 @@ void As36ControlStorageProcessor::loadPhase1FromDiskette(uint8_t* buf, int bytes
                                                  kIplDataSet, ds.recordBytes, c, h, r, rec.size()));
         std::copy(rec.begin(), rec.begin() + ds.recordBytes, buf + static_cast<std::ptrdiff_t>(i) * ds.recordBytes);
         if (i + 1 < records && !medium->next(c, h, r))
-            throw std::runtime_error(fmt::format("{} runs past the end of {} after {} record(s)", kIplDataSet,
+            throw std::runtime_error(fmt::format("{} runs past the end of {} after {} records", kIplDataSet,
                                                  medium->path(), i + 1));
     }
 
-    trace_.csp("phase 1: {} record(s) of {} B from {} at C/H/R {}/{}/{} (volume {}, extent {:02}{}{:02}..{:02}{}{:02}), {} "
-               "bytes to guest {:04X} - MSPID, the diskette-resident phase 1",
+    trace_.csp("phase 1: {} records of {} B from {} at C/H/R {}/{}/{} (volume {}, extent {:02}{}{:02}..{:02}{}{:02}), {} "
+               "bytes to {:04X}",
                records, ds.recordBytes, kIplDataSet, ds.cylinder, ds.head, ds.record,
                medium->geometry().volumeId(), ds.cylinder, ds.head, ds.record, ds.endCylinder, ds.endHead, ds.endRecord,
                bytes, kPhase1LoadAddress);
@@ -662,8 +653,7 @@ void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
 {
     storage::ITapeBackend* tape = devices_.media().tape.medium();
     if (tape == nullptr || !tape->loaded())
-        throw std::runtime_error("ipl_source = tape, but the tape drive is empty or unloaded: the control processor "
-                                 "has nowhere to read phase 1 from. Mount a volume carrying " +
+        throw std::runtime_error("ipl_source = tape, but the tape drive is empty or unloaded; mount a volume carrying " +
                                  std::string(kIplDataSet));
 
     tape->rewind();
@@ -706,8 +696,8 @@ void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
         std::string name = storage::Ebcdic::toAscii(block, 4, 17, storage::Ebcdic::CodePage::Cp037);
         while (!name.empty() && name.back() == ' ') name.pop_back();
         if (name != kIplDataSet)
-            fail(fmt::format("ipl_source = tape, but the first labeled data set on {} is {}, not {}; phase 1 restarts "
-                             "at BOT and cannot skip an earlier data set", tape->path(), name, kIplDataSet));
+            fail(fmt::format("ipl_source = tape, but the first labeled data set on {} is {}, not {}", tape->path(),
+                             name, kIplDataSet));
         found = true;
         foundHdr2 = false;
     }
@@ -724,7 +714,7 @@ void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
         std::vector<uint8_t> block;
         storage::TapeResult result = tape->readBlock(block);
         if (result == storage::TapeResult::TapeMark || result == storage::TapeResult::EndOfData)
-            fail(fmt::format("{} on {} ends after {} byte(s); phase 1 needs {}", kIplDataSet, tape->path(), copied,
+            fail(fmt::format("{} on {} ends after {} bytes; phase 1 needs {}", kIplDataSet, tape->path(), copied,
                              bytes));
         if (result != storage::TapeResult::Ok)
             fail(fmt::format("cannot read {} data on {}: tape read returned {}", kIplDataSet, tape->path(),
@@ -734,7 +724,7 @@ void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
         copied += take;
         ++blocks;
     }
-    trace_.csp("phase 1: first {} bytes of {} from {} in {} tape block(s), to guest {:04X}; tape rewound for SVC 46",
+    trace_.csp("phase 1: first {} bytes of {} from {} in {} tape blocks, to guest {:04X}; tape rewound for SVC 46",
                bytes, kIplDataSet, tape->path(), blocks, kPhase1LoadAddress);
 }
 
@@ -811,8 +801,7 @@ bool As36ControlStorageProcessor::privilegeRefused(SvcRequest& req, bool& ok)
     if (!SvcTable::isPrivilegedOnSystemUnit(req.r) || RequestBlock::isPrivileged(m_, req.requestBlock))
         return false;
     const std::string who = fmt::format("SVC {:02X}", req.r);
-    trace_.csp("{}: privileged call from a task that is not privileged (rb+19 = {:02X}) - the SVC table's flag 8000 "
-               "and PMR bit 01 give error {:02X}",
+    trace_.csp("{}: privileged call from an unprivileged task (rb+19 = {:02X}); error {:02X}",
                who, m_.readByte(req.requestBlock + RequestBlock::kOffPrivilege), SvcTable::kErrorPrivileged);
     ok = supervisorCallError(req, SvcTable::kErrorPrivileged, who.c_str());
     return true;
@@ -864,12 +853,13 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     // A last-resort record at the dispatcher boundary, so every refused SVC
     // is self-diagnosing even when a handler forgot to say why.
     if (!ok && lastRefusal_.empty()) {
-        refuse("SVC {:02X} handler returned false without a diagnostic: q={:02X}, inline={:02X}{:02X}{:02X}, "
-               "task={:06X}, rb={:06X}, XR1={:06X}, XR2={:06X}, WR4..7={:04X}/{:04X}/{:04X}/{:04X}",
-               req.r, req.q, req.inline1, req.inline2, req.inline3, req.taskBlock, req.requestBlock,
-               RequestBlock::readXr1Field(m_, req.requestBlock), RequestBlock::readXr2Field(m_, req.requestBlock),
-               RequestBlock::readWr(m_, req.requestBlock, 4), RequestBlock::readWr(m_, req.requestBlock, 5),
-               RequestBlock::readWr(m_, req.requestBlock, 6), RequestBlock::readWr(m_, req.requestBlock, 7));
+        refuse("SVC {:02X} handler failed without a diagnostic: q={:02X}, inline={:02X}{:02X}{:02X}, task={:06X}, "
+               "rb={:06X}",
+               req.r, req.q, req.inline1, req.inline2, req.inline3, req.taskBlock, req.requestBlock);
+        trace_.csp("SVC {:02X}: XR1={:06X}, XR2={:06X}, WR4..7={:04X}/{:04X}/{:04X}/{:04X}", req.r,
+                   RequestBlock::readXr1Field(m_, req.requestBlock), RequestBlock::readXr2Field(m_, req.requestBlock),
+                   RequestBlock::readWr(m_, req.requestBlock, 4), RequestBlock::readWr(m_, req.requestBlock, 5),
+                   RequestBlock::readWr(m_, req.requestBlock, 6), RequestBlock::readWr(m_, req.requestBlock, 7));
     }
     // SA21-9436 3-67: on completion the processor is started "either for the
     // task that issued the immediate SVC or for another more important task
@@ -1016,8 +1006,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
             // not privileged with error 37 unless the transient is 0A.
             if (microcodeIdentity() && !RequestBlock::isPrivileged(m_, req.requestBlock) &&
                 req.inline1 != SvcTable::kUnprivilegedTransient) {
-                trace_.csp("SVC 50: transient {:02X} requested by a task that is not privileged (rb+19 = {:02X}) - "
-                           "the transient executor gives error {:02X}",
+                trace_.csp("SVC 50: transient {:02X} requested by an unprivileged task (rb+19 = {:02X}); error {:02X}",
                            req.inline1, m_.readByte(req.requestBlock + RequestBlock::kOffPrivilege),
                            SvcTable::kErrorTransientPrivileged);
                 return supervisorCallError(req, SvcTable::kErrorTransientPrivileged, "SVC 50");
@@ -1167,11 +1156,9 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
         // control storage word, and nothing outside the direct area is
         // modelled here, so the call stops rather than answer a guess.
         if (microcodeIdentity())
-            return refuse("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the modelled direct "
-                          "area {}..{}; the microcode does not bound it, but the control storage there is not modelled",
+            return refuse("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the modelled {}..{}",
                           word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
-        trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the SVC's own range {}..{}; it "
-                   "raises error stop 79",
+        trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside {}..{}; error stop 79",
                    word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         return false;
     }
@@ -1184,8 +1171,7 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
     // never reads it.
     if (word == MicrocodeDirectory::kDirectoryWord) {
         if ((req.inline1 & kWrite) != 0) {
-            trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, which the SVC does not let a "
-                       "caller change; it raises error stop 79",
+            trace_.csp("SVC 0F: direct area word {} is the load-module directory's sector, not writable; error stop 79",
                        word);
             return false;
         }
@@ -1193,10 +1179,10 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
         const int sector = microcode ? MicrocodeDirectory::kFirstSector : MicrocodeDirectory::kAdvanced36Word41;
         bool three = (req.inline1 & kThreeBytes) != 0;
         writeIndexRegister(req.requestBlock, xr1, sector, three);
-        trace_.csp("SVC 0F: direct area word {} (area 0, displacement {:02X}) = {:06X} -> {}, {} byte(s) - the "
+        trace_.csp("SVC 0F: direct area word {} (area 0, displacement {:02X}) = {:06X} -> {}, {} bytes: "
                    "load-module directory's sector ({})",
                    word, word & 0xFF, sector, xr1 ? "XR1" : "XR2", three ? 3 : 2,
-                   microcode ? "the control storage microcode's word 0029" : "the A/36 host's constant");
+                   microcode ? "microcode word 0029" : "a constant");
         return true;
     }
 
@@ -1215,12 +1201,11 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
 
     // Zero for a word nothing has written yet is said in the trace rather
     // than invented or refused.
-    trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) = {:06X} -> {}, {} byte(s) - {}{}", word,
+    trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) = {:06X} -> {}, {} bytes - {}{}", word,
                word >> 8, word & 0xFF, read, xr1 ? "XR1" : "XR2", three ? 3 : 2, DirectArea::describe(word),
                directArea_.wasWritten(word)
                    ? ""
-                   : "; NOTHING HAS WRITTEN IT - its initial contents are a property of the emulator layer and are not "
-                     "established");
+                   : "; not written yet");
     return true;
 }
 
@@ -1403,8 +1388,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
     constexpr int kMaxLength = 0xFFF0;
     int lengthCeiling = (req.q & kWaitForSpace) != 0 ? kMaxWaitLength : kMaxLength;
     if (length == 0 || length > lengthCeiling) {
-        trace_.csp("SVC 06: length {} is invalid for a {} request (allowed 1..{:04X}) - the storage assign takes the SVC "
-                   "error return, the task-terminating error path",
+        trace_.csp("SVC 06: length {} is invalid for a {} request (allowed 1..{:04X}); SVC error return",
                    length, (req.q & kWaitForSpace) != 0 ? "wait" : "no-wait", lengthCeiling);
         return supervisorCallError(req, kAssignStorageLengthError, "SVC 06");
     }
@@ -1428,8 +1412,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
         int queueElement = chained + total - 3;
         queueOperation(anchorTb + TaskBlock::kOffMeasurementBlock, queueElement, 0, 0);
         m_.writeHalf(chained + total - 2, static_cast<uint16_t>(total));
-        trace_.csp("SVC 06: assign {}+5 -> {} bytes at guest {:04X}, chained on tb {:04X}+49..51 as queue element {:04X} "
-                   "(the chained assign); the trailing halfword = total size is INFERRED, not decoded",
+        trace_.csp("SVC 06: assign {}+5 -> {} bytes at guest {:04X}, chained on tb {:04X}+49..51 as queue element {:04X}",
                    length, total, chained, anchorTb, queueElement);
         RequestBlock::writeXr1(m_, req.requestBlock, chained);
         return true;
@@ -1465,8 +1448,7 @@ bool As36ControlStorageProcessor::freeAssigned(SvcRequest& req)
         int queueElement = at + total - 3;
         queueOperation(anchorTb + TaskBlock::kOffMeasurementBlock, queueElement, 0, ControlBlock::kQueueDequeue);
         heap_.free(at, total);
-        trace_.csp("SVC 07: free {}+5 -> {} bytes at {:06X}, dequeued from tb {:04X}+49..51 as queue element {:06X} "
-                   "(the chained free, the undo of the chained assign)",
+        trace_.csp("SVC 07: free {}+5 -> {} bytes at {:06X}, dequeued from tb {:04X}+49..51 as queue element {:06X}",
                    length, total, at, anchorTb, queueElement);
         return true;
     }
@@ -1636,8 +1618,7 @@ void As36ControlStorageProcessor::releaseTranslationFile(int rb, const std::stri
     if (atrFiles_.free(handle, rb))
         trace_.csp("{}: ATR file {:04X} released by request block {:04X} (request block free)", call, handle, rb);
     else
-        trace_.csp("{}: request block {:04X} has no ATR file of its own to release - rb+56..58 = {:04X} names one owned "
-                   "by another block, or none. Nothing freed (request block free)",
+        trace_.csp("{}: request block {:04X} has no ATR file of its own (rb+56..58 = {:04X}); nothing freed",
                    call, rb, handle);
 }
 
@@ -1654,9 +1635,7 @@ void As36ControlStorageProcessor::selectTranslationFile(int rb, const std::strin
     const AtrFile* p = atrFiles_.owned(handle, rb);
     if (p == nullptr) {
         for (int i = 0; i < kAtrCount; i++) m_.atr[b + i] = machine::MachineState::kAtrProtect;
-        trace_.csp("{}: request block {:04X} does not own ATR file {:04X} - AtrFile[0x128] names another block, so the A/36 "
-                   "host would make the live file NULL. No decoded behaviour follows that; all 32 "
-                   "registers are left protected so a translated access stops rather than using someone else's mapping",
+        trace_.csp("{}: request block {:04X} does not own ATR file {:04X}; all 32 registers left protected",
                    call, rb, handle);
         return;
     }

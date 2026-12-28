@@ -399,6 +399,24 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
 
+    if (verb == "export" && a.size() == 3 && eq(a[1], "diskette0")) {
+        // An existing file is replaced only on confirmation, as `create`
+        // replaces an image.
+        const std::string out = resolvePath(a[2]);
+        std::error_code ec;
+        if (std::filesystem::exists(out, ec)) {
+            if (!confirm(out + " exists and will be replaced. Continue?",
+                         "export diskette0: " + out + " exists; use --yes to replace it")) {
+                fmt::print("export cancelled\n");
+                return;
+            }
+            Args confirmed = a;
+            confirmed.push_back("--yes");
+            executeTokensCore(confirmed);
+            return;
+        }
+    }
+
     // Media inspection reads the attached images without a machine.
     if (!machineConstructed() && media::inspectAttached(definition_, resolveRuntimePaths(a))) return;
     if (!machineConstructed() && verb == "ipl") constructMachine();
@@ -444,6 +462,7 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
              eq(b[2], "symbols") && !eq(b[3], "off"))
         b[3] = resolvePath(b[3]);
     else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
+    else if (v == "export" && b.size() > 2) b[2] = resolvePath(b[2]);
     else if (v == "diskette" && b.size() > 3 && eq(b[1], "extract")) b[3] = resolvePath(b[3]);
     else if (v == "lib" && b.size() > 4 && eq(b[1], "cs") && eq(b[3], "extract")) b[4] = resolvePath(b[4]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);
@@ -521,6 +540,7 @@ void SimulatorSession::releaseMachine()
 {
     if (!machine_) return;
     monitor_->stopExecutionForTeardown();
+    media::warnUnsaved(machine_->media().diskette.medium());
     const uint32_t set = machine_->trace.flags.load();
     if (set != pendingTrace_) traceChosen_ = true;
     pendingTrace_ = set;
