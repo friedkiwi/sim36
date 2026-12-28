@@ -1671,7 +1671,7 @@ took a 70 MB trace and a set of grep scripts.
 
 ## 18. Milestone 3: the attachments
 
-`set machine csp-attachments default|none` (config key `csp_attachments`)
+`set machine csp-attachments default|slca-e|none` (config key `csp_attachments`)
 says which cards are on the microcode CSP's channel. There is one rule for
 every card:
 
@@ -1679,6 +1679,7 @@ every card:
   attachment at B0, with whatever drives the machine has, and the work
   station controller at C0. A real 5362 always has both. A 5362 with 60 MB
   drives also has data storage attachment 2 at A0 (section 18.6).
+- `slca-e` is that set and the communications line card at 40 (section 18.12).
 - `none` leaves the channel empty. The `csp_ros_5362` gate uses it, so its
   ROS run touches no card.
 
@@ -2183,7 +2184,7 @@ by the rule the native CSP already uses for its unit definition table
 So there is no new setting. We looked at the alternatives: two new
 `csp-attachments` values, or a separate disk-configuration key. They would
 add a second way of saying what the volume's size already says to the native
-CSP, and the two could disagree. `csp-attachments` stays `default|none`.
+CSP, and the two could disagree. So the disks add no `csp-attachments` value.
 `default` means "the cards of the machine you described", and disk0 is part
 of that description. The As36 path does not change: it has no channel, and
 its table follows the same sizes as before. The one difference is 120 MB.

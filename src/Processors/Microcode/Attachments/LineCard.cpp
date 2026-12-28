@@ -16,7 +16,7 @@ constexpr uint8_t kAtrGroup = 0xE0;
 constexpr uint8_t kReceiveSegment = 0x80, kTransmitSegment = 0x40, kRequest = 0x20, kTransmitSummary = 0x04,
                   kReceiveSummary = 0x02, kModemSummary = 0x01;
 // IOCS 1.
-constexpr uint8_t kFrameSent = 0x01, kUnderrun = 0x08, kDataLate = 0x40;
+constexpr uint8_t kFrameSent = 0x01, kNotAscii = 0x04, kUnderrun = 0x08, kDataLate = 0x40;
 // IOCS 2.
 constexpr uint8_t kAddressAccepted = 0x80, kOverrun = 0x40, kIdle = 0x20, kIdleInFrame = 0x10, kAbort = 0x08,
                   kResidual = 0x04, kCheckError = 0x02, kFrameEnd = 0x01;
@@ -27,12 +27,33 @@ constexpr uint8_t kNewFrame = 0x80, kAnotherFollows = 0x20, kLastSegment = 0x10;
 // Modem out, IOCL B; modem in, IOCS B.
 constexpr uint8_t kDtr = 0x80, kRts = 0x40, kCarrier = 0x10, kStep = 0x01;
 
+// Modem control, IOCL F: IOCL B, IOCS B and IOCS 3 reach the second set of
+// lines.  Only their wrap is modelled; no device is on them.
+constexpr uint8_t kSecondLines = 0x40;
+
 constexpr uint8_t kAllStations = 0xFF;
-constexpr uint8_t kEtx = 0x03;
 constexpr int kIdleBits = 15;
+// The line control characters: those both codes share, and the others in
 // EBCDIC or, with bit 08 of IOCL D or E, ASCII.
-constexpr uint8_t syncCharacter(uint8_t mode) { return (mode & 0x08) != 0 ? 0x16 : 0x32; }
-constexpr std::size_t kReceiveFifo = 8;   // ASSUMED
+constexpr uint8_t kSoh = 0x01, kStx = 0x02, kEtx = 0x03, kDle = 0x10;
+struct LineCode {
+    uint8_t syn, etb, enq, nak, eot;
+};
+constexpr LineCode kEbcdic{0x32, 0x26, 0x2D, 0x3D, 0x37}, kAscii{0x16, 0x17, 0x05, 0x15, 0x04};
+constexpr bool isAscii(uint8_t mode) { return (mode & 0x08) != 0; }
+// IOCL E 09: X.21 call control, whose signals end with a plus sign and have
+// no other control characters.
+constexpr bool isCallControl(uint8_t mode) { return (mode & 0x19) == 0x09; }
+constexpr uint8_t kCallEnd = 0x2B;
+constexpr const LineCode& lineCode(uint8_t mode) { return isAscii(mode) ? kAscii : kEbcdic; }
+// ASCII has seven bits and an odd parity bit on the line.
+constexpr uint8_t oddParity(uint8_t v)
+{
+    uint8_t p = 0x80;
+    for (int i = 0; i < 7; i++) p ^= static_cast<uint8_t>((v >> i & 1) << 7);
+    return static_cast<uint8_t>((v & 0x7F) | p);
+}
+constexpr std::size_t kReceiveFifo = 4;   // ASSUMED: IBM's tests bound it at 4 and 5
 // In wrap, data set ready follows data terminal ready after this many fast
 // timer 1 units, and a stopped clock is lost after five (ASSUMED).
 constexpr uint64_t kReadyDelay = 60, kClockLossDelay = 5;
@@ -61,6 +82,7 @@ void LineCard::fullReset()
     timer1Due_ = timer2Due_ = readyDue_ = clockLossDue_ = kNever;
     transmitCount_ = receiveCount_ = 0;
     lineLevel_ = false;
+    addressSearch_ = true;
     resetTransmitter();
     resetReceiver();
     if (line_) {
@@ -73,7 +95,8 @@ void LineCard::fullReset()
 void LineCard::resetTransmitter()
 {
     out_.clear();
-    sending_ = startFrame_ = flagFill_ = betweenFrames_ = sentDue_ = startDelay_ = false;
+    sending_ = startFrame_ = flagFill_ = betweenFrames_ = sentDue_ = false;
+    startDelay_ = 0;
     end_ = 0;
     transmitOnes_ = 0;
     transmitLevel_ = true;
@@ -89,13 +112,25 @@ void LineCard::resetReceiver()
     endPending_ = false;
     receiveLevel_ = true;
     character_ = 0;
-    characterBits_ = -1;
+    characterBits_ = previous_ = -1;
+    receiveText_ = {};
+    checkCharacters_ = 0;
 }
 
 // ---- the interrupt request ----------------------------------------------------
 
 uint8_t LineCard::modemStatus() const
 {
+    if (wrapped() && (control_[0xF] & kSecondLines) != 0) {
+        const uint8_t out = control_[0xB];
+        auto r = static_cast<uint8_t>(latches_ & (kTimer2 | kTimer1));
+        if (dataSetReady_) r |= 0x80;
+        if ((out & 0x04) == 0) r |= 0x40;
+        r |= (out & 0x40) != 0 ? 0x20 : 0x10;
+        r |= (out & 0x20) != 0 ? 0x08 : 0x04;
+        if ((out & 0x08) != 0) r |= 0x02;
+        return r;
+    }
     return static_cast<uint8_t>(latches_ | (dataSetReady_ ? 0x80 : 0x40) |
                                 ((control_[0xB] & kRts) != 0 ? 0x20 : 0x10));
 }
@@ -161,7 +196,8 @@ void LineCard::ioLoad(uint8_t, uint8_t m, uint8_t v)
     case 0x8: transmitCount_ = v; break;
     case 0xD:
         if ((v & kNewFrame) != 0) {
-            sending_ = startFrame_ = startDelay_ = true;
+            sending_ = startFrame_ = true;
+            startDelay_ = kStartBits;
             out_.clear();
             // Leading pads, then for characters two syncs.
             for (int i = 0; i < ((control_[0xD] & 0x01) != 0 ? 3 : 2); i++)
@@ -170,8 +206,8 @@ void LineCard::ioLoad(uint8_t, uint8_t m, uint8_t v)
                     out_.push_back(1);
                 }
             if (!transmitsSdlc()) {
-                queueByte(syncCharacter(control_[0xD]));
-                queueByte(syncCharacter(control_[0xD]));
+                queueByte(lineCode(control_[0xD]).syn);
+                queueByte(lineCode(control_[0xD]).syn);
             }
             flagFill_ = false;
         }
@@ -198,17 +234,20 @@ void LineCard::ioControlLoad(uint8_t, uint8_t m, uint8_t v)
             resetReceiver();
             if (ended) receiveStatus_ |= endStatus_;
         }
+        // The next bytes start at the high half of their words, or the low one.
+        transmitAddress_.low = receiveAddress_.low = false;
         transmitAddress_.odd = (v & 0x08) != 0;
         receiveAddress_.odd = (v & 0x04) != 0;
     } else {
         const uint8_t before = control_[m];
         control_[m] = v;
         switch (m) {
-        case 0x3: seen_ &= static_cast<uint8_t>(~kModemSummary); break;
-        case 0x5: timer2Due_ = v == 0 ? kNever : now() + v * kTimer2Unit; break;
-        case 0x7:
-            timer1Due_ = (v >> 1) == 0 ? kNever : now() + (v >> 1) * ((v & 1) != 0 ? kTimer1FastUnit : kTimer1SlowUnit);
+        case 0x0:
+            if (!requesting() && host_ != nullptr) host_->resetInterruptRequest(2);
             break;
+        case 0x3: seen_ &= static_cast<uint8_t>(~kModemSummary); break;
+        case 0x5: timer2Due_ = (v >> 1) == 0 ? kNever : now() + (v >> 1) * timer2Unit(v); break;
+        case 0x7: timer1Due_ = (v >> 1) == 0 ? kNever : now() + (v >> 1) * timer1Unit(v); break;
         case 0xA: haveAddress_ = false; break;
         case 0xB:
             control_[m] = before;
@@ -263,12 +302,11 @@ uint8_t LineCard::ioSense(uint8_t, uint8_t m)
     }
 }
 
-uint8_t LineCard::timerCount(uint64_t due, uint8_t loaded, uint64_t slow, uint64_t fast) const
+uint8_t LineCard::timerCount(uint64_t due, uint8_t load, uint64_t unit) const
 {
-    const auto range = static_cast<uint8_t>(loaded & 1);
+    const auto range = static_cast<uint8_t>(load & 1);
     if (due == kNever || due <= clock_) return range;
-    const uint64_t unit = range != 0 ? fast : slow;
-    return static_cast<uint8_t>((((due - clock_) / unit + 1) << 1) | range);
+    return static_cast<uint8_t>((((due - clock_ + unit - 1) / unit) << 1) | range);
 }
 
 uint8_t LineCard::modemIn() const
@@ -280,7 +318,14 @@ uint8_t LineCard::modemIn() const
         if (line_ && line_->carrier()) r |= kCarrier;
         return r;
     }
-    auto r = static_cast<uint8_t>(b & (kDtr | kRts));
+    if ((f & kSecondLines) != 0) {
+        // Each line out comes back on a line in; a running clock takes two.
+        auto r = static_cast<uint8_t>((dataSetReady_ ? 0x80 : 0) | (b & 0x60) | ((b & 0x08) << 1) | ((b & 0x04) << 1) | ((b & 0x02) << 1));
+        if (!internalClock()) return static_cast<uint8_t>(r | ((b & 0x01) << 1) | ((b & 0x10) >> 4));
+        if (bitDue_ != kNever && bitDue_ - clock_ > bitTime() / 2) r |= 0x03;
+        return r;
+    }
+    auto r = static_cast<uint8_t>((dataSetReady_ ? 0x80 : 0) | (b & kRts));
     if (((f & 0x03) == 0x03 && (f & 0x04) == 0) || internalClock()) {
         if ((b & 0x08) != 0) r |= 0x20;
         if ((b & 0x04) != 0) r |= kCarrier;
@@ -303,12 +348,9 @@ uint8_t LineCard::ioControlSense(uint8_t, uint8_t m)
     case 0x1: return transmitStatus_;
     case 0x2: return receiveStatus_;
     case 0x3: return modemStatus();
-    case 0x7: return timerCount(timer1Due_, control_[0x7], kTimer1SlowUnit, kTimer1FastUnit);
+    case 0x7: return timerCount(timer1Due_, control_[0x7], timer1Unit(control_[0x7]));
     case 0xB: return modemIn();
-    case 0xF: {
-        if (timer2Due_ == kNever || timer2Due_ <= clock_) return 0;
-        return static_cast<uint8_t>((timer2Due_ - clock_ + kTimer2Unit - 1) / kTimer2Unit);
-    }
+    case 0xF: return timerCount(timer2Due_, control_[0x5], timer2Unit(control_[0x5]));
     default: return 0x00;
     }
 }
@@ -353,8 +395,12 @@ void LineCard::runTo(uint64_t clockTime)
             latches_ |= kTimer1;
         }
         if (timer2Due_ <= clock_) {
-            timer2Due_ = kNever;
-            latches_ |= kTimer2;
+            // It starts again with the same count, until IOCL 5 stops it.
+            timer2Due_ += (control_[0x5] >> 1) * timer2Unit(control_[0x5]);
+            if (timer2Held())
+                addressSearch_ = false;
+            else
+                latches_ |= kTimer2;
         }
         if (readyDue_ <= clock_) {
             readyDue_ = kNever;
@@ -377,6 +423,7 @@ void LineCard::runTo(uint64_t clockTime)
 
 void LineCard::queueByte(uint8_t value)
 {
+    if (!transmitsSdlc() && isAscii(control_[0xD])) value = oddParity(value);
     for (int i = 0; i < 8; i++) {
         const auto b = static_cast<uint8_t>((value >> i) & 1);
         out_.push_back(b);
@@ -396,27 +443,56 @@ void LineCard::queueFlag()
 }
 
 // The next bits, when the last ones have gone.
+// What follows the last character: a text's check, then pads of ones.
+void LineCard::endCharacters()
+{
+    if (transmitText_.inText && transmitText_.last != lineCode(control_[0xD]).enq) {
+        const uint8_t damage = damageChecks_ ? 0x01 : 0x00;
+        if (isAscii(control_[0xD])) {
+            queueByte(transmitText_.lrc ^ damage);
+        } else {
+            queueByte(static_cast<uint8_t>((transmitText_.crc & 0xFF) ^ damage));
+            queueByte(static_cast<uint8_t>(transmitText_.crc >> 8));
+        }
+    }
+    for (int i = 0; i < ((control_[0xD] & 0x01) != 0 ? 16 : 8); i++) out_.push_back(1);
+}
+
 void LineCard::refill()
 {
     if (!sending_) return;
     const bool sdlc = transmitsSdlc();
     if (startFrame_) {
         startFrame_ = false;
+        transmitText_ = {};
+        syncDue_ = clock_ + syncInterval();
         if (sdlc) {
             queueFlag();
             transmitCheck_.reset();
             transmitCheck_.add(control_[0x9]);
             queueByte(control_[0x9]);
+            return;
         }
-        return;
     }
     if (transmitCount_ != 0) {
+        if (syncDue_ == kNever) syncDue_ = clock_ + syncInterval();   // from the last two
+        if (!sdlc && transmitText_.inText && clock_ >= syncDue_) {
+            queueByte(transmitText_.transparent ? kDle : lineCode(control_[0xD]).syn);
+            queueByte(lineCode(control_[0xD]).syn);
+            syncDue_ = kNever;
+            return;
+        }
         const uint8_t b = steal();
+        if (!sdlc && isAscii(control_[0xD]) && (b & 0x80) != 0) transmitStatus_ |= kNotAscii;
         transmitCount_--;
         transmitCheck_.add(b);
+        // A transparent text: a DLE before its own DLEs and before its end.
+        if (!sdlc && transmitText_.transparent && (b == kDle || (transmitCount_ == 0 && (end_ & kLastSegment) != 0)))
+            queueByte(kDle);
         queueByte(b);
+        if (!sdlc && b != lineCode(control_[0xD]).syn) transmitText_.add(b, lineCode(control_[0xD]).etb);
         if (transmitCount_ == 0 && end_ == 0) segments_ |= kTransmitSegment;
-        return;
+        if (sdlc || transmitCount_ != 0 || end_ == 0) return;
     }
     if (end_ != 0) {
         if (sdlc) {
@@ -425,6 +501,8 @@ void LineCard::refill()
             queueByte(static_cast<uint8_t>(check >> 8));
             queueFlag();
             framesSent_++;
+        } else if (!receivesSdlc()) {
+            endCharacters();
         }
         if ((end_ & kAnotherFollows) != 0) {
             segments_ |= kTransmitSegment;
@@ -444,16 +522,17 @@ void LineCard::refill()
         note("line card: transmit underrun");
     } else {
         transmitStatus_ |= kDataLate;
-        queueByte(syncCharacter(control_[0xD]));
+        queueByte(lineCode(control_[0xD]).syn);
     }
 }
 
 bool LineCard::transmitBit()
 {
-    bool b = true;
+    // With nothing to send the line rests at ones, or at zeros by IOCL D 04.
+    bool b = !transmitterOn() || sending_ || (control_[0xD] & 0x04) == 0;
     if (transmitterOn()) {
-        if (startDelay_) {
-            startDelay_ = false;
+        if (startDelay_ != 0) {
+            startDelay_--;
         } else {
             if (out_.empty()) {
                 if (betweenFrames_ && end_ == 0) {
@@ -469,7 +548,8 @@ bool LineCard::transmitBit()
                 out_.pop_front();
             }
         }
-        if (out_.empty() && sentDue_) {
+        // Characters: `sent` comes with the first bit of the last one.
+        if (sentDue_ && (out_.empty() || (!transmitsSdlc() && out_.size() <= 8))) {
             sentDue_ = false;
             transmitStatus_ |= kFrameSent;
             flagFill_ = true;
@@ -483,8 +563,15 @@ bool LineCard::transmitBit()
 void LineCard::bit()
 {
     const bool sent = transmitBit();
-    lineLevel_ = sent;
+    // INFERRED: without IOCL F 80 the wrapped data comes late, as data set
+    // ready does.  Setup's tests pass with 6 to 10 bits.
+    late_ = static_cast<uint8_t>((late_ << 1) | (sent ? 1 : 0));
     bool arriving = sent;
+    if (wrapped() && internalClock() && (control_[0xF] & 0x80) == 0) {
+        arriving = (lateOut_ & 0x80) != 0;
+        lateOut_ = late_;
+    }
+    if (wrapped()) lineLevel_ = sent;
     if (!wrapped() && line_) {
         const bool nrzi = ((control_[0xD] | control_[0xE]) & 0x20) != 0;
         arriving = line_->exchange(transmitterOn(), sent, nrzi, static_cast<long long>(clock_ / 10));
@@ -507,27 +594,135 @@ void LineCard::receiveBit(bool b)
         receiveCharacters(b);
 }
 
-// Characters, as far as IBM's wrap tests use them: two syncs start a text,
-// syncs in it are dropped, an ETX ends it.  No block check, no other ending
-// (section 18.12).
+// Characters, as far as IBM's wrap tests use them: two syncs start a
+// sequence and syncs in it are dropped.  A text ends with ETX or ETB; a
+// control sequence with NAK, EOT or the character after a DLE; an ENQ ends
+// both, as aborted.  As a station of a multipoint line (IOCL E 02) the
+// receiver takes one sequence after a reset or an EOT, and only if it starts
+// with its address twice; the EOT itself shows as idle.  The block check is
+// compared and not stored.  No parity check, no intermediate block, no
+// transparent text (section 18.12).
 void LineCard::receiveCharacters(bool b)
 {
-    const uint8_t sync = syncCharacter(control_[0xE]);
+    const LineCode& code = lineCode(control_[0xE]);
     character_ = static_cast<uint16_t>((character_ >> 1) | (b ? 0x8000 : 0));
     if (characterBits_ < 0) {
-        if (character_ == (sync << 8 | sync)) characterBits_ = 0;
+        if (character_ != (code.syn << 8 | code.syn)) return;
+        characterBits_ = 0;
+        previous_ = -1;
+        accepted_ = false;
+        receiveText_ = {};
+        checkCharacters_ = 0;
         return;
     }
     if (++characterBits_ < 8) return;
     characterBits_ = 0;
-    const auto v = static_cast<uint8_t>(character_ >> 8);
-    if (v == sync) return;
+    const uint8_t mode = control_[0xE];
+    const auto received = static_cast<uint8_t>(character_ >> 8);
+    const auto v = static_cast<uint8_t>(isAscii(mode) ? received & 0x7F : received);
+    if (checkCharacters_ != 0) {
+        receivedCheck_ = static_cast<uint16_t>((receivedCheck_ >> 8) | (v << 8));
+        if (--checkCharacters_ != 0) return;
+        const bool good = isAscii(mode) ? receivedCheck_ >> 8 == receiveText_.lrc : receivedCheck_ == receiveText_.crc;
+        endCharacterFrame(good ? kFrameEnd : kFrameEnd | kCheckError);
+        return;
+    }
+    if (receiveText_.transparent) {
+        receiveTransparent(v);
+        return;
+    }
+    if (v == code.syn) return;
+    // Setup's test: characters while the last frame's end still shows are lost.
+    if (previous_ < 0 && (receiveStatus_ & kFrameEnd) != 0) receiveStatus_ |= kOverrun;
+    if (isCallControl(mode)) {
+        // Setup's test: wrong parity drops the signal, and it has no end.
+        if (received != oddParity(v)) {
+            receiveStatus_ |= kCheckError;
+            characterBits_ = -1;
+            character_ = 0;
+            return;
+        }
+        previous_ = v;
+        waiting_.push_back(v);
+        deliver();
+        if (v == kCallEnd) endCharacterFrame(kFrameEnd);
+        return;
+    }
+    if ((mode & 0x02) != 0 && !accepted_) {
+        // The address: bit 20 is not compared, it tells a poll from a selection.
+        const auto differ = static_cast<uint8_t>((v ^ control_[0xA]) & (isAscii(mode) ? 0x5F : 0xDF));
+        const bool first = previous_ < 0;
+        if (first && addressSearch_ && differ == 0) {
+            previous_ = v;
+            return;
+        }
+        addressSearch_ = first && v == code.eot;
+        if (addressSearch_) receiveStatus_ |= kIdle;
+        if (first || v != previous_) {
+            characterBits_ = -1;
+            character_ = 0;
+            return;
+        }
+        accepted_ = haveAddress_ = true;
+        receivedAddress_ = received;
+        receiveStatus_ |= kAddressAccepted;
+        waiting_.push_back(v);
+    }
     waiting_.push_back(v);
     deliver();
-    if (v != kEtx) return;
+    const bool afterDle = previous_ == kDle;
+    previous_ = v;
+    if (v == code.enq)
+        endCharacterFrame(kAbort);
+    else if (receiveText_.add(v, code.etb))
+        checkCharacters_ = isAscii(mode) ? 1 : 2;
+    else if (!receiveText_.inText && (afterDle || v == code.nak || v == code.eot))
+        endCharacterFrame(kFrameEnd);
+}
+
+void LineCard::endCharacterFrame(uint8_t status)
+{
     characterBits_ = -1;
     character_ = 0;
-    frameEnded(kFrameEnd);
+    frameEnded(status);
+}
+// After DLE STX only a DLE makes a character control: the card takes out the
+// DLE the sender put in.
+void LineCard::receiveTransparent(uint8_t v)
+{
+    const LineCode& code = lineCode(control_[0xE]);
+    if (previous_ != kDle && v == kDle) {
+        previous_ = kDle;
+        return;
+    }
+    const bool control = previous_ == kDle;
+    previous_ = -1;
+    if (control && v == code.syn) return;
+    waiting_.push_back(v);
+    deliver();
+    if (control && v == code.enq) {
+        endCharacterFrame(kAbort);
+        return;
+    }
+    receiveText_.add(v, code.etb);
+    if (control && (v == kEtx || v == code.etb)) {
+        receiveText_.transparent = false;
+        checkCharacters_ = isAscii(control_[0xE]) ? 1 : 2;
+    }
+}
+bool LineCard::TextCheck::add(uint8_t v, uint8_t etb)
+{
+    const bool afterDle = last == kDle;
+    last = v;
+    if (!inText) {
+        inText = v == kSoh || v == kStx;
+        transparent = v == kStx && afterDle;
+        return false;
+    }
+    crc ^= v;
+    for (int i = 0; i < 8; i++) crc = static_cast<uint16_t>((crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1);
+    lrc ^= v;
+    return v == kEtx || v == etb;
 }
 
 void LineCard::receiveSdlc(bool b)
@@ -615,10 +810,9 @@ void LineCard::deliver()
         waiting_.pop_front();
         if (--receiveCount_ == 0) segments_ |= kReceiveSegment;
     }
-    if (waiting_.size() > kReceiveFifo) {
-        receiveStatus_ |= kOverrun;
-        waiting_.clear();
-    }
+    // The rest of an overrun frame is lost; its end still shows.
+    if (waiting_.size() > kReceiveFifo) receiveStatus_ |= kOverrun;
+    if ((receiveStatus_ & kOverrun) != 0) waiting_.clear();
     if (endPending_ && waiting_.empty()) {
         receiveStatus_ |= endStatus_;
         endPending_ = false;
@@ -721,6 +915,8 @@ void LineCard::checkpoint(CspArchive& a)
     a.io(flagFill_);
     a.io(betweenFrames_);
     a.io(sentDue_);
+    a.io(late_);
+    a.io(lateOut_);
     a.io(end_);
     a.io(transmitCount_);
     a.io(transmitOnes_);
@@ -731,6 +927,13 @@ void LineCard::checkpoint(CspArchive& a)
     a.io(ones_);
     a.io(character_);
     a.io(characterBits_);
+    a.io(previous_);
+    receiveText_.checkpoint(a);
+    transmitText_.checkpoint(a);
+    a.io(syncDue_);
+    a.io(checkCharacters_);
+    a.io(receivedCheck_);
+    a.io(addressSearch_);
     a.io(inFrame_);
     a.io(accepted_);
     a.io(haveAddress_);

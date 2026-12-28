@@ -11,7 +11,6 @@
 // here: linked at 0, as the diskette holds it, the two would overlap.
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -23,7 +22,6 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
-#include "Devices/FakeCommLink.h"
 #include "Devices/SdlcLine.h"
 #include "Machine/MachineState.h"
 #include "Monitor/MediaInspection.h"
@@ -161,10 +159,12 @@ struct WrapTest {
 };
 
 // One wrap test, from its first word to its end or its error exit.
-std::string run(const WrapTest& t, bool damageChecks = false)
+std::string run(const WrapTest& t, bool modem, bool damageChecks = false)
 {
-    ModuleRig rig(t.module, nullptr);
+    ModuleRig rig(t.module, modem ? std::make_unique<devices::SdlcLine>() : nullptr);
     rig.card->damageChecks(damageChecks);
+    // The modules' routine between two tests leaves the card's request enabled.
+    rig.card->ioControlLoad(LineCard::kSlcaEAddress, 0x0, 0x20);
     rig.start(t.start);
     while (rig.state().clockTime < 60'000 * kMs) {
         if (rig.atMain(t.end)) return "pass";
@@ -176,16 +176,15 @@ std::string run(const WrapTest& t, bool damageChecks = false)
     return "no end within a minute of guest time";
 }
 
-// Not in the list: 18 counts the flags sent in a timer 1 period, so it depends
-// on the timer's unit against the wrap clock's rate, neither of them known; 1E
-// needs character mode's block check; 08, 0A to 0D, 10 and 1B to 1D test
-// character and start-stop lines.
+// Not in the list: 1E needs character mode's block check; 08, 0A to 0D, 10
+// and 1B to 1D test character and start-stop lines.
 constexpr WrapTest kWrapTests[] = {
     {"01", "$SEWR", 0x066, 0x0A1, 0x5B2},  {"03", "$SEWR", 0x100, 0x191, 0x5B2},  {"04", "$SEWR", 0x1D0, 0x24E, 0x5B2},
     {"05", "$SEWR", 0x250, 0x2F6, 0x5B2},  {"20", "$SEWR", 0x2F7, 0x64E, 0x5B2},  {"11", "$SEWR", 0x64F, 0x6B2, 0x5B2},
     {"13", "$SEWR4", 0x24B, 0x27D, 0x68D}, {"14", "$SEWR4", 0x27F, 0x2C6, 0x68D}, {"15", "$SEWR4", 0x2C8, 0x341, 0x68D},
-    {"16", "$SEWR4", 0x343, 0x379, 0x68D}, {"17", "$SEWR4", 0x37B, 0x3E8, 0x68D}, {"19", "$SEWR4", 0x469, 0x496, 0x68D},
-    {"1A", "$SEWR4", 0x498, 0x4C9, 0x68D}, {"09", "$SEWR3", 0x24B, 0x2C6, 0x692}, {"1F", "$SEWR2", 0x6A2, 0x6E8, 0x664},
+    {"16", "$SEWR4", 0x343, 0x379, 0x68D}, {"17", "$SEWR4", 0x37B, 0x3E8, 0x68D}, {"18", "$SEWR4", 0x3EA, 0x467, 0x68D},
+    {"19", "$SEWR4", 0x469, 0x496, 0x68D}, {"1A", "$SEWR4", 0x498, 0x4C9, 0x68D}, {"09", "$SEWR3", 0x24B, 0x2C6, 0x692},
+    {"1F", "$SEWR2", 0x6A2, 0x6E8, 0x664},
 };
 
 }  // namespace
@@ -195,7 +194,8 @@ TEST_CASE("line card modules: IBM's wrap tests pass (needs SIM36_DSKT02)")
     if (dskt02() == nullptr) return;
     for (const WrapTest& t : kWrapTests) {
         INFO("wrap test ", std::string(t.number));
-        CHECK(run(t) == "pass");
+        CHECK(run(t, false) == "pass");
+        CHECK(run(t, true) == "pass");
     }
 }
 
@@ -206,6 +206,6 @@ TEST_CASE("line card modules: a wrong frame check fails the wrap tests that look
         const std::string n = t.number;
         if (n != "14" && n != "20" && n != "09") continue;
         INFO("wrap test ", n);
-        CHECK(run(t, true) != "pass");
+        CHECK(run(t, false, true) != "pass");
     }
 }

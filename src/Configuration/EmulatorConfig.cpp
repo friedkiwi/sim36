@@ -173,7 +173,7 @@ bool EmulatorConfig::parseCspAttachments(const std::string& text, std::string& o
 {
     std::string t;
     for (char ch : text) t.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    if (t != "default" && t != "none") return false;
+    if (t != "default" && t != "none" && t != "slca-e") return false;
     out = t;
     return true;
 }
@@ -481,7 +481,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             } else if (k == "csp_attachments") {
                 if (!parseCspAttachments(v, c.cspAttachments))
                     throw ConfigError(path, lineNo, fmt::format(
-                        "csp_attachments must be default or none, not '{}'", v));
+                        "csp_attachments must be default, slca-e or none, not '{}'", v));
             } else if (k.rfind("csp_ros_", 0) == 0) {
                 const firmware::RosImage* ros = firmware::findFirmwareItem(k.substr(8));
                 if (ros == nullptr) {

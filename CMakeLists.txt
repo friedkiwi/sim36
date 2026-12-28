@@ -123,6 +123,8 @@ add_library(sim36core STATIC
     src/Devices/CommLinesMlca.cpp
     src/Devices/SdlcFraming.cpp
     src/Devices/SdlcLine.cpp
+    src/Devices/SdlcLineStation.cpp
+    src/Devices/SdlcStation.cpp
     src/Devices/DeviceSet.cpp
     src/Devices/DisketteCompression.cpp
     src/Devices/FakeCommLink.cpp
@@ -357,6 +359,7 @@ add_executable(sim36_tests
     tests/FixedDisk21edTests.cpp
     tests/Tape6157Tests.cpp
     tests/LineCardTests.cpp
+    tests/SdlcStationTests.cpp
     tests/LineCardModuleTests.cpp
     tests/TwinaxStationTests.cpp
     tests/Twx1Tests.cpp

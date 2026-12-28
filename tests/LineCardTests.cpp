@@ -47,6 +47,7 @@ struct Bench {
     explicit Bench(std::unique_ptr<devices::SdlcLine> line = nullptr) : card(kCard, std::move(line))
     {
         card.connect(channel);
+        iocl(0x0, 0x20);   // the request goes out, as every IBM module sets it
     }
     void iol(uint8_t m, uint8_t v) { card.ioLoad(kCard, m, v); }
     void iocl(uint8_t m, uint8_t v) { card.ioControlLoad(kCard, m, v); }
@@ -67,6 +68,7 @@ struct Bench {
     void wrapSdlc(uint8_t transmitter = 0x90, uint8_t receiver = 0x92)
     {
         iocl(0x4, 0x80);
+        iocl(0x0, 0x20);
         iocl(0xF, 0x8B);
         iocl(0xB, 0xC0);
         iocl(0xC, 0x81);
@@ -100,27 +102,47 @@ TEST_CASE("line card: type, address and level")
     CHECK_FALSE(b.request());
     CHECK(b.card.interruptStatus(0x20) == 0x00);
     b.iocl(0x3, 0x02);
-    b.iocl(0x5, 1);
+    b.iocl(0x5, 1 << 1);
     b.pass(132 * kMs);
     CHECK(b.request());
     CHECK_FALSE(b.card.interruptLine(3));
     CHECK(b.card.interruptStatus(0x20) == 0x80);
     CHECK(b.card.interruptStatus(0x21) == 0x00);
+    b.iocl(0x0, 0x00);
+    CHECK_FALSE(b.request());
+    b.iocl(0x0, 0x20);
+    CHECK(b.request());
 }
 
 TEST_CASE("line card: timers")
 {
     Bench b;
-    SUBCASE("timer 2 counts units of 131 ms")
+    SUBCASE("timer 2 counts units of 131 ms, and starts again")
     {
-        b.iocl(0x5, 3);
-        CHECK(b.iocs(0xF) == 3);
+        b.iocl(0x5, 3 << 1);
+        CHECK(b.iocs(0xF) == 3 << 1);
         b.pass(390 * kMs);
         CHECK((b.iocs(3) & 0x02) == 0);
-        CHECK(b.iocs(0xF) == 1);
+        CHECK(b.iocs(0xF) == 1 << 1);
         b.pass(4 * kMs);
         CHECK((b.iocs(3) & 0x02) != 0);
         CHECK_FALSE(b.request());   // not enabled by IOCL 3
+        CHECK(b.iocs(0xF) == 3 << 1);
+        b.iol(3, 0x02);
+        b.pass(394 * kMs);
+        CHECK((b.iocs(3) & 0x02) != 0);
+        b.iol(3, 0x02);
+        b.iocl(0x5, 0);
+        b.pass(800 * kMs);
+        CHECK((b.iocs(3) & 0x02) == 0);
+    }
+    SUBCASE("timer 2, long range")
+    {
+        b.iocl(0x5, 1 << 1 | 1);
+        b.pass(1048 * kMs);
+        CHECK((b.iocs(3) & 0x02) == 0);
+        b.pass(kMs);
+        CHECK((b.iocs(3) & 0x02) != 0);
     }
     SUBCASE("timer 1, fast range")
     {
@@ -136,9 +158,9 @@ TEST_CASE("line card: timers")
     SUBCASE("timer 1, slow range")
     {
         b.iocl(0x7, 2 << 1);
-        b.pass(520 * kMs);
+        b.pass(262 * kMs);
         CHECK((b.iocs(3) & 0x01) == 0);
-        b.pass(6 * kMs);
+        b.pass(1 * kMs);
         CHECK((b.iocs(3) & 0x01) != 0);
     }
     SUBCASE("a load of zero stops a timer")
@@ -339,6 +361,182 @@ TEST_CASE("line card: modem leads without a modem and with one")
     CHECK((b.iocs(0xB) & 0x90) == 0x80);   // no far end: no carrier
     b.iocl(0xB, 0x00);
     CHECK((b.iocs(3) & 0xC0) == 0x40);
+}
+
+TEST_CASE("line card: the second set of lines in wrap")
+{
+    Bench b;
+    b.iocl(0xF, 0xC3);
+    CHECK(b.iocs(0xB) == 0x00);
+    const int back[][2] = {{0x80, 0x80}, {0x40, 0x40}, {0x20, 0x20}, {0x10, 0x01},
+                           {0x08, 0x10}, {0x04, 0x08}, {0x02, 0x04}, {0x01, 0x02}};
+    for (const auto& line : back) {
+        b.iocl(0xB, static_cast<uint8_t>(line[0]));
+        CHECK(b.iocs(0xB) == line[1]);
+    }
+    const int status[][2] = {{0x00, 0x54}, {0x40, 0x64}, {0x20, 0x58}, {0x08, 0x56}, {0x04, 0x14}};
+    for (const auto& line : status) {
+        b.iocl(0xB, static_cast<uint8_t>(line[0]));
+        CHECK(b.iocs(0x3) == line[1]);
+    }
+    b.iocl(0xB, 0x80);
+    b.pass(62 * kMs);
+    CHECK(b.iocs(0x3) == 0xD4);
+    // With the card's own clock two of them show it running.
+    b.iocl(0xB, 0x00);
+    b.iocl(0xF, 0x4B);
+    int seen = 0;
+    for (int i = 0; i < 16; i++) {
+        seen |= 1 << (b.iocs(0xB) & 0x03);
+        CHECK((b.iocs(0xB) & 0xFC) == 0);
+        b.pass(kMs / 5);
+    }
+    CHECK(seen == 0b1001);
+}
+
+TEST_CASE("line card: the ends of a sequence in character mode")
+{
+    struct Sequence {
+        std::vector<uint8_t> sent;
+        uint8_t status;
+    };
+    const auto run = [](uint8_t mode, const std::vector<Sequence>& sequences) {
+        for (const Sequence& q : sequences) {
+            CAPTURE(q.sent[0]);
+            CAPTURE(q.sent.back());
+            Bench b;
+            b.wrapSdlc(static_cast<uint8_t>(0x80 | mode), static_cast<uint8_t>(0x80 | mode));
+            b.iol(4, 0xFE);
+            b.put(q.sent);
+            b.iol(8, static_cast<uint8_t>(q.sent.size()));
+            b.iol(0xD, 0x90);
+            b.pass(200 * kMs);
+            CHECK(b.iocs(1) == 0x01);
+            CHECK(b.iocs(2) == q.status);
+            if (q.status != 0) CHECK(b.channel.lsrs[0x34] == 0x200 + q.sent.size());
+            for (std::size_t i = 0; i < q.sent.size(); i++)
+                CHECK(b.channel.main[static_cast<uint16_t>(0x200 + i)] == q.sent[i]);
+        }
+    };
+    SUBCASE("EBCDIC")
+    {
+        run(0x00, {{{0x02, 0xC1, 0x03}, 0x01}, {{0x01, 0xC1, 0x02, 0xC2, 0x26}, 0x01}, {{0x02, 0xC1, 0x2D}, 0x08},
+                   {{0x02, 0x2D}, 0x08}, {{0x3D}, 0x01}, {{0x2D}, 0x08}, {{0x37}, 0x01}, {{0x10, 0x70}, 0x01},
+                   {{0x10, 0x61}, 0x01}, {{0x10, 0x37}, 0x01}, {{0x02, 0xC1, 0x3D}, 0x00}});
+    }
+    SUBCASE("ASCII")
+    {
+        run(0x08, {{{0x02, 0x41, 0x03}, 0x01}, {{0x01, 0x41, 0x02, 0x42, 0x17}, 0x01}, {{0x02, 0x41, 0x05}, 0x08},
+                   {{0x02, 0x05}, 0x08}, {{0x15}, 0x01}, {{0x05}, 0x08}, {{0x04}, 0x01}, {{0x10, 0x30}, 0x01},
+                   {{0x10, 0x31}, 0x01}, {{0x10, 0x04}, 0x01}, {{0x02, 0x41, 0x15}, 0x00}});
+    }
+}
+
+TEST_CASE("line card: a station of a multipoint line in character mode")
+{
+    Bench b;
+    b.wrapSdlc(0x80, 0x82);
+    b.iocl(0xA, 0x2F);
+    const auto status = [&b](const std::vector<uint8_t>& sent, bool taken) {
+        b.iocl(0x4, 0x60);
+        b.iol(1, 0xFF);
+        b.iol(2, 0xFF);
+        b.channel.lsrs[0x37] = 0x100;
+        b.channel.lsrs[0x34] = 0x200;
+        b.iol(4, 0xFE);
+        b.put(sent);
+        b.iol(8, static_cast<uint8_t>(sent.size()));
+        b.iol(0xD, 0x90);
+        b.pass(140 * kMs);
+        CHECK((b.channel.lsrs[0x34] != 0x200) == taken);
+        return b.iocs(2);
+    };
+    const std::vector<uint8_t> poll{0x2F, 0x2F, 0x2D}, other{0x2E, 0x2E, 0x2D}, text{0x02, 0x04, 0x05, 0x03}, eot{0x37};
+    CHECK(status(poll, true) == 0x88);    // after the reset
+    CHECK(b.ios(0xA) == 0x2F);
+    CHECK(status(poll, false) == 0x00);   // not again
+    CHECK(status(eot, false) == 0x20);
+    CHECK(status(poll, true) == 0x88);
+    CHECK(status(text, false) == 0x00);
+    CHECK(status(eot, false) == 0x20);
+    CHECK(status(other, false) == 0x00);
+    CHECK(status(poll, false) == 0x00);
+    CHECK(status(eot, false) == 0x20);
+    b.iocl(0x5, 3 << 1);
+    b.pass(400 * kMs);                    // timer 2 ends the search
+    CHECK((b.iocs(3) & 0x02) == 0);
+    CHECK(status(poll, false) == 0x00);
+}
+
+TEST_CASE("line card: the address of a multipoint line in character mode")
+{
+    // The address sent twice and an ENQ; the address read back, or -1.
+    const auto address = [](bool ascii, uint8_t compared, uint8_t first, uint8_t second) {
+        Bench b;
+        const uint8_t code = ascii ? 0x08 : 0x00;
+        b.wrapSdlc(0x80 | code, 0x86 | code);
+        b.iocl(0xA, compared);
+        b.iol(4, 0xFE);
+        b.put({first, second, static_cast<uint8_t>(ascii ? 0x05 : 0x2D)});
+        b.iol(8, 3);
+        b.iol(0xD, 0x90);
+        b.pass(140 * kMs);
+        return b.iocs(2) == 0x88 ? b.ios(0xA) : -1;
+    };
+    CHECK(address(false, 0x31, 0x11, 0x11) == 0x11);   // bit 20 is not compared
+    CHECK(address(false, 0x11, 0x31, 0x31) == 0x31);
+    CHECK(address(false, 0x33, 0x33, 0x13) == -1);     // but both must be the same
+    CHECK(address(false, 0x55, 0x55, 0x54) == -1);
+    CHECK(address(false, 0x80, 0x00, 0x00) == -1);
+    CHECK(address(true, 0x80, 0x00, 0x00) == 0x80);    // ASCII: odd parity on the line
+    CHECK(address(true, 0x01, 0x00, 0x00) == -1);
+    CHECK(address(true, 0x31, 0x11, 0x11) == 0x91);
+}
+
+TEST_CASE("line card: an ASCII character has seven bits")
+{
+    for (const uint8_t code : {0x08, 0x00}) {
+        Bench b;
+        b.wrapSdlc(0x80 | code, 0x80 | code);
+        b.iol(4, 0xFE);
+        b.put({0x02, 0x88, 0x03});
+        b.iol(8, 3);
+        b.iol(0xD, 0x90);
+        b.pass(140 * kMs);
+        CHECK(b.iocs(1) == (code != 0 ? 0x05 : 0x01));
+        CHECK(b.channel.main[0x201] == (code != 0 ? 0x08 : 0x88));
+    }
+}
+
+TEST_CASE("line card: the block check of a text")
+{
+    // Sent as SDLC bits, so the check is the one written here.
+    const auto status = [](uint8_t receiver, std::vector<uint8_t> text) {
+        Bench b;
+        b.wrapSdlc(0x90, receiver);
+        b.iol(4, 0xFE);
+        for (int i = 0; i < 4; i++) text.push_back(0x55);
+        b.put(text);
+        b.iol(8, static_cast<uint8_t>(text.size()));
+        b.iol(0xD, 0x90);
+        b.pass(200 * kMs);
+        return b.iocs(2);
+    };
+    CHECK(status(0x80, {0x32, 0x32, 0x02, 0xC1, 0x32, 0xC2, 0x03, 0x40, 0x9D}) == 0x01);
+    CHECK(status(0x80, {0x32, 0x32, 0x02, 0xC1, 0x32, 0xC2, 0x03, 0x41, 0x9D}) == 0x03);
+    CHECK(status(0x88, {0x16, 0x16, 0x02, 0xC1, 0xC2, 0x83, 0x80}) == 0x01);
+    CHECK(status(0x88, {0x16, 0x16, 0x02, 0xC1, 0xC2, 0x83, 0x01}) == 0x03);
+}
+
+TEST_CASE("line card: a reset into wrap shows only the receive clock")
+{
+    // As the customer setup's test of the card does, with a modem attached.
+    Bench b(std::make_unique<devices::SdlcLine>());
+    b.pass(10 * kMs);
+    b.iocl(0x4, 0x80);
+    b.iocl(0x4, 0x40);
+    b.iocl(0xF, 0x83);
+    CHECK(b.iocs(0xB) == 0x01);
 }
 
 TEST_CASE("line card: a checkpoint in the middle of a frame")

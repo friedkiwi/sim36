@@ -890,12 +890,15 @@ TEST_CASE("csp debug: csp-attachments and trace csp:c0 parse")
     CHECK(cfg.standardCspAttachments());
     cfg.cspAttachments = "none";
     CHECK_FALSE(cfg.standardCspAttachments());
+    CHECK(configuration::EmulatorConfig::parseCspAttachments("SLCA-E", cfg.cspAttachments));
+    CHECK(cfg.standardCspAttachments());
+    CHECK(cfg.cspLineCard());
     CHECK(monitor::parseTraceFlags("csp,csp:c0") == (monitor::TraceCsp | monitor::TraceCspC0));
     using monitor::CommandRegistry;
     const auto words = CommandRegistry::complete({"dis"}).words;
     CHECK(std::find(words.begin(), words.end(), "cs:c0") != words.end());
     const auto values = CommandRegistry::complete({"set", "machine", "csp-attachments"}).words;
-    CHECK(values == std::vector<std::string>{"default", "none"});
+    CHECK(values == std::vector<std::string>{"default", "none", "slca-e"});
 }
 
 // ---- section 17.6: event breakpoints, reports, history, the I/O log, symbols

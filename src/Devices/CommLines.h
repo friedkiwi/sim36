@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "Devices/CommLinkBackend.h"
+#include "Devices/SdlcStation.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 
@@ -266,9 +267,6 @@ private:
         int length = 0;           // IOB+10..11
         long long due = -1;       // complete at this time (8F), -1 when held
     };
-    // The SDLC link state of the primary this model plays toward a
-    // secondary guest over a link.
-    enum class MlcaPeer : uint8_t { Idle, SnrmSent, Normal, DiscSent };
     struct ReadBlock {
         int iob = 0;
         int bufferBytes = 0;
@@ -333,9 +331,10 @@ private:
         std::vector<Pending> pending;
         std::unique_ptr<CommLinkBackend> backend;
         bool linkReady = false;
-        bool partnerReady = false;   // the partner signalled its link ready
         bool xidSent = false;        // primary: the guest's XID went to the partner on this call
-        bool writeBlocked = false;
+        // The station at the far end (the MLCA form), and for both forms the
+        // link's two flags: the partner is ready, the send queue is full.
+        SdlcStation peer;
         // The carrier is gone (CarrierLost, or the link down) under a
         // contacted station: the station hears nothing more, and at this
         // time (machine ns) its retries or inactivity timer report it
@@ -347,15 +346,6 @@ private:
         bool mlcaReceiving = false;           // queue processing started (8300, or a primary's transmit)
         std::vector<MlcaHeld> mlcaQueue;      // requests the adapter holds, in arrival order
         long long mlcaIdleDeadline = -1;      // primary: idle detect after a frame with P
-        // The remote station over a link (secondary guest): the frames
-        // the guest has yet to receive, and the SDLC counts of the primary
-        // this model plays.
-        std::deque<std::vector<uint8_t>> mlcaToGuest;
-        std::deque<std::vector<uint8_t>> mlcaEarlyPius;   // PIUs that came before the guest's UA
-        MlcaPeer mlcaPeer = MlcaPeer::Idle;
-        uint8_t mlcaVs = 0;                   // N(S) of the next I-frame to the guest
-        uint8_t mlcaVr = 0;                   // N(S) expected from the guest
-        uint8_t mlcaAcked = 0;                // the last N(R) the guest was given
         // A primary guest (CommLinesMlca.cpp, "autopoll"): the adapter's
         // walk of SSP's poll list, and the secondary station this model
         // plays at the far end of the cable.
@@ -370,11 +360,6 @@ private:
         int mlcaPollPasses = 0;               // posted in the start IOB +14..15
         int mlcaPollRrs = 0;                  // ... and +16..17
         uint8_t mlcaIdleStation = 0;          // the station an idle detect is posted for
-        uint8_t mlcaRemote = 0x01;            // the address the remote secondary answers with
-        uint8_t mlcaGuestNr = 0;              // the guest's last N(R): our I-frames it has acknowledged
-        enum class Await : uint8_t { None, Xid, Ua, Test } mlcaAwait = Await::None;
-        bool mlcaRdPending = false;           // the partner ended the call: RD at the next poll
-        std::deque<std::vector<uint8_t>> mlcaPartnerPius;   // PIUs waiting for the guest's poll
     };
 
     Line* line(int number);
@@ -424,20 +409,16 @@ private:
     Outcome mlcaComplete(int iob, int code, uint8_t status0, const std::string& why);
     void mlcaPostLater(Line& l, int iob, int code, uint8_t status0, const std::string& why);
     void mlcaReset(Line& l);
+    void mlcaConnectPeer(Line& l);
     bool mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std::string& why);
     void mlcaFromGuest(Line& l, const std::vector<uint8_t>& frame);
-    void mlcaToGuestFrame(Line& l, std::vector<uint8_t> frame, const char* what);
-    void mlcaPiuToGuest(Line& l, const std::vector<uint8_t>& piu);
     bool mlcaDeliver(Line& l);
     bool mlcaTakeEvent(Line& l, const CommLinkEvent& e);
     bool mlcaService(Line& l);
     bool mlcaRetryHeldTransmits(Line& l);
     void mlcaPrimaryFrame(Line& l, const std::vector<uint8_t>& frame, uint8_t address);
-    int mlcaAnswerPoll(Line& l, uint8_t nr);
-    void mlcaAckFromGuest(Line& l, uint8_t c);
     bool mlcaPollPass(Line& l);
     void mlcaEndAutopoll(Line& l, uint8_t status0, const std::string& why);
-    bool mlcaPrimaryEvent(Line& l, const CommLinkEvent& e);
     long long mlcaNextDeadline(const Line& l) const;
     int mlcaFreeReceives(const Line& l) const;
     std::string mlcaDescribe(const Line& l) const;

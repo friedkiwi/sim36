@@ -8,7 +8,7 @@
 // the receive / transmit segment byte count; D starts a transmit segment (80
 // a new frame, 10 its last segment, 20 the frame's end with another to
 // follow).
-// Control loads (IOCL): 0 segment interrupt enables; 2 / 3 interrupt masks of
+// Control loads (IOCL): 0 the interrupt enable (20); 2 / 3 interrupt masks of
 // IOCS 2 / 3; 4 resets (80 all, 40 transmit, 20 receive; 08 / 04 the transmit
 // / receive address starts at the odd byte); 5 / 7 timers 2 / 1; 9 / A the
 // address sent / compared; B modem out (80 DTR, 40 RTS, 01 the stepped clock
@@ -47,10 +47,19 @@ public:
 
     // Guest time in tenths of a nanosecond.
     static constexpr uint64_t kMicrosecond = 10'000;
-    static constexpr uint64_t kTimer2Unit = 131'072 * kMicrosecond;      // INFERRED
-    static constexpr uint64_t kTimer1SlowUnit = 262'144 * kMicrosecond;  // INFERRED
-    static constexpr uint64_t kTimer1FastUnit = 1'024 * kMicrosecond;    // INFERRED
-    static constexpr uint64_t kWrapBit = 8'333'333;                      // 1200 bit/s, ASSUMED
+    // The timers' ranges, INFERRED: bit 01 of a load picks the fast one of
+    // timer 1 and the long one of timer 2.
+    static constexpr uint64_t kTimerUnit = 131'072 * kMicrosecond;
+    static constexpr uint64_t kTimer1FastUnit = kTimerUnit / 128;
+    static constexpr uint64_t kTimer2LongUnit = kTimerUnit * 8;
+    // BSC's two syncs each second in a text; setup's tests find them.  With
+    // IOCL D 03 they must come within 0.6 s: half a second is ASSUMED.
+    static constexpr uint64_t kSyncInterval = 1'000'000 * kMicrosecond;
+    uint64_t syncInterval() const { return (control_[0xD] & 0x03) == 0x03 ? kSyncInterval / 2 : kSyncInterval; }
+    static constexpr int kStartBits = 3;   // setup's test samples the line
+    // INFERRED: IBM's wrap tests pass from 1.1 to 1.3 ms a bit, and setup's
+    // underrun test (107 bits in 123 ms) up to 1.14.
+    static constexpr uint64_t kWrapBit = 1'120 * kMicrosecond;
 
     // `line`: the cable; null for a card with no modem attached.
     LineCard(uint8_t address, std::unique_ptr<devices::SdlcLine> line);
@@ -59,10 +68,10 @@ public:
 
     void connect(CspChannelHost& host) override { host_ = &host; }
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
-    bool interruptLine(int level) const override { return level == 2 && request_; }
+    bool interruptLine(int level) const override { return level == 2 && requesting(); }
     uint8_t interruptStatus(uint8_t interruptAddress) const override
     {
-        return interruptAddress == 0x20 && request_ ? 0x80 : 0x00;
+        return interruptAddress == 0x20 && requesting() ? 0x80 : 0x00;
     }
     bool answers(uint8_t device) const override { return device == address_; }
     void ioLoad(uint8_t device, uint8_t m, uint8_t value) override;
@@ -90,9 +99,11 @@ private:
     // ---- the registers (IOCL m) -------------------------------------------
     uint8_t control(uint8_t m) const { return control_[m]; }
     bool wrapped() const { return (control_[0xF] & 0x03) != 0; }
-    bool internalClock() const { return (control_[0xF] & 0x08) != 0; }
+    bool internalClock() const { return (control_[0xF] & 0x28) != 0; }
     bool transmitterOn() const { return (control_[0xD] & 0x80) != 0; }
     bool transmitsSdlc() const { return (control_[0xD] & 0x10) != 0; }
+    // Raw bits sent to an SDLC receiver get no text check: setup's tests.
+    bool receivesSdlc() const { return (control_[0xE] & 0x10) != 0; }
     bool receiverOn() const { return (control_[0xE] & 0x80) != 0; }
 
     void fullReset();
@@ -102,9 +113,18 @@ private:
     uint8_t summary() const;
     uint8_t modemStatus() const;
     uint8_t modemIn() const;
-    uint8_t timerCount(uint64_t due, uint8_t loaded, uint64_t slow, uint64_t fast) const;
+    // A timer's load is a count (bits FE) and its range (01).
+    static uint64_t timer1Unit(uint8_t load) { return (load & 1) != 0 ? kTimer1FastUnit : kTimerUnit; }
+    static uint64_t timer2Unit(uint8_t load) { return (load & 1) != 0 ? kTimer2LongUnit : kTimerUnit; }
+    // INFERRED from $SEWR2 and setup: timer 2 is not reported to a character
+    // receiver on a multipoint line.  That it ends the address search is
+    // ASSUMED: setup shows the search over after a time with nothing sent.
+    bool timer2Held() const { return (control_[0xE] & 0x92) == 0x82; }
+    uint8_t timerCount(uint64_t due, uint8_t load, uint64_t unit) const;
 
     // ---- the interrupt request --------------------------------------------
+    // IOCL 0 bit 20 lets the request out to the CSP.
+    bool requesting() const { return request_ && (control_[0x0] & 0x20) != 0; }
     // An enabled condition that comes up raises the request; IOL 0 20 resets
     // it.  A condition that came up while the request was up, and after the last
     // IOCS 0, raises it again.
@@ -123,6 +143,9 @@ private:
     void bit();
     bool transmitBit();
     void refill();
+    void endCharacters();
+    void receiveTransparent(uint8_t v);
+    void endCharacterFrame(uint8_t status);
     void queueByte(uint8_t value);
     void queueFlag();
     void receiveBit(bool bit);
@@ -176,11 +199,13 @@ private:
     bool startFrame_ = false;       // the address comes next
     bool flagFill_ = false;         // idle flags: a frame has ended
     bool betweenFrames_ = false;    // flags until the next IOL D
+    uint8_t late_ = 0xFF;           // the last eight bits sent, in wrap
+    uint8_t lateOut_ = 0xFF;
     bool sentDue_ = false;          // `frame sent` when out_ is empty
     uint8_t end_ = 0;               // IOL D 10 / 20 of the current segment
     uint8_t transmitCount_ = 0;
     int transmitOnes_ = 0;
-    bool startDelay_ = false;
+    int startDelay_ = 0;            // clocks before the first bit
     devices::SdlcFrameCheck transmitCheck_;
     bool transmitLevel_ = true;
     bool lineLevel_ = false;
@@ -201,6 +226,32 @@ private:
     bool receiveLevel_ = true;
     uint16_t character_ = 0;         // character mode: the last 16 bits
     int characterBits_ = -1;         // bits of the character so far; -1 hunting
+    int previous_ = -1;      // the character before, -1 after the syncs
+    // The block check of a character text: CRC-16 in EBCDIC, the exclusive or
+    // of the characters in ASCII, over all after the SOH or STX that starts it.
+    struct TextCheck {
+        bool inText = false;
+        bool transparent = false;   // DLE STX started it
+        uint8_t last = 0;
+        uint16_t crc = 0;
+        uint8_t lrc = 0;
+        // Counts a character; true when it ends the text and the check follows.
+        bool add(uint8_t v, uint8_t etb);
+        template <typename Archive>
+        void checkpoint(Archive& a)
+        {
+            a.io(inText);
+            a.io(transparent);
+            a.io(last);
+            a.io(crc);
+            a.io(lrc);
+        }
+    };
+    TextCheck receiveText_, transmitText_;
+    uint64_t syncDue_ = kNever;   // the next two syncs in a text sent
+    int checkCharacters_ = 0;   // block check characters still to come
+    uint16_t receivedCheck_ = 0;
+    bool addressSearch_ = true;   // multipoint: the next sequence may be ours; an IOCL 4 20 keeps it
     StealAddress receiveAddress_;
 
     bool damageChecks_ = false;
