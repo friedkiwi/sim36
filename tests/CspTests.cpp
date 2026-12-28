@@ -297,9 +297,9 @@ TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and name
     SvcRequest refused = request();
     CHECK_FALSE(csp.svc(refused));
     const std::string why = csp.lastRefusal();
-    CHECK(why.find("SVC 51: get 7 sector(s) at 2 (type 08)") == 0);
+    CHECK(why.find("SVC 51: get 7 sectors at 2 (type 08)") == 0);
     CHECK(why.find("XR2 = 804FB0 is translated") != std::string::npos);
-    CHECK(why.find("logical pages 9..10; the buffer translation through request block 001000") != std::string::npos);
+    CHECK(why.find("logical pages 9..10; request block 001000") != std::string::npos);
     CHECK(why.find("program block 001A00 page 1 is past its 1 resident") != std::string::npos);
     CHECK(why.find("without a diagnostic") == std::string::npos);
 }
@@ -1410,7 +1410,7 @@ TEST_CASE("SVC 50 refuses when a transient body refuses, and names the inner rea
     m.state.msp.xr1 = 0x2000;
     CHECK_FALSE(m.transient(0x37));
     CHECK(m.csp.lastRefusal().find("SVC 50: transient 37 (time of day): the body did not complete") == 0);
-    CHECK(m.csp.lastRefusal().find("caused by: transient 37 (time of day): XR1 block 002000, operation 03 is valid but") !=
+    CHECK(m.csp.lastRefusal().find("caused by: transient 37 (time of day): XR1 block 002000, operation 03 not implemented") !=
           std::string::npos);
 
     // Operation 05 is modelled: status 00 at +1 and the call completes.
@@ -1602,11 +1602,11 @@ TEST_CASE("transient 0E refuses the arms it does not model, before changing anyt
         CHECK_FALSE(m.transient(0x0E));
         CHECK(m.state.readByte(TraceCsp::kBlock + 0x06) == 0x5A);
     }
-    CHECK(m.csp.lastRefusal().find("bit 01 returns the code in the ACE") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("bit 01 (code in ACE) not supported") != std::string::npos);
     m.request(0x66);
     m.state.writeByte(TraceCsp::kBlock + 1, 0x02);
     CHECK_FALSE(m.transient(0x0E));
-    CHECK(m.csp.lastRefusal().find("alternate trace control block") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("modifier bit 02 not supported") != std::string::npos);
     m.state.writeAddr24(0x0A0F, 0);
     m.request(0xA6);
     CHECK_FALSE(m.transient(0x0E));

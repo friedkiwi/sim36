@@ -59,7 +59,7 @@ check "R5's read is traced                      " 'transient 03 ($NULC): +0 = 88
 check "R5 buffer: header                        " '000d00  88 00 00 28 42 a0 00 0d 09 ff ff 00 00 00 00 00'
 check "R5 buffer: no entries                    " '000d40  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'
 check "R5 buffer: FFFF at +72, fill, E2 after   " '000d50  00 ff ff bf a9 bf a9 bf a9 e2 e2 e2 e2 e2 e2 e2'
-check "a read outside the table is refused      " 'word 42C8 is outside the one table modelled (42A0..42C7); buffer 000B09 UNCHANGED'
+check "a read outside the table is refused      " 'word 42C8 is outside 42A0..42C7; buffer 000B09 unchanged'
 check "refused read leaves its buffer           " '000b00  88 00 00 01 42 c8 00 0b 09 e2 e2 e2 e2 e2 e2 e2'
 
 echo "$pass passed, $fail failed"

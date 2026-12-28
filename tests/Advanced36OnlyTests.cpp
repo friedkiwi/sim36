@@ -405,7 +405,7 @@ TEST_CASE("transient 3E answers no station, no transfer list, then the bound dis
     // A function other than 01 and 02 is refused.
     m.transferM36(0x03, 0x00, 0x01, destination, ok);
     CHECK_FALSE(ok);
-    CHECK(m.csp.lastRefusal().find("function 03 is neither 01 (retrieve) nor 02 (end)") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("function 03 is not 01 (retrieve) or 02 (end)") != std::string::npos);
 
     // No configured display at the unit: WR5 = 00FE.
     CHECK(m.transferM36(0x01, 0x02, 0x01, destination, ok) == 0x00FE);
@@ -485,7 +485,7 @@ TEST_CASE("transient 37 operation 04 sets the guest date and time from packed +2
     CHECK(now.minute == 45);
     CHECK(now.second >= 30);
     CHECK(now.second <= 35);
-    CHECK(m.trace.has("operation 04 -> +1 = 00, guest clock set to 13:45:30 2026-12-18"));
+    CHECK(m.trace.has("operation 04 -> guest clock 13:45:30 2026-12-18"));
 
     // Operation 05 reads back what 04 set.
     m.state.writeByte(block, 0x05);
@@ -527,7 +527,7 @@ TEST_CASE("transient 37 operation 04 refuses what is not a packed date and time 
         for (std::size_t i = 0; i < b.fields.size(); i++) m.state.writeByte(block + 2 + static_cast<int>(i), b.fields[i]);
         const machine::GuestClock::Civil before = m.state.clock.timeOfDay();
         CHECK_FALSE(m.timeOfDay(block));
-        CHECK(m.csp.lastRefusal().find("which is not a packed time and date; block UNCHANGED") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("operation 04: bad packed date") != std::string::npos);
         CHECK(m.state.readByte(block + 1) == 0xEE);
         CHECK(m.state.clock.timeOfDay().year == before.year);
     }

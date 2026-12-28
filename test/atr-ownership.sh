@@ -85,14 +85,14 @@ checkre "phase 2 owns a different file   " \
 # the phase 2 build now maps 30 into this file, and SIM/36 prints the line
 # below for this volume.
 check "...and the ATR rebuild fills THAT file" \
-  'ATR rebuild: 30 module ATR(s) from index 2 into ATR file 0138' "$ipl"
+  'ATR rebuild: 30 module ATRs from index 2 into ATR file 0138' "$ipl"
 
 # The transient: attribute 02, so the ATR rebuild maps no module pages at all. Under one
 # shared file this is the build that wiped phase 2's mapping out.
 checkre "the transient owns its own file " \
   'SVC 10: request block [0-9A-F]+ owns ATR file 0000' "$ipl"
 check "...whose build maps no module pages" \
-  'ATR rebuild: 0 module ATR(s) from index 2 into ATR file 0000' "$ipl"
+  'ATR rebuild: 0 module ATRs from index 2 into ATR file 0000' "$ipl"
 
 # The request block free: the callee's file goes back to the free list on the way out.
 checkre "SVC 11 releases the callee's file" \
@@ -234,7 +234,7 @@ bad=$("$SIM36" -c "$TMP/bad.sim" 2>&1)
 check "ATR rebuild refuses a foreign file" \
   'ATR rebuild: request block 0E00 does not own ATR file FFFFFF' "$bad"
 check "...and builds no registers        " \
-  'so no registers are built' "$bad"
+  'does not own ATR file FFFFFF; no registers built' "$bad"
 check "the live file is left protected   " \
   'ATR  0: FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF' "$bad"
 # The real file is untouched by the refusal - its owner word still names 0E00.
