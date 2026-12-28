@@ -1,6 +1,7 @@
 // Everything wired together: one object the monitor can inspect.
 #pragma once
 
+#include <array>
 #include <condition_variable>
 #include <map>
 #include <memory>
@@ -15,6 +16,7 @@
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
 #include "Host/StationMultiplexer.h"
+#include "Host/TwinaxCable.h"
 #include "Machine/MachineState.h"
 #include "Machine/Scheduler.h"
 #include "Monitor/Tracer.h"
@@ -40,7 +42,11 @@ public:
     // exist before and across machine lifetimes; without them the machine
     // owns its own.
     using SessionBackends = std::map<std::string, std::unique_ptr<host::StationBackend>>;
-    explicit Machine(const configuration::EmulatorConfig& cfg, const SessionBackends* sessionBackends = nullptr);
+    // The cables of the buses that are TWX1 listeners, by bus; borrowed.  A
+    // bus the definition gives to TWX1 without a cable here is silent.
+    using TwinaxCables = std::array<host::TwinaxCable*, configuration::EmulatorConfig::kTwinaxBuses>;
+    explicit Machine(const configuration::EmulatorConfig& cfg, const SessionBackends* sessionBackends = nullptr,
+                     const TwinaxCables& cables = {});
     ~Machine();
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
@@ -124,6 +130,8 @@ public:
     // in `role console`.
     processors::microcode::TwinaxDisplayStation* twinaxConsole() { return twinaxConsole_.get(); }
     TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
+    // A TWX1 client is connected to one of the buses.
+    bool twinaxClientConnected() const;
 
     void endDisplaySessions(const std::string& why);
 
@@ -155,6 +163,8 @@ private:
     // lets it go first.
     std::unique_ptr<processors::microcode::TwinaxDisplayStation> twinaxConsole_;
     std::unique_ptr<TwinaxConsoleHost> twinaxConsoleHost_;
+    // The TWX1 cables plugged into the controller, traced.
+    std::vector<std::unique_ptr<host::TwinaxCable>> twinaxCables_;
 };
 
 }  // namespace sim36::machine

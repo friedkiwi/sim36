@@ -714,8 +714,14 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
                 where.emplace_back(port, address);
     std::vector<std::pair<int, int>> saved = where;
     a.io(saved);
-    if (saved != where) a.fail("the display stations on the twinax cables differ from this machine's");
-    for (const auto& [port, address] : where) dynamic_cast<TwinaxDisplayStation*>(cabling_.at(port, address))->checkpoint(a);
+    // A bus can have been given to a TWX1 cable, or taken back, since the
+    // save.  A saved station that is not here is read and dropped; one that
+    // is here and was not saved stays as it powered on.
+    for (const auto& [port, address] : saved) {
+        TwinaxDisplayStation gone(static_cast<uint8_t>(address & 7));
+        auto* station = dynamic_cast<TwinaxDisplayStation*>(cabling_.at(port, address));
+        (station != nullptr ? *station : gone).checkpoint(a);
+    }
 }
 
 }  // namespace sim36::processors::microcode

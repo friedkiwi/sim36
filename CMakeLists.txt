@@ -152,6 +152,8 @@ add_library(sim36core STATIC
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
     src/Host/TerminalTypes.cpp
+    src/Host/Twx1Listener.cpp
+    src/Host/Twx1Protocol.cpp
     src/Install/ImageDisk.cpp
     src/Install/InstallEngine.cpp
     src/Install/MediaCache.cpp
@@ -352,6 +354,7 @@ add_executable(sim36_tests
     tests/FixedDisk21edTests.cpp
     tests/Tape6157Tests.cpp
     tests/TwinaxStationTests.cpp
+    tests/Twx1Tests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
@@ -377,6 +380,12 @@ target_link_libraries(sim36_snusnu_probe PRIVATE sim36core)
 # (test/snusnu-partner-close.py).
 add_executable(sim36_snusnu_partner tests/SnusnuScriptedPartner.cpp)
 target_link_libraries(sim36_snusnu_partner PRIVATE sim36core)
+# A stand-in terminal on a TWX1 cable (test/twx1-*.py).
+if(UNIX)
+    add_executable(sim36_twx1_terminal tests/Twx1Terminal.cpp)
+    target_link_libraries(sim36_twx1_terminal PRIVATE sim36core)
+    set(SIM36_TWX1_TERMINAL_FILE "$<TARGET_FILE:sim36_twx1_terminal>")
+endif()
 
 enable_testing()
 # Fixed-port tests run in private network namespaces where Linux allows it,
@@ -513,7 +522,7 @@ if(Python3_Interpreter_FOUND)
     # twelve minutes.
     sim36_add_test(NAME ssp_install_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ssp-install-5362.py)
     set_tests_properties(ssp_install_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
-        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_TWX1_TERMINAL=${SIM36_TWX1_TERMINAL_FILE}")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")

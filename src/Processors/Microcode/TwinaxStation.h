@@ -28,23 +28,17 @@
 #include <cstdint>
 #include <vector>
 
+#include "Host/TwinaxCable.h"
+
 namespace sim36::processors::microcode {
 
 // One frame as a station sends or receives it.  `address` is the three-bit
 // station address field (0-6 a station, 7 the end-of-message mark on the
 // controller's last frame).
-struct TwinaxFrame {
-    uint8_t data = 0;
-    uint8_t address = 0;
-
-    friend bool operator==(const TwinaxFrame& a, const TwinaxFrame& b)
-    {
-        return a.data == b.data && a.address == b.address;
-    }
-};
+using TwinaxFrame = host::TwinaxFrame;
 
 // The address field value that marks the last frame of a controller message.
-inline constexpr uint8_t kTwinaxEndOfMessage = 7;
+inline constexpr uint8_t kTwinaxEndOfMessage = host::TwinaxCable::kEndOfMessage;
 
 // A station on the cable.
 class TwinaxStation {
@@ -78,7 +72,9 @@ public:
 
 // The cables of one work station adapter: up to eight ports, seven stations
 // a port.  The adapter looks a station up by the port and address in its
-// command block.  Stations are borrowed: the machine owns them.
+// command block.  Stations are borrowed: the machine owns them.  A port can
+// carry a whole cable instead (host::TwinaxCable): every message to that
+// port then goes out on it, whatever its address.
 class TwinaxCabling {
 public:
     static constexpr int kPorts = 8;
@@ -98,6 +94,15 @@ public:
         if (port < 0 || port >= kPorts || address < 0 || address >= kAddresses) return nullptr;
         return stations_[static_cast<std::size_t>(port)][static_cast<std::size_t>(address)];
     }
+    // Give a port to a cable, also borrowed; nullptr takes it back.
+    void plugCable(int port, host::TwinaxCable* cable)
+    {
+        if (port >= 0 && port < kPorts) cables_[static_cast<std::size_t>(port)] = cable;
+    }
+    host::TwinaxCable* cableAt(int port) const
+    {
+        return port >= 0 && port < kPorts ? cables_[static_cast<std::size_t>(port)] : nullptr;
+    }
     // Tell every station plugged in the line's time (TwinaxStation::lineTime).
     void lineTime(uint64_t now) const
     {
@@ -108,6 +113,7 @@ public:
 
 private:
     std::array<std::array<TwinaxStation*, kAddresses>, kPorts> stations_{};
+    std::array<host::TwinaxCable*, kPorts> cables_{};
 };
 
 }  // namespace sim36::processors::microcode

@@ -74,6 +74,7 @@ void checkSameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
     CHECK(a.stationMultiplex == b.stationMultiplex);
     CHECK(a.multiplexHost == b.multiplexHost);
     CHECK(a.multiplexPort == b.multiplexPort);
+    CHECK((a.twx1 == b.twx1));
     CHECK(a.volumePath == b.volumePath);
     CHECK(a.volumeReadOnly == b.volumeReadOnly);
     CHECK(a.volumeOverlay == b.volumeOverlay);
@@ -260,6 +261,15 @@ TEST_CASE("save config: storage the default model does not take is chosen with a
     CHECK(replayOf(s) == "set machine model 5360\nset machine storage 256K\nset machine model auto\n");
     ScratchFolder folder;
     checkReplays(s, folder.path);
+}
+
+TEST_CASE("save config: a TWX1 bus is written and read back")
+{
+    SimulatorSession s;
+    s.execute("set terminal twx1 2 listen 127.0.0.1:47251");
+    CHECK(replayOf(s) == "set terminal twx1 2 listen 127.0.0.1:47251\n");
+    s.execute("set terminal twx1 2 off");
+    CHECK(replayOf(s) == std::string(ConfigurationRenderer::kAllDefaultsComment) + "\n");
 }
 
 TEST_CASE("save config: the multiplex endpoint precedes the switch")
