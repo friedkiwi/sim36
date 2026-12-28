@@ -634,7 +634,9 @@ TEST_CASE("twinax station: keyboard tables")
         {"Delete", {0x57, 0x6C, 0xD7}}, {"RollUp", {0x57, 0x71, 0xD7}}, {"RollDown", {0x57, 0x70, 0xD7}},
         {"Print", {0x6E}},         {"Space", {0x0F}},
     };
-    for (const auto& [name, want] : named) {
+    for (const auto& key : named) {
+        const char* name = key.first;
+        const std::vector<uint8_t>& want = key.second;
         CAPTURE(name);
         REQUIRE(Station::keyCodes(name, codes));
         CHECK(codes == want);

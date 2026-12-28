@@ -116,7 +116,7 @@ TEST_CASE("csp ros: the first differing instruction is reported with its fields 
 {
     std::string a, b;
     for (int i = 0; i < 6; ++i) {
-        const std::string line = CspTraceFile::format(record(i, CspLevel::Main, i, 0x1000 + i, 0, 0));
+        const std::string line = CspTraceFile::format(record(i, CspLevel::Main, static_cast<uint16_t>(i), static_cast<uint16_t>(0x1000 + i), 0, 0));
         a += line + "\n";
         b += line + "\n";
     }

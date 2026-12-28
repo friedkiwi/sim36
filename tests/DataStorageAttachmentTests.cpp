@@ -246,8 +246,8 @@ TEST_CASE("dsa: the select byte, counters and latches read back; IOS 3 is IOL 0'
     Bench b;
     b.iocl(0x0, 0xC5);
     CHECK(b.iocs(0x0) == 0xC5);
-    for (uint8_t v : {0x00, 0xFF, 0x55, 0xAA}) {
-        for (uint8_t m : {0x0, 0x1, 0x2, 0x9, 0xA}) {
+    for (uint8_t v : std::initializer_list<uint8_t>{0x00, 0xFF, 0x55, 0xAA}) {
+        for (uint8_t m : std::initializer_list<uint8_t>{0x0, 0x1, 0x2, 0x9, 0xA}) {
             b.iol(m, v);
             CHECK(b.ios(m) == v);
         }
@@ -539,8 +539,8 @@ TEST_CASE("dlc 6: the card's registers hold patterns, and C2 without a status re
 {
     // The self-test's register patterns (TD231's kind), in our own words.
     Bench b;
-    for (uint8_t v : {0x00, 0xFF, 0x55, 0xAA}) {
-        for (uint8_t r : {0x2, 0x3, 0x7, 0x8, 0xB}) {
+    for (uint8_t v : std::initializer_list<uint8_t>{0x00, 0xFF, 0x55, 0xAA}) {
+        for (uint8_t r : std::initializer_list<uint8_t>{0x2, 0x3, 0x7, 0x8, 0xB}) {
             b.put(r, v);
             CHECK(b.get(r) == v);
         }

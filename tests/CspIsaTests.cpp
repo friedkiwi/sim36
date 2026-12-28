@@ -786,7 +786,7 @@ TEST_CASE("csp: undefined encodings (I-14, I-18, I-43, I-54, I-61, I-69)")
     CHECK(undefined(0x66A0));          // op 6 fn A
     CHECK(undefined(0x60D0));          // op 6 fn D
     CHECK(undefined(0xF102));          // op F, other forms
-    for (uint16_t f : {0x1, 0x2, 0x3, 0x7, 0x9, 0xB, 0xE, 0xF})   // op B functions not defined
+    for (uint16_t f : std::initializer_list<uint16_t>{0x1, 0x2, 0x3, 0x7, 0x9, 0xB, 0xE, 0xF})   // op B functions not defined
         CHECK(undefined(static_cast<uint16_t>(0xB000 | (f << 4))));
     CHECK(undefined(0xB0D1));          // IOBOC carries 0 in bits 12-15
     CHECK(undefined(0x3A00, 0x0123));  // a prefix before op 0

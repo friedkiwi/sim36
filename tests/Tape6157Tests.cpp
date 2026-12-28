@@ -286,7 +286,7 @@ TEST_CASE("6157: self tests put 11 in status byte 3; self test 2 is refused on a
 {
     TestTape t;
     { t.open(false, true); }
-    for (uint8_t c : {0xC2, 0xCA, 0xCB}) {
+    for (uint8_t c : std::initializer_list<uint8_t>{0xC2, 0xCA, 0xCB}) {
         for (bool ro : {false, true}) {
             CAPTURE(c);
             CAPTURE(ro);
@@ -429,7 +429,7 @@ TEST_CASE("6157: a 44 write with 08 is the wrap mode: 44 reads back, 45 reads wh
     b.put(0x5, 0x15);
     CHECK(b.get(0x5) == 0x15);
     b.put(0x4, 0x09);
-    for (uint8_t v : {0x00, 0xFF, 0x55, 0xAA}) {
+    for (uint8_t v : std::initializer_list<uint8_t>{0x00, 0xFF, 0x55, 0xAA}) {
         b.put(0x6, v);
         b.put(0x9, 0x00);
         CHECK(b.get(0x6) == v);
@@ -608,7 +608,7 @@ TEST_CASE("6157: with the wrap connector in the cable socket the host's lines an
     CHECK(b.tape->drive().exception());
     // Data out comes back as data in through the 49 strobe; a byte with an
     // odd number of ones arrives with bad parity (47 bit 10).
-    for (uint8_t v : {0xAA, 0x55, 0x00, 0xFF}) {
+    for (uint8_t v : std::initializer_list<uint8_t>{0xAA, 0x55, 0x00, 0xFF}) {
         b.put(0x7, 0x00);
         b.put(0xB, 0x02);
         b.put(0x6, v);
@@ -616,7 +616,7 @@ TEST_CASE("6157: with the wrap connector in the cable socket the host's lines an
         CHECK(b.get(0x6) == v);
         CHECK((b.get(0x7) & 0x10) == 0);
     }
-    for (uint8_t v : {0x01, 0x10, 0x07}) {
+    for (uint8_t v : std::initializer_list<uint8_t>{0x01, 0x10, 0x07}) {
         b.put(0x7, 0x00);
         b.put(0x6, v);
         b.put(0x9, 0x01);

@@ -270,7 +270,7 @@ TEST_CASE("csp bridge: MB-11..13 the PMR and CMR share bits with the PACT regist
         Rig r;
         r.wr[1] = 0x1E00;
         r.immediate(0x7F3F);
-        for (uint16_t a : {0xA0, 0xA1, 0xA2, 0xA3}) {
+        for (uint16_t a : std::initializer_list<uint16_t>{0xA0, 0xA1, 0xA2, 0xA3}) {
             CAPTURE(a);
             CHECK(r.b().readMspRegister(a) == 0x80);
         }
@@ -856,7 +856,7 @@ int bitsDiffering(uint16_t a, uint16_t b)
 TEST_CASE("csp bridge: stores outside ECC mode leave no ECC error behind (18.4)")
 {
     Rig r(2 * 1024 * 1024);
-    for (uint16_t w : {0x0000, 0x0001, 0x8000, 0x1234, 0xFFFF}) {
+    for (uint16_t w : std::initializer_list<uint16_t>{0x0000, 0x0001, 0x8000, 0x1234, 0xFFFF}) {
         const EccProbe p = eccRoundTrip(r, w, false, false, 0x0C);
         CHECK(p.value == w);
         CHECK_FALSE(p.check);
@@ -955,7 +955,7 @@ TEST_CASE("csp bridge: with storage configured, an ATR or PACT naming storage be
     r.b().writeMspRegister(0x36, 0x76);
     r.b().writeMspRegisterPair(0x81, 0x0123);
     const uint16_t kept = r.b().readMspRegisterPair(0x81);
-    for (uint16_t v : {0x8000, 0x4000, 0x0400}) {
+    for (uint16_t v : std::initializer_list<uint16_t>{0x8000, 0x4000, 0x0400}) {
         r.s.processorErrorByte = 0;
         r.b().writeMspRegisterPair(0x81, v);
         CHECK(r.b().readMspRegister(0x44) == 0x01);
@@ -963,14 +963,14 @@ TEST_CASE("csp bridge: with storage configured, an ATR or PACT naming storage be
         CHECK(r.b().readMspRegisterPair(0x81) == kept);
         r.b().writeMspRegister(0x46, 0x20);
     }
-    for (uint16_t v : {0x03FE, 0xFFFF, 0x0000}) {
+    for (uint16_t v : std::initializer_list<uint16_t>{0x03FE, 0xFFFF, 0x0000}) {
         r.b().writeMspRegisterPair(0x81, v);
         CHECK(r.b().readMspRegister(0x44) == 0x00);
     }
     r.b().writeMspRegister(0xA3, 0x40);
     CHECK(r.b().readMspRegister(0x44) == 0x01);
     r.b().writeMspRegister(0x46, 0x20);
-    for (uint8_t v : {0x10, 0x1F, 0x80}) {
+    for (uint8_t v : std::initializer_list<uint8_t>{0x10, 0x1F, 0x80}) {
         r.b().writeMspRegister(0xA3, v);
         CHECK(r.b().readMspRegister(0x44) == 0x00);
         CHECK(r.b().readMspRegister(0xA3) == v);
