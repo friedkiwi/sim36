@@ -208,15 +208,6 @@ src/Install/MediaCache.cpp	length	f6fb6a740ea3
 src/Install/MediaCache.cpp	plural	7edd4dbf38a1
 src/Install/MediaCache.cpp	plural	c13207f0972a
 src/Machine/Machine.cpp	length	00e9445eebf3
-src/Monitor/FirmwareCommand.cpp	length	27e1c425ea2c
-src/Monitor/FirmwareCommand.cpp	length	2e0c9a320758
-src/Monitor/MediaCommands.cpp	length	9ff40f012d2c
-src/Monitor/MediaCommands.cpp	plural	1c4dd08c475f
-src/Monitor/MediaCommands.cpp	plural	3fbfce4b535d
-src/Monitor/MediaCommands.cpp	plural	5fd82ec8f3dd
-src/Monitor/MediaCommands.cpp	plural	d58abb5e70c1
-src/Monitor/MediaCommands.cpp	plural	fbd33b62e9b7
-src/Monitor/MediaInspection.cpp	caps	b3026ec85369
 src/Monitor/MonitorCliLive.cpp	caps	baec9362f443
 src/Monitor/MonitorCliLive.cpp	length	0274d191f304
 src/Monitor/MonitorCliLive.cpp	length	33fa00e9dfb6
@@ -232,11 +223,6 @@ src/Monitor/MonitorCliLive.cpp	plural	5d1842822e8a
 src/Monitor/MonitorCliLive.cpp	plural	91e363287dc1
 src/Monitor/MonitorCliLive.cpp	plural	a6432e944d8f
 src/Monitor/MonitorCliLive.cpp	plural	cb988270d1e1
-src/Monitor/SimulatorSession.cpp	length	7b17617118bc
-src/Monitor/SimulatorSession.cpp	length	b9d5a62c257d
-src/Monitor/SimulatorSession.cpp	length	be432d955dae
-src/Monitor/SimulatorSession.cpp	plural	0c90b4d8b8cb
-src/Monitor/SimulatorSession.cpp	plural	f825be5f145f
 src/Monitor/WorkStationCommands.cpp	caps	01bb2c025af6
 src/Monitor/WorkStationCommands.cpp	caps	0f10ea24036a
 src/Monitor/WorkStationCommands.cpp	caps	2c426948de94

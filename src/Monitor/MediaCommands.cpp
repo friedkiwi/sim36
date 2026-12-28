@@ -154,17 +154,17 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     fmt::print("  media       {}-inch (label track {} x {} B)\n", g.isEightInch() ? "8" : "5.25",
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
-    fmt::print("  geometry    {} cylinders x {} head(s) = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
+    fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
     // What the guest asked of the drive is the device layer's to count.
     const auto& device = m_.devices().diskette;
-    fmt::print("  reads {} ({} record(s))   writes {} ({} record(s))\n", device.readsIssued(), device.recordsRead(),
+    fmt::print("  reads {} ({} records)   writes {} ({} records)\n", device.readsIssued(), device.recordsRead(),
                device.writesIssued(), device.recordsWritten());
     const auto& t = drive.controllerTraffic();
     if (t.readsIssued + t.writesIssued > 0)
-        fmt::print("  by the microcode CSP's diskette card: reads {} ({} record(s))   writes {} ({} record(s))\n",
+        fmt::print("  by the microcode CSP's diskette card: reads {} ({} records)   writes {} ({} records)\n",
                    t.readsIssued, t.recordsRead, t.writesIssued, t.recordsWritten);
     if (device.protectedWrites() > 0)
-        fmt::print("  write-protected: {} write request(s) answered 45, nothing written\n", device.protectedWrites());
+        fmt::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
 }
 
 void MonitorCli::disketteRead(const std::vector<std::string>& a)
@@ -394,8 +394,7 @@ void MonitorCli::tapeStatus()
 {
     auto& drive = m_.devices().tape;
     if (drive.medium() == nullptr) {
-        fmt::print("tape drive: EMPTY (a normal machine state - a System/36 runs for long stretches with no tape in the "
-                   "drive)\n");
+        fmt::print("tape drive: empty\n");
     } else if (!drive.hasCartridge()) {
         // A cartridge is present but spun down: distinct from an empty drive.
         fmt::print("tape drive: {} loaded but not ready\n", drive.medium()->path());
@@ -898,7 +897,7 @@ void MonitorCli::saveMain(const std::vector<std::string>& a)
     std::ofstream out(a[1], std::ios::binary | std::ios::trunc);
     if (!out) throw MonitorError(fmt::format("savemain: cannot create \"{}\"", a[1]));
     out.write(reinterpret_cast<const char*>(m_.state.raw()), m_.state.backingBytes());
-    fmt::print("savemain: wrote {} byte(s) of guest main storage to {}\n", m_.state.backingBytes(), a[1]);
+    fmt::print("savemain: wrote {} bytes of guest main storage to {}\n", m_.state.backingBytes(), a[1]);
 }
 
 }  // namespace sim36::monitor
