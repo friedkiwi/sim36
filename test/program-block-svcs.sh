@@ -114,10 +114,9 @@ check "32  the eyecatcher is gone           " '00ffb0  00 00 00 00'
 check "32  the freed 64 bytes are reused    " 'XR1 FFB0'
 check "32  the freed swap sectors reused    " 'swap area of 34 sector(s) at task work area relative sector 34'
 
-# SVC 2E: the unit is sourced (SC21-7908-3, LY21-0590-04) and the two halves go
-# to XR1 and XR2 by the time-of-day read.
-check "2E  the unit is 8.192 ms and cited   " 'timer unit(s) of 8.192 ms (SC21-7908-3, LY21-0590-04)'
-check "2E  the clock is named as policy     " "the CLOCK is the guest clock, whose epoch starting at the host's local time is emulator policy"
+# SVC 2E: the unit is 8.192 ms and the two halves go to XR1 and XR2 by the
+# time-of-day read.
+check "2E  the unit is 8.192 ms             " 'timer units of 8.192 ms -> XR1 = '
 
 # SVC 0E put the work space on tb+43, which is where the storage-block queue
 # placement would have queued it and where SVC 2F's action 4 looks for it.

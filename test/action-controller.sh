@@ -71,15 +71,15 @@ check "2D  display check finds nothing staged     " "SVC 0B mask 2D: the exit's 
 check "2D  task-status post posts 2000            " 'SVC 0B mask 2D display check -> controller send -> task-status post: guest 08B2'
 
 # --- set action: the queue, then the drain ----------------------------------
-check "11  queues a set-action request           " 'SVC 0B: mask 11 -> the set-action routine sets a bit in action status word 0 and queues a set-action request (11) via the new-work signal'
-check "65  ...in the high word for mask >= 40    " 'SVC 0B: mask 65 -> the set-action routine sets a bit in action status word 1 and queues a set-action request (65) via the new-work signal'
+check "11  queues a set-action request           " 'SVC 0B: mask 11 -> bit set in action status word 0, set-action request (11) queued for'
+check "65  ...in the high word for mask >= 40    " 'SVC 0B: mask 65 -> bit set in action status word 1, set-action request (65) queued for'
 
-# --- R3's 29 is 2D, and says it is a decision ------------------------------
+# --- R3's 29 is 2D ----------------------------------------------------------
 check "29  dispatched as 2D                      " "SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D"
-check "29  ...labelled EMULATOR DECISION         " 'EMULATOR DECISION beyond the A/36 host: dispatched as 2D'
+check "29  ...and is run as 2D                  " '(work-station device status); dispatched as 2D'
 
 # --- the unmodelled arms are recorded, not run ------------------------------
-check "01  timer handler undischarged           " 'SVC 0B: mask 01 names the timer interrupt handler, a host action-scheduler routine this emulator does not model; the post is recorded as UNDISCHARGED (issued at IAR 1014'
+check "01  timer handler undischarged           " 'SVC 0B: mask 01 names the timer interrupt handler, not supported; undischarged (IAR 1014'
 check "17  work-station entry undischarged     " 'SVC 0B: mask 17 names the work-station entry,'
 check "19  work-station entry undischarged     " 'SVC 0B: mask 19 names the work-station entry,'
 check "1B  error stop (4F) undischarged      " 'SVC 0B: mask 1B names the error stop (code 4F),'
