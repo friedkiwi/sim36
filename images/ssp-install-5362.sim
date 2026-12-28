@@ -6,8 +6,10 @@
 #
 # This IPLs the customer setup checkout onto a fresh blank 30 MB disk, as
 # images/selftest-5362.sim does.  Answer Configure-Customize to its end,
-# then, in the same session (or from a checkpoint of it):
+# then, in the same session (or from a checkpoint of it), stop the machine
+# (the panel's keys are refused while it runs) and Reload:
 #
+#   stop
 #   diskette eject
 #   diskette insert <8-inch SSP 5.1 volume 01, S36_144>
 #   panel function 2
@@ -19,13 +21,18 @@
 # each volume SSP asks for (02, 05, 06, 07) with `diskette eject`,
 # `diskette insert` and Enter.  When generation is complete:
 #
+#   stop
 #   diskette eject
 #   panel function 1
 #   panel enter 0000
 #   panel press load
+#   stop
+#   start
 #
 # At the IPL sign-on panel: `console type OPER`, Tab four times, `console
-# type 121687`, `console type 120000`, Enter; the main menu follows.
+# type 121687`, `console type 120000`, Enter; the main menu follows.  A
+# TN5250 client is given only the field under the cursor, so on these
+# multi-field panels use `console send tab` at the monitor to move on.
 #
 # Keep a checkpoint at each stage with `snapshot save <file>`.
 

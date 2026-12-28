@@ -1,1 +1,0 @@
-- A restored snapshot's unpacked media folder (`<snapshot>.media-*`) is now removed when the session ends, as it already was at the next `snapshot load`; quitting no longer leaves one behind for each restore.

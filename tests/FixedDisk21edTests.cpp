@@ -854,7 +854,7 @@ TEST_CASE("21ED: a scan started with IOL 8 20 walks the buffer in step with each
     CHECK(b.channel.ms[0x5000 + 96] == 0x00);   // the scan stored nothing
     CHECK(b.channel.lsrs[0x34] == 0x5000);      // and left the address
     CHECK(b.get(0x05) == 11);
-    CHECK(b.get(0x04) == 0xFE);   // two sectors read
+    CHECK(b.get(0x04) == 0xFD);   // one sector passed before the hit
     CHECK(b.disk->drive().head() == 1);
     // The data went through the buffer: a buffer -> storage move now gives
     // sector 11, not the arguments.
@@ -877,6 +877,52 @@ TEST_CASE("21ED: a scan started with IOL 8 20 walks the buffer in step with each
     CHECK((b.ios(0x8) & 0x02) == 0x00);
     CHECK(b.get(0x05) == 13);
     CHECK(b.get(0x04) == 0x00);
+}
+
+TEST_CASE("21ED: a scan's 24 counts the sectors that did not satisfy it, so a hit in the last sector is told from a miss")
+{
+    // Our own data: sectors 20-23 of cylinder 5 head 0 hold 11 in every
+    // byte, sector 24 holds 22.  The argument is one byte, compared in step
+    // with each data byte; delimiter FF.
+    Bench b;
+    b.wait(2 * kMs);
+    std::vector<uint8_t> fill(FixedDiskDrive::kSectorBytes, 0x11);
+    for (int s = 20; s <= 23; ++s) b.disk->drive().writeSector(FixedDiskDrive::linear(5, 0, s), fill.data());
+    std::fill(fill.begin(), fill.end(), 0x22);
+    b.disk->drive().writeSector(FixedDiskDrive::linear(5, 0, 24), fill.data());
+    auto scan = [&](uint8_t argument, uint8_t count, uint8_t sector) {
+        b.clear();
+        b.channel.ms[0x4000] = argument;
+        for (int i = 1; i < 256; ++i) b.channel.ms[0x4000 + i] = 0xFF;
+        // The whole buffer: a hit leaves the sector's data in it.
+        b.iol(0x8, 0x60);
+        b.fromStorage(0x4000, 1, 128);
+        b.iol(0x8, 0x40);
+        b.iol(0x8, 0x40);
+        b.toStorage(0x5000, 2, 128);
+        b.iol(0x9, 0x30);
+        b.iol(0xA, 0xFF);
+        b.iol(0x8, 0x20);
+        b.command(0x10, 0x80, 0x05, count, sector);
+    };
+    // Five sectors from 20, the hit in the fifth and last: 24 has counted
+    // the four before it, FB -> FF, and 25 names sector 24.
+    scan(0x22, 0xFB, 20);
+    CHECK((b.ios(0x8) & 0x07) == 0x06);
+    CHECK(b.get(0x05) == 24);
+    CHECK(b.get(0x04) == 0xFF);
+    // The same five with no hit: all five counted, FB -> 00, 25 again 24.
+    scan(0x33, 0xFB, 20);
+    CHECK((b.ios(0x8) & 0x02) == 0x00);
+    CHECK(b.get(0x05) == 24);
+    CHECK(b.get(0x04) == 0x00);
+    // One sector (24 = 00): a hit leaves 00, a miss counts it, 01.
+    scan(0x22, 0x00, 24);
+    CHECK((b.ios(0x8) & 0x02) == 0x02);
+    CHECK(b.get(0x04) == 0x00);
+    scan(0x22, 0x00, 23);
+    CHECK((b.ios(0x8) & 0x02) == 0x00);
+    CHECK(b.get(0x04) == 0x01);
 }
 
 TEST_CASE("21ED: a read without a scan moves one transfer's sectors whatever 24 holds")
