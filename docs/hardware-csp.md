@@ -2863,7 +2863,8 @@ The station's own rules:
 
 **Not modelled.** Start-stop characters. Setup's line card test ends with
 them, so **option 1000 stops there with the card fitted**: a processor check
-halt at SRC CF82. That is the only one of its line tests that fails. Stepped
+halt at SRC CF82. So does a Reload with option 1000, which runs the same
+tests. That is the only one of its line tests that fails. Stepped
 over by hand, the setup runs to its end and shows line 1 as an SLCA with an
 EIA/CCITT interface. ITB, and parity in BSC, are not modelled either. The
 station's state is not in a checkpoint.
@@ -2881,6 +2882,9 @@ modules on the CSP core from `SIM36_DSKT02`, and is skipped without it:
 
 `selftest_5362_line` IPLs the setup diskette with option 0000 with the card
 fitted. It ends with the same SRC as without.
+By hand, an SSP 5.1 disk generated without the card was IPLed with option
+0000: the sign-on panel, the SRC and the MSP's instruction count are the same
+with the card and without it.
 
 ## 19. Verifying the self-test diskettes
 
