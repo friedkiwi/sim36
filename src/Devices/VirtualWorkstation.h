@@ -54,7 +54,7 @@ public:
     // chassis owns it, or the machine's media set does.
     VirtualWorkstation(const configuration::StationConfig& cfg, host::WorkstationBackend& backend,
                        monitor::Tracer& trace);
-    ~VirtualWorkstation();
+    virtual ~VirtualWorkstation();
     VirtualWorkstation(const VirtualWorkstation&) = delete;
     VirtualWorkstation& operator=(const VirtualWorkstation&) = delete;
 
@@ -93,22 +93,22 @@ public:
 
     // Non-mutating copy of the device's retained input record; false when
     // there is none.
-    bool copyRetainedDeviceInput(std::vector<uint8_t>& copy) const;
+    virtual bool copyRetainedDeviceInput(std::vector<uint8_t>& copy) const;
     uint8_t activeReadMode() const { return activeReadMode_; }
 
-    bool attached() const;
-    bool ready() const;
+    virtual bool attached() const;
+    virtual bool ready() const;
     // Guest thread only: read and clear this station's I/O-attention latch.
-    bool takeAttentionPending();
-    bool attentionPending() const;
-    bool takePowerOffPending();
-    bool powerOffPending() const;
+    virtual bool takeAttentionPending();
+    virtual bool attentionPending() const;
+    virtual bool takePowerOffPending();
+    virtual bool powerOffPending() const;
     // The device-model half of a display power-off: every piece of state
     // that belonged to the switched-off terminal dies; the transport is not
     // touched because a new client may already own the socket.
-    void powerOff();
-    int listenPort() const;
-    void start();
+    virtual void powerOff();
+    virtual int listenPort() const;
+    virtual void start();
 
     // ---- the guest's side ------------------------------------------------
     bool inviteOutstanding() const { return inviteOutstanding_; }
@@ -119,45 +119,75 @@ public:
     bool hasLastOutputDataStream() const { return hasLastOutput_; }
     const std::vector<uint8_t>& lastOutputDataStream() const { return lastOutputDataStream_; }
 
-    bool outputData(const uint8_t* dataStream, int offset, int length);
-    bool outputDataWithInvite(const uint8_t* dataStream, int offset, int length);
-    bool invite();
-    bool cancelInvite();
+    virtual bool outputData(const uint8_t* dataStream, int offset, int length);
+    virtual bool outputDataWithInvite(const uint8_t* dataStream, int offset, int length);
+    virtual bool invite();
+    virtual bool cancelInvite();
     // The active station's +0x330, the message-waiting indicator: it belongs to the
     // active station, so it survives a client leaving and is shown again to
     // the next one.  The host end holds it.
-    bool messageWaiting() const;
-    bool setMessageWaiting(bool on);
-    bool tryTakeInput(std::vector<uint8_t>& stream);
-    bool tryTakeInputFields(uint8_t command, std::vector<uint8_t>& stream);
-    bool tryTakeInputStatus(uint16_t& cursor, uint8_t& aid);
-    bool tryCompleteInviteResponse();
-    bool pendingInputHasFields() const;
-    bool retainedInputHasFields() const { return hasRetainedInput_ && retainedDeviceInput_.size() > 3; }
-    bool inviteResponsePending() const;
-    int pendingWireInput() const;
-    bool inputStatusPending() const;
-    bool retainedDeviceInput() const { return hasRetainedInput_; }
-    int pendingInput() const;
+    virtual bool messageWaiting() const;
+    virtual bool setMessageWaiting(bool on);
+    virtual bool tryTakeInput(std::vector<uint8_t>& stream);
+    virtual bool tryTakeInputFields(uint8_t command, std::vector<uint8_t>& stream);
+    virtual bool tryTakeInputStatus(uint16_t& cursor, uint8_t& aid);
+    virtual bool tryCompleteInviteResponse();
+    virtual bool pendingInputHasFields() const;
+    virtual bool retainedInputHasFields() const { return hasRetainedInput_ && retainedDeviceInput_.size() > 3; }
+    virtual bool inviteResponsePending() const;
+    virtual int pendingWireInput() const;
+    virtual bool inputStatusPending() const;
+    virtual bool retainedDeviceInput() const { return hasRetainedInput_; }
+    virtual int pendingInput() const;
     uint8_t savedReadMode() const { return inviteOutstanding_ ? activeReadMode_ : static_cast<uint8_t>(0); }
-    bool beginSaveScreen();
-    bool tryTakeSaveScreen(std::vector<uint8_t>& body);
-    int pendingSaveScreens() const;
-    bool beginReadScreen();
-    bool tryTakeReadScreen(std::vector<uint8_t>& image);
-    int pendingReadScreens() const;
-    bool restoreScreen(const uint8_t* data, int offset, int length);
-    bool resumeSavedReadMode(uint8_t mode);
+    virtual bool beginSaveScreen();
+    virtual bool tryTakeSaveScreen(std::vector<uint8_t>& body);
+    virtual int pendingSaveScreens() const;
+    virtual bool beginReadScreen();
+    virtual bool tryTakeReadScreen(std::vector<uint8_t>& image);
+    virtual int pendingReadScreens() const;
+    virtual bool restoreScreen(const uint8_t* data, int offset, int length);
+    virtual bool resumeSavedReadMode(uint8_t mode);
     // Detach the session without destroying the station: a slot persists
     // across disconnects.
-    void detach();
+    virtual void detach();
 
     // Restore device-model state.  Socket/session state deliberately is not
     // included.  False (nothing changed) when the read mode is not one of
     // the four the device knows.
-    bool restoreCheckpoint(int tub, WorkstationOutputMode mode, PutWithInviteReadMode readMode,
-                           bool inviteOutstanding, uint8_t activeReadMode, long long outputStreams,
-                           long long outputBytes, long long inputRecords, const std::vector<uint8_t>* lastOutput);
+    virtual bool restoreCheckpoint(int tub, WorkstationOutputMode mode, PutWithInviteReadMode readMode,
+                                   bool inviteOutstanding, uint8_t activeReadMode, long long outputStreams,
+                                   long long outputBytes, long long inputRecords, const std::vector<uint8_t>* lastOutput);
+
+    // The Attention or System Request key was pressed: which, once.
+    virtual bool tryTakeRequest(host::WorkstationRecordFlags& request);
+    // The host's own words to whoever sits at the terminal; false when
+    // nobody could be told.
+    virtual bool presentNotice(const std::vector<std::string>& lines);
+    // The session the display was showing has ended.
+    virtual void endSession(const std::string& why);
+    // Whether a definition has to declare this station for a machine to have
+    // it (a checkpoint names the ones that do).
+    virtual bool declared() const { return true; }
+    // A checkpoint has put the display image back: show it.
+    virtual void repaintFromImage() {}
+
+protected:
+    monitor::Tracer& trace() { return trace_; }
+    // Count a data stream from the guest and keep it.
+    void noteOutput(const uint8_t* data, int length);
+    // The read a data stream asks for: a text format selects the text read,
+    // a Write To Display the ordinary one.
+    void selectReadMode(const uint8_t* data, int offset, int length);
+    // An operation the guest has open on the display.
+    void setInvite(uint8_t readMode)
+    {
+        inviteOutstanding_ = readMode != 0;
+        activeReadMode_ = readMode;
+    }
+    void countInputRecord() { inputRecords_++; }
+    void restoreCounters(int tub, WorkstationOutputMode mode, PutWithInviteReadMode readMode, long long outputStreams,
+                         long long outputBytes, long long inputRecords, const std::vector<uint8_t>* lastOutput);
 
 private:
     bool outputOperation(const uint8_t* dataStream, int offset, int length, bool withInvite);

@@ -126,6 +126,9 @@ add_library(sim36core STATIC
     src/Devices/FakeCommLink.cpp
     src/Devices/IWorkStationBackend.cpp
     src/Devices/MediaSet.cpp
+    src/Devices/TwinaxController.cpp
+    src/Devices/TwinaxScreen.cpp
+    src/Devices/TwinaxWorkstation.cpp
     src/Devices/VirtualDiskette.cpp
     src/Devices/VirtualPrinter.cpp
     src/Devices/VirtualTape.cpp
@@ -355,6 +358,8 @@ add_executable(sim36_tests
     tests/FixedDisk21edTests.cpp
     tests/Tape6157Tests.cpp
     tests/TwinaxStationTests.cpp
+    tests/TwinaxControllerTests.cpp
+    tests/TwinaxScreenTests.cpp
     tests/Twx1Tests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
@@ -614,6 +619,12 @@ list(APPEND SIM36_PYTHON_VOLUME_GATES print_key_screen)
 
 # A 27x132 listing on a 3180 Model 2 station (test/wide-listing-regression.py).
 list(APPEND SIM36_PYTHON_VOLUME_GATES wide_listing_regression)
+
+# Twinax terminals on the Advanced/36 CSP: sign-on, unplugging, a 27x132
+# listing and a printer (test/twx1-as36-*.py), with sim36_twx1_terminal.
+if(UNIX)
+    list(APPEND SIM36_PYTHON_VOLUME_GATES twx1_as36_signon twx1_as36_devices)
+endif()
 if(Python3_Interpreter_FOUND)
     list(APPEND SIM36_VOLUME_GATES ${SIM36_PYTHON_VOLUME_GATES})
 else()
@@ -634,7 +645,7 @@ if(Python3_Interpreter_FOUND)
         stop_system_message_waiting)
     list(APPEND SIM36_STATION_PORT_GATES print_key_screen)
 
-    list(APPEND SIM36_STATION_PORT_GATES wide_listing_regression)
+    list(APPEND SIM36_STATION_PORT_GATES wide_listing_regression twx1_as36_signon twx1_as36_devices)
 endif()
 foreach(gate IN LISTS SIM36_VOLUME_GATES)
     string(REPLACE "_" "-" script ${gate})
@@ -759,6 +770,9 @@ sim36_autoinstall_gates(RELEASES r5 GATES catalog_regression)
 # display 0.1 signs on and the system printer is at 1.0, which is the r5
 # fixture's layout (test/autoinstall-volume-setup.py).
 sim36_autoinstall_gates(RELEASES r5 GATES print_key_screen)
+if(UNIX)
+    sim36_autoinstall_gates(RELEASES r5 GATES twx1_as36_signon twx1_as36_devices)
+endif()
 
 # The IPL and sign-on gates: attended and unattended IPLs, the system
 # console's IPL sign-on (a fresh volume asks for the date and time even on an
