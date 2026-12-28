@@ -201,7 +201,7 @@ TEST_CASE("csp debug: break cs stops before the instruction, and step goes on pa
     CHECK(mm.state().instructions == 2);
     CHECK(mm.word(0x0010) == ControlStore::kFill);   // the store has not run
     CHECK(contains(first, "stopped: breakpoint at cs 0002 (the store)"));
-    CHECK(contains(first, "stepped 2 CSP instruction(s)"));
+    CHECK(contains(first, "stepped 2 CSP instructions"));
 
     // The first instruction after the stop does not stop again.
     const std::string second = mm.run({"step", "1"});
@@ -209,7 +209,7 @@ TEST_CASE("csp debug: break cs stops before the instruction, and step goes on pa
     CHECK(mm.state().stop == CspStop::None);
     CHECK(mm.state().instructions == 3);
     CHECK(mm.word(0x0010) == 0x1234);
-    CHECK(contains(second, "stepped 1 CSP instruction(s)"));
+    CHECK(contains(second, "stepped 1 CSP instructions"));
 
     // The stop cost the CSP nothing: no second clock tick, the same state as
     // a run with no breakpoint.
@@ -251,7 +251,7 @@ TEST_CASE("csp debug: break list, break clear cs and break clear cover both kind
     mm.run({"break", "0100"});
     const std::string list = mm.run({"break", "list"});
     CAPTURE(list);
-    CHECK(contains(list, "3 breakpoint(s):"));
+    CHECK(contains(list, "3 breakpoints:"));
     CHECK(contains(list, "  0100\n"));
     CHECK(contains(list, "  cs 0002\n"));
     CHECK(contains(list, "  cs 0003  loop\n"));
@@ -274,25 +274,25 @@ TEST_CASE("csp debug: break list, break clear cs and break clear cover both kind
 TEST_CASE("csp debug: watch cs reports each store and runs on, as watch does")
 {
     MicrocodeMachine mm(storeProgram());
-    CHECK(contains(mm.run({"watch", "cs", "0010"}), "watching cs 0010..0010 (1 control storage watchpoint(s))"));
+    CHECK(contains(mm.run({"watch", "cs", "0010"}), "watching cs 0010..0010 (1 control storage watchpoints)"));
     const std::string first = mm.run({"step", "3"});
     CAPTURE(first);
     CHECK(mm.state().stop == CspStop::None);      // reported, not stopped
     CHECK(mm.state().instructions == 3);
     CHECK(mm.word(0x0010) == 0x1234);
     CHECK(contains(first, "watch cs 0010 <- 1234 (was BEA3)  at cs 0002, level 0"));
-    CHECK(contains(first, "stepped 3 CSP instruction(s)"));
+    CHECK(contains(first, "stepped 3 CSP instructions"));
 
     // The operator's own write is reported too, as `poke` is to `watch`.
     const std::string poked = mm.run({"poke", "cs", "0010", "abcd"});
     CAPTURE(poked);
     CHECK(contains(poked, "watch cs 0010 <- ABCD (was 1234)"));
-    CHECK(contains(poked, "poked 1 word(s) at cs 0010"));
+    CHECK(contains(poked, "poked 1 words at cs 0010"));
     CHECK(mm.word(0x0010) == 0xABCD);
 
     const std::string list = mm.run({"watch", "list"});
     CAPTURE(list);
-    CHECK(contains(list, "1 watchpoint(s):"));
+    CHECK(contains(list, "1 watchpoints:"));
     CHECK(contains(list, "  cs 0010..0010"));
     CHECK(contains(mm.run({"watch", "OFF"}), "watchpoints cleared"));
     CHECK(mm.csp().controlStore().watches().empty());
@@ -339,7 +339,7 @@ TEST_CASE("csp debug: dump cs shows eight words a line, and refuses beyond insta
 TEST_CASE("csp debug: poke cs and findmem cs work in 16-bit words")
 {
     MicrocodeMachine mm(storeProgram());
-    CHECK(contains(mm.run({"poke", "cs", "100", "1234", "abcd5678"}), "poked 3 word(s) at cs 0100"));
+    CHECK(contains(mm.run({"poke", "cs", "100", "1234", "abcd5678"}), "poked 3 words at cs 0100"));
     CHECK(mm.word(0x100) == 0x1234);
     CHECK(mm.word(0x101) == 0xABCD);
     CHECK(mm.word(0x102) == 0x5678);
@@ -353,7 +353,7 @@ TEST_CASE("csp debug: poke cs and findmem cs work in 16-bit words")
     const std::string found = mm.run({"findmem", "cs", "a034e810"});
     CAPTURE(found);
     CHECK(contains(found, "findmem cs 0001\n"));
-    CHECK(contains(found, "findmem: 1 match(es) for 2 word(s)"));
+    CHECK(contains(found, "findmem: 1 matches for 2 words"));
     CHECK(contains(mm.run({"findmem", "cs", "abcd"}), "findmem cs 0101\n"));
 }
 
@@ -361,7 +361,7 @@ TEST_CASE("csp debug: savemain cs and loadfile cs move big-endian words")
 {
     MicrocodeMachine mm(storeProgram());
     const fs::path saved = mm.dir / "cs.bin";
-    CHECK(contains(mm.run({"savemain", "cs", saved.string()}), "wrote 65536 word(s) of installed control storage"));
+    CHECK(contains(mm.run({"savemain", "cs", saved.string()}), "wrote 65536 words of installed control storage"));
     REQUIRE(fs::file_size(saved) == 0x10000 * 2);
     {
         std::ifstream in(saved, std::ios::binary);
@@ -476,7 +476,7 @@ TEST_CASE("csp debug: an MSP breakpoint on the microcode CSP stops the run loop,
     CAPTURE(second);
     CHECK_FALSE(mm.machine->msp().stoppedAtBreakpoint());
     CHECK(mm.state().stop == CspStop::None);
-    CHECK(contains(second, "stepped 100 CSP instruction(s)"));
+    CHECK(contains(second, "stepped 100 CSP instructions"));
     CHECK(mm.machine->msp().instructionsExecuted() >= mspBefore);
     CHECK(mm.machine->msp().stopReason().find("breakpoint") == std::string::npos);
 }
@@ -500,7 +500,7 @@ TEST_CASE("csp debug: step counts CSP instructions only, and steps add up while 
     mspLoop(whole);
     const std::string once = whole.run({"step", "30"});
     CAPTURE(once);
-    CHECK(contains(once, "stepped 30 CSP instruction(s)"));
+    CHECK(contains(once, "stepped 30 CSP instructions"));
     CHECK(whole.state().instructions == 30);
     // The start, then quanta of four CSP instructions, each followed by one
     // MSP instruction: the MSP has run after instructions 5, 9, ... 29.
@@ -513,7 +513,7 @@ TEST_CASE("csp debug: step counts CSP instructions only, and steps add up while 
         mspLoop(split);
         for (int n : parts) {
             const std::string out = split.run({"step", std::to_string(n)});
-            CHECK(contains(out, "stepped " + std::to_string(n) + " CSP instruction(s)"));
+            CHECK(contains(out, "stepped " + std::to_string(n) + " CSP instructions"));
         }
         CHECK(split.state().instructions == 30);
         CHECK(split.machine->msp().instructionsExecuted() == whole.machine->msp().instructionsExecuted());
@@ -539,12 +539,12 @@ TEST_CASE("csp debug: step does not split a prefix from its instruction, and cou
     MicrocodeMachine mm({kPrefixMain, kLiHigh12, branchTo(0x000)});
     const std::string three = mm.run({"step", "3"});
     CAPTURE(three);
-    CHECK(contains(three, "stepped 3 CSP instruction(s)"));
+    CHECK(contains(three, "stepped 3 CSP instructions"));
     CHECK(mm.state().instructions == 3);
     // Stopping inside the pair is not possible: one step runs both.
     const std::string one = mm.run({"step", "1"});
     CAPTURE(one);
-    CHECK(contains(one, "stepped 2 CSP instruction(s)"));
+    CHECK(contains(one, "stepped 2 CSP instructions"));
     CHECK(mm.state().instructions == 5);
 }
 
@@ -806,7 +806,7 @@ TEST_CASE("csp debug: cs:c0 forms address the controller processor's control sto
 {
     MicrocodeMachine mm(storeProgram());
     ControllerProcessor& cspi = mm.csp().busCouplers().at(0)->controller();
-    CHECK(contains(mm.run({"poke", "cs:c0", "10", "A812A034"}), "poked 2 word(s) at cs:c0 0010"));
+    CHECK(contains(mm.run({"poke", "cs:c0", "10", "A812A034"}), "poked 2 words at cs:c0 0010"));
     CHECK(cspi.controlStore().word(0x0010) == 0xA812);
     CHECK(mm.word(0x0010) == ControlStore::kFill);   // the CSP/S's storage is untouched
     CHECK(contains(mm.run({"dump", "cs:c0", "10", "2"}), "0010  a812 a034"));
@@ -937,14 +937,14 @@ TEST_CASE("csp debug: break csp src change stops after each instruction that cha
     CHECK(mm.state().instructions == 2);
     CHECK(mm.csp().core().registers().src() == 0x0034);
     CHECK(contains(first, "stopped: break csp src change after cs 0001"));
-    CHECK(contains(first, "stepped 2 CSP instruction(s)"));
+    CHECK(contains(first, "stepped 2 CSP instructions"));
     mm.run({"step", "100"});
     CHECK(mm.state().instructions == 4);
     CHECK(mm.csp().core().registers().src() == 0x0035);
     // No more changes: the loop runs out the count.
     const std::string last = mm.run({"step", "100"});
     CHECK(mm.state().stop == CspStop::None);
-    CHECK(contains(last, "stepped 100 CSP instruction(s)"));
+    CHECK(contains(last, "stepped 100 CSP instructions"));
 }
 
 TEST_CASE("csp debug: break csp src <value> stops only at that value, and report runs on")
@@ -1011,11 +1011,11 @@ TEST_CASE("csp debug: break list and break clear cover the event breakpoints; cl
     mm.run({"break", "csp", "io", "b0-bf", "report"});
     const std::string list = mm.run({"break", "list"});
     CAPTURE(list);
-    CHECK(contains(list, "4 breakpoint(s):"));
+    CHECK(contains(list, "4 breakpoints:"));
     CHECK(contains(list, "  csp src change\n"));
     CHECK(contains(list, "  csp level m\n"));
     CHECK(contains(list, "  csp io B0-BF report\n"));
-    CHECK(contains(mm.run({"break", "clear", "csp"}), "cleared 3 event breakpoint(s) on csp"));
+    CHECK(contains(mm.run({"break", "clear", "csp"}), "cleared 3 event breakpoints on csp"));
     CHECK(mm.csp().core().breakpoints().size() == 1);
     mm.run({"break", "csp", "src", "change"});
     mm.run({"break", "clear"});
@@ -1032,7 +1032,7 @@ TEST_CASE("csp debug: trace history keeps the last instructions; show csp histor
     mm.run({"step", "9"});
     const std::string h = mm.run({"show", "csp", "history", "4"});
     CAPTURE(h);
-    CHECK(contains(h, "last 4 cs instruction(s)"));
+    CHECK(contains(h, "last 4 cs instructions"));
     CHECK(contains(h, "0000000008 0 0003 0003 0000 0000  B 003\n"));
     const std::string hot = mm.run({"show", "csp", "hot", "2"});
     CAPTURE(hot);
@@ -1078,7 +1078,7 @@ TEST_CASE("csp debug: trace history records the MSP too; show cpu history and ho
     CHECK(mm.machine->msp().historyCount() > 0);
     const std::string h = mm.run({"show", "cpu", "history", "2"});
     CAPTURE(h);
-    CHECK(contains(h, "MSP instruction(s), oldest first"));
+    CHECK(contains(h, "MSP instructions, oldest first"));
     CHECK(contains(mm.run({"show", "cpu", "hot", "1"}), "hottest IARs"));
     mm.run({"trace", "off"});
 }
@@ -1108,6 +1108,51 @@ TEST_CASE("csp debug: set csp symbols names addresses in dis cs, break cs and hi
         out << "zz9 name\n";
     }
     CHECK(contains(refusal([&] { mm.cli->executeTokens({"set", "csp", "symbols", bad.string()}); }), "line 1"));
+}
+
+TEST_CASE("csp debug: trace src shows a reference code that stays up, once")
+{
+    MicrocodeMachine mm(srcProgram());
+    const auto lines = [](const std::string& text) {
+        std::size_t n = 0;
+        for (std::size_t at = text.find("src   SRC "); at != std::string::npos; at = text.find("src   SRC ", at + 1)) n++;
+        return n;
+    };
+    CHECK(contains(mm.run({"trace", "src"}), "trace = Src"));
+    CHECK(lines(mm.run({"step", "20"})) == 0);
+    // 0034 is gone after two instructions; 0035 stays.
+    const std::string out = mm.run({"step", "100000"});
+    CAPTURE(out);
+    CHECK(contains(out, "src   SRC 0035 after 4 CSP instructions"));
+    CHECK(lines(out) == 1);
+    CHECK(lines(mm.run({"step", "100000"})) == 0);
+
+    // The code the CSP stops with is shown at once.
+    MicrocodeMachine halt(srcProgram());
+    halt.run({"trace", "src"});
+    halt.run({"break", "csp", "src", "34"});
+    const std::string stopped = halt.run({"step", "20"});
+    CAPTURE(stopped);
+    CHECK(contains(stopped, "src   SRC 0034 after 2 CSP instructions"));
+    CHECK(lines(stopped) == 1);
+
+    // A change made while the class is off is not shown late.
+    MicrocodeMachine off(srcProgram());
+    CHECK(lines(off.run({"step", "100020"})) == 0);
+    off.run({"trace", "src"});
+    CHECK(lines(off.run({"step", "20"})) == 0);
+}
+
+TEST_CASE("csp debug: the microcode CSP starts with trace src, unless the operator chose")
+{
+    monitor::SimulatorSession session;
+    const auto run = [&](const std::string& line) { return output([&] { session.execute(line); }); };
+    CHECK(contains(run("trace"), "trace is None"));
+    run("set machine model 5362");
+    run("set machine csp-type microcode");
+    CHECK(contains(run("trace"), "trace is Src"));
+    run("trace off");
+    CHECK(contains(run("trace"), "trace is None"));
 }
 
 TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
@@ -1151,7 +1196,7 @@ TEST_CASE("csp debug: break cpu svc and stop watch the MSP's self-stops; list an
     CAPTURE(list);
     CHECK(contains(list, "  cpu svc 40 report\n"));
     CHECK(contains(list, "  cpu stop\n"));
-    CHECK(contains(mm.run({"break", "clear", "cpu"}), "cleared 2 event breakpoint(s) on cpu"));
+    CHECK(contains(mm.run({"break", "clear", "cpu"}), "cleared 2 event breakpoints on cpu"));
     CHECK(mm.csp().mspConditions().empty());
 }
 

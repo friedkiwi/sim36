@@ -180,8 +180,7 @@ void SimulatorSession::firmwareCommand(const Args& a)
                            r.rosOffset, r.rosOffset + r.rosBytes - 1, r.loadAddress,
                            r.loadAddress + r.rosWords() - 1, found.describe());
         }
-        fmt::print("lookup: the configured path, else the file in {}; 'firmware fetch <model>' downloads a missing "
-                   "one from bitsavers\n",
+        fmt::print("lookup: the configured path, else the file in {}; 'firmware fetch <model>' downloads it\n",
                    locator.folder());
         return;
     }
@@ -206,8 +205,7 @@ void SimulatorSession::firmwareCommand(const Args& a)
             }
             const std::string configured = firmwarePath(r->item);
             if (!configured.empty())
-                say(fmt::format("firmware {}: note: the configured path {} is used before it; 'set firmware {} "
-                                "default' uses the file in the current folder",
+                say(fmt::format("firmware {}: the configured path {} comes first; 'set firmware {} default' uses this file",
                                 r->item, configured, r->item));
         }
         return;

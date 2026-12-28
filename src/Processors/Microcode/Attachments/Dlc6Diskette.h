@@ -75,6 +75,7 @@ private:
     bool storageToController() const override { return (reg_[0x6] & 0xA0) != 0; }
     bool diagnosticWrap() const override { return (reg_[0xA] & 0x80) != 0; }
     void resultReady(const std::vector<uint8_t>& result) override;
+    void recordsMoved(bool write, long long records) override;
 
     void indexPulse();
     void serializerStrobe(uint8_t value);

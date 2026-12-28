@@ -188,8 +188,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         // name with a distinct arm for it.
         m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
         post(iob, DisketteIoBlock::kNotReady);
-        trace_.diskIo("  no diskette in the drive - iob+{} = {:02X}, completion {:02X} (SA21-9243-4 8-7: 43 = not ready or "
-                      "empty slot). `diskette insert <image>` puts one in",
+        trace_.diskIo("  no diskette in the drive: iob+{} = {:02X}, completion {:02X}",
                       kOffDeviceStatus, kNotInThisConfiguration, 0x40 | DisketteIoBlock::kNotReady);
         return true;
     }
@@ -240,9 +239,7 @@ bool VirtualDiskette::dispatch(int iob, int command, int modifier, int bufferFie
             // Refused, not answered: a command this model cannot perform on a
             // diskette that IS present is an emulator gap, and answering
             // would let the guest run on believing a transfer happened.
-            trace_.diskIo("  command {:02X} ({}) is NOT IMPLEMENTED. The decoded set is {}. SA21-9243-4 figure 8-3 (8-8) "
-                          "lists the device's commands; this model implements the ones MSIPL phase 1 issues plus read "
-                          "and write",
+            trace_.diskIo("  command {:02X} ({}) not implemented; decoded set {}",
                           command, DisketteIoBlock::commandName(command), DisketteIoBlock::knownCommands());
             post(iob, DisketteIoBlock::kPermanentError);
             return false;
@@ -287,12 +284,10 @@ bool VirtualDiskette::readyLatchRejects(int iob, int command, int modifier)
     if (!toDrive) return false;
     if (isRecalibrate(iob, command, modifier)) {
         mediaChanged_ = false;
-        trace_.diskIo("  the recalibrate turns the 'diskette ready' latch on again: the drive is ready (5360 theory, "
-                      "diskette seek operation; SA21-9243-4 8-13)");
+        trace_.diskIo("  recalibrate: the drive is ready again");
         return false;
     }
-    trace_.diskIo("  the diskette was changed and the drive has not been recalibrated since: not ready, the command is "
-                  "rejected without touching the medium - completion 43 (SA21-9243-4 8-7, 8-13, 8-14)");
+    trace_.diskIo("  diskette changed, not recalibrated since: not ready, completion 43");
     post(iob, DisketteIoBlock::kNotReady);
     return true;
 }
@@ -344,8 +339,7 @@ bool VirtualDiskette::checkStamp(int iob)
         return false;
     }
     if (!std::equal(stamp_.begin(), stamp_.end(), rec.begin())) {
-        trace_.diskIo("  the diskette was changed: record 3 holds {:02X}{:02X}{:02X}{:02X}, not the kept stamp "
-                      "{:02X}{:02X}{:02X}{:02X} - completion 43",
+        trace_.diskIo("  diskette changed: record 3 holds {:02X}{:02X}{:02X}{:02X}, kept stamp {:02X}{:02X}{:02X}{:02X}; completion 43",
                       rec[0], rec[1], rec[2], rec[3], stamp_[0], stamp_[1], stamp_[2], stamp_[3]);
         post(iob, DisketteIoBlock::kNotReady);
         stampState_ = StampState::Changed;
@@ -370,8 +364,7 @@ bool VirtualDiskette::seek(int iob, int modifier)
             // SA21-9243-4 8-13: FFFF in the sequential sector address IS the
             // recalibrate, the only way to clear a not-ready condition.  It
             // is the only seek phase 1 and the reload module ever issue.
-            trace_.diskIo("  seek: sequential sector address FFFF is a RECALIBRATE (SA21-9243-4 8-13). No carriage to move "
-                          "on a flat image");
+            trace_.diskIo("  seek: sequential sector FFFF is a recalibrate");
             post(iob, 0);
             return true;
         }
@@ -391,8 +384,7 @@ bool VirtualDiskette::seek(int iob, int modifier)
 
     int c = m_.readByte(iob + DisketteIoBlock::kOffCylinder);
     if (c == DisketteIoBlock::kChrnxRecalibrate) {
-        trace_.diskIo("  seek: CHRNX cylinder FF is a RECALIBRATE (SA21-9243-4 8-12, 8-13). No carriage to move on a "
-                      "flat image");
+        trace_.diskIo("  seek: CHRNX cylinder FF is a recalibrate");
         post(iob, 0);
         return true;
     }
@@ -430,8 +422,7 @@ void VirtualDiskette::writeBackChrnx(int iob, int c, int h, int r, int n, int re
     m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, static_cast<uint8_t>(residual & 0xFF));
     if (!done.chr) {
         m_.writeHalf(iob + DisketteIoBlock::kOffNextSequentialSector, static_cast<uint16_t>(done.nextSequential));
-        trace_.diskIo("  completion: sides byte iob+18 = {:02X} is neither 00 nor 80, so the driver posts a sequential "
-                      "completion: iob+1C..1D -> {}, residual {:02X}",
+        trace_.diskIo("  completion: sides byte iob+18 = {:02X} is not 00 or 80; sequential: iob+1C..1D -> {}, residual {:02X}",
                       sides, done.nextSequential, residual & 0xFF);
         return;
     }
@@ -474,8 +465,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         // loop by the HDR1 end of extent.  The measured-silent answer is 40
         // with residual FF and nothing transferred, traced loudly.
         if (ss >= 1 && ss + records - 1 > g.lastSequentialSector() && declared == 1024) {
-            trace_.diskIo("  sequential sector {}..{} runs past the last sequential sector of this volume ({}) - end of "
-                          "volume; residual FF, nothing transferred",
+            trace_.diskIo("  sequential sectors {}..{} run past the last one ({}): end of volume, residual FF, nothing transferred",
                           ss, ss + records - 1, g.lastSequentialSector());
             m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, 0xFF);
             post(iob, 0);
@@ -491,9 +481,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
                 // data sectors were transferred or ... the number of sectors
                 // that were not transferred, -1".  Measured: 42 here produced
                 // SYS-3900, 43 SYS-3906, and 40 + residual is silent.
-                trace_.diskIo("  sequential sector {} is past the last sector of this volume ({}) - nothing transferred, "
-                              "residual {}, completion 40. The caller learns the diskette is finished from the short "
-                              "count, not from an error",
+                trace_.diskIo("  sequential sector {} is past the end of this volume ({}): nothing transferred, residual {}, completion 40",
                               ss, g.toString(), records - 1);
                 m_.writeByte(iob + DisketteIoBlock::kOffResidualSectorCount, static_cast<uint8_t>(records - 1));
                 post(iob, 0);
@@ -501,14 +489,12 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
             }
             // Address zero, the only way to get here.  Cylinder 0 is outside
             // this address space by SA21-9243-4 8-12.
-            trace_.diskIo("  sequential sector {:04X} is not a data address on this volume ({}); SA21-9243-4 8-12 starts "
-                          "at 0001 = cylinder 1 head 0 record 1 and cylinder 0 cannot be addressed this way",
+            trace_.diskIo("  sequential sector {:04X} is not a data address on this volume ({})",
                           ss, g.toString());
             post(iob, DisketteIoBlock::kPermanentError);
             return true;
         }
-        trace_.diskIo("  sequential sector {} ({} record(s) of {} B) = C/H/R {}/{}/{}; count from iob+11..12, and the "
-                      "System/34's +7 position iob+23 reads {:02X}",
+        trace_.diskIo("  sequential sector {} ({} records of {} B) = C/H/R {}/{}/{}; S/34 count iob+23 = {:02X}",
                       ss, records, declared, c, h, r, m_.readByte(iob + DisketteIoBlock::kOffSequentialCountS34));
     } else {
         c = m_.readByte(iob + DisketteIoBlock::kOffCylinder);
@@ -518,13 +504,13 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         int x = m_.readByte(iob + DisketteIoBlock::kOffRecordCount);
         records = x + 1;
         declared = DisketteIoBlock::sectorBytesOf(n);
-        trace_.diskIo("  CHRNX C={} H={} R={} N={} ({} B) X={} ({} record(s))", c, h, r, n, declared, x, records);
+        trace_.diskIo("  CHRNX C={} H={} R={} N={} ({} B) X={} ({} records)", c, h, r, n, declared, x, records);
         if (pastLastIndex(iob, c, h, r, n, records)) return true;
         if (writing && c == 0 && h == 0 && r == kStampRecord) keepStamp(bufferField);
     }
 
     if (declared == 0) {
-        trace_.diskIo("  the record length code is not one of 0=128 1=256 2=512 3=1024 (SA21-9243-4 8-11)");
+        trace_.diskIo("  record length code is not 0-3 (128, 256, 512, 1024 bytes)");
         post(iob, DisketteIoBlock::kPermanentError);
         return false;
     }
@@ -556,8 +542,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         return true;
     }
     if (!medium()->formatted()) {
-        trace_.diskIo("  C/H/R {}/{}/{}: NO RECORD FOUND - the diskette is not formatted, so no sector has an ID to "
-                      "match. Completion 41; SSP's INIT ...,FORMAT formats it",
+        trace_.diskIo("  C/H/R {}/{}/{}: no record found, diskette not formatted; completion 41",
                       c, h, r);
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
@@ -572,9 +557,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     // holds.
     int actual = g.trackSectorBytes(c, h);
     if (actual < declared) {
-        trace_.diskIo("  the IOB asks for {}-byte records but cylinder {} head {} of this volume is recorded {} bytes per "
-                      "sector, which cannot hold one. The volume declares its own geometry (VOL1+75) and this model "
-                      "believes the volume.",
+        trace_.diskIo("  IOB asks for {}-byte records; cylinder {} head {} has {}-byte sectors",
                       declared, c, h, actual);
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
@@ -590,16 +573,13 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     int cc = c, hh = h, rr = r;
     for (int i = 0; i < records; i++) {
         if (g.trackSectorBytes(cc, hh) < declared) {
-            trace_.diskIo("  record {} of {} falls on cylinder {} head {}, which is recorded {} bytes per sector and cannot "
-                          "hold a {}-byte record. A transfer does not cross into a track too small for it; SA21-9243-4 8-9 "
-                          "has a 'return control on end of track' modifier bit for callers that care, and nothing in this "
-                          "corpus exercises it",
+            trace_.diskIo("  record {} of {}: cylinder {} head {} has {}-byte sectors, too small for {}; end of track",
                           i + 1, records, cc, hh, g.trackSectorBytes(cc, hh), declared);
             post(iob, DisketteIoBlock::kEndOfTrack);
             return true;
         }
         if (i + 1 < records && !medium()->next(cc, hh, rr)) {
-            trace_.diskIo("  {} record(s) from C/H/R {}/{}/{} runs past the end of the volume", records, c, h, r);
+            trace_.diskIo("  {} records from C/H/R {}/{}/{} run past the end of the volume", records, c, h, r);
             post(iob, DisketteIoBlock::kEndOfVolume);
             return true;
         }
@@ -620,7 +600,7 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
     // The SVC 45 leg may name one of the assist's own buffers instead.
     const bool hostBuffer = usesHostBuffer();
     if (hostBuffer && length > host_->capacity) {
-        trace_.diskIo("  {} record(s) of {} B do not fit the assist's {}-byte buffer", records, declared,
+        trace_.diskIo("  {} records of {} B do not fit the assist's {}-byte buffer", records, declared,
                       host_->capacity);
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
@@ -673,10 +653,10 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         // one the drive compares against.
         if (stampState_ == StampState::Saving) stampState_ = StampState::Kept;
         if (hostBuffer)
-            trace_.diskIo("  wrote {} record(s) of {} B from the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
+            trace_.diskIo("  wrote {} records of {} B from the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
                           declared, c, h, r, cc, hh, rr);
         else
-            trace_.diskIo("  wrote {} record(s) of {} B from guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records,
+            trace_.diskIo("  wrote {} records of {} B from guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records,
                           declared, addr, c, h, r, cc, hh, rr);
     } else {
         if (hostBuffer) std::memcpy(host_->data, buffer.data(), static_cast<std::size_t>(length));
@@ -689,10 +669,10 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
         readsIssued_++;
         recordsRead_ += records;
         if (hostBuffer)
-            trace_.diskIo("  read {} record(s) of {} B to the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
+            trace_.diskIo("  read {} records of {} B to the assist's buffer, C/H/R {}/{}/{} through {}/{}/{}", records,
                           declared, c, h, r, cc, hh, rr);
         else
-            trace_.diskIo("  read {} record(s) of {} B to guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared,
+            trace_.diskIo("  read {} records of {} B to guest {:06X}, C/H/R {}/{}/{} through {}/{}/{}", records, declared,
                           addr, c, h, r, cc, hh, rr);
     }
 
@@ -798,9 +778,7 @@ bool VirtualDiskette::readToDeletedLabel(int iob, int bufferField, int h, int r,
     const int first = DisketteIoBlock::chrnxIndex(0, h, r, n, sides);
     const int end = h == 0 ? DisketteIoBlock::kLabelTrackRecords : 2 * DisketteIoBlock::kLabelTrackRecords;
     const int x = records - 1;
-    trace_.diskIo("  C/H/R {}/{}/{} starts with 'D' and carries a deleted-data mark: D1 does not read it "
-                  "(SA21-9243-4 8-8). {} record(s) read before it; on the label cylinder the request ends 44, end of "
-                  "track (the error-recovery read)",
+    trace_.diskIo("  C/H/R {}/{}/{} has a deleted-data mark; {} records read before it, end of track (44)",
                   cc, hh, rr, stop);
     writeBackChrnx(iob, 0, h, r, n, end - first, x - (end - first));
     post(iob, DisketteIoBlock::kEndOfTrack);
@@ -820,8 +798,7 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
     // read, a write, a seek and a format alike.  Its completion address is whatever the driver last
     // computed, so this model leaves the IOB's completion fields alone.
     if (c == DisketteIoBlock::kFirstAlternateCylinder || c == DisketteIoBlock::kFirstAlternateCylinder + 1) {
-        trace_.diskIo("  cylinder {} is an alternate cylinder: the driver completes the request 40 without doing it "
-                      "(the diskette driver) - nothing transferred, completion fields left as they were",
+        trace_.diskIo("  cylinder {} is an alternate cylinder: nothing transferred, completion 40",
                       c);
         post(iob, 0);
         return true;
@@ -830,8 +807,7 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
     const int sides = m_.readByte(iob + DisketteIoBlock::kOffSides);
     const int next = DisketteIoBlock::chrnxIndex(c, h, r, n, sides) + records;
     if (next <= DisketteIoBlock::kLastIndex1024) return false;
-    trace_.diskIo("  C/H/R {}/{}/{}, {} record(s) of 1024 B, ends at linear record {}, past {} (the last record of "
-                  "cylinder 74): END OF VOLUME, completion 42, nothing transferred (the diskette driver)",
+    trace_.diskIo("  C/H/R {}/{}/{}, {} records of 1024 B, ends at linear record {}, past {}: end of volume, completion 42",
                   c, h, r, records, next, DisketteIoBlock::kLastIndex1024);
     writeBackChrnx(iob, c, h, r, n, records);
     post(iob, DisketteIoBlock::kEndOfVolume);
@@ -845,9 +821,7 @@ bool VirtualDiskette::pastLastIndex(int iob, int c, int h, int r, int n, int rec
 void VirtualDiskette::traceWriteProtected(const char* what)
 {
     protectedWrites_++;
-    trace_.diskIo("  WRITE PROTECTED - {} is attached read-only, which the drive presents as a write-protected "
-                  "diskette: {} refused by the drive, nothing written, completion 45 (the IOP's 02/88, the "
-                  "diskette error recovery). `attach diskette0 <image> rw` makes it writable",
+    trace_.diskIo("  {} is write-protected: {}, nothing written, completion 45",
                   medium()->path(), what);
 }
 
@@ -866,8 +840,7 @@ void VirtualDiskette::traceWriteProtected(const char* what)
 bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField)
 {
     if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
-        trace_.diskIo("  write control records with sequential-sector addressing: the driver's record loop runs only "
-                      "on the label cylinder, which sequential addressing cannot reach - nothing written, completion 40");
+        trace_.diskIo("  write control records with sequential addressing: nothing written, completion 40");
         post(iob, 0);
         return true;
     }
@@ -882,8 +855,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     if (pastLastIndex(iob, c, h, r, n, x + 1)) return true;
 
     if (c != 0) {
-        trace_.diskIo("  off the label cylinder the driver writes no control record (its loop needs C = 0 and iob+07 bit "
-                      "6) - nothing written, completion 40");
+        trace_.diskIo("  write control records off the label cylinder: nothing written, completion 40");
         writeBackChrnx(iob, c, h, r, n, x + 1);
         post(iob, 0);
         return true;
@@ -944,8 +916,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     }
     writesIssued_++;
     recordsWritten_ += count;
-    trace_.diskIo("  wrote the buffer's first {}-byte record as a control record to C/H/R 0/{}/{} through 0/{}/{} ({} "
-                  "record(s), one buffer record repeated), completion {:02X}",
+    trace_.diskIo("  wrote the first {}-byte record as control records to C/H/R 0/{}/{} through 0/{}/{} ({} records), completion {:02X}",
                   declared, h, r, h, r + count - 1, count, 0x40 | completion);
     finish();
     return true;
@@ -1002,8 +973,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
 
     if (c == 0 && h == 0 && n == 0 && !mfm) {
         formatState_ = FormatState::LabelHead0;
-        trace_.diskIo("  label track head 0: a format sequence begins; the whole diskette is formatted when the first "
-                      "data track's request arrives");
+        trace_.diskIo("  label track head 0: format sequence begins");
         return done();
     }
     if (formatState_ == FormatState::LabelHead0 && c == 0 && h == 1 && n == 1 && mfm) {
@@ -1075,8 +1045,7 @@ bool VirtualDiskette::select(int iob)
 {
     int slot = m_.readByte(iob + DisketteIoBlock::kOffAutoloaderSlot);
     if (slot != DisketteIoBlock::kIoSlot1 && slot != 0) {
-        trace_.diskIo("  select slot {:02X}: this model is a single-slot drive, so only slot 01 (I/O slot 1, SA21-9243-4 "
-                      "8-10) exists. Slots 02 and up are the 72MD magazine's and there is no magazine here",
+        trace_.diskIo("  select slot {:02X}: single-slot drive, only slot 01 exists; not ready",
                       slot);
         post(iob, DisketteIoBlock::kNotReady);
         return true;
@@ -1104,8 +1073,7 @@ bool VirtualDiskette::autoloader(int iob, int command)
 {
     // DA arms the stamp as DE does.
     if (command == DisketteIoBlock::kCommandOrientAutoloader) stampState_ = StampState::Armed;
-    trace_.diskIo("  {} ({:02X}) is a 72MD autoloader command (SA21-9243-4 8-8); this drive has one slot and no picker, so "
-                  "there is nothing to move. Completed 40; that answer on real hardware without a magazine is not certain",
+    trace_.diskIo("  {} ({:02X}) is an autoloader command; single-slot drive, completed 40",
                   DisketteIoBlock::commandName(command), command);
     post(iob, 0);
     return true;
@@ -1126,8 +1094,7 @@ bool VirtualDiskette::acknowledgeVirtualCspOperation(int iob, int command)
     // Do not allow status left by an earlier physical-media operation to be
     // mistaken for the result of this successful no-op.
     for (int n = 0; n < 4; ++n) m_.writeByte(iob + DisketteIoBlock::kOffStatus0 + n, 0);
-    trace_.csp("virtual Advanced/36 CSP: control-storage operation {:02X} acknowledged successfully; no physical "
-               "microcode is loaded or retained (acknowledgement {})",
+    trace_.csp("virtual Advanced/36 CSP: control-storage operation {:02X} acknowledged (count {})",
                command, virtualCspOperations_);
     post(iob, 0);
     return true;

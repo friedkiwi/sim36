@@ -939,7 +939,7 @@ holds a medium to a host file, or for `tape0` a folder, and `snapshot info`
 marks those as `(extractable)`.
 
 Version 43 and older have no index; this build refuses them by name
-("written before checkpoints had a section index"). Checkpoints never
+("predates the section index"). Checkpoints never
 migrate.
 
 **The microcode CSP's record** (`MicrocodeControlProcessor::saveCheckpoint`,
@@ -1237,6 +1237,13 @@ and their instruction traces must be the same line for line up to the CSP's
 first stop. The reference trace is derived from IBM's ROS, so it is made on
 the user's machine and kept outside the repository, like the ROS itself.
 
+**The reference codes.** `trace src` prints a line, tagged `src`, for each
+system reference code that stays up for 100,000 CSP instructions, or that
+the CSP stops with: `SRC E080 after 3 CSP instructions`. Programs flip
+through codes too fast to read; `break csp src change report` shows them all.
+The microcode CSP starts with it on, so an IPL shows its progress on the
+console; `trace off` turns it off, and choosing other classes replaces it.
+
 **The trace.** `trace csp` writes one line per CSP instruction through the
 monitor's tracer, tagged `csp` (the format is in
 `src/Processors/Microcode/CspTrace.h`):
@@ -1398,8 +1405,8 @@ refusals, and checks completion.
 |---|---|
 | `dis cs [a] [n]` | `aaaa  wwww [wwww]  <instruction>`; default the running level's MAR, 16 instructions; the word after a prefix is shown as the prefix modifies it |
 | `dump cs <a> [len]` | `aaaa  wwww ...`, eight words a line; `len` hex words, default 40 |
-| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n word(s) at cs aaaa` |
-| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n match(es) for m word(s)` |
+| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n words at cs aaaa` |
+| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n matches for m words` |
 | `watch cs <a> [len]` | `len` hex words, default 1; each store prints `watch cs aaaa <- wwww (was wwww)  at cs iiii, level l` and the CSP runs on; `poke cs` is reported too |
 | `watch <a> [len]` | on the microcode CSP a write by a CSP instruction (a cycle steal or a store into main storage) ends its line with `by cs iiii, level l, instruction n`: the instruction that stored, its level and the CSP's count |
 | `watch list` | both kinds: MSP ranges, then `cs` ranges |
@@ -1473,13 +1480,10 @@ Where the build differs from 17.1 and 17.2, and why:
   `sector <n>` shows a held sector from the drive. Both go through
   `MicrocodeControlProcessor::fixedDiskStores()`, which is read-only.
   `snapshot show <file> disk` reads the same store from a checkpoint.
-- **`diskette` counts the microcode CSP's reads.** Its `reads` and
-  `writes` line is the native device layer's count; on the microcode CSP
-  a second line, `by the microcode CSP's diskette card`, counts the READ
-  and WRITE DATA commands the card's controller ran on the drive and the
-  records they moved (the wrap's own tracks are not counted). Before, a
-  Reload that read the IPL program from the diskette still showed
-  `reads 0`.
+- **`trace disk` counts the microcode CSP's diskette reads and writes.**
+  After each READ or WRITE DATA command a line gives the records it moved
+  and the totals of commands and records so far (the wrap's own tracks are
+  not counted).
 - **`start` on the microcode CSP** no longer calls the MSP's start; like
   `step` it leaves the MSP to the microcode (bug 2 of 17.1). An MSP
   breakpoint stops the run loop (bug 1).
@@ -1495,7 +1499,7 @@ has it started, so `step N` counts **CSP instructions, and only those**:
   and the status line give. A prefix and the instruction it modifies are
   two. They run as one step (I-51: no interrupt, no clock tick between), and
   a step never splits them, so a step that would end between them runs
-  both and reports N+1. `stepped n CSP instruction(s)` is always the true
+  both and reports N+1. `stepped n CSP instructions` is always the true
   count.
 - **The MSP runs as it would in an uninterrupted run.** While it runs, the
   loop gives it one instruction after each quantum of up to four CSP
@@ -3132,8 +3136,8 @@ fix the lines draw clean too, so the install was never at fault; stage 5
 of `ssp_install_5362` checks that the heading rows stay blank where the
 pieces landed.
 
-`console screen` shows the console at any point; `diskette` counts what the
-microcode's diskette card read; `show csp` shows the panel SRC and the
+`console screen` shows the console at any point; `trace disk` counts what
+the microcode's diskette card read; `show csp` shows the panel SRC and the
 disk's written sectors; `snapshot extract` writes a checkpoint's disk to a
 host file for the volume tools.
 

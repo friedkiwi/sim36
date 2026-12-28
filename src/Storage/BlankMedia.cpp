@@ -79,8 +79,7 @@ bool allDigits(const std::string& s)
 [[noreturn]] void badSize(const std::string& text, const std::string& why)
 {
     throw std::invalid_argument(fmt::format(
-        "disk size '{}': {}. Give megabytes with an M suffix (M = 1048576 bytes; a multiple of 5M, "
-        "such as 20M, 30M, 60M or 200M) or an exact byte count that is a multiple of {}",
+        "disk size '{}': {}; give a multiple of 5M (such as 200M) or a byte count, a multiple of {}",
         text, why, BlankMedia::kBlockBytes));
 }
 
@@ -192,8 +191,7 @@ BlankMedia::DisketteFormat BlankMedia::parseDisketteType(const std::string& rawT
         f.dataSectorBytes = 128;
     } else {
         throw std::invalid_argument(fmt::format(
-            "diskette type '{}' is not one of 8 (8-inch 2D, as on the 5360/5362), 5.25 (5 1/4-inch, as on the "
-            "5363/5364), 2D (same as 8) or 1 (8-inch Diskette 1)", rawType));
+            "diskette type '{}': use 8 (8-inch), 5.25, 2D (same as 8) or 1 (Diskette 1)", rawType));
     }
     const std::string bytes = trim(rawBytes);
     if (bytes.empty()) return f;
@@ -206,9 +204,7 @@ BlankMedia::DisketteFormat BlankMedia::parseDisketteType(const std::string& rawT
         throw std::invalid_argument(fmt::format("diskette sector size '{}' is not 128, 256, 512 or 1024", rawBytes));
     if (f.diskette1 && n != 128)
         throw std::invalid_argument(fmt::format(
-            "a Diskette 1 is created with 128-byte sectors (INIT FORMAT). Its 512-byte FORMAT2 layout is "
-            "one-sided, and the drive reads every volume whose sectors are not 128 bytes as two-sided, so it "
-            "would not mount; use type 8 for {}-byte sectors", n));
+            "Diskette 1 (type 1) takes only 128-byte sectors; use type 8 for {}-byte sectors", n));
     if (!f.diskette1 && n == 128)
         throw std::invalid_argument(
             "128-byte data sectors are the one-sided Diskette 1 format; use type 1 for them");

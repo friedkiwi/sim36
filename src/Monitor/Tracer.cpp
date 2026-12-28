@@ -157,7 +157,7 @@ void Tracer::flushDeferred(const std::string& why)
 {
     std::lock_guard<std::mutex> lock(gate_);
     if (deferredCount_ == 0) return;
-    fmt::print(out_, "--- deferred trace: last {} line(s) before {} ---\n", deferredCount_, why);
+    fmt::print(out_, "--- deferred trace: last {} lines before {} ---\n", deferredCount_, why);
     const int first = (deferredNext_ - deferredCount_ + kDeferredCapacity) % kDeferredCapacity;
     for (int i = 0; i < deferredCount_; ++i)
         fmt::print(out_, "{}\n", deferred_[static_cast<std::size_t>((first + i) % kDeferredCapacity)]);

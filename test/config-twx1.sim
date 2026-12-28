@@ -1,0 +1,15 @@
+# Transcript: a bus given to TWX1 has no listening stations of its own.
+set terminal multiplex listen 127.0.0.1:2597
+set station 0.2 listen 127.0.0.1:2592
+set station 0.3 listen off
+set station 0.4 listen off
+set station 0.5 listen off
+set station 0.6 listen off
+set terminal twx1 0 listen 127.0.0.1:2593
+set terminal multiplex on
+set terminal multiplex off
+show terminal
+# Taking the bus back starts its stations' listeners again.
+set terminal twx1 0 off
+show terminal
+quit

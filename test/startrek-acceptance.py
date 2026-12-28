@@ -381,7 +381,7 @@ def main():
                    install_library,
                    "FROMLIBR procedure is running", 300)
             export_trace = monitor_text(export_mark)
-            if "NOT MAPPED" in export_trace:
+            if "tape operation not mapped" in export_trace:
                 raise AssertionError("FROMLIBR used an unmapped tape command\n%s" %
                                      export_trace[-12000:])
             if os.environ.get("STARTREK_TRACE"):

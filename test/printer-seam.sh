@@ -95,14 +95,14 @@ check "the request is routed by unit address to the printer" "$TMP/idle.out" \
 # With no client the printer is switched off: the guest is told so (device not
 # attached, completion 41) instead of being told a page printed that went
 # nowhere, so SSP keeps its spool file.
-check "with nothing attached the printer answers NOT READY" "$TMP/idle.out" \
-      "Output Data on printer 0.4: PRINTER NOT READY - no TN5250 printer client is in session"
+check "with nothing attached the printer answers not ready" "$TMP/idle.out" \
+      "Output Data on printer 0.4: printer not ready (no TN5250 printer client)"
 check "and the guest sees device not attached, completion 41" "$TMP/idle.out" \
-      "+13=28 +17/18=02 03, completion 41; the guest keeps its spool file"
+      "completion 41, +13=28 +17/18=02 03"
 
-# Job boundaries follow the guest's Clear Printer; prtend is the manual one.
-check "end of job names the guest's Clear Printer" "$TMP/idle.out" \
-      "job boundaries follow the guest's Clear Printer (command 40)"
+# prtend ends the job by hand, and the trace names it.
+check "prtend ends the job and names itself" "$TMP/idle.out" \
+      "printer 0.4: end of job (the monitor's prtend)"
 
 # ---------------------------------------------------------------------------
 # 2. The configuration refuses what it cannot honestly express.
@@ -280,12 +280,12 @@ sleep 3
 "${PYTHON:-python3}" "$TMP/client.py" 12394 1 IBM-3180-2 > /dev/null 2>&1 || true
 wait "$emu2" 2>/dev/null || true
 
-check "a display client at a printer slot is REFUSED" "$TMP/mismatch.out" \
+check "a display client at a printer slot is refused" "$TMP/mismatch.out" \
       "session refused: terminal type IBM-3180-2 is a display, this is a printer station"
 check "the refusal is counted where an operator will see it" "$TMP/mismatch.out" \
-      "session(s) REFUSED for announcing a display terminal type at a printer slot"
+      "sessions refused: display terminal type at a printer slot"
 check "and no startup response was sent to it" "$TMP/mismatch.out" \
-      "0 startup response(s)"
+      "0 startup responses"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

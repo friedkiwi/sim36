@@ -101,16 +101,16 @@ check "put sends the data stream to the station" \
 check "put with invite sends it and conditions the station" \
       "put with invite: 8 bytes from guest 020700 to station 0.0"
 check "clear on a printer with no client answers printer not ready" \
-      "Clear Printer on printer 0.4: PRINTER NOT READY"
+      "Clear Printer on printer 0.4: printer not ready"
 check "clear on a DISPLAY is refused, not faked" \
-      "the 5250 device's clear is a screen operation and IWorkStationBackend has no equivalent"
+      "Clear on a display slot: not supported, refused"
 check "cancel invite stops the station reporting input" \
       "Cancel Invite -> 0.0 will not report input"
 
 # --- readScreen asks the display for its regen buffer; the console answers
 #     from its own (24x80 = 1920 bytes) and the IOB's 8 bytes take the head.
 check "readScreen copies the display's image up to the IOB length" \
-      "terminal image 1920 byte(s), 8 byte(s) to the guest buffer"
+      "terminal image 1920 bytes, 8 bytes to the guest buffer"
 
 # --- The read-back a filled sign-on screen needs. 22 dispatches to action 6.
 #     The IOB and its ACE remain pending.  A raw TN5250 reply must never be
@@ -119,7 +119,7 @@ check "readScreen copies the display's image up to the IOB length" \
 check "22 -> action 6 readInputFields" \
       "command 22 -> action code 6 -> ReadInputFields"
 check "readInputFields retains the guest IOB asynchronously" \
-      "Read Input Fields PENDING: controller retained IOB 020600"
+      "Read Input Fields pending: IOB 020600"
 if grep -qF "COMPATIBILITY PASS-THROUGH" "$TMP/out"; then
     echo "  FAIL  raw TN5250 input was copied into guest storage"
     fail=$((fail + 1))
@@ -134,9 +134,9 @@ fi
 #     Mapping one onto the other on a one-nibble resemblance is exactly the kind
 #     of guess this project keeps having to retract, so both are refused.
 check "21, SA21-9436's Output Data, is REFUSED" \
-      "command 21 (unknown) REFUSED"
+      "command 21 (unknown) refused"
 check "41, SA21-9436's Get Printer Status, is REFUSED" \
-      "command 41 (unknown) REFUSED"
+      "command 41 (unknown) refused"
 check "the refusal names the decoded set rather than just failing" \
       "02 12 22 27 32 33 40 42 43 47 62 A7 C3"
 
@@ -145,21 +145,21 @@ check "the refusal names the decoded set rather than just failing" \
 #     read, so FF in the command position is nothing and FF in the unit address
 #     is an invite whatever the command byte says.
 check "FF in the COMMAND byte is not a command" \
-      "command FF (unknown) REFUSED"
+      "command FF (unknown) refused"
 check "FF in the UNIT ADDRESS is the invite, via the WSCF decode" \
       "unit address FF -> the controller's invite"
 check "invite reaches every display slot and no printer" \
-      "2 display slot(s) invited"
+      "2 display slots invited"
 
 # --- The standalone WSDM compatibility adapter is a monitor-selected runtime
 # mode, never a process option and never the default. It wraps raw EBCDIC text
 # but preserves the original guest request accounting.
 check "wtd mode wraps raw WSDM text in 5250 orders" \
-      "WSDM text compatibility adapter wrapped 5 raw byte(s) as a 14-byte 5250 Write-To-Display"
+      "WSDM text adapter wrapped 5 raw bytes as a 14-byte 5250 Write To Display"
 check "output mode returns to diagnostic pass-through" \
       "station 0.0: output mode passthrough"
 check "experimental write-only-message renderer is selectable through the monitor" \
-      "rendered 5 WSDM byte(s) as 14 5250 byte(s)"
+      "write-only-message renderer: 5 WSDM bytes as 14 5250 bytes"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
