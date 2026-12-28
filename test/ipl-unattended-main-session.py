@@ -517,6 +517,7 @@ def main():
         # regression for the field offset of the unit block's work-space
         # pointer, read at hexadecimal 0x43 (decimal 43 was the old bug).
         command("trace ws")
+        wait_monitor("trace = Ws", timeout=30, after=mark)
         w2.type_at(22, 3, "1")
         w2.press("Enter")
         w2.wait_for_text("MENU COMMAND", timeout=90)
