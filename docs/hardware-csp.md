@@ -2863,9 +2863,11 @@ The station's own rules:
 
 **Not modelled.** Start-stop characters. Setup's line card test ends with
 them, so **option 1000 stops there with the card fitted**: a processor check
-halt at SRC CF82. So does a Reload with option 1000, which runs the same
-tests. That is the only one of its line tests that fails. Stepped
-over by hand, the setup runs to its end and shows line 1 as an SLCA with an
+halt at SRC CF82. That is the only one of its line tests that fails. A Reload
+with option 1000 does not get past CF82 either: it shows an error panel and
+waits, with the CSP running. The same test is the likely cause (INFERRED). So
+**SSP cannot be installed that way with the card fitted**. Stepped
+over by hand, the setup itself runs to its end and shows line 1 as an SLCA with an
 EIA/CCITT interface. ITB, and parity in BSC, are not modelled either. The
 station's state is not in a checkpoint.
 
