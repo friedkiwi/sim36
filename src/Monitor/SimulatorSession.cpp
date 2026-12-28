@@ -569,9 +569,7 @@ void SimulatorSession::setTerminal(const Args& a)
     if (a.size() >= 3 && eq(a[2], "multiplex")) setMultiplex(a);
     else if (a.size() >= 3 && eq(a[2], "twx1")) setTwx1(a);
     else
-        throw MonitorError("set terminal multiplex on|off | "
-                           "set terminal multiplex listen <host>:<port> | "
-                           "set terminal twx1 <bus> listen <host>:<port>|off");
+        throw MonitorError("set terminal multiplex on|off|listen <host>:<port> or twx1 <bus> listen <host>:<port>|off");
 }
 
 void SimulatorSession::setMachine(const Args& a)
