@@ -459,7 +459,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
                                          s->id() + " first");
         for (auto& a : machine->twinaxAddresses())
             if (a.printer->attached())
-                throw std::runtime_error("snapshot save cannot capture a live twinax printer; unplug printer " +
+                throw std::runtime_error("save snapshot cannot capture a live twinax printer; unplug printer " +
                                          a.printer->name() + " first");
         // A printer writing to the console, a file or a job directory is
         // local state the checkpoint carries; only a TN5250 printer client

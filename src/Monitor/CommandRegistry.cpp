@@ -62,6 +62,7 @@ const std::vector<Command>& table()
          "extract snapshot <file> <section> <out> [--yes] | extract diskette0 <name|id> <file> [text] | "
          "extract lib cs <id> <file> | extract firmware <model> <file>",
          "write part of a checkpoint, a diskette, a library or a ROS copy to a file", {}},
+        {"export", L::Machine, "session", "export diskette0 <file.imd> [--yes]", "write the diskette to an ImageDisk file", {}},
         {"fetch", L::Any, "session", "fetch firmware <model>|all [--offline]", "download the IPL ROS files of the hardware CSP", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
@@ -582,6 +583,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 3 && at(1, "diskette0")) words({"8", "5.25", "2D", "1"});
         else if (pos == 4 && at(1, "diskette0") && !at(3, "--yes")) words({"256", "512", "1024", "--yes"});
         else if (pos == 4 || pos == 5) words({"--yes"});
+    } else if (verb == "export") {
+        if (pos == 1) words({"diskette0"});
+        else if (pos == 2) out.paths = true;
+        else if (pos == 3) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
     } else if (verb == "remove" && pos == 1) {

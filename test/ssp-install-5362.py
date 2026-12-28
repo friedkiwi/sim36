@@ -40,6 +40,13 @@ starts from the checkpoint the stage before saved:
              in again, and the same sign-on typed at the terminal reaches the
              same main menu.  In real time, some 50 seconds; left out without
              SIM36_TWX1_TERMINAL.
+7. diskettes from the session checkpoint, twice at the same time: INIT with
+             FORMAT on a diskette of 1024-byte sectors, and with FORMAT2 on
+             one of 256-byte sectors, so both change the layout.  Then
+             BLDLIBR and SAVELIBR of TESTLIB to it, an export and an eject.
+             A second run from the same checkpoint, whose disk has no
+             TESTLIB, gets the diskette (the image, or the exported ImageDisk
+             file) and RESTLIBR brings the library back.
 
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
@@ -71,6 +78,7 @@ Environment (all IBM's, never part of the repository):
 
 Without any of them the gate is skipped (77).
 """
+import concurrent.futures
 import importlib.util
 import os
 import shutil
@@ -115,6 +123,13 @@ COMMAND = 40
 LISTING = 20
 # BLDLIBR from Enter to the menu (or its message) again.
 BUILD = 60
+# INIT with a format from Enter to the menu, and SAVELIBR or RESTLIBR.
+FORMAT_DISKETTE = 200
+SAVE_LIBRARY = 80
+# INIT's option, the sector size the diskette starts with, the image's size
+# after it, and the file the second run reads.
+FORMATS = [('FORMAT', 1024, 1021696, 'img'), ('FORMAT2', 256, 1255168, 'imd')]
+VOLUME = 'NEWVOL'
 # The library BLDLIBR builds, our own name, and the native gates' message
 # ID for a library or file that already exists.
 LIBRARY = 'TESTLIB'
@@ -268,6 +283,53 @@ def twx1_failure(result, menu):
     if '0 unmodelled command(s)' not in status[2]:
         return 'commands the terminal does not know: ' + status[2]
     return None
+
+
+def diskette_stage(sim, work, keep, ros, session, option, sectors, size, again):
+    """INIT, SAVELIBR, eject, insert and RESTLIBR with one format; returns
+    the failures."""
+    name = 'diskette-' + option.lower()
+    path = lambda kind: os.path.join(work, '%s.%s' % (name, kind))
+
+    def command(text, millions):
+        return ('type console %s\nstep %d\nsend console Enter\n' % (text, TYPE_FIELDS * 1000000) + wait(millions))
+
+    body = 'create diskette0 "%s" 8 %d --yes\n' % (path('img'), sectors)
+    body += command('INIT %s,SIM36GT,%s' % (VOLUME, option), FORMAT_DISKETTE)
+    body += command('BLDLIBR %s,40' % LIBRARY, BUILD)
+    body += command('SAVELIBR %s,1,%s' % (LIBRARY, VOLUME), SAVE_LIBRARY) + 'vtoc user\n'
+    body += 'export diskette0 "%s"\neject diskette0\n' % path('imd')
+    text = run_stage(sim, work, keep, name + '-save', ros, session, body)
+    messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
+    vtocs = user_vtocs(text)
+    if messages or len(vtocs) != 1 or (LIBRARY, 'Library') not in vtocs[0][1]:
+        return ['%s: INIT, BLDLIBR and SAVELIBR should end without a message; got %s, VTOC %s'
+                % (option, messages[:1], vtocs)]
+    with open(path('img'), 'rb') as f:
+        image = f.read()
+    failures = []
+    # The volume label is record 7 of the label track, the data set labels
+    # are records 8 to 26, all of 128 bytes.
+    label = [ebcdic(image[(r - 1) * 128:r * 128]) for r in range(1, 27)]
+    names = [l[5:22].strip() for l in label[7:] if l.startswith('HDR1')]
+    if len(image) != size or label[6][:10] != 'VOL1' + VOLUME:
+        failures.append('%s: the image should be %d bytes of volume %s; %d bytes, %r'
+                        % (option, size, VOLUME, len(image), label[6][:10]))
+    if names != [LIBRARY] or any(not l.startswith('D ') for l in label[8:]):
+        failures.append('%s: the label track should hold %s alone; %s' % (option, LIBRARY, names))
+    if not os.path.isfile(path('imd')):
+        failures.append('%s: export diskette0 wrote no file' % option)
+    if failures:
+        return failures
+    body = 'vtoc user\neject diskette0\nattach diskette0 "%s"\n' % path(again)
+    body += command('RESTLIBR %s' % LIBRARY, SAVE_LIBRARY) + 'vtoc user\n'
+    text = run_stage(sim, work, keep, name + '-restore', ros, session, body)
+    messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
+    held = [(LIBRARY, 'Library') in v[1] for v in user_vtocs(text)]
+    if messages or held != [False, True]:
+        failures.append('%s: RESTLIBR from the .%s should add %s without a message; got %s, in the VTOC before '
+                        'and after: %s' % (option, again, LIBRARY, messages[:1], held))
+    return failures
 
 
 def main():
@@ -518,14 +580,25 @@ def main():
         terminal = os.environ.get('SIM36_TWX1_TERMINAL', '')
         if not terminal:
             print('ssp-install-5362: twx1 stage left out: no SIM36_TWX1_TERMINAL')
-            return 0
-        result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
-        wrong = twx1_failure(result, menu)
+        else:
+            result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
+            wrong = twx1_failure(result, menu)
+            if wrong:
+                print('FAIL: twx1: ' + wrong)
+                print('\n'.join(result[2].splitlines()[-15:]))
+                return 1
+            print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
+
+        # 7. diskettes formatted, saved to, ejected and read back.
+        with concurrent.futures.ThreadPoolExecutor(len(FORMATS)) as pool:
+            runs = [pool.submit(diskette_stage, sim, work, keep, ros, point('session'), *f) for f in FORMATS]
+            wrong = [w for r in runs for w in r.result()]
+        for w in wrong:
+            print('FAIL: diskettes: ' + w)
         if wrong:
-            print('FAIL: twx1: ' + wrong)
-            print('\n'.join(result[2].splitlines()[-15:]))
             return 1
-        print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
+        print('ssp-install-5362: INIT %s format a diskette, and a library saved to it comes back after an eject'
+              % ' and '.join(f[0] for f in FORMATS))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 0

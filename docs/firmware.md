@@ -1,8 +1,9 @@
 # IPL ROS files for a hardware control storage processor
 
-SIM/36's control storage processor (CSP) is native code today: it runs no
-IBM microcode and needs none of the files on this page. A future *hardware*
-CSP kind will run the real CSP microcode, and its first program is the
+SIM/36 has two control storage processors (CSPs). The default one is native
+code: it runs no IBM microcode and needs none of the files on this page. The
+*hardware* CSP, `set machine csp-type microcode`, runs the real CSP microcode;
+it supports the 5362 (`set machine model 5362`). Its first program is the
 **IPL ROS**, the read-only storage each System/36 system unit starts from at
 power-on. The ROS runs the basic assurance test, finds the disk or diskette
 attachment and reads the first disk sectors, which load the rest of the
@@ -76,7 +77,7 @@ no network.
 
 ## Where SIM/36 looks
 
-When a hardware CSP needs its ROS, it looks in this order:
+When the hardware CSP needs its ROS, SIM/36 looks in this order:
 
 1. **The path configured for the model**, with `set firmware <model>
    <path>`. When a path is configured, SIM/36 looks only there. If the file
@@ -114,7 +115,7 @@ below. Only an explicit `fetch firmware <model>`, or `--yes`, downloads it.
 ## Commands
 
 ```text
-firmware [status] [<model>]
+show firmware [<model>]
 fetch firmware <model>|all [--offline]
 extract firmware <model> <file>
 load firmware <model> [--yes]
@@ -139,10 +140,10 @@ and a generic `SIM36/<version>` user agent.
 
 ## Keep these files out of the repository
 
-The ROS files are IBM code. They are never committed to SIM/36. The
-hardware CSP, when it exists, must not write them into a checkpoint that is
-shared with others. SIM/36's own tests
-use synthetic ROMs, ZIPs and diskettes built by the test.
+The ROS files are IBM code. They are never committed to SIM/36. A checkpoint
+of a machine with the hardware CSP holds its control storage, IBM's microcode
+included, so do not share one. SIM/36's own tests use synthetic ROMs, ZIPs
+and diskettes built by the test.
 `test/firmware-local.sh` checks the extraction against real copies, but only
 when `SIM36_FIRMWARE_MEDIA` names a folder holding them. It is a `media` test
 and is not part of the default CI run.

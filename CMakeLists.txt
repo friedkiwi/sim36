@@ -333,6 +333,7 @@ add_executable(sim36_tests
     tests/DisketteCompressionTests.cpp
     tests/DisketteDeletedLabelTests.cpp
     tests/DisketteFormatTests.cpp
+    tests/DisketteTrackFormatTests.cpp
     tests/EbcdicTests.cpp
     tests/BlankMediaTests.cpp
     tests/CommandSyntaxTests.cpp

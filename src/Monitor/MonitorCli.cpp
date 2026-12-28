@@ -77,6 +77,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& given)
     else if (verb == "save") saveMain(a);
     else if (verb == "load") loadCommand(a);
     else if (verb == "extract") extractCommand(a);
+    else if (verb == "export") exportMedia(a);
     else if (verb == "attach") attachMedium(a);
     else if (verb == "detach") detachMedium(a);
     else if (verb == "read") readCommand(a);

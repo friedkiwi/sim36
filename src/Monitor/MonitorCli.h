@@ -229,6 +229,7 @@ private:
     void attachMedium(const std::vector<std::string>& a);
     void detachMedium(const std::vector<std::string>& a);
     void showDiskette(const std::vector<std::string>& a);
+    void exportMedia(const std::vector<std::string>& a);
     void disketteRead(const std::vector<std::string>& a);
     void disketteWrite(const std::vector<std::string>& a);
     void showTape(const std::vector<std::string>& a);

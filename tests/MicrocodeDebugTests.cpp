@@ -1314,8 +1314,8 @@ TEST_CASE("panel: function 7 points to the microcode utility and the monitor, no
     mm.run({"set", "panel", "key", "service"});
     mm.run({"set", "panel", "function", "7"});             // Console Alter/Display
     const std::string out = mm.run({"press", "panel", "enter"});
-    CHECK(contains(out, "loaded from disk"));
-    CHECK(contains(out, "section 20"));
+    CHECK(contains(out, "microcode utility on the disk"));
+    CHECK(contains(out, "show|write disk0 sector"));
 }
 
 TEST_CASE("panel: the security key gates the service functions")

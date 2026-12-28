@@ -29,6 +29,7 @@ behind `help`, tab completion and the errors for removed forms;
 | `eject diskette0`, `eject tape0` | takes the medium out; `detach` is the same command |
 | `show diskette0`, `show tape0` | the drive, its medium and its mode |
 | `vtoc disk0`, `vtoc diskette0`, `vtoc tape0` | the volume label and directory |
+| `export diskette0 <file.imd> [--yes]` | writes the diskette, with its changes in memory, to an ImageDisk file |
 | `create disk0\|diskette0\|tape0 <path> ...` | writes a blank medium and attaches it |
 
 Without a mode, `attach diskette0` and `attach tape0` are read-write, or as
@@ -211,7 +212,7 @@ These already followed the rule, or have no object to name.
 
 | Command | Why it stays |
 |---|---|
-| `show`, `set`, `get terminal`, `save config`, `remove station`, `create`, `attach`, `detach` | a verb and its object |
+| `show`, `set`, `get terminal`, `save config`, `remove station`, `create`, `attach`, `detach`, `export` | a verb and its object |
 | `do <file>` | the file is the object |
 | `help`, `quit`, `panic` | the emulator itself |
 | `ipl`, `start`, `stop`, `step`, `wait`, `reset`, `boot` | the machine is the only object |

@@ -263,6 +263,12 @@ DisketteBackend::~DisketteBackend()
     std::fclose(file_);
 }
 
+int DisketteTrack::find(const DisketteSectorId& id) const
+{
+    const auto at = std::find(ids.begin(), ids.end(), id);
+    return at == ids.end() ? -1 : static_cast<int>(at - ids.begin());
+}
+
 bool DisketteBackend::sync()
 {
     if (!dirty_ || file_ == nullptr) return true;
@@ -296,6 +302,11 @@ std::unique_ptr<DisketteBackend> DisketteBackend::openCapture(const std::string&
 
 bool DisketteBackend::deletedMark(int cylinder, int head, int record) const
 {
+    if (const DisketteTrack* t = heldTrack(cylinder, head)) {
+        for (std::size_t k = 0; k < t->ids.size(); ++k)
+            if (t->ids[k].r == record) return t->deleted[k];
+        return false;
+    }
     return deleted_.count({cylinder, head, record}) != 0;
 }
 
@@ -426,6 +437,14 @@ bool DisketteBackend::findDataSet(const std::string& name, DataSet& out)
 
 bool DisketteBackend::readRecord(int cylinder, int head, int record, std::vector<uint8_t>& out)
 {
+    if (const DisketteTrack* t = heldTrack(cylinder, head)) {
+        for (std::size_t k = 0; k < t->ids.size(); ++k)
+            if (t->ids[k].r == record) {
+                out = t->data[k];
+                return true;
+            }
+        return false;
+    }
     if (!formatted_) return false;
     int size = geometry_.trackSectorBytes(cylinder, head);
     out.assign(static_cast<std::size_t>(size), 0);
@@ -472,20 +491,26 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
         std::memcpy(sector.data(), src, static_cast<std::size_t>(count));
         bytes = sector.data();
     }
+    if (!writeImageAt(geometry_.recordOffset(cylinder, head, record), bytes, static_cast<std::size_t>(size), why)) return false;
+    if (deletedMark) deleted_.insert({cylinder, head, record});
+    else deleted_.erase({cylinder, head, record});
+    if (cylinder == 0 && head == 0 && record == DisketteGeometry::kVolumeLabelSector) readLabel();
+    return true;
+}
+
+bool DisketteBackend::writeImageAt(long long at, const uint8_t* bytes, std::size_t count, std::string& why)
+{
     if (capture_) {
-        const long long at = geometry_.recordOffset(cylinder, head, record);
-        if (at < 0 || at + size > static_cast<long long>(image_.size())) {
+        if (at < 0 || at + static_cast<long long>(count) > static_cast<long long>(image_.size())) {
             why = "the image is shorter than its geometry declares";
             return false;
         }
-        std::copy_n(bytes, size, image_.begin() + static_cast<std::ptrdiff_t>(at));
-        if (deletedMark) deleted_.insert({cylinder, head, record});
-        else deleted_.erase({cylinder, head, record});
+        std::copy_n(bytes, count, image_.begin() + static_cast<std::ptrdiff_t>(at));
+        dirty_ = true;
         why.clear();
         return true;
     }
-    if (std::fseek(file_, static_cast<long>(geometry_.recordOffset(cylinder, head, record)), SEEK_SET) != 0 ||
-        std::fwrite(bytes, 1, static_cast<std::size_t>(size), file_) != static_cast<std::size_t>(size)) {
+    if (!HostFile::seek(file_, at) || std::fwrite(bytes, 1, count, file_) != count) {
         why = std::strerror(errno);
         return false;
     }
@@ -510,64 +535,272 @@ bool DisketteBackend::reopen(std::string& why)
     return true;
 }
 
+bool DisketteBackend::readImage(std::vector<uint8_t>& out) const
+{
+    if (capture_) {
+        out = image_;
+        return true;
+    }
+    const long long length = HostFile::length(file_);
+    if (length < 0 || !HostFile::seek(file_, 0)) return false;
+    out.resize(static_cast<std::size_t>(length));
+    return std::fread(out.data(), 1, out.size(), file_) == out.size();
+}
+
+bool DisketteBackend::replaceImage(std::vector<uint8_t> bytes, std::string& why)
+{
+    if (capture_) {
+        image_ = std::move(bytes);
+        dirty_ = true;
+        why.clear();
+        return true;
+    }
+    std::vector<uint8_t> old;
+    if (!readImage(old)) {
+        why = "cannot read the image";
+        return false;
+    }
+    if (!writeImageAt(0, bytes.data(), bytes.size(), why) || !sync()) {
+        if (why.empty()) why = "cannot flush the image";
+        std::string ignored;
+        writeImageAt(0, old.data(), old.size(), ignored);
+        std::error_code cut;
+        if (HostFile::length(file_) > static_cast<long long>(old.size())) std::filesystem::resize_file(path_, old.size(), cut);
+        return false;
+    }
+    if (old.size() <= bytes.size()) return true;
+    // A smaller layout: the bytes past its end would make the image
+    // unreadable on the next mount, so the file is cut to the new length.
+    // The image is closed for the resize (a host may refuse to shorten a
+    // file another handle holds) and reopened and relocked.
+    if (locked_) HostFile::unlock(file_);
+    std::fclose(file_);
+    file_ = nullptr;
+    std::error_code ec;
+    std::filesystem::resize_file(path_, static_cast<std::uintmax_t>(bytes.size()), ec);
+    if (!reopen(why)) return false;
+    if (ec) {
+        why = fmt::format("cannot shorten the image to {} bytes: {}", bytes.size(), ec.message());
+        std::string ignored;
+        writeImageAt(0, old.data(), old.size(), ignored);
+        return false;
+    }
+    return true;
+}
+
 bool DisketteBackend::reformat(const DisketteGeometry& g, std::string& why)
 {
     if (readOnly_) {
         why = "the diskette is read-only";
         return false;
     }
-    const long long total = g.totalBytes();
-    if (capture_) {
-        // A capture formats in memory only.
-        image_.assign(static_cast<std::size_t>(total), DisketteGeometry::kFormatFill);
-        deleted_.clear();
-        geometry_ = g;
-        formatted_ = true;
-        why.clear();
-        return true;
-    }
-    const long long before = HostFile::length(file_);
-    std::vector<uint8_t> fill(static_cast<std::size_t>(g.cylinderZeroBytes()), DisketteGeometry::kFormatFill);
-    if (!HostFile::seek(file_, 0)) {
-        why = std::strerror(errno);
+    if (!replaceImage(std::vector<uint8_t>(static_cast<std::size_t>(g.totalBytes()), DisketteGeometry::kFormatFill), why))
         return false;
-    }
-    for (long long done = 0; done < total;) {
-        std::size_t n = static_cast<std::size_t>(std::min<long long>(static_cast<long long>(fill.size()), total - done));
-        if (std::fwrite(fill.data(), 1, n, file_) != n) {
-            why = std::strerror(errno);
-            return false;
-        }
-        done += static_cast<long long>(n);
-    }
-    if (std::fflush(file_) != 0) {
-        why = std::strerror(errno);
-        return false;
-    }
-    dirty_ = true;
-    if (before > total) {
-        // A smaller layout: the bytes past its end would make the image
-        // unreadable on the next mount, so the file is cut to the new
-        // length.  The image is closed for the resize (a host may refuse to
-        // shorten a file another handle holds) and reopened and relocked.
-        if (!sync()) {
-            why = "cannot flush the image before shortening it";
-            return false;
-        }
-        if (locked_) HostFile::unlock(file_);
-        std::fclose(file_);
-        file_ = nullptr;
-        std::error_code ec;
-        std::filesystem::resize_file(path_, static_cast<std::uintmax_t>(total), ec);
-        if (!reopen(why)) return false;
-        if (ec) {
-            why = fmt::format("cannot shorten the image to {} bytes: {}", total, ec.message());
-            return false;
-        }
-    }
+    deleted_.clear();
+    held_.clear();
     geometry_ = g;
     formatted_ = true;
     why.clear();
+    return true;
+}
+
+const DisketteTrack* DisketteBackend::heldTrack(int cylinder, int head) const
+{
+    const auto t = held_.find({cylinder, head});
+    return t == held_.end() ? nullptr : &t->second;
+}
+
+std::optional<bool> DisketteBackend::doubleDensity(int cylinder, int head) const
+{
+    if (!geometry_.isEightInch()) return std::nullopt;
+    if (cylinder == 0 && head == 0) return false;
+    return geometry_.trackSectorBytes(cylinder, head) > 128;
+}
+
+bool DisketteBackend::fits(const DisketteGeometry& g, int cylinder, int head, const DisketteTrack& t) const
+{
+    if (cylinder < 0 || cylinder >= g.cylinders() || head < 0 || head >= g.heads()) return false;
+    const int sectors = g.trackSectors(cylinder, head);
+    const int bytes = g.trackSectorBytes(cylinder, head);
+    // 5.25-inch S/36 diskettes are MFM throughout (ASSUMED: doubleDensity
+    // has no answer for them).
+    const bool mfm = !g.isEightInch() || (!(cylinder == 0 && head == 0) && bytes > 128);
+    if (t.mfm != mfm || static_cast<int>(t.ids.size()) != sectors) return false;
+    // Records 1..n, in any order round the track.
+    std::set<int> records;
+    for (const DisketteSectorId& id : t.ids) {
+        if (id.c != cylinder || id.h != head || id.n > 7 || (128 << id.n) != bytes) return false;
+        if (id.r < 1 || id.r > sectors || !records.insert(id.r).second) return false;
+    }
+    return true;
+}
+
+void DisketteBackend::place(const DisketteGeometry& g, int cylinder, int head, const DisketteTrack& t,
+                            std::vector<uint8_t>& image, std::set<std::tuple<int, int, int>>& deleted)
+{
+    for (std::size_t k = 0; k < t.ids.size(); ++k) {
+        const int record = t.ids[k].r;
+        std::copy(t.data[k].begin(), t.data[k].end(),
+                  image.begin() + static_cast<std::ptrdiff_t>(g.recordOffset(cylinder, head, record)));
+        if (t.deleted[k]) deleted.insert({cylinder, head, record});
+        else deleted.erase({cylinder, head, record});
+    }
+}
+
+bool DisketteBackend::formatTrack(int cylinder, int head, DisketteTrack track, std::string& why)
+{
+    why.clear();
+    if (readOnly_) {
+        why = "the diskette is read-only";
+        return false;
+    }
+    if (formatted_ && fits(geometry_, cylinder, head, track)) {
+        std::vector<uint8_t> bytes;
+        const auto size = static_cast<std::size_t>(geometry_.trackSectorBytes(cylinder, head));
+        bytes.resize(size * track.ids.size());
+        for (std::size_t k = 0; k < track.ids.size(); ++k)
+            std::copy(track.data[k].begin(), track.data[k].end(),
+                      bytes.begin() + static_cast<std::ptrdiff_t>(size * static_cast<std::size_t>(track.ids[k].r - 1)));
+        if (!writeImageAt(geometry_.trackOffset(cylinder, head), bytes.data(), bytes.size(), why)) {
+            held_[{cylinder, head}] = std::move(track);
+            return false;
+        }
+        for (std::size_t k = 0; k < track.ids.size(); ++k) {
+            if (track.deleted[k]) deleted_.insert({cylinder, head, track.ids[k].r});
+            else deleted_.erase({cylinder, head, track.ids[k].r});
+        }
+        held_.erase({cylinder, head});
+        if (cylinder == 0 && head == 0) readLabel();
+        return true;
+    }
+    held_[{cylinder, head}] = std::move(track);
+    return convertHeld(why);
+}
+
+bool DisketteBackend::writeHeld(int cylinder, int head, const DisketteSectorId& id, const uint8_t* data, std::size_t length,
+                                bool deletedMark)
+{
+    const auto t = held_.find({cylinder, head});
+    if (readOnly_ || t == held_.end()) return false;
+    const int k = t->second.find(id);
+    if (k < 0) return false;
+    std::vector<uint8_t>& field = t->second.data[static_cast<std::size_t>(k)];
+    std::copy_n(data, std::min(length, field.size()), field.begin());
+    t->second.deleted[static_cast<std::size_t>(k)] = deletedMark;
+    return true;
+}
+
+bool DisketteBackend::convertHeld(std::string& why)
+{
+    const DisketteTrack* first = heldTrack(1, 0);
+    if (geometry_.cylinders() != DisketteGeometry::kCylinders || first == nullptr || first->ids.empty()) return true;
+    DisketteGeometry g;
+    if (first->ids[0].n > 7 ||
+        !DisketteGeometry::forLayout(geometry_.labelSectorBytes(), 128 << first->ids[0].n, geometry_.heads(), g))
+        return true;
+    // Every primary track has to be there.  Whatever else is held has to be
+    // the layout's too, and a diskette that was never formatted has no
+    // cylinder 0 to carry over.
+    for (int c = 0; c <= g.lastSequentialCylinder(); ++c)
+        for (int h = 0; h < g.heads(); ++h)
+            if ((c > 0 || !formatted_) && heldTrack(c, h) == nullptr) return true;
+    for (const auto& [at, t] : held_)
+        if (!fits(g, at.first, at.second, t)) return true;
+
+    std::vector<uint8_t> image(static_cast<std::size_t>(g.totalBytes()), DisketteGeometry::kFormatFill);
+    std::set<std::tuple<int, int, int>> deleted;
+    if (formatted_) {
+        std::vector<uint8_t> old;
+        const auto zero = static_cast<std::size_t>(g.cylinderZeroBytes());   // the same in every layout of one medium
+        if (!readImage(old) || old.size() < zero) {
+            why = "cannot read the image";
+            return false;
+        }
+        std::copy_n(old.begin(), zero, image.begin());
+        for (const auto& d : deleted_)
+            if (std::get<0>(d) == 0) deleted.insert(d);
+    }
+    for (const auto& [at, t] : held_) place(g, at.first, at.second, t, image, deleted);
+    if (!replaceImage(std::move(image), why)) return false;
+    geometry_ = g;
+    deleted_ = std::move(deleted);
+    held_.clear();
+    formatted_ = true;
+    readLabel();
+    return true;
+}
+
+void DisketteBackend::readLabel()
+{
+    geometry_.volumeId_.clear();
+    geometry_.ownerId_.clear();
+    std::vector<uint8_t> label;
+    if (!readRecord(0, 0, DisketteGeometry::kVolumeLabelSector, label) || label.size() < 128 || !match(label, 0, kVol1, 4)) return;
+    geometry_.volumeId_ = ebcdic(label, 4, 6);
+    geometry_.ownerId_ = ebcdic(label, 37, 14);
+}
+
+DisketteBackend::Memory DisketteBackend::memory() const
+{
+    Memory m;
+    m.capture = capture_;
+    m.written = capture_ && dirty_;
+    m.formatted = formatted_;
+    m.labelSectorBytes = geometry_.labelSectorBytes();
+    m.dataSectorBytes = geometry_.dataSectorBytes();
+    m.heads = geometry_.heads();
+    m.cylinders = geometry_.cylinders();
+    if (capture_) m.image = image_;
+    for (const auto& [c, h, r] : deleted_) m.deleted.push_back({c, h, r});
+    m.held = held_;
+    return m;
+}
+
+bool DisketteBackend::restoreMemory(const Memory& m, std::string& why)
+{
+    if (m.capture != capture_) {
+        why = m.capture ? "the diskette was an ImageDisk capture" : "the diskette was a flat image";
+        return false;
+    }
+    if (readOnly_ && (m.written || !m.held.empty())) {
+        why = "the diskette was written and is read-only now";
+        return false;
+    }
+    DisketteGeometry g = geometry_;
+    if (m.labelSectorBytes != g.labelSectorBytes() || m.dataSectorBytes != g.dataSectorBytes() || m.heads != g.heads() ||
+        m.cylinders != g.cylinders()) {
+        // Only a capture's layout is the checkpoint's to set, and only a
+        // whole-diskette format changes one.
+        if (!capture_ || !DisketteGeometry::forLayout(m.labelSectorBytes, m.dataSectorBytes, m.heads, g) ||
+            m.cylinders != g.cylinders()) {
+            why = "the diskette's layout differs";
+            return false;
+        }
+    }
+    if (capture_ && static_cast<long long>(m.image.size()) != g.totalBytes()) {
+        why = "the diskette's length differs";
+        return false;
+    }
+    for (const auto& d : m.deleted)
+        if (d.size() != 3) {
+            why = "a deleted-data mark without an address";
+            return false;
+        }
+    for (const auto& [at, t] : m.held)
+        if (t.data.size() != t.ids.size() || t.deleted.size() != t.ids.size()) {
+            why = "a held track with parts missing";
+            return false;
+        }
+    if (capture_) {
+        geometry_ = g;
+        image_ = m.image;
+        dirty_ = m.written;
+        formatted_ = m.formatted;
+    }
+    deleted_.clear();
+    for (const auto& d : m.deleted) deleted_.insert({d[0], d[1], d[2]});
+    held_ = m.held;
+    readLabel();
     return true;
 }
 

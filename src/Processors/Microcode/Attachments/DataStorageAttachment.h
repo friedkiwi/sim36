@@ -270,6 +270,9 @@ private:
         // The bytes the moves have put in since a write in step last took
         // them (section 18.5).
         uint64_t preload = 0;
+        // Bytes of a repeated write given out so far; a device that asks
+        // for its data a sector at a time goes on from there.
+        uint64_t repeated = 0;
     };
     std::array<Counters, 3> banks_{};   // index 1 and 2, as the buffers
     Counters& bank() { return banks_[selectedBuffer()]; }

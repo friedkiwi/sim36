@@ -509,11 +509,59 @@ TEST_CASE("media: before IPL the commands read the attached images and construct
     const fs::path out = m.dir / "offline.bin";
     CHECK(contains(output([&] { session.execute("extract diskette0 PROGA " + out.string() + " text"); }), "8 bytes of text"));
     CHECK(fs::file_size(out) == 8);
+    const fs::path imd = m.dir / "exported.imd";
+    CHECK(contains(output([&] { session.execute("export diskette0 " + imd.string()); }), "export diskette0: 154 tracks"));
+    CHECK(contains(refusal([&] { session.execute("export diskette0 " + imd.string()); }), "exists; use --yes to replace it"));
+    CHECK(contains(output([&] { session.execute("export diskette0 " + imd.string() + " --yes"); }), "154 tracks"));
     // Still no machine: a machine-only command is refused as before.
     CHECK(contains(refusal([&] { session.execute("dump 0"); }), "requires a constructed machine"));
     // The definition's diskette is ejected without a machine too.
     output([&] { session.execute("eject diskette0"); });
     CHECK(contains(refusal([&] { session.execute("show diskette0 files"); }), "no diskette is attached"));
+}
+
+TEST_CASE("diskette0: attach, eject, reset and quit warn about changes that are in memory only")
+{
+    Media m;
+    const fs::path flat = m.dir / "warn.img";
+    const fs::path imd = m.dir / "warn.imd";
+    const fs::path other = m.dir / "other.img";
+    const std::string lost = "diskette0: changes to the ImageDisk capture lost; use 'export diskette0' before eject";
+    std::string atQuit;
+    {
+        auto session = std::make_unique<monitor::SimulatorSession>();
+        session->execute("set terminal multiplex off");
+        output([&] { session->execute("create disk0 " + (m.dir / "warn-disk.img").string() + " 30M"); });
+        output([&] { session->execute("create diskette0 " + other.string() + " 8"); });
+        output([&] { session->execute("eject diskette0"); });
+        output([&] { session->execute("create diskette0 " + flat.string() + " 8"); });
+        output([&] { session->execute("export diskette0 " + imd.string()); });
+        output([&] { session->execute("attach diskette0 " + imd.string()); });
+        output([&] { session->execute("ipl pause"); });
+        // A write reaches the capture in memory, never its file.
+        const auto change = [&] { output([&] { session->execute("write diskette0 2 0 1 C1C2C3"); }); };
+        change();
+        CHECK(contains(output([&] { session->execute("show diskette0"); }), "changes to the ImageDisk capture"));
+        // A refused image leaves the diskette in the drive: nothing is lost yet.
+        CHECK(!contains(output([&] { CHECK_THROWS(session->execute("attach diskette0 " + (m.dir / "none.img").string())); }), "lost"));
+        CHECK(contains(output([&] { session->execute("attach diskette0 " + other.string()); }), lost));
+        CHECK(!contains(output([&] { session->execute("attach diskette0 " + imd.string()); }), "lost"));
+        change();
+        CHECK(contains(output([&] { session->execute("eject diskette0"); }), lost));
+        output([&] { session->execute("attach diskette0 " + imd.string()); });
+        change();
+        CHECK(contains(output([&] { session->execute("detach diskette0"); }), lost));
+        output([&] { session->execute("attach diskette0 " + imd.string()); });
+        change();
+        CHECK(contains(output([&] { session->execute("reset --yes"); }), lost));
+        output([&] { session->execute("ipl pause"); });
+        change();
+        atQuit = output([&] {
+            session->execute("quit");
+            session.reset();
+        });
+    }
+    CHECK(contains(atQuit, lost));
 }
 
 TEST_CASE("media: completion offers the inspection forms")
@@ -528,6 +576,8 @@ TEST_CASE("media: completion offers the inspection forms")
     CHECK(has(CommandRegistry::complete({"extract", "lib"}), "cs"));
     CHECK(has(CommandRegistry::complete({"dis", "cs"}), "module"));
     CHECK(CommandRegistry::complete({"extract", "diskette0", "PROGA"}).paths);
+    CHECK(CommandRegistry::complete({"export", "diskette0"}).paths);
+    CHECK(has(CommandRegistry::complete({"export", "diskette0", "x.imd"}), "--yes"));
     CHECK(has(CommandRegistry::complete({"extract"}), "snapshot"));
     CHECK(has(CommandRegistry::complete({"extract", "snapshot", "x.ckpt"}), "tape0.file"));
     CHECK(CommandRegistry::complete({"extract", "snapshot", "x.ckpt", "disk0"}).paths);

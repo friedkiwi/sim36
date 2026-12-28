@@ -537,7 +537,7 @@ void MonitorCli::systemMeasurement(const std::vector<std::string>& a)
         fmt::print("usage: post smf size1|size5|start|retrieve|stop\n");
         return;
     }
-    bool accepted = csp.applySystemMeasurementAction(action, "monitor smf " + verb);
+    bool accepted = csp.applySystemMeasurementAction(action, "monitor post smf " + verb);
     fmt::print("$NUSMF action {} {}; native SM sizing {}\n", action, accepted ? "accepted" : "rejected",
                csp.systemMeasurementEnabled() ? "initialized" : "not initialized");
 }

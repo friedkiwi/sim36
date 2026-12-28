@@ -82,7 +82,7 @@ def main():
                 raise AssertionError("the printer was sent data it had no room for")
             print("PASS: the Print key's screen is on the twinax printer")
         except Exception:
-            emu.command("stations")
+            emu.command("show stations")
             time.sleep(1)
             print(emu.text()[-9000:], file=sys.stderr)
             raise

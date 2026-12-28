@@ -105,6 +105,7 @@ void MonitorCli::attachMedium(const std::vector<std::string>& a)
         auto d = storage::DisketteBackend::open(a[2], readOnly, why);
         if (!d) throw MonitorError(fmt::format("attach diskette0: {}: {}", a[2], why));
         m_.config.disketteReadOnly = readOnly;
+        media::warnUnsaved(m_.media().diskette.medium());
         m_.media().diskette.insert(std::move(d));
         showDiskette({"show", "diskette0"});
         return;
@@ -121,10 +122,20 @@ void MonitorCli::attachMedium(const std::vector<std::string>& a)
     if (!note.empty()) fmt::print("note: {}\n", note);
 }
 
+void MonitorCli::exportMedia(const std::vector<std::string>& a)
+{
+    auto& drive = m_.media().diskette;
+    if (drive.hasMedium())
+        fmt::print("{}", media::exportCommand(*drive.medium(), a));
+    else
+        fmt::print("the diskette drive is empty\n");
+}
+
 void MonitorCli::detachMedium(const std::vector<std::string>& a)
 {
     const std::string device = a.size() > 1 ? toLower(a[1]) : std::string();
     if (device == "diskette0") {
+        media::warnUnsaved(m_.media().diskette.medium());
         fmt::print("{}\n", m_.media().diskette.eject() ? "diskette ejected" : "the drive is already empty");
     } else if (device == "tape0") {
         bool ok;
@@ -167,6 +178,8 @@ void MonitorCli::showDiskette(const std::vector<std::string>& a)
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
+    if (const std::string unsaved = media::unsavedOn(*drive.medium()); !unsaved.empty())
+        fmt::print("  unsaved     {} (in memory only; 'export diskette0' keeps them)\n", unsaved);
     const auto& device = m_.devices().diskette;
     if (device.protectedWrites() > 0)
         fmt::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
