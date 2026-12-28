@@ -32,7 +32,8 @@ public:
     // How long a client has to greet.
     static constexpr int kGreetMilliseconds = 500;
     // How long a client has to answer a message.  Guest time stands still
-    // meanwhile, so the controller never sees a late answer.
+    // meanwhile on the microcode CSP; on the Advanced/36 CSP only the bus's
+    // own controller thread waits.
     static constexpr int kAnswerMilliseconds = 5000;
     // How many connects and hang-ups `history` keeps.
     static constexpr std::size_t kHistoryLines = 64;
