@@ -545,7 +545,7 @@ void Disk21edAdapter::scan(long long first, std::size_t n)
     reg_[kRegSector] = static_cast<uint8_t>((reg_[kRegSector] & kSectorRaw) | sector);
     reg_[kRegCount] = static_cast<uint8_t>(reg_[kRegCount] + (hit ? read : count));
     if (path_.eventsOn())
-        path_.event(fmt::format("21ED: scan of {} sector(s) from {}, stopped after {} at cylinder {} head {} sector {}",
+        path_.event(fmt::format("21ED: scan of {} sectors from {}, stopped after {} at cylinder {} head {} sector {}",
                                 count, first, std::min(read + 1, count), cylinder, head, sector));
 }
 

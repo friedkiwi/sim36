@@ -1010,7 +1010,7 @@ TEST_CASE("diskette: with the event log on, a command's end shows its result byt
     const auto ends = std::find_if(log.begin(), log.end(),
                                    [](const std::string& l) { return l.find("diskette: command ends") != std::string::npos; });
     REQUIRE(ends != log.end());
-    CHECK(ends->find("ST0 00 ST1 00 ST2 40, C/H/R/N 01/00/04/02, 512 byte(s) of the transfer left") != std::string::npos);
+    CHECK(ends->find("ST0 00 ST1 00 ST2 40, C/H/R/N 01/00/04/02, 512 bytes left") != std::string::npos);
 }
 
 TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")

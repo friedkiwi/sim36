@@ -576,12 +576,6 @@ src/Processors/ControlStorage/GuestLowStorage.cpp	plural	819aa5175fab
 src/Processors/ControlStorage/TransientArea.cpp	length	03c8174ac5fc
 src/Processors/ControlStorage/TransientArea.cpp	length	8df996424941
 src/Processors/ControlStorage/TransientArea.cpp	length	e98bbb848153
-src/Processors/Microcode/Attachments/DataStorageAttachment.cpp	plural	e05cee370492
-src/Processors/Microcode/Attachments/Dlc6Diskette.cpp	length	7475c069a9a8
-src/Processors/Microcode/Attachments/Dlc6Diskette.cpp	plural	7475c069a9a8
-src/Processors/Microcode/Attachments/FixedDisk21ed.cpp	plural	0841041476f6
-src/Processors/Microcode/CspCheckpoint.cpp	plural	6f7790d36cca
-src/Processors/Microcode/MicrocodeControlProcessor.cpp	length	cd1a359b606a
 src/Storage/BlankMedia.cpp	length	c8fe4897961f
 src/Storage/BlankMedia.cpp	length	d798b4b56ed9
 src/Storage/BlankMedia.cpp	length	d9dc0b85afa4
