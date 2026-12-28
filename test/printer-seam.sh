@@ -117,7 +117,7 @@ refuse() {   # refuse <name> <sed-expression-applied-to-printer.conf> <pattern>
 refuse "an unemulated printer personality is refused, with the reason" \
        's|^  role             = printer$|  role             = printer\
   device_code      = PD|' \
-       "different physical printer personality that sim36 does not emulate"
+       "a printer's device_code is PB; PD is not emulated"
 # signon_at_ipl is valid native display ownership policy. It is deliberately
 # not tested as printer behavior here: it is neither a printer protocol option
 # nor TFRM36 AUTOSIGNON.

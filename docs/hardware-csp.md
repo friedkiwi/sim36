@@ -2321,8 +2321,8 @@ gives the tape adapter's slot as "feature; if 60 Mb or more of disk storage"
 the setup's tape segment WB200 starts with an I/O to A0 that only that
 machine answers; a 30 MB machine with a tape was never sold. So on a 30 MB
 machine with `attach tape0` SIM/36 leaves the adapter out and prints once:
-`note: the 6157 tape feature needs a 60 MB or larger disk0 (create disk0
-<file> 60M); this 30 MB 5362 has no tape adapter`. Without a tape drive,
+`note: this 30 MB 5362 has no tape adapter; the 6157 needs a 60 MB disk0
+(create disk0 <file> 60M)`. Without a tape drive,
 device 2 is not there: 48 reads 00 with a DPC parity check, as before.
 There is no bus coupler at A0 (section 18.6), and the tape's UDT record
 names no controller in front of it (byte 1 FF). The cartridge can come and go. Checkpoints carry the adapter, the

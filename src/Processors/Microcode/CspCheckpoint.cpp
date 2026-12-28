@@ -515,7 +515,7 @@ void TwinaxAdapter::checkpoint(CspArchive& a)
     // down.  It lasts a few frame times: run on and save again.
     if (!a.loading() && !pending_.empty())
         a.fail("the twinax adapter has a chain in flight (" + std::to_string(pending_.size()) +
-               " event(s)); step on a little and save again");
+               " events); step on a little and save again");
     a.expect(variant_, "the twinax adapter's kind");
     a.io(now_);
     a.io(timerDue_);

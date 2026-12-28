@@ -416,7 +416,7 @@ std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length
             const std::size_t at = origin + static_cast<std::size_t>((c.repeated + i) % c.preload);
             data[i] = at < buffer.size() ? buffer[at] : 0;
         }
-        if (eventsOn()) event(fmt::format("write repeats the {} byte(s) moved into the buffer, {} byte(s)", c.preload, length));
+        if (eventsOn()) event(fmt::format("write repeats the {} bytes moved into the buffer, {} bytes", c.preload, length));
         c.repeated += length;
         countBlocks(length);
         // The bytes serve one write: up to its last block, or the next IOL 8.
