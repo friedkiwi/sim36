@@ -222,7 +222,7 @@ TEST_CASE("SVC 52 reads and relocates logical ranges through nonadjacent page fr
 // first page through the request block's map table, and the transfer runs
 // on through the block that page lands in, whatever the live registers
 // say.  When the block ends before the transfer does the call is refused,
-// and the refusal says why - "handler returned false without a diagnostic"
+// and the refusal says why - "handler failed without a diagnostic"
 // is not an answer a stop may give.
 TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and names a buffer it cannot place")
 {
@@ -1335,7 +1335,7 @@ TEST_CASE("SVC 50 refuses a transient that has no body, is the error stub, or is
     CHECK_FALSE(m.transient(0x04));
     CHECK(m.csp.lastRefusal().find("SVC 50: transient 04 (diskette error recovery): no body here") == 0);
     CHECK_FALSE(m.transient(0x1D));
-    CHECK(m.csp.lastRefusal().find("SVC 50: transient 1D: its table entry is the error stub") == 0);
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 1D: table entry is the error stub") == 0);
     CHECK_FALSE(m.transient(0x41));
     CHECK(m.csp.lastRefusal().find("SVC 50: transient 41: above 40, which is error 55") == 0);
     // A refused transient frees the area.
@@ -1409,7 +1409,7 @@ TEST_CASE("SVC 50 refuses when a transient body refuses, and names the inner rea
     m.state.msp.pactXr1 = 0x00;
     m.state.msp.xr1 = 0x2000;
     CHECK_FALSE(m.transient(0x37));
-    CHECK(m.csp.lastRefusal().find("SVC 50: transient 37 (time of day): the body did not complete") == 0);
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 37 (time of day): body failed") == 0);
     CHECK(m.csp.lastRefusal().find("caused by: transient 37 (time of day): XR1 block 002000, operation 03 not implemented") !=
           std::string::npos);
 

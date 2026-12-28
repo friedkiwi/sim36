@@ -116,7 +116,7 @@ TEST_CASE("UDT walk: a LAN unit 7 record files its configure bytes at 08DB and s
     CHECK(w.at(0x086B) == 0x01);
     CHECK((w.at(0x08B0) & 0x08) == 0x08);
     CHECK(w.trace.has("LAN unit 7: 08DB..08DF=11 22 33 44 55, 086B |= 01, 08B0 |= 08"));
-    CHECK(w.trace.has("UDT: 2 record(s) walked"));
+    CHECK(w.trace.has("UDT: 2 records walked"));
 }
 
 TEST_CASE("UDT walk: LAN units 1 and 2 have slots at 0899 + 5n and unit bits; other units are ignored")
@@ -154,7 +154,7 @@ TEST_CASE("UDT walk: the CSP and MSP storage records (ids 10 and 20) are stepped
     CHECK(w.trace.has("UDT: record 4 at +" + std::to_string(entry.size() + 50) + ", id A7"));
     CHECK(w.at(0x0851) == 1);
     const std::size_t total = entry.size() + 24 + 26 + 15;
-    CHECK(w.trace.has("UDT: 4 record(s) walked, " + std::to_string(total) + " bytes"));
+    CHECK(w.trace.has("UDT: 4 records walked, " + std::to_string(total) + " bytes"));
 }
 
 TEST_CASE("UDT walk: the 3487 console (id C2, class C0) never reaches the class dispatch")
@@ -200,9 +200,9 @@ TEST_CASE("UDT walk: the class arms of device id 61 and the language substitutio
     CHECK(w.at(0x08B2) == (0x80 | 0x40));
     CHECK((w.at(0x08BC) & 0x0A) == 0x0A);
     CHECK(w.trace.has("class 90: 0849 |= 20"));
-    CHECK(w.trace.has("08C4 NOT written"));
-    CHECK(w.trace.has("08C5 NOT written"));
-    CHECK(w.trace.has("08C6 NOT written"));
+    CHECK(w.trace.has("08C4 not written"));
+    CHECK(w.trace.has("08C5 not written"));
+    CHECK(w.trace.has("08C6 not written"));
     CHECK(w.trace.has("device id 61 class 50 matches none of 40/C0/90/A0/B0"));
 
     // The other substitutions, and a right-to-left language sets 0849 bit 02.
