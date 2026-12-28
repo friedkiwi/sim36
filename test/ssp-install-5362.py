@@ -25,7 +25,12 @@ starts from the checkpoint the stage before saved:
              SSP's IPL procedure to its main menu, then one harmless command
              (STATUS), whose display waits for the next command.  After the
              checkpoint, CATALOG: SSP lists the disk on a 27 x 132 screen,
-             and Enter at its prompt brings back the 24 x 80 menu.
+             and Enter at its prompt brings back the 24 x 80 menu.  Then
+             BLDLIBR TESTLIB,40 twice: the first builds the library (the
+             user VTOC, as `vtoc user` reads it from the disk, gains a
+             TESTLIB library entry) and the menu comes back; the second is
+             refused (a SYS-2554 message waits, and the VTOC still holds the
+             one entry).
 
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
@@ -96,6 +101,12 @@ SIGNON_TO_MENU = 100
 COMMAND = 40
 # CATALOG from Enter to the end of its listing, which waits at a prompt.
 LISTING = 20
+# BLDLIBR from Enter to the menu (or its message) again.
+BUILD = 60
+# The library BLDLIBR builds, our own name, and the native gates' message
+# ID for a library or file that already exists.
+LIBRARY = 'TESTLIB'
+EXISTS = 'SYS-2554'
 
 
 def ebcdic(b):
@@ -179,6 +190,26 @@ def run_stage(sim, work, keep, name, ros, start, body):
 
 DISKETTE_READS = __import__('re').compile(r"diskette card: reads (\d+) \((\d+) record")
 MSP_INSTRUCTIONS = __import__('re').compile(r"\binstructions=(\d+)")
+USER_VTOC = __import__('re').compile(r"^-- user VTOC \(block \d+\), (\d+) entries --$")
+
+
+def user_vtocs(text):
+    """Each `vtoc user` in the output: the entry count and the entries'
+    (name, kind) pairs."""
+    found, lines = [], text.splitlines()
+    for i, line in enumerate(lines):
+        m = USER_VTOC.match(line)
+        if not m:
+            continue
+        count = int(m.group(1))
+        entries = [tuple(l.split()[:2]) for l in lines[i + 1:i + 1 + count]]
+        found.append((count, entries))
+    return found
+
+
+def message_id(rows):
+    """The first SYS-nnnn message ID on a screen, as the native gates take it."""
+    return next((w for r in rows for w in r.split() if w.startswith('SYS-')), None)
 
 
 def diskette_records(text):
@@ -338,7 +369,9 @@ def main():
                 'show cpu\nsnapshot save "%s"\n' % point('session') +
                 'console type CATALOG\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
                 'console send Enter\n' + wait(LISTING) +
-                'console send Enter\n' + wait(COMMAND))
+                'console send Enter\n' + wait(COMMAND) +
+                ('console type BLDLIBR %s,40\nstep %d\n' % (LIBRARY, TYPE_FIELDS * 1000000) +
+                 'console send Enter\n' + wait(BUILD) + 'vtoc user\n') * 2)
         text = run_stage(sim, work, keep, 'session', ros, point('ipl'), body)
         shown = st.screens(text)
         csp = st.last_csp(text)
@@ -346,7 +379,9 @@ def main():
         command_at = menu_at + 1 + COMMAND // CHUNK
         listing_at = command_at + 1 + LISTING // CHUNK
         back_at = listing_at + COMMAND // CHUNK
-        if csp is None or csp[2] != 'running' or len(shown) != back_at:
+        built_at = back_at + BUILD // CHUNK
+        refused_at = built_at + BUILD // CHUNK
+        if csp is None or csp[2] != 'running' or len(shown) != refused_at:
             print('FAIL: session: the run stopped early; %d console screens, CSP %s' % (len(shown), csp))
             return 1
         before, typed, menu = shown[0], shown[1], shown[menu_at - 1]
@@ -398,6 +433,25 @@ def main():
               % (menu[0], menu[1], command[3], command[2], csp[0]))
         print('ssp-install-5362: CATALOG lists on 27 x 132 (%d rows past column 80, cursor %d,%d) and Enter brings '
               'back the 24 x 80 menu' % (len(wide), listing[0], listing[1]))
+        # BLDLIBR: the first builds the library, whose entry the disk's user
+        # VTOC then holds, and the menu comes back to its command field; the
+        # second of the same name is refused with a message and adds nothing.
+        built, refused = shown[built_at - 1], shown[refused_at - 1]
+        vtocs = user_vtocs(text)
+        if len(vtocs) != 2:
+            print('FAIL: session: BLDLIBR: expected two VTOC listings, got %d' % len(vtocs))
+            return 1
+        libraries = [e for e in vtocs[0][1] if e == (LIBRARY, 'Library')]
+        if len(libraries) != 1 or (built[0], built[1]) != (menu[0], menu[1]):
+            print('FAIL: session: BLDLIBR %s should add its library to the user VTOC and come back to the menu; '
+                  'VTOC %s, cursor %d,%d' % (LIBRARY, vtocs[0][1], built[0], built[1]))
+            return 1
+        if message_id(refused[4]) != EXISTS or vtocs[1] != vtocs[0]:
+            print('FAIL: session: a second BLDLIBR %s should be refused (%s) and leave the VTOC as it was; '
+                  'message %s, VTOC %s' % (LIBRARY, EXISTS, message_id(refused[4]), vtocs[1][1]))
+            return 1
+        print('ssp-install-5362: BLDLIBR %s adds it to the user VTOC (%d entries), and a second is refused (%s)'
+              % (LIBRARY, vtocs[0][0], EXISTS))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 0
