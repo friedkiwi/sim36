@@ -108,6 +108,10 @@ Console::Console() : impl_(isInteractive() ? std::make_unique<Impl>() : nullptr)
     impl_->rx.set_word_break_characters(" \t");
     impl_->rx.set_max_history_size(1000);
     impl_->rx.set_unique_history(true);
+    // While a command runs the terminal is in line mode, so Enter on a line
+    // typed ahead arrives as a line feed.  It runs the line, as Enter does;
+    // replxx's default would add it to the line being edited.
+    impl_->rx.bind_key_internal(replxx::Replxx::KEY::control('J'), "commit_line");
     impl_->historyFile = historyPath();
     if (!impl_->historyFile.empty())
         impl_->rx.history_load(impl_->historyFile.string());
