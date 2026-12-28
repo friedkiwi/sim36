@@ -514,19 +514,25 @@ void Disk21edAdapter::transfer(bool write, bool here)
 // the address, at most as many as 24 counts (negative, as for a verify; 00 is
 // one), until one satisfies the scan.  That sector, or the last when none
 // does, is the one passed to the attachment and judged; 22, 23 and 25 then name it
-// and 24 has counted up by the sectors read (INFERRED, section 18.5: the load
-// module directory search scans ten sectors from the directory's first with
-// one read and finds a module whose entry is in the third).
+// (INFERRED, section 18.5: the load module directory search scans ten
+// sectors from the directory's first with one read and finds a module whose
+// entry is in the third).  24 has counted up by the sectors that did not
+// satisfy the scan: those before the hit, or all of them on a miss
+// (INFERRED, section 18.5: the microcode gives SSP the hit sector from how
+// far 24 moved, and SSP refuses one past the range it scanned; its own
+// one-sector loop needs a miss to move 24).
 void Disk21edAdapter::scan(long long first, std::size_t n)
 {
     const int count = reg_[kRegCount] == 0 ? 1 : 0x100 - reg_[kRegCount];
     std::vector<uint8_t> data(std::max<std::size_t>(n, FixedDiskDrive::kSectorBytes), 0);
     long long at = first;
     int read = 0;
+    bool hit = false;
     for (; read < count; ++read, ++at) {
         if (!eccChecked(at, 1)) return;
         drive_.readSector(at, data.data());
-        if (path_.scanSatisfied(data.data(), n) || read + 1 == count) break;
+        hit = path_.scanSatisfied(data.data(), n);
+        if (hit || read + 1 == count) break;
     }
     path_.intoStorage(data.data(), n);
     path_.transferEnded();
@@ -537,7 +543,7 @@ void Disk21edAdapter::scan(long long first, std::size_t n)
     reg_[kRegOperation] = static_cast<uint8_t>((reg_[kRegOperation] & 0x80) | head << 2 | (cylinder >> 8 & 0x03));
     reg_[kRegByte] = static_cast<uint8_t>(cylinder & 0xFF);
     reg_[kRegSector] = static_cast<uint8_t>((reg_[kRegSector] & kSectorRaw) | sector);
-    reg_[kRegCount] = static_cast<uint8_t>(reg_[kRegCount] + std::min(read + 1, count));
+    reg_[kRegCount] = static_cast<uint8_t>(reg_[kRegCount] + (hit ? read : count));
     if (path_.eventsOn())
         path_.event(fmt::format("21ED: scan of {} sector(s) from {}, stopped after {} at cylinder {} head {} sector {}",
                                 count, first, std::min(read + 1, count), cylinder, head, sector));
