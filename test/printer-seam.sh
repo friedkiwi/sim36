@@ -100,9 +100,9 @@ check "with nothing attached the printer answers not ready" "$TMP/idle.out" \
 check "and the guest sees device not attached, completion 41" "$TMP/idle.out" \
       "completion 41, +13=28 +17/18=02 03"
 
-# Job boundaries follow the guest's Clear Printer; prtend is the manual one.
-check "end of job names the guest's Clear Printer" "$TMP/idle.out" \
-      "end of job (the guest's Clear Printer)"
+# prtend ends the job by hand, and the trace names it.
+check "prtend ends the job and names itself" "$TMP/idle.out" \
+      "printer 0.4: end of job (the monitor's prtend)"
 
 # ---------------------------------------------------------------------------
 # 2. The configuration refuses what it cannot honestly express.
