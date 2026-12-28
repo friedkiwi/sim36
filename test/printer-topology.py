@@ -93,7 +93,7 @@ def main():
             told = False
         check("a client on 1.0 is told SSP has no display station there", told)
         try:
-            emu.wait_monitor("station 1.0: client attached, but SSP has no display station configured at unit 10",
+            emu.wait_monitor("station 1.0: client attached, but SSP has no display at unit 10",
                              timeout=10, after=at)
             noted = True
         except TimeoutError:

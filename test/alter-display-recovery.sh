@@ -32,7 +32,7 @@ EOS
 out=$("$SIM36" -c "$TMP/run.sim" < /dev/null 2>&1)
 
 # Disk storage: the alter wrote the sector, and a re-display shows it.
-check "disk sector altered"     "wrote 4 byte(s) at sector 8 offset 0"
+check "disk sector altered"     "wrote 4 bytes at sector 8 offset 0"
 check "disk sector reads back"  "de ad be ef"
 # Main storage: poke wrote it, and dump shows it.
 check "main storage altered"    "5a a5 c3"

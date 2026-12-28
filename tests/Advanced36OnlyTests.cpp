@@ -116,7 +116,7 @@ TEST_CASE("UDT walk: a LAN unit 7 record files its configure bytes at 08DB and s
     CHECK(w.at(0x086B) == 0x01);
     CHECK((w.at(0x08B0) & 0x08) == 0x08);
     CHECK(w.trace.has("LAN unit 7: 08DB..08DF=11 22 33 44 55, 086B |= 01, 08B0 |= 08"));
-    CHECK(w.trace.has("UDT: 2 record(s) walked"));
+    CHECK(w.trace.has("UDT: 2 records walked"));
 }
 
 TEST_CASE("UDT walk: LAN units 1 and 2 have slots at 0899 + 5n and unit bits; other units are ignored")
@@ -154,7 +154,7 @@ TEST_CASE("UDT walk: the CSP and MSP storage records (ids 10 and 20) are stepped
     CHECK(w.trace.has("UDT: record 4 at +" + std::to_string(entry.size() + 50) + ", id A7"));
     CHECK(w.at(0x0851) == 1);
     const std::size_t total = entry.size() + 24 + 26 + 15;
-    CHECK(w.trace.has("UDT: 4 record(s) walked, " + std::to_string(total) + " bytes"));
+    CHECK(w.trace.has("UDT: 4 records walked, " + std::to_string(total) + " bytes"));
 }
 
 TEST_CASE("UDT walk: the 3487 console (id C2, class C0) never reaches the class dispatch")
@@ -200,9 +200,9 @@ TEST_CASE("UDT walk: the class arms of device id 61 and the language substitutio
     CHECK(w.at(0x08B2) == (0x80 | 0x40));
     CHECK((w.at(0x08BC) & 0x0A) == 0x0A);
     CHECK(w.trace.has("class 90: 0849 |= 20"));
-    CHECK(w.trace.has("08C4 NOT written"));
-    CHECK(w.trace.has("08C5 NOT written"));
-    CHECK(w.trace.has("08C6 NOT written"));
+    CHECK(w.trace.has("08C4 not written"));
+    CHECK(w.trace.has("08C5 not written"));
+    CHECK(w.trace.has("08C6 not written"));
     CHECK(w.trace.has("device id 61 class 50 matches none of 40/C0/90/A0/B0"));
 
     // The other substitutions, and a right-to-left language sets 0849 bit 02.
@@ -405,7 +405,7 @@ TEST_CASE("transient 3E answers no station, no transfer list, then the bound dis
     // A function other than 01 and 02 is refused.
     m.transferM36(0x03, 0x00, 0x01, destination, ok);
     CHECK_FALSE(ok);
-    CHECK(m.csp.lastRefusal().find("function 03 is neither 01 (retrieve) nor 02 (end)") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("function 03 is not 01 (retrieve) or 02 (end)") != std::string::npos);
 
     // No configured display at the unit: WR5 = 00FE.
     CHECK(m.transferM36(0x01, 0x02, 0x01, destination, ok) == 0x00FE);
@@ -485,7 +485,7 @@ TEST_CASE("transient 37 operation 04 sets the guest date and time from packed +2
     CHECK(now.minute == 45);
     CHECK(now.second >= 30);
     CHECK(now.second <= 35);
-    CHECK(m.trace.has("operation 04 -> +1 = 00, guest clock set to 13:45:30 2026-12-18"));
+    CHECK(m.trace.has("operation 04 -> guest clock 13:45:30 2026-12-18"));
 
     // Operation 05 reads back what 04 set.
     m.state.writeByte(block, 0x05);
@@ -527,7 +527,7 @@ TEST_CASE("transient 37 operation 04 refuses what is not a packed date and time 
         for (std::size_t i = 0; i < b.fields.size(); i++) m.state.writeByte(block + 2 + static_cast<int>(i), b.fields[i]);
         const machine::GuestClock::Civil before = m.state.clock.timeOfDay();
         CHECK_FALSE(m.timeOfDay(block));
-        CHECK(m.csp.lastRefusal().find("which is not a packed time and date; block UNCHANGED") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("operation 04: bad packed date") != std::string::npos);
         CHECK(m.state.readByte(block + 1) == 0xEE);
         CHECK(m.state.clock.timeOfDay().year == before.year);
     }

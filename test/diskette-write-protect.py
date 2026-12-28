@@ -32,6 +32,7 @@ machine must never stop.
 """
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -224,8 +225,11 @@ def gate(floppy):
 
         check("the protected image is unchanged", digest(floppy) == before)
         out = monitor("diskette")
-        check("the drive answered the writes 45", "write request(s) answered 45, nothing written" in out, out)
-        check("no request was refused", "REFUSED" not in "".join(transcript[mark:]), tail(transcript))
+        check("the drive answered the writes 45", "write requests answered 45, nothing written" in out, out)
+        answered = re.search(r"write-protected: (\d+) write requests", out)
+        check("the protected writes were answered 45, not refused with a stop",
+              answered is not None and int(answered.group(1)) > 0 and proc.poll() is None
+              and "CHECK [" not in "".join(transcript[mark:]), tail(transcript))
 
         # The operator's way out: make the diskette writable and retry.
         message, screen = run("SAVE %s,1,,%s" % (gate_content.FILE, VOLID))

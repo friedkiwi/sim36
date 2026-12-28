@@ -103,12 +103,12 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 [ -n "$VERBOSE" ] && echo "$out"
 check "the machine is a $model                 " "IPL started: $model"
 check "its lines are the MLCA model         " "MLCA"
-check "#SDIT enables the line: 80C0          " 'MLCA 80C0 (control) line 1 (+18=16) protocol +07=02 station +0C=01'
+check "#SDIT enables the line: 80C0          " 'MLCA 80C0 (control) line 1 (+18=16) protocol 02 station 01'
 check "the enable completes 40               " 'MLCA complete: 40, status 0 00 - line 1 enabled as SDLC secondary station 01'
 check "the console says so                   " 'line1: SDLC line enabled by the system (MLCA, secondary station 01), nothing connected'
 check "#SDIT queues a receive initial        " 'MLCA 8300 (receive initial) line 1'
 check "#SDLC queues receive delayed IOBs     " 'MLCA 8700 (receive delayed) line 1'
-check "the receives wait                     " 'receive IOB queued on line 1 (9 receive(s) held)'
+check "the receives wait                     " 'receive IOB queued on line 1 (9 receives held)'
 check "STATUS SUBSYS lists APPCSUBS          " "console: PUT 5,1 'APPCSUBS'"
 check "the subsystem is enabled              " "console: PUT 5,36 'Enabled       '"
 check "and not communicating                 " "console: PUT 5,53 'N'"
@@ -160,7 +160,7 @@ EOS
   "$SIM36" -c "$TMP/run.sim" >"$TMP/sim.log" 2>&1 &
   sim=$!
   for _ in $(seq 1 600); do
-    grep -q "link up (line1 snusnu)" "$TMP/sim.log" 2>/dev/null && grep -q "comm.*9 receive(s) held" "$TMP/sim.log" && break
+    grep -q "link up (line1 snusnu)" "$TMP/sim.log" 2>/dev/null && grep -q "comm.*9 receives held" "$TMP/sim.log" && break
     sleep 0.2
   done
   "$probe" --url "ws://127.0.0.1:$port/router/v1/ws" --token "file:$TMP/alice.token" --cp QAALICE.REMSYS \

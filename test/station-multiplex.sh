@@ -153,7 +153,7 @@ check "the multiplexer paints nothing over an unattended W1 once constructed" \
 check "the guest itself drives the unattended W1 after construction" \
       "role console  tub 00"
 check "W1 handoff does not fabricate a terminal response for the guest" \
-      "in 0 record(s) 0 byte(s), 0 waiting; 1 session(s)"
+      "in 0 records 0 bytes, 0 waiting; 1 sessions"
 
 # --- printer topology prefill ---------------------------------------------
 check "the shipped topology initially prefills W1" \
@@ -165,7 +165,7 @@ check "the next selector skips attached W1 and printer 0.1" \
 check "a client on a display SSP has no work station for is told so" \
       "phase 7 unconfigured station's client was told: yes"
 check "and the operator sees why on the monitor" \
-      "station 1.0: client attached, but SSP has no display station configured at unit 10"
+      "station 1.0: client attached, but SSP has no display at unit 10"
 check "a configured station beside it still signs on" \
       "phase 7 configured station still reached SIGN ON: yes"
 check "and is never shown the notice" \

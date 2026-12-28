@@ -437,8 +437,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         // anything is written rather than fail partway through the archive.
         if (machine->controlProcessor().nativeModel() == nullptr && microcodeOf(*machine) == nullptr)
             throw std::runtime_error(fmt::format(
-                "snapshot save needs the native control storage model or the microcode CSP; the {} control storage "
-                "processor cannot be checkpointed yet",
+                "snapshot save: the {} control storage processor cannot be checkpointed",
                 machine->controlProcessor().modelName()));
         if (machine->scheduler.pending() != 0)
             throw std::runtime_error("snapshot save requires an empty scheduler queue; run to a device boundary first");
@@ -458,6 +457,10 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("snapshot save cannot capture a live TN5250 transport; detach station " +
                                          s->id() + " first");
+        for (auto& a : machine->twinaxAddresses())
+            if (a.printer->attached())
+                throw std::runtime_error("snapshot save cannot capture a live twinax printer; unplug printer " +
+                                         a.printer->name() + " first");
         // A printer writing to the console, a file or a job directory is
         // local state the checkpoint carries; only a TN5250 printer client
         // that is actually connected cannot be.
@@ -576,8 +579,7 @@ MachineSnapshot::Index MachineSnapshot::readIndex(Reader& r)
     index.version = r.i32();
     if (index.version != kVersion) {
         if (index.version > 0 && index.version < kFirstIndexedVersion)
-            invalid(fmt::format("checkpoint version {} was written before checkpoints had a section index "
-                                "(version {}); this build reads version {} only, and checkpoints do not migrate",
+            invalid(fmt::format("checkpoint version {} predates the section index (version {}); this build reads version {} only",
                                 index.version, kFirstIndexedVersion, kVersion));
         invalid(fmt::format("unsupported checkpoint version {}: this build reads version {} only, and checkpoints "
                             "do not migrate",
@@ -1200,8 +1202,12 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
         w.boolean(p.beginningOfTape);
         w.boolean(p.endOfData);
     }
-    w.i32(static_cast<int32_t>(m.stations().size()));
+    // The definition does not name every address of a TWX1 bus; the ones it
+    // does not have nothing to restore into.
+    w.i32(static_cast<int32_t>(std::count_if(m.stations().begin(), m.stations().end(),
+                                             [](const auto& ws) { return ws->declared(); })));
     for (auto& ws : m.stations()) {
+        if (!ws->declared()) continue;
         w.string(ws->id());
         w.i32(ws->tubAddress);
         w.i32(static_cast<int32_t>(ws->outputMode()));

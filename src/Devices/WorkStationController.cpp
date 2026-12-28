@@ -13,6 +13,10 @@ DeviceCodes::Entry lookupDevice(const std::string& code)
     return entry;
 }
 
+// What a display on a cable is reported as where a printer was declared: the
+// code every station here has unless its definition says otherwise.
+constexpr const char* kCableDisplay = "11";
+
 }  // namespace
 
 WorkStationSlot::WorkStationSlot(int port_, int address_, const std::string& deviceCode_,
@@ -27,6 +31,27 @@ WorkStationSlot::WorkStationSlot(int port_, int address_, const std::string& dev
     : port(port_), address(address_), isPrinter(true), signOnAtIpl(false), deviceCode(deviceCode_),
       device(lookupDevice(deviceCode_)), printer_(std::move(printer))
 {
+}
+
+WorkStationSlot::WorkStationSlot(int port_, int address_, const std::string& deviceCode_, bool printerDeclared,
+                                 std::unique_ptr<IWorkStationBackend> backend, std::unique_ptr<IPrinterBackend> printer,
+                                 bool signOnAtIpl_, std::function<std::string()> printerCode)
+    : port(port_), address(address_), isPrinter(printerDeclared), signOnAtIpl(signOnAtIpl_), deviceCode(deviceCode_),
+      device(lookupDevice(deviceCode_)), backend_(std::move(backend)), printer_(std::move(printer)),
+      printerCode_(std::move(printerCode))
+{
+}
+
+void WorkStationSlot::settleKind()
+{
+    if (!printerCode_ || configured_) return;
+    if (printer_->attached()) {
+        isPrinter = true;
+        device = lookupDevice(printerCode_());
+    } else if (backend_->attached() && !(port == 0 && address == 0)) {
+        isPrinter = false;
+        if (device.isPrinter()) device = lookupDevice(kCableDisplay);
+    }
 }
 
 int WorkStationSlot::unitAddress() const { return WorkStationController::unitAddress(port, address); }
@@ -47,6 +72,8 @@ void WorkStationSlot::configure(const std::vector<uint8_t>& record)
     if (record.size() == kConfigurationRecordBytes) {
         configurationRecord_ = record;
         hasConfigurationRecord_ = true;
+        // SSP's configuration decides what a slot on a cable is.
+        if (printerCode_) isPrinter = (record[kRecordDeviceClass] & kDeviceClassMask) == kDeviceClassPrinter;
     }
     nativeActive_ = true;
     configured_ = true;
@@ -199,8 +226,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
             // not know.  This model cannot: a slot with no backend is a
             // station with nothing behind it, and inventing one would report
             // a terminal the configuration never declared.
-            trace_.ws("  record {}: unit {:02X} (port {} address {}) is not declared in the machine definition - configuring it would "
-                      "create a work-station object here, which needs a backend this emulator has no way to conjure",
+            trace_.ws("  record {}: unit {:02X} (port {} address {}) is not in the machine definition; not configured",
                       i, unit, portOf(unit), addressOf(unit));
             continue;
         }

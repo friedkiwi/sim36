@@ -21,6 +21,7 @@
 #include "Devices/CommLines.h"
 #include "Devices/DisketteCompression.h"
 #include "Devices/MediaSet.h"
+#include "Devices/TwinaxWorkstation.h"
 #include "Devices/VirtualDiskette.h"
 #include "Devices/VirtualFixedDisk.h"
 #include "Devices/VirtualTape.h"
@@ -201,6 +202,8 @@ public:
     // the displays (SA21-9436 5-50).  What separates it is the device class
     // in the configuration record, not a separate controller.
     void addPrinter(VirtualPrinter& p);
+    // An address of a twinax cable: a display or a printer may answer there.
+    void addCableAddress(TwinaxWorkstation& display, TwinaxPrinter& printer, bool printerDeclared);
     std::vector<VirtualWorkstation*> stations();
     std::vector<VirtualPrinter*> printers();
 

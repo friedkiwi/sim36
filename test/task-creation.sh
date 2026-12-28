@@ -129,7 +129,7 @@ check "10  the target is already resident  " 'SVC 10: sector 5 is already reside
 # so it is not a fact about task creation; the size and the address are.
 check "create  16 units, no ACE            " "sqs: assign 256 -> 256 bytes at guest $TASK1"
 check "create  the task block is where told " "SVC 10: task creation - task $TASK1 id 0002"
-check "create  ...and its rb 160 bytes on  " "request block $RB1 (6 unit(s))"
+check "create  ...and its rb 160 bytes on  " "SVC 10: task $TASK1: 6 units"
 
 # --- the task block bytes, none of which the test wrote ----------------------
 # The task block: E3C2 "TB", id 0002, tb+4..5 = 8040 - WAITING on program-not-ready,
@@ -137,14 +137,14 @@ check "create  ...and its rb 160 bytes on  " "request block $RB1 (6 unit(s))"
 check "tb  eyecatcher, even id, 8040 state " "$task1l  e3 c2 00 02 80 40 00 fc"
 check "tb  ...and tb+13 = FA, 250 decimal  " '00 00 00 00 00 fa 00 00'
 check "tb  ...priority FC, floor FC        " "priority FC, request block $RB1"
-check "create  the wait is TB_STAT2 bit 40 " 'tb+4..5 = 8040, so it is WAITING on TB_STAT2 bit 40'
+check "create  the wait is TB_STAT2 bit 40 " '6 units, tb+4..5 = 8040'
 # Task creation requeues by priority (flags C7, no LIFO) onto queue 39, whose only
 # other member is the IPL task at the SAME priority FC. A FIFO-by-priority insert
 # lands AFTER blocks of equal priority (SA21-9436 3-86, the queue enqueue), so the
 # new task goes to the tail - the same rule the dispatcher suite asserts.
 check "create  queued on the task queue 39 " "SVC 0E: block $TASK1 queued FIFO"
-check "create  ...and on the 0F1F chain    " 'the chain at guest 0F1F'
-check "create  it claims the program block " 'task creation claims program block 0C40 for the new task'
+check "create  ...and on the 0F1F chain    " 'queued on 39 and chain 0F1F'
+check "create  it claims the program block " 'task creation claims program block 0C40'
 
 # --- the request block build, into the SAME allocation -----------------------
 # The request block: "RB", +2 = 06 units, +3..5 = 000000. The request block build
@@ -166,7 +166,7 @@ check "10  ...and resumes at 1006          " 'IAR 1006'
 
 # --- the second call: Q bit 7 buys an action control element ------------------
 check "10  Q bit 7 adds two units          " "sqs: assign 288 -> 512 bytes at guest $TASK2"
-check "10  ...an ACE at task block + 160   " "action control element at $ACE2 and stores it at tb+17..19"
+check "10  ...an ACE at task block + 160   " "action control element at $ACE2 (tb+17..19)"
 check "tb  +17..19 names the ACE at 81A0   " "00$tb2row  00 00 $ace2hi $ace2lo"
 check "ace  C1C3 at 81A0, tb 0F00, prio FC " "$ace2l  c1 c3 00 00 00 fc"
 # WR5 named 1234 on the way in, so task creation uses it verbatim instead of
@@ -180,9 +180,9 @@ check "1D  the task post readies the task  " "SVC 1D: the task post readies task
 check "tb  no longer waiting               " "$task1l  e3 c2 00 02 00 00 00 fc"
 
 # --- SVC 31's failure arm, and the wait it takes -----------------------------
-check "31  the task work area runs out     " 'no 2042 sector(s) of task work area'
-check "31  ...with the assign's own code 4000" 'returns 0x800000 | code = 804000'
-check "31  Q bit 7 takes ATASK to the wait  " 'bit 7 is set, which takes ATASK to the event wait with the mask 4000'
+check "31  the task work area runs out     " 'no 2042 sectors of task work area'
+check "31  ...with the assign's own code 4000" 'block freed, code 804000'
+check "31  Q bit 7 takes ATASK to the wait  " 'no swap area, Q bit 7 set; ATASK waits with mask 4000'
 check "31  the general wait sets tb+4 0C   " 'the general wait - tb+4 |= 0C and TB_WMASK at tb+8..9 is now 4000'
 check "31  the wait code is the general 20 " 'SVC 31: the task wait - task block 0F00 waits on TB_STAT2 (tb+5) = 20'
 check "31  ...and dispatching is enabled   " 'task dispatching was disabled and is now enabled'

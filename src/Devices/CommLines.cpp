@@ -168,15 +168,17 @@ CommLines::Outcome CommLines::request(int iob, uint8_t q, const std::string& sou
     const uint16_t eye = m_.readHalf(iob);
     if (eye == kEyeRequest) {
         trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: IS op +38={:02X} ({}) line +42={} type +7={:02X} station "
-                    "+12={:02X} task +44={:04X} buffer +13={:06X} length +16={} prefix +63={} flags +5={:02X}",
+                    "+12={:02X} task +44={:04X}",
                     iob, q, source, m_.readByte(iob + kOffOperation), opName(m_.readByte(iob + kOffOperation)),
                     m_.readByte(iob + kOffLine), m_.readByte(iob + kOffLineType), m_.readByte(iob + kOffStation),
-                    m_.readHalf(iob + kOffTask), m_.readAddr24(iob + kOffBuffer), m_.readHalf(iob + kOffBufferLength),
-                    m_.readByte(iob + kOffPrefixLength), m_.readByte(iob + 5));
+                    m_.readHalf(iob + kOffTask));
+        trace_.comm("  buffer +13={:06X} length +16={} prefix +63={} flags +5={:02X}", m_.readAddr24(iob + kOffBuffer),
+                    m_.readHalf(iob + kOffBufferLength), m_.readByte(iob + kOffPrefixLength), m_.readByte(iob + 5));
     } else if (eye == kEyeLineOpen) {
-        trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: PL line open, line +9={} kind +7={:02X} params +10..16={:02X} "
-                    "{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} node +19={:04X} station +24={:02X} data +25={:06X} length +28={}",
-                    iob, q, source, m_.readByte(iob + kOffLineOpenLine), m_.readByte(iob + kOffLineType),
+        trace_.comm("SVC 44 iob={:06X} Q={:02X} from {}: PL line open, line +9={} kind +7={:02X}", iob, q, source,
+                    m_.readByte(iob + kOffLineOpenLine), m_.readByte(iob + kOffLineType));
+        trace_.comm("  params +10..16={:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} node {:04X} station {:02X} data {:06X} "
+                    "length {}",
                     m_.readByte(iob + 10), m_.readByte(iob + 11), m_.readByte(iob + 12), m_.readByte(iob + 13),
                     m_.readByte(iob + 14), m_.readByte(iob + 15), m_.readByte(iob + 16), m_.readHalf(iob + 19),
                     m_.readByte(iob + 24), m_.readAddr24(iob + 25), m_.readHalf(iob + 28));
@@ -214,7 +216,7 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
         if (field != 0 && length > 0 && resolve(field, data)) {
             std::vector<uint8_t> bytes;
             for (int i = 0; i < length; i++) bytes.push_back(m_.readByte(data + i));
-            trace_.commData("SVC 44 iob={:06X} PL data block {:06X}, {} byte(s): {}", iob, field, length, hex(bytes));
+            trace_.commData("SVC 44 iob={:06X} PL data block {:06X}, {} bytes: {}", iob, field, length, hex(bytes));
         }
     }
     if (l == nullptr) {
@@ -526,7 +528,7 @@ std::vector<uint8_t> CommLines::outboundData(int iob, const std::function<bool(i
     const int field = m_.readAddr24(iob + kOffBuffer);
     const int length = m_.readHalf(iob + kOffBufferLength);
     if (field != 0 && length > 0 && !guestBytes(iob, field, length, resolve, data))
-        trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} byte(s) not sent", iob, field, length);
+        trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} bytes not sent", iob, field, length);
     return data;
 }
 
@@ -674,7 +676,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         if (m_.readByte(iob + kOffStation) != l->stationAddress || m_.readHalf(iob + kOffTask) != l->owner)
             return complete(iob, kRejected, 0, "no station for {+44, +12}");
         std::vector<uint8_t> piu = outboundData(iob, resolve, true);
-        trace_.commData("SVC 44 iob={:06X} PIU out, {} byte(s): {}", iob, piu.size(), hex(piu));
+        trace_.commData("SVC 44 iob={:06X} PIU out, {} bytes: {}", iob, piu.size(), hex(piu));
         const CommLinkSend sent = l->backend ? l->backend->sendPiu(piu) : CommLinkSend::NoCircuit;
         switch (sent) {
         case CommLinkSend::Accepted:
@@ -743,7 +745,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
     case kOpChangeXid:
         if (primary) break;   // the primary line task ignores 0A
         l->localXid = outboundData(iob, resolve, false);
-        trace_.commData("SVC 44 iob={:06X} local XID, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
+        trace_.commData("SVC 44 iob={:06X} local XID, {} bytes: {}", iob, l->localXid.size(), hex(l->localXid));
         return complete(iob, kGood, 0, fmt::format("station XID set, {} byte(s)", l->localXid.size()));
     case kOpOpenStation:
         if (!primary) break;   // the secondary line task ignores 07
@@ -769,7 +771,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             // XID is held.  The block completes with the activate-station
             // response: 10 on an answer, 21 when none came.
             l->localXid = outboundData(iob, resolve, false);
-            trace_.commData("SVC 44 iob={:06X} XID out, {} byte(s): {}", iob, l->localXid.size(), hex(l->localXid));
+            trace_.commData("SVC 44 iob={:06X} XID out, {} bytes: {}", iob, l->localXid.size(), hex(l->localXid));
             // A partner XID command the link already answered is this
             // XID's answer (service() completes it); nothing goes out.
             if (l->backend && l->receivedXid.empty()) {
@@ -804,16 +806,16 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
             // TEST: it is held and the IOP sends the TEST command.
             // A failed TEST response is 21.
             std::vector<uint8_t> info = outboundData(iob, resolve, false);
-            trace_.commData("SVC 44 iob={:06X} TEST out, {} byte(s): {}", iob, info.size(), hex(info));
+            trace_.commData("SVC 44 iob={:06X} TEST out, {} bytes: {}", iob, info.size(), hex(info));
             if (l->backend) l->backend->sendTest(info, false, true);
             retain(*l, iob, op, deadline);
             l->pending.back().data = std::move(info);
-            trace_.comm("SVC 44 iob={:06X}: {} sent; the IOP retries {} time(s) at {} ms before reporting no response",
+            trace_.comm("SVC 44 iob={:06X}: {} sent; IOP retries {} times at {} ms",
                         iob, opName(op), kRetries, kReplyTimerNs / 1000000);
             return Outcome::Retained;
         }
         retain(*l, iob, op, deadline);
-        trace_.comm("SVC 44 iob={:06X}: {} sent; the IOP retries {} time(s) at {} ms before reporting no response", iob,
+        trace_.comm("SVC 44 iob={:06X}: {} sent; IOP retries {} times at {} ms", iob,
                     opName(op), kRetries, kReplyTimerNs / 1000000);
         return Outcome::Retained;
     }
@@ -968,14 +970,14 @@ bool CommLines::deliverInbound(Line& l)
                 break;
             }
         if (block == nullptr) {
-            trace_.comm("line {}: no free class-{} read block; {} inbound item(s) wait for the guest to return one",
+            trace_.comm("line {}: no free class-{} read block; {} inbound items wait",
                         l.number, in.cls, l.inbound.size());
             break;
         }
         const int at = block->iob;
         const int length = std::min<int>(static_cast<int>(in.data.size()), block->bufferBytes);
         if (static_cast<int>(in.data.size()) > block->bufferBytes)
-            trace_.comm("line {}: {} byte(s) inbound for a {}-byte buffer; truncated", l.number, in.data.size(),
+            trace_.comm("line {}: {} bytes inbound for a {}-byte buffer; truncated", l.number, in.data.size(),
                         block->bufferBytes);
         // The fields a filled read block carries (data, SNRM or XID
         // received).
@@ -991,8 +993,7 @@ bool CommLines::deliverInbound(Line& l)
         m_.writeByte(at + kOffLine, static_cast<uint8_t>(l.number));
         m_.writeHalf(at + kOffTask, static_cast<uint16_t>(l.owner));
         block->held = true;
-        trace_.comm("line {}: read block {:06X} -> task {:04X}: status +39={:02X} ({}), {} byte(s) (posted as a comm "
-                    "read completion, event 0800, flags 68)",
+        trace_.comm("line {}: read block {:06X} -> task {:04X}: status +39={:02X} ({}), {} bytes, event 0800 flags 68",
                     l.number, at, l.owner, in.status, statusName(in.status), length);
         if (length > 0) {
             std::vector<uint8_t> shown(in.data.begin(), in.data.begin() + length);
@@ -1118,7 +1119,7 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown, bool
 
 void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
 {
-    trace_.snusnu("line{}: event {}{}{} {} byte(s){}", l.number, commLinkEventName(e.kind),
+    trace_.snusnu("line{}: event {}{}{} {} bytes{}", l.number, commLinkEventName(e.kind),
                   e.response ? " response" : "", e.pollFinal ? " P/F" : "", e.data.size(),
                   e.detail.empty() ? std::string() : " - " + e.detail);
     if (!e.data.empty())

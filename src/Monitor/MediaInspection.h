@@ -50,6 +50,16 @@ std::string disketteModules(storage::DisketteBackend& d, const std::string& key)
 // text alone) written to a host file.  Returns the report line.
 std::string disketteExtract(storage::DisketteBackend& d, const std::string& key, const std::string& path, bool textOnly);
 
+// `export diskette0 <file.imd> [--yes]`: the diskette as it is now, tracks
+// held in memory and deleted-data marks included, as an ImageDisk file.  An
+// existing file is replaced only with `replace`; the mounted image never is.
+std::string disketteExport(storage::DisketteBackend& d, const std::string& path, bool replace);
+// What the image file does not have ("3 formatted tracks", "changes to
+// the ImageDisk capture"); empty when ejecting the diskette loses nothing.
+std::string unsavedOn(const storage::DisketteBackend& d);
+// The warning for a diskette that leaves the drive, or nothing.
+void warnUnsaved(const storage::DisketteBackend* d);
+
 // `lib cs [id]`: the fixed disk's load-module directory, named from the
 // diskette's module directory when `names` holds one.
 std::string controlStorageLibrary(const storage::DiskBackend& disk, storage::DisketteBackend* names,
@@ -74,8 +84,12 @@ std::string disassembleModule(const MediaModule& m, long long address, int count
 
 // The command forms, shared by the live monitor and the pre-IPL session.
 // `a` is the whole command line, verb first.
-// diskette vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]
+// diskette vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]|
+// export <file.imd> [--yes]
 std::string disketteCommand(storage::DisketteBackend& d, const std::vector<std::string>& a);
+
+// `export`, on the diskette named by the command.
+std::string exportCommand(storage::DisketteBackend& d, const std::vector<std::string>& a);
 // vtoc [system|user]
 std::string vtocCommand(const storage::DiskBackend& disk, const std::vector<std::string>& a);
 // The 21ED drives' writes since power-on, by card and device (the microcode

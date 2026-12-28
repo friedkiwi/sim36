@@ -151,29 +151,29 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 # SVC 33. The manual: "Index register 2: Relative disk address. This is a one
 # byte base identifier and a two byte sector displacement address"; SVC 33 puts
 # the base identifier in rb+11, which IS XR2's PACT prefix.
-check "33  allocates from the end          " 'SVC 33: allocated 16 sector(s) -> XR2 = 010030, base identifier 01 displacement 0030 (1-based sector 75)'
+check "33  allocates from the end          " 'SVC 33: allocated 16 sectors -> XR2 = 010030, base identifier 01 displacement 0030 (1-based sector 75)'
 check "33  the answer is in XR2, Equal     " 'IAR 1003  ARR 0000  XR1 0000  XR2 0030  PSR 01'
 check "33  the base identifier is XR2 prefix" 'PACT iar 00  dir 00  xr1 00  xr2 01'
 check "33  a failure leaves XR2 alone, High" 'IAR 1009  ARR 0000  XR1 0000  XR2 0030  PSR 04'
 check "33  the free element shrank to 48   " '000c20  00 00 00 00 00 01 00 00 00 30 00 00 00 00 00 00'
 check "33  WR6 = 0 is SVC error code 109   " 'SVC 33: WR6 is zero, and TWAL takes the SVC error return with code 109'
-check "33  not available is High           " 'SVC 33: 1000 sector(s) NOT allocated - High.'
+check "33  not available is High           " 'SVC 33: 1000 sectors not allocated - High.'
 check "33  ...and says why it is empty     " 'no free element of that many sectors on any allocatable QH block'
 
 # SVC 34. No PSR output - the manual prints none and SVC 34 writes none - so
 # the observable is the chain.
-check "34  frees and coalesces backwards   " 'SVC 34: freed 16 sector(s) at relative 010030'
+check "34  frees and coalesces backwards   " 'SVC 34: freed 16 sectors at relative 010030'
 check "34  the element is 64 sectors again " '000c20  00 00 00 00 00 01 00 00 00 40 00 00 00 00 00 00'
-check "34  onto an empty chain             " 'SVC 34: freed 64 sector(s) at relative 010000'
+check "34  onto an empty chain             " 'SVC 34: freed 64 sectors at relative 010000'
 
 # An exact fit dequeues the element rather than leaving a zero-length one:
 # the element carve.
-check "33  an exact fit takes it all       " 'SVC 33: allocated 64 sector(s) -> XR2 = 010000'
+check "33  an exact fit takes it all       " 'SVC 33: allocated 64 sectors -> XR2 = 010000'
 check "33  ...and unchains the element     " '000c07  00 00 00'
 
 # SVC 51's relative form - the refusal this whole family lifts.
 check "51  relative resolves               " 'SVC 51: relative 010000 - base identifier 01, offset 0000 - resolves to 1-based sector 27'
-check "51  and reads the right sector      " 'get 1 sector(s) at 26 (address 00001B + key 00) to guest 002000'
+check "51  and reads the right sector      " 'get 1 sectors at 26 (address 00001B + key 00) to guest 002000'
 # Returning the extent runs the task-work-area clear before it is made available again.
 check "51  returned sectors were cleared   " '002000  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'
 check "51  key FF is abend code 108        " 'key FF is not an extent'
@@ -183,7 +183,7 @@ check "51  an offset past the extent       " 'offset 64 is past the 64-sector ex
 # SVC 35. The parameter list is SA21-9436 3-131's own, and the manual's sentence
 # about it is the assertion: "a 2 page (4096 byte) task work space for the task
 # with a task ID of hex 0002".
-check "35  the manual's list decodes       " 'command 2 (unconditional create), type 81 (task work space), size 4096 byte(s) = 2 page(s), flags 00, task id 0002'
+check "35  the manual's list decodes       " 'command 2 (unconditional create), type 81 (task work space), 4096 bytes, flags 00, task id 0002'
 check "35  creates the work space          " 'SVC 35: created a 2-page task work space of type 81'
 # Re-derived: the create now goes through the one storage-block build, whose
 # swap-area trace is the allocation evidence; the old text pinned the duplicate
@@ -191,7 +191,7 @@ check "35  creates the work space          " 'SVC 35: created a 2-page task work
 # task-work-area heap's assign, so the
 # swap area comes off base 01's 64-sector element, from its end like SVC 33:
 # base 01 displacement 46 (64 - 18), relative 01002E = 65582.
-check "35  ...backed by a TWA allocation   " 'swap area of 18 sector(s) at task work area relative sector 65582 (task-work-area allocation)'
+check "35  ...backed by a TWA allocation   " 'swap area of 18 sectors at task work area relative sector 65582 (task-work-area allocation)'
 check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  XR2 2000  PSR 01'
 # Re-derived: conditional create is IMPLEMENTED (the search is SVC 2F action 4's
 # own settled walk). In this sandbox task id 0002 does not exist, so the create
@@ -199,19 +199,13 @@ check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  X
 check "35  conditional create implemented " 'command 1 (conditional create), type 81'
 check "35  translated-zero anchor searches " 'raw anchor 800000 is translated zero'
 check "35  a missing task id is said aloud " 'names no task block on queue header 39'
-check "35  an invalid command is 998       " 'is not 1, 2 or 3 - the SVC error return with code 998'
+check "35  an invalid command is 998       " 'is not 1, 2 or 3 - SVC error 998'
 check "35  deletes exhausted workspace     " 'deleted the task work space of type 82'
 check "2C  rebuilt workspace is empty again" 'IAR 1045  ARR 0000  XR1 0000  XR2 2000  PSR 01'
 check "35  flag 01 maps the initial page    " 'type 83, flags 42, +16 = 1, +18 = +42 = 1'
 
-# Q bit 7's wait is decoded but refused: SVC 33's wait arm is the general wait
-# with general-wait mask 0x4000 (the assign's 0x00FF4000 failure code AND 0xFFFF),
-# and the ONLY poster is the heap extension's SSP task (gated by the emulator layer),
-# which this machine does not model - so the wait can never end. High, the
-# manual's own "not available", is answered instead of deadlocking. The trace
-# names the mask and the heap-extension dependency, so the refusal is precise.
-check "33  Q bit 7's wait is named, not faked" 'Q bit 7 set takes TWAL'"'"'s unconditional wait arm - the event wait with general-wait mask 4000'
-check "33  ...and cites the heap-extension poster" 'the only poster is the heap extension'"'"'s SSP task'
+# Q bit 7's wait (general-wait mask 0x4000) is not taken: the call answers High.
+check "33  Q bit 7's wait is named, not faked" 'sectors not allocated - High; Q bit 7 wait (mask 4000) not taken'
 
 # ---------------------------------------------------------------------------
 # A second run with NOTHING pre-loaded, so the emulator builds queue header 46
@@ -251,11 +245,11 @@ iplcheck() {
   fi
 }
 
-iplcheck "the IPL's own two QH blocks are built" 'task work area: queue header 46 -> QH FFF0 base FE sector 7167 for 1014 sector(s), all free -> QH FF70 base FF sector 8191'
+iplcheck "the IPL's own two QH blocks are built" 'task work area: queue header 46 -> QH FFF0 base FE sector 7167, 1014 sectors free -> QH FF70 base FF sector 8191'
 iplcheck "queue header 46 points at them   " '000bb9  00 ff f0'
 iplcheck "base FE resolves to sector 7167  " 'resolves to 1-based sector 7167'
-iplcheck "and the read lands on 7166       " 'get 1 sector(s) at 7166 (address 001BFF + key 00) to guest 002000'
-iplcheck "at IPL nothing is allocatable    " 'SVC 33: 16 sector(s) NOT allocated - High.'
+iplcheck "and the read lands on 7166       " 'get 1 sectors at 7166 (address 001BFF + key 00) to guest 002000'
+iplcheck "at IPL nothing is allocatable    " 'SVC 33: 16 sectors not allocated - High.'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

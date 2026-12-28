@@ -137,15 +137,15 @@ check "2F  inherited SB takes a use count   " 'SVC 2F inherited map: use-count i
 check "2F  action 5 uses SB+16 size          " 'map entry 2 at 0E50 - pages 5..5 of the region are block 000D00'
 check "2F  action 5 answers 801800           " '000d60  80 18 00'
 check "2F  action 5 answers 802800           " '000d6b  80 28 00'
-check "2F  a storage block stays protected   " '0 mapped/high-water page(s)) - its pages stay protected'
+check "2F  a storage block stays protected   " '0 mapped pages); pages stay protected'
 check "2C  first assign is 800000            " 'assigned 256 bytes at displacement 0000 of the work space at 000D00 -> XR1 = 800000'
 check "2C  growth immediately rebuilds ATRs " 'rebuilt task 000F00 ATRs after high-water growth (the work-space assign -> the ATR rebuild)'
 check "2C  second assign is 800100           " 'assigned 256 bytes at displacement 0100 of the work space at 000D00 -> XR1 = 800100'
 check "2C  success is PSR Equal              " 'IAR 100C  ARR 0000  XR1 0000  XR2 0D58  PSR 01'
 check "2D  free returns the space            " 'freed 256 bytes at displacement 0000'
 check "2C  the freed space is reused         " 'assigned 64 bytes at displacement 0000'
-check "51  get reads two sectors             " 'get 2 sector(s) at 26 (address 00001B + key 00) to guest 002000'
-check "51  indirect XR1                      " 'get 1 sector(s) at 26 (address 00001B + key 00) to guest 002200'
+check "51  get reads two sectors             " 'get 2 sectors at 26 (address 00001B + key 00) to guest 002000'
+check "51  indirect XR1                      " 'get 1 sectors at 26 (address 00001B + key 00) to guest 002200'
 # What each get placed must be the volume's own sector 26 as the monitor's
 # `sector 26` reads it from the attached volume (its first sixteen bytes):
 # the table differs between volumes, so it is not pinned here.
@@ -158,7 +158,8 @@ else
 fi
 check "51  relative is refused               " 'RELATIVE task work area address'
 check "51  JCBWSWA without a JCB             " 'error stop 106'
-check "51  put to a read-only volume         " 'put REFUSED'
+check "51  put to a read-only volume         " 'SVC 51: put refused: '
+check "51  ...the volume is read-only        " ' is read-only; use `make scratch` or attach it overlay'
 check "2C  changed SB extent resets allocator" 'work space at storage block 000D00 changed size from 8192 to 2048 bytes; discarded stale allocator state'
 check "2C  reset allocator remains in bounds " 'assigned 64 bytes at displacement 0000 of the work space at 000D00 -> XR1 = 800000'
 

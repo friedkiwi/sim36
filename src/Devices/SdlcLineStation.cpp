@@ -160,7 +160,7 @@ std::string SdlcLineStation::describe() const
                         : station_.state() == SdlcStation::State::SnrmSent ? "awaiting contact"
                         : station_.state() == SdlcStation::State::DiscSent ? "disconnecting"
                                                                            : "disconnected";
-    return fmt::format("{} station, {}, {} PIU(s) held, {}", station_.guestPrimary() ? "secondary" : "primary", state,
+    return fmt::format("{} station, {}, {} PIUs held, {}", station_.guestPrimary() ? "secondary" : "primary", state,
                        station_.heldPius(), backend_->name());
 }
 

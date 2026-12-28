@@ -86,6 +86,7 @@ const std::vector<Command>& table()
         {"tu", L::Machine, "inspection", "tu <address>", "decode a terminal unit block", {"tub"}},
         {"diskread", L::Machine, "device", "diskread <sector> [count]", "issue an SVC 40 disk read", {}},
         {"diskette", L::Machine, "device", "diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]", "inspect or change the diskette", {}},
+        {"export", L::Machine, "device", "export diskette0 <file.imd> [--yes]", "write the diskette to an ImageDisk file", {}},
         {"tape", L::Machine, "device", "tape [load <path> [ro|new]|unload|init <path> <volid>|status|position|rewind|space <block|file> <n>|mark [n]|wrap [on|off]|vtoc|files]", "inspect or operate the tape drive; `wrap on` plugs the 6157 wrap connector in place of the drive", {}},
         {"dsktread", L::Machine, "device", "dsktread <c> <h> <r> [count]", "issue a diskette read", {}},
         {"dsktwrite", L::Machine, "device", "dsktwrite <c> <h> <r> <hex>", "issue a diskette write", {}},
@@ -321,6 +322,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 3 && at(1, "diskette0")) words({"8", "5.25", "2D", "1"});
         else if (pos == 4 && at(1, "diskette0") && !at(3, "--yes")) words({"256", "512", "1024", "--yes"});
         else if (pos == 4 || pos == 5) words({"--yes"});
+    } else if (verb == "export") {
+        if (pos == 1) words({"diskette0"});
+        else if (pos == 2) out.paths = true;
+        else if (pos == 3) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
     } else if (verb == "remove" && pos == 1) {

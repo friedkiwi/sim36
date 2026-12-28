@@ -14,7 +14,7 @@ std::string sdlc::frameName(const std::vector<uint8_t>& f)
     if (f.empty()) return "empty frame";
     const uint8_t c = f[0];
     const char* pf = (c & kPollFinal) != 0 ? " P/F" : "";
-    if (isIFrame(c)) return fmt::format("I N(S)={} N(R)={}{}, {} byte(s)", sendCount(c), receiveCount(c), pf, f.size() - 1);
+    if (isIFrame(c)) return fmt::format("I N(S)={} N(R)={}{}, {} bytes", sendCount(c), receiveCount(c), pf, f.size() - 1);
     if (isSFrame(c)) {
         const char* kind = (c & 0x0C) == 0x00 ? "RR" : (c & 0x0C) == 0x04 ? "RNR" : (c & 0x0C) == 0x08 ? "REJ" : "S?";
         return fmt::format("{} N(R)={}{}", kind, receiveCount(c), pf);
@@ -25,8 +25,8 @@ std::string sdlc::frameName(const std::vector<uint8_t>& f)
     case kUa: return fmt::format("UA{}", pf);
     case kDm: return fmt::format("DM{}", pf);
     case kFrmr: return fmt::format("FRMR{}", pf);
-    case kXid: return fmt::format("XID{}, {} byte(s)", pf, f.size() - 1);
-    case kTest: return fmt::format("TEST{}, {} byte(s)", pf, f.size() - 1);
+    case kXid: return fmt::format("XID{}, {} bytes", pf, f.size() - 1);
+    case kTest: return fmt::format("TEST{}, {} bytes", pf, f.size() - 1);
     default: return fmt::format("U {:02X}", c);
     }
 }
@@ -121,7 +121,7 @@ bool SdlcStation::acknowledged(uint8_t control, bool turn)
     if (isSFrame(control)) guestBusy_ = (control & 0x0C) == 0x04;
     else guestBusy_ = false;
     if (turn && !sent_.empty()) {
-        trace("the guest missed {} I-frame(s); sent again from N(S)={}", sent_.size(), nr);
+        trace("the guest missed {} I-frames; sent again from N(S)={}", sent_.size(), nr);
         partnerPius_.insert(partnerPius_.begin(), sent_.begin(), sent_.end());
         sent_.clear();
         vs_ = nr;
@@ -148,7 +148,7 @@ bool SdlcStation::takeInformation(const Frame& frame)
         return false;
     }
     vr_ = static_cast<uint8_t>((vr_ + 1) & 7);
-    trace("PIU of {} byte(s) to the link: {}", information.size(), commLinkSendName(sent));
+    trace("PIU of {} bytes to the link: {}", information.size(), commLinkSendName(sent));
     return true;
 }
 
