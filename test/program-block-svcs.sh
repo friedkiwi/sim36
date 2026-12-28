@@ -92,11 +92,11 @@ check "31  +16, +18, +20, +22, +24, +27     " '00ff80  00 04 00 02 00 02 ff ff 0
 # +37..39 = 000f00, the IPL task block; +42..43 = 0002, the main storage size again.
 check "31  +37..39 tb, +42 the size again   " '00ff90  00 00 00 00 00 00 0f 00 00 00 00 02 00 00 00 00'
 # (region 4 pages x 8 sectors) + 2 = 34 sectors, the storage-block builder's rule.
-check "31  swap area is region x 8 + 2      " 'swap area of 34 sector(s) at task work area relative sector 0'
-check "31  backing covers resident pages    " 'has 2 initially resident page(s) at real'
-check "31  virtual region stays distinct    " 'its 4-page virtual region can acquire more backing through SVC 12'
+check "31  swap area is region x 8 + 2      " 'swap area of 34 sectors at task work area relative sector 0'
+check "31  backing covers resident pages    " 'has 2 initially resident pages at real'
+check "31  virtual region stays distinct    " ', 4-page region'
 # Q bit 3 replaces that with the storage-block builder's flat 256 + 2, whatever WR6 says.
-check "31  Q bit 3 is the maximum swap area " 'swap area of 258 sector(s) at task work area relative sector 34'
+check "31  Q bit 3 is the maximum swap area " 'swap area of 258 sectors at task work area relative sector 34'
 check "31  Q bit 3 reaches the flags byte   " 'storage-block builder flags 50 (Q bit 3, maximum swap area)'
 
 # SA21-9436 3-127: "dequeues and frees the program block and deallocates any
@@ -105,14 +105,14 @@ check "31  Q bit 3 reaches the flags byte   " 'storage-block builder flags 50 (Q
 # swap area is "not cleared" here because this synthetic swap area's base
 # identifier 00 has no QH block on queue header 46 to resolve through.  The
 # behaviour, not the stale expectation, is what this test pins.
-check "32  swap area is deallocated (not clearable: no QH for base 00)" 'swap area of 258 sector(s) at relative sector 34 not cleared and deallocated'
+check "32  swap area is deallocated (not clearable: no QH for base 00)" 'swap area of 258 sectors at relative sector 34 not cleared and deallocated'
 check "32  the block is freed               " 'control block 00FFB0 dequeued and freed (64 bytes)'
-check "32  an ATASK block is on no queue    " 'is on no queue - the block-queue lookup returns zero'
+check "32  an ATASK block is on no queue    " 'is on no queue; nothing to dequeue'
 check "32  the eyecatcher is gone           " '00ffb0  00 00 00 00'
 # ...and the storage really is free: the next ATASK is handed it again, and the
 # swap area allocator gives back the hole the 258 sectors left.
 check "32  the freed 64 bytes are reused    " 'XR1 FFB0'
-check "32  the freed swap sectors reused    " 'swap area of 34 sector(s) at task work area relative sector 34'
+check "32  the freed swap sectors reused    " 'swap area of 34 sectors at task work area relative sector 34'
 
 # SVC 2E: the unit is 8.192 ms and the two halves go to XR1 and XR2 by the
 # time-of-day read.
@@ -132,7 +132,7 @@ check "2F  action 4 map entry               " '000e40  0a 01 00 00 00 00 0d 00'
 
 # The control-block deactivation: releasing a block that has no references
 # leaves +27 at FF and raises error stop 111 unless flags bit 0x80 says not to.
-check "32  underflow is reported, not hidden" 'was already at zero references - control-block deactivation raises error stop 111'
+check "32  underflow is reported, not hidden" 'was already at zero references - error stop 111'
 check "32  and the block is NOT deleted     " '000c1b  ff'
 
 echo "$pass passed, $fail failed"
