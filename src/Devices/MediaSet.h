@@ -65,7 +65,7 @@ public:
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
     // What the microcode CSP's diskette controller asked of the drive: its
     // read and write commands and the records they moved (the native device
-    // layer counts its own).  For `show diskette0`; not part of a checkpoint.
+    // layer counts its own).  For `trace disk`; not part of a checkpoint.
     struct Traffic {
         long long readsIssued = 0, recordsRead = 0, writesIssued = 0, recordsWritten = 0;
     };

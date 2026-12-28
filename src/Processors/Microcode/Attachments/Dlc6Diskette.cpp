@@ -4,6 +4,8 @@
 
 #include <fmt/format.h>
 
+#include "Devices/MediaSet.h"
+
 namespace sim36::processors::microcode {
 
 namespace {
@@ -195,6 +197,15 @@ void Dlc6Diskette::resultReady(const std::vector<uint8_t>& result)
     path_.event(fmt::format("diskette: command ends: ST0 {:02X} ST1 {:02X} ST2 {:02X}, C/H/R/N {:02X}/{:02X}/{:02X}/{:02X}, "
                             "{} byte(s) of the transfer left",
                             result[0], result[1], result[2], result[3], result[4], result[5], result[6], left_));
+}
+
+void Dlc6Diskette::recordsMoved(bool write, long long records)
+{
+    if (!medium_.noteCommand(write, records) || !path_.eventsOn()) return;
+    const devices::DisketteDrive::Traffic& t = medium_.drive()->controllerTraffic();
+    path_.event(fmt::format("diskette: {} {} records; reads {} ({} records), writes {} ({} records)",
+                            write ? "wrote" : "read", records, t.readsIssued, t.recordsRead, t.writesIssued,
+                            t.recordsWritten));
 }
 
 std::size_t Dlc6Diskette::deliver(const uint8_t* data, std::size_t length)

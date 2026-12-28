@@ -167,14 +167,7 @@ void MonitorCli::showDiskette(const std::vector<std::string>& a)
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
-    // What the guest asked of the drive is the device layer's to count.
     const auto& device = m_.devices().diskette;
-    fmt::print("  reads {} ({} records)   writes {} ({} records)\n", device.readsIssued(), device.recordsRead(),
-               device.writesIssued(), device.recordsWritten());
-    const auto& t = drive.controllerTraffic();
-    if (t.readsIssued + t.writesIssued > 0)
-        fmt::print("  by the microcode CSP's diskette card: reads {} ({} records)   writes {} ({} records)\n",
-                   t.readsIssued, t.recordsRead, t.writesIssued, t.recordsWritten);
     if (device.protectedWrites() > 0)
         fmt::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
 }

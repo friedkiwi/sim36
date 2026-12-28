@@ -1110,6 +1110,51 @@ TEST_CASE("csp debug: set csp symbols names addresses in dis cs, break cs and hi
     CHECK(contains(refusal([&] { mm.cli->executeTokens({"set", "csp", "symbols", bad.string()}); }), "line 1"));
 }
 
+TEST_CASE("csp debug: trace src shows a reference code that stays up, once")
+{
+    MicrocodeMachine mm(srcProgram());
+    const auto lines = [](const std::string& text) {
+        std::size_t n = 0;
+        for (std::size_t at = text.find("src   SRC "); at != std::string::npos; at = text.find("src   SRC ", at + 1)) n++;
+        return n;
+    };
+    CHECK(contains(mm.run({"trace", "src"}), "trace = Src"));
+    CHECK(lines(mm.run({"step", "20"})) == 0);
+    // 0034 is gone after two instructions; 0035 stays.
+    const std::string out = mm.run({"step", "100000"});
+    CAPTURE(out);
+    CHECK(contains(out, "src   SRC 0035 after 4 CSP instructions"));
+    CHECK(lines(out) == 1);
+    CHECK(lines(mm.run({"step", "100000"})) == 0);
+
+    // The code the CSP stops with is shown at once.
+    MicrocodeMachine halt(srcProgram());
+    halt.run({"trace", "src"});
+    halt.run({"break", "csp", "src", "34"});
+    const std::string stopped = halt.run({"step", "20"});
+    CAPTURE(stopped);
+    CHECK(contains(stopped, "src   SRC 0034 after 2 CSP instructions"));
+    CHECK(lines(stopped) == 1);
+
+    // A change made while the class is off is not shown late.
+    MicrocodeMachine off(srcProgram());
+    CHECK(lines(off.run({"step", "100020"})) == 0);
+    off.run({"trace", "src"});
+    CHECK(lines(off.run({"step", "20"})) == 0);
+}
+
+TEST_CASE("csp debug: the microcode CSP starts with trace src, unless the operator chose")
+{
+    monitor::SimulatorSession session;
+    const auto run = [&](const std::string& line) { return output([&] { session.execute(line); }); };
+    CHECK(contains(run("trace"), "trace is None"));
+    run("set machine model 5362");
+    run("set machine csp-type microcode");
+    CHECK(contains(run("trace"), "trace is Src"));
+    run("trace off");
+    CHECK(contains(run("trace"), "trace is None"));
+}
+
 TEST_CASE("csp debug: the event forms refuse on the native CSP, and complete")
 {
     using monitor::CommandRegistry;

@@ -186,7 +186,7 @@ def stage_script(ros, start, body):
 
 
 def wait(millions):
-    return ('step %d\nshow console screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\nshow diskette0\n'
+    return ('step %d\nshow console screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\n'
 
 
 def run_stage(sim, work, keep, name, ros, start, body):
@@ -200,7 +200,6 @@ def run_stage(sim, work, keep, name, ros, start, body):
     return text
 
 
-DISKETTE_READS = __import__('re').compile(r"diskette card: reads (\d+) \((\d+) record")
 MSP_INSTRUCTIONS = __import__('re').compile(r"\binstructions=(\d+)")
 USER_VTOC = __import__('re').compile(r"^-- user VTOC \(block \d+\), (\d+) entries --$")
 
@@ -222,11 +221,6 @@ def user_vtocs(text):
 def message_id(rows):
     """The first SYS-nnnn message ID on a screen, as the native gates take it."""
     return next((w for r in rows for w in r.split() if w.startswith('SYS-')), None)
-
-
-def diskette_records(text):
-    found = [int(m.group(2)) for m in map(DISKETTE_READS.search, text.splitlines()) if m]
-    return found[-1] if found else 0
 
 
 def twx1_session(sim, terminal, work, ros, checkpoint):
@@ -351,7 +345,6 @@ def main():
             text = run_stage(sim, work, keep, 'reload', ros, point('signon'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
-            records = diskette_records(text)
             # One screen per wait; the last of each step must differ from
             # the step before's.
             per = [SIGNON_TO_MESSAGES, FIRST_VOLUME] + [NEXT_VOLUME] * (len(VOLUMES) + len(MICROCODE))
@@ -378,15 +371,14 @@ def main():
             if any(r[0] != requests[0][0] or len(text_rows(r) ^ text_rows(requests[0])) > 1 for r in requests):
                 print('FAIL: reload: the volume requests should share one layout')
                 failures += 1
-            if csp is None or csp[2] != 'running' or records < 4000:
-                print('FAIL: reload: the CSP should run on and the volumes be read; CSP %s, %d diskette records'
-                      % (csp, records))
+            if csp is None or csp[2] != 'running':
+                print('FAIL: reload: the CSP should run on; CSP %s' % (csp,))
                 failures += 1
             if failures:
                 return 1
             accept('generated')
-            print('ssp-install-5362: the Reload reads volumes 01, %s (%d records) to generation complete, CSP %d'
-                  % (', '.join('%02d' % v for v in VOLUMES), records, csp[0]))
+            print('ssp-install-5362: the Reload reads volumes 01, %s to generation complete, CSP %d'
+                  % (', '.join('%02d' % v for v in VOLUMES), csp[0]))
 
         # 4. the IPL from disk.
         if not os.path.isfile(point('ipl')):

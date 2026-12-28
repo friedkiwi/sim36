@@ -738,7 +738,7 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage once
         }
     CHECK(b.channel.lsrs[0x34] == 0x1200);
     CHECK((b.ios(0x8) & 0x18) == 0x18);
-    // The drive counts the command and its two records for `show diskette0`.
+    // The drive counts the command and its two records for `trace disk`.
     CHECK(b.drive.controllerTraffic().readsIssued == 1);
     CHECK(b.drive.controllerTraffic().recordsRead == 2);
     CHECK(b.drive.controllerTraffic().writesIssued == 0);
@@ -1011,6 +1011,9 @@ TEST_CASE("diskette: with the event log on, a command's end shows its result byt
                                    [](const std::string& l) { return l.find("diskette: command ends") != std::string::npos; });
     REQUIRE(ends != log.end());
     CHECK(ends->find("ST0 00 ST1 00 ST2 40, C/H/R/N 01/00/04/02, 512 byte(s) of the transfer left") != std::string::npos);
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
+        return l.find("diskette: read 3 records; reads 1 (3 records), writes 0 (0 records)") != std::string::npos;
+    }));
 }
 
 TEST_CASE("diskette: a track formatted in the wrap keeps the mark of each write")
