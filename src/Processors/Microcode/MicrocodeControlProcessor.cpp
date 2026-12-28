@@ -725,14 +725,20 @@ bool MicrocodeControlProcessor::stepMsp()
     return false;
 }
 
-// `trace src`: a line each time the system reference code changes.  The code
-// is followed with the class off too, so turning it on shows no old change.
-void MicrocodeControlProcessor::traceReferenceCode()
+// `trace src`: a line for each system reference code that stays up for
+// kSrcHoldInstructions, or that the CSP stops with.  Programs flip through
+// codes faster than a panel could be read.  The code is followed with the
+// class off too, so turning it on shows no old change.
+void MicrocodeControlProcessor::traceReferenceCode(bool stopped)
 {
     const uint16_t src = core_->registers().src();
-    if (src == lastSrc_) return;
-    lastSrc_ = src;
-    trace_.src("SRC {:04X} after {} CSP instructions", src, state_.instructions);
+    if (src != lastSrc_) {
+        lastSrc_ = src;
+        srcSince_ = state_.instructions;
+    }
+    if (src == shownSrc_ || (!stopped && state_.instructions - srcSince_ < kSrcHoldInstructions)) return;
+    shownSrc_ = src;
+    trace_.src("SRC {:04X} after {} CSP instructions", src, srcSince_);
 }
 
 uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
@@ -773,7 +779,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                 cspStopped = true;
                 break;
             }
-            traceReferenceCode();
+            traceReferenceCode(false);
             ++quantumRan_;
             if (!couplers_.empty() && controllerDebugStop()) {
                 cspStopped = true;
@@ -783,7 +789,10 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                           (mspRuns ? quantumRan_ >= kCspPerMspInstruction : bridge_->mspRunning());
             if (quantumEnds) break;
         }
-        if (cspStopped) break;
+        if (cspStopped) {
+            traceReferenceCode(true);
+            break;
+        }
         if (quantumEnds) {
             quantumRan_ = 0;
             mspDue_ = mspRuns;
