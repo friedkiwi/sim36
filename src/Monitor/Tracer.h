@@ -84,6 +84,8 @@ public:
     void to(std::FILE* out) { out_ = out; }
     bool on(uint32_t f) const { return (flags.load(std::memory_order_relaxed) & f) != 0; }
     long long lines() const { return lines_; }
+    // Writes that failed; their text is gone.
+    long long lost() const { return lost_; }
 
     int deferred();
     std::vector<std::string> copyDeferred();
@@ -137,10 +139,13 @@ public:
 private:
     void emit(uint32_t f, const char* tag, const std::string& msg);
     void write(const char* tag, const std::string& msg);
+    template <typename... Args>
+    void print(fmt::format_string<Args...> format, Args&&... args);
 
     static constexpr int kDeferredCapacity = 200000;
     std::FILE* out_ = stdout;
     long long lines_ = 0;
+    long long lost_ = 0;
     // Serialised because host listeners trace from their own threads while
     // the guest is stepped from another.
     std::mutex gate_;

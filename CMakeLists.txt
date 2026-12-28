@@ -371,6 +371,7 @@ add_executable(sim36_tests
     tests/TwinaxControllerTests.cpp
     tests/TwinaxScreenTests.cpp
     tests/Twx1Tests.cpp
+    tests/TracerTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
