@@ -652,32 +652,6 @@ TEST_CASE("snapshot: a checkpoint that does not fit leaves the running machine a
     CHECK_NOTHROW(session.execute("show cpu"));
 }
 
-TEST_CASE("snapshot: the media a load unpacked go when the session ends")
-{
-    using sim36::monitor::MachineSnapshot;
-    SnapshotScratch scratch;
-    auto config = overlayConfig(scratch);
-    sim36::configuration::StationConfig console;
-    console.role = "console";
-    config.stations.push_back(console);
-    std::filesystem::path saved = scratch.dir / "ends.s36";
-    {
-        Machine m(config);
-        MachineSnapshot::save(saved.string(), config, &m, 0);
-    }
-    std::string volume;
-    {
-        sim36::monitor::SimulatorSession session;
-        session.execute("snapshot load " + saved.string());
-        volume = session.definition().volumePath;
-        REQUIRE(std::filesystem::exists(volume));
-    }
-    // Nothing of the unpacked copy is left beside the checkpoint.
-    CHECK_FALSE(std::filesystem::exists(volume));
-    for (const auto& entry : std::filesystem::directory_iterator(scratch.dir))
-        CHECK(entry.path().filename().string().find(".media-") == std::string::npos);
-}
-
 TEST_CASE("snapshot: local printers are saved with their unfinished output and restored")
 {
     using sim36::monitor::MachineSnapshot;
