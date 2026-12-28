@@ -74,9 +74,10 @@ public:
     // 52: the data storage attachment's block counter state per buffer:
     //     blocks moved since IOL 0, and the counter past zero.
     // 53: the twinax display station's message line (positions 1920-1999
-    //     of its presentation space) and its 27 x 132 positions past 2000 and Write Control Data's second byte;
-    //     the data storage attachment's bytes moved in for a repeated write.
-    static constexpr int kVersion = 53;
+    //     of its presentation space) and Write Control Data's second byte.
+    // 54: the station's 27 x 132 positions past 2000, and the data storage
+    //     attachment's bytes moved in for a repeated write.
+    static constexpr int kVersion = 54;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

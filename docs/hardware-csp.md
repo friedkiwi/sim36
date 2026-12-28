@@ -1226,6 +1226,9 @@ Comments that state wrong hardware facts (no behaviour change):
 | Factory disk sectors 0-31 and the code at 1F00 (a SIM/36 disk needs the labelled stand-in to IPL through the ROS) | a real disk's first sectors | 6.1 |
 | The 5360 pre-Stage 3 ROS; the 5363's storage sizes | a panel ROS dump; 5363 manuals | 11 |
 | B1 and B2: how often SSP depends on them on As36 | a volume gate run with each fixed, and a trace of host-posted switches | 13 |
+| Drawing the twinax station's 27 x 132 mode on the console and TN5250 as the native path does (`ConsoleDisplay`'s wide flag, the wide listing gate): the station keeps the 3696 positions, but the console still shows the first 24 x 80 | wiring the station's wide state through the console host to the station backend, checked with CATALOG on the microcode CSP | 18.3, 21.2 |
+| Station rules not yet modelled: exception 0C for an address at or past the presentation space (seen in em34xx), 1A with the reference counter behind the address counter, and the 16-byte queue limit (exception 08) | an SSP or setup run that depends on them, checked in em34xx | 18.3 |
+| The DSA repeated write's two limits (IOL 9 0E, IOL 0 short of FF), both ASSUMED | a microcode trace of a fill under another mode or count, or the CSP's own routine for it read in full | 18.5 |
 
 ## 15. Running the cross-check
 
@@ -1982,7 +1985,7 @@ described here in our own words.
 | The search for the next null cell (14) looks from the address counter to the reference counter, both included, for a 00 cell: found, the reference counter stops one before it; none, exception 02; a reference counter before the address counter, exception 0C. The search for the next attribute (04) looks from the address counter to the screen's end for a byte 20-3F, the same way, exception 02 when there is none. Neither takes an operand | documented in em34xx's notes on IBM's twinax attachment manual / observed in the terminal firmware (em34xx) (both searches) | SSP's IPL sign-on: when the time field's sixth digit is typed, the work station controller's code loads the address and reference counters with the field's first and last cells and sends 14. Without it the station posted nothing, the code took the full field for one with room and refused the key with operator error 0014, and every key after that went to the error. With it the field fills and the cursor moves on, as on the date field (whose last digit sends no search) |
 | Load Shadow Cursor (0F) takes one operand (a row, 0 for none) and the queue goes on after it; the model shows no second cursor | documented in em34xx's notes on IBM's twinax attachment manual (the operand) / own design (not shown) | the work station controller's code sends 0F 00 after Write Control Data with each SSP message; it was counted as unmodelled |
 | At 24 x 80 the station's addresses run over a 2000-position presentation space: the 1920 screen cells, then an 80-position message line (1920-1999). Writes and reads wrap at 2000, a read with the reference counter behind the address counter runs to 1999, and the searches run to it. The message line is kept in the checkpoint (version 53) but not drawn, and its attributes govern nothing on the screen. Addresses at or past 2000 (exception 0C in the notes) are not modelled; the counters wrap instead | documented in em34xx's notes on IBM's twinax attachment manual / observed in the terminal firmware (em34xx) (the size) / own design (not drawing it) | after SSP's first sign-on the work station controller's code reads the whole screen back in 256-position pieces, the last 0700-07CF. Wrapping at 1920 the station answered 128 positions, not 208; the adapter saw a length check, the code retried four times, then marked the station and polled it every 100 timer ticks (about 3 s). That is longer than the station's silence watch, so it reset itself and SSP reported it not communicating (SRC 0106) |
-| Write Control Data's second byte with bit 08 selects 27 x 132: a 3696-position presentation space (message line at 3564-3695), 132-position rows for Read to End of Line, no clear on the switch. The model keeps and addresses all 3696 positions (checkpoint version 53) but the console still draws the first 1920 as 24 x 80 | observed in the terminal firmware (em34xx) (a write at 0CE4 refused with exception 0C at 24 x 80, accepted and read back after the switch) / documented in em34xx's notes (message line, no clear) / own design (not drawn) | SSP's CATALOG lists to the display at 27 x 132: new lines at rows 24-25, scrolling by 132-position moves, the prompt at row 26. Wrapping at 2000 scattered the lines, and the prompt's field read back old text, so Enter there was refused (SYS-5568). With it the listing completes and Enter returns to the menu |
+| Write Control Data's second byte with bit 08 selects 27 x 132: a 3696-position presentation space (message line at 3564-3695), 132-position rows for Read to End of Line, no clear on the switch. The model keeps and addresses all 3696 positions (checkpoint version 54) but the console still draws the first 1920 as 24 x 80; drawing the wide mode the way the native console and TN5250 do is open (section 14) | observed in the terminal firmware (em34xx) (a write at 0CE4 refused with exception 0C at 24 x 80, accepted and read back after the switch) / documented in em34xx's notes (message line, no clear) / own design (not drawn) | SSP's CATALOG lists to the display at 27 x 132: new lines at rows 24-25, scrolling by 132-position moves, the prompt at row 26. Wrapping at 2000 scattered the lines, and the prompt's field read back old text, so Enter there was refused (SYS-5568). With it the listing completes and Enter returns to the menu |
 | A message can queue several commands: a command with fixed operands (Set Mode, Write Control Data and the indicator writes one; the three counter loads two; Clear, Move Data and End of Queue none) is carried out, and the frames after its operands are the next command. Write Data and Load Cursor goes on after its data. A read, a Write Activate's or Write Immediate Data's data and any other command end the message | observed in the terminal firmware (em34xx) (counter loads, then a write or a read, in one message) / INFERRED (which commands take how many operands) | the 3477 carried out a counter load followed by Write Data and Load Cursor, and two counter loads followed by a read, each sent as one message. DSKT01's controller code sends one command a transmission, so this does not change its run |
 | Insert Character, Read Field Immediate and unknown codes change nothing and are counted. 3C, 5C and 1F are not modelled: the 3477 refuses 3C and 1F with exception status 4, and answers 5C with its vital product data | — / observed in the terminal firmware (em34xx) (3C, 1F, 5C) | `console screen` shows the count; DSKT01 sends none of these |
 | 24 × 80 only | ASSUMED | the 5362's console is a 1920-cell display; 27 × 132 waits for a reference that needs it |
@@ -2101,7 +2104,7 @@ of a 60 MB or larger machine, which section 18.6 adds.
 | A write with 25 bit 80 leaves sectors whose check field does not match their data. A read with the bit gets them; a read or verify without it is rejected with 26 80 (data check). A plain write makes the sector good again | ASSUMED (the meaning) / INFERRED (the outcomes) | the same adapter test writes three sectors that way, reads one back with the bit, verifies it without and wants the data check, then writes it plainly and verifies it cleanly |
 | Bad parity on a register read of device 1 does not occur: the DPC check stays for device numbers with nothing behind them (18.1) | INFERRED | the supervisor reads 20 right after the reset and halted on the check when device 1 was empty |
 | Storage-to-buffer moves (IOL 8 40 with IOCL C 04) fill the selected buffer one after another: each starts where the last ended, and IOL 8 60 sets the position back to the buffer's start. The buffer keeps its bytes across IOL 8 60 | INFERRED (one program) | the load module directory search (Reload, function 2) resets the buffer once, then makes eight 1024-byte moves while its storage address walks through its argument area, and its scan then needs the argument's first 256 bytes at buffer offsets 0-FF. The setup's scan segment makes one move after a reset, which this leaves as it was. A buffer-to-storage move still starts at the buffer's start (ASSUMED) |
-| Under IOL 9 0E a storage-to-buffer move carries one block (the first IOL 1 + 1 bytes, then 128), not the whole transfer. A 21ED write started in step (IOL 8 20) after such moves, with IOL 0 short of FF, takes its bytes from the buffer, the moved bytes over and over, with no cycle steal and the address left as it was; IOL 8 60 between the moves and the write keeps the bytes. The moved count is in the checkpoint (version 53) | `DataStorageAttachment::bufferTransfer`, `fromStorage` | INFERRED (the rule, from the microcode's own fill routine) / ASSUMED (the two limits, mode 0E and IOL 0 short of FF: each the narrowest that separates the runs seen) | the generation fills the VTOC's unused slots and the history file with one 256-byte pattern: eight one-block moves with the address set back every second, then one in-step write of 20 sectors (IOL 0 27, and F3 for the history file). Copying the whole transfer from storage put control-storage data in 18 VTOC sectors, and SSP's IPL procedure stopped on them (SYS-1966); with the rule the VTOC and the history file match a natively installed 5.1 disk. Applied to IOL 0 FF writes too, it caught ordinary single-sector writes after the same routine and put the library one sector late; applied to any IOL 9 with bit 08, it broke the IPL's two 0C moves of a whole 1024 bytes (SRC CFD2) |
+| Under IOL 9 0E a storage-to-buffer move carries one block (the first IOL 1 + 1 bytes, then 128), not the whole transfer. A 21ED write started in step (IOL 8 20) after such moves, with IOL 0 short of FF, takes its bytes from the buffer, the moved bytes over and over, with no cycle steal and the address left as it was; IOL 8 60 between the moves and the write keeps the bytes. The moved count is in the checkpoint (version 54) | `DataStorageAttachment::bufferTransfer`, `fromStorage` | INFERRED (the rule, from the microcode's own fill routine) / ASSUMED (the two limits, mode 0E and IOL 0 short of FF: each the narrowest that separates the runs seen) | the generation fills the VTOC's unused slots and the history file with one 256-byte pattern: eight one-block moves with the address set back every second, then one in-step write of 20 sectors (IOL 0 27, and F3 for the history file). Copying the whole transfer from storage put control-storage data in 18 VTOC sectors, and SSP's IPL procedure stopped on them (SYS-1966); with the rule the VTOC and the history file match a natively installed 5.1 disk. Applied to IOL 0 FF writes too, it caught ordinary single-sector writes after the same routine and put the library one sector late; applied to any IOL 9 with bit 08, it broke the IPL's two 0C moves of a whole 1024 bytes (SRC CFD2) |
 | A scan started with IOL 8 20 (the byte serializer) walks the buffer in step with the data: buffer byte k against data byte k. Delimiter bytes (IOL A) compare nothing; each run of other bytes is one argument, judged in turn, and the first whose compare satisfies IOL 9's condition is the hit. IOS 8 shows that argument's compare and the hit; IOS A is the buffer offset of the delimiter after it. With no hit IOS 8 shows the last argument's compare without the hit, and IOS A the data's length (ASSUMED) | INFERRED (one program) | the directory search fills the buffer with one 8-byte pattern per directory entry (the 2-byte module ID, six FF delimiters), scans with IOL 9 30 and IOL 8 20, posts completion 44 on IOS 8 equal and hit, and takes IOS A - 1, halved, as the word offset of the hit entry, whose next words it reads as the module's sector and length from the sector the scan left in storage. Without it the search found no module and the Reload halted with SRC 0001 at 479 million instructions |
 | A device's scan that hits passes its data through the buffer: afterwards the buffer holds the data from its system origin, and a buffer -> storage move (IOL 8 40) gives them, not the arguments. A scan fed by the wrap keeps its arguments (18.11 W-7) | INFERRED (one program) | right after the directory search's hit the Reload moves the buffer to control storage where the scan's storage address was left, and soon after tests a word in that area (two bits of it send the Reload down its dump path, SRC 0041 and the System Termination Utility). With the arguments (the module ID and FF delimiters) left in the buffer the word read FFFF and the Reload took the dump path; with the sector's data it goes on (SRC 2031-2036). The setup's diskette scan and the wrap tests are unchanged |
 | A device's scan in step with the serializer (IOL 8 20) stores nothing in main storage: its data go only through the buffer, the storage address stays where it was and no block is counted. The CSP's buffer -> storage move after a hit puts the hit sector at the request's buffer. This reverses, for in-step scans only, the earlier assumption that a scan's data always go to storage; a scan started with IOL 8 00 (the setup's scan segment) still stores them, and with the reversal applied to it too the setup's checkout halted with SRC CFD2 | INFERRED (one program; the reversal) / ASSUMED (IOL 8 00 still storing, kept because the setup passes with it) | SSP's library directory search starts each sector's scan without loading the storage address again. With each scanned sector stored and the address running on, some 34 KB of directory data overwrote the request's own block in main storage, the completion matched no request and the MSP was never resumed. With scans kept out of storage the hit sector lands at the request's buffer, SSP reads the phase 1 program from the library and writes it to the IPL region, as the native install does |
@@ -3072,7 +3075,26 @@ the disk with it.
 The CSP loads its code from the disk, runs its device tests (the SRC
 steps through CF61 to CFD2), starts SSP's IPL program on the MSP (201C,
 then 1111 at about 520 million instructions), and SSP shows its IPL sign-on
-panel. From there it is an SSP IPL as on the native CSP.
+panel. From there it is an SSP IPL as on the native CSP. Sign on as
+[Installing SSP 5.1](installing-ssp-5.1.md) does on the native machine:
+
+```text
+console type OPER
+console send tab
+console send tab
+console send tab
+console send tab
+console type 121687
+console type 120000
+console send Enter
+```
+
+The date and time fields fill and the cursor moves on by itself. SSP's IPL
+procedure rebuilds its files and comes to the main help menu, the cursor
+in its command field, within about 100 million instructions. `STATUS` and
+Enter show the session's status; `CATALOG` lists the disk in the 27 x 132
+presentation space, which the console does not draw (it still shows the
+first 24 x 80 positions), though Enter at its prompt brings the menu back.
 
 `console screen` shows the console at any point; `diskette` counts what the
 microcode's diskette card read; `show csp` shows the panel SRC and the
@@ -3083,20 +3105,28 @@ The route needed these attachment rules, each graded in §18: the LM byte
 order (18.4), the coupler's op end for control storage (18.2), the DSA's
 continuation without IOL 0 (18.1), the 21ED's sector count and its
 registers after a transfer (18.5), the scan that misses keeping its
-arguments and the in-step scan storing nothing (18.5), and the modelled
-panel's keyed IPL option (18.10).
+arguments and the in-step scan storing nothing (18.5), the in-step write
+that repeats a few moved bytes (18.5), and the modelled panel's keyed IPL
+option (18.10). From the sign-on on it needed the display station's two
+searches, its 2000- and 3696-position presentation spaces, Write Control
+Data's second byte, Load Shadow Cursor and Move Data a byte at a time, and
+the adapter's ninth count bit on transmit (18.3).
 
 ### 21.3 The gate
 
 `test/ssp-install-5362.py` (ctest `ssp_install_5362`, labels `firmware` and
-`slow`) runs the route in four stages, each from the checkpoint the one
+`slow`) runs the route in five stages, each from the checkpoint the one
 before saved: the setup to its menu, Configure-Customize and the Reload to
 the sign-on panel, the Reload through every volume to generation complete,
-and the disk IPL. It checks machine state only: SRC and run state, the
-cursor, how full the screen is, whether each step changed it, the volume
-requests' common layout, the diskette traffic, and at the end that the
-sign-on panel waits with the cursor in a field while SSP runs on the MSP.
-From scratch it takes about 12 minutes (730 s on the development machine). With
+the disk IPL to the IPL sign-on panel, and the session: the first sign-on to
+the main menu and `STATUS`. It checks machine state only: SRC and run
+state, the cursor, how full the screen is, whether each step changed it,
+the volume requests' common layout, the diskette traffic, that the IPL
+sign-on panel waits with the cursor in a field while SSP runs on the MSP,
+that the filled sign-on fields move the cursor on, that Enter leads to a
+menu waiting in a field with every key delivered, and that the command's
+display replaces the menu and waits with the cursor back in the command
+field. From scratch it takes about 12 minutes (725 s on the development machine; the session stage alone about 40 s). With
 `SIM36_SSP_INSTALL_CHECKPOINTS` set to a folder it keeps each stage's
 checkpoint there and a later run starts from the last good one. It needs
 `SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder
