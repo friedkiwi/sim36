@@ -380,10 +380,20 @@ std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t 
     // and no block is counted, so the buffer -> storage move after a hit
     // puts the hit sector where the request's buffer starts.  A scan
     // started with IOL 8 00 still stores its data (section 18.5).
+    const Counters& c = banks_[selectedBuffer()];
+    const bool inStep = c.serializer.running && !c.serializer.withStorage;
     if (scanning()) {
         scan_.data.insert(scan_.data.end(), data, data + length);
-        const Counters& c = banks_[selectedBuffer()];
-        if (c.serializer.running && !c.serializer.withStorage) return length;
+        if (inStep) return length;
+    }
+    // Any other transfer in step stores nothing either: the microcode reads a
+    // track back this way after it formats it, only for the read's status, with
+    // the storage address still at the end of its ID table.  The blocks are
+    // counted (section 18.5).
+    if (inStep) {
+        if (eventsOn()) event(fmt::format("read of {} bytes through the buffer, not stored", length));
+        countBlocks(length);
+        return length;
     }
     const std::size_t moved = moveIntoStorage(data, length);
     countBlocks(moved);

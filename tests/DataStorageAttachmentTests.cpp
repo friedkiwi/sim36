@@ -1163,6 +1163,32 @@ TEST_CASE("diskette: a read in the other density finds no address mark after two
     CHECK(b.result()[0] == 0x00);
 }
 
+TEST_CASE("diskette: a read started in step (IOL 8 20) reports its status and stores nothing")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(true));
+    b.ready();
+    b.seek(1);
+    for (int i = 0; i < 1024; ++i) b.channel.cs[0x2000 + i] = 0x1234;
+    b.toControlStorage(0x2000, 8, 128);   // two 512-byte sectors
+    const uint16_t address = b.channel.lsrs[0x34];
+    b.iol(0x8, 0x20);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x01, 0x02, 0x02, 0x1B, 0xFF});
+    b.wait(2 * FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
+    for (int i = 0; i < 1024; ++i) REQUIRE(b.channel.cs[0x2000 + i] == 0x1234);
+    CHECK(b.channel.lsrs[0x34] == address);
+    CHECK(b.ios(0x0) == 0xFF);   // every block counted
+    // The same read started with IOL 8 00 stores the sectors.
+    b.toControlStorage(0x2000, 8, 128);
+    b.iol(0x8, 0x00);
+    b.command({0x46, 0x00, 0x01, 0x00, 0x01, 0x02, 0x02, 0x1B, 0xFF});
+    b.wait(2 * FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[0] == 0x00);
+    CHECK(b.channel.cs[0x2000] == static_cast<uint16_t>(pattern(1, 0, 1, 0) << 8 | pattern(1, 0, 1, 1)));
+}
+
 TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, write and read never touch it")
 {
     TestDiskette d;
