@@ -150,7 +150,10 @@ TEST_CASE("track format: a track of the image's own layout goes to the image")
 
 TEST_CASE("track format: another layout is held until every primary track has it, then the image is rewritten")
 {
-    for (const auto& [bytes, length] : {std::pair<int, long long>{256, kLayout256}, {512, kLayout512}}) {
+    // Plain variables: doctest's CAPTURE lambda cannot hold a binding in clang.
+    for (const auto& layout : {std::pair<int, long long>{256, kLayout256}, {512, kLayout512}}) {
+        const int bytes = layout.first;
+        const long long length = layout.second;
         CAPTURE(bytes);
         Image file(labelled());
         const auto before = file.bytes();
