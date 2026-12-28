@@ -11,6 +11,7 @@
 // here: linked at 0, as the diskette holds it, the two would overlap.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -22,7 +23,9 @@
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/FakeCommLink.h"
 #include "Devices/SdlcLine.h"
+#include "Devices/SdlcLineStation.h"
 #include "Machine/MachineState.h"
 #include "Monitor/MediaInspection.h"
 #include "Monitor/Tracer.h"
@@ -123,7 +126,7 @@ public:
     void run(uint64_t ms)
     {
         for (const uint64_t end = state().clockTime + ms * kMs; state().clockTime < end;) {
-            REQUIRE(state().stop == CspStop::None);
+            if (state().stop != CspStop::None) FAIL("stop at ", state().stopAddress, ": ", state().stopDetail);
             step();
         }
     }
@@ -132,7 +135,7 @@ public:
     {
         for (const uint64_t end = state().clockTime + ms * kMs; state().clockTime < end;) {
             if (done()) return true;
-            REQUIRE(state().stop == CspStop::None);
+            if (state().stop != CspStop::None) FAIL("stop at ", state().stopAddress, ": ", state().stopDetail);
             step();
         }
         return done();
@@ -207,5 +210,321 @@ TEST_CASE("line card modules: a wrong frame check fails the wrap tests that look
         if (n != "14" && n != "20" && n != "09") continue;
         INFO("wrap test ", n);
         CHECK(run(t, false, true) != "pass");
+    }
+}
+
+// ---- $SECP and $SECS on the line --------------------------------------------------
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+using Op = devices::FakeCommLink::Op;
+using Kind = devices::CommLinkEventKind;
+using Fault = devices::SdlcLine::Fault;
+
+constexpr uint8_t kStation = 0xC1;
+
+Bytes counting(std::size_t n, int step = 1)
+{
+    Bytes b(n);
+    for (std::size_t i = 0; i < n; i++) b[i] = static_cast<uint8_t>(i * static_cast<std::size_t>(step));
+    return b;
+}
+
+// The far end of a test: the station under test, or answers written out here,
+// with every frame of the line noted.
+class Recorder final : public devices::SdlcFarEnd {
+public:
+    explicit Recorder(std::unique_ptr<devices::SdlcFarEnd> station) : station_(std::move(station)) {}
+    void lineOpened() override { if (station_) station_->lineOpened(); }
+    void lineClosed() override { if (station_) station_->lineClosed(); }
+    void guestAddress(int address) override { if (station_) station_->guestAddress(address); }
+    void frameFromGuest(const Bytes& frame, long long now) override
+    {
+        fromGuest.push_back(frame);
+        if (station_) station_->frameFromGuest(frame, now);
+    }
+    bool nextFrame(Bytes& frame, long long now) override
+    {
+        if (!script.empty()) {
+            frame = script.front();
+            script.erase(script.begin());
+        } else if (!station_ || !station_->nextFrame(frame, now)) {
+            return false;
+        }
+        toGuest.push_back(frame);
+        return true;
+    }
+    std::vector<Bytes> fromGuest, toGuest, script;
+
+private:
+    std::unique_ptr<devices::SdlcFarEnd> station_;
+};
+
+// $SECP or $SECS with IOBs in main storage, a receive queue of six, and the
+// SDLC station with a scripted partner behind it.
+class SdlcRig : public ModuleRig {
+public:
+    static constexpr int kEnable = 0x200, kReceive = 0x500, kSend = 0xE00, kData = 0x3000, kBuffers = 0x11000;
+
+    explicit SdlcRig(bool guestPrimary, bool withStation = true, uint8_t address = kStation)
+        : SdlcRig(guestPrimary, std::make_unique<devices::SdlcLine>(), withStation)
+    {
+        // The queue's header, then elements 20 apart, each naming its IOB.
+        put(0xB59, {0x00, 0x04, 0x00});
+        for (int i = 0; i < 6; i++) {
+            const int next = i < 5 ? 0x400 + 0x20 * (i + 1) : 0;
+            put(0x400 + 0x20 * i + 3, {static_cast<uint8_t>(next >> 8), static_cast<uint8_t>(next & 0xFF)});
+            put(0x400 + 0x20 * i + 0xD, {0x00, static_cast<uint8_t>(5 + i), 0x00});
+        }
+        iob(kEnable, 0x80, 0xC0, guestPrimary ? kStation : address, 0, 0);
+        put(kEnable + 0x19, {0x00, 0x00, 0xEC, 0x00, 0x0C});
+        call(kEnable);
+        run(300);
+        for (int i = 0; i < 6; i++) receive(i, address);
+    }
+
+    uint8_t at(int a) const { return m->raw()[a]; }
+    void put(int a, const Bytes& b) { std::copy(b.begin(), b.end(), m->raw() + a); }
+    Bytes get(int a, int n) const { return Bytes(m->raw() + a, m->raw() + a + n); }
+
+    void iob(int a, uint8_t command, uint8_t modifier, uint8_t address, int buffer, int length, int control = -1)
+    {
+        put(a, Bytes(0x60, 0));
+        const auto b = [](int v, int shift) { return static_cast<uint8_t>(v >> shift); };
+        put(a + 7, {0x01});
+        put(a + 0xA, {command, modifier, address, b(buffer, 16), b(buffer, 8), b(buffer, 0), b(length, 8), b(length, 0)});
+        if (control >= 0) put(a + 0x3F, {0x01, static_cast<uint8_t>(control)});
+    }
+    // The module's entry, as the nucleus calls it for an IOB.
+    void call(int a)
+    {
+        core().registers().setWr(0, 0x0040);
+        core().registers().setWr(1, 0x0000);
+        core().registers().setWr(5, 0x0100);
+        core().registers().setWr(6, static_cast<uint16_t>(a));
+        start(0x0000);
+        REQUIRE(runUntil(1000, [&] { return idle; }));
+    }
+    void receive(int i, uint8_t address)
+    {
+        iob(kReceive + 0x100 * i, 0x87, 0, primary ? 0 : address, kBuffers + 0x200 * i, 0x110);
+        call(kReceive + 0x100 * i);
+    }
+    void send(uint8_t command, uint8_t control, const Bytes& data = {}, uint8_t address = kStation)
+    {
+        put(kData, data);
+        iob(kSend, command, 0, address, kData, static_cast<int>(data.size()), control);
+        call(kSend);
+    }
+    bool done(int a) const { return (at(a + 6) & 0x80) == 0; }   // a pending IOB shows 80
+    int receiveIob(int i) const { return kReceive + 0x100 * i; }
+    // The control byte and the data a receive IOB took.
+    Bytes received(int i) const
+    {
+        const int a = receiveIob(i);
+        return get(kBuffers + 0x200 * i, at(a + 0x14) << 8 | at(a + 0x15));
+    }
+    std::string show(int a) const
+    {
+        return fmt::format("+06 {:02X} status {:02X} length {:02X}{:02X} control {:02X}", at(a + 6), at(a + 0x12), at(a + 0x14),
+                           at(a + 0x15), at(a + 0x40));
+    }
+    void event(Kind kind, Bytes data = {}, bool response = false)
+    {
+        link->inject(devices::CommLinkEvent{kind, std::move(data), response, true, "test"});
+    }
+    std::vector<Bytes> pius() const
+    {
+        std::vector<Bytes> out;
+        for (const devices::FakeCommLink::Call& c : link->sent())
+            if (c.op == Op::Piu) out.push_back(c.data);
+        return out;
+    }
+
+    bool primary;
+    devices::SdlcLine* line = nullptr;
+    Recorder* wire = nullptr;
+    devices::FakeCommLink* link = nullptr;
+
+private:
+    SdlcRig(bool guestPrimary, std::unique_ptr<devices::SdlcLine> owned, bool withStation)
+        : ModuleRig(guestPrimary ? "$SECP" : "$SECS", (line_ = owned.get(), std::move(owned))), primary(guestPrimary), line(line_)
+    {
+        std::unique_ptr<devices::SdlcFarEnd> station;
+        if (withStation) {
+            auto fake = std::make_unique<devices::FakeCommLink>("test link");
+            link = fake.get();
+            station = std::make_unique<devices::SdlcLineStation>(std::move(fake), guestPrimary);
+        }
+        auto recorder = std::make_unique<Recorder>(std::move(station));
+        wire = recorder.get();
+        line->setFarEnd(std::move(recorder));
+        posts = [guestPrimary](uint16_t a) {
+            static const std::vector<uint16_t> kPrimary{0xF6, 0x239, 0x2D5, 0x46F, 0x652, 0x674};
+            static const std::vector<uint16_t> kSecondary{0xEB, 0x19C, 0x422, 0x437, 0x4B9, 0x553, 0x56D, 0x593};
+            const std::vector<uint16_t>& list = guestPrimary ? kPrimary : kSecondary;
+            return std::find(list.begin(), list.end(), a) != list.end();
+        };
+    }
+    static inline devices::SdlcLine* line_ = nullptr;
+};
+
+Bytes frameOf(uint8_t control, const Bytes& data = {}, bool address = true)
+{
+    Bytes f;
+    if (address) f.push_back(kStation);
+    f.push_back(control);
+    f.insert(f.end(), data.begin(), data.end());
+    return f;
+}
+
+// $SECP and a partner that answers at once.
+class SecpLink : public SdlcRig {
+public:
+    SecpLink() : SdlcRig(true)
+    {
+        link->setResponder([](const devices::FakeCommLink::Call& c, devices::FakeCommLink& l) {
+            if (c.op == Op::Xid) l.inject({Kind::XidReceived, counting(20), true, true, ""});
+            if (c.op == Op::Contact) l.inject({Kind::ContactReceived, {}, false, false, ""});
+        });
+    }
+    // Sends a frame with P and waits for the receive IOB of its answer.
+    void exchange(uint8_t control, const Bytes& data = {})
+    {
+        REQUIRE(next < 6);
+        send(0x86, control, data);
+        answer = receiveIob(next);
+        REQUIRE(runUntil(20'000, [&] { return done(answer); }));
+        next++;
+        run(50);
+    }
+    // What the last answer's control byte was.
+    uint8_t control() const { return at(kBuffers + 0x200 * (next - 1)); }
+    int next = 0;     // the receive IOB of the next answer
+    int answer = 0;   // and of the last one
+};
+
+}  // namespace
+
+TEST_CASE("line card modules: $SECP's commands and answers over the line (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    SecpLink r;
+    // XID both ways, then SNRM and UA.
+    r.exchange(0xBF, counting(16));
+    CHECK(r.wire->fromGuest.back() == frameOf(0xBF, counting(16)));
+    CHECK(r.at(r.answer + 0x12) == 0x00);
+    CHECK(r.control() == 0xBF);
+    CHECK(r.received(0) == frameOf(0xBF, counting(20), false));
+    r.exchange(0x93);
+    CHECK(r.control() == 0x73);
+    CHECK(r.wire->toGuest.back() == frameOf(0x73));
+
+    // An I-frame of more than one segment, whole at the partner.
+    r.exchange(0x10, counting(265, 7));
+    REQUIRE(r.pius().size() == 1);
+    CHECK(r.pius()[0] == counting(265, 7));
+    CHECK(r.control() == 0x31);
+
+    SUBCASE("a frame the guest sent is damaged: no answer, and nothing for the partner")
+    {
+        r.line->injectFault(false, Fault::Damage, 1);
+        r.exchange(0x12, counting(30));
+        CHECK(r.at(r.answer + 0x12) == 0x01);
+        CHECK(r.pius().size() == 1);
+        // The guest sends it again, as its access method does.
+        r.exchange(0x12, counting(30));
+        CHECK(r.control() == 0x51);
+        REQUIRE(r.pius().size() == 2);
+        CHECK(r.pius()[1] == counting(30));
+    }
+    SUBCASE("the answer is lost: the frame sent again is not a second PIU")
+    {
+        r.line->injectFault(true, Fault::Lose, 1);
+        r.exchange(0x12, counting(30));
+        CHECK(r.at(r.answer + 0x12) == 0x01);
+        r.exchange(0x12, counting(30));
+        CHECK(r.control() == 0x51);
+        CHECK(r.pius().size() == 2);
+    }
+    SUBCASE("the answer is damaged")
+    {
+        r.line->injectFault(true, Fault::Damage, 1);
+        r.exchange(0x11);
+        CHECK(r.at(r.answer + 0x12) != 0x00);
+        r.run(8000);
+        while (r.next < 5 && r.done(r.receiveIob(r.next))) r.next++;
+        r.exchange(0x11);
+        CHECK(r.control() == 0x31);
+    }
+    SUBCASE("a full send queue is RNR until there is room")
+    {
+        // The refused frame is not acknowledged, and the guest sends it again.
+        r.link->setSendLimit(1);
+        r.exchange(0x12, counting(30));
+        CHECK(r.control() == 0x35);
+        CHECK(r.pius().size() == 1);
+        r.link->acknowledgeSent(1);
+        r.exchange(0x11);
+        CHECK(r.control() == 0x31);
+        r.exchange(0x12, counting(30));
+        CHECK(r.control() == 0x51);
+        CHECK(r.pius().size() == 2);
+    }
+}
+
+TEST_CASE("line card modules: $SECP hears nothing (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    SdlcRig r(true, false);
+    const uint64_t from = r.state().clockTime;
+    r.send(0x86, 0x93);
+    REQUIRE(r.runUntil(20'000, [&] { return r.done(r.receiveIob(0)); }));
+    CHECK(r.at(r.receiveIob(0) + 0x12) == 0x01);
+    const uint64_t ms = (r.state().clockTime - from) / kMs;
+    CHECK(ms > 6'000);
+    CHECK(ms < 7'500);
+    CHECK(r.wire->fromGuest == std::vector<Bytes>{frameOf(0x93)});
+}
+
+TEST_CASE("line card modules: $SECP polls by itself (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    for (const int fault : {0, 1, 2}) {
+        CAPTURE(fault);
+        SecpLink r;
+        r.exchange(0xBF, counting(16));
+        r.exchange(0x93);
+        r.put(0x2000, Bytes(0x60, 0));
+        r.put(0x2018, {kStation, 0, 8, 0x80});
+        r.put(0x2030, {0, 0, 0x30, 0, 0x20, 0});
+        const auto poll = [&] {
+            r.iob(SdlcRig::kSend, 0x88, 0, 0, 0x2000, 0);
+            r.call(SdlcRig::kSend);
+        };
+        poll();
+        r.wire->fromGuest.clear();
+        r.run(2000);
+        // One command of the guest's, and a poll after every RR.
+        CHECK(r.wire->fromGuest.size() > 20);
+        CHECK(std::count(r.wire->fromGuest.begin(), r.wire->fromGuest.end(), frameOf(0x11)) ==
+              static_cast<long>(r.wire->fromGuest.size()));
+        CHECK_FALSE(r.done(r.receiveIob(r.next)));
+
+        if (fault == 1) r.line->injectFault(true, Fault::Lose, 1);
+        if (fault == 2) r.line->injectFault(true, Fault::Damage, 1);
+        r.event(Kind::PiuReceived, counting(50));
+        REQUIRE(r.runUntil(20'000, [&] { return r.done(r.receiveIob(r.next)); }));
+        r.run(8000);
+        if (fault != 0) {
+            // The poll ends with an error, once; the next one brings the frame.
+            CHECK(r.at(r.receiveIob(r.next) + 0x12) == (fault == 1 ? 0x01 : 0x40));
+            while (r.next < 5 && r.done(r.receiveIob(r.next))) r.next++;
+            poll();
+            REQUIRE(r.runUntil(20'000, [&] { return r.done(r.receiveIob(r.next)); }));
+        }
+        CHECK(r.at(r.receiveIob(r.next) + 0x12) == 0x00);
+        CHECK(r.received(r.next) == frameOf(0x10, counting(50), false));
     }
 }
