@@ -8,7 +8,7 @@
 #
 # The path exercised is the real one: an IOB in guest storage, XR1, SVC 46
 # through the control processor, the virtual tape, and the SIMH backend. The
-# monitor's `tapesvc` diagnostic builds the IOBs and issues the SVCs;
+# monitor's `test tape-svc` diagnostic builds the IOBs and issues the SVCs;
 # positioning between data ops uses the backend's own REWIND/SPACE (the label
 # layer's operations, not SVC 46 opcodes).
 set -u
@@ -19,7 +19,7 @@ instantiate default-machine
 cat > "$TMP/tsvc.sim" <<EOF
 ipl pause
 boot
-tapesvc $TMP/tape.tap
+test tape-svc $TMP/tape.tap
 quit
 EOF
 
@@ -65,7 +65,7 @@ check "command 27 accepts retained block length" "native command 27 ignores the 
 check "command 27 accepts the restore buffer " "native command 27 accepts BLDLIBR's 4096-byte work area PASS"
 check "an empty drive answers not-ready       " "SVC 46 read on an empty drive answers not-ready PASS"
 # The whole native tally, so a regression points at itself.
-check "the tapesvc round-trip is all green    " "tape SVC: 34 passed, 0 failed"
+check "the tape-svc round-trip is all green    " "tape SVC: 34 passed, 0 failed"
 
 echo
 echo "$pass passed, $fail failed"

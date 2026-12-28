@@ -152,7 +152,7 @@ TEST_CASE("printer job: txtout publishes the last spool file when the writer's q
     CHECK(first == "FIRST REPORT\nANSWER IS 42\n\f\n");
     CHECK(p.backend->jobsEnded() == 1);
 
-    // prtend now has nothing to end.
+    // `end` now has nothing to end.
     CHECK_FALSE(p.backend->jobHasOutput());
     CHECK(p.printer->endJob());
     CHECK(files(p.directory).size() == 1);

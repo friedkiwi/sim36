@@ -21,12 +21,12 @@ cat > "$TMP/ws.sim" <<'EOF'
 ipl pause
 boot
 trace ws
-wswrite console demo
-wsinput console 00 00c3f1
-wsread console
-wsread console
-wsinvite 0.1
-stations
+write console demo
+send console input 00 00c3f1
+read console
+read console
+invite 0.1
+show stations
 quit
 EOF
 

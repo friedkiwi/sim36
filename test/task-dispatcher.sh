@@ -21,8 +21,8 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
 trace csp
 # --- SVC 24: put task B on the priority queue and the ready list -------------
 set xr1 0C00
@@ -148,9 +148,9 @@ cat > "$TMP/privilege.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
-loadfile $TMP/la.bin 1040
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
+load main $TMP/la.bin 1040
 trace csp
 set xr1 0C00
 set iar 1000

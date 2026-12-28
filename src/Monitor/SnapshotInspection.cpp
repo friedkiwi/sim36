@@ -235,7 +235,7 @@ std::string info(const std::string& path)
     std::string out = fmt::format("-- checkpoint {}: version {}, {} section(s) --\n", path, index.version,
                                   index.sections.size());
     // A media section holding more than its "no medium" flag can be written
-    // out with `snapshot extract`.
+    // out with `extract snapshot`.
     bool anyMedia = false;
     for (const auto& s : index.sections) {
         const bool extractable = MachineSnapshot::isMediaSection(s.name) && s.length > 1;
@@ -243,7 +243,7 @@ std::string info(const std::string& path)
         out += fmt::format("  {:<18} offset {:>10}  {}{}\n", s.name, s.offset, sizeText(s.length),
                            extractable ? "  (extractable)" : "");
     }
-    if (anyMedia) out += "  extract a medium with: snapshot extract <file> <section> <out>\n";
+    if (anyMedia) out += "  extract a medium with: extract snapshot <file> <section> <out>\n";
     const configuration::EmulatorConfig def = MachineSnapshot::readDefinition(path);
     out += fmt::format("machine  model {}, csp type {}, csp attachments {}, IPL source {}, IPL option {:04X}\n",
                        def.model, def.cspType, def.cspAttachments, def.iplSourceName, def.iplOption);
@@ -296,7 +296,7 @@ std::string dump(const std::string& path, const std::vector<std::string>& a)
     if (cs) {
         const std::string selector = selectorOf(a[at], "cs:");
         ++at;
-        if (a.size() <= at) throw MonitorError("snapshot dump <file> cs[:<address>] <address> [length]");
+        if (a.size() <= at) throw MonitorError("dump snapshot <file> cs[:<address>] <address> [length]");
         if (!hasSection(index, MachineSnapshot::kSectionMicrocode))
             throw MonitorError("the checkpoint holds no microcode CSP: control storage belongs to the microcode CSP");
         const MicrocodeRecord rec(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode));
@@ -316,7 +316,7 @@ std::string dump(const std::string& path, const std::vector<std::string>& a)
         }
         return out;
     }
-    if (a.size() <= at) throw MonitorError("snapshot dump <file> [cs[:<address>]] <address> [length]");
+    if (a.size() <= at) throw MonitorError("dump snapshot <file> [cs[:<address>]] <address> [length]");
     std::vector<uint8_t> main;
     if (hasSection(index, MachineSnapshot::kSectionMicrocode))
         main = readMicrocode(MicrocodeRecord(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode))).main;
@@ -333,7 +333,7 @@ std::string dump(const std::string& path, const std::vector<std::string>& a)
 }
 
 // The 21ED drives' writes, from the record's `fixed disk stores` part, in
-// `sector map`'s form.
+// `show disk0 map`'s form.
 std::string fixedDisks(const MicrocodeRecord& rec)
 {
     auto at = rec.find("fixed disk stores");
@@ -346,7 +346,7 @@ std::string fixedDisks(const MicrocodeRecord& rec)
 
 std::string show(const std::string& path, const std::vector<std::string>& a)
 {
-    if (a.size() != 4) throw MonitorError("snapshot show <file> csp[:<address>]|cpu|disk");
+    if (a.size() != 4) throw MonitorError("show snapshot <file> [csp[:<address>]|cpu|disk]");
     const auto index = MachineSnapshot::readIndex(path);
     const std::string what = lower(a[3]);
     const bool micro = hasSection(index, MachineSnapshot::kSectionMicrocode);
@@ -390,28 +390,22 @@ std::string show(const std::string& path, const std::vector<std::string>& a)
         const MicrocodeRecord rec(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode));
         return fixedDisks(rec);
     }
-    throw MonitorError("snapshot show <file> csp[:<address>]|cpu|disk");
+    throw MonitorError("show snapshot <file> [csp[:<address>]|cpu|disk]");
 }
 
 }  // namespace
 
 std::string command(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) throw MonitorError("snapshot info|dump|show <file> ...");
-    const std::string what = lower(a[1]);
+    if (a.size() < 3) throw MonitorError("show snapshot <file> ... | dump snapshot <file> ...");
     try {
-        if (what == "info") {
-            if (a.size() != 3) throw MonitorError("snapshot info <file>");
-            return info(a[2]);
-        }
-        if (what == "dump") return dump(a[2], a);
-        if (what == "show") return show(a[2], a);
+        if (lower(a[0]) == "dump") return dump(a[2], a);
+        return a.size() == 3 ? info(a[2]) : show(a[2], a);
     } catch (const MonitorError&) {
         throw;
     } catch (const std::exception& e) {
         throw MonitorError(e.what());
     }
-    throw MonitorError("snapshot save|load|info|dump|show|extract <file> ...");
 }
 
 }  // namespace sim36::monitor::snapshotview

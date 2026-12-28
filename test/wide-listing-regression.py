@@ -16,7 +16,7 @@ the end of the listing W2 returns to MAIN on a 24x80 screen.
 W3 (0.2) negotiates IBM-3179-2, a 24x80 terminal type, and runs the same
 listing.  The emulator passes SSP's stream through unchanged and tells the
 operator, once, that the station was switched to 27x132 while its client
-said it is 24x80; `stations` counts the requests.  W2 is never reported.
+said it is 24x80; `show stations` counts the requests.  W2 is never reported.
 """
 
 import os
@@ -197,13 +197,13 @@ def main():
         check(narrow, narrow.screen.alternate_refused >= 1,
               "W3 never received Clear Unit Alternate")
         mark = len(transcript)
-        command("stations")
+        command("show stations")
         wait_monitor("27x132 (Clear Unit Alternate) sent", timeout=10, after=mark)
         time.sleep(0.5)
         with changed:
             inventory = "".join(transcript[mark:])
         check(narrow, "terminal IBM-3477-FC (27x132)" in inventory and "terminal IBM-3179-2 (24x80)" in inventory,
-              "stations does not show each client's screen size\n" + inventory)
+              "show stations does not show each client's screen size\n" + inventory)
         print("W3: the operator was told once that station 0.2's client is 24x80")
 
         print("PASS: a 27x132 listing renders on a 27x132 terminal, and a 24x80 one is reported")

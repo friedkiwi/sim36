@@ -30,7 +30,7 @@ wait idle 120
 ; Inspection, from the monitor thread, of a machine nobody stopped.
 show status
 show cpu
-console fields
+show console fields
 stop
 quit
 EOF

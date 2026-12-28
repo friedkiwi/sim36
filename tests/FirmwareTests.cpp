@@ -1,7 +1,7 @@
 // The hardware CSP's IPL ROS files: the table, the FAT12 reader, the
 // extraction from a ZIP -> ImageDisk -> FAT12 diskette, the locator's lookup
 // order and verification policy, the download through an injected fetcher,
-// and the monitor's `firmware` / `set firmware` commands.
+// and the monitor's `show firmware` / `set firmware` commands.
 //
 // Everything here is synthetic: fake ROMs of the right sizes, a diskette and
 // a ZIP built by the test, and expected hashes computed from them.  No IBM
@@ -498,7 +498,7 @@ TEST_CASE("locator: require asks before downloading, and a no leaves the network
         CHECK(m.find("ROS.CSP") != std::string::npos);
         CHECK(m.find("https://example.invalid/T.zip") != std::string::npos);
         CHECK(m.find((folder / "ROS.CSP").u8string()) != std::string::npos);
-        CHECK(m.find("firmware fetch 5364") != std::string::npos);
+        CHECK(m.find("fetch firmware 5364") != std::string::npos);
     }
     CHECK(asked.find("Download https://example.invalid/T.zip") != std::string::npos);
     CHECK(fetches == 0);
@@ -589,7 +589,7 @@ TEST_CASE("firmware command: from a command file a missing ROS is an error namin
     const fs::path script = dir.path / "load.sim";
     {
         std::ofstream out(script);
-        out << "firmware load 5364\n";
+        out << "load firmware 5364\n";
     }
     try {
         s.executeFile(script.u8string(), false);
@@ -599,7 +599,7 @@ TEST_CASE("firmware command: from a command file a missing ROS is an error namin
         CHECK(m.find("S36ROS.CSP") != std::string::npos);
         CHECK(m.find("10240 bytes") != std::string::npos);
         CHECK(m.find("https://www.bitsavers.org/bits/IBM/System_36/5363/S36-5.25.zip") != std::string::npos);
-        CHECK(m.find("firmware load 5364 --yes") != std::string::npos);
+        CHECK(m.find("load firmware 5364 --yes") != std::string::npos);
     }
     CHECK_FALSE(fs::exists(dir.path / "cache" / "downloads"));
     CHECK_FALSE(fs::exists(dir.path / "S36ROS.CSP"));
@@ -614,8 +614,8 @@ TEST_CASE("firmware command: from a command file a missing ROS is an error namin
     CHECK_FALSE(load.lookup.hashMatches());
     REQUIRE(load.words.size() == 0x1400);
     CHECK(load.words[1] == (fake[2] << 8 | fake[3]));
-    CHECK_NOTHROW(s.execute("firmware status"));
-    CHECK_NOTHROW(s.execute("firmware 5364"));
+    CHECK_NOTHROW(s.execute("show firmware"));
+    CHECK_NOTHROW(s.execute("show firmware 5364"));
 
     // 5363: only bytes 2000-3FFF of the ROM.
     const std::vector<uint8_t> rom5363 = fakeRom(32768, 19);
@@ -629,8 +629,8 @@ TEST_CASE("firmware command: from a command file a missing ROS is an error namin
     writeFile(dir.path / "8264791.bin", fakeRom(4096, 1));
     CHECK_THROWS_WITH_AS(s.requireRos("5362", false), doctest::Contains("4096 bytes"), monitor::MonitorError);
 
-    CHECK_THROWS_AS(s.execute("firmware load advanced36"), monitor::MonitorError);
-    CHECK_THROWS_AS(s.execute("firmware fetch"), monitor::MonitorError);
+    CHECK_THROWS_AS(s.execute("load firmware advanced36"), monitor::MonitorError);
+    CHECK_THROWS_AS(s.execute("fetch firmware"), monitor::MonitorError);
     CHECK_THROWS_AS(s.execute("firmware frobnicate 5364"), monitor::MonitorError);
 }
 

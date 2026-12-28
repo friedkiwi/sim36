@@ -4,7 +4,7 @@
 # lay the panel out differently).  Sourced by the monitor gates.
 #
 # console_signon_fields <transcript>
-#   The transcript must hold the panel's PUTs and a `console fields` listing.
+#   The transcript must hold the panel's PUTs and a `show console fields` listing.
 #   Sets SIGNON_USER, SIGNON_DATE and SIGNON_TIME to "row col" of the input
 #   field on the row of each prompt, and SIGNON_DATE_VALUE to the date the
 #   panel shows (empty when it shows none).  Returns 1 when a field is
@@ -34,8 +34,8 @@ console_signon_fields() {
 }
 
 console_signon_answer() {
-  echo "console put $SIGNON_USER QSECOFR"
-  echo "console put $SIGNON_DATE ${SIGNON_DATE_VALUE:-010196}"
-  echo "console put $SIGNON_TIME 990000"
-  echo "console send Enter"
+  echo "put console $SIGNON_USER QSECOFR"
+  echo "put console $SIGNON_DATE ${SIGNON_DATE_VALUE:-010196}"
+  echo "put console $SIGNON_TIME 990000"
+  echo "send console Enter"
 }

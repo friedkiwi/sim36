@@ -641,7 +641,7 @@ TEST_CASE("csp bridge: a 5362 with csp_type microcode constructs, and without it
     }
     CAPTURE(what);
     CHECK(what.find("8264791.bin") != std::string::npos);
-    CHECK(what.find("firmware fetch") != std::string::npos);
+    CHECK(what.find("fetch firmware") != std::string::npos);
     // Nothing was downloaded or written at power-on.
     CHECK_FALSE(std::filesystem::exists(scratch.dir / "8264791.bin"));
     CHECK(m.msp().stopped());

@@ -55,7 +55,7 @@ within a fraction of a second.  ``arm_auto_answer()`` answers from the reader
 thread, in the same call that parses the record, so the reply leaves before the
 window closes.  That is scaffolding around the defect, not a feature.
 
-No monitor command (wsinput/wsioch/wswrite) is ever issued from here: every byte
+No monitor command (`send`, `call svc`, `write`) is ever issued from here: every byte
 this module sends is a real terminal response to a real guest invitation.
 """
 

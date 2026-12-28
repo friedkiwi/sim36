@@ -245,7 +245,7 @@ TEST_CASE("panel card: a reset in place with function 2 selected IPLs with Reloa
     if (skip(f)) return;
     Machine a(f, true);
     a.csp->run(100'000);
-    // What `panel function 2` then `panel press load` do: the selected
+    // What `set panel function 2` then `press panel load` do: the selected
     // function, then the machine's power-on reset; the card IPLs with it.
     // At Normal the panel keeps function 1: Reload is selected at Service.
     CHECK_FALSE(a.csp->panelCard()->selectFunction(2));

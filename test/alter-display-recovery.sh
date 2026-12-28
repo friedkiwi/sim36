@@ -22,9 +22,9 @@ attach disk0 $SIM36_VOLUME overlay
 ipl pause
 step 2000000
 vtoc system
-sector 8 1
-sector 8 0 DE AD BE EF
-sector 8 1
+show disk0 sector 8 1
+write disk0 sector 8 0 DE AD BE EF
+show disk0 sector 8 1
 poke 1000 5A A5 C3
 dump 1000 3
 quit

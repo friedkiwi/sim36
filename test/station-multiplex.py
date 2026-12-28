@@ -127,7 +127,7 @@ def define(proc, port, stations, multiplex_port):
 proc, lines = emulator()
 define(proc, 3901, [(0, a) for a in range(7)], MUX1)
 send(proc, "save config stdout")
-send(proc, "stations")
+send(proc, "show stations")
 send(proc, "ipl")
 send(proc, "wait idle 180")
 if not wait_for(lines, "guest is idle after", 180):
@@ -144,7 +144,7 @@ show("phase 1 menu, seven-station machine, running", menu)
 menu.type_into("Connect to workstation", "0.1")
 menu.press("Enter")
 time.sleep(1.0)
-send(proc, "stations")
+send(proc, "show stations")
 
 # Direct drop: RFC 2877 section 4 DEVNAME, no menu ever painted.
 direct = tn.Session(MUX1, name="direct", device_name="0.2").connect()
@@ -153,7 +153,7 @@ out.append("=== phase 1 direct-drop client: %d record(s) received ===" % len(dir
 out.append("phase 1 direct-drop client saw a menu: %s"
            % ("yes" if direct.screen.contains("Connect to workstation") else "no"))
 out.append(direct.screen.render())
-send(proc, "stations")
+send(proc, "show stations")
 
 # A third client is refused on an already-taken W2.
 refused = tn.Session(MUX1, name="refused").connect()
@@ -171,11 +171,11 @@ console.type_into("Connect to workstation", "0.0")
 console.press("Enter")
 console.wait_for_change(timeout=15)
 show("phase 1 attached system console", console)
-send(proc, "stations")
+send(proc, "show stations")
 # A monitor-originated display write still takes the real console backend.  It
 # must reach TN5250 without also being echoed as a decoded `console: PUT` line.
 stdio_before = sum(1 for line in lines if "console:" in line)
-send(proc, "wswrite console demo")
+send(proc, "write console demo")
 time.sleep(0.5)
 stdio_attached = sum(1 for line in lines if "console:" in line)
 out.append("phase 1 attached W1 stdio echo: %s" %
@@ -188,7 +188,7 @@ console.close()
 time.sleep(0.5)
 # A dead W1 socket relinquishes the presentation on the next guest/monitor
 # write, so stdio diagnostics resume without an emulator reset.
-send(proc, "wswrite console demo")
+send(proc, "write console demo")
 time.sleep(0.5)
 stdio_released = sum(1 for line in lines if "console:" in line)
 out.append("phase 1 released W1 stdio echo: %s" %
@@ -202,7 +202,7 @@ out.append("".join(lines).rstrip())
 # ---------------------------------------------------------------- phase 2 ---
 proc, lines = emulator()
 define(proc, 3921, [(0, a) for a in range(7)] + [(1, a) for a in range(3)], MUX2)
-send(proc, "stations")
+send(proc, "show stations")
 
 scaled = tn.Session(MUX2, name="scaled").connect()
 scaled.wait_for_invite(20)
@@ -213,7 +213,7 @@ show("phase 2 menu, ten stations across two controllers, stopped", scaled)
 scaled.type_into("Connect to workstation", "1.0")
 scaled.press("Enter")
 time.sleep(1.0)
-send(proc, "stations")
+send(proc, "show stations")
 
 scaled.close()
 send(proc, "quit")
@@ -257,7 +257,7 @@ early.wait_for_change(timeout=15)
 out.append("=== phase 3 after selecting W2 with no machine ===")
 out.append(early.screen.render())
 
-send(proc, "stations")
+send(proc, "show stations")
 send(proc, "ipl")
 send(proc, "wait idle 180")
 if not wait_for(lines, "guest is idle after", 180):
@@ -265,7 +265,7 @@ if not wait_for(lines, "guest is idle after", 180):
     print("\n".join(out))
     print("".join(lines))
     raise SystemExit("phase 3: the machine never reached its idle park")
-send(proc, "stations")
+send(proc, "show stations")
 out.append("=== phase 3 client still connected after IPL construction: %s ==="
            % ("yes" if early.sock is not None and not early._stop else "no"))
 
@@ -376,7 +376,7 @@ out.append("phase 5 W1 multiplexer panel after construction: %s" %
            ("present" if unattended_console.screen.contains(
                "Unattended IPL does not display sign-on") else "absent"))
 show("phase 5 unattended W1 after construction", unattended_console)
-send(proc, "stations")
+send(proc, "show stations")
 unattended_console.close()
 send(proc, "stop")
 send(proc, "quit")

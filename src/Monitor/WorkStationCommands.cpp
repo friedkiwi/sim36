@@ -258,7 +258,7 @@ std::vector<uint8_t> buildSignOnStream(const std::vector<uint8_t>& fmtBytes, int
 
 // Where the harness lays the IOB and the data stream it is pretending SSP
 // built.  High enough to be clear of low storage, of phase 1, and of
-// `diskread`'s landing area.
+// `read disk0`'s landing area.
 constexpr int kWorkstationIoBlockAddress = 0x30000;
 constexpr int kWorkstationStreamBuffer = 0x30100;
 constexpr int kDiskReadBuffer = 0x20000;
@@ -287,7 +287,7 @@ void MonitorCli::stations()
         host::WorkstationBackend& b = s.backend();
         // Resolve a not-yet-linked station's guest TUB from the guest's own
         // TUB+12 unit field (the IPL built one per configured station), so
-        // `stations` reports each station's own block even before it has
+        // `show stations` reports each station's own block even before it has
         // issued an SVC 43.  Learned, not chosen.
         int tub = s.tubAddress;
         if (tub == 0) tub = csp.resolveTubByUnit((s.port() << 4) | s.address());
@@ -351,26 +351,11 @@ void MonitorCli::stations()
     }
 }
 
-void MonitorCli::listenerAutoSignOn(const std::vector<std::string>& a)
-{
-    if (a.size() == 1) {
-        fmt::print("listener-auto-signon {}\n", m_.config.listenerAutoSignOn ? "on" : "off");
-        return;
-    }
-    if (a.size() != 2 || (!equalsIgnoreCase(a[1], "on") && !equalsIgnoreCase(a[1], "off"))) {
-        fmt::print("listener-auto-signon [on|off]\n");
-        return;
-    }
-    m_.config.listenerAutoSignOn = equalsIgnoreCase(a[1], "on");
-    fmt::print("listener-auto-signon {}; applies to the next listener bind\n",
-               m_.config.listenerAutoSignOn ? "on" : "off");
-}
-
 // ---- the work station harness -------------------------------------------
 //
-// These commands stand in for the guest.  `wswrite` is the real path: it
+// These commands stand in for the guest.  `write <station>` is the real path: it
 // lays an IOB in guest storage and issues SVC 43 through the control
-// processor, exactly as `diskread` does for SVC 40, so what reaches the wire
+// processor, exactly as `read disk0` does for SVC 40, so what reaches the wire
 // went through every layer SSP's own request will.
 
 VirtualWorkstation* MonitorCli::findStation(const std::string& id)
@@ -414,33 +399,29 @@ VirtualWorkstation* MonitorCli::stationById(const std::string& id, bool displayO
 
 void MonitorCli::workstationOutput(const std::vector<std::string>& a)
 {
-    if (a.size() != 3 && a.size() != 4) {
-        fmt::print("usage: wsoutput <station-id> passthrough|wtd|write-only-message\n");
-        fmt::print("       wsoutput <station-id> invite-read 20|21\n");
+    if (a.size() != 5) {
+        fmt::print("usage: set station <station-id> render passthrough|wtd|write-only-message\n");
+        fmt::print("       set station <station-id> invite-read 20|21\n");
         return;
     }
-    VirtualWorkstation* station = findStation(a[1]);
+    VirtualWorkstation* station = findStation(a[2]);
     if (station == nullptr) return;
-    const std::string mode = toLower(a[2]);
-    if (mode == "invite-read" && a.size() == 4) {
-        if (a[3] == "20") station->setInviteReadMode(devices::PutWithInviteReadMode::ReadInputFields20);
-        else if (a[3] == "21") station->setInviteReadMode(devices::PutWithInviteReadMode::StructuredField21);
+    const std::string mode = toLower(a[4]);
+    if (equalsIgnoreCase(a[3], "invite-read")) {
+        if (mode == "20") station->setInviteReadMode(devices::PutWithInviteReadMode::ReadInputFields20);
+        else if (mode == "21") station->setInviteReadMode(devices::PutWithInviteReadMode::StructuredField21);
         else {
-            fmt::print("unknown PUT-with-invite operation '{}' - use 20 or 21\n", a[3]);
+            fmt::print("unknown PUT-with-invite operation '{}' - use 20 or 21\n", mode);
             return;
         }
-        fmt::print("station {}: PUT-with-invite operation 0x{}\n", station->id(), a[3]);
-        return;
-    }
-    if (a.size() != 3) {
-        fmt::print("usage: wsoutput <station-id> invite-read 20|21\n");
+        fmt::print("station {}: PUT-with-invite operation 0x{}\n", station->id(), mode);
         return;
     }
     if (mode == "passthrough") station->setOutputMode(devices::WorkstationOutputMode::PassThrough);
     else if (mode == "wtd") station->setOutputMode(devices::WorkstationOutputMode::WtdText);
     else if (mode == "write-only-message") station->setOutputMode(devices::WorkstationOutputMode::WriteOnlyMessage);
     else {
-        fmt::print("unknown output mode '{}' - use passthrough, wtd, or write-only-message\n", a[2]);
+        fmt::print("unknown output mode '{}' - use passthrough, wtd, or write-only-message\n", a[4]);
         return;
     }
     const char* selected = station->outputMode() == devices::WorkstationOutputMode::PassThrough ? "passthrough"
@@ -474,10 +455,10 @@ void MonitorCli::layWorkstationIob(int unit, const std::vector<uint8_t>& stream)
 void MonitorCli::printerWrite(const std::vector<std::string>& a)
 {
     if (a.size() < 3) {
-        fmt::print("prtwrite <id> <hex>|@file|<text...>\n");
+        fmt::print("write <id> <hex>|@file|<text...>\n");
         return;
     }
-    if (refuseWithoutNativeSvc("prtwrite")) return;
+    if (refuseWithoutNativeSvc("write")) return;
     VirtualPrinter* printer = findPrinter(a[1]);
     if (printer == nullptr) return;
 
@@ -529,11 +510,11 @@ bool MonitorCli::printerDataStream(const std::vector<std::string>& a, std::size_
 // way.  A job that printed nothing is not ended: there is nothing to end.
 void MonitorCli::printerEndJob(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("prtend <id>\n"); return; }
+    if (a.size() < 2) { fmt::print("end <printer-id>\n"); return; }
     VirtualPrinter* printer = findPrinter(a[1]);
     if (printer == nullptr) return;
     const bool printed = printer->backend().jobHasOutput();
-    const bool ended = printer->endJob("the monitor's prtend");
+    const bool ended = printer->endJob("the monitor's end");
     const char* outcome = "nothing printed since the last job; no job to end";
     if (!ended)
         outcome = "end of job dropped";
@@ -546,11 +527,11 @@ void MonitorCli::printerEndJob(const std::vector<std::string>& a)
 // every 5250 machine and is attached to this interface rather than to a
 // listener, so this is how an operator reads it and answers it.
 //
-//   console                 replay the decoded operation log
-//   console clear           empty the log
-//   console fields          the format table, with each field's record offset
-//   console put R C TEXT    type into the input field covering R,C
-//   console send KEY        send Enter / PF1..PF24 / Clear / Help / RollUp
+//   show console            replay the decoded operation log
+//   clear console           empty the log
+//   show console fields     the format table, with each field's record offset
+//   put console R C TEXT    type into the input field covering R,C
+//   send console KEY        send Enter / PF1..PF24 / Clear / Help / RollUp
 // What typed into a field looks like on the display: a nondisplay field
 // (attribute x'27', x'2F', x'37' or x'3F') shows nothing of what was keyed,
 // a password say, so only its length is echoed.
@@ -577,7 +558,9 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         return;
     }
     host::ConsoleDisplay& console = *backend->console();
-    const std::string sub = a.size() > 1 ? toLower(a[1]) : "show";
+    // `show console` alone shows the log; `show console screen|fields` that view.
+    const std::string verb = toLower(a[0]);
+    const std::string sub = verb == "show" && a.size() > 2 ? toLower(a[2]) : verb;
     // On the microcode CSP the console is a twinax display station: its
     // screen is the station's buffer, and typing is the station's keys.
     processors::microcode::TwinaxDisplayStation* twinax = m_.twinaxConsole();
@@ -586,7 +569,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         // The whole screen as the operator sees it, rows numbered from 1.
         if (twinax != nullptr) {
             fmt::print("console: {}\n", twinax->statusText());
-            const std::string text = twinax->renderText(a.size() > 2 && toLower(a[2]) == "blocks");
+            const std::string text = twinax->renderText(a.size() > 3 && toLower(a[3]) == "blocks");
             int row = 1;
             for (std::size_t at = 0; at < text.size(); row++) {
                 const std::size_t end = text.find('\n', at);
@@ -605,13 +588,13 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         fmt::print("console: cursor {},{}\n", console.cursorRow(), console.cursorCol());
         return;
     }
-    // `console type <text>`: keys typed at the cursor.  On the twinax
+    // `type console <text>`: keys typed at the cursor.  On the twinax
     // station they queue as its keyboard's scan codes; on the console
-    // attachment they go into the field under the cursor, as `put` does at a
-    // position.  Either way `send` then submits them.
+    // attachment they go into the field under the cursor, as `put console` does
+    // at a position.  Either way `send console` then submits them.
     if (sub == "type") {
         if (a.size() < 3) {
-            fmt::print("usage: console type <text>\n");
+            fmt::print("usage: type console <text>\n");
             return;
         }
         const std::string text = joinFrom(a, 2);
@@ -623,13 +606,13 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             fmt::print("console: typed '{}' ({} keys queued)\n", text, twinax->pendingKeys());
             return;
         }
-        std::vector<std::string> put = {"console", "put", std::to_string(console.cursorRow()),
+        std::vector<std::string> put = {"put", "console", std::to_string(console.cursorRow()),
                                         std::to_string(console.cursorCol())};
         for (std::size_t i = 2; i < a.size(); ++i) put.push_back(a[i]);
         consoleCommand(put);
         return;
     }
-    // `console send <key>` on the twinax station: an AID key goes the
+    // `send console <key>` on the twinax station: an AID key goes the
     // attachment's way below and reaches the station as its key's codes;
     // the station's other keys (Attn, Tab, Field Exit, ..., or a scan code
     // in hex) are pressed directly.
@@ -667,11 +650,11 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         else
             for (const std::string& line : console.log()) fmt::print("console: {}\n", line);
         if (console.messageWaiting()) fmt::print("console: message waiting indicator is ON\n");
-    } else if (sub == "sysreq" || sub == "attn") {
+    } else if (sub == "send" && a.size() > 2 && (toLower(a[2]) == "sysreq" || toLower(a[2]) == "attn")) {
         // The keys a TN5250 client sends as an out-of-band record (RFC 1205
         // SRQ / ATN flag), delivered the same way: the guest sees function
         // F0 (System Request) or F2 (Attention) at the next boundary.
-        const bool systemRequest = sub == "sysreq";
+        const bool systemRequest = toLower(a[2]) == "sysreq";
         backend->injectConsoleControl(systemRequest ? host::WorkstationRecordFlags::SystemRequest
                                                     : host::WorkstationRecordFlags::Attention);
         fmt::print("console: pressed {}\n", systemRequest ? "Sys Req" : "Attn");
@@ -679,7 +662,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
         console.clearLog();
         fmt::print("console: log cleared\n");
     } else if (sub == "put") {
-        if (a.size() < 5) { fmt::print("usage: console put <row> <col> <text>\n"); return; }
+        if (a.size() < 5) { fmt::print("usage: put console <row> <col> <text>\n"); return; }
         const int row = decimal(a[2]), col = decimal(a[3]);
         const std::string text = consolePutText(a);
         // The value is held on the FIELD, not in one monitor-wide string:
@@ -691,7 +674,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             return;
         }
         if (f == nullptr) {
-            fmt::print("console: no input field covers {},{} - `console fields` lists the format table\n", row, col);
+            fmt::print("console: no input field covers {},{} - `show console fields` lists the format table\n", row, col);
             return;
         }
         if (static_cast<int>(text.size()) > f->length)
@@ -701,8 +684,8 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
                    typedText(*f, text), row, col, f->row, f->col, f->length);
     } else if (sub == "send") {
         if (a.size() < 3) {
-            fmt::print("usage: console send <Enter|PF1..PF24|Clear|Help|RollUp|RollDown>{}\n",
-                       twinax != nullptr ? " or, on the twinax station, <Attn|Tab|FieldExit|...|hex scan code>" : "");
+            fmt::print("usage: send console <Enter|PF1..PF24|Clear|Help|RollUp|RollDown|SysReq|Attn>{}\n",
+                       twinax != nullptr ? " or, on the twinax station, <Tab|FieldExit|...|hex scan code>" : "");
             return;
         }
         uint8_t aid;
@@ -736,7 +719,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             at += g.length;
         }
     } else {
-        fmt::print("console [show|screen [blocks]|clear|fields|put <row> <col> <text>|type <text>|send <key>|sysreq|attn]\n");
+        fmt::print("show console [screen [blocks]|fields]\n");
     }
 }
 
@@ -750,10 +733,10 @@ host::WorkstationBackend* MonitorCli::findConsoleBackend()
 void MonitorCli::workstationWrite(const std::vector<std::string>& a)
 {
     if (a.size() < 3) {
-        fmt::print("wswrite <id> demo|query|@file|<hex>\n");
+        fmt::print("write <station> demo|query|@file|<hex> | write <station> format ...\n");
         return;
     }
-    if (refuseWithoutNativeSvc("wswrite")) return;
+    if (refuseWithoutNativeSvc("write")) return;
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
 
@@ -781,28 +764,25 @@ void MonitorCli::workstationWrite(const std::vector<std::string>& a)
 // ON format onto a work station, bypassing only the host-opaque
 // message-session TRIGGER, never the faithful default IPL path.  It reads
 // the format member off the mounted volume through the REAL disk path (SVC
-// 40, exactly as `diskread`), translates the format's own SBA-ordered
+// 40, exactly as `read disk0`), translates the format's own SBA-ordered
 // records into a 5250 Write-To-Display, and pushes it through the proven
-// work station pipe (SVC 43, exactly as `wswrite demo`).
+// work station pipe (SVC 43, exactly as `write <station> demo`).
 void MonitorCli::workstationFormat(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) {
-        fmt::print("wsformat <id> [sector] [count] [bodyoff-hex]  (experimental: render on-disk $SFGR #$CPIPL; defaults 80800 4 C0)\n");
-        return;
-    }
-    if (refuseWithoutNativeSvc("wsformat")) return;
+    if (refuseWithoutNativeSvc("write <station> format")) return;
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
 
-    const int sector = a.size() > 2 ? decimal(a[2]) : 80800;
-    const int count = a.size() > 3 ? decimal(a[3]) : 4;
-    const int bodyOff = a.size() > 4 ? hexArgument(a[4], "body offset") : 0xC0;
+    // write <station> format [sector] [count] [bodyoff-hex] [fields]
+    const int sector = a.size() > 3 ? decimal(a[3]) : 80800;
+    const int count = a.size() > 4 ? decimal(a[4]) : 4;
+    const int bodyOff = a.size() > 5 ? hexArgument(a[5], "body offset") : 0xC0;
     // Optional trailing token `fields` opts in to a best-effort input-field
     // reconstruction from the compiled field-control table.  It is OFF by
     // default because a faithful field render needs the $SFGR-time field
     // expansion that this harness does not perform.
     bool withFields = false;
-    for (std::size_t k = 2; k < a.size(); k++)
+    for (std::size_t k = 3; k < a.size(); k++)
         if (equalsIgnoreCase(a[k], "fields")) withFields = true;
 
     std::vector<uint8_t> fmtBytes;
@@ -810,7 +790,7 @@ void MonitorCli::workstationFormat(const std::vector<std::string>& a)
     if (bodyOff < 0 || bodyOff >= static_cast<int>(fmtBytes.size())) { fmt::print("body offset out of range\n"); return; }
 
     const std::vector<uint8_t> stream = buildSignOnStream(fmtBytes, bodyOff, withFields);
-    fmt::print("wsformat: $SFGR format sector {} ({} sectors), body +0x{:X}; built a {}-byte Write-To-Display{}\n", sector, count, bodyOff, stream.size(),
+    fmt::print("write: $SFGR format sector {} ({} sectors), body +0x{:X}; built a {}-byte Write-To-Display{}\n", sector, count, bodyOff, stream.size(),
                withFields ? "; input fields reconstructed" : "");
     if (stream.size() > 0xFFFF) { fmt::print("data stream too long\n"); return; }
 
@@ -827,7 +807,7 @@ void MonitorCli::workstationFormat(const std::vector<std::string>& a)
 }
 
 // Read `count` sectors from `sector` through the real disk model (SVC 40,
-// the same IOB as `diskread`) and return the raw bytes.  Requires `boot`
+// the same IOB as `read disk0`) and return the raw bytes.  Requires `boot`
 // (needs a current request block).
 bool MonitorCli::readFormatSectors(int sector, int count, std::vector<uint8_t>& out)
 {
@@ -846,7 +826,7 @@ bool MonitorCli::readFormatSectors(int sector, int count, std::vector<uint8_t>& 
 
 void MonitorCli::workstationInvite(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("wsinvite <id>\n"); return; }
+    if (a.size() < 2) { fmt::print("invite <station>\n"); return; }
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
     fmt::print("station {}: invite {}\n", station->id(), station->invite() ? "sent" : "dropped");
@@ -854,15 +834,13 @@ void MonitorCli::workstationInvite(const std::vector<std::string>& a)
 
 void MonitorCli::workstationInput(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) {
-        fmt::print("wsinput <id> <opcode-hex> [data-hex]\n");
-        return;
-    }
+    if (a.size() < 4 || !equalsIgnoreCase(a[2], "input"))
+        throw MonitorError("send console <key> | send <station> input <opcode-hex> [data-hex]");
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
-    const auto opcode = static_cast<host::WorkstationOpcode>(hexByte(a[2]));
+    const auto opcode = static_cast<host::WorkstationOpcode>(hexByte(a[3]));
     std::vector<uint8_t> data;
-    if (a.size() > 3 && !parseHexBytes(a, 3, data)) return;
+    if (a.size() > 4 && !parseHexBytes(a, 4, data)) return;
     station->backend().injectInput(host::WorkstationRecord(opcode, host::WorkstationRecordFlags::None, data));
     fmt::print("station {}: injected {} with {} bytes; {} waiting\n", station->id(), host::opcodeName(opcode),
                data.size(), station->pendingInput());
@@ -870,7 +848,7 @@ void MonitorCli::workstationInput(const std::vector<std::string>& a)
 
 void MonitorCli::workstationRead(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("wsread <id>\n"); return; }
+    if (a.size() < 2) { fmt::print("read <station>\n"); return; }
     VirtualWorkstation* station = findStation(a[1]);
     if (station == nullptr) return;
     std::vector<uint8_t> stream;
@@ -897,11 +875,11 @@ bool MonitorCli::buildDataStream(const std::vector<std::string>& a, std::size_t 
 
 void MonitorCli::wsPresent(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("wspresent <task-addr> [unit-block-addr]\n"); return; }
+    if (a.size() < 2) { fmt::print("post present-task <task-addr> [unit-block-addr]\n"); return; }
     auto& csp = m_.nativeControlStorage();
     const int tb = hexArgument(a[1], "task block address");
     const int ublk = a.size() > 2 ? hexArgument(a[2], "unit block address") : 0;
-    const bool ok = csp.postDevicePresent(tb, ublk, "wspresent");
+    const bool ok = csp.postDevicePresent(tb, ublk, "post present-task");
     fmt::print("{}\n", ok ? "posted; run/step to see if it wakes" : "post failed");
 }
 
@@ -911,7 +889,7 @@ void MonitorCli::wsPresent(const std::vector<std::string>& a)
 // driver does, but callable from a script with no live socket.
 void MonitorCli::wsPresentStation(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("wspresentst <station-id, e.g. 0.1>\n"); return; }
+    if (a.size() < 2) { fmt::print("post present-station <station-id, e.g. 0.1>\n"); return; }
     auto& csp = m_.nativeControlStorage();
     VirtualWorkstation* s = stationById(a[1], false);
     if (s == nullptr) { fmt::print("no station {}\n", a[1]); return; }
@@ -1037,30 +1015,17 @@ void MonitorCli::tfrM36(const std::vector<std::string>& a)
 void MonitorCli::wsAid(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
-    if (a.size() > 1 && equalsIgnoreCase(a[1], "configure")) {
-        std::string setting = a.size() > 2 ? toLower(a[2]) : "";
-        if (setting == "on") setting = "exact";
-        if (a.size() != 3 || (setting != "exact" && setting != "configured" && setting != "deferred" && setting != "off")) {
-            fmt::print("wsaid configure <exact|configured|deferred|off>\n");
-            return;
-        }
-        csp.configurePowerOnAidExperiment = setting != "off";
-        csp.deferConfigurePowerOnAid = setting == "deferred";
-        csp.configurePowerOnAidConfiguredTargetExperiment = setting == "configured";
-        fmt::print("WSAID configure success-tail experiment {}\n", upper(setting));
-        return;
-    }
     const std::string stationId = a.size() > 1 ? a[1] : "0.0";
     const std::string operation = a.size() > 2 ? toLower(a[2]) : "both";
     const bool storeByte = operation == "both" || operation == "byte";
     const bool postInterrupt = operation == "both" || operation == "interrupt";
     if (!storeByte && !postInterrupt) {
-        fmt::print("wsaid [station-id] [both|byte|interrupt] [function]\n");
+        fmt::print("post aid [station-id] [both|byte|interrupt] [function]\n");
         return;
     }
     uint8_t function = 0xF7;
     if (a.size() > 3 && !tryHexByte(a[3], function)) {
-        fmt::print("wsaid: function must be a hexadecimal byte (default F7)\n");
+        fmt::print("post aid: function must be a hexadecimal byte (default F7)\n");
         return;
     }
     VirtualWorkstation* station = stationById(stationId, false);
@@ -1075,17 +1040,31 @@ void MonitorCli::wsAid(const std::vector<std::string>& a)
         return;
     }
     const bool ok = csp.deliverWorkStationControllerFunction(tub, function, storeByte, postInterrupt,
-                                                             "wsaid " + station->id() + " " + operation);
+                                                             "post aid " + station->id() + " " + operation);
     if (ok)
         fmt::print("WSAID station {}: TU {:06X}, operation {}, function {:02X}\n", station->id(), tub, operation, function);
     else
         fmt::print("WSAID station {}: delivery failed\n", station->id());
 }
 
+// `set wsaid <mode>`: how a configure's success tail delivers the power-on AID.
+void MonitorCli::setWsAid(const std::vector<std::string>& a)
+{
+    std::string setting = a.size() == 3 ? toLower(a[2]) : std::string();
+    if (setting == "on") setting = "exact";
+    if (setting != "exact" && setting != "configured" && setting != "deferred" && setting != "off")
+        throw MonitorError("set wsaid exact|configured|deferred|off");
+    auto& csp = m_.nativeControlStorage();
+    csp.configurePowerOnAidExperiment = setting != "off";
+    csp.deferConfigurePowerOnAid = setting == "deferred";
+    csp.configurePowerOnAidConfiguredTargetExperiment = setting == "configured";
+    fmt::print("WSAID configure success-tail experiment {}\n", setting);
+}
+
 void MonitorCli::wsOc(const std::vector<std::string>& a)
 {
     if (a.size() != 3 || (toLower(a[2]) != "active" && toLower(a[2]) != "inactive")) {
-        fmt::print("wsoc <station-id> <active|inactive>\n");
+        fmt::print("set wsoc <station-id> <active|inactive>\n");
         return;
     }
     auto& csp = m_.nativeControlStorage();
@@ -1097,7 +1076,7 @@ void MonitorCli::wsOc(const std::vector<std::string>& a)
     const int unit = (station->port() << 4) | station->address();
     const int tub = csp.resolveConfiguredTubByUnit(unit);
     const bool active = equalsIgnoreCase(a[2], "active");
-    const bool ok = tub != 0 && csp.setWorkStationOcActive(tub, active, "wsoc " + station->id());
+    const bool ok = tub != 0 && csp.setWorkStationOcActive(tub, active, "set wsoc " + station->id());
     if (ok) fmt::print("WSOC station {}: TU {:06X} {}\n", station->id(), tub, active ? "ACTIVE" : "INACTIVE");
     else fmt::print("WSOC station {}: no configured TU/OC\n", station->id());
 }
@@ -1110,7 +1089,7 @@ void MonitorCli::wsOc(const std::vector<std::string>& a)
 // instruction consumes the identity, so it belongs in the monitor harness.
 void MonitorCli::wsUser(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("wsuser <station-id, e.g. 0.1> <name>  (experimental)\n"); return; }
+    if (a.size() < 3) { fmt::print("set wsuser <station-id, e.g. 0.1> <name>  (experimental)\n"); return; }
     auto& csp = m_.nativeControlStorage();
     VirtualWorkstation* s = stationById(a[1], false);
     if (s == nullptr) { fmt::print("no station {}\n", a[1]); return; }
@@ -1137,21 +1116,21 @@ void MonitorCli::wsUser(const std::vector<std::string>& a)
 // after a Put, before it collects input via SVC 43.
 void MonitorCli::wsPost(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("wspost <task-block-hex> <event-type-hex> [unit-block-hex]\n"); return; }
+    if (a.size() < 3) { fmt::print("post event <task-block-hex> <event-type-hex> [unit-block-hex]\n"); return; }
     auto& csp = m_.nativeControlStorage();
     const int tb = hexArgument(a[1], "task block address");
     const auto ev = static_cast<uint16_t>(hexArgument(a[2], "event type", 0xFFFF));
     const int ublk = a.size() > 3 ? hexArgument(a[3], "unit block address") : 0;
-    const bool ok = csp.postTypedEventToTask(tb, ev, ublk, "wspost");
+    const bool ok = csp.postTypedEventToTask(tb, ev, ublk, "post event");
     fmt::print("{}\n", ok ? "posted; run/step to see" : "post failed");
 }
 
 void MonitorCli::wsPresentWs(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("wspresentws <unit-block-addr>\n"); return; }
+    if (a.size() < 2) { fmt::print("post present-unit <unit-block-addr>\n"); return; }
     auto& csp = m_.nativeControlStorage();
     const int ublk = hexArgument(a[1], "unit block address");
-    const bool ok = csp.postWorkStationPresent(ublk, "wspresentws");
+    const bool ok = csp.postWorkStationPresent(ublk, "post present-unit");
     fmt::print("{}\n", ok ? "posted work-station-present to #CPTC; run/step to see" : "post failed");
 }
 
@@ -1160,12 +1139,12 @@ void MonitorCli::wsPresentWs(const std::vector<std::string>& a)
 // sign-on module.
 void MonitorCli::postRk(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("postrk <task-id-hex> <routing-key-hex> [unit-block-hex]\n"); return; }
+    if (a.size() < 3) { fmt::print("post router-key <task-id-hex> <routing-key-hex> [unit-block-hex]\n"); return; }
     auto& csp = m_.nativeControlStorage();
     const int tid = hexArgument(a[1], "task id");
     const int key = hexArgument(a[2], "routing key");
     const int ublk = a.size() > 3 ? hexArgument(a[3], "unit block address") : 0;
-    const bool ok = csp.postRouterElement(tid, key, ublk, "postrk");
+    const bool ok = csp.postRouterElement(tid, key, ublk, "post router-key");
     fmt::print("{}\n", ok ? "posted router element; run/step to see routing" : "post failed");
 }
 
@@ -1184,7 +1163,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
         const auto tag0 = static_cast<uint8_t>(a.size() > 5 ? hexArgument(a[5], "tag 0", 0xFF) : 0x8B);
         const auto tag1 = static_cast<uint8_t>(a.size() > 6 ? hexArgument(a[6], "tag 1", 0xFF) : 0x40);
         int request = 0, consoleCf = 0;
-        const bool consoleOk = csp.postNativeS36ConsoleCall(messageId, line410, line408, tag0, tag1, "callssp syslog",
+        const bool consoleOk = csp.postNativeS36ConsoleCall(messageId, line410, line408, tag0, tag1, "call ssp syslog",
                                                             request, consoleCf);
         if (consoleOk)
             fmt::print("posted S/36 DLC system-log request {:06X} as CF {:06X}; run/step to trace #CPSI -> #MASF -> #CLSG\n",
@@ -1196,7 +1175,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
     const std::string program = a.size() > 1 ? upper(a[1]) : "#CLSG";
     const int requestAddress = a.size() > 2 ? hexArgument(a[2], "request address") : 0;
     int cf = 0;
-    const bool ok = csp.postNativeSspCall(program, requestAddress, "callssp", cf);
+    const bool ok = csp.postNativeSspCall(program, requestAddress, "call ssp", cf);
     if (ok) fmt::print("posted native SSP call '{}' as CF {:06X}; run/step to trace #MSSC -> #CPSC\n", program, cf);
     else fmt::print("native SSP call post failed\n");
 }
@@ -1205,7 +1184,7 @@ void MonitorCli::signOnStatement(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
-    const bool ok = csp.postConsoleSignOnStatement(tub, "signonstmt");
+    const bool ok = csp.postConsoleSignOnStatement(tub, "post signon-statement");
     fmt::print("{}\n", ok ? "posted sign-on statement; run to see #CPSC -> #CPSI -> #CPRT" : "post failed");
 }
 
@@ -1213,7 +1192,7 @@ void MonitorCli::signOnCommand(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
-    const bool ok = csp.postConsoleCommandStatement(tub, "signoncmd");
+    const bool ok = csp.postConsoleCommandStatement(tub, "post signon-command");
     fmt::print("{}\n", ok ? "posted console-command statement (code 0x1B); run to see #CPSC -> #CPSI -> #CCJS (the 0x1504 arm segment)"
                           : "post failed");
 }
@@ -1230,7 +1209,7 @@ void MonitorCli::wsAttach(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
-    const bool ok = csp.postConsoleDeviceAttach(tub, "wsattach");
+    const bool ok = csp.postConsoleDeviceAttach(tub, "attach tu");
     fmt::print("{}\n", ok ? "modelled console device attach (TUB+0x79 bit 0x20); run to see #SVAT -> #ICDB"
                           : "attach model failed - no published console TUB");
 }
@@ -1240,14 +1219,14 @@ void MonitorCli::consoleMessage(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     if (a.size() < 3) {
-        fmt::print("usage: consolemsg <taskblock-hex> <type-hex> [p1-hex] [p2-hex]  (#MSSC types: 14/15/18/19/1A/101; get the task from `whereis`)\n");
+        fmt::print("usage: post console-message <taskblock-hex> <type-hex> [p1-hex] [p2-hex]  (#MSSC types: 14/15/18/19/1A/101; get the task from `whereis`)\n");
         return;
     }
     const int tb = hexArgument(a[1], "task block address");
     const int type = hexArgument(a[2], "message type");
     const int p1 = a.size() > 3 ? hexArgument(a[3], "parameter 1") : 0;
     const int p2 = a.size() > 4 ? hexArgument(a[4], "parameter 2") : 0;
-    const bool ok = csp.postConsoleMessage(tb, type, p1, p2, "consolemsg");
+    const bool ok = csp.postConsoleMessage(tb, type, p1, p2, "post console-message");
     if (ok)
         fmt::print("injected console message type {:X} (p1 {:X}, p2 {:X}) to task {:04X}; run to see #MSSC dispatch\n", type, p1, p2, tb);
     else
@@ -1258,7 +1237,7 @@ void MonitorCli::consoleElement(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
-    const bool ok = csp.postConsoleDbElement(tub, "consoleelem");
+    const bool ok = csp.postConsoleDbElement(tub, "post console-element");
     fmt::print("{}\n", ok ? "EXPERIMENTAL: appended a synthetic console-DB element to queue 50; run to see #ICDB@0x1047 find it"
                           : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle)");
 }
@@ -1336,8 +1315,8 @@ void MonitorCli::signonExp(const std::vector<std::string>& a)
 
 void MonitorCli::wsConfig(const std::vector<std::string>& a)
 {
-    if (a.size() > 1) {
-        setVolumeWorkStationConfiguration(a);
+    if (a.size() != 1) {
+        fmt::print("usage: show wsconfig\n");
         return;
     }
     WorkStationController& ctl = m_.devices().workStations();
@@ -1384,8 +1363,8 @@ void MonitorCli::wsConfig(const std::vector<std::string>& a)
 // deliberately an explicit monitor command and requires a writable volume.
 void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string>& a)
 {
-    if (a.size() < 4 || !equalsIgnoreCase(a[1], "set")) {
-        fmt::print("usage: wsconfig set <work-station-id> message-session [key-hex] | physical\n");
+    if (a.size() < 4) {
+        fmt::print("usage: set wsconfig <work-station-id> message-session [key-hex] | physical\n");
         return;
     }
     const std::string name = upper(a[2]);
@@ -1431,8 +1410,8 @@ void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string
 // it.
 void MonitorCli::wsIoch(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("wsioch 42|43 <cmd-hex> [length] [unit-hex]\n"); return; }
-    if (refuseWithoutNativeSvc("wsioch")) return;
+    if (a.size() < 3) { fmt::print("call svc 42|43 <cmd-hex> [length] [unit-hex]\n"); return; }
+    if (refuseWithoutNativeSvc("call svc")) return;
     const uint8_t r = hexByte(a[1]);
     const uint8_t cmd = hexByte(a[2]);
     const int length = a.size() > 3 ? decimal(a[3]) : 61;   // 10 records plus the FF
@@ -1492,7 +1471,7 @@ const char* wddqVerb(uint16_t verb)
 void MonitorCli::wddqState(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
-        fmt::print("usage: wddqstate\n");
+        fmt::print("usage: show wddqstate\n");
         return;
     }
     auto& csp = m_.nativeControlStorage();
@@ -1614,7 +1593,7 @@ void MonitorCli::dumpWddqCompleteQueue(int tb)
 void MonitorCli::cptcState(const std::vector<std::string>& a)
 {
     if (a.size() < 2 || a.size() > 3 || (a.size() == 3 && !equalsIgnoreCase(a[2], "classify"))) {
-        fmt::print("usage: cptcstate <task-id-or-address-hex> [classify]\n");
+        fmt::print("usage: show cptcstate <task-id-or-address-hex> [classify]\n");
         return;
     }
     auto& st = m_.state;
@@ -2302,45 +2281,40 @@ void MonitorCli::cptcClassifierTraceForStation(VirtualWorkstation& station)
 
 // Read-only correlation of the host station, the controller's first-match
 // rule, the QH50 topology and the work-station task's waiters.
-void MonitorCli::wsContract(const std::vector<std::string>& a)
+void MonitorCli::showWsContract(const std::vector<std::string>& a)
 {
-    if (a.size() > 1 && equalsIgnoreCase(a[1], "clear")) {
-        if (a.size() != 2) {
-            fmt::print("usage: wscontract clear\n");
-            return;
-        }
-        watch({"watch", "off"});
-        return;
-    }
-    if (a.size() > 1 && equalsIgnoreCase(a[1], "watch")) {
-        if (a.size() > 3) {
-            fmt::print("usage: wscontract watch [station-id]\n");
-            return;
-        }
-        const std::string requested = a.size() == 3 ? a[2] : "0.0";
-        VirtualWorkstation* station = findDisplayStation(requested);
-        const std::string stationId = station == nullptr ? requested : station->id();
-        wsContractSnapshot(stationId, "watch-arm");
-        armWsContractWatches(stationId);
-        return;
-    }
-    if (a.size() > 1 && equalsIgnoreCase(a[1], "trace")) {
-        if (a.size() != 4 || (!equalsIgnoreCase(a[3], "on") && !equalsIgnoreCase(a[3], "off"))) {
-            fmt::print("usage: wscontract trace <station-id> <on|off>\n");
-            return;
-        }
-        VirtualWorkstation* station = findDisplayStation(a[2]);
-        wsContractTraceStation_ = equalsIgnoreCase(a[3], "on") ? (station == nullptr ? a[2] : station->id()) : std::string();
-        if (wsContractTraceStation_.empty()) fmt::print("WS contract boundary tracing OFF\n");
-        else fmt::print("WS contract boundary tracing ON for station {}\n", wsContractTraceStation_);
-        if (!wsContractTraceStation_.empty()) wsContractSnapshot(wsContractTraceStation_, "trace-enabled");
-        return;
-    }
     if (a.size() > 2) {
-        fmt::print("usage: wscontract [station-id]\n");
+        fmt::print("usage: show wscontract [station-id]\n");
         return;
     }
     wsContractSnapshot(a.size() == 2 ? a[1] : "0.0", "operator");
+}
+
+// `watch wscontract [station]`; `watch off` clears the watches.
+void MonitorCli::watchWsContract(const std::vector<std::string>& a)
+{
+    if (a.size() > 3) {
+        fmt::print("usage: watch wscontract [station-id]\n");
+        return;
+    }
+    const std::string requested = a.size() == 3 ? a[2] : "0.0";
+    VirtualWorkstation* station = findDisplayStation(requested);
+    const std::string stationId = station == nullptr ? requested : station->id();
+    wsContractSnapshot(stationId, "watch-arm");
+    armWsContractWatches(stationId);
+}
+
+void MonitorCli::traceWsContract(const std::vector<std::string>& a)
+{
+    if (a.size() != 4 || (!equalsIgnoreCase(a[3], "on") && !equalsIgnoreCase(a[3], "off"))) {
+        fmt::print("usage: trace wscontract <station-id> <on|off>\n");
+        return;
+    }
+    VirtualWorkstation* station = findDisplayStation(a[2]);
+    wsContractTraceStation_ = equalsIgnoreCase(a[3], "on") ? (station == nullptr ? a[2] : station->id()) : std::string();
+    if (wsContractTraceStation_.empty()) fmt::print("WS contract boundary tracing off\n");
+    else fmt::print("WS contract boundary tracing on for station {}\n", wsContractTraceStation_);
+    if (!wsContractTraceStation_.empty()) wsContractSnapshot(wsContractTraceStation_, "trace-enabled");
 }
 
 // Arm ordinary storage watches from the live QH112 graph.  The addresses
@@ -2584,19 +2558,19 @@ void MonitorCli::workStationScanQueue(const std::vector<std::string>& a)
 void MonitorCli::workStationHriReport(const std::vector<std::string>& a)
 {
     if (a.size() != 2) {
-        fmt::print("usage: wshri <station-id>\n");
+        fmt::print("usage: post hri <station-id>\n");
         return;
     }
     auto& csp = m_.nativeControlStorage();
     VirtualWorkstation* station = stationById(a[1], true);
     if (station == nullptr) {
-        fmt::print("wshri: no such display station or control storage processor\n");
+        fmt::print("post hri: no such display station or control storage processor\n");
         return;
     }
     const int unit = (station->port() << 4) | station->address();
-    const bool delivered = csp.reportWorkStationHriReady(unit, "monitor wshri " + station->id());
-    if (delivered) fmt::print("wshri {}: reported HRI ran work-station I/O action 20 for unit {:02X}\n", station->id(), unit);
-    else fmt::print("wshri {}: native HRI/work-station prerequisites not satisfied\n", station->id());
+    const bool delivered = csp.reportWorkStationHriReady(unit, "monitor post hri " + station->id());
+    if (delivered) fmt::print("post hri {}: reported HRI ran work-station I/O action 20 for unit {:02X}\n", station->id(), unit);
+    else fmt::print("post hri {}: native HRI/work-station prerequisites not satisfied\n", station->id());
 }
 
 void MonitorCli::drainWorkStationScanQueue(As36ControlStorageProcessor& csp, const std::string& terminal)
@@ -2656,7 +2630,7 @@ void MonitorCli::drainWorkStationScanQueue(As36ControlStorageProcessor& csp, con
 void MonitorCli::workStationScanSurvey(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
-        fmt::print("usage: wsscan\n");
+        fmt::print("usage: show wsscan\n");
         return;
     }
     m_.nativeControlStorage().workStationScanSurvey("wsscan", [](const std::string& line) { fmt::print("{}\n", line); });
@@ -2669,7 +2643,7 @@ void MonitorCli::workStationScanSurvey(const std::vector<std::string>& a)
 void MonitorCli::tuTopology(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
-        fmt::print("usage: tutopology\n");
+        fmt::print("usage: show tutopology\n");
         return;
     }
     auto& st = m_.state;
@@ -2748,18 +2722,8 @@ void MonitorCli::printTuChain(const char* name, int queueNumber, int nextOffset,
 // The optional watch form arms the ordinary storage watch mechanism over
 // the derived association and OC active byte.  It never changes guest
 // state.
-void MonitorCli::workstationSessionState(const std::vector<std::string>& a)
+void MonitorCli::workstationSessionState(bool arm)
 {
-    const bool arm = a.size() == 2 && equalsIgnoreCase(a[1], "watch");
-    const bool clear = a.size() == 2 && equalsIgnoreCase(a[1], "clear");
-    if (a.size() > 2 || (a.size() == 2 && !arm && !clear)) {
-        fmt::print("usage: wsstate [watch|clear]\n");
-        return;
-    }
-    if (clear) {
-        watch({"watch", "off"});
-        return;
-    }
     auto& st = m_.state;
     const int q49Field = GuestLowStorage::queueHeader(GuestLowStorage::kConsoleUnitBlockQueue);
     const int q50Field = GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue);
@@ -2858,7 +2822,7 @@ void MonitorCli::workstationSessionState(const std::vector<std::string>& a)
             watch({"watch", hexArg(tu + 8), "1"});
             // The router's console-return decision is made from these two
             // bytes, not from the OC/JCB association fields.  Keep them in
-            // the symbolic topology watch so `wsstate watch` follows the
+            // the symbolic topology watch so `watch wsstate` follows the
             // exact qualifying predicate for every discovered TU.
             watch({"watch", hexArg(tu + 0x75), "1"});
             watch({"watch", hexArg(tu + 0x83), "1"});
@@ -2880,7 +2844,7 @@ void MonitorCli::workstationSessionState(const std::vector<std::string>& a)
     else if (!f7Nodes.empty())
         fmt::print("  classifier: F7 node(s) with a non-null OC: {}\n", hexJoin(f7Nodes));
     if (arm)
-        fmt::print("symbolic TU association/OC active-byte watches armed ({} derived, {} total); `wsstate clear` clears\n",
+        fmt::print("symbolic TU association/OC active-byte watches armed ({} derived, {} total); `watch off` clears\n",
                    st.watchCount() - watchCountBefore, st.watchCount());
 }
 
@@ -2904,7 +2868,7 @@ bool MonitorCli::occursOnQueue(int wanted, int headerField, int nextField)
 // fields have the meanings printed here.
 void MonitorCli::svtubDecisionState(const std::vector<std::string>& a)
 {
-    if (a.size() != 1) { fmt::print("usage: svtubstate\n"); return; }
+    if (a.size() != 1) { fmt::print("usage: show svtubstate\n"); return; }
     auto& csp = m_.nativeControlStorage();
     auto& st = m_.state;
     const int old = st.msp.xr1;

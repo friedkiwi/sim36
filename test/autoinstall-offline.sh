@@ -56,23 +56,23 @@ line_type_holds() {
 attach disk0 $disk
 ipl
 wait idle 300
-console send Enter
+send console Enter
 wait idle 120
-console put 6 56 QSECOFR
-console put 18 56 120000
-console send Enter
+put console 6 56 QSECOFR
+put console 18 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
-console put 22 3 QRY
-console send Enter
+put console 22 3 QRY
+send console Enter
 wait idle 300
-console send F7
+send console F7
 wait idle 120
-console put 22 3 STATUS COMM
-console send Enter
+put console 22 3 STATUS COMM
+send console Enter
 wait idle 120
-console send F7
+send console F7
 wait idle 120
 quit
 SIM

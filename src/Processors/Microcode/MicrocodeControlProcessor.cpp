@@ -31,7 +31,7 @@ namespace sim36::processors::microcode {
 namespace {
 
 // Where the well-known firmware files live: the current folder, as for the
-// `firmware` commands.
+// firmware commands.
 std::string firmwareFolder()
 {
     std::error_code ec;
@@ -340,7 +340,7 @@ void MicrocodeControlProcessor::powerOnReset(const std::function<void()>& clearS
     bringUpControlProcessor();
 }
 
-// Stage A.  The ROS is found the way `firmware status` finds it, without
+// Stage A.  The ROS is found the way `show firmware` finds it, without
 // asking: a ROS that is missing is an error that names the file and the
 // commands that fetch it, and nothing is downloaded at power-on.
 void MicrocodeControlProcessor::bringUpControlProcessor()
@@ -375,7 +375,7 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
 // keys, Start Function.  The card's program loads the ROS into control
 // storage and starts the CSP, and from then on answers the CSP's panel
 // senses with that IPL function and option.  Last the switch goes where
-// the panel's key is set (Normal unless `panel key` said otherwise).
+// the panel's key is set (Normal unless `set panel key` said otherwise).
 void MicrocodeControlProcessor::powerOnPanelCard(const std::vector<uint16_t>& rosWords)
 {
     card_.reset();

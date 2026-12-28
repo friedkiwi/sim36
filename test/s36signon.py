@@ -221,7 +221,7 @@ class Emulator(object):
 
     def _console_fields(self):
         mark = self.mark()
-        self.command("console fields")
+        self.command("show console fields")
         deadline = time.time() + 15
         while time.time() < deadline:
             text = self.text(mark)
@@ -245,14 +245,14 @@ class Emulator(object):
         fields = {row: col for row, col, _ in self._console_fields()}
         if any(rows[label] not in fields for label in rows):
             raise AssertionError("the console's IPL SIGN ON has no input field on rows %r" % rows)
-        self.command("console put %d %d %s" % (rows["User ID"], fields[rows["User ID"]], user))
+        self.command("put console %d %d %s" % (rows["User ID"], fields[rows["User ID"]], user))
         if date and "Date" in rows:
-            self.command("console put %d %d %s" % (rows["Date"], fields[rows["Date"]], date))
+            self.command("put console %d %d %s" % (rows["Date"], fields[rows["Date"]], date))
         shown = screen.get((rows["Time"], fields[rows["Time"]]), "").strip()
         if time_of_day or not shown:
-            self.command("console put %d %d %s" % (rows["Time"], fields[rows["Time"]], time_of_day or default_time()))
+            self.command("put console %d %d %s" % (rows["Time"], fields[rows["Time"]], time_of_day or default_time()))
         mark = self.mark()
-        self.command("console send Enter")
+        self.command("send console Enter")
         deadline = time.time() + timeout
         answered = 0
         while time.time() < deadline:
@@ -263,7 +263,7 @@ class Emulator(object):
                 answered += 1
                 self.idle(30)
                 mark = self.mark()
-                self.command("console send Enter")
+                self.command("send console Enter")
                 continue
             time.sleep(0.1)
         raise TimeoutError("the console never reached MAIN after its IPL sign-on\n" + self.text(mark)[-3000:])
