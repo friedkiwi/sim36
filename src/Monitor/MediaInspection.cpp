@@ -834,7 +834,7 @@ std::unique_ptr<DisketteBackend> openAttachedDiskette(const configuration::Emula
     }
     std::string why;
     auto d = DisketteBackend::open(config.diskettePath, true, why);
-    if (!d) throw MonitorError("REFUSED " + config.diskettePath + ": " + why);
+    if (!d) throw MonitorError("diskette: " + config.diskettePath + ": " + why);
     return d;
 }
 
@@ -869,7 +869,7 @@ bool inspectAttached(const configuration::EmulatorConfig& config, const std::vec
             throw MonitorError("no tape is attached; use 'attach tape0 <path>'");
         std::string why;
         auto t = storage::openTapeBackend(config.tape->path, true, why);
-        if (!t) throw MonitorError("REFUSED " + config.tape->path + ": " + why);
+        if (!t) throw MonitorError("tape: " + config.tape->path + ": " + why);
         fmt::print("{}", what == "vtoc" ? tapeVtoc(*t) : tapeFiles(*t));
         return true;
     }

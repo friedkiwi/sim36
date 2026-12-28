@@ -123,8 +123,7 @@ public:
 private:
     void onMismatch(const std::string& terminalType, StationKind)
     {
-        mux_.trace_->ws("{}: REFUSED - the station multiplexer serves display stations and the client announced "
-                        "TERMINAL-TYPE {}",
+        mux_.trace_->ws("{}: session refused: terminal type {} is a printer, this is a display station",
                         label(), terminalType);
         session_->dispose();
     }

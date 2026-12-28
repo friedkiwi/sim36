@@ -247,7 +247,7 @@ bool Telnet5250Session::send(WorkstationOpcode opcode, WorkstationRecordFlags fl
     wire.push_back(kInterpretAsCommand);
     wire.push_back(kEndOfRecordCommand);
 
-    trace_->ws("{}: SEND record opcode={} flags={} {} data byte(s): header={} body={}", label(), opcodeName(opcode),
+    trace_->ws("{}: SEND record opcode={} flags={} {} data bytes: header={} body={}", label(), opcodeName(opcode),
                flagsName(flags), length, hexDash(head, kHeaderLength), length == 0 ? std::string() : hexDash(data + offset, length));
     return writeRaw(wire);
 }
@@ -323,7 +323,7 @@ void Telnet5250Session::readLoop()
         // Trace every inbound socket read (raw, before Telnet/5250
         // de-framing) so a keypress that never becomes a record - a locked
         // keyboard, an Attn, a stray byte - is still visible.
-        trace_->ws("{}: socket read {} byte(s): {}", label(), got, hexDash(buffer, std::min(got, 96)));
+        trace_->ws("{}: socket read {} bytes: {}", label(), got, hexDash(buffer, std::min(got, 96)));
 
         bool overflow = false;
         for (int i = 0; i < got && !overflow; i++) {
@@ -399,13 +399,13 @@ void Telnet5250Session::readLoop()
 void Telnet5250Session::deliver(const std::vector<uint8_t>& record)
 {
     if (static_cast<int>(record.size()) < kHeaderLength) {
-        trace_->ws("{}: record of {} byte(s) is shorter than the RFC 1205 header, dropped", label(), record.size());
+        trace_->ws("{}: record of {} bytes is shorter than the 5250 record header, dropped", label(), record.size());
         return;
     }
     auto flags = static_cast<WorkstationRecordFlags>(record[7]);
     auto opcode = static_cast<WorkstationOpcode>(record[9]);
     std::vector<uint8_t> data(record.begin() + kHeaderLength, record.end());
-    trace_->ws("{}: RECV record opcode={} flags={} {} data byte(s): full={} body={}", label(), opcodeName(opcode),
+    trace_->ws("{}: RECV record opcode={} flags={} {} data bytes: full={} body={}", label(), opcodeName(opcode),
                flagsName(flags), data.size(), hexDash(record.data(), static_cast<int>(record.size())),
                hexDash(data.data(), static_cast<int>(data.size())));
     DeliverFn deliverFn;
@@ -570,9 +570,7 @@ bool Telnet5250Session::acceptableTerminalType()
     std::string type = terminalType();
     StationKind announced = kind_;
     if (!classifyTerminalType(type, announced)) {
-        trace_->ws("{}: terminal type {} is in neither RFC 1205 section 2's display list nor RFC 2877 section 9's "
-                   "printer list - served as the {} this endpoint is configured as, because the published lists are "
-                   "not exhaustive",
+        trace_->ws("{}: terminal type {} is not a known display or printer type; served as a {}",
                    label(), type, kind_ == StationKind::Printer ? "printer" : "display");
         return true;
     }
