@@ -133,6 +133,7 @@ CSP_I_LINE = re.compile(r'^CSP/I C0: (\d+) instructions')
 STATION_LINE = re.compile(r'cursor (\d+),(\d+)')
 DELIVERED_LINE = re.compile(r'(\d+) key\(s\) delivered')
 ROW_LINE = re.compile(r'^ ?(\d+) \|(.*)\|$')
+SIZE_LINE = re.compile(r'screen (\d+)x(\d+)')
 
 
 def simulate(cmd, work, name):
@@ -411,7 +412,8 @@ def screen_rows(lines, at):
 
 def screens(text):
     """Each `console screen` in the output: (cursor row, cursor column, keys
-    delivered, rows holding text, the rows' text)."""
+    delivered, rows holding text, the rows' text, (rows, columns) of the
+    station's screen)."""
     found = []
     lines = text.splitlines()
     for i, line in enumerate(lines):
@@ -420,8 +422,10 @@ def screens(text):
             continue
         d = DELIVERED_LINE.search(line)
         rows = [m.group(2) for m in screen_rows(lines, i)]
+        z = SIZE_LINE.search(line)
+        size = (int(z.group(1)), int(z.group(2))) if z else (24, 80)
         found.append((int(c.group(1)), int(c.group(2)), int(d.group(1)) if d else 0,
-                      sum(1 for r in rows if r.strip()), rows))
+                      sum(1 for r in rows if r.strip()), rows, size))
     return found
 
 

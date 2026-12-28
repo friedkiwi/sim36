@@ -23,7 +23,9 @@ starts from the checkpoint the stage before saved:
 5. session   the first sign-on, as docs/installing-ssp-5.1.md does it on the
              native machine (user OPER, date 121687, time 120000), through
              SSP's IPL procedure to its main menu, then one harmless command
-             (STATUS), whose display waits for the next command.
+             (STATUS), whose display waits for the next command.  After the
+             checkpoint, CATALOG: SSP lists the disk on a 27 x 132 screen,
+             and Enter at its prompt brings back the 24 x 80 menu.
 
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
@@ -92,6 +94,8 @@ DISK_IPL = 900
 TYPE_FIELDS = 10
 SIGNON_TO_MENU = 100
 COMMAND = 40
+# CATALOG from Enter to the end of its listing, which waits at a prompt.
+LISTING = 20
 
 
 def ebcdic(b):
@@ -328,13 +332,18 @@ def main():
                 'console send Enter\n' + wait(SIGNON_TO_MENU) +
                 'console type STATUS\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
                 'console send Enter\n' + wait(COMMAND) +
-                'show cpu\nsnapshot save "%s"\n' % point('session'))
+                'show cpu\nsnapshot save "%s"\n' % point('session') +
+                'console type CATALOG\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
+                'console send Enter\n' + wait(LISTING) +
+                'console send Enter\n' + wait(COMMAND))
         text = run_stage(sim, work, keep, 'session', ros, point('ipl'), body)
         shown = st.screens(text)
         csp = st.last_csp(text)
         menu_at = 2 + SIGNON_TO_MENU // CHUNK
         command_at = menu_at + 1 + COMMAND // CHUNK
-        if csp is None or csp[2] != 'running' or len(shown) != command_at:
+        listing_at = command_at + 1 + LISTING // CHUNK
+        back_at = listing_at + COMMAND // CHUNK
+        if csp is None or csp[2] != 'running' or len(shown) != back_at:
             print('FAIL: session: the run stopped early; %d console screens, CSP %s' % (len(shown), csp))
             return 1
         before, typed, menu = shown[0], shown[1], shown[menu_at - 1]
@@ -364,8 +373,28 @@ def main():
             print('FAIL: session: after the command the cursor should be back in the command field; cursor %d,%d, '
                   'menu %d,%d' % (command[0], command[1], menu[0], menu[1]))
             return 1
+        # CATALOG: the listing is drawn on the station's 27 x 132 screen,
+        # with text past column 80 and its prompt below row 24, and waits
+        # there; Enter brings the menu back at 24 x 80, the cursor in its
+        # command field.
+        listing, back = shown[listing_at - 1], shown[back_at - 1]
+        wide = [i + 1 for i, row in enumerate(listing[4]) if row[80:].strip()]
+        if listing[5] != (27, 132) or len(listing[4]) != 27 or len(listing[4][0]) != 132:
+            print('FAIL: session: CATALOG should list on a 27 x 132 screen; got %dx%d, %d rows drawn'
+                  % (listing[5][0], listing[5][1], len(listing[4])))
+            return 1
+        if not wide or listing[0] <= 24 or shown[listing_at - 2][4] != listing[4]:
+            print('FAIL: session: the listing should reach past column 80 (rows %s) and wait with the cursor below '
+                  'row 24 (cursor %d,%d)' % (wide, listing[0], listing[1]))
+            return 1
+        if back[5] != (24, 80) or len(back[4]) != 24 or (back[0], back[1]) != (menu[0], menu[1]):
+            print('FAIL: session: Enter after the listing should bring back the 24 x 80 menu; %dx%d, cursor %d,%d'
+                  % (back[5][0], back[5][1], back[0], back[1]))
+            return 1
         print('ssp-install-5362: signed on to the main menu (cursor %d,%d), a command shown (%d rows), %d keys, CSP %d'
               % (menu[0], menu[1], command[3], command[2], csp[0]))
+        print('ssp-install-5362: CATALOG lists on 27 x 132 (%d rows past column 80, cursor %d,%d) and Enter brings '
+              'back the 24 x 80 menu' % (len(wide), listing[0], listing[1]))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 0

@@ -3120,14 +3120,17 @@ the adapter's ninth count bit on transmit (18.3).
 before saved: the setup to its menu, Configure-Customize and the Reload to
 the sign-on panel, the Reload through every volume to generation complete,
 the disk IPL to the IPL sign-on panel, and the session: the first sign-on to
-the main menu and `STATUS`. It checks machine state only: SRC and run
+the main menu, `STATUS`, then `CATALOG` and Enter at its prompt. It checks machine state only: SRC and run
 state, the cursor, how full the screen is, whether each step changed it,
 the volume requests' common layout, the diskette traffic, that the IPL
 sign-on panel waits with the cursor in a field while SSP runs on the MSP,
 that the filled sign-on fields move the cursor on, that Enter leads to a
 menu waiting in a field with every key delivered, and that the command's
 display replaces the menu and waits with the cursor back in the command
-field. From scratch it takes about 12 minutes (725 s on the development machine; the session stage alone about 40 s). With
+field. `CATALOG`'s listing has to be on a 27 x 132 screen (the status
+line's size, 27 rows of 132 drawn, text past column 80, the cursor below
+row 24, waiting), and Enter has to bring the menu back at 24 x 80 with the
+cursor in its command field. From scratch it takes about 12 minutes (725 s on the development machine; the session stage alone about 40 s). With
 `SIM36_SSP_INSTALL_CHECKPOINTS` set to a folder it keeps each stage's
 checkpoint there and a later run starts from the last good one. It needs
 `SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder
