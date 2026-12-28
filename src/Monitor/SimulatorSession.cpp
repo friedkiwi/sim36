@@ -917,6 +917,8 @@ void SimulatorSession::setTwx1(const Args& a)
     }
     definition_.twx1[static_cast<std::size_t>(a[3][0] - '0')] = next;
     reconcileTwx1();
+    // The bus's own stations stop listening, or start again.
+    reconcileListeners();
 }
 
 void SimulatorSession::reconcileTwx1()
@@ -965,7 +967,7 @@ void SimulatorSession::setMultiplex(const Args& a)
         startMultiplexer();
         if (alreadyRunning) reportMultiplexer();
         for (const StationConfig& s : definition_.stations)
-            if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0)
+            if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0 && !definition_.twx1Bus(s.port))
                 fmt::print("station {}: per-station listener disabled (terminal multiplex is on)\n", s.id());
     } else {
         stopMultiplexer();
@@ -1037,7 +1039,7 @@ void SimulatorSession::showTerminals()
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
         bool console = s.isConsole();
-        bool multiplexed = definition_.stationMultiplex && !s.isPrinter() && !console;
+        bool multiplexed = definition_.stationMultiplex && !s.isPrinter() && !console && !definition_.twx1Bus(s.port);
         bool attached = multiplexed && multiplexer_ ? !multiplexer_->isFree(s.id())
                                                     : backend != nullptr && backend->attached();
         std::string endpoint = console ? "operator console"
@@ -1069,7 +1071,8 @@ void SimulatorSession::reconcileListeners()
         // backend, which has no console attachment.
         bool console = s.isConsole() && !printer;
         bool shouldListen = !console && (!printer || s.printerOutput == "tn5250") &&
-                            (printer || !definition_.stationMultiplex) && s.listenPort != 0;
+                            (printer || !definition_.stationMultiplex) && s.listenPort != 0 &&
+                            !definition_.twx1Bus(s.port);
         std::string endpoint = s.listenHost + ":" + std::to_string(s.listenPort);
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
