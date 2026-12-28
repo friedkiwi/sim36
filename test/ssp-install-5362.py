@@ -590,7 +590,9 @@ def main():
             print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
 
         # 7. diskettes formatted, saved to, ejected and read back.
-        with concurrent.futures.ThreadPoolExecutor(len(FORMATS)) as pool:
+        # One at a time where the runs share the host's ports.
+        parallel = 1 if os.environ.get('SIM36_TEST_PORTS_ISOLATED') == 'lock' else len(FORMATS)
+        with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
             runs = [pool.submit(diskette_stage, sim, work, keep, ros, point('session'), *f) for f in FORMATS]
             wrong = [w for r in runs for w in r.result()]
         for w in wrong:

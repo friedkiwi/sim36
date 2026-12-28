@@ -152,11 +152,11 @@ def simulate(cmd, work, name):
 
 def isolated(cmd):
     """The command, run where the station listeners (2301 and up while the
-    multiplexer is off) cannot meet another process's ports.  Under ctest
-    (test/netns-exec.py, which sets SIM36_TEST_PORTS_ISOLATED) the gate is
-    isolated already; run by hand it goes through netns-exec.py itself: a
-    private network namespace, else the shared port lock."""
-    if os.environ.get('SIM36_TEST_PORTS_ISOLATED'):
+    multiplexer is off) cannot meet another process's ports, those of a
+    parallel run of the same gate included: a private network namespace
+    from netns-exec.py, else the shared port lock.  A gate that holds the
+    lock already (SIM36_TEST_PORTS_ISOLATED=lock) runs one at a time."""
+    if os.environ.get('SIM36_TEST_PORTS_ISOLATED') == 'lock':
         return cmd
     return [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'netns-exec.py')] + cmd
 

@@ -146,3 +146,5 @@
 ### Testing
 - `tests/CommandSyntaxTests.cpp` checks every command against the rule, and
   that the error for each removed form names a command that exists.
+- The 5362 install gate gives each of its parallel emulators its own network
+  namespace. They could meet on port 2300 and fail the gate.
