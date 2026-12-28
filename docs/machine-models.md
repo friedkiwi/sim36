@@ -205,7 +205,10 @@ diskette IPL, the IPL diskette's volume label picks R2-R4 or R5/5.1; on a disk
 IPL, the release in the table SIM/36 wrote last time is kept; a blank disk IPLed
 from disk gets R2-R4. The 5362's 90 and 120 MB configurations are two drives,
 and SIM/36 has one fixed disk, so every other 5362 disk size keeps the
-Advanced/36 records.
+Advanced/36 records. The microcode CSP (`set machine csp-type microcode`) follows the same
+sizes to choose which drives its 5362 has. A 120 MB volume is the
+two-drive machine there, disk A and disk B on its two halves
+([hardware-csp.md](hardware-csp.md) section 18.6).
 
 A `5364` whose disk is exactly the Solar II drive's 263,900 sectors
 (`create disk0 <file> 67558400`) gets a disk record that carries the drive's

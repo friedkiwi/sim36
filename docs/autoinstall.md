@@ -285,6 +285,9 @@ add `--offline`. `autoinstall media <release>` lists each file's name,
 SHA-256, size and URL. `--download-only` fills the cache and installs
 nothing.
 
+`firmware fetch` uses the same cache for the IPL ROS files of a future
+hardware control storage processor; see [firmware.md](firmware.md).
+
 ## Volume gates
 
 Most of SIM/36's own tests that need a System/36 volume run on volumes

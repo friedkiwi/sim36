@@ -22,6 +22,8 @@
 #include "Monitor/CommandLine.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
+#include "Monitor/MediaInspection.h"
+#include "Monitor/SnapshotInspection.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/FileNotFoundError.h"
@@ -342,6 +344,10 @@ void SimulatorSession::executeTokensCore(const Args& a)
         setAutoinstall(a);
         return;
     }
+    if (verb == "set" && a.size() > 1 && eq(a[1], "firmware")) {
+        setFirmware(a);
+        return;
+    }
     if (verb == "set" && a.size() > 1 &&
         (eq(a[1], "machine") || eq(a[1], "disk0") || eq(a[1], "diskette0") ||
          eq(a[1], "tape0") || eq(a[1], "station") || eq(a[1], "terminal") ||
@@ -353,6 +359,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (verb == "attach" || verb == "detach") { media(a); return; }
     if (verb == "create") { createMedia(a); return; }
     if (verb == "autoinstall") { autoinstall(a); return; }
+    if (verb == "firmware") { firmwareCommand(a); return; }
     if (verb == "trace" && !machineConstructed()) {
         if (a.size() > 1 && eq(a[1], "workstation"))
             throw MonitorError("'trace workstation' requires a constructed machine; use 'ipl pause' for a zero-instruction boundary");
@@ -392,6 +399,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
 
+    // Media inspection reads the attached images without a machine.
+    if (!machineConstructed() && media::inspectAttached(definition_, resolveRuntimePaths(a))) return;
     if (!machineConstructed() && verb == "ipl") constructMachine();
     if (!machineConstructed()) {
         if (verb == "show") {
@@ -406,8 +415,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (verb == "set") {
             std::string target = a.size() > 1 ? toLower(a[1]) : "";
             for (const char* r : {"iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2",
-                                  "pdir", "piar", "wr4", "wr5", "wr6", "wr7"})
-                if (target == r)
+                                  "pdir", "piar", "wr4", "wr5", "wr6", "wr7", "csp"})
+                if (target == r || (std::string(r) == "csp" && target.rfind("csp:", 0) == 0))
                     throw MonitorError("'set " + target + "' requires a constructed machine; use 'ipl pause' first");
             throw MonitorError(a.size() < 2 ? std::string("set what? machine|station|terminal|line<n>")
                 : "unknown set target '" + a[1] + "'; use machine, station, terminal, or line1..line8");
@@ -424,9 +433,19 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
 {
     std::vector<std::string> b = a;
     const std::string v = toLower(b[0]);
-    if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
+    // `cs` or `cs:<selector>` names control storage; the file comes after it.
+    auto controlStorage = [&](const std::string& t) { return eq(t, "cs") || toLower(t).rfind("cs:", 0) == 0; };
+    if (v == "loadfile" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
+    else if (v == "loadfile" && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "snapshot" && b.size() > 2) b[2] = resolvePath(b[2]);
+    else if (v == "savemain" && b.size() > 2 && controlStorage(b[1])) b[2] = resolvePath(b[2]);
+    else if (v == "savemain" && b.size() > 1) b[1] = resolvePath(b[1]);
+    else if (v == "set" && b.size() > 3 && (eq(b[1], "csp") || toLower(b[1]).rfind("csp:", 0) == 0) &&
+             eq(b[2], "symbols") && !eq(b[3], "off"))
+        b[3] = resolvePath(b[3]);
     else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
+    else if (v == "diskette" && b.size() > 3 && eq(b[1], "extract")) b[3] = resolvePath(b[3]);
+    else if (v == "lib" && b.size() > 4 && eq(b[1], "cs") && eq(b[3], "extract")) b[4] = resolvePath(b[4]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);
     else if ((v == "tapetest" || v == "tapesvc") && b.size() > 1) b[1] = resolvePath(b[1]);
     else if (v == "wswrite" && b.size() > 2 && !b[2].empty() && b[2][0] == '@') b[2] = "@" + resolvePath(b[2].substr(1));
@@ -578,6 +597,10 @@ void SimulatorSession::setMachine(const Args& a)
     } else if (key == "csp-type") {
         if (!configuration::CspTypeTable::isKnown(a[3])) throw MonitorError("unknown CSP type '" + a[3] + "'");
         definition_.cspType = a[3];
+    } else if (key == "csp-attachments") {
+        if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
+            throw MonitorError("csp-attachments takes default (the model's standard attachments) or none "
+                               "(an empty channel), not '" + a[3] + "'");
     } else if (key == "task-work-area" || key == "task-work-area-sectors") definition_.taskWorkAreaSectors = parseInt(a[3]);
     else if (key == "host-model") definition_.hostModel = a[3];
     else if (key == "host-processor-model") definition_.hostProcessorModel = a[3];
@@ -591,6 +614,10 @@ void SimulatorSession::setMachine(const Args& a)
         if (!eq(a[3], "disk") && !eq(a[3], "diskette") && !eq(a[3], "tape"))
             throw MonitorError("IPL source must be 'disk', 'diskette', or 'tape'");
         definition_.iplSourceName = normal(a[3]);
+    } else if (key == "ipl-option") {
+        const int option = parseHex(a[3]);
+        if (option < 0 || option > 0xFFFF) throw MonitorError("IPL option is four hex digits, 0000 to FFFF");
+        definition_.iplOption = option;
     } else if (key == "load-source") {
         throw MonitorError("'set machine load-source' has been removed; use 'set machine ipl-source disk|diskette|tape'");
     } else if (key == "listener-auto-signon") definition_.listenerAutoSignOn = parseBool(a[3]);
@@ -1547,9 +1574,69 @@ std::string SimulatorSession::panicAnswer(const std::string& answer)
     return answer.substr(b, e - b + 1);
 }
 
+// snapshot extract <checkpoint> <section> <out> [--yes]
+//
+// One media section written to a host file (a folder for a folder tape)
+// straight from the checkpoint; nothing is restored and the machine, if
+// any, is not touched.  An existing <out> is replaced only on confirmation,
+// as `create` replaces an image.
+void SimulatorSession::snapshotExtract(const Args& a)
+{
+    const char* usage = "snapshot extract <checkpoint> disk0|diskette0|tape0|tape0.file <out> [--yes]";
+    Args words;
+    bool yes = false;
+    for (std::size_t i = 1; i < a.size(); ++i) {
+        if (eq(a[i], "--yes")) yes = true;
+        else words.push_back(a[i]);
+    }
+    if (words.size() != 4) throw MonitorError(usage);
+    const std::string section = toLower(words[2]);
+    if (!MachineSnapshot::isMediaSection(section))
+        throw MonitorError("snapshot extract: " + words[2] + " is not a media section; extract disk0, diskette0, "
+                           "tape0 or tape0.file");
+    const std::string path = resolvePath(words[1]);
+    const std::string out = resolvePath(words[3]);
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) throw MonitorError("snapshot extract: there is no " + path);
+    if (std::filesystem::exists(std::filesystem::symlink_status(out, ec)) && !yes) {
+        const std::string what = out + " exists and will be replaced";
+        if (!confirm(what + ". Continue?",
+                     what + ": not done; use 'snapshot extract ... --yes' to confirm from a command file or piped input")) {
+            fmt::print("snapshot extract cancelled\n");
+            return;
+        }
+    }
+    MachineSnapshot::Extracted x;
+    try {
+        x = MachineSnapshot::extractMedium(path, section, out, true);
+    } catch (const std::runtime_error& e) {
+        throw MonitorError(std::string("snapshot extract: ") + e.what());
+    }
+    if (x.folder)
+        fmt::print("snapshot: extracted {} from {}: {} file(s), {} bytes, to folder {}\n", section, path, x.files,
+                   x.bytes, std::filesystem::absolute(out).string());
+    else if (!x.extension.empty())
+        fmt::print("snapshot: extracted {} ({} image) from {}: {} bytes to {}\n", section, x.extension, path, x.bytes,
+                   std::filesystem::absolute(out).string());
+    else
+        fmt::print("snapshot: extracted {} from {}: {} bytes to {}\n", section, path, x.bytes,
+                   std::filesystem::absolute(out).string());
+}
+
 void SimulatorSession::snapshot(const Args& a)
 {
-    need(a, 3, "snapshot save|load <checkpoint>");
+    need(a, 3, "snapshot save|load|info|dump|show|extract <checkpoint> ...");
+    if (eq(a[1], "extract")) {
+        snapshotExtract(a);
+        return;
+    }
+    if (eq(a[1], "info") || eq(a[1], "dump") || eq(a[1], "show")) {
+        // Read from the file; the machine, if any, is not touched.
+        Args b = a;
+        b[2] = resolvePath(a[2]);
+        fmt::print("{}", snapshotview::command(b));
+        return;
+    }
     if (a.size() != 3 || (!eq(a[1], "save") && !eq(a[1], "load"))) throw MonitorError("snapshot save|load <checkpoint>");
     std::string path = resolvePath(a[2]);
     if (eq(a[1], "save")) {

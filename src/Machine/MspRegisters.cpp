@@ -24,6 +24,14 @@ const char* MspRegisters::psrLoadRule(uint8_t value)
 
 void MspRegisters::loadPsr(uint8_t value) { psr_ = normalisedPsr(value); }
 
+uint8_t MspRegisters::cspLoadedPsr(uint8_t value)
+{
+    const auto kept = static_cast<uint8_t>(value & 0x38);
+    if ((value & 0x01) != 0) return static_cast<uint8_t>(kept | 0x01);
+    if ((value & 0x04) != 0) return static_cast<uint8_t>(kept | 0x04);
+    return static_cast<uint8_t>(kept | 0x02);
+}
+
 uint8_t MspRegisters::pmr() const
 {
     uint8_t v = static_cast<uint8_t>(pmrOwnBits_ & kPmrOwnBits);

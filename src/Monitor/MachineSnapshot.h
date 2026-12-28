@@ -56,7 +56,90 @@ public:
     // 41: a display's 27x132 mode, as the controller tracks it for work
     //     station command 22's address conversion.
     // 42: PMR bit 0 on means dispatching disabled, and rb+19 bit 0x80 keeps it.
-    static constexpr int kVersion = 42;
+    // 43: the panel's IPL option and the microcode CSP's attachments
+    //     setting (csp-attachments).
+    // 44: named sections behind an index (docs/hardware-csp.md section 10),
+    //     and a constructed microcode CSP machine's record.
+    // 45: the twinax display station's line watch, held key and Reset
+    //     state in its microcode CSP checkpoint part.
+    // 46: the diskette's recording density in its checkpoint.
+    // 47: the twinax display station's alternating status bit.
+    // 48: the 5362 panel card's processor and latches, when its program runs.
+    // 49: the data storage attachment's buffer fill positions.
+    // 50: the data storage attachment's per-buffer mode, device and
+    //     serializer (the diagnostic strobe and whole transfers).
+    // 51: a single-file tape image in its own section (tape0.file), and
+    //     the 6157's wrap connector, cartridge position and motion counts
+    //     in the microcode CSP record.
+    // 52: the data storage attachment's block counter state per buffer:
+    //     blocks moved since IOL 0, and the counter past zero.
+    // 53: the twinax display station's message line (positions 1920-1999
+    //     of its presentation space) and Write Control Data's second byte.
+    // 54: the station's 27 x 132 positions past 2000, and the data storage
+    //     attachment's bytes moved in for a repeated write.
+    static constexpr int kVersion = 54;
+    static constexpr int kFirstIndexedVersion = 44;
+
+    // The sections, in the order a save writes them.  `runtime.native` or
+    // `runtime.microcode` follows only for a constructed machine.
+    static constexpr const char* kSectionDefinition = "definition";
+    static constexpr const char* kSectionMachine = "machine";
+    static constexpr const char* kSectionDisk = "disk0";
+    static constexpr const char* kSectionDiskette = "diskette0";
+    static constexpr const char* kSectionTape = "tape0";
+    // A tape that is one image file (SIMH .tap, AWSTAPE .aws) rather than a
+    // folder: its name's extension, then the file.  Written only for such a
+    // tape; the tape0 section then says "no folder".
+    static constexpr const char* kSectionTapeFile = "tape0.file";
+    static constexpr const char* kSectionNative = "runtime.native";
+    static constexpr const char* kSectionMicrocode = "runtime.microcode";
+
+    // One section of a checkpoint: its name, where its bytes start in the
+    // decompressed stream, and how many there are.
+    struct Section {
+        std::string name;
+        long long offset = 0;
+        long long length = 0;
+    };
+    struct Index {
+        int version = 0;
+        std::vector<Section> sections;
+    };
+    // The index of a checkpoint, read from its head without constructing a
+    // machine or extracting media.  Throws std::runtime_error on a file that
+    // is not a checkpoint of this version.
+    static Index readIndex(const std::string& path);
+    // One section's bytes, as they are in the stream; refused when larger
+    // than maxBytes.  Throws std::runtime_error when there is no such
+    // section.
+    static std::vector<uint8_t> readSection(const std::string& path, const std::string& name,
+                                            long long maxBytes = 256LL * 1024 * 1024);
+
+    // Whether `name` is a media section `extractMedium` writes out: disk0,
+    // diskette0, tape0 (a folder tape) or tape0.file (a one-file tape).
+    static bool isMediaSection(const std::string& name);
+    // What `extractMedium` wrote.
+    struct Extracted {
+        long long bytes = 0;
+        int files = 1;               // a folder tape's members
+        bool folder = false;
+        std::string extension;       // tape0.file: the image's extension
+    };
+    // Write one media section of a checkpoint to `out` without restoring
+    // it: an image file, or for tape0 a folder.  The bytes are streamed
+    // from the file, never held whole; the section is bounded as a load
+    // bounds it.  The result is written beside `out` and renamed into
+    // place, so a failure leaves nothing behind.  An existing `out` is
+    // replaced only when `replace` is set.  Throws std::runtime_error when
+    // the section is unknown or holds no medium.
+    static Extracted extractMedium(const std::string& path, const std::string& name, const std::string& out,
+                                   bool replace);
+
+    // The definition a checkpoint holds, and a native machine's volatile
+    // state, read from the file without constructing a machine or
+    // extracting media (`snapshot info|dump|show`).  Throw
+    // std::runtime_error when the checkpoint has no such section.
+    static configuration::EmulatorConfig readDefinition(const std::string& path);
 
     struct StationState {
         std::string id;
@@ -106,7 +189,13 @@ public:
         bool hasTapePosition = false;
         std::vector<StationState> stations;
         std::vector<PrinterState> printers;
+        // A microcode CSP machine's record instead of all of the above
+        // (MicrocodeControlProcessor::saveCheckpoint).
+        bool microcode = false;
+        std::vector<uint8_t> microcodeRecord;
     };
+
+    static RuntimeState readNativeRuntime(const std::string& path);
 
     struct Loaded {
         configuration::EmulatorConfig config;
@@ -126,8 +215,9 @@ public:
     // removed.
     static Loaded load(const std::string& path);
     // The host side of a definition - whether the terminal multiplexer is
-    // on, where it listens, and where each station listens - belongs to the
-    // operator's session, not to the machine.  A checkpoint records it with
+    // on, where it listens, where each station listens, and the folders
+    // and files the host keeps (the IPL ROS files, the autoinstall cache) -
+    // belongs to the operator's session, not to the machine.  A checkpoint records it with
     // the definition, and a restore ignores the record: `restored` takes
     // these settings from `live`, station by station (by id), so a load never
     // rebinds to the address the saving session used.
@@ -147,6 +237,7 @@ private:
     static configuration::EmulatorConfig readConfig(Reader& r);
     static void writeRuntime(Writer& w, machine::Machine& m);
     static RuntimeState readRuntime(Reader& r);
+    static Index readIndex(Reader& r);
     static void writeDisplay(Writer& w, const host::ConsoleDisplay::RetainedState& d);
     static host::ConsoleDisplay::RetainedState readDisplay(Reader& r);
 };

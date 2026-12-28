@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +23,9 @@
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/InstructionSet.h"
+#include "Processors/MspHardware.h"
+
+namespace sim36::processors::microcode { class CspArchive; }
 
 namespace sim36::processors {
 
@@ -28,6 +33,8 @@ class MspServiceHost;
 
 class MainStorageProcessor {
 public:
+    // Its part of a microcode CSP checkpoint (Microcode/CspArchive.h).
+    void checkpoint(microcode::CspArchive& a);
     MainStorageProcessor(machine::MachineState& m, MspServiceHost& csp, monitor::Tracer& trace)
         : m_(m), csp_(csp), trace_(trace) {}
 
@@ -51,8 +58,28 @@ public:
         std::string member;
         std::string description;
     };
-    void setBreakpoint(uint16_t address, const std::string& description);
+    // `report`: the breakpoint calls onBreakpointReport and the MSP runs on
+    // (`break <a> report`, docs/hardware-csp.md section 17.6).
+    void setBreakpoint(uint16_t address, const std::string& description, bool report = false);
     bool clearBreakpoint(uint16_t address);
+    bool reportingBreakpoint(uint16_t address) const { return reportingBreakpoints_.count(address) != 0; }
+    std::function<void(uint16_t iar, const std::string& description)> onBreakpointReport;
+
+    // ---- the history ring (`trace history`, `show cpu history|hot`) ---
+    // The last kHistoryCapacity instructions fetched, while the tracer's
+    // TraceHistory flag is on: count, IAR and the instruction's bytes.
+    struct HistoryEntry {
+        long long count = 0;
+        uint16_t iar = 0;
+        uint8_t length = 0;
+        std::array<uint8_t, InstructionSet::kMaxLength> raw{};
+    };
+    static constexpr std::size_t kHistoryCapacity = 65536;
+    std::size_t historyCount() const { return historyCount_; }
+    // The last n entries, oldest first.
+    std::vector<HistoryEntry> history(std::size_t n) const;
+    // An entry's instruction, decoded from the bytes it recorded.
+    static Instruction decodeHistory(const HistoryEntry& e);
     void setMemberBreakpoint(uint16_t address, uint16_t offset, const std::string& member,
                              const std::string& description);
     bool clearMemberBreakpoint(uint16_t address, const std::string& member);
@@ -80,7 +107,15 @@ public:
     std::function<std::string()> memberNameResolver;
 
     void reset();
-    void start() { stopped_ = false; stopReason_.clear(); }
+    void start()
+    {
+        stopped_ = false;
+        stopReason_.clear();
+        stoppedAtBreakpoint_ = false;
+    }
+    // Stopped by one of the operator's breakpoints (break, breakm), not by
+    // the guest or the CSP.
+    bool stoppedAtBreakpoint() const { return stoppedAtBreakpoint_; }
     void restoreCheckpoint(bool stopped, const std::string& reason, long long instructions, bool atPreemptionPoint);
     void hardstop() { stop("hardstop"); }
     void softstop() { if (atPreemptionPoint_) stop("softstop"); }
@@ -94,7 +129,39 @@ public:
     // Execute one instruction.  False when the processor stopped.
     bool step();
 
+    // ---- hardware surfaces ---------------------------------------------
+    // Off unless a control processor that drives the MSP as the hardware
+    // does enables them; the native model never does, and with them off the
+    // MSP behaves exactly as it always has.  With them on, the MSP stops
+    // itself on every instruction it does not perform (F4, FC and F5
+    // included) and on a storage exception, latches the cause and raises a
+    // level 5 request; it honours the soft stop, the step mode and the MS
+    // address compare; and SB1 40 selects task ATR group 1.  Enabling twice
+    // returns the same control.
+    MspHardwareControl& enableHardwareSurfaces(MspCardGeneration generation);
+    MspHardwareControl* hardware() { return hw_.get(); }
+    bool hardwareSurfaces() const { return hw_ != nullptr; }
+    // The task ATR group the MSP translates through: group 0 (C0-DF) unless
+    // the hardware surfaces are on and SB1 40 selects group 1 (80-9F).
+    int taskAtrBase() const { return taskAtrBase_; }
+
 private:
+    friend class MspHardware;
+
+    bool execute();
+    bool hardwareStep();
+    // The MSP stops itself (hardware surfaces on): set the IAR, latch, and
+    // hand the stop to the control processor.  False unless it resumes.
+    bool indexesThroughBadRegister(const Instruction& insn) const;
+    bool storesBadRegister(const Instruction& insn) const;
+    bool hardwareStop(MspStopCause cause, uint16_t iarAfter, uint8_t r, bool latchOpcode);
+    // A control processor deferred an event the MSP cannot defer.
+    bool deferredWithoutSurfaces(const std::string& call);
+    bool nextIsSupervisorCall();
+    void compareAccess(uint16_t logical, int real, uint8_t inhibitBit)
+    {
+        if (hw_->compareHit(logical, real, inhibitBit)) compareHit_ = true;
+    }
     enum class Abort { None, Addressing, Protection };
 
     bool atActiveBreakpoint(uint16_t iar, std::string& description);
@@ -103,7 +170,7 @@ private:
     void stop(const std::string& why);
     void stopAddressing();
     bool stopOnServiceFault(const std::string& call, bool serviced);
-    bool recoverProtection();
+    bool recoverProtection(bool decoded = true);
     static bool isPrivileged(const Instruction& insn);
     bool refuseUnprivileged(const Instruction& insn);
     bool invalidOpcode(const Instruction& insn, int fetch, const std::string& what);
@@ -196,11 +263,26 @@ private:
     Abort abort_ = Abort::None;
     machine::StorageProtection protectionFault_;
     std::map<uint16_t, std::string> breakpoints_;
+    std::set<uint16_t> reportingBreakpoints_;
+    void recordHistory(uint16_t iar, const Instruction& insn);
+    std::vector<HistoryEntry> history_;
+    std::size_t historyNext_ = 0;
+    std::size_t historyCount_ = 0;
     std::map<uint16_t, std::vector<MemberBreakpoint>> memberBreakpoints_;
     bool haveResumePastBreak_ = false;
+    bool stoppedAtBreakpoint_ = false;
     uint16_t resumePastBreak_ = 0;
     std::string lastBreakpointDescription_;
     std::map<uint16_t, std::vector<IarPatch>> patches_;
+    // Hardware surfaces; null when off.  The flags below are kept here so
+    // the native path tests one pointer or one bool, never the status bytes.
+    std::unique_ptr<MspHardware> hw_;
+    int taskAtrBase_ = machine::MachineState::kAtrTaskGroup0;
+    bool compareArmed_ = false;
+    bool compareHit_ = false;
+    bool branchTaken_ = false;
+    uint16_t instructionIar_ = 0;
+    uint8_t instructionOp_ = 0, instructionQ_ = 0;
 };
 
 }  // namespace sim36::processors

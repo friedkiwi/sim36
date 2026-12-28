@@ -58,6 +58,7 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     line(fmt::format("  task work area         {} sectors", c.taskWorkAreaSectors));
     line(fmt::format("  IPL type               {}", c.iplType));
     line(fmt::format("  IPL source             {}", c.iplSourceName));
+    line(fmt::format("  IPL option             {:04X}", c.iplOption));
 
     w += renderDevices(c);
 
@@ -154,6 +155,8 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
     line(fmt::format("  diskette               {}", m.diskette));
     line(fmt::format("  SSP                    {}", m.note));
     line(fmt::format("  csp type               {} ({})", c.cspType, configuration::cspKindName(c.cspKind())));
+    if (c.cspKind() == configuration::CspKind::Microcode)
+        line(fmt::format("  csp attachments        {}", c.cspAttachments));
     line("models:");
     for (const configuration::MachineModel& e : configuration::ModelTable::all()) {
         std::string aliases;
@@ -290,6 +293,8 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
         replayModel.applyModelHostDefaults();
     }
     if (c.cspType != fresh.cspType) line(fmt::format("set machine csp-type {}", quoteArgument(c.cspType)));
+    if (c.cspAttachments != fresh.cspAttachments)
+        line(fmt::format("set machine csp-attachments {}", quoteArgument(c.cspAttachments)));
     if (c.mainStorageKb != 0) {
         if (configuration::ModelTable::isStorageSize(replayModel.model, c.mainStorageKb)) {
             line(fmt::format("set machine storage {}K", c.mainStorageKb));
@@ -326,6 +331,7 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     if (c.iplType != fresh.iplType) line(fmt::format("set machine ipl-type {}", quoteArgument(c.iplType)));
     if (c.iplSourceName != fresh.iplSourceName)
         line(fmt::format("set machine ipl-source {}", quoteArgument(c.iplSourceName)));
+    if (c.iplOption != fresh.iplOption) line(fmt::format("set machine ipl-option {:04X}", c.iplOption));
     if (c.listenerAutoSignOn != fresh.listenerAutoSignOn)
         line(fmt::format("set machine listener-auto-signon {}", onOff(c.listenerAutoSignOn)));
     if (c.consoleSignOnUseRouter != fresh.consoleSignOnUseRouter)
@@ -377,6 +383,8 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
 
     if (!c.autoinstallCache.empty())
         line(fmt::format("set autoinstall cache {}", quoteArgument(absolutePath(c.autoinstallCache))));
+    for (const auto& [model, path] : c.firmwarePaths)
+        line(fmt::format("set firmware {} {}", model, quoteArgument(absolutePath(path))));
 
     for (const std::string& s : renderStations(c)) line(s);
 

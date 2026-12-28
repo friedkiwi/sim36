@@ -14,11 +14,13 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "Machine/Machine.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 
 namespace sim36::storage { class TapeManifest; }
 
@@ -160,6 +162,52 @@ private:
     void selfTest();
     static bool parseHexBytes(const std::vector<std::string>& a, std::size_t from, std::vector<uint8_t>& out);
 
+    // ---- the microcode CSP's debugging forms (the cs forms, show and set csp)
+    // The microcode CSP, or null on any other.
+    processors::microcode::MicrocodeControlProcessor* microcodeCsp();
+    // The microcode CSP when a[at] is `cs` (the command names control
+    // storage), null when it is not; a `cs` form on any other CSP is refused.
+    // The processor a `cs` form names when a[at] is `cs` (the CSP's control
+    // storage) or `cs:<address>` (a controller processor's, `cs:c0`);
+    // nothing when a[at] is neither.  A `cs` form on any other CSP, or one
+    // naming no controller processor, is refused.
+    std::optional<processors::microcode::CspProcessorView> controlStorageForm(const std::vector<std::string>& a,
+                                                                              std::size_t at = 1);
+    // The processor `csp` or `csp:<address>` names (show csp, set csp).
+    processors::microcode::CspProcessorView cspProcessor(const std::string& word);
+    static bool parseHexWords(const std::vector<std::string>& a, std::size_t from, std::vector<uint16_t>& out);
+    void disassembleControlStorage(const processors::microcode::CspProcessorView& cp,
+                                   const std::vector<std::string>& a);
+    void dumpControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void pokeControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void findControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void watchControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void breakControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void saveControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void loadControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void showMicrocodeCsp(processors::microcode::MicrocodeControlProcessor& mc,
+                          const processors::microcode::CspProcessorView& cp);
+    void setCspRegister(const std::vector<std::string>& a);
+    // `panel`: the operator/CE control panel as the built-in debugger.
+    void panelCommand(const std::vector<std::string>& a);
+
+    // ---- event breakpoints, reports, history, symbols (DebugCommands.cpp,
+    // docs/hardware-csp.md section 17.6)
+    static bool processorWord(const std::string& w);
+    static bool takeReportWord(const std::vector<std::string>& a, std::size_t at);
+    int controlStorageAddress(const processors::microcode::CspProcessorView& cp, const std::string& text,
+                              const std::string& what);
+    void breakProcessorEvent(const std::vector<std::string>& a);
+    void breakClearProcessor(const std::vector<std::string>& a);
+    void breakMspEvent(const std::vector<std::string>& a);
+    void breakClearMsp();
+    std::vector<std::string> processorEventLines();
+    void clearProcessorEvents();
+    void installMspBreakReporter();
+    void showCspHistory(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+    void showMspHistory(const std::vector<std::string>& a);
+    void setCspSymbols(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a);
+
     // ---- diskette and tape (MediaCommands.cpp)
     void diskette(const std::vector<std::string>& a);
     void disketteRead(const std::vector<std::string>& a);
@@ -171,7 +219,6 @@ private:
     void tapeTest(const std::vector<std::string>& a);
     void tapeSvc(const std::vector<std::string>& a);
     void saveMain(const std::vector<std::string>& a);
-    std::unique_ptr<storage::TapeManifest> loadTapeManifest(std::string& reason);
 
     // ---- the live monitor (MonitorCliLive.cpp)
     struct LiveWork {

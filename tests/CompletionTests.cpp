@@ -58,7 +58,7 @@ TEST_CASE("argument positions complete their keywords")
     CHECK(has(complete("show "), "status"));
     CHECK(has(complete("show "), "cpu"));
     CHECK(complete("show st") == std::vector<std::string>{"status", "storage"});
-    CHECK(complete("set machine ipl-") == std::vector<std::string>{"ipl-type", "ipl-source"});
+    CHECK(complete("set machine ipl-") == std::vector<std::string>{"ipl-type", "ipl-source", "ipl-option"});
     CHECK(complete("set machine load-").empty());
     CHECK(complete("set station 1.0 ") ==
           std::vector<std::string>{"role", "device-code", "listen", "output", "paper", "signon-at-ipl"});
@@ -68,7 +68,7 @@ TEST_CASE("argument positions complete their keywords")
     CHECK(complete("set station 1.0 paper ") ==
           std::vector<std::string>{"blue", "gray", "green", "orange", "white"});
     CHECK(complete("listener-auto-signon o") == std::vector<std::string>{"on", "off"});
-    CHECK(complete("b ") == std::vector<std::string>{"list", "clear"});  // alias resolves
+    CHECK(complete("b ") == std::vector<std::string>{"list", "clear", "cs", "cs:c0", "csp", "csp:c0", "cpu"});  // alias resolves
     CHECK(complete("help ").empty());
     CHECK(complete("nosuch ").empty());
 }

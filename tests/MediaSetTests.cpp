@@ -21,6 +21,7 @@
 #include "Storage/DiskBackend.h"
 #include "Storage/DisketteBackend.h"
 #include "Storage/SimhTapeBackend.h"
+#include "TempPath.h"
 
 using namespace sim36;
 
@@ -34,7 +35,7 @@ struct ScratchFile
     explicit ScratchFile(const std::string& suffix)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-media-set-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + suffix);
+               ("sim36-media-set-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + suffix);
         std::filesystem::remove(path);
     }
     ScratchFile(const ScratchFile&) = delete;

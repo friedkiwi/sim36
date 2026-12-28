@@ -29,6 +29,7 @@
 // only tell their one listener that it happened.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -62,18 +63,32 @@ public:
     bool hasMedium() const { return medium_ != nullptr; }
 
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
+    // What the microcode CSP's diskette controller asked of the drive: its
+    // read and write commands and the records they moved (the native device
+    // layer counts its own).  For `diskette`; not part of a checkpoint.
+    struct Traffic {
+        long long readsIssued = 0, recordsRead = 0, writesIssued = 0, recordsWritten = 0;
+    };
+    Traffic& controllerTraffic() { return traffic_; }
+    const Traffic& controllerTraffic() const { return traffic_; }
     // False when the drive was already empty; nothing changes then.
     bool eject();
 
     // One listener: a machine has one control storage processor, so one
     // device layer drives the drive at a time.  An empty listener removes it.
     void setChangeListener(ChangeListener listener) { listener_ = std::move(listener); }
+    // How many times the content has changed: a second device layer that
+    // must not take the one listener (the microcode CSP's diskette, which
+    // keeps formatted tracks of its own) compares it instead.
+    uint64_t changes() const { return changes_; }
 
 private:
     void changed(bool replacedMedium);
 
     std::unique_ptr<storage::DisketteBackend> medium_;
     ChangeListener listener_;
+    Traffic traffic_;
+    uint64_t changes_ = 0;
 };
 
 class TapeDrive {
@@ -106,11 +121,20 @@ public:
 
     void setChangeListener(ChangeListener listener) { listener_ = std::move(listener); }
 
+    // The wrap connector: the drive's signal cable unplugged at the adapter
+    // and the test plug put in its place (`tape wrap on`), as a 5362
+    // checkout asks before it tests the 6157 adapter's lines.  While it is
+    // in, the adapter sees the plug and not the drive; the cartridge stays
+    // where it is.  Only the microcode CSP's 6157 adapter looks at it.
+    bool wrapPlugged() const { return wrapPlug_; }
+    void setWrapPlugged(bool on) { wrapPlug_ = on; }
+
 private:
     void changed();
 
     std::unique_ptr<storage::ITapeBackend> medium_;
     ChangeListener listener_;
+    bool wrapPlug_ = false;
 };
 
 class MediaSet {

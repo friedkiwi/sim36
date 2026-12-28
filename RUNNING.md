@@ -48,7 +48,8 @@ ctest --preset linux -L autoinstall  # the volume gates that run on a volume aut
                                      # builds: needs SIM36_AUTOINSTALL_MEDIA (docs/autoinstall.md)
 ctest --preset linux -L volume -LE autoinstall  # the few that still need the licensed SSP 7.5
                                      # volume (SIM36_VOLUME, SIM36_COMMS_VOLUME)
-ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume
+ctest --preset linux -L media    # STARTREK: needs FUNLIB_DIR and a volume; firmware_local:
+                                 # needs SIM36_FIRMWARE_MEDIA (docs/firmware.md)
 ```
 
 Many tests bind fixed loopback ports (2300 for the multiplexer, 2301..2306
@@ -80,6 +81,14 @@ cannot be made when the test runs although the probe passed at configure, the
 test runs on the host network, one at a time across every suite of the same
 user (an exclusive lock on `/tmp/sim36-test-ports-<uid>.lock`), and says so
 on stderr.
+
+`sim36_tests` run by hand (outside `ctest`) isolates itself the same way
+before any test starts: a private network namespace on Linux, else the same
+port lock (`SIM36_TEST_NETNS=0` asks for the lock).  Several copies can then
+run at once, next to running SIM/36 instances, without meeting on a port.
+The 5362 firmware gates (`test/csp-ros-5362.py`, `test/selftest-5362.py`) run
+by hand put their SIM/36 runs through `test/netns-exec.py` for the same
+reason.
 
 The Linux test presets run four tests at a time (`ctest --preset linux`;
 `-j N` overrides it).  A whole run takes about as long as its longest test,
@@ -481,6 +490,13 @@ SSP configures each station from its own record: with `device-code 25` on
 0.1 of the r5 volume, SSP still configures 0.1 as a 3180 Model 2 and still
 sends it Clear Unit Alternate.
 
+On the microcode CSP (`set machine csp-type microcode`) the console is a
+twinax display station, an InfoWindow 3477, which offers both sizes; the
+work station controller's code switches it.  Its 27x132 screen reaches
+`console screen` as 27 numbered rows of 132 and a console client the same
+way as above: Clear Unit Alternate and the wide screen, so connect with a
+27x132 terminal type.
+
 Printers have one output attachment. They can keep their own TN5250 listener,
 write decoded output to the monitor console, or append the exact guest byte
 stream to a file. The `printer` role implies the emulator's PB printer
@@ -572,6 +588,13 @@ control processor, scheduler, devices, stations, tape position) as a
 the same configuration.  Live TN5250 sessions and pending host callbacks
 are not serialisable: detach the client at the boundary you want, save,
 then reconnect after loading.
+
+`snapshot info <file>` lists a checkpoint's sections and marks the media
+ones `(extractable)`; `snapshot extract <file> disk0|diskette0|tape0|tape0.file
+<out> [--yes]` writes one of them to a host file (a folder for a folder tape)
+without restoring the checkpoint, for example to compare two checkpoints'
+disks.  It refuses to replace an existing `<out>` from a command file
+without `--yes`.
 
 `panic` asks two questions (what happened, how to reproduce it), writes an
 owner-only zip with the configuration replay, trace settings, station

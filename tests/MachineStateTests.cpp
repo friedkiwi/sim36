@@ -16,6 +16,8 @@
 #include "Monitor/SimulatorSession.h"
 #include "Machine/MspRegisters.h"
 #include "Machine/Scheduler.h"
+#include "Storage/TapeBackendFactory.h"
+#include "TempPath.h"
 
 using namespace sim36::machine;
 
@@ -307,7 +309,7 @@ struct SnapshotScratch {
     SnapshotScratch()
     {
         dir = std::filesystem::temp_directory_path() /
-              ("sim36-snapshot-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-snapshot-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         std::filesystem::create_directories(dir);
         volume = dir / "volume.img";
         checkpoint = dir / "machine.s36";
@@ -371,6 +373,59 @@ TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and rest
     CHECK(read == written);
 }
 
+TEST_CASE("snapshot: a single-file tape image is carried with its framing and its position (native CSP)")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    for (const char* name : {"save.tap", "save.aws"}) {
+        CAPTURE(name);
+        auto config = overlayConfig(scratch);
+        const std::filesystem::path image = scratch.dir / name;
+        std::filesystem::remove(image);
+        // Two files of our own: two blocks and a mark, one block and a mark.
+        {
+            std::string why;
+            auto tape = sim36::storage::openTapeBackend(image.string(), false, why, true);
+            REQUIRE_MESSAGE(tape != nullptr, why);
+            tape->load();
+            const std::vector<uint8_t> a(512, 0x11), b(512, 0x22), c(300, 0x33);
+            REQUIRE(tape->writeBlock(a.data(), 0, 512) == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeBlock(b.data(), 0, 512) == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeTapeMark() == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeBlock(c.data(), 0, 300) == sim36::storage::TapeResult::Ok);
+            REQUIRE(tape->writeTapeMark() == sim36::storage::TapeResult::Ok);
+        }
+        config.tape = std::make_unique<sim36::configuration::TapeConfig>();
+        config.tape->path = image.string();
+        Machine first(config);
+        auto* medium = first.media().tape.medium();
+        REQUIRE(medium != nullptr);
+        int spaced = 0;
+        REQUIRE(medium->spaceFiles(1, spaced) == sim36::storage::TapeResult::Ok);
+        const sim36::storage::TapePosition at = medium->readPosition();
+        CHECK(at.fileNumber == 1);
+
+        MachineSnapshot::save(scratch.checkpoint.string(), config, &first, 0);
+        MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+        REQUIRE(loaded.config.tape != nullptr);
+        CHECK(std::filesystem::path(loaded.config.tape->path).extension() == std::filesystem::path(name).extension());
+        CHECK(std::filesystem::path(loaded.config.tape->path).parent_path() !=
+              std::filesystem::path(image).parent_path());   // a copy beside the checkpoint, not the original
+        REQUIRE(loaded.runtime != nullptr);
+        Machine second(loaded.config);
+        std::string failure;
+        REQUIRE_MESSAGE(second.restoreCheckpoint(*loaded.runtime, failure), failure);
+        auto* again = second.media().tape.medium();
+        REQUIRE(again != nullptr);
+        CHECK(again->readPosition().toString() == at.toString());
+        std::vector<uint8_t> block;
+        REQUIRE(again->readBlock(block) == sim36::storage::TapeResult::Ok);
+        CHECK(block == std::vector<uint8_t>(300, 0x33));
+        std::error_code ec;
+        std::filesystem::remove_all(loaded.mediaDirectory, ec);
+    }
+}
+
 TEST_CASE("machine: the control processor is the native model, reached through checked accessors")
 {
     SnapshotScratch scratch;
@@ -416,6 +471,39 @@ TEST_CASE("snapshot: the configured communications lines round-trip")
     plain.removeCommLine(1);
     MachineSnapshot::save(scratch.checkpoint.string(), plain, nullptr, 0);
     CHECK(MachineSnapshot::load(scratch.checkpoint.string()).config.commLines.empty());
+}
+
+TEST_CASE("snapshot: the IPL option and the CSP attachments round-trip; the ROS files stay the session's")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    config.model = "5362";
+    config.cspType = "microcode";
+    config.iplSourceName = "diskette";
+    config.iplOption = 0x1000;
+    config.cspAttachments = "none";
+    config.firmwarePaths["5362"] = "/saving/host/8264791.bin";
+    MachineSnapshot::save(scratch.checkpoint.string(), config, nullptr, 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(scratch.checkpoint.string());
+    CHECK(loaded.config.cspType == "microcode");
+    CHECK(loaded.config.iplSourceName == "diskette");
+    CHECK(loaded.config.iplOption == 0x1000);
+    CHECK(loaded.config.cspAttachments == "none");
+    // The ROS file is where this host keeps it, not where the saving one did.
+    sim36::configuration::EmulatorConfig live;
+    live.firmwarePaths["5362"] = "/this/host/8264791.bin";
+    live.autoinstallCache = "/this/host/cache";
+    MachineSnapshot::keepHostBindings(loaded.config, live);
+    CHECK(loaded.config.firmwarePaths == live.firmwarePaths);
+    CHECK(loaded.config.autoinstallCache == "/this/host/cache");
+
+    // The defaults round-trip too.
+    auto plain = overlayConfig(scratch);
+    MachineSnapshot::save(scratch.checkpoint.string(), plain, nullptr, 0);
+    MachineSnapshot::Loaded again = MachineSnapshot::load(scratch.checkpoint.string());
+    CHECK(again.config.iplOption == 0);
+    CHECK(again.config.cspAttachments == "default");
 }
 
 TEST_CASE("snapshot: a detected machine model is restored with its origin")
@@ -519,7 +607,8 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
     } catch (const std::runtime_error& e) {
         message = e.what();
     }
-    CHECK(message == "unsupported checkpoint version 26: this build reads version " +
+    CHECK(message == "checkpoint version 26 was written before checkpoints had a section index (version 44); "
+                     "this build reads version " +
                          std::to_string(MachineSnapshot::kVersion) + " only, and checkpoints do not migrate");
 }
 

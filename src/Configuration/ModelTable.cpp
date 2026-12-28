@@ -4,6 +4,7 @@
 
 #include "Configuration/ConfigError.h"
 #include "Monitor/CommandRegistry.h"
+#include "Processors/Microcode/CspFamily.h"
 
 namespace sim36::configuration {
 
@@ -187,6 +188,9 @@ const std::vector<CspEntry>& cspTypes()
 {
     static const std::vector<CspEntry> table = {
         {"advanced36", CspKind::Virtual, "virtual"},
+        // Runs IBM's own CSP microcode, starting with the model's IPL ROS,
+        // on the models the microcode CSP's family switch carries.
+        {"microcode", CspKind::Microcode, "microcode"},
     };
     return table;
 }
@@ -341,10 +345,19 @@ CspKind CspTypeTable::kindOf(const std::string& type) { return getCsp(type).kind
 std::string CspTypeTable::variantOf(const std::string& type) { return getCsp(type).variant; }
 
 // The virtual CSP implements the architected contract, which is the same on
-// every machine type; only the identity it presents differs.
+// every machine type; only the identity it presents differs.  The microcode
+// CSP runs one model's own microcode, so it supports the models its family
+// switch knows.
 bool CspTypeTable::supportsModel(const std::string& type, const std::string& model)
 {
-    return monitor::equalsIgnoreCase(type, "advanced36") && ModelTable::isKnown(model);
+    if (!ModelTable::isKnown(model)) return false;
+    const CspEntry* e = findCspEntry(type);
+    if (e == nullptr) return false;
+    switch (e->kind) {
+    case CspKind::Virtual: return true;
+    case CspKind::Microcode: return processors::microcode::CspFamily::supportsModel(ModelTable::canonicalName(model));
+    }
+    return false;
 }
 
 }  // namespace sim36::configuration

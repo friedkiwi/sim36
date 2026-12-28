@@ -1,9 +1,12 @@
 #include "Machine/Machine.h"
+
+#include "Machine/TwinaxConsoleHost.h"
 #include "Storage/TapeBackendFactory.h"
 #include "Storage/DisketteBackend.h"
 #include "Configuration/ConfigError.h"
 #include "Configuration/ModelTable.h"
 #include "Host/SnusnuLink.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 
 #include <algorithm>
 #include <cctype>
@@ -90,14 +93,22 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         media_->tape.load(std::move(t));
     }
 
-    if (cfg.cspKind() != CspKind::Virtual)
-        throw std::runtime_error(fmt::format(
-            "CSP type {} is not implemented", cfg.cspType));
     if (!configuration::CspTypeTable::supportsModel(cfg.cspType, cfg.model))
         throw std::runtime_error(fmt::format(
             "CSP type {} does not support machine model {}", cfg.cspType, cfg.model));
-    csp_ = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_,
-                                                                                      media_->disk(), trace);
+    // The control processor is built by kind.  The microcode CSP owns its
+    // MSP and meets the devices through its own attachments, not the
+    // native device set.
+    switch (cfg.cspKind()) {
+    case CspKind::Virtual:
+        csp_ = std::make_unique<processors::controlstorage::As36ControlStorageProcessor>(state, config, *devices_,
+                                                                                          media_->disk(), trace);
+        break;
+    case CspKind::Microcode:
+        csp_ = std::make_unique<processors::microcode::MicrocodeControlProcessor>(state, config, trace, media_.get());
+        break;
+    }
+    if (!csp_) throw std::logic_error("unknown control processor kind");
     // The task description and the active-member resolvers come from the
     // control processor; one that has none leaves them unset.
     processors::IControlProcessor::DiagnosticDescribers describers = csp_->diagnosticDescribers();
@@ -197,6 +208,28 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         }
     }
     for (host::PrinterBackend* pb : sessionPrinters) pb->bindMachine(&trace, signal);
+
+    // On the microcode CSP the console is a twinax display station that the
+    // work station controller's own code drives; what it shows reaches the
+    // same console attachment, through its host.  The native path above is
+    // unchanged: on this CSP nothing calls the station model's SVC side.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get())) {
+        for (auto& ws : stations_) {
+            if (!ws->isConsole() || !ws->backend().isConsoleAttachment()) continue;
+            twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
+            twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
+            microcode->twinaxCabling().plug(0, 0, twinaxConsole_.get());
+            // `trace ws`: each message the controller sends the console.
+            twinaxConsole_->setMessageLog([this] { return trace.on(monitor::TraceWs); },
+                                          [this, microcode](const std::vector<uint8_t>& sent,
+                                                 const std::vector<processors::microcode::TwinaxFrame>& answer) {
+                                              trace.ws("twinax 0 0: {} [{}]",
+                                                       processors::microcode::TwinaxDisplayStation::messageText(sent, answer),
+                                                       microcode->state().instructions);
+                                          });
+            break;
+        }
+    }
 }
 
 Machine::~Machine()
@@ -206,6 +239,10 @@ Machine::~Machine()
     // native-event doorbell is destroyed (it is declared first, so it goes
     // last): a backend's host threads ring that doorbell until the backend
     // is gone.  A session-owned backend is merely let go.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get()))
+        microcode->twinaxCabling().plug(0, 0, nullptr);
+    twinaxConsoleHost_.reset();
+    twinaxConsole_.reset();
     stations_.clear();
     printers_.clear();
     media_->releaseStationBackends();
@@ -347,6 +384,9 @@ void Machine::reset()
 {
     // An IPL ends whatever session the attached displays were showing.
     endDisplaySessions("IPL");
+    // That cleared the console attachment's screen; a twinax console's host
+    // paints the whole station screen again at the next poll.
+    if (twinaxConsoleHost_) twinaxConsoleHost_->forgetShown();
     // Then the processors' own power-on sequence, whose order is the control
     // processor's.
     csp_->powerOnReset([this] { scheduler.clear(); });
@@ -358,6 +398,24 @@ namespace sim36::machine {
 
 bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s, std::string& failure)
 {
+    // A microcode CSP machine's record goes back whole into its control
+    // processor, which powers on first (docs/hardware-csp.md section 10).
+    auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get());
+    if (s.microcode != (microcode != nullptr)) {
+        failure = fmt::format("the checkpoint is a {} machine's, and this machine's control storage processor is {}",
+                              s.microcode ? "microcode CSP" : "native control storage model", csp_->modelName());
+        return false;
+    }
+    if (microcode != nullptr) {
+        scheduler.clear();
+        try {
+            microcode->restoreCheckpoint(s.microcodeRecord);
+        } catch (const std::exception& e) {
+            failure = e.what();
+            return false;
+        }
+        return true;
+    }
     if (s.main.size() != static_cast<std::size_t>(state.backingBytes())) {
         failure = "checkpoint main-storage size does not match its machine definition";
         return false;

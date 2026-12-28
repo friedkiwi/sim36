@@ -24,6 +24,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #endif
+#include "TempPath.h"
 
 using namespace sim36;
 using host::WorkstationBackend;
@@ -626,7 +627,7 @@ TEST_CASE("machine: the system powering off clears every display, keeps its conn
     monitor::Tracer trace;
     // A blank volume: nothing here reads it, the machine only opens it.
     const fs::path volume = fs::temp_directory_path() /
-                            ("sim36-poweroff-volume-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+                            ("sim36-poweroff-volume-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     {
         std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(volume, std::ios::binary);
@@ -700,7 +701,7 @@ TEST_CASE("snapshot: a restored console presents its screen and outstanding read
     namespace fs = std::filesystem;
     monitor::Tracer trace;
     const fs::path dir = fs::temp_directory_path() /
-                         ("sim36-console-restore-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+                         ("sim36-console-restore-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     fs::create_directories(dir);
     {
         std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
@@ -847,7 +848,7 @@ TEST_CASE("snapshot: a display in text (WP) mode keeps its text lines across a s
     namespace fs = std::filesystem;
     monitor::Tracer trace;
     const fs::path dir = fs::temp_directory_path() /
-                         ("sim36-text-restore-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
+                         ("sim36-text-restore-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&trace)));
     fs::create_directories(dir);
     {
         std::vector<char> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
@@ -933,6 +934,34 @@ TEST_CASE("station backend: 27x132 goes to every client unchanged, and a 24x80 t
         CHECK(terminal.wideRequestsToNarrowClient() == (mismatch ? 2 : 0));
         CHECK(terminal.terminalDescription() ==
               std::string(type) + " (" + host::TerminalTypes::describe(host::TerminalTypes::displayScreen(type)) + ")");
+        session->dispose();
+        session->waitForReader();
+    }
+}
+
+TEST_CASE("station backend: the console attachment passes 27x132 to its client as any display does")
+{
+    monitor::Tracer trace;
+    const std::vector<uint8_t> wide = {0x04, 0x20, 0x00, 0x04, 0x11, 0x00, 0x08, 0x11, 0x1B, 0x84, 0xC1};
+    for (const char* type : {"IBM-3179-2", "IBM-3477-FC"}) {
+        CAPTURE(type);
+        const bool mismatch = std::string(type) == "IBM-3179-2";
+        WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+        terminal.attachConsole();
+        CHECK(terminal.consoleImagesPresented() == 0);
+        Pair p;
+        auto session = readySession(p, trace, type);
+        REQUIRE(terminal.adoptSession(session));
+        // The attaching client got the console's image.
+        CHECK(terminal.consoleImagesPresented() == 1);
+        Records r;
+        r.feed(p, 200);
+        r.records.clear();
+        REQUIRE(terminal.sendPut(wide.data(), 0, static_cast<int>(wide.size()), true));
+        r.feed(p);
+        REQUIRE(r.records.size() == 1);
+        CHECK(std::vector<uint8_t>(r.records[0].begin() + 10, r.records[0].end()) == wide);
+        CHECK(terminal.wideRequestsToNarrowClient() == (mismatch ? 1 : 0));
         session->dispose();
         session->waitForReader();
     }

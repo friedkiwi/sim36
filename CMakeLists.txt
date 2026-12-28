@@ -135,6 +135,9 @@ add_library(sim36core STATIC
     src/Devices/WorkStationIob.cpp
     src/Devices/UnitBlock.cpp
     src/Devices/VirtualFixedDisk.cpp
+    src/Firmware/FirmwareExtract.cpp
+    src/Firmware/FirmwareLocator.cpp
+    src/Firmware/FirmwareTable.cpp
     src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
     src/Host/CurlWebSocket.cpp
@@ -156,20 +159,24 @@ add_library(sim36core STATIC
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
     src/Monitor/AutoInstallCommand.cpp
+    src/Monitor/FirmwareCommand.cpp
     src/Monitor/CommandLine.cpp
     src/Monitor/CommandRegistry.cpp
     src/Monitor/CspCommands.cpp
     src/Monitor/MachineCommands.cpp
     src/Monitor/MachineSnapshot.cpp
+    src/Monitor/MediaInspection.cpp
     src/Monitor/MediaCommands.cpp
     src/Monitor/PanicDump.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
+    src/Monitor/DebugCommands.cpp
     src/Monitor/NumberArgument.cpp
     src/Monitor/WorkStationCommands.cpp
     src/Monitor/MonitorCliLive.cpp
     src/Monitor/SelfTest.cpp
     src/Monitor/SimulatorSession.cpp
+    src/Monitor/SnapshotInspection.cpp
     src/Monitor/SrcCode.cpp
     src/Monitor/Tracer.cpp
     src/Machine/Machine.cpp
@@ -178,9 +185,39 @@ add_library(sim36core STATIC
     src/Machine/MachineState.cpp
     src/Machine/MspRegisters.cpp
     src/Machine/Scheduler.cpp
+    src/Machine/TwinaxConsoleHost.cpp
     src/Processors/InstructionSet.cpp
     src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp
+    src/Processors/MspHardware.cpp
+    src/Processors/Microcode/ControlStore.cpp
+    src/Processors/Microcode/CspFamily.cpp
+    src/Processors/Microcode/CspRegisterFile.cpp
+    src/Processors/Microcode/CspInstructionSet.cpp
+    src/Processors/Microcode/CspCore.cpp
+    src/Processors/Microcode/CspDebug.cpp
+    src/Processors/Microcode/MspBridge.cpp
+    src/Processors/Microcode/Channel.cpp
+    src/Processors/Microcode/ServiceProcessor.cpp
+    src/Processors/Microcode/OperatorPanel.cpp
+    src/Processors/Microcode/Mcs51Core.cpp
+    src/Processors/Microcode/PanelCard.cpp
+    src/Processors/Microcode/CspProcessorControl.cpp
+    src/Processors/Microcode/Bootstrap.cpp
+    src/Processors/Microcode/CspTrace.cpp
+    src/Processors/Microcode/TwinaxAdapter.cpp
+    src/Processors/Microcode/ControllerProcessor.cpp
+    src/Processors/Microcode/BusCoupler.cpp
+    src/Processors/Microcode/MicrocodeControlProcessor.cpp
+    src/Processors/Microcode/Attachments/DataStorageAttachment.cpp
+    src/Processors/Microcode/Attachments/DisketteMedium.cpp
+    src/Processors/Microcode/Attachments/FloppyController.cpp
+    src/Processors/Microcode/Attachments/Dlc6Diskette.cpp
+    src/Processors/Microcode/Attachments/FixedDisk21ed.cpp
+    src/Processors/Microcode/Attachments/Qic02Drive.cpp
+    src/Processors/Microcode/Attachments/Tape6157.cpp
+    src/Processors/Microcode/TwinaxDisplayStation.cpp
+    src/Processors/Microcode/CspCheckpoint.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
     src/Processors/ControlStorage/ActionControlElementQueue.cpp
@@ -217,6 +254,7 @@ add_library(sim36core STATIC
     src/Storage/TapeManifest.cpp
     src/Storage/Ebcdic.cpp
     src/Storage/Library.cpp
+    src/Storage/MicrocodeDiskette.cpp
     src/Storage/Vtoc.cpp
     src/Storage/WorkStationConfiguration.cpp
 )
@@ -294,6 +332,7 @@ add_executable(sim36_tests
     tests/BlankMediaTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
+    tests/FirmwareTests.cpp
     tests/HostEventOrderTests.cpp
     tests/MachineStateTests.cpp
     tests/MicrocodeTests.cpp
@@ -301,6 +340,19 @@ add_executable(sim36_tests
     tests/UnitDefinitionTableTests.cpp
     tests/MonitorArgumentTests.cpp
     tests/MspTests.cpp
+    tests/MspHardwareTests.cpp
+    tests/CspIsaTests.cpp
+    tests/MspBridgeTests.cpp
+    tests/CspControlTests.cpp
+    tests/MicrocodeDebugTests.cpp
+    tests/Mcs51Tests.cpp
+    tests/PanelCardTests.cpp
+    tests/BusCouplerTests.cpp
+    tests/DataStorageAttachmentTests.cpp
+    tests/FixedDisk21edTests.cpp
+    tests/Tape6157Tests.cpp
+    tests/TwinaxStationTests.cpp
+    tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
     tests/CommLinesTests.cpp
@@ -310,6 +362,7 @@ add_executable(sim36_tests
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/WorkSpaceTests.cpp
+    tests/MediaInspectionTests.cpp
     tests/VtocTests.cpp
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
@@ -421,6 +474,43 @@ if(Python3_Interpreter_FOUND)
                    COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-offline.sh)
     set_tests_properties(autoinstall_offline PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600 LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The IPL ROS files extracted from a local copy of the bitsavers files;
+    # skipped without SIM36_FIRMWARE_MEDIA.
+    add_test(NAME firmware_local COMMAND sh ${CMAKE_SOURCE_DIR}/test/firmware-local.sh)
+    set_tests_properties(firmware_local PROPERTIES SKIP_RETURN_CODE 77 LABELS media
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The 5362 IPL ROS on the microcode CSP against the research emulator's
+    # trace; skipped without SIM36_FIRMWARE_5362 and SIM36_CSP_XCHECK_REF.
+    # BINDS_PORTS: with the multiplexer off each station listens on its own
+    # port (2301 and up); the self-test gate's runs do the same.
+    sim36_add_test(NAME csp_ros_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/csp-ros-5362.py)
+    set_tests_properties(csp_ros_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # IBM's 5362 customer setup diskette on the microcode CSP: the problem
+    # determination ends at SRC 194F, and the setup reaches its first menu
+    # on the console; skipped without SIM36_FIRMWARE_5362 and SIM36_DSKT01.
+    sim36_add_test(NAME selftest_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py)
+    set_tests_properties(selftest_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS firmware
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The same setup answered to the end of its checkout, from the menu
+    # snapshot, changing diskettes when asked; skipped without SIM36_DSKT02
+    # and SIM36_DSKT03 as well.  A few minutes.
+    sim36_add_test(NAME selftest_5362_setup BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --whole-setup)
+    set_tests_properties(selftest_5362_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The 60 MB 5362 with a 6157 tape: the whole setup, then the checkout's
+    # tape test with the wrap connector and a scratch cartridge, to the end
+    # of the checkout.  Same media as selftest_5362_setup; some six minutes.
+    sim36_add_test(NAME selftest_5362_tape BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --tape-setup)
+    set_tests_properties(selftest_5362_tape PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # SSP 5.1 (8-inch) installed by a Reload on the microcode CSP, IPLed from disk
+    # and signed on to its main menu (docs/hardware-csp.md section 21);
+    # skipped without the setup diskettes and SIM36_SSP_MEDIA.  About
+    # twelve minutes.
+    sim36_add_test(NAME ssp_install_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ssp-install-5362.py)
+    set_tests_properties(ssp_install_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
@@ -490,7 +580,7 @@ set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
 # registered when no interpreter was found.
 set(SIM36_VOLUME_GATES config_volume volume_inspection udt_walk disk_write_wrap command_files ipl_command
     workstation_actions wsc_config workstation_seam live_monitor snapshot panic_command tape tape_svc
-    tape_operator ipl_source task_termination_probes comm_line comm_enable)
+    tape_operator ipl_source task_termination_probes comm_line comm_enable alter_display_recovery)
 set(SIM36_PYTHON_VOLUME_GATES storage_svcs timer_op20 timer_op38 timer_transient timer_expiry csp_query_transient
     program_block_svcs work_area_svcs task_creation task_dispatcher action_controller resource_svcs
     relocating_loader print_buffer system_queue_space system_queue_ownership printer_seam station_multiplex
@@ -614,6 +704,11 @@ sim36_autoinstall_gates(RELEASES r5 GATES stop_system_message_waiting)
 # to one volume; wsc_config finds the WSC table through the volume's system
 # configuration record, and every release builds W1's record.
 sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES live_monitor snapshot wsc_config)
+
+# docs/hardware-csp.md section 20: the monitor displays and alters main storage
+# and disk storage on a running system, on any release's volume (attached as an
+# overlay, so the image is never changed).
+sim36_autoinstall_gates(RELEASES r5 r5.1 r4 r3 GATES alter_display_recovery)
 
 # STARTREK from tape: BLDLIBR, FORMAT, RPGC, play, FROMLIBR to a new tape and
 # BLDLIBR back.  R5 has RPG II, SDA and tape support (TAPESUP); the r5

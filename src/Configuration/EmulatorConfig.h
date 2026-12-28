@@ -3,6 +3,7 @@
 // validates and latches it into a constructed machine.
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -147,6 +148,12 @@ public:
     // per-user cache folder.  `set autoinstall cache <dir>|default`.
     std::string autoinstallCache;
 
+    // The IPL ROS file a hardware CSP loads, per model ("5364" ->
+    // "/roms/S36ROS.CSP"); a model with no entry uses its well-known file
+    // name in the current folder.  `set firmware <model> <path>|default`,
+    // INI `[machine] csp_ros_<model> = <path>`.  See docs/firmware.md.
+    std::map<std::string, std::string> firmwarePaths;
+
     // Sectors of task work area, direct area word 1124.  SA21-9436's TWAL
     // entry: "The default value is 60 sectors."
     int taskWorkAreaSectors = 60;
@@ -182,12 +189,28 @@ public:
     // The front panel's IPL-source selection.  It selects both where the
     // control processor obtains phase 1 and where phase 1 continues loading.
     std::string iplSourceName = "disk";
+    // The panel's IPL option, the four hex digits a person keys before an
+    // IPL from the panel (for example 1000 for the customer setup checkout).
+    // Only the microcode CSP's panel presents it to the ROS; the
+    // Advanced/36 CSP has no ROS to read it.
+    int iplOption = 0x0000;
 
     // Machine identity is independent of the CSP implementation.  This lets
     // the virtual Advanced/36 CSP present any System/36 machine type to SSP;
     // ModelTable lists them.
     std::string model = "advanced36";
     std::string cspType = "advanced36";
+    // The attachments on the microcode CSP's channel: `default`, the
+    // model's standard set (on the 5362 the data storage attachment at B0
+    // with the configured drives, and the work station controller at C0),
+    // or `none`, an empty channel.  The native CSP has no channel and
+    // ignores it.
+    std::string cspAttachments = "default";
+    // Whether the text is `default` or `none` (any case); normalises it
+    // into `out`.
+    static bool parseCspAttachments(const std::string& text, std::string& out);
+    // Whether the channel carries the model's standard attachments.
+    bool standardCspAttachments() const { return cspAttachments != "none"; }
     // The main storage installed, in K; 0 presents the model's largest size.
     // A chosen size must be one the model was sold with
     // (ModelTable::storageSizesKb); `set machine model` drops a size the new

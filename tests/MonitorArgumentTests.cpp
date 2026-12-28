@@ -17,6 +17,7 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
+#include "TempPath.h"
 
 using sim36::machine::Machine;
 using sim36::machine::MspRegisters;
@@ -61,7 +62,7 @@ struct ScratchMachine {
     ScratchMachine()
     {
         dir = std::filesystem::temp_directory_path() /
-              ("sim36-monitor-args-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+              ("sim36-monitor-args-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         std::filesystem::create_directories(dir);
         const auto volume = dir / "volume.img";
         {
@@ -168,6 +169,25 @@ TEST_CASE("monitor arguments: commands name the bad argument and its range")
     CHECK(s.refused({"patch", "1000", "mem", "zz", "1"}) ==
           "patch address 'zz' is not a hexadecimal number from 0 to 7FFFFFFF");
     CHECK(s.refused({"wspost", "1000", "10000"}) == "event type '10000' is not a hexadecimal number from 0 to FFFF");
+}
+
+TEST_CASE("sector: the alter form writes disk storage, like poke for main storage")
+{
+    ScratchMachine s;
+    // `sector <n> <offset> <hex>` alters; the display form still works.
+    s.run({"sector", "5", "2", "DE", "AD", "BE", "EF"});
+    uint8_t b[256] = {0};
+    REQUIRE(s.machine->diskBackend().readSector(5, b));
+    CHECK(b[2] == 0xDE);
+    CHECK(b[3] == 0xAD);
+    CHECK(b[4] == 0xBE);
+    CHECK(b[5] == 0xEF);
+    // The volume is an overlay, so the change is held in memory, not the file.
+    CHECK(s.machine->diskBackend().isOverlay());
+    // Past the sector end is refused and writes nothing.
+    CHECK(s.refused({"sector", "5", "254", "DE", "AD", "BE", "EF"}) ==
+          "sector write 254+4 outside the 256-byte sector");
+    CHECK(s.refused({"sector", "5", "0", "1G"}) == "byte '1G' is not a hexadecimal number from 00 to FF");
 }
 
 TEST_CASE("psr: loads keep exactly one of the high, low and equal bits")

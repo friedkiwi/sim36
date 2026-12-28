@@ -16,6 +16,7 @@
 // folds in: station attentions, input statuses, and display power-off.
 #include "Monitor/MonitorCli.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -25,6 +26,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 
 namespace sim36::monitor {
 
@@ -111,11 +113,14 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
         fmt::print("execution: system is powered off; use 'ipl' to power it on again\n");
         return;
     }
+    // On the microcode CSP only the microcode starts the MSP, as for
+    // `step`; a breakpoint or watchpoint stop is passed.
+    if (auto* microcode = microcodeCsp()) microcode->resume();
     // Stopped at the dispatcher's no-task exit (a `stop` while parked, or a
     // checkpoint taken there) the MSP holds no runnable registers: the
     // driver re-enters the idle park and resumes only when host work
     // dispatches a task, exactly as if it had never been stopped.
-    if (!(m_.msp().stopped() && csp.parkedIdle())) m_.msp().start();
+    else if (!(m_.msp().stopped() && csp.parkedIdle())) m_.msp().start();
     startExecution(&csp, "started");
 }
 
@@ -209,6 +214,12 @@ void MonitorCli::stopExecution(const std::vector<std::string>& a)
     if (liveFault_) {
         fmt::print("execution: guest thread ended with an error: {}\n", exceptionMessage(liveFault_));
         liveFault_ = nullptr;
+        return;
+    }
+    // On the microcode CSP the count is CSP instructions and the state that
+    // matters is the CSP's.
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
+        fmt::print("execution: stopped after {} CSP instruction(s); {}\n", liveInstructions_, microcode->statusText());
         return;
     }
     fmt::print("execution: stopped after {} instruction(s); {}\n", liveInstructions_,
@@ -358,16 +369,43 @@ long long MonitorCli::driveMachine(long long cap, int pollSeconds)
     throw std::logic_error("unknown control processor kind");
 }
 
-// Placeholder for the microcode control processor's run loop.  No such
-// control processor can be configured yet (the machine refuses the CSP kind
-// at construction), so this is never reached; it marks where that loop
-// plugs in.  It will need the same live-monitor duties the native loop has:
-// pump queued live work, honour a stop request, and park on the machine's
-// native-event doorbell when the CSP has nothing to do.
-long long MonitorCli::driveMicrocodeMachine(long long /*cap*/, int /*pollSeconds*/)
+// The microcode control processor's run loop.  The CSP runs, and the MSP
+// runs only when the CSP has started it; both inside
+// MicrocodeControlProcessor::run, a slice at a time.  Between slices the loop
+// does what the native loop does at its preemption points: pump queued live
+// work and honour a stop request.  `cap` counts CSP instructions.  A stopped
+// CSP ends the loop with its stop report, a breakpoint (the CSP's or the
+// MSP's) and a watchpoint included; there is no idle park yet (the CSP's
+// own idle loop runs as instructions).
+long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
 {
-    throw std::runtime_error(fmt::format("the {} control storage processor has no run loop yet",
-                                         m_.controlProcessor().modelName()));
+    using clock = std::chrono::steady_clock;
+    auto* cp = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor());
+    if (cp == nullptr)
+        throw std::logic_error(fmt::format("the {} control storage processor is of the microcode kind but is not "
+                                           "the microcode control processor",
+                                           m_.controlProcessor().modelName()));
+    // Small enough that a live command or a stop is taken within a few
+    // milliseconds of guest work.
+    constexpr long long kSlice = 16384;
+    const bool hasDeadline = pollSeconds > 0;
+    const clock::time_point deadline =
+        hasDeadline ? clock::now() + std::chrono::seconds(pollSeconds) : clock::time_point::max();
+    long long total = 0;
+    while (total < cap) {
+        if (livePending_.load() != 0) pumpLiveWork();
+        if (liveStopRequested_.load()) break;
+        if (hasDeadline && clock::now() >= deadline) break;
+        const long long slice = std::min(kSlice, cap - total);
+        const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
+        total += ran;
+        if (cp->powerOffRequested()) break;
+        if (ran < slice || cp->state().stop != processors::microcode::CspStop::None) {
+            fmt::print("{}\n", cp->statusText());
+            break;
+        }
+    }
+    return total;
 }
 
 long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long long cap, int pollSeconds)

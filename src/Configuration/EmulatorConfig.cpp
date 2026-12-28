@@ -13,6 +13,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
 #include "Devices/DeviceCodes.h"
+#include "Firmware/FirmwareTable.h"
 #include "Host/PrinterPdf.h"
 #include "Storage/FileNotFoundError.h"
 #include "Monitor/CommandRegistry.h"
@@ -138,6 +139,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     diskettePath = other.diskettePath;
     disketteReadOnly = other.disketteReadOnly;
     autoinstallCache = other.autoinstallCache;
+    firmwarePaths = other.firmwarePaths;
     taskWorkAreaSectors = other.taskWorkAreaSectors;
     hostModel = other.hostModel;
     hostProcessorFeature = other.hostProcessorFeature;
@@ -153,15 +155,26 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     multiplexHost = other.multiplexHost;
     multiplexPort = other.multiplexPort;
     iplSourceName = other.iplSourceName;
+    iplOption = other.iplOption;
     model = other.model;
     modelOrigin = other.modelOrigin;
     modelEvidence = other.modelEvidence;
     cspType = other.cspType;
+    cspAttachments = other.cspAttachments;
     mainStorageKb = other.mainStorageKb;
     stations = other.stations;
     tape = other.tape ? std::make_unique<TapeConfig>(*other.tape) : nullptr;
     commLines = other.commLines;
     return *this;
+}
+
+bool EmulatorConfig::parseCspAttachments(const std::string& text, std::string& out)
+{
+    std::string t;
+    for (char ch : text) t.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    if (t != "default" && t != "none") return false;
+    out = t;
+    return true;
 }
 
 void EmulatorConfig::validateStorage(const std::string& path) const
@@ -469,6 +482,20 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                         "unknown CSP type '{}'; known types are {}", v, names));
                 }
                 c.cspType = v;
+            } else if (k == "csp_attachments") {
+                if (!parseCspAttachments(v, c.cspAttachments))
+                    throw ConfigError(path, lineNo, fmt::format(
+                        "csp_attachments must be default or none, not '{}'", v));
+            } else if (k.rfind("csp_ros_", 0) == 0) {
+                const firmware::RosImage* ros = firmware::findFirmwareItem(k.substr(8));
+                if (ros == nullptr) {
+                    std::string names;
+                    for (const firmware::RosImage& r : firmware::rosImages()) names += " csp_ros_" + r.item;
+                    throw ConfigError(path, lineNo, fmt::format(
+                        "unknown key '{}'; the models with an IPL ROS file are:{}", k, names));
+                }
+                if (v.empty()) c.firmwarePaths.erase(ros->item);
+                else c.firmwarePaths[ros->item] = v;
             } else if (k == "csp_model")
                 throw ConfigError(path, lineNo,
                     "'csp_model' is obsolete: it conflated the machine model, the CSP "

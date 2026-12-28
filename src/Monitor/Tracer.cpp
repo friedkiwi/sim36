@@ -18,7 +18,8 @@ const Named kNames[] = {
     {"Src", TraceSrc}, {"Flow", TraceFlow}, {"Isn", TraceIsn}, {"Output", TraceOutput},
     {"Defer", TraceDefer}, {"AssistBasic", TraceAssistBasic},
     {"AssistFortran", TraceAssistFortran}, {"Assist", TraceAssist}, {"Comm", TraceComm},
-    {"Snusnu", TraceSnusnu}, {"SnusnuFrames", TraceSnusnuFrames}, {"CommData", TraceCommData}, {"All", TraceAll},
+    {"Snusnu", TraceSnusnu}, {"SnusnuFrames", TraceSnusnuFrames}, {"CommData", TraceCommData}, {"CspC0", TraceCspC0}, {"All", TraceAll},
+    {"Io", TraceIo}, {"History", TraceHistory},
 };
 
 }  // namespace
@@ -42,7 +43,10 @@ uint32_t parseTraceFlags(const std::string& s)
         if (p == "msp") f |= TraceMsp;
         else if (p == "svc") f |= TraceSvc;
         else if (p == "csp") f |= TraceCsp;
+        else if (p == "csp:c0") f |= TraceCspC0;
         else if (p == "disk") f |= TraceDisk;
+        else if (p == "io") f |= TraceIo;
+        else if (p == "history") f |= TraceHistory;
         else if (p == "ws") f |= TraceWs;
         else if (p == "ace") f |= TraceAce;
         else if (p == "sched") f |= TraceSched;

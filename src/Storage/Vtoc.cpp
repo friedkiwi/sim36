@@ -67,15 +67,34 @@ int Vtoc::systemBlockOf(const DiskBackend* v)
     return systemSectorOf(v) / DiskBackend::kSectorsPerBlock;
 }
 
+namespace {
+bool isVol1(const uint8_t* b)
+{
+    return b[0] == 0xE5 && b[1] == 0xD6 && b[2] == 0xD3 && b[3] == 0xF1;   // EBCDIC "VOL1"
+}
+}  // namespace
+
+long long Vtoc::labelSectorOf(const DiskBackend* v)
+{
+    if (v == nullptr) return -1;
+    uint8_t buf[DiskBackend::kSectorBytes];
+    if (v->sectorCount() > kVolumeLabelSector && v->readSector(kVolumeLabelSector, buf) && isVol1(buf))
+        return kVolumeLabelSector;
+    for (long long s = 0; s < kLabelSearchSectors && s < v->sectorCount(); ++s) {
+        if (!v->readSector(s, buf)) return -1;
+        if (isVol1(buf)) return s;
+    }
+    return -1;
+}
+
 int Vtoc::systemSectorOf(const DiskBackend* v)
 {
     const int fallback = kDefaultSystemVtocBlock * DiskBackend::kSectorsPerBlock;
-    if (v == nullptr || v->sectorCount() <= kVolumeLabelSector) return fallback;
+    const long long label = labelSectorOf(v);
+    if (label < 0) return fallback;
 
     uint8_t buf[DiskBackend::kSectorBytes];
-    if (!v->readSector(kVolumeLabelSector, buf)) return fallback;
-    // EBCDIC "VOL1"; anything else and this is not a volume we can read.
-    if (buf[0] != 0xE5 || buf[1] != 0xD6 || buf[2] != 0xD3 || buf[3] != 0xF1) return fallback;
+    if (!v->readSector(label, buf)) return fallback;
 
     const int at = static_cast<int>(be24(buf + kOffVtocAddress));
     if (at <= 0 || at >= v->sectorCount()) return fallback;

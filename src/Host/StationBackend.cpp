@@ -509,6 +509,7 @@ void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const 
     if (reading) image.insert(image.end(), lastReadCommand_.begin(), lastReadCommand_.end());
     const WorkstationOpcode opcode = reading ? WorkstationOpcode::PutGet : WorkstationOpcode::OutputOnly;
     session.send(opcode, WorkstationRecordFlags::None, image.data(), 0, static_cast<int>(image.size()));
+    consoleImages_++;
     trace_->ws("{}: console image sent to {} ({} byte(s), keyboard {})", label(), why, image.size(),
                reading ? "unlocked" : "locked");
     // The indicator is not in the image.  The A/36 host re-applies it to a
@@ -994,6 +995,9 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         if (!saveRequest) inputEnabled_ = opcode == WorkstationOpcode::PutGet || opcode == WorkstationOpcode::Invite;
         bool mirrored = connected && !saveRequest && consoleSession->ready() &&
                         consoleSession->send(opcode, flags, data, offset, length);
+        // A 27x132 screen to a client that said it is 24x80 is reported as
+        // it is for any other display.
+        if (mirrored) noteScreenSize(consoleSession, data, offset, length);
         recordsSent_++;
         bytesSent_ += length;
         {

@@ -20,6 +20,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 #include "Processors/IControlProcessor.h"
+#include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Vtoc.h"
 #include "Monitor/MachineSnapshot.h"
@@ -27,6 +28,8 @@
 namespace sim36::monitor { class MachineSnapshot; }
 
 namespace sim36::machine {
+
+class TwinaxConsoleHost;
 
 class Machine {
 public:
@@ -114,6 +117,14 @@ public:
     // included, is cleared with a Clear Unit, left keyboard-locked and has
     // its stale input discarded.  Connections stay open.  Printers are not
     // displays and are left alone.
+    // The console as a twinax display station, on a machine whose CSP is the
+    // microcode CSP: the work station controller's own code drives it below
+    // the twinax adapter (port 0, address 0), and its host shows it through
+    // the console attachment.  nullptr on the native CSP, or with no station
+    // in `role console`.
+    processors::microcode::TwinaxDisplayStation* twinaxConsole() { return twinaxConsole_.get(); }
+    TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
+
     void endDisplaySessions(const std::string& why);
 
     // Restore the volatile state a checkpoint carries into this freshly
@@ -139,6 +150,11 @@ private:
     bool vtocsRead_ = false;
     std::vector<std::unique_ptr<devices::VirtualWorkstation>> stations_;
     std::vector<std::unique_ptr<devices::VirtualPrinter>> printers_;
+    // The twinax console and its host (microcode CSP only).  The host
+    // borrows the console attachment's backend, so the destructor's body
+    // lets it go first.
+    std::unique_ptr<processors::microcode::TwinaxDisplayStation> twinaxConsole_;
+    std::unique_ptr<TwinaxConsoleHost> twinaxConsoleHost_;
 };
 
 }  // namespace sim36::machine

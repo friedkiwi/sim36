@@ -33,6 +33,7 @@
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
 #include "Storage/SimhTapeBackend.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using namespace sim36::processors::controlstorage;
@@ -45,7 +46,7 @@ struct CspEmptyVolume {
     explicit CspEmptyVolume(int sectors = 32)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-csp-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-csp-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(static_cast<std::size_t>(sectors) * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -62,7 +63,7 @@ struct CspIplTape {
     CspIplTape(const std::string& dataSet, const std::vector<uint8_t>& phase1)
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-csp-ipl-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".tap");
+               ("sim36-csp-ipl-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".tap");
         std::string reason;
         auto tape = storage::SimhTapeBackend::open(path.string(), false, reason, true);
         REQUIRE_MESSAGE(tape != nullptr, reason);
@@ -453,7 +454,7 @@ TEST_CASE("a printer put completes when the issuing task waits, not inside its S
     As36ControlStorageProcessor csp(state, config, devices, disk, trace);
 
     const std::filesystem::path output = std::filesystem::temp_directory_path() /
-        ("sim36-spwrt-event-" + std::to_string(reinterpret_cast<std::uintptr_t>(&state)) + ".bin");
+        ("sim36-spwrt-event-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&state)) + ".bin");
     std::filesystem::remove(output);
     host::PrinterBackend printerBackend("127.0.0.1", 0, "SPWRT test printer", &trace, [] {}, "file", output.string());
     configuration::StationConfig printerConfig;
@@ -2172,7 +2173,7 @@ struct TransientPairVolume {
     TransientPairVolume()
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-transient-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-transient-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(8 * storage::DiskBackend::kSectorBytes, 0);
         std::vector<uint8_t> a = member("TRNA ", 0xAA);
         std::vector<uint8_t> b = member("TRNB ", 0xBB);

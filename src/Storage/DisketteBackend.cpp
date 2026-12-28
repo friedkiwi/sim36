@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include "Host/HostFile.h"
+#include "Install/ImageDisk.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Ebcdic.h"
 
@@ -270,8 +271,57 @@ bool DisketteBackend::sync()
     return true;
 }
 
+std::unique_ptr<DisketteBackend> DisketteBackend::openCapture(const std::string& path, const std::vector<uint8_t>& bytes,
+                                                              bool readOnly, std::string& reason)
+{
+    install::FlatDiskette flat;
+    try {
+        flat = install::ImageDisk::toFlat(bytes, false);
+    } catch (const install::ImageDiskError& e) {
+        reason = fmt::format("an ImageDisk capture SIM/36 cannot use: {}", e.what());
+        return nullptr;
+    }
+    DisketteGeometry g;
+    const std::size_t probe = std::min<std::size_t>(flat.image.size(), DisketteGeometry::kLabelSectorsPerTrack * 256);
+    const std::vector<uint8_t> head(flat.image.begin(), flat.image.begin() + static_cast<std::ptrdiff_t>(probe));
+    const auto length = static_cast<long long>(flat.image.size());
+    if (!DisketteGeometry::tryProbe(head, length, g, reason) && !DisketteGeometry::fromLength(length, g)) return nullptr;
+    reason.clear();
+    std::unique_ptr<DisketteBackend> medium(new DisketteBackend(path, readOnly, nullptr, g));
+    medium->capture_ = true;
+    medium->image_ = std::move(flat.image);
+    for (const auto& d : flat.deletedData) medium->deleted_.insert({d.cylinder, d.head, d.record});
+    return medium;
+}
+
+bool DisketteBackend::deletedMark(int cylinder, int head, int record) const
+{
+    return deleted_.count({cylinder, head, record}) != 0;
+}
+
 std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, bool readOnly, std::string& reason)
 {
+    {
+        // An ImageDisk capture is read whole and mounted from memory; the
+        // file itself is never written (see the header).
+        std::FILE* probe = std::fopen(path.c_str(), "rb");
+        if (probe != nullptr) {
+            char sig[4] = {};
+            const bool imd = std::fread(sig, 1, 4, probe) == 4 && std::memcmp(sig, "IMD ", 4) == 0;
+            std::vector<uint8_t> bytes;
+            if (imd) {
+                std::rewind(probe);
+                std::vector<uint8_t> chunk(64 * 1024);
+                for (;;) {
+                    const std::size_t n = std::fread(chunk.data(), 1, chunk.size(), probe);
+                    if (n == 0) break;
+                    bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(n));
+                }
+            }
+            std::fclose(probe);
+            if (imd) return openCapture(path, bytes, readOnly, reason);
+        }
+    }
     std::FILE* f = std::fopen(path.c_str(), readOnly ? "rb" : "r+b");
     if (f == nullptr) {
         reason = std::strerror(errno);
@@ -379,6 +429,12 @@ bool DisketteBackend::readRecord(int cylinder, int head, int record, std::vector
     if (!formatted_) return false;
     int size = geometry_.trackSectorBytes(cylinder, head);
     out.assign(static_cast<std::size_t>(size), 0);
+    if (capture_) {
+        const long long at = geometry_.recordOffset(cylinder, head, record);
+        if (at < 0 || at + size > static_cast<long long>(image_.size())) return false;
+        std::copy_n(image_.begin() + static_cast<std::ptrdiff_t>(at), size, out.begin());
+        return true;
+    }
     if (std::fseek(file_, static_cast<long>(geometry_.recordOffset(cylinder, head, record)), SEEK_SET) != 0) return false;
     std::size_t got = 0;
     while (got < out.size()) {
@@ -389,7 +445,8 @@ bool DisketteBackend::readRecord(int cylinder, int head, int record, std::vector
     return true;
 }
 
-bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint8_t* src, int count, std::string& why)
+bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint8_t* src, int count, std::string& why,
+                                  bool deletedMark)
 {
     if (readOnly_) {
         why = "the diskette is read-only";
@@ -414,6 +471,18 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
         }
         std::memcpy(sector.data(), src, static_cast<std::size_t>(count));
         bytes = sector.data();
+    }
+    if (capture_) {
+        const long long at = geometry_.recordOffset(cylinder, head, record);
+        if (at < 0 || at + size > static_cast<long long>(image_.size())) {
+            why = "the image is shorter than its geometry declares";
+            return false;
+        }
+        std::copy_n(bytes, size, image_.begin() + static_cast<std::ptrdiff_t>(at));
+        if (deletedMark) deleted_.insert({cylinder, head, record});
+        else deleted_.erase({cylinder, head, record});
+        why.clear();
+        return true;
     }
     if (std::fseek(file_, static_cast<long>(geometry_.recordOffset(cylinder, head, record)), SEEK_SET) != 0 ||
         std::fwrite(bytes, 1, static_cast<std::size_t>(size), file_) != static_cast<std::size_t>(size)) {
@@ -448,6 +517,15 @@ bool DisketteBackend::reformat(const DisketteGeometry& g, std::string& why)
         return false;
     }
     const long long total = g.totalBytes();
+    if (capture_) {
+        // A capture formats in memory only.
+        image_.assign(static_cast<std::size_t>(total), DisketteGeometry::kFormatFill);
+        deleted_.clear();
+        geometry_ = g;
+        formatted_ = true;
+        why.clear();
+        return true;
+    }
     const long long before = HostFile::length(file_);
     std::vector<uint8_t> fill(static_cast<std::size_t>(g.cylinderZeroBytes()), DisketteGeometry::kFormatFill);
     if (!HostFile::seek(file_, 0)) {

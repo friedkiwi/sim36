@@ -18,6 +18,7 @@
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Storage/DiskBackend.h"
+#include "TempPath.h"
 
 namespace sim36::processors::controlstorage {
 
@@ -54,7 +55,7 @@ struct OwnerVolume {
     OwnerVolume()
     {
         path = std::filesystem::temp_directory_path() /
-               ("sim36-owner-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
+               ("sim36-owner-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".img");
         std::vector<uint8_t> bytes(32 * storage::DiskBackend::kSectorBytes, 0);
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
