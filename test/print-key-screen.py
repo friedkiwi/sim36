@@ -88,9 +88,9 @@ def main():
         emu.trace("ws")   # armed before the key, or a loaded host can outrun it
         generation = session.generation
         session.press("PRINT")
-        emu.wait_monitor("Read Screen COMPLETE", timeout=60, after=mark)
+        emu.wait_monitor("Read Screen complete", timeout=60, after=mark)
         trace = emu.text(mark)
-        m = re.search(r"Read Screen COMPLETE: IOB \w+, terminal image (\d+) byte", trace)
+        m = re.search(r"Read Screen complete: IOB \w+, terminal image (\d+) byte", trace)
         check("command 62 completed with the terminal's 1920-byte image", m is not None and m.group(1) == "1920")
         check("no processor check", "SVC not serviced" not in trace and "SRC posted" not in trace)
 

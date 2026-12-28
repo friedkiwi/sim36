@@ -86,9 +86,7 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     // and it completes without a transfer, leaving the buffer intact.  A
     // genuine absolute read always names a 1-based sector >= 1.
     if (command == kCommandRead && m_.readAddr24(iob + IoBlock::kOffDiskSector) == 0) {
-        trace_.diskIo("  read with 1-based disk sector 0 - an already-resident work-space "
-                      "page (single-level store): completes with no transfer, buffer "
-                      "left intact.");
+        trace_.diskIo("  read with 1-based disk sector 0: resident work-space page, no transfer");
         finish(iob, 0);
         return true;
     }
@@ -108,7 +106,7 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     // The transfer count is held as count-1, so a stored zero is one sector.
     const int sectors = count + 1;
     if (sector + sectors > volume_.sectorCount()) {
-        trace_.diskIo("  {} sector(s) from {} runs past the end of the volume", sectors, sector);
+        trace_.diskIo("  {} sectors from {} run past the end of the volume", sectors, sector);
         finish(iob, 4);
         return false;
     }
@@ -123,7 +121,7 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     const int bytes = sectors * DiskBackend::kSectorBytes;
     Extents dest;
     if (host_ != nullptr && bytes > host_->capacity) {
-        trace_.diskIo("  {} sector(s) do not fit the assist's {}-byte buffer", sectors, host_->capacity);
+        trace_.diskIo("  {} sectors do not fit the assist's {}-byte buffer", sectors, host_->capacity);
         finish(iob, 4);
         return true;
     }
@@ -149,10 +147,10 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
 
     if (host_ != nullptr) {
         std::memcpy(host_->data, buffer.data(), buffer.size());
-        trace_.diskIo("  read {} sector(s) from {} to the assist's buffer", sectors, sector);
+        trace_.diskIo("  read {} sectors from {} to the assist's buffer", sectors, sector);
     } else {
         writeExtents(dest, buffer);
-        trace_.diskIo("  read {} sector(s) from {} to guest {:06X}", sectors, sector, dest[0].first);
+        trace_.diskIo("  read {} sectors from {} to guest {:06X}", sectors, sector, dest[0].first);
     }
 
     advanceWorkSector(iob, sector, sectors);
@@ -225,13 +223,12 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     // the Advanced/36 honours it is unknown.  This compares plainly and says so.
     for (uint8_t b : argument) {
         if (b == 0xFF) {
-            trace_.diskIo("  ASSUMED: the search argument contains an FF byte, which the "
-                          "62EH attachment treats as a MASK. This comparison is plain.");
+            trace_.diskIo("  search argument has an FF byte; compared as plain data");
             break;
         }
     }
 
-    trace_.diskIo("  scan {} ({}) over {} sector(s) from {}: {}-byte keys at +{}, step {}, last +{}",
+    trace_.diskIo("  scan {} ({}) over {} sectors from {}: {}-byte keys at +{}, step {}, last +{}",
                   relation, relationName(relation), sectors, sector, keyLength, firstKey, step, lastKey);
 
     uint8_t image[DiskBackend::kSectorBytes] = {};
@@ -270,7 +267,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
 
     // No hit is code 2, and it is NOT an error.  The buffer keeps the argument.
     m_.writeAddr24(iob + IoBlock::kOffDiskSectorWork, sector + sectors);
-    trace_.diskIo("  scan found no key {} the argument in {} sector(s) - completion 2",
+    trace_.diskIo("  scan found no key {} the argument in {} sectors, completion 2",
                   relation == IoBlock::kScanEqual ? "equal to"
                   : relation == IoBlock::kScanLowOrEqual ? "at or below" : "at or above", sectors);
     finish(iob, 2);
@@ -304,7 +301,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
     if (modifier == IoBlock::kModifierFill) {
         const uint8_t fill = static_cast<uint8_t>(bufferField >> 16);   // +0x0D, the first of the three
         std::fill(buffer.begin(), buffer.end(), fill);
-        trace_.diskIo("  fill {} sector(s) at {} with {:02X}", sectors, sector, fill);
+        trace_.diskIo("  fill {} sectors at {} with {:02X}", sectors, sector, fill);
     } else if (host_ != nullptr) {
         if (modifier == IoBlock::kModifierWrap) {
             for (int i = 0; i < sectors; ++i)
@@ -312,14 +309,14 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
                             DiskBackend::kSectorBytes);
         } else {
             if (static_cast<int>(buffer.size()) > host_->capacity) {
-                trace_.diskIo("  {} sector(s) do not fit the assist's {}-byte buffer", sectors, host_->capacity);
+                trace_.diskIo("  {} sectors do not fit the assist's {}-byte buffer", sectors, host_->capacity);
                 finish(iob, 4);
                 return true;
             }
             std::memcpy(buffer.data(), host_->data, buffer.size());
         }
-        trace_.diskIo("  write {} sector(s) at {} from the assist's buffer{}", sectors, sector,
-                      modifier == IoBlock::kModifierWrap ? ", data field WRAP" : "");
+        trace_.diskIo("  write {} sectors at {} from the assist's buffer{}", sectors, sector,
+                      modifier == IoBlock::kModifierWrap ? ", data field wrap" : "");
     } else if (modifier == IoBlock::kModifierWrap) {
         // Only ONE sector of guest storage is read, whatever the count, so a
         // task-translated buffer at the end of a mapped page is legal here.
@@ -333,9 +330,7 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
         for (int i = 0; i < sectors; ++i)
             std::memcpy(buffer.data() + static_cast<std::size_t>(i) * DiskBackend::kSectorBytes, one.data(),
                         DiskBackend::kSectorBytes);
-        trace_.diskIo("  write {} sector(s) at {}, data field WRAP: the one 256-byte "
-                      "area at guest {:06X} is written to every sector "
-                      "(SA21-9243-4 6-4 part 6 bit 0)", sectors, sector, src[0].first);
+        trace_.diskIo("  write {} sectors at {}, data field wrap: 256 bytes at guest {:06X} to every sector", sectors, sector, src[0].first);
     } else {
         Extents src;
         if (!resolveBufferExtents(bufferField, static_cast<int>(buffer.size()), src) || !extentsInStorage(src, bufferField)) {
@@ -343,13 +338,11 @@ bool VirtualFixedDisk::write(int iob, int sector, int sectors, int modifier, int
             return false;
         }
         readExtents(src, buffer);
-        trace_.diskIo("  write {} sector(s) at {} from guest {:06X}", sectors, sector, src[0].first);
+        trace_.diskIo("  write {} sectors at {} from guest {:06X}", sectors, sector, src[0].first);
     }
 
     if (volume_.readOnly() && !volume_.isOverlay()) {
-        trace_.diskIo("  REFUSED - {} is read-only. `make scratch` copies it to "
-                      "var/as36.scratch.img; point volume= at that and set "
-                      "volume_readonly = no. The extracted image is never written.", volume_.path());
+        trace_.diskIo("  write refused: {} is read-only; use `make scratch` and volume_readonly = no", volume_.path());
         finish(iob, 4);
         return false;
     }
@@ -394,7 +387,7 @@ bool VirtualFixedDisk::resolveBufferExtents(int bufferField, int length, Extents
             if (i != 0) parts += ", ";
             parts += fmt::format("{:06X}+{}", extents[i].first, extents[i].second);
         }
-        trace_.diskIo("  buffer {:06X} is task-translated and the {}-byte transfer spans {} translation register(s) -> real {}",
+        trace_.diskIo("  buffer {:06X} is task-translated; the {}-byte transfer spans {} translation registers -> real {}",
                       bufferField, length, extents.size(), parts);
     }
     return true;

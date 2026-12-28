@@ -154,7 +154,7 @@ TEST_CASE("create: diskette types give the corpus geometries")
         CHECK(f.heads() == c.heads);
         CHECK(f.dataSectorBytes == c.sector);
     }
-    CHECK(message([] { BlankMedia::parseDisketteType("1", "512"); }).find("one-sided") != std::string::npos);
+    CHECK(message([] { BlankMedia::parseDisketteType("1", "512"); }).find("use type 8") != std::string::npos);
     CHECK(message([] { BlankMedia::parseDisketteType("8", "128"); }).find("type 1") != std::string::npos);
     CHECK_THROWS_AS(BlankMedia::parseDisketteType("3.5", ""), std::invalid_argument);
     CHECK_THROWS_AS(BlankMedia::parseDisketteType("2HC", ""), std::invalid_argument);
