@@ -8,6 +8,9 @@
   (`set machine csp-type microcode`). It stopped with SYS-1684 and SYS-1671
   and called a good diskette defective, because reading a track back wrote it
   over main storage.
+- The labels `INIT` writes on the microcode machine fill their whole track.
+  Every label after the first was a copy of main storage, so SSP refused the
+  diskette with SYS-2038 on the next use.
 - A diskette formatted on the microcode machine stays formatted: the new
   layout is written to the image file. Before, it was gone at eject.
 - Formatting a write-protected diskette on the microcode machine fails as it

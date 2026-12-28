@@ -225,6 +225,7 @@ void DataStorageAttachment::checkpoint(CspArchive& a)
         a.io(c.serializer.taken);
         a.io(c.fill);
         a.io(c.preload);
+        a.io(c.repeated);
     }
     a.io(control_);
     a.io(ios8_);

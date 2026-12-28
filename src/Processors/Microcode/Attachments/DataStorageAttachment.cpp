@@ -128,6 +128,7 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
         break;
     case 0x8:
         bank().serializer.running = false;
+        if (bank().repeated > 0) bank().preload = bank().repeated = 0;
         scan_ = Scan{};
         if (value == kBufferReset) {
             ios8_ = kIos8AfterReset;
@@ -412,12 +413,14 @@ std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length
         const std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
         const std::size_t origin = systemOrigin(c);
         for (std::size_t i = 0; i < length; ++i) {
-            const std::size_t at = origin + static_cast<std::size_t>(i % c.preload);
+            const std::size_t at = origin + static_cast<std::size_t>((c.repeated + i) % c.preload);
             data[i] = at < buffer.size() ? buffer[at] : 0;
         }
         if (eventsOn()) event(fmt::format("write repeats the {} byte(s) moved into the buffer, {} byte(s)", c.preload, length));
-        c.preload = 0;
+        c.repeated += length;
         countBlocks(length);
+        // The bytes serve one write: up to its last block, or the next IOL 8.
+        if (c.exhausted) c.preload = c.repeated = 0;
         return length;
     }
     const std::size_t moved = moveFromStorage(data, length);

@@ -1199,6 +1199,51 @@ TEST_CASE("diskette: a read started in step (IOL 8 20) reports its status and st
     CHECK(b.channel.cs[0x2000] == static_cast<uint16_t>(pattern(1, 0, 1, 0) << 8 | pattern(1, 0, 1, 1)));
 }
 
+TEST_CASE("diskette: a write in step after one-block moves repeats the moved bytes over every sector")
+{
+    TestDiskette d;
+    Bench b;
+    b.drive.insert(d.open(false));
+    b.ready();
+    b.seek(1);
+    // Two one-block moves of different patterns under IOL 9 0E, then one
+    // write of three 512-byte sectors from the buffer.
+    for (int i = 0; i < 64; ++i) {
+        b.channel.cs[0x3000 + i] = 0x1111;
+        b.channel.cs[0x3040 + i] = 0x2222;
+    }
+    b.toControlStorage(0x3000, 2, 128);
+    b.iocl(0xC, 0x06);
+    b.iol(0x9, 0x0E);
+    b.iol(0x8, 0x40);
+    b.iol(0x8, 0x40);
+    const uint16_t address = b.channel.lsrs[0x34];
+    b.iol(0x0, 11);   // twelve blocks
+    b.iol(0x1, 0x7F);
+    b.iol(0x9, 0x46);
+    b.iol(0x8, 0x20);
+    b.put(0x6, 0x80);
+    b.command({0x45, 0x00, 0x01, 0x00, 0x04, 0x02, 0x06, 0x1B, 0xFF});
+    b.wait(2 * FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[0] == 0x00);
+    CHECK(b.channel.lsrs[0x34] == address);
+    for (int r = 4; r <= 6; ++r) {
+        CAPTURE(r);
+        std::vector<uint8_t> rec;
+        REQUIRE(b.drive.medium()->readRecord(1, 0, r, rec));
+        for (int i = 0; i < 512; ++i) REQUIRE(rec[static_cast<std::size_t>(i)] == ((i / 128) % 2 == 0 ? 0x11 : 0x22));
+    }
+    // The next write takes its data from storage again.
+    b.toControlStorage(0x3000, 4, 128);
+    b.iocl(0xC, 0x06);
+    b.iol(0x8, 0x20);
+    b.put(0x6, 0x80);
+    b.command({0x45, 0x00, 0x01, 0x00, 0x07, 0x02, 0x07, 0x1B, 0xFF});
+    b.wait(2 * FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result()[0] == 0x00);
+    CHECK(b.channel.lsrs[0x34] == 0x3100);
+}
+
 TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, write and read never touch it")
 {
     TestDiskette d;
