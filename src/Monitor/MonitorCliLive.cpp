@@ -392,6 +392,7 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
     const clock::time_point deadline =
         hasDeadline ? clock::now() + std::chrono::seconds(pollSeconds) : clock::time_point::max();
     long long total = 0;
+    pacer_.reset();
     while (total < cap) {
         if (livePending_.load() != 0) pumpLiveWork();
         if (liveStopRequested_.load()) break;
@@ -399,6 +400,12 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         const long long slice = std::min(kSlice, cap - total);
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
         total += ran;
+        // Terminals on a TWX1 cable run in real time, so the guest does too
+        // while there are any.
+        if (m_.twinaxClientConnected())
+            std::this_thread::sleep_for(pacer_.lead(cp->state().clockTime, clock::now()));
+        else
+            pacer_.reset();
         if (cp->powerOffRequested()) break;
         if (ran < slice || cp->state().stop != processors::microcode::CspStop::None) {
             fmt::print("{}\n", cp->statusText());

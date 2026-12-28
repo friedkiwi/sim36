@@ -152,6 +152,8 @@ add_library(sim36core STATIC
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
     src/Host/TerminalTypes.cpp
+    src/Host/Twx1Listener.cpp
+    src/Host/Twx1Protocol.cpp
     src/Install/ImageDisk.cpp
     src/Install/InstallEngine.cpp
     src/Install/MediaCache.cpp
@@ -352,6 +354,7 @@ add_executable(sim36_tests
     tests/FixedDisk21edTests.cpp
     tests/Tape6157Tests.cpp
     tests/TwinaxStationTests.cpp
+    tests/Twx1Tests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp

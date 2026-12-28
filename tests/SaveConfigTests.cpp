@@ -74,6 +74,7 @@ void checkSameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
     CHECK(a.stationMultiplex == b.stationMultiplex);
     CHECK(a.multiplexHost == b.multiplexHost);
     CHECK(a.multiplexPort == b.multiplexPort);
+    CHECK((a.twx1 == b.twx1));
     CHECK(a.volumePath == b.volumePath);
     CHECK(a.volumeReadOnly == b.volumeReadOnly);
     CHECK(a.volumeOverlay == b.volumeOverlay);

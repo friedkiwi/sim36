@@ -3,6 +3,7 @@
 // validates and latches it into a constructed machine.
 #pragma once
 
+#include <array>
 #include <map>
 #include <memory>
 #include <string>
@@ -121,6 +122,20 @@ struct CommLineConfig {
     std::string describeToken() const;
 };
 
+// A twinax bus whose cable is a TWX1 listener.  Port 0: the bus is modelled
+// here, with the stations of the machine definition.
+struct Twx1Config {
+    std::string host = "127.0.0.1";
+    int port = 0;
+
+    bool enabled() const { return port != 0; }
+    std::string endpoint() const { return host + ":" + std::to_string(port); }
+};
+inline bool operator==(const Twx1Config& a, const Twx1Config& b)
+{
+    return a.enabled() == b.enabled() && (!a.enabled() || (a.host == b.host && a.port == b.port));
+}
+
 // Where the machine model came from, in the order detection consults them.
 enum class ModelOrigin {
     Explicit,             // `set machine model` or the INI `model` key
@@ -185,6 +200,10 @@ public:
     bool stationMultiplex = true;
     std::string multiplexHost = "127.0.0.1";
     int multiplexPort = 2300;
+    // The twinax buses (ports) of the work station controller, by number.
+    static constexpr int kTwinaxBuses = 8;
+    std::array<Twx1Config, kTwinaxBuses> twx1;
+    bool twx1Bus(int bus) const { return bus >= 0 && bus < kTwinaxBuses && twx1[static_cast<std::size_t>(bus)].enabled(); }
 
     // The front panel's IPL-source selection.  It selects both where the
     // control processor obtains phase 1 and where phase 1 continues loading.
