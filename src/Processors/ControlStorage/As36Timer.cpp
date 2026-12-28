@@ -73,8 +73,8 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
     case 0x50:
         return formatTimerValue(inline2, block, now);
     default:
-        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is error stop 24, which "
-                      "is not modelled; only the date at +8..+13 was written",
+        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X} (inline {:02X}) is error stop 24; "
+                      "only the date written",
                       block, operation, inline2);
     }
 }
@@ -86,12 +86,10 @@ bool As36ControlStorageProcessor::transientTimer(uint8_t inline2, int xr2, int t
 bool As36ControlStorageProcessor::timerDateOnly(int block, int requestBlock, const machine::GuestClock::Civil& now)
 {
     if (!RequestBlock::isPrivileged(m_, requestBlock))
-        return refuse("transient 0A (timer): operation 00 TRB {:06X} from an unprivileged request block {:06X} is error "
-                      "stop 23, "
-                      "which is not modelled; only the date at +8..+13 was written",
+        return refuse("transient 0A (timer): operation 00 TRB {:06X}, unprivileged request block {:06X}: "
+                      "error stop 23; only the date written",
                       block, requestBlock);
-    trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation 00 -> zoned date {:02}/{:02}/{:02} at +8..+13 (the "
-               "pre-dispatch date; emulator date-order policy MMDDYY); nothing else",
+    trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation 00 -> zoned date {:02}/{:02}/{:02} at +8..+13 (MMDDYY)",
                block, now.month, now.day, now.year % 100);
     return true;
 }
@@ -104,8 +102,8 @@ bool As36ControlStorageProcessor::formatTimerValue(uint8_t inline2, int block, c
 {
     const uint8_t representation = static_cast<uint8_t>(m_.readByte(block) & 0x0F);
     if (!isTimerRepresentation(representation)) {
-        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} is error stop 18 in "
-                      "the timer-value formatter, which is not modelled; only the date at +8..+13 was written",
+        return refuse("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} is error stop 18; "
+                      "only the date written",
                       block, inline2, representation);
     }
     const bool timeOfDay = (inline2 & 0xF0) == 0x40;
@@ -117,18 +115,16 @@ bool As36ControlStorageProcessor::formatTimerValue(uint8_t inline2, int block, c
     const uint32_t seconds = timerUnitsToSeconds(units);
     const std::string source = timeOfDay ? std::string("the time of day") : fmt::format("the units {:08X} at +4..+7", units);
     if (representation == 0x08 || representation == 0x01) {
-        trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} -> zoned {:02}:{:02}:{:02} "
-                   "{:02}/{:02}/{:02} at +2..+13 ({}; guest clock; emulator date-order policy MMDDYY); no task post, wait, "
-                   "or scheduling side effect",
+        trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} -> {:02}:{:02}:{:02} "
+                   "{:02}/{:02}/{:02} ({})",
                    block, inline2, representation, seconds / 3600U, (seconds / 60U) % 60U, seconds % 60U, now.month, now.day,
                    now.year % 100, source);
     } else {
-        trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} -> +2..+3 = 0000, +4..+7 = "
-                   "{:08X} ({} of {}), zoned date {:02}/{:02}/{:02} at +8..+13 (guest clock; emulator date-order policy "
-                   "MMDDYY); no task post, wait, or scheduling side effect",
+        trace_.csp("transient 0A (timer): XR2 TRB {:06X}, operation {:02X}, representation {:X} -> {:08X} ({}, {}) "
+                   "{:02}/{:02}/{:02}",
                    block, inline2, representation, representation == 0x02 ? units : seconds,
-                   representation == 0x02 ? fmt::format("{} timer unit(s) of 8.192 ms", units)
-                                          : fmt::format("{} second(s)", seconds),
+                   representation == 0x02 ? fmt::format("{} units of 8.192 ms", units)
+                                          : fmt::format("{} seconds", seconds),
                    source, now.month, now.day, now.year % 100);
     }
     return true;
@@ -304,9 +300,8 @@ int As36ControlStorageProcessor::findTimerEntry(uint8_t inline2, int tb, uint8_t
             m_.readByte(ace + ActionControlElement::kOffXr1Copy + 2) == key) {
             queueOperation(completeQueue, ace, ActionControlElement::kChainLastByte, kDequeue);
             releaseQueueSpaceElement(ace);
-            trace_.csp("transient 0A (timer): the timer find discards the completed timer element {:06X} (key {:02X}) from "
-                       "the "
-                       "complete event queue of task block {:06X}",
+            trace_.csp("transient 0A (timer): completed timer element {:06X} (key {:02X}) discarded from task block "
+                       "{:06X}'s complete queue",
                        ace, key, tb);
             return 0;
         }
@@ -444,14 +439,14 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
     const uint8_t q = m_.readByte(requestBlock + RequestBlock::kOffQByte);
 
     if ((control & kControlPost) != 0 && !RequestBlock::isPrivileged(m_, requestBlock))
-        return refuse("transient 0A (timer): operation 20 TRB {:06X} control {:02X} asks for a post from an unprivileged "
-                      "request block {:06X}, which is error stop 25 and is not modelled",
+        return refuse("transient 0A (timer): operation 20 TRB {:06X} control {:02X}: post from unprivileged request "
+                      "block {:06X}, error stop 25",
                       block, control, requestBlock);
 
     const int target = timerTargetTask(block, taskBlock, requestBlock);
     if (target == 0) {
-        trace_.csp("transient 0A (timer): operation 20 TRB {:06X} control {:02X}, Q {:02X}: XR1 {:06X} is not a task block, "
-                   "so the timer owner lookup answers zero and nothing is registered",
+        trace_.csp("transient 0A (timer): operation 20 TRB {:06X} control {:02X}, Q {:02X}: XR1 {:06X} is not a task block; "
+                   "not registered",
                    block, control, q, RequestBlock::readXr1Field(m_, requestBlock));
         return true;
     }
@@ -472,20 +467,17 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
     uint32_t interval = 0;
     if (!timerIntervalUnits(block, interval))
         return refuse("transient 0A (timer): operation 20 TRB {:06X} shape {:02X} {:02X}: representation {:X} is error "
-                      "stop 24 in "
-                      "the interval read, which is not modelled",
+                      "stop 24",
                       block, control, key, control & 0x0F);
     if ((control & (kControlPost | kControlWait | kControlNone)) == 0)
-        return refuse("transient 0A (timer): operation 20 TRB {:06X} control {:02X} has none of 80, 40 or 10, which is "
-                      "error stop "
-                      "26 and is not modelled",
+        return refuse("transient 0A (timer): operation 20 TRB {:06X} control {:02X} has none of 80, 40 or 10: "
+                      "error stop 26",
                       block, control);
 
     if (!replaced) {
         entry = heap_.allocate(kTimerEntryBytes, "timer queue entry");
         if (entry == 0)
-            return refuse("transient 0A (timer): operation 20 TRB {:06X}: the system queue space cannot assign the 16-byte "
-                          "timer entry (the system queue space assign)",
+            return refuse("transient 0A (timer): operation 20 TRB {:06X}: no system queue space for the 16-byte timer entry",
                           block);
         for (int i = 0; i < kTimerEntryBytes; i++) m_.writeByte(entry + i, 0);
     }
@@ -517,9 +509,10 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
     }
     insertTimerEntry(entry, interval);
 
-    trace_.csp("transient 0A (timer): operation 20 registered TRB {:06X}, TB {:06X}, key {:02X}, control {:02X}, interval "
-               "{} unit(s) (8.192 ms), {}; entry {:06X} on queue {} due at {:08X}{}",
-               block, target, key, control, interval, replaced ? "replaced prior registration" : "new registration", entry,
+    trace_.csp("transient 0A (timer): operation 20 registered TRB {:06X}, TB {:06X}, key {:02X}, control {:02X}, "
+               "{} units, {}",
+               block, target, key, control, interval, replaced ? "replaced" : "new");
+    trace_.csp("transient 0A (timer): operation 20 TRB {:06X}: entry {:06X} on queue {} due {:08X}{}", block, entry,
                kTimerQueue, timerEntryDue(entry),
                ace != 0 ? fmt::format(", element {:06X} kept on queue {} for the expiry", ace, kTimerAceQueue)
                         : std::string());
@@ -555,9 +548,7 @@ bool As36ControlStorageProcessor::inquireNativeTimer(uint8_t inline2, int block,
 
     const int target = timerTargetTask(block, taskBlock, requestBlock);
     if (target == 0) {
-        trace_.csp("transient 0A (timer): operation {:02X} TRB {:06X}: XR1 {:06X} is not a task block, so the timer owner "
-                   "lookup answers "
-                   "zero and the transient returns",
+        trace_.csp("transient 0A (timer): operation {:02X} TRB {:06X}: XR1 {:06X} is not a task block; nothing done",
                    inline2, block, RequestBlock::readXr1Field(m_, requestBlock));
         return true;
     }
@@ -575,8 +566,7 @@ bool As36ControlStorageProcessor::inquireNativeTimer(uint8_t inline2, int block,
         return timerWait(taskBlock, block, inline2);
     }
     if (!isTimerRepresentation(representation))
-        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} representation {:X} is error stop 18 in the "
-                      "timer-value formatter, which is not modelled",
+        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} representation {:X} is error stop 18",
                       inline2, block, representation);
 
     uint32_t remaining = 0;
@@ -595,8 +585,8 @@ bool As36ControlStorageProcessor::inquireNativeTimer(uint8_t inline2, int block,
     writeTimerRepresentation(block, representation, remaining);
 
     const uint32_t seconds = timerUnitsToSeconds(remaining);
-    trace_.csp("transient 0A (timer): operation {:02X} TRB {:06X}, TB {:06X}, key {:02X}: {}, remaining {} unit(s) -> {} at "
-               "+2..+7; no guest task post",
+    trace_.csp("transient 0A (timer): operation {:02X} TRB {:06X}, TB {:06X}, key {:02X}: {}, remaining {} units -> {} at "
+               "+2..+7",
                inline2, block, target, key, what, remaining,
                representation == 0x08 || representation == 0x01
                    ? fmt::format("zoned {:02}:{:02}:{:02}", seconds / 3600U, (seconds / 60U) % 60U, seconds % 60U)
