@@ -393,7 +393,7 @@ void SnusnuProtocol::onMessage(const std::string& bytes, Clock::time_point now)
             return;
         }
         impl_->origins[o.router_id()] = o;
-        log(fmt::format("route snapshot from router {}: revision {}, {} route(s)", shortId(o.router_id()),
+        log(fmt::format("route snapshot from router {}: revision {}, {} routes", shortId(o.router_id()),
                         o.snapshot().revision(), o.snapshot().routes_size()));
         if (open_ && !open_->sent) trySendOpen(now);
         return;
@@ -429,7 +429,7 @@ void SnusnuProtocol::onMessage(const std::string& bytes, Clock::time_point now)
         std::sort(lus.begin(), lus.end());
         if (lus != registeredLus_) {
             registeredLus_ = lus;
-            log(fmt::format("{} registered LU(s) for {}", registeredLus_.size(), localCp_.qualified()));
+            log(fmt::format("{} registered LUs for {}", registeredLus_.size(), localCp_.qualified()));
             publishIfChanged(now, false);
         }
         return;

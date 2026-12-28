@@ -272,7 +272,7 @@ void MonitorCli::dumpSector(const std::vector<std::string>& a)
         for (std::size_t i = 0; i < bytes.size(); ++i) b[offset + static_cast<int>(i)] = bytes[i];
         if (!m_.diskBackend().writeSector(s, b))
             throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
-        fmt::print("wrote {} byte(s) at sector {} offset {}\n", bytes.size(), s, offset);
+        fmt::print("wrote {} bytes at sector {} offset {}\n", bytes.size(), s, offset);
         return;
     }
     // On the microcode CSP the 21ED drives keep their own cylinders, and what
@@ -389,8 +389,9 @@ void MonitorCli::ipl(const std::vector<std::string>& a)
     if (!m_.vtocsRead()) m_.readVtocs();
     // No machine-security clause here: the emulator writes no sign-on mode
     // to the guest, so the only true statement is which volume was attached.
-    fmt::print("IPL started: {}, disk {}, console W1 (monitor)\n", m_.config.model,
-               std::filesystem::path(m_.config.volumePath).filename().string());
+    fmt::print("IPL started: {}, disk {}, console {}\n", m_.config.model,
+               std::filesystem::path(m_.config.volumePath).filename().string(),
+               m_.config.twx1Bus(0) ? "twx1 " + m_.config.twx1[0].endpoint() : std::string("W1 (monitor)"));
     if (pause) {
         fmt::print("IPL paused before instruction 1; use 'step N' or 'start'\n");
         return;
@@ -439,8 +440,7 @@ void MonitorCli::load(const std::vector<std::string>& a)
     }
     if (mem == nullptr) { fmt::print("no member {} in {}\n", want, lib->name); return; }
     if (mem->sectors <= 0 || mem->relativeSector <= 0) {
-        fmt::print("{}: directory entry carries no usable extent - the member "
-                   "sector and length fields are not decoded yet\n", mem->name);
+        fmt::print("{}: directory entry has no usable extent\n", mem->name);
         return;
     }
     const int at = mem->linkAddress;
@@ -530,7 +530,7 @@ void MonitorCli::step(const std::vector<std::string>& a)
         microcode->resume();
         const uint64_t before = microcode->state().instructions;
         driveMachine(n);
-        fmt::print("stepped {} CSP instruction(s)\n", microcode->state().instructions - before);
+        fmt::print("stepped {} CSP instructions\n", microcode->state().instructions - before);
         if (microcode->state().stop == processors::microcode::CspStop::None)
             fmt::print("{}\n", microcode->statusText());
         return;
@@ -538,10 +538,10 @@ void MonitorCli::step(const std::vector<std::string>& a)
     if (!(m_.msp().stopped() && m_.controlProcessor().parkedIdle())) m_.msp().start();
     const long long total = driveMachine(n);
     if (m_.msp().stopped())
-        fmt::print("stopped after {} instruction(s): {}\n", total,
+        fmt::print("stopped after {} instructions: {}\n", total,
                    m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason());
     else
-        fmt::print("stepped {} instruction(s): limit reached\n", total);
+        fmt::print("stepped {} instructions: limit reached\n", total);
 }
 
 // Execution breakpoints: `break <hexaddr> [name]`, `break list`, `break
@@ -573,7 +573,7 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
         for (const auto& p : processors) csCount += p.core->breakpoints().size();
         const std::vector<std::string> events = processorEventLines();
         if (bps.empty() && csCount == 0 && events.empty()) { fmt::print("no breakpoints\n"); return; }
-        fmt::print("{} breakpoint(s):\n", bps.size() + csCount + events.size());
+        fmt::print("{} breakpoints:\n", bps.size() + csCount + events.size());
         for (const auto& bp : bps) {
             // The member at that IAR for the current task is named once the
             // loader (milestone 5) can attribute it.
@@ -657,7 +657,7 @@ void MonitorCli::watch(const std::vector<std::string>& a)
         std::size_t count = m_.state.watches().size();
         for (const auto& p : processors) count += p.controlStore->watches().size();
         if (count == 0) { fmt::print("no watchpoints\n"); return; }
-        fmt::print("{} watchpoint(s):\n", count);
+        fmt::print("{} watchpoints:\n", count);
         for (const auto& w : m_.state.watches()) fmt::print("  {:04X}..{:04X}\n", w.first, w.second);
         for (const auto& p : processors)
             for (const auto& w : p.controlStore->watches())
@@ -670,7 +670,7 @@ void MonitorCli::watch(const std::vector<std::string>& a)
     const int len = a.size() > 2 ? hexArgument(a[2], "watch length") : 1;
     m_.state.addWatch(at, at + len - 1);
     installWatchReporter();
-    fmt::print("watching {:04X}..{:04X} ({} watchpoint(s))\n", at, at + len - 1, m_.state.watchCount());
+    fmt::print("watching {:04X}..{:04X} ({} watchpoints)\n", at, at + len - 1, m_.state.watchCount());
 }
 
 void MonitorCli::installWatchReporter()
@@ -706,7 +706,7 @@ void MonitorCli::installWatchReporter()
         if (wsContractAutoWatch_) {
             const int added = refreshWsContractWatches();
             if (added != 0)
-                fmt::print("WS-CONTRACT auto-watch derived {} new predicate watch(es) from live QH50/QH112 topology\n", added);
+                fmt::print("WS-CONTRACT auto-watch derived {} new predicate watches from live QH50/QH112 topology\n", added);
         }
     };
 }
@@ -737,7 +737,7 @@ void MonitorCli::poke(const std::vector<std::string>& a)
         m_.state.writeByte(at + static_cast<int>(i), b[i]);
         if (m_.state.faulted()) throw MonitorError(m_.state.faultMessage());
     }
-    fmt::print("poked {} byte(s) at {:04X}\n", b.size(), at);
+    fmt::print("poked {} bytes at {:04X}\n", b.size(), at);
 }
 
 // Patch-on-reach: force a value at a specific instruction and CONTINUE.
@@ -793,7 +793,7 @@ void MonitorCli::findMemory(const std::vector<std::string>& a)
         fmt::print("findmem {:06X}\n", at);
         ++found;
     }
-    fmt::print("findmem: {} match(es) for {} byte(s)\n", found, pattern.size());
+    fmt::print("findmem: {} matches for {} bytes\n", found, pattern.size());
 }
 
 // Explain one MSP address-path calculation without reading or changing
@@ -988,7 +988,7 @@ void MonitorCli::pokeControlStorage(const processors::microcode::CspProcessorVie
     requireInstalled((*cp.controlStore), at, static_cast<long long>(words.size()));
     for (std::size_t i = 0; i < words.size(); ++i)
         (*cp.controlStore).setWord(static_cast<uint32_t>(at) + static_cast<uint32_t>(i), words[i]);
-    fmt::print("poked {} word(s) at {} {:04X}\n", words.size(), cp.space, at);
+    fmt::print("poked {} words at {} {:04X}\n", words.size(), cp.space, at);
 }
 
 // `findmem cs <words>`: over the installed words.
@@ -1008,7 +1008,7 @@ void MonitorCli::findControlStorage(const processors::microcode::CspProcessorVie
         fmt::print("findmem {} {:04X}\n", cp.space, at);
         ++found;
     }
-    fmt::print("findmem: {} match(es) for {} word(s)\n", found, pattern.size());
+    fmt::print("findmem: {} matches for {} words\n", found, pattern.size());
 }
 
 // `watch cs <address> [length]`: every store into the range is reported
@@ -1028,7 +1028,7 @@ void MonitorCli::watchControlStorage(const processors::microcode::CspProcessorVi
         fmt::print("watch {} {:04X} <- {:04X} (was {:04X})  at {} {:04X}, level {}\n", space, address, after, before,
                    space, by, processors::microcode::CspTraceFile::levelChar(state->level));
     };
-    fmt::print("watching {} {:04X}..{:04X} ({} control storage watchpoint(s))\n", cp.space, at, at + len - 1,
+    fmt::print("watching {} {:04X}..{:04X} ({} control storage watchpoints)\n", cp.space, at, at + len - 1,
                (*cp.controlStore).watches().size());
 }
 
@@ -1082,7 +1082,7 @@ void MonitorCli::saveControlStorage(const processors::microcode::CspProcessorVie
     std::ofstream out(a[2], std::ios::binary | std::ios::trunc);
     if (!out) throw MonitorError(fmt::format("savemain: cannot create \"{}\"", a[2]));
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    fmt::print("savemain: wrote {} word(s) of installed control storage to {}\n", cs.installedWords(), a[2]);
+    fmt::print("savemain: wrote {} words of installed control storage to {}\n", cs.installedWords(), a[2]);
 }
 
 // `loadfile cs <path> <address>`: big-endian words.  It sets nothing else:
@@ -1278,8 +1278,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         if (k == "load" || k == "start" || k == "enter") card.press(PanelCard::StartFunction);
         else if (k == "display") card.press(PanelCard::Display);
         else if (k == "stop")
-            throw MonitorError("the 5362 panel has no Stop key: functions B-E stop the CSP, 9 starts it "
-                               "(or use the monitor's `stop`)");
+            throw MonitorError("the 5362 panel has no Stop key; functions B-E stop the CSP, or use `stop`");
         else throw MonitorError("panel press must be load, start, stop, enter or display");
         fmt::print("{}\n", shown());
     } else {

@@ -23,6 +23,7 @@ enum TraceFlags : uint32_t {
     TraceWs = 1u << 4,
     TraceAce = 1u << 5,
     TraceSched = 1u << 6,
+    // The system reference code: the native CSP's posted codes, the microcode CSP's changes.
     TraceSrc = 1u << 7,
     // Every computed IAR jump, logged as from -> to + member.
     TraceFlow = 1u << 8,

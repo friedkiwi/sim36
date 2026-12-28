@@ -181,6 +181,11 @@ private:
     // plugged into them do.
     std::array<std::unique_ptr<host::Twx1Listener>, configuration::EmulatorConfig::kTwinaxBuses> twx1_;
     uint32_t pendingTrace_ = TraceNone;
+    // Whether the operator (or a snapshot) set the trace classes.  Until
+    // then the microcode CSP starts with `trace src`, as a system unit's
+    // panel shows the reference codes, and the native CSP with none.
+    bool traceChosen_ = false;
+    uint32_t startingTrace() const;
     std::string snapshotMediaDirectory_;
 };
 

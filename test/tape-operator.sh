@@ -54,7 +54,7 @@ quit
 EOF
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ops.sim" 2>&1)
 
-check "an empty drive reports itself empty     " "tape drive: EMPTY"
+check "an empty drive reports itself empty     " "tape drive: empty"
 check "a missing path is refused, not created    " "tape load: $TMP/mistyped.tap: $TMP/mistyped.tap does not exist"
 check "  ... and \`new\` creates a blank TAP      " "mounted $TMP/created.tap, volume (unlabeled)"
 check "  ... or a blank AWSTAPE by its name     " "mounted $TMP/created.aws, volume (unlabeled)"
@@ -179,7 +179,7 @@ check "malformed existing TAP is refused       " "cannot be used as a tape"
 echo "-- the default machine ships with an empty drive --"
 printf 'ipl pause\ntape\nquit\n' > "$TMP/ship.sim"
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ship.sim" 2>&1)
-check "the default machine leaves the drive empty" "tape drive: EMPTY"
+check "the default machine leaves the drive empty" "tape drive: empty"
 
 echo
 echo "$pass passed, $fail failed"

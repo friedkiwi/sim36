@@ -127,7 +127,7 @@ void MonitorCli::showAce(const std::vector<std::string>& a)
     if (a.size() > 2 && equalsIgnoreCase(a[1], "queue")) {
         int h = hexArgument(a[2], "queue header", 0xFF);
         std::vector<int> els = csp.aces().elements(static_cast<uint8_t>(h));
-        fmt::print("queue header {:02X} at guest {:04X}: {} element(s)\n", h, ActionControlElementQueue::headerAddress(h),
+        fmt::print("queue header {:02X} at guest {:04X}: {} elements\n", h, ActionControlElementQueue::headerAddress(h),
                    els.size());
         for (int e : els) fmt::print("  {:04X}\n", e);
         return;
@@ -231,7 +231,7 @@ void MonitorCli::conformance()
     int executed = 0;
     while (executed < 100000 && m_.msp().step()) executed++;
     report("MSP executes phase 1 without external help", executed > 0, sc);
-    fmt::print("     {} instruction(s), then: {}\n", executed,
+    fmt::print("     {} instructions, then: {}\n", executed,
                m_.msp().stopReason().empty() ? std::string("still running") : m_.msp().stopReason());
 
     fmt::print("{} passed, {} failed\n", sc.pass, sc.fail);
