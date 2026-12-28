@@ -224,7 +224,7 @@ def gate(floppy):
 
         check("the protected image is unchanged", digest(floppy) == before)
         out = monitor("diskette")
-        check("the drive answered the writes 45", "write request(s) answered 45, nothing written" in out, out)
+        check("the drive answered the writes 45", "write requests answered 45, nothing written" in out, out)
         check("no request was refused", "REFUSED" not in "".join(transcript[mark:]), tail(transcript))
 
         # The operator's way out: make the diskette writable and retry.

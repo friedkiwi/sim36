@@ -683,7 +683,7 @@ TEST_CASE("snapshot extract: a folder tape comes out as a folder")
     output([&] { session.execute("snapshot save " + ckpt.string()); });
     const fs::path out = m.dir / "tape-out";
     CHECK(contains(output([&] { session.execute("snapshot extract " + ckpt.string() + " tape0 " + out.string()); }),
-                   "2 file(s), 8 bytes, to folder"));
+                   "2 files, 8 bytes, to folder"));
     CHECK(fileBytes(out / "one.bin") == fileBytes(tape / "one.bin"));
     CHECK(fileBytes(out / "sub" / "two.bin") == fileBytes(tape / "sub" / "two.bin"));
     CHECK(contains(refusal([&] { session.execute("snapshot extract " + ckpt.string() + " diskette0 " + (m.dir / "f").string()); }),

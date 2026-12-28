@@ -7,7 +7,7 @@ out=$(run ipl-command)
 checkin "IPL started line" "IPL started: advanced36, disk $(basename "$SIM36_VOLUME"), console W1 (monitor)" "$out"
 checkin "IPL paused line" "IPL paused before instruction 1; use 'step N' or 'start'" "$out"
 checkin "no instruction executed yet" "stopped=False  instructions=0" "$out"
-checkin "one step" "1 instruction(s)" "$out"
+checkin "one step" "1 instructions" "$out"
 checkin "one instruction executed" "stopped=False  instructions=1" "$out"
 checkin "normal SRC line" "SRC posted: 0000  running normally" "$out"
 if printf '%s\n' "$out" | grep -qF "DSPM36 shows"; then

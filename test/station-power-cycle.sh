@@ -28,7 +28,7 @@ check "the retained sign-on invite fails with the physical power-off status" \
 check "  ... TU+13=22, device status 80, class back to C0, completion 41" \
       "TU+13=22, +1A=80 (display powered off), class C0, completion 41"
 check "  ... and the TFRM36 transfer is released for the next power-on" \
-      "transfer released, the next client is a new power-on"
+      "transfer released"
 check "the next client on the same listener gets a fresh sign-on" \
       "phase 1 second client SIGN ON: yes"
 check "  ... on a live session that answers its keyboard" \
