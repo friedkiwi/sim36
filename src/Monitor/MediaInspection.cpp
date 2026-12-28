@@ -620,7 +620,7 @@ std::string unsavedOn(const DisketteBackend& d)
     std::string what;
     if (d.heldTracks() > 0) what = fmt::format("{} formatted track{}", d.heldTracks(), d.heldTracks() == 1 ? "" : "s");
     if (d.capturedWrites())
-        what += (what.empty() ? "changes to " : " and changes to ") + std::filesystem::path(d.path()).filename().string();
+        what += what.empty() ? "changes to the ImageDisk capture" : " and changes to the ImageDisk capture";
     return what;
 }
 

@@ -55,7 +55,7 @@ std::string disketteExtract(storage::DisketteBackend& d, const std::string& key,
 // existing file is replaced only with `replace`; the mounted image never is.
 std::string disketteExport(storage::DisketteBackend& d, const std::string& path, bool replace);
 // What the image file does not have ("3 formatted tracks", "changes to
-// x.imd"); empty when ejecting the diskette loses nothing.
+// the ImageDisk capture"); empty when ejecting the diskette loses nothing.
 std::string unsavedOn(const storage::DisketteBackend& d);
 // The warning for a diskette that leaves the drive, or nothing.
 void warnUnsaved(const storage::DisketteBackend* d);

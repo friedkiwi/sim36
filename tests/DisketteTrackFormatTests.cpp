@@ -324,7 +324,7 @@ TEST_CASE("track format: a capture formatted in another layout survives a checkp
         CHECK(monitor::media::unsavedOn(*d.drive.medium()).empty());
         d.formatAll(1, 76, 256, 0x55);
         CHECK(d.drive.medium()->geometry().dataSectorBytes() == 256);
-        CHECK(monitor::media::unsavedOn(*d.drive.medium()) == "changes to c.imd");
+        CHECK(monitor::media::unsavedOn(*d.drive.medium()) == "changes to the ImageDisk capture");
         CHECK(contains(monitor::media::disketteMap(*d.drive.medium()), "changed records all"));
         d.medium.checkpoint(w);
     }
