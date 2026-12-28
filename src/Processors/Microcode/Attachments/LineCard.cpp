@@ -461,7 +461,6 @@ void LineCard::queueFlag()
     transmitOnes_ = 0;
 }
 
-// The next bits, when the last ones have gone.
 // What follows the last character: a text's check, then pads of ones.
 void LineCard::endCharacters()
 {
@@ -491,6 +490,7 @@ void LineCard::refillStartStop()
     }
 }
 
+// The next bits, when the last ones have gone.
 void LineCard::refill()
 {
     if (!sending_) return;
