@@ -24,6 +24,9 @@
 #   panel enter 0000
 #   panel press load
 #
+# At the IPL sign-on panel: `console type OPER`, Tab four times, `console
+# type 121687`, `console type 120000`, Enter; the main menu follows.
+#
 # Keep a checkpoint at each stage with `snapshot save <file>`.
 
 do ../etc/sim36.sim

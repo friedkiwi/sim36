@@ -20,6 +20,10 @@ starts from the checkpoint the stage before saved:
              machine was set up with the setup's 1000) and Load: the IPL
              from the disk SSP was just generated on, to SSP's IPL sign-on
              panel.
+5. session   the first sign-on, as docs/installing-ssp-5.1.md does it on the
+             native machine (user OPER, date 121687, time 120000), through
+             SSP's IPL procedure to its main menu, then one harmless command
+             (STATUS), whose display waits for the next command.
 
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
@@ -83,6 +87,11 @@ VOLUMES = [2, 5, 6, 7]
 MICROCODE = []
 # The IPL from disk to the IPL sign-on panel.
 DISK_IPL = 900
+# The sign-on's fields, typed; then from Enter to the main menu (SSP's IPL
+# procedure rebuilds its files first), and a command's display.
+TYPE_FIELDS = 10
+SIGNON_TO_MENU = 100
+COMMAND = 40
 
 
 def ebcdic(b):
@@ -283,31 +292,80 @@ def main():
                   % (', '.join('%02d' % v for v in VOLUMES), records, csp[0]))
 
         # 4. the IPL from disk.
-        body = 'diskette eject\npanel function 1\npanel enter 0000\npanel press load\nstop\n' + wait(DISK_IPL)
-        body += 'show cpu\nsnapshot save "%s"\n' % point('ipl')
-        text = run_stage(sim, work, keep, 'ipl', ros, point('generated'), body)
+        if not os.path.isfile(point('ipl')):
+            body = 'diskette eject\npanel function 1\npanel enter 0000\npanel press load\nstop\n' + wait(DISK_IPL)
+            body += 'show cpu\nsnapshot save "%s"\n' % pending('ipl')
+            text = run_stage(sim, work, keep, 'ipl', ros, point('generated'), body)
+            shown = st.screens(text)
+            csp = st.last_csp(text)
+            if csp is None or csp[2] != 'running' or not shown:
+                print('FAIL: disk IPL: the CSP should be running at the sign-on panel; got %s' % (csp,))
+                return 1
+            signon = shown[-1]
+            msp = [int(m.group(1)) for m in MSP_INSTRUCTIONS.finditer(text)]
+            # The IPL sign-on panel: SSP itself runs on the MSP, the panel fills
+            # the screen and waits with the cursor in its first input field, and
+            # the last screens are the same (it waits for the operator).
+            if signon[3] < 5 or signon[0] < 4 or signon[1] < 2:
+                print('FAIL: disk IPL: the IPL sign-on panel should fill the screen with the cursor in a field; '
+                      '%d rows, cursor %d,%d' % (signon[3], signon[0], signon[1]))
+                return 1
+            if len(shown) < 2 or shown[-2][4] != signon[4]:
+                print('FAIL: disk IPL: the sign-on panel should wait for the operator; the screen still changes')
+                return 1
+            if not msp or msp[-1] < 100000:
+                print('FAIL: disk IPL: SSP should be running on the MSP; %s MSP instructions' % (msp[-1] if msp else 'no'))
+                return 1
+            print('ssp-install-5362: the disk IPL reaches the IPL sign-on panel (%d rows, cursor %d,%d), CSP %d, '
+                  'MSP %d instructions' % (signon[3], signon[0], signon[1], csp[0], msp[-1]))
+            accept('ipl')
+
+        # 5. the first sign-on, SSP's main menu, and one harmless command.
+        def signon_line(n):
+            return 'console send tab\n' * n
+        body = ('console screen\nconsole type OPER\n' + signon_line(4) +
+                'console type 121687\nconsole type 120000\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
+                'console send Enter\n' + wait(SIGNON_TO_MENU) +
+                'console type STATUS\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
+                'console send Enter\n' + wait(COMMAND) +
+                'show cpu\nsnapshot save "%s"\n' % point('session'))
+        text = run_stage(sim, work, keep, 'session', ros, point('ipl'), body)
         shown = st.screens(text)
         csp = st.last_csp(text)
-        if csp is None or csp[2] != 'running' or not shown:
-            print('FAIL: disk IPL: the CSP should be running at the sign-on panel; got %s' % (csp,))
+        menu_at = 2 + SIGNON_TO_MENU // CHUNK
+        command_at = menu_at + 1 + COMMAND // CHUNK
+        if csp is None or csp[2] != 'running' or len(shown) != command_at:
+            print('FAIL: session: the run stopped early; %d console screens, CSP %s' % (len(shown), csp))
             return 1
-        signon = shown[-1]
-        msp = [int(m.group(1)) for m in MSP_INSTRUCTIONS.finditer(text)]
-        # The IPL sign-on panel: SSP itself runs on the MSP, the panel fills
-        # the screen and waits with the cursor in its first input field, and
-        # the last screens are the same (it waits for the operator).
-        if signon[3] < 5 or signon[0] < 4 or signon[1] < 2:
-            print('FAIL: disk IPL: the IPL sign-on panel should fill the screen with the cursor in a field; '
-                  '%d rows, cursor %d,%d' % (signon[3], signon[0], signon[1]))
+        before, typed, menu = shown[0], shown[1], shown[menu_at - 1]
+        typed_menu, command = shown[menu_at], shown[command_at - 1]
+        # The date and time fields filled to their last digit move the
+        # cursor on to the next field (the time field's last digit asks the
+        # station whether the field is full).
+        if typed[0] <= before[0] + 2:
+            print('FAIL: session: the sign-on fields should fill and move the cursor on; cursor %d,%d from %d,%d'
+                  % (typed[0], typed[1], before[0], before[1]))
             return 1
-        if len(shown) < 2 or shown[-2][4] != signon[4]:
-            print('FAIL: disk IPL: the sign-on panel should wait for the operator; the screen still changes')
+        # Enter: SSP's IPL procedure runs and ends at the main menu, which
+        # waits for a command with the cursor in its command field; every
+        # key reached the controller.
+        if menu[4] == typed[4] or shown[menu_at - 2][4] != menu[4] or menu[1] < 2:
+            print('FAIL: session: Enter should lead to a menu that waits in a field; cursor %d,%d' % (menu[0], menu[1]))
             return 1
-        if not msp or msp[-1] < 100000:
-            print('FAIL: disk IPL: SSP should be running on the MSP; %s MSP instructions' % (msp[-1] if msp else 'no'))
+        if menu[2] <= typed[2]:
+            print('FAIL: session: the sign-on keys should reach the controller; %d delivered' % menu[2])
             return 1
-        print('ssp-install-5362: the disk IPL reaches the IPL sign-on panel (%d rows, cursor %d,%d), CSP %d, '
-              'MSP %d instructions' % (signon[3], signon[0], signon[1], csp[0], msp[-1]))
+        # The command: its display replaces the menu and waits, ready for
+        # the next command with the cursor in the menu's command field.
+        if command[4] == typed_menu[4] or shown[command_at - 2][4] != command[4] or command[3] < 5:
+            print('FAIL: session: the command should show its own display and wait')
+            return 1
+        if (command[0], command[1]) != (menu[0], menu[1]) or command[2] <= typed_menu[2]:
+            print('FAIL: session: after the command the cursor should be back in the command field; cursor %d,%d, '
+                  'menu %d,%d' % (command[0], command[1], menu[0], menu[1]))
+            return 1
+        print('ssp-install-5362: signed on to the main menu (cursor %d,%d), a command shown (%d rows), %d keys, CSP %d'
+              % (menu[0], menu[1], command[3], command[2], csp[0]))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 0
