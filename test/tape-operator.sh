@@ -55,7 +55,7 @@ EOF
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/ops.sim" 2>&1)
 
 check "an empty drive reports itself empty     " "tape drive: EMPTY"
-check "a missing path is refused, not created    " "REFUSED $TMP/mistyped.tap: $TMP/mistyped.tap does not exist"
+check "a missing path is refused, not created    " "tape load: $TMP/mistyped.tap: $TMP/mistyped.tap does not exist"
 check "  ... and \`new\` creates a blank TAP      " "mounted $TMP/created.tap, volume (unlabeled)"
 check "  ... or a blank AWSTAPE by its name     " "mounted $TMP/created.aws, volume (unlabeled)"
 [ ! -e "$TMP/mistyped.tap" ] && ok "the mistyped path was not created        " \

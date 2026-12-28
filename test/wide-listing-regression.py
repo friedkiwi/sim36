@@ -32,7 +32,7 @@ import sim36env  # noqa: E402
 from tn5250drive import WIDE_COLS, WIDE_ROWS, Session  # noqa: E402
 
 LISTING = "LISTLIBR ALL,PROC,#LIBRARY"
-WARNING = "SSP switched this station to 27x132 (Clear Unit Alternate)"
+WARNING = "SSP set 27x132, but"
 
 
 def main():

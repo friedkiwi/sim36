@@ -116,7 +116,7 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
             // Refused, with the reason, rather than mounted with a guessed
             // layout: a diskette whose geometry is invented reads plausible
             // rubbish.
-            fmt::print("REFUSED {}: {}\n", a[2], why);
+            fmt::print("diskette insert: {}: {}\n", a[2], why);
             return;
         }
         drive.insert(std::move(d));
@@ -278,7 +278,7 @@ void MonitorCli::tape(const std::vector<std::string>& a)
         if (!back) {
             // Refused, with the reason, rather than mounted blind: the same
             // answer `diskette insert` gives a bad container.
-            fmt::print("REFUSED {}: {}\n", a[2], why);
+            fmt::print("tape load: {}: {}\n", a[2], why);
             return;
         }
         std::string path = back->path();
@@ -310,7 +310,7 @@ void MonitorCli::tape(const std::vector<std::string>& a)
         std::string owner = a.size() > 4 ? a[4] : "S36REFEMU";
         std::string why;
         if (!storage::initializeTape(a[2], a[3], owner, why)) {
-            fmt::print("REFUSED {}: {}\n", a[2], why);
+            fmt::print("tape init: {}: {}\n", a[2], why);
             return;
         }
         fmt::print("initialised tape {}: volume {}, owner {} (one VOL1 label, then two tape marks)\n", a[2],
@@ -331,12 +331,12 @@ void MonitorCli::tape(const std::vector<std::string>& a)
     }
     storage::ITapeBackend* medium = drive.medium();
     if (what == "position") {
-        if (!medium) { fmt::print("REFUSED: the tape drive is empty\n"); return; }
+        if (!medium) { fmt::print("tape position: the drive is empty\n"); return; }
         fmt::print("tape position: {}\n", medium->readPosition().toString());
         return;
     }
     if (what == "rewind") {
-        if (!medium || !medium->loaded()) { fmt::print("REFUSED: the tape drive is not ready\n"); return; }
+        if (!medium || !medium->loaded()) { fmt::print("tape rewind: the drive is not ready\n"); return; }
         medium->rewind();
         fmt::print("tape rewind: Ok; {}\n", medium->readPosition().toString());
         return;
@@ -346,7 +346,7 @@ void MonitorCli::tape(const std::vector<std::string>& a)
             fmt::print("tape space <block|file> <count>\n");
             return;
         }
-        if (!medium || !medium->loaded()) { fmt::print("REFUSED: the tape drive is not ready\n"); return; }
+        if (!medium || !medium->loaded()) { fmt::print("tape space: the drive is not ready\n"); return; }
         const int count = parseInt(a[3]);
         int spaced = 0;
         const bool files = toLower(a[2]) == "file";
@@ -357,9 +357,9 @@ void MonitorCli::tape(const std::vector<std::string>& a)
     }
     if (what == "mark") {
         if (a.size() > 3) { fmt::print("tape mark [count]\n"); return; }
-        if (!medium || !medium->loaded()) { fmt::print("REFUSED: the tape drive is not ready\n"); return; }
+        if (!medium || !medium->loaded()) { fmt::print("tape mark: the drive is not ready\n"); return; }
         const int count = a.size() == 3 ? parseInt(a[2]) : 1;
-        if (count < 1) { fmt::print("REFUSED: tape mark count must be positive\n"); return; }
+        if (count < 1) { fmt::print("tape mark: the count must be positive\n"); return; }
         int written = 0;
         TapeResult result = TapeResult::Ok;
         for (; written < count; ++written) {

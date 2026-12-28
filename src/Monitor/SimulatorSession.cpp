@@ -287,10 +287,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         throw MonitorError("unknown command '" + a[0] +
                            "'; use ipl/start/stop, step N, wait idle, or show status");
     if (command == nullptr && verb == "security")
-        throw MonitorError(
-            "'security' has been removed: it never reached guest storage. Use "
-            "'listener-auto-signon [on|off]' (inverted sense: old 'security on' is "
-            "'listener-auto-signon off').");
+        throw MonitorError("'security' has been removed; 'security on' is now 'listener-auto-signon off'");
     if (command == nullptr) throw MonitorError("unknown command '" + a[0] + "' - try help");
 
     if (verb == "quit") { quitRequested_ = true; return; }
@@ -622,10 +619,7 @@ void SimulatorSession::setMachine(const Args& a)
         throw MonitorError("'set machine load-source' has been removed; use 'set machine ipl-source disk|diskette|tape'");
     } else if (key == "listener-auto-signon") definition_.listenerAutoSignOn = parseBool(a[3]);
     else if (key == "security")
-        throw MonitorError(
-            "'set machine security' has been removed: it never reached guest storage. "
-            "Use 'set machine listener-auto-signon on|off' (inverted sense: old "
-            "'security on' is 'listener-auto-signon off').");
+        throw MonitorError("'set machine security' has been removed; 'security on' is now 'listener-auto-signon off'");
     else if (key == "signon-use-router") definition_.consoleSignOnUseRouter = parseBool(a[3]);
     else if (key == "signon-statement") definition_.consoleSignOnStatement = parseBool(a[3]);
     else if (key == "signon-request") definition_.consoleSignOnRequest = parseBool(a[3]);
