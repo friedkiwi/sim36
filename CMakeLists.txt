@@ -389,6 +389,7 @@ target_link_libraries(sim36_snusnu_partner PRIVATE sim36core)
 if(UNIX)
     add_executable(sim36_twx1_terminal tests/Twx1Terminal.cpp)
     target_link_libraries(sim36_twx1_terminal PRIVATE sim36core)
+    set(SIM36_TWX1_TERMINAL_FILE "$<TARGET_FILE:sim36_twx1_terminal>")
 endif()
 
 enable_testing()
@@ -474,6 +475,9 @@ if(Python3_Interpreter_FOUND)
                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/create-media.py)
     set_tests_properties(create_media PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool tn5250drive_replies create_media)
+    # Message style (docs/messages.md): no new violations, and the baseline only shrinks.
+    add_test(NAME message_style COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-messages.py)
+    list(APPEND SIM36_SELF_CONTAINED_GATES message_style)
     # Commands typed while the monitor is busy, on a pseudo-terminal.
     if(UNIX)
         sim36_add_test(NAME monitor_type_ahead BINDS_PORTS
@@ -523,7 +527,7 @@ if(Python3_Interpreter_FOUND)
     # twelve minutes.
     sim36_add_test(NAME ssp_install_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ssp-install-5362.py)
     set_tests_properties(ssp_install_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
-        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_TWX1_TERMINAL=${SIM36_TWX1_TERMINAL_FILE}")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
@@ -586,6 +590,9 @@ if(Python3_Interpreter_FOUND)
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;PYTHON=${Python3_EXECUTABLE}")
 endif()
 set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
+if(TEST message_style)
+    set_tests_properties(message_style PROPERTIES LABELS "gate;quick")
+endif()
 
 # The volume gates: each needs SIM36_VOLUME (a System/36 volume image) and
 # exits 77 without it.  The first list runs on the shell alone; the second

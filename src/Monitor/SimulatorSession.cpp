@@ -289,10 +289,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         throw MonitorError("unknown command '" + a[0] +
                            "'; use ipl/start/stop, step N, wait idle, or show status");
     if (command == nullptr && verb == "security")
-        throw MonitorError(
-            "'security' has been removed: it never reached guest storage. Use "
-            "'listener-auto-signon [on|off]' (inverted sense: old 'security on' is "
-            "'listener-auto-signon off').");
+        throw MonitorError("'security' has been removed; 'security on' is now 'listener-auto-signon off'");
     if (command == nullptr) throw MonitorError("unknown command '" + a[0] + "' - try help");
 
     if (verb == "quit") { quitRequested_ = true; return; }
@@ -569,9 +566,7 @@ void SimulatorSession::setTerminal(const Args& a)
     if (a.size() >= 3 && eq(a[2], "multiplex")) setMultiplex(a);
     else if (a.size() >= 3 && eq(a[2], "twx1")) setTwx1(a);
     else
-        throw MonitorError("set terminal multiplex on|off | "
-                           "set terminal multiplex listen <host>:<port> | "
-                           "set terminal twx1 <bus> listen <host>:<port>|off");
+        throw MonitorError("set terminal multiplex on|off|listen <host>:<port> or twx1 <bus> listen <host>:<port>|off");
 }
 
 void SimulatorSession::setMachine(const Args& a)
@@ -628,10 +623,7 @@ void SimulatorSession::setMachine(const Args& a)
         throw MonitorError("'set machine load-source' has been removed; use 'set machine ipl-source disk|diskette|tape'");
     } else if (key == "listener-auto-signon") definition_.listenerAutoSignOn = parseBool(a[3]);
     else if (key == "security")
-        throw MonitorError(
-            "'set machine security' has been removed: it never reached guest storage. "
-            "Use 'set machine listener-auto-signon on|off' (inverted sense: old "
-            "'security on' is 'listener-auto-signon off').");
+        throw MonitorError("'set machine security' has been removed; 'security on' is now 'listener-auto-signon off'");
     else if (key == "signon-use-router") definition_.consoleSignOnUseRouter = parseBool(a[3]);
     else if (key == "signon-statement") definition_.consoleSignOnStatement = parseBool(a[3]);
     else if (key == "signon-request") definition_.consoleSignOnRequest = parseBool(a[3]);

@@ -110,7 +110,7 @@ autoinstall: installed: RPG II (5727-RG6)
 autoinstall: substitution: COBOL: 5727-CB1 R5 M0 (owner 5727CB1R590, a 5.25-inch copy in Software1): no R5 M1 COBOL is on bitsavers
 ...
 autoinstall: skipped: FORTRAN, Assembler, DSU (...)
-autoinstall: done: 16 licensed programs installed, the system was stopped with STOP SYSTEM and powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps this setup
+autoinstall: done: 16 licensed programs installed and the system powered off; 'ipl' starts it
 ```
 
 To shut down, `autoinstall` presses Sys Req, enters STOP SYSTEM, and

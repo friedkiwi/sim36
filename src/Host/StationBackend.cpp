@@ -234,11 +234,8 @@ void StationBackend::installSession(std::shared_ptr<Telnet5250Session> session)
 void StationBackend::onKindMismatch(const std::string& terminalType, StationKind announced)
 {
     sessionsRejected_++;
-    trace_->ws("{}: REFUSED - this endpoint is a {} station and the client announced TERMINAL-TYPE {}, which is a {} "
-               "type (RFC 1205 section 2 lists the display types, RFC 2877 section 9 the printer ones). The two "
-               "families negotiate identically and differ only in record framing, so a mismatch would look like a "
-               "working session and carry nothing",
-               label_, kindText(kind_), terminalType, kindText(announced));
+    trace_->ws("{}: session refused: terminal type {} is a {}, this is a {} station", label_, terminalType,
+               kindText(announced), kindText(kind_));
     detach();
 }
 
@@ -1085,10 +1082,7 @@ void WorkstationBackend::noteScreenSize(const std::shared_ptr<Telnet5250Session>
         if (wideWarned_.lock() == session) return;
         wideWarned_ = session;
     }
-    fmt::print("{}: SSP switched this station to 27x132 (Clear Unit Alternate), but the client negotiated {}, "
-               "a {} display. SSP takes the screen size from the station's device code in its own configuration "
-               "(CNFIGSSP), not from the terminal: connect with a 27x132 terminal type (IBM-3477-FC, IBM-3477-FG or "
-               "IBM-3180-2), or give the station a 24x80 device code in CNFIGSSP.\n",
+    fmt::print("{}: SSP set 27x132, but {} is a {} display; connect as IBM-3477-FC or use a 24x80 device code\n",
                label(), type, TerminalTypes::describe(screen));
     std::fflush(stdout);
 }
