@@ -1626,7 +1626,7 @@ TEST_CASE("SVC 1A logs an enabled function into the main storage trace table and
     // Enabled in 0250 but no table set up yet: refused.
     m.state.writeByte(0x0252, 0x80);
     CHECK_FALSE(m.csp.svc(log));
-    CHECK(m.csp.lastRefusal().find("no transient 0E request has set up") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("no main storage trace table is set up") != std::string::npos);
 
     m.request(0xA6);
     REQUIRE(m.transient(0x0E));
@@ -1719,7 +1719,7 @@ TEST_CASE("the supervisor call error exit stops the machine in a system task and
         CHECK_FALSE(assignZero(m));
         CHECK(m.csp.lastRefusal().find(fmt::format("SVC 06: the SVC error exit code 52 in system task 00{:02X}", id)) !=
               std::string::npos);
-        CHECK(m.csp.lastRefusal().find("invalid-request abend with MIC 0052: system termination, the machine stops") !=
+        CHECK(m.csp.lastRefusal().find("invalid-request abend, MIC 0052: system termination, machine stops") !=
               std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
         CHECK(m.state.readHalf(tb + TaskBlock::kOffMic) == 0x0000);
@@ -1787,7 +1787,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x09}});
         CHECK_FALSE(dump(m, 0x01F4));
         CHECK(m.csp.lastRefusal().find("in system task 0009") != std::string::npos);
-        CHECK(m.csp.lastRefusal().find("invalid-request abend with MIC 0500") != std::string::npos);
+        CHECK(m.csp.lastRefusal().find("invalid-request abend, MIC 0500") != std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
     }
 

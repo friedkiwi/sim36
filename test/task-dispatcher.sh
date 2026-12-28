@@ -122,7 +122,7 @@ check "25  not an event wait -> returns    " 'SVC 25: task block 0D80 is not in 
 # --- SVC 17 ------------------------------------------------------------------
 check "17  suspend check refuses tb+14..15 " 'SVC 17: the suspend check refuses task block 0D80 - the high byte of tb+14..15 is non-zero'
 check "17  refused -> PSR High             " 'PSR 04'
-check "17  the wait is deferred to tb+6    " 'the task-wait request defers the wait into tb+6 = 02'
+check "17  the wait is deferred to tb+6    " 'wait deferred into tb+6 = 02'
 check "17  D now shows tb+6 = 02           " '000d80  e3 c2 00 04 80 20 02 30 00 02'
 check "17  accepted for B                  " 'SVC 17: the task wait - task block 0C00 waits on TB_STAT2 (tb+5) = 02'
 check "17  accepted -> PSR Equal           " 'PSR 01'

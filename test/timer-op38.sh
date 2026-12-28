@@ -54,7 +54,7 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 check "op38 removes matching task/key        " \
   'matching registration removed'
 check "second op38 reports an actual miss    " \
-  'no matching registration, remaining 0 unit(s) -> zoned 00:00:00 at +2..+7'
+  'no matching registration, remaining 0 units -> zoned 00:00:00 at +2..+7'
 check "cancel frees the kept element          " \
   'transient 0A timer purge (cancel): element'
 check "cancel returns type-8 zoned time      " \
