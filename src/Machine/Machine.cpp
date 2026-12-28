@@ -294,7 +294,7 @@ processors::controlstorage::As36ControlStorageProcessor& Machine::nativeControlS
 {
     if (auto* native = csp_->nativeModel()) return *native;
     throw std::runtime_error(fmt::format(
-        "this needs the native control storage model; the {} control storage processor ({}) does not provide it",
+        "this needs the native control storage model; the {} CSP ({}) does not have it",
         csp_->modelName(), configuration::cspKindName(csp_->kind())));
 }
 
