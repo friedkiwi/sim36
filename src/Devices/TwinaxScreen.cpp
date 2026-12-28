@@ -159,7 +159,7 @@ void TwinaxScreen::startField(int ffw, int next, uint8_t attribute, int length)
             known->ffw = static_cast<uint16_t>(ffw);
             if (next >= 0) known->next = next;
             length = known->length;
-        } else {
+        } else if (length > 0) {
             Field f;
             f.start = start;
             f.length = std::min(length, size() - start);
@@ -391,7 +391,7 @@ std::vector<uint8_t> TwinaxScreen::content(const Field& f, bool full) const
 {
     std::vector<uint8_t> b;
     for (int n = 0; n < f.typable(); n++) b.push_back(cells_[static_cast<std::size_t>((f.start + n) % size())]);
-    if (f.typable() < f.length && cells_[static_cast<std::size_t>((f.start + f.typable()) % size())] == kMinus)
+    if (f.signCell() && cells_[static_cast<std::size_t>((f.start + f.typable()) % size())] == kMinus)
         b.back() = static_cast<uint8_t>((b.back() & 0x0F) | 0xD0);
     if (full) b.resize(static_cast<std::size_t>(f.length), 0x00);
     else
@@ -528,7 +528,7 @@ bool TwinaxScreen::restore(const uint8_t* data, int length)
         f.length = r.half();
         f.ffw = static_cast<uint16_t>(r.half());
         f.next = r.half() - 1;
-        if (f.start + f.length > s.size()) return false;
+        if (f.length < 1 || f.start + f.length > s.size()) return false;
         s.fields_.push_back(f);
     }
     std::vector<uint8_t> cells;
@@ -940,8 +940,9 @@ void TwinaxScreen::fieldExit(Key how)
     if (f == nullptr) return operatorError(5);
     if (inserting_) return operatorError(13);
     const bool minus = how == Key::FieldMinus;
-    const bool zoned = f->shift() == 3 || f->shift() == 5;
-    if (minus && !f->isSigned() && !zoned) return operatorError(16);
+    // Where a minus goes into the last digit's zone.
+    const bool zoned = f->shift() == 3 || f->shift() == 5 || (f->isSigned() && !f->signCell());
+    if (minus && !f->signCell() && !zoned) return operatorError(16);
     if ((f->ffw & 0x0008) != 0 && !f->modified()) return operatorError(21);
     const auto start = cells_.begin() + f->start;
     const int typed = exitRequired_ ? f->typable() : std::min(cursor_ - f->start, f->typable());
@@ -956,7 +957,7 @@ void TwinaxScreen::fieldExit(Key how)
         std::rotate(start, start + typed, start + f->typable());
         std::fill(start, start + f->typable() - typed, f->adjust() == 5 ? kZero : kBlank);
     }
-    if (minus && f->isSigned()) start[f->typable()] = kMinus;
+    if (minus && f->signCell()) start[f->typable()] = kMinus;
     if (minus && zoned) {
         uint8_t& digit = start[f->typable() - 1];
         digit = static_cast<uint8_t>((digit & 0x0F) | 0xD0);

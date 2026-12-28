@@ -316,3 +316,84 @@ TEST_CASE("twinax screen: the Enhanced keyboard's codes")
     o.screen.key(0x58);
     CHECK(o.read() == Bytes{5, 14, 0xF1, 0x11, 5, 11} + text("aB2"));
 }
+
+TEST_CASE("twinax screen: one-cell fields, also in the screen's last cell")
+{
+    constexpr uint8_t kFieldMinus = 0x4E;
+    struct Case {
+        uint16_t ffw;
+        uint8_t minus;   // the cell after "5" and Field-, 0: refused
+    };
+    for (const Case c : {Case{0x5740, 0xD5}, Case{0x5705, 0xD5}, Case{0x5340, 0xD5}, Case{0x5305, 0xD5}, Case{0x5540, 0xD5},
+                         Case{0x5047, 0x00}, Case{0x5747, 0xD5}})
+        for (const uint8_t col : {uint8_t{10}, uint8_t{79}}) {
+            CAPTURE(c.ffw);
+            CAPTURE(col);
+            const uint8_t row = 24, at = static_cast<uint8_t>(col + 1);
+            const Bytes one = {0x11, row, col, 0x1D, static_cast<uint8_t>(c.ffw >> 8), static_cast<uint8_t>(c.ffw), 0x24, 0, 1};
+            const auto start = [&](Operator& o) {
+                o.panel(one);
+                REQUIRE(o.screen.cursor() == 23 * 80 + col);
+            };
+            const auto answer = [&](Operator& o) {
+                o.press("Reset");
+                o.press("Enter");
+                if (o.screen.inError()) {   // typed and not exited
+                    o.press("Reset");
+                    o.press("FieldExit");
+                    o.press("Enter");
+                }
+                return o.screen.takeInput();
+            };
+            Operator o;
+            start(o);
+            o.type("5");
+            CHECK(o.cell(row, at) == 0xF5);
+            o.press("Backspace");
+            o.press("Right");
+            o.screen.key(0x6D);
+            o.type("5");
+            o.screen.key(kFieldMinus);
+            if (c.minus == 0) CHECK(o.error() == "0016");
+            auto in = answer(o);
+            REQUIRE(in);
+            REQUIRE(in->all.size() == 4);
+            CHECK(in->all[3] == (c.minus == 0 ? 0xF5 : c.minus));
+            REQUIRE(in->modified.size() == 7);
+            CHECK(in->modified[6] == in->all[3]);
+
+            // Nothing typed: Field- has no digit to sign.
+            start(o);
+            o.screen.key(kFieldMinus);
+            CHECK(o.error() == (c.minus == 0 ? "0016" : "0026"));
+            o.press("Reset");
+            o.press("FieldPlus");
+            REQUIRE(answer(o));
+
+            start(o);
+            o.press("Dup");
+            CHECK(o.cell(row, at) == 0x1C);
+            o.press("Delete");
+            CHECK(o.cell(row, at) == 0x00);
+            o.press("Insert");
+            o.type("5");
+            CHECK(o.error() == "0012");
+            REQUIRE(answer(o));
+
+            // A minus the program put there itself.
+            o.panel(one + Bytes{0x11, row, at, 0x60});
+            o.press("Enter");
+            in = o.screen.takeInput();
+            REQUIRE(in);
+            CHECK(in->all == Bytes{row, at, 0xF1, 0x60});
+        }
+}
+
+TEST_CASE("twinax screen: a field of no length is none")
+{
+    Operator o;
+    o.panel(Bytes{0x11, 24, 80, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x00});
+    CHECK(o.screen.fields().empty());
+    o.press("Backspace");
+    CHECK(o.screen.cursor() == 24 * 80 - 1);
+}

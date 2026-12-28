@@ -102,8 +102,10 @@ public:
         int adjust() const { return ffw & 7; }
         bool rightAdjust() const { return adjust() == 5 || adjust() == 6; }
         bool isSigned() const { return shift() == kSigned; }
-        // The cells keys can reach: a signed field's last one is its sign.
-        int typable() const { return isSigned() && length > 1 ? length - 1 : length; }
+        // A signed field's last cell is its sign, unless it is the only one.
+        bool signCell() const { return isSigned() && length > 1; }
+        // The cells keys can reach.
+        int typable() const { return signCell() ? length - 1 : length; }
         static constexpr uint16_t kModified = 0x0800;
         static constexpr int kSigned = 7;
     };

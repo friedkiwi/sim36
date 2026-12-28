@@ -3,9 +3,13 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Devices/DeviceCodes.h"
@@ -106,7 +110,7 @@ struct Cable final : host::TwinaxCable {
 struct Bus {
     monitor::Tracer trace;
     Cable cable;
-    int rings = 0;
+    std::atomic<int> rings{0};
     std::vector<std::unique_ptr<host::WorkstationBackend>> idle;
     std::vector<std::unique_ptr<devices::TwinaxWorkstation>> stations;
     std::vector<std::unique_ptr<devices::TwinaxPrinter>> printers;
@@ -396,4 +400,56 @@ TEST_CASE("twinax controller: a slot on a cable is what answered until it is con
     CHECK(display.isPrinter);
     display.settleKind();
     CHECK(display.isPrinter);
+}
+
+TEST_CASE("twinax controller: the guest writes and reads while the operator types")
+{
+    // The controller on its own thread, the guest on this one.  The models'
+    // lineTime stands still, so a slow host cannot make a display reset.
+    Bus b;
+    Station& console = b.plug(0);
+    b.plug(1);
+    b.cable.printers[2];
+    auto& s = *b.stations[0];
+    auto& other = *b.stations[1];
+    b.controller->start();
+    Bytes enter;
+    REQUIRE(Station::keyCodes("Enter", enter));
+    const auto waitFor = [](const std::function<bool()>& what) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < end) {
+            if (what()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    REQUIRE(waitFor([&] { return other.attached(); }));
+    for (int n = 0; n < 12; n++) {
+        b.put(0, kPanel, true);
+        REQUIRE(console.typeText("abc"));
+        console.pressKeys(enter);
+        // The guest is busy on both displays while the keys come in.
+        uint16_t cursor = 0;
+        uint8_t aid = 0;
+        REQUIRE(waitFor([&] {
+            b.put(1, kPanel);
+            b.put(0, Bytes{0x04, 0x11, 0x00, 0x00, 0x11, 9, 9} + text("busy"));
+            other.setMessageWaiting(n % 2 == 0);
+            const Bytes line(40, 0xC1);
+            b.printers[2]->sendDataStream(line.data(), 0, 40);
+            (void)s.statusText();
+            (void)b.printers[2]->statusText();
+            s.takeAttentionPending();
+            return s.tryTakeInputStatus(cursor, aid);
+        }));
+        CHECK(aid == 0xF1);
+        Bytes fields;
+        REQUIRE(s.tryTakeInputFields(0x22, fields));
+        CHECK(fields == Bytes{5, 14, 0xF1, 0x11, 5, 11} + text("abc"));
+        REQUIRE(s.beginSaveScreen());
+        Bytes saved;
+        REQUIRE(s.tryTakeSaveScreen(saved));
+        CHECK(s.restoreScreen(saved.data(), 0, static_cast<int>(saved.size())));
+    }
+    b.controller->stop();
 }
