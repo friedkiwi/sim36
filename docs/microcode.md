@@ -200,7 +200,7 @@ csp   transient 18: direct area word 664 = 00064A -> control storage module 8084
 
 ## Inspecting the media
 
-The monitor lists what the microcode media hold. These commands only read.
+The monitor lists what the microcode media hold. These commands only read the media.
 Before IPL they work on the images that `attach` names: each command opens
 the image read-only, reads it and closes it again. They construct no
 machine, and `show config` still says `configuration editable` afterwards.
@@ -214,6 +214,7 @@ capture mounted write-enabled, that includes the guest's changes in memory.
 | `diskette map` | the layout track by track. On an ImageDisk capture it also shows each record with a deleted-data mark, the sectors the capture could not read, and the records changed in memory since the mount (compared with the capture file, which is never written) |
 | `diskette modules [name\|id]` | the module directory of a microcode or diagnostic diskette, or one module: its ID, selector, link type, class, origin, sizes, extent and external symbols |
 | `diskette extract <name\|id> <file> [text]` | the module's records, or its text alone, to a host file |
+| `diskette export <file.imd> [--yes]` | writes the whole diskette to an ImageDisk file, with its deleted-data marks and any changes in memory. An existing file needs `--yes` or a confirmation |
 | `lib cs [id]` | the fixed disk's load-module directory at sector 65 (above), with the module names from the inserted diskette's directory when it has one |
 | `lib cs <id> extract <file>` | that module's sectors to a host file |
 | `dis cs module <name\|id> [address] [count]` | the module's text disassembled at the control storage addresses it is linked for, as `dis cs` lists control storage. It looks on the diskette first, then in the disk's directory, where the address is the module's page |

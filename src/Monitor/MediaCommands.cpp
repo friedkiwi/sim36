@@ -101,6 +101,7 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     std::string what = a.size() > 1 ? toLower(a[1]) : "show";
 
     if (what == "eject") {
+        media::warnUnsaved(drive.medium());
         fmt::print("{}\n", drive.eject() ? "diskette ejected" : "the drive is already empty");
         return;
     }
@@ -119,11 +120,13 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
             fmt::print("diskette insert: {}: {}\n", a[2], why);
             return;
         }
+        media::warnUnsaved(drive.medium());
         drive.insert(std::move(d));
         what = "show";
     }
 
-    if (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract") {
+    if (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract" ||
+        what == "export") {
         if (!drive.hasMedium()) {
             fmt::print("the diskette drive is empty\n");
             return;
@@ -133,7 +136,8 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     }
 
     if (what != "show") {
-        fmt::print("diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]\n");
+        fmt::print("diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]|"
+                   "export <file.imd> [--yes]]\n");
         return;
     }
 
@@ -155,6 +159,8 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
+    if (const std::string unsaved = media::unsavedOn(*drive.medium()); !unsaved.empty())
+        fmt::print("  unsaved     {} (in memory only; 'diskette export' keeps them)\n", unsaved);
     // What the guest asked of the drive is the device layer's to count.
     const auto& device = m_.devices().diskette;
     fmt::print("  reads {} ({} records)   writes {} ({} records)\n", device.readsIssued(), device.recordsRead(),

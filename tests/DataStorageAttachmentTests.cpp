@@ -1127,6 +1127,16 @@ TEST_CASE("diskette: read ID, a missing sector, an empty drive and a write to a 
     r = b.result();
     CHECK(r[0] == 0x40);
     CHECK(r[1] == 0x02);
+    // So is a format of it, which changes nothing.
+    const std::vector<uint8_t> before = d.bytes();
+    b.toControlStorage(0x2000, 1, 60);
+    b.put(0x6, 0x80);
+    b.command({0x4D, 0x00, 0x02, 0x0F, 0x1B, 0xE5});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    r = b.result();
+    CHECK(r[0] == 0x40);
+    CHECK(r[1] == 0x02);
+    CHECK(d.bytes() == before);
 }
 
 TEST_CASE("diskette: a read in the other density finds no address mark after two turns")

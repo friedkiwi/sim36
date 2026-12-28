@@ -509,6 +509,10 @@ TEST_CASE("media: before IPL the commands read the attached images and construct
     const fs::path out = m.dir / "offline.bin";
     CHECK(contains(output([&] { session.execute("diskette extract PROGA " + out.string() + " text"); }), "8 bytes of text"));
     CHECK(fs::file_size(out) == 8);
+    const fs::path imd = m.dir / "exported.imd";
+    CHECK(contains(output([&] { session.execute("diskette export " + imd.string()); }), "diskette export: 154 tracks"));
+    CHECK(contains(refusal([&] { session.execute("diskette export " + imd.string()); }), "exists; use --yes to replace it"));
+    CHECK(contains(output([&] { session.execute("diskette export " + imd.string() + " --yes"); }), "154 tracks"));
     // Still no machine: a machine-only command is refused as before.
     CHECK(contains(refusal([&] { session.execute("dump 0"); }), "requires a constructed machine"));
     CHECK(contains(refusal([&] { session.execute("diskette eject"); }), "requires a constructed machine"));
@@ -526,6 +530,8 @@ TEST_CASE("media: completion offers the inspection forms")
     CHECK(has(CommandRegistry::complete({"lib", "cs", "8123"}), "extract"));
     CHECK(has(CommandRegistry::complete({"dis", "cs"}), "module"));
     CHECK(CommandRegistry::complete({"diskette", "extract", "PROGA"}).paths);
+    CHECK(CommandRegistry::complete({"diskette", "export"}).paths);
+    CHECK(has(CommandRegistry::complete({"diskette", "export", "x.imd"}), "--yes"));
     CHECK(has(CommandRegistry::complete({"snapshot"}), "extract"));
     CHECK(has(CommandRegistry::complete({"snapshot", "extract", "x.ckpt"}), "tape0.file"));
     CHECK(CommandRegistry::complete({"snapshot", "extract", "x.ckpt", "disk0"}).paths);

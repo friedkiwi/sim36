@@ -85,7 +85,7 @@ const std::vector<Command>& table()
         {"iob", L::Machine, "inspection", "iob <address>", "decode an I/O block", {}},
         {"tu", L::Machine, "inspection", "tu <address>", "decode a terminal unit block", {"tub"}},
         {"diskread", L::Machine, "device", "diskread <sector> [count]", "issue an SVC 40 disk read", {}},
-        {"diskette", L::Machine, "device", "diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]", "inspect or change the diskette", {}},
+        {"diskette", L::Machine, "device", "diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]|export <file.imd> [--yes]]", "inspect or change the diskette", {}},
         {"tape", L::Machine, "device", "tape [load <path> [ro|new]|unload|init <path> <volid>|status|position|rewind|space <block|file> <n>|mark [n]|wrap [on|off]|vtoc|files]", "inspect or operate the tape drive; `wrap on` plugs the 6157 wrap connector in place of the drive", {}},
         {"dsktread", L::Machine, "device", "dsktread <c> <h> <r> [count]", "issue a diskette read", {}},
         {"dsktwrite", L::Machine, "device", "dsktwrite <c> <h> <r> <hex>", "issue a diskette write", {}},
@@ -385,8 +385,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "lib" && pos == 4 && at(1, "cs") && at(3, "extract")) {
         out.paths = true;
     } else if (verb == "diskette") {
-        if (pos == 1) words({"insert", "eject", "vtoc", "files", "map", "modules", "extract"});
-        else if (pos == 2 && at(1, "insert")) out.paths = true;
+        if (pos == 1) words({"insert", "eject", "vtoc", "files", "map", "modules", "extract", "export"});
+        else if (pos == 2 && (at(1, "insert") || at(1, "export"))) out.paths = true;
+        else if (pos == 3 && at(1, "export")) words({"--yes"});
         else if (pos == 3 && at(1, "extract")) out.paths = true;
         else if (pos == 4 && at(1, "extract")) words({"text"});
     } else if (verb == "vtoc" && pos == 1) {
