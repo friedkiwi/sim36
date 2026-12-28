@@ -167,8 +167,7 @@ bool As36ControlStorageProcessor::switchContext(int tb, int rb, const std::strin
 {
     if (liveOwner_.state == LiveOwnerState::Running) {
         if (!enterSupervisorContext(why)) return false;
-        trace_.csp("{}: preemptive switch {:04X} -> {:04X} - spilled the outgoing task's registers to request block "
-                   "{:04X} (the SVC handler's entry spill) before repointing the ATR file",
+        trace_.csp("{}: preemptive switch {:04X} -> {:04X}; registers spilled to request block {:04X}",
                    why, currentTaskBlock_, tb, currentRequestBlock_);
     }
     // A selection made after the no-task exit inside this same context
@@ -289,9 +288,7 @@ bool As36ControlStorageProcessor::prepareResumeFromIdle(const std::string& call)
     // The dispatch re-issued a waiting call that parked again, or found
     // nothing to run.
     leaveSupervisorContext(call);
-    trace_.csp("{}: host work dispatched no task; the MSP stays at the dispatcher's no-task exit rather than resuming registers "
-               "that belong to no task",
-               call);
+    trace_.csp("{}: host work dispatched no task; the MSP stays at the no-task exit", call);
     return false;
 }
 
@@ -308,8 +305,7 @@ bool As36ControlStorageProcessor::monitorSupervisorCall(SvcRequest& req)
     if (liveOwner_.state != LiveOwnerState::Idle || rb == 0) return svc(req);
     const SaveAreaImage parked = saveAreaImage(rb);
     saveRegisters(rb);
-    trace_.csp("SVC {:02X} from the monitor at the idle park: its arguments travel through rb {:06X}, whose save area "
-               "is the parked task's and is put back when the call returns",
+    trace_.csp("SVC {:02X} from the monitor at the idle park: arguments in rb {:06X}, save area put back after",
                req.r, rb);
     monitorCallAtPark_ = true;
     const bool ok = svc(req);

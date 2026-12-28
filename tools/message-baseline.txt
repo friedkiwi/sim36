@@ -343,7 +343,6 @@ src/Monitor/WorkStationCommands.cpp	plural	e5f9cdb450ce
 src/Monitor/WorkStationCommands.cpp	plural	ea2cd87fab77
 src/Monitor/WorkStationCommands.cpp	plural	f1f43a55af03
 src/Monitor/WorkStationCommands.cpp	reasoning	0f10ea24036a
-src/Processors/ControlStorage/ActionControlElementQueue.cpp	length	8e0976fcd80a
 src/Processors/ControlStorage/As36ControlStorageProcessor.cpp	caps	1d68a0faca4c
 src/Processors/ControlStorage/As36ControlStorageProcessor.cpp	caps	b5c94c06fdf4
 src/Processors/ControlStorage/As36ControlStorageProcessor.cpp	citation	c0f41d5294b6
@@ -448,10 +447,6 @@ src/Processors/ControlStorage/As36Dispatch.cpp	plural	fe21787e60c3
 src/Processors/ControlStorage/As36Dispatch.cpp	reasoning	252e622a94bd
 src/Processors/ControlStorage/As36Dispatch.cpp	reasoning	2cff9e1c9e40
 src/Processors/ControlStorage/As36Dispatch.cpp	reasoning	e3b38ff74805
-src/Processors/ControlStorage/As36LiveOwner.cpp	length	8323097c4d88
-src/Processors/ControlStorage/As36LiveOwner.cpp	length	a05b10da63ce
-src/Processors/ControlStorage/As36LiveOwner.cpp	length	bf0166c602d2
-src/Processors/ControlStorage/As36LiveOwner.cpp	reasoning	8323097c4d88
 src/Processors/ControlStorage/As36Timer.cpp	length	016e0f83d076
 src/Processors/ControlStorage/As36Timer.cpp	length	068d542145fe
 src/Processors/ControlStorage/As36Timer.cpp	length	0774caf46fbd
@@ -581,7 +576,6 @@ src/Processors/ControlStorage/As36WorkStation.cpp	plural	8da1187c6ee3
 src/Processors/ControlStorage/As36WorkStation.cpp	plural	a139ead4feb8
 src/Processors/ControlStorage/As36WorkStation.cpp	reasoning	4e185596f9d3
 src/Processors/ControlStorage/As36WorkStation.cpp	reasoning	68919e33bdc8
-src/Processors/ControlStorage/GuestHeap.cpp	length	6f794865ec24
 src/Processors/ControlStorage/GuestLowStorage.cpp	caps	562804110275
 src/Processors/ControlStorage/GuestLowStorage.cpp	caps	62457e9cf9f5
 src/Processors/ControlStorage/GuestLowStorage.cpp	length	2388e778b37d
@@ -593,9 +587,6 @@ src/Processors/ControlStorage/GuestLowStorage.cpp	length	8de1b76c5f75
 src/Processors/ControlStorage/GuestLowStorage.cpp	length	98922acfb251
 src/Processors/ControlStorage/GuestLowStorage.cpp	length	fd296c63e1ad
 src/Processors/ControlStorage/GuestLowStorage.cpp	plural	819aa5175fab
-src/Processors/ControlStorage/TransientArea.cpp	length	03c8174ac5fc
-src/Processors/ControlStorage/TransientArea.cpp	length	8df996424941
-src/Processors/ControlStorage/TransientArea.cpp	length	e98bbb848153
 src/Processors/Microcode/Attachments/DataStorageAttachment.cpp	plural	e05cee370492
 src/Processors/Microcode/Attachments/Dlc6Diskette.cpp	length	7475c069a9a8
 src/Processors/Microcode/Attachments/Dlc6Diskette.cpp	plural	7475c069a9a8
