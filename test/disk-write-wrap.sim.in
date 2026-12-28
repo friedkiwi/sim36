@@ -20,7 +20,7 @@ poke 1000 C2 A1 1A 00 F4 00 40
 set iar 1000
 step 2
 dump 1A00 24
-diskread 700000 4
+read disk0 700000 4
 dump 20000 8
 dump 20100 8
 dump 20200 8

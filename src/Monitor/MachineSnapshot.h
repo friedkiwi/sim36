@@ -137,7 +137,7 @@ public:
 
     // The definition a checkpoint holds, and a native machine's volatile
     // state, read from the file without constructing a machine or
-    // extracting media (`snapshot info|dump|show`).  Throw
+    // extracting media (`show snapshot`, `dump snapshot`).  Throw
     // std::runtime_error when the checkpoint has no such section.
     static configuration::EmulatorConfig readDefinition(const std::string& path);
 

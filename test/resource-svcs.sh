@@ -25,8 +25,8 @@ cat > "$TMP/one.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0B00
-loadfile $TMP/code.bin 1000
+load main $TMP/blocks.bin 0B00
+load main $TMP/code.bin 1000
 trace csp
 # --- an exclusive enqueue on an empty queue succeeds --------------------------
 set xr2 0C03
@@ -109,7 +109,7 @@ set xr1 0B00
 set xr2 0C03
 set iar 1034
 step 1
-sqsstate
+show sqsstate
 # --- and refuses when the job holds nothing for that resource ----------------
 set xr1 0C40
 set xr2 0C03
@@ -122,8 +122,8 @@ cat > "$TMP/two.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0B00
-loadfile $TMP/code.bin 1000
+load main $TMP/blocks.bin 0B00
+load main $TMP/code.bin 1000
 trace csp
 set xr1 0C40
 set iar 1040
@@ -167,8 +167,8 @@ cat > "$TMP/term.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0B00
-loadfile $TMP/code.bin 1000
+load main $TMP/blocks.bin 0B00
+load main $TMP/code.bin 1000
 trace csp
 # A owns the manual's resource, then ends at its root.  Task termination must use
 # the ordinary dequeue path: both chains become empty even though this focused
@@ -191,8 +191,8 @@ share()   # <name> <address of the holder's enqueue>
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0B00
-loadfile $TMP/code.bin 1000
+load main $TMP/blocks.bin 0B00
+load main $TMP/code.bin 1000
 trace csp
 set xr2 0C03
 set iar $2

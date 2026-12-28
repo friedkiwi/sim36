@@ -26,7 +26,7 @@ Generate a release with the model it was made for (see
 microcode?` at `Y`. When SSP asks for the microcode diskette, insert it:
 
 ```text
-diskette insert work/flat/DSKT02.img
+attach diskette0 work/flat/DSKT02.img ro
 ```
 
 SSP reads the diskette and finishes the generation. There are no `SYS-3913`
@@ -43,7 +43,7 @@ messages:
 Then IPL from the disk:
 
 ```text
-diskette eject
+eject diskette0
 reset --yes
 set machine ipl-source disk
 ipl
@@ -209,17 +209,17 @@ capture mounted write-enabled, that includes the guest's changes in memory.
 
 | Command | What it shows |
 |---|---|
-| `diskette vtoc` | VOL1 (volume ID, system code, owner, data record length) and each label-track slot from record 8: the HDR1 labels, deleted slots (a leading `D` or a deleted-data mark), unused slots |
-| `diskette files` | each data set: first and last record, records, bytes; on a microcode diskette, its identification line |
-| `diskette map` | the layout track by track. On an ImageDisk capture it also shows each record with a deleted-data mark, the sectors the capture could not read, and the records changed in memory since the mount (compared with the capture file, which is never written) |
-| `diskette modules [name\|id]` | the module directory of a microcode or diagnostic diskette, or one module: its ID, selector, link type, class, origin, sizes, extent and external symbols |
-| `diskette extract <name\|id> <file> [text]` | the module's records, or its text alone, to a host file |
-| `lib cs [id]` | the fixed disk's load-module directory at sector 65 (above), with the module names from the inserted diskette's directory when it has one |
-| `lib cs <id> extract <file>` | that module's sectors to a host file |
+| `vtoc diskette0` | VOL1 (volume ID, system code, owner, data record length) and each label-track slot from record 8: the HDR1 labels, deleted slots (a leading `D` or a deleted-data mark), unused slots |
+| `show diskette0 files` | each data set: first and last record, records, bytes; on a microcode diskette, its identification line |
+| `show diskette0 map` | the layout track by track. On an ImageDisk capture it also shows each record with a deleted-data mark, the sectors the capture could not read, and the records changed in memory since the mount (compared with the capture file, which is never written) |
+| `show diskette0 modules [name\|id]` | the module directory of a microcode or diagnostic diskette, or one module: its ID, selector, link type, class, origin, sizes, extent and external symbols |
+| `extract diskette0 <name\|id> <file> [text]` | the module's records, or its text alone, to a host file |
+| `show lib cs [id]` | the fixed disk's load-module directory at sector 65 (above), with the module names from the inserted diskette's directory when it has one |
+| `extract lib cs <id> <file>` | that module's sectors to a host file |
 | `dis cs module <name\|id> [address] [count]` | the module's text disassembled at the control storage addresses it is linked for, as `dis cs` lists control storage. It looks on the diskette first, then in the disk's directory, where the address is the module's page |
-| `vtoc`, `lib <name>`, `sector <n>`, `tape vtoc`, `tape files` | as on a running machine; before IPL they read disk0 and tape0 |
-| `sector map` | on a running microcode machine, each 21ED drive's writes since power-on as cylinder/head/sector runs: the region (data, type cylinder, CE cylinder), the volume sectors of a data run, how many sectors only the drive holds, and those written with a bad check field. `snapshot show <file> disk` prints the same from a checkpoint |
-| `sector <n>` (microcode machine) | a sector the drive holds outside the volume comes from the drive, and says so: the type and CE cylinders, which lie past the volume's last sector, and a data write a read-only volume refused. `vtoc` and `lib` read the volume alone, so they do not see a refused write |
+| `vtoc`, `show lib <name>`, `show disk0 sector <n>`, `vtoc tape0`, `show tape0 files` | as on a running machine; before IPL they read disk0 and tape0 |
+| `show disk0 map` | on a running microcode machine, each 21ED drive's writes since power-on as cylinder/head/sector runs: the region (data, type cylinder, CE cylinder), the volume sectors of a data run, how many sectors only the drive holds, and those written with a bad check field. `show snapshot <file> disk` prints the same from a checkpoint |
+| `show disk0 sector <n>` (microcode machine) | a sector the drive holds outside the volume comes from the drive, and says so: the type and CE cylinders, which lie past the volume's last sector, and a data write a read-only volume refused. `vtoc` and `show lib` read the volume alone, so they do not see a refused write |
 
 Module names, descriptions and symbols come from your media at run time.
 SIM/36 holds no names of its own for IBM's microcode.

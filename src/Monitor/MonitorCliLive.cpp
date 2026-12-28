@@ -8,7 +8,7 @@
 // enqueues it, rings the machine doorbell and blocks until the GUEST thread
 // has run that closure at one of the two boundaries where the driver loop
 // already folds in asynchronous host state - an MSP preemption point, or the
-// driver-idle park.  So a running `dump` or `console send` executes on
+// driver-idle park.  So a running `dump` or `send console` executes on
 // precisely the thread, and at precisely the instruction boundary, that a
 // scripted one does.
 //
@@ -524,7 +524,7 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
         if (csp != nullptr && csp->systemPowerOffRequested()) break;
         if (csp == nullptr || !m_.msp().stopped() || !csp->idleEventWait()) break;  // fault, or capped
         recordWorkstationNativeState("driver-idle");
-        // The second safe boundary.  A `console send` serviced here is
+        // The second safe boundary.  A `send console` serviced here is
         // consumed by the very delivery chain that follows, in the same
         // pass, exactly as a socket-side response would be.
         if (livePending_.load() != 0) pumpLiveWork();

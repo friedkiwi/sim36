@@ -23,23 +23,23 @@ trace csp,comm
 ipl
 wait idle 120
 trace off
-console clear
-console put 6 56 QSECOFR
-console put 16 56 010196
-console put 17 56 120000
-console send Enter
+clear console
+put console 6 56 QSECOFR
+put console 16 56 010196
+put console 17 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
-console clear
-console put 22 3 STATUS COMM
-console send Enter
+clear console
+put console 22 3 STATUS COMM
+send console Enter
 wait idle 120
-console show
-console clear
-console send RollUp
+show console
+clear console
+send console RollUp
 wait idle 120
-console show
+show console
 quit
 EOS
 

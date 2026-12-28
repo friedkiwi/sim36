@@ -332,6 +332,7 @@ add_executable(sim36_tests
     tests/DisketteFormatTests.cpp
     tests/EbcdicTests.cpp
     tests/BlankMediaTests.cpp
+    tests/CommandSyntaxTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
     tests/FirmwareTests.cpp

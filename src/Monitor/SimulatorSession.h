@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -141,7 +142,7 @@ private:
     void checkInstalled(const std::string& id, bool verbose);
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
-    // firmware status|fetch|extract|load, set firmware <model> <path>|default
+    // show|fetch|extract|load firmware, set firmware <model> <path>|default
     // (FirmwareCommand.cpp)
     void firmwareCommand(const Args& a);
     void setFirmware(const Args& a);
@@ -163,6 +164,10 @@ private:
     bool bindFailureIsFatal() const;
 
     configuration::EmulatorConfig definition_;
+    // The mode `set diskette0` and `set tape0` chose for a medium attached
+    // without one.
+    std::optional<bool> disketteTab_;
+    std::optional<bool> tapeTab_;
     std::unique_ptr<machine::Machine> machine_;
     // The machine the listeners' doorbell rings; set and cleared under the
     // gate the doorbell takes, so a socket thread never reaches a machine

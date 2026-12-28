@@ -27,10 +27,10 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/register.bin 0C00
-loadfile $TMP/cancel.bin 0D00
-loadfile $TMP/miss.bin 0E00
-loadfile $TMP/code.bin 1000
+load main $TMP/register.bin 0C00
+load main $TMP/cancel.bin 0D00
+load main $TMP/miss.bin 0E00
+load main $TMP/code.bin 1000
 trace csp
 set pxr2 00
 set xr2 0C00
@@ -43,7 +43,7 @@ step 1
 dump 0C00 14
 dump 0D00 14
 dump 0E00 14
-sched
+show sched
 quit
 EOF
 

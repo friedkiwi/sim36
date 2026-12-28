@@ -118,7 +118,7 @@ std::string FirmwareLocator::missingMessage(const RosImage& image) const
                            ? image.download.url
                            : fmt::format("{} (the file {} on the diskette {} inside it)", image.download.url,
                                          image.disketteFile, image.zipMember);
-    return fmt::format("firmware {}: {} ({} bytes) is not at {}; 'firmware fetch {}' downloads it from {}",
+    return fmt::format("firmware {}: {} ({} bytes) is not at {}; 'fetch firmware {}' downloads it from {}",
                        itemName(image), image.fileName, image.fileBytes, where, itemName(image), from);
 }
 

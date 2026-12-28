@@ -51,7 +51,7 @@ public:
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
 
-    // Mutable: `listener-auto-signon` changes the running machine's policy.
+    // Mutable: `set machine listener-auto-signon` changes the running machine's policy.
     configuration::EmulatorConfig config;
     MachineState state;
     Scheduler scheduler;

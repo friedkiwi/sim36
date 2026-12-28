@@ -1,5 +1,6 @@
 #include "Monitor/CommandRegistry.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <initializer_list>
@@ -32,6 +33,8 @@ std::string toLower(std::string s)
 
 namespace {
 
+// Every command is a verb; the object it acts on comes next, its parameters
+// last (docs/command-syntax.md).
 const std::vector<Command>& table()
 {
     using L = Lifecycle;
@@ -40,122 +43,314 @@ const std::vector<Command>& table()
         {"quit", L::Any, "session", "quit", "leave the emulator", {"exit"}},
         {"panic", L::Any, "session", "panic", "capture diagnostics and leave the emulator", {}},
         {"do", L::Any, "session", "do <file>", "execute a command file", {}},
-        {"show", L::Any, "session", "show config|devices|machine|status|terminal|...", "show configuration or machine state", {}},
-        {"save", L::Any, "session", "save config stdout|<file> [--force]", "save a replayable configuration", {}},
+        {"show", L::Any, "session", "show <object> ...", "show configuration, devices or machine state (objects below)", {}},
         {"get", L::Any, "session", "get terminal", "show terminal listener settings", {}},
-        {"set", L::Any, "session", "set machine|station|terminal|line<n>|csp|...", "change configuration or machine state", {}},
-        {"attach", L::Any, "session", "attach <device> <path> [mode]", "attach media", {}},
-        {"detach", L::Any, "session", "detach <device>", "detach media", {}},
-        {"create", L::Any, "session", "create disk0|diskette0 <path> <size|type>",
+        {"set", L::Any, "session",
+         "set machine|station|terminal|line<n>|disk0|diskette0|tape0|panel|csp|<register>|...",
+         "change configuration or machine state", {}},
+        {"save", L::Any, "session", "save config stdout|<file> [--force] | save snapshot <file> | save main|cs[:c0] <file>",
+         "save the configuration, a checkpoint, or guest storage to a file", {}},
+        {"load", L::Any, "session",
+         "load snapshot <file> | load firmware <model> [--yes] | load main|cs[:c0] <file> <address> | load member <library> <member>",
+         "restore a checkpoint, check a ROS file, or fill guest storage", {}},
+        {"attach", L::Any, "session", "attach disk0|diskette0|tape0 <path> [mode] | attach tu [address]", "attach media", {}},
+        {"detach", L::Any, "session", "detach disk0|diskette0|tape0", "detach media", {"eject"}},
+        {"create", L::Any, "session",
+         "create disk0 <path> <size> | create diskette0 <path> <type> [sector-bytes] | create tape0 <path> <volid> [owner]",
          "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
+        {"extract", L::Any, "session",
+         "extract snapshot <file> <section> <out> [--yes] | extract diskette0 <name|id> <file> [text] | "
+         "extract lib cs <id> <file> | extract firmware <model> <file>",
+         "write part of a checkpoint, a diskette, a library or a ROS copy to a file", {}},
+        {"fetch", L::Any, "session", "fetch firmware <model>|all [--offline]", "download the IPL ROS files of the hardware CSP", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
         {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
-        {"snapshot", L::Any, "session", "snapshot save|load <file> | snapshot info|dump|show <file> ... | snapshot extract <file> <section> <out> [--yes]", "save, restore or inspect a checkpoint, or write one of its media to a file", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
-        {"firmware", L::Any, "session", "firmware [status|fetch|extract|load] [<model>] ...",
-         "find, download or check the IPL ROS files of the hardware CSP", {}},
+
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
         {"stop", L::Machine, "execution", "stop", "stop execution at a safe boundary", {}},
         {"step", L::Machine, "execution", "step [count]", "advance a bounded number of instructions", {}},
         {"wait", L::Machine, "execution", "wait idle [seconds]|<seconds>", "wait for idle or elapsed time", {}},
-        {"listener-auto-signon", L::Any, "configuration", "listener-auto-signon [on|off]", "show or change listener AUTOSIGNON", {}},
-        {"stations", L::Any, "inspection", "stations", "show station definitions and state", {}},
-        {"trace", L::Any, "inspection", "trace <classes|assist [basic|fortran]|off>", "show or change tracing", {}},
+        {"press", L::Machine, "execution", "press panel load|start|stop|enter|display", "press a control panel key", {}},
+        {"clear", L::Machine, "execution", "clear panel|console", "clear the panel's keyed digits or the console log", {}},
 
-        {"vtoc", L::Machine, "inspection", "vtoc [system|user]", "list volume tables of contents (before IPL: of disk0)", {}},
-        {"lib", L::Machine, "inspection", "lib <name> [count] | lib cs [id] [extract <file>]", "list library members or the control storage library", {}},
-        {"sector", L::Machine, "inspection", "sector <n> [count] | sector <n> <offset> <hex> | sector map", "display or alter disk sectors (before IPL: of disk0); map: the 21ED drives' writes", {}},
-        {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length]", "dump guest storage", {}},
-        {"addrmap", L::Machine, "inspection", "addrmap <kind> [disp] [read|write]", "resolve an MSP address", {}},
+        {"trace", L::Any, "inspection", "trace <classes|assist [basic|fortran]|off>", "show or change tracing", {}},
+        {"vtoc", L::Machine, "inspection", "vtoc [disk0] [system|user] | vtoc diskette0|tape0",
+         "list a volume's table of contents (before IPL: of the attached medium)", {}},
+        {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length] | dump snapshot <file> [cs[:c0]] <address> [length]",
+         "dump guest storage, or a checkpoint's", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
-        {"watch", L::Machine, "debug", "watch [cs[:c0]] <address> [length]|off|list", "watch guest writes", {}},
+        {"dis", L::Machine, "inspection", "dis [cs[:c0]] [address] [count] | dis cs module <name|id> [address] [count]",
+         "disassemble guest storage or a microcode module on the media", {}},
+        {"whereis", L::Machine, "inspection", "whereis [task] [iar]", "name the SSP member at an IAR", {}},
+
+        {"watch", L::Machine, "debug", "watch [cs[:c0]] <address> [length]|wsstate|wscontract [station]|off|list", "watch guest writes", {}},
         {"break", L::Machine, "debug", "break [cs[:c0]] <address> [report]|csp[:c0] src|level|io ...|cpu svc|stop ...|list|clear",
          "manage MSP and CSP breakpoints (cs: control storage, csp: the CSP's events, cpu: the MSP's)", {"b"}},
         {"breakm", L::Machine, "debug", "breakm <member> <offset>|list|clear", "manage member-relative breakpoints", {}},
         {"poke", L::Machine, "debug", "poke [cs[:c0]] <address> <bytes|words>", "write guest storage", {}},
         {"patch", L::Machine, "debug", "patch ...", "manage research patches", {}},
         {"boot", L::Machine, "debug", "boot", "run control-storage IPL and read boot record", {}},
-        {"load", L::Machine, "debug", "load <library> <member>", "load an SSP member", {}},
-        {"dis", L::Machine, "inspection", "dis [cs[:c0]] [address] [count] | dis cs module <name|id> [address] [count]", "disassemble guest storage or a microcode module on the media", {}},
-        {"loadfile", L::Machine, "debug", "loadfile [cs[:c0]] <path> <address>", "load raw bytes into guest storage", {}},
-        {"savemain", L::Machine, "inspection", "savemain [cs[:c0]] <file>", "export guest main or control storage", {}},
-        {"ace", L::Machine, "inspection", "ace <address>|queue <n>", "decode action control elements", {}},
-        {"iob", L::Machine, "inspection", "iob <address>", "decode an I/O block", {}},
-        {"tu", L::Machine, "inspection", "tu <address>", "decode a terminal unit block", {"tub"}},
-        {"diskread", L::Machine, "device", "diskread <sector> [count]", "issue an SVC 40 disk read", {}},
-        {"diskette", L::Machine, "device", "diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]", "inspect or change the diskette", {}},
-        {"tape", L::Machine, "device", "tape [load <path> [ro|new]|unload|init <path> <volid>|status|position|rewind|space <block|file> <n>|mark [n]|wrap [on|off]|vtoc|files]", "inspect or operate the tape drive; `wrap on` plugs the 6157 wrap connector in place of the drive", {}},
-        {"dsktread", L::Machine, "device", "dsktread <c> <h> <r> [count]", "issue a diskette read", {}},
-        {"dsktwrite", L::Machine, "device", "dsktwrite <c> <h> <r> <hex>", "issue a diskette write", {}},
-        {"wsconfig", L::Machine, "workstation", "wsconfig ...", "inspect workstation configuration", {}},
-        {"wsioch", L::Machine, "workstation", "wsioch 42|43 <cmd> [len] [unit]", "issue workstation I/O", {}},
-        {"wsoutput", L::Machine, "workstation", "wsoutput <id> ...", "select workstation rendering", {}},
-        {"wswrite", L::Machine, "workstation", "wswrite <id> <data>", "issue workstation output", {}},
-        {"console", L::Machine, "workstation", "console ...", "inspect or drive the operator console", {}},
-        {"panel", L::Machine, "execution",
-         "panel [function <1-E>|key normal|service|manual|enter <hex>|press load|start|stop|enter]",
-         "operate the control panel (the microcode CSP's built-in debugger)", {}},
-        {"wsformat", L::Machine, "research", "wsformat <id> ...", "render an SSP display format", {}},
-        {"wsinvite", L::Machine, "workstation", "wsinvite <id>", "invite workstation input", {}},
-        {"wsinput", L::Machine, "workstation", "wsinput <id> <opcode> [hex]", "inject workstation input", {}},
-        {"wsread", L::Machine, "workstation", "wsread <id>", "read workstation input", {}},
-        {"prtwrite", L::Machine, "device", "prtwrite <id> <data>", "write a printer record", {}},
-        {"prtend", L::Machine, "device", "prtend <id>", "end a print job", {}},
-        {"sched", L::Machine, "inspection", "sched", "show scheduler events", {}},
-        {"timers", L::Machine, "inspection", "timers [service]", "show native timers", {}},
-        {"comm", L::Machine, "inspection", "comm", "show the communications lines (SVC 44) and their links", {}},
-        {"actions", L::Machine, "inspection", "actions", "show SVC 0B action-controller coverage", {}},
-        {"tasklist", L::Machine, "inspection", "tasklist [current|id|address]", "show SSP tasks", {}},
-        {"mapstate", L::Machine, "inspection", "mapstate [current|id|address]", "show task address mapping", {}},
-        {"sqsstate", L::Machine, "inspection", "sqsstate [all|address]", "audit system queue space", {}},
-        {"residency", L::Machine, "inspection", "residency program|transient ...", "query SSP residency", {}},
-        {"wddqstate", L::Machine, "inspection", "wddqstate", "show #WDDQ state", {}},
-        {"smf", L::Machine, "research", "smf ...", "inspect system measurement", {}},
-        {"allocchain", L::Machine, "inspection", "allocchain <id|address>", "decode task allocations", {}},
-        {"modules", L::Machine, "inspection", "modules [active|loaded|name]", "show loaded SSP modules", {}},
-        {"modstorage", L::Machine, "inspection", "modstorage", "show module storage arena", {}},
-        {"cptcstate", L::Machine, "research", "cptcstate <id|address> [classify]", "decode #CPTC state", {}},
-        {"tutopology", L::Machine, "workstation", "tutopology", "show terminal-unit topology", {}},
-        {"wsstate", L::Machine, "workstation", "wsstate [watch|clear]", "show workstation sessions", {}},
-        {"wsscan", L::Machine, "research", "wsscan", "survey the controller's work-station scan", {}},
-        {"wscontract", L::Machine, "research", "wscontract ...", "inspect workstation lifecycle contracts", {}},
-        {"wsqueue", L::Machine, "research", "wsqueue ...", "queue deferred work-station scans", {}},
-        {"wshri", L::Machine, "research", "wshri <station>", "deliver reported-HRI action 20", {}},
-        {"svtubstate", L::Machine, "research", "svtubstate", "show #SVTUB decision state", {}},
-        {"whereis", L::Machine, "inspection", "whereis [task] [iar]", "name the SSP member at an IAR", {}},
-        {"wspresent", L::Machine, "research", "wspresent <task> [ublk]", "post a workstation-present event", {}},
-        {"wspresentst", L::Machine, "research", "wspresentst <station>", "present a station by id", {}},
+
+        {"read", L::Machine, "device", "read disk0 <sector> [count] | read diskette0 <c> <h> <r> [count] | read <station>",
+         "issue a disk (SVC 40) or diskette (SVC 41) read, or take a station's input", {}},
+        {"write", L::Machine, "device",
+         "write disk0 sector <n> <offset> <hex> | write diskette0 <c> <h> <r> <hex> | write <station> <data>",
+         "alter a sector of the image, or issue diskette, workstation or printer output", {}},
+        {"rewind", L::Machine, "device", "rewind tape0", "rewind the tape", {}},
+        {"space", L::Machine, "device", "space tape0 block|file <n>", "space the tape", {}},
+        {"mark", L::Machine, "device", "mark tape0 [n]", "write tape marks", {}},
+        {"end", L::Machine, "device", "end <printer>", "end a print job", {}},
+
+        {"type", L::Machine, "workstation", "type console <text>", "type at the console's cursor", {}},
+        {"put", L::Machine, "workstation", "put console <row> <col> <text>", "type into the console field at a position", {}},
+        {"send", L::Machine, "workstation", "send console <key> | send <station> input <opcode> [hex]",
+         "press a console key, or inject a station's input record", {}},
+        {"invite", L::Machine, "workstation", "invite <station>", "invite workstation input", {}},
+
+        {"call", L::Machine, "research", "call svc 42|43 <cmd> [len] [unit] | call svc 04 <id> | call ssp ...",
+         "issue a supervisor call or an SSP call request", {}},
+        {"service", L::Machine, "research", "service timers", "run the native timers that are due", {}},
+        {"post", L::Machine, "research",
+         "post event|router-key|present-task|present-station|present-unit|hri|aid|smf|"
+         "signon-statement|signon-command|console-element|console-message ...",
+         "post an event or a queue element to the guest", {}},
         {"tfrm36", L::Machine, "research", "tfrm36 ...", "exercise TFRM36 transfer", {}},
-        {"wsaid", L::Machine, "research", "wsaid ...", "exercise workstation AID delivery", {}},
-        {"wsoc", L::Machine, "research", "wsoc <station> <active|inactive>", "set workstation OC state", {}},
-        {"wsuser", L::Machine, "research", "wsuser ...", "inspect workstation user state", {}},
-        {"wspresentws", L::Machine, "research", "wspresentws ...", "exercise workstation-present path", {}},
-        {"wspost", L::Machine, "research", "wspost ...", "post a typed event to a task", {}},
-        {"postrk", L::Machine, "research", "postrk ...", "post a router-key element", {}},
-        {"callssp", L::Machine, "research", "callssp ...", "exercise the native SSP call request", {}},
-        {"signonstmt", L::Machine, "research", "signonstmt ...", "post a sign-on statement", {}},
-        {"signoncmd", L::Machine, "research", "signoncmd ...", "post a sign-on command", {}},
+        {"wsqueue", L::Machine, "research", "wsqueue ...", "queue deferred work-station scans", {}},
         {"signonreq", L::Machine, "research", "signonreq ...", "exercise sign-on request state", {}},
-        {"wsattach", L::Machine, "research", "wsattach ...", "exercise experimental TU attachment", {}},
-        {"consoleelem", L::Machine, "research", "consoleelem ...", "post an experimental console DB element", {}},
-        {"consolemsg", L::Machine, "research", "consolemsg ...", "post an #MSSC message", {}},
         {"signonexp", L::Machine, "research", "signonexp ...", "run sign-on experiments", {}},
-        {"xferid", L::Machine, "research", "xferid <id>", "issue SVC 04 from the current task", {}},
         {"xferterm", L::Machine, "research", "xferterm", "enter the task-termination continuation", {}},
         {"termscan", L::Machine, "research", "termscan", "run the task-termination dependency scan", {}},
-        {"selftest", L::Machine, "test", "selftest", "run monitor worked examples", {}},
-        {"tapetest", L::Machine, "test", "tapetest [dir]", "test the folder-tape backend", {}},
-        {"tapesvc", L::Machine, "test", "tapesvc [dir]", "test tape SVCs", {}},
-        {"conformance", L::Machine, "test", "conformance", "check control-storage IPL vectors", {}},
+
+        {"test", L::Machine, "test", "test cpu|ipl|tape [dir]|tape-svc [dir]",
+         "check MSP worked examples, control-storage IPL vectors, the tape backend or tape SVCs", {}},
     };
     return commands;
+}
+
+const std::vector<ShowTarget>& targets()
+{
+    static const std::vector<ShowTarget> shown = {
+        {"config", false, "", "the configuration"},
+        {"devices", false, "", "the attached media"},
+        {"machine", false, "", "the machine definition"},
+        {"status", false, "", "whether the machine is constructed and running"},
+        {"terminal", false, "", "the terminal listeners"},
+        {"stations", false, "", "station definitions and state"},
+        {"firmware", false, "[<model>]", "the IPL ROS files and where they are found"},
+        {"snapshot", false, "<file> [csp[:c0]|cpu|disk]", "what a checkpoint file holds"},
+        {"disk0", true, "[sector <n> [count]|map]", "the volume, raw sectors, or the 21ED drives' writes"},
+        {"diskette0", true, "[files|map|modules [name|id]]", "the diskette drive and what its diskette holds"},
+        {"tape0", true, "[position|files]", "the tape drive and what its tape holds"},
+        {"lib", true, "<name> [count]|cs [id]", "library members or the control storage library"},
+        {"cpu", true, "[history|hot ...]", "the MSP registers"},
+        {"csp", true, "[history|hot ...]", "the control processor (csp:c0 a controller processor)"},
+        {"storage", true, "", "main storage and the volume"},
+        {"panel", true, "", "the control panel"},
+        {"console", true, "[screen [blocks]|fields]", "the operator console: its log, screen or format table"},
+        {"atr", true, "[all]", "address translation registers"},
+        {"atrfiles", true, "", "the request blocks' ATR files"},
+        {"addrmap", true, "<path> [disp] [read|write]", "how an MSP address resolves"},
+        {"ace", true, "<address>|queue <n>", "action control elements"},
+        {"iob", true, "<address>", "an I/O block"},
+        {"tu", true, "<address>", "a terminal unit block"},
+        {"sched", true, "", "scheduler events"},
+        {"timers", true, "", "native timers"},
+        {"comm", true, "", "the communications lines (SVC 44) and their links"},
+        {"actions", true, "", "SVC 0B action-controller coverage"},
+        {"tasklist", true, "[current|id|address]", "SSP tasks"},
+        {"mapstate", true, "[current|id|address]", "task address mapping"},
+        {"sqsstate", true, "[all|address]", "system queue space"},
+        {"residency", true, "program <name>|transient <id>", "SSP residency"},
+        {"wddqstate", true, "", "#WDDQ state"},
+        {"allocchain", true, "<id|address>", "task allocations"},
+        {"modules", true, "[active|loaded|name]", "loaded SSP modules"},
+        {"modstorage", true, "", "the module storage arena"},
+        {"smf", true, "[id|address]", "system measurement"},
+        {"workstation", true, "<station> pipeline", "a workstation's path through the controller"},
+        {"wsconfig", true, "", "the workstation configuration"},
+        {"wsstate", true, "", "workstation sessions"},
+        {"tutopology", true, "", "terminal-unit topology"},
+        {"wsscan", true, "", "the controller's work-station scan"},
+        {"wscontract", true, "[station]", "a workstation's lifecycle contract"},
+        {"cptcstate", true, "<id|address> [classify]", "#CPTC state"},
+        {"svtubstate", true, "", "#SVTUB decision state"},
+    };
+    return shown;
+}
+
+// Every form that had a noun first, or a noun for a command, and what
+// replaced it.  The longest matching entry answers.
+const std::vector<OldForm>& oldForms()
+{
+    static const std::vector<OldForm> forms = {
+        {"diskette", "show diskette0"},
+        {"diskette insert", "attach diskette0 <image> [ro|rw]"},
+        {"diskette eject", "eject diskette0"},
+        {"diskette vtoc", "vtoc diskette0"},
+        {"diskette files", "show diskette0 files"},
+        {"diskette map", "show diskette0 map"},
+        {"diskette modules", "show diskette0 modules [name|id]"},
+        {"diskette extract", "extract diskette0 <name|id> <file> [text]"},
+        {"tape", "show tape0"},
+        {"tape load", "attach tape0 <path> [ro|rw|new]"},
+        {"tape unload", "eject tape0"},
+        {"tape init", "create tape0 <path> <volid>"},
+        {"tape position", "show tape0 position"},
+        {"tape files", "show tape0 files"},
+        {"tape vtoc", "vtoc tape0"},
+        {"tape rewind", "rewind tape0"},
+        {"tape space", "space tape0 block|file <n>"},
+        {"tape mark", "mark tape0 [n]"},
+        {"tape wrap", "set tape0 wrap on|off"},
+        {"sector", "show disk0 sector <n> [count]"},
+        {"sector map", "show disk0 map"},
+        {"diskread", "read disk0 <sector> [count]"},
+        {"dsktread", "read diskette0 <c> <h> <r> [count]"},
+        {"dsktwrite", "write diskette0 <c> <h> <r> <hex>"},
+        {"lib", "show lib <name> [count]"},
+        {"lib cs", "show lib cs [id]"},
+        {"panel", "show panel"},
+        {"panel function", "set panel function <1-E>"},
+        {"panel key", "set panel key normal|service|manual"},
+        {"panel enter", "set panel data <hex>"},
+        {"panel clear", "clear panel"},
+        {"panel press", "press panel load|start|stop|enter"},
+        {"console", "show console"},
+        {"console screen", "show console screen [blocks]"},
+        {"console fields", "show console fields"},
+        {"console clear", "clear console"},
+        {"console type", "type console <text>"},
+        {"console put", "put console <row> <col> <text>"},
+        {"console send", "send console <key>"},
+        {"console sysreq", "send console sysreq"},
+        {"console attn", "send console attn"},
+        {"snapshot", "show snapshot <file>"},
+        {"snapshot save", "save snapshot <file>"},
+        {"snapshot load", "load snapshot <file>"},
+        {"snapshot dump", "dump snapshot <file> [cs] <address> [length]"},
+        {"snapshot extract", "extract snapshot <file> <section> <out>"},
+        {"firmware", "show firmware [<model>]"},
+        {"firmware fetch", "fetch firmware <model>|all"},
+        {"firmware load", "load firmware <model>"},
+        {"firmware extract", "extract firmware <model> <file>"},
+        {"loadfile", "load main <file> <address>"},
+        {"loadfile cs", "load cs <file> <address>"},
+        {"savemain", "save main <file>"},
+        {"savemain cs", "save cs <file>"},
+        {"listener-auto-signon", "set machine listener-auto-signon on|off"},
+        {"stations", "show stations"},
+        {"addrmap", "show addrmap <path> [disp] [read|write]"},
+        {"ace", "show ace <address>|queue <n>"},
+        {"iob", "show iob <address>"},
+        {"tu", "show tu <address>"},
+        {"tub", "show tu <address>"},
+        {"sched", "show sched"},
+        {"timers", "show timers"},
+        {"timers service", "service timers"},
+        {"comm", "show comm"},
+        {"actions", "show actions"},
+        {"tasklist", "show tasklist [current|id|address]"},
+        {"mapstate", "show mapstate [current|id|address]"},
+        {"sqsstate", "show sqsstate [all|address]"},
+        {"residency", "show residency program|transient ..."},
+        {"wddqstate", "show wddqstate"},
+        {"allocchain", "show allocchain <id|address>"},
+        {"modules", "show modules [active|loaded|name]"},
+        {"modstorage", "show modstorage"},
+        {"tutopology", "show tutopology"},
+        {"cptcstate", "show cptcstate <id|address> [classify]"},
+        {"svtubstate", "show svtubstate"},
+        {"wsscan", "show wsscan"},
+        {"wsstate", "show wsstate"},
+        {"wsstate watch", "watch wsstate"},
+        {"wsstate clear", "watch off"},
+        {"wscontract", "show wscontract [station]"},
+        {"wscontract watch", "watch wscontract [station]"},
+        {"wscontract trace", "trace wscontract <station> on|off"},
+        {"wscontract clear", "watch off"},
+        {"wsconfig", "show wsconfig"},
+        {"wsconfig set", "set wsconfig <id> message-session|physical"},
+        {"wsoutput", "set station <station> render|invite-read <mode>"},
+        {"wswrite", "write <station> <data>"},
+        {"wsformat", "write <station> format [sector] [count]"},
+        {"wsread", "read <station>"},
+        {"wsinput", "send <station> input <opcode> [hex]"},
+        {"wsinvite", "invite <station>"},
+        {"wsioch", "call svc 42|43 <cmd> [len] [unit]"},
+        {"prtwrite", "write <printer> <data>"},
+        {"prtend", "end <printer>"},
+        {"smf", "show smf [id|address]"},
+        {"smf size1", "post smf size1"},
+        {"smf size5", "post smf size5"},
+        {"smf start", "post smf start"},
+        {"smf retrieve", "post smf retrieve"},
+        {"smf stop", "post smf stop"},
+        {"wspost", "post event <task> <type> [ublk]"},
+        {"postrk", "post router-key <task> <key> [ublk]"},
+        {"wspresent", "post present-task <task> [ublk]"},
+        {"wspresentst", "post present-station <station>"},
+        {"wspresentws", "post present-unit <ublk>"},
+        {"wshri", "post hri <station>"},
+        {"wsaid", "post aid [station] [both|byte|interrupt]"},
+        {"wsaid configure", "set wsaid exact|configured|deferred|off"},
+        {"wsoc", "set wsoc <station> active|inactive"},
+        {"wsuser", "set wsuser <station> <name>"},
+        {"wsattach", "attach tu [address]"},
+        {"signonstmt", "post signon-statement [address]"},
+        {"signoncmd", "post signon-command [address]"},
+        {"consoleelem", "post console-element [address]"},
+        {"consolemsg", "post console-message <task> <type>"},
+        {"callssp", "call ssp ..."},
+        {"xferid", "call svc 04 <id>"},
+        {"selftest", "test cpu"},
+        {"conformance", "test ipl"},
+        {"tapetest", "test tape [dir]"},
+        {"tapesvc", "test tape-svc [dir]"},
+    };
+    return forms;
 }
 
 }  // namespace
 
 const std::vector<Command>& CommandRegistry::all() { return table(); }
+const std::vector<ShowTarget>& CommandRegistry::showTargets() { return targets(); }
+const std::vector<OldForm>& CommandRegistry::removedForms() { return oldForms(); }
+
+std::string CommandRegistry::removedFormMessage(const std::vector<std::string>& a)
+{
+    if (a.empty()) return {};
+    const std::string one = toLower(a[0]);
+    const std::string two = a.size() > 1 ? one + " " + toLower(a[1]) : one;
+    const OldForm* best = nullptr;
+    for (const OldForm& f : oldForms()) {
+        if (two == f.words) {
+            best = &f;
+            break;
+        }
+        if (one == f.words) best = &f;
+    }
+    // `cs:c0` names a controller processor's control storage where `cs` names the CSP's.
+    if (best != nullptr && a.size() > 1 && toLower(a[1]).rfind("cs:", 0) == 0 && (one == "loadfile" || one == "savemain"))
+        return removedFormMessage({one, "cs"});
+    return best == nullptr ? std::string() : fmt::format("{}: use '{}'", best->words, best->replacement);
+}
+
+std::string CommandRegistry::unknownCommandMessage(const std::vector<std::string>& a)
+{
+    const std::string removed = removedFormMessage(a);
+    if (!removed.empty()) return removed;
+    const std::string verb = a.empty() ? std::string() : toLower(a[0]);
+    if (verb == "power")
+        return "unknown command 'power'; use 'reset' to release a constructed machine and 'ipl' to construct one";
+    if (verb == "run" || verb == "go" || verb == "halt" || verb == "live" || verb == "bg")
+        return "unknown command '" + a[0] + "'; use ipl/start/stop, step N, wait idle, or show status";
+    if (verb == "security")
+        return "'security' has been removed; 'security on' is now 'set machine listener-auto-signon off'";
+    return "unknown command '" + (a.empty() ? std::string() : a[0]) + "' - try help";
+}
 
 const Command* CommandRegistry::find(const std::string& name)
 {
@@ -178,17 +373,17 @@ std::vector<std::string> CommandRegistry::canonicalize(std::vector<std::string> 
 
 bool CommandRegistry::isMachineShowTarget(const std::string& target)
 {
-    for (const char* t : {"cpu", "storage", "csp", "atr", "atrfiles", "workstation"})
-        if (equalsIgnoreCase(target, t)) return true;
+    for (const ShowTarget& t : targets())
+        if (t.machine && equalsIgnoreCase(target, t.name)) return true;
     // `csp:<address>`, a controller processor.
     return target.size() > 4 && equalsIgnoreCase(target.substr(0, 4), "csp:");
 }
 
 bool CommandRegistry::isShowTarget(const std::string& target)
 {
-    return equalsIgnoreCase(target, "config") || equalsIgnoreCase(target, "status") ||
-           equalsIgnoreCase(target, "terminal") || equalsIgnoreCase(target, "devices") || equalsIgnoreCase(target, "machine") ||
-           isMachineShowTarget(target);
+    for (const ShowTarget& t : targets())
+        if (equalsIgnoreCase(target, t.name)) return true;
+    return isMachineShowTarget(target);
 }
 
 CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::string>& preceding)
@@ -198,7 +393,12 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         for (const char* w : ws) out.words.push_back(w);
     };
     if (preceding.empty()) {
-        for (const Command& c : table()) out.words.push_back(c.name);
+        // `eject` and `exit` are offered; the one-letter aliases are not.
+        for (const Command& c : table()) {
+            out.words.push_back(c.name);
+            for (const char* alias : c.aliases)
+                if (std::string(alias).size() > 1) out.words.push_back(alias);
+        }
         return out;
     }
     const Command* command = find(preceding[0]);
@@ -209,10 +409,34 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         return i < preceding.size() && equalsIgnoreCase(preceding[i], w);
     };
 
+    auto firmwareItems = [&out] {
+        for (const firmware::RosImage& r : firmware::rosImages()) out.words.push_back(r.model);
+    };
+
     if (verb == "show" && pos == 1) {
-        words({"config", "devices", "machine", "status", "terminal", "cpu", "storage", "csp", "csp:c0", "atr", "atrfiles", "workstation"});
-    } else if (verb == "show" && pos == 2 && (at(1, "cpu") || at(1, "csp") || at(1, "csp:c0"))) {
-        words({"history", "hot"});
+        for (const ShowTarget& t : targets()) out.words.push_back(t.name);
+        words({"csp:c0"});
+    } else if (verb == "show") {
+        if (pos == 2 && (at(1, "cpu") || at(1, "csp") || at(1, "csp:c0"))) words({"history", "hot"});
+        else if (pos == 2 && at(1, "disk0")) words({"sector", "map"});
+        else if (pos == 2 && at(1, "diskette0")) words({"files", "map", "modules"});
+        else if (pos == 2 && at(1, "tape0")) words({"position", "files"});
+        else if (pos == 2 && at(1, "lib")) words({"cs"});
+        else if (pos == 2 && at(1, "console")) words({"screen", "fields"});
+        else if (pos == 3 && at(1, "console") && at(2, "screen")) words({"blocks"});
+        else if (pos == 2 && at(1, "atr")) words({"all"});
+        else if (pos == 2 && at(1, "ace")) words({"queue"});
+        else if (pos == 2 && at(1, "addrmap")) words({"direct", "xr1", "xr2", "iar"});
+        else if ((pos == 3 || pos == 4) && at(1, "addrmap")) words({"read", "write"});
+        else if (pos == 2 && (at(1, "tasklist") || at(1, "mapstate"))) words({"current"});
+        else if (pos == 2 && at(1, "sqsstate")) words({"all"});
+        else if (pos == 2 && at(1, "modules")) words({"active", "loaded"});
+        else if (pos == 2 && at(1, "residency")) words({"program", "transient"});
+        else if (pos == 3 && at(1, "cptcstate")) words({"classify"});
+        else if (pos == 3 && at(1, "workstation")) words({"pipeline"});
+        else if (pos == 2 && at(1, "firmware")) firmwareItems();
+        else if (pos == 2 && at(1, "snapshot")) out.paths = true;
+        else if (pos == 3 && at(1, "snapshot")) words({"csp", "csp:c0", "cpu", "disk"});
     } else if (verb == "get" && pos == 1) {
         words({"terminal"});
     } else if (verb == "set") {
@@ -220,7 +444,25 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"machine", "station", "terminal", "autoinstall", "firmware", "disk0", "diskette0", "tape0",
                    "line1", "line2", "line3", "line4", "line5", "line6", "line7", "line8",
                    "iar", "xr1", "xr2", "arr", "psr", "pxr1", "pxr2", "pdir", "piar",
-                   "wr4", "wr5", "wr6", "wr7", "csp", "csp:c0"});
+                   "wr4", "wr5", "wr6", "wr7", "csp", "csp:c0", "panel", "wsconfig", "wsaid", "wsoc", "wsuser"});
+        } else if (at(1, "panel") && pos == 2) {
+            words({"function", "key", "data"});
+        } else if (at(1, "panel") && pos == 3 && at(2, "key")) {
+            words({"normal", "service", "manual"});
+        } else if (at(1, "disk0") && pos == 2) {
+            words({"overlay", "readonly", "writable"});
+        } else if (at(1, "diskette0") && pos == 2) {
+            words({"readonly", "writable"});
+        } else if (at(1, "tape0") && pos == 2) {
+            words({"readonly", "writable", "wrap"});
+        } else if (at(1, "tape0") && pos == 3 && at(2, "wrap")) {
+            words({"on", "off"});
+        } else if (at(1, "wsconfig") && pos == 3) {
+            words({"message-session", "physical"});
+        } else if (at(1, "wsaid") && pos == 2) {
+            words({"exact", "configured", "deferred", "off"});
+        } else if (at(1, "wsoc") && pos == 3) {
+            words({"active", "inactive"});
         } else if ((at(1, "csp") || at(1, "csp:c0")) && pos == 2) {
             words({"mar", "bar", "symbols"});
             for (int lsr = 0; lsr < 0x40; ++lsr) out.words.push_back(fmt::format("lsr{:02X}", lsr));
@@ -248,9 +490,13 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 2) {
             words({"default"});
         } else if (at(1, "station") && pos == 3) {
-            words({"role", "device-code", "listen", "output", "paper", "signon-at-ipl"});
+            words({"role", "device-code", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
         } else if (at(1, "station") && pos == 4 && at(3, "role")) {
             words({"console", "display", "printer"});
+        } else if (at(1, "station") && pos == 4 && at(3, "render")) {
+            words({"passthrough", "wtd", "write-only-message"});
+        } else if (at(1, "station") && pos == 4 && at(3, "invite-read")) {
+            words({"20", "21"});
         } else if (at(1, "station") && pos == 4 && at(3, "signon-at-ipl")) {
             words({"on", "off"});
         } else if (at(1, "station") && pos == 4 && at(3, "output")) {
@@ -278,7 +524,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"default"});
             out.paths = true;
         } else if (at(1, "firmware") && pos == 2) {
-            for (const firmware::RosImage& r : firmware::rosImages()) out.words.push_back(r.model);
+            firmwareItems();
         } else if (at(1, "firmware") && pos == 3) {
             words({"default"});
             out.paths = true;
@@ -292,30 +538,45 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"on", "off", "listen"});
         }
     } else if (verb == "save") {
-        if (pos == 1) words({"config"});
-        else if (pos == 2) { words({"stdout"}); out.paths = true; }
-        else if (pos == 3) words({"--force"});
-    } else if (verb == "sector") {
-        if (pos == 1) words({"map"});
-    } else if (verb == "snapshot") {
-        if (pos == 1) words({"save", "load", "info", "dump", "show", "extract"});
-        else if (pos == 2) out.paths = true;
-        else if (pos == 3 && at(1, "extract")) words({"disk0", "diskette0", "tape0", "tape0.file"});
-        else if (pos == 4 && at(1, "extract")) out.paths = true;
-        else if (pos == 5 && at(1, "extract")) words({"--yes"});
-        else if (pos == 3 && at(1, "dump")) words({"cs", "cs:c0"});
-        else if (pos == 3 && at(1, "show")) words({"csp", "csp:c0", "cpu", "disk"});
-    } else if (verb == "loadfile" || verb == "savemain") {
-        // An optional `cs` names control storage; the path follows it.
-        if (pos == 1) { words({"cs", "cs:c0"}); out.paths = true; }
-        else if (pos == 2 && (at(1, "cs") || at(1, "cs:c0"))) out.paths = true;
-    } else if (verb == "do" || verb == "tapetest" || verb == "tapesvc") {
+        if (pos == 1) words({"config", "snapshot", "main", "cs", "cs:c0"});
+        else if (pos == 2) { if (at(1, "config")) words({"stdout"}); out.paths = true; }
+        else if (pos == 3 && at(1, "config")) words({"--force"});
+    } else if (verb == "load") {
+        if (pos == 1) words({"snapshot", "firmware", "main", "cs", "cs:c0", "member"});
+        else if (pos == 2 && at(1, "firmware")) firmwareItems();
+        else if (pos == 2 && !at(1, "member")) out.paths = true;
+        else if (pos == 3 && at(1, "firmware")) words({"--yes"});
+    } else if (verb == "extract") {
+        if (pos == 1) words({"snapshot", "diskette0", "lib", "firmware"});
+        else if (at(1, "snapshot")) {
+            if (pos == 2 || pos == 4) out.paths = true;
+            else if (pos == 3) words({"disk0", "diskette0", "tape0", "tape0.file"});
+            else if (pos == 5) words({"--yes"});
+        } else if (at(1, "diskette0")) {
+            if (pos == 3) out.paths = true;
+            else if (pos == 4) words({"text"});
+        } else if (at(1, "lib")) {
+            if (pos == 2) words({"cs"});
+            else if (pos == 4) out.paths = true;
+        } else if (at(1, "firmware")) {
+            if (pos == 2) firmwareItems();
+            else if (pos == 3) out.paths = true;
+        }
+    } else if (verb == "fetch") {
+        if (pos == 1) words({"firmware"});
+        else if (pos == 2) { firmwareItems(); words({"all"}); }
+        else if (pos == 3) words({"--offline"});
+    } else if (verb == "dump") {
+        if (pos == 1) words({"cs", "cs:c0", "snapshot"});
+        else if (pos == 2 && at(1, "snapshot")) out.paths = true;
+        else if (pos == 3 && at(1, "snapshot")) words({"cs", "cs:c0"});
+    } else if (verb == "do") {
         if (pos == 1) out.paths = true;
     } else if (verb == "attach") {
         if (pos == 1) words({"disk0", "diskette0", "tape0"});
         else if (pos == 2) out.paths = true;
     } else if (verb == "create") {
-        if (pos == 1) words({"disk0", "diskette0"});
+        if (pos == 1) words({"disk0", "diskette0", "tape0"});
         else if (pos == 2) out.paths = true;
         else if (pos == 3 && at(1, "disk0")) words({"20M", "30M", "60M", "200M"});
         else if (pos == 3 && at(1, "diskette0")) words({"8", "5.25", "2D", "1"});
@@ -335,31 +596,16 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (!at(1, "list")) {
             words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
         }
-    } else if (verb == "firmware") {
-        if (pos == 1) {
-            words({"status", "fetch", "extract", "load"});
-        } else if (pos == 2) {
-            for (const firmware::RosImage& r : firmware::rosImages()) out.words.push_back(r.model);
-            if (at(1, "fetch")) out.words.push_back("all");
-        } else if (pos == 3 && at(1, "extract")) {
-            out.paths = true;
-        } else if (pos == 3 && at(1, "fetch")) {
-            words({"--offline"});
-        } else if (pos == 3 && at(1, "load")) {
-            words({"--yes"});
-        }
     } else if (verb == "reset" && pos == 1) {
         words({"--yes"});
     } else if (verb == "ipl" && pos == 1) {
         words({"pause"});
     } else if (verb == "wait" && pos == 1) {
         words({"idle"});
-    } else if (verb == "listener-auto-signon" && pos == 1) {
-        words({"on", "off"});
     } else if (verb == "trace" && pos == 1) {
-        words({"off", "workstation", "csp", "csp:c0", "msp", "io", "history", "disk", "ws", "src"});
+        words({"off", "workstation", "csp", "csp:c0", "msp", "io", "history", "disk", "ws", "src", "wscontract"});
     } else if (verb == "watch" && pos == 1) {
-        words({"off", "list", "cs", "cs:c0"});
+        words({"off", "list", "cs", "cs:c0", "wsstate", "wscontract"});
     } else if (verb == "break" && pos == 1) {
         words({"list", "clear", "cs", "cs:c0", "csp", "csp:c0", "cpu"});
     } else if (verb == "break" && pos == 2 && at(1, "clear")) {
@@ -370,49 +616,57 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         words({"src", "level", "io"});
     } else if (verb == "breakm" && pos == 1) {
         words({"list", "clear"});
-    } else if ((verb == "dis" || verb == "dump" || verb == "poke" || verb == "findmem") && pos == 1) {
+    } else if ((verb == "dis" || verb == "poke" || verb == "findmem") && pos == 1) {
         words({"cs", "cs:c0"});
-    } else if (verb == "panel") {
-        if (pos == 1) words({"function", "key", "enter", "clear", "press"});
-        else if (pos == 2 && at(1, "key")) words({"normal", "service", "manual"});
-        else if (pos == 2 && at(1, "press")) words({"load", "start", "stop", "enter"});
     } else if (verb == "dis" && pos == 2 && at(1, "cs")) {
         words({"module"});
-    } else if (verb == "lib" && pos == 1) {
-        words({"cs"});
-    } else if (verb == "lib" && pos == 3 && at(1, "cs")) {
-        words({"extract"});
-    } else if (verb == "lib" && pos == 4 && at(1, "cs") && at(3, "extract")) {
-        out.paths = true;
-    } else if (verb == "diskette") {
-        if (pos == 1) words({"insert", "eject", "vtoc", "files", "map", "modules", "extract"});
-        else if (pos == 2 && at(1, "insert")) out.paths = true;
-        else if (pos == 3 && at(1, "extract")) out.paths = true;
-        else if (pos == 4 && at(1, "extract")) words({"text"});
-    } else if (verb == "vtoc" && pos == 1) {
-        words({"system", "user"});
-    } else if ((verb == "tasklist" || verb == "mapstate") && pos == 1) {
-        words({"current"});
-    } else if (verb == "sqsstate" && pos == 1) {
-        words({"all"});
-    } else if (verb == "modules" && pos == 1) {
-        words({"active", "loaded"});
-    } else if (verb == "residency" && pos == 1) {
-        words({"program", "transient"});
-    } else if (verb == "wsstate" && pos == 1) {
-        words({"watch", "clear"});
-    } else if (verb == "addrmap" && pos == 3) {
-        words({"read", "write"});
-    } else if (verb == "wsioch" && pos == 1) {
-        words({"42", "43"});
-    } else if (verb == "wsoc" && pos == 2) {
-        words({"active", "inactive"});
-    } else if (verb == "ace" && pos == 1) {
-        words({"queue"});
-    } else if (verb == "cptcstate" && pos == 2) {
-        words({"classify"});
+    } else if (verb == "vtoc") {
+        if (pos == 1) words({"disk0", "diskette0", "tape0", "system", "user"});
+        else if (pos == 2 && at(1, "disk0")) words({"system", "user"});
+    } else if (verb == "press") {
+        if (pos == 1) words({"panel"});
+        else if (pos == 2) words({"load", "start", "stop", "enter", "display"});
+    } else if (verb == "clear" && pos == 1) {
+        words({"panel", "console"});
+    } else if (verb == "read" && pos == 1) {
+        words({"disk0", "diskette0", "console"});
+    } else if (verb == "write") {
+        if (pos == 1) words({"disk0", "diskette0", "console"});
+        else if (pos == 2 && at(1, "disk0")) words({"sector"});
+        else if (pos == 2 && !at(1, "diskette0")) words({"demo", "query", "format"});
+    } else if ((verb == "rewind" || verb == "space" || verb == "mark") && pos == 1) {
+        words({"tape0"});
+    } else if (verb == "space" && pos == 2) {
+        words({"block", "file"});
+    } else if ((verb == "type" || verb == "put" || verb == "send" || verb == "invite") && pos == 1) {
+        words({"console"});
+    } else if (verb == "send" && pos == 2) {
+        if (at(1, "console")) words({"Enter", "Clear", "Help", "RollUp", "RollDown", "sysreq", "attn"});
+        words({"input"});
+    } else if (verb == "call") {
+        if (pos == 1) words({"svc", "ssp"});
+        else if (pos == 2 && at(1, "svc")) words({"04", "42", "43"});
+    } else if (verb == "service" && pos == 1) {
+        words({"timers"});
+    } else if (verb == "post") {
+        if (pos == 1)
+            words({"event", "router-key", "present-task", "present-station", "present-unit", "hri", "aid", "smf",
+                   "signon-statement", "signon-command", "console-element", "console-message"});
+        else if (pos == 2 && at(1, "smf")) words({"size1", "size5", "start", "retrieve", "stop"});
+    } else if (verb == "test") {
+        if (pos == 1) words({"cpu", "ipl", "tape", "tape-svc"});
+        else if (pos == 2 && (at(1, "tape") || at(1, "tape-svc"))) out.paths = true;
     }
     return out;
+}
+
+// The form and what it does; a long form puts that on the next line.
+static void printHelpLine(const std::string& form, const std::string& about)
+{
+    constexpr std::size_t kColumn = 42;
+    if (about.empty()) fmt::print("  {}\n", form);
+    else if (form.size() <= kColumn) fmt::print("  {:<42} {}\n", form, about);
+    else fmt::print("  {}\n  {:<42} {}\n", form, "", about);
 }
 
 void CommandRegistry::printHelp()
@@ -438,10 +692,22 @@ void CommandRegistry::printHelp()
                 }
                 aliases += ")";
             }
-            fmt::print("  {:<42} {}{}\n", c.usage, c.summary, aliases);
+            // One line for each form; the summary goes with the first.
+            const std::string usage = c.usage;
+            std::string about = c.summary + aliases;
+            for (std::size_t at = 0; at < usage.size();) {
+                const std::size_t bar = std::min(usage.find(" | ", at), usage.size());
+                printHelpLine(usage.substr(at, bar - at), about);
+                about.clear();
+                at = bar + 3;
+            }
         }
         fmt::print("\n");
     }
+    fmt::print("show:\n");
+    for (const ShowTarget& t : targets())
+        printHelpLine(fmt::format("show {}{}{}", t.name, t.arguments[0] == '\0' ? "" : " ", t.arguments), t.summary);
+    fmt::print("\n");
     printLexerRules();
 }
 
@@ -501,30 +767,26 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
 {
     if (a.empty()) return true;
     const std::string verb = toLower(a[0]);
-    if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" ||
-        verb == "reset" || verb == "save" || verb == "start" || verb == "stop" ||
-        verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
-        verb == "autoinstall" || verb == "firmware")
+    const std::string object = a.size() > 1 ? toLower(a[1]) : "";
+    if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" || verb == "reset" || verb == "start" ||
+        verb == "stop" || verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
+        verb == "autoinstall" || verb == "fetch")
         return true;
-    // `snapshot extract` reads only the file, and may ask before replacing
+    if (verb == "save") return object == "config" || object == "snapshot";
+    // `extract snapshot` reads only the file, and may ask before replacing
     // its output: it stays on the monitor thread like `create`.
-    if (verb == "snapshot")
-        return a.size() > 1 && (equalsIgnoreCase(a[1], "load") || equalsIgnoreCase(a[1], "extract"));
+    if (verb == "load" || verb == "extract") return object == "snapshot" || object == "firmware";
     // Ordinary trace-category changes only update an atomic logging mask.
     // Keep them off the guest-thread command queue: queueing rings the same
     // doorbell as a terminal and can otherwise advance a pending workstation
-    // transition.  The two trace forms below touch guest-owned structures and
+    // transition.  The three trace forms below touch guest-owned structures and
     // must still be marshalled at a safe instruction boundary.
     if (verb == "trace")
-        return a.size() < 2 || (!equalsIgnoreCase(a[1], "workstation") && !equalsIgnoreCase(a[1], "member"));
+        return object != "workstation" && object != "wscontract" && object != "member";
     if (verb == "show")
-        return a.size() > 1 && (equalsIgnoreCase(a[1], "config") ||
-                                equalsIgnoreCase(a[1], "machine") ||
-                                equalsIgnoreCase(a[1], "status") ||
-                                equalsIgnoreCase(a[1], "terminal"));
-    if (verb == "set")
-        return a.size() > 1 && (equalsIgnoreCase(a[1], "terminal") || equalsIgnoreCase(a[1], "autoinstall") ||
-                                equalsIgnoreCase(a[1], "firmware"));
+        return object == "config" || object == "machine" || object == "status" || object == "terminal" ||
+               object == "firmware" || object == "snapshot";
+    if (verb == "set") return object == "terminal" || object == "autoinstall" || object == "firmware";
     return false;
 }
 

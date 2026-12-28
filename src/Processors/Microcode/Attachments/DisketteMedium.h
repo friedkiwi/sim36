@@ -46,7 +46,7 @@ public:
     explicit DisketteMedium(devices::DisketteDrive* drive) : drive_(drive) {}
 
     // A read or write command ended having moved `records` sectors: the
-    // drive's traffic count for `diskette` (not in the wrap).
+    // drive's traffic count for `show diskette0` (not in the wrap).
     void noteCommand(bool write, long long records);
 
     // The card's diagnostic wrap: on, every operation is on the wrap's own

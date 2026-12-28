@@ -49,7 +49,7 @@ customer setup diskette (DSKT01) in the drive:
    snapshot, which carries the cartridge.  A second run loads it, answers
    the whole setup as in 4, and at the checkout menu chooses the tape
    checkout instead of the end (2).  As the checkout asks, it plugs the
-   wrap connector in (`tape wrap on`) for the adapter's line test, plugs
+   wrap connector in (`set tape0 wrap on`) for the adapter's line test, plugs
    the drive back with a blank scratch cartridge for the drive tests, and
    then puts the cartridge in again write-protected.  Attn returns to the
    menu, and 3 ends the checkout.  Every step must bring a new screen, no
@@ -202,7 +202,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 '%s'
                 'step %d\n'
                 'show csp\n'
-                'console screen\n'
+                'show console screen\n'
                 '%s'
                 'quit\n' % (option, ros, panel_line(), disk, size, diskette, tape_line, watch, instructions, after))
     cmd = isolated([sim, '-s', script])
@@ -223,7 +223,7 @@ def run_restored(sim, work, ros, checkpoint, keys):
         f.write('set terminal multiplex off\n'
                 'set firmware 5362 "%s"\n'
                 '%s'
-                'snapshot load "%s"\n'
+                'load snapshot "%s"\n'
                 '%s'
                 'quit\n' % (ros, panel_line(), checkpoint, keys))
     cmd = isolated([sim, '-s', script])
@@ -247,28 +247,28 @@ def answer_run(sim, work, ros, checkpoint, disks, steps, name):
     for answer, wait in steps:
         enter = True
         if answer.startswith('@DSKT'):
-            script += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+            script += 'eject diskette0\nattach diskette0 "%s"\n' % disks[answer[1:]]
         elif answer == '@wrap-on':
-            script += 'tape wrap on\n'
+            script += 'set tape0 wrap on\n'
         elif answer == '@scratch':
-            script += 'tape wrap off\ntape load "%s" new\n' % scratch
+            script += 'set tape0 wrap off\nattach tape0 "%s" new\n' % scratch
         elif answer == '@protect':
-            script += 'tape unload\ntape load "%s" ro\n' % scratch
+            script += 'eject tape0\nattach tape0 "%s" ro\n' % scratch
         elif answer.startswith('!'):
-            script += 'console send %s\n' % answer[1:]
+            script += 'send console %s\n' % answer[1:]
             enter = False
             keys += 1
         else:
-            script += 'console type %s\nstep %d\n' % (answer, TYPE_INSTRUCTIONS)
+            script += 'type console %s\nstep %d\n' % (answer, TYPE_INSTRUCTIONS)
             keys += len(answer)
         if enter:
-            script += 'console send Enter\n'
+            script += 'send console Enter\n'
             keys += 1
-        script += ('step %d\nconsole screen\n' % (WHOLE_CHUNK * 1000000)) * (wait // WHOLE_CHUNK)
+        script += ('step %d\nshow console screen\n' % (WHOLE_CHUNK * 1000000)) * (wait // WHOLE_CHUNK)
         script += 'show csp\n'
     path = os.path.join(work, name + '.sim')
     with open(path, 'w') as f:
-        f.write('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\nshow csp\n%squit\n'
+        f.write('set terminal multiplex off\nset firmware 5362 "%s"\n%sload snapshot "%s"\nshow csp\n%squit\n'
                 % (ros, panel_line(), checkpoint, script))
     cmd = isolated([sim, '-s', path])
     text = simulate(cmd, work, name)
@@ -351,7 +351,7 @@ def tape_setup(sim, work, ros, disks):
     it.  Returns the failures."""
     checkpoint = os.path.join(work, 'tape-menu.s36')
     text = run(sim, work, 'tape-menu', ros, disks['DSKT01'], '1000', TAPE_SETUP_INSTRUCTIONS,
-               'snapshot save "%s"\n' % checkpoint, size='60M', tape=True)
+               'save snapshot "%s"\n' % checkpoint, size='60M', tape=True)
     if 'snapshot: saved' not in text:
         print('FAIL: 60 MB with tape: the snapshot at the menu was not saved')
         return 1
@@ -399,7 +399,7 @@ def tail(text):
 
 
 def screen_rows(lines, at):
-    """The numbered rows of a `console screen` that starts after line `at`:
+    """The numbered rows of a `show console screen` that starts after line `at`:
     24 of them, or 27 when the station's screen is 27 x 132."""
     rows = []
     for line in lines[at + 1:at + 28]:
@@ -411,7 +411,7 @@ def screen_rows(lines, at):
 
 
 def screens(text):
-    """Each `console screen` in the output: (cursor row, cursor column, keys
+    """Each `show console screen` in the output: (cursor row, cursor column, keys
     delivered, rows holding text, the rows' text, (rows, columns) of the
     station's screen)."""
     found = []
@@ -430,7 +430,7 @@ def screens(text):
 
 
 def block_screens(text):
-    """Each `console screen blocks` in the output, as the set of cells
+    """Each `show console screen blocks` in the output, as the set of cells
     (row, column) that hold a reverse-image blank."""
     found = []
     lines = text.splitlines()
@@ -438,7 +438,7 @@ def block_screens(text):
         if not line.startswith('console: twinax display station'):
             continue
         command = next((p for p in reversed(lines[:i]) if p.startswith('sim36>')), '')
-        if not command.endswith('console screen blocks'):
+        if not command.endswith('show console screen blocks'):
             continue
         cells = set()
         for m in screen_rows(lines, i):
@@ -523,18 +523,18 @@ def main():
             else:
                 print('selftest-5362: option 0000 ends with SRC 194F after %d CSP instructions' % csp[0])
 
-        keys = ('console type 18\n'
+        keys = ('type console 18\n'
                 'step %d\n'
-                'console screen\n'
-                'console send Enter\n'
+                'show console screen\n'
+                'send console Enter\n'
                 'step %d\n'
                 'show csp\n'
-                'console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
+                'show console screen\n' % (TYPE_INSTRUCTIONS, NEXT_SCREEN_INSTRUCTIONS))
         checkpoint = os.path.join(work, 'menu.s36')
-        after = 'snapshot save "%s"\n' % checkpoint + keys
+        after = 'save snapshot "%s"\n' % checkpoint + keys
         watch = 'step %d\n' % COUNTDOWN_FROM
         for _ in range((COUNTDOWN_TO - COUNTDOWN_FROM) // COUNTDOWN_STEP):
-            watch += 'step %d\nconsole screen blocks\n' % COUNTDOWN_STEP
+            watch += 'step %d\nshow console screen blocks\n' % COUNTDOWN_STEP
         text = run(sim, work, 'setup', ros, diskette, '1000', SETUP_INSTRUCTIONS - COUNTDOWN_TO, after, watch)
         draws = digit_draws(block_screens(text))
         if len(draws) != COUNTDOWN_DIGITS:

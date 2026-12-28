@@ -58,104 +58,172 @@ std::string MonitorCli::hexDump(const uint8_t* b, int len, int baseAddr)
     return out;
 }
 
-void MonitorCli::executeTokens(const std::vector<std::string>& a)
+// The object and its parameters: `a` without the verb.
+static std::vector<std::string> objectWords(const std::vector<std::string>& a)
 {
-    if (a.empty()) return;
+    return {a.begin() + 1, a.end()};
+}
+
+void MonitorCli::executeTokens(const std::vector<std::string>& given)
+{
+    if (given.empty()) return;
+    const std::vector<std::string> a = CommandRegistry::canonicalize(given);
     const std::string verb = toLower(a[0]);
+    const std::string object = a.size() > 1 ? toLower(a[1]) : std::string();
     if (verb == "show") show(a);
     else if (verb == "vtoc") showVtoc(a);
-    else if (verb == "lib") showLibrary(a);
     else if (verb == "dump") dump(a);
-    else if (verb == "sector") dumpSector(a);
-    else if (verb == "set") setRegister(a);
+    else if (verb == "set") setCommand(a);
+    else if (verb == "save") saveMain(a);
+    else if (verb == "load") loadCommand(a);
+    else if (verb == "extract") extractCommand(a);
+    else if (verb == "attach") attachMedium(a);
+    else if (verb == "detach") detachMedium(a);
+    else if (verb == "read") readCommand(a);
+    else if (verb == "write") writeCommand(a);
+    else if (verb == "rewind" || verb == "space" || verb == "mark") operateTape(a);
+    else if (verb == "press") panelCommand(a);
+    else if (verb == "clear" && object == "panel") panelCommand(a);
+    else if (verb == "clear" && object == "console") consoleCommand(a);
+    else if (verb == "clear") throw MonitorError("clear panel|console");
+    else if (verb == "type" || verb == "put") consoleCommand(a);
+    else if (verb == "send" && object == "console" && !(a.size() > 2 && equalsIgnoreCase(a[2], "input"))) consoleCommand(a);
+    else if (verb == "send") workstationInput(a);
+    else if (verb == "invite") workstationInvite(a);
+    else if (verb == "end") printerEndJob(a);
     else if (verb == "trace") setTrace(a);
     else if (verb == "boot") boot();
     else if (verb == "ipl") ipl(a);
-    else if (verb == "load") load(a);
-    else if (verb == "loadfile") loadFile(a);
-    else if (verb == "diskread") diskRead(a);
     else if (verb == "dis") disassemble(a);
     else if (verb == "step") step(a);
     else if (verb == "break") breakCommand(a);
+    else if (verb == "breakm") breakMember(a);
     else if (verb == "watch") watch(a);
     else if (verb == "poke") poke(a);
     else if (verb == "patch") patch(a);
     else if (verb == "findmem") findMemory(a);
-    else if (verb == "addrmap") addressMap(a);
-    else if (verb == "selftest") selfTest();
-    else if (verb == "ace") showAce(a);
-    else if (verb == "iob") showIob(a);
-    else if (verb == "tu") showUnitBlock(a);
-    else if (verb == "sched") sched();
-    else if (verb == "conformance") conformance();
-    else if (verb == "breakm") breakMember(a);
     else if (verb == "whereis") whereIs(a);
-    else if (verb == "tasklist") taskList(a);
-    else if (verb == "mapstate") mapState(a);
-    else if (verb == "sqsstate") systemQueueSpaceState(a);
-    else if (verb == "modules") modules(a);
-    else if (verb == "modstorage") moduleStorage(a);
-    else if (verb == "residency") residency(a);
-    else if (verb == "smf") systemMeasurement(a);
-    else if (verb == "allocchain") allocationChain(a);
-    else if (verb == "xferid") transferById(a);
-    else if (verb == "xferterm") transferTerminationContinuation(a);
-    else if (verb == "termscan") terminationDependencyScan(a);
-    else if (verb == "actions") actions();
-    else if (verb == "timers") timers(a);
-    else if (verb == "comm") commLines(a);
     else if (verb == "start") startExecution(a);
     else if (verb == "stop") stopExecution(a);
     else if (verb == "wait") waitCommand(a);
-    else if (verb == "stations") stations();
-    else if (verb == "listener-auto-signon") listenerAutoSignOn(a);
-    else if (verb == "wddqstate") wddqState(a);
-    else if (verb == "wsoutput") workstationOutput(a);
-    else if (verb == "prtwrite") printerWrite(a);
-    else if (verb == "prtend") printerEndJob(a);
-    else if (verb == "wswrite") workstationWrite(a);
-    else if (verb == "console") consoleCommand(a);
-    else if (verb == "panel") panelCommand(a);
-    else if (verb == "wsformat") workstationFormat(a);
-    else if (verb == "wsinvite") workstationInvite(a);
-    else if (verb == "wsinput") workstationInput(a);
-    else if (verb == "wsread") workstationRead(a);
-    else if (verb == "wsconfig") wsConfig(a);
-    else if (verb == "wsioch") wsIoch(a);
-    else if (verb == "wsstate") workstationSessionState(a);
-    else if (verb == "wsscan") workStationScanSurvey(a);
-    else if (verb == "wscontract") wsContract(a);
-    else if (verb == "wsqueue") workStationScanQueue(a);
-    else if (verb == "wshri") workStationHriReport(a);
-    else if (verb == "svtubstate") svtubDecisionState(a);
-    else if (verb == "wspresent") wsPresent(a);
-    else if (verb == "wspresentst") wsPresentStation(a);
+    else if (verb == "call") callCommand(a);
+    else if (verb == "post") postCommand(a);
+    else if (verb == "service") serviceTimers(a);
+    else if (verb == "test") testCommand(a);
     else if (verb == "tfrm36") tfrM36(a);
-    else if (verb == "wsaid") wsAid(a);
-    else if (verb == "wsoc") wsOc(a);
-    else if (verb == "wsuser") wsUser(a);
-    else if (verb == "wspresentws") wsPresentWs(a);
-    else if (verb == "wspost") wsPost(a);
-    else if (verb == "postrk") postRk(a);
-    else if (verb == "callssp") callSsp(a);
-    else if (verb == "signonstmt") signOnStatement(a);
-    else if (verb == "signoncmd") signOnCommand(a);
+    else if (verb == "wsqueue") workStationScanQueue(a);
     else if (verb == "signonreq") signOnRequest(a);
-    else if (verb == "wsattach") wsAttach(a);
-    else if (verb == "consoleelem") consoleElement(a);
-    else if (verb == "consolemsg") consoleMessage(a);
     else if (verb == "signonexp") signonExp(a);
-    else if (verb == "cptcstate") cptcState(a);
-    else if (verb == "tutopology") tuTopology(a);
-    else if (verb == "diskette") diskette(a);
-    else if (verb == "tape") tape(a);
-    else if (verb == "dsktread") disketteRead(a);
-    else if (verb == "dsktwrite") disketteWrite(a);
-    else if (verb == "tapetest") tapeTest(a);
-    else if (verb == "tapesvc") tapeSvc(a);
-    else if (verb == "savemain") saveMain(a);
+    else if (verb == "xferterm") transferTerminationContinuation(a);
+    else if (verb == "termscan") terminationDependencyScan(a);
     else
-        throw MonitorError("'" + a[0] + "' is not ported yet (milestone 7)");
+        throw MonitorError(CommandRegistry::unknownCommandMessage(a));
+}
+
+void MonitorCli::readCommand(const std::vector<std::string>& a)
+{
+    if (a.size() < 2) throw MonitorError("read disk0 <sector> [count] | read diskette0 <c> <h> <r> [count] | read <station>");
+    if (equalsIgnoreCase(a[1], "disk0")) diskRead(objectWords(a));
+    else if (equalsIgnoreCase(a[1], "diskette0")) disketteRead(objectWords(a));
+    else workstationRead(a);
+}
+
+void MonitorCli::writeCommand(const std::vector<std::string>& a)
+{
+    if (a.size() < 2)
+        throw MonitorError("write disk0 sector <n> <offset> <hex> | write diskette0 <c> <h> <r> <hex> | write <station> <data>");
+    if (equalsIgnoreCase(a[1], "disk0")) writeSector(a);
+    else if (equalsIgnoreCase(a[1], "diskette0")) disketteWrite(objectWords(a));
+    else if (std::any_of(m_.printers().begin(), m_.printers().end(), [&](const auto& p) { return p->id() == a[1]; }))
+        printerWrite(a);
+    else if (a.size() > 2 && equalsIgnoreCase(a[2], "format")) workstationFormat(a);
+    else workstationWrite(a);
+}
+
+void MonitorCli::setCommand(const std::vector<std::string>& a)
+{
+    const std::string object = a.size() > 1 ? toLower(a[1]) : std::string();
+    if (object == "panel") panelCommand(a);
+    else if (object == "tape0") setTapeWrap(a);
+    else if (object == "station") workstationOutput(a);
+    else if (object == "wsconfig") setVolumeWorkStationConfiguration(a);
+    else if (object == "wsaid") setWsAid(a);
+    else if (object == "wsoc") wsOc(objectWords(a));
+    else if (object == "wsuser") wsUser(objectWords(a));
+    else setRegister(a);
+}
+
+void MonitorCli::loadCommand(const std::vector<std::string>& a)
+{
+    if (a.size() > 1 && equalsIgnoreCase(a[1], "member")) load(objectWords(a));
+    else loadFile(a);
+}
+
+void MonitorCli::extractCommand(const std::vector<std::string>& a)
+{
+    if (a.size() > 1 && equalsIgnoreCase(a[1], "lib")) {
+        fmt::print("{}", media::libraryExtractCommand(m_.diskBackend(), a));
+        return;
+    }
+    if (a.size() < 2 || !equalsIgnoreCase(a[1], "diskette0")) throw MonitorError("extract snapshot|diskette0|lib|firmware ...");
+    storage::DisketteBackend* medium = m_.media().diskette.medium();
+    if (medium == nullptr) fmt::print("the diskette drive is empty\n");
+    else fmt::print("{}", media::disketteExtractCommand(*medium, a));
+}
+
+void MonitorCli::postCommand(const std::vector<std::string>& a)
+{
+    struct Event {
+        const char* name;
+        void (MonitorCli::*post)(const std::vector<std::string>&);
+    };
+    static constexpr Event events[] = {
+        {"event", &MonitorCli::wsPost},
+        {"router-key", &MonitorCli::postRk},
+        {"present-task", &MonitorCli::wsPresent},
+        {"present-station", &MonitorCli::wsPresentStation},
+        {"present-unit", &MonitorCli::wsPresentWs},
+        {"hri", &MonitorCli::workStationHriReport},
+        {"aid", &MonitorCli::wsAid},
+        {"smf", &MonitorCli::systemMeasurement},
+        {"signon-statement", &MonitorCli::signOnStatement},
+        {"signon-command", &MonitorCli::signOnCommand},
+        {"console-element", &MonitorCli::consoleElement},
+        {"console-message", &MonitorCli::consoleMessage},
+    };
+    std::string names;
+    for (const Event& e : events) {
+        if (a.size() > 1 && equalsIgnoreCase(a[1], e.name)) {
+            (this->*e.post)(objectWords(a));
+            return;
+        }
+        names += (names.empty() ? "" : "|") + std::string(e.name);
+    }
+    throw MonitorError(fmt::format("post {} ...", names));
+}
+
+void MonitorCli::callCommand(const std::vector<std::string>& a)
+{
+    if (a.size() > 1 && equalsIgnoreCase(a[1], "ssp")) {
+        callSsp(objectWords(a));
+        return;
+    }
+    if (a.size() < 3 || !equalsIgnoreCase(a[1], "svc"))
+        throw MonitorError("call svc 42|43 <cmd> [len] [unit] | call svc 04 <id> | call ssp ...");
+    const int svc = hexArgument(a[2], "SVC number", 0xFF);
+    if (svc == 0x04) transferById(objectWords(objectWords(a)));
+    else if (svc == 0x42 || svc == 0x43) wsIoch(objectWords(a));
+    else throw MonitorError(fmt::format("call svc {:02X}: use 04, 42 or 43", svc));
+}
+
+void MonitorCli::testCommand(const std::vector<std::string>& a)
+{
+    const std::string what = a.size() > 1 ? toLower(a[1]) : std::string();
+    if (what == "cpu") selfTest();
+    else if (what == "ipl") conformance();
+    else if (what == "tape") tapeTest(objectWords(a));
+    else if (what == "tape-svc") tapeSvc(objectWords(a));
+    else throw MonitorError("test cpu|ipl|tape [dir]|tape-svc [dir]");
 }
 
 void MonitorCli::show(const std::vector<std::string>& a)
@@ -182,9 +250,7 @@ void MonitorCli::show(const std::vector<std::string>& a)
     } else if (what == "storage") {
         fmt::print("main storage {} KB ({} bytes)\n", m_.state.installedMainStorageBytes() / 1024,
                    m_.state.installedMainStorageBytes());
-        const DiskBackend& d = m_.diskBackend();
-        fmt::print("volume {}: {} sectors, {} blocks, {}\n", d.path(), d.sectorCount(), d.blockCount(),
-                   d.readOnly() ? "read-only" : "writable");
+        showStorage();
     } else if (what == "atr") {
         // The task's 32 address translation registers.  FFFF is "not mapped".
         // `show atr all` adds the other groups by system address: task group
@@ -232,11 +298,63 @@ void MonitorCli::show(const std::vector<std::string>& a)
         fmt::print("transient area busy={} queue={}\n", boolText(m_.controlStorage().transients().busy()),
                    m_.controlStorage().transients().queueDepth());
     } else {
-        fmt::print("show what? config|status|terminal|cpu|storage|csp|atr|atrfiles|workstation\n");
+        const std::vector<std::string> b = objectWords(a);
+        if (what == "disk0") showDisk(a);
+        else if (what == "diskette0") showDiskette(a);
+        else if (what == "tape0") showTape(a);
+        else if (what == "lib") showLibrary(a);
+        else if (what == "panel") panelCommand(a);
+        else if (what == "console") consoleCommand(a);
+        else if (what == "stations") stations();
+        else if (what == "addrmap") addressMap(b);
+        else if (what == "ace") showAce(b);
+        else if (what == "iob") showIob(b);
+        else if (what == "tu") showUnitBlock(b);
+        else if (what == "sched") sched();
+        else if (what == "timers") timers(b);
+        else if (what == "comm") commLines(b);
+        else if (what == "actions") actions();
+        else if (what == "tasklist") taskList(b);
+        else if (what == "mapstate") mapState(b);
+        else if (what == "sqsstate") systemQueueSpaceState(b);
+        else if (what == "residency") residency(b);
+        else if (what == "wddqstate") wddqState(b);
+        else if (what == "allocchain") allocationChain(b);
+        else if (what == "modules") modules(b);
+        else if (what == "modstorage") moduleStorage(b);
+        else if (what == "smf") showSystemMeasurement(b);
+        else if (what == "wsconfig") wsConfig(b);
+        else if (what == "wsstate" && b.size() == 1) workstationSessionState(false);
+        else if (what == "tutopology") tuTopology(b);
+        else if (what == "wsscan") workStationScanSurvey(b);
+        else if (what == "wscontract") showWsContract(b);
+        else if (what == "cptcstate") cptcState(b);
+        else if (what == "svtubstate") svtubDecisionState(b);
+        else throw MonitorError(fmt::format("unknown show target '{}'", b[0]));
     }
 }
 
-void MonitorCli::showVtoc(const std::vector<std::string>& a) { fmt::print("{}", media::vtocCommand(m_.diskBackend(), a)); }
+void MonitorCli::showStorage()
+{
+    const DiskBackend& d = m_.diskBackend();
+    fmt::print("volume {}: {} sectors, {} blocks, {}\n", d.path(), d.sectorCount(), d.blockCount(),
+               d.readOnly() ? "read-only" : "writable");
+}
+
+void MonitorCli::showVtoc(const std::vector<std::string>& a)
+{
+    if (a.size() > 1 && equalsIgnoreCase(a[1], "diskette0")) {
+        storage::DisketteBackend* medium = m_.media().diskette.medium();
+        if (medium == nullptr) fmt::print("the diskette drive is empty\n");
+        else fmt::print("{}", media::disketteVtoc(*medium));
+        return;
+    }
+    if (a.size() > 1 && equalsIgnoreCase(a[1], "tape0")) {
+        tapeVtoc();
+        return;
+    }
+    fmt::print("{}", media::vtocCommand(m_.diskBackend(), a));
+}
 
 void MonitorCli::showLibrary(const std::vector<std::string>& a)
 {
@@ -247,36 +365,43 @@ void MonitorCli::showLibrary(const std::vector<std::string>& a)
     fmt::print("{}", media::libraryCommand(m_.diskBackend(), nullptr, a));
 }
 
-void MonitorCli::dumpSector(const std::vector<std::string>& a)
+// `write disk0 sector <n> <byte-offset> <hex bytes>`: the disk-storage
+// counterpart of `poke` for main storage.
+void MonitorCli::writeSector(const std::vector<std::string>& a)
 {
-    // Alter form: `sector <n> <byte-offset> <hex bytes>` writes bytes into the
-    // sector, the disk-storage counterpart of `poke` for main storage.  It is
-    // told apart from the display form by its third argument; the display form
-    // stays with media::sectorCommand.
-    if (a.size() >= 4) {
-        const long long s = parseDecimalArgument(a[1], "sector", 0);
-        const int offset = intArgument(a[2], "byte offset", 0);
-        std::vector<uint8_t> bytes;
-        if (!parseHexBytes(a, 3, bytes)) return;
-        if (offset < 0 || offset + static_cast<int>(bytes.size()) > DiskBackend::kSectorBytes)
-            throw MonitorError(fmt::format("sector write {}+{} outside the {}-byte sector", offset, bytes.size(),
-                                           DiskBackend::kSectorBytes));
-        // A read-only attach refuses; a writable or overlay attach accepts.
-        // An overlay holds the change in memory and never touches the file,
-        // which is how a licensed volume is altered safely.
-        if (m_.diskBackend().readOnly() && !m_.diskBackend().isOverlay())
-            throw MonitorError("the disk is attached read-only; attach it writable or with an overlay to alter it");
-        uint8_t b[DiskBackend::kSectorBytes];
-        if (!m_.diskBackend().readSector(s, b))
-            throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
-        for (std::size_t i = 0; i < bytes.size(); ++i) b[offset + static_cast<int>(i)] = bytes[i];
-        if (!m_.diskBackend().writeSector(s, b))
-            throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
-        fmt::print("wrote {} bytes at sector {} offset {}\n", bytes.size(), s, offset);
+    if (a.size() < 6 || !equalsIgnoreCase(a[2], "sector"))
+        throw MonitorError("write disk0 sector <n> <offset> <hex>");
+    const long long s = parseDecimalArgument(a[3], "sector", 0);
+    const int offset = intArgument(a[4], "byte offset", 0);
+    std::vector<uint8_t> bytes;
+    if (!parseHexBytes(a, 5, bytes)) return;
+    if (offset < 0 || offset + static_cast<int>(bytes.size()) > DiskBackend::kSectorBytes)
+        throw MonitorError(fmt::format("sector write {}+{} outside the {}-byte sector", offset, bytes.size(),
+                                       DiskBackend::kSectorBytes));
+    // A read-only attach refuses; a writable or overlay attach accepts.
+    // An overlay holds the change in memory and never touches the file,
+    // which is how a licensed volume is altered safely.
+    if (m_.diskBackend().readOnly() && !m_.diskBackend().isOverlay())
+        throw MonitorError("the disk is attached read-only; attach it writable or with an overlay to alter it");
+    uint8_t b[DiskBackend::kSectorBytes];
+    if (!m_.diskBackend().readSector(s, b))
+        throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
+    for (std::size_t i = 0; i < bytes.size(); ++i) b[offset + static_cast<int>(i)] = bytes[i];
+    if (!m_.diskBackend().writeSector(s, b))
+        throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
+    fmt::print("wrote {} bytes at sector {} offset {}\n", bytes.size(), s, offset);
+}
+
+// `show disk0`: the volume; `show disk0 sector|map ...`: the image itself,
+// not the guest's SVC 40 path (`read disk0`).
+void MonitorCli::showDisk(const std::vector<std::string>& a)
+{
+    if (a.size() < 3) {
+        showStorage();
         return;
     }
     // On the microcode CSP the 21ED drives keep their own cylinders, and what
-    // a read-only volume refuses, outside the volume: `sector` shows those too.
+    // a read-only volume refuses, outside the volume: they are shown too.
     const processors::microcode::MicrocodeControlProcessor* cp = microcodeCsp();
     fmt::print("{}", media::sectorCommand(m_.diskBackend(), a, cp != nullptr ? &cp->fixedDiskStores() : nullptr));
 }
@@ -343,6 +468,10 @@ void MonitorCli::setTrace(const std::vector<std::string>& a)
     if (a.size() < 2) { fmt::print("trace is {}\n", traceFlagsToString(m_.trace.flags.load())); return; }
     if (equalsIgnoreCase(a[1], "workstation")) {
         workstationTrace(a);
+        return;
+    }
+    if (equalsIgnoreCase(a[1], "wscontract")) {
+        traceWsContract(a);
         return;
     }
     // `trace member <name>` restricts the full instruction trace to one module
@@ -424,7 +553,7 @@ void MonitorCli::boot()
 // directory are relative to the library extent.
 void MonitorCli::load(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("load <library> <member>\n"); return; }
+    if (a.size() < 3) { fmt::print("load member <library> <member>\n"); return; }
     if (!m_.vtocsRead()) m_.readVtocs();
     const storage::VtocEntry* lib = m_.find(a[1]);
     if (lib == nullptr || lib->type != storage::VtocEntryType::Library) { fmt::print("no such library\n"); return; }
@@ -456,11 +585,11 @@ void MonitorCli::load(const std::vector<std::string>& a)
 void MonitorCli::loadFile(const std::vector<std::string>& a)
 {
     if (auto cp = controlStorageForm(a)) { loadControlStorage(*cp, a); return; }
-    if (a.size() < 3) { fmt::print("loadfile [cs] <path> <hexaddr>\n"); return; }
-    std::ifstream in(a[1], std::ios::binary);
-    if (!in) throw storage::FileNotFoundError::forPath(a[1]);
+    if (a.size() < 4) { fmt::print("load main|cs <path> <hexaddr>\n"); return; }
+    std::ifstream in(a[2], std::ios::binary);
+    if (!in) throw storage::FileNotFoundError::forPath(a[2]);
     std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const int at = hexArgument(a[2], "load address");
+    const int at = hexArgument(a[3], "load address");
     const int n = std::min(static_cast<int>(b.size()), m_.state.backingBytes() - at);
     if (n < 0 || !m_.state.inRange(at, n))
         throw MonitorError(fmt::format("guest access {:06X}+{} outside {:06X} bytes of main storage",
@@ -663,7 +792,9 @@ void MonitorCli::watch(const std::vector<std::string>& a)
                 fmt::print("  {} {:04X}..{:04X}\n", p.space, w.first, w.second);
         return;
     }
-    if (a.size() < 2) { fmt::print("watch [cs] <addr> [len] | off | list\n"); return; }
+    if (a.size() < 2) { fmt::print("watch [cs] <addr> [len] | wsstate | wscontract [station] | off | list\n"); return; }
+    if (equalsIgnoreCase(a[1], "wsstate") && a.size() == 2) { workstationSessionState(true); return; }
+    if (equalsIgnoreCase(a[1], "wscontract")) { watchWsContract(a); return; }
     if (auto cp = controlStorageForm(a)) { watchControlStorage(*cp, a); return; }
     const int at = hexArgument(a[1], "watch address");
     const int len = a.size() > 2 ? hexArgument(a[2], "watch length") : 1;
@@ -801,7 +932,7 @@ void MonitorCli::findMemory(const std::vector<std::string>& a)
 void MonitorCli::addressMap(const std::vector<std::string>& a)
 {
     if (a.size() < 2 || a.size() > 4) {
-        fmt::print("addrmap <direct|xr1|xr2|iar> [hex-disp] [read|write]\n");
+        fmt::print("show addrmap <direct|xr1|xr2|iar> [hex-disp] [read|write]\n");
         return;
     }
     const std::string path = toLower(a[1]);
@@ -851,8 +982,8 @@ void MonitorCli::addressMap(const std::vector<std::string>& a)
 
 // ---- the microcode CSP's debugging forms ------------------------------------
 // The control storage forms of the storage verbs (`dis cs`, `dump cs`,
-// `poke cs`, `findmem cs`, `watch cs`, `break cs`, `savemain cs`,
-// `loadfile cs`) and `show csp` / `set csp`.  Each is the MSP form with a
+// `poke cs`, `findmem cs`, `watch cs`, `break cs`, `save cs`,
+// `load cs`) and `show csp` / `set csp`.  Each is the MSP form with a
 // leading `cs`, the same argument rules and messages, in 16-bit words where
 // the MSP form has bytes.  On the native CSP every `cs` form refuses with
 // one message.
@@ -1064,11 +1195,11 @@ void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorVi
                name.empty() ? "" : " (" + name + ")");
 }
 
-// `savemain cs <file>`: the installed words, big-endian, as a ROS file is laid out.
+// `save cs <file>`: the installed words, big-endian, as a ROS file is laid out.
 void MonitorCli::saveControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() != 3) {
-        fmt::print("usage: savemain cs <file>\n");
+        fmt::print("usage: save cs <file>\n");
         return;
     }
     const ControlStore& cs = (*cp.controlStore);
@@ -1079,22 +1210,22 @@ void MonitorCli::saveControlStorage(const processors::microcode::CspProcessorVie
         bytes.push_back(static_cast<char>(cs.word(w) & 0xFF));
     }
     std::ofstream out(a[2], std::ios::binary | std::ios::trunc);
-    if (!out) throw MonitorError(fmt::format("savemain: cannot create \"{}\"", a[2]));
+    if (!out) throw MonitorError(fmt::format("save: cannot create \"{}\"", a[2]));
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    fmt::print("savemain: wrote {} words of installed control storage to {}\n", cs.installedWords(), a[2]);
+    fmt::print("save: wrote {} words of installed control storage to {}\n", cs.installedWords(), a[2]);
 }
 
-// `loadfile cs <path> <address>`: big-endian words.  It sets nothing else:
+// `load cs <path> <address>`: big-endian words.  It sets nothing else:
 // the CSP has no IAR to point at them.
 void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() < 4) { fmt::print("loadfile cs <path> <hexaddr>\n"); return; }
+    if (a.size() < 4) { fmt::print("load cs <path> <hexaddr>\n"); return; }
     std::ifstream in(a[2], std::ios::binary);
     if (!in) throw storage::FileNotFoundError::forPath(a[2]);
     const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const int at = hexArgument(a[3], "load address");
     if (b.size() % 2 != 0)
-        throw MonitorError(fmt::format("loadfile cs: {} holds {} bytes, not whole 16-bit words", a[2], b.size()));
+        throw MonitorError(fmt::format("load cs: {} holds {} bytes, not whole 16-bit words", a[2], b.size()));
     std::vector<uint16_t> words(b.size() / 2);
     for (std::size_t i = 0; i < words.size(); ++i)
         words[i] = static_cast<uint16_t>(b[2 * i] << 8 | b[2 * i + 1]);
@@ -1158,7 +1289,7 @@ namespace {
 // CSP step, reached through the very accessors `show csp`/`set csp`/`dump cs`/
 // `poke cs`/`break cs`/`step` use, so the panel and those commands agree by
 // construction.  (Function 7, Console Alter/Display, is a disk-loaded CSP
-// utility and is not modelled here; the monitor's dump/poke/sector are that
+// utility and is not modelled here; the monitor's dump, poke and sector forms are that
 // capability, section 20.)
 class LivePanelAccess final : public processors::microcode::PanelAccess {
 public:
@@ -1212,14 +1343,25 @@ private:
 
 }  // namespace
 
-// `panel` drives the operator/customer-engineer control panel as the built-in
+// `show panel`, `set panel`, `clear panel` and `press panel` drive the operator/customer-engineer control panel as the built-in
 // debugger: mode selector, security key, hex entry and the Load/Start/Stop/
 // Enter keys (docs/hardware-csp.md section 18.9).  It is the microcode CSP's
 // panel; the native CSP has none.
 namespace {
 
-// `panel` with the panel card's own program running (section 18.10): the
-// same words, done on the card's keys and switch.  Function, enter and clear
+// What a panel command does: "show", "clear", "press", or the word `set
+// panel` names.
+std::string panelWord(const std::vector<std::string>& a)
+{
+    if (a.size() < 2 || !equalsIgnoreCase(a[1], "panel"))
+        throw MonitorError(a.empty() ? std::string("show panel") : fmt::format("{} panel ...", toLower(a[0])));
+    const std::string verb = toLower(a[0]);
+    if (verb != "set") return verb;
+    return a.size() > 2 ? toLower(a[2]) : std::string();
+}
+
+// The panel with the panel card's own program running (section 18.10): the
+// same commands, done on the card's keys and switch.  Function, enter and clear
 // are key sequences an operator would press; Load, Start and Enter are the
 // Start Function key (it runs the selected function: display, alter and
 // step in C and D, set the compare in E, IPL in 1-3); Display is the
@@ -1231,39 +1373,39 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
     using processors::microcode::OperatorPanel;
     using processors::microcode::PanelCard;
     auto shown = [&card]() { return card.describe(); };
-    if (a.size() < 2) {
+    const std::string sub = panelWord(a);
+    if (sub == "show") {
         card.settle();
         fmt::print("{}\n", shown());
         return;
     }
-    const std::string sub = toLower(a[1]);
     if (sub == "function") {
-        if (a.size() < 3) throw MonitorError("panel function <1-E>");
-        const auto v = static_cast<int>(hexArgument(a[2], "panel function", 0xF));
+        if (a.size() != 4) throw MonitorError("set panel function <1-E>");
+        const auto v = static_cast<int>(hexArgument(a[3], "panel function", 0xF));
         if (!card.selectFunction(v))
             throw MonitorError(fmt::format("the panel did not reach function {:X}{}; it shows {}", v,
                                            card.serviceSwitch() ? "" : " (at Normal it keeps function 1: "
-                                                                       "'panel key service' first)",
+                                                                       "'set panel key service' first)",
                                            shown()));
         fmt::print("{}\n", shown());
     } else if (sub == "key") {
-        if (a.size() < 3) throw MonitorError("panel key normal|service|manual");
-        const std::string k = toLower(a[2]);
+        if (a.size() != 4) throw MonitorError("set panel key normal|service|manual");
+        const std::string k = toLower(a[3]);
         using K = OperatorPanel::Key;
         if (k == "normal") mc.operatorPanel().setKey(K::Normal);
         else if (k == "service") mc.operatorPanel().setKey(K::Service);
         else if (k == "manual") mc.operatorPanel().setKey(K::Manual);
-        else throw MonitorError("panel key must be normal, service or manual");
+        else throw MonitorError("set panel key: must be normal, service or manual");
         // The 5362's switch has two positions: Manual is Service there.
         card.setServiceSwitch(k != "normal");
         card.settle(50);
         fmt::print("panel: security switch {}\n{}\n", k == "normal" ? "Normal" : "Service", shown());
-    } else if (sub == "enter") {
+    } else if (sub == "data") {
         std::string digits;
-        for (std::size_t i = 2; i < a.size(); ++i) digits += a[i];
+        for (std::size_t i = 3; i < a.size(); ++i) digits += a[i];
         if (digits.empty() || digits.size() > 8 ||
             digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
-            throw MonitorError("panel enter <hex>: up to four digits are keyed on the Input keys");
+            throw MonitorError("set panel data <hex>: up to four digits are keyed on the Input keys");
         if (digits.size() > 4) digits = digits.substr(digits.size() - 4);
         if (!card.keyDigits(static_cast<uint16_t>(std::stoul(digits, nullptr, 16))))
             throw MonitorError(fmt::format("the panel did not take {}; it shows {}", digits, shown()));
@@ -1272,17 +1414,16 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         if (!card.keyDigits(0)) throw MonitorError(fmt::format("the panel did not clear; it shows {}", shown()));
         fmt::print("{}\n", shown());
     } else if (sub == "press") {
-        if (a.size() < 3) throw MonitorError("panel press load|start|stop|enter|display");
+        if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter|display");
         const std::string k = toLower(a[2]);
         if (k == "load" || k == "start" || k == "enter") card.press(PanelCard::StartFunction);
         else if (k == "display") card.press(PanelCard::Display);
         else if (k == "stop")
             throw MonitorError("the 5362 panel has no Stop key; functions B-E stop the CSP, or use `stop`");
-        else throw MonitorError("panel press must be load, start, stop, enter or display");
+        else throw MonitorError("press panel: the key must be load, start, stop, enter or display");
         fmt::print("{}\n", shown());
     } else {
-        throw MonitorError(
-            "panel [function <1-E>|key normal|service|manual|enter <hex>|clear|press load|start|stop|enter|display]");
+        throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");
     }
     // Kept in step, so the IPL path and `show` read the function the card shows.
     if (card.function() > 0) mc.operatorPanel().setFunction(static_cast<uint8_t>(card.function()));
@@ -1301,15 +1442,15 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
     // Load does.  With the panel card its program then does the IPL; without
     // it the modelled panel gives the ROS the same senses.  `ipl` stays the
     // monitor's own reset.
-    if (a.size() >= 3 && toLower(a[1]) == "press" && toLower(a[2]) == "load") {
+    if (a.size() == 3 && panelWord(a) == "press" && toLower(a[2]) == "load") {
         processors::microcode::PanelCard* card = mc->panelCard();
         const int fn = card != nullptr ? card->function() : mc->operatorPanel().function();
         if (fn >= 0x1 && fn <= 0x3) {
             processors::microcode::OperatorPanel& panel = mc->operatorPanel();
             if (card == nullptr && fn == 0x3 && panel.key() != processors::microcode::OperatorPanel::Key::Service)
                 throw MonitorError("function 3 (IPL diagnostic diskette) needs the security key in Service");
-            if (refuseWhileRunning("panel press load")) return;
-            // Digits keyed on the modelled panel (after `panel function`,
+            if (refuseWhileRunning("press panel load")) return;
+            // Digits keyed on the modelled panel (after `set panel function`,
             // which clears them) are the option the ROS reads (senses 5
             // and 9), as on the real panel's Input keys; with none keyed it
             // stays the machine's `ipl-option`.
@@ -1337,35 +1478,32 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
     LivePanelAccess bus(m_, cp, mc->panel());
     processors::microcode::OperatorPanel& panel = mc->operatorPanel();
 
-    if (a.size() < 2) {
+    const std::string sub = panelWord(a);
+    if (sub == "show") {
         fmt::print("{}\n", panel.describe(bus));
-        return;
-    }
-
-    const std::string sub = toLower(a[1]);
-    if (sub == "function") {
-        if (a.size() < 3) throw MonitorError("panel function <1-E>");
-        const auto v = static_cast<uint8_t>(hexArgument(a[2], "panel function", 0xF));
+    } else if (sub == "function") {
+        if (a.size() != 4) throw MonitorError("set panel function <1-E>");
+        const auto v = static_cast<uint8_t>(hexArgument(a[3], "panel function", 0xF));
         panel.setFunction(v);
         fmt::print("panel: function {:X} ({})\n", v, processors::microcode::OperatorPanel::functionName(v));
     } else if (sub == "key") {
-        if (a.size() < 3) throw MonitorError("panel key normal|service|manual");
-        const std::string k = toLower(a[2]);
+        if (a.size() != 4) throw MonitorError("set panel key normal|service|manual");
+        const std::string k = toLower(a[3]);
         using K = processors::microcode::OperatorPanel::Key;
         if (k == "normal") panel.setKey(K::Normal);
         else if (k == "service") panel.setKey(K::Service);
         else if (k == "manual") panel.setKey(K::Manual);
-        else throw MonitorError("panel key must be normal, service or manual");
+        else throw MonitorError("set panel key: must be normal, service or manual");
         fmt::print("panel: security key {}\n", k);
-    } else if (sub == "enter") {
+    } else if (sub == "data") {
         std::string digits;
-        for (std::size_t i = 2; i < a.size(); ++i) digits += a[i];
+        for (std::size_t i = 3; i < a.size(); ++i) digits += a[i];
         fmt::print("{}\n", panel.enterHex(digits));
     } else if (sub == "clear") {
         panel.clearEntry();
         fmt::print("panel: entry cleared\n");
     } else if (sub == "press") {
-        if (a.size() < 3) throw MonitorError("panel press load|start|stop|enter");
+        if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter");
         const std::string k = toLower(a[2]);
         using P = processors::microcode::OperatorPanel::Press;
         P press{};
@@ -1374,12 +1512,11 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "stop") press = P::Stop;
         else if (k == "enter") press = P::Enter;
         else if (k == "display")
-            throw MonitorError("panel press: Display is a key of the panel card program (2462239.bin); use enter");
-        else throw MonitorError("panel press must be load, start, stop or enter");
+            throw MonitorError("press panel: Display is a key of the panel card program (2462239.bin); use enter");
+        else throw MonitorError("press panel: the key must be load, start, stop or enter");
         fmt::print("{}\n", panel.press(press, bus));
     } else {
-        throw MonitorError(
-            "panel [function <1-E>|key normal|service|manual|enter <hex>|clear|press load|start|stop|enter]");
+        throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");
     }
 }
 

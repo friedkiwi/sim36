@@ -8,11 +8,11 @@
 #                       empty: the gate is skipped (77).  The files are IBM
 #                       code and never part of the repository.
 #
-# For each file found, `firmware extract` puts the intact ROS file into a
+# For each file found, `extract firmware` puts the intact ROS file into a
 # fresh current folder (from S36-5.25.zip: PCCODE1.IMD -> FAT12 ->
-# S36ROS.CSP), `firmware status` must report the bitsavers SHA-256, and
-# `firmware load` must give the model's word count.  Before that, a
-# `firmware load` from the command file, with nothing there, must fail
+# S36ROS.CSP), `show firmware` must report the bitsavers SHA-256, and
+# `load firmware` must give the model's word count.  Before that, a
+# `load firmware` from the command file, with nothing there, must fail
 # naming the file without asking anything or writing anything.
 set -u
 SIM36=${SIM36:-build/linux/sim36}
@@ -34,13 +34,13 @@ printf 'set terminal multiplex off\nset autoinstall cache "%s"\n' "$TMP/cache" >
 find_media() { find -L "$MEDIA" -maxdepth 4 -type f -name "$1" | head -n 1; }
 
 # Nothing there, no terminal: an error naming the file, and nothing written.
-printf 'firmware load 5364\n' > "$TMP/missing.sim"
+printf 'load firmware 5364\n' > "$TMP/missing.sim"
 if (cd "$TMP/here" && "$SIM36" -c "$TMP/start.sim" -s "$TMP/missing.sim" < /dev/null > "$TMP/missing.out" 2>&1); then
-    echo "FAIL: firmware load 5364 succeeded with no S36ROS.CSP"; cat "$TMP/missing.out"; exit 1
+    echo "FAIL: load firmware 5364 succeeded with no S36ROS.CSP"; cat "$TMP/missing.out"; exit 1
 fi
 grep -q "S36ROS.CSP" "$TMP/missing.out" || { echo "FAIL: the error does not name S36ROS.CSP"; cat "$TMP/missing.out"; exit 1; }
 if [ -n "$(ls -A "$TMP/here")" ] || [ -d "$TMP/cache/downloads" ]; then
-    echo "FAIL: a refused firmware load wrote files"; ls -la "$TMP/here" "$TMP/cache"; exit 1
+    echo "FAIL: a refused load firmware wrote files"; ls -la "$TMP/here" "$TMP/cache"; exit 1
 fi
 
 checked=0
@@ -50,7 +50,7 @@ for spec in "5362 8264791.bin 8264791.bin 4096" "5363 92X7338.bin 92X7338.bin 40
     model=$1 source=$2 file=$3 words=$4
     path=$(find_media "$source")
     [ -n "$path" ] || { echo "skip $model: no $source under $MEDIA"; continue; }
-    printf 'firmware extract %s "%s"\nfirmware status %s\nfirmware load %s\n' "$model" "$path" "$model" "$model" \
+    printf 'extract firmware %s "%s"\nshow firmware %s\nload firmware %s\n' "$model" "$path" "$model" "$model" \
         > "$TMP/$model.sim"
     if ! (cd "$TMP/here" && "$SIM36" -c "$TMP/start.sim" -s "$TMP/$model.sim" < /dev/null > "$TMP/$model.out" 2>&1); then
         echo "FAIL: $model"; cat "$TMP/$model.out"; exit 1

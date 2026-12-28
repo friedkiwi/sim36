@@ -103,7 +103,7 @@ struct Console::Impl {
 Console::Console() : impl_(isInteractive() ? std::make_unique<Impl>() : nullptr)
 {
     if (impl_ == nullptr) return;
-    // Only blanks split words: hyphenated commands (listener-auto-signon),
+    // Only blanks split words: hyphenated words (listener-auto-signon),
     // dotted station ids and file paths must complete as one word.
     impl_->rx.set_word_break_characters(" \t");
     impl_->rx.set_max_history_size(1000);

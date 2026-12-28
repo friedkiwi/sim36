@@ -30,9 +30,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $TMP/vol.img rw
 ipl pause
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
-loadfile $TMP/stage.bin 3800
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
+load main $TMP/stage.bin 3800
 trace csp
 # --- stage the module and its relocation directory on the volume -----------
 set pxr1 09

@@ -388,7 +388,7 @@ def run(root, release, answer, keep=None, port=2300):
                 w1.settle(quiet=1.0, timeout=30)
                 requested.append(wanted)
                 last_volume = wanted
-                mach.command("diskette insert %s" % images[wanted])
+                mach.command("attach diskette0 %s ro" % images[wanted])
                 w1.press("Enter", wait_invite=60)
                 continue
             if wanted and "INPUT/OUTPUT" in s and wanted not in images:
@@ -432,7 +432,7 @@ def run(root, release, answer, keep=None, port=2300):
         summary["refused"] = len(re.findall(r"not implemented|refus", gen))
 
         # IPL the generated disk.
-        mach.command("diskette eject")
+        mach.command("eject diskette0")
         mach.command("reset --yes")
         mach.command("set machine ipl-source disk")
         start = mach.mark()

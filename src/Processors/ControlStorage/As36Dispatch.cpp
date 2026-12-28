@@ -1668,7 +1668,7 @@ std::string As36ControlStorageProcessor::undischargedActionsSuffix() const
     return sb;
 }
 
-// The coverage report: the `actions` monitor command and the trace at the
+// The coverage report: the `show actions` monitor command and the trace at the
 // no-task exit.
 void As36ControlStorageProcessor::actionControllerReport(const std::function<void(const std::string&)>& sink) const
 {

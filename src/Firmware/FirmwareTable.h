@@ -4,7 +4,7 @@
 // A hardware CSP runs IBM's own CSP microcode, and its first program is the
 // IPL ROS: the basic assurance test, the attachment probe and the staged
 // disk loader.  SIM/36 ships no IBM bytes.  Each entry below names the file
-// a user supplies, or that `firmware fetch` downloads from bitsavers on the
+// a user supplies, or that `fetch firmware` downloads from bitsavers on the
 // user's say-so, and pins it by size and SHA-256:
 //
 //   5362  8264791.bin  8 KiB, the whole file is the ROS (CS 0000-0FFF);
@@ -59,7 +59,7 @@ struct RosImage {
     long long fileBytes = 0;    // the intact file's size
     std::string fileSha256;     // the intact file's SHA-256 (lower-case hex)
     std::string description;    // what the file is, for status and messages
-    // The name the `firmware` and `set firmware` commands take: the model
+    // The name the firmware commands take: the model
     // for a ROS, "<model>-panel" for a panel program.
     std::string item;
     FirmwareRole role = FirmwareRole::CspRos;

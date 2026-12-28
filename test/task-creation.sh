@@ -28,9 +28,9 @@ cat > "$TMP/discover.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
-loadfile $TMP/module.bin 2000
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
+load main $TMP/module.bin 2000
 trace csp
 set iar 1000
 step 1
@@ -65,9 +65,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/blocks.bin 0C00
-loadfile $TMP/code.bin 1000
-loadfile $TMP/module.bin 2000
+load main $TMP/blocks.bin 0C00
+load main $TMP/code.bin 1000
+load main $TMP/module.bin 2000
 trace csp
 # --- SVC 10 Q bit 2: the asynchronous transfer builds a whole new task --------
 set iar 1000

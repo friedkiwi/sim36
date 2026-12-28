@@ -135,7 +135,7 @@ public:
 
     // The address the card's address compare stop is set to, when on.
     std::optional<uint16_t> addressCompare() const;
-    // One line for `panel`: the switch, digits, lights.
+    // One line for `show panel`: the switch, digits, lights.
     std::string describe() const;
 
     Mcs51Core& cpu() { return cpu_; }

@@ -16,7 +16,7 @@ ipl pause"
 # listing shows, with the size and link address that listing gives.  Every
 # SSP release has #RPGLIB, but which members it holds, and their sizes,
 # differ between releases.
-printf '%s\nlib #RPGLIB 5\nquit\n' "$prelude" > "$TMP/lib.sim"
+printf '%s\nshow lib #RPGLIB 5\nquit\n' "$prelude" > "$TMP/lib.sim"
 listing=$("$SIM36" -c "$TMP/lib.sim" 2>&1) || true
 member=$(echo "$listing" | sed -n 's/^  O \([^ ]*\) *sector [0-9]* *\([0-9]*\) sectors *link \([0-9A-F]*\) .*/\1 \2 \3/p' | head -1)
 set -- $member
@@ -33,10 +33,10 @@ $prelude
 show storage
 vtoc system
 vtoc user
-lib #RPGLIB 5
-lib NOSUCH
+show lib #RPGLIB 5
+show lib NOSUCH
 boot
-sector 8191 1
+show disk0 sector 8191 1
 set iar 1000
 set xr1 0800
 set xr2 ffff
@@ -44,10 +44,10 @@ set pxr1 80
 set psr 03
 set wr6 0029
 show cpu
-load #RPGLIB $name
+load member #RPGLIB $name
 dump $link 10
-load #RPGLIB NOSUCH
-load NOSUCH X
+load member #RPGLIB NOSUCH
+load member NOSUCH X
 show status
 reset --yes
 show status
@@ -86,14 +86,14 @@ refused() {   # refused <name> <command> <fixed-string message>
   out=$("$SIM36" -c "$TMP/err.sim" 2>&1) || true
   check "$1" "$3"
 }
-refused "sector past the end of the volume       " "sector 999999999" 'outside the volume'
+refused "sector past the end of the volume       " "show disk0 sector 999999999" 'outside the volume'
 refused "dump past the end of main storage       " "dump ffff00 200" 'guest access FFFF00+512 outside 1000000 bytes of main storage'
-refused "sector with a non-numeric operand       " "sector x" "'x' is not a decimal number"
+refused "sector with a non-numeric operand       " "show disk0 sector x" "'x' is not a decimal number"
 refused "definition is latched by the IPL        " "set machine task-work-area 61" \
     "machine definition is latched by the current IPL; use 'reset' before changing it"
 refused "attach while latched                    " "attach disk0 \"$SIM36_VOLUME\" ro" \
     "machine definition is latched by the current IPL"
-refused "load without operands                   " "load" 'load <library> <member>'
+refused "load without operands                   " "load member" 'load member <library> <member>'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

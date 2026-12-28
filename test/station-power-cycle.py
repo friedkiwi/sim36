@@ -111,7 +111,7 @@ def connect(name, mux_port, station_port):
 
 
 def finish(proc, lines, phase):
-    send(proc, "stations", 1.0)
+    send(proc, "show stations", 1.0)
     send(proc, "stop"); send(proc, "quit")
     proc.wait(timeout=30)
     log("=== phase %d monitor ===" % phase)

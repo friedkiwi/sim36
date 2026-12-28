@@ -65,7 +65,7 @@ public:
     void insert(std::unique_ptr<storage::DisketteBackend> medium);
     // What the microcode CSP's diskette controller asked of the drive: its
     // read and write commands and the records they moved (the native device
-    // layer counts its own).  For `diskette`; not part of a checkpoint.
+    // layer counts its own).  For `show diskette0`; not part of a checkpoint.
     struct Traffic {
         long long readsIssued = 0, recordsRead = 0, writesIssued = 0, recordsWritten = 0;
     };
@@ -122,7 +122,7 @@ public:
     void setChangeListener(ChangeListener listener) { listener_ = std::move(listener); }
 
     // The wrap connector: the drive's signal cable unplugged at the adapter
-    // and the test plug put in its place (`tape wrap on`), as a 5362
+    // and the test plug put in its place (`set tape0 wrap on`), as a 5362
     // checkout asks before it tests the 6157 adapter's lines.  While it is
     // in, the adapter sees the plug and not the drive; the cartridge stays
     // where it is.  Only the microcode CSP's 6157 adapter looks at it.

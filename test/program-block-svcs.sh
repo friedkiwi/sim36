@@ -18,8 +18,8 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
 trace csp
 # --- SVC 31: WR6 = 0402, a 4-page region and 2 pages of main storage --------
 set wr6 0402

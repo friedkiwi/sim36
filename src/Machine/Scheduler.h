@@ -3,7 +3,7 @@
 // No device model posts to it: device I/O completes inside the supervisor
 // call, and the guest's time (native timers, time of day) comes from
 // MachineState::clock, which follows the host's monotonic clock and is not
-// reproducible run to run.  The queue remains because the `sched` command,
+// reproducible run to run.  The queue remains because the `show sched` command,
 // the checkpoint record and the panic dump report it; a snapshot save still
 // refuses a non-empty queue.  Ties are broken by insertion sequence.
 #pragma once

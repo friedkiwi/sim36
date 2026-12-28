@@ -71,7 +71,7 @@ For the 5364, the file comes out of the archive in three steps:
    `37d8b58e008ff56c58148003c3f0894811414cdb8c68745ac626b38d57f0d9f2`.
 
 This archive is the one `autoinstall r5.1` downloads. When the autoinstall
-media cache already holds it, `firmware fetch 5364` uses that copy and needs
+media cache already holds it, `fetch firmware 5364` uses that copy and needs
 no network.
 
 ## Where SIM/36 looks
@@ -93,10 +93,10 @@ The file is checked when it is found:
 - The **size** must be the one in the table. A file of another size cannot
   hold the ROS at the right offset, so SIM/36 refuses it and says so.
 - If the **SHA-256** differs from the bitsavers copy's, SIM/36 still uses the
-  file and notes the difference in `firmware status`. You may hold another
+  file and notes the difference in `show firmware`. You may hold another
   revision of the ROM or a dump of your own machine. If the copy is damaged,
   the CSP's own self-test will show it.
-- What `firmware fetch` and `firmware extract` write must be the bitsavers
+- What `fetch firmware` and `extract firmware` write must be the bitsavers
   file, with the pinned hash. Anything else is refused, and nothing is
   written. They never overwrite a file that is already in the folder under
   that name.
@@ -104,33 +104,33 @@ The file is checked when it is found:
 ## Offline, and never asked from a script
 
 The base emulator does not need bitsavers or the internet. Only two things
-touch the network: `firmware fetch`, and a yes to the download question.
+touch the network: `fetch firmware`, and a yes to the download question.
 
 From a command file (`-s`, `do`), from a startup file or from piped input,
 SIM/36 never asks the question. A missing ROS is an error that names the
 file, its size, the folder to put it in, the bitsavers URL and the commands
-below. Only an explicit `firmware fetch <model>`, or `--yes`, downloads it.
+below. Only an explicit `fetch firmware <model>`, or `--yes`, downloads it.
 
 ## Commands
 
 ```text
 firmware [status] [<model>]
-firmware fetch <model>|all [--offline]
-firmware extract <model> <file>
-firmware load <model> [--yes]
+fetch firmware <model>|all [--offline]
+extract firmware <model> <file>
+load firmware <model> [--yes]
 set firmware <model> <path>|default
 ```
 
 | Command | Effect |
 |---|---|
-| `firmware status` | For each model: the file, the byte range and its control-storage address, where the file was found, and whether its SHA-256 is the bitsavers copy's. |
-| `firmware fetch <model>` | Downloads the file, or the archive that holds it, from bitsavers into the autoinstall media cache (https only, a partial download is continued, and the size and SHA-256 are checked). Then it writes the whole ROS file into the current folder. `all` fetches every model's file. `--offline` uses only what the cache already holds. |
-| `firmware extract <model> <file>` | Does the same from a copy you hold: the ROS file itself, the bitsavers ZIP, the diskette as `.IMD`, or a flat diskette image. |
-| `firmware load <model>` | Takes the power-on path of a hardware CSP: it finds the file and loads the words, and reports what it loaded. If the file is missing, it asks at the interactive prompt; from a script it fails unless `--yes` is given. |
+| `show firmware` | For each model: the file, the byte range and its control-storage address, where the file was found, and whether its SHA-256 is the bitsavers copy's. |
+| `fetch firmware <model>` | Downloads the file, or the archive that holds it, from bitsavers into the autoinstall media cache (https only, a partial download is continued, and the size and SHA-256 are checked). Then it writes the whole ROS file into the current folder. `all` fetches every model's file. `--offline` uses only what the cache already holds. |
+| `extract firmware <model> <file>` | Does the same from a copy you hold: the ROS file itself, the bitsavers ZIP, the diskette as `.IMD`, or a flat diskette image. |
+| `load firmware <model>` | Takes the power-on path of a hardware CSP: it finds the file and loads the words, and reports what it loaded. If the file is missing, it asks at the interactive prompt; from a script it fails unless `--yes` is given. |
 | `set firmware <model> <path>` | Configures the file's path; `default` goes back to the current folder. `save config` keeps the setting. In a legacy INI file, the setting is `[machine] csp_ros_<model> = <path>`. |
 
 Every `<model>` above also takes the item `5362-panel`, the panel program.
-`firmware status 5362` lists both 5362 files. `set firmware 5362-panel none`
+`show firmware 5362` lists both 5362 files. `set firmware 5362-panel none`
 leaves the panel program out (only an optional file takes `none`).
 
 The downloads use the same machinery and certificate rules as

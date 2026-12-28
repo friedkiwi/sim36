@@ -20,8 +20,8 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/trb.bin 0C00
-loadfile $TMP/code.bin 1000
+load main $TMP/trb.bin 0C00
+load main $TMP/code.bin 1000
 trace csp
 set pxr2 00
 set xr2 0C00
@@ -29,9 +29,9 @@ set iar 1000
 step 1
 show cpu
 dump 0C00 16
-residency transient 0A
-sched
-tasklist
+show residency transient 0A
+show sched
+show tasklist
 quit
 EOF
 
