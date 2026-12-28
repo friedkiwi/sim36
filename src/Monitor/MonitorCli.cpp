@@ -389,8 +389,9 @@ void MonitorCli::ipl(const std::vector<std::string>& a)
     if (!m_.vtocsRead()) m_.readVtocs();
     // No machine-security clause here: the emulator writes no sign-on mode
     // to the guest, so the only true statement is which volume was attached.
-    fmt::print("IPL started: {}, disk {}, console W1 (monitor)\n", m_.config.model,
-               std::filesystem::path(m_.config.volumePath).filename().string());
+    fmt::print("IPL started: {}, disk {}, console {}\n", m_.config.model,
+               std::filesystem::path(m_.config.volumePath).filename().string(),
+               m_.config.twx1Bus(0) ? "twx1 " + m_.config.twx1[0].endpoint() : std::string("W1 (monitor)"));
     if (pause) {
         fmt::print("IPL paused before instruction 1; use 'step N' or 'start'\n");
         return;

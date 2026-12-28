@@ -16,9 +16,9 @@ uint8_t DisketteMedium::sizeCode(int bytes)
 
 bool DisketteMedium::present() const { return wrap_ || (drive_ != nullptr && drive_->hasMedium()); }
 
-void DisketteMedium::noteCommand(bool write, long long records)
+bool DisketteMedium::noteCommand(bool write, long long records)
 {
-    if (wrap_ || drive_ == nullptr) return;
+    if (wrap_ || drive_ == nullptr) return false;
     devices::DisketteDrive::Traffic& t = drive_->controllerTraffic();
     if (write) {
         ++t.writesIssued;
@@ -27,6 +27,7 @@ void DisketteMedium::noteCommand(bool write, long long records)
         ++t.readsIssued;
         t.recordsRead += records;
     }
+    return true;
 }
 
 bool DisketteMedium::writeProtected() const { return !wrap_ && present() && drive_->medium()->readOnly(); }

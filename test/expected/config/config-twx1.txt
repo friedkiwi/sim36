@@ -1,0 +1,40 @@
+terminal multiplex listening on 127.0.0.1:2390; 5 display stations available
+sim36> # Transcript: a bus given to TWX1 has no listening stations of its own.
+sim36> set terminal multiplex listen 127.0.0.1:2597
+station multiplexer: now listening on 127.0.0.1:2597
+sim36> set station 0.2 listen 127.0.0.1:2592
+sim36> set station 0.3 listen off
+sim36> set station 0.4 listen off
+sim36> set station 0.5 listen off
+sim36> set station 0.6 listen off
+sim36> set terminal twx1 0 listen 127.0.0.1:2593
+twx1 0: listening on 127.0.0.1:2593
+sim36> set terminal multiplex on
+terminal multiplex listening on 127.0.0.1:2597; 0 display stations available
+sim36> set terminal multiplex off
+terminal multiplex off; connected terminals disconnected
+sim36> show terminal
+machine configurable (not constructed)
+terminal transport per-station listeners
+  twx1 0  127.0.0.1:2593           listening, 0 messages, 0 answers
+  0.0 console operator console         attached
+  0.1 printer console output           attached
+  0.2 display off                      inactive
+  0.3 display off                      inactive
+  0.4 display off                      inactive
+  0.5 display off                      inactive
+  0.6 display off                      inactive
+sim36> # Taking the bus back starts its stations' listeners again.
+sim36> set terminal twx1 0 off
+sim36> show terminal
+machine configurable (not constructed)
+terminal transport per-station listeners
+  0.0 console operator console         attached
+  0.1 printer console output           attached
+  0.2 display 127.0.0.1:2592           listening
+  0.3 display off                      inactive
+  0.4 display off                      inactive
+  0.5 display off                      inactive
+  0.6 display off                      inactive
+sim36> quit
+exit=0
