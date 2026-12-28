@@ -5,8 +5,8 @@
 #
 # This is a STANDALONE storage-seam test. It does not involve the guest, the
 # SVC 46 path or any config knob (test/tape-svc.sh and test/tape-operator.sh
-# cover those). It drives the backend through the monitor's `tapetest`
-# diagnostic, the tape analogue of `selftest`, which runs the whole round-trip
+# cover those). It drives the backend through the monitor's `test tape`
+# diagnostic, the tape analogue of `test cpu`, which runs the whole round-trip
 # natively and reports pass/fail, and it separately inspects the on-disk folder
 # format the backend writes.
 set -u
@@ -18,9 +18,9 @@ bad()  { echo "  $1 FAIL  $2"; fail=$((fail + 1)); }
 # ---------------------------------------------------------------------------
 # 1. The native round-trip: every tape backend operation, standalone.
 # ---------------------------------------------------------------------------
-echo "-- tape backend round-trip (monitor tapetest) --"
+echo "-- tape backend round-trip (monitor test tape) --"
 instantiate default-machine
-printf 'ipl pause\ntapetest %s/tape\nquit\n' "$TMP" > "$TMP/tt.sim"
+printf 'ipl pause\ntest tape %s/tape\nquit\n' "$TMP" > "$TMP/tt.sim"
 out=$("$SIM36" -c "$TMP/default-machine.sim" -s "$TMP/tt.sim" 2>&1)
 
 check "the backend round-trip is all green    " "tape backend: 20 passed, 0 failed"
@@ -35,7 +35,7 @@ check "record spacing stops on a tape mark    " "space forward stops on the tape
 # ---------------------------------------------------------------------------
 echo "-- the folder format on disk --"
 FOLDER="$TMP/tape"
-# tapetest deletes a temp folder it created itself, but here we named one, so it
+# `test tape` deletes a temp folder it created itself, but here we named one, so it
 # stays for inspection.
 [ -f "$FOLDER/manifest.json" ] && ok "manifest.json is written              " \
                               || bad "manifest.json is written              " "(missing)"

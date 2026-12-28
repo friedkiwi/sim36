@@ -8,7 +8,7 @@
 // enqueues it, rings the machine doorbell and blocks until the GUEST thread
 // has run that closure at one of the two boundaries where the driver loop
 // already folds in asynchronous host state - an MSP preemption point, or the
-// driver-idle park.  So a running `dump` or `console send` executes on
+// driver-idle park.  So a running `dump` or `send console` executes on
 // precisely the thread, and at precisely the instruction boundary, that a
 // scripted one does.
 //
@@ -524,7 +524,7 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
         if (csp != nullptr && csp->systemPowerOffRequested()) break;
         if (csp == nullptr || !m_.msp().stopped() || !csp->idleEventWait()) break;  // fault, or capped
         recordWorkstationNativeState("driver-idle");
-        // The second safe boundary.  A `console send` serviced here is
+        // The second safe boundary.  A `send console` serviced here is
         // consumed by the very delivery chain that follows, in the same
         // pass, exactly as a socket-side response would be.
         if (livePending_.load() != 0) pumpLiveWork();
@@ -603,6 +603,9 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
     bool any = false;
     for (auto& sp : m_.stations()) {
         devices::VirtualWorkstation& s = *sp;
+        // A station can power on at any moment, also between the checks below;
+        // one that does is the next pass's, which its doorbell brings.
+        const bool attention = s.attentionPending();
         // The opposite edge first: a client that hung up switched its
         // terminal off.  Whatever the guest still had outstanding against
         // that terminal fails now, and the station's transfer binding is
@@ -620,7 +623,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                                    : csp.resolveConfiguredTubByUnit((s.port() << 4) | s.address());
         host::WorkstationRecordFlags requestFlags;
         if (!s.isPrinter() && s.ready() && requestTub != 0 &&
-            s.backend().tryTakeUnsolicitedRequest(requestFlags)) {
+            s.tryTakeRequest(requestFlags)) {
             const bool systemRequest = host::hasFlag(requestFlags, host::WorkstationRecordFlags::SystemRequest);
             const uint8_t function = systemRequest ? 0xF0 : 0xF2;
             const char* name = systemRequest ? "System Request" : "Attention";
@@ -861,7 +864,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             // momentarily off the shared queue).  Dropping the latch here would
             // strand it; the status path retries it on the next pass.
             continue;
-        } else if (s.takeAttentionPending()) {
+        } else if (attention && s.takeAttentionPending()) {
             fmt::print("station {}: attention ignored: no unreported input, no owner task (ws_interactive is off)\n", s.id());
         }
     }
@@ -943,7 +946,7 @@ void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devic
         configured += (configured.empty() ? "" : ", ") + sp->id();
     }
     unconfiguredNoticed_.insert(s.id());
-    const bool told = s.backend().presentHostNotice({
+    const bool told = s.presentNotice({
         "SIM/36",
         "",
         fmt::format("Work station {} is not configured in SSP.", s.id()),

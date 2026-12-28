@@ -179,11 +179,14 @@ public:
         return invited;
     }
 
-    void insertDiskette(const std::string& path) override { s_.executeTokens({"diskette", "insert", path}); }
+    void insertDiskette(const std::string& path) override
+    {
+        s_.executeTokens({"attach", "diskette0", path, s_.definition_.disketteReadOnly ? "ro" : "rw"});
+    }
 
     void ejectDiskette() override
     {
-        if (s_.machine_) s_.executeTokens({"diskette", "eject"});
+        if (s_.machine_) s_.executeTokens({"eject", "diskette0"});
     }
 
     void iplFromDisk() override
@@ -205,7 +208,7 @@ public:
         // Power off: the machine stops, the drive is emptied and the
         // constructed machine is released, so the next `ipl` is a cold one.
         if (s_.monitor_ && s_.monitor_->executionActive()) s_.executeTokens({"stop"});
-        if (s_.machine_) s_.executeTokens({"diskette", "eject"});
+        if (s_.machine_) s_.executeTokens({"eject", "diskette0"});
         s_.executeTokens({"reset", "--yes"});
     }
 

@@ -48,7 +48,7 @@ struct ConsoleField {
     int resequenceNext = -1;      // x'80nn' FCW, or -1 for normal successor
     uint8_t attribute = 0;
     bool mdt = false;             // Modify Data Tag
-    bool hasPending = false;      // typed by `console put`, not yet sent
+    bool hasPending = false;      // typed by `put console`, not yet sent
     std::string pending;
 
     // An SF with no Field Format Word only changes attributes; it defines
@@ -198,7 +198,7 @@ public:
     // when its MDT is on or its content differs from the screen image.
     std::vector<uint8_t> modifiedFieldsResponse(const std::vector<uint8_t>& response);
 
-    // Place the cursor, as `console put` does before typing.
+    // Place the cursor, as `put console` does before typing.
     void setCursor(int row, int col) { cursorRow_ = row; cursorCol_ = col; }
     // The input field covering a screen position, or nullptr.
     ConsoleField* fieldAt(int row, int col);

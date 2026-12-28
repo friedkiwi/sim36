@@ -1,8 +1,9 @@
 # IPL ROS files for a hardware control storage processor
 
-SIM/36's control storage processor (CSP) is native code today: it runs no
-IBM microcode and needs none of the files on this page. A future *hardware*
-CSP kind will run the real CSP microcode, and its first program is the
+SIM/36 has two control storage processors (CSPs). The default one is native
+code: it runs no IBM microcode and needs none of the files on this page. The
+*hardware* CSP, `set machine csp-type microcode`, runs the real CSP microcode;
+it supports the 5362 (`set machine model 5362`). Its first program is the
 **IPL ROS**, the read-only storage each System/36 system unit starts from at
 power-on. The ROS runs the basic assurance test, finds the disk or diskette
 attachment and reads the first disk sectors, which load the rest of the
@@ -71,12 +72,12 @@ For the 5364, the file comes out of the archive in three steps:
    `37d8b58e008ff56c58148003c3f0894811414cdb8c68745ac626b38d57f0d9f2`.
 
 This archive is the one `autoinstall r5.1` downloads. When the autoinstall
-media cache already holds it, `firmware fetch 5364` uses that copy and needs
+media cache already holds it, `fetch firmware 5364` uses that copy and needs
 no network.
 
 ## Where SIM/36 looks
 
-When a hardware CSP needs its ROS, it looks in this order:
+When the hardware CSP needs its ROS, SIM/36 looks in this order:
 
 1. **The path configured for the model**, with `set firmware <model>
    <path>`. When a path is configured, SIM/36 looks only there. If the file
@@ -93,10 +94,10 @@ The file is checked when it is found:
 - The **size** must be the one in the table. A file of another size cannot
   hold the ROS at the right offset, so SIM/36 refuses it and says so.
 - If the **SHA-256** differs from the bitsavers copy's, SIM/36 still uses the
-  file and notes the difference in `firmware status`. You may hold another
+  file and notes the difference in `show firmware`. You may hold another
   revision of the ROM or a dump of your own machine. If the copy is damaged,
   the CSP's own self-test will show it.
-- What `firmware fetch` and `firmware extract` write must be the bitsavers
+- What `fetch firmware` and `extract firmware` write must be the bitsavers
   file, with the pinned hash. Anything else is refused, and nothing is
   written. They never overwrite a file that is already in the folder under
   that name.
@@ -104,33 +105,33 @@ The file is checked when it is found:
 ## Offline, and never asked from a script
 
 The base emulator does not need bitsavers or the internet. Only two things
-touch the network: `firmware fetch`, and a yes to the download question.
+touch the network: `fetch firmware`, and a yes to the download question.
 
 From a command file (`-s`, `do`), from a startup file or from piped input,
 SIM/36 never asks the question. A missing ROS is an error that names the
 file, its size, the folder to put it in, the bitsavers URL and the commands
-below. Only an explicit `firmware fetch <model>`, or `--yes`, downloads it.
+below. Only an explicit `fetch firmware <model>`, or `--yes`, downloads it.
 
 ## Commands
 
 ```text
-firmware [status] [<model>]
-firmware fetch <model>|all [--offline]
-firmware extract <model> <file>
-firmware load <model> [--yes]
+show firmware [<model>]
+fetch firmware <model>|all [--offline]
+extract firmware <model> <file>
+load firmware <model> [--yes]
 set firmware <model> <path>|default
 ```
 
 | Command | Effect |
 |---|---|
-| `firmware status` | For each model: the file, the byte range and its control-storage address, where the file was found, and whether its SHA-256 is the bitsavers copy's. |
-| `firmware fetch <model>` | Downloads the file, or the archive that holds it, from bitsavers into the autoinstall media cache (https only, a partial download is continued, and the size and SHA-256 are checked). Then it writes the whole ROS file into the current folder. `all` fetches every model's file. `--offline` uses only what the cache already holds. |
-| `firmware extract <model> <file>` | Does the same from a copy you hold: the ROS file itself, the bitsavers ZIP, the diskette as `.IMD`, or a flat diskette image. |
-| `firmware load <model>` | Takes the power-on path of a hardware CSP: it finds the file and loads the words, and reports what it loaded. If the file is missing, it asks at the interactive prompt; from a script it fails unless `--yes` is given. |
+| `show firmware` | For each model: the file, the byte range and its control-storage address, where the file was found, and whether its SHA-256 is the bitsavers copy's. |
+| `fetch firmware <model>` | Downloads the file, or the archive that holds it, from bitsavers into the autoinstall media cache (https only, a partial download is continued, and the size and SHA-256 are checked). Then it writes the whole ROS file into the current folder. `all` fetches every model's file. `--offline` uses only what the cache already holds. |
+| `extract firmware <model> <file>` | Does the same from a copy you hold: the ROS file itself, the bitsavers ZIP, the diskette as `.IMD`, or a flat diskette image. |
+| `load firmware <model>` | Takes the power-on path of a hardware CSP: it finds the file and loads the words, and reports what it loaded. If the file is missing, it asks at the interactive prompt; from a script it fails unless `--yes` is given. |
 | `set firmware <model> <path>` | Configures the file's path; `default` goes back to the current folder. `save config` keeps the setting. In a legacy INI file, the setting is `[machine] csp_ros_<model> = <path>`. |
 
 Every `<model>` above also takes the item `5362-panel`, the panel program.
-`firmware status 5362` lists both 5362 files. `set firmware 5362-panel none`
+`show firmware 5362` lists both 5362 files. `set firmware 5362-panel none`
 leaves the panel program out (only an optional file takes `none`).
 
 The downloads use the same machinery and certificate rules as
@@ -139,10 +140,10 @@ and a generic `SIM36/<version>` user agent.
 
 ## Keep these files out of the repository
 
-The ROS files are IBM code. They are never committed to SIM/36. The
-hardware CSP, when it exists, must not write them into a checkpoint that is
-shared with others. SIM/36's own tests
-use synthetic ROMs, ZIPs and diskettes built by the test.
+The ROS files are IBM code. They are never committed to SIM/36. A checkpoint
+of a machine with the hardware CSP holds its control storage, IBM's microcode
+included, so do not share one. SIM/36's own tests use synthetic ROMs, ZIPs
+and diskettes built by the test.
 `test/firmware-local.sh` checks the extraction against real copies, but only
 when `SIM36_FIRMWARE_MEDIA` names a folder holding them. It is a `media` test
 and is not part of the default CI run.

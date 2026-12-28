@@ -13,7 +13,7 @@ not silently add a boot, invite, or synthetic write. Commands through the first
 commands are sent after negotiation. Startup does not reliably complete the
 station negotiation before the guest is booted, so waiting first creates an
 ordering race and can consume the client's entire retry window. This
-matters for sign-on research, where an appended `wswrite demo` makes a guest-only
+matters for sign-on research, where an appended `write <station> demo` makes a guest-only
 capture look green.
 Use test/tn5250-demo.sim for the explicit transport proof and
 test/tn5250-appliance.sim for an injection-free appliance observation.
@@ -120,7 +120,7 @@ class EnterAfterPutGetClient(Client):
     """Send one real Enter reply, and only in response to an invited PUT.
 
     This is deliberately a wire-level test client.  It neither calls the
-    monitor's ``wsinput`` command nor changes emulator state.  The trigger and
+    monitor's ``send <station> input`` command nor changes emulator state.  The trigger and
     response byte strings are retained so a regression can prove that the
     client answered the guest's exact RFC-1205 Put/Get instead of racing IPL or
     manufacturing an unprompted key.
@@ -223,7 +223,7 @@ def main():
                          'TFRM36 user, so a single-station capture is not the '
                          'default shape.')
     ap.add_argument('--script', default=None)
-    ap.add_argument('--write', default='wswrite console demo')
+    ap.add_argument('--write', default='write console demo')
     ap.add_argument('--exe', default=sim36env.exe())
     args = ap.parse_args()
     if not args.ports:
@@ -256,7 +256,7 @@ def main():
                 [line.rstrip("\n") for line in script_file])
     else:
         startup_commands = ['boot']
-        post_attach_commands = ['wsinvite console', args.write]
+        post_attach_commands = ['invite console', args.write]
 
     # Start the retrying client first, but do not wait yet: deliver boot/IPL
     # while the connection/negotiation retry window is still open.

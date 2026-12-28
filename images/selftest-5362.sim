@@ -11,7 +11,7 @@
 #     memory and the file is never written.
 #
 # Each run starts on a fresh blank 30 MB fixed disk, selftest-5362-disk.img.
-# Watch the console with `console screen`, or connect a TN5250 client to
+# Watch the console with `show console screen`, or connect a TN5250 client to
 # the station multiplexer (127.0.0.1:2300).  The setup runs for a long
 # time before the console shows anything; it ends at the Configure-
 # Customize program's first menu.

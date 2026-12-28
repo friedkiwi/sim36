@@ -205,14 +205,17 @@ Media commands:
 attach disk0 <image> [ro|rw|overlay]
 attach diskette0 <image> [ro|rw]      # flat diskette image
 attach tape0 <path> [ro|rw|new]       # .tap (SIMH), .aws (AWSTAPE) or a tape folder
-detach <device>
-diskette / dsktread / dsktwrite       # inspect or drive the diskette
-tape status|vtoc|files|...            # inspect or drive the tape
+eject disk0|diskette0|tape0           # the same command as detach
+show diskette0 [files|map|modules]    # the drive, or what the diskette holds
+show tape0 [position|files]           # the drive, or what the tape holds
+vtoc disk0|diskette0|tape0            # the volume label and its directory
+read|write diskette0 <c> <h> <r> ...  # drive the diskette
+rewind|space|mark tape0 ...           # position the tape
 ```
 
-A missing tape path is refused unless `new` is given (`attach tape0 <path> new`,
-`tape load <path> new`), which creates a blank image in the form its name
-gives; `tape init <path> <volid>` writes a fresh labeled volume.  Media the
+A missing tape path is refused unless `new` is given (`attach tape0 <path>
+new`), which creates a blank image in the form its name
+gives; `create tape0 <path> <volid>` writes a fresh labeled volume.  Media the
 host will not let SIM/36 write is mounted read-only, with a note.  Tape image
 writes go straight to the file.
 
@@ -256,13 +259,14 @@ code with its own messages:
 
 Each message offers option 1 (retry), option 2 (end the job step) and
 option 3 (cancel the job). To retry on the same diskette, make it writable
-first: `attach diskette0 <image> rw` (or `diskette eject`,
-`set diskette0 writable`, `diskette insert <image>`), then answer 1. A job
+first: `attach diskette0 <image> rw` (or `eject diskette0`,
+`set diskette0 writable`, `attach diskette0 <image>`), then answer 1. A job
 started on another display station sends its message to the system console.
 
 `set diskette0 readonly|writable` sets the tab for the next diskette
-inserted. As on a real drive, the tab cannot be moved while the diskette is
-in the drive. `diskette` shows the mode and how many writes the drive
+attached without a mode; `ro` or `rw` on `attach` counts for that diskette
+only. As on a real drive, the tab cannot be moved while the diskette is in
+the drive. `show diskette0` shows the mode and how many writes the drive
 refused.
 
 ### Blank media: `create`
@@ -339,13 +343,13 @@ truncate -s 1258496 blank525.img   # 5 1/4-inch
 With `set machine csp-type microcode` the guest formats one track at a time.
 Tracks in a new sector size stay in memory until cylinders 1 to 74 are done;
 then the image is rewritten. If the format stops before that, the image is
-unchanged and `diskette` lists the tracks as `unsaved`.
+unchanged and `show diskette0` lists the tracks as `unsaved`.
 
 `export diskette0 <file.imd> [--yes]` writes the diskette in the drive (before
 IPL, the attached one) as an ImageDisk file. It includes what an image file
 cannot hold: unfinished formats, deleted-data marks, and the changes made to a
-mounted `.IMD`, which are in memory only. `diskette eject`, `detach`, `reset`
-and `quit` print a line when they discard unsaved tracks or changes.
+mounted `.IMD`, which are in memory only. `eject diskette0`, `reset`, `quit` and
+attaching another diskette print a line when they discard unsaved tracks or changes.
 
 `set machine model <name>` chooses the System/36 machine type SIM/36 presents
 to SSP: `advanced36`, `9402-236`, `9402-436`, `5360`, `5360-s3`, `5362`,
@@ -373,8 +377,8 @@ For a different machine, copy the command file, change its `set` and
 ### 3a. Keeping the monitor while the machine runs
 
 `ipl` runs the freshly reset machine on a guest thread of its own.  Every
-monitor command keeps working (`dump`, `tasklist`, `breakm`, `watch`,
-`snapshot save`, `console put`, `console send`, ...); each one is executed
+monitor command keeps working (`dump`, `show tasklist`, `breakm`, `watch`,
+`save snapshot`, `put console`, `send console`, ...); each one is executed
 by the guest thread at its next architected preemption point, so it sees
 the same state a scripted command sees.  `stop` stops execution at a safe
 point, `start` resumes it, `show status` reports which it is.
@@ -387,15 +391,15 @@ condition:
 set machine ipl-type attend
 ipl
 wait idle 120           ; the IPL SIGN ON panel is now on the console
-console put 6 56 QSECOFR
-console put 16 56 090896
-console put 17 56 120000
-console send Enter
+put console 6 56 QSECOFR
+put console 16 56 090896
+put console 17 56 120000
+send console Enter
 wait idle 120
-console
+show console
 ```
 
-`console put ROW COL TEXT` types TEXT into the input field covering ROW,COL.
+`put console ROW COL TEXT` types TEXT into the input field covering ROW,COL.
 TEXT is quoted as every monitor argument is: unquoted words are joined by
 one blank, and `;` starts a comment.  One outer pair of quotes is removed
 and everything inside it is typed as it is, quotes included.  Single quotes
@@ -403,13 +407,13 @@ are literal; inside double quotes `\"` is a quote.  Outside quotes, `\'`
 and `\"` type the quote itself:
 
 ```
-console put 23 2 '0080 PRINT "X"'      ; types 0080 PRINT "X"
-console put 23 2 "PRINT 'A;B'"         ; types PRINT 'A;B'
-console put 23 2 \"QUOTED\"            ; types "QUOTED"
+put console 23 2 '0080 PRINT "X"'      ; types 0080 PRINT "X"
+put console 23 2 "PRINT 'A;B'"         ; types PRINT 'A;B'
+put console 23 2 \"QUOTED\"            ; types "QUOTED"
 ```
 
-`console sysreq` and `console attn` press the console's Sys Req and Attn
-keys, the same out-of-band requests a 5250 client sends.  `console show`
+`send console sysreq` and `send console attn` press the console's Sys Req and Attn
+keys, the same out-of-band requests a 5250 client sends.  `show console`
 ends with `message waiting indicator is ON` while the console's indicator
 is lit; SSP lights it when it queues a message for the console (STOP SYSTEM
 from another display queues SYS-5677, for one), and console mode, reached
@@ -424,7 +428,7 @@ refused while execution is in progress (`stop` first).
 ## 4. Connecting a 5250 client
 
 The console (station `0.0`) is available through the station multiplexer
-and through the monitor's `console`, `console put`, and `console send`
+and through the monitor's `show console`, `put console`, and `send console`
 commands. On an attended IPL it receives the `IPL SIGN ON` panel; on an
 unattended IPL SSP completes without writing to it, and you sign on through
 one of the workstations.
@@ -442,7 +446,7 @@ the lowest free station and the hint states the required notation. A client
 that sends an RFC 2877 device name that is a station
 (`tn5250 env.DEVNAME=0.2 telnet://127.0.0.1:2300`) goes straight there.
 Selecting `0.0` immediately shares the console device with the monitor's
-`console` commands.
+`show console` commands.
 
 The multiplexer is not part of the machine: it comes up when configured,
 with or without a constructed machine, and survives `reset` and the next
@@ -480,9 +484,11 @@ A client that connects or hangs up is a cable plugged in or unplugged, and
 with no client the bus is silent.
 
 A TWX1 bus has no TN5250 stations, and with bus 0 on TWX1 there is no
-built-in console: `console` commands need the terminal instead. `show
-terminal` lists the listeners and `trace ws` the messages. TWX1 needs the
-microcode CSP (`set machine csp-type microcode`). TWX1 has no sign-on or
+built-in console: the console commands need the terminal instead. `show
+terminal` lists the listeners and `trace ws` the messages. On the microcode
+CSP IBM's controller code drives the bus; on the Advanced/36 CSP SIM/36's own
+controller does ([docs/twinax-controller.md](docs/twinax-controller.md)), and
+`show stations` shows what it found at each address. TWX1 has no sign-on or
 encryption, so keep it on the loopback address or a network you trust.
 
 ### Screen size: 24x80 or 27x132
@@ -517,7 +523,7 @@ says so once per session:
 station 0.2: SSP set 27x132, but IBM-3179-2 is a 24x80 display; connect as IBM-3477-FC or use a 24x80 device code
 ```
 
-`stations` shows each client's terminal type with its screen size
+`show stations` shows each client's terminal type with its screen size
 (`terminal IBM-3179-2 (24x80)`) and counts these requests.
 
 The emulator's own `device-code` for a display (`set station 0.1
@@ -530,7 +536,7 @@ sends it Clear Unit Alternate.
 On the microcode CSP (`set machine csp-type microcode`) the console is a
 twinax display station, an InfoWindow 3477, which offers both sizes; the
 work station controller's code switches it.  Its 27x132 screen reaches
-`console screen` as 27 numbered rows of 132 and a console client the same
+`show console screen` as 27 numbered rows of 132 and a console client the same
 way as above: Clear Unit Alternate and the wide screen, so connect with a
 27x132 terminal type.
 
@@ -566,7 +572,7 @@ the first of:
   sends AVPP to line 1 (`34 C4 01`) as a data stream of its own. That stream,
   right after a stream that ended in a form feed, ends the job. So the last
   report appears as soon as it has printed, not when the next one starts.
-- **`prtend 0.4`** from the monitor, for output that ends neither way.
+- **`end 0.4`** from the monitor, for output that ends neither way.
 
 A job that prints nothing is not written: no empty `job-NNNNNN.txt` or PDF
 is created, and a TN5250 client gets no end-of-job record for it. For example,
@@ -599,10 +605,10 @@ Selecting console, file, txtout, or pdfout output clears the listener; assigning
 refused until output is switched back to `tn5250`. Printer slots are never
 offered by the display multiplexer. A 5250 printer client such as `lp5250d`
 receives RFC 2877 print records.
-`prtwrite` and `prtend` drive a printer from the monitor. `prtend` reports
+`write <printer>` and `end <printer>` drive a printer from the monitor. `end` reports
 "nothing printed since the last job" when there is nothing to end.
 
-`stations` shows which port each station is reached through and what is on
+`show stations` shows which port each station is reached through and what is on
 it.  Hanging up a client powers its display off: whatever the guest had
 outstanding against that terminal fails with "device not attached", and the
 next client on that station is a new power-on with its own sign-on.
@@ -619,15 +625,15 @@ does the attended form through the console.  Both run on the `r5` volume
 
 ## 6. Snapshots and panic dumps
 
-`snapshot save <file>` writes the machine (main storage, registers,
+`save snapshot <file>` writes the machine (main storage, registers,
 control processor, scheduler, devices, stations, tape position) as a
-`S36CKPT` archive; `snapshot load <file>` restores it into a machine with
+`S36CKPT` archive; `load snapshot <file>` restores it into a machine with
 the same configuration.  Live TN5250 sessions and pending host callbacks
 are not serialisable: detach the client at the boundary you want, save,
 then reconnect after loading.
 
-`snapshot info <file>` lists a checkpoint's sections and marks the media
-ones `(extractable)`; `snapshot extract <file> disk0|diskette0|tape0|tape0.file
+`show snapshot <file>` lists a checkpoint's sections and marks the media
+ones `(extractable)`; `extract snapshot <file> disk0|diskette0|tape0|tape0.file
 <out> [--yes]` writes one of them to a host file (a folder for a folder tape)
 without restoring the checkpoint, for example to compare two checkpoints'
 disks.  It refuses to replace an existing `<out>` from a command file
@@ -644,13 +650,15 @@ archive never contains the volume, diskette or tape media.
 ```
 trace csp,svc,ace,disk,ws,sched     ; trace classes; also msp, or off
 trace ws                            ; the work station path only
-tasklist / whereis / modules        ; the SSP tasks, the current member, the loaded members
+show tasklist                       ; the SSP tasks
+whereis                             ; the current member
+show modules                        ; the loaded members
 dump 08AB 1                         ; guest storage
-tu 00E870 / iob 020600 / ace 03C0   ; decoded control blocks
-sqsstate / mapstate / actions       ; system queue space, address mapping, action controller
+show tu 00E870                      ; decoded control blocks; also iob 020600, ace 03C0
+show sqsstate                       ; system queue space; also mapstate, actions
 trace comm                          ; communications (SVC 44) requests and completions
 trace comm-data,snusnu-frames       ; ...with payload hex dumps, and every snusnu frame
-comm                                ; the communications lines and their links
+show comm                           ; the communications lines and their links
 ```
 
 The communications classes, from least to most verbose: `comm` (alias
@@ -661,7 +669,8 @@ adds hex dumps of the data.  Line and link state changes (line opened, link
 up or down, a refused token or certificate) are printed without any trace
 class, once per change.  The router token is never traced.
 
-`help` lists every command by group.  The trace lines name the guest
+`help` lists every command by group; [docs/command-syntax.md](docs/command-syntax.md)
+explains how they are formed and lists the names older versions used.  The trace lines name the guest
 structures they decode and, where the emulator refuses something, say what
 was refused and why: a refusal is a statement about what is known, not a
 placeholder.

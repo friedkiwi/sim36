@@ -17,7 +17,7 @@
 #   - the unmodelled arms are recorded as UNDISCHARGED with the issuing IAR;
 #   - the machine stops only at the dispatcher's no-task exit, and THAT stop lists
 #     the undischarged posts, mask / routine / count / last IAR;
-#   - the `actions` monitor command prints the same coverage.
+#   - the `show actions` monitor command prints the same coverage.
 #
 #
 set -e
@@ -31,15 +31,15 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/code.bin 1000
+load main $TMP/code.bin 1000
 trace csp
 set iar 1000
-actions
+show actions
 step 12
-actions
+show actions
 step 1
 show cpu
-actions
+show actions
 quit
 EOF
 

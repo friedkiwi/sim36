@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -50,20 +51,25 @@ public:
                     bool signOnAtIpl);
     // A printer slot.
     WorkStationSlot(int port, int address, const std::string& deviceCode, std::unique_ptr<IPrinterBackend> printer);
+    // A slot on a cable, where a display or a printer may turn up.  It is
+    // what answered; with nothing there, what the definition says.
+    WorkStationSlot(int port, int address, const std::string& deviceCode, bool printerDeclared,
+                    std::unique_ptr<IWorkStationBackend> backend, std::unique_ptr<IPrinterBackend> printer, bool signOnAtIpl,
+                    std::function<std::string()> printerCode);
 
     const int port;
     const int address;
-    const bool isPrinter;
+    bool isPrinter;
     // True when the host acquired this physical display before SSP work
     // station configuration.
     const bool signOnAtIpl;
     // SC21-9052's device code as configured: the label, not a byte.
     const std::string deviceCode;
     // The two record bytes that code resolves to, from SSP's own table.
-    const DeviceCodes::Entry device;
+    DeviceCodes::Entry device;
 
-    // The host end.  Exactly one of these two is non-null, and which one is
-    // what `isPrinter` reports.
+    // The host end.  On a cable both are there and `isPrinter` says which
+    // is in use; otherwise only that one is.
     IWorkStationBackend* backend() const { return backend_.get(); }
     IPrinterBackend* printer() const { return printer_.get(); }
 
@@ -115,6 +121,9 @@ public:
     // without manufacturing a native active object, which is command 81's
     // job alone.
     void activateAtIpl(bool acquiredHri);
+    // On a cable, before SSP has configured the slot: take the kind of what
+    // answers there now.  Nothing changes elsewhere.
+    void settleKind();
     // A printer that came into session after the IPL walked the station
     // list but before anything configured it: its native active object now
     // exists, exactly as if it had been present at the walk.  False, and
@@ -127,6 +136,7 @@ public:
 private:
     std::unique_ptr<IWorkStationBackend> backend_;
     std::unique_ptr<IPrinterBackend> printer_;
+    std::function<std::string()> printerCode_;
     bool internalRendererBound_ = false;
     bool transferRendererBound_ = false;
     bool configured_ = false;

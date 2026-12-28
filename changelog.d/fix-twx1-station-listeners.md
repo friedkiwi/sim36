@@ -3,4 +3,4 @@
 - `ipl` names the TWX1 endpoint as the console, not W1, when bus 0 is given to TWX1.
 
 ### Changes
-- `diskette` and `diskette insert` describe the diskette only. The read and write counts of the microcode CSP's diskette card are now in `trace disk`, on a line after each command; the native CSP already traces each transfer there.
+- `show diskette0` and `attach diskette0` describe the diskette only. The read and write counts of the microcode CSP's diskette card are now in `trace disk`, on a line after each command; the native CSP already traces each transfer there.

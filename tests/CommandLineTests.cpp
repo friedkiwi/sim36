@@ -19,9 +19,9 @@ TEST_CASE("lexer: blank and comment lines produce no words")
 
 TEST_CASE("lexer: hash is a whole-line comment only")
 {
-    auto words = CommandLine::tokenize("lib #RPGLIB 5");
-    REQUIRE(words.size() == 3);
-    CHECK(words[1] == "#RPGLIB");
+    auto words = CommandLine::tokenize("show lib #RPGLIB 5");
+    REQUIRE(words.size() == 4);
+    CHECK(words[2] == "#RPGLIB");
 }
 
 TEST_CASE("lexer: semicolon starts an inline comment")
@@ -58,7 +58,7 @@ TEST_CASE("lexer: backslash escapes the characters the lexer acts on")
 
 TEST_CASE("lexer: Windows paths pass through unquoted")
 {
-    auto words = CommandLine::tokenize("snapshot load C:\\Users\\x\\a.snap");
+    auto words = CommandLine::tokenize("load snapshot C:\\Users\\x\\a.snap");
     REQUIRE(words.size() == 3);
     CHECK(words[2] == "C:\\Users\\x\\a.snap");
 
@@ -68,8 +68,8 @@ TEST_CASE("lexer: Windows paths pass through unquoted")
         std::size_t index;
         const char* path;
     };
-    for (const Case& c : {Case{"tape load D:\\tapes\\save.aws ro", 2, "D:\\tapes\\save.aws"},
-                          Case{"diskette insert C:\\media\\boot.img", 2, "C:\\media\\boot.img"},
+    for (const Case& c : {Case{"attach tape0 D:\\tapes\\save.aws ro", 2, "D:\\tapes\\save.aws"},
+                          Case{"attach diskette0 C:\\media\\boot.img", 2, "C:\\media\\boot.img"},
                           Case{"panic C:\\dumps\\p.txt", 1, "C:\\dumps\\p.txt"},
                           Case{"attach disk0 C:\\vol\\as36.img rw", 2, "C:\\vol\\as36.img"},
                           Case{"do scripts\\setup.sim", 1, "scripts\\setup.sim"}}) {
@@ -80,7 +80,7 @@ TEST_CASE("lexer: Windows paths pass through unquoted")
 
     // The one catch: a trailing separator before a space escapes the space.
     // Drop the separator, or quote the path.
-    auto dir = CommandLine::tokenize("tape load C:\\tapes\\folder\\ ro");
+    auto dir = CommandLine::tokenize("attach tape0 C:\\tapes\\folder\\ ro");
     REQUIRE(dir.size() == 3);
     CHECK(dir[2] == "C:\\tapes\\folder ro");   // backslash-space is an escaped space
 }
@@ -98,12 +98,12 @@ TEST_CASE("lexer: Windows paths inside quotes")
     CHECK(saved[2] == "C:\\tapes\\folder\\");
 
     // Single quotes are literal: UNC paths keep their leading pair.
-    auto unc = CommandLine::tokenize("snapshot load '\\\\server\\share\\a.snap'");
+    auto unc = CommandLine::tokenize("load snapshot '\\\\server\\share\\a.snap'");
     REQUIRE(unc.size() == 3);
     CHECK(unc[2] == "\\\\server\\share\\a.snap");
 
     // Unquoted, a doubled backslash is an escaped backslash.
-    CHECK(CommandLine::tokenize("snapshot load \\\\server\\share")[2] == "\\server\\share");
+    CHECK(CommandLine::tokenize("load snapshot \\\\server\\share")[2] == "\\server\\share");
 }
 
 TEST_CASE("lexer: quoting written by save config reads back")

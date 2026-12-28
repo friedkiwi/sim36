@@ -196,12 +196,12 @@ def ssp_volumes(folder):
 
 
 def stage_script(ros, start, body):
-    return ('set terminal multiplex off\nset firmware 5362 "%s"\n%ssnapshot load "%s"\n%squit\n'
+    return ('set terminal multiplex off\nset firmware 5362 "%s"\n%sload snapshot "%s"\n%squit\n'
             % (ros, st.panel_line(), start, body))
 
 
 def wait(millions):
-    return ('step %d\nconsole screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\n'
+    return ('step %d\nshow console screen\n' % (CHUNK * 1000000)) * (millions // CHUNK) + 'show csp\n'
 
 
 def run_stage(sim, work, keep, name, ros, start, body):
@@ -247,7 +247,7 @@ def twx1_session(sim, terminal, work, ros, checkpoint):
     script = os.path.join(work, 'twx1.sim')
     with open(script, 'w') as f:
         f.write('set terminal multiplex off\nset firmware 5362 "%s"\nset terminal twx1 0 listen 127.0.0.1:%d\n'
-                'snapshot load "%s"\nstart\n' % (ros, port, checkpoint))
+                'load snapshot "%s"\nstart\n' % (ros, port, checkpoint))
     keys = ['settle 20 5', 'screen', 'unplug', 'sleep 4', 'plug', 'sleep 1', 'settle 20 5', 'screen', 'type OPER'] + \
         ['send Tab'] * 4 + ['type 121687', 'type 120000', 'sleep 2', 'send Enter', 'sleep 20', 'settle 20 5', 'screen']
     out = os.path.join(work, 'twx1.out')
@@ -292,13 +292,13 @@ def diskette_stage(sim, work, keep, ros, session, option, sectors, size, again):
     path = lambda kind: os.path.join(work, '%s.%s' % (name, kind))
 
     def command(text, millions):
-        return ('console type %s\nstep %d\nconsole send Enter\n' % (text, TYPE_FIELDS * 1000000) + wait(millions))
+        return ('type console %s\nstep %d\nsend console Enter\n' % (text, TYPE_FIELDS * 1000000) + wait(millions))
 
     body = 'create diskette0 "%s" 8 %d --yes\n' % (path('img'), sectors)
     body += command('INIT %s,SIM36GT,%s' % (VOLUME, option), FORMAT_DISKETTE)
     body += command('BLDLIBR %s,40' % LIBRARY, BUILD)
     body += command('SAVELIBR %s,1,%s' % (LIBRARY, VOLUME), SAVE_LIBRARY) + 'vtoc user\n'
-    body += 'export diskette0 "%s"\ndiskette eject\n' % path('imd')
+    body += 'export diskette0 "%s"\neject diskette0\n' % path('imd')
     text = run_stage(sim, work, keep, name + '-save', ros, session, body)
     messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
     vtocs = user_vtocs(text)
@@ -321,7 +321,7 @@ def diskette_stage(sim, work, keep, ros, session, option, sectors, size, again):
         failures.append('%s: export diskette0 wrote no file' % option)
     if failures:
         return failures
-    body = 'vtoc user\ndiskette eject\ndiskette insert "%s"\n' % path(again)
+    body = 'vtoc user\neject diskette0\nattach diskette0 "%s"\n' % path(again)
     body += command('RESTLIBR %s' % LIBRARY, SAVE_LIBRARY) + 'vtoc user\n'
     text = run_stage(sim, work, keep, name + '-restore', ros, session, body)
     messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
@@ -359,7 +359,7 @@ def main():
         # 1. setup, to the menu checkpoint.
         if not os.path.isfile(point('menu')):
             text = st.run(sim, work, 'setup', ros, disks['DSKT01'], '1000', st.SETUP_INSTRUCTIONS,
-                          'snapshot save "%s"\n' % point('menu'))
+                          'save snapshot "%s"\n' % point('menu'))
             if 'snapshot: saved' not in text:
                 print('FAIL: setup: no checkpoint at the Configure-Customize menu')
                 return 1
@@ -371,14 +371,14 @@ def main():
             body = ''
             for answer, millions in st.WHOLE_SETUP:
                 if answer.startswith('@'):
-                    body += 'diskette eject\ndiskette insert "%s"\n' % disks[answer[1:]]
+                    body += 'eject diskette0\nattach diskette0 "%s"\n' % disks[answer[1:]]
                 else:
-                    body += 'console type %s\nstep %d\n' % (answer, st.TYPE_INSTRUCTIONS)
-                body += 'console send Enter\nstep %d\n' % (millions * 1000000)
-            body += ('diskette eject\ndiskette insert "%s"\npanel function 2\npanel press load\nstop\n'
+                    body += 'type console %s\nstep %d\n' % (answer, st.TYPE_INSTRUCTIONS)
+                body += 'send console Enter\nstep %d\n' % (millions * 1000000)
+            body += ('eject diskette0\nattach diskette0 "%s"\nset panel function 2\npress panel load\nstop\n'
                      % volumes[1])
             body += wait(RELOAD_TO_SIGNON)
-            body += 'snapshot save "%s"\n' % pending('signon')
+            body += 'save snapshot "%s"\n' % pending('signon')
             text = run_stage(sim, work, keep, 'customize', ros, point('menu'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
@@ -398,12 +398,12 @@ def main():
 
         # 3. reload, through every volume, to generation complete.
         if not os.path.isfile(point('generated')):
-            body = 'console send Tab\nstep 2000000\nconsole type N\nconsole send Enter\n' + wait(SIGNON_TO_MESSAGES)
-            body += 'console send Enter\n' + wait(FIRST_VOLUME)
+            body = 'send console Tab\nstep 2000000\ntype console N\nsend console Enter\n' + wait(SIGNON_TO_MESSAGES)
+            body += 'send console Enter\n' + wait(FIRST_VOLUME)
             media = [volumes[v] for v in VOLUMES] + [disks[k] for k in MICROCODE]
             for path in media:
-                body += 'diskette eject\ndiskette insert "%s"\nconsole send Enter\n' % path + wait(NEXT_VOLUME)
-            body += 'snapshot save "%s"\n' % pending('generated')
+                body += 'eject diskette0\nattach diskette0 "%s"\nsend console Enter\n' % path + wait(NEXT_VOLUME)
+            body += 'save snapshot "%s"\n' % pending('generated')
             text = run_stage(sim, work, keep, 'reload', ros, point('signon'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
@@ -444,8 +444,8 @@ def main():
 
         # 4. the IPL from disk.
         if not os.path.isfile(point('ipl')):
-            body = 'diskette eject\npanel function 1\npanel enter 0000\npanel press load\nstop\n' + wait(DISK_IPL)
-            body += 'show cpu\nsnapshot save "%s"\n' % pending('ipl')
+            body = 'eject diskette0\nset panel function 1\nset panel data 0000\npress panel load\nstop\n' + wait(DISK_IPL)
+            body += 'show cpu\nsave snapshot "%s"\n' % pending('ipl')
             text = run_stage(sim, work, keep, 'ipl', ros, point('generated'), body)
             shown = st.screens(text)
             csp = st.last_csp(text)
@@ -473,18 +473,18 @@ def main():
 
         # 5. the first sign-on, SSP's main menu, and one harmless command.
         def signon_line(n):
-            return 'console send tab\n' * n
-        body = ('console screen\nconsole type OPER\n' + signon_line(4) +
-                'console type 121687\nconsole type 120000\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
-                'console send Enter\n' + wait(SIGNON_TO_MENU) +
-                'console type STATUS\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
-                'console send Enter\n' + wait(COMMAND) +
-                'show cpu\nsnapshot save "%s"\n' % point('session') +
-                'console type CATALOG\nstep %d\nconsole screen\n' % (TYPE_FIELDS * 1000000) +
-                'console send Enter\n' + wait(LISTING) +
-                'console send Enter\n' + wait(COMMAND) +
-                ('console type BLDLIBR %s,40\nstep %d\n' % (LIBRARY, TYPE_FIELDS * 1000000) +
-                 'console send Enter\n' + wait(BUILD) + 'vtoc user\n') * 2)
+            return 'send console tab\n' * n
+        body = ('show console screen\ntype console OPER\n' + signon_line(4) +
+                'type console 121687\ntype console 120000\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(SIGNON_TO_MENU) +
+                'type console STATUS\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(COMMAND) +
+                'show cpu\nsave snapshot "%s"\n' % point('session') +
+                'type console CATALOG\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(LISTING) +
+                'send console Enter\n' + wait(COMMAND) +
+                ('type console BLDLIBR %s,40\nstep %d\n' % (LIBRARY, TYPE_FIELDS * 1000000) +
+                 'send console Enter\n' + wait(BUILD) + 'vtoc user\n') * 2)
         text = run_stage(sim, work, keep, 'session', ros, point('ipl'), body)
         shown = st.screens(text)
         csp = st.last_csp(text)
@@ -590,7 +590,9 @@ def main():
             print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
 
         # 7. diskettes formatted, saved to, ejected and read back.
-        with concurrent.futures.ThreadPoolExecutor(len(FORMATS)) as pool:
+        # One at a time where the runs share the host's ports.
+        parallel = 1 if os.environ.get('SIM36_TEST_PORTS_ISOLATED') == 'lock' else len(FORMATS)
+        with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
             runs = [pool.submit(diskette_stage, sim, work, keep, ros, point('session'), *f) for f in FORMATS]
             wrong = [w for r in runs for w in r.result()]
         for w in wrong:

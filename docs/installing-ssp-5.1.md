@@ -100,7 +100,7 @@ When SSP requests the next `SSPMRI` volume, replace the diskette from the
 SIM/36 monitor:
 
 ```text
-diskette insert work/ssp51/flat/SSP51-02.img
+attach diskette0 work/ssp51/flat/SSP51-02.img ro
 ```
 
 Press Enter on W1 and wait for the next media request. The base installation
@@ -122,7 +122,7 @@ IPL from disk; `show status` at the SIM/36 monitor reports `machine stopped`.
 IPL the generated fixed disk from the monitor:
 
 ```text
-diskette eject
+eject diskette0
 reset --yes
 set machine ipl-source disk
 set diskette0 writable
@@ -209,7 +209,7 @@ diskette from the monitor, type `0` and press Enter:
 For example:
 
 ```text
-diskette insert work/ssp51/flat/S36UTIL1.img
+attach diskette0 work/ssp51/flat/S36UTIL1.img
 ```
 
 `SSP51-11` holds the online problem determination support that the master
@@ -218,7 +218,7 @@ configuration includes. SSP reports `DFU`, `SEU`, the SEU source formats,
 this configuration?" and `N` to "Did you receive a special PTF diskette".
 After `System configuration complete`, press Enter. SSP stops the machine to
 request an IPL from disk, as at the end of generation. Give the IPL commands
-from section 5 again (`diskette eject`, `reset --yes`, `ipl`) and sign on.
+from section 5 again (`eject diskette0`, `reset --yes`, `ipl`) and sign on.
 
 `CATALOG` now lists the libraries `#DFULIB`, `#RPGLIB`, `#SDALIB`, `#SEULIB`
 and `#WSULIB`.
@@ -310,7 +310,7 @@ If you leave `Load functional microcode?` at `Y`, convert
 microcode diskette `DSKT12`; insert it:
 
 ```text
-diskette insert work/ssp51/flat/MCODE12.img
+attach diskette0 work/ssp51/flat/MCODE12.img ro
 ```
 
 SSP reads the diskette, shows `Microcode load complete, remove diskette.`,
@@ -318,7 +318,7 @@ and then stops the machine itself to IPL from the new disk, as it does with
 `N` (see [microcode.md](microcode.md)). Continue with the reset:
 
 ```text
-diskette eject
+eject diskette0
 reset --yes
 set machine ipl-source disk
 ipl

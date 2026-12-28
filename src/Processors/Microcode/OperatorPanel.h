@@ -58,7 +58,7 @@ public:
     // `show csp`'s first line reports.
     virtual std::string cspStatusLine() = 0;
 
-    // The panel lights, for `panel` to show.
+    // The panel lights, for `show panel`.
     virtual bool programCheckLight() const = 0;
     virtual bool systemInUseLight() const = 0;
     virtual bool consoleCheckLight() const = 0;

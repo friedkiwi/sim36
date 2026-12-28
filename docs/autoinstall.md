@@ -285,7 +285,7 @@ add `--offline`. `autoinstall media <release>` lists each file's name,
 SHA-256, size and URL. `--download-only` fills the cache and installs
 nothing.
 
-`firmware fetch` uses the same cache for the IPL ROS files of a future
+`fetch firmware` uses the same cache for the IPL ROS files of the
 hardware control storage processor; see [firmware.md](firmware.md).
 
 ## Volume gates
@@ -348,10 +348,10 @@ Two helpers keep the gates independent of what one SSP has on disk:
 
 | Releases, best first | Gates |
 |---|---|
-| `r5`, `r5.1`, `r4`, `r3` | `action_controller`, `call_transfer_registers`, `command_files`, `config_volume`, `csp_query_transient`, `disk_write_wrap`, `ipl_command`, `live_monitor`, `no_return_transfer`, `task_termination_probes`, `panic_command`, `print_buffer`, `printer_seam`, `program_block_svcs`, `relocating_loader`, `resource_svcs`, `snapshot`, `storage_svcs`, `system_queue_ownership`, `system_queue_space`, `tape`, `tape_operator`, `tape_svc`, `task_creation`, `task_dispatcher`, `timer_expiry`, `timer_op20`, `timer_op38`, `timer_transient`, `udt_walk`, `volume_inspection`, `work_area_svcs`, `workstation_actions`, `workstation_seam`, `wsc_config` |
+| `r5`, `r5.1`, `r4`, `r3` | `action_controller`, `call_transfer_registers`, `command_files`, `config_volume`, `csp_query_transient`, `disk_write_wrap`, `ipl_command`, `live_monitor`, `no_return_transfer`, `task_termination_probes`, `panic_command`, `print_buffer`, `printer_seam`, `program_block_svcs`, `relocating_loader`, `resource_svcs`, `snapshot`, `storage_svcs`, `system_queue_ownership`, `system_queue_space`, `show tape0`, `tape_operator`, `tape_svc`, `task_creation`, `task_dispatcher`, `timer_expiry`, `timer_op20`, `timer_op38`, `timer_transient`, `udt_walk`, `volume_inspection`, `work_area_svcs`, `workstation_actions`, `workstation_seam`, `wsc_config` |
 | `r5`, `r4`, `r3`, `r5.1` | `cnfigssp_print_regression`, `cnfigssp_tn5250_printer_regression` |
 | `r5`, `r4`, `r3` | `atr_ownership`, `ipl_source`: they follow the IPL on the `advanced36` machine, where SSP 5.1 stops at once (MIC 0239) |
-| `r5` | `catalog_regression`, `compress_condense_regression`, `create_media_volume`, `diskette_round_trip`, `diskette_write_protect`, `ipl_main_session`, `ipl_unattended_main_session`, `list_all_regression`, `machine_lifecycle`, `multi_session_signon`, `print_key_screen`, `startrek_acceptance` (also needs `FUNLIB_DIR`), `station_multiplex`, `station_power_cycle`, `stop_system_message_waiting`, `wide_listing_regression`: they sign on displays at 0.1 and up, or print to 1.0, which only the `r5` fixture configures |
+| `r5` | `catalog_regression`, `compress_condense_regression`, `create_media_volume`, `diskette_round_trip`, `diskette_write_protect`, `ipl_main_session`, `ipl_unattended_main_session`, `list_all_regression`, `machine_lifecycle`, `multi_session_signon`, `print_key_screen`, `startrek_acceptance` (also needs `FUNLIB_DIR`), `station_multiplex`, `station_power_cycle`, `stop_system_message_waiting`, `twx1_as36_devices`, `twx1_as36_signon`, `wide_listing_regression`: they sign on displays at 0.1 and up, or print to 1.0, which only the `r5` fixture configures |
 | `r5p` | `history_regression`, `ipl_printer_rebuild`, `printer_topology` |
 
 ### End-to-end gates

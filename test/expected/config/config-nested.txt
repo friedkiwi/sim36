@@ -17,7 +17,7 @@ station 0.3: per-station listener disabled (terminal multiplex is on)
 station 0.4: per-station listener disabled (terminal multiplex is on)
 station 0.5: per-station listener disabled (terminal multiplex is on)
 station 0.6: per-station listener disabled (terminal multiplex is on)
-sim36> stations
+sim36> show stations
   station multiplexer on 127.0.0.1:2599: one listener serves every display station
   0.0  device 11  127.0.0.1:0          attached  (console)
   0.1  device 11  mux 127.0.0.1:2599   idle

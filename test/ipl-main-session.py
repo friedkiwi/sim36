@@ -249,7 +249,7 @@ def main():
                         print("".join(transcript[mark2:]))
                 raise
             mark = len(transcript)
-            command("tu 00E870")
+            command("show tu 00E870")
             wait_monitor("Cmd1", timeout=10, after=mark)
             print("=== W2 TU AFTER SUBMIT ===")
             print("".join(transcript[mark:]))
@@ -380,7 +380,7 @@ def main():
                     print("".join(transcript[basic_trace_mark:]))
                     print(w2.screen.render("=== W2 BASIC AFTER CMD1 (traced) ===", fields=True))
                     mark = len(transcript)
-                    command("tu 00E870")
+                    command("show tu 00E870")
                     wait_monitor("Cmd1", timeout=10, after=mark)
                     print("=== W2 TU AFTER CMD1 ===")
                     print("".join(transcript[mark:]))
@@ -428,7 +428,7 @@ def main():
                                 print("".join(transcript[mk:]))
                         print(w2.screen.render("=== W2 AFTER STATEMENT ===", fields=True))
                         mark = len(transcript)
-                        command("tu 00E870")
+                        command("show tu 00E870")
                         wait_monitor("Cmd1", timeout=10, after=mark)
                         print("=== W2 TU AFTER STATEMENT ===")
                         print("".join(transcript[mark:]))
@@ -504,7 +504,7 @@ def main():
                             matches = [probe_real]
                         else:
                             probe_logical = os.environ.get("S36_DW_PROBE_LOGICAL", "3B00")
-                            command("addrmap direct %s read" % probe_logical)
+                            command("show addrmap direct %s read" % probe_logical)
                             wait_monitor("resolves to real", timeout=10, after=mark)
                             with changed:
                                 probe_text = "".join(transcript[mark:])

@@ -1,4 +1,4 @@
-// `snapshot info|dump|show`: what a checkpoint file holds, read from the
+// `show snapshot` and `dump snapshot`: what a checkpoint file holds, read from the
 // file without restoring it.  docs/hardware-csp.md section 10.2.
 #pragma once
 
@@ -10,14 +10,14 @@
 
 namespace sim36::monitor::snapshotview {
 
-// snapshot info <file>
+// show snapshot <file>
 //   the version, each section and its size (marking the media sections
-//   `snapshot extract` can write out), the machine the definition
+//   `extract snapshot` can write out), the machine the definition
 //   describes, and for a constructed machine where it stood.
-// snapshot dump <file> [cs[:<address>]] <address> [length]
+// dump snapshot <file> [cs[:<address>]] <address> [length]
 //   main storage, or control storage (the CSP's, or a controller
 //   processor's), in the format `dump` and `dump cs` use.
-// snapshot show <file> csp[:<address>]|cpu
+// show snapshot <file> csp[:<address>]|cpu|disk
 //   the CSP's or a controller processor's registers as `show csp` shows
 //   them, or the MSP's registers.
 // Returns the text; throws MonitorError on a bad file or argument.

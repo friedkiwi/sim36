@@ -172,8 +172,8 @@ def round_trip(floppy, volid, do_format):
             second = os.path.join(os.path.dirname(floppy), "second.img")
             with open(second, "wb") as f:
                 f.truncate(EIGHT_INCH_2D_1024)
-            command("diskette eject")
-            command("diskette insert %s" % sim36env.monitor_path(second))
+            command("eject diskette0")
+            command("attach diskette0 %s" % sim36env.monitor_path(second))
             idle(30)
             message, screen = run("INIT SECOND,SIM36GT,FORMAT2")
             check("INIT on a diskette changed between jobs ends without a message", message is None, screen)

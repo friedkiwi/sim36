@@ -28,7 +28,7 @@ loses at most the block being written.  A blank file is a valid empty tape.
 
 A missing path is refused unless a new tape is asked for, so a mistyped name
 cannot silently become an empty tape.  `new` creates a blank image in the
-form its name gives; `tape init` writes a fresh labeled volume, creating the
+form its name gives; `create tape0` writes a fresh labeled volume, creating the
 file when it is missing.  A file (or folder) the host will not let SIM/36
 write is mounted read-only, with a note saying so, and the guest sees a
 write-protected cartridge.
@@ -36,14 +36,14 @@ write-protected cartridge.
 ```text
 attach tape0 /media/save.tap rw
 attach tape0 /media/scratch.aws new
-tape load /media/restore.tap ro
-tape load /media/blank.tap new
-tape init /media/new.tap TEST01 SIM36
+attach tape0 /media/restore.tap ro
+attach tape0 /media/blank.tap new
+create tape0 /media/new.tap TEST01 SIM36
 ```
 
-`tape init` defaults to a single-file image for a missing path. To
-deliberately create a legacy folder tape, create the directory first and pass
-that directory to `tape init`.
+`create tape0` defaults to a single-file image for a missing path. To
+deliberately create a legacy folder tape, create the directory first and give
+that directory to `create tape0` with `--yes`.
 
 Standard System/36 IPL tapes can be attached directly. For a cold reload onto
 an empty disk, `ipl-source tape` makes the control processor require the first
@@ -135,7 +135,7 @@ version, contiguous sequences, traversal-free blob paths with no `:` and no
 symbolic link in any component, integer counts and lengths that fit an `int`,
 block counts no larger than the blob, bounded block lengths, exact blob sizes,
 an open (`"closed": false`) entry only at the end, and label mirrors matching
-the actual EBCDIC bytes.  Malformed media is rejected at `tape load`, before
+the actual EBCDIC bytes.  Malformed media is rejected at `attach tape0`, before
 guest I/O can reach a truncated block.
 
 When the simulator writes a folder tape (at unload, at teardown, and before
@@ -230,15 +230,15 @@ The running simulator also exposes the backend's positioning primitives for
 diagnosis and operator-driven media preparation:
 
 ```text
-tape position
-tape rewind
-tape space block <count>
-tape space file <count>
-tape mark [count]
+show tape0 position
+rewind tape0
+space tape0 block <count>
+space tape0 file <count>
+mark tape0 [count]
 ```
 
 Spacing counts may be negative.  Every command reports both the operation
-result and the resulting file/block position.  `tape mark` refuses a
+result and the resulting file/block position.  `mark tape0` refuses a
 read-only mount and never silently converts a failed mark into success.
 
 ## Tests and limitations

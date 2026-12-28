@@ -117,7 +117,7 @@ public:
     void setChangeListener(ChangeListener listener) { listener_ = std::move(listener); }
 
     // The wrap connector: the drive's signal cable unplugged at the adapter
-    // and the test plug put in its place (`tape wrap on`), as a 5362
+    // and the test plug put in its place (`set tape0 wrap on`), as a 5362
     // checkout asks before it tests the 6157 adapter's lines.  While it is
     // in, the adapter sees the plug and not the drive; the cartridge stays
     // where it is.  Only the microcode CSP's 6157 adapter looks at it.

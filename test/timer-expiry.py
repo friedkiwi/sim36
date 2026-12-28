@@ -45,8 +45,8 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
 
     send("attach disk0 " + VOLUME + " ro")
     send("ipl pause")
-    send("loadfile " + trb + " 0C00")
-    send("loadfile " + code + " 1000")
+    send("load main " + trb + " 0C00")
+    send("load main " + code + " 1000")
     send("trace csp")
     send("set pxr2 00")
     send("set xr2 0C00")
@@ -55,11 +55,11 @@ with tempfile.TemporaryDirectory(prefix="s36-timer-expiry-") as tmp:
     if not registered.wait(3):
         process.kill()
         raise SystemExit("timer registration did not execute")
-    send("timers")
+    send("show timers")
 
     time.sleep(0.050)
-    send("timers service")
-    send("timers")
+    send("service timers")
+    send("show timers")
     send("quit")
     process.wait(timeout=10)
     reader.join(timeout=2)
@@ -72,7 +72,7 @@ required = [
     "one shot: ACE post, the kept element to the task",
     "control 82 -> ACE post(element",
     "to the complete event queue of task block 0F00 at tb+47",
-    "serviced 1 due native timer callback(s)",
+    "serviced 1 due native timer callbacks",
     "native timers: 0;",
 ]
 for wanted in required:

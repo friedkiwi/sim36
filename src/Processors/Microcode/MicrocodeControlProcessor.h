@@ -174,7 +174,7 @@ public:
     PanelServiceProcessor& panel() { return *panel_; }
     // The operator/CE control panel as the built-in debugger (section 18.9):
     // its mode selector, security key, hex entry and the keys.  The monitor's
-    // `panel` verb drives it; its state lives with the machine.
+    // `panel` commands drive it; its state lives with the machine.
     // The IPL status byte (processor sense 7) for an IPL from diskette or
     // the panel's run function (section 18.8).
     static uint8_t iplStatusFor(uint8_t panelFunction);
@@ -205,7 +205,7 @@ public:
     static int fixedDiskDrives(const storage::DiskBackend* volume);
 
     // The 21ED drives' writes since power-on, by card and device, read-only
-    // (`sector map`, `snapshot show <file> disk`).
+    // (`show disk0 map`, `show snapshot <file> disk`).
     const std::map<std::pair<uint8_t, int>, FixedDiskStore>& fixedDiskStores() const { return fixedDiskStores_; }
 
 private:

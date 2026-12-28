@@ -37,7 +37,7 @@ public:
     // Fill everything with BEA3 and clear the parity marks.
     void clear();
     // Copy a block of words in, with good parity (the IPL ROS at power-on,
-    // the monitor's poke and loadfile).  Not a store: no watch sees it.
+    // the monitor's poke and load).  Not a store: no watch sees it.
     void load(uint16_t at, const std::vector<uint16_t>& words);
 
     // ---- the monitor's watchpoints (`watch cs`) ---------------------------

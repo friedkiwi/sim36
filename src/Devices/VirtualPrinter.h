@@ -69,7 +69,7 @@ public:
     //     file printed before it;
     //   - when its queue is empty, a data stream of its own after the last
     //     file's closing form feed: AVPP to line 1, 34 C4 01.
-    // The monitor's prtend ends one by hand.  A job that printed nothing -
+    // The monitor's `end` ends one by hand.  A job that printed nothing -
     // the writer's AVPP to line 1 as it starts, ahead of the first Clear -
     // is not a job: the backend makes no file and sends no end record.
     bool endJob(const char* reason = "by hand");
