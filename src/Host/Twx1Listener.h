@@ -11,7 +11,9 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,10 +29,17 @@ namespace sim36::host {
 
 class Twx1Listener final : public TwinaxCable {
 public:
-    // How long a client has to greet, or to answer a message.
-    static constexpr int kAnswerMilliseconds = 500;
+    // How long a client has to greet.
+    static constexpr int kGreetMilliseconds = 500;
+    // How long a client has to answer a message.  Guest time stands still
+    // meanwhile, so the controller never sees a late answer.
+    static constexpr int kAnswerMilliseconds = 5000;
+    // How many connects and hang-ups `history` keeps.
+    static constexpr std::size_t kHistoryLines = 64;
 
-    Twx1Listener(int bus, std::string host, int port, monitor::Tracer* trace);
+    // `answerMilliseconds`: the time to answer, shorter in the tests.
+    Twx1Listener(int bus, std::string host, int port, monitor::Tracer* trace,
+                 int answerMilliseconds = kAnswerMilliseconds);
     ~Twx1Listener() override;
     Twx1Listener(const Twx1Listener&) = delete;
     Twx1Listener& operator=(const Twx1Listener&) = delete;
@@ -47,17 +56,24 @@ public:
     std::string peer() const;
     long long messages() const { return messages_.load(); }
     long long answers() const { return answers_.load(); }
+    // The longest any answer took, in milliseconds.
+    long long slowestAnswer() const { return slowestAnswer_.load(); }
+    // The last connects and hang-ups, oldest first, each with its UTC time.
+    std::vector<std::string> history() const;
 
 private:
     void run();
     void greet(SocketHandle client, const std::string& peer);
     // With gate_ held.
     void unplug(const std::string& why);
+    // A client came or went: printed with no trace class, and kept.
+    void changed(const std::string& what);
 
     const int bus_;
     const std::string host_;
     const int port_;
     monitor::Tracer* trace_;
+    const int answerMilliseconds_;
 
     SocketHandle listener_ = kInvalidSocket;
     std::thread thread_;
@@ -72,6 +88,10 @@ private:
 
     std::atomic<long long> messages_{0};
     std::atomic<long long> answers_{0};
+    std::atomic<long long> slowestAnswer_{0};
+
+    mutable std::mutex historyGate_;
+    std::deque<std::string> history_;
 };
 
 }  // namespace sim36::host

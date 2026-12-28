@@ -33,12 +33,17 @@
 #endif
 
 #include <fmt/format.h>
+#include <mz.h>
+#include <mz_strm.h>
+#include <mz_zip.h>
+#include <mz_zip_rw.h>
 
 #include "Configuration/EmulatorConfig.h"
 #include "Machine/Machine.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Monitor/MonitorCli.h"
+#include "Monitor/PanicDump.h"
 #include "Monitor/SimulatorSession.h"
 #include "Monitor/Tracer.h"
 #include "Processors/MainStorageProcessor.h"
@@ -1327,4 +1332,33 @@ TEST_CASE("panel: completion offers the panel subcommands")
     CHECK(has(CommandRegistry::complete({"panel"}), "press"));
     CHECK(has(CommandRegistry::complete({"panel", "key"}), "service"));
     CHECK(has(CommandRegistry::complete({"panel", "press"}), "enter"));
+}
+
+TEST_CASE("panic: a dump of the microcode CSP holds its state, control storage and history")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"trace", "history"});
+    mm.run({"step", "8"});
+    const std::string shown = mm.run({"show", "csp"});
+    const std::string path = monitor::PanicDump::create("what", "how", mm.cfg, mm.machine.get(), 0, {});
+    void* zip = mz_zip_reader_create();
+    REQUIRE(mz_zip_reader_open_file(zip, path.c_str()) == MZ_OK);
+    const auto entry = [&](const char* name) {
+        std::string data;
+        if (mz_zip_reader_locate_entry(zip, name, 0) != MZ_OK) return data;
+        data.resize(static_cast<std::size_t>(mz_zip_reader_entry_save_buffer_length(zip)));
+        if (mz_zip_reader_entry_save_buffer(zip, data.data(), static_cast<int32_t>(data.size())) != MZ_OK) data.clear();
+        return data;
+    };
+    CHECK(contains(entry("runtime/csp-state.txt"), "LSR 38:"));
+    CHECK(contains(shown, entry("runtime/csp-state.txt")));
+    CHECK(contains(entry("runtime/csp-state-c0.txt"), "CSP/I C0"));
+    CHECK(contains(entry("runtime/csp-history.txt"), " 0 0000 "));
+    const std::string words = entry("runtime/control-storage.bin");
+    CHECK(words.size() == 2 * static_cast<std::size_t>(mm.csp().controlStore().installedWords()));
+    CHECK(entry("capture-errors.txt").empty());
+    mz_zip_reader_close(zip);
+    mz_zip_reader_delete(&zip);
+    std::error_code ec;
+    fs::remove(path, ec);
 }

@@ -16,11 +16,11 @@
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/CspReport.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/MainStorageProcessor.h"
 #include "Processors/Microcode/CspDebug.h"
-#include "Processors/Microcode/CspInstructionSet.h"
 #include "Processors/Microcode/CspTrace.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 
@@ -28,11 +28,8 @@ namespace sim36::monitor {
 
 using processors::microcode::CspCondition;
 using processors::microcode::CspDebug;
-using processors::microcode::CspInstruction;
-using processors::microcode::CspInstructionSet;
 using processors::microcode::CspLevel;
 using processors::microcode::CspProcessorView;
-using processors::microcode::CspTraceFile;
 using processors::microcode::CspTraceRecord;
 
 namespace {
@@ -224,34 +221,7 @@ void MonitorCli::showCspHistory(const CspProcessorView& cp, const std::vector<st
     const std::vector<CspTraceRecord> records = d->history(n);
     fmt::print("last {} {} instruction(s), oldest first (count level address word word2 src):\n", records.size(),
                cp.space);
-    for (std::size_t i = 0; i < records.size(); ++i) {
-        const CspTraceRecord& r = records[i];
-        if (i != 0 && records[i - 1].level != r.level) fmt::print("-- level {}\n", CspTraceFile::levelChar(r.level));
-        // The words around it as they ran: the record before and after when
-        // they are the neighbouring words, else control storage as it is
-        // now.  An op 3 needs both: the word before decides JIO, the word
-        // after is the instruction a prefix modifies.
-        const auto wordBefore = [&](std::size_t k) {
-            const CspTraceRecord& x = records[k];
-            return (k != 0 && records[k - 1].address == x.address - 1)
-                       ? records[k - 1].word
-                       : cp.controlStore->word(static_cast<uint16_t>(x.address - 1));
-        };
-        const uint16_t next = r.secondWord != 0 ? r.secondWord
-                              : (i + 1 < records.size() && records[i + 1].address == r.address + 1)
-                                  ? records[i + 1].word
-                                  : cp.controlStore->word(static_cast<uint16_t>(r.address + 1));
-        const bool prefixed = i != 0 && records[i - 1].address == r.address - 1 &&
-                              CspInstructionSet::decode(records[i - 1].word, r.word, cp.family->convention,
-                                                        wordBefore(i - 1))
-                                      .operation == processors::microcode::CspOperation::Prefix;
-        const CspInstruction insn =
-            CspInstructionSet::decode(r.word, next, cp.family->convention, wordBefore(i), prefixed);
-        const std::string name = d->name(r.address);
-        const std::string text = CspInstructionSet::disassemble(insn, cp.family->convention);
-        if (name.empty()) fmt::print("{}  {}\n", CspTraceFile::format(r), text);
-        else fmt::print("{}  {:<28} {}\n", CspTraceFile::format(r), text, name);
-    }
+    fmt::print("{}", cspreport::historyRows(cp, n));
 }
 
 // `show cpu history [n]` and `show cpu hot [n]`.

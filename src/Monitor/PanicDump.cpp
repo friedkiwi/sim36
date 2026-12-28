@@ -21,10 +21,13 @@
 #include "Host/HostFile.h"
 #include "Machine/Machine.h"
 #include "Monitor/ConfigurationRenderer.h"
+#include "Monitor/CspReport.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/TaskBlock.h"
+#include "Processors/Microcode/ControlStore.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 
 namespace sim36::monitor {
 
@@ -35,6 +38,9 @@ using processors::controlstorage::GuestLowStorage;
 using processors::controlstorage::TaskBlock;
 
 namespace {
+
+// How many of the recorded CSP instructions a dump holds.
+constexpr std::size_t kCspHistoryRows = 4096;
 
 const char* boolText(bool v) { return v ? "True" : "False"; }
 
@@ -466,6 +472,39 @@ void writeChassisStations(Archive& archive, const std::vector<host::StationBacke
     archive.text("stations/chassis-listeners.txt", s);
 }
 
+void writeTwx1(Archive& archive, const std::vector<const host::Twx1Listener*>& cables)
+{
+    std::string s;
+    for (const host::Twx1Listener* c : cables) {
+        const std::string peer = c->peer();
+        s += fmt::format("bus={} endpoint={} client={} messages={} answers={} slowest-answer-ms={}\n", c->bus(),
+                         c->endpoint(), peer.empty() ? "none" : peer, c->messages(), c->answers(), c->slowestAnswer());
+        for (const std::string& line : c->history()) s += "  " + line + "\n";
+    }
+    archive.text("stations/twx1-listeners.txt", s);
+}
+
+// Each processor of the microcode CSP: its state as `show csp` shows it, its
+// control storage as big-endian words, and what `trace history` recorded.
+void writeMicrocodeCsp(Archive& archive, processors::microcode::MicrocodeControlProcessor& mc, const std::string& model)
+{
+    for (const processors::microcode::CspProcessorView& cp : mc.processors()) {
+        const std::string suffix = cp.selector.empty() ? "" : "-" + cp.selector;
+        archive.text("runtime/csp-state" + suffix + ".txt", cspreport::state(mc, cp, model));
+        std::vector<uint8_t> words;
+        const auto installed = static_cast<uint32_t>(cp.controlStore->installedWords());
+        words.reserve(2 * static_cast<std::size_t>(installed));
+        for (uint32_t a = 0; a < installed; ++a) {
+            const uint16_t w = cp.controlStore->word(a);
+            words.push_back(static_cast<uint8_t>(w >> 8));
+            words.push_back(static_cast<uint8_t>(w & 0xFF));
+        }
+        archive.bytes("runtime/control-storage" + suffix + ".bin", words);
+        const std::string history = cspreport::historyRows(cp, kCspHistoryRows);
+        if (!history.empty()) archive.text("runtime/csp-history" + suffix + ".txt", history);
+    }
+}
+
 void writePrinters(Archive& archive, machine::Machine& m)
 {
     for (auto& printer : m.printers()) {
@@ -492,7 +531,8 @@ void writePrinters(Archive& archive, machine::Machine& m)
 
 std::string PanicDump::create(const std::string& description, const std::string& reproduction,
                               const configuration::EmulatorConfig& config, machine::Machine* machine,
-                              uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends)
+                              uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends,
+                              const std::vector<const host::Twx1Listener*>& cables)
 {
     std::string path = (host::HostFile::temporaryDirectory() /
                         fmt::format("sim36-panic-{}-{}.zip", utcNow("%Y%m%d-%H%M%S"), host::HostFile::randomHex(32)))
@@ -525,6 +565,7 @@ std::string PanicDump::create(const std::string& description, const std::string&
             uint32_t flags = machine == nullptr ? pendingTrace : machine->trace.flags.load();
             archive.text("trace/settings.txt", fmt::format("flags={} ({})\n", static_cast<int>(flags), traceFlagsToString(flags)));
             trySection(errors, "chassis stations", [&] { writeChassisStations(archive, backends); });
+            if (!cables.empty()) trySection(errors, "TWX1 listeners", [&] { writeTwx1(archive, cables); });
 
             if (machine == nullptr) {
                 archive.text("runtime/unavailable.txt", "No machine had been constructed when panic was entered.\n");
@@ -545,9 +586,8 @@ std::string PanicDump::create(const std::string& description, const std::string&
                                [&] { archive.bytes("runtime/runtime.bin", MachineSnapshot::writeDiagnosticRuntime(m)); });
                 else
                     archive.text("runtime/native-model-absent.txt",
-                                 fmt::format("The {} control storage processor ({}) is not the native model: the runtime "
-                                             "record, tasks, CSP state and system queue space are not captured.\n",
-                                             cp.modelName(), configuration::cspKindName(cp.kind())));
+                                 fmt::format("csp type {}: no runtime record, tasks or system queue space\n",
+                                             configuration::cspKindName(cp.kind())));
                 trySection(errors, "runtime summary", [&] { archive.text("runtime/summary.txt", renderRuntime(m)); });
                 trySection(errors, "processor check history",
                            [&] { archive.text("runtime/check-history.txt", renderCheckHistory(m)); });
@@ -559,6 +599,8 @@ std::string PanicDump::create(const std::string& description, const std::string&
                 } else {
                     // What was in the drives, so a dump without the native
                     // record still names its media.
+                    if (auto* mc = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&cp); mc != nullptr)
+                        trySection(errors, "CSP state", [&] { writeMicrocodeCsp(archive, *mc, m.config.model); });
                     trySection(errors, "media", [&] { archive.text("runtime/media.txt", join(m.mediaLines()) + "\n"); });
                 }
                 trySection(errors, "device state", [&] { archive.text("runtime/device-state.txt", renderDevices(m)); });

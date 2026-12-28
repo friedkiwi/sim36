@@ -465,7 +465,17 @@ as SSP expects of its console. One client is the cable of the whole bus and
 may answer for any of its seven addresses. Nothing says what is connected:
 the work station controller finds out by polling, as it does on hardware.
 A client that connects or hangs up is a cable plugged in or unplugged, and
-with no client the bus is silent.
+with no client the bus is silent. Each connect and hang-up is printed with
+its reason, with no trace class on. A client that takes more than 5 seconds
+to answer a message is unplugged.
+
+Connect the terminal before the IPL of the 5362 customer setup diskettes
+(DSKT01 to DSKT03), and leave it connected until the setup ends. The setup
+program halts with a processor check (SRC A1C1 or A1C2) when its console
+stops answering or is powered on again, and only a new IPL gets past that.
+For the same reason a checkpoint saved during the setup cannot go on at a
+TWX1 terminal; load it with the built-in console. SSP sets a terminal that
+comes back up again by itself.
 
 A TWX1 bus has no TN5250 stations, and with bus 0 on TWX1 there is no
 built-in console: `console` commands need the terminal instead. `show
@@ -624,7 +634,10 @@ without `--yes`.
 `panic` asks two questions (what happened, how to reproduce it), writes an
 owner-only zip with the configuration replay, trace settings, station
 state, main storage, the runtime and control processor state, the last I/O
-buffers and the deferred trace tail, prints the file name, and leaves.  The
+buffers and the deferred trace tail, prints the file name, and leaves.  With
+the microcode CSP it holds each processor's registers and control storage,
+and its last instructions if `trace history` was on.  With TWX1 buses it
+holds each listener's last connects and hang-ups.  The
 archive never contains the volume, diskette or tape media.
 
 ## 7. Tracing and inspection

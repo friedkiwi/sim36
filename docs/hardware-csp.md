@@ -1931,14 +1931,14 @@ command frame with the station's address, the last frame with address 7,
 and the client's record is the answer; an empty one, or no client, is a
 time-out to the adapter. The exchange happens on the CSP's thread while
 guest time stands still, so a slow client never makes the controller time
-out; one that has not answered after 500 ms is unplugged. While a client is
+out; one that has not answered after 5 seconds is unplugged. While a client is
 connected `start` holds guest time to the host's clock
 (`machine::RealTimePacer`), since a real terminal's own timers run on it.
 A checkpoint holds no state of a terminal on a cable. One saved with the
 built-in console loads on a machine whose bus 0 is a cable, and the other
 way round; the controller then finds a station that has just been powered
-on. SSP sets it up again. The customer setup diskette does not: its program
-stops with a processor check, so connect the terminal before its IPL.
+on. SSP sets it up again; the customer setup program does not (RUNNING.md,
+"Twinax terminals over TCP (TWX1)").
 
 `machine::TwinaxConsoleHost` shows the station through the existing console
 attachment. Each time the controller polls the station, the host does two

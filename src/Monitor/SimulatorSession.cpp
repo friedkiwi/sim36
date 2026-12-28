@@ -1607,8 +1607,11 @@ void SimulatorSession::panic(const Args& a)
 
     std::vector<host::StationBackend*> backends;
     for (auto& kv : stationBackends_) backends.push_back(kv.second.get());
+    std::vector<const host::Twx1Listener*> cables;
+    for (const auto& cable : twx1_)
+        if (cable) cables.push_back(cable.get());
     std::string path = PanicDump::create(panicAnswer(description), panicAnswer(reproduction), definition_, machine_.get(),
-                                         pendingTrace_, backends);
+                                         pendingTrace_, backends, cables);
     fmt::print("panic dump created: {}\n", path);
     quitRequested_ = true;
 }
