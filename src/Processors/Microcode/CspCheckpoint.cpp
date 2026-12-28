@@ -677,8 +677,7 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
     a.io(card);
     if (a.loading()) {
         if (card && !card_)
-            a.fail("the record holds the panel card running its program, and this session has no panel program "
-                   "(2462239.bin, docs/firmware.md); configure it with 'set firmware 5362-panel <path>'");
+            a.fail("the record has the panel card program running; set firmware 5362-panel <path> first");
         if (!card && card_) {
             // Saved with the modelled panel: so it stays here.
             card_.reset();

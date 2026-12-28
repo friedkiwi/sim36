@@ -129,9 +129,8 @@ firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool ye
         }
         if (!sourceDirectories_.empty() || inputRedirected())
             throw MonitorError(locator.missingMessage(r) +
-                               fmt::format(". Not downloaded: no one was asked, as input is a command file or a "
-                                           "pipe; 'firmware load {} --yes' or 'firmware fetch {}' says yes",
-                                           r.item, r.item));
+                               fmt::format("; not asked from a command file or pipe; 'firmware load {} --yes' says yes",
+                                           r.item));
         return confirm(question, "");
     };
     try {

@@ -442,12 +442,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             } else if (k == "listener_auto_signon") c.listenerAutoSignOn = boolValue();
             else if (k == "security")
                 throw ConfigError(path, lineNo,
-                    "'security' has been removed. It never reached guest storage: SSP "
-                    "password security lives in the volume's SECDEF/$PRUID data and the "
-                    "sign-on mode byte 0x08AB is #MSNIP/#MSCPR lifecycle state set from "
-                    "the volume config. All it selected was the monitor listener's own "
-                    "TFRM36 AUTOSIGNON default, now 'listener_auto_signon' - note the "
-                    "inverted sense: old 'security = on' is 'listener_auto_signon = off'.");
+                    "'security' has been removed; 'security = on' is now 'listener_auto_signon = off'");
             else if (k == "signon_use_router") c.consoleSignOnUseRouter = boolValue();
             else if (k == "signon_statement") c.consoleSignOnStatement = boolValue();
             else if (k == "signon_request") c.consoleSignOnRequest = boolValue();

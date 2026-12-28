@@ -491,12 +491,10 @@ void MonitorCli::residency(const std::vector<std::string>& a)
         if (equalsIgnoreCase(p.name, wanted)) matches.push_back(p);
     std::sort(matches.begin(), matches.end(), [](const auto& x, const auto& y) { return x.programBlock < y.programBlock; });
     if (matches.empty()) {
-        fmt::print("program {}: NOT RESIDENT - no loader-attributed program block (this says nothing about whether the member "
-                   "exists on disk)\n",
-                   wanted);
+        fmt::print("program {}: not resident\n", wanted);
         return;
     }
-    fmt::print("program {}: RESIDENT in {} loader-attributed program block(s)\n", matches[0].name, matches.size());
+    fmt::print("program {}: resident, program blocks: {}\n", matches[0].name, matches.size());
     for (const auto& p : matches) {
         fmt::print("  pb {:06X}: extent {}; logical {:06X}; physical {:06X}; pages {}/{}; ready {}; attr {:02X}\n", p.programBlock,
                    p.extentSector, p.logicalBase, p.physicalBase, p.pagesReady, p.pageCount, p.ready ? "yes" : "no", p.attribute);

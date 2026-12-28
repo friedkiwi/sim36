@@ -118,12 +118,8 @@ std::string FirmwareLocator::missingMessage(const RosImage& image) const
                            ? image.download.url
                            : fmt::format("{} (the file {} on the diskette {} inside it)", image.download.url,
                                          image.disketteFile, image.zipMember);
-    return fmt::format("the {} needs its {}, {} ({} bytes, {}), and it is not there. Put the file at {} (or "
-                       "configure its path: set firmware {} <path>). SIM/36 ships no IBM code; bitsavers has it at "
-                       "{}. 'firmware fetch {}' downloads it there; 'firmware extract {} <file>' takes it from a copy "
-                       "you hold",
-                       image.model, image.role == FirmwareRole::CspRos ? "IPL ROS" : "panel program", image.fileName,
-                       image.fileBytes, image.description, where, itemName(image), from, itemName(image), itemName(image));
+    return fmt::format("firmware {}: {} ({} bytes) is not at {}; 'firmware fetch {}' downloads it from {}",
+                       itemName(image), image.fileName, image.fileBytes, where, itemName(image), from);
 }
 
 std::string FirmwareLocator::place(const RosImage& image, const std::vector<uint8_t>& intact,

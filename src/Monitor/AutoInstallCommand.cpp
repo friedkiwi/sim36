@@ -353,8 +353,7 @@ void SimulatorSession::autoinstall(const Args& a)
                        d.status == install::ReleaseStatus::Works ? std::string("works") : "blocked: " + d.blockedBy,
                        d.programs.size() - skipped, skipped);
         }
-        fmt::print("programs: the licensed programs installed after SSP; 'autoinstall programs <release>' names "
-                   "them, and why each skipped one is skipped\n");
+        fmt::print("programs: installed after SSP; 'autoinstall programs <release>' lists them and the skips\n");
         fmt::print("media cache: {}\n", autoinstallCacheFolder());
         return;
     }
@@ -408,9 +407,8 @@ void SimulatorSession::autoinstall(const Args& a)
     }
 
     if (d->status == install::ReleaseStatus::Blocked && !force)
-        throw MonitorError(fmt::format("{} does not install on this SIM/36 yet: {}. 'autoinstall {} --force' tries it "
-                                       "anyway and stops where it fails.",
-                                       d->title, d->blockedBy, d->id));
+        throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d->title,
+                                       d->blockedBy, d->id));
     if (!configuration::ModelTable::isKnown(d->model) ||
         !configuration::CspTypeTable::supportsModel(definition_.cspType, d->model))
         throw MonitorError(fmt::format("{} needs machine model {}, which this SIM/36 cannot run yet", d->title, d->model));
@@ -418,13 +416,11 @@ void SimulatorSession::autoinstall(const Args& a)
     // ---- the fixed disk
     const std::string disk = definition_.volumePath;
     if (disk.empty())
-        throw MonitorError(fmt::format("autoinstall installs on disk0, and no fixed disk is attached. Create one "
-                                       "first, for example: create disk0 {}.img {}",
+        throw MonitorError(fmt::format("autoinstall: no fixed disk is attached; create one: create disk0 {}.img {}",
                                        d->id == "r5.1" ? std::string("ssp51") : "ssp-" + d->id,
                                        megabytes(d->minimumDiskBytes)));
     if (definition_.volumeOverlay || definition_.volumeReadOnly)
-        throw MonitorError(fmt::format("disk0 ({}) is attached {}; the installation would not be kept. Attach it "
-                                       "read-write: attach disk0 {} rw",
+        throw MonitorError(fmt::format("disk0 ({}) is attached {} and would not keep the install; attach disk0 {} rw",
                                        disk, definition_.volumeOverlay ? "as an overlay" : "read-only", disk));
     std::error_code ec;
     const long long diskBytes = static_cast<long long>(fs::file_size(fs::u8path(disk), ec));
@@ -521,9 +517,7 @@ void SimulatorSession::autoinstall(const Args& a)
             target.progress("substitution: " + p.name + ": " + p.substitution);
     for (const install::LicensedProgram& p : d->programs)
         if (!p.skipped.empty()) target.progress("skipped: " + p.name + " (" + p.skipped + ")");
-    target.progress(fmt::format("done: {} licensed programs installed, the system was stopped with STOP SYSTEM and "
-                                "powered off; it is ready for IPL from disk0 ('ipl'); 'save config <file>' keeps "
-                                "this setup",
+    target.progress(fmt::format("done: {} licensed programs installed and the system powered off; 'ipl' starts it",
                                 installed.size()));
 }
 

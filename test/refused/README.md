@@ -1,4 +1,4 @@
-Command files here are expected to be REFUSED with a specific message: they
+Command files here are expected to be refused with a specific message: they
 name commands the monitor deliberately removed.  They are part of the golden
 transcript set (`test/config-transcripts.sh`, expected output under
 `test/expected/config/`) but excluded from the syntax check

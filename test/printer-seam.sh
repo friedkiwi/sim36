@@ -281,7 +281,7 @@ sleep 3
 wait "$emu2" 2>/dev/null || true
 
 check "a display client at a printer slot is REFUSED" "$TMP/mismatch.out" \
-      "this endpoint is a printer station and the client announced TERMINAL-TYPE IBM-3180-2"
+      "session refused: terminal type IBM-3180-2 is a display, this is a printer station"
 check "the refusal is counted where an operator will see it" "$TMP/mismatch.out" \
       "session(s) REFUSED for announcing a display terminal type at a printer slot"
 check "and no startup response was sent to it" "$TMP/mismatch.out" \
