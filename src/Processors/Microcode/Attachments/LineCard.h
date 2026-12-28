@@ -101,9 +101,12 @@ private:
     bool wrapped() const { return (control_[0xF] & 0x03) != 0; }
     bool internalClock() const { return (control_[0xF] & 0x28) != 0; }
     bool transmitterOn() const { return (control_[0xD] & 0x80) != 0; }
-    bool transmitsSdlc() const { return (control_[0xD] & 0x10) != 0; }
+    bool transmitsSdlc() const { return (control_[0xD] & 0x18) == 0x10; }
+    // Start-stop characters: IOCL D 18, IOCL E 50.
+    bool transmitsStartStop() const { return (control_[0xD] & 0x18) == 0x18; }
+    bool receivesStartStop() const { return (control_[0xE] & 0x50) == 0x50; }
     // Raw bits sent to an SDLC receiver get no text check: setup's tests.
-    bool receivesSdlc() const { return (control_[0xE] & 0x10) != 0; }
+    bool receivesSdlc() const { return (control_[0xE] & 0x50) == 0x10; }
     bool receiverOn() const { return (control_[0xE] & 0x80) != 0; }
 
     void fullReset();
@@ -143,6 +146,9 @@ private:
     void bit();
     bool transmitBit();
     void refill();
+    void refillStartStop();
+    void queueStartStop(uint8_t value);
+    void receiveStartStop(bool bit);
     void endCharacters();
     void receiveTransparent(uint8_t v);
     void endCharacterFrame(uint8_t status);
@@ -251,6 +257,8 @@ private:
     uint64_t syncDue_ = kNever;   // the next two syncs in a text sent
     int checkCharacters_ = 0;   // block check characters still to come
     uint16_t receivedCheck_ = 0;
+    int padBits_ = 0;             // bits of the pad before the end shows
+    uint8_t padStatus_ = 0;
     bool addressSearch_ = true;   // multipoint: the next sequence may be ours; an IOCL 4 20 keeps it
     StealAddress receiveAddress_;
 

@@ -115,6 +115,7 @@ void LineCard::resetReceiver()
     characterBits_ = previous_ = -1;
     receiveText_ = {};
     checkCharacters_ = 0;
+    padBits_ = 0;
 }
 
 // ---- the interrupt request ----------------------------------------------------
@@ -191,21 +192,26 @@ void LineCard::ioLoad(uint8_t, uint8_t m, uint8_t v)
         break;
     case 0x4:
         receiveCount_ = v;
+        receiveAddress_.low = false;   // a count starts at a word's high byte
         deliver();
         break;
-    case 0x8: transmitCount_ = v; break;
+    case 0x8:
+        transmitCount_ = v;
+        transmitAddress_.low = false;
+        break;
     case 0xD:
         if ((v & kNewFrame) != 0) {
             sending_ = startFrame_ = true;
+            sentDue_ = false;
             startDelay_ = kStartBits;
             out_.clear();
             // Leading pads, then for characters two syncs.
-            for (int i = 0; i < ((control_[0xD] & 0x01) != 0 ? 3 : 2); i++)
+            for (int i = 0; i < (transmitsStartStop() ? 0 : (control_[0xD] & 0x01) != 0 ? 3 : 2); i++)
                 for (int k = 0; k < 4; k++) {
                     out_.push_back(0);
                     out_.push_back(1);
                 }
-            if (!transmitsSdlc()) {
+            if (!transmitsSdlc() && !transmitsStartStop()) {
                 queueByte(lineCode(control_[0xD]).syn);
                 queueByte(lineCode(control_[0xD]).syn);
             }
@@ -258,6 +264,7 @@ void LineCard::ioControlLoad(uint8_t, uint8_t m, uint8_t v)
             break;
         case 0xE:
             if ((v & 0x80) == 0 || (before & 0x80) == 0) resetReceiver();
+            if ((v & 0x80) == 0) receiveStatus_ = 0;
             break;
         case 0xF:
             if (line_) line_->setDataTerminalReady((control_[0xB] & kDtr) != 0 && !wrapped());
@@ -363,6 +370,7 @@ void LineCard::ioStorage(uint8_t, uint8_t, bool, uint8_t&) {}
 
 uint64_t LineCard::bitTime() const
 {
+    if ((control_[0xF] & 0x20) != 0) return 1'000'000 * kMicrosecond / (9600U >> ((control_[0xF] & 0x1C) >> 2));
     if (wrapped() || line_ == nullptr) return kWrapBit;
     return 1'000'000 * kMicrosecond / static_cast<uint64_t>(line_->bitsPerSecond());
 }
@@ -421,6 +429,17 @@ void LineCard::runTo(uint64_t clockTime)
 
 // ---- the transmitter -------------------------------------------------------------------
 
+// A start-stop character: a start bit, eight bits, and one stop bit or two
+// (IOCL D 01).  IOCL D 02 makes the eighth a parity bit, odd or by 20 even.
+void LineCard::queueStartStop(uint8_t value)
+{
+    const uint8_t mode = control_[0xD];
+    if ((mode & 0x02) != 0) value = static_cast<uint8_t>(oddParity(value) ^ ((mode & 0x20) != 0 ? 0x80 : 0));
+    out_.push_back(0);
+    for (int i = 0; i < 8; i++) out_.push_back(static_cast<uint8_t>((value >> i) & 1));
+    for (int i = 0; i < ((mode & 0x01) != 0 ? 2 : 1); i++) out_.push_back(1);
+}
+
 void LineCard::queueByte(uint8_t value)
 {
     if (!transmitsSdlc() && isAscii(control_[0xD])) value = oddParity(value);
@@ -458,9 +477,27 @@ void LineCard::endCharacters()
     for (int i = 0; i < ((control_[0xD] & 0x01) != 0 ? 16 : 8); i++) out_.push_back(1);
 }
 
+// With no character to send the line rests at ones.
+void LineCard::refillStartStop()
+{
+    startFrame_ = false;
+    if (transmitCount_ != 0) {
+        queueStartStop(steal());
+        if (--transmitCount_ == 0 && end_ == 0) segments_ |= kTransmitSegment;
+    } else if (end_ != 0) {
+        sending_ = false;
+        sentDue_ = true;
+        end_ = 0;
+    }
+}
+
 void LineCard::refill()
 {
     if (!sending_) return;
+    if (transmitsStartStop()) {
+        refillStartStop();
+        return;
+    }
     const bool sdlc = transmitsSdlc();
     if (startFrame_) {
         startFrame_ = false;
@@ -551,13 +588,13 @@ bool LineCard::transmitBit()
             }
         }
         // Characters: `sent` comes with the first bit of the last one.
-        if (sentDue_ && (out_.empty() || (!transmitsSdlc() && out_.size() <= 8))) {
+        if (sentDue_ && (out_.empty() || (!transmitsSdlc() && !transmitsStartStop() && out_.size() <= 8))) {
             sentDue_ = false;
             transmitStatus_ |= kFrameSent;
             flagFill_ = true;
         }
     }
-    if ((control_[0xD] & 0x20) == 0) return b;
+    if ((control_[0xD] & 0x20) == 0 || transmitsStartStop()) return b;
     if (!b) transmitLevel_ = !transmitLevel_;
     return transmitLevel_;
 }
@@ -569,7 +606,7 @@ void LineCard::bit()
     // ready does.  Setup's tests pass with 6 to 10 bits.
     late_ = static_cast<uint8_t>((late_ << 1) | (sent ? 1 : 0));
     bool arriving = sent;
-    if (wrapped() && internalClock() && (control_[0xF] & 0x80) == 0) {
+    if (wrapped() && (control_[0xF] & 0xA8) == 0x08) {
         arriving = (lateOut_ & 0x80) != 0;
         lateOut_ = late_;
     }
@@ -583,8 +620,39 @@ void LineCard::bit()
 
 // ---- the receiver -------------------------------------------------------------------------
 
+// A start-stop character.  Its eight bits are stored as they came; 02 shows
+// when they hold an even number of ones, whatever the sender's mode, and 04
+// when no stop bit followed.  After that a character starts only from a one.
+void LineCard::receiveStartStop(bool b)
+{
+    if (characterBits_ < 0) {
+        if (!b && ones_ != 0) {
+            characterBits_ = 0;
+            character_ = 0;
+        }
+        ones_ = b ? 1 : 0;
+        return;
+    }
+    if (characterBits_ < 8) {
+        if (b) character_ = static_cast<uint16_t>(character_ | (1 << characterBits_));
+        characterBits_++;
+        return;
+    }
+    const auto v = static_cast<uint8_t>(character_);
+    characterBits_ = -1;
+    ones_ = b ? 1 : 0;
+    waiting_.push_back(v);
+    deliver();
+    if (!b) receiveStatus_ |= kResidual;
+    if (v != oddParity(v)) receiveStatus_ |= kCheckError;
+}
+
 void LineCard::receiveBit(bool b)
 {
+    if (receivesStartStop()) {
+        receiveStartStop(b);
+        return;
+    }
     if ((control_[0xE] & 0x20) != 0) {
         const bool level = b;
         b = level == receiveLevel_;
@@ -602,11 +670,15 @@ void LineCard::receiveBit(bool b)
 // both, as aborted.  As a station of a multipoint line (IOCL E 02) the
 // receiver takes one sequence after a reset or an EOT, and only if it starts
 // with its address twice; the EOT itself shows as idle.  The block check is
-// compared and not stored.  No parity check, no intermediate block, no
-// transparent text (section 18.12).
+// compared and not stored.  No parity check but in call control, and no
+// intermediate block (section 18.12).
 void LineCard::receiveCharacters(bool b)
 {
     const LineCode& code = lineCode(control_[0xE]);
+    if (padBits_ != 0) {
+        if (--padBits_ == 0) frameEnded(padStatus_);
+        return;
+    }
     character_ = static_cast<uint16_t>((character_ >> 1) | (b ? 0x8000 : 0));
     if (characterBits_ < 0) {
         if (character_ != (code.syn << 8 | code.syn)) return;
@@ -682,12 +754,21 @@ void LineCard::receiveCharacters(bool b)
         endCharacterFrame(kFrameEnd);
 }
 
+// IOCL E 04: the end shows after the pad that follows, for an ENQ too
+// (IBM's wrap tests 08 and 0B).
 void LineCard::endCharacterFrame(uint8_t status)
 {
     characterBits_ = -1;
     character_ = 0;
-    frameEnded(status);
+    if ((control_[0xE] & 0x04) == 0) {
+        frameEnded(status);
+        return;
+    }
+    receiveStatus_ |= status & kAbort;
+    padBits_ = 8;
+    padStatus_ = static_cast<uint8_t>(status | kFrameEnd);
 }
+
 // After DLE STX only a DLE makes a character control: the card takes out the
 // DLE the sender put in.
 void LineCard::receiveTransparent(uint8_t v)
@@ -786,6 +867,8 @@ void LineCard::receivedByte(uint8_t v)
             in_.clear();
             return;
         }
+        // Setup's test: a frame that starts while the last one's end still shows.
+        if ((receiveStatus_ & kFrameEnd) != 0) receiveStatus_ |= kOverrun;
         accepted_ = haveAddress_ = true;
         receivedAddress_ = v;
         frame_.assign(1, v);
@@ -935,6 +1018,8 @@ void LineCard::checkpoint(CspArchive& a)
     a.io(syncDue_);
     a.io(checkCharacters_);
     a.io(receivedCheck_);
+    a.io(padBits_);
+    a.io(padStatus_);
     a.io(addressSearch_);
     a.io(inFrame_);
     a.io(accepted_);

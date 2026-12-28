@@ -527,6 +527,11 @@ if(Python3_Interpreter_FOUND)
     sim36_add_test(NAME selftest_5362_line BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --line)
     set_tests_properties(selftest_5362_line PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS firmware
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The whole setup with the communications line card: the checkout tests
+    # the card.  Same media as selftest_5362_setup; some five minutes.
+    sim36_add_test(NAME selftest_5362_line_setup BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/selftest-5362.py --line-setup)
+    set_tests_properties(selftest_5362_line_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     # The same setup answered to the end of its checkout, from the menu
     # snapshot, changing diskettes when asked; skipped without SIM36_DSKT02
     # and SIM36_DSKT03 as well.  A few minutes.

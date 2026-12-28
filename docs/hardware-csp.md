@@ -2829,27 +2829,30 @@ CF82).
 | A condition raises the request when it comes up while enabled. One that stays up does not ask again after the reset | INFERRED | wrap test 1F leaves timer 1 up and enabled over the reset and expects no second interrupt |
 | A condition that comes up while the request is up, and is not yet read by IOCS 0, asks again after the reset | ASSUMED | the modules would lose the event otherwise |
 | IOCS 1: 01 frame sent, 04 an ASCII character had bit 80, 08 underrun, 40 data late. IOCS 2: 80 address accepted, 20 idle (15 ones), 10 idle inside a frame, 08 abort, 04 residual bits, 02 frame check error, 01 frame ended | VERIFIED | wrap tests, setup. A limit of 13 or 14 ones fails tests 13 and 1F |
-| IOCS 2 bit 40 is overrun: more bytes wait than the card holds, or a new sequence comes while the last one's end still shows | VERIFIED (the bit) / ASSUMED (four bytes) | setup. Its test needs an overrun at six bytes, and wrap test 1F none at four |
+| IOCS 2 bit 40 is overrun: more bytes wait than the card holds, or a new sequence or frame comes while the last one's end still shows | VERIFIED (the bit) / ASSUMED (four bytes) | setup. Its test needs an overrun at six bytes, and wrap test 1F none at four |
 | IOCS 3: 80 / 40 data set ready on / off and 20 / 10 clear to send on / off are levels; 08 / 04 clocks lost, 02 timer 2 and 01 timer 1 are latched | VERIFIED | wrap tests |
 | IOCL F bit 40 switches IOCL B, IOCS B and IOCS 3 to a second set of lines | VERIFIED (in wrap) | setup. Nothing is connected to them outside wrap |
-| The receive address is LSR 34 and the transmit address LSR 37. Main storage goes through ATR group E0. A control storage address counts words, high byte first, and IOCL 4 bits 08 and 04 start at the low byte; IOCL 4 without them starts at the high byte | VERIFIED | wrap tests, setup |
+| The receive address is LSR 34 and the transmit address LSR 37. Main storage goes through ATR group E0. A control storage address counts words, high byte first, and IOCL 4 bits 08 and 04 start at the low byte; IOCL 4 without them, and a count loaded by IOL 4 or 8, start at the high byte | VERIFIED | wrap tests, setup |
 | The address byte is sent from IOCL 9 and received into IOS A, never into storage; the two frame check bytes are stored | VERIFIED | wrap tests, `$SECP` |
 | After the last frame the transmitter sends flags while it stays on | INFERRED | wrap test 18's data |
 | With nothing to send the line rests at ones, or at zeros with IOCL D 04 | VERIFIED | setup samples the line |
 | A frame starts at the fourth clock, after two leading pads, or three with IOCL D 01 | VERIFIED | setup samples the line |
 | Timers: the count is in bits FE of the load and bit 01 picks the range. Timer 1 counts 131.072 ms, or 1.024 ms with 01. Timer 2 counts 131.072 ms, or 1048.576 ms with 01, and starts again by itself until IOCL 5 00 | INFERRED | setup measures them against each other. Its bounds are loose; the units fit IBM's constants for 3, 16 and 32 s |
+| IOCL E without 80 turns the receiver off and clears IOCS 2 | VERIFIED | setup |
 | The wrap clock runs at 1.12 ms a bit | INFERRED | the wrap tests pass from 1.1 to 1.3 ms, and setup's underrun test up to 1.14 |
 | In wrap, data set ready follows after 60 fast timer units, or at once with IOCL F 80; a stopped clock is lost after 5 | ASSUMED | within what the wrap tests and setup accept (at most 62) |
-| In wrap on the card's clock without IOCL F 80, the data arrives eight bits late | INFERRED | setup's tests pass with 6 to 10 bits |
+| In wrap on the IOCL F 08 clock without IOCL F 80, the data arrives eight bits late | INFERRED | setup's tests pass with 6 to 10 bits |
 | IOS 1 reads 30, the EIA/V.24 card | INFERRED | setup's table of card types; setup then shows the line as SLCA, EIA/CCITT |
 | The modem: data set ready follows data terminal ready, clear to send follows request to send, 9600 bit/s | ASSUMED | a plain nonswitched line |
 
-Character mode (IOCL D and E without 10) is modelled as far as setup tests
-it. No line runs it: only wrap mode does.
+Synchronous characters (IOCL D and E without 10) are modelled as far as the
+wrap tests and setup go. No line runs them: only wrap mode does.
 
 | Rule | Grade | Evidence |
 |---|---|---|
-| The card sends the pads and two syncs itself, and after the last character a pad of ones, or two with IOCL D 01. IOCS 1 01 comes with the first bit of the last character sent | VERIFIED (pads) / INFERRED (01) | setup samples the line |
+| The card sends the pads and two syncs itself, and after the last character a pad of ones, or two with IOCL D 01. IOCS 1 01 comes with the first bit of the last pad | VERIFIED (pads) / INFERRED (01) | setup and wrap tests 0F, 10 and 1C sample the line. 0F reads up to IOCS 1 01 and expects both pads |
+| With IOCL E 04 the sequence's end shows one character later, and after an ENQ too, as 08 and then 01 | INFERRED | wrap tests 08 and 0B need the end after IOCS 1 01, and 08 and 01 for an ENQ |
+| A new IOL D 80 drops an unfinished sequence, its IOCS 1 01 too | INFERRED | wrap test 08 |
 | Bit 08 of the mode is ASCII, seven bits and odd parity, else EBCDIC | VERIFIED | setup |
 | A text ends with ETX or ETB and a block check: CRC-16 in EBCDIC, an exclusive OR in ASCII. A bad check is IOCS 2 02. ENQ is IOCS 2 08. NAK, EOT and the character after a DLE end a sequence outside a text | VERIFIED | setup, `$SEWR` test 11's data |
 | The check bytes are not stored, and are not sent when IOCL E is in SDLC mode | ASSUMED / INFERRED | setup's raw bits for an SDLC receiver have none |
@@ -2858,8 +2861,22 @@ it. No line runs it: only wrap mode does.
 | A long text gets two syncs every second, or every half second with IOCL D 03 | INFERRED / ASSUMED (half a second) | setup counts them |
 | IOCL E 02: the address must come twice and match IOCL A, bit 20 apart. The search starts after a reset or an EOT and IOCL 4 20 keeps it | VERIFIED | setup |
 | Timer 2 does not show in that mode, and ends the search | INFERRED / ASSUMED | setup |
-| IOCL E 09 is X.21 call control: a signal ends with a plus sign, and wrong parity drops it with IOCS 2 02 | VERIFIED | setup |
-| IOCL F bit 20 runs the wrap clock too | INFERRED | setup; it belongs to start-stop mode, below |
+| IOCL E 09 is X.21 call control: a signal ends with a plus sign, and wrong parity drops it with IOCS 2 02 | VERIFIED | setup, wrap tests 0A and 1B |
+
+Start-stop characters are IOCL D bits 18 and IOCL E bits 50. They too run
+only in wrap. IBM's `$SEAS` is the async line module; it was read, not run.
+
+| Rule | Grade | Evidence |
+|---|---|---|
+| A character is a start bit, eight bits, low bit first, and one stop bit, or two with IOCL D 01 | VERIFIED | setup sends some to the SDLC receiver and compares the bits |
+| IOCL D 02 makes the eighth bit parity: odd, or even with 20 | VERIFIED | setup, `$SEAS` |
+| The receiver stores all eight bits, parity too | INFERRED | setup and `$SEAS` take bit 80 off before they compare |
+| It always checks for odd parity over the eight, whatever the mode: 02 is up after a character with an even number of ones. `$SEAS` looks at 02 only for odd parity | VERIFIED | setup works out the 02 it expects from each byte |
+| IOCS 2 04 is a missing stop bit, 40 a character too many. There is no end status | VERIFIED (04, 40) / INFERRED (no end) | setup; `$SEAS` waits for its counts and timers |
+| After a missing stop bit the next character starts only from a one. So a break is one character of zeros with 04 | INFERRED | `$SEAS` takes a zero character with 04 as a break |
+| There are no pads and no syncs, and IOCS 1 01 comes with the last stop bit | VERIFIED (pads) / ASSUMED (01) | setup |
+| With nothing to send the line rests at ones without a status | ASSUMED | |
+| IOCL F bit 20 runs the card's own clock, and bits 1C pick its rate: 9600 bit/s with 00, half of it for each step up to 75 with 1C | VERIFIED (20) / INFERRED (rates) | `$SEAS` loads 7 less the rate code. The line does 75 to 9600 bit/s, eight rates, and `$SEAS`'s timeouts come to 69 to 79 bits at seven of them. At 300 it is 118, so that step is the weakest |
 
 The station's own rules:
 
@@ -2869,29 +2886,26 @@ The station's own rules:
 | It keeps an I-frame until the guest acknowledges it. As a secondary it sends the last answer again when the guest repeats a command | the SDLC rule |
 | A full send queue of the link is RNR; the frame refused is not acknowledged | the SDLC rule |
 
-**Not modelled.** Start-stop characters. Setup's line card test ends with
-them, so **option 1000 stops there with the card fitted**: a processor check
-halt at SRC CF82. That is the only one of its line tests that fails. A Reload
-with option 1000 does not get past CF82 either: it shows an error panel and
-waits, with the CSP running. The same test is the likely cause (INFERRED). So
-**SSP cannot be installed that way with the card fitted**. Stepped
-over by hand, the setup itself runs to its end and shows line 1 as an SLCA with an
-EIA/CCITT interface. ITB, and parity in BSC, are not modelled either. The
-station's state is not in a checkpoint.
+**Not modelled.** ITB, and parity errors in BSC. BSC, X.21 and start-stop
+characters on a line, outside wrap. The station's state is not in a
+checkpoint; the card's is (version 56).
 
 **Tests.** `tests/LineCardTests.cpp` and `tests/SdlcStationTests.cpp` check
 the rules with our own data. `tests/LineCardModuleTests.cpp` runs IBM's
 modules on the CSP core from `SIM36_DSKT02`, and is skipped without it:
 
-- Wrap tests 01, 03, 04, 05, 09, 11, 13 to 1A, 1F and 20. With
-  wrong frame checks tests 09, 14 and 20 fail, as they should. 08, 0A to 0D,
-  10 and 1B to 1E were not run.
+- The wrap tests 01, 03, 04, 05, 08 to 20 of `$SEWR` to `$SEWR5`: every one
+  that needs no connector on the cable. With wrong frame checks tests 09, 14
+  and 20 fail, as they should.
 - `$SECP` and `$SECS` against the station and a scripted partner: XID, SNRM,
   I-frames both ways, the modules' own polling, frames lost and damaged in
   both directions, silence, and a full send queue.
 
 `selftest_5362_line` IPLs the setup diskette with option 0000 with the card
-fitted. It ends with the same SRC as without.
+fitted. It ends with the same SRC as without. `selftest_5362_line_setup`
+takes option 1000: the checkout tests the card, and the setup must run to its
+end. Nothing of IBM's code is changed for it.
+
 By hand, an SSP 5.1 disk generated without the card was IPLed with option
 0000: the sign-on panel, the SRC and the MSP's instruction count are the same
 with the card and without it.

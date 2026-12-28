@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "Devices/SdlcFraming.h"
@@ -481,7 +482,7 @@ TEST_CASE("line card: the address of a multipoint line in character mode")
         b.iol(8, 3);
         b.iol(0xD, 0x90);
         b.pass(140 * kMs);
-        return b.iocs(2) == 0x88 ? b.ios(0xA) : -1;
+        return b.iocs(2) == 0x89 ? b.ios(0xA) : -1;
     };
     CHECK(address(false, 0x31, 0x11, 0x11) == 0x11);   // bit 20 is not compared
     CHECK(address(false, 0x11, 0x31, 0x31) == 0x31);
@@ -642,6 +643,190 @@ TEST_CASE("line card: overrun")
         CHECK(b.iocs(2) == 0xC1);
         CHECK(b.channel.main.count(0x202) == 0);
     }
+}
+
+TEST_CASE("line card: with IOCL E 04 a sequence's end shows a character later")
+{
+    // The end against IOCS 1 01, which comes with the pad after the check.
+    const auto order = [](uint8_t receiver, std::vector<uint8_t> text) {
+        Bench b;
+        b.wrapSdlc(0x80, receiver);
+        b.put(text);
+        b.iol(4, 0xFE);
+        b.iol(8, static_cast<uint8_t>(text.size()));
+        b.iol(0xD, 0x90);
+        while (b.iocs(2) == 0) b.pass(LineCard::kWrapBit / 4);
+        const uint8_t first = b.iocs(2);
+        const uint64_t from = b.channel.time;
+        while (b.iocs(2) == first && b.channel.time < from + 20 * LineCard::kWrapBit) b.pass(LineCard::kWrapBit / 4);
+        return std::pair<int, int>{first, b.iocs(2)};
+    };
+    CHECK(order(0x80, {0x02, 0xC1, 0x03}) == std::pair<int, int>{0x01, 0x01});
+    CHECK(order(0x80, {0x02, 0xC1, 0x2D}) == std::pair<int, int>{0x08, 0x08});
+    CHECK(order(0x84, {0x02, 0xC1, 0x03}) == std::pair<int, int>{0x01, 0x01});
+    CHECK(order(0x84, {0x02, 0xC1, 0x2D}) == std::pair<int, int>{0x08, 0x09});
+}
+
+TEST_CASE("line card: a new frame drops the end of the one before")
+{
+    Bench b;
+    b.wrapSdlc(0x80, 0x80);
+    b.put({0x37});
+    b.iol(8, 1);
+    b.iol(0xD, 0x90);
+    b.pass(40 * LineCard::kWrapBit);   // its last bits are still to come
+    CHECK(b.iocs(1) == 0x00);
+    b.iol(8, 1);
+    b.iol(0xD, 0x90);
+    b.pass(20 * LineCard::kWrapBit);
+    CHECK(b.iocs(1) == 0x00);
+    b.pass(60 * LineCard::kWrapBit);
+    CHECK(b.iocs(1) == 0x01);
+}
+
+TEST_CASE("line card: start-stop characters")
+{
+    // On the card's own clock at 9600 bit/s, main storage.
+    struct Result {
+        uint8_t status;
+        std::vector<uint8_t> data;
+    };
+    const auto run = [](uint8_t transmitter, uint8_t receiver, std::vector<uint8_t> sent, uint8_t count = 0xFE) {
+        Bench b;
+        b.wrapSdlc(transmitter, receiver);
+        b.iocl(0xF, 0x23);
+        b.put(sent);
+        b.iol(4, count);
+        b.iol(8, static_cast<uint8_t>(sent.size()));
+        b.iol(0xD, 0x90);
+        b.pass(60 * kMs);
+        CHECK(b.iocs(1) == 0x01);
+        Result r{b.iocs(2), {}};
+        for (uint16_t a = 0x200; a < b.channel.lsrs[0x34]; a++) r.data.push_back(b.channel.main[a]);
+        return r;
+    };
+    using Bytes = std::vector<uint8_t>;
+    SUBCASE("eight bits: 02 shows when one had an even number of ones")
+    {
+        const Result odd = run(0x98, 0xD0, {0x01, 0x80, 0xFE, 0x07});
+        CHECK(odd.status == 0x00);
+        CHECK(odd.data == Bytes{0x01, 0x80, 0xFE, 0x07});
+        const Result even = run(0xB9, 0xD0, {0x01, 0x81});
+        CHECK(even.status == 0x02);
+        CHECK(even.data == Bytes{0x01, 0x81});
+    }
+    SUBCASE("seven bits and parity, stored with it")
+    {
+        const Result odd = run(0x9B, 0xD0, {0x00, 0x01, 0x7F, 0x55});
+        CHECK(odd.status == 0x00);
+        CHECK(odd.data == Bytes{0x80, 0x01, 0x7F, 0xD5});
+        const Result even = run(0xBB, 0xD0, {0x01});
+        CHECK(even.status == 0x02);
+        CHECK(even.data == Bytes{0x81});
+    }
+    SUBCASE("the bits, seen by the SDLC receiver")
+    {
+        // 7E is a flag.  Then, first bit first, with one stop bit:
+        //   1 0 0 0 0 0 1 1 | 1 0 1 0 1 1 0 0 | 1 1 0 0 1 0 1 0 | 0 111111 0
+        const Result one = run(0x98, 0x94, {0x7E, 0x70, 0x33, 0xF9, 0x55});
+        CHECK((one.status & 0x07) == 0x03);
+        CHECK(one.data == Bytes{0x35, 0x53});
+        // With two: 1 1 0 0 0 0 0 1 | 1 1 0 1 1 0 1 1 | 0 0 1 1 0 0 1 1 | 0 111111 0
+        const Result two = run(0x99, 0x94, {0x7E, 0x70, 0x33, 0xBF});
+        CHECK((two.status & 0x47) == 0x03);
+        CHECK(two.data == Bytes{0xDB, 0xCC});
+    }
+    SUBCASE("no stop bit, and a character that finds the card full")
+    {
+        // Synchronous characters: no start or stop bits.
+        CHECK((run(0x80, 0xD0, {0x00, 0x00, 0x00}).status & 0x04) != 0);
+        const Bytes many(7, 0x01);
+        const Result r = run(0x98, 0xD0, many, 2);
+        CHECK(r.status == 0x40);
+        CHECK(r.data.size() == 2);
+    }
+    SUBCASE("a rate of its own")
+    {
+        const auto bits = [](uint8_t control) {
+            Bench b;
+            b.wrapSdlc(0x98, 0xD0);
+            b.iocl(0xF, control);
+            b.put(std::vector<uint8_t>(10, 0x55));
+            b.iol(8, 10);
+            b.iol(4, 0xFE);
+            b.iol(0xD, 0x90);
+            const uint64_t from = b.channel.time;
+            while (b.iocs(1) == 0) b.pass(kMs / 20);
+            return static_cast<double>(b.channel.time - from) / (1000 * kMs);
+        };
+        CHECK(bits(0x23) == doctest::Approx(100.0 / 9600).epsilon(0.1));
+        CHECK(bits(0x2F) == doctest::Approx(100.0 / 1200).epsilon(0.1));
+        CHECK(bits(0x3F) == doctest::Approx(100.0 / 75).epsilon(0.1));
+    }
+    SUBCASE("a break")
+    {
+        Bench b;
+        b.wrapSdlc(0x98, 0xD0);
+        b.iocl(0xF, 0x23);
+        b.iol(4, 0xFE);
+        b.pass(5 * kMs);
+        b.iocl(0xD, 0x9C);
+        b.pass(20 * kMs);
+        CHECK(b.iocs(2) == 0x06);
+        CHECK(b.channel.lsrs[0x34] == 0x201);   // one character, of zeros
+        CHECK(b.channel.main[0x200] == 0x00);
+        b.iocl(0xD, 0x98);
+        b.pass(5 * kMs);
+        b.iol(2, 0xFF);
+        b.put({0x01});
+        b.iol(8, 1);
+        b.iol(0xD, 0x90);
+        b.pass(5 * kMs);
+        CHECK(b.iocs(2) == 0x00);
+        CHECK(b.channel.main[0x201] == 0x01);
+    }
+}
+
+TEST_CASE("line card: the receiver off clears its status, and a count starts at a high byte")
+{
+    Bench b;
+    b.wrapSdlc(0x98, 0xD0);
+    b.iocl(0xF, 0x23);
+    b.iocl(0xC, 0xB1);   // both in control storage
+    b.channel.control[0x100] = 0x0304;
+    for (int i = 0; i < 2; i++) {
+        b.channel.control[0x200] = 0;
+        b.iol(4, 1);
+        b.iol(8, 1);
+        b.iol(0xD, 0x90);
+        b.pass(10 * kMs);
+        CHECK(b.channel.control[0x200] == 0x0300);
+        CHECK(b.iocs(2) == 0x02);
+        b.iol(1, 0xFF);
+    }
+    b.iocl(0xE, 0x00);
+    CHECK(b.iocs(2) == 0x00);
+}
+
+TEST_CASE("line card: a frame that starts while the last one's end shows is an overrun")
+{
+    const auto status = [](bool cleared) {
+        Bench b;
+        b.wrapSdlc();
+        b.iol(4, 0xFE);
+        for (int i = 0; i < 2; i++) {
+            b.put({0x10, 0x11});
+            b.channel.lsrs[0x37] = 0x100;
+            b.iol(8, 2);
+            b.iol(0xD, 0x90);
+            b.pass(120 * kMs);
+            if (i == 0) CHECK(b.iocs(2) == 0x81);
+            if (i == 0 && cleared) b.iol(2, 0xFF);
+        }
+        return b.iocs(2);
+    };
+    CHECK(status(true) == 0x81);
+    CHECK((status(false) & 0x40) != 0);
 }
 
 TEST_CASE("line card: X.21 call control")
