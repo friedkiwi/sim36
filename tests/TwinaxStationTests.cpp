@@ -1077,7 +1077,7 @@ TEST_CASE("twinax console host: a client gets one input field, where the station
     CHECK(field.start == 19 * 80 + 9);
     CHECK(field.length == 3);
     // The field's attribute byte goes out as a Start of Field.
-    std::array<bool, Station::kRows> rows{};
+    sim36::machine::TwinaxConsoleHost::Rows rows{};
     rows[19] = true;
     const std::vector<uint8_t> d = Host::dataStream(s, rows, true);
     const std::vector<uint8_t> sf = {0x1D, 0x40, 0x00, 0x24, 0x00, 0x03};
@@ -1120,7 +1120,7 @@ TEST_CASE("twinax console host: the data stream for a row")
     Station s;
     ready(s);
     writeText(s, 0, 0, "A");
-    std::array<bool, Station::kRows> rows{};
+    sim36::machine::TwinaxConsoleHost::Rows rows{};
     rows[0] = true;
     const std::vector<uint8_t> d = sim36::machine::TwinaxConsoleHost::dataStream(s, rows, true);
     // Clear Unit, Write to Display, SBA 1,1, the row, IC, Read Input Fields.
@@ -1358,4 +1358,125 @@ TEST_CASE("twinax station: move data goes one byte at a time, so a null moved al
     for (int c = 10; c <= 21; c++) CHECK(s.cell(0, c) == 0x00);
     CHECK(s.addressCounter() == 21);
     CHECK(s.referenceCounter() == 22);
+}
+
+namespace {
+
+// Write `text` at a position of the wide space (rows of 132).
+void writeWide(Station& s, int row, int col, const std::string& text)
+{
+    const int p = row * Station::kWideCols + col;
+    std::vector<uint8_t> m = {Station::kLoadAddressCounter, static_cast<uint8_t>(p >> 8), static_cast<uint8_t>(p & 0xFF),
+                              Station::kWriteActivate};
+    const std::vector<uint8_t> e = ebcdic(text);
+    m.insert(m.end(), e.begin(), e.end());
+    s.receive(m);
+}
+
+void widen(Station& s, bool on)
+{
+    s.receive(msg({Station::kWriteControlData, 0x46, static_cast<uint8_t>(on ? Station::kControl2Wide : 0x00),
+                   Station::kEndOfQueue}));
+}
+
+}  // namespace
+
+TEST_CASE("twinax station: the 27 x 132 screen is what the station shows in the wide mode")
+{
+    Station s;
+    ready(s);
+    CHECK_FALSE(s.wide());
+    CHECK(s.screenRows() == 24);
+    CHECK(s.screenCells() == Station::kCells);
+    widen(s, true);
+    REQUIRE(s.wide());
+    CHECK(s.screenRows() == Station::kWideRows);
+    CHECK(s.rowLength() == Station::kWideCols);
+    CHECK(s.screenCells() == Station::kWideCells);
+    // A line past column 80 and one below row 24.
+    writeWide(s, 1, 100, "WIDE");
+    writeWide(s, 25, 0, "LOW");
+    CHECK(s.cell(1, 100) == ebcdic("W")[0]);
+    CHECK(s.cell(25, 2) == ebcdic("W")[0]);
+    s.receive(msg({Station::kLoadCursorRegister, 0x0D, 0x02}));   // 25 x 132 + 30: row 26, column 31
+    CHECK(s.cursorRow() == 25);
+    CHECK(s.cursorCol() == 30);
+    const std::string text = s.renderText();
+    CHECK(std::count(text.begin(), text.end(), '\n') == Station::kWideRows);
+    const std::vector<std::string> lines = trimmedLines(text);
+    REQUIRE(lines.size() >= 26u);
+    CHECK(lines[1] == std::string(100, ' ') + "WIDE");
+    CHECK(lines[25] == "LOW");
+    CHECK(s.renderRow(0).size() == static_cast<std::size_t>(Station::kWideCols));
+    CHECK(s.statusText().find("cursor 26,31 screen 27x132") != std::string::npos);
+    // An attribute byte on a wide row governs the cells after it.
+    const int p = 2 * Station::kWideCols + 90;
+    s.receive(msg({Station::kLoadAddressCounter, static_cast<uint8_t>(p >> 8), static_cast<uint8_t>(p & 0xFF),
+                   Station::kWriteActivate, 0x27, 0xC1}));
+    CHECK(s.attributeAt(p + 1) == 0x27);
+    CHECK(trimmedLines(s.renderText())[2].empty());
+    // Back to 24 x 80: the screen is the first 1920 positions again.
+    widen(s, false);
+    CHECK(s.screenRows() == 24);
+    const std::string narrow = s.renderText();
+    CHECK(std::count(narrow.begin(), narrow.end(), '\n') == 24);
+    CHECK(s.statusText().find("screen 24x80") != std::string::npos);
+}
+
+TEST_CASE("twinax console host: a wide screen goes out with Clear Unit Alternate, 27 rows of 132")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    Station s;
+    ready(s);
+    widen(s, true);
+    writeWide(s, 26, 120, "Z");
+    s.receive(msg({Station::kLoadCursorRegister, 0x0D, 0x02}));   // 25 x 132 + 30
+    Host::Rows rows{};
+    rows[26] = true;
+    const std::vector<uint8_t> d = Host::dataStream(s, rows, true);
+    // Clear Unit Alternate, Write to Display, SBA 27,1, 132 cells, IC 26,31,
+    // Read Input Fields.
+    REQUIRE(d.size() == 2 + 4 + 3 + 132 + 3 + 4);
+    CHECK(d[0] == 0x04);
+    CHECK(d[1] == 0x20);
+    CHECK(d[6] == 0x11);
+    CHECK(d[7] == 27);
+    CHECK(d[8] == 1);
+    CHECK(d[9 + 120] == ebcdic("Z")[0]);
+    CHECK(d[141] == 0x13);
+    CHECK(d[142] == 26);
+    CHECK(d[143] == 31);
+    CHECK(sim36::host::WorkstationBackend::requestsWideScreen(d.data(), 0, static_cast<int>(d.size())));
+}
+
+TEST_CASE("twinax console host: a change of screen size repaints the whole screen")
+{
+    ConsoleFixture f;
+    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    ready(f.station);
+    writeText(f.station, 0, 0, "NARROW");
+    host.refresh();
+    REQUIRE(host.repaints() == 1);
+    auto last = [&] { return f.backend.captureDiagnosticHistory().back().data; };
+    CHECK(last()[1] == 0x40);
+    widen(f.station, true);
+    writeWide(f.station, 24, 100, "WIDE");
+    host.refresh();
+    CHECK(host.repaints() == 2);
+    std::vector<uint8_t> d = last();
+    CHECK(d[0] == 0x04);
+    CHECK(d[1] == 0x20);
+    // Every one of the 27 rows is written.
+    for (int r = 1; r <= Station::kWideRows; r++) {
+        CAPTURE(r);
+        const std::vector<uint8_t> sba = {0x11, static_cast<uint8_t>(r), 0x01};
+        CHECK(std::search(d.begin(), d.end(), sba.begin(), sba.end()) != d.end());
+    }
+    // Back to 24 x 80: Clear Unit and the narrow screen again.
+    widen(f.station, false);
+    host.refresh();
+    CHECK(host.repaints() == 3);
+    d = last();
+    CHECK(d[1] == 0x40);
+    CHECK(trimmedLines(f.backend.console()->renderText()) == trimmedLines(f.station.renderText()));
 }

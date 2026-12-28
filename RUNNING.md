@@ -490,6 +490,13 @@ SSP configures each station from its own record: with `device-code 25` on
 0.1 of the r5 volume, SSP still configures 0.1 as a 3180 Model 2 and still
 sends it Clear Unit Alternate.
 
+On the microcode CSP (`set machine csp-type microcode`) the console is a
+twinax display station, an InfoWindow 3477, which offers both sizes; the
+work station controller's code switches it.  Its 27x132 screen reaches
+`console screen` as 27 numbered rows of 132 and a console client the same
+way as above: Clear Unit Alternate and the wide screen, so connect with a
+27x132 terminal type.
+
 Printers have one output attachment. They can keep their own TN5250 listener,
 write decoded output to the monitor console, or append the exact guest byte
 stream to a file. The `printer` role implies the emulator's PB printer

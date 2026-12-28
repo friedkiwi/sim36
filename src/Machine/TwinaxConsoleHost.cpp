@@ -60,14 +60,16 @@ TwinaxConsoleHost::InputField TwinaxConsoleHost::inputField(const Station& stati
     InputField f;
     if (station.cursorHidden()) return f;
     const int cursor = station.cursor();
-    const int rowStart = (cursor / Station::kCols) * Station::kCols;
-    const int rowEnd = rowStart + Station::kCols;
-    if (Station::isAttribute(station.buffer()[static_cast<std::size_t>(cursor)])) return f;
+    if (cursor >= station.screenCells()) return f;
+    const int cols = station.rowLength();
+    const int rowStart = (cursor / cols) * cols;
+    const int rowEnd = rowStart + cols;
+    if (Station::isAttribute(station.screenCell(cursor))) return f;
     int attr = cursor - 1;
-    while (attr >= rowStart && !Station::isAttribute(station.buffer()[static_cast<std::size_t>(attr)])) attr--;
+    while (attr >= rowStart && !Station::isAttribute(station.screenCell(attr))) attr--;
     if (attr < rowStart) return f;
     int end = cursor;
-    while (end < rowEnd && !Station::isAttribute(station.buffer()[static_cast<std::size_t>(end)])) end++;
+    while (end < rowEnd && !Station::isAttribute(station.screenCell(end))) end++;
     f.start = attr + 1;
     f.length = end - f.start;
     return f;
@@ -84,7 +86,7 @@ std::vector<uint8_t> TwinaxConsoleHost::keysForContent(const Station& station, c
     while (last >= 0 && blank(content[static_cast<std::size_t>(last)])) last--;
     int first = 0;
     while (first <= last) {
-        const uint8_t shown = station.buffer()[static_cast<std::size_t>(field.start + first)];
+        const uint8_t shown = station.screenCell(field.start + first);
         const uint8_t typed = content[static_cast<std::size_t>(first)];
         if (shown != typed && !(blank(shown) && blank(typed))) break;
         first++;
@@ -100,7 +102,12 @@ std::vector<uint8_t> TwinaxConsoleHost::keysForContent(const Station& station, c
 
 void TwinaxConsoleHost::refresh()
 {
-    if (!painted_) {
+    // A client that attached was given the attachment's decoded image,
+    // which is 24 x 80: a wide screen goes to it again, whole.
+    const long long images = backend_.consoleImagesPresented();
+    const bool imageSent = images != imagesSeen_;
+    imagesSeen_ = images;
+    if (!painted_ || (imageSent && station_.wide())) {
         paint(true);
         return;
     }
@@ -115,36 +122,41 @@ void TwinaxConsoleHost::paint(bool all)
     const InputField field = inputField(station_);
     if (!(field == shownField_)) all = true;
     shownField_ = field;
-    std::array<bool, Station::kRows> rows{};
-    for (int r = 0; r < Station::kRows; r++) {
+    // A new screen size is a new screen: Clear Unit or Clear Unit
+    // Alternate, and every row.
+    if (station_.wide() != shownWide_) all = true;
+    shownWide_ = station_.wide();
+    const int cols = station_.rowLength();
+    Rows rows{};
+    for (int r = 0; r < station_.screenRows(); r++) {
         bool changed = all;
-        for (int c = 0; c < Station::kCols && !changed; c++)
-            changed = station_.cell(r, c) != shown_[static_cast<std::size_t>(r * Station::kCols + c)];
+        for (int c = 0; c < cols && !changed; c++)
+            changed = station_.cell(r, c) != shown_[static_cast<std::size_t>(r * cols + c)];
         rows[static_cast<std::size_t>(r)] = changed;
     }
     shownGeneration_ = station_.screenGeneration();
     // A change of cursor or control byte alone still repaints, with no row.
     std::vector<uint8_t> s = dataStream(station_, rows, all);
     backend_.sendPut(s.data(), 0, static_cast<int>(s.size()), true);
-    shown_ = station_.buffer();
+    for (int p = 0; p < station_.screenCells(); p++) shown_[static_cast<std::size_t>(p)] = station_.screenCell(p);
     painted_ = true;
     repaints_++;
 }
 
-std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const std::array<bool, Station::kRows>& rows,
-                                                   bool clear)
+std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const Rows& rows, bool clear)
 {
     std::vector<uint8_t> s;
     const InputField field = inputField(station);
-    if (clear) s.insert(s.end(), {ds::kEsc, ds::kClearUnit});
+    if (clear) s.insert(s.end(), {ds::kEsc, station.wide() ? ds::kClearUnitAlternate : ds::kClearUnit});
     s.insert(s.end(), {ds::kEsc, ds::kWriteToDisplay, 0x00, 0x00});
-    for (int r = 0; r < Station::kRows; r++) {
+    const int cols = station.rowLength();
+    for (int r = 0; r < station.screenRows(); r++) {
         if (!rows[static_cast<std::size_t>(r)]) continue;
         // Each row from its first cell: SBA rows and columns count from 1.
         s.insert(s.end(), {ds::kSetBufferAddress, static_cast<uint8_t>(r + 1), 1});
-        for (int c = 0; c < Station::kCols; c++) {
+        for (int c = 0; c < cols; c++) {
             const uint8_t b = station.cell(r, c);
-            if (field.length > 0 && r * Station::kCols + c == field.start - 1)
+            if (field.length > 0 && r * cols + c == field.start - 1)
                 // The input field's attribute byte: a Start of Field with
                 // no flags in its format word, the station's attribute and
                 // the field's length.

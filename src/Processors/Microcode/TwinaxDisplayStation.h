@@ -49,13 +49,21 @@ public:
     static constexpr int kPresentationSpace = 2000;
     static constexpr int kMessageLine = kPresentationSpace - kCells;
     // Write Control Data's second byte with bit 08 selects 27 x 132: a
-    // 3696-position space (its message line at 3564-3695).  It is kept and
-    // addressed, not drawn: the console still shows the first 1920.
+    // 3696-position space, the 3564 cells of the screen and its message
+    // line at 3564-3695.  The screen is then 27 rows of 132 positions, and
+    // that is what the station shows (the screen accessors below follow
+    // the mode; `buffer()` stays the first 1920 positions).
     static constexpr int kWidePresentationSpace = 3696;
+    static constexpr int kWideRows = 27;
     static constexpr int kWideCols = 132;
+    static constexpr int kWideCells = kWideRows * kWideCols;
     static constexpr uint8_t kControl2Wide = 0x08;
-    int presentationSpace() const { return (control2_ & kControl2Wide) != 0 ? kWidePresentationSpace : kPresentationSpace; }
-    int rowLength() const { return (control2_ & kControl2Wide) != 0 ? kWideCols : kCols; }
+    bool wide() const { return (control2_ & kControl2Wide) != 0; }
+    int presentationSpace() const { return wide() ? kWidePresentationSpace : kPresentationSpace; }
+    int rowLength() const { return wide() ? kWideCols : kCols; }
+    // The screen as it stands: 24 x 80, or 27 x 132 in the wide mode.
+    int screenRows() const { return wide() ? kWideRows : kRows; }
+    int screenCells() const { return screenRows() * rowLength(); }
 
     // The station command codes (the command frame's data byte).
     enum Command : uint8_t {
@@ -192,13 +200,17 @@ public:
     static std::string messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer);
 
     // ---- the screen -----------------------------------------------------
+    // The first 1920 positions: the whole 24 x 80 screen.
     const std::array<uint8_t, kCells>& buffer() const { return buffer_; }
-    uint8_t cell(int row, int col) const { return buffer_[static_cast<std::size_t>(row * kCols + col)]; }
+    // A cell of the screen as it stands (rows of `rowLength()` positions),
+    // and a screen position, 0 to screenCells() - 1.
+    uint8_t cell(int row, int col) const { return at(row * rowLength() + col); }
+    uint8_t screenCell(int position) const { return at(position); }
     uint16_t addressCounter() const { return addressCounter_; }
     uint16_t referenceCounter() const { return referenceCounter_; }
     uint16_t cursor() const { return cursor_; }
-    int cursorRow() const { return cursor_ / kCols; }
-    int cursorCol() const { return cursor_ % kCols; }
+    int cursorRow() const { return cursor_ / rowLength(); }
+    int cursorCol() const { return cursor_ % rowLength(); }
     uint8_t controlByte() const { return control_; }
     // Write Control Data's second byte (sent when the first has bit 40).
     uint8_t controlByte2() const { return control2_; }
@@ -220,7 +232,7 @@ public:
     std::string renderText(bool markReverse = false) const;
     std::string renderRow(int row, bool markReverse = false) const;
     // The attribute governing a cell: the nearest attribute byte before it,
-    // wrapping at the end of the buffer; x'20' (normal) when there is none.
+    // wrapping at the end of the screen; x'20' (normal) when there is none.
     uint8_t attributeAt(int position) const;
     static bool isAttribute(uint8_t b) { return b >= 0x20 && b <= 0x3F; }
     static bool isNonDisplay(uint8_t attribute) { return (attribute & 0x07) == 0x07; }

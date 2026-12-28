@@ -302,6 +302,11 @@ public:
     bool messageWaiting() const { return messageWaiting_; }
     bool setMessageWaiting(bool on);
     bool sendDataStream(const uint8_t* data, int offset, int length);
+    // Console only: how many times the console's decoded image has been
+    // sent to a client (one attaching, or the client after a checkpoint
+    // restore).  The image is 24 x 80; a console host whose screen is
+    // 27 x 132 paints it again when this moves.
+    long long consoleImagesPresented() const { return consoleImages_; }
     // One atomic display operation.  PUT-with-invite is RFC 1205 Put/Get
     // carrying the write and its appended read command in the same logical
     // record.
@@ -398,6 +403,7 @@ private:
     std::atomic<bool> answered_{false};
     std::atomic<bool> messageWaiting_{false};
     std::atomic<long long> wideToNarrow_{0};
+    std::atomic<long long> consoleImages_{0};
     // The session already told about a 27x132 request.  gate_ held.
     std::weak_ptr<Telnet5250Session> wideWarned_;
     // Console only, consoleGate_ held: the read command the last Put/Get

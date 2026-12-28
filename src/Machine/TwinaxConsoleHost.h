@@ -11,6 +11,16 @@
 // screen`, `console show` and a TN5250 client all show it.  An Enter or PF
 // key from either comes back as the station's key codes.
 //
+// The station's screen is 24 x 80 or, when the controller selects it,
+// 27 x 132.  The wide screen goes out as the native path's wide displays
+// do: a stream that starts with Clear Unit Alternate and addresses 27 rows
+// of 132, which the console attachment passes to its TN5250 client
+// unchanged (a client has to negotiate a 27 x 132 terminal type to show
+// it, and the attachment tells the operator when one did not).  The
+// attachment's own decoded image stays 24 x 80, so a client that attaches
+// while the screen is wide is sent the whole wide screen again at the next
+// poll.
+//
 // A 5250 client edits fields locally and sends only an AID key and the
 // fields' contents, so the host gives it one input field: the one the
 // cursor stands in on the station's screen, from the attribute byte before
@@ -63,9 +73,12 @@ public:
 
     // The data stream that paints `rows` (true = repaint) of the station's
     // screen and places the cursor, ending with a read command so a client
-    // unlocks its keyboard.  `clear` starts with Clear Unit.
-    static std::vector<uint8_t> dataStream(const Station& station, const std::array<bool, Station::kRows>& rows,
-                                           bool clear);
+    // unlocks its keyboard.
+    // `clear` starts with Clear Unit, or Clear Unit Alternate when the
+    // station's screen is 27 x 132; the rows run over the screen as it
+    // stands (Station::screenRows()).
+    using Rows = std::array<bool, Station::kWideRows>;
+    static std::vector<uint8_t> dataStream(const Station& station, const Rows& rows, bool clear);
 
     // The input field a client is given: its first cell and its length,
     // the attribute byte in the cell before the first.  None (length 0)
@@ -91,9 +104,13 @@ private:
 
     Station& station_;
     host::WorkstationBackend& backend_;
-    std::array<uint8_t, Station::kCells> shown_{};
+    std::array<uint8_t, Station::kWideCells> shown_{};
     uint64_t shownGeneration_ = 0;
     bool painted_ = false;
+    // The screen size last painted, and the attachment's count of images
+    // sent to a client at the last look.
+    bool shownWide_ = false;
+    long long imagesSeen_ = 0;
     InputField shownField_;
     long long repaints_ = 0;
     long long inputRecords_ = 0;

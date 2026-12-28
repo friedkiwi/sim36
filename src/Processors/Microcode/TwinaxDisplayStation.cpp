@@ -595,8 +595,9 @@ bool TwinaxDisplayStation::readIdentification(uint8_t command)
 uint8_t TwinaxDisplayStation::attributeAt(int position) const
 {
     // The screen's own cells only: the message line governs nothing on it.
-    for (int n = 1; n <= kCells; n++) {
-        const uint8_t b = buffer_[static_cast<std::size_t>(((position - n) % kCells + kCells) % kCells)];
+    const int cells = screenCells();
+    for (int n = 1; n <= cells; n++) {
+        const uint8_t b = at(((position - n) % cells + cells) % cells);
         if (isAttribute(b)) return b;
     }
     return 0x20;
@@ -605,9 +606,10 @@ uint8_t TwinaxDisplayStation::attributeAt(int position) const
 std::string TwinaxDisplayStation::renderRow(int row, bool markReverse) const
 {
     std::string text;
-    uint8_t attr = attributeAt(row * kCols);
-    for (int col = 0; col < kCols; col++) {
-        const uint8_t b = buffer_[static_cast<std::size_t>(row * kCols + col)];
+    const int cols = rowLength();
+    uint8_t attr = attributeAt(row * cols);
+    for (int col = 0; col < cols; col++) {
+        const uint8_t b = at(row * cols + col);
         if (isAttribute(b)) {
             attr = b;
             text += ' ';
@@ -628,7 +630,7 @@ std::string TwinaxDisplayStation::renderRow(int row, bool markReverse) const
 std::string TwinaxDisplayStation::renderText(bool markReverse) const
 {
     std::string text;
-    for (int row = 0; row < kRows; row++) text += renderRow(row, markReverse) + "\n";
+    for (int row = 0; row < screenRows(); row++) text += renderRow(row, markReverse) + "\n";
     return text;
 }
 
@@ -770,11 +772,11 @@ std::string TwinaxDisplayStation::statusText() const
     for (const auto& [code, n] : unmodelled_) unmodelled += n;
     long long messages = 0;
     for (const auto& [code, n] : commandCounts_) messages += n;
-    return fmt::format("twinax display station {}: {} mode {:02X} exception {} cursor {},{}{} control {:02X} "
-                       "indicators {:02X}; {} message(s), {} poll(s), {} key(s) delivered, {} queued, "
+    return fmt::format("twinax display station {}: {} mode {:02X} exception {} cursor {},{}{} screen {}x{} "
+                       "control {:02X} indicators {:02X}; {} message(s), {} poll(s), {} key(s) delivered, {} queued, "
                        "{} unmodelled command(s), {} quiet reset(s)",
                        address_, powered_ ? "on" : "off", mode_, exception_, cursorRow() + 1, cursorCol() + 1,
-                       cursorHidden() ? " (hidden)" : "", control_, indicators_, messages, polls_, keysDelivered_,
+                       cursorHidden() ? " (hidden)" : "", screenRows(), rowLength(), control_, indicators_, messages, polls_, keysDelivered_,
                        pendingKeys(), unmodelled, quietResets_);
 }
 

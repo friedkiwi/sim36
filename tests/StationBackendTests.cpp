@@ -939,6 +939,34 @@ TEST_CASE("station backend: 27x132 goes to every client unchanged, and a 24x80 t
     }
 }
 
+TEST_CASE("station backend: the console attachment passes 27x132 to its client as any display does")
+{
+    monitor::Tracer trace;
+    const std::vector<uint8_t> wide = {0x04, 0x20, 0x00, 0x04, 0x11, 0x00, 0x08, 0x11, 0x1B, 0x84, 0xC1};
+    for (const char* type : {"IBM-3179-2", "IBM-3477-FC"}) {
+        CAPTURE(type);
+        const bool mismatch = std::string(type) == "IBM-3179-2";
+        WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+        terminal.attachConsole();
+        CHECK(terminal.consoleImagesPresented() == 0);
+        Pair p;
+        auto session = readySession(p, trace, type);
+        REQUIRE(terminal.adoptSession(session));
+        // The attaching client got the console's image.
+        CHECK(terminal.consoleImagesPresented() == 1);
+        Records r;
+        r.feed(p, 200);
+        r.records.clear();
+        REQUIRE(terminal.sendPut(wide.data(), 0, static_cast<int>(wide.size()), true));
+        r.feed(p);
+        REQUIRE(r.records.size() == 1);
+        CHECK(std::vector<uint8_t>(r.records[0].begin() + 10, r.records[0].end()) == wide);
+        CHECK(terminal.wideRequestsToNarrowClient() == (mismatch ? 1 : 0));
+        session->dispose();
+        session->waitForReader();
+    }
+}
+
 TEST_CASE("telnet session: a 27x132 display type on a printer endpoint is a contradiction, not an unknown")
 {
     monitor::Tracer trace;

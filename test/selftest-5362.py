@@ -397,6 +397,18 @@ def tail(text):
     return [l for l in text[at:].splitlines() if not l.startswith('sim36>')] if at >= 0 else None
 
 
+def screen_rows(lines, at):
+    """The numbered rows of a `console screen` that starts after line `at`:
+    24 of them, or 27 when the station's screen is 27 x 132."""
+    rows = []
+    for line in lines[at + 1:at + 28]:
+        m = ROW_LINE.match(line)
+        if not m or int(m.group(1)) != len(rows) + 1:
+            break
+        rows.append(m)
+    return rows
+
+
 def screens(text):
     """Each `console screen` in the output: (cursor row, cursor column, keys
     delivered, rows holding text, the rows' text)."""
@@ -407,7 +419,7 @@ def screens(text):
         if not c or 'twinax display station' not in line:
             continue
         d = DELIVERED_LINE.search(line)
-        rows = [m.group(2) for m in map(ROW_LINE.match, lines[i + 1:i + 25]) if m]
+        rows = [m.group(2) for m in screen_rows(lines, i)]
         found.append((int(c.group(1)), int(c.group(2)), int(d.group(1)) if d else 0,
                       sum(1 for r in rows if r.strip()), rows))
     return found
@@ -425,9 +437,8 @@ def block_screens(text):
         if not command.endswith('console screen blocks'):
             continue
         cells = set()
-        for m in map(ROW_LINE.match, lines[i + 1:i + 25]):
-            if m:
-                cells.update((int(m.group(1)), c) for c, ch in enumerate(m.group(2)) if ch == '#')
+        for m in screen_rows(lines, i):
+            cells.update((int(m.group(1)), c) for c, ch in enumerate(m.group(2)) if ch == '#')
         found.append(frozenset(cells))
     return found
 
