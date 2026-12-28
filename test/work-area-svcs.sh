@@ -28,9 +28,9 @@ do $ROOT/test/advanced36-nolisten.sim
 # writable device view. Overlay keeps the distribution image untouched.
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/anchor.bin 0BB9
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
+load main $TMP/anchor.bin 0BB9
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
 trace csp
 # --- SVC 33: 16 sectors out of the 64-sector extent of base 01 -------------
 # The element carve takes from the END of the element, so the answer is
@@ -76,7 +76,7 @@ set xr2 2000
 set iar 1012
 step 1
 dump 2000 10
-sector 26
+show disk0 sector 26
 # --- SVC 51 relative, key FF: the disk-address lookup refuses it first ------
 set pxr1 FF
 set xr1 0000
@@ -218,7 +218,7 @@ cat > "$TMP/ipl.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME overlay
 ipl pause
-loadfile $TMP/program.bin 1000
+load main $TMP/program.bin 1000
 trace csp
 set pxr1 FE
 set xr1 0000

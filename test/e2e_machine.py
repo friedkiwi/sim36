@@ -158,7 +158,7 @@ class Machine(object):
         A job is complete, and its file appears, once SSP's spool writer has
         ended it: at the Clear Printer before the next spool file, or at the
         writer's end of queue (a form feed, then AVPP to line 1 on its own)
-        once no file is left.  No `prtend` is needed.
+        once no file is left.  No `end` is needed.
         """
         jobs = []
         for name in sorted(os.listdir(self.printed)):

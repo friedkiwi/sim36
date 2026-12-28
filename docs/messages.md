@@ -23,7 +23,7 @@ Don't use "because", "so that", "which is why", "rather than", "faithful", "verb
 Don't say what real hardware would do, unless that is the message.
 
 - Before: `'security' has been removed: it never reached guest storage. Use 'listener-auto-signon [on|off]' (inverted sense: old 'security on' is 'listener-auto-signon off').`
-- After: `'security' has been removed; 'security on' is now 'listener-auto-signon off'`
+- After: `'security' has been removed; 'security on' is now 'set machine listener-auto-signon off'`
 
 **4. No citations.** No manual numbers, RFCs, sections or chapters in output.
 They belong in the docs.

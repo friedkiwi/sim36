@@ -15,32 +15,32 @@
   `images/ssp-install-5362.sim` is the command file, and docs/hardware-csp.md
   section 21 gives the route.
 - The microcode machine's console shows SSP's 24 x 80 and 27 x 132 screens, in
-  `console screen` and on a TN5250 client. Connect the client with a 27 x 132
+  `show console screen` and on a TN5250 client. Connect the client with a 27 x 132
   terminal type (`IBM-3477-FG`, for example) to see the wide ones.
-- New `firmware` command for the IPL ROS files: `8264791.bin` (5362),
+- New firmware commands for the IPL ROS files: `8264791.bin` (5362),
   `92X7338.bin` (5363) and `S36ROS.CSP` (5364); only the 5362 runs so far.
-  `firmware status` shows what was found where and whether it is the bitsavers
-  copy, `firmware fetch <model>` downloads the file into the current folder,
-  and `firmware extract <model> <file>` takes it from a copy you hold. `set
+  `show firmware` shows what was found where and whether it is the bitsavers
+  copy, `fetch firmware <model>` downloads the file into the current folder,
+  and `extract firmware <model> <file>` takes it from a copy you hold. `set
   firmware <model> <path>` configures its path. Nothing is downloaded unless
   you ask. See docs/firmware.md.
-- `panel enter <hex>` before `panel press load` keys the IPL option on the
+- `set panel data <hex>` before `press panel load` keys the IPL option on the
   modelled 5362 panel, and `set machine ipl-option <hex4>` sets the one used at
-  power-on. `tape wrap on|off` plugs the 6157's wrap connector in place of the
+  power-on. `set tape0 wrap on|off` plugs the 6157's wrap connector in place of the
   drive, as the tape checkout asks.
 - The monitor's debugging tools work on control storage through the verbs main
   storage already has, with a leading `cs`: `dis cs`, `dump cs`, `poke cs`,
-  `findmem cs`, `watch cs`, `break cs`, `savemain cs` and `loadfile cs`. `show
+  `findmem cs`, `watch cs`, `break cs`, `save cs` and `load cs`. `show
   csp` shows the microcode processor's registers and `set csp` changes them;
   `trace ws` logs the console's twinax messages. The native machine refuses the
   `cs` forms with a message that says why.
-- Media can be inspected without a machine: `diskette vtoc`, `diskette files`,
-  `diskette map`, `diskette modules` and `diskette extract`, `lib cs [id]` for
+- Media can be inspected without a machine: `vtoc diskette0`, `show diskette0 files`,
+  `show diskette0 map`, `show diskette0 modules` and `extract diskette0`, `show lib cs [id]` for
   the fixed disk's control storage library, and `dis cs module <name|id>`.
-  `vtoc`, `lib`, `sector` and `tape vtoc|files` also work before IPL now. See
+  `vtoc`, `show lib`, `show disk0 sector`, `vtoc tape0` and `show tape0 files` also work before IPL now. See
   docs/microcode.md, "Inspecting the media".
-- `snapshot info|dump|show <file>` inspects a checkpoint without restoring it,
-  and `snapshot extract <file> disk0|diskette0|tape0|tape0.file <out> [--yes]`
+- `show snapshot <file>` and `dump snapshot <file>` inspect a checkpoint without restoring it,
+  and `extract snapshot <file> disk0|diskette0|tape0|tape0.file <out> [--yes]`
   writes one of its media to a host file. Both work on native and microcode
   checkpoints.
 - ImageDisk captures attach directly as diskettes, with their deleted-data
@@ -51,8 +51,8 @@
   only folder tapes were archived, and a restored machine had an empty drive.
 - `vtoc` finds the volume label wherever the volume has it, not only where a
   native volume keeps it.
-- `savemain` resolves a relative path against the command file's folder, as
-  `loadfile` and `snapshot` do. `watch off` ignores case, and `watch list`
+- `save main` resolves a relative path against the command file's folder, as
+  `load main` and `load snapshot` do. `watch off` ignores case, and `watch list`
   lists the watchpoints, as `help` already said it did.
 
 ### Changes

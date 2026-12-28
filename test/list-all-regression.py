@@ -322,7 +322,7 @@ def main():
                     # program block and job control block.
                     if os.environ.get("S36_LIST_CHECK_DUMPS") == "1":
                         dump_mark = len(transcript)
-                        command("tasklist current")
+                        command("show tasklist current")
                         wait_monitor("request-block chain", timeout=10, after=dump_mark)
                         time.sleep(0.5)
                         with changed:
@@ -350,12 +350,12 @@ def main():
                     break
                 time.sleep(0.05)
             else:
-                command("stations")
-                command("tasklist")
-                command("tasklist current")
+                command("show stations")
+                command("show tasklist")
+                command("show tasklist current")
                 command("whereis")
-                command("ace queue 30")
-                command("wsscan")
+                command("show ace queue 30")
+                command("show wsscan")
                 for debug_command in os.environ.get("S36_LIST_FAILURE_COMMANDS", "").split("|"):
                     if debug_command.strip():
                         command(debug_command.strip())
@@ -389,7 +389,7 @@ def main():
             match = None
             while time.monotonic() < drain_deadline:
                 inventory_mark = len(transcript)
-                command("stations")
+                command("show stations")
                 wait_monitor("print records", timeout=10, after=inventory_mark)
                 with changed:
                     inventory = "".join(transcript[inventory_mark:])

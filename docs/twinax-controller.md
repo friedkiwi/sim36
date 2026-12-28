@@ -76,5 +76,5 @@ while the keyboard is locked is lost, except Attn, Sys Req and Reset.
   printer, is on the cable. The console's screen is saved.
 - A signed numeric field read with Read Input Fields keeps its full length,
   with a blank in the sign's position, as TN5250 stations here return it.
-- Printer status other than "buffer full" is shown by `stations` and not
+- Printer status other than "buffer full" is shown by `show stations` and not
   reported to SSP.

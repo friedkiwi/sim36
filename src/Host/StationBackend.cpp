@@ -663,7 +663,7 @@ const char* WorkstationBackend::classificationName(InboundClass c)
 //   opcode 04         a Save Screen response.
 //   Put/Get or No-op with at least cursor(2)+AID(1): keyboard input.  Real
 //         clients send ordinary AIDs as Put/Get and Print/Record Backspace
-//         as No-op (lib5250 session.c), as does the monitor's `wsinput`.
+//         as No-op (lib5250 session.c), as does the monitor's `send <station> input`.
 //   header-only Cancel Invite / No-op: acknowledgements, dropped.
 WorkstationBackend::InboundClass WorkstationBackend::classify(const WorkstationRecord& r)
 {

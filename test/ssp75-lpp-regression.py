@@ -36,7 +36,7 @@ at 0.2 (W3) on the multiplexer at S36_PORT_BASE (default 2300).
 DW/36 runs on the console because its editor is a 5250 text (WP mode)
 screen, which SIM/36's console decodes and a TN5250 client does not.  The
 console has no TN5250 client: it is driven through the monitor's
-`console put/send`, and what it shows is read from the `console: PUT` lines
+`put console` and `send console`, and what it shows is read from the `console: PUT` lines
 the monitor prints, never stored.
 
 Only SIM/36 progress lines and the check results are printed; a failing
@@ -244,12 +244,12 @@ class Gate(object):
         return self.emu._console_fields()
 
     def console_put(self, row, col, text):
-        self.emu.command("console put %d %d %s" % (row, col, text))
+        self.emu.command("put console %d %d %s" % (row, col, text))
 
     def console_send(self, key, wait=None, timeout=120):
         self.emu.idle(30)
         mark = self.emu.mark()
-        self.emu.command("console send %s" % key)
+        self.emu.command("send console %s" % key)
         if wait:
             self.console_wait(wait, mark, timeout)
         return mark
@@ -528,7 +528,7 @@ class Gate(object):
         ID with option 3 asks for the option once more; Sys Req and Enter
         leave console mode.  True once SSP says the reply was taken."""
         self.emu.idle(30)
-        self.emu.command("console sysreq")
+        self.emu.command("send console sysreq")
         self.console_send("Enter")
         self.console_wait("Options (", mark, 60)
         text = self.console_render(mark)
@@ -544,7 +544,7 @@ class Gate(object):
         reply = self.emu.mark()
         self.console_put(field[0], field[1], "3")
         self.console_send("Enter", "command successful", 60)
-        self.emu.command("console sysreq")
+        self.emu.command("send console sysreq")
         self.console_send("Enter")
         return "MESSAGE WAITING OFF" in self.emu.text(reply) or "command successful" in self.console_render(reply)
 

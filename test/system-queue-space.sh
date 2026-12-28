@@ -20,7 +20,7 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/program.bin 1000
+load main $TMP/program.bin 1000
 trace csp
 set pxr1 00
 # --- 1. the 16-byte class, which the seed leaves at the very top of the pool
@@ -98,13 +98,13 @@ set pxr1 00
 set xr1 8000
 set iar 1000
 step 1
-sqsstate
+show sqsstate
 # The dynamic current limit and free lists are native state outside MSP memory.
 # A checkpoint must carry them; otherwise restoring this image would silently
 # shrink the heap back to its initial segment.
-snapshot save $TMP/extended.s36
-snapshot load $TMP/extended.s36
-sqsstate
+save snapshot $TMP/extended.s36
+load snapshot $TMP/extended.s36
+show sqsstate
 # The Advanced/36's native ceiling is 0x006F0000.  Force four more misses so
 # this crosses the emulator's former 0x040000 module-arena boundary; resident
 # module backing now lives above the native queue-space ceiling instead.
@@ -124,7 +124,7 @@ set pxr1 00
 set xr1 8000
 set iar 1000
 step 1
-sqsstate
+show sqsstate
 quit
 EOF
 

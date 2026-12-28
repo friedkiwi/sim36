@@ -206,10 +206,10 @@ class Guest(object):
         self.wait_for(r"wait: ", seconds + 30, mark)
 
     def screen(self, puts=(), key="Enter"):
-        self.cmd("console clear")
+        self.cmd("clear console")
         for row, col, text in puts:
-            self.cmd("console put %d %d %s" % (row, col, text))
-        self.cmd("console send " + key)
+            self.cmd("put console %d %d %s" % (row, col, text))
+        self.cmd("send console " + key)
         self.idle()
 
     def command(self, text):
@@ -219,7 +219,7 @@ class Guest(object):
         self.cmd("ipl")
         self.idle()
         self.screen([(6, 56, "QSECOFR"), (16, 56, "010196"), (17, 56, "120000")])
-        self.cmd("console send Enter")
+        self.cmd("send console Enter")
         self.idle()
         self.command("CNFIGICF")
         self.screen([(4, 67, "APPCLINE"), (6, 67, "#CNFGLIB"), (14, 67, "2")])
@@ -241,7 +241,7 @@ class Guest(object):
         """Answer `message` (SYS-nnnn) on the Console display with `option`.
         False when the message is not there."""
         mark = self.mark()
-        self.cmd("console sysreq")
+        self.cmd("send console sysreq")
         self.idle()
         self.screen()
         text = self.since(mark)
@@ -254,13 +254,13 @@ class Guest(object):
             elif col == 6 and value.startswith(message) and row in ids:
                 reply_id = ids[row]
         if reply_id is None:
-            self.cmd("console sysreq")
+            self.cmd("send console sysreq")
             self.idle()
             self.screen()
             return False
         self.screen([(23, 6, "%s,%s" % (reply_id, option))])
         # Back to the command display.
-        self.cmd("console sysreq")
+        self.cmd("send console sysreq")
         self.idle()
         self.screen()
         return True

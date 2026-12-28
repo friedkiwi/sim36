@@ -65,17 +65,17 @@ attach disk0 $SIM36_VOLUME overlay
 $1
 ipl
 wait idle 120
-console put 6 56 QSECOFR
-console put 16 56 010196
-console put 18 56 120000
-console send Enter
+put console 6 56 QSECOFR
+put console 16 56 010196
+put console 18 56 120000
+send console Enter
 wait idle 120
-console send Enter
+send console Enter
 wait idle 120
 trace comm
-console clear
-console put 22 3 ENABLE APPCSUBS,#CNFGLIB,1
-console send Enter
+clear console
+put console 22 3 ENABLE APPCSUBS,#CNFGLIB,1
+send console Enter
 wait idle 120
 wait 5
 $2
@@ -84,19 +84,19 @@ EOS
 
 cat > "$TMP/run.sim" <<EOS
 $(script "" "trace off
-console clear
-console put 22 3 STATUS SUBSYS
-console send Enter
+clear console
+put console 22 3 STATUS SUBSYS
+send console Enter
 wait idle 120
-console show
-comm
+show console
+show comm
 trace comm
-console clear
-console put 22 3 DISABLE APPCSUBS
-console send Enter
+clear console
+put console 22 3 DISABLE APPCSUBS
+send console Enter
 wait idle 120
 wait 5
-comm")
+show comm")
 quit
 EOS
 out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
@@ -151,10 +151,10 @@ if [ -n "$built" ] && [ -n "$probe" ] && [ -x "$probe" ]; then
   cat > "$TMP/run.sim" <<EOS
 $(script "set line1 snusnu ws://127.0.0.1:$port/router/v1/ws
 set line1 snusnu-token file:$TMP/bob.token
-set line1 snusnu-cp QABOB.S36" "comm
+set line1 snusnu-cp QABOB.S36" "show comm
 wait 60
 trace off
-comm")
+show comm")
 quit
 EOS
   "$SIM36" -c "$TMP/run.sim" >"$TMP/sim.log" 2>&1 &

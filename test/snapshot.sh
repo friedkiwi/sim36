@@ -48,11 +48,11 @@ wait idle 30
 stop
 show cpu
 poke F0000 5A
-snapshot save $snapshot
+save snapshot $snapshot
 set iar 1234
 poke F0000 00
 show cpu
-snapshot load $snapshot
+load snapshot $snapshot
 show cpu
 dump F0000 1
 quit
@@ -89,7 +89,7 @@ set machine ipl-type attend
 attach disk0 $SIM36_VOLUME overlay
 ipl
 wait idle 120
-console fields
+show console fields
 stop
 quit
 SIM
@@ -124,9 +124,9 @@ ipl pause
 step $part"
 straight=$(run_from "$at_part")
 reloaded=$(run_from "$at_part
-snapshot save $mid
-snapshot load $mid")
-fresh=$(run_from "snapshot load $mid")
+save snapshot $mid
+load snapshot $mid")
+fresh=$(run_from "load snapshot $mid")
 
 out=$reloaded
 rcheck "mid-IPL checkpoint is saved" "snapshot: saved .*mid-ipl.s36 (constructed)"

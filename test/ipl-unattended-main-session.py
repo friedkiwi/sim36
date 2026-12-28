@@ -318,7 +318,7 @@ def main():
                 if not logical:
                     continue
                 map_mark = len(transcript)
-                command("addrmap direct %s read" % logical)
+                command("show addrmap direct %s read" % logical)
                 wait_monitor("resolves to real", timeout=10, after=map_mark)
                 with changed:
                     map_text = "".join(transcript[map_mark:])
@@ -377,7 +377,7 @@ def main():
                             "S36_DW_BREAK_WATCH_LOGICAL", "").strip()
                         if break_watch:
                             map_mark = len(transcript)
-                            command("addrmap direct %s read" % break_watch)
+                            command("show addrmap direct %s read" % break_watch)
                             wait_monitor("resolves to real", timeout=10,
                                          after=map_mark)
                             with changed:
@@ -408,7 +408,7 @@ def main():
                         else:
                             probe_logical = os.environ.get("S36_DW_PROBE_LOGICAL", "3B00")
                             probe_kind = os.environ.get("S36_DW_PROBE_KIND", "direct")
-                            command("addrmap %s %s read" %
+                            command("show addrmap %s %s read" %
                                     (probe_kind, probe_logical))
                             wait_monitor(" real ", timeout=10, after=mark)
                             with changed:

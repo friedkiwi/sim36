@@ -214,10 +214,10 @@ cat > "$TMP/bad.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
 trace csp
-loadfile $TMP/badhandle.bin 0E38
+load main $TMP/badhandle.bin 0E38
 set pxr1 80
 set xr1 0000
 set xr2 0D48

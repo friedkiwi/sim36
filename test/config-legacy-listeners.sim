@@ -38,7 +38,7 @@ show config
 save config stdout
 get terminal
 show terminal
-stations
+show stations
 remove station 0.2
 show terminal
 set station 0.1 listen off

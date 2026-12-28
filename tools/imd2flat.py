@@ -5,7 +5,7 @@ SIM/36's diskette drive attaches.
     tools/imd2flat.py [--allow-bad] [-o DIR] FILE.IMD ...
 
 The flat layout is the byte-exact physical sector image in cylinder/head
-order, which is what `attach diskette0` and `diskette insert` read (the
+order, which is what `attach diskette0` and `show diskette0` read (the
 drive probes the VOL1 label on cylinder 0 to learn the geometry):
 
 1. tracks in ascending (cylinder, head) order; a track the container does

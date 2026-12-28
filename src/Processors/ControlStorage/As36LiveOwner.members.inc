@@ -38,7 +38,7 @@ public:
     bool prepareResumeFromIdle(const std::string& call);
     bool dispatchAtHostBoundary(const std::string& call);
     // A supervisor call the monitor issues on the current task's behalf
-    // (`wswrite`, `wsread`, the media commands), with its arguments in the
+    // (`write`, `read`, the media commands), with its arguments in the
     // live MSP registers.  Over a running owner it is an ordinary call.  At
     // the idle park no task's registers are live: the arguments travel
     // through the parked task's request block for the length of the call

@@ -353,7 +353,7 @@ public:
     bool tryReceive(WorkstationRecord& record);
     bool tryTakeSaveScreen(std::vector<uint8_t>& body);
     bool tryTakeReadScreen(std::vector<uint8_t>& image);
-    // Harness entry point: the monitor's `wsinput` exercises the receive
+    // Harness entry point: the monitor's `send <station> input` exercises the receive
     // path without a client attached, by the same route a client's records
     // take.
     void injectInput(const WorkstationRecord& record);

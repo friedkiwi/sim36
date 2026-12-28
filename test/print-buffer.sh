@@ -17,9 +17,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/blocks.bin 4540
-loadfile $TMP/buffers.bin 6000
-loadfile $TMP/program.bin 1000
+load main $TMP/blocks.bin 4540
+load main $TMP/buffers.bin 6000
+load main $TMP/program.bin 1000
 # The SSP Ideographic feature indicator, SCADSSPF bit SCAMKKKF at guest 0808
 # (read by the A/36's print-buffer scan).  The non-ideographic data below has no SO/SI, so turning
 # it on changes none of those results; the ideographic run at the end needs it.
@@ -56,7 +56,7 @@ dump 6200 10
 dump 4690 10
 # --- SVC 26, the same data direct (not spooled): refused --------------------
 # The spooled run rewrote its buffer in place, so restore the source data first.
-loadfile $TMP/buffers.bin 6000
+load main $TMP/buffers.bin 6000
 poke 4687 00
 set pxr1 00
 set xr1 4680

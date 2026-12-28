@@ -28,9 +28,9 @@ cat > "$TMP/run.sim" <<EOF
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/trb-1e8.bin 0C00
-loadfile $TMP/trb-f4.bin 0D00
-loadfile $TMP/code.bin 1000
+load main $TMP/trb-1e8.bin 0C00
+load main $TMP/trb-f4.bin 0D00
+load main $TMP/code.bin 1000
 # Put the issuing IPL task into the event wait that a post of 08 to the task block
 # should satisfy.
 poke 0F04 80
@@ -45,8 +45,8 @@ step 1
 dump 0F00 8
 dump 0C00 14
 dump 0D00 14
-tasklist
-sched
+show tasklist
+show sched
 quit
 EOF
 

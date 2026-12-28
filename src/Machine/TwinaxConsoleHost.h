@@ -7,8 +7,8 @@
 // controller's own code drives a display station model below the twinax
 // adapter, and the station's regeneration buffer is what the operator sees:
 // this host renders the buffer as a 5250 data stream (the changed rows, the
-// cursor) and sends that to the same console attachment, so `console
-// screen`, `console show` and a TN5250 client all show it.  An Enter or PF
+// cursor) and sends that to the same console attachment, so `show
+// console`, `show console screen` and a TN5250 client all show it.  An Enter or PF
 // key from either comes back as the station's key codes.
 //
 // The station's screen is 24 x 80 or, when the controller selects it,

@@ -241,7 +241,7 @@ SVC 44 comes in two forms, chosen by the machine model:
   and `8700` receive, `82`-`86` transmit, `88`/`8F` autoresponse, `8080`
   disable) and the line in byte `+18`; SSP builds every SDLC frame itself.
 
-On R3, R5, R5.1 and 5.1, `ENABLE` of an APPC subsystem opens the line: `comm` shows
+On R3, R5, R5.1 and 5.1, `ENABLE` of an APPC subsystem opens the line: `show comm` shows
 `line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held`,
 `STATUS SUBSYS` shows the subsystem `Enabled`, and `DISABLE` turns the line
 off.  Only SDLC is modelled; a BSC, X.21, X.25 or autocall line's enable
@@ -440,7 +440,7 @@ The console always shows, once per change of state:
   drops under a call (see [A lost connection](#a-lost-connection)).
 
 A state that repeats (a reconnect loop) is not printed again; at most once
-a minute a line says how many times it recurred.  `comm` shows each line's
+a minute a line says how many times it recurred.  `show comm` shows each line's
 state, its read blocks, retained requests and link counters.
 
 Four trace classes go deeper (`trace <class>`; see RUNNING.md section 7):

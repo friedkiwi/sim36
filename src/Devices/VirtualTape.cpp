@@ -74,7 +74,7 @@ bool VirtualTape::execute(int iob, uint8_t qByte)
         // exact tape MIC for not-ready is INFERRED, so none is written.
         m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
         IoBlock::complete(m_, iob, TapeIob::kCompletionError);
-        trace_.diskIo("  no cartridge loaded - iob+{} (0x0C) = {:02X}, completion {:02X}. `tapesvc`/an operator mounts one.",
+        trace_.diskIo("  no cartridge loaded - iob+{} (0x0C) = {:02X}, completion {:02X}",
                       kOffDeviceStatus, kNotInThisConfiguration, Ecm::kComplete | TapeIob::kCompletionError);
         return true;
     }

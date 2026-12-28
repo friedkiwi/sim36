@@ -18,8 +18,8 @@ cat > "$TMP/run.sim" <<EOS
 do $ROOT/test/advanced36-nolisten.sim
 attach disk0 $SIM36_VOLUME ro
 ipl pause
-loadfile $TMP/vectors.bin 0C00
-loadfile $TMP/program.bin 1000
+load main $TMP/vectors.bin 0C00
+load main $TMP/program.bin 1000
 trace csp
 # --- SVC 2F through a direct PACT above 1 MB -------------------------------
 # Every untranslated PACT bit below 0x80 is an address bit.  Give the list at
@@ -92,7 +92,7 @@ set xr2 2000
 set iar 1015
 step 1
 dump 2000 10
-sector 26
+show disk0 sector 26
 set iar 101C
 step 1
 set xr1 0DF2
@@ -147,7 +147,7 @@ check "2C  the freed space is reused         " 'assigned 64 bytes at displacemen
 check "51  get reads two sectors             " 'get 2 sectors at 26 (address 00001B + key 00) to guest 002000'
 check "51  indirect XR1                      " 'get 1 sectors at 26 (address 00001B + key 00) to guest 002200'
 # What each get placed must be the volume's own sector 26 as the monitor's
-# `sector 26` reads it from the attached volume (its first sixteen bytes):
+# `show disk0 sector 26` reads it from the attached volume (its first sixteen bytes):
 # the table differs between volumes, so it is not pinned here.
 sector26=$(echo "$out" | sed -n '/^-- sector 26 --$/{n;s/^000000  \(.\{47\}\).*/\1/p;}' | head -1)
 if [ -n "$sector26" ]; then
