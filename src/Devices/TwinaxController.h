@@ -34,6 +34,10 @@ public:
     // Polls missed before a station is gone, and how long one may stay busy.
     static constexpr int kMissedPolls = 3;
     static constexpr int kBusyMilliseconds = 5000;
+    static constexpr int kSettledPolls = 2;
+    // Refusals in a row after which the whole screen is sent again.
+    static constexpr int kRefusals = 4;
+    static constexpr int16_t kUnknown = -1;
     // The frames a display station's command queue takes.
     static constexpr std::size_t kQueue = 16;
 
@@ -72,13 +76,21 @@ private:
         uint8_t printerStatus = 0;
         // The data that follows the write command just queued.
         std::vector<uint8_t> activate;
+        // Polls that have to find the station free before it gets another
+        // command: after data it can look free and still be storing.
+        int settling = 0;
+        // A block the printer was sent and has not yet refused.
+        bool printed = false;
         // What the display station was told, and what it is to show.
         TwinaxWorkstation::Picture wanted;
         uint64_t generation = 0;
         bool alarm = false;
         bool controlKnown = false, cleared = false;
         bool wide = false;
-        std::vector<uint8_t> cells;
+        std::vector<int16_t> cells;   // kUnknown: not known
+        // The cells sent since the display last proved it had taken them.
+        int doubtFrom = 0, doubtTo = 0;
+        int refusals = 0;             // since then
         int cursor = -1;
         uint8_t control = 0, indicators = 0;
     };
@@ -93,6 +105,8 @@ private:
     bool print(int address);
     void lose(int address, const char* why);
     void forgetScreen(Station& s);
+    void doubtScreen(Station& s);
+    void sendData(int address);
     std::vector<uint8_t> send(int address, const std::vector<uint8_t>& bytes);
 
     host::TwinaxCable& cable_;

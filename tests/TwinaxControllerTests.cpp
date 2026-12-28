@@ -66,6 +66,10 @@ struct Cable final : host::TwinaxCable {
     std::map<int, Printer> printers;
     std::size_t longest = 0;
     int parityErrors = 0;
+    // Lose every nth write command that comes ahead of its data.
+    int loseWrites = 0, writes = 0;
+    bool refused = false;
+    int refusals = 0;
 
     bool connected() const override { return plugged; }
     std::vector<host::TwinaxFrame> exchange(const std::vector<host::TwinaxFrame>& message) override
@@ -75,6 +79,17 @@ struct Cable final : host::TwinaxCable {
         for (const auto& f : message) bytes.push_back(f.data);
         if (bytes[0] != 0x01) longest = std::max(longest, bytes.size());
         std::vector<host::TwinaxFrame> answer;
+        // A lost write command: the station refuses the data that follows.
+        if (loseWrites > 0 && (bytes[0] == 0x1D || bytes[0] == 0x1E) && ++writes % loseWrites == 0) {
+            refused = true;
+            return answer;
+        }
+        if (refused && bytes[0] == 0x01) return answer;
+        if (refused && (bytes[0] & 0x1F) == 0x10) {
+            refusals++;
+            return {{0x04, static_cast<uint8_t>(address)}, {0x00, static_cast<uint8_t>(address)}};
+        }
+        if (refused && bytes[0] == 0x05) refused = false;
         if (auto d = displays.find(address); d != displays.end()) {
             for (const auto& f : d->second->receive(bytes)) answer.push_back({f.data, f.address});
             if (parityErrors > 0 && (bytes[0] & 0x0F) == 0 && bytes[0] >= 0x10 && !answer.empty()) {
@@ -233,6 +248,32 @@ TEST_CASE("twinax controller: a line parity error has the screen sent again")
     b.run(500);
     CHECK(b.cable.parityErrors == 0);
     CHECK(console.renderRow(1).substr(4, 7) == "Sign on");
+}
+
+TEST_CASE("twinax controller: a write command lost before its data is sent again with it")
+{
+    Bus b;
+    Station& console = b.plug(0);
+    b.cable.printers[1];
+    b.run(1500);
+    b.cable.loseWrites = 4;
+    Bytes stream = {0x04, 0x40, 0x04, 0x11, 0x00, 0x00};
+    for (uint8_t row = 1; row <= 6; row++) stream = stream + Bytes{0x11, row, 2} + text("A line of text on the screen");
+    b.put(0, stream);
+    b.run(3000);
+    CHECK(b.cable.refusals > 0);
+    for (int row = 0; row < 6; row++) CHECK(console.renderRow(row).substr(1, 28) == "A line of text on the screen");
+
+    const Bytes job(256, 0xC1);
+    auto& p = *b.printers[1];
+    b.cable.loseWrites = 2;
+    b.cable.writes = 0;
+    p.sendDataStream(job.data(), 0, 256);
+    p.sendDataStream(job.data(), 0, 256);
+    b.run(200);
+    b.cable.printers[1].full = false;
+    b.run(500);
+    CHECK(b.cable.printers[1].paper.size() == 512);
 }
 
 TEST_CASE("twinax controller: 27 x 132, the alarm, message waiting and the error line")

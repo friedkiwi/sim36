@@ -124,6 +124,31 @@ void TwinaxController::forgetScreen(Station& s)
     s.cells.clear();
     s.cursor = -1;
     s.activate.clear();
+    s.printed = false;
+    s.settling = s.doubtFrom = s.doubtTo = 0;
+}
+
+// The display refused a command: what it was sent last may not be there.
+void TwinaxController::doubtScreen(Station& s)
+{
+    if (++s.refusals >= kRefusals) {
+        s.refusals = 0;
+        return forgetScreen(s);
+    }
+    std::fill(s.cells.begin() + s.doubtFrom, s.cells.begin() + s.doubtTo, kUnknown);
+    s.controlKnown = false;
+    s.cursor = -1;
+    s.activate.clear();
+    s.printed = false;
+    s.settling = s.doubtFrom = s.doubtTo = 0;
+}
+
+void TwinaxController::sendData(int address)
+{
+    Station& s = stations_[static_cast<std::size_t>(address)];
+    send(address, s.activate);
+    s.activate.clear();
+    s.settling = kSettledPolls;
 }
 
 void TwinaxController::lose(int address, const char* why)
@@ -156,6 +181,19 @@ bool TwinaxController::serve(int address, int64_t now)
     if (s.state == State::Absent) s.state = State::Mode;
 
     const uint8_t status = answer[0];
+    bool keyed = false;   // there may be another key behind it
+    if (answer.size() > 1 && s.state == State::Online) {
+        const int level = status & Command::kStatusResponseLevel;
+        if (s.printer) {
+            if (s.printerStatus != answer[1]) s.models.printer->setStatus(answer[1]);
+            s.printerStatus = answer[1];
+        } else if (s.acknowledge && level != s.level && answer[1] != 0) {
+            // Only the answer to an acknowledging poll can be a new key.
+            s.models.display->key(answer[1]);
+            keyed = true;
+        }
+        s.level = level;
+    }
     s.parity = (status & Command::kStatusLineParity) != 0;
     if (s.parity) {
         // Something sent did not arrive as sent: say it all again.
@@ -169,18 +207,6 @@ bool TwinaxController::serve(int address, int64_t now)
         s.state = State::Mode;
     }
     s.acknowledge = true;
-    bool keyed = false;   // there may be another key behind it
-    if (answer.size() > 1 && s.state == State::Online) {
-        const int level = status & Command::kStatusResponseLevel;
-        if (s.printer) {
-            if (s.printerStatus != answer[1]) s.models.printer->setStatus(answer[1]);
-            s.printerStatus = answer[1];
-        } else if (level != s.level && answer[1] != 0) {
-            s.models.display->key(answer[1]);
-            keyed = true;
-        }
-        s.level = level;
-    }
     if ((status & Command::kStatusBusy) != 0) {
         if (s.busySince < 0) s.busySince = now;
         if (now - s.busySince > kBusyMilliseconds) lose(address, "busy too long");
@@ -188,12 +214,15 @@ bool TwinaxController::serve(int address, int64_t now)
     }
     s.busySince = -1;
     if (exception != 0 && s.state != State::Mode) {
-        // It refused the last command.
+        // It refused a command, perhaps because it missed the one before:
+        // what was sent since it was last settled is sent again.
         send(address, {Command::kWriteControlData, Command::kControlResetException});
         if (s.state == State::Identify) s.step = 0;
-        forgetScreen(s);
+        doubtScreen(s);
         return false;
     }
+    if (s.settling > 0 && --s.settling > 0) return true;
+    if (s.activate.empty()) s.refusals = s.doubtFrom = s.doubtTo = 0;
     if (s.state != State::Online) return bringUp(address);
     return s.printer ? print(address) : paint(address) || keyed;
 }
@@ -246,8 +275,7 @@ bool TwinaxController::paint(int address)
 {
     Station& s = stations_[static_cast<std::size_t>(address)];
     if (!s.activate.empty()) {
-        send(address, s.activate);
-        s.activate.clear();
+        sendData(address);
         return true;
     }
     if (s.models.display->generation() != s.generation) {
@@ -271,14 +299,15 @@ bool TwinaxController::paint(int address)
     };
     // The screen's size comes first, and leaves nothing on it to rely on.
     if (!s.controlKnown || s.wide != p.wide) {
+        if (s.wide != p.wide) s.cleared = false;
         setControl();
-        s.cleared = false;
         return true;
     }
     if (!s.cleared) {
         const int last = (p.wide ? Command::kWidePresentationSpace : Command::kPresentationSpace) - 1;
         send(address, {Command::kLoadAddressCounter, 0, 0, Command::kLoadReferenceCounter, high(last), low(last), Command::kClear});
         s.cells.assign(p.cells.size(), 0x00);
+        s.doubtTo = static_cast<int>(s.cells.size());
         s.cleared = true;
         return true;
     }
@@ -313,7 +342,11 @@ bool TwinaxController::write(int address, int from)
         while (p + n < size && cell(p + n) == 0x00) n++;
         return n;
     };
-    const auto took = [&](int to) { std::copy(want.begin() + from, want.begin() + to, s.cells.begin() + from); };
+    const auto took = [&](int to) {
+        std::copy(want.begin() + from, want.begin() + to, s.cells.begin() + from);
+        s.doubtFrom = from;
+        s.doubtTo = to;
+    };
 
     if (const int nulls = nullsAt(from); nulls >= kWorthClearing) {
         const int last = from + nulls - 1;
@@ -347,11 +380,13 @@ bool TwinaxController::print(int address)
 {
     Station& s = stations_[static_cast<std::size_t>(address)];
     if (!s.activate.empty()) {
-        send(address, s.activate);
-        s.activate.clear();
-        s.models.printer->blockSent();
+        sendData(address);
+        s.printed = true;
         return true;
     }
+    // Nothing refused it: the block is the printer's.
+    if (s.printed) s.models.printer->blockSent();
+    s.printed = false;
     std::vector<uint8_t> block;
     if ((s.printerStatus & kPrinterBuffersFull) != 0 || !s.models.printer->nextBlock(block)) return false;
     send(address, {kWriteData});

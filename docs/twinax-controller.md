@@ -48,8 +48,13 @@ The controller compares what a display should show with what it has sent and
 writes the difference: a clear for a run of nulls, a short write queued with
 its address, or Write Immediate Data and a Write Activate of up to 240 cells.
 Then the cursor, the control byte (screen size, alarm, blinking cursor) and
-the indicators. After a line parity error or an exception it sends the whole
-screen again. One message queues at most 16 frames, apart from a Write
+the indicators. A real terminal can report itself free and still be storing data, so after a
+Write Activate the next command waits for two polls that find it free. An
+exception means a command was refused, perhaps because the one before it was
+lost: the controller resets it and sends the last write again, command and
+data, and the cursor and control byte. After four refusals in a row, or a line
+parity error, it sends the whole screen. A printer's block is sent again the
+same way. One message queues at most 16 frames, apart from a Write
 Activate's data.
 
 ## Keys
