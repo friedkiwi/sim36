@@ -18,7 +18,7 @@ out=$(run disk-write-wrap)
 checkin "the request is decoded as A2 with modifier 80, 4 sectors at 0-based 700000" \
       "cmd=A2/80 sector=700000 count-1=3 buffer=002000" "$out"
 checkin "the write takes the wrap arm and names the one source area" \
-      "write 4 sector(s) at 700000, data field WRAP: the one 256-byte area at guest 002000" "$out"
+      "write 4 sectors at 700000, data field wrap: 256 bytes at guest 002000 to every sector" "$out"
 checkin "the SVC completed (completion byte 40 in the IOB)" \
       "001a00  c9 c6 00 00 00 00 40" "$out"
 count "the request was not refused" "refused" "$out" 0

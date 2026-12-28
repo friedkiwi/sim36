@@ -85,8 +85,7 @@ bool VirtualTape::execute(int iob, uint8_t qByte)
     // and refused rather than answered, the way disk refuses an undecodable
     // command.
     if (command < TapeIob::kCommandMin || command > TapeIob::kCommandMax) {
-        trace_.diskIo("  command {:02X} is outside the tape IOB check's accepted range {:02X}..{:02X} - refused (the A/36 "
-                      "returns its error code 9 here).",
+        trace_.diskIo("  command {:02X} is outside {:02X}..{:02X}; refused, error code 9",
                       command, TapeIob::kCommandMin, TapeIob::kCommandMax);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
@@ -122,9 +121,7 @@ bool VirtualTape::dispatch(int iob, int command, int modifier, int length, int b
             // A command accepted as well-formed but whose operation this
             // model has not pinned from the A/36's tape I/O code.  Refused and counted loudly.
             unmappedCommands_++;
-            trace_.diskIo("  command {:02X} is a valid tape IOB command but its operation is NOT MAPPED in this model - "
-                          "its tape I/O arm has not yet been established. Refused rather than guessed. "
-                          "Request {} of its kind.",
+            trace_.diskIo("  command {:02X}: tape operation not mapped; refused, request {}",
                           command, unmappedCommands_);
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
             return false;
@@ -230,7 +227,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
             if (r == TapeResult::NotReady) return notReady(iob);
             if (r == TapeResult::RecordError) return dataCheck(iob, "command 13/00 reload");
             if (r != TapeResult::Ok || block.empty()) {
-                trace_.diskIo("  command 13/00 reload stopped after {} byte(s): {} / {} byte block",
+                trace_.diskIo("  command 13/00 reload stopped after {} bytes: {} / {}-byte block",
                               total, storage::tapeResultName(r), block.size());
                 postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
                 return false;
@@ -316,7 +313,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
         return false;
     }
     if (medium()->readOnly()) {
-        trace_.diskIo("  command 14 REFUSED - {} is write-protected", medium()->path());
+        trace_.diskIo("  command 14 refused: {} is write-protected", medium()->path());
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicWriteProtected);
         return false;
     }
@@ -343,7 +340,7 @@ bool VirtualTape::writeHeaderLabels(int iob, int modifier, int length, int buffe
     int spaced = 0;
     TapeResult r = medium()->spaceFiles(-1, spaced);
     if ((r != TapeResult::Ok && r != TapeResult::TapeMark) || spaced != 1) {
-        trace_.diskIo("  command 14 could not back over the terminal filemark: {} after {} mark(s)",
+        trace_.diskIo("  command 14 could not back over the terminal filemark: {} after {} marks",
                       storage::tapeResultName(r), spaced);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
@@ -416,7 +413,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
             }
             if (r != TapeResult::Ok || label.size() != 80 || remaining >= 3 ||
                 !std::equal(std::begin(remainingIds[remaining]), std::end(remainingIds[remaining]), label.begin())) {
-                trace_.diskIo("  read-side command 19 found an invalid header label {}: {} / {} byte(s)",
+                trace_.diskIo("  read-side command 19: invalid header label {}: {} / {} bytes",
                               remaining + 2, storage::tapeResultName(r), label.size());
                 activeHeaderLabels_.clear();
                 postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
@@ -429,7 +426,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
             ++remaining;
         }
         if (activeHeaderLabels_.size() != 160 && activeHeaderLabels_.size() != 320) {
-            trace_.diskIo("  read-side command 19 header group has {} byte(s), expected 160 or 320",
+            trace_.diskIo("  read-side command 19 header group has {} bytes, expected 160 or 320",
                           activeHeaderLabels_.size());
             activeHeaderLabels_.clear();
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
@@ -443,7 +440,7 @@ bool VirtualTape::finishDataSet(int iob, int modifier, int length)
     }
 
     if (activeHeaderLabels_.size() != 320) {
-        trace_.diskIo("  write-side command 19 requires an active four-label command-14 group; got {} byte(s)",
+        trace_.diskIo("  write-side command 19 needs an active four-label command-14 group; got {} bytes",
                       activeHeaderLabels_.size());
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
         return false;
@@ -595,7 +592,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
                 }
                 m_.writeHalf(iob + TapeIob::kOffReturnedLength, static_cast<uint16_t>(labels.size()));
                 activeHeaderLabels_ = labels;
-                trace_.diskIo("  command 16 found the requested 17-byte HDR1 identifier after {} label record(s); {}",
+                trace_.diskIo("  command 16 found the 17-byte HDR1 identifier after {} label records; {}",
                               records, medium()->readPosition().toString());
                 IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
                 return true;
@@ -605,7 +602,7 @@ bool VirtualTape::findDataSet(int iob, int modifier, int length, int bufferField
         if (r == TapeResult::NotReady) return notReady(iob);
         if (r == TapeResult::RecordError) return dataCheck(iob, "command 16 label search");
 
-        trace_.diskIo("  command 16 did not find the requested HDR1 identifier: {} after {} record(s); {}",
+        trace_.diskIo("  command 16 did not find the HDR1 identifier: {} after {} records; {}",
                       storage::tapeResultName(r), records, medium()->readPosition().toString());
         // The tape find returns internal condition 0x001b.  The decoded MIC/source
         // generation routine maps it through the local table entry
@@ -665,7 +662,7 @@ bool VirtualTape::finishReadDataSet(int iob, int completion)
                                  expected.begin() + record * 80 + 4);
         }
         if (!matches) {
-            trace_.diskIo("  command 22 trailer record {} did not match its retained header: {} / {} byte(s)",
+            trace_.diskIo("  command 22 trailer record {} does not match its header: {} / {} bytes",
                           record + 1, storage::tapeResultName(r), actual.size());
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
             return false;
@@ -727,8 +724,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
         // without touching guest data.
         int spaced = 0;
         TapeResult back = medium()->spaceRecords(-1, spaced);
-        trace_.diskIo("  {}-byte tape block exceeds the {}-byte guest buffer; no bytes transferred, rollback {} after {} "
-                      "record(s).",
+        trace_.diskIo("  {}-byte tape block exceeds the {}-byte guest buffer; nothing transferred, rollback {} after {} records",
                       block.size(), length, storage::tapeResultName(back), spaced);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
         return false;
@@ -763,7 +759,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
     // exact role (residual, bytes moved, current offset) is INFERRED, and
     // nothing decoded shows them handed back to this caller, so they are NOT
     // written.
-    trace_.diskIo("  read {} byte(s) of a {}-byte block to guest {:06X} (cmd {:02X}), completion {:02X}", n, block.size(),
+    trace_.diskIo("  read {} bytes of a {}-byte block to guest {:06X} (cmd {:02X}), completion {:02X}", n, block.size(),
                   dst, command, Ecm::kComplete | 0);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
@@ -794,12 +790,12 @@ bool VirtualTape::write(int iob, int command, int length, int bufferField)
         case TapeResult::Ok: break;
         case TapeResult::NotReady: return notReady(iob);
         case TapeResult::WriteProtected:
-            trace_.diskIo("  REFUSED - {} is write-protected. completion {:02X} (INFERRED MIC).",
+            trace_.diskIo("  write refused: {} is write-protected, completion {:02X}",
                           medium()->path(), Ecm::kComplete | TapeIob::kCompletionError);
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicWriteProtected);
             return false;
         case TapeResult::InvalidArgument:
-            trace_.diskIo("  REFUSED - the {}-byte block cannot be written to {}", length, medium()->path());
+            trace_.diskIo("  write refused: the {}-byte block cannot be written to {}", length, medium()->path());
             postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
             return false;
         case TapeResult::TapeMark:
@@ -813,7 +809,7 @@ bool VirtualTape::write(int iob, int command, int length, int bufferField)
     }
 
     writesIssued_++;
-    trace_.diskIo("  wrote {} byte(s) from guest {:06X} to {} (cmd {:02X}), completion {:02X}", length, src, medium()->path(),
+    trace_.diskIo("  wrote {} bytes from guest {:06X} to {} (cmd {:02X}), completion {:02X}", length, src, medium()->path(),
                   command, Ecm::kComplete | 0);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
@@ -827,14 +823,12 @@ bool VirtualTape::control(int iob, int modifier)
 {
     controlOps_++;
     if (modifier != TapeIob::kControlModifier) {
-        trace_.diskIo("  control command 10 with modifier {:02X}: the tape control routine requires modifier 10 (both bytes 0x10) and sends "
-                      "anything else to its error arm - refused.",
+        trace_.diskIo("  control command 10 with modifier {:02X}: refused, only 10 is valid",
                       modifier);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
     }
-    trace_.diskIo("  control command 10/10 -> the tape control routine clears completion and returns, no transfer (exact semantics "
-                  "INFERRED). Request {} of its kind.",
+    trace_.diskIo("  control command 10/10: completion cleared, no transfer, request {}",
                   controlOps_);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
@@ -865,8 +859,7 @@ bool VirtualTape::dataCheck(int iob, const char* where)
     // guest's decision, as it is on a drive that reports a data check.
     int spaced = 0;
     TapeResult back = medium()->spaceRecords(-1, spaced);
-    trace_.diskIo("  {}: the block at {} carries the recorded-data error flag - data check, completion {:02X}, MIC {:04X} "
-                  "(INFERRED); head returned to the block ({} after {} record(s))",
+    trace_.diskIo("  {}: block at {} has the data error flag: data check, completion {:02X}, MIC {:04X}; back ({} after {} records)",
                   where, medium()->readPosition().toString(), Ecm::kComplete | TapeIob::kCompletionError,
                   TapeIob::kMicDataCheck, storage::tapeResultName(back), spaced);
     postError(iob, TapeIob::kCompletionError, TapeIob::kMicDataCheck);
