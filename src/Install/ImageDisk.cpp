@@ -55,8 +55,8 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
         if (size == 0) throw ImageDiskError(fmt::format("bad sector-size code {} at {}", code, p));
         const int maps = 1 + ((head & 0x80) ? 1 : 0) + ((head & 0x40) ? 1 : 0);
         if (p + static_cast<std::size_t>(maps * count) > n)
-            throw ImageDiskError(fmt::format("cylinder {} head {}: truncated sector map at {} ({} sector(s) declared, "
-                                             "{} byte(s) left)", cylinder, head & 0x3F, p, count, n - p));
+            throw ImageDiskError(fmt::format("cylinder {} head {}: truncated sector map at {} ({} sectors declared, "
+                                             "{} bytes left)", cylinder, head & 0x3F, p, count, n - p));
         std::vector<int> ids(data.begin() + static_cast<std::ptrdiff_t>(p),
                              data.begin() + static_cast<std::ptrdiff_t>(p + static_cast<std::size_t>(count)));
         p += static_cast<std::size_t>(maps * count);

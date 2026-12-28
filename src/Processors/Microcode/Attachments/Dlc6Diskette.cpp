@@ -195,7 +195,7 @@ void Dlc6Diskette::resultReady(const std::vector<uint8_t>& result)
 {
     if (!path_.eventsOn() || result.size() < 7) return;
     path_.event(fmt::format("diskette: command ends: ST0 {:02X} ST1 {:02X} ST2 {:02X}, C/H/R/N {:02X}/{:02X}/{:02X}/{:02X}, "
-                            "{} byte(s) of the transfer left",
+                            "{} bytes left",
                             result[0], result[1], result[2], result[3], result[4], result[5], result[6], left_));
 }
 

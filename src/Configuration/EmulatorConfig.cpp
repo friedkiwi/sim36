@@ -365,9 +365,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 // aliased onto port 0 and two stations collided on one unit.
                 if (s.port < 0 || s.port > 7)
                     throw ConfigError(path, lineNo,
-                        "port must be 0-7; WorkStationController.UnitAddress packs it "
-                        "as ((port & 7) << 4), so a larger value aliases onto another "
-                        "controller instead of failing");
+                        "port must be 0-7");
                 c.stations.push_back(s);
                 station = &c.stations.back();
             } else if (equalsIgnoreCase(section, "tape")) {
@@ -393,10 +391,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             else if (k == "diskette_readonly") c.disketteReadOnly = boolValue();
             else if (k == "diskette_media" || k == "diskette_format" || k == "diskette_geometry")
                 throw ConfigError(path, lineNo, fmt::format(
-                    "'{}' does not exist and will not: a System/36 diskette declares "
-                    "its own geometry in VOL1, so the media size, the sector size, the "
-                    "sectors per track and the cylinder count are all read off the "
-                    "image. Point `diskette` at a flat image and it works.", k));
+                    "'{}' is not a key; a diskette's geometry comes from its VOL1", k));
             // Direct area word 1124 is sixteen bits wide.
             else if (k == "task_work_area_sectors")
                 c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 10, path, lineNo));
@@ -413,11 +408,8 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 c.hostProcessorFeature = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 16, path, lineNo));
             } else if (k == "host_machine_type")
                 throw ConfigError(path, lineNo,
-                    "'host_machine_type' has been replaced. It wrote a guessed 9402 "
-                    "into guest 08E6/08E7; a DUMP MAIN on real hardware reads 2270 "
-                    "there, and 08E2/0A88 turned out to be EBCDIC text rather than "
-                    "binary. Use host_model, host_processor_feature and "
-                    "host_processor_model.");
+                    "'host_machine_type' is obsolete; use host_model, "
+                    "host_processor_feature and host_processor_model");
             else if (k == "ipl_type") {
                 std::string type;
                 if (!IplSourceTable::tryNormalizeType(v, type))
@@ -494,26 +486,20 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 else c.firmwarePaths[ros->item] = v;
             } else if (k == "csp_model")
                 throw ConfigError(path, lineNo,
-                    "'csp_model' is obsolete: it conflated the machine model, the CSP "
-                    "implementation and its variant. Use 'model' and 'csp_type'.");
+                    "'csp_model' is obsolete; use 'model' and 'csp_type'");
             else throw ConfigError(path, lineNo, "unknown machine key '" + k + "'");
         } else if (tape != nullptr) {
             if (k == "folder" || k == "path") tape->path = v;
             else if (k == "readonly") tape->readOnly = boolValue();
             else throw ConfigError(path, lineNo, fmt::format(
-                "unknown tape key '{}'; a [tape] section takes 'path' (or legacy 'folder') "
-                "for media to mount at power-on and 'readonly' (yes|no). See RUNNING.md", k));
+                "unknown tape key '{}'; a [tape] section takes 'path' (or 'folder') and 'readonly'", k));
         } else if (station != nullptr) {
             if (k == "role") {
                 bool known = false;
                 for (const std::string& r : StationConfig::roles()) if (equalsIgnoreCase(r, v)) known = true;
                 if (!known)
                     throw ConfigError(path, lineNo, fmt::format(
-                        "unknown role '{}'; a slot is one of {}. The role is not "
-                        "cosmetic: it sets the device class in the configuration "
-                        "record `82` reports (record byte 1 bits 0x30, which "
-                        "the A/36 host's 5250 printer test reads) and it decides which kind of "
-                        "5250 client this endpoint will serve", v, "console, display, printer"));
+                        "unknown role '{}'; a slot is one of {}", v, "console, display, printer"));
                 station->role = v;
             } else if (k == "device_code") { station->deviceCode = v; station->deviceCodeGiven = true; }
             else if (k == "signon_at_ipl") station->signOnAtIpl = boolValue();
@@ -549,15 +535,12 @@ void EmulatorConfig::validate(const std::string& path)
     // station address 0."  A machine with no console never finishes IPL.
     if (console() == nullptr)
         throw ConfigError(path, 0,
-            "a console is required at station 0.0 - SC21-9052 requires the system console "
-            "at work station address 0, and phase 3 blocks waiting for a signed-on station");
+            "a console is required at station 0.0");
 
     for (const StationConfig& s : stations)
         if (s.isPrinter() && s.isConsole())
             throw ConfigError(path, 0,
-                "station 0.0 cannot be a printer - SC21-9052 page 2-16 puts the system "
-                "console at work station address 0, and MSIPL phase 3 waits for a "
-                "signed-on terminal unit block");
+                "station 0.0 cannot be a printer; it is the system console");
 
     for (StationConfig& s : stations) {
         if (!s.isPrinter()) continue;
@@ -567,8 +550,7 @@ void EmulatorConfig::validate(const std::string& path)
         // but do not claim to emulate another physical printer personality.
         if (s.deviceCodeGiven && monitor::toLower(s.deviceCode) != "pb")
             throw ConfigError(path, 0, fmt::format(
-                "station {} uses the virtual printer role, whose device_code is PB; "
-                "{} selects a different physical printer personality that sim36 does not emulate",
+                "station {}: a printer's device_code is PB; {} is not emulated",
                 s.id(), s.deviceCode));
         s.deviceCode = "PB";
     }
@@ -595,8 +577,7 @@ void EmulatorConfig::validate(const std::string& path)
             std::string searched;
             if (host::findPrinterFont(searched).empty())
                 throw ConfigError(path, 0, "station " + s.id() +
-                    " pdfout output needs the bundled font fonts/IBMPlexMono-Regular.ttf, which is not installed "
-                    "(looked in " + searched + ")");
+                    " pdfout output needs fonts/IBMPlexMono-Regular.ttf; not found in " + searched);
         }
         if (s.isPrinter() && !pathOutput && !s.printerOutputPath.empty())
             throw ConfigError(path, 0, "station " + s.id() + " has an output path but does not use a file output");
@@ -612,17 +593,12 @@ void EmulatorConfig::validate(const std::string& path)
         devices::DeviceCodes::Entry e;
         if (!devices::DeviceCodes::tryLookup(s.deviceCode, e))
             throw ConfigError(path, 0, fmt::format(
-                "station {} device_code = {} is not one SSP knows. MSIPL phase 2 "
-                "matches record byte 1 and byte 3 against its own table of five-byte "
-                "device signatures and takes everything else out of that table, so an "
-                "unlisted code never resolves. Display codes: {}. Printer codes: {}",
+                "station {}: SSP does not know device_code {}; display codes: {}; printer codes: {}",
                 s.id(), s.deviceCode, devices::DeviceCodes::knownCodes(false),
                 devices::DeviceCodes::knownCodes(true)));
         if (e.isPrinter() != s.isPrinter())
             throw ConfigError(path, 0, fmt::format(
-                "station {} is a {} but device_code = {} is a {}'s - its device "
-                "family byte {:02X} has (byte & 0x30) == {:02X}, which is what "
-                "the A/36 host's 5250 printer test reads out of record byte 1",
+                "station {} is a {} but device_code {} is a {} code (family byte {:02X}, bits 0x30 {:02X})",
                 s.id(), s.isPrinter() ? "printer" : "display", s.deviceCode,
                 e.isPrinter() ? "printer" : "display", e.family, e.family & 0x30));
     }

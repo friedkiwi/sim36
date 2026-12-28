@@ -225,8 +225,8 @@ void MicrocodeControlProcessor::configureAttachments()
     // leaves the adapter out and says why, once.
     if (media_ != nullptr && cfg_.tape && sixtyMegabyteDrives == 0) {
         if (!tapeNoteShown_)
-            fmt::print("note: the 6157 tape feature needs a 60 MB or larger disk0 (create disk0 <file> 60M); "
-                       "this 30 MB 5362 has no tape adapter\n");
+            fmt::print("note: this 30 MB 5362 has no tape adapter; the 6157 needs a 60 MB disk0 "
+                       "(create disk0 <file> 60M)\n");
         tapeNoteShown_ = true;
     } else if (media_ != nullptr && cfg_.tape) {
         devices::TapeDrive* tape = &media_->tape;

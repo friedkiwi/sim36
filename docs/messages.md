@@ -60,18 +60,11 @@ They skip the length rule only. The other rules hold everywhere.
 and to the trace channels (`trace_.csp`, `ws`, `diskIo`, `comm`, `refuse`). Then it checks rules 2 to 6.
 The ctest `message_style` (labels `gate`, `quick`) runs it.
 
-Violations that predate these rules are listed in `tools/message-baseline.txt`, one line per
-message: `path<TAB>rule<TAB>hash of the text`. The test fails on:
-
-- a violation that is not in the baseline (a new or changed message);
-- a baseline line that matches nothing anymore (a fixed message).
-
-To shrink the baseline, fix a message, then run:
+The test fails on any violation. To see them:
 
 ```sh
-tools/check-messages.py --update     # removes the lines that no longer match; never adds any
-tools/check-messages.py --list       # what still fails, as file:line: rule: text
-tools/check-messages.py --list --all # every violation, baselined ones too
+tools/check-messages.py --list       # file:line: rule: text
+tools/check-messages.py --dump       # every message the check reads, with its kind
 ```
 
-A new message that breaks a rule is rewritten, not added to the baseline.
+A message that breaks a rule is rewritten; there is no list of exceptions.
