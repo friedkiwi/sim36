@@ -2787,6 +2787,50 @@ bench attachment):
 
 `selftest_5362` now has a 60 MB run with a tape as well (section 19.3).
 
+### 18.12 The communications line card: SLCA-E at 40
+
+The 5362's own communications line is a line card on the CSP's channel at
+address 40, on interrupt level 2. IBM's SDLC modules `$SECP` (primary) and
+`$SECS` (secondary) drive it directly; there is no controller in between.
+
+| Class | What it is |
+|---|---|
+| `LineCard` (`src/Processors/Microcode/Attachments/`) | the card: registers, two timers, the interrupt request, transmitter, receiver, cycle steal and wrap mode. It works a bit at a time |
+| `SdlcLine` (`src/Devices/`) | the cable: a modem on a nonswitched line, and the station at its far end |
+| `SdlcFraming` (`src/Devices/`) | flags, zero insertion, NRZI and the frame check |
+
+The rules come from IBM's own modules (DSKT02, release 5.10) and are checked
+by running them. "wrap tests" are IBM's `$SEWR` tests.
+
+| Rule | Grade | Evidence |
+|---|---|---|
+| IOCS 0: 80 receive segment done, 40 transmit segment done, 04 transmit status, 02 receive status, 01 modem or timer; IOL 0 resets 80 and 40. IOL 1, 2, 3 reset bits of IOCS 1, 2, 3; IOCL 2, 3 are the masks of IOCS 2, 3 | VERIFIED | wrap tests |
+| IOCS 0 bit 20 is the interrupt request, and IOL 0 20 resets it | INFERRED | the nucleus ends its level 2 handler with IOL 0 20 to the card. `$SECP` takes bit 20 out of what IOCS 0 gave before it writes the rest back with IOL 0 |
+| A condition raises the request when it comes up while enabled. One that stays up does not ask again after the reset | INFERRED | wrap test 1F leaves timer 1 up and enabled over the reset and expects no second interrupt |
+| A condition that comes up while the request is up, and is not yet read by IOCS 0, asks again after the reset | ASSUMED | the modules would lose the event otherwise |
+| IOCS 1: 01 frame sent, 08 underrun, 40 data late. IOCS 2: 80 address accepted, 20 idle (15 ones), 10 idle inside a frame, 08 abort, 04 residual bits, 02 frame check error, 01 frame ended | VERIFIED | wrap tests. A limit of 13 or 14 ones fails tests 13 and 1F |
+| IOCS 2 bit 40 is overrun, after eight bytes wait for a receive count | INFERRED (the bit) / ASSUMED (eight) | `$SECP` handles the bit as an error |
+| IOCS 3: 80 / 40 data set ready on / off and 20 / 10 clear to send on / off are levels; 08 / 04 clocks lost, 02 timer 2 and 01 timer 1 are latched | VERIFIED | wrap tests |
+| The receive address is LSR 34 and the transmit address LSR 37. Main storage goes through ATR group E0. A control storage address counts words, high byte first, and IOCL 4 bits 08 and 04 start at the low byte | VERIFIED | wrap tests |
+| The address byte is sent from IOCL 9 and received into IOS A, never into storage; the two frame check bytes are stored | VERIFIED | wrap tests, `$SECP` |
+| After the last frame the transmitter sends flags while it stays on | INFERRED | research model, wrap test 18's data |
+| Timer 2 counts 131.072 ms; timer 1 counts 262.144 ms, or 1.024 ms in its fast range | INFERRED | the times the modules want from them |
+| The wrap clock runs at 1200 bit/s | ASSUMED | wrap test 18 depends on this and on timer 1's unit, and does not pass |
+| In wrap, data set ready follows after 60 fast timer units and a stopped clock is lost after 5 | ASSUMED | within what the wrap tests accept |
+| IOS 1 reads 30, the EIA/V.24 card | INFERRED | the setup's table of card types |
+| The modem: data set ready follows data terminal ready, clear to send follows request to send, 9600 bit/s | ASSUMED | a plain nonswitched line |
+
+**Not modelled.** Character mode (BSC) receives texts between two syncs and
+an ETX, as the wrap tests of the transmitter need; there is no block check.
+Start-stop lines are not modelled.
+
+**Tests.** `tests/LineCardTests.cpp` checks the rules with our own data.
+`tests/LineCardModuleTests.cpp` runs IBM's wrap tests 01, 03, 04, 05, 09, 11,
+13 to 17, 19, 1A, 1F and 20 on the CSP core from `SIM36_DSKT02`, and is
+skipped without it. With wrong frame checks tests 09, 14 and 20 fail, as they
+should. Test 18 fails (the timer against the clock), and so does 1E (the
+block check). 08, 0A to 0D, 10 and 1B to 1D were not run.
+
 ## 19. Verifying the self-test diskettes
 
 The 5362's customer setup diskette now runs on the microcode CSP from

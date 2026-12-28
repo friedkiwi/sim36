@@ -121,6 +121,8 @@ add_library(sim36core STATIC
     src/Devices/DeviceCodes.cpp
     src/Devices/CommLines.cpp
     src/Devices/CommLinesMlca.cpp
+    src/Devices/SdlcFraming.cpp
+    src/Devices/SdlcLine.cpp
     src/Devices/DeviceSet.cpp
     src/Devices/DisketteCompression.cpp
     src/Devices/FakeCommLink.cpp
@@ -218,6 +220,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Attachments/FixedDisk21ed.cpp
     src/Processors/Microcode/Attachments/Qic02Drive.cpp
     src/Processors/Microcode/Attachments/Tape6157.cpp
+    src/Processors/Microcode/Attachments/LineCard.cpp
     src/Processors/Microcode/TwinaxDisplayStation.cpp
     src/Processors/Microcode/CspCheckpoint.cpp
     src/Processors/ControlStorage/SvcTable.cpp
@@ -353,6 +356,8 @@ add_executable(sim36_tests
     tests/DataStorageAttachmentTests.cpp
     tests/FixedDisk21edTests.cpp
     tests/Tape6157Tests.cpp
+    tests/LineCardTests.cpp
+    tests/LineCardModuleTests.cpp
     tests/TwinaxStationTests.cpp
     tests/Twx1Tests.cpp
     tests/CspRosTests.cpp
