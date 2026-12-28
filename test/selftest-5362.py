@@ -183,7 +183,7 @@ def panel_line():
     return 'set firmware 5362-panel none\n'
 
 
-def run(sim, work, name, ros, diskette, option, instructions, after='', watch='', size='30M', tape=False, cards=''):
+def run(sim, work, name, ros, diskette, option, instructions, after='', watch='', size='30M', tape=False):
     disk = os.path.join(work, name + '-disk.img')
     tape_line = 'attach tape0 "%s" new\n' % os.path.join(work, name + '.tap') if tape else ''
     script = os.path.join(work, name + '.sim')
@@ -195,7 +195,6 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'set machine ipl-option %s\n'
                 'set firmware 5362 "%s"\n'
                 '%s'
-                '%s'
                 'create disk0 "%s" %s --yes\n'
                 'attach diskette0 "%s"\n'
                 '%s'
@@ -205,7 +204,7 @@ def run(sim, work, name, ros, diskette, option, instructions, after='', watch=''
                 'show csp\n'
                 'console screen\n'
                 '%s'
-                'quit\n' % (option, ros, panel_line(), 'set machine csp-attachments %s\n' % cards if cards else '', disk, size, diskette, tape_line, watch, instructions, after))
+                'quit\n' % (option, ros, panel_line(), disk, size, diskette, tape_line, watch, instructions, after))
     cmd = isolated([sim, '-s', script])
     text = simulate(cmd, work, name)
     keep = os.environ.get('SIM36_SELFTEST_KEEP', '')
@@ -393,28 +392,6 @@ def tape_setup(sim, work, ros, disks):
     return failures
 
 
-def line_setup(sim, work, ros, disks):
-    """The machine with the communications line card: to the menu, a
-    snapshot, then the whole setup from it.  Returns the failures."""
-    checkpoint = os.path.join(work, 'line-menu.s36')
-    text = run(sim, work, 'line-menu', ros, disks['DSKT01'], '1000', SETUP_INSTRUCTIONS,
-               'snapshot save "%s"\n' % checkpoint, cards='slca-e')
-    if 'snapshot: saved' not in text:
-        print('FAIL: line card: the snapshot at the menu was not saved')
-        return 1
-    text, shown, settled, keys = answer_run(sim, work, ros, checkpoint, disks, WHOLE_SETUP, 'line-setup')
-    if shown is None:
-        print('FAIL: line card: the run stopped early; %d console screens' % len(screens(text)))
-        return 1
-    failures, csp, written = setup_checks('line card', WHOLE_SETUP, shown, text, keys)
-    if failures == 0:
-        print('selftest-5362: with the line card the whole setup runs to the end of the checkout: %d screens, '
-              '%d keys, %d sectors written, %d CSP instructions' % (len(shown), keys, written, csp[0]))
-    print('selftest-5362: line card: millions of CSP instructions each step took to settle: %s'
-          % ' '.join(str(n) for n in settled))
-    return failures
-
-
 def tail(text):
     """What the last `show csp` and the screen after it print."""
     at = text.rfind('sim36> show csp')
@@ -523,17 +500,16 @@ def main():
         return SKIP
     whole = '--whole-setup' in sys.argv[1:]
     tape = '--tape-setup' in sys.argv[1:]
-    line = '--line-setup' in sys.argv[1:]
     disks = {'DSKT01': diskette, 'DSKT02': os.environ.get('SIM36_DSKT02', ''),
              'DSKT03': os.environ.get('SIM36_DSKT03', '')}
-    if (whole or tape or line) and not all(os.path.isfile(d) for d in disks.values()):
+    if (whole or tape) and not all(os.path.isfile(d) for d in disks.values()):
         print('skipped: the whole setup needs SIM36_DSKT02 and SIM36_DSKT03 as well')
         return SKIP
     failures = 0
     work = tempfile.mkdtemp(prefix='sim36-selftest-')
-    if tape or line:
+    if tape:
         try:
-            failures = (tape_setup if tape else line_setup)(sim, work, ros, disks)
+            failures = tape_setup(sim, work, ros, disks)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return 1 if failures else 0

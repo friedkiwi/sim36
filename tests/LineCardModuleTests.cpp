@@ -528,3 +528,147 @@ TEST_CASE("line card modules: $SECP polls by itself (needs SIM36_DSKT02)")
         CHECK(r.received(r.next) == frameOf(0x10, counting(50), false));
     }
 }
+
+namespace {
+
+// $SECS, called by the station's SNRM and answered with UA.
+class SecsLink : public SdlcRig {
+public:
+    static constexpr int kInitial = 0x300, kPolls = 0xF00, kInitialBuffer = 0x10800;
+
+    SecsLink() : SdlcRig(false)
+    {
+        iob(kInitial, 0x83, 0, kStation, kInitialBuffer, 0x110);
+        call(kInitial);
+        run(100);
+        // A frame for another station is not this one's.
+        wire->script.push_back({0xC2, 0x93});
+        run(500);
+        CHECK(at(kInitial + 0x15) == 0);
+        event(Kind::ContactReceived);
+        REQUIRE(runUntil(5'000, [&] { return at(kInitial + 0x15) != 0; }));
+        CHECK(at(kInitialBuffer) == 0x93);
+        run(50);
+        answer(0x73);
+    }
+    // The guest's own frame, with F: its turn ends.
+    void answer(uint8_t control, const Bytes& data = {})
+    {
+        send(0x82, control, data);
+        run(400);
+    }
+    // What the next receive IOB takes from the station.
+    Bytes take()
+    {
+        REQUIRE(next < 6);
+        REQUIRE(runUntil(30'000, [&] { return done(receiveIob(next)); }));
+        run(50);
+        status = at(receiveIob(next) + 0x12);
+        return received(next++);
+    }
+    int next = 0;
+    uint8_t status = 0;
+};
+
+const Bytes kRrPoll{0x11};
+
+}  // namespace
+
+TEST_CASE("line card modules: $SECS answers the station's polls and moves data (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    SecsLink r;
+    REQUIRE_FALSE(r.wire->fromGuest.empty());
+    CHECK(r.wire->fromGuest.back() == frameOf(0x73));
+    CHECK(r.take() == kRrPoll);
+
+    // The module's own answers to polls, until there is something to receive.
+    r.put(0x2000, Bytes(0x60, 0));
+    r.iob(SecsLink::kPolls, 0x88, 0, kStation, 0x2000, 0, 0x11);
+    r.call(SecsLink::kPolls);
+    r.wire->fromGuest.clear();
+    r.run(2'000);
+    CHECK(r.wire->fromGuest.size() >= 6);
+    CHECK(std::count(r.wire->fromGuest.begin(), r.wire->fromGuest.end(), frameOf(0x11)) ==
+          static_cast<long>(r.wire->fromGuest.size()));
+    r.event(Kind::PiuReceived, counting(50));
+    CHECK(r.take() == frameOf(0x10, counting(50), false));
+
+    // The guest's data: one frame with F, longer than a segment.
+    r.answer(0x30, counting(265, 7));
+    CHECK(r.take() == Bytes{0x31});
+    REQUIRE(r.pius().size() == 1);
+    CHECK(r.pius()[0] == counting(265, 7));
+
+    r.event(Kind::Disconnected);
+    r.answer(0x31);
+    CHECK(r.take() == Bytes{0x53});
+    r.answer(0x73);
+    r.run(1'000);
+    CHECK(r.wire->toGuest.back() == frameOf(0x53));
+}
+
+TEST_CASE("line card modules: $SECS and lost or damaged frames (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    for (const Fault fault : {Fault::Lose, Fault::Damage}) {
+        CAPTURE(fault == Fault::Lose);
+        {
+            // The guest's I-frame: it is polled again and sends it again.
+            SecsLink r;
+            REQUIRE(r.take() == kRrPoll);
+            r.line->injectFault(false, fault, 1);
+            r.answer(0x10, counting(30));
+            CHECK(r.take() == kRrPoll);
+            CHECK(r.pius().empty());
+            r.answer(0x10, counting(30));
+            CHECK(r.take() == Bytes{0x31});
+            CHECK(r.pius() == std::vector<Bytes>{counting(30)});
+        }
+        {
+            // The station's I-frame: the guest's N(R) asks for it again.
+            SecsLink r;
+            REQUIRE(r.take() == kRrPoll);
+            r.line->injectFault(true, fault, 1);
+            r.event(Kind::PiuReceived, counting(50));
+            r.answer(0x11);
+            Bytes got = r.take();
+            if (r.status != 0) got = r.take();   // the damaged one
+            CHECK(got == kRrPoll);
+            r.answer(0x11);
+            CHECK(r.take() == frameOf(0x10, counting(50), false));
+            r.answer(0x31);
+            CHECK(r.take() == kRrPoll);
+        }
+    }
+}
+
+TEST_CASE("line card modules: $SECS and a full send queue (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    SecsLink r;
+    REQUIRE(r.take() == kRrPoll);
+    r.link->setSendLimit(1);
+    r.answer(0x10, counting(30));
+    CHECK(r.take() == Bytes{0x31});
+    r.answer(0x12, counting(30, 3));
+    CHECK(r.take() == Bytes{0x35});
+    CHECK(r.pius().size() == 1);
+    r.link->acknowledgeSent(1);
+    r.answer(0x11);
+    CHECK(r.take() == Bytes{0x31});
+    r.answer(0x12, counting(30, 3));
+    CHECK(r.take() == Bytes{0x51});
+    CHECK(r.pius().size() == 2);
+}
+
+TEST_CASE("line card modules: $SECS stops answering and the call ends (needs SIM36_DSKT02)")
+{
+    if (dskt02() == nullptr) return;
+    SecsLink r;
+    REQUIRE(r.take() == kRrPoll);
+    r.wire->toGuest.clear();
+    r.run(30'000);
+    CHECK(r.wire->toGuest.size() == 7);
+    CHECK(r.link->sent().back().op == Op::Disconnect);
+}
