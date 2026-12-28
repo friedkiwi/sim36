@@ -2,8 +2,11 @@
 
 #include <array>
 #include <chrono>
+#include <ctime>
 #include <stdexcept>
 #include <utility>
+
+#include "Host/HostClock.h"
 
 namespace sim36::host {
 
@@ -22,8 +25,8 @@ int millisecondsLeft(Clock::time_point deadline)
 
 }  // namespace
 
-Twx1Listener::Twx1Listener(int bus, std::string host, int port, monitor::Tracer* trace)
-    : bus_(bus), host_(std::move(host)), port_(port), trace_(trace)
+Twx1Listener::Twx1Listener(int bus, std::string host, int port, monitor::Tracer* trace, int answerMilliseconds)
+    : bus_(bus), host_(std::move(host)), port_(port), trace_(trace), answerMilliseconds_(answerMilliseconds)
 {
 }
 
@@ -78,14 +81,14 @@ void Twx1Listener::greet(SocketHandle s, const std::string& from)
 {
     Sockets::setNoDelay(s);
     Sockets::setKeepAlive(s);
-    Sockets::setSendTimeout(s, kAnswerMilliseconds);
+    Sockets::setSendTimeout(s, answerMilliseconds_);
     twx1::Decoder decoder(twx1::kAnswer);
     std::vector<TwinaxFrame> none;
     std::string why;
     if (!Sockets::sendAll(s, reinterpret_cast<const uint8_t*>(twx1::kGreeting), static_cast<int>(twx1::kGreetingLength),
-                          kAnswerMilliseconds))
+                          kGreetMilliseconds))
         why = "disconnected";
-    const auto deadline = Clock::now() + std::chrono::milliseconds(kAnswerMilliseconds);
+    const auto deadline = Clock::now() + std::chrono::milliseconds(kGreetMilliseconds);
     while (why.empty() && !decoder.greeted()) {
         // One byte at a time: nothing past the greeting is taken.
         uint8_t byte = 0;
@@ -106,17 +109,35 @@ void Twx1Listener::greet(SocketHandle s, const std::string& from)
     peer_ = from;
     decoder_ = std::move(decoder);
     connected_ = true;
-    trace_->ws("twx1 {}: {} connected", bus_, from);
+    changed(from + " connected");
 }
 
 void Twx1Listener::unplug(const std::string& why)
 {
-    trace_->ws("twx1 {}: {} gone, {}", bus_, peer_, why);
+    changed(peer_ + " gone, " + why);
     connected_ = false;
     Sockets::shutdown(client_);
     Sockets::close(client_);
     client_ = kInvalidSocket;
     peer_.clear();
+}
+
+void Twx1Listener::changed(const std::string& what)
+{
+    trace_->line("ws", "twx1 {}: {}", bus_, what);
+    const std::time_t now = std::time(nullptr);
+    std::array<char, 24> at{};
+    const std::tm utc = HostClock::utc(now);
+    std::strftime(at.data(), at.size(), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    std::lock_guard<std::mutex> lock(historyGate_);
+    history_.push_back(std::string(at.data()) + " " + what);
+    if (history_.size() > kHistoryLines) history_.pop_front();
+}
+
+std::vector<std::string> Twx1Listener::history() const
+{
+    std::lock_guard<std::mutex> lock(historyGate_);
+    return {history_.begin(), history_.end()};
 }
 
 std::vector<TwinaxFrame> Twx1Listener::exchange(const std::vector<TwinaxFrame>& message)
@@ -125,9 +146,10 @@ std::vector<TwinaxFrame> Twx1Listener::exchange(const std::vector<TwinaxFrame>& 
     std::lock_guard<std::mutex> lock(gate_);
     if (client_ == kInvalidSocket) return {};
     messages_++;
-    const auto deadline = Clock::now() + std::chrono::milliseconds(kAnswerMilliseconds);
+    const auto sent = Clock::now();
+    const auto deadline = sent + std::chrono::milliseconds(answerMilliseconds_);
     const std::vector<uint8_t> record = twx1::encode(twx1::kMessage, message);
-    if (!Sockets::sendAll(client_, record.data(), static_cast<int>(record.size()), kAnswerMilliseconds)) {
+    if (!Sockets::sendAll(client_, record.data(), static_cast<int>(record.size()), answerMilliseconds_)) {
         unplug("disconnected");
         return {};
     }
@@ -141,7 +163,7 @@ std::vector<TwinaxFrame> Twx1Listener::exchange(const std::vector<TwinaxFrame>& 
         }
         std::array<uint8_t, 4096> bytes{};
         if (!Sockets::waitReadable(client_, millisecondsLeft(deadline))) {
-            unplug("no answer");
+            unplug("no answer for " + std::to_string(answerMilliseconds_) + " ms");
             return {};
         }
         const int n = Sockets::recv(client_, bytes.data(), static_cast<int>(bytes.size()));
@@ -155,6 +177,8 @@ std::vector<TwinaxFrame> Twx1Listener::exchange(const std::vector<TwinaxFrame>& 
         unplug("answer without a message");
         return {};
     }
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - sent).count();
+    if (took > slowestAnswer_) slowestAnswer_ = took;
     if (!answer.empty()) answers_++;
     return answer;
 }

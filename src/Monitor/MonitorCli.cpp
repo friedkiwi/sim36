@@ -9,8 +9,8 @@
 #include <fmt/format.h>
 
 #include "Monitor/CommandRegistry.h"
+#include "Monitor/CspReport.h"
 #include "Monitor/MediaInspection.h"
-#include "Monitor/SnapshotInspection.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/Microcode/CspInstructionSet.h"
@@ -1241,19 +1241,7 @@ void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorVie
 // the interrupt requests and enables, and the error and control bytes.
 void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processors::microcode::CspProcessorView& cp)
 {
-    if (cp.coupler == nullptr) {
-        fmt::print("csp type microcode, machine model {}\n{}\n", m_.config.model, mc.statusText());
-        for (processors::microcode::BusCoupler* c : mc.busCouplers())
-            fmt::print("{}\n", MicrocodeControlProcessor::controllerStatusText(*c));
-    } else {
-        fmt::print("{}\n{}\n", MicrocodeControlProcessor::controllerStatusText(*cp.coupler), cp.coupler->statusText());
-    }
-    fmt::print("{}", snapshotview::cspRegisters(*cp.state, *cp.family));
-    // The cards on the channel: their latches, requests and devices.
-    const auto& cards = cp.channel->attachments();
-    if (cards.empty()) fmt::print("channel: no attachments\n");
-    for (const auto& card : cards)
-        for (const std::string& line : card->describe()) fmt::print("channel: {}\n", line);
+    fmt::print("{}", cspreport::state(mc, cp, m_.config.model));
 }
 
 // `set csp <register> <hex>`: lsr00-lsr3F, mar (the running level's) and bar.

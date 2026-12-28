@@ -12,6 +12,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Host/StationBackend.h"
+#include "Host/Twx1Listener.h"
 
 namespace sim36::machine { class Machine; }
 
@@ -24,10 +25,12 @@ public:
     // Create the archive in the temporary directory and return its path.
     // Throws std::runtime_error when the archive cannot be created; a
     // partial file is removed.  `machine` may be null (no machine had been
-    // constructed); `backends` are the chassis listeners.
+    // constructed); `backends` are the chassis listeners and `cables` the
+    // TWX1 listeners.
     static std::string create(const std::string& description, const std::string& reproduction,
                               const configuration::EmulatorConfig& config, machine::Machine* machine,
-                              uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends);
+                              uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends,
+                              const std::vector<const host::Twx1Listener*>& cables = {});
 };
 
 }  // namespace sim36::monitor

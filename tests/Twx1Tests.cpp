@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <thread>
@@ -185,8 +186,12 @@ bool eventually(const std::function<bool()>& what)
 struct Bus {
     monitor::Tracer trace;
     int port = freePort();
-    host::Twx1Listener listener{0, "127.0.0.1", port, &trace};
-    Bus() { listener.listen(); }
+    host::Twx1Listener listener;
+    explicit Bus(int answerMilliseconds = host::Twx1Listener::kAnswerMilliseconds)
+        : listener(0, "127.0.0.1", port, &trace, answerMilliseconds)
+    {
+        listener.listen();
+    }
 
     static int freePort()
     {
@@ -257,15 +262,57 @@ TEST_CASE("twx1 listener: one client holds the bus")
 
 TEST_CASE("twx1 listener: a client that does not answer in time is unplugged")
 {
-    Bus bus;
+    Bus bus(300);
     Client client(bus.port);
     REQUIRE(eventually([&] { return bus.listener.connected(); }));
     const auto start = std::chrono::steady_clock::now();
     CHECK(bus.listener.exchange(kPoll).empty());
     const auto took = std::chrono::steady_clock::now() - start;
-    CHECK(took >= std::chrono::milliseconds(host::Twx1Listener::kAnswerMilliseconds - 50));
+    CHECK(took >= std::chrono::milliseconds(250));
     CHECK_FALSE(bus.listener.connected());
     CHECK(client.closed());
+    const std::vector<std::string> history = bus.listener.history();
+    REQUIRE(history.size() == 2);
+    CHECK(history[1].find(" gone, no answer for 300 ms") != std::string::npos);
+}
+
+TEST_CASE("twx1 listener: a client that answers late keeps the bus")
+{
+    Bus bus;
+    Client client(bus.port);
+    client.serve([](const Frames&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        return Frames{{0x0E, 7}};
+    });
+    REQUIRE(eventually([&] { return bus.listener.connected(); }));
+    CHECK(bus.listener.exchange(kPoll) == Frames{{0x0E, 7}});
+    CHECK(bus.listener.connected());
+    CHECK(bus.listener.slowestAnswer() >= 750);
+}
+
+TEST_CASE("twx1 listener: a connect and a hang-up are printed with no trace class, and kept")
+{
+    std::FILE* out = std::tmpfile();
+    REQUIRE(out != nullptr);
+    {
+        Bus bus;
+        bus.trace.to(out);
+        {
+            Client client(bus.port);
+            REQUIRE(eventually([&] { return bus.listener.connected(); }));
+        }
+        REQUIRE(eventually([&] { return !bus.listener.connected(); }));
+        REQUIRE(eventually([&] { return bus.listener.history().size() == 2; }));
+        CHECK(bus.listener.history()[0].find(" connected") != std::string::npos);
+        CHECK(bus.listener.history()[1].find(" gone, disconnected") != std::string::npos);
+    }
+    std::rewind(out);
+    std::string text(4096, '\0');
+    text.resize(std::fread(text.data(), 1, text.size(), out));
+    std::fclose(out);
+    CHECK(text.find("twx1 0: 127.0.0.1:") != std::string::npos);
+    CHECK(text.find(" connected\n") != std::string::npos);
+    CHECK(text.find(" gone, disconnected\n") != std::string::npos);
 }
 
 TEST_CASE("twx1 listener: a client out of step, or no TWX1 client, is dropped")
