@@ -472,9 +472,11 @@ A client that connects or hangs up is a cable plugged in or unplugged, and
 with no client the bus is silent.
 
 A TWX1 bus has no TN5250 stations, and with bus 0 on TWX1 there is no
-built-in console: the console commands need the terminal instead. `show
-terminal` lists the listeners and `trace ws` the messages. TWX1 needs the
-microcode CSP (`set machine csp-type microcode`). TWX1 has no sign-on or
+built-in console: `show console` commands need the terminal instead. `show
+terminal` lists the listeners and `trace ws` the messages. On the microcode
+CSP IBM's controller code drives the bus; on the Advanced/36 CSP SIM/36's own
+controller does ([docs/twinax-controller.md](docs/twinax-controller.md)), and
+`show stations` shows what it found at each address. TWX1 has no sign-on or
 encryption, so keep it on the loopback address or a network you trust.
 
 ### Screen size: 24x80 or 27x132
