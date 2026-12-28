@@ -33,6 +33,14 @@ starts from the checkpoint the stage before saved:
              refused (a SYS-2554 message waits, and the VTOC still holds the
              one entry).
 
+6. twx1      stage 4's checkpoint again, with bus 0 a TWX1 cable and a
+             stand-in terminal (sim36_twx1_terminal) on it in place of the
+             built-in console: the controller finds it, SSP draws the sign-on
+             panel on it, the cable is unplugged for four seconds and plugged
+             in again, and the same sign-on typed at the terminal reaches the
+             same main menu.  In real time, some 50 seconds; left out without
+             SIM36_TWX1_TERMINAL.
+
 The customize stage and the reload stage share a session on purpose: what
 Configure-Customize writes for the customer engineer is kept in the
 machine, not in the disk image file, so the disk is carried from stage to
@@ -59,12 +67,15 @@ Environment (all IBM's, never part of the repository):
                          is called, so the zip's R5 M0 set (S36_158 on) can
                          sit in the same folder
     SIM36_FIRMWARE_5362_PANEL  optional: the panel card's program
+    SIM36_TWX1_TERMINAL  optional: the stand-in terminal, for stage 6
 
 Without any of them the gate is skipped (77).
 """
 import importlib.util
 import os
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 
@@ -216,6 +227,53 @@ def message_id(rows):
 def diskette_records(text):
     found = [int(m.group(2)) for m in map(DISKETTE_READS.search, text.splitlines()) if m]
     return found[-1] if found else 0
+
+
+def twx1_session(sim, terminal, work, ros, checkpoint):
+    """Sign on at a terminal on a TWX1 cable, from the IPL sign-on panel.
+    Returns the terminal's exit code, its output and the monitor's."""
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    script = os.path.join(work, 'twx1.sim')
+    with open(script, 'w') as f:
+        f.write('set terminal multiplex off\nset firmware 5362 "%s"\nset terminal twx1 0 listen 127.0.0.1:%d\n'
+                'snapshot load "%s"\nstart\n' % (ros, port, checkpoint))
+    keys = ['settle 20 5', 'screen', 'unplug', 'sleep 4', 'plug', 'sleep 1', 'settle 20 5', 'screen', 'type OPER'] + \
+        ['send Tab'] * 4 + ['type 121687', 'type 120000', 'sleep 2', 'send Enter', 'sleep 20', 'settle 20 5', 'screen']
+    out = os.path.join(work, 'twx1.out')
+    with open(out, 'w') as log:
+        machine = subprocess.Popen([sim, '-c', script], cwd=work, stdin=subprocess.PIPE, stdout=log,
+                                   stderr=subprocess.STDOUT, text=True)
+        try:
+            typed = subprocess.run([terminal, str(port), '0'], input='\n'.join(keys) + '\n', capture_output=True,
+                                   text=True, timeout=180)
+            machine.communicate('stop\nshow csp\nquit\n', timeout=60)
+        finally:
+            if machine.poll() is None:
+                machine.kill()
+                machine.wait()
+    with open(out) as log:
+        return typed.returncode, typed.stdout + typed.stderr, log.read()
+
+
+def twx1_failure(result, menu):
+    """What is wrong with stage 6's run, or None."""
+    code, shown, _ = result
+    status = [l for l in shown.splitlines() if l.startswith('twinax display station')]
+    failed = [l for l in shown.splitlines() if l.startswith('FAIL')]
+    if code != 0 or len(status) != 3:
+        return 'the terminal ended with code %d: %s' % (code, failed or shown[-300:])
+    cursors = [tuple(map(int, st.STATION_LINE.search(l).groups())) for l in status]
+    keys = int(st.DELIVERED_LINE.search(status[2]).group(1))
+    if cursors[1] != cursors[0]:
+        return 'the panel should come back after the cable does; cursor %s, was %s' % (cursors[1], cursors[0])
+    if keys != 21 or cursors[2] != (menu[0], menu[1]):
+        return 'the sign-on should reach the main menu; %d keys delivered (21 typed), cursor %s, menu %s' \
+            % (keys, cursors[2], (menu[0], menu[1]))
+    if '0 unmodelled command(s)' not in status[2]:
+        return 'commands the terminal does not know: ' + status[2]
+    return None
 
 
 def main():
@@ -464,6 +522,18 @@ def main():
             return 1
         print('ssp-install-5362: BLDLIBR %s adds it to the user VTOC (%d entries), and a second is refused (%s)'
               % (LIBRARY, vtocs[0][0], EXISTS))
+        # 6. the same sign-on at a terminal on a TWX1 cable.
+        terminal = os.environ.get('SIM36_TWX1_TERMINAL', '')
+        if not terminal:
+            print('ssp-install-5362: twx1 stage left out: no SIM36_TWX1_TERMINAL')
+            return 0
+        result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
+        wrong = twx1_failure(result, menu)
+        if wrong:
+            print('FAIL: twx1: ' + wrong)
+            print('\n'.join(result[2].splitlines()[-15:]))
+            return 1
+        print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 0

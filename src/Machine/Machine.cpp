@@ -46,6 +46,29 @@ bool equalsIgnoreCaseRole(const std::string& a, const char* b)
     return x == y;
 }
 
+// A TWX1 cable with its messages in `trace ws`.
+class TracedCable final : public host::TwinaxCable {
+public:
+    TracedCable(host::TwinaxCable& cable, int bus, monitor::Tracer& trace) : cable_(cable), bus_(bus), trace_(trace) {}
+    bool connected() const override { return cable_.connected(); }
+    std::vector<host::TwinaxFrame> exchange(const std::vector<host::TwinaxFrame>& message) override
+    {
+        const std::vector<host::TwinaxFrame> answer = cable_.exchange(message);
+        if (trace_.on(monitor::TraceWs) && !message.empty()) {
+            std::vector<uint8_t> sent;
+            for (const host::TwinaxFrame& f : message) sent.push_back(f.data);
+            trace_.ws("twinax {} {}: {}", bus_, message.front().address,
+                      processors::microcode::TwinaxDisplayStation::messageText(sent, answer));
+        }
+        return answer;
+    }
+
+private:
+    host::TwinaxCable& cable_;
+    int bus_;
+    monitor::Tracer& trace_;
+};
+
 std::string bareName(std::string s)
 {
     while (!s.empty() && s[0] == '#') s.erase(s.begin());
@@ -55,7 +78,7 @@ std::string bareName(std::string s)
 
 }  // namespace
 
-Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBackends)
+Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBackends, const TwinaxCables& cables)
     : config(cfg),
       // How much backing sits behind installed storage is the control
       // processor kind's to say.
@@ -96,6 +119,9 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     if (!configuration::CspTypeTable::supportsModel(cfg.cspType, cfg.model))
         throw std::runtime_error(fmt::format(
             "CSP type {} does not support machine model {}", cfg.cspType, cfg.model));
+    if (cfg.cspKind() == CspKind::Virtual)
+        for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
+            if (cfg.twx1Bus(bus)) throw std::runtime_error("twx1 needs csp-type microcode");
     // The control processor is built by kind.  The microcode CSP owns its
     // MSP and meets the devices through its own attachments, not the
     // native device set.
@@ -209,12 +235,23 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     }
     for (host::PrinterBackend* pb : sessionPrinters) pb->bindMachine(&trace, signal);
 
+    // The buses that are TWX1 cables.
+    for (std::size_t bus = 0; bus < cables.size(); bus++)
+        if (cfg.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
+            twinaxCables_.push_back(std::make_unique<TracedCable>(*cables[bus], static_cast<int>(bus), trace));
+
     // On the microcode CSP the console is a twinax display station that the
     // work station controller's own code drives; what it shows reaches the
     // same console attachment, through its host.  The native path above is
     // unchanged: on this CSP nothing calls the station model's SVC side.
     if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get())) {
+        std::size_t next = 0;
+        for (std::size_t bus = 0; bus < cables.size(); bus++)
+            if (cfg.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
+                microcode->twinaxCabling().plugCable(static_cast<int>(bus), twinaxCables_[next++].get());
         for (auto& ws : stations_) {
+            // A bus given to TWX1 has no station of ours, the console included.
+            if (cfg.twx1Bus(ws->port())) continue;
             if (!ws->isConsole() || !ws->backend().isConsoleAttachment()) continue;
             twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
             twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
@@ -240,12 +277,17 @@ Machine::~Machine()
     // last): a backend's host threads ring that doorbell until the backend
     // is gone.  A session-owned backend is merely let go.
     if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get()))
-        microcode->twinaxCabling().plug(0, 0, nullptr);
+        microcode->twinaxCabling() = {};
     twinaxConsoleHost_.reset();
     twinaxConsole_.reset();
     stations_.clear();
     printers_.clear();
     media_->releaseStationBackends();
+}
+
+bool Machine::twinaxClientConnected() const
+{
+    return std::any_of(twinaxCables_.begin(), twinaxCables_.end(), [](const auto& c) { return c->connected(); });
 }
 
 processors::controlstorage::As36ControlStorageProcessor& Machine::nativeControlStorage()
@@ -301,6 +343,7 @@ std::vector<host::MultiplexStationView> Machine::multiplexStations()
     });
     std::vector<host::MultiplexStationView> view;
     for (auto* s : ordered) {
+        if (config.twx1Bus(s->port())) continue;
         host::MultiplexStationView v;
         v.id = s->id();
         v.isConsole = s->isConsole();

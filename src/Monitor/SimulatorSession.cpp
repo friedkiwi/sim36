@@ -176,6 +176,7 @@ SimulatorSession::SimulatorSession(EmulatorConfig definition) : definition_(std:
     if (!definition_.volumePath.empty()) reportVolume(definition_.volumePath);
     reconcileListeners();
     if (definition_.stationMultiplex) startMultiplexer();
+    reconcileTwx1();
 }
 
 SimulatorSession::~SimulatorSession()
@@ -194,6 +195,7 @@ void SimulatorSession::activateConfiguredServices()
     definition_.applyDefaultStationsIfNoneDeclared();
     reconcileListeners();
     if (definition_.stationMultiplex) startMultiplexer();
+    reconcileTwx1();
 }
 
 bool SimulatorSession::inputRedirected() const { return !host::Console::isInteractive(); }
@@ -478,7 +480,9 @@ void SimulatorSession::constructMachine(bool detectModel)
     }
     std::unique_ptr<machine::Machine> candidate;
     try {
-        candidate = std::make_unique<machine::Machine>(definition_, &stationBackends_);
+        machine::Machine::TwinaxCables cables{};
+        for (std::size_t bus = 0; bus < twx1_.size(); bus++) cables[bus] = twx1_[bus].get();
+        candidate = std::make_unique<machine::Machine>(definition_, &stationBackends_, cables);
     } catch (const storage::FileNotFoundError&) {
         for (auto& kv : stationBackends_) kv.second->bindMachine(&listenerTrace_, [this] { signalConstructedMachine(); });
         throw;
@@ -559,10 +563,10 @@ void SimulatorSession::setDefinition(const Args& a)
 
 void SimulatorSession::setTerminal(const Args& a)
 {
-    if (a.size() < 3 || !eq(a[2], "multiplex"))
-        throw MonitorError("set terminal multiplex on|off | "
-                           "set terminal multiplex listen <host>:<port>");
-    setMultiplex(a);
+    if (a.size() >= 3 && eq(a[2], "multiplex")) setMultiplex(a);
+    else if (a.size() >= 3 && eq(a[2], "twx1")) setTwx1(a);
+    else
+        throw MonitorError("set terminal multiplex on|off|listen <host>:<port> or twx1 <bus> listen <host>:<port>|off");
 }
 
 void SimulatorSession::setMachine(const Args& a)
@@ -880,6 +884,61 @@ void SimulatorSession::setLine(const Args& a)
     }
 }
 
+// "host:port", the port 1-65535.  False, and nothing stored, otherwise.
+static bool parseHostPort(const std::string& text, std::string& host, int& port)
+{
+    const std::size_t colon = text.rfind(':');
+    if (colon == std::string::npos || colon == 0) return false;
+    const std::string digits = text.substr(colon + 1);
+    if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) return false;
+    const long long n = std::strtoll(digits.c_str(), nullptr, 10);
+    if (n < 1 || n > 65535) return false;
+    host = text.substr(0, colon);
+    port = static_cast<int>(n);
+    return true;
+}
+
+void SimulatorSession::setTwx1(const Args& a)
+{
+    requireConfigurable();
+    const std::string usage = "set terminal twx1 <bus> listen <host>:<port>|off";
+    need(a, 5, usage);
+    if (a[3].size() != 1 || a[3][0] < '0' || a[3][0] >= '0' + EmulatorConfig::kTwinaxBuses)
+        throw MonitorError(fmt::format("twx1: bus must be 0-{}", EmulatorConfig::kTwinaxBuses - 1));
+    configuration::Twx1Config next;
+    if (eq(a[4], "listen")) {
+        need(a, 6, usage);
+        if (!parseHostPort(a[5], next.host, next.port)) throw MonitorError("twx1: listen needs host:port");
+    } else if (!eq(a[4], "off")) {
+        throw MonitorError(usage);
+    }
+    definition_.twx1[static_cast<std::size_t>(a[3][0] - '0')] = next;
+    reconcileTwx1();
+}
+
+void SimulatorSession::reconcileTwx1()
+{
+    // What moves or goes is closed first, so an endpoint can change buses.
+    for (std::size_t bus = 0; bus < twx1_.size(); bus++) {
+        const configuration::Twx1Config& want = definition_.twx1[bus];
+        if (twx1_[bus] && (!want.enabled() || twx1_[bus]->endpoint() != want.endpoint())) twx1_[bus].reset();
+    }
+    for (std::size_t bus = 0; bus < twx1_.size(); bus++) {
+        const configuration::Twx1Config& want = definition_.twx1[bus];
+        if (!want.enabled() || twx1_[bus]) continue;
+        auto fresh = std::make_unique<host::Twx1Listener>(static_cast<int>(bus), want.host, want.port, &listenerTrace_);
+        try {
+            fresh->listen();
+        } catch (const std::runtime_error& e) {
+            if (bindFailureIsFatal()) throw MonitorError(e.what());
+            fmt::print("warning: {}\n", e.what());
+            continue;
+        }
+        twx1_[bus] = std::move(fresh);
+        fmt::print("twx1 {}: listening on {}\n", bus, want.endpoint());
+    }
+}
+
 void SimulatorSession::setMultiplex(const Args& a)
 {
     requireConfigurable();
@@ -887,23 +946,8 @@ void SimulatorSession::setMultiplex(const Args& a)
     need(a, 4, prefix + " on|off | " + prefix + " listen <host>:<port>");
     if (eq(a[3], "listen")) {
         need(a, 5, prefix + " listen <host>:<port>");
-        const std::string& v = a[4];
-        std::size_t colon = v.rfind(':');
-        int port = 0;
-        bool ok = colon != std::string::npos && colon >= 1;
-        if (ok) {
-            std::string p = v.substr(colon + 1);
-            ok = !p.empty();
-            for (char c : p) if (!std::isdigit(static_cast<unsigned char>(c))) ok = false;
-            if (ok) {
-                long long n = std::strtoll(p.c_str(), nullptr, 10);
-                ok = n >= 1 && n <= 65535;
-                port = static_cast<int>(n);
-            }
-        }
-        if (!ok) throw MonitorError(prefix + " listen needs host:port");
-        definition_.multiplexHost = v.substr(0, colon);
-        definition_.multiplexPort = port;
+        if (!parseHostPort(a[4], definition_.multiplexHost, definition_.multiplexPort))
+            throw MonitorError(prefix + " listen needs host:port");
         // Moving the listener while it is up is a rebind, not a toggle.
         if (multiplexer_) {
             multiplexer_->rebind(definition_.multiplexHost, definition_.multiplexPort);
@@ -958,6 +1002,9 @@ void SimulatorSession::getTerminalConfiguration()
 {
     fmt::print("terminal multiplex {}\n", definition_.stationMultiplex ? "on" : "off");
     fmt::print("terminal multiplex listen {}:{}\n", definition_.multiplexHost, definition_.multiplexPort);
+    for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
+        if (definition_.twx1Bus(bus))
+            fmt::print("terminal twx1 {} listen {}\n", bus, definition_.twx1[static_cast<std::size_t>(bus)].endpoint());
     for (const StationConfig& s : definition_.stations) {
         std::string transport = s.isConsole() ? "operator"
             : s.isPrinter() && s.printerOutput == "console" ? "output console"
@@ -977,6 +1024,12 @@ void SimulatorSession::showTerminals()
     fmt::print("terminal transport {}\n", definition_.stationMultiplex
         ? "multiplex " + definition_.multiplexHost + ":" + std::to_string(definition_.multiplexPort)
         : std::string("per-station listeners"));
+    for (const auto& cable : twx1_) {
+        if (!cable) continue;
+        const std::string peer = cable->peer();
+        fmt::print("  twx1 {}  {:<24} {}, {} messages, {} answers\n", cable->bus(), cable->endpoint(),
+                   peer.empty() ? "listening" : "connected " + peer, cable->messages(), cable->answers());
+    }
     for (const StationConfig& s : definition_.stations) {
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
@@ -1093,7 +1146,7 @@ std::vector<host::MultiplexStationView> SimulatorSession::multiplexStations()
     });
     std::vector<host::MultiplexStationView> view;
     for (const StationConfig* s : ordered) {
-        if (s->isPrinter()) continue;
+        if (s->isPrinter() || definition_.twx1Bus(s->port)) continue;
         host::MultiplexStationView v;
         v.id = s->id();
         v.isConsole = s->port == 0 && s->address == 0;
@@ -1181,7 +1234,7 @@ int SimulatorSession::multiplexDisplayStations() const
 {
     int n = 0;
     for (const StationConfig& s : definition_.stations)
-        if (!s.isPrinter() && !s.isConsole()) ++n;
+        if (!s.isPrinter() && !s.isConsole() && !definition_.twx1Bus(s.port)) ++n;
     return n;
 }
 

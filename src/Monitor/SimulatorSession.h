@@ -2,6 +2,7 @@
 // exist independently; IPL latches them into a lazily constructed machine.
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -14,6 +15,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Host/StationBackend.h"
 #include "Host/StationMultiplexer.h"
+#include "Host/Twx1Listener.h"
 #include "Machine/Machine.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
@@ -111,6 +113,9 @@ private:
     void setDevice(const Args& a);
     void setStation(const Args& a);
     void setMultiplex(const Args& a);
+    void setTwx1(const Args& a);
+    // Bring the TWX1 listeners in line with the definition.
+    void reconcileTwx1();
     void setLine(const Args& a);
     void showConfigurableStations();
     void showStatus();
@@ -172,6 +177,9 @@ private:
     Tracer listenerTrace_;
     Tracer multiplexerTrace_;
     std::unique_ptr<host::StationMultiplexer> multiplexer_;
+    // The TWX1 listeners by bus.  Outlive every machine, as the terminals
+    // plugged into them do.
+    std::array<std::unique_ptr<host::Twx1Listener>, configuration::EmulatorConfig::kTwinaxBuses> twx1_;
     uint32_t pendingTrace_ = TraceNone;
     std::string snapshotMediaDirectory_;
 };

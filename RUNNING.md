@@ -448,6 +448,31 @@ set station default                            # back to the built-in seven stat
 A command file that declares any station defines the whole station set;
 one that declares none gets the built-in seven.
 
+### Twinax terminals over TCP (TWX1)
+
+A terminal emulator that runs a real terminal's firmware, such as em34xx,
+speaks twinax rather than 5250. TWX1 carries the twinax frames of one bus
+over TCP:
+
+```
+set terminal twx1 0 listen 127.0.0.1:5251      # bus 0 is a TWX1 cable
+set terminal twx1 0 off                        # back to TN5250
+```
+
+The number is the bus, the port in a station's `port.address`. The listener
+is up as soon as it is set, so a terminal can be connected before the IPL,
+as SSP expects of its console. One client is the cable of the whole bus and
+may answer for any of its seven addresses. Nothing says what is connected:
+the work station controller finds out by polling, as it does on hardware.
+A client that connects or hangs up is a cable plugged in or unplugged, and
+with no client the bus is silent.
+
+A TWX1 bus has no TN5250 stations, and with bus 0 on TWX1 there is no
+built-in console: `console` commands need the terminal instead. `show
+terminal` lists the listeners and `trace ws` the messages. TWX1 needs the
+microcode CSP (`set machine csp-type microcode`). TWX1 has no sign-on or
+encryption, so keep it on the loopback address or a network you trust.
+
 ### Screen size: 24x80 or 27x132
 
 SSP decides how big a display station's screen is from the device code

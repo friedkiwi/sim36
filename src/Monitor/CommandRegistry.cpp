@@ -283,8 +283,12 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"default"});
             out.paths = true;
         } else if (at(1, "terminal") && pos == 2) {
-            words({"multiplex"});
-        } else if (at(1, "terminal") && pos == 3) {
+            words({"multiplex", "twx1"});
+        } else if (at(1, "terminal") && at(2, "twx1") && pos == 3) {
+            words({"0", "1", "2", "3", "4", "5", "6", "7"});
+        } else if (at(1, "terminal") && at(2, "twx1") && pos == 4) {
+            words({"listen", "off"});
+        } else if (at(1, "terminal") && at(2, "multiplex") && pos == 3) {
             words({"on", "off", "listen"});
         }
     } else if (verb == "save") {

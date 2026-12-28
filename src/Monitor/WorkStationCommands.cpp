@@ -553,6 +553,10 @@ std::string MonitorCli::consolePutText(const std::vector<std::string>& a)
 
 void MonitorCli::consoleCommand(const std::vector<std::string>& a)
 {
+    if (m_.config.twx1Bus(0)) {
+        fmt::print("console: bus 0 is a TWX1 cable\n");
+        return;
+    }
     host::WorkstationBackend* backend = findConsoleBackend();
     if (backend == nullptr) {
         fmt::print("no console attachment: no station has `role console`\n");
