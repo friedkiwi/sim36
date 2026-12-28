@@ -148,6 +148,7 @@ void MonitorCli::executeTokens(const std::vector<std::string>& a)
     else if (verb == "cptcstate") cptcState(a);
     else if (verb == "tutopology") tuTopology(a);
     else if (verb == "diskette") diskette(a);
+    else if (verb == "export") exportMedia(a);
     else if (verb == "tape") tape(a);
     else if (verb == "dsktread") disketteRead(a);
     else if (verb == "dsktwrite") disketteWrite(a);
