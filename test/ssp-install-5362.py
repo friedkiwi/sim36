@@ -25,7 +25,8 @@ starts from the checkpoint the stage before saved:
              SSP's IPL procedure to its main menu, then one harmless command
              (STATUS), whose display waits for the next command.  After the
              checkpoint, CATALOG: SSP lists the disk on a 27 x 132 screen,
-             and Enter at its prompt brings back the 24 x 80 menu.  Then
+             and Enter at its prompt brings back the 24 x 80 menu.
+             Its heading rows hold no stray pieces of other headings.  Then
              BLDLIBR TESTLIB,40 twice: the first builds the library (the
              user VTOC, as `vtoc user` reads it from the disk, gains a
              TESTLIB library entry) and the menu comes back; the second is
@@ -424,6 +425,17 @@ def main():
         if not wide or listing[0] <= 24 or shown[listing_at - 2][4] != listing[4]:
             print('FAIL: session: the listing should reach past column 80 (rows %s) and wait with the cursor below '
                   'row 24 (cursor %d,%d)' % (wide, listing[0], listing[1]))
+            return 1
+        # The heading rows hold nothing where another heading's pieces once
+        # landed: the row after the title is blank past column 80, and the
+        # row after that is blank up to its date on the right (columns 1-118).
+        # Pieces read from the wrong sector of the message member broke both.
+        titled = [i for i, row in enumerate(listing[4]) if i > 0 and row.strip()]
+        title = titled[0] if titled else 0
+        if title + 2 >= len(listing[4]) or listing[4][title + 1][80:].strip() or \
+                listing[4][title + 2][:118].strip():
+            print('FAIL: session: CATALOG\'s heading rows %d-%d should be blank past column 80 and before column 119'
+                  % (title + 2, title + 3))
             return 1
         if back[5] != (24, 80) or len(back[4]) != 24 or (back[0], back[1]) != (menu[0], menu[1]):
             print('FAIL: session: Enter after the listing should bring back the 24 x 80 menu; %dx%d, cursor %d,%d'

@@ -3107,25 +3107,12 @@ then shows 27 rows of 132; a TN5250 client on the console needs a
 27 x 132 terminal type to show them (`tn5250 env.TERM=IBM-3477-FG ...`,
 RUNNING.md "Screen size: 24x80 or 27x132").
 
-**Open: CATALOG's heading lines carry pieces of other headings (2026-12-28).**
-On the microcode CSP, rows 8-14 of the listing's first page show text
-from other heading lines, a diskette heading among them, and lines cut
-off in mid-word. The station is not the cause. `trace ws` shows that the
-pieces are already in the Write Activate data the work station
-controller's code sends for each line (one 131-byte line written to row
-26, then 23 row moves of 132 positions). The station draws those bytes
-as sent. Its 132-position row moves and writes were checked against the
-3477's firmware under em34xx (§18.3), and the screen does not change when
-the overrun rules are applied. Nor is it SSP's own text. On the native
-CSP, SSP 5.1 (the r5.1 volume, console at 24 x 80) and SSP 5.0 (the r5
-volume, station 0.1 at 27 x 132) build the same heading lines clean. The
-one exception is a single fragment on the pack line, which SSP leaves on
-the native machine too. So the lines go wrong upstream of the station.
-That is somewhere on the microcode CSP's path from SSP's print line to
-the controller's data stream, or in what the microcode-run install wrote
-to the disk. It is not found yet. `snapshot extract` of the session
-checkpoint's disk, compared with a native 5.1 volume, would tell the two
-apart.
+CATALOG's heading lines once carried pieces of other headings. The cause
+was the 21ED scan's late hit (§18.5): SSP read the heading message
+member's sectors one sector late, and on a disk installed before that
+fix the lines draw clean too, so the install was never at fault; stage 5
+of `ssp_install_5362` checks that the heading rows stay blank where the
+pieces landed.
 
 `console screen` shows the console at any point; `diskette` counts what the
 microcode's diskette card read; `show csp` shows the panel SRC and the
