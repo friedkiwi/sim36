@@ -2906,6 +2906,10 @@ fitted. It ends with the same SRC as without. `selftest_5362_line_setup`
 takes option 1000: the checkout tests the card, and the setup must run to its
 end. Nothing of IBM's code is changed for it.
 
+By hand, `test/ssp-install-5362.py --line` installs SSP on the machine with
+the card (section 21.3): the setup and the Reload both test it. It goes from
+power-on to a signed-on session.
+
 By hand, an SSP 5.1 disk generated without the card was IPLed with option
 0000: the sign-on panel, the SRC and the MSP's instruction count are the same
 with the card and without it.
@@ -3296,6 +3300,8 @@ saves a library to each, ejects it, and in a second run from the session
 checkpoint restores the library from the image (`FORMAT`) or from the
 exported ImageDisk file (`FORMAT2`). It checks the image's size and labels
 and the VTOC. From scratch the gate takes about 15 minutes. With
+`--line`, which ctest does not run, the machine has the communications line
+card and the run ends after the session. With
 `SIM36_SSP_INSTALL_CHECKPOINTS` set to a folder it keeps each stage's
 checkpoint there and a later run starts from the last good one. It needs
 `SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder
