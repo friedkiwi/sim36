@@ -557,6 +557,7 @@ void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, 
     restored.autoinstallCache = live.autoinstallCache;
     restored.multiplexHost = live.multiplexHost;
     restored.multiplexPort = live.multiplexPort;
+    restored.twx1 = live.twx1;
     for (auto& s : restored.stations)
         for (const auto& l : live.stations)
             if (l.id() == s.id()) {

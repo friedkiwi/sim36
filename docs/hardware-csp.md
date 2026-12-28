@@ -1922,6 +1922,24 @@ station; time-outs belong to the adapter. `TwinaxCabling` maps port and
 address to a station. The machine builds the console station and plugs it in
 at port 0, address 0 of `MicrocodeControlProcessor::twinaxCabling()`.
 
+A port can be a cable instead (`TwinaxCabling::plugCable`): the adapter
+then gives every message for the port, whatever its address, to a
+`host::TwinaxCable`, and no model station is used there.
+`host::Twx1Listener` is such a cable over TCP (`set terminal twx1 <bus>
+listen <host>:<port>`). Each message goes out as one TWX1 record, first the
+command frame with the station's address, the last frame with address 7,
+and the client's record is the answer; an empty one, or no client, is a
+time-out to the adapter. The exchange happens on the CSP's thread while
+guest time stands still, so a slow client never makes the controller time
+out; one that has not answered after 500 ms is unplugged. While a client is
+connected `start` holds guest time to the host's clock
+(`machine::RealTimePacer`), since a real terminal's own timers run on it.
+A checkpoint holds no state of a terminal on a cable. One saved with the
+built-in console loads on a machine whose bus 0 is a cable, and the other
+way round; the controller then finds a station that has just been powered
+on. SSP sets it up again. The customer setup diskette does not: its program
+stops with a processor check, so connect the terminal before its IPL.
+
 `machine::TwinaxConsoleHost` shows the station through the existing console
 attachment. Each time the controller polls the station, the host does two
 things:
@@ -3133,7 +3151,7 @@ the adapter's ninth count bit on transmit (18.3).
 ### 21.3 The gate
 
 `test/ssp-install-5362.py` (ctest `ssp_install_5362`, labels `firmware` and
-`slow`) runs the route in five stages, each from the checkpoint the one
+`slow`) runs the route in six stages, each from the checkpoint the one
 before saved: the setup to its menu, Configure-Customize and the Reload to
 the sign-on panel, the Reload through every volume to generation complete,
 the disk IPL to the IPL sign-on panel, and the session: the first sign-on to
@@ -3147,7 +3165,9 @@ display replaces the menu and waits with the cursor back in the command
 field. `CATALOG`'s listing has to be on a 27 x 132 screen (the status
 line's size, 27 rows of 132 drawn, text past column 80, the cursor below
 row 24, waiting), and Enter has to bring the menu back at 24 x 80 with the
-cursor in its command field. From scratch it takes about 12 minutes (725 s on the development machine; the session stage alone about 40 s). With
+cursor in its command field. A sixth stage signs on from the IPL checkpoint
+at a stand-in terminal on a TWX1 cable (`sim36_twx1_terminal`), after
+unplugging and replugging it, and has to reach the same menu. From scratch it takes about 12 minutes (725 s on the development machine; the session stage alone about 40 s). With
 `SIM36_SSP_INSTALL_CHECKPOINTS` set to a folder it keeps each stage's
 checkpoint there and a later run starts from the last good one. It needs
 `SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder

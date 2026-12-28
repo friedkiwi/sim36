@@ -65,6 +65,9 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     line("terminal:");
     line(fmt::format("  multiplex              {}", onOff(c.stationMultiplex)));
     line(fmt::format("  multiplex listen       {}:{}", c.multiplexHost, c.multiplexPort));
+    for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
+        if (c.twx1Bus(bus))
+            line(fmt::format("  twx1 {} listen          {}", bus, c.twx1[static_cast<std::size_t>(bus)].endpoint()));
     line(fmt::format("  auto-signon            {}", onOff(c.listenerAutoSignOn)));
 
     line("stations:");
@@ -351,6 +354,10 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
                          quoteArgument(c.multiplexHost + ":" + std::to_string(c.multiplexPort))));
     if (c.stationMultiplex != fresh.stationMultiplex)
         line(fmt::format("set terminal multiplex {}", onOff(c.stationMultiplex)));
+    for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
+        if (c.twx1Bus(bus))
+            line(fmt::format("set terminal twx1 {} listen {}", bus,
+                             quoteArgument(c.twx1[static_cast<std::size_t>(bus)].endpoint())));
 
     // A path is never a default, so an attached medium is always written.
     const std::string diskMode = fixedDiskMode(c);

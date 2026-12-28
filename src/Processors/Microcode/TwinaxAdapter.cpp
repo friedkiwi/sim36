@@ -195,6 +195,12 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
         const auto address = static_cast<uint8_t>(portAddress & 7);
         TwinaxStation* st = station(port, address);
         if (st != nullptr) st->lineTime(t);
+        host::TwinaxCable* cable = stations_ != nullptr ? stations_->cableAt(port) : nullptr;
+        // One message to whatever is at the address, and its answer.
+        const auto send = [st, cable, address](const std::vector<uint8_t>& bytes) {
+            if (cable != nullptr) return cable->exchange(host::TwinaxCable::message(address, bytes));
+            return st != nullptr ? st->receive(bytes) : std::vector<TwinaxFrame>{};
+        };
         if (!(flags & (kSicbReceive | kSicbChain | kSicbTransmit)) && (select & 0x31) == 0x01) {
             // Data from main storage: the count comes from the block's third
             // byte and the partner register (work register 4 + (select & 2))
@@ -216,8 +222,7 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
             const int n = (((flags & 0x01) << 8) | extra) + 1;   // nine bits, word 0 bit 01 the ninth
             st1_ |= kSt1ReceiveEnable;
             ctl_ |= kCtlSampledReceive;
-            const std::vector<TwinaxFrame> frames =
-                st != nullptr ? st->receive({command}) : std::vector<TwinaxFrame>{};
+            const std::vector<TwinaxFrame> frames = send({command});
             if (frames.empty()) {
                 timeout = true;
                 t += kTimeout;
@@ -270,11 +275,9 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
             // count byte with flag 01 as its ninth bit, as for a receive (a
             // 256-byte Write Activate is flags 21, count 00).
             const int data = ((flags & 0x01) << 8) | extra;
-            if (st != nullptr) {
-                std::vector<uint8_t> out{command};
-                for (int j = 0; j < data; ++j) out.push_back(byteAt(at + static_cast<uint32_t>(j)));
-                st->receive(out);
-            }
+            std::vector<uint8_t> out{command};
+            for (int j = 0; j < data; ++j) out.push_back(byteAt(at + static_cast<uint32_t>(j)));
+            send(out);
             at += static_cast<uint32_t>(data);
             t += kFrameTime * static_cast<uint64_t>(data + 1);
         }
