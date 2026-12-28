@@ -2,6 +2,8 @@
 
 #include <iterator>
 #include <stdexcept>
+#include <system_error>
+#include <utility>
 
 #include "Monitor/CommandRegistry.h"
 
@@ -115,6 +117,19 @@ std::string traceFlagsToString(uint32_t flags)
     return s;
 }
 
+// Where the output has no buffer, as on Windows, fmt::print throws when a
+// write fails: a full disk, a closed pipe.  The line is lost and nothing
+// else: a host thread or a destructor that traces must not end the program.
+template <typename... Args>
+void Tracer::print(fmt::format_string<Args...> format, Args&&... args)
+{
+    try {
+        fmt::print(out_, format, std::forward<Args>(args)...);
+    } catch (const std::system_error&) {
+        ++lost_;
+    }
+}
+
 void Tracer::emit(uint32_t f, const char* tag, const std::string& msg)
 {
     if (!on(f)) return;
@@ -127,14 +142,14 @@ void Tracer::emit(uint32_t f, const char* tag, const std::string& msg)
         if (deferredCount_ < kDeferredCapacity) ++deferredCount_;
         return;
     }
-    fmt::print(out_, "{:<5} {}\n", tag, msg);
+    print("{:<5} {}\n", tag, msg);
 }
 
 void Tracer::write(const char* tag, const std::string& msg)
 {
     std::lock_guard<std::mutex> lock(gate_);
     ++lines_;
-    fmt::print(out_, "{:<5} {}\n", tag, msg);
+    print("{:<5} {}\n", tag, msg);
 }
 
 int Tracer::deferred()
@@ -157,11 +172,11 @@ void Tracer::flushDeferred(const std::string& why)
 {
     std::lock_guard<std::mutex> lock(gate_);
     if (deferredCount_ == 0) return;
-    fmt::print(out_, "--- deferred trace: last {} lines before {} ---\n", deferredCount_, why);
+    print("--- deferred trace: last {} lines before {} ---\n", deferredCount_, why);
     const int first = (deferredNext_ - deferredCount_ + kDeferredCapacity) % kDeferredCapacity;
     for (int i = 0; i < deferredCount_; ++i)
-        fmt::print(out_, "{}\n", deferred_[static_cast<std::size_t>((first + i) % kDeferredCapacity)]);
-    fmt::print(out_, "--- end deferred trace ---\n");
+        print("{}\n", deferred_[static_cast<std::size_t>((first + i) % kDeferredCapacity)]);
+    print("--- end deferred trace ---\n");
     deferredCount_ = 0;
     deferredNext_ = 0;
 }
