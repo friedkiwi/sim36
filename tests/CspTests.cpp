@@ -222,7 +222,7 @@ TEST_CASE("SVC 52 reads and relocates logical ranges through nonadjacent page fr
 // first page through the request block's map table, and the transfer runs
 // on through the block that page lands in, whatever the live registers
 // say.  When the block ends before the transfer does the call is refused,
-// and the refusal says why - "handler returned false without a diagnostic"
+// and the refusal says why - "handler failed without a diagnostic"
 // is not an answer a stop may give.
 TEST_CASE("SVC 51 gets through a translated buffer that crosses a page, and names a buffer it cannot place")
 {
