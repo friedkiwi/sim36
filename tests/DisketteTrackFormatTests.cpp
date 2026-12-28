@@ -341,7 +341,7 @@ TEST_CASE("track format: a capture formatted in another layout survives a checkp
     CHECK(d.first(76, 1, 26, 256, deleted) == 0x55);
 }
 
-TEST_CASE("diskette export: the image, its marks and a new layout come back from the ImageDisk file")
+TEST_CASE("export diskette0: the image, its marks and a new layout come back from the ImageDisk file")
 {
     Image file(labelled());
     const fs::path imd = file.dir / "out.imd";
@@ -353,7 +353,7 @@ TEST_CASE("diskette export: the image, its marks and a new layout come back from
         for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(i);
         REQUIRE(d.medium.write(7, 1, {7, 1, 15, 2}, data.data(), data.size(), true) == Result::Written);
         const std::string said = monitor::media::disketteExport(*d.drive.medium(), imd.string(), false);
-        CHECK(contains(said, "diskette export: 154 tracks"));
+        CHECK(contains(said, "export diskette0: 154 tracks"));
         CHECK_FALSE(contains(said, "not complete"));
         CHECK(contains(refusal([&] { monitor::media::disketteExport(*d.drive.medium(), imd.string(), false); }),
                        "exists; use --yes"));
@@ -380,7 +380,7 @@ TEST_CASE("diskette export: the image, its marks and a new layout come back from
     CHECK(std::distance(fs::directory_iterator(file.dir), fs::directory_iterator()) == 2);
 }
 
-TEST_CASE("diskette export: an unfinished format is written with its own IDs and said to be unfinished")
+TEST_CASE("export diskette0: an unfinished format is written with its own IDs and said to be unfinished")
 {
     Image file(labelled());
     Drive d(file.open());

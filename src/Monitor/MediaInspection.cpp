@@ -627,18 +627,18 @@ std::string unsavedOn(const DisketteBackend& d)
 void warnUnsaved(const DisketteBackend* d)
 {
     const std::string what = d == nullptr ? std::string() : unsavedOn(*d);
-    if (!what.empty()) fmt::print("diskette0: {} lost; use 'diskette export' before eject\n", what);
+    if (!what.empty()) fmt::print("diskette0: {} lost; use 'export diskette0' before eject\n", what);
 }
 
 std::string disketteExport(DisketteBackend& d, const std::string& path, bool replace)
 {
     const storage::DisketteGeometry& g = d.geometry();
-    if (!d.formatted() && d.heldTracks() == 0) throw MonitorError("diskette export: the diskette is not formatted");
+    if (!d.formatted() && d.heldTracks() == 0) throw MonitorError("export diskette0: the diskette is not formatted");
     std::error_code ec;
     if (std::filesystem::exists(path, ec)) {
         if (std::filesystem::equivalent(path, d.path(), ec))
-            throw MonitorError("diskette export: " + path + " is the diskette in the drive; use another file");
-        if (!replace) throw MonitorError("diskette export: " + path + " exists; use --yes to replace it");
+            throw MonitorError("export diskette0: " + path + " is the diskette in the drive; use another file");
+        if (!replace) throw MonitorError("export diskette0: " + path + " exists; use --yes to replace it");
     }
     std::vector<install::ImageDiskTrack> tracks;
     for (int c = 0; c < g.cylinders(); ++c)
@@ -655,7 +655,7 @@ std::string disketteExport(DisketteBackend& d, const std::string& path, bool rep
                 for (int r = 1; d.formatted() && r <= g.trackSectors(c, h); ++r) {
                     install::ImageDiskTrack::Sector s{c, h, r, d.deletedMark(c, h, r), {}};
                     if (!d.readRecord(c, h, r, s.data))
-                        throw MonitorError(fmt::format("diskette export: cannot read cylinder {} head {} record {}", c, h, r));
+                        throw MonitorError(fmt::format("export diskette0: cannot read cylinder {} head {} record {}", c, h, r));
                     t.sectors.push_back(std::move(s));
                 }
             }
@@ -669,7 +669,7 @@ std::string disketteExport(DisketteBackend& d, const std::string& path, bool rep
     try {
         bytes = install::ImageDisk::fromTracks(comment, tracks);
     } catch (const install::ImageDiskError& e) {
-        throw MonitorError(std::string("diskette export: ") + e.what());
+        throw MonitorError(std::string("export diskette0: ") + e.what());
     }
     // Written beside the file and renamed over it, so a failed write leaves
     // what was there.
@@ -679,10 +679,10 @@ std::string disketteExport(DisketteBackend& d, const std::string& path, bool rep
         host::HostFile::replace(part, path);
     } catch (const std::exception&) {
         std::filesystem::remove(part, ec);
-        throw MonitorError("diskette export: cannot write " + path);
+        throw MonitorError("export diskette0: cannot write " + path);
     }
-    std::string out = fmt::format("diskette export: {} tracks, {} bytes to {}\n", tracks.size(), bytes.size(), path);
-    if (d.heldTracks() > 0) out += "diskette export: the format is not complete; SIM/36 cannot mount this file\n";
+    std::string out = fmt::format("export diskette0: {} tracks, {} bytes to {}\n", tracks.size(), bytes.size(), path);
+    if (d.heldTracks() > 0) out += "export diskette0: the format is not complete; SIM/36 cannot mount this file\n";
     return out;
 }
 
@@ -698,12 +698,14 @@ std::string disketteCommand(DisketteBackend& d, const std::vector<std::string>& 
             throw MonitorError("diskette extract <name|id> <file> [text]");
         return disketteExtract(d, a[2], a[3], a.size() == 5);
     }
-    if (what == "export") {
-        if (a.size() < 3 || a.size() > 4 || (a.size() == 4 && lower(a[3]) != "--yes"))
-            throw MonitorError("diskette export <file.imd> [--yes]");
-        return disketteExport(d, a[2], a.size() == 4);
-    }
-    throw MonitorError("diskette vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]|export <file.imd> [--yes]");
+    throw MonitorError("diskette vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]");
+}
+
+std::string exportCommand(DisketteBackend& d, const std::vector<std::string>& a)
+{
+    if (a.size() < 3 || a.size() > 4 || lower(a[1]) != "diskette0" || (a.size() == 4 && lower(a[3]) != "--yes"))
+        throw MonitorError("export diskette0 <file.imd> [--yes]");
+    return disketteExport(d, a[2], a.size() == 4);
 }
 
 processors::microcode::CspConvention conventionForModel(const std::string& model)
@@ -948,9 +950,14 @@ bool inspectAttached(const configuration::EmulatorConfig& config, const std::vec
     const std::string verb = lower(a[0]);
     const std::string what = a.size() > 1 ? lower(a[1]) : "";
     if (verb == "diskette" &&
-        (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract" || what == "export")) {
+        (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract")) {
         auto d = openAttachedDiskette(config, true);
         fmt::print("{}", disketteCommand(*d, a));
+        return true;
+    }
+    if (verb == "export" && what == "diskette0") {
+        auto d = openAttachedDiskette(config, true);
+        fmt::print("{}", exportCommand(*d, a));
         return true;
     }
     if (verb == "tape" && (what == "vtoc" || what == "files")) {

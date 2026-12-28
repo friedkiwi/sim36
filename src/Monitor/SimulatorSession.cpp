@@ -399,15 +399,15 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "stations" && !machineConstructed()) { showConfigurableStations(); return; }
 
-    if (verb == "diskette" && a.size() == 3 && eq(a[1], "export")) {
+    if (verb == "export" && a.size() == 3 && eq(a[1], "diskette0")) {
         // An existing file is replaced only on confirmation, as `create`
         // replaces an image.
         const std::string out = resolvePath(a[2]);
         std::error_code ec;
         if (std::filesystem::exists(out, ec)) {
             if (!confirm(out + " exists and will be replaced. Continue?",
-                         "diskette export: " + out + " exists; use --yes to replace it")) {
-                fmt::print("diskette export cancelled\n");
+                         "export diskette0: " + out + " exists; use --yes to replace it")) {
+                fmt::print("export cancelled\n");
                 return;
             }
             Args confirmed = a;
@@ -461,7 +461,8 @@ std::vector<std::string> SimulatorSession::resolveRuntimePaths(const Args& a) co
     else if (v == "set" && b.size() > 3 && (eq(b[1], "csp") || toLower(b[1]).rfind("csp:", 0) == 0) &&
              eq(b[2], "symbols") && !eq(b[3], "off"))
         b[3] = resolvePath(b[3]);
-    else if (v == "diskette" && b.size() > 2 && (eq(b[1], "insert") || eq(b[1], "export"))) b[2] = resolvePath(b[2]);
+    else if (v == "diskette" && b.size() > 2 && eq(b[1], "insert")) b[2] = resolvePath(b[2]);
+    else if (v == "export" && b.size() > 2) b[2] = resolvePath(b[2]);
     else if (v == "diskette" && b.size() > 3 && eq(b[1], "extract")) b[3] = resolvePath(b[3]);
     else if (v == "lib" && b.size() > 4 && eq(b[1], "cs") && eq(b[3], "extract")) b[4] = resolvePath(b[4]);
     else if (v == "tape" && b.size() > 2 && (eq(b[1], "load") || eq(b[1], "init"))) b[2] = resolvePath(b[2]);

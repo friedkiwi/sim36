@@ -1,5 +1,5 @@
 ### Features
-- `diskette export <file.imd> [--yes]` writes the diskette in the drive to an
+- `export diskette0 <file.imd> [--yes]` writes the diskette in the drive to an
   ImageDisk file, with its deleted-data marks and the changes a mounted `.IMD`
   keeps in memory. Before IPL it exports the attached diskette.
 

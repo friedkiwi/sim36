@@ -341,7 +341,7 @@ Tracks in a new sector size stay in memory until cylinders 1 to 74 are done;
 then the image is rewritten. If the format stops before that, the image is
 unchanged and `diskette` lists the tracks as `unsaved`.
 
-`diskette export <file.imd> [--yes]` writes the diskette in the drive (before
+`export diskette0 <file.imd> [--yes]` writes the diskette in the drive (before
 IPL, the attached one) as an ImageDisk file. It includes what an image file
 cannot hold: unfinished formats, deleted-data marks, and the changes made to a
 mounted `.IMD`, which are in memory only. `diskette eject`, `detach`, `reset`

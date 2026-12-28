@@ -50,7 +50,7 @@ std::string disketteModules(storage::DisketteBackend& d, const std::string& key)
 // text alone) written to a host file.  Returns the report line.
 std::string disketteExtract(storage::DisketteBackend& d, const std::string& key, const std::string& path, bool textOnly);
 
-// `diskette export <file.imd> [--yes]`: the diskette as it is now, tracks
+// `export diskette0 <file.imd> [--yes]`: the diskette as it is now, tracks
 // held in memory and deleted-data marks included, as an ImageDisk file.  An
 // existing file is replaced only with `replace`; the mounted image never is.
 std::string disketteExport(storage::DisketteBackend& d, const std::string& path, bool replace);
@@ -87,6 +87,9 @@ std::string disassembleModule(const MediaModule& m, long long address, int count
 // diskette vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]|
 // export <file.imd> [--yes]
 std::string disketteCommand(storage::DisketteBackend& d, const std::vector<std::string>& a);
+
+// `export`, on the diskette named by the command.
+std::string exportCommand(storage::DisketteBackend& d, const std::vector<std::string>& a);
 // vtoc [system|user]
 std::string vtocCommand(const storage::DiskBackend& disk, const std::vector<std::string>& a);
 // The 21ED drives' writes since power-on, by card and device (the microcode

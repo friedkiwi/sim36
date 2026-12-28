@@ -304,7 +304,7 @@ def diskette_stage(sim, work, keep, ros, session, option, sectors, size, again):
     body += command('INIT %s,SIM36GT,%s' % (VOLUME, option), FORMAT_DISKETTE)
     body += command('BLDLIBR %s,40' % LIBRARY, BUILD)
     body += command('SAVELIBR %s,1,%s' % (LIBRARY, VOLUME), SAVE_LIBRARY) + 'vtoc user\n'
-    body += 'diskette export "%s"\ndiskette eject\n' % path('imd')
+    body += 'export diskette0 "%s"\ndiskette eject\n' % path('imd')
     text = run_stage(sim, work, keep, name + '-save', ros, session, body)
     messages = [m for m in (message_id(s[4]) for s in st.screens(text)) if m]
     vtocs = user_vtocs(text)
@@ -324,7 +324,7 @@ def diskette_stage(sim, work, keep, ros, session, option, sectors, size, again):
     if names != [LIBRARY] or any(not l.startswith('D ') for l in label[8:]):
         failures.append('%s: the label track should hold %s alone; %s' % (option, LIBRARY, names))
     if not os.path.isfile(path('imd')):
-        failures.append('%s: diskette export wrote no file' % option)
+        failures.append('%s: export diskette0 wrote no file' % option)
     if failures:
         return failures
     body = 'vtoc user\ndiskette eject\ndiskette insert "%s"\n' % path(again)
@@ -588,14 +588,14 @@ def main():
         terminal = os.environ.get('SIM36_TWX1_TERMINAL', '')
         if not terminal:
             print('ssp-install-5362: twx1 stage left out: no SIM36_TWX1_TERMINAL')
-            return 0
-        result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
-        wrong = twx1_failure(result, menu)
-        if wrong:
-            print('FAIL: twx1: ' + wrong)
-            print('\n'.join(result[2].splitlines()[-15:]))
-            return 1
-        print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
+        else:
+            result = twx1_session(sim, os.path.abspath(terminal), work, ros, point('ipl'))
+            wrong = twx1_failure(result, menu)
+            if wrong:
+                print('FAIL: twx1: ' + wrong)
+                print('\n'.join(result[2].splitlines()[-15:]))
+                return 1
+            print('ssp-install-5362: a terminal on a TWX1 cable survives an unplug and signs on to the main menu')
 
         # 7. diskettes formatted, saved to, ejected and read back.
         with concurrent.futures.ThreadPoolExecutor(len(FORMATS)) as pool:

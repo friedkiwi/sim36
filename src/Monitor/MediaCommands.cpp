@@ -95,6 +95,15 @@ constexpr int kDiskReadBuffer = 0x20000;
 
 }  // namespace
 
+void MonitorCli::exportMedia(const std::vector<std::string>& a)
+{
+    auto& drive = m_.media().diskette;
+    if (drive.hasMedium())
+        fmt::print("{}", media::exportCommand(*drive.medium(), a));
+    else
+        fmt::print("the diskette drive is empty\n");
+}
+
 void MonitorCli::diskette(const std::vector<std::string>& a)
 {
     auto& drive = m_.media().diskette;
@@ -125,8 +134,7 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
         what = "show";
     }
 
-    if (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract" ||
-        what == "export") {
+    if (what == "vtoc" || what == "files" || what == "map" || what == "modules" || what == "extract") {
         if (!drive.hasMedium()) {
             fmt::print("the diskette drive is empty\n");
             return;
@@ -136,8 +144,7 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     }
 
     if (what != "show") {
-        fmt::print("diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]|"
-                   "export <file.imd> [--yes]]\n");
+        fmt::print("diskette [insert <image>|eject|vtoc|files|map|modules [name|id]|extract <name|id> <file> [text]]\n");
         return;
     }
 
@@ -160,7 +167,7 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
     if (const std::string unsaved = media::unsavedOn(*drive.medium()); !unsaved.empty())
-        fmt::print("  unsaved     {} (in memory only; 'diskette export' keeps them)\n", unsaved);
+        fmt::print("  unsaved     {} (in memory only; 'export diskette0' keeps them)\n", unsaved);
     // What the guest asked of the drive is the device layer's to count.
     const auto& device = m_.devices().diskette;
     fmt::print("  reads {} ({} records)   writes {} ({} records)\n", device.readsIssued(), device.recordsRead(),
