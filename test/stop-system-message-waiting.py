@@ -113,7 +113,7 @@ def main():
         while not lit() and time.monotonic() < deadline:
             time.sleep(0.1)
         check("client receives Turn On Message Light (0B)", lit() and session.message_waiting)
-        wait_monitor("issues command 33 (set message waiting on)", timeout=30)
+        wait_monitor(") command 33 (set message waiting on)", timeout=30)
         check("trace: the display check issues command 33", True)
         mark = len(transcript)
         command("show console")

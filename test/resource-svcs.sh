@@ -243,9 +243,9 @@ check "21  dequeue is Equal when it found one     " "dequeue removed the caller'
 check "21  ...and nonequal when it did not        " 'found no element for this caller - condition 02'
 
 # --- the device bit: dispatch on the eyecatcher at XR2 (resource enqueue) ----
-check "21  device bit on a plain header proceeds  " 'has the device bit (0x04) but the halfword at XR2 000C03 is 0000, neither PU (D7E4) nor DA (C4C1): the resource enqueue hands it to the architected resource enqueue'
+check "21  device bit on a plain header proceeds  " 'device bit 04; halfword at XR2 000C03 is 0000, not PU or DA: architected enqueue'
 check "21  ...as an architected enqueue           " 'SVC 21: enqueue on resource queue 000C03 - inline 1 80 (level 0), Q 00, owner task block 000F00'
-check "21  device bit with DA at XR2 refuses      " 'the halfword at XR2 000C60 is C4C1 ("DA"): the resource enqueue switches on DA type 01'
+check "21  device bit with DA at XR2 refuses      " 'halfword at XR2 000C60 is C4C1 ("DA"): the resource enqueue switches on DA type 01'
 check "21  critical system resource now enqueues   " 'inline 1 83 (level 3), Q 20, owner task block 000F00'
 
 # --- nesting and SVC 20 ------------------------------------------------------
@@ -256,11 +256,11 @@ check "20  it walks the job's chain               " 'rebuild the active share le
 # the evaluation walk left there comes back as the ownership bit - which is why
 # both elements end 94 and the manual can say the LAST one is the owner.
 check "20  ...rewrites the element it nested over " 'SVC 20: AQE 00FF70 active level 34 -> 94'
-check "20  ...and makes the LAST one the owner    " 'SVC 20: 2 element(s) rebuilt; AQE 00FFD0 is now the owner (94)'
+check "20  ...and makes the LAST one the owner    " 'SVC 20: 2 elements rebuilt; AQE 00FFD0 is now the owner (94)'
 check "21  nested AQE returns its full allocation" '32 bytes freed (20-byte nested element)'
 check "21  nested release leaves SQS consistent  " '; invariants OK'
 check "20  a job with nothing queued is refused   " 'holds no allocation queue element for resource'
-check "20  ...naming the error exit, not guessing " 'takes the SVC error exit (90, 0) here'
+check "20  ...naming the error exit, not guessing " 'SVC error exit (90, 0)'
 
 # --- the round trip ----------------------------------------------------------
 check "21  A takes it exclusively                 " 'SVC 21: AQE 00FFF0 owns resource queue 000C03 - Equal'
@@ -270,7 +270,7 @@ check "21  ...and B leaves the ready list         " 'SVC 21: dispatch 0C40 -> 0D
 # B's task block: TB, ID 0002, tb+4 = 80 waiting, TB_STAT2 = 10 resource enqueue.
 check "21  B's task block shows the wait          " '000c40  e3 c2 00 02 80 10 00 40 00 00'
 check "21  A's dequeue hands the resource to B    " 'can share now - task block 0C40 is posted'
-check "21  ...through the control-block post      " 'control-block post with (tb, 16)'
+check "21  ...through the control-block post      " 'is posted for resource enqueue (tb, 16)'
 check "21  B is readied by that post              " 'SVC 21: task block 0C40 posted 10'
 check "21  ...and its wait bits are gone          " '000c40  e3 c2 00 02 00 00 00 40 00 00'
 # The proof that a waiter resumes PAST its call: B's SVC 21 is at 1100 and is
@@ -282,7 +282,7 @@ check "--  ...at the dispatcher's no-task exit    " "the dispatcher takes its no
 
 # --- task-termination cleanup ------------------------------------------------
 check "11  termination walks the task's AQE queue " 'SVC 11: task termination releases task 0F00 AQE 00FFF0 from resource queue 000C03'
-check "11  ...and releases its allocation element " 'SVC 11: task termination resource cleanup released 1 AQE(s) for task 0F00; tb+53..55=000000'
+check "11  ...and releases its allocation element " 'SVC 11: task termination resource cleanup released 1 AQEs for task 0F00; tb+53..55=000000'
 check "11  ...leaving the resource queue empty     " '000c01  00 00 00'
 check "11  ...through ordinary AQE dequeue         " 'AQE 00FFF0 dequeued from resource queue 000C03 and owner queue 000F35, 16 bytes freed'
 

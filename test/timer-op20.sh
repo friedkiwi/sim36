@@ -55,9 +55,9 @@ out=$("$SIM36" -c "$TMP/run.sim" 2>&1)
 
 
 check "op20 registers exact CPTC shape       " \
-  'operation 20 registered TRB 000C00, TB 000F00, key 01, control 82, interval 488 unit(s) (8.192 ms), new registration'
+  'operation 20 registered TRB 000C00, TB 000F00, key 01, control 82, 488 units, new'
 check "op20 replaces same task/key           " \
-  'operation 20 registered TRB 000D00, TB 000F00, key 01, control 82, interval 244 unit(s) (8.192 ms), replaced prior registration'
+  'operation 20 registered TRB 000D00, TB 000F00, key 01, control 82, 244 units, replaced'
 check "replacement frees the first element   " \
   'transient 0A timer purge (replacement): element'
 check "0x82 takes immediate post             " \

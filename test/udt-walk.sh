@@ -68,7 +68,7 @@ walk=$(echo "$out" | awk '
     if (n + 0 != count + 1 || at + 0 != end + 0) bad = bad " record " n " at +" at "(expected +" end ")"
     count = n; end = at + len
   }
-  / UDT: [0-9]+ record\(s\) walked, / { walked = $3; bytes = $6; sub(/,$/, "", bytes) }
+  / UDT: [0-9]+ records walked, / { walked = $3; bytes = $6; sub(/,$/, "", bytes) }
   END { print count, end, walked, bytes, bad }')
 set -- $walk
 if [ $# -eq 4 ] && [ "$1" -gt 0 ] && [ "$1" = "$3" ] && [ "$2" = "$4" ]; then
