@@ -1237,6 +1237,11 @@ and their instruction traces must be the same line for line up to the CSP's
 first stop. The reference trace is derived from IBM's ROS, so it is made on
 the user's machine and kept outside the repository, like the ROS itself.
 
+**The reference codes.** `trace src` prints a line each time the system
+reference code changes, tagged `src`: `SRC E080 after 3 CSP instructions`.
+The microcode CSP starts with it on, so an IPL shows its progress on the
+console; `trace off` turns it off, and choosing other classes replaces it.
+
 **The trace.** `trace csp` writes one line per CSP instruction through the
 monitor's tracer, tagged `csp` (the format is in
 `src/Processors/Microcode/CspTrace.h`):

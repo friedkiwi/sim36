@@ -363,7 +363,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (a.size() > 1 && eq(a[1], "workstation"))
             throw MonitorError("'trace workstation' requires a constructed machine; use 'ipl pause' for a zero-instruction boundary");
         if (a.size() == 1) {
-            fmt::print("trace is {}\n", traceFlagsToString(pendingTrace_));
+            fmt::print("trace is {}\n", traceFlagsToString(startingTrace()));
         } else {
             std::string joined;
             for (std::size_t i = 1; i < a.size(); ++i) {
@@ -379,6 +379,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
             // already exist before IPL.  Keep their tracers in step with the
             // pending machine trace so transport negotiation can be captured
             // while diagnosing clients that never reach a workstation.
+            traceChosen_ = true;
             listenerTrace_.flags.store(pendingTrace_);
             multiplexerTrace_.flags.store(pendingTrace_);
             fmt::print("trace = {} (applies at next IPL)\n", traceFlagsToString(pendingTrace_));
@@ -490,6 +491,7 @@ void SimulatorSession::constructMachine(bool detectModel)
         for (auto& kv : stationBackends_) kv.second->bindMachine(&listenerTrace_, [this] { signalConstructedMachine(); });
         throw MonitorError(e.what());
     }
+    pendingTrace_ = startingTrace();
     listenerTrace_.flags.store(pendingTrace_);
     multiplexerTrace_.flags.store(pendingTrace_);
     candidate->trace.flags.store(pendingTrace_);
@@ -509,11 +511,19 @@ void SimulatorSession::constructMachine(bool detectModel)
     machine_->startListeners();
 }
 
+uint32_t SimulatorSession::startingTrace() const
+{
+    if (traceChosen_) return pendingTrace_;
+    return definition_.cspKind() == configuration::CspKind::Virtual ? TraceNone : TraceSrc;
+}
+
 void SimulatorSession::releaseMachine()
 {
     if (!machine_) return;
     monitor_->stopExecutionForTeardown();
-    pendingTrace_ = machine_->trace.flags.load();
+    const uint32_t set = machine_->trace.flags.load();
+    if (set != pendingTrace_) traceChosen_ = true;
+    pendingTrace_ = set;
     // The session that ran on this machine has ended: attached displays are
     // cleared and locked, and keys typed on them are not carried into the
     // next machine.
@@ -1748,6 +1758,7 @@ void SimulatorSession::snapshot(const Args& a)
                 line.protocol = protocol;
             }
     pendingTrace_ = saved.trace;
+    traceChosen_ = true;
     snapshotMediaDirectory_ = saved.mediaDirectory;
     if (!definition_.volumePath.empty()) reportVolume(definition_.volumePath);
     if (!saved.powered) {
