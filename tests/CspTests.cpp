@@ -1626,7 +1626,7 @@ TEST_CASE("SVC 1A logs an enabled function into the main storage trace table and
     // Enabled in 0250 but no table set up yet: refused.
     m.state.writeByte(0x0252, 0x80);
     CHECK_FALSE(m.csp.svc(log));
-    CHECK(m.csp.lastRefusal().find("no transient 0E request has set up") != std::string::npos);
+    CHECK(m.csp.lastRefusal().find("no main storage trace table is set up") != std::string::npos);
 
     m.request(0xA6);
     REQUIRE(m.transient(0x0E));
