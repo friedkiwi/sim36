@@ -1237,8 +1237,10 @@ and their instruction traces must be the same line for line up to the CSP's
 first stop. The reference trace is derived from IBM's ROS, so it is made on
 the user's machine and kept outside the repository, like the ROS itself.
 
-**The reference codes.** `trace src` prints a line each time the system
-reference code changes, tagged `src`: `SRC E080 after 3 CSP instructions`.
+**The reference codes.** `trace src` prints a line, tagged `src`, for each
+system reference code that stays up for 100,000 CSP instructions, or that
+the CSP stops with: `SRC E080 after 3 CSP instructions`. Programs flip
+through codes too fast to read; `break csp src change report` shows them all.
 The microcode CSP starts with it on, so an IPL shows its progress on the
 console; `trace off` turns it off, and choosing other classes replaces it.
 

@@ -1110,7 +1110,7 @@ TEST_CASE("csp debug: set csp symbols names addresses in dis cs, break cs and hi
     CHECK(contains(refusal([&] { mm.cli->executeTokens({"set", "csp", "symbols", bad.string()}); }), "line 1"));
 }
 
-TEST_CASE("csp debug: trace src shows each change of the reference code, once")
+TEST_CASE("csp debug: trace src shows a reference code that stays up, once")
 {
     MicrocodeMachine mm(srcProgram());
     const auto lines = [](const std::string& text) {
@@ -1119,16 +1119,26 @@ TEST_CASE("csp debug: trace src shows each change of the reference code, once")
         return n;
     };
     CHECK(contains(mm.run({"trace", "src"}), "trace = Src"));
-    const std::string out = mm.run({"step", "20"});
-    CAPTURE(out);
-    CHECK(contains(out, "src   SRC 0034 after 2 CSP instructions"));
-    CHECK(contains(out, "src   SRC 0035 after 4 CSP instructions"));
-    CHECK(lines(out) == 2);
     CHECK(lines(mm.run({"step", "20"})) == 0);
+    // 0034 is gone after two instructions; 0035 stays.
+    const std::string out = mm.run({"step", "100000"});
+    CAPTURE(out);
+    CHECK(contains(out, "src   SRC 0035 after 4 CSP instructions"));
+    CHECK(lines(out) == 1);
+    CHECK(lines(mm.run({"step", "100000"})) == 0);
+
+    // The code the CSP stops with is shown at once.
+    MicrocodeMachine halt(srcProgram());
+    halt.run({"trace", "src"});
+    halt.run({"break", "csp", "src", "34"});
+    const std::string stopped = halt.run({"step", "20"});
+    CAPTURE(stopped);
+    CHECK(contains(stopped, "src   SRC 0034 after 2 CSP instructions"));
+    CHECK(lines(stopped) == 1);
 
     // A change made while the class is off is not shown late.
     MicrocodeMachine off(srcProgram());
-    CHECK(lines(off.run({"step", "20"})) == 0);
+    CHECK(lines(off.run({"step", "100020"})) == 0);
     off.run({"trace", "src"});
     CHECK(lines(off.run({"step", "20"})) == 0);
 }

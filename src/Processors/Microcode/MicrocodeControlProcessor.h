@@ -186,7 +186,7 @@ public:
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
-    void traceReferenceCode();
+    void traceReferenceCode(bool stopped);
     void checkpoint(CspArchive& a);
     // The configured machine's cards on the channel and the panel's IPL
     // selection (docs/hardware-csp.md section 18.1).
@@ -234,8 +234,12 @@ private:
         monitor::Tracer& tracer;
     };
     TracerSink tracerSink_{trace_};
-    // The reference code `trace src` showed last; not guest state.
+    // For `trace src`, not guest state: the reference code now, the
+    // instruction count when it was set, and the code shown last.
+    static constexpr uint64_t kSrcHoldInstructions = 100'000;
     uint16_t lastSrc_ = 0;
+    uint64_t srcSince_ = 0;
+    uint16_t shownSrc_ = 0;
     // The CSP/I's records, under `trace csp:c0`.
     struct ControllerTracerSink final : CspTraceSink {
         explicit ControllerTracerSink(monitor::Tracer& t) : tracer(t) {}
