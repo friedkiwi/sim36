@@ -213,6 +213,7 @@ private:
 
     // ---- diskette and tape (MediaCommands.cpp)
     void diskette(const std::vector<std::string>& a);
+    void exportMedia(const std::vector<std::string>& a);
     void disketteRead(const std::vector<std::string>& a);
     void disketteWrite(const std::vector<std::string>& a);
     void tape(const std::vector<std::string>& a);

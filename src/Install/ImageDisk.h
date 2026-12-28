@@ -51,8 +51,27 @@ struct FlatDiskette {
     std::vector<std::string> badSectors;
 };
 
+// One track to write as an ImageDisk track.
+struct ImageDiskTrack {
+    int cylinder = 0, head = 0;
+    bool mfm = true;
+    struct Sector {
+        int cylinder = 0, head = 0, record = 0;   // as its ID field has them
+        bool deleted = false;
+        std::vector<uint8_t> data;
+    };
+    std::vector<Sector> sectors;   // in rotation order
+};
+
 class ImageDisk {
 public:
+    // An ImageDisk file of `tracks`, recorded at 500 kbit/s (the S/36's
+    // 8-inch and 5.25-inch drives).  `comment` is its ASCII comment, whose
+    // first line readers expect to be "IMD v.vv: dd/mm/yyyy hh:mm:ss".
+    // Throws ImageDiskError when a track cannot be recorded: an ImageDisk
+    // track has one sector size.
+    static std::vector<uint8_t> fromTracks(const std::string& comment, const std::vector<ImageDiskTrack>& tracks);
+
     // Throws ImageDiskError naming the first problem.
     static FlatDiskette toFlat(const std::vector<uint8_t>& capture, bool allowBad);
 };

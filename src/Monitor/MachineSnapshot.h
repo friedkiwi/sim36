@@ -77,7 +77,9 @@ public:
     //     of its presentation space) and Write Control Data's second byte.
     // 54: the station's 27 x 132 positions past 2000, and the data storage
     //     attachment's bytes moved in for a repeated write.
-    static constexpr int kVersion = 54;
+    // 55: the diskette's layout, data marks and held tracks, as its medium
+    //     keeps them (storage::DisketteBackend::Memory).
+    static constexpr int kVersion = 55;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

@@ -95,12 +95,22 @@ constexpr int kDiskReadBuffer = 0x20000;
 
 }  // namespace
 
+void MonitorCli::exportMedia(const std::vector<std::string>& a)
+{
+    auto& drive = m_.media().diskette;
+    if (drive.hasMedium())
+        fmt::print("{}", media::exportCommand(*drive.medium(), a));
+    else
+        fmt::print("the diskette drive is empty\n");
+}
+
 void MonitorCli::diskette(const std::vector<std::string>& a)
 {
     auto& drive = m_.media().diskette;
     std::string what = a.size() > 1 ? toLower(a[1]) : "show";
 
     if (what == "eject") {
+        media::warnUnsaved(drive.medium());
         fmt::print("{}\n", drive.eject() ? "diskette ejected" : "the drive is already empty");
         return;
     }
@@ -119,6 +129,7 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
             fmt::print("diskette insert: {}: {}\n", a[2], why);
             return;
         }
+        media::warnUnsaved(drive.medium());
         drive.insert(std::move(d));
         what = "show";
     }
@@ -155,6 +166,8 @@ void MonitorCli::diskette(const std::vector<std::string>& a)
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
+    if (const std::string unsaved = media::unsavedOn(*drive.medium()); !unsaved.empty())
+        fmt::print("  unsaved     {} (in memory only; 'export diskette0' keeps them)\n", unsaved);
     const auto& device = m_.devices().diskette;
     if (device.protectedWrites() > 0)
         fmt::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
