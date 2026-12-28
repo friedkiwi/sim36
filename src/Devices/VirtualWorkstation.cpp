@@ -113,14 +113,14 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
         wire = wrapped.data();
         wireOffset = 0;
         wireLength = static_cast<int>(wrapped.size());
-        trace_.ws("station {}: experimental write-only-message renderer rendered {} WSDM byte(s) as {} 5250 byte(s)",
+        trace_.ws("station {}: write-only-message renderer: {} WSDM bytes as {} 5250 bytes",
                   id(), length, wireLength);
     } else if (outputMode_ == WorkstationOutputMode::WtdText && !looksLike5250DataStream(dataStream, offset, length)) {
         wrapped = wrapWsdmTextAs5250(dataStream, offset, length);
         wire = wrapped.data();
         wireOffset = 0;
         wireLength = static_cast<int>(wrapped.size());
-        trace_.ws("station {}: WSDM text compatibility adapter wrapped {} raw byte(s) as a {}-byte 5250 Write-To-Display",
+        trace_.ws("station {}: WSDM text adapter wrapped {} raw bytes as a {}-byte 5250 Write To Display",
                   id(), length, wireLength);
     }
 
@@ -137,14 +137,14 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
         wireLength = static_cast<int>(atomic.size());
         inviteOutstanding_ = true;
         activeReadMode_ = structured ? static_cast<uint8_t>(0x21) : static_cast<uint8_t>(0x20);
-        trace_.ws("station {}: appended recovered operation {} read command ({} byte(s))", id(),
+        trace_.ws("station {}: appended recovered operation {} read command ({} bytes)", id(),
                   structured ? "0x21" : "0x20", suffix.size());
     }
 
     deviceDisplay_.apply(wire, wireOffset, wireLength);
 
-    trace_.ws("station {}: {}, {} source byte(s){}", id(), withInvite ? "atomic put with invite" : "put", length,
-              wireLength == length ? std::string() : fmt::format(" -> {} wire byte(s)", wireLength));
+    trace_.ws("station {}: {}, {} source bytes{}", id(), withInvite ? "atomic put with invite" : "put", length,
+              wireLength == length ? std::string() : fmt::format(" -> {} wire bytes", wireLength));
     return backend_->sendPut(wire, wireOffset, wireLength, withInvite);
 }
 
@@ -307,7 +307,7 @@ bool VirtualWorkstation::tryTakeInput(std::vector<uint8_t>& stream)
     // record retained from an earlier invite (SSP took that AID and never
     // read its fields) is not the answer to this read.
     if (hasRetainedInput_ && backend_->pendingInput() > 0 && !backend_->inputStatusPending()) {
-        trace_.ws("station {}: unread retained device input ({} byte(s)) superseded by a later reported response", id(),
+        trace_.ws("station {}: unread retained device input ({} bytes) superseded by a later response", id(),
                   retainedDeviceInput_.size());
         retainedDeviceInput_.clear();
         hasRetainedInput_ = false;
@@ -319,14 +319,14 @@ bool VirtualWorkstation::tryTakeInput(std::vector<uint8_t>& stream)
         hasRetainedInput_ = false;
         retainedReadMode_ = 0;
         inputRecords_++;
-        trace_.ws("station {}: retained device input consumed, {} byte(s)", id(), stream.size());
+        trace_.ws("station {}: retained device input consumed, {} bytes", id(), stream.size());
         return true;
     }
     if (!backend_->tryTakeInput(stream)) return false;
     inputRecords_++;
     inviteOutstanding_ = false;
     activeReadMode_ = 0;
-    trace_.ws("station {}: input, {} byte(s)", id(), stream.size());
+    trace_.ws("station {}: input, {} bytes", id(), stream.size());
     return true;
 }
 
@@ -350,12 +350,12 @@ bool VirtualWorkstation::tryTakeInputFields(uint8_t command, std::vector<uint8_t
         // controller's, in DeviceSet.
         int wireLength = static_cast<int>(stream.size());
         stream = deviceDisplay_.modifiedFieldsResponse(stream);
-        trace_.ws("station {}: command 22 device record {} wire byte(s) -> {} cursor/AID + SBA/modified-field byte(s)",
+        trace_.ws("station {}: command 22 device record {} wire bytes -> {} cursor/AID + SBA/modified-field bytes",
                   id(), wireLength, stream.size());
     } else if (command == 0x42 && responseMode != 0x21) {
         int wireLength = static_cast<int>(stream.size());
         stream = deviceDisplay_.expandModifiedInput(stream);
-        trace_.ws("station {}: command 42 device transform {} wire byte(s) -> {} cursor/AID + contiguous input-field byte(s)",
+        trace_.ws("station {}: command 42 device transform {} wire bytes -> {} cursor/AID + input-field bytes",
                   id(), wireLength, stream.size());
     }
     return true;
@@ -388,9 +388,8 @@ bool VirtualWorkstation::tryCompleteInviteResponse()
     retainedReadMode_ = activeReadMode_;
     inviteOutstanding_ = false;
     activeReadMode_ = 0;
-    trace_.ws("station {}: PUT-with-invite response claimed from transport; invite complete, {} byte(s) retained in "
-              "display input state{}",
-              id(), retainedDeviceInput_.size(), superseded ? "; unread prior device input superseded" : "");
+    trace_.ws("station {}: PUT-with-invite response claimed; invite complete, {} bytes retained{}",
+              id(), retainedDeviceInput_.size(), superseded ? "; earlier input superseded" : "");
     return true;
 }
 
@@ -432,7 +431,7 @@ int VirtualWorkstation::pendingReadScreens() const { return backend_->pendingRea
 
 bool VirtualWorkstation::restoreScreen(const uint8_t* data, int offset, int length)
 {
-    trace_.ws("station {}: RFC-1205 Restore Screen, {} terminal-returned byte(s)", id(), length);
+    trace_.ws("station {}: Restore Screen, {} terminal-returned bytes", id(), length);
     if (!backend_->sendRestoreScreen(data, offset, length)) return false;
 
     auto sameBody = [&](const SavedDisplayState& saved) {

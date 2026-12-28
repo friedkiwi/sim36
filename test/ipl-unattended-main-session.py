@@ -528,7 +528,7 @@ def main():
         # started (its output end), so the read finds the pointer with no area behind
         # it and lands only at the IOB's own destination.  While those areas
         # leaked, this read replayed onto displacement 0640.
-        wait_monitor("workspace 800000 names no area (+0x46 is 0, given back by the output end); no workspace replay",
+        wait_monitor("workspace 800000 names no area; no workspace replay",
                      timeout=10, after=mark)
         if w2.screen.find("Main System/36 help menu"):
             raise AssertionError("MAIN accepted option 1 but did not change panels")
