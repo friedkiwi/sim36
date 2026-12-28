@@ -496,7 +496,7 @@ TEST_CASE("line card: the address of a multipoint line in character mode")
 
 TEST_CASE("line card: an ASCII character has seven bits")
 {
-    for (const uint8_t code : {0x08, 0x00}) {
+    for (const uint8_t code : {uint8_t{0x08}, uint8_t{0x00}}) {
         Bench b;
         b.wrapSdlc(0x80 | code, 0x80 | code);
         b.iol(4, 0xFE);

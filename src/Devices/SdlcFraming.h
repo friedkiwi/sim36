@@ -14,6 +14,9 @@
 
 namespace sim36::devices {
 
+// A flag, as the line carries it.
+inline constexpr uint8_t kSdlcFlagBits[] = {0, 1, 1, 1, 1, 1, 1, 0};
+
 // The frame check sequence, CRC-16/X.25: sent low byte first.
 class SdlcFrameCheck {
 public:

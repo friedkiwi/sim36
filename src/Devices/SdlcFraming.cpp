@@ -14,7 +14,7 @@ void SdlcEncoder::send(const std::vector<uint8_t>& frame, int gap, bool badCheck
 {
     for (int i = 0; i < gap; i++) bits_.push_back(1);
     auto flag = [this] {
-        for (const uint8_t b : {0, 1, 1, 1, 1, 1, 1, 0}) bits_.push_back(b);
+        for (const uint8_t b : kSdlcFlagBits) bits_.push_back(b);
     };
     int ones = 0;
     auto byte = [&](uint8_t v) {

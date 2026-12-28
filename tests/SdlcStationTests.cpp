@@ -179,7 +179,7 @@ TEST_CASE("sdlc station, primary guest: a lost I-frame or answer neither loses n
     CHECK(r.pius() == std::vector<Bytes>{{0x01}, {0x02}, {0x03}});
 
     // The partner's second PIU is lost on the way to the guest.
-    for (const uint8_t b : {0x0A, 0x0B, 0x0C}) r.event(Kind::PiuReceived, {b});
+    for (const uint8_t b : {uint8_t{0x0A}, uint8_t{0x0B}, uint8_t{0x0C}}) r.event(Kind::PiuReceived, {b});
     r.next();
     r.guest({0x11});
     CHECK(r.all() == std::vector<Bytes>{{0x60, 0x0A}, {0x62, 0x0B}, {0x74, 0x0C}});

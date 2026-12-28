@@ -457,7 +457,7 @@ void LineCard::queueByte(uint8_t value)
 
 void LineCard::queueFlag()
 {
-    for (const uint8_t b : {0, 1, 1, 1, 1, 1, 1, 0}) out_.push_back(b);
+    for (const uint8_t b : devices::kSdlcFlagBits) out_.push_back(b);
     transmitOnes_ = 0;
 }
 
