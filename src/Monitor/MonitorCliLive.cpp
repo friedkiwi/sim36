@@ -173,7 +173,7 @@ void MonitorCli::liveBody(processors::IControlProcessor* csp)
     }
     liveIdle_.store(false);
     if (csp != nullptr && csp->powerOffRequested())
-        fmt::print("execution: system powered off by SSP after {} instruction(s)\n",
+        fmt::print("execution: system powered off by SSP after {} instructions\n",
                    m_.msp().instructionsExecuted());
 }
 
@@ -219,10 +219,10 @@ void MonitorCli::stopExecution(const std::vector<std::string>& a)
     // On the microcode CSP the count is CSP instructions and the state that
     // matters is the CSP's.
     if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
-        fmt::print("execution: stopped after {} CSP instruction(s); {}\n", liveInstructions_, microcode->statusText());
+        fmt::print("execution: stopped after {} CSP instructions; {}\n", liveInstructions_, microcode->statusText());
         return;
     }
-    fmt::print("execution: stopped after {} instruction(s); {}\n", liveInstructions_,
+    fmt::print("execution: stopped after {} instructions; {}\n", liveInstructions_,
                m_.msp().stopped() ? (m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason())
                                   : "machine remains runnable ('start' resumes)");
 }
@@ -301,7 +301,7 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
             // the guest is about to wake and run.  Answering then would let a
             // command file read the screen from before the key.
             if (liveIdle_.load() && livePending_.load() == 0 && !m_.nativeEventPending()) {
-                fmt::print("wait: guest is idle after {} instruction(s)\n", liveIdleInstructions_.load());
+                fmt::print("wait: guest is idle after {} instructions\n", liveIdleInstructions_.load());
                 return;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -335,8 +335,7 @@ bool MonitorCli::refuseWithoutNativeSvc(const char* verb)
 {
     processors::IControlProcessor& csp = m_.controlProcessor();
     if (csp.nativeModel() != nullptr) return false;
-    fmt::print("'{}' issues a supervisor call directly, which only the native control storage model serves; the {} "
-               "control storage processor ({}) does not\n",
+    fmt::print("'{}' needs the native control storage model, not the {} control storage processor ({})\n",
                verb, csp.modelName(), configuration::cspKindName(csp.kind()));
     return true;
 }
@@ -690,7 +689,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                                                     "station " + s.id() + " negotiated-session bind", bindPending)) {
                     boundThisPass = !bindPending;
                     if (bindPending) {
-                        fmt::print("station {}: session waiting for workstation controller ({} request(s) ahead)\n",
+                        fmt::print("station {}: session waiting for workstation controller ({} requests ahead)\n",
                                    s.id(), pendingScanUnits_.size());
                         continue;
                     }
@@ -795,8 +794,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                     csp.postConsoleSignOnStatement(s.tubAddress, "station " + s.id() + " sign-on statement");
                     consoleSignOnStatementPosted_ = true;
                     consoleSignOnStage_ = 2;
-                    fmt::print("station {}: sign-on request/statement experiment + mapgate + auto-signon statement "
-                               "front-loaded (real #CPON JCB before class-init)\n", s.id());
+                    fmt::print("station {}: sign-on request, mapgate and auto-signon statement posted before class init\n", s.id());
                 } else {
                     fmt::print("station {}: prompt session ready on TU {:06X}\n", s.id(), s.tubAddress);
                 }
@@ -816,8 +814,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                     csp.postConsoleSignOnRequest(s.tubAddress, "station " + s.id() + " sign-on request");
                 csp.postConsoleSignOnStatement(s.tubAddress, "station " + s.id() + " sign-on statement");
                 consoleSignOnStatementPosted_ = true;
-                fmt::print("station {}: console sign-on STATEMENT delivered (phase 1) - #MSSC router key = console "
-                           "TUB {:04X} to task 0F00 (drives #CPSC -> #CPSI -> #CPRT)\n", s.id(), s.tubAddress);
+                fmt::print("station {}: console sign-on statement posted to task 0F00, #MSSC key = TUB {:04X}\n", s.id(), s.tubAddress);
                 any = true;
             }
         } else if (m_.config.wsInteractive && !s.isConsole()) {
@@ -842,16 +839,14 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             const int unit = (s.port() << 4) | s.address();
             const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit(unit);
             if (tub == 0) {
-                fmt::print("station {}: attention, but no #SVTUB terminal unit block for unit {:02X} yet (phase 2 has "
-                           "not built it) - cannot present\n", s.id(), unit);
+                fmt::print("station {}: attention, but unit {:02X} has no #SVTUB unit block yet; not presented\n", s.id(), unit);
                 continue;
             }
             s.tubAddress = tub;
             csp.raiseDeviceAttention(tub, processors::controlstorage::GuestLowStorage::kTaskBlock,
                                      "station " + s.id() + " present (ws_interactive)");
             wsPresented_.insert(s.id());
-            fmt::print("station {}: EXPERIMENTAL per-station device-present delivered - own TUB {:06X} (unit {:02X}) "
-                       "to router task {:04X}\n", s.id(), tub, unit,
+            fmt::print("station {}: device-present posted, TUB {:06X} (unit {:02X}) to router task {:04X}\n", s.id(), tub, unit,
                        processors::controlstorage::GuestLowStorage::kTaskBlock);
             any = true;
         } else if (s.inputStatusPending()) {
@@ -860,8 +855,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             // strand it; the status path retries it on the next pass.
             continue;
         } else if (s.takeAttentionPending()) {
-            fmt::print("station {}: I/O attention with no unreported input and no owner task to deliver it to "
-                       "(ws_interactive is off) - ignored\n", s.id());
+            fmt::print("station {}: attention ignored: no unreported input, no owner task (ws_interactive is off)\n", s.id());
         }
     }
     return any;
@@ -903,9 +897,8 @@ bool MonitorCli::powerOffStation(As36ControlStorageProcessor& csp, devices::Virt
     const bool released = csp.endM36WorkStationTransfer(tub, call);
     wsPresented_.erase(s.id());
     unconfiguredNoticed_.erase(s.id());
-    fmt::print("station {}: client gone - display powered off; {} retained operation(s) failed with powered-off status "
-               "22/80{}\n", s.id(), failed,
-               released ? fmt::format("; TU {:06X} transfer released, the next client is a new power-on", tub) : "");
+    fmt::print("station {}: client gone, display powered off; {} retained operations failed with 22/80{}\n", s.id(), failed,
+               released ? fmt::format("; TU {:06X} transfer released", tub) : "");
     return posted;
 }
 
@@ -954,8 +947,7 @@ void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devic
         "Disconnect and choose one of those, or add this station with CNFIGSSP",
         "and IPL again.",
     });
-    fmt::print("station {}: client attached, but SSP has no display station configured at unit {:02X} "
-               "(configured: {}); {}\n",
+    fmt::print("station {}: client attached, but SSP has no display at unit {:02X} (configured: {}); {}\n",
                s.id(), unit, configured, told ? "the client was told" : "the client could not be told");
 }
 
