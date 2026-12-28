@@ -363,7 +363,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (a.size() > 1 && eq(a[1], "workstation"))
             throw MonitorError("'trace workstation' requires a constructed machine; use 'ipl pause' for a zero-instruction boundary");
         if (a.size() == 1) {
-            fmt::print("trace is {}\n", traceFlagsToString(pendingTrace_));
+            fmt::print("trace is {}\n", traceFlagsToString(startingTrace()));
         } else {
             std::string joined;
             for (std::size_t i = 1; i < a.size(); ++i) {
@@ -379,6 +379,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
             // already exist before IPL.  Keep their tracers in step with the
             // pending machine trace so transport negotiation can be captured
             // while diagnosing clients that never reach a workstation.
+            traceChosen_ = true;
             listenerTrace_.flags.store(pendingTrace_);
             multiplexerTrace_.flags.store(pendingTrace_);
             fmt::print("trace = {} (applies at next IPL)\n", traceFlagsToString(pendingTrace_));
@@ -490,6 +491,7 @@ void SimulatorSession::constructMachine(bool detectModel)
         for (auto& kv : stationBackends_) kv.second->bindMachine(&listenerTrace_, [this] { signalConstructedMachine(); });
         throw MonitorError(e.what());
     }
+    pendingTrace_ = startingTrace();
     listenerTrace_.flags.store(pendingTrace_);
     multiplexerTrace_.flags.store(pendingTrace_);
     candidate->trace.flags.store(pendingTrace_);
@@ -509,11 +511,19 @@ void SimulatorSession::constructMachine(bool detectModel)
     machine_->startListeners();
 }
 
+uint32_t SimulatorSession::startingTrace() const
+{
+    if (traceChosen_) return pendingTrace_;
+    return definition_.cspKind() == configuration::CspKind::Virtual ? TraceNone : TraceSrc;
+}
+
 void SimulatorSession::releaseMachine()
 {
     if (!machine_) return;
     monitor_->stopExecutionForTeardown();
-    pendingTrace_ = machine_->trace.flags.load();
+    const uint32_t set = machine_->trace.flags.load();
+    if (set != pendingTrace_) traceChosen_ = true;
+    pendingTrace_ = set;
     // The session that ran on this machine has ended: attached displays are
     // cleared and locked, and keys typed on them are not carried into the
     // next machine.
@@ -600,8 +610,7 @@ void SimulatorSession::setMachine(const Args& a)
         definition_.cspType = a[3];
     } else if (key == "csp-attachments") {
         if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
-            throw MonitorError("csp-attachments takes default (the model's standard attachments) or none "
-                               "(an empty channel), not '" + a[3] + "'");
+            throw MonitorError("csp-attachments must be default or none, not '" + a[3] + "'");
     } else if (key == "task-work-area" || key == "task-work-area-sectors") definition_.taskWorkAreaSectors = parseInt(a[3]);
     else if (key == "host-model") definition_.hostModel = a[3];
     else if (key == "host-processor-model") definition_.hostProcessorModel = a[3];
@@ -744,8 +753,7 @@ void SimulatorSession::setStation(const Args& a)
         if (mode == "pdfout") {
             std::string searched;
             if (host::findPrinterFont(searched).empty())
-                throw MonitorError("pdfout output needs the bundled font fonts/IBMPlexMono-Regular.ttf, which is not "
-                                   "installed (looked in " + searched + ")");
+                throw MonitorError("pdfout needs fonts/IBMPlexMono-Regular.ttf, not found (looked in " + searched + ")");
         }
         if (mode == "file" || mode == "txtout" || mode == "pdfout") {
             need(a, 6, "set station <port.address> output <file|txtout|pdfout> <path>");
@@ -854,8 +862,7 @@ void SimulatorSession::setLine(const Args& a)
             // history.
             line.snusnuTokenSource.clear();
             line.snusnuToken = std::make_shared<const configuration::Secret>(value);
-            fmt::print("{}: router credential held in memory for this session only; it is not shown or saved "
-                       "(env:NAME or file:PATH survive 'save config')\n", id);
+            fmt::print("{}: router credential kept in memory, not saved; env:NAME or file:PATH survive 'save config'\n", id);
         }
     } else if (key == "snusnu-ca-file") {
         if (eq(value, "default") || eq(value, "none")) {
@@ -1663,7 +1670,7 @@ void SimulatorSession::snapshotExtract(const Args& a)
         throw MonitorError(std::string("snapshot extract: ") + e.what());
     }
     if (x.folder)
-        fmt::print("snapshot: extracted {} from {}: {} file(s), {} bytes, to folder {}\n", section, path, x.files,
+        fmt::print("snapshot: extracted {} from {}: {} files, {} bytes, to folder {}\n", section, path, x.files,
                    x.bytes, std::filesystem::absolute(out).string());
     else if (!x.extension.empty())
         fmt::print("snapshot: extracted {} ({} image) from {}: {} bytes to {}\n", section, x.extension, path, x.bytes,
@@ -1751,6 +1758,7 @@ void SimulatorSession::snapshot(const Args& a)
                 line.protocol = protocol;
             }
     pendingTrace_ = saved.trace;
+    traceChosen_ = true;
     snapshotMediaDirectory_ = saved.mediaDirectory;
     if (!definition_.volumePath.empty()) reportVolume(definition_.volumePath);
     if (!saved.powered) {
@@ -1767,7 +1775,7 @@ void SimulatorSession::snapshot(const Args& a)
         constructMachine(false);
         std::string failure;
         if (!machine_->restoreCheckpoint(*saved.runtime, failure)) throw MonitorError(failure);
-        fmt::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instruction(s)\n",
+        fmt::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instructions\n",
                    machine_->state.msp.iar, machine_->msp().instructionsExecuted());
     } catch (...) {
         if (machine_) releaseMachine();

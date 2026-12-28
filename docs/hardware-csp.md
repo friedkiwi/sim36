@@ -939,7 +939,7 @@ holds a medium to a host file, or for `tape0` a folder, and `snapshot info`
 marks those as `(extractable)`.
 
 Version 43 and older have no index; this build refuses them by name
-("written before checkpoints had a section index"). Checkpoints never
+("predates the section index"). Checkpoints never
 migrate.
 
 **The microcode CSP's record** (`MicrocodeControlProcessor::saveCheckpoint`,
@@ -1237,6 +1237,11 @@ and their instruction traces must be the same line for line up to the CSP's
 first stop. The reference trace is derived from IBM's ROS, so it is made on
 the user's machine and kept outside the repository, like the ROS itself.
 
+**The reference codes.** `trace src` prints a line each time the system
+reference code changes, tagged `src`: `SRC E080 after 3 CSP instructions`.
+The microcode CSP starts with it on, so an IPL shows its progress on the
+console; `trace off` turns it off, and choosing other classes replaces it.
+
 **The trace.** `trace csp` writes one line per CSP instruction through the
 monitor's tracer, tagged `csp` (the format is in
 `src/Processors/Microcode/CspTrace.h`):
@@ -1398,8 +1403,8 @@ refusals, and checks completion.
 |---|---|
 | `dis cs [a] [n]` | `aaaa  wwww [wwww]  <instruction>`; default the running level's MAR, 16 instructions; the word after a prefix is shown as the prefix modifies it |
 | `dump cs <a> [len]` | `aaaa  wwww ...`, eight words a line; `len` hex words, default 40 |
-| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n word(s) at cs aaaa` |
-| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n match(es) for m word(s)` |
+| `poke cs <a> <words>` | hex digits joined, four a word (as `poke` joins bytes); `poked n words at cs aaaa` |
+| `findmem cs <words>` | `findmem cs aaaa` per match, then `findmem: n matches for m words` |
 | `watch cs <a> [len]` | `len` hex words, default 1; each store prints `watch cs aaaa <- wwww (was wwww)  at cs iiii, level l` and the CSP runs on; `poke cs` is reported too |
 | `watch <a> [len]` | on the microcode CSP a write by a CSP instruction (a cycle steal or a store into main storage) ends its line with `by cs iiii, level l, instruction n`: the instruction that stored, its level and the CSP's count |
 | `watch list` | both kinds: MSP ranges, then `cs` ranges |
@@ -1492,7 +1497,7 @@ has it started, so `step N` counts **CSP instructions, and only those**:
   and the status line give. A prefix and the instruction it modifies are
   two. They run as one step (I-51: no interrupt, no clock tick between), and
   a step never splits them, so a step that would end between them runs
-  both and reports N+1. `stepped n CSP instruction(s)` is always the true
+  both and reports N+1. `stepped n CSP instructions` is always the true
   count.
 - **The MSP runs as it would in an uninterrupted run.** While it runs, the
   loop gives it one instruction after each quantum of up to four CSP

@@ -725,6 +725,16 @@ bool MicrocodeControlProcessor::stepMsp()
     return false;
 }
 
+// `trace src`: a line each time the system reference code changes.  The code
+// is followed with the class off too, so turning it on shows no old change.
+void MicrocodeControlProcessor::traceReferenceCode()
+{
+    const uint16_t src = core_->registers().src();
+    if (src == lastSrc_) return;
+    lastSrc_ = src;
+    trace_.src("SRC {:04X} after {} CSP instructions", src, state_.instructions);
+}
+
 uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
 {
     // The quantum and an MSP instruction due after it outlive the call: a
@@ -763,6 +773,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
                 cspStopped = true;
                 break;
             }
+            traceReferenceCode();
             ++quantumRan_;
             if (!couplers_.empty() && controllerDebugStop()) {
                 cspStopped = true;

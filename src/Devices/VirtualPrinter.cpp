@@ -41,22 +41,20 @@ bool VirtualPrinter::outputData(const uint8_t* dataStream, int offset, int lengt
     outputDataBytes_ += length;
     lastOutputDataStream_.assign(dataStream + offset, dataStream + offset + length);
     hasLastOutput_ = true;
-    trace_.ws("printer {}: output data, {} byte(s)", id(), length);
+    trace_.ws("printer {}: output data, {} bytes", id(), length);
     if (!backend_->sendDataStream(dataStream, offset, length)) return false;
     // The positioning is part of the job it follows: the form feed left the
     // paper at line 1 already, so it prints nothing, and the job is over
     // the moment the writer has nothing more for this printer.  The guest's
     // Output Data printed whatever ending the job does: a job that cannot
     // be written is the backend's to report (txtout keeps it as .failed).
-    if (queueEmpty) endJob("the spool writer's end of queue: AVPP to line 1 after the last file's form feed");
+    if (queueEmpty) endJob("spool writer's end of queue, AVPP to line 1");
     return true;
 }
 
 bool VirtualPrinter::endJob(const char* reason)
 {
-    trace_.ws("printer {}: end of job ({}) - job boundaries follow the guest's Clear Printer (command 40) before each "
-              "spool file and the spool writer's AVPP to line 1 when its queue is empty; the monitor's prtend ends "
-              "one by hand",
+    trace_.ws("printer {}: end of job ({})",
               id(), reason);
     return backend_->endJob();
 }

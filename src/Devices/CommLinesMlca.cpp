@@ -172,8 +172,7 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
     const int number = m_.readByte(iob + kOffMlcaLineCode) - kMlcaLineCodeBase;
     const int field = m_.readAddr24(iob + kOffMlcaBuffer);
     const int length = m_.readHalf(iob + kOffMlcaLength);
-    trace_.comm("SVC 44 iob={:06X} MLCA {:02X}{:02X} ({}) line {} (+18={:02X}) protocol +07={:02X} station +0C={:02X} "
-                "buffer +0D={:06X} length +10={}",
+    trace_.comm("SVC 44 iob={:06X} MLCA {:02X}{:02X} ({}) line {} (+18={:02X}) protocol {:02X} station {:02X} buffer {:06X} length {}",
                 iob, command, modifier, mlcaCommandName(command, protocol), number, m_.readByte(iob + kOffMlcaLineCode),
                 protocol, m_.readByte(iob + kOffMlcaStation), field, length);
     if (trace_.on(monitor::TraceCommData)) {
@@ -274,7 +273,7 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
         // A nonswitched receive has no inactivity timer [S/34 12-46: "The
         // timer is not used during receive operations on a nonswitched
         // network"]: with nothing connected it waits for ever.
-        trace_.comm("SVC 44 iob={:06X}: receive IOB queued on line {} ({} receive(s) held){}", iob, number,
+        trace_.comm("SVC 44 iob={:06X}: receive IOB queued on line {} ({} receives held){}", iob, number,
                     mlcaFreeReceives(*l), l->mlcaReceiving ? "" : "; queue processing not started");
         // Frames already waiting go in at the next service: a receive is
         // always posted after the request returns.
@@ -371,7 +370,7 @@ bool CommLines::mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std:
         // translation of the issuer does not reach the data.
         const int field = m_.readAddr24(h.iob + kOffMlcaBuffer);
         if (!guestBytes(h.iob, field, h.length, [](int, int&) { return false; }, frame))
-            trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} byte(s) not sent", h.iob, field, h.length);
+            trace_.comm("SVC 44 iob={:06X}: buffer {:06X} is not mapped; {} bytes not sent", h.iob, field, h.length);
     } else if (h.buffer != 0) {
         for (int i = 0; i < h.length; i++) frame.push_back(m_.readByte(h.buffer + i));
     }
@@ -469,7 +468,7 @@ void CommLines::mlcaFromGuest(Line& l, const std::vector<uint8_t>& frame)
                 l.writeBlocked = true;
                 return;
             }
-            trace_.comm("line {}: PIU of {} byte(s) to the link: {}", l.number, info.size(), commLinkSendName(sent));
+            trace_.comm("line {}: PIU of {} bytes to the link: {}", l.number, info.size(), commLinkSendName(sent));
         }
         // The guest ended its turn (F): acknowledge what it sent, as a
         // primary's next poll would.
@@ -561,7 +560,7 @@ bool CommLines::mlcaDeliver(Line& l)
         // A primary's receive carries the sending station [S/34 12-42 note
         // 2; code: @MLCP posts the received address, [62], at +0C].
         if (l.primary) m_.writeByte(h.iob + kOffMlcaStation, l.mlcaRemote);
-        trace_.commData("line {}: receive IOB {:06X} filled, {} byte(s): {}", l.number, h.iob, stored,
+        trace_.commData("line {}: receive IOB {:06X} filled, {} bytes: {}", l.number, h.iob, stored,
                         hex(std::vector<uint8_t>(frame.begin(), frame.begin() + stored)));
         mlcaPostLater(l, h.iob, status != 0 ? kMlcaError : 0, status,
                       fmt::format("frame received: {}", frameName(frame)));
@@ -996,7 +995,7 @@ void CommLines::mlcaPrimaryFrame(Line& l, const std::vector<uint8_t>& frame, uin
                     return;
                 }
                 l.mlcaVr = static_cast<uint8_t>((l.mlcaVr + 1) & 7);
-                trace_.comm("line {}: PIU of {} byte(s) to the link: {}", l.number, info.size(), commLinkSendName(sent));
+                trace_.comm("line {}: PIU of {} bytes to the link: {}", l.number, info.size(), commLinkSendName(sent));
             }
         }
         if (p) mlcaAnswerPoll(l, static_cast<uint8_t>((c >> 5) & 7));
