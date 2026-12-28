@@ -10,8 +10,8 @@
 //                                        offer the download when it is missing, load the words
 //   set firmware <model> <path>|default  configure the file's path (`save config` keeps it)
 //
-// `fetch` is the only way SIM/36 downloads a ROS: `fetch` is an explicit
-// request, and `load` (like the power-on of a future hardware CSP) asks first
+// SIM/36 never downloads a ROS unasked: `fetch` is an explicit request, and
+// `load` (like the power-on of a hardware CSP) asks first
 // at the interactive prompt.  From a command file or piped input it never
 // asks: it fails with the file, where to get it and where to put it, unless
 // --yes says to download.  See docs/firmware.md.
