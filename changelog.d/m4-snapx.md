@@ -1,2 +1,0 @@
-### Features
-- `snapshot extract <file> disk0|diskette0|tape0|tape0.file <out> [--yes]` writes one medium of a checkpoint (the fixed disk, the diskette, a folder tape as a folder, or a one-file tape image) to a host file without restoring it. It streams the image, so a 120 MB disk is never held in memory, and works on native and microcode checkpoints, with or without a machine. An existing `<out>` is replaced only after confirmation or with `--yes`. `snapshot info` now marks the sections it can extract.
