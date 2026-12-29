@@ -256,6 +256,11 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             if (!ws->isConsole() || !ws->backend().isConsoleAttachment()) continue;
             twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
             twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
+            // A reset builds the bus couplers anew: look the first one up each time.
+            twinaxConsoleHost_->setControllerStorage([microcode](uint16_t address) -> uint16_t {
+                const auto& couplers = microcode->busCouplers();
+                return couplers.empty() ? uint16_t{0} : couplers.front()->controller().controlStore().word(address);
+            });
             microcode->twinaxCabling().plug(0, 0, twinaxConsole_.get());
             // `trace ws`: each message the controller sends the console.
             twinaxConsole_->setMessageLog([this] { return trace.on(monitor::TraceWs); },

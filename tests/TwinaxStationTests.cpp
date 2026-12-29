@@ -1065,7 +1065,7 @@ TEST_CASE("twinax console host: Attn and Sys Req from the console become the sta
     CHECK(host.ignoredRecords() == 0);
 }
 
-TEST_CASE("twinax console host: a client gets one input field, where the station's cursor is")
+TEST_CASE("twinax console host: without a format table a client gets the field the cursor is in")
 {
     using Host = sim36::machine::TwinaxConsoleHost;
     Station s;
@@ -1087,15 +1087,12 @@ TEST_CASE("twinax console host: a client gets one input field, where the station
     // The field's attribute byte goes out as a Start of Field.
     sim36::machine::TwinaxConsoleHost::Rows rows{};
     rows[19] = true;
-    const std::vector<uint8_t> d = Host::dataStream(s, rows, true);
+    const std::vector<uint8_t> d = Host::dataStream(s, rows, true, {field});
     const std::vector<uint8_t> sf = {0x1D, 0x40, 0x00, 0x24, 0x00, 0x03};
     CHECK(std::search(d.begin(), d.end(), sf.begin(), sf.end()) != d.end());
-    // What a client typed there becomes keys: from the first character that
-    // differs from the station's, to the last that is not blank.
-    std::vector<uint8_t> content = ebcdic("18 ");
-    CHECK(Host::keysForContent(s, field, content) == std::vector<uint8_t>{0x31, 0x38});
-    content = {0x40, 0x40, 0x40};
-    CHECK(Host::keysForContent(s, field, content).empty());
+    // What a client typed there becomes keys, then the AID key's.
+    CHECK(Host::keysForInput(s, {field}, {{field.start, ebcdic("18")}}, 0xF1) == std::vector<uint8_t>{0x31, 0x38, 0x68});
+    CHECK(Host::keysForInput(s, {field}, {{field.start, {0x40, 0x40, 0x40}}}, 0xF1) == std::vector<uint8_t>{0x68});
     // Hidden cursor, or a cursor with no attribute byte before it on its
     // row: no field.
     s.receive(load(Station::kLoadCursorRegister, 0, 5));
@@ -1103,6 +1100,174 @@ TEST_CASE("twinax console host: a client gets one input field, where the station
     s.receive(load(Station::kLoadCursorRegister, 19, 9));
     s.receive(msg({Station::kWriteControlData, Station::kControlHideCursor}));
     CHECK(Host::inputField(s).length == 0);
+}
+
+namespace {
+
+// A screen of three input fields and a protected one, and the format table
+// a controller keeps for it.
+struct FieldsFixture : ConsoleFixture {
+    using Host = sim36::machine::TwinaxConsoleHost;
+    std::vector<uint16_t> storage = std::vector<uint16_t>(0x10000, 0x10FE);
+    static constexpr uint16_t kTable = 0x2345;
+    static constexpr int kUser = 5 * 80 + 10, kDate = 7 * 80 + 10, kTime = 9 * 80 + 10;
+
+    explicit FieldsFixture(uint16_t timeFormat = 0x4000)
+    {
+        ready(station);
+        put(kUser, 8, {});
+        put(6 * 80 + 10, 4, {});
+        put(kDate, 6, ebcdic("031687"));
+        put(kTime, 6, {});
+        const uint16_t table[] = {kUser - 1, 8, 0x4820, 0x8101, 6 * 80 + 9, 4, 0x6820, kDate - 1, 6, 0x4000,
+                                  kTime - 1, 6, timeFormat, 0xFFEF};
+        std::copy(std::begin(table), std::end(table), storage.begin() + kTable);
+        cursorAt(kUser);
+    }
+    void put(int start, int length, const std::vector<uint8_t>& text)
+    {
+        std::vector<uint8_t> d(static_cast<std::size_t>(length), 0x00);
+        std::copy(text.begin(), text.end(), d.begin());
+        d.insert(d.begin(), 0x24);
+        d.push_back(0x20);
+        station.receive(loadAddress((start - 1) / 80, (start - 1) % 80));
+        station.receive(writeData(d));
+    }
+    void cursorAt(int p) { station.receive(load(Station::kLoadCursorRegister, p / 80, p % 80)); }
+    std::function<uint16_t(uint16_t)> reader() { return [this](uint16_t a) { return storage[a]; }; }
+    Host::Fields fields()
+    {
+        Host::Fields f = Host::formatTable(station, reader(), kTable);
+        f.erase(std::remove_if(f.begin(), f.end(),
+                               [](const Host::InputField& x) { return (x.format & Host::InputField::kBypass) != 0; }),
+                f.end());
+        return f;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("twinax console host: the controller's format table gives a client every input field")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    FieldsFixture f;
+    const Host::Fields all = Host::formatTable(f.station, f.reader(), FieldsFixture::kTable);
+    REQUIRE(all.size() == 4);
+    CHECK(all[0].start == FieldsFixture::kUser);
+    CHECK(all[0].length == 8);
+    CHECK(all[3].start == FieldsFixture::kTime);
+    // Words that read as one field over other fields are no table.
+    f.station.receive(loadAddress(0, 0));
+    f.station.receive(writeData({0x20}));
+    const uint16_t stray[] = {0, 1919, 0x4000, 0xFF00};
+    std::copy(std::begin(stray), std::end(stray), f.storage.begin() + 0x100);
+    CHECK(Host::formatTable(f.station, f.reader(), 0x100).empty());
+    f.cursorAt(FieldsFixture::kUser);
+    // The host finds the table by itself; the protected field stays out.
+    Host host(f.station, f.backend);
+    host.setControllerStorage(f.reader());
+    host.refresh();
+    int inputs = 0;
+    for (const auto& shown : f.backend.console()->fields()) inputs += shown.isInput() && !shown.bypass() ? 1 : 0;
+    CHECK(inputs == 3);
+
+    // A table the screen has no attribute bytes for is another screen's.
+    f.storage[FieldsFixture::kTable] = 3;
+    CHECK(Host::formatTable(f.station, f.reader(), FieldsFixture::kTable).empty());
+    // Storage without an end mark is no table.
+    CHECK(Host::formatTable(f.station, [](uint16_t) { return uint16_t{0}; }, 0).empty());
+}
+
+TEST_CASE("twinax console host: a client's fields become Tabs and typing, field by field")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    FieldsFixture f;
+    const Host::Fields fields = f.fields();
+    REQUIRE(fields.size() == 3);
+    const int user = FieldsFixture::kUser, date = FieldsFixture::kDate, time = FieldsFixture::kTime;
+    using Keys = std::vector<uint8_t>;
+    // User, then Tab to the date; a full date goes on to the time by itself.
+    CHECK(Host::keysForInput(f.station, fields, {{user, ebcdic("OP")}, {date, ebcdic("121687")}, {time, ebcdic("120000")}}, 0xF1) ==
+          Keys{0x29, 0x2A, 0x20, 0x31, 0x32, 0x31, 0x36, 0x38, 0x37, 0x31, 0x32, 0x3A, 0x3A, 0x3A, 0x3A, 0x68});
+    // A field sent back as the station shows it takes no keys.
+    CHECK(Host::keysForInput(f.station, fields, {{date, ebcdic("031687")}}, 0xF1) == Keys{0x68});
+    // A shorter value: Field Exit clears the rest.
+    CHECK(Host::keysForInput(f.station, fields, {{date, ebcdic("1")}}, 0xF1) == Keys{0x20, 0x31, 0x2D, 0x68});
+    // An emptied field.
+    CHECK(Host::keysForInput(f.station, fields, {{date, {}}}, 0xF1) == Keys{0x20, 0x2D, 0x68});
+    // The cursor inside the field: Backtab to its start.  Behind it: Tabs
+    // around.
+    f.cursorAt(date + 2);
+    CHECK(Host::keysForInput(f.station, fields, {{date, ebcdic("111111")}}, 0xF1)[0] == 0x4B);
+    CHECK(Host::keysForInput(f.station, fields, {{user, ebcdic("A")}}, 0xF1) == Keys{0x20, 0x20, 0x11, 0x68});
+    // The cursor outside every field: Tab goes to the next one.
+    f.cursorAt(8 * 80);
+    CHECK(Host::keysForInput(f.station, fields, {{time, ebcdic("1")}}, 0xF1) == Keys{0x20, 0x31, 0x68});
+}
+
+TEST_CASE("twinax console host: fields that need Field Exit, and fields that send Enter themselves")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    using Keys = std::vector<uint8_t>;
+    const int time = FieldsFixture::kTime;
+    {
+        FieldsFixture f(0x4080);   // auto enter
+        f.cursorAt(time);
+        CHECK(Host::keysForInput(f.station, f.fields(), {{time, ebcdic("111111")}}, 0xF1) ==
+              Keys{0x31, 0x31, 0x31, 0x31, 0x31, 0x31});
+        CHECK(Host::keysForInput(f.station, f.fields(), {{time, ebcdic("1")}}, 0xF1) == Keys{0x31, 0x68});
+    }
+    {
+        FieldsFixture f(0x4040);   // Field Exit required
+        f.cursorAt(time);
+        CHECK(Host::keysForInput(f.station, f.fields(), {{time, ebcdic("1")}}, 0xF1) == Keys{0x31, 0x2D, 0x68});
+    }
+    {
+        FieldsFixture f(0x4700);   // signed numeric: -12
+        f.cursorAt(time);
+        CHECK(Host::keysForInput(f.station, f.fields(), {{time, {0x40, 0x40, 0x40, 0xF1, 0xD2}}}, 0xF1) ==
+              Keys{0x0F, 0x0F, 0x0F, 0x31, 0x32, 0x4E, 0x68});
+    }
+}
+
+TEST_CASE("twinax console host: an input record's fields by address")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    Station s;
+    ready(s);
+    const auto c = Host::contents(s, {1, 1, 0xF1, 0x11, 6, 11, 0xD6, 0xD7, 0x11, 8, 11, 0xF1});
+    REQUIRE(c.size() == 2);
+    CHECK(c[0].start == 5 * 80 + 10);
+    CHECK(c[0].bytes == std::vector<uint8_t>{0xD6, 0xD7});
+    CHECK(c[1].start == 7 * 80 + 10);
+    CHECK(Host::contents(s, {1, 1, 0xF1}).empty());
+}
+
+TEST_CASE("twinax console host: a refused key shows its code, and the next input starts with Reset")
+{
+    using Host = sim36::machine::TwinaxConsoleHost;
+    FieldsFixture f;
+    Host host(f.station, f.backend);
+    host.setControllerStorage(f.reader());
+    host.refresh();
+    CHECK_FALSE(Host::operatorError(f.station));
+    // The code on the message line, then the blinking cursor and the input
+    // inhibited light.
+    f.station.receive(loadAddress(24, 0));
+    std::vector<uint8_t> code = ebcdic("0007");
+    code.push_back(0x27);
+    f.station.receive(writeData(code));
+    f.station.receive(msg({Station::kWriteControlData, 0x26}));
+    f.station.receive(msg({Station::kWriteControlDataIndicators, 0x02}));
+    f.cursorAt(FieldsFixture::kUser);
+    REQUIRE(Host::operatorError(f.station));
+    const std::vector<uint8_t> d = Host::dataStream(f.station, Host::Rows{}, false, {});
+    const std::vector<uint8_t> error = {0x04, 0x21, 0xF0, 0xF0, 0xF0, 0xF7, 0x04, 0x52};
+    CHECK(std::search(d.begin(), d.end(), error.begin(), error.end()) != d.end());
+    host.refresh();
+    REQUIRE(f.backend.injectConsoleInput(0xF1));
+    CHECK(f.station.receive(msg({Station::kAcknowledge}))[1].data == 0x7E);
+    CHECK(f.station.receive(msg({Station::kAcknowledge}))[1].data == 0x68);
 }
 
 TEST_CASE("twinax console host: Enter with the field as the station shows it is Enter alone")
@@ -1137,8 +1302,8 @@ TEST_CASE("twinax console host: the data stream for a row")
     writeText(s, 0, 0, "A");
     sim36::machine::TwinaxConsoleHost::Rows rows{};
     rows[0] = true;
-    const std::vector<uint8_t> d = sim36::machine::TwinaxConsoleHost::dataStream(s, rows, true);
-    // Clear Unit, Write to Display, SBA 1,1, the row, IC, Read Input Fields.
+    const std::vector<uint8_t> d = sim36::machine::TwinaxConsoleHost::dataStream(s, rows, true, {});
+    // Clear Unit, Write to Display, SBA 1,1, the row, IC, Read MDT Fields.
     REQUIRE(d.size() == 2 + 4 + 3 + 80 + 3 + 4);
     CHECK(d[0] == 0x04);
     CHECK(d[1] == 0x40);
@@ -1152,7 +1317,7 @@ TEST_CASE("twinax console host: the data stream for a row")
     CHECK(d[89] == 0x13);
     CHECK(d[90] == 1);
     CHECK(d[91] == 2);
-    CHECK(d[93] == 0x42);
+    CHECK(d[93] == 0x52);
 }
 
 // Replay a station frame log into a station and compare its screen.
@@ -1449,7 +1614,7 @@ TEST_CASE("twinax console host: a wide screen goes out with Clear Unit Alternate
     s.receive(msg({Station::kLoadCursorRegister, 0x0D, 0x02}));   // 25 x 132 + 30
     Host::Rows rows{};
     rows[26] = true;
-    const std::vector<uint8_t> d = Host::dataStream(s, rows, true);
+    const std::vector<uint8_t> d = Host::dataStream(s, rows, true, {});
     // Clear Unit Alternate, Write to Display, SBA 27,1, 132 cells, IC 26,31,
     // Read Input Fields.
     REQUIRE(d.size() == 3 + 4 + 3 + 132 + 3 + 4);
