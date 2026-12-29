@@ -381,7 +381,12 @@ void LineCard::schedule()
         bitDue_ = kNever;
     else if (bitDue_ == kNever)
         bitDue_ = clock_;
-    due_ = std::min({timer1Due_, timer2Due_, readyDue_, clockLossDue_, bitDue_});
+    // A station at the far end looks at its link while no bits pass, too.
+    if (bitDue_ != kNever || !line_ || line_->farEnd() == nullptr)
+        linkDue_ = kNever;
+    else if (linkDue_ == kNever)
+        linkDue_ = clock_ + kLinkInterval;
+    due_ = std::min({timer1Due_, timer2Due_, readyDue_, clockLossDue_, bitDue_, linkDue_});
 }
 
 void LineCard::advance(uint64_t clockTime, uint64_t)
@@ -421,6 +426,10 @@ void LineCard::runTo(uint64_t clockTime)
         if (bitDue_ <= clock_) {
             bitDue_ += bitTime();
             bit();
+        }
+        if (linkDue_ <= clock_) {
+            linkDue_ += kLinkInterval;
+            line_->idle(static_cast<long long>(clock_ / 10));
         }
         schedule();
     }
@@ -1039,6 +1048,7 @@ void LineCard::checkpoint(CspArchive& a)
     }
     a.io(framesSent_);
     a.io(framesReceived_);
+    if (a.loading()) schedule();   // linkDue_ is not carried
 }
 
 }  // namespace sim36::processors::microcode

@@ -8,17 +8,14 @@ namespace sim36::devices {
 
 using namespace sdlc;
 
-SdlcLineStation::SdlcLineStation(std::unique_ptr<CommLinkBackend> backend, bool guestPrimary)
+SdlcLineStation::SdlcLineStation(std::unique_ptr<CommLinkBackend> backend)
     : backend_(std::move(backend)), station_(SdlcStation::Medium::Line)
 {
     SdlcStation::Hooks hooks;
     hooks.trace = [this](const std::string& text) { note(text); };
-    hooks.announce = [this](const char* state, const std::string& message) {
-        if (announce_) announce_(state, message);
-    };
+    hooks.announce = [this](const char* state, const std::string& message) { announce(state, message); };
     station_.setHooks(std::move(hooks));
     station_.setBackend(backend_.get());
-    station_.setGuestPrimary(guestPrimary);
 }
 
 void SdlcLineStation::resetTurn()
@@ -28,31 +25,118 @@ void SdlcLineStation::resetTurn()
     command_.clear();
 }
 
-void SdlcLineStation::lineOpened()
+void SdlcLineStation::start()
 {
     station_.reset();
     station_.setPartnerReady(false);
     station_.setWriteBlocked(false);
     resetTurn();
+    role_ = Role::Unknown;
+    listeningSince_ = -1;
+    held_.clear();
+    eventsAt_ = 0;
+    linkDown_ = false;
+}
+
+void SdlcLineStation::lineOpened()
+{
+    start();
+    open_ = true;
+    announce("opened", "line opened by the system, carried by " + backend_->name());
     backend_->enable();
+}
+
+void SdlcLineStation::lineRestored()
+{
+    // The backend may be new or still up; either way its call is over.
+    backend_->terminate();
+    start();
+    open_ = true;
+    announce("restored", "line open in the checkpoint; a call is not resumed");
+    backend_->enable();
+}
+
+void SdlcLineStation::guestAddress(int address)
+{
+    if (address == guestAddress_) return;
+    guestAddress_ = address;
+    listeningSince_ = -1;
 }
 
 void SdlcLineStation::lineClosed()
 {
     backend_->terminate();
-    station_.reset();
-    station_.setPartnerReady(false);
-    station_.setWriteBlocked(false);
-    resetTurn();
+    start();
+    if (open_) announce("closed", "line closed by the system");
+    open_ = false;
 }
 
 void SdlcLineStation::takeEvents(long long now)
 {
-    if (now < eventsAt_) return;
+    if (!open_ || now < eventsAt_) return;
     eventsAt_ = now + kEventIntervalNs;
     CommLinkEvent e;
-    while (backend_->pollEvent(e, station_.heldPius() < kHeldPius))
-        if (!station_.takeEvent(e)) note(fmt::format("link: {}", commLinkEventName(e.kind)));
+    while (backend_->pollEvent(e, station_.heldPius() + held_.size() < kHeldPius)) linkEvent(e);
+    listen(now);
+}
+
+void SdlcLineStation::linkEvent(const CommLinkEvent& e)
+{
+    switch (e.kind) {
+    case CommLinkEventKind::LineReady:
+        linkDown_ = false;
+        announce("up", "link up (" + backend_->name() + ")");
+        break;
+    case CommLinkEventKind::LineUnusable:
+        linkDown_ = true;
+        announce("down:" + e.detail, "link down: " + e.detail + "; reconnecting");
+        break;
+    case CommLinkEventKind::PermanentError:
+        linkDown_ = true;
+        announce("refused:" + e.detail, "link refused: " + e.detail);
+        break;
+    case CommLinkEventKind::CircuitUp:
+        announce("circuit", "call connected" + (e.detail.empty() ? std::string() : " to " + e.detail));
+        break;
+    default: break;
+    }
+    if (role_ == Role::Unknown) {
+        switch (e.kind) {
+        case CommLinkEventKind::XidReceived:
+        case CommLinkEventKind::TestReceived:
+        case CommLinkEventKind::ContactReceived:
+        case CommLinkEventKind::PiuReceived:
+            held_.push_back(e);
+            return;
+        case CommLinkEventKind::Disconnected:
+        case CommLinkEventKind::CarrierLost:
+        case CommLinkEventKind::LineUnusable:
+        case CommLinkEventKind::PermanentError: held_.clear(); break;
+        default: break;
+        }
+    }
+    if (!station_.takeEvent(e)) note(fmt::format("link: {}", commLinkEventName(e.kind)));
+}
+
+// ---- the guest's role --------------------------------------------------------------
+
+void SdlcLineStation::decide(Role role)
+{
+    role_ = role;
+    station_.setGuestPrimary(role == Role::Primary);
+    note(role == Role::Primary ? "the guest calls: it is the primary station"
+                               : fmt::format("the guest listens as station {:02X}: it is the secondary", guestAddress_));
+    std::vector<CommLinkEvent> held;
+    held.swap(held_);
+    for (const CommLinkEvent& e : held) station_.takeEvent(e);
+}
+
+// Address 00 is no station's: a card whose address is not loaded yet.
+void SdlcLineStation::listen(long long now)
+{
+    if (role_ != Role::Unknown || guestAddress_ <= 0) return;
+    if (listeningSince_ < 0) listeningSince_ = now;
+    if (!held_.empty() && now - listeningSince_ >= kListenNs) decide(Role::Secondary);
 }
 
 void SdlcLineStation::frameFromGuest(const std::vector<uint8_t>& frame, long long now)
@@ -61,6 +145,22 @@ void SdlcLineStation::frameFromGuest(const std::vector<uint8_t>& frame, long lon
     const uint8_t address = frame[0];
     const SdlcStation::Frame rest(frame.begin() + 1, frame.end());
     if (address == 0x00) return;   // the no-stations address
+    const uint8_t kind = unnumbered(rest[0]);
+    if (role_ == Role::Secondary && (kind == kSnrm || (!waiting_ && command_.empty() && (kind == kXid || kind == kTest)))) {
+        note("the guest calls as a primary station; its role changes");
+        if (station_.state() != SdlcStation::State::Idle) backend_->disconnect();
+        station_.reset();
+        resetTurn();
+        role_ = Role::Unknown;
+    }
+    if (role_ == Role::Unknown) {
+        if (kind != kSnrm && kind != kXid && kind != kTest) {
+            // Left over from a call that is gone.
+            note(fmt::format("guest: {} with no call; not answered", frameName(rest)));
+            return;
+        }
+        decide(Role::Primary);
+    }
     if (!station_.guestPrimary() && address != guestAddress_) {
         note(fmt::format("frame from station {:02X}, not {:02X}; dropped", address, guestAddress_ & 0xFF));
         return;
@@ -84,6 +184,7 @@ bool SdlcLineStation::take(std::vector<uint8_t>& frame)
 bool SdlcLineStation::nextFrame(std::vector<uint8_t>& frame, long long now)
 {
     takeEvents(now);
+    if (role_ == Role::Unknown) return false;
     // The secondary's frames are all answers: they go as they come.
     return station_.guestPrimary() ? take(frame) : primaryFrame(frame, now);
 }
@@ -160,8 +261,15 @@ std::string SdlcLineStation::describe() const
                         : station_.state() == SdlcStation::State::SnrmSent ? "awaiting contact"
                         : station_.state() == SdlcStation::State::DiscSent ? "disconnecting"
                                                                            : "disconnected";
-    return fmt::format("{} station, {}, {} PIUs held, {}", station_.guestPrimary() ? "secondary" : "primary", state,
-                       station_.heldPius(), backend_->name());
+    const char* self = role_ == Role::Unknown   ? "a station that waits for a call"
+                       : role_ == Role::Primary ? "a secondary station"
+                                                : "a primary station";
+    const CommLinkStatus st = backend_->status();
+    return fmt::format("{}, {}, {} PIUs held; {}: {}{}{}; PIUs out {} in {}, bytes out {} in {}", self, state,
+                       station_.heldPius(), backend_->name(), st.state.empty() ? "no state" : st.state,
+                       st.localCp.empty() ? std::string() : ", CP " + st.localCp,
+                       st.partner.empty() ? std::string() : ", partner " + st.partner, st.piusSent, st.piusReceived,
+                       st.bytesSent, st.bytesReceived);
 }
 
 }  // namespace sim36::devices

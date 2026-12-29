@@ -133,6 +133,9 @@ public:
     TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;
+    // Guest time is held to real time: a TWX1 terminal is connected, or the
+    // 5362's line card has a link that is up (SdlcLineStation::live).
+    bool runsInRealTime() const;
     // The addresses of the buses that SIM/36's own controller drives (a TWX1
     // bus on the native control storage model), and what is there.
     struct TwinaxAddress {

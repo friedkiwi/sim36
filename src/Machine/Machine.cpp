@@ -5,6 +5,7 @@
 #include "Storage/DisketteBackend.h"
 #include "Configuration/ConfigError.h"
 #include "Configuration/ModelTable.h"
+#include "Devices/SdlcLineStation.h"
 #include "Host/SnusnuLink.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 
@@ -160,10 +161,30 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         comm.setOperatorSink([this](const std::string& text) { trace.line("comm", "{}", text); });
         for (const auto& l : cfg.commLines) {
             if (!l.snusnu) continue;
-            auto link = std::make_unique<host::SnusnuLink>(host::snusnuSettingsFor(l, SIM36_VERSION));
-            link->setLogSink([this](const std::string& text) { trace.snusnu("{}", text); });
-            link->setFrameSink([this](const std::string& text) { trace.snusnuFrame("{}", text); });
-            comm.attachBackend(l.line, std::move(link), signal);
+            const auto makeLink = [this, l] {
+                auto link = std::make_unique<host::SnusnuLink>(host::snusnuSettingsFor(l, SIM36_VERSION));
+                link->setLogSink([this](const std::string& text) { trace.snusnu("{}", text); });
+                link->setFrameSink([this](const std::string& text) { trace.snusnuFrame("{}", text); });
+                return link;
+            };
+            auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get());
+            if (microcode == nullptr) {
+                comm.attachBackend(l.line, makeLink(), signal);
+                continue;
+            }
+            // IBM's own microcode drives the line card, so the link is the
+            // station at the far end of its line.
+            if (l.line != configuration::CommLineConfig::kDefaultLine) continue;
+            microcode->setLineFarEnd([this, makeLink, line = l.line]() -> std::unique_ptr<devices::SdlcFarEnd> {
+                auto station = std::make_unique<devices::SdlcLineStation>(makeLink());
+                station->setTrace([this, line](const std::string& text) { trace.comm("line {}: {}", line, text); });
+                auto log = std::make_shared<devices::OperatorLog>();
+                log->setSink([this](const std::string& text) { trace.line("comm", "{}", text); });
+                station->setAnnounce([this, log, line](const std::string& state, const std::string& text) {
+                    log->report(state, fmt::format("line{}: {}", line, text), this->state.clock.machineNanoseconds());
+                });
+                return station;
+            });
         }
     }
 
@@ -325,6 +346,14 @@ Machine::~Machine()
 bool Machine::twinaxClientConnected() const
 {
     return std::any_of(twinaxCables_.begin(), twinaxCables_.end(), [](const auto& c) { return c->connected(); });
+}
+
+bool Machine::runsInRealTime() const
+{
+    if (twinaxClientConnected()) return true;
+    const auto* microcode = dynamic_cast<const processors::microcode::MicrocodeControlProcessor*>(csp_.get());
+    const processors::microcode::LineCard* card = microcode != nullptr ? microcode->lineCard() : nullptr;
+    return card != nullptr && card->line() != nullptr && card->line()->live();
 }
 
 processors::controlstorage::As36ControlStorageProcessor& Machine::nativeControlStorage()

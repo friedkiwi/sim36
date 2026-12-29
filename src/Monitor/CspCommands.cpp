@@ -827,11 +827,23 @@ void MonitorCli::actions()
 }
 
 // The communications lines behind SVC 44: each line's state, its read
-// blocks and retained requests, and its link.
+// blocks and retained requests, and its link.  On the microcode CSP the lines
+// are those of its line card.
 void MonitorCli::commLines(const std::vector<std::string>& a)
 {
     if (a.size() != 1) {
         fmt::print("usage: show comm\n");
+        return;
+    }
+    if (const auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
+        const processors::microcode::LineCard* card = microcode->lineCard();
+        if (card == nullptr)
+            fmt::print("communications: no line card (set machine csp-attachments slca-e)\n");
+        else if (card->line() == nullptr)
+            fmt::print("communications: the line card has no line (set line1 sdlc)\n");
+        else
+            fmt::print("line1: SLCA-E card at {:02X}, {}\n", processors::microcode::LineCard::kSlcaEAddress,
+                       card->line()->describe());
         return;
     }
     fmt::print("{}", m_.devices().comm.describe());

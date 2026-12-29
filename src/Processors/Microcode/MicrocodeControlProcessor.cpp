@@ -195,6 +195,7 @@ void MicrocodeControlProcessor::configureAttachments()
                          c->controller().core().reportingBreakpoints(), c->controller().controlStore().watches(),
                          c->controller().core().takeDebug()});
     couplers_.clear();
+    lineCard_ = nullptr;
     channel_->detachAll();
     if (!cfg_.standardCspAttachments() || family_.model != "5362") return;
 
@@ -289,7 +290,16 @@ void MicrocodeControlProcessor::configureAttachments()
         LineCard::kSlcaEAddress, cfg_.findCommLine(1) != nullptr ? std::make_unique<devices::SdlcLine>() : nullptr);
     card->setEventLog([this] { return trace_.on(monitor::TraceComm); },
                       [this](const std::string& text) { trace_.comm("{} [{}]", text, state_.instructions); });
+    if (card->line() != nullptr && lineFarEnd_) card->line()->setFarEnd(lineFarEnd_());
+    lineCard_ = card.get();
     channel_->attach(std::move(card));
+}
+
+void MicrocodeControlProcessor::setLineFarEnd(std::function<std::unique_ptr<devices::SdlcFarEnd>()> make)
+{
+    lineFarEnd_ = std::move(make);
+    if (lineCard_ != nullptr && lineCard_->line() != nullptr)
+        lineCard_->line()->setFarEnd(lineFarEnd_ ? lineFarEnd_() : nullptr);
 }
 
 // The 5362's 60 MB drives a disk volume of `volumeSectors` makes: one for a

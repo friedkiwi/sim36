@@ -60,11 +60,14 @@ public:
     // INFERRED: IBM's wrap tests pass from 1.1 to 1.3 ms a bit, and setup's
     // underrun test (107 bits in 123 ms) up to 1.14.
     static constexpr uint64_t kWrapBit = 1'120 * kMicrosecond;
+    // How often a far end with a link looks at it while the card has no clock.
+    static constexpr uint64_t kLinkInterval = 1'000 * kMicrosecond;
 
     // `line`: the cable; null for a card with no modem attached.
     LineCard(uint8_t address, std::unique_ptr<devices::SdlcLine> line);
 
     devices::SdlcLine* line() { return line_.get(); }
+    const devices::SdlcLine* line() const { return line_.get(); }
 
     void connect(CspChannelHost& host) override { host_ = &host; }
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
@@ -198,6 +201,7 @@ private:
     uint64_t readyDue_ = kNever;    // data set ready comes up
     uint64_t clockLossDue_ = kNever;
     uint64_t bitDue_ = kNever;
+    uint64_t linkDue_ = kNever;   // host configuration, not carried by a checkpoint
 
     // The transmitter.
     std::deque<uint8_t> out_;       // bits to send, before NRZI

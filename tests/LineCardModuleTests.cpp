@@ -354,7 +354,7 @@ private:
         if (withStation) {
             auto fake = std::make_unique<devices::FakeCommLink>("test link");
             link = fake.get();
-            station = std::make_unique<devices::SdlcLineStation>(std::move(fake), guestPrimary);
+            station = std::make_unique<devices::SdlcLineStation>(std::move(fake));
         }
         auto recorder = std::make_unique<Recorder>(std::move(station));
         wire = recorder.get();

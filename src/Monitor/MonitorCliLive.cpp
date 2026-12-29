@@ -399,9 +399,9 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         const long long slice = std::min(kSlice, cap - total);
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
         total += ran;
-        // Terminals on a TWX1 cable run in real time, so the guest does too
-        // while there are any.
-        if (m_.twinaxClientConnected())
+        // Terminals on a TWX1 cable and a partner on the communications line
+        // run in real time, so the guest does too while there are any.
+        if (m_.runsInRealTime())
             std::this_thread::sleep_for(pacer_.lead(cp->state().clockTime, clock::now()));
         else
             pacer_.reset();

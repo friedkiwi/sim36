@@ -24,6 +24,9 @@ public:
     // The guest's card opened (data terminal ready up) or closed the line.
     virtual void lineOpened() {}
     virtual void lineClosed() {}
+    // The guest came back from a checkpoint with its line open.  A call is
+    // not carried over: the line dropped it.
+    virtual void lineRestored() { lineOpened(); }
     // The address the guest's card compares received frames with; -1 when it
     // takes every address.
     virtual void guestAddress(int address) { (void)address; }
@@ -31,6 +34,11 @@ public:
     virtual void frameFromGuest(const std::vector<uint8_t>& frame, long long now) = 0;
     // The line is free: the next frame for the guest, or false.
     virtual bool nextFrame(std::vector<uint8_t>& frame, long long now) = 0;
+    // The guest's card gives no clock: a look at the link, no frame.
+    virtual void idle(long long now) { (void)now; }
+    // Something outside the machine is at the far end of an open line, so
+    // the guest should run in real time.
+    virtual bool live() const { return false; }
     // One line for `show csp`.
     virtual std::string describe() const { return "a station"; }
 };
@@ -43,6 +51,8 @@ public:
 
     void setFarEnd(std::unique_ptr<SdlcFarEnd> station) { station_ = std::move(station); }
     SdlcFarEnd* farEnd() { return station_.get(); }
+    const SdlcFarEnd* farEnd() const { return station_.get(); }
+    bool live() const { return station_ && open_ && station_->live(); }
     int bitsPerSecond() const { return bitsPerSecond_; }
 
     // ---- the card's side ---------------------------------------------------
@@ -53,6 +63,9 @@ public:
     // One bit time: the guest's bit (`sending` false: its transmitter is
     // off), and the bit that arrives.
     bool exchange(bool sending, bool bit, bool nrzi, long long now);
+
+    // No bit time passes, but guest time does.
+    void idle(long long now) { if (station_ && open_) station_->idle(now); }
 
     // ---- faults for tests --------------------------------------------------
     // The next `count` frames in a direction are lost, or arrive with a bad
@@ -79,7 +92,9 @@ public:
         a.io(bad_);
         a.io(sending_);
         if (a.loading() && station_ && open_) {
-            station_->lineOpened();
+            // The far end's half of a frame went with the call.
+            encoder_.clear();
+            station_->lineRestored();
             station_->guestAddress(address_);
         }
     }
