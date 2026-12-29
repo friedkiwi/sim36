@@ -1121,6 +1121,13 @@ TEST_CASE("twinax console host: Enter with the field as the station shows it is 
     std::vector<TwinaxFrame> a = f.station.receive(msg({Station::kAcknowledge}));
     CHECK(a[1].data == 0x68);
     CHECK(f.station.pendingKeys() == 0);
+    // The Enter changed nothing on the screen, and locked the client's
+    // keyboard: one repaint unlocks it.
+    const long long repaints = host.repaints();
+    f.station.receive(msg({Station::kPoll}));
+    CHECK(host.repaints() == repaints + 1);
+    f.station.receive(msg({Station::kPoll}));
+    CHECK(host.repaints() == repaints + 1);
 }
 
 TEST_CASE("twinax console host: the data stream for a row")
@@ -1137,6 +1144,7 @@ TEST_CASE("twinax console host: the data stream for a row")
     CHECK(d[1] == 0x40);
     CHECK(d[2] == 0x04);
     CHECK(d[3] == 0x11);
+    CHECK(d[5] == 0x08);   // unlocks the keyboard
     CHECK(d[6] == 0x11);
     CHECK(d[7] == 1);
     CHECK(d[8] == 1);
@@ -1444,16 +1452,19 @@ TEST_CASE("twinax console host: a wide screen goes out with Clear Unit Alternate
     const std::vector<uint8_t> d = Host::dataStream(s, rows, true);
     // Clear Unit Alternate, Write to Display, SBA 27,1, 132 cells, IC 26,31,
     // Read Input Fields.
-    REQUIRE(d.size() == 2 + 4 + 3 + 132 + 3 + 4);
+    REQUIRE(d.size() == 3 + 4 + 3 + 132 + 3 + 4);
     CHECK(d[0] == 0x04);
     CHECK(d[1] == 0x20);
-    CHECK(d[6] == 0x11);
-    CHECK(d[7] == 27);
-    CHECK(d[8] == 1);
-    CHECK(d[9 + 120] == ebcdic("Z")[0]);
-    CHECK(d[141] == 0x13);
-    CHECK(d[142] == 26);
-    CHECK(d[143] == 31);
+    CHECK(d[2] == 0x00);   // its parameter
+    CHECK(d[4] == 0x11);
+    CHECK(d[6] == 0x08);
+    CHECK(d[7] == 0x11);
+    CHECK(d[8] == 27);
+    CHECK(d[9] == 1);
+    CHECK(d[10 + 120] == ebcdic("Z")[0]);
+    CHECK(d[142] == 0x13);
+    CHECK(d[143] == 26);
+    CHECK(d[144] == 31);
     CHECK(sim36::host::WorkstationBackend::requestsWideScreen(d.data(), 0, static_cast<int>(d.size())));
 }
 

@@ -72,8 +72,8 @@ public:
     long long ignoredRecords() const { return ignored_; }
 
     // The data stream that paints `rows` (true = repaint) of the station's
-    // screen and places the cursor, ending with a read command so a client
-    // unlocks its keyboard.
+    // screen, places the cursor and unlocks a client's keyboard, ending with
+    // a read command for its AID keys.
     // `clear` starts with Clear Unit, or Clear Unit Alternate when the
     // station's screen is 27 x 132; the rows run over the screen as it
     // stands (Station::screenRows()).
@@ -107,6 +107,8 @@ private:
     std::array<uint8_t, Station::kWideCells> shown_{};
     uint64_t shownGeneration_ = 0;
     bool painted_ = false;
+    // An AID key came in and nothing has been painted since.
+    bool clientLocked_ = false;
     // The screen size last painted, and the attachment's count of images
     // sent to a client at the last look.
     bool shownWide_ = false;

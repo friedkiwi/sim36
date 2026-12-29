@@ -151,6 +151,7 @@ private:
     static void reportVolume(const std::string& path);
     static std::string mediaName(const std::string& path);
     static std::string fileSize(const std::string& path);
+    static std::string disketteSize(const std::string& path);
     void saveConfig(const Args& a);
     std::string resolvePath(const std::string& path) const;
     configuration::StationConfig& findOrCreateStation(const std::string& id);

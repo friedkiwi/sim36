@@ -303,6 +303,23 @@ bool DisketteBackend::deletedMark(int cylinder, int head, int record) const
     return deleted_.count({cylinder, head, record}) != 0;
 }
 
+std::string DisketteBackend::sizeText(long long bytes) { return fmt::format("{}K", bytes / 1024); }
+
+long long DisketteBackend::imageBytes(const std::string& path)
+{
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return -1;
+    char sig[4] = {};
+    const bool imd = std::fread(sig, 1, 4, f) == 4 && std::memcmp(sig, "IMD ", 4) == 0;
+    const long long length = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1;
+    std::fclose(f);
+    if (imd) {
+        std::string reason;
+        if (const auto d = open(path, true, reason)) return d->geometry().totalBytes();
+    }
+    return length;
+}
+
 std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, bool readOnly, std::string& reason)
 {
     {

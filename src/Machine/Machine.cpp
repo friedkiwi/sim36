@@ -449,7 +449,7 @@ std::vector<std::string> Machine::mediaLines() const
                     sizeText(disk.sectorCount() * storage::DiskBackend::kSectorBytes) + modeSuffix(disk.mode()));
     if (const storage::DisketteBackend* diskette = media_->diskette.medium())
         lines.push_back("Diskette: " + std::filesystem::path(diskette->path()).filename().string() + "  " +
-                        sizeText(diskette->geometry().totalBytes()) + (diskette->readOnly() ? " readonly" : ""));
+                        storage::DisketteBackend::sizeText(diskette->geometry().totalBytes()) + (diskette->readOnly() ? " readonly" : ""));
     if (const storage::ITapeBackend* tape = media_->tape.medium()) {
         std::string path = tape->path();
         while (!path.empty() && (path.back() == '/' || path.back() == '\\')) path.pop_back();
