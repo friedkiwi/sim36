@@ -20,7 +20,6 @@
 #include <vector>
 
 #include "Machine/Machine.h"
-#include "Machine/RealTimePacer.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 
 namespace sim36::storage { class TapeManifest; }
@@ -166,8 +165,6 @@ private:
                                  int pollSeconds);
     // The microcode control processor's loop: a placeholder until one exists.
     long long driveMicrocodeMachine(long long cap, int pollSeconds);
-    // Holds the guest to real time in that loop.
-    machine::RealTimePacer pacer_;
     void breakCommand(const std::vector<std::string>& a);
     void watch(const std::vector<std::string>& a);
     void installWatchReporter();

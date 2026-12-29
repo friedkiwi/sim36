@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <memory>
@@ -19,6 +20,7 @@
 #include "Host/StationMultiplexer.h"
 #include "Host/TwinaxCable.h"
 #include "Machine/MachineState.h"
+#include "Machine/RealTimePacer.h"
 #include "Machine/Scheduler.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
@@ -133,6 +135,13 @@ public:
     TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;
+    // From here on each message to a TWX1 client waits for its guest time on
+    // the host's clock, or until `*stop`; nullptr: messages do not wait.
+    // Only the microcode CSP's messages; the native model has its own thread.
+    void paceTwinaxLines(const std::atomic<bool>* stop);
+    // Guest time now: a client that has just connected gets as much real
+    // time before its first message as after a silence.
+    void watchTwinaxClients(uint64_t guest);
     // The addresses of the buses that SIM/36's own controller drives (a TWX1
     // bus on the native control storage model), and what is there.
     struct TwinaxAddress {
@@ -172,7 +181,11 @@ private:
     std::unique_ptr<processors::microcode::TwinaxDisplayStation> twinaxConsole_;
     std::unique_ptr<TwinaxConsoleHost> twinaxConsoleHost_;
     // The TWX1 cables plugged into the controller, traced.
+    class PacedCable;
+    void holdTwinaxLine(uint64_t guest, const host::TwinaxCable& cable);
     std::vector<std::unique_ptr<host::TwinaxCable>> twinaxCables_;
+    RealTimePacer twinaxPacer_;
+    const std::atomic<bool>* twinaxStop_ = nullptr;
     void addTwinaxBus(int bus, host::TwinaxCable* cable);
     std::vector<TwinaxAddress> twinaxAddresses_;
     std::vector<std::unique_ptr<devices::TwinaxController>> twinaxControllers_;

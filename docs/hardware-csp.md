@@ -1939,9 +1939,15 @@ command frame with the station's address, the last frame with address 7,
 and the client's record is the answer; an empty one, or no client, is a
 time-out to the adapter. The exchange happens on the CSP's thread while
 guest time stands still, so a slow client never makes the controller time
-out; one that has not answered after 5 seconds is unplugged. While a client is
-connected `start` holds guest time to the host's clock
-(`machine::RealTimePacer`), since a real terminal's own timers run on it.
+out; one that has not answered after 5 seconds is unplugged. A real
+terminal's timers run in real time, so with `start` each message waits until
+its guest time has come on the host's clock (`machine::RealTimePacer`). Only
+the messages wait: both processors keep one clock, and between messages they
+run as fast as the host allows. A silence longer than 15 seconds of guest time
+is waited out for 15 seconds of real time only. By then a terminal has
+finished the reset it does when polling stops (2.8 s, then 9 s without an
+answer). A client that has just connected gets the same time. `step` does not
+wait.
 A checkpoint holds no state of a terminal on a cable. One saved with the
 built-in console loads on a machine whose bus 0 is a cable, and the other
 way round; the controller then finds a station that has just been powered

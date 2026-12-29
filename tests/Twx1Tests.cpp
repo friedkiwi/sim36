@@ -378,6 +378,8 @@ namespace {
 
 struct FakeCable final : TwinaxCable {
     std::vector<Frames> sent;
+    std::vector<uint64_t> times;   // as many as `sent` when a message comes
+    void lineTime(uint64_t now) override { times.push_back(now); }
     std::function<Frames(const Frames&)> answer = [](const Frames&) { return Frames{}; };
     bool connected() const override { return true; }
     Frames exchange(const Frames& message) override
@@ -429,6 +431,10 @@ TEST_CASE("twinax adapter: a bus that is a cable gets every address's messages w
     // Transmit, two data bytes: the last frame has the end mark.
     r.run({0x2320, 0x0205, 0x0462});
     CHECK(r.cable.sent.back() == Frames{{0x05, 3}, {0x04, 3}, {0x62, 7}});
+    // The cable is told the guest's time before each message.
+    REQUIRE(r.cable.times.size() == 3);
+    CHECK(r.cable.times[1] >= r.cable.times[0] + 1000000000);
+    CHECK(r.cable.times[2] >= r.cable.times[1] + 1000000000);
 }
 
 TEST_CASE("twinax adapter: another bus keeps its own stations")
@@ -465,4 +471,22 @@ TEST_CASE("real time pacer: guest time waits for the host's and never races afte
     // Guest time went back (a checkpoint, an IPL): a new start.
     CHECK(pacer.lead(1 * kMillisecond, t0 + 562ms) == 0ns);
     CHECK(pacer.lead(13 * kMillisecond, t0 + 562ms) == 12ms);
+}
+
+TEST_CASE("real time pacer: a silence is waited out up to its limit")
+{
+    using namespace std::chrono_literals;
+    machine::RealTimePacer pacer;
+    const machine::RealTimePacer::Clock::time_point t0{};
+    constexpr uint64_t kSecond = 10000000000;   // guest time, tenths of a nanosecond
+    CHECK(pacer.lead(1 * kSecond, t0) == 0ns);
+    // 12 s of the guest's in 1 s of the host's: all of it is waited out.
+    CHECK(pacer.lead(13 * kSecond, t0 + 1s) == 11s);
+    // 40 s: only up to 15 s after the last message went out.
+    CHECK(pacer.lead(53 * kSecond, t0 + 13s) == 14s);
+    // Real time again from there.
+    CHECK(pacer.lead(54 * kSecond, t0 + 27s) == 1s);
+    // The host took longer than the limit by itself: no wait.
+    CHECK(pacer.lead(94 * kSecond, t0 + 50s) == 0ns);
+    CHECK(pacer.lead(95 * kSecond, t0 + 50s) == 1s);
 }

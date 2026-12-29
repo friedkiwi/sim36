@@ -197,8 +197,11 @@ void TwinaxAdapter::startChain(const TwinaxHost& host, uint8_t select)
         if (st != nullptr) st->lineTime(t);
         host::TwinaxCable* cable = stations_ != nullptr ? stations_->cableAt(port) : nullptr;
         // One message to whatever is at the address, and its answer.
-        const auto send = [st, cable, address](const std::vector<uint8_t>& bytes) {
-            if (cable != nullptr) return cable->exchange(host::TwinaxCable::message(address, bytes));
+        const auto send = [st, cable, address, t](const std::vector<uint8_t>& bytes) {
+            if (cable != nullptr) {
+                cable->lineTime(t);
+                return cable->exchange(host::TwinaxCable::message(address, bytes));
+            }
             return st != nullptr ? st->receive(bytes) : std::vector<TwinaxFrame>{};
         };
         if (!(flags & (kSicbReceive | kSicbChain | kSicbTransmit)) && (select & 0x31) == 0x01) {
