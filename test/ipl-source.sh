@@ -17,10 +17,8 @@ cd "$(dirname "$0")/.."
 # what the gate meant.)
 printf 'trace svc,disk,csp\nipl pause\nstep 400000\nquit\n' > "$TMP/run.sim"
 
-# NOTE: patterns for device calls include "iob=" on purpose.  The direct-area
-# describer prints "...zero means DISKETTE (SVC 41), any bit set means TAPE
-# (SVC 46)" when the word is read, so a bare "SVC 46" matches the PROSE as well
-# as the call.
+# NOTE: patterns for device calls include "iob=" on purpose: other lines name
+# SVC 41 and SVC 46 too, and only the call has the IOB.
 absent() {  # absent <name> <fixed-string pattern>
   if echo "$out" | grep -qF "$2"; then
     echo "  $1 FAIL  (should not contain: $2)"; fail=$((fail + 1))
@@ -61,7 +59,7 @@ fi
 # not from the volume: power-on regenerates the UDT before the main-storage
 # IPL and phase 1 stamps it 0xFF on the way past.
 run disk
-check  "disk      phase 1 leaves the gate clear " 'bit 01 CLEAR -> no reload requested'
+check  "disk      phase 1 leaves the gate clear " 'bit 01 clear, no reload requested'
 check  "disk      no reload requested           " 'no reload requested'
 absent "disk      never asks for a diskette     " 'SVC 41 iob='
 absent "disk      never asks for a tape         " 'SVC 46 iob='

@@ -251,7 +251,7 @@ check "21  critical system resource now enqueues   " 'inline 1 83 (level 3), Q 2
 # --- nesting and SVC 20 ------------------------------------------------------
 check "20  the JCB AQE queue is jcb+211..213      " '000bd3  00 ff 70'
 check "21  a nested enqueue displaces the first   " 'takes the head of the queue'
-check "20  it walks the job's chain               " 'rebuild the active share levels of JCB 000B00'
+check "20  it walks the job's chain               " 'rebuilding the active share levels of JCB 000B00'
 # The share-level computation takes its FLAGS from the element's own requested byte, so the 0x80
 # the evaluation walk left there comes back as the ownership bit - which is why
 # both elements end 94 and the manual can say the LAST one is the owner.
@@ -264,8 +264,8 @@ check "20  ...naming the error exit, not guessing " 'SVC error exit (90, 0)'
 
 # --- the round trip ----------------------------------------------------------
 check "21  A takes it exclusively                 " 'SVC 21: AQE 00FFF0 owns resource queue 000C03 - Equal'
-check "21  B cannot share and waits on 10         " 'cannot share - the caller waits on TB_STAT2 10, resource enqueue'
-check "21  ...which is the resource enqueue wait  " 'SVC 21: the task wait - task block 0C40 waits on TB_STAT2 (tb+5) = 10'
+check "21  B cannot share and waits on 10         " 'cannot share; caller waits on TB_STAT2 10, resource enqueue'
+check "21  ...which is the resource enqueue wait  " 'SVC 21: task block 0C40 waits on TB_STAT2 (tb+5) = 10'
 check "21  ...and B leaves the ready list         " 'SVC 21: dispatch 0C40 -> 0D00'
 # B's task block: TB, ID 0002, tb+4 = 80 waiting, TB_STAT2 = 10 resource enqueue.
 check "21  B's task block shows the wait          " '000c40  e3 c2 00 02 80 10 00 40 00 00'
@@ -278,7 +278,7 @@ check "21  ...and its wait bits are gone          " '000c40  e3 c2 00 02 00 00 0
 check "21  B resumes past its own call, at 1104   " 'IAR 1104'
 check "21  ...and its dequeue then succeeds       " "SVC 21: dequeue removed the caller's element"
 check "--  everything waits -> the MSP halts      " 'the ready list (system queue 40) is empty'
-check "--  ...at the dispatcher's no-task exit    " "the dispatcher takes its no-task exit"
+check "--  ...at the dispatcher's no-task exit    " 'is empty; no-task exit'
 
 # --- task-termination cleanup ------------------------------------------------
 check "11  termination walks the task's AQE queue " 'SVC 11: task termination releases task 0F00 AQE 00FFF0 from resource queue 000C03'

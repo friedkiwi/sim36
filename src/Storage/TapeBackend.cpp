@@ -19,7 +19,7 @@ bool restoreTapePosition(ITapeBackend& tape, const TapePosition& wanted, std::st
     if (wanted.fileNumber != 0) {
         TapeResult r = tape.spaceFiles(wanted.fileNumber, spaced);
         if (r != TapeResult::Ok || spaced != wanted.fileNumber) {
-            reason = fmt::format("cannot restore tape file {}: {} after {} file(s)", wanted.fileNumber,
+            reason = fmt::format("cannot restore tape file {}: {} after {} files", wanted.fileNumber,
                                  tapeResultName(r), spaced);
             return false;
         }
@@ -27,7 +27,7 @@ bool restoreTapePosition(ITapeBackend& tape, const TapePosition& wanted, std::st
     if (wanted.blockNumber != 0) {
         TapeResult r = tape.spaceRecords(wanted.blockNumber, spaced);
         if (r != TapeResult::Ok || spaced != wanted.blockNumber) {
-            reason = fmt::format("cannot restore tape block {} in file {}: {} after {} block(s)", wanted.blockNumber,
+            reason = fmt::format("cannot restore tape block {} in file {}: {} after {} blocks", wanted.blockNumber,
                                  wanted.fileNumber, tapeResultName(r), spaced);
             return false;
         }

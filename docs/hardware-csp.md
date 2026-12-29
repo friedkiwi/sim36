@@ -2409,8 +2409,8 @@ codes, FD and 81, for the first two (TP-34).
 | T-4 | The wrap connector is an operator action, `set tape0 wrap on\|off`, and belongs to the machine's tape drive (`devices::TapeDrive`), like its cartridge | own design | the checkout tells the operator to plug it in and out. Nothing in the adapter can do it |
 
 `show csp`'s drive line now counts what the drive did to the cartridge:
-`n motion(s)`, which is rewinds, retensions, erases, spaces and self test 2,
-and `n block(s) moved`. The tape checkout above leaves 2 motions and no
+`n motions`, which is rewinds, retensions, erases, spaces and self test 2,
+and `n blocks moved`. The tape checkout above leaves 2 motions and no
 blocks: the retension and the erase. A checkpoint carries the plug, the
 counts and the cartridge's position. Before version 51 a snapshot dropped
 a one-file cartridge and kept no position on the microcode CSP. Now the

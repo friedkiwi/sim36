@@ -199,7 +199,7 @@ TEST_CASE("mlca: with nothing connected a secondary's receives and transmits wai
         CHECK(r.lines.isRetained(at));
         CHECK(r.completion(at) == 0x00);
     }
-    CHECK(r.lines.describe().find("2 receive IOB(s) held, 1 transmit(s) held, autoresponse active") !=
+    CHECK(r.lines.describe().find("2 receive IOBs held, 1 transmits held, autoresponse active") !=
           std::string::npos);
     // The requester ending forgets its IOB.
     CHECK(r.lines.cancel(0x5200));
@@ -417,7 +417,7 @@ TEST_CASE("mlca: the held IOBs survive a snapshot")
     CHECK(failure.empty());
     CHECK(s.lines.isRetained(0x5000));
     CHECK(s.lines.isRetained(0x5200));
-    CHECK(s.lines.describe().find("primary station 01, 2 receive IOB(s) held") != std::string::npos);
+    CHECK(s.lines.describe().find("primary station 01, 2 receive IOBs held") != std::string::npos);
     s.now += 3 * kSecond;
     s.service();
     CHECK(s.completions == std::vector<int>{0x5000});

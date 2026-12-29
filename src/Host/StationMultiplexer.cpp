@@ -243,7 +243,7 @@ private:
     // invented on its behalf, so it is dropped with a trace.
     void discardBeforeIpl(const WorkstationRecord& r)
     {
-        mux_.trace_->ws("{}: {} discarded - no machine is constructed", label(), r.toString());
+        mux_.trace_->ws("{}: {} discarded; no machine", label(), r.toString());
     }
 
     // What a parked client sees while it waits for the machine.  No input
@@ -259,7 +259,7 @@ private:
             if (row > 12) break;
             b.text(row++, 3, line);
         }
-        b.text(16, 3, fmt::format("Attached to {}. Waiting for IPL to construct the machine.", v.id));
+        b.text(16, 3, fmt::format("Attached to {}. Waiting for IPL.", v.id));
         std::string status = "Machine status: " + machineStatusText();
         b.text(ScreenBuilder::kRows, ScreenBuilder::kCols - static_cast<int>(status.size()), status);
         session_->send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, b.bytes().data(), 0, b.length());
@@ -566,7 +566,7 @@ void StationMultiplexer::dispose()
     }
     for (auto& pair : bound) {
         if (pair.second == nullptr) continue;
-        trace_->ws("multiplexer: station {}'s client is disconnected - the multiplexer is being turned off", pair.first);
+        trace_->ws("multiplexer: station {}'s client is disconnected; multiplexer turned off", pair.first);
         pair.second->dispose();
     }
     std::map<Conversation*, std::shared_ptr<Conversation>> conversations;

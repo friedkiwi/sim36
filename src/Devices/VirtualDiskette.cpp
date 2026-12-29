@@ -215,8 +215,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         if (stampState_ == StampState::Kept) {
             if (!checkStamp(iob)) return true;
         } else {
-            trace_.diskIo("  the diskette was changed; no stamp is kept, so the request goes ahead on the new one "
-                          "(the diskette driver retries it)");
+            trace_.diskIo("  diskette changed, no stamp kept; request continues");
         }
     }
     return dispatch(iob, command, modifier, bufferField);
@@ -345,7 +344,7 @@ bool VirtualDiskette::checkStamp(int iob)
         stampState_ = StampState::Changed;
         return false;
     }
-    trace_.diskIo("  the diskette was changed but record 3 holds the kept stamp: the same diskette, request goes ahead");
+    trace_.diskIo("  diskette changed, record 3 holds the kept stamp; request continues");
     stampState_ = StampState::Kept;
     return true;
 }
@@ -375,8 +374,7 @@ bool VirtualDiskette::seek(int iob, int modifier)
             post(iob, DisketteIoBlock::kPermanentError);
             return true;
         }
-        trace_.diskIo("  seek: sequential sector {} = C/H/R {}/{}/{}. A flat image has no carriage to move, so there is "
-                      "nothing to do",
+        trace_.diskIo("  seek: sequential sector {} = C/H/R {}/{}/{}",
                       ss, sc, sh, sr);
         post(iob, 0);
         return true;
@@ -872,7 +870,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     };
 
     if ((flags & DisketteIoBlock::kFlagRepeatToEndOfTrack) == 0) {
-        trace_.diskIo("  iob+07 bit 6 is clear: the driver's record loop does not run - nothing written, completion "
+        trace_.diskIo("  iob+07 bit 6 is clear: nothing written, completion "
                       "{:02X}",
                       0x40 | completion);
         finish();
@@ -897,7 +895,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
         return true;
     }
     if (!medium()->formatted()) {
-        trace_.diskIo("  NO RECORD FOUND - the diskette is not formatted. Completion 41");
+        trace_.diskIo("  no record found, diskette not formatted; completion 41");
         post(iob, DisketteIoBlock::kPermanentError);
         return true;
     }
@@ -959,7 +957,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
     trace_.diskIo("  format C={} H={} N={} ({} B) X={} ({} sectors) {}", c, h, n, DisketteIoBlock::sectorBytesOf(n), x,
                   x + 1, mfm ? "MFM" : "FM");
     if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
-        trace_.diskIo("  a format request without a CHRNX field names no track - nothing formatted, completion 40");
+        trace_.diskIo("  format request without a CHRNX field: nothing formatted, completion 40");
         post(iob, 0);
         return true;
     }
@@ -978,7 +976,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
     }
     if (formatState_ == FormatState::LabelHead0 && c == 0 && h == 1 && n == 1 && mfm) {
         formatState_ = FormatState::LabelHead1;
-        trace_.diskIo("  label track head 1 (the 2D label cylinder's back)");
+        trace_.diskIo("  label track head 1");
         return done();
     }
     if (c == 1 && h == 0 &&
@@ -1014,11 +1012,10 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
         }
         formatState_ = FormatState::Formatted;
         formatsIssued_++;
-        trace_.diskIo("  first data track: the WHOLE DISKETTE is formatted, {} ({}; every sector {:02X})", g.toString(),
+        trace_.diskIo("  first data track: the whole diskette is formatted, {} ({}; every sector {:02X})", g.toString(),
                       medium()->path(), DisketteGeometry::kFormatFill);
         if (x + 1 != g.dataSectorsPerTrack())
-            trace_.diskIo("  note: the request names {} sectors a track and the layout has {}; the driver does not read "
-                          "X for a format",
+            trace_.diskIo("  note: the request names {} sectors a track and the layout has {}",
                           x + 1, g.dataSectorsPerTrack());
         return done();
     }
@@ -1030,8 +1027,7 @@ bool VirtualDiskette::formatTrack(int iob, int modifier)
                       last ? "; the last primary track ends the format sequence" : "");
         return done();
     }
-    trace_.diskIo("  this request fits no step of a format sequence (state {}), so the driver formats nothing and "
-                  "completes 40",
+    trace_.diskIo("  request fits no step of a format sequence (state {}); nothing formatted, completion 40",
                   static_cast<int>(formatState_));
     return done();
 }

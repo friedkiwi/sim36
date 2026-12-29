@@ -22,15 +22,15 @@ checkin "all four queue heads are empty" \
 
 clear=$(run task-termination-retain-status-clear)
 checkin "root SVC 11 with TB_STAT 00 takes the retain arm" \
-      "task termination: no-return-ACE task 0F00 has tb+32=00, so the status-derived value is 0" "$clear"
+      "task termination: no-return-ACE task 0F00 has tb+32=00; workspaces and Q39/Q40 kept" "$clear"
 checkin "bit 0x80 clear: the status store and the post are skipped" \
-      "task termination retained context: tb+32 = 00 has bit 80 clear - no status store and no task post" "$clear"
+      "task termination retained context: tb+32 = 00 has bit 80 clear; not stored, task not posted" "$clear"
 checkin "TB_STAT stays 00 (no request-block byte is planted)" \
       "000f20  00 00 00 00" "$clear"
 
 set_=$(run task-termination-retain-status-set)
 checkin "root SVC 11 with TB_STAT A0 still takes the retain arm (bit 0x40 clear)" \
-      "task termination: no-return-ACE task 0F00 has tb+32=A0, so the status-derived value is 0" "$set_"
+      "task termination: no-return-ACE task 0F00 has tb+32=A0; workspaces and Q39/Q40 kept" "$set_"
 checkin "bit 0x80 set: tb+32 = A0 & 7F = 20 and the task is posted 08" \
       "task termination retained context: tb+32 bit 80 set; tb+32 = A0 & 7F = 20, task block posted 08" "$set_"
 checkin "the post reached the task" \

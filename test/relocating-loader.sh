@@ -112,7 +112,7 @@ check "52  both address fields moved        " \
 # and that address moved with the module - 001040 + 2000 - so the instruction
 # address the guest resumes at is 003040 and not the 001040 in the list.
 check "52  fetch enters at the RELOCATED    " \
-      "control passes to the module's start control address 003040"
+      'fetch: control passes to 003040'
 check "52  ... start control address        " 'IAR 3040'
 
 # The system types update the task block, and a later plain fetch uses what

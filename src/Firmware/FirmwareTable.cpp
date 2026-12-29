@@ -83,8 +83,7 @@ const std::vector<RosImage>& rosImages()
         r5363.fileName = "92X7338.bin";
         r5363.fileBytes = 32768;
         r5363.fileSha256 = "1646a26218c1c44a97a1204ed59f5fe14e17745c5fae06964672fc020f573f4a";
-        r5363.description = "5363 system ROM 92X7338 (bytes 2000-3FFF are the CSP IPL ROS; 0000-1FFF the "
-                            "control panel processor's program)";
+        r5363.description = "5363 system ROM 92X7338 (CSP IPL ROS and panel program)";
         r5363.download = bits("pdf/ibm/system36/5363/firmware/92X7338.bin", r5363.fileSha256, r5363.fileBytes);
         r5363.rosOffset = 0x2000;
         r5363.rosBytes = 0x2000;

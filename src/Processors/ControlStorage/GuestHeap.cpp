@@ -25,11 +25,11 @@ GuestHeap::GuestHeap(machine::MachineState& m, int low, int bytes, int maximumHi
     : m_(m), trace_(trace)
 {
     if (low < kLowestFreeableAddress || (low & (kGranularity - 1)) != 0) {
-        constructionError_ = "the system queue free refuses that base";
+        constructionError_ = "invalid system queue space base";
         return;
     }
     if (bytes <= kHeaderBytes || (bytes & (kGranularity - 1)) != 0) {
-        constructionError_ = "a system queue space that small has nothing in it";
+        constructionError_ = "the system queue space is too small or not a multiple of 16 bytes";
         return;
     }
     // One 64 KB page, or exactly one page starting at its own boundary.
@@ -257,8 +257,7 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
     if (!valid_ || bytes <= 0) return 0;
     int first = classIndex(bytes);
     if (first >= kClasses) {
-        lastRefusal_ = fmt::format("the system queue space cannot assign {} byte(s): that is above the "
-                                   "{}-byte largest size class, so the free-list search starts past its own limit",
+        lastRefusal_ = fmt::format("no system queue space for {} bytes: the largest size class is {} bytes",
                                    bytes, kLargestClass);
         trace_.csp("sqs: {}", lastRefusal_);
         return 0;
@@ -290,14 +289,11 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
         classes.push_back(fmt::format("{}:{}", bytesInClass, count));
     }
     std::string classList = classes.empty() ? std::string("none") : joinStrings(classes);
-    lastRefusal_ = fmt::format("the system queue space refused {} byte(s) (carve {}): {} of {} used, "
-                               "{} free but the largest free element is {} and the free-list search starts at "
-                               "class {} and never combines smaller ones; populated classes [{}]; "
-                               "the pool is {:06X}..{:06X}, {}",
-                               bytes, size, used_, capacity(), available(), largest, kGranularity << first, classList, low_,
-                               high_ - 1,
+    lastRefusal_ = fmt::format("no system queue space for {} bytes (carve {}): {} of {} used, largest free {}, "
+                               "pool {:06X}..{:06X}, {}",
+                               bytes, size, used_, capacity(), largest, low_, high_ - 1,
                                high_ >= maximumHigh_
-                                   ? fmt::format("already grown to the emulator layer's measured ceiling {:06X}",
+                                   ? fmt::format("at its {:06X} limit",
                                                  maximumHigh_)
                                    : fmt::format("extendable to {:06X}", maximumHigh_));
     trace_.csp("sqs: the free-list search started at class {} for request {} (carve {}); "
@@ -334,8 +330,8 @@ int GuestHeap::allocateFromLists(int bytes, const std::string& owner, long long 
         journalAdd({off, size, bytes, allocation, owner});
         sortAllocated();
         traceNewInvariantFailures(operation, "assign");
-        trace_.csp("sqs: assign {} -> {} bytes at guest {:04X} from class {} "
-                   "({} of {} used, peak {}; op {}, allocation #{}{})",
+        trace_.csp("sqs: assign {} -> {} bytes at guest {:04X} from class {}; {} of {} used, peak {}, op {}, "
+                   "allocation #{}{}",
                    bytes, size, low_ + off, kGranularity << k, used_, capacity(), peak_, operation, allocation,
                    owner.empty() ? std::string() : ", " + owner);
         return low_ + off;
@@ -369,8 +365,7 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     long long operation = ++operationSequence_;
     if (!valid_) return;
     if (bytes <= 0) {
-        trace_.csp("sqs: free of zero bytes at {:04X} - the system queue free abends "
-                   "with code 52",
+        trace_.csp("sqs: free of zero bytes at {:04X}; abend 52",
                    at);
         return;
     }
@@ -398,8 +393,7 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
         return;
     }
     if (!contains(at) || at + size > high_) {
-        trace_.csp("sqs: free of {} bytes at {:04X} is outside the pool - "
-                   "heap error 512",
+        trace_.csp("sqs: free of {} bytes at {:04X} is outside the pool; heap error 512",
                    size, at);
         return;
     }
@@ -407,7 +401,7 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     int off = at - low_;
     if (free_.count(off) != 0) {
         // The block is still on a free list, so this is a double free.
-        trace_.csp("sqs: {:04X} is already free - heap error 514", at);
+        trace_.csp("sqs: {:04X} is already free; heap error 514", at);
         return;
     }
 
@@ -447,8 +441,7 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     used_ -= size;
     enqueue(off, size);
     traceNewInvariantFailures(operation, "free");
-    trace_.csp("sqs: free {} -> {} bytes at guest {:04X} ({} of {} used; "
-               "op {}{}{})",
+    trace_.csp("sqs: free {} -> {} bytes at guest {:04X}; {} of {} used, op {}{}{}",
                bytes, size, at, used_, capacity(), operation,
                contained ? fmt::format(", allocation #{}", containingAllocation) : std::string(),
                owner.empty() ? std::string() : ", " + owner);
@@ -571,7 +564,7 @@ void GuestHeap::reportInvariant(long long operation, const std::string& failure)
     if (std::find(invariantFailures_.begin(), invariantFailures_.end(), text) == invariantFailures_.end()) {
         if (invariantFailures_.size() == 64) invariantFailures_.erase(invariantFailures_.begin());
         invariantFailures_.push_back(text);
-        trace_.csp("SQS INVARIANT VIOLATION: {}", text);
+        trace_.csp("sqs: invariant violation: {}", text);
     }
 }
 

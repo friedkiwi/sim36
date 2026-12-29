@@ -205,11 +205,11 @@ bool As36ControlStorageProcessor::translatedAssignOrFree(SvcRequest& req)
     if (highWaterPages > oldHighWater) {
         m_.writeHalf(block + StorageBlock::kOffPagesMapped, static_cast<uint16_t>(highWaterPages));
         m_.writeHalf(block + ControlBlock::kOffPagesMappedCopy, static_cast<uint16_t>(highWaterPages));
-        trace_.csp("SVC 2C: storage block {:06X} mapped/high-water pages raised {} -> {} (the work-space assign)",
+        trace_.csp("SVC 2C: storage block {:06X} mapped/high-water pages raised {} -> {}",
                    block, oldHighWater, highWaterPages);
         m_.writeByte(rb + kRbTransientMark, 0);
         buildTranslationRegisters(req.taskBlock);
-        trace_.csp("SVC 2C: rebuilt task {:06X} ATRs after high-water growth (the work-space assign -> the ATR rebuild)",
+        trace_.csp("SVC 2C: rebuilt task {:06X} ATRs after high-water growth",
                    req.taskBlock);
     }
 
@@ -448,8 +448,8 @@ bool As36ControlStorageProcessor::freeWorkSpaceArea(int block, int area, int len
 {
     uint16_t eye = block == 0 ? static_cast<uint16_t>(0) : m_.readHalf(block + StorageBlock::kOffEyecatcher);
     if (eye != GuestLowStorage::kEyeSystemBlock && eye != GuestLowStorage::kEyeProgramBlock) {
-        trace_.csp("{}: work-space free: {:06X} is neither a storage block nor a program block - its eyecatcher is {:04X}; "
-                   "nothing freed",
+        trace_.csp("{}: work-space free: {:06X} is not a storage or program block (eyecatcher {:04X}); nothing "
+                   "freed",
                    call, block, eye);
         return false;
     }
@@ -614,7 +614,7 @@ bool As36ControlStorageProcessor::mapParameterListCore(SvcRequest& req, int rb, 
 
         if (last) break;
         if (entryLength == 0) {
-            trace_.csp("{}: entry at {:06X} is not the last and its length nibble is zero, so the list does not advance",
+            trace_.csp("{}: entry at {:06X} is not the last and its length nibble is zero",
                        call, list);
             return false;
         }
@@ -717,7 +717,7 @@ bool As36ControlStorageProcessor::mapRegister(int rb, uint8_t parm2, int action,
         case MapParameterList::kRegisterListReadOnly:
             break;
         default:
-            trace_.csp("SVC 2F: register selector {} is outside 1-10, which is SVC error code 83", selector);
+            trace_.csp("SVC 2F: register selector {} is outside 1-10; SVC error code 83", selector);
             return false;
     }
 
@@ -832,7 +832,7 @@ bool As36ControlStorageProcessor::mapAction(SvcRequest& req, int action, uint8_t
             return mapByTypeAndId(req, entry, pb, sourcePage, startPage, pages, whole, entries, lastEntry);
 
         default:
-            trace_.csp("SVC 2F: action {} is not one the SVC 2F map routine dispatches, which is SVC error code 83", action);
+            trace_.csp("SVC 2F: action {} is not valid; SVC error code 83", action);
             return false;
     }
 }
@@ -861,8 +861,7 @@ bool As36ControlStorageProcessor::appendMapEntry(int rb, int pb, int startPage, 
             compactMapTable(rb, pb, "SVC 2F A/36 replacement");
             count = MapTable::count(m_, rb);
             at = MapTable::base(m_, rb, pb) + count * MapTable::kEntryBytes;
-            trace_.csp("SVC 2F: reused a map-table slot emptied by the replacement range (Advanced/36 SSP TMCRT+06D9 "
-                       "compatibility)");
+            trace_.csp("SVC 2F: reused a map-table slot emptied by the replacement range");
         }
         if (at >= MapTable::blockEnd(m_, rb))
             return refuse("SVC 2F: map table entry {} would start at {:04X}, past the {}-byte request block - SVC error 83",
@@ -1039,8 +1038,7 @@ bool As36ControlStorageProcessor::mapByTypeAndId(SvcRequest& req, const uint8_t*
     std::string why;
     int block = findWorkSpace(req.taskBlock, type, id, why);
     if (block == 0) {
-        trace_.csp("SVC 2F: action 4 asks for the work space of type {:02X} and id {:04X} - {}, which is SVC error "
-                   "code 83",
+        trace_.csp("SVC 2F: action 4 asks for the work space of type {:02X} and id {:04X} - {}; SVC error code 83",
                    type, id, why);
         return false;
     }
@@ -1080,7 +1078,7 @@ int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int 
     } else {
         int tb = findTaskById(id, taskBlock);
         if (tb == 0) {
-            why = fmt::format("no task block with id {:04X} is on queue header {} (the task-id lookup)", id,
+            why = fmt::format("no task block with id {:04X} is on queue header {}", id,
                               ControlBlock::kTaskQueue);
             return 0;
         }
@@ -1095,8 +1093,8 @@ int As36ControlStorageProcessor::findWorkSpace(int taskBlock, uint8_t type, int 
     }
 
     why = candidate != 0
-              ? fmt::format("work space {:06X} is not on the chain at {:04X} (the chain scan over the link at +9..11)", candidate, head)
-              : fmt::format("no control block of type {:02X} is on the chain at {:04X} (the type scan over +4, link +9..11)", type, head);
+              ? fmt::format("work space {:06X} is not on the chain at {:04X}", candidate, head)
+              : fmt::format("no control block of type {:02X} is on the chain at {:04X}", type, head);
     return 0;
 }
 
@@ -1165,7 +1163,7 @@ void As36ControlStorageProcessor::buildTranslationRegisters(int tb)
     int mapped = 0;
     int first = ProgramBlock::loadPage(m_, pb);
     if ((attribute & ProgramBlock::kAttributeNoMapping) != 0) {
-        trace_.csp("ATR rebuild: pb+52 = {:02X} has bit 0x02 or 0x10, so no module pages are mapped", attribute);
+        trace_.csp("ATR rebuild: pb+52 = {:02X} has bit 0x02 or 0x10; no module pages mapped", attribute);
     } else {
         // The entry is the real page of logical page pb[12] + i: a bias from
         // where a page is addressed to where its bytes are, which is the
@@ -1355,8 +1353,8 @@ const std::vector<int>* As36ControlStorageProcessor::workSpaceResidentPages(int 
     // is allocation+1; the leading guard sector is skipped.
     int first = taskWorkAreaSectorOf(disk);
     if (first <= 0) {
-        trace_.csp("{}: storage block {:06X}'s disk address {:06X} resolves to no task work area extent - its pages stay "
-                   "protected",
+        trace_.csp("{}: storage block {:06X}'s disk address {:06X} resolves to no task work area extent; pages "
+                   "stay protected",
                    call, sb, disk);
         return nullptr;
     }
@@ -1412,8 +1410,7 @@ bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int len
     extents.clear();
     const int pb = m_.readAddr24(rb + RequestBlock::kOffProgramBlock);
     if (pb == 0) {
-        why = fmt::format("request block {:06X} names no program block at +41..43, which the buffer translation reads for the map "
-                          "table (the map-table lookup) and the module's pages",
+        why = fmt::format("request block {:06X} names no program block at +41..43",
                           rb);
         return false;
     }
@@ -1451,9 +1448,8 @@ bool As36ControlStorageProcessor::resolveDeviceBuffer(int rb, int field, int len
             if (length != 0) extents.emplace_back(real, length);
             return true;
         } else {
-            why = fmt::format("logical page {} is in no map entry of request block {:06X} and outside its module's pages "
-                              "{}..{} - the buffer translation answers -1 and the buffer address resolution raises error "
-                              "stop code 81",
+            why = fmt::format("logical page {} is in no map entry of request block {:06X} and outside its module's "
+                              "pages {}..{}; error stop code 81",
                               page, rb, loadPage, loadPage + modulePages - 1);
             return false;
         }
@@ -1489,7 +1485,8 @@ bool As36ControlStorageProcessor::blockStorageExtents(int block, int displacemen
             const std::vector<int>* frames = workSpaceResidentPages(block, "buffer translation", page, 1);
             if (frames != nullptr && page < static_cast<int>(frames->size())) frame = (*frames)[static_cast<std::size_t>(page)];
             if (frame <= 0) {
-                why = fmt::format("storage block {:06X} page {} is past its {} page(s) or has no task work area backing",
+                why = fmt::format("storage block {:06X} page {} is past its {} pages or has no task work area "
+                                  "backing",
                                   block, page, m_.readHalf(block + StorageBlock::kOffSizePages));
                 return false;
             }
@@ -1504,7 +1501,7 @@ bool As36ControlStorageProcessor::blockStorageExtents(int block, int displacemen
                 if (frames != nullptr && page < static_cast<int>(frames->size()))
                     frame = (*frames)[static_cast<std::size_t>(page)];
                 if (frame <= 0) {
-                    why = fmt::format("program block {:06X} page {} is past its {} resident and {} region page(s)", block,
+                    why = fmt::format("program block {:06X} page {} is past its {} resident and {} region pages", block,
                                       page, resident, regionPages);
                     return false;
                 }
@@ -1693,7 +1690,7 @@ void As36ControlStorageProcessor::releaseBlockStorage(int block, const std::stri
 
     if (currentTransientProgramBlock_ == block) {
         currentTransientProgramBlock_ = 0;
-        trace_.csp("{}: deleted current system-transient owner PB {:04X}; the emulator layer's transient-owner word cleared", call, block);
+        trace_.csp("{}: deleted current system-transient owner PB {:04X}; transient-owner word cleared", call, block);
     }
 
     auto owner = moduleStorage_.find(block);
@@ -1729,7 +1726,7 @@ void As36ControlStorageProcessor::releaseBlockStorage(int block, const std::stri
             returnModuleStorage(frame, bytes);
             released++;
         }
-        trace_.csp("{}: {} page-granular work space frame(s) given back by block {:04X}", call, released, block);
+        trace_.csp("{}: {} page-granular work space frames given back by block {:04X}", call, released, block);
     }
 }
 
@@ -1742,12 +1739,12 @@ std::vector<std::string> As36ControlStorageProcessor::moduleStorageDiagnostics()
         if (range.second > largest) largest = range.second;
     }
     for (const auto& allocation : moduleStorageSize_) allocatedBytes += allocation.second;
-    rows.push_back(fmt::format("module-storage arena {:05X}..{:05X}: bump {:05X}; {} allocation(s), {} bytes live; {} returned "
-                               "byte(s), largest contiguous {}",
+    rows.push_back(fmt::format("module-storage arena {:05X}..{:05X}: bump {:05X}; {} allocations, {} bytes live; "
+                               "{} returned, largest contiguous {}",
                                kModuleStorageLow, kModuleStorageHigh, moduleStorageNext_, moduleStorageSize_.size(),
                                allocatedBytes, freeBytes, largest));
     for (const auto& range : moduleStorageFree_)
-        rows.push_back(fmt::format("  free {:05X}..{:05X} ({} byte(s), {} page(s))", range.first, range.first + range.second,
+        rows.push_back(fmt::format("  free {:05X}..{:05X} ({} bytes, {} pages)", range.first, range.first + range.second,
                                    range.second, range.second >> machine::MachineState::kPageShift));
     std::vector<std::string> owners;
     std::set<int> ownedAt;
@@ -1757,7 +1754,7 @@ std::vector<std::string> As36ControlStorageProcessor::moduleStorageDiagnostics()
         if (size != moduleStorageSize_.end()) bytes = size->second;
         auto member = memberByProgramBlock_.find(owned.first);
         std::string name = member != memberByProgramBlock_.end() ? member->second.name : "?";
-        owners.push_back(fmt::format("  live {:05X}..{:05X} PB {:04X} {} ({} byte(s))", owned.second, owned.second + bytes,
+        owners.push_back(fmt::format("  live {:05X}..{:05X} PB {:04X} {} ({} bytes)", owned.second, owned.second + bytes,
                                      owned.first, name, bytes));
         ownedAt.insert(owned.second);
     }
@@ -1765,7 +1762,7 @@ std::vector<std::string> As36ControlStorageProcessor::moduleStorageDiagnostics()
         int bytes = 0;
         auto size = moduleStorageSize_.find(workspace.second);
         if (size != moduleStorageSize_.end()) bytes = size->second;
-        owners.push_back(fmt::format("  live {:05X}..{:05X} SB {:04X} workspace ({} byte(s))", workspace.second,
+        owners.push_back(fmt::format("  live {:05X}..{:05X} SB {:04X} workspace ({} bytes)", workspace.second,
                                      workspace.second + bytes, workspace.first, bytes));
         ownedAt.insert(workspace.second);
     }
@@ -1776,12 +1773,12 @@ std::vector<std::string> As36ControlStorageProcessor::moduleStorageDiagnostics()
                 resident++;
                 ownedAt.insert(at);
             }
-        owners.push_back(fmt::format("  SB {:04X} workspace: {}/{} page-granular frame(s) resident", workspace.first, resident,
+        owners.push_back(fmt::format("  SB {:04X} workspace: {}/{} page-granular frames resident", workspace.first, resident,
                                      workspace.second.size()));
     }
     for (const auto& allocation : moduleStorageSize_)
         if (ownedAt.count(allocation.first) == 0)
-            owners.push_back(fmt::format("  live {:05X}..{:05X} UNOWNED ({} byte(s))", allocation.first,
+            owners.push_back(fmt::format("  live {:05X}..{:05X} unowned ({} bytes)", allocation.first,
                                          allocation.first + allocation.second, allocation.second));
     std::sort(owners.begin(), owners.end());
     rows.insert(rows.end(), owners.begin(), owners.end());
@@ -1837,7 +1834,8 @@ void As36ControlStorageProcessor::deactivateControlBlock(int block, const std::s
 
         if (count == 0xFF) {
             if ((m_.readByte(block + StorageBlock::kOffFlags) & ControlBlock::kFlagNoUnderflowError) == 0)
-                trace_.csp("{}: control block {:06X} was already at zero references - error stop 111 (flags bit 0x80 clear)",
+                trace_.csp("{}: control block {:06X} was already at zero references; error stop 111 (flags bit "
+                           "0x80 clear)",
                            call, block);
             trace_.csp("{}: control-block deactivation - control block {:06X} left at +27 = FF, not deleted", call, block);
             return;
@@ -1941,8 +1939,7 @@ int As36ControlStorageProcessor::queueHeadFor(int block, const std::string& call
 
     int tb = m_.readAddr24(block + ProgramBlock::kOffOwningTask);
     if (tb == 0) {
-        trace_.csp("{}: control block {:06X} is type {:02X} but has no task block at +37..39, so the block-queue lookup gives it "
-                   "no queue",
+        trace_.csp("{}: control block {:06X} is type {:02X} with no task block at +37..39; no queue",
                    call, block, type);
         return 0;
     }
@@ -1976,8 +1973,7 @@ void As36ControlStorageProcessor::ensureTaskWorkArea()
     int end = heap_.allocate(TaskWorkAreaQueue::kBytes);
     int free = heap_.allocate(TaskWorkAreaElement::kBytes);
     if (ipl == 0 || end == 0 || free == 0) {
-        trace_.csp("task work area: the heap has no room for the two QH blocks the IPL builds (16 bytes each) - queue header "
-                   "46 stays zero");
+        trace_.csp("task work area: no heap space for the two 16-byte QH blocks; queue header 46 stays zero");
         return;
     }
     for (int i = 0; i < TaskWorkAreaQueue::kBytes; i++) {
@@ -2033,15 +2029,12 @@ bool As36ControlStorageProcessor::resolveRelativeDiskAddress(int relative, int& 
     sector = 0;
 
     if (key == TaskWorkAreaQueue::kEndBase) {
-        why = "key FF is not an extent - the task-work-area heap's disk-address lookup compares the key against 255 and "
-              "abends with invalid-request abend code 108 before it looks anything up; the IPL uses it for the "
-              "chain-terminating QH block";
+        why = "key FF is not an extent; abend code 108";
         return false;
     }
     int header = taskWorkAreaHeader(key);
     if (header == 0) {
-        why = fmt::format("no QH block on queue header 46 carries base identifier {:02X}, so there is no base sector to add "
-                          "the offset to (the task-work-area heap's header lookup)",
+        why = fmt::format("no QH block on queue header 46 carries base identifier {:02X}",
                           key);
         return false;
     }
@@ -2107,7 +2100,8 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
     if ((type & kTypeWorkSpace) != 0) {
         int jcb = m_.readAddr24(req.taskBlock + JobControlBlock::kTaskBlockPointer);
         if (jcb == 0)
-            return refuse("SVC 51: type {:02X} uses JCBWSWA, but task block {:04X} has no JCB at +21 - error stop 106",
+            return refuse("SVC 51: type {:02X} uses JCBWSWA, but task block {:04X} has no JCB at +21; error stop "
+                          "106",
                           type, req.taskBlock);
         address = m_.readAddr24(jcb + JobControlBlock::kOffWorkSpaceDiskAddress);
     } else if ((type & kTypeIndirect) != 0) {
@@ -2120,10 +2114,10 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
         int relative = address;
         std::string why;
         if (!resolveRelativeDiskAddress(relative, address, why))
-            return refuse("SVC 51: type {:02X} bit 6 makes {:06X} a RELATIVE task work area address - key {:02X}, offset "
-                          "{:04X} - and {}",
+            return refuse("SVC 51: type {:02X}: relative task work area address {:06X} (key {:02X}, offset "
+                          "{:04X}): {}",
                           type, relative, (relative >> 16) & 0xFF, relative & 0xFFFF, why);
-        trace_.csp("SVC 51: relative {:06X} - base identifier {:02X}, offset {:04X} - resolves to 1-based sector {}",
+        trace_.csp("SVC 51: relative {:06X} (base identifier {:02X}, offset {:04X}) -> 1-based sector {}",
                    relative, (relative >> 16) & 0xFF, relative & 0xFFFF, address);
     }
 
@@ -2133,7 +2127,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAccess(SvcRequest& req)
     int buffer = RequestBlock::readXr2Field(m_, rb);
 
     if (sectors == 0) {
-        trace_.csp("SVC 51: inline parameter 3 is zero, so no sectors are transferred");
+        trace_.csp("SVC 51: inline parameter 3 is zero; no sectors transferred");
         return true;
     }
     if (sector < 0 || sector + sectors > disk_.sectorCount())

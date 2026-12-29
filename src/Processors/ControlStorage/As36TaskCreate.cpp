@@ -84,8 +84,8 @@ int As36ControlStorageProcessor::attachNewTask(int pb, int callerTb, int callerR
 
     int block = heap_.allocate(units * GuestHeap::kGranularity, call + " task creation TB/ACE/RB");
     if (block == 0) {
-        trace_.csp("{}: task creation: no system queue space for {} units (task block {}, request block {}, ACE {}, "
-                   "measurement {})",
+        trace_.csp("{}: task creation: no system queue space for {} units: task block {}, request block {}, ACE "
+                   "{}, measurement {}",
                    call, units, kTaskBlockUnits, requestUnits, aceUnits, measurementUnits);
         return 0;
     }
@@ -220,7 +220,7 @@ int As36ControlStorageProcessor::allocateTaskId(const std::string& call)
         int candidate = taskIdCounter_ & 0xFFFF;
         if (candidate == 0) continue;
         if (findTaskById(candidate, 0) != 0) continue;
-        trace_.csp("{}: task creation allocates task id {:04X} from the emulator layer's task-id counter", call, candidate);
+        trace_.csp("{}: task creation allocates task id {:04X}", call, candidate);
         return candidate;
     }
 
@@ -431,7 +431,7 @@ int As36ControlStorageProcessor::buildControlBlock(uint8_t type, uint8_t flags, 
                        call, swapSectors, swapWhy, failureCode);
             return 0;
         }
-        trace_.csp("{}: swap area of {} sectors at task work area relative sector {} (task-work-area allocation)",
+        trace_.csp("{}: swap area of {} sectors at task work area relative sector {}",
                    call, swapSectors, swapArea);
     }
 
@@ -455,7 +455,7 @@ int As36ControlStorageProcessor::buildControlBlock(uint8_t type, uint8_t flags, 
     int head = queueHeadFor(block, call);
     if (head != 0) {
         queueOperation(head - 2, block, ControlBlock::kChainLast, ControlBlock::kQueueLifo);
-        trace_.csp("{}: control block {:06X} queued LIFO on the head at {:04X} (storage-block builder -> queue enqueue)", call, block,
+        trace_.csp("{}: control block {:06X} queued LIFO on the head at {:04X}", call, block,
                    head);
     }
 
@@ -576,8 +576,7 @@ bool As36ControlStorageProcessor::maintainUserAreaPages(SvcRequest& req)
         if (block == 0) {
             // With XR1 zero the new size would land in low storage; refuse
             // instead.
-            trace_.csp("SVC 13: function 04 changes the region of the JCB in XR1, which is zero; the new size would land in "
-                       "low storage");
+            trace_.csp("SVC 13: function 04 with no JCB in XR1");
             return false;
         }
         m_.writeByte(block + JobControlBlock::kOffRegionPages, static_cast<uint8_t>(RequestBlock::readWr(m_, req.requestBlock, 6)));
@@ -635,8 +634,7 @@ bool As36ControlStorageProcessor::takeTaskWorkArea(int sectors, int& relative, s
     for (int steps = 0; at != 0 && steps < 256; steps++) {
         if (m_.readByte(at + TaskWorkAreaQueue::kOffBaseIdentifier) >= TaskWorkAreaQueue::kFirstReservedBase) break;
         if ((m_.readByte(at + TaskWorkAreaQueue::kOffFlags) & TaskWorkAreaQueue::kFlagCheckExtent) != 0) {
-            why = fmt::format("QH {:04X} has +6 bit 0x80 set, which makes the element search call the heap's extent "
-                              "check before it searches; that check is not decoded",
+            why = fmt::format("QH {:04X} has +6 bit 0x80 set; extent check not supported",
                               at);
             return false;
         }
@@ -660,11 +658,7 @@ bool As36ControlStorageProcessor::takeTaskWorkArea(int sectors, int& relative, s
 
     if (bestLink == 0) {
         if (why.empty())
-            why = "no free element of that many sectors on any allocatable QH block. At IPL that is the machine's own "
-                  "answer, not a gap: the IPL builds only base FE and base FF, both of which the assign's base bound "
-                  "excludes, and the ordinary extents are created later by the heap's extension - which attaches an SSP "
-                  "task through a task-creation call, gated on guest 0x08AB bit 0x40 and 0x08B1 bit 0x80, and so needs the "
-                  "task dispatcher";
+            why = "no free element of that many sectors on any allocatable QH block";
         return false;
     }
 
@@ -695,12 +689,11 @@ bool As36ControlStorageProcessor::freeTaskWorkArea(int relative, int sectors, st
     why.clear();
 
     if (sectors == 0) {
-        why = "a zero sector count - the task-work-area free returns without touching the chain";
+        why = "a zero sector count";
         return false;
     }
     if (taskWorkAreaHeader(key) == 0) {
-        why = fmt::format("no QH block carries base identifier {:02X}; the task-work-area free returns without touching "
-                          "the chain when the header lookup finds none",
+        why = fmt::format("no QH block carries base identifier {:02X}",
                           key);
         return false;
     }
@@ -814,7 +807,7 @@ int As36ControlStorageProcessor::allocateSwapArea(int sectors, std::string& why)
     if (!taskWorkAreaHeapHasSpace()) {
         int at = twa_.allocate(sectors);
         if (at < 0)
-            why = fmt::format("the stand-in extent has no {} free sector(s)", sectors);
+            why = fmt::format("the stand-in extent has no {} free sectors", sectors);
         else
             trace_.csp("task-work-area allocation: heap empty; {} sectors from the stand-in extent at relative {:06X}",
                        sectors, at);
@@ -855,7 +848,7 @@ bool As36ControlStorageProcessor::taskWorkAreaAllocate(SvcRequest& req)
     int sectors = RequestBlock::readWr(m_, rb, 6);
 
     if (sectors == 0) {
-        trace_.csp("SVC 33: WR6 is zero, and TWAL takes the SVC error return with code 109 before it reaches the heap");
+        trace_.csp("SVC 33: WR6 is zero; SVC error code 109");
         return supervisorCallError(req, 109, "SVC 33");
     }
 
@@ -866,10 +859,10 @@ bool As36ControlStorageProcessor::taskWorkAreaAllocate(SvcRequest& req)
 
         setCondition(req, kPsrHigh);
         if ((req.q & kWaitForWorkArea) != 0)
-            trace_.csp("SVC 33: {} sectors not allocated - High; Q bit 7 wait (mask {:04X}) not taken. {}",
+            trace_.csp("SVC 33: {} sectors not allocated - High; Q bit 7 wait (mask {:04X}) not taken: {}",
                        sectors, kTaskWorkAreaFailureMask, why);
         else
-            trace_.csp("SVC 33: {} sectors not allocated - High. {}",
+            trace_.csp("SVC 33: {} sectors not allocated - High: {}",
                        sectors, why);
         return true;
     }
@@ -920,8 +913,7 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
     int xr1 = RequestBlock::readXr1Field(m_, rb);
     uint8_t list[WrkParameterList::kBytes] = {};
     if (!m_.readGuest24Range(xr1, list, sizeof list)) {
-        return refuse("SVC 35: the {}-byte parameter list at {:06X} is not fully mapped (SVC 35 resolves XR1 "
-                      "the same way MAP resolves XR2)",
+        return refuse("SVC 35: the {}-byte parameter list at {:06X} is not fully mapped",
                       sizeof list, xr1);
     }
 
@@ -986,8 +978,7 @@ bool As36ControlStorageProcessor::workSpaceMaintenance(SvcRequest& req)
 
     if (command == WrkParameterList::kConditionalCreate) {
         if (anchor != candidate && candidate == 0)
-            trace_.csp("SVC 35: raw anchor {:06X} is translated zero; SVC 35 masks bit 800000 and uses the "
-                       "ordinary queue search by type",
+            trace_.csp("SVC 35: raw anchor {:06X} is translated zero; searching the queue by type",
                        anchor);
         std::string findWhy;
         int existing = findWorkSpace(req.taskBlock, type, taskId, findWhy, candidate);
@@ -1067,14 +1058,14 @@ bool As36ControlStorageProcessor::smfc(SvcRequest& req)
     int rb = req.requestBlock;
 
     if ((req.q & ~kSmfcReceiveError) != 0) {
-        trace_.csp("SVC 36: Q-byte {:02X} has bits the manual reserves; only bit 2 (0x20) is defined (3-132)", req.q);
+        trace_.csp("SVC 36: Q-byte {:02X} has reserved bits; only bit 2 (0x20) is defined", req.q);
     }
 
     int iob = RequestBlock::readXr1Field(m_, rb);
     bool receive = (req.q & kSmfcReceiveError) != 0;
 
     trace_.csp("SVC 36 SMFC: {} error on the communications line, IOB XR1 = {:06X}; measurement facility not started",
-               receive ? "RECEIVE" : "TRANSMIT", iob);
+               receive ? "receive" : "transmit", iob);
     return true;
 }
 
@@ -1124,7 +1115,7 @@ void As36ControlStorageProcessor::PrintWork::skipSpace(int skip, int space)
 bool As36ControlStorageProcessor::preparePrintBuffer(SvcRequest& req)
 {
     if (req.q != 0)
-        trace_.csp("SVC 26: Q-byte {:02X} - the manual says it is not used and must be zero (3-113, 3-115)", req.q);
+        trace_.csp("SVC 26: Q-byte {:02X} is not zero; ignored", req.q);
 
     int iob = RequestBlock::readXr1Field(m_, req.requestBlock);
     if (iob <= 0 || iob + kIobpFormFeedsAfter >= m_.backingBytes()) {
@@ -1354,7 +1345,7 @@ bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inli
     if (TransientArea::isReleaseOnly(transientId)) {
         // The table entry releases the action control element and returns;
         // it reads neither its inline parameters nor XR1/XR2.
-        trace_.csp("transient {:02X}: completes with no action (the table entry only releases the ACE)", transientId);
+        trace_.csp("transient {:02X}: completes with no action", transientId);
         return true;
     }
     switch (transientId) {
@@ -1393,8 +1384,8 @@ bool As36ControlStorageProcessor::transientControlStorageModule(uint8_t id)
         }
     }
     if (e == nullptr) {
-        trace_.csp("transient {:02X}: direct area word {} = {:06X} names no module {}; completes with no action", id, word,
-                   value, directory ? "of the load-module directory" : "(there is no load-module directory)");
+        trace_.csp("transient {:02X}: direct area word {} = {:06X} names no module{}; completes with no action", id, word,
+                   value, directory ? " of the load-module directory" : ", no load-module directory");
         return true;
     }
     trace_.csp("transient {:02X}: direct area word {} = {:06X} -> control storage module {:04X} ({}) at sector {}, {} sectors; no action",
@@ -1504,9 +1495,9 @@ bool As36ControlStorageProcessor::transientIplControl(int requestBlock)
     }
 
     const char* source = (request & 0x02) != 0 ? "disk" : (request & 0x10) != 0 ? "tape" : nullptr;
-    const char* arm = (request & 0x02) != 0   ? "bit 02: IPL type 2 and IPL from disk allowed, so the next IPL is FROM DISK"
-                      : (request & 0x10) != 0 ? "bit 10: a tape located and IPL type 0, so the next IPL is FROM TAPE"
-                                              : "no arm decoded for these bits";
+    const char* arm = (request & 0x02) != 0   ? "bit 02: IPL from disk"
+                      : (request & 0x10) != 0 ? "bit 10: IPL from tape"
+                                              : "bits not decoded";
 
     // The machine's IPL source becomes the requested one.  The machine
     // definition is immutable on this side, so the new source is recorded
@@ -1516,13 +1507,10 @@ bool As36ControlStorageProcessor::transientIplControl(int requestBlock)
     if (source != nullptr) pseudoIplSource_ = source;
     pseudoIplRequested_ = true;
 
-    msp_->halt(fmt::format("transient 05: the guest asked for a PSEUDO IPL (SVC 50 inline 05, request word {:04X}; {}). "
-                           "The A/36 host's pseudo IPL copies the install data, flushes S/36 storage to disk and restarts, so "
-                           "control does not return "
-                           "here - `$IPS Psuedo IPL` on the microcode volumes. The IPL source is now '{}' and the machine "
-                           "is stopped at the point the restart would happen; `ipl` to take it.",
+    msp_->halt(fmt::format("transient 05: pseudo IPL requested (word {:04X}, {}); IPL source is now '{}'; enter "
+                           "`ipl` to take it",
                            request, arm, iplSourceName));
-    trace_.csp("transient 05 (IPL control): PSEUDO IPL requested, request word {:04X} - {}. IPL source is now '{}'",
+    trace_.csp("transient 05 (IPL control): pseudo IPL requested, request word {:04X}, {}; IPL source is now '{}'",
                request, arm, iplSourceName);
     return true;
 }
@@ -1580,7 +1568,7 @@ bool As36ControlStorageProcessor::transientTraceStatus(int xr2)
     static constexpr uint8_t kEyeCatcher[8] = {0x7B, 0xE2, 0xE8, 0xE2, 0xE3, 0xD9, 0xC1, 0xC3};   // #SYSTRAC
     static constexpr int kFunctionTraceIdTable = 0x0250;
 
-    if (xr2 == 0) return refuse("transient 0E (set trace): XR2 is zero - the transient's no-block arm is not modelled");
+    if (xr2 == 0) return refuse("transient 0E (set trace): XR2 is zero; not supported");
     int block;
     if (!resolveThreeByteAddress(xr2, block)) return false;
     if (!m_.inRange(block, 0x46))
@@ -1731,7 +1719,7 @@ bool As36ControlStorageProcessor::restoreNativeTrace(const std::vector<int>& v, 
 bool As36ControlStorageProcessor::transientDeviceInquiry(uint8_t inline2, uint8_t inline3, int requestBlock)
 {
     if (inline2 != 0x00 || inline3 != 0x00)
-        return refuse("transient 3F (device inquiry): inline {:02X} {:02X} is not the modelled 00 00 shape; WR4 UNCHANGED", inline2,
+        return refuse("transient 3F (device inquiry): inline {:02X} {:02X} not supported; WR4 unchanged", inline2,
                       inline3);
     RequestBlock::writeWr(m_, requestBlock, 4, 0x0000);
     trace_.csp("transient 3F (device inquiry): no device for the unit at XR2+12 -> WR4 = 0000");
@@ -1878,8 +1866,8 @@ bool As36ControlStorageProcessor::transientLoadControl(int xr2)
 bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
 {
     if ((control & kLoaderResolve) == 0) {
-        trace_.csp("transient 03 (loader): chained header at block {:06X} has +0 = {:02X} (bit 08 without bit 10) - chain not "
-                   "walked",
+        trace_.csp("transient 03 (loader): chained header at block {:06X} has +0 = {:02X} (bit 08 without bit 10); "
+                   "chain not walked",
                    block, control);
         return true;
     }
@@ -1897,8 +1885,8 @@ bool As36ControlStorageProcessor::loadControlChain(int block, uint8_t control)
         }
 
         if ((c & kLoaderResolve) == 0) {
-            trace_.csp("transient 03 (loader): chained walk ends at entry {:06X} (+0 = {:02X}, bit 08 without bit 10) - no entry "
-                       "resolved",
+            trace_.csp("transient 03 (loader): chained walk ends at entry {:06X} (+0 = {:02X}, bit 08 without bit "
+                       "10); no entry resolved",
                        entry, c);
             return true;
         }
@@ -1949,7 +1937,7 @@ bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
     trace_.csp("transient 03 ($NULC): +0 = {:02X} reads {} control storage words from {:04X} into buffer {:06X}",
                control, words, address, pointer);
     if ((control & kLoaderResolve) != 0)
-        trace_.csp("transient 03 ($NULC): +0 bit 10 chains a further block; not followed (not modelled)");
+        trace_.csp("transient 03 ($NULC): +0 bit 10 chains a further block; not supported");
     return true;
 }
 
@@ -1960,7 +1948,8 @@ bool As36ControlStorageProcessor::readControlStorage(int block, uint8_t control)
 void As36ControlStorageProcessor::resolveArea(int entry, uint8_t control)
 {
     if ((control & kLoaderResolve) == 0) {
-        trace_.csp("transient 03 (loader): entry {:06X} has +0 = {:02X}, neither bit 08 nor bit 10 - nothing to resolve", entry,
+        trace_.csp("transient 03 (loader): entry {:06X} has +0 = {:02X}, neither bit 08 nor bit 10; nothing to "
+                   "resolve", entry,
                    control);
         return;
     }

@@ -1333,11 +1333,11 @@ TEST_CASE("SVC 50 refuses a transient that has no body, is the error stub, or is
 {
     BareCsp m;
     CHECK_FALSE(m.transient(0x04));
-    CHECK(m.csp.lastRefusal().find("SVC 50: transient 04 (diskette error recovery): no body here") == 0);
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 04 (diskette error recovery): not supported") == 0);
     CHECK_FALSE(m.transient(0x1D));
     CHECK(m.csp.lastRefusal().find("SVC 50: transient 1D: table entry is the error stub") == 0);
     CHECK_FALSE(m.transient(0x41));
-    CHECK(m.csp.lastRefusal().find("SVC 50: transient 41: above 40, which is error 55") == 0);
+    CHECK(m.csp.lastRefusal().find("SVC 50: transient 41: above 40; error 55 not supported") == 0);
     // A refused transient frees the area.
     CHECK_FALSE(m.csp.transients().busy());
 }
@@ -1669,7 +1669,7 @@ TEST_CASE("transient 3F takes the no-native-device exit: WR4 = 0000, blocks unch
 
     m.state.msp.wr[4] = 0x1234;
     CHECK_FALSE(m.transient(0x3F, 0x01, 0x00));
-    CHECK(m.csp.lastRefusal().find("transient 3F (device inquiry): inline 01 00 is not the modelled 00 00 shape") !=
+    CHECK(m.csp.lastRefusal().find("transient 3F (device inquiry): inline 01 00 not supported; WR4 unchanged") !=
           std::string::npos);
     CHECK(m.state.msp.wr[4] == 0x1234);
 }
@@ -1777,7 +1777,7 @@ TEST_CASE("SVC 22 stops the machine below MIC 0100 and in a system task, and oth
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}});
         CHECK_FALSE(dump(m, 0x00EF));
         CHECK(m.csp.lastRefusal().find("MIC 00EF") != std::string::npos);
-        CHECK(m.csp.lastRefusal().find("invalid-request abend: system termination with MIC 0239, the machine stops") !=
+        CHECK(m.csp.lastRefusal().find("invalid-request abend, MIC 0239: system termination, machine stops") !=
               std::string::npos);
         CHECK(m.state.readByte(tb + TaskBlock::kOffStatus) == 0x00);
     }
@@ -2560,7 +2560,7 @@ TEST_CASE("a System/36 unit refuses a privileged SVC from an unprivileged task w
         SvcRequest r53;
         r53.r = 0x53;
         CHECK_FALSE(m.csp.svc(r53));
-        CHECK_MESSAGE(m.csp.lastRefusal().find("SVC 53 (Overlapped) is dispatched but not yet implemented") != std::string::npos, m.csp.lastRefusal());
+        CHECK_MESSAGE(m.csp.lastRefusal().find("SVC 53 (Overlapped) is not implemented") != std::string::npos, m.csp.lastRefusal());
     }
     {
         BareCsp m({{tb + TaskBlock::kOffTaskId + 1, 0x02}, {0x08BD, 0x89}});

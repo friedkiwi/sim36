@@ -175,7 +175,7 @@ SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProc
     pokeBytes(m, 0x1000, {0x0D, 0x02, 0x00, 0x12, 0x00, 0x02});
     m.msp.loadPsr(0x21);                                // printed before: 00100001
     runAt(0x1000);
-    report("CLC (manual 3-20) operands unchanged",
+    report("CLC operands unchanged",
            same(m, 0x0010, {0x27, 0xFA, 0x26}) && same(m, 0x0000, {0x23, 0xFA, 0x26}), sc);
     reportPsr("CLC status byte = 00100100 (High)", m, 0x24, sc);
 
@@ -343,7 +343,7 @@ SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProc
     pokeBytes(m, 0x1000, {0x39, 0x6C, 0x00, 0x25});
     m.msp.loadPsr(0x01);
     runAt(0x1000);
-    reportBytes("TBF (manual 3-60) operand unchanged", m, 0x0025, {0x94}, sc);
+    reportBytes("TBF operand unchanged", m, 0x0025, {0x94}, sc);
     report("TBF test false on", (m.msp.psr() & 0x10) != 0, sc);
 
     // Test Bits On Masked, 3-62.  Instruction 38 00010110 00 21: a tested
@@ -352,7 +352,7 @@ SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProc
     pokeBytes(m, 0x1000, {0x38, 0x16, 0x00, 0x21});
     m.msp.loadPsr(0x01);
     runAt(0x1000);
-    reportBytes("TBN (manual 3-62) operand unchanged", m, 0x0021, {0x95}, sc);
+    reportBytes("TBN operand unchanged", m, 0x0021, {0x95}, sc);
     report("TBN test false on", (m.msp.psr() & 0x10) != 0, sc);
 
     // Test-false is sticky across subsequent successful bit tests; a JC

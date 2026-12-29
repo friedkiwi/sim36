@@ -380,11 +380,10 @@ bool As36ControlStorageProcessor::endM36WorkStationTransfer(int tub, const std::
     uint8_t oldSessionFlags = m_.readByte(tub + UnitBlock::kOffSessionFlags);
     uint8_t newSessionFlags = static_cast<uint8_t>(oldSessionFlags & ~UnitBlock::kFlagSessionActive);
     m_.writeByte(tub + UnitBlock::kOffSessionFlags, newSessionFlags);
-    trace_.csp("{}: device released - TU {:06X} transfer binding released; the next session is a new TFRM36 lend", call,
+    trace_.csp("{}: device released; TU {:06X} transfer binding released", call,
                tub);
     if (newSessionFlags != oldSessionFlags)
-        trace_.csp("{}: powered-off M36 session ended - TU {:06X}+75 {:02X}->{:02X}; the next F7 takes #CPT3's fresh-session "
-                   "path",
+        trace_.csp("{}: powered-off M36 session ended; TU {:06X}+75 {:02X}->{:02X}",
                    call, tub, oldSessionFlags, newSessionFlags);
     return true;
 }
@@ -575,7 +574,8 @@ bool As36ControlStorageProcessor::postWorkStationPresent(int unitBlock, const st
 
     int tb = findTaskById(kWorkStationTaskId, 0);
     if (tb == 0) {
-        trace_.csp("{}: the IPL/command task (id {:04X}, 0F00) is not on queue 39 - cannot post the work-station completion",
+        trace_.csp("{}: the IPL/command task (id {:04X}, 0F00) is not on queue 39; work-station completion not "
+                   "posted",
                    call, kWorkStationTaskId);
         return false;
     }
@@ -620,7 +620,7 @@ bool As36ControlStorageProcessor::synthesizeJcb(int tubAddress, const std::strin
     if (tub == 0)
         tub = tubAddress != 0 && m_.readHalf(tubAddress) == WorkStationIob::kUnitBlockEyecatcher ? tubAddress : 0;
     if (tub == 0) {
-        trace_.csp("{}: no published console TUB (\"TU\" block at guest 0x092A) - cannot synthesize the JCB", call);
+        trace_.csp("{}: no published console TUB at guest 0x092A; JCB not built", call);
         return false;
     }
 
@@ -637,7 +637,7 @@ bool As36ControlStorageProcessor::synthesizeJcb(int tubAddress, const std::strin
     constexpr int kJcbBytes = 0x100;
     int jcb = heap_.allocate(kJcbBytes);
     if (jcb == 0) {
-        trace_.csp("{}: system queue space exhausted - cannot assign the 256-byte JCB (#CPON 0x14B5 SVC 06 equivalent)",
+        trace_.csp("{}: no system queue space for the 256-byte JCB",
                    call);
         return false;
     }
@@ -693,7 +693,7 @@ bool As36ControlStorageProcessor::postConsoleSignOnStatement(int tubAddress, con
 {
     int key = transferredOrRequestedTub(tubAddress);
     if (key == 0) {
-        trace_.csp("{}: no published console TUB (\"TU\" block at guest 0x092A) - cannot build the sign-on statement element",
+        trace_.csp("{}: no published console TUB at guest 0x092A; sign-on statement element not built",
                    call);
         return false;
     }
@@ -706,7 +706,7 @@ bool As36ControlStorageProcessor::postConsoleSignOnRequest(int tubAddress, const
 {
     int tub = transferredOrRequestedTub(tubAddress);
     if (tub == 0) {
-        trace_.csp("{}: no published console TUB (\"TU\" block) - cannot stamp the sign-on request state", call);
+        trace_.csp("{}: no published console TUB; sign-on request state not set", call);
         return false;
     }
     m_.writeByte(tub + 0x8D, 0xF1);
@@ -722,7 +722,7 @@ bool As36ControlStorageProcessor::postConsoleDeviceAttach(int tubAddress, const 
 {
     int tub = transferredOrRequestedTub(tubAddress);
     if (tub == 0) {
-        trace_.csp("{}: no published console TUB (\"TU\" block) - cannot model the console work-station device attach", call);
+        trace_.csp("{}: no published console TUB; device attach not set", call);
         return false;
     }
     constexpr int kAttachStatusByte = 0x79;
@@ -733,7 +733,7 @@ bool As36ControlStorageProcessor::postConsoleDeviceAttach(int tubAddress, const 
         return true;
     }
     m_.writeByte(tub + kAttachStatusByte, static_cast<uint8_t>(v | kAttachComplete));
-    trace_.csp("{}: counterfactual probe: console TUB {:06X} status +0x79 |= 0x20",
+    trace_.csp("{}: console TUB {:06X} status +0x79 |= 0x20",
                call, tub);
     return true;
 }
@@ -749,7 +749,7 @@ bool As36ControlStorageProcessor::postConsoleDbElement(int tubAddress, const std
     if (tub == 0)
         tub = tubAddress != 0 && m_.readHalf(tubAddress) == WorkStationIob::kUnitBlockEyecatcher ? tubAddress : 0;
     if (tub == 0) {
-        trace_.csp("{}: no published console TUB (\"TU\" block) - cannot build the console-DB element", call);
+        trace_.csp("{}: no published console TUB; console-DB element not built", call);
         return false;
     }
 
@@ -978,8 +978,7 @@ void As36ControlStorageProcessor::returnNativeSspCall(int taskBlock, int request
     // A caller the A/36 host does not recognise is left alone,
     // prefix and all.
     if (!devices_.comm.sspCallReturned(token)) {
-        trace_.csp("SVC 11: task termination - native call worker {:04X} ended with CF {:06X}, whose caller {:016X} is not "
-                   "waiting",
+        trace_.csp("SVC 11: native call worker {:04X} ended with CF {:06X}; caller {:016X} is not waiting",
                    taskBlock, cf, token);
         return;
     }
@@ -1024,7 +1023,7 @@ bool As36ControlStorageProcessor::wakeJobTaskSelfEvent(int taskId, const std::st
         return false;
     }
     if ((m_.readByte(tb + TaskBlock::kOffStat2) & 0x80) == 0) {
-        trace_.csp("{}: task {:04X} is not in an event wait (tb+5 bit 0x80 clear) - nothing to wake", call, tb);
+        trace_.csp("{}: task {:04X} is not in an event wait (tb+5 bit 0x80 clear)", call, tb);
         return false;
     }
     int rb = m_.readAddr24(tb + TaskBlock::kOffRequestBlock);

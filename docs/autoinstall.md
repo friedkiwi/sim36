@@ -31,7 +31,7 @@ sim36> autoinstall list
 id   | title                                                    | status  | programs
 r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 4 installed, 3 skipped
 ...
-r5.1 | System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has) | works   | 16 installed, 8 skipped
+r5.1 | System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch) | works   | 16 installed, 8 skipped
 ```
 
 The third column says whether the release installs on this build of SIM/36.

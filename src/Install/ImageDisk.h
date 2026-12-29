@@ -46,8 +46,8 @@ struct FlatDiskette {
         int cylinder = 0, head = 0, record = 0;
     };
     std::vector<SectorAddress> deletedData;
-    // One line per sector converted under allowBad ("c/h/s unreadable -
-    // zero filled", "c/h/s data error - kept as read").
+    // One line per sector converted under allowBad ("c/h/s unreadable,
+    // zero filled", "c/h/s data error, kept as read").
     std::vector<std::string> badSectors;
 };
 

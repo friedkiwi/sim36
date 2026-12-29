@@ -13,7 +13,7 @@ checkin "the neighboring allocation is independently owned" 'assign 256 -> 256 b
 checkin "native tail free returns its exact 272 bytes" 'free 272 -> 272 bytes at guest FA30' "$out"
 checkin "ownership/free-list cross-check remains clean" 'op 6; invariants OK' "$out"
 checkin "neighbor remains owned after the tail free" 'allocated FB70..FC6F (100 bytes), allocation #5' "$out"
-if echo "$out" | grep -qF 'SQS INVARIANT VIOLATION'; then
+if echo "$out" | grep -qF 'sqs: invariant violation'; then
   echo "  FAIL  invariant journal (unexpected ownership violation)"; fail=$((fail + 1))
 else
   echo "  PASS  invariant journal"; pass=$((pass + 1))
@@ -24,7 +24,7 @@ else
   echo "  PASS  class-rounded free absent"; pass=$((pass + 1))
 fi
 checkin "crossing-free first-operation diagnostic" \
-  'SQS INVARIANT VIOLATION: op 6: free FA30+200 is not contained in one live allocation; intersects #4 F970+200, #5 FB70+100' "$bad"
+  'sqs: invariant violation: op 6: free FA30+200 is not contained in one live allocation; intersects #4 F970+200, #5 FB70+100' "$bad"
 checkin "free/allocated overlap audit" 'free FA30+200 overlaps allocation #5 FB70+100' "$bad"
 
 echo "$pass passed, $fail failed"

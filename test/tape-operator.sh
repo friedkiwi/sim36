@@ -67,7 +67,7 @@ check "init writes a fresh labeled SIMH tape    " "initialised tape $TMP/tp.tap:
 check "load mounts it and names the volume      " "mounted $TMP/tp.tap, volume TAP07"
 check "status shows the mounted medium          " "tape drive: $TMP/tp.tap"
 check "  ... and the volume serial              " "volume      TAP07"
-check "  ... and the spun-up state              " "loaded (spun up at load point)"
+check "  ... and the spun-up state              " "state       loaded"
 # vtoc decodes the VOL1 label group.
 check "vtoc lists the VOL1 volume serial        " "volume id       TAP07"
 check "  ... and the owner id                   " "owner id        ACME"

@@ -15,7 +15,7 @@ void OperatorLog::report(const std::string& state, const std::string& message, l
     if (!sink_) return;
     if (state != state_) {
         if (held_ > 0)
-            sink_(fmt::format("{} (the previous state repeated {} more time(s))", message, held_));
+            sink_(fmt::format("{}; previous state repeated {} more times", message, held_));
         else
             sink_(message);
         state_ = state;
@@ -27,7 +27,7 @@ void OperatorLog::report(const std::string& state, const std::string& message, l
     // often it happened at most once a minute.
     held_++;
     if (nowNs - lastPrintedNs_ >= kRepeatIntervalNs) {
-        sink_(fmt::format("{} (repeated {} time(s) in the last minute or more)", message, held_));
+        sink_(fmt::format("{}; repeated {} times", message, held_));
         held_ = 0;
         lastPrintedNs_ = nowNs;
     }
@@ -224,10 +224,10 @@ CommLines::Outcome CommLines::lineOpen(int iob, const std::function<bool(int, in
         why = fmt::format("line {} is not one of this machine's lines: no line object", number);
     } else if (kind == 0xC0 || (kind == 0xA0 && interfaceCode == 0x75)) {
         result = 0x10;
-        why = "a token-ring line open: this machine's lines are 2609 SDLC ports";
+        why = "token-ring line open; the lines are 2609 SDLC ports";
     } else if (kind != 0x90 && kind != 0xA0) {
         result = 0x10;
-        why = fmt::format("line kind {:02X} is not allocated (the SDLC line allocation takes 90/A0/C0)", kind);
+        why = fmt::format("line kind {:02X} is not 90, A0 or C0", kind);
     } else if (l->open || l->carwLineOpen != 0) {
         result = 0x11;
         why = l->open ? "the line is already open" : "the line is already being opened";
@@ -398,7 +398,7 @@ bool CommLines::finishCarw(Line& l)
         why = fmt::format("#CARW failed, +3={:02X}", outcome);
     } else if ((m_.readByte(iob + 13) & 0x40) != 0) {
         result = 0x10;
-        why = "PL+13 bit 40 asks for the $MALAM path, which this machine does not run";
+        why = "PL+13 bit 40 ($MALAM path) is not implemented";
     } else {
         // On success the link manager keeps the descriptor.
         l.descriptor = descriptor;
@@ -453,8 +453,7 @@ void CommLines::releaseDescriptor(Line& l)
         for (int i = 0; i < kCarwBlockBytes; i++) bytes.push_back(m_.readByte(block + i));
         trace_.commData("line {}: #CARW release block {:06X}: {}", l.number, block, hex(bytes));
     }
-    trace_.comm("line {}: detached; #CARW releases line descriptor {:06X}, parameter block {:06X} "
-                "(the SNA quiesce action)",
+    trace_.comm("line {}: detached; #CARW releases line descriptor {:06X}, parameter block {:06X}",
                 l.number, descriptor, block);
 }
 
@@ -654,7 +653,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                         fmt::format("line {} enabled as {} station {:02X}, read blocks posted to task {:04X}; {}", number,
                                     primary ? "primary" : "secondary", l->stationAddress, l->owner,
                                     l->backend ? "carried by " + l->backend->name()
-                                               : std::string("nothing connected: no remote station will answer")));
+                                               : std::string("nothing connected")));
     }
     case kOpTerminate:
         terminate(*l, false);
@@ -680,7 +679,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         const CommLinkSend sent = l->backend ? l->backend->sendPiu(piu) : CommLinkSend::NoCircuit;
         switch (sent) {
         case CommLinkSend::Accepted:
-            return complete(iob, kGood, 0, fmt::format("PIU of {} byte(s) sent", piu.size()));
+            return complete(iob, kGood, 0, fmt::format("PIU of {} bytes sent", piu.size()));
         case CommLinkSend::Busy:
             l->peer.setWriteBlocked(true);
             retain(*l, iob, op, -1);
@@ -693,7 +692,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
                 // The IOP takes the frame; it is never acknowledged, and
                 // the station's retries end it (silentUntil).
                 return complete(iob, kGood, 0,
-                                fmt::format("PIU of {} byte(s) taken; the line is silent, it is never acknowledged", piu.size()));
+                                fmt::format("PIU of {} bytes taken; the line is silent", piu.size()));
             if (l->primary) {
                 // The write is the request the primary's station machine
                 // is waiting on when the station goes inoperative: it ends
@@ -746,7 +745,7 @@ CommLines::Outcome CommLines::sdlcRequest(int iob, const std::function<bool(int,
         if (primary) break;   // the primary line task ignores 0A
         l->localXid = outboundData(iob, resolve, false);
         trace_.commData("SVC 44 iob={:06X} local XID, {} bytes: {}", iob, l->localXid.size(), hex(l->localXid));
-        return complete(iob, kGood, 0, fmt::format("station XID set, {} byte(s)", l->localXid.size()));
+        return complete(iob, kGood, 0, fmt::format("station XID set, {} bytes", l->localXid.size()));
     case kOpOpenStation:
         if (!primary) break;   // the secondary line task ignores 07
         if (!l->enabled) return complete(iob, kRejected, 0, "open station on a line that is not enabled");
@@ -1056,7 +1055,7 @@ void CommLines::carrierLost(Line& l, const std::string& why)
     // (stationLost), and SSP's own recovery takes over.
     const long long wait = l.primary ? kNoResponseNs : kInactivityNs;
     l.silentUntil = now() + wait;
-    trace_.comm("line {}: station {:02X} hears nothing more ({}); inoperative in {} ms unless the line task ends it first",
+    trace_.comm("line {}: station {:02X} hears nothing more ({}); inoperative in {} ms",
                 l.number, l.stationAddress, why, wait / 1000000);
 }
 
@@ -1105,7 +1104,7 @@ void CommLines::stationLost(Line& l, const std::string& why, bool lineDown, bool
                 writes = true;
             }
         if (writes)
-            trace_.comm("line {}: station {:02X}: the timeout went to the pending write(s); no read is posted",
+            trace_.comm("line {}: station {:02X}: the timeout went to the pending writes; no read is posted",
                         l.number, l.stationAddress);
         else
             queueInbound(l, kNoBuffer, kTimeout, {});
@@ -1180,7 +1179,7 @@ void CommLines::takeEvent(Line& l, const CommLinkEvent& e, bool& posted)
                 break;
             }
             completeLater(l, p.iob, sent == CommLinkSend::Accepted ? kGood : kLineNotAvailable,
-                          fmt::format("held PIU of {} byte(s): {}", piu.size(), commLinkSendName(sent)));
+                          fmt::format("held PIU of {} bytes: {}", piu.size(), commLinkSendName(sent)));
             posted = true;
         }
         return;
@@ -1461,8 +1460,7 @@ std::string CommLines::describe() const
         if (adapter_ == Adapter::Mlca) {
             s += mlcaDescribe(*l);
         } else {
-            s += fmt::format("line{}: {}, {}, {} station {:02X} {}, owner task {:04X}, {} read block(s) ({} with the "
-                             "guest), {} request(s) pending, {} inbound queued\n",
+            s += fmt::format("line{}: {}, {}, {} station {:02X} {}, owner task {:04X}, {} read blocks ({} with the guest), {} requests pending, {} inbound queued\n",
                              number, l->open ? "open" : "not open", l->enabled ? "enabled" : "not enabled",
                              l->primary ? "primary" : "secondary", l->stationAddress, station, l->owner,
                              l->pool.size(), held, l->pending.size(), l->inbound.size());

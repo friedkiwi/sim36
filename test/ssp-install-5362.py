@@ -287,7 +287,7 @@ def twx1_failure(result, menu):
     if keys != 21 or cursors[2] != (menu[0], menu[1]):
         return 'the sign-on should reach the main menu; %d keys delivered (21 typed), cursor %s, menu %s' \
             % (keys, cursors[2], (menu[0], menu[1]))
-    if '0 unmodelled command(s)' not in status[2]:
+    if '0 unmodelled commands' not in status[2]:
         return 'commands the terminal does not know: ' + status[2]
     return None
 

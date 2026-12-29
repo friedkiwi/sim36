@@ -115,9 +115,7 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
         break;
     }
     if (labelSectorBytes == 0) {
-        reason = fmt::format("no EBCDIC VOL1 (E5 D6 D3 F1) at label sector {} - neither at 6 x 128 ({:06X}) nor at 6 x 256 "
-                             "({:06X}). This is not System/36 diskette media; the PC-DOS diskettes in the media corpus "
-                             "identify themselves exactly this way.",
+        reason = fmt::format("no EBCDIC VOL1 at label sector {} ({:06X} or {:06X}); not a System/36 diskette",
                              kVolumeLabelSector, 6 * 128, 6 * 256);
         return false;
     }
@@ -130,8 +128,7 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
         case 0xF1: dataSectorBytes = 256; break;
         case 0x40: dataSectorBytes = 128; break;   // EBCDIC blank: the 3740 default
         default:
-            reason = fmt::format("VOL1+{} is {:02X}, which is not a physical record length code. The code is EBCDIC: F3 = "
-                                 "1024, F2 = 512, F1 = 256, and blank (40) = 128",
+            reason = fmt::format("VOL1+{} is {:02X}, not a physical record length code (F3, F2, F1 or 40)",
                                  kVolumeLabelPrlOffset, prl);
             return false;
     }
@@ -146,7 +143,7 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
     // 1); the two-sided reading comes first and the one-sided one is taken
     // only when the length fits it and not the other.
     int heads = dataSectorBytes == 128 ? 1 : 2;
-    int spt = sectorsPerTrackFor(dataSectorBytes, heads);
+    const int spt = sectorsPerTrackFor(dataSectorBytes, heads);
 
     DisketteGeometry probeGeometry;
     probeGeometry.labelSectorBytes_ = labelSectorBytes;
@@ -169,17 +166,13 @@ bool DisketteGeometry::tryProbe(const std::vector<uint8_t>& labelTrack, long lon
         if (fits(oneSided)) probeGeometry = oneSided;
     }
     heads = probeGeometry.heads_;
-    spt = probeGeometry.dataSectorsPerTrack_;
 
     long long rest = length - probeGeometry.cylinderZeroBytes();
     long long perCylinder = static_cast<long long>(heads) * probeGeometry.dataTrackBytes();
     if (rest < 0 || rest % perCylinder != 0) {
-        reason = fmt::format("the image is {} bytes: {} for cylinder 0 ({} x {} B label track{}) leaves {}, which is not a "
-                             "whole number of {}-byte cylinders ({} head(s) x {} x {} B). Either the image is truncated or "
-                             "it is not a physical sector image in C/H/S order - see `tools/s36dskt.py --export`",
-                             length, probeGeometry.cylinderZeroBytes(), kLabelSectorsPerTrack, labelSectorBytes,
-                             heads > 1 ? " plus a 26 x 256 B head 1" : ", one-sided", rest, perCylinder, heads, spt,
-                             dataSectorBytes);
+        reason = fmt::format("{} bytes: {} after cylinder 0 is not a multiple of {}; "
+                             "image truncated or not in C/H/S order",
+                             length, rest, perCylinder);
         return false;
     }
 
@@ -250,7 +243,7 @@ bool DisketteGeometry::fromLength(long long length, DisketteGeometry& g)
 
 std::string DisketteGeometry::toString() const
 {
-    return fmt::format("{} cylinders x {} head(s); label track {} x {} B, data {} x {} B; {}-inch; {} bytes", cylinders_,
+    return fmt::format("{} cylinders x {} heads; label track {} x {} B, data {} x {} B; {}-inch; {} bytes", cylinders_,
                        heads_, kLabelSectorsPerTrack, labelSectorBytes_, dataSectorsPerTrack_, dataSectorBytes_,
                        isEightInch() ? "8" : "5 1/4", totalBytes());
 }
@@ -284,7 +277,7 @@ std::unique_ptr<DisketteBackend> DisketteBackend::openCapture(const std::string&
     try {
         flat = install::ImageDisk::toFlat(bytes, false);
     } catch (const install::ImageDiskError& e) {
-        reason = fmt::format("an ImageDisk capture SIM/36 cannot use: {}", e.what());
+        reason = fmt::format("unusable ImageDisk capture: {}", e.what());
         return nullptr;
     }
     DisketteGeometry g;
@@ -344,8 +337,8 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
     const HostFile::LockResult lock = HostFile::lock(f, !readOnly, why);
     if (lock == HostFile::LockResult::Held) {
         reason = readOnly ? fmt::format("it is inserted read-write in another drive or emulator ({})", why)
-                          : fmt::format("it is already inserted in this drive (eject it first) or in another emulator ({}). Two writers "
-                                        "corrupt the medium; insert it read-only or use a private copy", why);
+                          : fmt::format("it is already inserted here or in another emulator ({}); "
+                                        "eject it there or use a private copy", why);
         std::fclose(f);
         return nullptr;
     }
@@ -472,7 +465,7 @@ bool DisketteBackend::writeRecord(int cylinder, int head, int record, const uint
         return false;
     }
     if (!formatted_) {
-        why = "the diskette is not formatted: no sector has an ID to find";
+        why = "the diskette is not formatted";
         return false;
     }
     int size = geometry_.trackSectorBytes(cylinder, head);

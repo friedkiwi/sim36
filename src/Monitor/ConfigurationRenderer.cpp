@@ -73,7 +73,7 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     line("stations:");
     std::vector<StationConfig> stations = sorted(c);
     if (stations.empty()) {
-        line("  (none explicitly defined; the default topology is applied at IPL)");
+        line("  none defined; IPL uses the default topology");
         return w;
     }
     for (const StationConfig& s : stations) {
@@ -125,7 +125,7 @@ std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
         line(fmt::format("    local CP             {}",
                          l.snusnuLocalCp.empty() ? "(from the guest's XID3)" : l.snusnuLocalCp));
         line(fmt::format("    partner              {}",
-                         l.snusnuPartner.empty() ? "(none: answer only)" : l.snusnuPartner));
+                         l.snusnuPartner.empty() ? "none (answer only)" : l.snusnuPartner));
     }
     return w;
 }
@@ -138,7 +138,7 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
     line(fmt::format("machine model {}: {}", m.name, m.machineType));
     line(fmt::format("  {}", m.description));
     if (c.modelOrigin == configuration::ModelOrigin::Default && c.modelEvidence.empty())
-        line("  chosen by              nothing yet: no model is set, so the next IPL detects it from the media");
+        line("  chosen by              not set; the next IPL detects it from the media");
     else
         line(fmt::format("  chosen by              {}{}", configuration::modelOriginName(c.modelOrigin),
                          c.modelEvidence.empty() ? "" : " (" + c.modelEvidence + ")"));

@@ -143,11 +143,11 @@ bool VirtualTape::setSession(int iob, int modifier)
     // The tape I/O code accepts 00, 01 and 03.  The native FROMLIBR
     // path uses 03 and calls readiness/session handling, not a data mover.
     if (modifier != 0 && modifier != 1 && modifier != 3) {
-        trace_.diskIo("  command 02 modifier {:02X} is not one of 00, 01, 03 - tape I/O error arm", modifier);
+        trace_.diskIo("  command 02 modifier {:02X} is not one of 00, 01, 03; refused", modifier);
         postError(iob, TapeIob::kCompletionError, TapeIob::kMicInvalidCommand);
         return false;
     }
-    trace_.diskIo("  command 02/{:02X} establishes the loaded tape session without moving media", modifier);
+    trace_.diskIo("  command 02/{:02X} establishes the loaded tape session", modifier);
     IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
     return true;
 }
@@ -256,7 +256,7 @@ bool VirtualTape::readVolumeLabels(int iob, int modifier, int length, int buffer
         m_.writeHalf(iob + TapeIob::kOffReturnedLength, 0);
         reloadDataRead_ = true;
         controlOps_++;
-        trace_.diskIo("  command 13/00 loaded {} #IPLBOOT byte(s) at translated {:06X}; {}",
+        trace_.diskIo("  command 13/00 loaded {} #IPLBOOT bytes at translated {:06X}; {}",
                       total, firstDestination, medium()->readPosition().toString());
         IoBlock::complete(m_, iob, TapeIob::kCompletionOk);
         return true;
@@ -711,8 +711,7 @@ bool VirtualTape::read(int iob, int command, int length, int bufferField)
         // it stale buffer bytes as a record.  The exact completion nibble
         // and MIC for each is INFERRED, so a single non-success class stands
         // in and says so.
-        trace_.diskIo("  read stopped on {} - completion {:02X}, MIC {:04X} (INFERRED class; the per-condition tape code is "
-                      "unconfirmed).",
+        trace_.diskIo("  read stopped on {} - completion {:02X}, MIC {:04X}",
                       storage::tapeResultName(r), Ecm::kComplete | TapeIob::kCompletionEndOfFile, TapeIob::kMicTapeMark);
         postError(iob, TapeIob::kCompletionEndOfFile, TapeIob::kMicTapeMark);
         return true;
@@ -839,7 +838,7 @@ bool VirtualTape::control(int iob, int modifier)
 bool VirtualTape::validLength(int iob, int length)
 {
     if (length >= 1 && length <= TapeIob::kMaxBlockLength) return true;
-    trace_.diskIo("  block length {} at iob+0x10 is not 1..{} - the tape IOB check rejects this.",
+    trace_.diskIo("  block length {} at iob+0x10 is not 1..{}; refused",
                   length, TapeIob::kMaxBlockLength);
     postError(iob, TapeIob::kCompletionError, TapeIob::kMicLength);
     return false;
@@ -849,7 +848,7 @@ bool VirtualTape::notReady(int iob)
 {
     m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
     IoBlock::complete(m_, iob, TapeIob::kCompletionError);
-    trace_.diskIo("  drive reports not ready (the backend spun down mid-request)");
+    trace_.diskIo("  drive reports not ready");
     return true;
 }
 
@@ -870,7 +869,7 @@ bool VirtualTape::hostFault(int iob, const std::string& what)
 {
     m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
     postError(iob, TapeIob::kCompletionError, TapeIob::kMicDataCheck);
-    trace_.diskIo("  HOST I/O ERROR on {}: {} - completion {:02X}, MIC {:04X}; the drive answers a device error",
+    trace_.diskIo("  host I/O error on {}: {} - completion {:02X}, MIC {:04X}",
                   medium() ? medium()->path() : std::string("(no cartridge)"), what,
                   Ecm::kComplete | TapeIob::kCompletionError, TapeIob::kMicDataCheck);
     return true;

@@ -424,7 +424,7 @@ std::string describePlatformTrust()
     return "Apple SecTrust";
 #else
     const OpenSslTrust t = findOpenSslTrust();
-    if (t.fallback) return "OpenSSL default paths (no CA bundle found on this host)";
+    if (t.fallback) return "OpenSSL default paths; no CA bundle found";
     std::string s;
     if (t.bundle != nullptr) s = std::string("bundle ") + t.bundle;
     if (t.directory != nullptr) s += std::string(s.empty() ? "" : ", ") + "directory " + t.directory;

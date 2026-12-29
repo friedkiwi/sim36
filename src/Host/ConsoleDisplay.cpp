@@ -220,7 +220,7 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
         // A run under a nondisplay attribute is not visible on a display,
         // so its text is not logged either: the operation and its size are.
         if (!blank && nonDisplayAt(textRow, textCol))
-            emit(fmt::format("PUT {},{} (nondisplay, {} byte(s))", textRow, textCol, text.size()));
+            emit(fmt::format("PUT {},{} (nondisplay, {} bytes)", textRow, textCol, text.size()));
         else if (!blank)
             emit(fmt::format("PUT {},{} '{}'", textRow, textCol, text));
         text.clear();
@@ -232,7 +232,7 @@ void ConsoleDisplay::apply(const uint8_t* data, int offset0, int length)
         // cleared.  It is not field data and must never enter buildInput or
         // expandModifiedInput.
         operatorError_ = message;
-        emit(fmt::format("ERROR '{}'", storage::Ebcdic::toAscii(operatorError_.data(), operatorError_.size())));
+        emit(fmt::format("operator error '{}'", storage::Ebcdic::toAscii(operatorError_.data(), operatorError_.size())));
     };
     // One cell at the current address.  Text runs are logged; a null or an
     // attribute byte still takes its cell but ends the logged run.
@@ -568,7 +568,7 @@ void ConsoleDisplay::paintTextLine(int row, const uint8_t* image, int length)
         bool blank = std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); });
         if (!blank) {
             if (nonDisplayAt(row, textCol))
-                emit(fmt::format("PUT {},{} (nondisplay, {} byte(s))", row, textCol, text.size()));
+                emit(fmt::format("PUT {},{} (nondisplay, {} bytes)", row, textCol, text.size()));
             else
                 emit(fmt::format("PUT {},{} '{}'", row, textCol, text));
         }

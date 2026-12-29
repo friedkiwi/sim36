@@ -151,7 +151,7 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
     Line* l = line(number);
     if (l == nullptr)
         return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                            fmt::format("line {} is not one of this machine's lines (SIM/36: controller check)", number));
+                            fmt::format("line {} is not one of this machine's lines", number));
 
     MlcaHeld held{iob, command, 0, length, -1};
     if (field != 0 && (length > 0 || command == 0x88 || command == 0x89) && !resolve(field, held.buffer)) {
@@ -173,8 +173,7 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
             // model has the SDLC pair only.
             if (protocol != 2 && protocol != 3)
                 return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                                    fmt::format("protocol +07={:02X} ({}) is not modelled; only SDLC (02/03) is "
-                                                "(SIM/36: controller check)",
+                                    fmt::format("protocol +07={:02X} ({}) is not implemented; only SDLC (02/03) is",
                                                 protocol, protocol == 4 || protocol == 5 ? "BSC" : "not SDLC"));
             const bool was = l->enabled;
             mlcaReset(*l);
@@ -217,16 +216,16 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
             l->peer.setPartnerReady(false);
             announce(*l, "detached", "SDLC line disabled by the system (MLCA)");
             return mlcaComplete(iob, 0, 0,
-                                fmt::format("line {} disabled: DTR off; {} queued IOB(s) dropped without a post",
+                                fmt::format("line {} disabled: DTR off; {} queued IOBs dropped without a post",
                                             number, forgotten));
         }
         return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                            fmt::format("control modifier {:02X} is not modelled (SIM/36: controller check)", modifier));
+                            fmt::format("control modifier {:02X} is not implemented", modifier));
     }
 
     if (!l->enabled)
         return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                            "the line is not enabled (SIM/36: controller check; the MLCA's answer is not decoded)");
+                            "the line is not enabled");
 
     switch (command) {
     case 0x83:   // receive initial: starts queue processing [S/34 12-40]
@@ -248,10 +247,10 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
         if (l->primary) {
             if (l->mlcaPollIob != 0)
                 return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                                    "a start autopoll is already active on the line (SIM/36: controller check)");
+                                    "a start autopoll is already active on the line");
             if (held.buffer == 0)
                 return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                                    "start autopoll without a poll list (SIM/36: controller check)");
+                                    "start autopoll without a poll list");
             // [code: $MLIN 0090/00C3 hands the MLCA IOB+0D..0F untranslated;
             // @MLCP 0303 keeps it as the start and the next fetch, and
             // clears the pass and RR counts.]  The first pass runs at the
@@ -315,7 +314,7 @@ CommLines::Outcome CommLines::mlcaRequest(int iob, const std::function<bool(int,
         break;
     }
     return mlcaComplete(iob, kMlcaControllerCheck, 0,
-                        fmt::format("command {:02X}{:02X} ({}) is not modelled (SIM/36: controller check)", command,
+                        fmt::format("command {:02X}{:02X} ({}) is not implemented", command,
                                     modifier, mlcaCommandName(command, l->mlcaProtocol)));
 }
 
@@ -368,7 +367,7 @@ bool CommLines::mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std:
         }
         if (!l.peer.toGuest().empty()) rung_->store(true);
         why = fmt::format("{} sent to station {:02X}{}", frame.empty() ? std::string("frame") : frameName(frame), address,
-                          !l.backend ? "; nothing connected: nothing answers" : "");
+                          !l.backend ? "; nothing connected" : "");
         completeNow = true;
         return true;
     }
@@ -376,8 +375,8 @@ bool CommLines::mlcaTransmit(Line& l, const MlcaHeld& h, bool& completeNow, std:
     // connected nobody does, and the IOB waits [inferred: the 16 s transmit
     // timer starts when transmission does, S/34 12-46].
     if (!l.backend || l.peer.state() == SdlcStation::State::Idle) {
-        why = l.backend ? "no primary has contacted the station yet: not polled"
-                        : "nothing connected: no primary polls the station";
+        why = l.backend ? "no primary has contacted the station yet"
+                        : "nothing connected";
         // A response to an XID or TEST is taken even before contact.
         if (l.backend && !frame.empty() && (unnumbered(frame[0]) == kXid || unnumbered(frame[0]) == kTest)) {
             mlcaFromGuest(l, frame);
@@ -552,7 +551,7 @@ bool CommLines::mlcaService(Line& l)
             m_.writeHalf(it->iob + kOffMlcaReceived, 0);
             if (l.primary) m_.writeByte(it->iob + kOffMlcaStation, l.mlcaIdleStation);
             mlcaPostLater(l, it->iob, kMlcaError, kMlcaIdle,
-                          fmt::format("idle detected: station {:02X} did not answer (S/34 12-46 idle detect, 3 s)",
+                          fmt::format("idle detected: station {:02X} did not answer in 3 s",
                                       l.mlcaIdleStation));
             posted = true;
         }
@@ -632,7 +631,7 @@ bool CommLines::mlcaPollPass(Line& l)
         std::array<uint8_t, 12> e{};
         if (!entryAt(at, e)) {
             mlcaEndAutopoll(l, kMlcaAdapterCheck,
-                            fmt::format("poll list entry {:06X} is outside storage (SIM/36: adapter check)", at));
+                            fmt::format("poll list entry {:06X} is outside storage", at));
             return true;
         }
         if ((e[2] & 0x10) != 0) {   // group control
@@ -735,7 +734,7 @@ bool CommLines::mlcaPollPass(Line& l)
             return mlcaFreeReceives(l) != before;
         }
     }
-    mlcaEndAutopoll(l, kMlcaAdapterCheck, "the poll list does not come back to its start (SIM/36: adapter check)");
+    mlcaEndAutopoll(l, kMlcaAdapterCheck, "the poll list does not come back to its start");
     return true;
 }
 
@@ -754,7 +753,7 @@ void CommLines::mlcaEndAutopoll(Line& l, uint8_t status0, const std::string& why
     m_.writeHalf(iob + kOffMlcaReceived, static_cast<uint16_t>(l.mlcaPollPasses));
     m_.writeHalf(iob + kOffMlcaReceived + 2, static_cast<uint16_t>(l.mlcaPollRrs));
     mlcaPostLater(l, iob, status0 != 0 ? kMlcaError : 0, status0,
-                  fmt::format("autopoll ended: {} (station {:02X}, {} pass(es), {} RR(s))", why, l.mlcaPollStation,
+                  fmt::format("autopoll ended: {} (station {:02X}, {} passes, {} RRs)", why, l.mlcaPollStation,
                               l.mlcaPollPasses, l.mlcaPollRrs));
 }
 
@@ -774,7 +773,7 @@ std::string CommLines::mlcaDescribe(const Line& l) const
                        : l.peer.state() == SdlcStation::State::SnrmSent ? ", SNRM sent to the guest"
                        : l.peer.state() == SdlcStation::State::DiscSent ? ", DISC sent to the guest"
                                                           : "";
-    return fmt::format("line{}: MLCA, {}, {} station {:02X}, {} receive IOB(s) held{}, {} transmit(s) held, {}{}{}\n",
+    return fmt::format("line{}: MLCA, {}, {} station {:02X}, {} receive IOBs held{}, {} transmits held, {}{}{}\n",
                        l.number, l.enabled ? "open, enabled" : "not open, not enabled", l.primary ? "primary" : "secondary",
                        l.stationAddress, receives, l.mlcaReceiving ? "" : " (queue not started)", transmits,
                        autoActive ? (l.primary ? "autopoll active" : "autoresponse active")

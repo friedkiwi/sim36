@@ -25,6 +25,12 @@ Don't say what real hardware would do, unless that is the message.
 - Before: `'security' has been removed: it never reached guest storage. Use 'listener-auto-signon [on|off]' (inverted sense: old 'security on' is 'listener-auto-signon off').`
 - After: `'security' has been removed; 'security on' is now 'set machine listener-auto-signon off'`
 
+This holds for asides too: no explanation in parentheses or after a dash.
+Put a fact the user needs in its own table row; drop the rest.
+
+- Before: `diskette drive: {} (an ImageDisk capture, mounted from memory: writes are not kept)`
+- After: `diskette drive: {}`, then the row `  image type  ImageDisk`
+
 **4. No citations.** No manual numbers, RFCs, sections or chapters in output.
 They belong in the docs.
 
@@ -55,10 +61,15 @@ They skip the length rule only. The other rules hold everywhere.
 
 ## The check
 
-`tools/check-messages.py` reads `src/`. It takes the string literals passed to an error
-(`MonitorError`, `runtime_error`, `fail`, ...), to `fmt::print` and the other output calls,
-and to the trace channels (`trace_.csp`, `ws`, `diskIo`, `comm`, `refuse`). Then it checks rules 2 to 6.
-The ctest `message_style` (labels `gate`, `quick`) runs it.
+`tools/check-messages.py` reads every string literal in `src/` and in the scripts in `tools/`, and checks rules 2 to 6.
+The call a literal is passed to decides its kind: a message (`MonitorError`, `fmt::print`, ...)
+or a trace line (`trace_.csp`, `ws`, `refuse`, ...). Any other literal that reads as words is
+"text": a fill-in value such as `readOnly ? " (read-only)" : ""`, a returned or appended string,
+a table entry. Text has the trace lines' length limit and all the other rules.
+The ctest `message_style` (labels `gate`, `quick`) runs the check;
+`message_style_tool` tests the check itself.
+
+The check cannot judge tone. Read each new string against the rules as well.
 
 The test fails on any violation. To see them:
 

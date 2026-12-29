@@ -607,7 +607,7 @@ TEST_CASE("snapshot: an older checkpoint version is refused by name")
     } catch (const std::runtime_error& e) {
         message = e.what();
     }
-    CHECK(message == "checkpoint version 26 predates the section index (version 44); this build reads version " +
+    CHECK(message == "checkpoint version 26 predates the section index; this build reads version " +
                          std::to_string(MachineSnapshot::kVersion) + " only");
 }
 

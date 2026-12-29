@@ -112,11 +112,11 @@ check "the receives wait                     " 'receive IOB queued on line 1 (9 
 check "STATUS SUBSYS lists APPCSUBS          " "console: PUT 5,1 'APPCSUBS'"
 check "the subsystem is enabled              " "console: PUT 5,36 'Enabled       '"
 check "and not communicating                 " "console: PUT 5,53 'N'"
-check "comm shows the line enabled           " 'line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held'
+check "comm shows the line enabled           " 'line1: MLCA, open, enabled, secondary station 01, 9 receive IOBs held'
 check "DISABLE turns the line off: 8080      " 'MLCA 8080 (control) line 1'
-check "the held IOBs go without a post       " 'line 1 disabled: DTR off; 9 queued IOB(s) dropped without a post'
+check "the held IOBs go without a post       " 'line 1 disabled: DTR off; 9 queued IOBs dropped without a post'
 check "comm shows the line off               " 'line1: MLCA, not open, not enabled'
-if echo "$out" | grep -qF "is not modelled"; then
+if echo "$out" | grep -qE "is not (modelled|implemented)"; then
   echo "  no command is left unmodelled FAIL"; fail=$((fail + 1))
 else
   echo "  no command is left unmodelled PASS"; pass=$((pass + 1))

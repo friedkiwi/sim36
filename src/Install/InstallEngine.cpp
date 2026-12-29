@@ -183,7 +183,7 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
                         failure.failed = true;
                         failure.step = "the licensed programs";
                         failure.reason = p.name + ": SSP never reported '" + m + "'";
-                        failure.hint = "the CNFIGSSP apply did not install it; its media request or item may be wrong";
+                        failure.hint = "its CNFIGSSP item or media request may be wrong";
                         failure.screen = t_.screen().visibleText();
                         return failure;
                     }
@@ -378,7 +378,7 @@ ScreenSnapshot InstallEngine::invitedScreen()
             throw Abort{"the machine stopped while W1 waited for input", "the previous step ended the system"};
         if (t_.now() > deadline)
             throw Abort{fmt::format("W1 never invited input in {} s", kInviteSeconds),
-                        "the guest is still busy with the previous step, or waits on another station"};
+                        "the previous step may still be running, or SSP waits on another station"};
     }
 }
 
@@ -433,7 +433,7 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
             if (k.message == m && contains(text, k.text)) known = &k;
         if (known == nullptr)
             throw Abort{"SSP reported " + m + ", which this installation does not expect",
-                        "W1's text above has the full message; it names the failing function"};
+                        "see W1's text above"};
         const std::string note = fmt::format("{} ({}) went past: volume {} is damaged; {}", m, known->text,
                                              known->volume, known->consequence);
         if (std::find(workarounds_.begin(), workarounds_.end(), note) == workarounds_.end()) {
@@ -444,11 +444,10 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
     const MachineCondition c = t_.condition();
     if (c.checks > checkBaseline_)
         throw Abort{"machine check: " + c.lastCheck,
-                    "the emulator stopped on something SSP needs that it does not provide yet; "
-                    "`panic` captures the diagnostics"};
+                    "use `panic` to capture the diagnostics"};
     if (expectRunning && !c.running)
         throw Abort{"the machine stopped" + (c.stopReason.empty() ? std::string() : ": " + c.stopReason),
-                    "SSP or the emulator stopped the machine before the step completed"};
+                    "the step did not complete"};
 
     noteInstalled(text);
     // A licensed-program diskette: SSP names its label and volume and
@@ -466,7 +465,7 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
         if (!key.empty() && text == answeredScreen_ && t_.now() - answeredAt_ > kStalledSeconds)
             throw Abort{fmt::format("SSP did not go on after {} was answered for volume {} ({} s)", pending, key,
                                     kStalledSeconds),
-                        "W1's text above has the full message; the diskette given may not be the one SSP reads"};
+                        "see W1's text above; the diskette may be the wrong one"};
         if (!key.empty() && text != answeredScreen_) {
             const ScreenSnapshot settled = settledScreen();
             const std::string now = settled.visibleText();
@@ -560,8 +559,7 @@ void InstallEngine::waitFor(const Step& s)
             const MachineCondition c = t_.condition();
             if (c.checks > checkBaseline_)
                 throw Abort{"machine check: " + c.lastCheck,
-                            "the emulator stopped on something SSP needs that it does not provide yet; "
-                            "`panic` captures the diagnostics"};
+                            "use `panic` to capture the diagnostics"};
             if (!c.running) return;
             // Some releases end the generation by waiting for the operator
             // to press Load rather than stopping: the step names the panel
@@ -577,8 +575,8 @@ void InstallEngine::waitFor(const Step& s)
         if (!acted && t_.now() > deadline)
             throw Abort{fmt::format("timed out after {}s", s.timeoutSeconds),
                         s.kind == StepKind::WaitStopped
-                            ? "SSP kept running; W1 may be waiting for an answer the definition does not give"
-                            : "W1 never showed the text; it may be waiting for an answer the definition does not give"};
+                            ? "SSP kept running; W1 may be waiting for an answer"
+                            : "W1 never showed the text; it may be waiting for an answer"};
         if (!acted) t_.pause(kPollMilliseconds);
     }
 }
