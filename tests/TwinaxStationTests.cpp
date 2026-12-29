@@ -603,8 +603,14 @@ TEST_CASE("twinax station: keyboard tables")
     CHECK(codes == std::vector<uint8_t>{0x3A});
     REQUIRE(Station::scanCodesForChar(' ', codes));
     CHECK(codes == std::vector<uint8_t>{0x0F});
-    // No shifted characters yet.
-    CHECK_FALSE(Station::scanCodesForChar('?', codes));
+    // Upper shift: Shift pressed and released around the key.
+    REQUIRE(Station::scanCodesForChar('?', codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x0A, 0xD7});
+    REQUIRE(Station::scanCodesForChar('#', codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x33, 0xD7});
+    REQUIRE(Station::scanCodesForChar('+', codes));
+    CHECK(codes == std::vector<uint8_t>{0x57, 0x3C, 0xD7});
+    CHECK_FALSE(Station::scanCodesForChar('^', codes));
     CHECK_FALSE(Station::scanCodesForChar('\x01', codes));
 
     REQUIRE(Station::keyCodes("Enter", codes));
