@@ -77,7 +77,7 @@ void SdlcLineStation::takeEvents(long long now)
     eventsAt_ = now + kEventIntervalNs;
     CommLinkEvent e;
     while (backend_->pollEvent(e, station_.heldPius() + held_.size() < kHeldPius)) linkEvent(e);
-    listen(now);
+    awaitRole(now);
 }
 
 void SdlcLineStation::linkEvent(const CommLinkEvent& e)
@@ -132,7 +132,7 @@ void SdlcLineStation::decide(Role role)
 }
 
 // Address 00 is no station's: a card whose address is not loaded yet.
-void SdlcLineStation::listen(long long now)
+void SdlcLineStation::awaitRole(long long now)
 {
     if (role_ != Role::Unknown || guestAddress_ <= 0) return;
     if (listeningSince_ < 0) listeningSince_ = now;

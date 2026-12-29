@@ -69,7 +69,7 @@ private:
     void takeEvents(long long now);
     void linkEvent(const CommLinkEvent& e);
     void decide(Role role);
-    void listen(long long now);
+    void awaitRole(long long now);
     bool take(std::vector<uint8_t>& frame);
     bool primaryFrame(std::vector<uint8_t>& frame, long long now);
     bool answerTime(long long now);
