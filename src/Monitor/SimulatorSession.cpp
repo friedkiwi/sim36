@@ -26,6 +26,7 @@
 #include "Monitor/SnapshotInspection.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DiskBackend.h"
+#include "Storage/DisketteBackend.h"
 #include "Storage/FileNotFoundError.h"
 #include "Storage/TapeBackendFactory.h"
 #include "Storage/TapeManifest.h"
@@ -1229,7 +1230,7 @@ std::vector<std::string> SimulatorSession::mediaLines()
     lines.push_back("Drive 1: " + mediaName(definition_.volumePath) + "  " + fileSize(definition_.volumePath) +
                     (definition_.volumeOverlay ? " overlay" : definition_.volumeReadOnly ? " readonly" : ""));
     if (!definition_.diskettePath.empty())
-        lines.push_back("Diskette: " + mediaName(definition_.diskettePath) + "  " + fileSize(definition_.diskettePath) +
+        lines.push_back("Diskette: " + mediaName(definition_.diskettePath) + "  " + disketteSize(definition_.diskettePath) +
                         (definition_.disketteReadOnly ? " readonly" : ""));
     if (definition_.tape && !definition_.tape->path.empty()) {
         std::string path = definition_.tape->path;
@@ -1257,6 +1258,14 @@ std::string SimulatorSession::fileSize(const std::string& path)
     if (b >= 1024LL * 1024) return std::to_string(b / (1024LL * 1024)) + "M";
     if (b >= 1024) return std::to_string(b / 1024) + "K";
     return std::to_string(b) + "B";
+}
+
+std::string SimulatorSession::disketteSize(const std::string& path)
+{
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(path, ec) || ec) return "(not attached)";
+    const long long bytes = storage::DisketteBackend::imageBytes(path);
+    return bytes < 0 ? "(unreadable)" : storage::DisketteBackend::sizeText(bytes);
 }
 
 std::string SimulatorSession::multiplexerEndpoint() const

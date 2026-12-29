@@ -321,6 +321,14 @@ public:
     // answer the operator should see, not an emulator failure.
     static std::unique_ptr<DisketteBackend> open(const std::string& path, bool readOnly, std::string& reason);
 
+    // A diskette's size for the operator: always in K, since M would not
+    // tell one format from another.
+    static std::string sizeText(long long bytes);
+    // The size of the diskette in an image that is not inserted, in bytes.
+    // Of an ImageDisk capture it is the diskette's, not the file's.  Below
+    // zero when the file cannot be read.
+    static long long imageBytes(const std::string& path);
+
     // A data set named by an HDR1 label on the cylinder-0 label track.
     // Extents are CCHRR: two digits of cylinder, one of head, two of record,
     // so 01001 is cylinder 1, head 0, record 1.

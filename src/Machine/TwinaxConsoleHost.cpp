@@ -27,6 +27,8 @@ void TwinaxConsoleHost::takeInput()
 {
     host::WorkstationRecord r;
     while (backend_.tryReceive(r)) {
+        // A client locks its keyboard with each AID key it sends.
+        clientLocked_ = true;
         // A 5250 input record is cursor (two bytes), AID, then the input
         // field's contents when the client sends them.
         std::vector<uint8_t> codes;
@@ -111,7 +113,9 @@ void TwinaxConsoleHost::refresh()
         paint(true);
         return;
     }
-    if (station_.screenGeneration() != shownGeneration_) paint(false);
+    // Keys that changed nothing on the screen still have to unlock the
+    // client's keyboard once the controller has them all.
+    if (station_.screenGeneration() != shownGeneration_ || (clientLocked_ && station_.pendingKeys() == 0)) paint(false);
 }
 
 void TwinaxConsoleHost::repaintAll() { paint(true); }
@@ -140,6 +144,7 @@ void TwinaxConsoleHost::paint(bool all)
     backend_.sendPut(s.data(), 0, static_cast<int>(s.size()), true);
     for (int p = 0; p < station_.screenCells(); p++) shown_[static_cast<std::size_t>(p)] = station_.screenCell(p);
     painted_ = true;
+    clientLocked_ = false;
     repaints_++;
 }
 
@@ -148,7 +153,10 @@ std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const
     std::vector<uint8_t> s;
     const InputField field = inputField(station);
     if (clear) s.insert(s.end(), {ds::kEsc, station.wide() ? ds::kClearUnitAlternate : ds::kClearUnit});
-    s.insert(s.end(), {ds::kEsc, ds::kWriteToDisplay, 0x00, 0x00});
+    if (clear && station.wide()) s.push_back(0x00);   // Clear Unit Alternate has a parameter
+    // The second control byte unlocks the keyboard.  A client also moves its
+    // cursor to the Insert Cursor position only when it does.
+    s.insert(s.end(), {ds::kEsc, ds::kWriteToDisplay, 0x00, 0x08});
     const int cols = station.rowLength();
     for (int r = 0; r < station.screenRows(); r++) {
         if (!rows[static_cast<std::size_t>(r)]) continue;
@@ -172,8 +180,7 @@ std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const
     }
     s.insert(s.end(), {ds::kInsertCursor, static_cast<uint8_t>(station.cursorRow() + 1),
                        static_cast<uint8_t>(station.cursorCol() + 1)});
-    // Read Input Fields, so a TN5250 client unlocks its keyboard and sends
-    // its AID keys back.
+    // Read Input Fields, so a TN5250 client sends its AID keys back.
     s.insert(s.end(), {ds::kEsc, ds::kReadInputFields, 0x00, 0x00});
     return s;
 }
