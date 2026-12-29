@@ -46,6 +46,8 @@ public:
     // Queue a frame, after `gap` bits of idle.  `badCheck` sends a wrong
     // frame check.
     void send(const std::vector<uint8_t>& frame, int gap, bool badCheck = false);
+    // Queue flags alone: between the frames of one transmission.
+    void sendFlags(int count);
     bool busy() const { return !bits_.empty(); }
     void clear();
     // The next line bit.

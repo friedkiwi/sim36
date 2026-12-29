@@ -4,6 +4,7 @@
 // covered by CommLinesMlcaTests.cpp.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -513,4 +514,44 @@ TEST_CASE("sdlc line: a checkpoint keeps the line open and drops the call")
     after->inject(CommLinkEvent{Kind::XidReceived, {0x01}, false, true, "test"});
     restored->idle(now += 2 * kMs);
     CHECK(static_cast<SdlcLineStation*>(restored->farEnd())->role() == Role::Secondary);
+}
+
+TEST_CASE("sdlc line: only flags between the frames of one transmission, idle before the next one")
+{
+    // I-frames without and with the poll bit, then an answer to a new poll.
+    struct Script : SdlcFarEnd {
+        std::vector<Bytes> frames{{kStation, 0x00, 1}, {kStation, 0x02, 2}, {kStation, 0x14, 3}, {kStation, 0x11}};
+        std::size_t at = 0;
+        void frameFromGuest(const Bytes&, long long) override {}
+        bool nextFrame(Bytes& frame, long long) override
+        {
+            if (at == frames.size()) return false;
+            frame = frames[at++];
+            return true;
+        }
+    };
+    SdlcLine line;
+    line.setFarEnd(std::make_unique<Script>());
+    line.setDataTerminalReady(true);
+    SdlcDecoder guest;
+    SdlcDecoder::Frame frame;
+    std::vector<uint8_t> controls;
+    std::vector<int> idleBefore;   // the longest run of ones before each frame's end
+    int ones = 0, longest = 0;
+    for (int i = 0; i < 1000; i++) {
+        const bool bit = line.exchange(false, true, false, 0);
+        ones = bit ? ones + 1 : 0;
+        longest = std::max(longest, ones);
+        if (!guest.take(bit, false, frame)) continue;
+        CHECK(frame.good);
+        controls.push_back(frame.bytes[1]);
+        idleBefore.push_back(longest);
+        longest = 0;
+    }
+    CHECK(controls == std::vector<uint8_t>{0x00, 0x02, 0x14, 0x11});
+    REQUIRE(idleBefore.size() == 4);
+    CHECK(idleBefore[0] >= 15);
+    CHECK(idleBefore[1] == 6);   // a flag's own
+    CHECK(idleBefore[2] == 6);
+    CHECK(idleBefore[3] >= 15);
 }

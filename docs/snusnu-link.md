@@ -16,6 +16,10 @@ opens it (the first step of `ENABLE`), not at IPL, and disconnects when SSP
 detaches it (`DISABLE`).  `sim36_snusnu_probe` exercises a link
 without a guest; see "Testing a link" below.
 
+On a 5362 with the microcode CSP the guest side is IBM's own line microcode on
+the communications line card instead; see
+[The microcode 5362](#the-microcode-5362).
+
 Every machine has line 1 by default, with nothing connected: SSP can define,
 open and enable it, and calls on it go unanswered as on a real line whose
 modem has no partner.  `ENABLE` of an APPC subsystem on it completes, and
@@ -390,6 +394,8 @@ sends no DISC, so the guest's own inactivity timer ends the session; the
 next call contacts it again with SNRM.  For a primary guest its polls meet
 idle detect, never RD, and the guest's error recovery reports the line.
 
+The microcode 5362 is described [below](#the-microcode-5362).
+
 The research behind this, with the A/36 host code it follows, is in
 `docs/s36/comms/snusnu-redial-line-failure-2026-12-19.md` in the research
 notes.
@@ -425,6 +431,34 @@ hangs up and answers the next call.
 
 The station tables this follows are decoded in
 `docs/s36/comms/snusnu-partner-close-2026-12-20.md` in the research notes.
+
+## The microcode 5362
+
+With `set machine csp-type microcode` a 5362 has a line only when its
+communications line card is fitted, and that card has line 1 alone:
+
+```
+set machine csp-attachments slca-e
+set line1 snusnu-token env:SNUSNU_TOKEN
+set line1 snusnu-partner NETID.PARTNER
+```
+
+Install SSP with the card fitted; that is what was tested.  Settings for other lines are kept but have no effect.
+
+- Whether the System/36 is the primary or the secondary station comes from
+  its line member; SIM/36 finds out from what SSP does.
+- While SSP has the line open (`ENABLE` to `DISABLE`) the machine runs in
+  real time, because the partner does.  While the link is down or refused,
+  and without a snusnu setting, it runs at its own speed.
+- Loading a snapshot taken with the line open ends the call.  Set the
+  `line1` settings before `load snapshot`.
+- After that, or after a lost link, a primary waits for the operator:
+  within half a minute `SYS-8450` "Connection failure" is on the system
+  console, and option 0 calls the partner again.  `DISABLE` and `ENABLE`
+  work too.  A secondary takes the next call by itself.  Start the session
+  group again.
+
+[hardware-csp.md](hardware-csp.md), section 18.12, describes the card.
 
 ## Messages and tracing
 

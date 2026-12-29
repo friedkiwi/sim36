@@ -18,11 +18,14 @@
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/FakeCommLink.h"
 #include "Devices/MediaSet.h"
+#include "Devices/SdlcLineStation.h"
 #include "Machine/Machine.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FloppyController.h"
+#include "Processors/Microcode/Attachments/LineCard.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DisketteBackend.h"
@@ -1494,6 +1497,20 @@ TEST_CASE("dsa machine: csp-attachments none empties the channel; by default the
         REQUIRE(mm.csp().channel().attachments().size() == 3);
         CHECK(mm.csp().channel().attachments()[2]->answers(0x40));
         CHECK(mm.csp().channel().attachments()[2]->ioSense(0x40, 1) == 0x30);
+        // Real time only with a link behind the open line.
+        auto* card = dynamic_cast<LineCard*>(mm.csp().channel().attachments()[2].get());
+        REQUIRE(card != nullptr);
+        CHECK_FALSE(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x80);   // data terminal ready
+        CHECK_FALSE(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x00);
+        card->line()->setFarEnd(
+            std::make_unique<devices::SdlcLineStation>(std::make_unique<devices::FakeCommLink>("test link")));
+        CHECK_FALSE(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x80);
+        CHECK(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x00);
+        CHECK_FALSE(mm.machine->runsInRealTime());
     }
     TestDiskette d;
     MicrocodeMachine mm(kReadPhases, d.path.string(), true);

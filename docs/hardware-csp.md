@@ -2812,9 +2812,29 @@ card, as before.
 | `SdlcStation` (`src/Devices/`) | the SDLC station a `CommLinkBackend` speaks through, in the role opposite the guest's. The native CSP's MLCA uses it too |
 | `SdlcLineStation` (`src/Devices/`) | that station on an `SdlcLine`: turns, polls, time-outs and repeats, in guest time |
 
-**No link is connected yet.** The monitor fits the card with a modem and
-nothing at the far end, so the guest hears silence. Only the tests connect a
-station.
+**The link.** When line 1 is configured for snusnu, the card's line gets a
+station with that link behind it ([snusnu-link.md](snusnu-link.md)). Other
+lines have no card. Without a configured link nothing is at the far end and
+the guest hears silence. The link is connected when the guest raises data
+terminal ready and disconnected when it drops it. `show comm` shows the
+card's line and its link, and `trace comm` the frames.
+
+- *Role.* The station finds the guest's role anew at each opening of the
+  line. A guest that sends SNRM, XID or TEST unasked is the primary. One that
+  has loaded its station address and sent nothing for a second is the
+  secondary once a call comes in; the call waits until then. No setting names
+  the role.
+- *Speed.* The machine is held to real time from the opening of the line
+  until it closes, except while the link to the concentrator is down or
+  refused. That includes the first connection attempt and an open line with
+  no call. Without a configured link, or without a network, it runs at its
+  own speed. This holds for `start`, `run` and `step` alike.
+- *Checkpoints.* A checkpoint keeps the line open but not the call. After
+  loading one the link is connected again, and nothing answers the guest's
+  polls until it calls anew. Nothing is made up for the guest: it sees what a
+  dropped line shows.
+- *A lost link or call* is silence too. A partner that ends the call is RD to
+  a primary and DISC to a secondary.
 
 The rules come from IBM's own modules (release 5.10) and are checked by
 running them. "Wrap tests" are the `$SEWR` tests of DSKT02. "Setup" is the
@@ -2882,6 +2902,8 @@ The station's own rules:
 
 | Rule | Grade |
 |---|---|
+| The guest is the secondary after 1 s of listening with an address loaded | ASSUMED (the second) |
+| Between the frames of one transmission, up to the one with the poll or final bit, it sends flags. Idle there makes `$SECP` end its reception, and the next frame is lost | VERIFIED (no idle) / ASSUMED (four flags) |
 | As a primary it waits 3 s for an answer, repeats 7 times, polls every 250 ms when idle, and then ends the call | ASSUMED |
 | It keeps an I-frame until the guest acknowledges it. As a secondary it sends the last answer again when the guest repeats a command | the SDLC rule |
 | A full send queue of the link is RNR; the frame refused is not acknowledged | the SDLC rule |
@@ -2909,6 +2931,21 @@ end. Nothing of IBM's code is changed for it.
 By hand, `test/ssp-install-5362.py --line` installs SSP on the machine with
 the card (section 21.3): the setup and the Reload both test it. It goes from
 power-on to a signed-on session.
+
+`slca_link_5362` (`test/slca-link-5362.py`) runs SSP 5.1 on this machine
+against a local QA concentrator, in both roles. It needs the ROS, a QA
+concentrator and, in `SIM36_SLCA_DISK`, a disk image prepared as the script's
+head says; without them it is skipped. SSP loads the line module itself: `ENABLE` puts `$SECP` or
+`$SECS` into control storage, by the role in the line member.
+
+- As the primary, calling the concentrator's PING service: XID both ways,
+  SNRM and UA, the session group started with one active session, I-frames
+  both ways without a repeat, `DISABLE` (DISC, UA) and `ENABLE` again.
+- As the secondary, called by `sim36_snusnu_probe`: XID, SNRM and UA, I-frames
+  both ways, a hang-up and a second call.
+- After a restore or a lost link the primary polls seven times in vain, and
+  within half a minute the system console holds `SYS-8450`. Option 0 calls
+  the partner again.
 
 By hand, an SSP 5.1 disk generated without the card was IPLed with option
 0000: the sign-on panel, the SRC and the MSP's instruction count are the same

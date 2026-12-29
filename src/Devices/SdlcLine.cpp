@@ -10,6 +10,7 @@ void SdlcLine::setDataTerminalReady(bool on)
     open_ = on;
     encoder_.clear();
     decoder_.clear();
+    more_ = false;
     if (!station_) return;
     if (on)
         station_->lineOpened();
@@ -31,6 +32,7 @@ bool SdlcLine::exchange(bool sending, bool bit, bool nrzi, long long now)
     SdlcDecoder::Frame frame;
     if (sending && decoder_.take(bit, nrzi, frame)) {
         fromGuest_++;
+        more_ = false;
         if (out_.lose > 0) {
             out_.lose--;
         } else {
@@ -48,12 +50,15 @@ bool SdlcLine::exchange(bool sending, bool bit, bool nrzi, long long now)
         std::vector<uint8_t> next;
         if (station_->nextFrame(next, now) && !next.empty()) {
             toGuest_++;
+            const bool follows = more_;
+            more_ = next.size() > 1 && (next[1] & 0x10) == 0;
             if (in_.lose > 0) {
                 in_.lose--;
             } else {
                 const bool damage = in_.damage > 0;
                 if (damage) in_.damage--;
-                encoder_.send(next, kTurnaroundBits, damage);
+                if (follows) encoder_.sendFlags(kFlagsBetween);
+                encoder_.send(next, follows ? 0 : kTurnaroundBits, damage);
             }
         }
     }

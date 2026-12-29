@@ -94,6 +94,7 @@ public:
         if (a.loading() && station_ && open_) {
             // The far end's half of a frame went with the call.
             encoder_.clear();
+            more_ = false;
             station_->lineRestored();
             station_->guestAddress(address_);
         }
@@ -102,6 +103,9 @@ public:
 private:
     // Idle bits before a frame to the guest: the turnaround of a station.
     static constexpr int kTurnaroundBits = 16;
+    // Flags between the frames of one transmission (ASSUMED count): idle
+    // there would tell the guest that the transmission is over.
+    static constexpr int kFlagsBetween = 4;
     struct Faults {
         int lose = 0;
         int damage = 0;
@@ -113,6 +117,7 @@ private:
     SdlcDecoder decoder_;
     bool open_ = false;
     bool sending_ = false;
+    bool more_ = false;   // the last frame to the guest had no poll or final bit; a loaded line starts afresh
     int address_ = -1;
     Faults out_, in_;   // from the guest, to the guest
     uint64_t fromGuest_ = 0, toGuest_ = 0, bad_ = 0;
