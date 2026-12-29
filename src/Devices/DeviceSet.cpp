@@ -179,7 +179,7 @@ void DeviceSet::acquireAttachedPrinters()
     for (WorkStationSlot* slot : workStations_.slots()) {
         slot->settleKind();
         if (slot->isPrinter && slot->backendAttached() && slot->acquirePrinterHri())
-            trace_.ws("  printer {}.{} (unit {:02X}) came into session after the IPL station walk; present for the read-configuration command",
+            trace_.ws("  printer {}.{} (unit {:02X}) came into session after the IPL station walk",
                       slot->port, slot->address, slot->unitAddress());
     }
 }
@@ -394,10 +394,10 @@ void DeviceSet::recordPowerOnActivation(int unitAddress, const std::string& prod
     if (bound != nullptr) bound->displayDetached = false;
     if (action0ActivatedUnits_.insert(unit).second) {
         pendingAction0ActivationUnits_.insert(unit);
-        trace_.ws("  {} power-on/activate: unit {:02X} has one-shot active-station +BA.20 status; no guest state changed", producer,
+        trace_.ws("  {} power-on/activate: unit {:02X} has one-shot active-station +BA.20 status", producer,
                   unit);
     } else {
-        trace_.ws("  {} power-on: unit {:02X} is already active; the display's activate supplies no new BA.20 status", producer,
+        trace_.ws("  {} power-on: unit {:02X} is already active", producer,
                   unit);
     }
 }
@@ -431,7 +431,7 @@ bool DeviceSet::setMessageWaiting(int unitAddress, bool on)
     bool sent = slot->backend()->setMessageWaiting(on);
     trace_.ws("  command {:02X} -> action code {} -> {} on {}: indicator {}{}", on ? 0x33 : 0x43, on ? 10 : 11,
               on ? "SetOnMsgWaiting" : "SetOffMsgWaiting", slot->backendName(), on ? "ON" : "OFF",
-              sent ? "" : " (no client to show it now; a client that attaches is told)");
+              sent ? "" : ", no client attached");
     return true;
 }
 
@@ -873,8 +873,7 @@ void DeviceSet::completeScreenSave(int iob, PendingScreenSave& pending)
 {
     std::vector<uint8_t> body;
     if (!pending.slot->backend()->tryTakeSaveScreen(body) || body.size() < 2 || body[0] != 0x04 || body[1] != 0x12) {
-        trace_.ws("  Save Screen IOB {:06X}: opcode-04 response does not begin 04 12; device error, no keyboard status was "
-                  "produced",
+        trace_.ws("  Save Screen IOB {:06X}: opcode-04 response does not begin 04 12; device error",
                   iob);
         IoBlock::complete(m_, iob, 4);
         return;
@@ -936,7 +935,7 @@ bool DeviceSet::deviceSvc(processors::controlstorage::SvcRequest& req)
         default:
             // Not in the UDT either: a genuine hole rather than an absent
             // device, so this one still stops the machine.
-            trace_.diskIo("SVC {:02X}: no device class routed, and the volume's UDT does not declare one either", req.r);
+            trace_.diskIo("SVC {:02X}: no device class routed or declared in the volume's UDT", req.r);
             m_.writeByte(iob + kOffDeviceStatus, kNotInThisConfiguration);
             return false;
     }
@@ -1087,7 +1086,7 @@ bool DeviceSet::communications(int iob, const processors::controlstorage::SvcReq
 {
     const uint16_t eye = m_.readHalf(iob);
     if (eye == CommLines::kEyeBsc || eye == CommLines::kEyeAsync) {
-        trace_.comm("SVC 44 iob={:06X} Q={:02X}: {} block on an SDLC machine; declined as an unmodelled device", iob,
+        trace_.comm("SVC 44 iob={:06X} Q={:02X}: {} block on an SDLC machine; declined", iob,
                     req.q, eye == CommLines::kEyeBsc ? "BSC (IB)" : "async (AI)");
         return declineUnmodelled(iob, req.r, "data communications (BSC/async line)");
     }
@@ -1147,7 +1146,7 @@ bool DeviceSet::workStationIoch(int iob, uint8_t r)
     // Finding the controller comes before anything else in both SVC arms,
     // and a miss is error 58 rather than a completion code.
     if (workStations_.count() == 0) {
-        trace_.ws("  no work station controller configured - the SVC handler reports error 58 here");
+        trace_.ws("  no work station controller configured; error stop 58");
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -1178,7 +1177,7 @@ void DeviceSet::recordUnitBlock(int unitAddress, int unitBlock)
     if (slot == nullptr) return;
     if (slot->unitBlockAddress == unitBlock) return;
     if (slot->unitBlockAddress != 0 && slot->unitBlockAddress != unitBlock)
-        trace_.ws("  unit {:02X}: unit block MOVED {:06X} -> {:06X} - a rebuilt TUB, or two blocks claiming one station",
+        trace_.ws("  unit {:02X}: unit block moved {:06X} -> {:06X}",
                   unitAddress, slot->unitBlockAddress, unitBlock);
     else
         trace_.ws("  unit {:02X}: unit block {:06X} recorded for station {}.{}", unitAddress, unitBlock, slot->port,
@@ -1208,11 +1207,10 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     }
 
     if (unitBlock != 0 && !UnitBlock::isWellFormed(m_, unitBlock))
-        trace_.ws("  unit block {:06X} has no \"TU\" eyecatcher - SSP builds these in MSIPL phase 2 (#SVTUB); the emulator "
-                  "only reads them",
+        trace_.ws("  unit block {:06X} has no \"TU\" eyecatcher",
                   unitBlock);
     else if (unitBlock != 0)
-        trace_.ws("  unit block {:06X}: signed-on={} (SSP sets +7 bit 80; no A/36 host routine does)", unitBlock,
+        trace_.ws("  unit block {:06X}: signed-on={}", unitBlock,
                   UnitBlock::isSignedOn(m_, unitBlock) ? "True" : "False");
 
     // The controller looks at the UNIT ADDRESS before the command byte: FF
@@ -1272,7 +1270,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
     WsAction viaCode = WorkStationActions::actionOf(arm.code);
     trace_.ws("  command {:02X} -> action code {} -> {}", cmd, arm.code, wsActionName(viaCode));
     if (viaCode != arm.action) {
-        trace_.ws("  the two decoded tables disagree: the command decode says {}, the action executor's jump table says {} - refusing",
+        trace_.ws("  decode tables disagree: command decode {}, action jump table {}; refused",
                   wsActionName(arm.action), wsActionName(viaCode));
         IoBlock::complete(m_, iob, 4);
         return false;
@@ -1307,7 +1305,7 @@ bool DeviceSet::request(int iob, uint8_t r, int cmd, int unitBlock)
             // printer's status need state this model does not hold, and
             // inventing an answer would look like a device that did
             // something it did not.
-            trace_.ws("  action {} is decoded but not implemented",
+            trace_.ws("  action {} is not implemented",
                       wsActionName(arm.action));
             IoBlock::complete(m_, iob, 4);
             return false;
@@ -1356,7 +1354,7 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
         if (responseStatus != nullptr && responseStatus->unitBlock == unitBlock && !responseStatus->imported) {
             applyC1Response(iob, responseStatus->bytes);
             retireC1ResponseStatus(unit);
-            trace_.ws("  class C1 response completion; the command end and status save imported and consumed one input WSCF");
+            trace_.ws("  class C1 response complete; one input WSCF imported");
             IoBlock::complete(m_, iob, 0);
             phaseResult = true;
             return false;
@@ -1380,7 +1378,7 @@ bool DeviceSet::beginOutputRequest(int iob, bool withInvite, bool& phaseResult)
         return false;
     }
 
-    trace_.ws("  output command in unsupported controller phase {:02X}; the output end starts an action only at exact class C0", cls);
+    trace_.ws("  output command in unsupported controller phase {:02X}", cls);
     IoBlock::complete(m_, iob, 4);
     return false;
 }
@@ -1407,7 +1405,7 @@ void DeviceSet::releaseWorkSpaceArea(int iob)
     if (length == 0) return;
     const int storageBlock = m_.readAddr24(processors::controlstorage::GuestLowStorage::kWorkStationWorkSpacePointer);
     const int area = m_.readAddr24(tub + UnitBlock::kOffInputWorkspacePointer);
-    trace_.ws("  output end: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; freed back to the work space",
+    trace_.ws("  output end: unit block {:06X}+43 names a {}-byte area at {:06X} in work space {:06X}; freed",
               tub, length, area, storageBlock);
     if (workSpaceFree_) workSpaceFree_(storageBlock, area, length, "work-station output end");
     m_.writeHalf(tub + UnitBlock::kOffWorkSpaceAreaLength, 0);
@@ -1486,8 +1484,7 @@ void DeviceSet::printerNotReady(int iob, WorkStationSlot& slot, const char* what
 bool DeviceSet::cancelInvite(int iob, WorkStationSlot& slot)
 {
     if (slot.isPrinter) {
-        trace_.ws("  Cancel Invite on a printer slot: a printer is never invited (IPrinterBackend has no setInputEnabled) - "
-                  "refusing");
+        trace_.ws("  Cancel Invite on a printer slot: refused");
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -1504,8 +1501,7 @@ bool DeviceSet::cancelInvite(int iob, WorkStationSlot& slot)
 bool DeviceSet::readInputFields(int iob, WorkStationSlot& slot)
 {
     if (slot.isPrinter) {
-        trace_.ws("  Read Input Fields on a printer slot: a printer has no input to read (IPrinterBackend has no tryTakeInput) "
-                  "- refusing");
+        trace_.ws("  Read Input Fields on a printer slot: refused");
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -1610,7 +1606,7 @@ bool DeviceSet::saveScreen(int iob, WorkStationSlot& slot)
     }
 
     if (!slot.backend()->beginSaveScreen()) {
-        trace_.ws("  Save Screen: RFC-1205 request was not sent to {}", slot.backendName());
+        trace_.ws("  Save Screen: request was not sent to {}", slot.backendName());
         IoBlock::complete(m_, iob, 4);
         return false;
     }
@@ -1671,7 +1667,7 @@ bool DeviceSet::readScreen(int iob, WorkStationSlot& slot)
 
     if (!slot.backend()->beginReadScreen()) {
         // The screen-image read returned no image: the read-screen action's blank-fill arm.
-        trace_.ws("  Read Screen: no terminal answered the RFC-1205 request on {}; the screen-image read returns no image",
+        trace_.ws("  Read Screen: no terminal answered on {}; no image returned",
                   slot.backendName());
         completeScreenRead(iob, destination, capacity, {});
         return true;
@@ -1707,7 +1703,7 @@ void DeviceSet::completeScreenRead(int iob, const std::vector<int>& destination,
     }
     IoBlock::complete(m_, iob, 0);
     trace_.ws("  Read Screen complete: IOB {:06X}, terminal image {} bytes, {} bytes to the guest buffer{}", iob,
-              image.size(), copied == 0 ? usable : copied, copied == 0 ? " (no image: blank-filled)" : "");
+              image.size(), copied == 0 ? usable : copied, copied == 0 ? ", no image, blank-filled" : "");
 }
 
 bool DeviceSet::restoreScreen(int iob, WorkStationSlot& slot)
@@ -1836,9 +1832,8 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
         bool has04 = std::find(data.begin(), data.end(), static_cast<uint8_t>(0x04)) != data.end();
         bool has11 = std::find(data.begin(), data.end(), static_cast<uint8_t>(0x11)) != data.end();
         bool looks5250 = length > 1 && (data[0] == 0x04 || (has04 && has11));
-        trace_.output("  form: {}", looks5250 ? "has 5250 orders (ESC 04 / WTD-SBA 11) - renderable"
-                                              : "inner WSDM payload, not a standalone 5250 body; the A/36 host's write-only "
-                                                "message is the candidate WTD/WCC/SBA renderer");
+        trace_.output("  form: {}", looks5250 ? "5250 data stream"
+                                              : "WSDM payload, not a 5250 data stream");
     }
 
     // The one place the two seams part: a display gets an RFC 1205 display
@@ -1872,7 +1867,7 @@ bool DeviceSet::outputData(int iob, WorkStationSlot& slot, bool withInvite)
         return true;
     }
     if (!sent)
-        trace_.ws("  device operation was not accepted by backend; guest completion is still immediate in this increment");
+        trace_.ws("  device operation was not accepted by the backend");
 
     if (withInvite && !slot.isPrinter && sent) {
         if ((bufferField & 0x800000) != 0) {
@@ -1924,7 +1919,7 @@ bool DeviceSet::tryCompletePendingPrinterOutput(int& completedIob)
     completedIob = pendingPrinterOutputs_.front();
     pendingPrinterOutputs_.erase(pendingPrinterOutputs_.begin());
     IoBlock::complete(m_, completedIob, 0);
-    trace_.ws("  printer put COMPLETE: IOB {:06X} (the guest yielded the processor)", completedIob);
+    trace_.ws("  printer put complete: IOB {:06X}", completedIob);
     return true;
 }
 

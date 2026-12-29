@@ -487,9 +487,10 @@ if(Python3_Interpreter_FOUND)
                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/create-media.py)
     set_tests_properties(create_media PROPERTIES ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
     list(APPEND SIM36_SELF_CONTAINED_GATES tape_folder_tool imd2flat_tool tn5250drive_replies create_media)
-    # Message style (docs/messages.md): no new violations, and the baseline only shrinks.
+    # Message style (docs/messages.md), and the check's own test.
+    add_test(NAME message_style_tool COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_check_messages.py)
     add_test(NAME message_style COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check-messages.py)
-    list(APPEND SIM36_SELF_CONTAINED_GATES message_style)
+    list(APPEND SIM36_SELF_CONTAINED_GATES message_style message_style_tool)
     # Commands typed while the monitor is busy, on a pseudo-terminal.
     if(UNIX)
         sim36_add_test(NAME monitor_type_ahead BINDS_PORTS
@@ -624,7 +625,7 @@ if(Python3_Interpreter_FOUND)
 endif()
 set_tests_properties(${SIM36_SELF_CONTAINED_GATES} PROPERTIES LABELS gate)
 if(TEST message_style)
-    set_tests_properties(message_style PROPERTIES LABELS "gate;quick")
+    set_tests_properties(message_style message_style_tool PROPERTIES LABELS "gate;quick")
 endif()
 
 # The volume gates: each needs SIM36_VOLUME (a System/36 volume image) and

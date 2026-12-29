@@ -55,7 +55,7 @@ check "SVC 43 reaches the device through the control processor" \
 # a socket), so the record is accepted and accounted, not dropped.  SIM/36
 # prints the accounting line below, which is what is asserted.
 check "the data stream reaches the console backend and is accounted" \
-      "out 1 records 108 bytes, 0 dropped; in 1 records 3 bytes"
+      "out 1 records 52 bytes, 0 dropped; in 1 records 3 bytes"
 
 # The inbound half delivers a record to the guest side unchanged.
 # The opcode and flags no longer cross the seam - they are RFC 1205 transport

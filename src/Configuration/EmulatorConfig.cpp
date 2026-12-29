@@ -41,7 +41,7 @@ bool parseBool(const std::string& v, const std::string& key, const std::string& 
     if (s == "yes" || s == "true" || s == "1" || s == "on") return true;
     if (s == "no" || s == "false" || s == "0" || s == "off") return false;
     throw ConfigError(path, line, fmt::format(
-        "{} = '{}' is not a boolean; use yes or no (on/off, true/false and 1/0 are accepted too)", key, v));
+        "{} = '{}' is not a boolean; use yes/no, on/off, true/false or 1/0", key, v));
 }
 
 // A non-negative number inside [min, max], written in decimal (base 10) or in
@@ -359,7 +359,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                                                            "[" + section + "] address", 10, path, lineNo));
                 if (s.address < 0 || s.address > 6)
                     throw ConfigError(path, lineNo,
-                        "address must be 0-6; the wire address is three bits with 111 reserved");
+                        "address must be 0-6");
                 // The port is three bits too, and the controller packs it as
                 // ((port & 7) << 4).  Without this check a port of 8 silently
                 // aliased onto port 0 and two stations collided on one unit.
@@ -391,7 +391,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             else if (k == "diskette_readonly") c.disketteReadOnly = boolValue();
             else if (k == "diskette_media" || k == "diskette_format" || k == "diskette_geometry")
                 throw ConfigError(path, lineNo, fmt::format(
-                    "'{}' is not a key; a diskette's geometry comes from its VOL1", k));
+                    "'{}' is not a key; remove it", k));
             // Direct area word 1124 is sixteen bits wide.
             else if (k == "task_work_area_sectors")
                 c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 10, path, lineNo));
@@ -550,7 +550,7 @@ void EmulatorConfig::validate(const std::string& path)
         // but do not claim to emulate another physical printer personality.
         if (s.deviceCodeGiven && monitor::toLower(s.deviceCode) != "pb")
             throw ConfigError(path, 0, fmt::format(
-                "station {}: a printer's device_code is PB; {} is not emulated",
+                "station {}: a printer's device_code must be PB, not {}",
                 s.id(), s.deviceCode));
         s.deviceCode = "PB";
     }
@@ -598,9 +598,9 @@ void EmulatorConfig::validate(const std::string& path)
                 devices::DeviceCodes::knownCodes(true)));
         if (e.isPrinter() != s.isPrinter())
             throw ConfigError(path, 0, fmt::format(
-                "station {} is a {} but device_code {} is a {} code (family byte {:02X}, bits 0x30 {:02X})",
+                "station {} is a {} but device_code {} is a {} code",
                 s.id(), s.isPrinter() ? "printer" : "display", s.deviceCode,
-                e.isPrinter() ? "printer" : "display", e.family, e.family & 0x30));
+                e.isPrinter() ? "printer" : "display"));
     }
 
     std::set<std::string> seen;

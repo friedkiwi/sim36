@@ -1939,9 +1939,15 @@ command frame with the station's address, the last frame with address 7,
 and the client's record is the answer; an empty one, or no client, is a
 time-out to the adapter. The exchange happens on the CSP's thread while
 guest time stands still, so a slow client never makes the controller time
-out; one that has not answered after 5 seconds is unplugged. While a client is
-connected `start` holds guest time to the host's clock
-(`machine::RealTimePacer`), since a real terminal's own timers run on it.
+out; one that has not answered after 5 seconds is unplugged. A real
+terminal's timers run in real time, so with `start` each message waits until
+its guest time has come on the host's clock (`machine::RealTimePacer`). Only
+the messages wait: both processors keep one clock, and between messages they
+run as fast as the host allows. A silence longer than 15 seconds of guest time
+is waited out for 15 seconds of real time only. By then a terminal has
+finished the reset it does when polling stops (2.8 s, then 9 s without an
+answer). A client that has just connected gets the same time. `step` does not
+wait.
 A checkpoint holds no state of a terminal on a cable. One saved with the
 built-in console loads on a machine whose bus 0 is a cable, and the other
 way round; the controller then finds a station that has just been powered
@@ -1970,7 +1976,7 @@ as data@address, and the CSP instruction count. On the native CSP none of this i
 | `send console Enter` / `PF1`..`PF24` / `Help` / `RollUp` / `RollDown` / `Clear`, a TN5250 client's AID key | reaches the station as that key's codes |
 | `send console Attn\|SysReq\|Reset\|Tab\|Backtab\|Backspace\|FieldExit\|FieldPlus\|FieldMinus\|Dup\|ErInp\|NewLine\|Insert\|Delete\|Up\|Down\|Left\|Right\|Print\|Space\|<hex>` | the station's other keys, or a scan code in hex (twinax console only); an unknown name lists them |
 | `send console attn` / `send console sysreq`, a TN5250 client's Attn or Sys Req | the station's Attn key, or Shift and Attn |
-| typing into the input field a TN5250 client is given, then an AID key | the typed characters as keys, then the AID key's codes (below) |
+| typing into the input fields a TN5250 client is given, then an AID key | Tabs to each changed field and the typed characters as keys, then the AID key's codes (below) |
 
 The rules the station follows, and their grades. The command codes and the
 poll status layout first came from a public, working twinax controller:
@@ -2021,8 +2027,9 @@ described here in our own words.
 | The command keys: PF1-PF12 are the CMD code 6F followed by the digit-row key's code (31-3C); PF13-PF24 the same in upper shift, with Shift around them; Clear is CMD and 3D in upper shift | observed in the terminal firmware (em34xx) (PF1-PF12, and Shift around PF13) / documented in em34xx's notes (Clear) | the 3477 sent 6F 31 for F1 and 6F 3C for F12 |
 | The terminal's key buffer took six keys pressed at once and answered the next poll with FF (keyboard overrun). SIM/36 does not model the overrun: host keys wait in an unbounded queue and reach the station one an answer, as fast as the controller takes them | observed in the terminal firmware (em34xx) (six, then FF; em34xx's own keyboard model may play a part) / own design (no overrun) | a monitor or TN5250 client types faster than a hand; dropping its keys would only lose input |
 | After a reset (Reset command or quiet line) the address counter, the cursor and the reference counter are 0 | observed in the terminal firmware (em34xx) | Read Registers after the 3477's recovery returned all zero, though the counters had been loaded before the Reset |
-| A TN5250 client is given one input field: the field the station's cursor stands in, from the attribute byte before the cursor (written as a Start of Field with that attribute) to the next attribute byte or the end of the row. A hidden cursor, or no attribute byte before the cursor on its row, gives no field. When an AID key comes back, the characters the client typed there (from the first that differs from the station's cells to the last that is not blank) go to the station as keys, then the AID key's codes. The client's editing keys (Tab, Backspace, Field Exit, Insert, Delete) work inside that field, as 5250 clients keep them to themselves; Attn and Sys Req arrive out of band and become the station's keys | own design | a 5250 client sends no keystrokes, only AID keys and fields: without a field nothing typed at the client could reach the controller. With a scripted TN5250 client on the station multiplexer, 18 typed into the field and Enter took the setup's first menu to its next, and the client's Attn took the checkout's work station screen back to its menu |
-| The console host paints whole changed rows; cells holding a 5250 order code are written with Repeat to Address; the stream ends with Read Input Fields, so a TN5250 client unlocks its keyboard | own design | the attachment's screen then holds exactly the station's bytes |
+| A TN5250 client is given the input fields of the format table the controller's code keeps in its storage: an entry is the attribute byte's position, the length and the field format word, then any field control words, and a word FFxx ends the table. Each program keeps it in a place of its own, so SIM/36 looks for the first table whose fields start after an attribute byte on the screen, run to the next one, and include the cursor. Protected fields are left out. Without a table the client gets the field the cursor stands in, from the attribute byte before the cursor to the next one or the end of the row. When an AID key comes back, each field the client changed goes to the station as Tabs (or Backtab) to it, its characters and, where it got shorter or needs one, Field Exit; then the AID key's codes. Attn and Sys Req arrive out of band and become the station's keys | own design / observed (the table's layout, in the storage of SSP 5.1's, the reload's and the setup's controller code) | a 5250 client sends no keystrokes, only AID keys and fields. With the tn5250 client, OPER, four Tabs, the date, the time and Enter on the IPL sign-on panel reach the main menu |
+| A key the controller refuses (the cursor blinks and the input inhibited indicator is on) shows its code on the message line. The client gets the code as a Write Error Code, and its next input goes to the station after a Reset key | own design | a client keeps its Reset key to itself, and the controller takes no other key until Reset. Enter with the sign-on panel's time blank shows 0007 |
+| The console host paints whole changed rows; cells holding a 5250 order code are written with Repeat to Address; Write to Display unlocks the keyboard (second control byte 08) and the stream ends with Read MDT Fields, so a TN5250 client can type and sends its AID keys; keys that change nothing on the screen get a repaint of no rows, for the unlock | own design | the attachment's screen then holds exactly the station's bytes |
 
 **Checking against IBM's code.** The test case "twinax station: replay a
 frame log and compare the screen" replays a log named by
@@ -2409,8 +2416,8 @@ codes, FD and 81, for the first two (TP-34).
 | T-4 | The wrap connector is an operator action, `set tape0 wrap on\|off`, and belongs to the machine's tape drive (`devices::TapeDrive`), like its cartridge | own design | the checkout tells the operator to plug it in and out. Nothing in the adapter can do it |
 
 `show csp`'s drive line now counts what the drive did to the cartridge:
-`n motion(s)`, which is rewinds, retensions, erases, spaces and self test 2,
-and `n block(s) moved`. The tape checkout above leaves 2 motions and no
+`n motions`, which is rewinds, retensions, erases, spaces and self test 2,
+and `n blocks moved`. The tape checkout above leaves 2 motions and no
 blocks: the retension and the erase. A checkpoint carries the plug, the
 counts and the cartridge's position. Before version 51 a snapshot dropped
 a one-file cartridge and kept no position on the microcode CSP. Now the
@@ -2828,7 +2835,7 @@ card's line and its link, and `trace comm` the frames.
   until it closes, except while the link to the concentrator is down or
   refused. That includes the first connection attempt and an open line with
   no call. Without a configured link, or without a network, it runs at its
-  own speed. This holds for `start`, `run` and `step` alike.
+  own speed. This holds for `start` and `step` alike.
 - *Checkpoints.* A checkpoint keeps the line open but not the call. After
   loading one the link is connected again, and nothing answers the guest's
   polls until it calls anew. Nothing is made up for the guest: it sees what a

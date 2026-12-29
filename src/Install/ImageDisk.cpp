@@ -111,7 +111,7 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
     for (int c = 0; c <= last; ++c)
         for (int h : heads)
             if (!seen.count({c, h}))
-                throw ImageDiskError(fmt::format("cylinder {} head {} is missing (other cylinders have head {})", c, h, h));
+                throw ImageDiskError(fmt::format("cylinder {} head {} is missing", c, h));
 
     std::sort(tracks.begin(), tracks.end(), [](const Track& a, const Track& b) {
         return a.cylinder != b.cylinder ? a.cylinder < b.cylinder : a.head < b.head;
@@ -134,7 +134,7 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
             if (!s.available) {
                 if (!allowBad)
                     throw ImageDiskError(fmt::format("cylinder {} head {} sector {} is unreadable", t.cylinder, t.head, id));
-                out.badSectors.push_back(fmt::format("{}/{}/{} unreadable - zero filled", t.cylinder, t.head, id));
+                out.badSectors.push_back(fmt::format("{}/{}/{} unreadable, zero filled", t.cylinder, t.head, id));
                 out.image.insert(out.image.end(), static_cast<std::size_t>(t.size), uint8_t{0});
                 continue;
             }
@@ -142,7 +142,7 @@ FlatDiskette ImageDisk::toFlat(const std::vector<uint8_t>& data, bool allowBad)
                 if (!allowBad)
                     throw ImageDiskError(fmt::format("cylinder {} head {} sector {} was read with a data error "
                                                      "(record type {})", t.cylinder, t.head, id, s.kind));
-                out.badSectors.push_back(fmt::format("{}/{}/{} data error - kept as read", t.cylinder, t.head, id));
+                out.badSectors.push_back(fmt::format("{}/{}/{} data error, kept as read", t.cylinder, t.head, id));
             }
             if (s.deleted()) out.deletedData.push_back({t.cylinder, t.head, id});
             if (s.repeated)

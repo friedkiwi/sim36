@@ -22,11 +22,18 @@
 // poll.
 //
 // A 5250 client edits fields locally and sends only an AID key and the
-// fields' contents, so the host gives it one input field: the one the
-// cursor stands in on the station's screen, from the attribute byte before
-// the cursor to the next attribute byte or the end of the row.  What the
-// operator typed there comes back as the keys that type it, then the AID
-// key's codes; Attn and Sys Req become the station's Attn and Sys Req keys.
+// contents of the fields it changed, so the host gives it the input fields
+// the controller works with: the format table the controller's code keeps
+// in its storage.  Without one that fits the screen the client gets one
+// field, the one the cursor stands in, from the attribute byte before the
+// cursor to the next attribute byte or the end of the row.  What the
+// operator typed comes back as the keys that go to each field and type it,
+// then the AID key's codes; Attn and Sys Req become the station's Attn and
+// Sys Req keys.
+//
+// When the controller refuses a key it shows a code on the station's
+// message line and takes no key but Reset.  The client gets the code as an
+// operator error, and its next input goes to the station after a Reset.
 //
 // The host runs on the guest thread: the station calls it each time the
 // controller polls, and the monitor calls `refresh` before showing the
@@ -36,6 +43,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 #include "Host/StationBackend.h"
@@ -65,6 +74,9 @@ public:
     void forgetShown() { painted_ = false; }
     // Hand the operator's queued records to the station as keys.
     void takeInput();
+    // How to read the controller's storage, a word at a time.  Without it a
+    // client gets only the field the cursor stands in.
+    void setControllerStorage(std::function<uint16_t(uint16_t)> word) { controllerWord_ = std::move(word); }
 
     Station& station() { return station_; }
     long long repaints() const { return repaints_; }
@@ -72,46 +84,83 @@ public:
     long long ignoredRecords() const { return ignored_; }
 
     // The data stream that paints `rows` (true = repaint) of the station's
-    // screen and places the cursor, ending with a read command so a client
-    // unlocks its keyboard.
+    // screen, places the cursor and unlocks a client's keyboard, ending with
+    // a read command for its AID keys.
     // `clear` starts with Clear Unit, or Clear Unit Alternate when the
     // station's screen is 27 x 132; the rows run over the screen as it
     // stands (Station::screenRows()).
     using Rows = std::array<bool, Station::kWideRows>;
-    static std::vector<uint8_t> dataStream(const Station& station, const Rows& rows, bool clear);
 
-    // The input field a client is given: its first cell and its length,
-    // the attribute byte in the cell before the first.  None (length 0)
-    // when the cursor is hidden or no attribute byte comes before it on
-    // its row.
+    // An input field a client is given: its first cell, its length and its
+    // field format word; the attribute byte is the cell before the first.
     struct InputField {
+        // Field format word bits.
+        static constexpr uint16_t kFormat = 0x4000;
+        static constexpr uint16_t kBypass = 0x2000;
+        static constexpr uint16_t kModified = 0x0800;
+        static constexpr uint16_t kShiftMask = 0x0700;
+        static constexpr uint16_t kSignedNumeric = 0x0700;
+        static constexpr uint16_t kAutoEnter = 0x0080;
+        static constexpr uint16_t kFieldExitRequired = 0x0040;
+        static constexpr uint16_t kAdjustMask = 0x0007;
+
         int start = 0;
         int length = 0;
+        uint16_t format = kFormat;
+
+        bool holds(int position) const { return position >= start && position < start + length; }
+        // The modified bit comes and goes as the field is typed in: it does
+        // not make another field.
         friend bool operator==(const InputField& a, const InputField& b)
         {
-            return a.start == b.start && a.length == b.length;
+            return a.start == b.start && a.length == b.length && (a.format | kModified) == (b.format | kModified);
         }
     };
+    using Fields = std::vector<InputField>;
+    // The field the cursor stands in, read off the screen.  None (length 0)
+    // when the cursor is hidden or no attribute byte comes before it on
+    // its row.
     static InputField inputField(const Station& station);
-    // The keys that make the field show `content` (EBCDIC, as a client
-    // returns it): the characters from the first that differs from what
-    // the station shows there to the last that is not blank.
-    static std::vector<uint8_t> keysForContent(const Station& station, const InputField& field,
-                                               const std::vector<uint8_t>& content);
+    // The format table at `address` of the controller's storage: every
+    // field in it, or none when there is no table there or the screen's
+    // attribute bytes are not where its fields begin and end.
+    static Fields formatTable(const Station& station, const std::function<uint16_t(uint16_t)>& word, uint16_t address);
+    static std::vector<uint8_t> dataStream(const Station& station, const Rows& rows, bool clear, const Fields& fields);
+
+    // A field a client sent back: where its contents start, and the bytes.
+    struct Content {
+        int start = 0;
+        std::vector<uint8_t> bytes;
+    };
+    // The fields of an input record, after its cursor and AID bytes.
+    static std::vector<Content> contents(const Station& station, const std::vector<uint8_t>& record);
+    // The keys that make the fields show `contents`, going from field to
+    // field as the controller moves the cursor, then the AID key's codes.
+    static std::vector<uint8_t> keysForInput(const Station& station, const Fields& fields,
+                                             const std::vector<Content>& contents, uint8_t aid);
+    // The controller refused a key and waits for Reset.
+    static bool operatorError(const Station& station);
 
 private:
     void paint(bool all);
+    // The input fields of the screen as it stands, protected ones left out.
+    Fields currentFields();
 
     Station& station_;
     host::WorkstationBackend& backend_;
     std::array<uint8_t, Station::kWideCells> shown_{};
     uint64_t shownGeneration_ = 0;
     bool painted_ = false;
+    // An AID key came in and nothing has been painted since.
+    bool clientLocked_ = false;
     // The screen size last painted, and the attachment's count of images
     // sent to a client at the last look.
     bool shownWide_ = false;
     long long imagesSeen_ = 0;
-    InputField shownField_;
+    Fields shownFields_;
+    std::function<uint16_t(uint16_t)> controllerWord_;
+    // Where the last format table was.
+    uint16_t tableAddress_ = 0;
     long long repaints_ = 0;
     long long inputRecords_ = 0;
     long long ignored_ = 0;

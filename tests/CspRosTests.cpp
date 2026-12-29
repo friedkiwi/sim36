@@ -126,7 +126,7 @@ TEST_CASE("csp ros: the first differing instruction is reported with its fields 
     CHECK_FALSE(c.identical);
     CHECK(c.matched == 6);
     CHECK(c.report.find("after 6 matching") != std::string::npos);
-    CHECK(c.report.find("differing field(s): level, address, src") != std::string::npos);
+    CHECK(c.report.find("differing fields: level, address, src") != std::string::npos);
     // Only the last two matching lines are kept as context.
     CHECK(c.report.find("0000000003 ") == std::string::npos);
     CHECK(c.report.find("0000000004 0 0004 1004") != std::string::npos);

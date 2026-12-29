@@ -156,8 +156,8 @@ check "33  the answer is in XR2, Equal     " 'IAR 1003  ARR 0000  XR1 0000  XR2 
 check "33  the base identifier is XR2 prefix" 'PACT iar 00  dir 00  xr1 00  xr2 01'
 check "33  a failure leaves XR2 alone, High" 'IAR 1009  ARR 0000  XR1 0000  XR2 0030  PSR 04'
 check "33  the free element shrank to 48   " '000c20  00 00 00 00 00 01 00 00 00 30 00 00 00 00 00 00'
-check "33  WR6 = 0 is SVC error code 109   " 'SVC 33: WR6 is zero, and TWAL takes the SVC error return with code 109'
-check "33  not available is High           " 'SVC 33: 1000 sectors not allocated - High.'
+check "33  WR6 = 0 is SVC error code 109   " 'SVC 33: WR6 is zero; SVC error code 109'
+check "33  not available is High           " 'SVC 33: 1000 sectors not allocated - High:'
 check "33  ...and says why it is empty     " 'no free element of that many sectors on any allocatable QH block'
 
 # SVC 34. No PSR output - the manual prints none and SVC 34 writes none - so
@@ -172,11 +172,11 @@ check "33  an exact fit takes it all       " 'SVC 33: allocated 64 sectors -> XR
 check "33  ...and unchains the element     " '000c07  00 00 00'
 
 # SVC 51's relative form - the refusal this whole family lifts.
-check "51  relative resolves               " 'SVC 51: relative 010000 - base identifier 01, offset 0000 - resolves to 1-based sector 27'
+check "51  relative resolves               " 'SVC 51: relative 010000 (base identifier 01, offset 0000) -> 1-based sector 27'
 check "51  and reads the right sector      " 'get 1 sectors at 26 (address 00001B + key 00) to guest 002000'
 # Returning the extent runs the task-work-area clear before it is made available again.
 check "51  returned sectors were cleared   " '002000  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'
-check "51  key FF is abend code 108        " 'key FF is not an extent'
+check "51  key FF is abend code 108        " 'key FF is not an extent; abend code 108'
 check "51  an unknown key says so          " 'no QH block on queue header 46 carries base identifier 07'
 check "51  an offset past the extent       " 'offset 64 is past the 64-sector extent'
 
@@ -191,7 +191,7 @@ check "35  creates the work space          " 'SVC 35: created a 2-page task work
 # task-work-area heap's assign, so the
 # swap area comes off base 01's 64-sector element, from its end like SVC 33:
 # base 01 displacement 46 (64 - 18), relative 01002E = 65582.
-check "35  ...backed by a TWA allocation   " 'swap area of 18 sectors at task work area relative sector 65582 (task-work-area allocation)'
+check "35  ...backed by a TWA allocation   " 'swap area of 18 sectors at task work area relative sector 65582'
 check "35  the storage block comes back in XR1" 'IAR 102D  ARR 0000  XR1 FF70  XR2 2000  PSR 01'
 # Re-derived: conditional create is IMPLEMENTED (the search is SVC 2F action 4's
 # own settled walk). In this sandbox task id 0002 does not exist, so the create
@@ -247,9 +247,9 @@ iplcheck() {
 
 iplcheck "the IPL's own two QH blocks are built" 'task work area: queue header 46 -> QH FFF0 base FE sector 7167, 1014 sectors free -> QH FF70 base FF sector 8191'
 iplcheck "queue header 46 points at them   " '000bb9  00 ff f0'
-iplcheck "base FE resolves to sector 7167  " 'resolves to 1-based sector 7167'
+iplcheck "base FE resolves to sector 7167  " ') -> 1-based sector 7167'
 iplcheck "and the read lands on 7166       " 'get 1 sectors at 7166 (address 001BFF + key 00) to guest 002000'
-iplcheck "at IPL nothing is allocatable    " 'SVC 33: 16 sectors not allocated - High.'
+iplcheck "at IPL nothing is allocatable    " 'SVC 33: 16 sectors not allocated - High:'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

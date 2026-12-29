@@ -396,7 +396,7 @@ void As36ControlStorageProcessor::releaseTimerEntryAtTaskEnd(int entry, const st
     const bool freed = m_.readByte(entry + kTimerEntrySubtype) == 0;
     if (freed) freeTimerEntry(entry);
     trace_.csp("{}: timer entry {:06X} (key {:02X}) leaves queue {}{}", call, entry, m_.readByte(entry + kTimerEntryKey),
-               kTimerQueue, freed ? " and is freed" : "; its subtype is not zero, so it is kept");
+               kTimerQueue, freed ? " and is freed" : "; subtype not zero, kept");
 }
 
 // The timer wait: TB_STAT2 bit 08 off, then the task wait with wait code 04
@@ -451,9 +451,7 @@ bool As36ControlStorageProcessor::registerNativeTimer(uint8_t inline2, int block
         return true;
     }
     if (key == 0)
-        return refuse("transient 0A (timer): operation 20 TRB {:06X} key 00 is error stop 29 in the timer find, which is "
-                      "not "
-                      "modelled",
+        return refuse("transient 0A (timer): operation 20 TRB {:06X} key 00: error stop 29 not supported",
                       block);
 
     int entry = findTimerEntry(inline2, target, key);
@@ -553,8 +551,7 @@ bool As36ControlStorageProcessor::inquireNativeTimer(uint8_t inline2, int block,
         return true;
     }
     if (key == 0)
-        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} key 00 is error stop 29 in the timer find, which is "
-                      "not modelled",
+        return refuse("transient 0A (timer): operation {:02X} TRB {:06X} key 00: error stop 29 not supported",
                       inline2, block);
 
     const int entry = findTimerEntry(inline2, target, key);

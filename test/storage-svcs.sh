@@ -139,7 +139,7 @@ check "2F  action 5 answers 801800           " '000d60  80 18 00'
 check "2F  action 5 answers 802800           " '000d6b  80 28 00'
 check "2F  a storage block stays protected   " '0 mapped pages); pages stay protected'
 check "2C  first assign is 800000            " 'assigned 256 bytes at displacement 0000 of the work space at 000D00 -> XR1 = 800000'
-check "2C  growth immediately rebuilds ATRs " 'rebuilt task 000F00 ATRs after high-water growth (the work-space assign -> the ATR rebuild)'
+check "2C  growth immediately rebuilds ATRs " 'rebuilt task 000F00 ATRs after high-water growth'
 check "2C  second assign is 800100           " 'assigned 256 bytes at displacement 0100 of the work space at 000D00 -> XR1 = 800100'
 check "2C  success is PSR Equal              " 'IAR 100C  ARR 0000  XR1 0000  XR2 0D58  PSR 01'
 check "2D  free returns the space            " 'freed 256 bytes at displacement 0000'
@@ -156,7 +156,7 @@ if [ -n "$sector26" ]; then
 else
   echo "  51  the monitor dumps sector 26       FAIL  (no '-- sector 26 --' dump)"; fail=$((fail + 1))
 fi
-check "51  relative is refused               " 'RELATIVE task work area address'
+check "51  relative is refused               " 'relative task work area address'
 check "51  JCBWSWA without a JCB             " 'error stop 106'
 check "51  put to a read-only volume         " 'SVC 51: put refused: '
 check "51  ...the volume is read-only        " ' is read-only; use `make scratch` or attach it overlay'

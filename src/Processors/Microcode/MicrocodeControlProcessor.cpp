@@ -43,7 +43,7 @@ constexpr const char* kPanelHeld = "stopped by the control panel";
 constexpr const char* kAddressCompareName = "address compare (control panel)";
 
 constexpr const char* kLevelFiveAnswer =
-    "the microcode control storage processor serves MSP events through level 5, not as host calls";
+    "MSP event passed to CSP level 5";
 
 }  // namespace
 

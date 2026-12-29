@@ -500,7 +500,7 @@ TEST_CASE("locator: require asks before downloading, and a no leaves the network
         CHECK(m.find((folder / "ROS.CSP").u8string()) != std::string::npos);
         CHECK(m.find("fetch firmware 5364") != std::string::npos);
     }
-    CHECK(asked.find("Download https://example.invalid/T.zip") != std::string::npos);
+    CHECK(asked.find("download https://example.invalid/T.zip") != std::string::npos);
     CHECK(fetches == 0);
     CHECK_FALSE(fs::exists(folder / "ROS.CSP"));
 
@@ -560,7 +560,7 @@ TEST_CASE("locator: what fetch writes must be the pinned file, and a user's file
     std::vector<uint8_t> own = rom;
     own[0] ^= 1;
     writeFile(folder / "ROM.bin", own);
-    CHECK_THROWS_WITH_AS(locator.fetch(r, cache, nullptr), doctest::Contains("left alone"), FirmwareError);
+    CHECK_THROWS_WITH_AS(locator.fetch(r, cache, nullptr), doctest::Contains("move it away"), FirmwareError);
     CHECK(readFile(folder / "ROM.bin") == own);
 
     // installFrom checks the pinned hash too.

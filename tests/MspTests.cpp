@@ -384,7 +384,7 @@ TEST_CASE("msp: a privileged operation in an unprivileged program is suppressed 
         CHECK(msp.stopped());
         CHECK(csp.lastCause == StorageExceptionCause::UnprivilegedOperation);
         CHECK(csp.lastProtection == 0x1000);   // the instruction's own address
-        CHECK(msp.stopReason().find("while not privileged - storage exception check") != std::string::npos);
+        CHECK(msp.stopReason().find("while not privileged; task terminated, no other task ready") != std::string::npos);
         CHECK(m.msp.iar == 0x1000);
         CHECK(m.msp.xr1 == 0x5555);
         CHECK(m.msp.pmr() == pmr);

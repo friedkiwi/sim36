@@ -246,7 +246,7 @@ SVC 44 comes in two forms, chosen by the machine model:
   disable) and the line in byte `+18`; SSP builds every SDLC frame itself.
 
 On R3, R5, R5.1 and 5.1, `ENABLE` of an APPC subsystem opens the line: `show comm` shows
-`line1: MLCA, open, enabled, secondary station 01, 9 receive IOB(s) held`,
+`line1: MLCA, open, enabled, secondary station 01, 9 receive IOBs held`,
 `STATUS SUBSYS` shows the subsystem `Enabled`, and `DISABLE` turns the line
 off.  Only SDLC is modelled; a BSC, X.21, X.25 or autocall line's enable
 ends with a controller check (completion 44).  Over a snusnu link the line
@@ -484,7 +484,7 @@ Four trace classes go deeper (`trace <class>`; see RUNNING.md section 7):
 | `comm` (alias `svc44`) | each SVC 44 block decoded (eyecatcher, operation, line, station, status), each completion with the reason, read blocks posted to the owning task |
 | `comm-data` | adds hex dumps of PIUs, XIDs, TEST data and the line-open data block; turns on `comm` |
 | `snusnu` | the link: connecting, welcome, route snapshots, circuits, timeouts, close codes, and the link's events as the line model takes them |
-| `snusnu-frames` | adds one line per WebSocket message by type and size (`<- welcome, 213 byte(s)`); turns on `snusnu` |
+| `snusnu-frames` | adds one line per WebSocket message by type and size (`<- welcome, 213 bytes`); turns on `snusnu` |
 
 No message or trace class prints the token or the `Authorization` header;
 anything a server echoes back is scrubbed before it is logged.

@@ -299,7 +299,7 @@ void SimulatorSession::setAutoinstall(const Args& a)
 
 void SimulatorSession::autoinstall(const Args& a)
 {
-    const char* usage = "autoinstall list | autoinstall media <release> | autoinstall programs <release> | "
+    const char* usage = "usage: autoinstall list | autoinstall media <release> | autoinstall programs <release> | "
                         "autoinstall check <release> [--verbose] | "
                         "autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]";
     Args words;
@@ -414,7 +414,7 @@ void SimulatorSession::autoinstall(const Args& a)
                                        d->blockedBy, d->id));
     if (!configuration::ModelTable::isKnown(d->model) ||
         !configuration::CspTypeTable::supportsModel(definition_.cspType, d->model))
-        throw MonitorError(fmt::format("{} needs machine model {}, which this SIM/36 cannot run yet", d->title, d->model));
+        throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d->title, d->model));
 
     // ---- the fixed disk
     const std::string disk = definition_.volumePath;
@@ -429,7 +429,7 @@ void SimulatorSession::autoinstall(const Args& a)
     const long long diskBytes = static_cast<long long>(fs::file_size(fs::u8path(disk), ec));
     if (ec) throw MonitorError("cannot read disk0 (" + disk + "): " + ec.message());
     if (diskBytes < d->minimumDiskBytes)
-        throw MonitorError(fmt::format("disk0 ({}) holds {} bytes; {} needs at least {} ({}). Create a larger one: "
+        throw MonitorError(fmt::format("disk0 ({}) holds {} bytes; {} needs at least {} ({}); create a larger one: "
                                        "create disk0 {} {} --yes",
                                        disk, diskBytes, d->title, d->minimumDiskBytes, megabytes(d->minimumDiskBytes),
                                        disk, megabytes(d->minimumDiskBytes)));
@@ -441,7 +441,7 @@ void SimulatorSession::autoinstall(const Args& a)
         for (const configuration::StationConfig& s : probe.stations)
             if (s.id() == need.id && eq(s.role, need.role.c_str())) found = true;
         if (!found)
-            throw MonitorError(fmt::format("{} needs a {} station at {} ({}). Add it: set station {} role {}", d->title,
+            throw MonitorError(fmt::format("{} needs a {} station at {} ({}); add it: set station {} role {}", d->title,
                                            need.role, need.id, need.why, need.id, need.role));
     }
 
@@ -536,7 +536,7 @@ void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
     const install::ReleaseDefinition* d = install::findRelease(id);
     if (d == nullptr) throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them");
     if (definition_.volumePath.empty())
-        throw MonitorError("autoinstall check signs on to the system on disk0, and no fixed disk is attached");
+        throw MonitorError("autoinstall check: no fixed disk is attached; use 'attach disk0 <image>'");
     if (machineConstructed()) {
         if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
         executeTokens({"reset", "--yes"});
@@ -557,7 +557,7 @@ void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
         throw MonitorError(fmt::format("autoinstall check {} failed after {} s at {}\n  {}\n  W1:\n{}  hint: {}", d->id,
                                        seconds, failure.step, failure.reason, screen, failure.hint));
     }
-    target.progress(fmt::format("check passed: {} in {} s; the system was stopped with STOP SYSTEM and powered off",
+    target.progress(fmt::format("check passed: {} in {} s; the system is powered off",
                                 d->successDescription, seconds));
 }
 

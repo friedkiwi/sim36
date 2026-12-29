@@ -166,7 +166,7 @@ check "STATUS APPC lists the group *BLANK        " "console: PUT 7,1 '*BLANK  '"
 check "the session group is started             " "console: PUT 7,11 'Started    '"
 check "with one active local session            " "console: PUT 7,64 '001'"
 check "no command is left unmodelled            " "MLCA, open, enabled, primary station FF"
-if echo "$out" | grep -qF "is not modelled"; then
+if echo "$out" | grep -qE "is not (modelled|implemented)"; then
   echo "  a command was not modelled FAIL"; fail=$((fail + 1))
 fi
 if echo "$out" | grep -q "router-token"; then

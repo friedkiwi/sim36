@@ -142,8 +142,7 @@ void GuestLowStorage::writeEbcdic3(machine::MachineState& m, int at, const std::
 void GuestLowStorage::setHostProcessorInfo(machine::MachineState& m, monitor::Tracer& trace, const HostInfo& host)
 {
     if (!host.present) {
-        trace.csp("host processor info: not written - this machine type has no host processor, so "
-                  "08E2..08E7 and 0A88..0A8A stay zero");
+        trace.csp("host processor info: none; 08E2..08E7 and 0A88..0A8A stay zero");
         return;
     }
     writeEbcdic3(m, kHostModel08E2, host.model);
@@ -187,8 +186,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // failure this whole exercise exists to stop.
     m.writeHalf(kMinusOne0904, 0xFFFF);
     m.writeHalf(kMinusOne3FFE, 0xFFFF);
-    trace.csp("low storage: 0904 and 3FFE = FFFF (the IPL stores -1 in both; "
-              "0904 verified against a DUMP MAIN on real hardware)");
+    trace.csp("low storage: 0904 and 3FFE = FFFF");
 
     for (int ace : kAceAddresses) m.writeHalf(ace, kEyeAce);
 
@@ -240,8 +238,7 @@ bool GuestLowStorage::build(machine::MachineState& m, monitor::Tracer& trace, in
     // Only three bytes of the end are stored.  Refuse silent wrap at the
     // representable boundary; ordinary images are much smaller than this.
     if (volumeSectors < 0 || volumeSectors >= 0xFFFFFF) {
-        error = fmt::format("a fixed-disk volume of {} sectors is too large: low storage holds its exclusive end in "
-                            "24 bits, so the volume must have 0 to {} sectors",
+        error = fmt::format("a fixed-disk volume of {} sectors is too large; maximum {}",
                             volumeSectors, 0xFFFFFE);
         return false;
     }
@@ -793,8 +790,7 @@ void GuestLowStorage::walkUnitDefinitionTable(machine::MachineState& m, monitor:
     // Immediately before the loop: assume no diskette.  The device id D2 arm
     // is the only thing that clears it again.
     orByte(m, kDeviceFlags08B0, 0x04);
-    trace.csp("UDT: 08B0 |= 04 before the walk - \"no diskette\", "
-              "cleared again by the device id D2 arm");
+    trace.csp("UDT: 08B0 |= 04 before the walk: no diskette");
 
     int off = 0, n = 0;
     while (off + kUdtHeaderBytes <= udtLength && udt[off + kUdtDeviceId] != 0) {
@@ -888,8 +884,7 @@ void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& 
     // bit set; a 5360, 5362, 5363 or 5364 has no host and leaves it clear.
     if (hostedM36) {
         m.writeByte(kPersonality08E0, static_cast<uint8_t>(m.readByte(kPersonality08E0) | 0x80));
-        trace.csp("UDT: 08E0 bit 80 set - Advanced/36 hosted-M36 personality "
-                  "(the IPL / the A/36 host personality)");
+        trace.csp("UDT: 08E0 bit 80 set: a hosted M36");
     } else {
         trace.csp("UDT: 08E0 bit 80 left clear: a System/36 system unit, not a hosted M36");
     }
@@ -914,7 +909,7 @@ void GuestLowStorage::systemEntryArm(machine::MachineState& m, monitor::Tracer& 
                     "0898..089D={}, configure[8]={:02X} -> 08B0 bit 40 {}",
                     customize1, diskSize,
                     hex(r, r.name, 5, 4), hex(r, r.name, 9, 6), configure8,
-                    bit40 ? "SET" : "clear"));
+                    bit40 ? "set" : "clear"));
 }
 
 // The class dispatch, reached for device id 61 and for no other id.  The
@@ -941,11 +936,11 @@ void GuestLowStorage::classDispatch(machine::MachineState& m, monitor::Tracer& t
         skipMaxDevices(trace, kMaxDevices08C3 + 1);
         return;
     case 0xA0:
-        arm(trace, r, n, "class A0", "nothing but the byte below");
+        arm(trace, r, n, "class A0", "no flag bits");
         skipMaxDevices(trace, kMaxDevices08C3 + 2);
         return;
     case 0xB0:
-        arm(trace, r, n, "class B0", "nothing but the byte below");
+        arm(trace, r, n, "class B0", "no flag bits");
         skipMaxDevices(trace, kMaxDevices08C3 + 3);
         return;
 
@@ -1128,7 +1123,7 @@ void GuestLowStorage::diskArm(machine::MachineState& m, monitor::Tracer& trace, 
         fmt::format("0851 -> {}; record+3 = {:02X} -> {}",
                     m.readByte(kDiskUnitCount), selector,
                     slot == 0
-                        ? std::string("no address slot (only 2, 3 and 4 have one)")
+                        ? std::string("no address slot")
                         : fmt::format("{:04X}..{:04X} = {}", slot, slot + 2, hex(r, r.configure, 1, 3))));
 }
 

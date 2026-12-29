@@ -8,14 +8,14 @@ sim36> set station 0.1 listen 127.0.0.1:2591
 sim36> set station 0.3 role display
 sim36> set terminal multiplex on
 terminal multiplex listening on 127.0.0.1:2599; 6 display stations available
-station 0.1: per-station listener disabled (terminal multiplex is on)
-station 0.2: per-station listener disabled (terminal multiplex is on)
-station 0.3: per-station listener disabled (terminal multiplex is on)
-station 0.4: per-station listener disabled (terminal multiplex is on)
-station 0.5: per-station listener disabled (terminal multiplex is on)
-station 0.6: per-station listener disabled (terminal multiplex is on)
+station 0.1: per-station listener disabled; terminal multiplex is on
+station 0.2: per-station listener disabled; terminal multiplex is on
+station 0.3: per-station listener disabled; terminal multiplex is on
+station 0.4: per-station listener disabled; terminal multiplex is on
+station 0.5: per-station listener disabled; terminal multiplex is on
+station 0.6: per-station listener disabled; terminal multiplex is on
 sim36> show stations
-  station multiplexer on 127.0.0.1:2599: one listener serves every display station
+  station multiplexer on 127.0.0.1:2599
   0.0  device 11  127.0.0.1:0          attached  (console)
   0.1  device 11  mux 127.0.0.1:2599   idle
   0.2  device 11  mux 127.0.0.1:2599   idle
@@ -27,12 +27,12 @@ sim36> get terminal
 terminal multiplex on
 terminal multiplex listen 127.0.0.1:2599
 terminal 0.0 console operator
-terminal 0.1 display listen 127.0.0.1:2591 (inactive while multiplex is on)
-terminal 0.2 display listen 127.0.0.1:2302 (inactive while multiplex is on)
-terminal 0.3 display listen 127.0.0.1:2303 (inactive while multiplex is on)
-terminal 0.4 display listen 127.0.0.1:2304 (inactive while multiplex is on)
-terminal 0.5 display listen 127.0.0.1:2305 (inactive while multiplex is on)
-terminal 0.6 display listen 127.0.0.1:2306 (inactive while multiplex is on)
+terminal 0.1 display listen 127.0.0.1:2591 (multiplex on)
+terminal 0.2 display listen 127.0.0.1:2302 (multiplex on)
+terminal 0.3 display listen 127.0.0.1:2303 (multiplex on)
+terminal 0.4 display listen 127.0.0.1:2304 (multiplex on)
+terminal 0.5 display listen 127.0.0.1:2305 (multiplex on)
+terminal 0.6 display listen 127.0.0.1:2306 (multiplex on)
 sim36> show terminal
 machine configurable (not constructed)
 terminal transport multiplex 127.0.0.1:2599

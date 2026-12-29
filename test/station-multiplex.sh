@@ -50,7 +50,7 @@ check_default_absent "and its endpoint has a default so it needs no command" \
 check "one listener is announced, and it says how many stations it serves" \
       "terminal multiplex listening on 127.0.0.1:3900; 6 display stations available"
 check "a per-station listener is reported as disabled, not silently dropped" \
-      "station 0.1: per-station listener disabled (terminal multiplex is on)"
+      "station 0.1: per-station listener disabled; terminal multiplex is on"
 
 # --- the menu --------------------------------------------------------------
 check "the title is centred on row 1" \
@@ -106,7 +106,7 @@ check "a second controller is selected by its explicit address" \
 check "the menu paints with no machine constructed at all" \
       "Machine status: stopped"
 check "a client can take a station before there is a machine to take it from" \
-      "Attached to 0.1. Waiting for IPL to construct the machine."
+      "Attached to 0.1. Waiting for IPL."
 check "the prefilled station is marked modified for ordinary 5250 clients" \
       "phase 3 prefilled selection MDT: on"
 check "an IBM data-stream error does not start a selector repaint loop" \

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
+#include <thread>
 
 #include <fmt/format.h>
 
@@ -47,29 +48,6 @@ bool equalsIgnoreCaseRole(const std::string& a, const char* b)
     return x == y;
 }
 
-// A TWX1 cable with its messages in `trace ws`.
-class TracedCable final : public host::TwinaxCable {
-public:
-    TracedCable(host::TwinaxCable& cable, int bus, monitor::Tracer& trace) : cable_(cable), bus_(bus), trace_(trace) {}
-    bool connected() const override { return cable_.connected(); }
-    std::vector<host::TwinaxFrame> exchange(const std::vector<host::TwinaxFrame>& message) override
-    {
-        const std::vector<host::TwinaxFrame> answer = cable_.exchange(message);
-        if (trace_.on(monitor::TraceWs) && !message.empty()) {
-            std::vector<uint8_t> sent;
-            for (const host::TwinaxFrame& f : message) sent.push_back(f.data);
-            trace_.ws("twinax {} {}: {}", bus_, message.front().address,
-                      processors::microcode::TwinaxDisplayStation::messageText(sent, answer));
-        }
-        return answer;
-    }
-
-private:
-    host::TwinaxCable& cable_;
-    int bus_;
-    monitor::Tracer& trace_;
-};
-
 std::string bareName(std::string s)
 {
     while (!s.empty() && s[0] == '#') s.erase(s.begin());
@@ -78,6 +56,61 @@ std::string bareName(std::string s)
 }
 
 }  // namespace
+
+// A TWX1 cable as the microcode CSP's adapter has it: each message waits for
+// its time on the host's clock, and is in `trace ws`.
+class Machine::PacedCable final : public host::TwinaxCable {
+public:
+    PacedCable(Machine& machine, host::TwinaxCable& cable, int bus) : machine_(machine), cable_(cable), bus_(bus) {}
+    bool connected() const override { return cable_.connected(); }
+    void lineTime(uint64_t now) override
+    {
+        if (connected()) machine_.holdTwinaxLine(now, cable_);
+    }
+    std::vector<host::TwinaxFrame> exchange(const std::vector<host::TwinaxFrame>& message) override
+    {
+        const std::vector<host::TwinaxFrame> answer = cable_.exchange(message);
+        if (machine_.trace.on(monitor::TraceWs) && !message.empty()) {
+            std::vector<uint8_t> sent;
+            for (const host::TwinaxFrame& f : message) sent.push_back(f.data);
+            machine_.trace.ws("twinax {} {}: {}", bus_, message.front().address,
+                              processors::microcode::TwinaxDisplayStation::messageText(sent, answer));
+        }
+        return answer;
+    }
+
+private:
+    Machine& machine_;
+    host::TwinaxCable& cable_;
+    int bus_;
+};
+
+void Machine::holdTwinaxLine(uint64_t guest, const host::TwinaxCable& cable)
+{
+    if (twinaxStop_ == nullptr) return;
+    using Clock = RealTimePacer::Clock;
+    // In short steps: a stop, or a client that hangs up, ends the wait.
+    constexpr std::chrono::nanoseconds kStep = std::chrono::milliseconds(20);
+    const Clock::time_point now = Clock::now();
+    const Clock::time_point due = now + std::chrono::duration_cast<Clock::duration>(twinaxPacer_.lead(guest, now));
+    for (;;) {
+        const std::chrono::nanoseconds left = due - Clock::now();
+        if (left <= std::chrono::nanoseconds::zero() || twinaxStop_->load() || !cable.connected()) return;
+        std::this_thread::sleep_for(std::min(left, kStep));
+    }
+}
+
+void Machine::paceTwinaxLines(const std::atomic<bool>* stop)
+{
+    twinaxStop_ = stop;
+    twinaxPacer_.reset();
+}
+
+void Machine::watchTwinaxClients(uint64_t guest)
+{
+    if (!twinaxClientConnected()) twinaxPacer_.reset();
+    else if (!twinaxPacer_.started()) twinaxPacer_.lead(guest, RealTimePacer::Clock::now());
+}
 
 Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBackends, const TwinaxCables& cables)
     : config(cfg),
@@ -260,7 +293,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
     // The buses that are TWX1 cables.
     for (std::size_t bus = 0; bus < cables.size(); bus++)
         if (cfg.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
-            twinaxCables_.push_back(std::make_unique<TracedCable>(*cables[bus], static_cast<int>(bus), trace));
+            twinaxCables_.push_back(std::make_unique<PacedCable>(*this, *cables[bus], static_cast<int>(bus)));
 
     // On the microcode CSP the console is a twinax display station that the
     // work station controller's own code drives; what it shows reaches the
@@ -277,6 +310,11 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
             if (!ws->isConsole() || !ws->backend().isConsoleAttachment()) continue;
             twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
             twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
+            // A reset builds the bus couplers anew: look the first one up each time.
+            twinaxConsoleHost_->setControllerStorage([microcode](uint16_t address) -> uint16_t {
+                const auto& couplers = microcode->busCouplers();
+                return couplers.empty() ? uint16_t{0} : couplers.front()->controller().controlStore().word(address);
+            });
             microcode->twinaxCabling().plug(0, 0, twinaxConsole_.get());
             // `trace ws`: each message the controller sends the console.
             twinaxConsole_->setMessageLog([this] { return trace.on(monitor::TraceWs); },
@@ -350,7 +388,6 @@ bool Machine::twinaxClientConnected() const
 
 bool Machine::runsInRealTime() const
 {
-    if (twinaxClientConnected()) return true;
     const auto* microcode = dynamic_cast<const processors::microcode::MicrocodeControlProcessor*>(csp_.get());
     const processors::microcode::LineCard* card = microcode != nullptr ? microcode->lineCard() : nullptr;
     return card != nullptr && card->line() != nullptr && card->line()->live();
@@ -391,7 +428,7 @@ void Machine::startListeners()
         // TWX1 has no stations of ours, so nothing on it listens either way.
         for (auto& s : stations_)
             if (!s->isConsole() && s->backend().port() != 0 && !config.twx1Bus(s->port()))
-                fmt::print("station {}: per-station listener disabled (terminal multiplex is on)\n", s->id());
+                fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
         // Printers are untouched: a different 5250 family with different
         // record framing, and multiplexed printer attachment is not
         // implemented.
@@ -478,7 +515,7 @@ std::vector<std::string> Machine::mediaLines() const
                     sizeText(disk.sectorCount() * storage::DiskBackend::kSectorBytes) + modeSuffix(disk.mode()));
     if (const storage::DisketteBackend* diskette = media_->diskette.medium())
         lines.push_back("Diskette: " + std::filesystem::path(diskette->path()).filename().string() + "  " +
-                        sizeText(diskette->geometry().totalBytes()) + (diskette->readOnly() ? " readonly" : ""));
+                        storage::DisketteBackend::sizeText(diskette->geometry().totalBytes()) + (diskette->readOnly() ? " readonly" : ""));
     if (const storage::ITapeBackend* tape = media_->tape.medium()) {
         std::string path = tape->path();
         while (!path.empty() && (path.back() == '/' || path.back() == '\\')) path.pop_back();
@@ -538,8 +575,7 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
     // can take it back.
     auto* native = csp_->nativeModel();
     if (native == nullptr) {
-        failure = fmt::format("checkpoint restore needs the native control storage model; the {} control storage "
-                              "processor cannot restore one",
+        failure = fmt::format("checkpoint restore needs the native control storage model; this machine has the {} CSP",
                               csp_->modelName());
         return false;
     }

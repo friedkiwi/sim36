@@ -17,6 +17,7 @@
 #include "Host/HostFile.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
+#include "Monitor/MediaInspection.h"
 #include "Monitor/SimulatorSession.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DiskBackend.h"
@@ -252,6 +253,33 @@ TEST_CASE("create disk0: makes the image and attaches it as attach would")
     const std::string attach = replay.substr(0, replay.find('\n'));
     CHECK(attach.find("ssp51.img") != std::string::npos);
     CHECK(replay.find("\ncreate ") == std::string::npos);
+}
+
+TEST_CASE("media list: a diskette's size is in K, a capture's too, and never the file's")
+{
+    ScratchDir dir;
+    const std::string flat = dir / "flat.img";
+    const std::string capture = dir / "capture.imd";
+    BlankMedia::writeDiskette(flat, BlankMedia::parseDisketteType("2D", "1024"), false);
+    long long bytes = 0;
+    {
+        std::string reason;
+        const auto d = DisketteBackend::open(flat, true, reason);
+        REQUIRE_MESSAGE(d, reason);
+        bytes = d->geometry().totalBytes();
+        sim36::monitor::media::disketteExport(*d, capture, false);
+    }
+    // Over 1M, and a blank diskette's capture is a far smaller file.
+    REQUIRE(bytes > 1024 * 1024);
+    REQUIRE(static_cast<long long>(fs::file_size(capture)) < bytes / 2);
+    const std::string size = std::to_string(bytes / 1024) + "K";
+    for (const std::string& path : {flat, capture}) {
+        SimulatorSession session;
+        session.execute("attach diskette0 " + path);
+        const std::vector<std::string> lines = session.mediaLines();
+        REQUIRE(lines.size() == 2);
+        CHECK(lines[1] == "Diskette: " + fs::path(path).filename().string() + "  " + size);
+    }
 }
 
 TEST_CASE("create: an existing file or an occupied slot is refused from a command file without --yes")

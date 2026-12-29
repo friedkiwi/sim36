@@ -137,7 +137,7 @@ bool VirtualWorkstation::outputOperation(const uint8_t* dataStream, int offset, 
         wireLength = static_cast<int>(atomic.size());
         inviteOutstanding_ = true;
         activeReadMode_ = structured ? static_cast<uint8_t>(0x21) : static_cast<uint8_t>(0x20);
-        trace_.ws("station {}: appended recovered operation {} read command ({} bytes)", id(),
+        trace_.ws("station {}: appended operation {} read command ({} bytes)", id(),
                   structured ? "0x21" : "0x20", suffix.size());
     }
 
@@ -401,7 +401,7 @@ int VirtualWorkstation::pendingInput() const { return backend_->pendingInput() +
 
 bool VirtualWorkstation::beginSaveScreen()
 {
-    trace_.ws("station {}: RFC-1205 Save Screen request 04/0402", id());
+    trace_.ws("station {}: Save Screen request 04/0402", id());
     pendingScreenSaveStates_.push_back(deviceDisplay_.captureState());
     if (backend_->sendSaveScreen()) return true;
     pendingScreenSaveStates_.pop_back();
@@ -422,7 +422,7 @@ int VirtualWorkstation::pendingSaveScreens() const { return backend_->pendingSav
 
 bool VirtualWorkstation::beginReadScreen()
 {
-    trace_.ws("station {}: RFC-1205 Read Screen request 08/0462", id());
+    trace_.ws("station {}: Read Screen request 08/0462", id());
     return backend_->sendReadScreen();
 }
 
@@ -442,9 +442,9 @@ bool VirtualWorkstation::restoreScreen(const uint8_t* data, int offset, int leng
     if (found != savedDisplayStates_.rend()) {
         deviceDisplay_.restoreState(found->display);
         if (backend_->console() != nullptr) backend_->console()->restoreState(found->display);
-        trace_.ws("station {}: restored decoded screen state paired with the opaque terminal image", id());
+        trace_.ws("station {}: decoded screen state restored", id());
     } else {
-        trace_.ws("station {}: no decoded state retained for this opaque terminal image", id());
+        trace_.ws("station {}: no decoded screen state for this image", id());
     }
     return true;
 }

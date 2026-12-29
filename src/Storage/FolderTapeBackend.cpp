@@ -110,7 +110,7 @@ bool validateTapeFolder(const fs::path& folder, const TapeManifest& manifest, st
         // Every block holds at least one byte, so a count beyond the blob's
         // size is false on its face; refuse it before allocating for it.
         if (f.blockCount < 0 || static_cast<std::uintmax_t>(f.blockCount) > actualBytes) {
-            reason = fmt::format("tape file {} declares {} block(s) in a {}-byte blob", f.sequence, f.blockCount,
+            reason = fmt::format("tape file {} declares {} blocks in a {}-byte blob", f.sequence, f.blockCount,
                                  actualBytes);
             return false;
         }
@@ -128,7 +128,7 @@ bool validateTapeFolder(const fs::path& folder, const TapeManifest& manifest, st
             declaredBytes += length;
         }
         if (actualBytes != static_cast<std::uintmax_t>(declaredBytes)) {
-            reason = fmt::format("tape file {} blob '{}' has {} byte(s), manifest declares {}", f.sequence, f.blob,
+            reason = fmt::format("tape file {} blob '{}' has {} bytes, manifest declares {}", f.sequence, f.blob,
                                  actualBytes, declaredBytes);
             return false;
         }
@@ -235,7 +235,7 @@ std::unique_ptr<FolderTapeBackend> FolderTapeBackend::open(const std::string& fo
     }
     fs::path manifestPath = fs::path(folder) / kManifestName;
     if (!fs::exists(manifestPath, ec)) {
-        reason = std::string("no ") + kManifestName + " in " + folder + " - not a tape folder";
+        reason = std::string("no ") + kManifestName + " in " + folder + "; not a tape folder";
         return nullptr;
     }
     std::string text;
@@ -263,7 +263,7 @@ std::unique_ptr<FolderTapeBackend> FolderTapeBackend::open(const std::string& fo
         if (writable) {
             fs::remove(probe, ec);
         } else {
-            note = fmt::format("{} is not writable by the host ({}); mounted read-only (write-protected)", folder,
+            note = fmt::format("{} is not writable ({}); mounted read-only", folder,
                                note);
             readOnly = true;
         }

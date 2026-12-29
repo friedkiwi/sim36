@@ -52,8 +52,7 @@ bool As36ControlStorageProcessor::transferControlByAddress(SvcRequest& req)
     uint8_t piar = m_.readByte(req.requestBlock + RequestBlock::kOffPiar);
     int entry;
     if (!m_.resolve(static_cast<uint16_t>(entryLogical), piar, machine::MachineState::kAtrTaskGroup0, false, entry))
-        return refuse("SVC 10: table entry {:04X} resolved against piar {:02X} is not addressable - the page is "
-                      "protected or unmapped",
+        return refuse("SVC 10: table entry {:04X} resolved against piar {:02X} is protected or unmapped",
                       entryLogical, piar);
 
     trace_.csp("SVC 10: table entry {:04X} resolved against piar {:02X} -> {:06X}", entryLogical, piar, entry);
@@ -101,8 +100,7 @@ bool As36ControlStorageProcessor::transferControlById(SvcRequest& req)
     uint8_t id = req.inline1;
 
     if (id == kTransferControlTerminate) {
-        trace_.csp("SVC 04: identifier 4 is the transfer by identifier's reserved 'terminate this task' (it goes to "
-                   "task termination)");
+        trace_.csp("SVC 04: identifier 4 terminates the task");
         return terminateTaskRoot(req);
     }
 
@@ -137,7 +135,7 @@ bool As36ControlStorageProcessor::enterTerminationContinuationExperiment()
     if (!TaskBlock::isTaskBlock(m_, tb) || rb == 0 || table == 0) return false;
     // The monitor enters it as a supervisor call would: the running task's
     // registers are spilled first and the current block is loaded after.
-    if (!enterSupervisorContext("EXPERIMENT xferterm")) return false;
+    if (!enterSupervisorContext("xferterm")) return false;
 
     SvcRequest req;
     req.r = 0x04;
@@ -146,11 +144,11 @@ bool As36ControlStorageProcessor::enterTerminationContinuationExperiment()
     req.taskBlock = tb;
     stampRequest(rb, req);
     int entry = table + kTransferControlEntryBytes * kTransferControlTerminate;
-    trace_.csp("EXPERIMENT xferterm: task termination continuation -> transfer table {:04X} + 5 x 4 = {:04X}; "
-               "task {:04X}, rb {:04X}",
+    trace_.csp("xferterm: task termination continuation -> transfer table {:04X} + 5 x 4 = {:04X}; task {:04X}, rb "
+               "{:04X}",
                table, entry, tb, rb);
-    bool ok = transferControl(req, "EXPERIMENT xferterm slot 4", entry, 0);
-    return leaveSupervisorContext("EXPERIMENT xferterm") && ok;
+    bool ok = transferControl(req, "xferterm slot 4", entry, 0);
+    return leaveSupervisorContext("xferterm") && ok;
 }
 
 // Shared by SVC 04 and SVC 10: validate the entry, find or build the
@@ -262,8 +260,7 @@ bool As36ControlStorageProcessor::transferControl(SvcRequest& req, const std::st
         if (hashable)
             chainProgramBlock(bucket, pb, call);
         else
-            trace_.csp("{}: program block {:04X} attribute {:02X} bit 40 is not hashable; the queue-head selection "
-                       "gives it no resident queue",
+            trace_.csp("{}: program block {:04X} attribute {:02X} bit 40 is not hashable; no resident queue",
                        call, pb, attribute);
     } else {
         trace_.csp("{}: sector {} is already resident, program block {:04X}", call, sector, pb);
@@ -303,10 +300,10 @@ std::string As36ControlStorageProcessor::describeAttribute(uint8_t a)
     if ((a & kAttributeTranslated) != 0) parts.push_back("translated");
     if ((a & kAttributeSwapped) != 0) parts.push_back("swapped to disk");
     if ((a & kAttributePrivileged) != 0) parts.push_back("privileged");
-    if ((a & kAttributeResident) != 0) parts.push_back("RESIDENT: 0-2 is a program block address");
+    if ((a & kAttributeResident) != 0) parts.push_back("resident: 0-2 is a program block address");
     if ((a & kAttributeCoreSizeDiffers) != 0) parts.push_back("core size != program size");
     if ((a & kAttributeNeedsTransientArea) != 0) parts.push_back("needs the system transient area");
-    if ((a & 0x09) != 0) parts.push_back("bits 08/01 set, which the manual calls NOT USED");
+    if ((a & 0x09) != 0) parts.push_back("reserved bits 08/01 set");
     if (parts.empty()) return "none";
     std::string s;
     for (std::size_t i = 0; i < parts.size(); i++) {
@@ -374,8 +371,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
         // answer.
         rb = heap_.allocate(units * GuestHeap::kGranularity, call + " request block");
         if (rb == 0) {
-            return refuse("{}: the request-block assign could not assign a {}-byte request block ({} units) for program "
-                          "block {:04X} - {}",
+            return refuse("{}: cannot assign a {}-byte request block ({} units) for program block {:04X}: {}",
                           call, units * 16, units, pb,
                           heap_.lastRefusal().empty() ? std::string("no reason recorded") : heap_.lastRefusal());
         }
@@ -466,8 +462,7 @@ bool As36ControlStorageProcessor::performTransfer(SvcRequest& req, const std::st
     if (!asynchronous) {
         m_.writeByte(rb + RequestBlock::kOffPsr, m_.msp.psr());
         m_.writeHalf(rb + RequestBlock::kOffArr, m_.msp.arr);
-        trace_.csp("{}: the callee inherits ARR {:04X} and PSR {:02X} (the request-block build copies the caller's "
-                   "request block)",
+        trace_.csp("{}: the callee inherits ARR {:04X} and PSR {:02X}",
                    call, m_.msp.arr, m_.msp.psr());
     }
 
@@ -616,8 +611,7 @@ void As36ControlStorageProcessor::freeChainedRequestBlock(int pointerField, int,
     if (heap_.contains(rb) && bytes > 0)
         heap_.free(rb, bytes);
     else
-        trace_.csp("{}: {:04X} is outside the supervisor's pool - not returned to it (this is where IPL put the initial "
-                   "pair)",
+        trace_.csp("{}: {:04X} is outside the supervisor's pool; not freed",
                    call, rb);
 
     // Drop the use-count reference the transfer took for this frame; the
@@ -878,7 +872,7 @@ void As36ControlStorageProcessor::saveTaskWorkBase(int taskBlock, const std::str
     }
     m_.writeAddr24(taskBlock + TaskBlock::kOffWorkBase, found);
     m_.writeAddr24(GuestLowStorage::queueHeader(kTaskWorkBaseQueue), found);
-    trace_.csp("{}: task work base tb+69..71 = {:06X}, queue header {} (the work-base save)", call, found,
+    trace_.csp("{}: task work base tb+69..71 = {:06X}, queue header {}", call, found,
                kTaskWorkBaseQueue);
     if (firstRb != 0 && found == 0)
         trace_.csp("{}: the work-base save found no scratch-bearing frame: {}", call, inspected);
@@ -967,7 +961,7 @@ As36ControlStorageProcessor::TerminationExit As36ControlStorageProcessor::takeTe
                        tb, block, armed ? "armed only for abnormal termination" : "not armed", mic);
         } else {
             trace_.csp("task termination: task {:04X} exit block {:06X} is not taken; +14 bit 02 cleared, tb+32 bit 40 "
-                       "is off so the block stays",
+                       "is off, block kept",
                        tb, block);
         }
         return TerminationExit::None;
@@ -1132,14 +1126,12 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
     bool cleanupFromStatus = (terminationStatus & 0x40) != 0;
     bool cleanupTaskEnvironment = cleanupFromStatus;
     if (cleanupTaskEnvironment) {
-        trace_.csp("SVC 11: task termination cleanup for task {:04X}: tb+32={:02X} gives a nonzero status-derived value{}",
-                   tb, terminationStatus,
-                   aceIsElement ? "; the posted-return-ACE path later replaces r31 with tb+65..67" : "");
+        trace_.csp("SVC 11: task termination cleanup for task {:04X}: tb+32={:02X}",
+                   tb, terminationStatus);
         releaseTaskWorkSpaces(tb, "SVC 11 task termination cleanup");
         retireTerminatingTaskFromScheduler(tb, "SVC 11 task termination cleanup");
     } else {
-        trace_.csp("SVC 11: task termination: {} task {:04X} has tb+32={:02X}, so the status-derived value is 0; "
-                   "workspaces and Q39/Q40 kept",
+        trace_.csp("SVC 11: task termination: {} task {:04X} has tb+32={:02X}; workspaces and Q39/Q40 kept",
                    aceIsElement ? "return-ACE" : "no-return-ACE", tb, terminationStatus);
 
         // The retained-context arm is conditional on the status byte's bit
@@ -1154,8 +1146,8 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
                        "task block posted 08",
                        statusAtRetain, retainedStatus);
         } else {
-            trace_.csp("SVC 11: task termination retained context: tb+32 = {:02X} has bit 80 clear - no status "
-                       "store and no task post",
+            trace_.csp("SVC 11: task termination retained context: tb+32 = {:02X} has bit 80 clear; not stored, "
+                       "task not posted",
                        statusAtRetain);
         }
     }
@@ -1187,8 +1179,8 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
         enableDispatching("SVC 11 native continuation return", "guest termination returned to the native transfer-entry caller");
         std::string nativeReturn =
             innermost == NativeTransferContinuation::AbnormalEnd
-                ? "abnormal end resumes, requeues its 32-byte context and clears the direct current fields"
-                : "the outer task termination returns into program exit";
+                ? "abnormal end resumes"
+                : "program exit resumes";
         trace_.csp("SVC 11: task {:04X} completes {} pending native transfer-entry continuations, innermost {}", tb,
                    nativeDepth, continuationName(innermost));
         trace_.csp("SVC 11: task {:04X}: nested task termination returns, {}; slot 4 not re-entered; request "
@@ -1199,8 +1191,8 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
             // The native frame has unwound and the exit finds an empty ready
             // queue: the ordinary external-event idle, exactly as after a
             // guest wait, not a refused SVC.
-            parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} completed its native termination continuation and no "
-                                         "task is ready - the dispatcher's no-task exit{}",
+            parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} completed its native termination continuation "
+                                         "and no task is ready{}",
                                          tb, undischargedActionsSuffix()));
             trace_.csp("SVC 11: task {:04X} completed its native transfer-entry continuation; no runnable task, "
                        "dispatcher's no-task exit",
@@ -1227,8 +1219,7 @@ bool As36ControlStorageProcessor::terminateTaskRoot(SvcRequest& req)
                    "slot 4 (#CTEI)",
                    tb, ace);
         if (!dispatch("SVC 11 return-ACE termination"))
-            parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} returned through its ACE and no task is ready - "
-                                         "the dispatcher's no-task exit{}",
+            parkAtNoTaskExit(fmt::format("SVC 11: task block {:04X} returned through its ACE and no task is ready{}",
                                          tb, undischargedActionsSuffix()));
         return posted;
     }
@@ -1397,9 +1388,9 @@ int As36ControlStorageProcessor::scanTerminationDependents(int terminatingTb, in
 int As36ControlStorageProcessor::scanTerminationDependentsExperiment(int& immediate)
 {
     immediate = 0;
-    if (!enterSupervisorContext("EXPERIMENT termscan")) return 0;
-    int selected = scanTerminationDependents(currentTaskBlock_, immediate, "EXPERIMENT termscan");
-    leaveSupervisorContext("EXPERIMENT termscan");
+    if (!enterSupervisorContext("termscan")) return 0;
+    int selected = scanTerminationDependents(currentTaskBlock_, immediate, "termscan");
+    leaveSupervisorContext("termscan");
     return selected;
 }
 
@@ -1682,8 +1673,7 @@ bool As36ControlStorageProcessor::makeProgramBlockReady(int pb, const std::strin
     // reading; a different block first invalidates the old owner.
     if (inPlace && currentTransientProgramBlock_ == pb) {
         m_.writeHalf(pb + ProgramBlock::kOffPagesReady, static_cast<uint16_t>(ProgramBlock::pageCount(m_, pb)));
-        trace_.csp("{}: PB {:04X} still owns system-transient storage at {:04X}; the main-storage contents manager "
-                   "returns 0 without a read",
+        trace_.csp("{}: PB {:04X} still owns system-transient storage at {:04X}; not read again",
                    call, pb, at);
     } else {
         if (inPlace) invalidateSystemTransientOwner(call + " transient replacement");
@@ -1931,8 +1921,8 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
     // already in abnormal termination is a recursive abend and goes directly
     // to the invalid-request abend code 2D.
     if (uint8_t status = m_.readByte(tb + TaskBlock::kOffStatus); (status & TaskBlock::kStatusAbnormalTermination) != 0)
-        return refuse("SVC 22: recursive abnormal termination in task block {:04X} (tb+32={:02X}); the dump request goes "
-                      "directly to the invalid-request abend with code 2D - system termination: the machine stops",
+        return refuse("SVC 22: recursive abnormal termination in task block {:04X} (tb+32={:02X}): "
+                      "invalid-request abend 2D, machine stops",
                       tb, status);
 
     if (mic == 0) {
@@ -1965,13 +1955,12 @@ bool As36ControlStorageProcessor::dumpTask(SvcRequest& req)
     // program check, passed straight to the invalid-request abend and so to
     // system termination, whichever task issued it.
     if (mic < 0x0100 && mic != 0x0010)
-        return refuse("SVC 22: task block {:04X} ends abnormally with MIC {:04X}{}{} (decimal {:04X}), which is below 0100 - "
-                      "abnormal end passes it to the invalid-request abend: system termination with MIC {:04X}, the "
-                      "machine stops",
-                      tb, mic, from, source, shown, shown);
+        return refuse("SVC 22: MIC {1:04X}{2}{3} in task block {0:04X}: invalid-request abend, MIC {4:04X}: "
+                      "system termination, machine stops",
+                      tb, mic, from, source, shown);
 
     return abnormalEnd(tb, mic, "SVC 22",
-                       fmt::format("MIC {:04X}{}{} is 0100 or greater (or 0010)", mic, from, source));
+                       fmt::format("MIC {:04X}{}{}", mic, from, source));
 }
 
 // Abnormal end's general arm, shared by every abnormal end that does not go
@@ -2158,7 +2147,7 @@ bool As36ControlStorageProcessor::mainStorageRelocatingLoader(SvcRequest& req)
         // This arm resolves the relative address and hands off to the
         // memory resident overlay pool, which is the machine's own native
         // state and not a guest control block; no pool can be sourced.
-        trace_.csp("SVC 52: request type {:02X} bit 10 (load a memory resident overlay by relative address) not supported",
+        trace_.csp("SVC 52: request type {:02X} bit 10, memory resident overlay, not supported",
                    type);
         return false;
     }
@@ -2263,8 +2252,7 @@ bool As36ControlStorageProcessor::mainStorageRelocatingLoader(SvcRequest& req)
         m_.writeHalf(rb + RequestBlock::kOffIar, static_cast<uint16_t>(startControl & 0xFFFF));
         m_.writeByte(rb + RequestBlock::kOffPiar, prefix);
         m_.writeByte(rb + RequestBlock::kOffPdir, prefix);
-        trace_.csp("SVC 52: FETCH - control passes to the module's start control address {:06X} (iar {:04X}, piar and pdir "
-                   "{:02X})",
+        trace_.csp("SVC 52: fetch: control passes to {:06X} (iar {:04X}, piar and pdir {:02X})",
                    startControl, startControl & 0xFFFF, prefix);
     }
     return true;
@@ -2329,8 +2317,7 @@ bool As36ControlStorageProcessor::relocateModule(std::vector<uint8_t>& image, in
 
         cursor += b;
         if (b == kRldInvalid) {
-            trace_.csp("SVC 52: relocation directory byte FD at sector {}+{} - the relocation loader raises an "
-                       "error stop",
+            trace_.csp("SVC 52: relocation directory byte FD at sector {}+{}; error stop",
                        sector, offset);
 
             return false;

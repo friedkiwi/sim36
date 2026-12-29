@@ -485,6 +485,11 @@ with no client the bus is silent. Each connect and hang-up is printed with
 its reason, with no trace class on. A client that takes more than 5 seconds
 to answer a message is unplugged.
 
+On the microcode CSP the messages to a client go out in real time, as the
+terminal's own timers need. The rest of the machine runs at full speed, so
+the parts of an IPL that do not use the terminal take less time than on a
+real 5362.
+
 Connect the terminal before the IPL of the 5362 customer setup diskettes
 (DSKT01 to DSKT03), and leave it connected until the setup ends. The setup
 program halts with a processor check (SRC A1C1 or A1C2) when its console

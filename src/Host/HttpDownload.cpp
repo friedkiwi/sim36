@@ -181,7 +181,7 @@ void HttpDownload::fetch(const DownloadRequest& request)
     if (rc != CURLE_OK) {
         std::string why = errorBuffer[0] != 0 ? errorBuffer : curl_easy_strerror(rc);
         if (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE || rc == CURLE_SSL_CERTPROBLEM)
-            why += " (the host's certificate store did not verify the server)";
+            why += "; the host's certificate store did not verify the server";
         throw DownloadError(fmt::format("{}: {}{}", request.url, why,
                                         status >= 400 ? fmt::format(" (HTTP {})", status) : std::string()));
     }

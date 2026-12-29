@@ -97,7 +97,7 @@ class TapeFolderTests(unittest.TestCase):
         self.run_tool("init", tape, "--volume-id", "TEST01", "--owner", "OWNER")
         before = {path.name: (path.stat().st_mtime_ns, path.read_bytes())
                   for path in tape.iterdir()}
-        self.assertIn("OK: 2 tape file(s), 1 block(s), 80 byte(s)",
+        self.assertIn("OK: 2 tape files, 1 blocks, 80 bytes",
                       self.run_tool("verify", tape).stdout)
         self.assertEqual([("block", vol1()), ("mark", b""), ("mark", b"")],
                          self.logical_stream(tape))
@@ -255,7 +255,7 @@ class TapeFolderTests(unittest.TestCase):
             "stream", lambda value: value["files"][0].update(blob="0001.dat:hidden")).stderr)
         self.assertIn("must be at most", corrupt(
             "count-range", lambda value: value["files"][1].update(blockCount=2**40)).stderr)
-        self.assertIn("holds only 0 byte(s)", corrupt(
+        self.assertIn("holds only 0 bytes", corrupt(
             "count-size", lambda value: value["files"][1].update(blockCount=10**9)).stderr)
         self.assertIn("is not the last file", corrupt(
             "open-middle", lambda value: value["files"][0].update(closed=False)).stderr)

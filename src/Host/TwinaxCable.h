@@ -38,6 +38,10 @@ public:
     // is in, for at most the cable's answer time-out.  One caller at a time.
     virtual std::vector<TwinaxFrame> exchange(const std::vector<TwinaxFrame>& message) = 0;
 
+    // The guest's time of the next message, in tenths of a nanosecond.  May
+    // block until that time has come on the host's clock.
+    virtual void lineTime(uint64_t now) { (void)now; }
+
     // A message as its frames: the first carries the station's address, and
     // the last, when there is more than one, the end-of-message mark.
     static std::vector<TwinaxFrame> message(uint8_t address, const std::vector<uint8_t>& bytes)

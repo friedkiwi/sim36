@@ -519,7 +519,7 @@ std::string Qic02Drive::describe() const
         cart = fmt::format("{}{}, {}", drive_->medium()->path(), writeProtected() ? " (protected)" : "",
                            drive_->medium()->readPosition().toString());
     const char* mode = mode_ == Mode::Status ? "status" : mode_ == Mode::Read ? "read" : mode_ == Mode::Write ? "write" : "idle";
-    return fmt::format("QIC-02 drive: {}{}{}{}{}, {}, last command {}, status {:02X} {:02X}, {} motion(s), {} block(s) "
+    return fmt::format("QIC-02 drive: {}{}{}{}{}, {}, last command {}, status {:02X} {:02X}, {} motions, {} blocks "
                        "moved; {}",
                        ready_ ? "ready" : "not ready", exception_ ? ", exception" : "", online_ ? ", online" : "",
                        request_ ? ", request" : "", resetting_ ? ", reset" : "", mode,

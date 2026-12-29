@@ -91,7 +91,7 @@ def main():
             screen = z.read("stations/0_0/device-screen.txt").decode(errors="replace")
             check("W1 shows RPGC running at the instant of the panic", "RPGC procedure is running" in screen)
             tasks = z.read("runtime/tasks.txt").decode(errors="replace")
-            found = re.search(r"(\d+) valid task\(s\) captured", tasks)
+            found = re.search(r"(\d+) valid tasks captured", tasks)
             check("the task queue holds the compile and the system's tasks", bool(found) and int(found.group(1)) > 1,
                   found.group(0) if found else "no task count")
             storage = z.getinfo("runtime/main-storage.bin").file_size

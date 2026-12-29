@@ -218,7 +218,7 @@ def block_lengths(entry, where, available=None):
     # Every block holds at least one byte: a count the blob cannot hold is
     # refused before anything is allocated for it.
     if available is not None and count > available:
-        fail("%s.blockCount is %d but the blob holds only %d byte(s)" %
+        fail("%s.blockCount is %d but the blob holds only %d bytes" %
              (where, count, available))
     if "blockLengths" in entry:
         values = entry["blockLengths"]
@@ -336,7 +336,7 @@ def load_tape(folder, reject_orphans=False, include_data=False):
                     for path in folder.rglob("*.dat") if path.is_file()}
     orphans = sorted(actual_blobs - used)
     if orphans:
-        message = "orphaned blob(s): " + ", ".join(orphans)
+        message = "orphaned blobs: " + ", ".join(orphans)
         if reject_orphans:
             fail(message)
         warnings.append(message)
@@ -385,7 +385,7 @@ def replace_directory(target, builder, force=False):
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and not force:
-        fail("%s already exists (use --force to replace it)" % target)
+        fail("%s already exists; use --force to replace it" % target)
     temporary = Path(tempfile.mkdtemp(prefix=".%s.tmp-" % target.name, dir=str(parent)))
     backup = None
     try:
@@ -455,7 +455,7 @@ def command_verify(args):
                                    include_data=False)
     for warning in warnings:
         print("warning: " + warning, file=sys.stderr)
-    print("OK: %d tape file(s), %d block(s), %d byte(s)" %
+    print("OK: %d tape files, %d blocks, %d bytes" %
           (len(files), sum(len(item["lengths"]) for item in files),
            sum(item["byteCount"] for item in files)))
 
@@ -512,7 +512,7 @@ def command_unpack(args):
                 "volume": root["volume"], "files": work_files}
         write_json(folder / WORK_MANIFEST, work)
     replace_directory(args.work_dir, build, force=args.force)
-    print("unpacked %d tape file(s) into %s" % (len(files), args.work_dir))
+    print("unpacked %d tape files into %s" % (len(files), args.work_dir))
 
 
 def load_work(folder):
@@ -574,7 +574,7 @@ def load_work(folder):
 def command_pack(args):
     _, volume, files = load_work(args.work_dir)
     write_tape(args.tape_dir, volume, files, force=args.force)
-    print("packed %d tape file(s) into %s" % (len(files), args.tape_dir))
+    print("packed %d tape files into %s" % (len(files), args.tape_dir))
 
 
 def command_extract(args):
@@ -604,7 +604,7 @@ def command_extract(args):
                                    "joined": "%04d/joined.bin" % sequence})
         write_json(folder / "extract.json", index)
     replace_directory(args.output_dir, build, force=args.force)
-    print("extracted %d tape file(s) into %s" % (len(list(selected)), args.output_dir))
+    print("extracted %d tape files into %s" % (len(list(selected)), args.output_dir))
 
 
 def command_import_text(args):
@@ -646,7 +646,7 @@ def command_import_text(args):
     finally:
         if temp_tape.exists():
             shutil.rmtree(temp_tape)
-    print("imported %d record(s) as tape file %d" % (len(records), len(files)))
+    print("imported %d records as tape file %d" % (len(records), len(files)))
 
 
 def command_add_s36_library(args):
@@ -687,7 +687,7 @@ def command_add_s36_library(args):
     finally:
         if temp_tape.exists():
             shutil.rmtree(temp_tape)
-    print("added S/36 library data set %s: %d record(s), %d block(s)" %
+    print("added S/36 library data set %s: %d records, %d blocks" %
           (args.data_set_id, len(data) // args.record_length, len(blocks)))
 
 

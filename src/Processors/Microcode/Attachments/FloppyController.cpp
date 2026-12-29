@@ -434,7 +434,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
 std::string FloppyController::describe() const
 {
     const char* phase = executing_ ? "execution" : !result_.empty() ? "result" : "command";
-    return fmt::format("controller: {} phase, cylinder {} (head at {}), interrupt {}, {} result byte(s)", phase, pcn_, head_,
+    return fmt::format("controller: {} phase, cylinder {} (head at {}), interrupt {}, {} result bytes", phase, pcn_, head_,
                        interrupt_ ? "up" : "down", result_.size());
 }
 

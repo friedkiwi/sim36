@@ -54,15 +54,15 @@ public:
         width_ = static_cast<int>(BasicNumber::encodedSize(precision_));
 
         context_.trace().basicAssist(
-            "BASIC entry XFER 02,00 at {:04X}: task={:06X} request={:06X} XR1={:06X} "
-            "PSR={:02X} IAR={:04X} ARR={:04X} XR2={:02X}:{:04X} WR5={:04X} "
-            "IP={:04X} SP={:04X} control={:04X} width={}",
+            "BASIC entry XFER 02,00 at {:04X}: task={:06X} request={:06X} IP={:04X} SP={:04X} "
+            "control={:04X} width={}",
             context_.sourceIar(), context_.taskBlock() & 0xFFFFFF,
-            context_.requestBlock() & 0xFFFFFF, xr1_ & 0xFFFFFF,
-            context_.requestByte(RequestBlock::kOffPsr), context_.requestHalf(RequestBlock::kOffIar),
+            context_.requestBlock() & 0xFFFFFF, ip_, sp_, controlPointer_, width_);
+        context_.trace().basicAssist(
+            "BASIC entry XR1={:06X} PSR={:02X} IAR={:04X} ARR={:04X} XR2={:02X}:{:04X} WR5={:04X}",
+            xr1_ & 0xFFFFFF, context_.requestByte(RequestBlock::kOffPsr), context_.requestHalf(RequestBlock::kOffIar),
             context_.requestHalf(RequestBlock::kOffArr), context_.requestByte(RequestBlock::kOffXr2High),
-            context_.requestHalf(RequestBlock::kOffXr2Low), context_.requestWorkRegister(5),
-            ip_, sp_, controlPointer_, width_);
+            context_.requestHalf(RequestBlock::kOffXr2Low), context_.requestWorkRegister(5));
 
         for (int step = 0; step < kMaxInstructionsPerCall; ++step) {
             const uint16_t at = ip_;
@@ -402,10 +402,12 @@ private:
 
         context_.trace().basicAssist(
             "BASIC FOR variable={:04X} descriptor={:04X} compare={} direction={} active={} "
-            "flags={:02X}->{:02X} limit=[{}] current=[{}] step-sign={:02X}",
+            "flags={:02X}->{:02X}",
             variable, descriptor, comparison, direction ? 1 : 0, keepActive ? 1 : 0,
-            flags, updatedFlags, fmt::join(limit, " "), fmt::join(current, " "),
-            stepSign);
+            flags, updatedFlags);
+        context_.trace().basicAssist(
+            "BASIC FOR limit=[{}] current=[{}] step-sign={:02X}",
+            fmt::join(limit, " "), fmt::join(current, " "), stepSign);
         return computedTransfer(static_cast<uint16_t>(ip_ + (keepActive ? 0 : 4)), false);
     }
 

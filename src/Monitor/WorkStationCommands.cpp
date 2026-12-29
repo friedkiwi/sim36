@@ -181,10 +181,8 @@ std::vector<uint8_t> demonstrationScreen()
                                             // 0x08 unlocks the keyboard, without
                                             // which the client sits on X SYSTEM
                                             // and the screen looks dead
-    appendAt(b, 3, 20, "S36REFEMU WORK STATION PATH");
-    appendAt(b, 5, 20, "STATION IS ATTACHED");
-    appendAt(b, 7, 20, "DATA STREAM FORWARDED VERBATIM");
-    appendAt(b, 9, 20, "SA21-9436 5-50");
+    appendAt(b, 3, 20, "SIM/36 WORK STATION TEST");
+    appendAt(b, 5, 20, "STATION ATTACHED");
     return b;
 }
 
@@ -279,7 +277,7 @@ void MonitorCli::stations()
     // port serves them all - so say so rather than letting seven "(no
     // listener)" lines read as a broken configuration.
     if (m_.config.stationMultiplex)
-        fmt::print("  station multiplexer on {}:{}: one listener serves every display station\n",
+        fmt::print("  station multiplexer on {}:{}\n",
                    m_.config.multiplexHost, m_.config.multiplexPort);
     for (auto& sp : m_.stations()) {
         VirtualWorkstation& s = *sp;
@@ -373,7 +371,7 @@ VirtualPrinter* MonitorCli::findPrinter(const std::string& id)
         if (p->id() == id) return p.get();
     fmt::print("no printer '{}'; configured:\n", id);
     for (auto& p : m_.printers()) fmt::print("  {}\n", p->id());
-    if (m_.printers().empty()) fmt::print("  (none - add a [station p.a] with role = printer)\n");
+    if (m_.printers().empty()) fmt::print("  none; use 'set station <port.address> role printer'\n");
     return nullptr;
 }
 
@@ -411,7 +409,7 @@ void MonitorCli::workstationOutput(const std::vector<std::string>& a)
         if (mode == "20") station->setInviteReadMode(devices::PutWithInviteReadMode::ReadInputFields20);
         else if (mode == "21") station->setInviteReadMode(devices::PutWithInviteReadMode::StructuredField21);
         else {
-            fmt::print("unknown PUT-with-invite operation '{}' - use 20 or 21\n", mode);
+            fmt::print("unknown PUT-with-invite operation '{}'; use 20 or 21\n", mode);
             return;
         }
         fmt::print("station {}: PUT-with-invite operation 0x{}\n", station->id(), mode);
@@ -421,7 +419,7 @@ void MonitorCli::workstationOutput(const std::vector<std::string>& a)
     else if (mode == "wtd") station->setOutputMode(devices::WorkstationOutputMode::WtdText);
     else if (mode == "write-only-message") station->setOutputMode(devices::WorkstationOutputMode::WriteOnlyMessage);
     else {
-        fmt::print("unknown output mode '{}' - use passthrough, wtd, or write-only-message\n", a[4]);
+        fmt::print("unknown output mode '{}'; use passthrough, wtd, or write-only-message\n", a[4]);
         return;
     }
     const char* selected = station->outputMode() == devices::WorkstationOutputMode::PassThrough ? "passthrough"
@@ -537,7 +535,7 @@ void MonitorCli::printerEndJob(const std::vector<std::string>& a)
 // a password say, so only its length is echoed.
 static std::string typedText(const host::ConsoleField& f, const std::string& text)
 {
-    if (f.nonDisplay()) return fmt::format("(nondisplay, {} byte(s))", text.size());
+    if (f.nonDisplay()) return fmt::format("(nondisplay, {} bytes)", text.size());
     return "'" + text + "'";
 }
 
@@ -674,7 +672,7 @@ void MonitorCli::consoleCommand(const std::vector<std::string>& a)
             return;
         }
         if (f == nullptr) {
-            fmt::print("console: no input field covers {},{} - `show console fields` lists the format table\n", row, col);
+            fmt::print("console: no input field covers {},{}; `show console fields` lists the format table\n", row, col);
             return;
         }
         if (static_cast<int>(text.size()) > f->length)
@@ -880,7 +878,7 @@ void MonitorCli::wsPresent(const std::vector<std::string>& a)
     const int tb = hexArgument(a[1], "task block address");
     const int ublk = a.size() > 2 ? hexArgument(a[2], "unit block address") : 0;
     const bool ok = csp.postDevicePresent(tb, ublk, "post present-task");
-    fmt::print("{}\n", ok ? "posted; run/step to see if it wakes" : "post failed");
+    fmt::print("{}\n", ok ? "posted" : "post failed");
 }
 
 // EXPERIMENTAL per-station present, by station id.  Resolves the station's
@@ -903,7 +901,7 @@ void MonitorCli::wsPresentStation(const std::vector<std::string>& a)
     s->tubAddress = tub;
     const bool ok = csp.raiseDeviceAttention(tub, GuestLowStorage::kTaskBlock, "station " + s->id() + " present (wspresentst)");
     if (ok)
-        fmt::print("station {}: presented - own TUB {:06X} (unit {:02X}) to router 0F00; start/run to see routing\n",
+        fmt::print("station {}: presented TUB {:06X} (unit {:02X}) to router 0F00\n",
                    s->id(), tub, unit);
     else
         fmt::print("post failed\n");
@@ -946,7 +944,7 @@ void MonitorCli::tfrM36(const std::vector<std::string>& a)
         return;
     }
     if (!station->attached()) {
-        fmt::print("station {} has no attached 5250 session; TFRM36 has nothing to lend\n", station->id());
+        fmt::print("station {} has no attached 5250 session\n", station->id());
         return;
     }
 
@@ -1002,7 +1000,7 @@ void MonitorCli::tfrM36(const std::vector<std::string>& a)
         ok = csp.postConsoleSignOnStatement(tub, "tfrm36 " + station->id() + " statement") && ok;
     }
     if (ok)
-        fmt::print("TFRM36 station {}: TU {:06X}, AUTOSIGNON(*{}), phase {}; run to execute the session\n",
+        fmt::print("TFRM36 station {}: TU {:06X}, AUTOSIGNON(*{}), phase {}\n",
                    station->id(), tub, autoSignOn ? "YES" : "NO", phase);
     else
         fmt::print("TFRM36 station {}: transfer events could not be queued\n", station->id());
@@ -1108,7 +1106,7 @@ void MonitorCli::wsUser(const std::vector<std::string>& a)
     std::string trimmed = name;
     while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front()))) trimmed.erase(trimmed.begin());
     while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
-    fmt::print("[exp] station {}: wrote user '{}' into TUB {:06X}+0x66 (8 bytes EBCDIC)\n", s->id(), trimmed, tub);
+    fmt::print("station {}: wrote user '{}' into TUB {:06X}+0x66 (8 bytes EBCDIC)\n", s->id(), trimmed, tub);
 }
 
 // TEST: post a typed completion event to a task block by ADDRESS.  Used to
@@ -1122,7 +1120,7 @@ void MonitorCli::wsPost(const std::vector<std::string>& a)
     const auto ev = static_cast<uint16_t>(hexArgument(a[2], "event type", 0xFFFF));
     const int ublk = a.size() > 3 ? hexArgument(a[3], "unit block address") : 0;
     const bool ok = csp.postTypedEventToTask(tb, ev, ublk, "post event");
-    fmt::print("{}\n", ok ? "posted; run/step to see" : "post failed");
+    fmt::print("{}\n", ok ? "posted" : "post failed");
 }
 
 void MonitorCli::wsPresentWs(const std::vector<std::string>& a)
@@ -1131,7 +1129,7 @@ void MonitorCli::wsPresentWs(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const int ublk = hexArgument(a[1], "unit block address");
     const bool ok = csp.postWorkStationPresent(ublk, "post present-unit");
-    fmt::print("{}\n", ok ? "posted work-station-present to #CPTC; run/step to see" : "post failed");
+    fmt::print("{}\n", ok ? "posted work-station-present to #CPTC" : "post failed");
 }
 
 // Sweep the command router's routing key: post a multiple-wait element to
@@ -1145,7 +1143,7 @@ void MonitorCli::postRk(const std::vector<std::string>& a)
     const int key = hexArgument(a[2], "routing key");
     const int ublk = a.size() > 3 ? hexArgument(a[3], "unit block address") : 0;
     const bool ok = csp.postRouterElement(tid, key, ublk, "post router-key");
-    fmt::print("{}\n", ok ? "posted router element; run/step to see routing" : "post failed");
+    fmt::print("{}\n", ok ? "posted router element" : "post failed");
 }
 
 // Reproduce the native SSP call scheduler rather than reducing it to its
@@ -1166,7 +1164,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
         const bool consoleOk = csp.postNativeS36ConsoleCall(messageId, line410, line408, tag0, tag1, "call ssp syslog",
                                                             request, consoleCf);
         if (consoleOk)
-            fmt::print("posted S/36 DLC system-log request {:06X} as CF {:06X}; run/step to trace #CPSI -> #MASF -> #CLSG\n",
+            fmt::print("posted S/36 DLC system-log request {:06X} as CF {:06X}\n",
                        request, consoleCf);
         else
             fmt::print("native S/36 system-log call post failed\n");
@@ -1176,7 +1174,7 @@ void MonitorCli::callSsp(const std::vector<std::string>& a)
     const int requestAddress = a.size() > 2 ? hexArgument(a[2], "request address") : 0;
     int cf = 0;
     const bool ok = csp.postNativeSspCall(program, requestAddress, "call ssp", cf);
-    if (ok) fmt::print("posted native SSP call '{}' as CF {:06X}; run/step to trace #MSSC -> #CPSC\n", program, cf);
+    if (ok) fmt::print("posted native SSP call '{}' as CF {:06X}\n", program, cf);
     else fmt::print("native SSP call post failed\n");
 }
 
@@ -1185,7 +1183,7 @@ void MonitorCli::signOnStatement(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleSignOnStatement(tub, "post signon-statement");
-    fmt::print("{}\n", ok ? "posted sign-on statement; run to see #CPSC -> #CPSI -> #CPRT" : "post failed");
+    fmt::print("{}\n", ok ? "posted sign-on statement" : "post failed");
 }
 
 void MonitorCli::signOnCommand(const std::vector<std::string>& a)
@@ -1193,7 +1191,7 @@ void MonitorCli::signOnCommand(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleCommandStatement(tub, "post signon-command");
-    fmt::print("{}\n", ok ? "posted console-command statement (code 0x1B); run to see #CPSC -> #CPSI -> #CCJS (the 0x1504 arm segment)"
+    fmt::print("{}\n", ok ? "posted console-command statement (code 0x1B)"
                           : "post failed");
 }
 
@@ -1202,7 +1200,7 @@ void MonitorCli::signOnRequest(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleSignOnRequest(tub, "signonreq");
-    fmt::print("{}\n", ok ? "COUNTERFACTUAL short-route state stamped; signonstmt then run to see #CPRT -> #CPTS" : "stamp failed");
+    fmt::print("{}\n", ok ? "short-route state stamped; 'post signon-statement' next" : "stamp failed");
 }
 
 void MonitorCli::wsAttach(const std::vector<std::string>& a)
@@ -1210,8 +1208,8 @@ void MonitorCli::wsAttach(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleDeviceAttach(tub, "attach tu");
-    fmt::print("{}\n", ok ? "modelled console device attach (TUB+0x79 bit 0x20); run to see #SVAT -> #ICDB"
-                          : "attach model failed - no published console TUB");
+    fmt::print("{}\n", ok ? "console device attached (TUB+0x79 bit 0x20)"
+                          : "attach tu: no published console TUB");
 }
 
 // Inject an inbound console message to the command router's dispatch loop.
@@ -1219,7 +1217,7 @@ void MonitorCli::consoleMessage(const std::vector<std::string>& a)
 {
     auto& csp = m_.nativeControlStorage();
     if (a.size() < 3) {
-        fmt::print("usage: post console-message <taskblock-hex> <type-hex> [p1-hex] [p2-hex]  (#MSSC types: 14/15/18/19/1A/101; get the task from `whereis`)\n");
+        fmt::print("usage: post console-message <taskblock-hex> <type-hex> [p1-hex] [p2-hex]\n  #MSSC types: 14/15/18/19/1A/101; `whereis` shows the task\n");
         return;
     }
     const int tb = hexArgument(a[1], "task block address");
@@ -1228,9 +1226,9 @@ void MonitorCli::consoleMessage(const std::vector<std::string>& a)
     const int p2 = a.size() > 4 ? hexArgument(a[4], "parameter 2") : 0;
     const bool ok = csp.postConsoleMessage(tb, type, p1, p2, "post console-message");
     if (ok)
-        fmt::print("injected console message type {:X} (p1 {:X}, p2 {:X}) to task {:04X}; run to see #MSSC dispatch\n", type, p1, p2, tb);
+        fmt::print("injected console message type {:X} (p1 {:X}, p2 {:X}) to task {:04X}\n", type, p1, p2, tb);
     else
-        fmt::print("message not injected - not a task block, or ACE pool exhausted\n");
+        fmt::print("message not injected: not a task block, or ACE pool exhausted\n");
 }
 
 void MonitorCli::consoleElement(const std::vector<std::string>& a)
@@ -1238,8 +1236,8 @@ void MonitorCli::consoleElement(const std::vector<std::string>& a)
     auto& csp = m_.nativeControlStorage();
     const int tub = a.size() > 1 ? hexArgument(a[1], "terminal unit block address") : 0;
     const bool ok = csp.postConsoleDbElement(tub, "post console-element");
-    fmt::print("{}\n", ok ? "EXPERIMENTAL: appended a synthetic console-DB element to queue 50; run to see #ICDB@0x1047 find it"
-                          : "console-DB element not spliced - see trace (no console TUB, or the +0x4B key/chain cycle)");
+    fmt::print("{}\n", ok ? "console-DB element added to queue 50"
+                          : "console-DB element not added: no console TUB, or a +0x4B chain cycle");
 }
 
 // The reference's sign-on remainder experiments.  The switches that map,
@@ -1254,15 +1252,15 @@ void MonitorCli::signonExp(const std::vector<std::string>& a)
     if (sub == "jcb") {
         const int tub = a.size() > 2 ? hexArgument(a[2], "terminal unit block address") : 0;
         const bool ok = csp.synthesizeJcb(tub, "signonexp jcb");
-        fmt::print("{}\n", ok ? "EXPERIMENTAL - synthesized #CPON-style JCB and linked it at the console TUB (UNFAITHFUL; run `signonexp on` then start/run to drive #CLSS -> class-init chain)"
-                              : "JCB synthesis failed - no published console TUB, or heap exhausted (see trace)");
+        fmt::print("{}\n", ok ? "JCB built and linked at the console TUB"
+                              : "JCB not built: no published console TUB, or heap exhausted");
         return;
     }
     if (sub == "wake") {
         const int tid = a.size() > 2 ? hexArgument(a[2], "task id") : 0x0003;
         const bool okw = csp.wakeJobTaskSelfEvent(tid, "signonexp wake");
-        fmt::print("{}\n", okw ? "EXPERIMENTAL - woke job task on its own saved-XR1 event; run to see the #CI* console-init chain advance (UNFAITHFUL poster; no $SFGR - re-parks)"
-                               : "job-task wake not posted - task not in an event wait, or not found (see trace)");
+        fmt::print("{}\n", okw ? "job task woken on its saved-XR1 event"
+                               : "job task not woken: not found, or not in an event wait");
         return;
     }
     if (sub == "oc") {
@@ -1278,8 +1276,8 @@ void MonitorCli::signonExp(const std::vector<std::string>& a)
         csp.installMessageSessionOc(0x3002, "signonexp session/oc");
         csp.installMessageSessionOc(0x0002, "signonexp session/oc");
         const bool okw = csp.wakeJobTaskSelfEvent(0x0003, "signonexp session/wake");
-        fmt::print("{}\n", okw ? "EXPERIMENTAL - installed OC (0x3002+0x0002) on QH53 and posted the 8B70 CQ wake; run to drive the #CI* chain -> #CPSC FOUND branch (0x196D). No $SFGR: the FOUND branch tears down the session (PB-state content gap)."
-                               : "session drive: 8B70 not in an event wait - reach the message-session park first");
+        fmt::print("{}\n", okw ? "OC blocks 3002 and 0002 installed on QH53; 8B70 woken"
+                               : "signonexp session: 8B70 is not in an event wait");
         return;
     }
     if (sub == "cptc2b") {
@@ -1294,21 +1292,21 @@ void MonitorCli::signonExp(const std::vector<std::string>& a)
         const int unit = (station->port() << 4) | station->address();
         const int ub2 = station->tubAddress != 0 ? station->tubAddress : csp.resolveTubByUnit(unit);
         if (ub2 == 0) {
-            fmt::print("0x2B post failed - station {} has no guest-built TUB yet\n", station->id());
+            fmt::print("0x2B post failed: station {} has no guest-built TUB yet\n", station->id());
             return;
         }
         station->tubAddress = ub2;
         const bool ok2 = csp.postTypedEventToTask(tb2, 0x002B, ub2, "signonexp cptc2b");
         if (ok2)
-            fmt::print("posted 0x2B typed event to the #CPTC task, station {} TUB {:06X}; run to see\n", station->id(), ub2);
+            fmt::print("posted 0x2B typed event to the #CPTC task, station {} TUB {:06X}\n", station->id(), ub2);
         else
-            fmt::print("0x2B post failed (task not in event wait / not a task block)\n");
+            fmt::print("0x2B post failed: not a task block, or not in an event wait\n");
         return;
     }
     // Every remaining switch (content, wddqwrite, display, mapgate, jcb-arm,
     // copymap, off, automap, groundmap, on) fabricates guest state through a
     // control-processor experiment SIM/36 does not carry.
-    fmt::print("signonexp {}: this experiment is not carried by SIM/36; nothing changed\n", sub);
+    fmt::print("signonexp {}: not supported\n", sub);
 }
 
 // ---- the controller configuration and the raw device call ---------------
@@ -1330,7 +1328,7 @@ void MonitorCli::wsConfig(const std::vector<std::string>& a)
     }
 
     fmt::print("\n");
-    fmt::print("unit definition table, sectors {}-{} - work station entries:\n", As36ControlStorageProcessor::kUdtSector,
+    fmt::print("unit definition table, sectors {}-{}: work station entries\n", As36ControlStorageProcessor::kUdtSector,
                As36ControlStorageProcessor::kUdtSector + 1);
     std::vector<uint8_t> rc(2 * DiskBackend::kSectorBytes);
     m_.diskBackend().readSector(As36ControlStorageProcessor::kUdtSector, rc.data());
@@ -1379,7 +1377,7 @@ void MonitorCli::setVolumeWorkStationConfiguration(const std::vector<std::string
         return;
     }
     const int key = message && a.size() > 4 ? hexArgument(a[4], "routing key") : message ? 0x0002 : 0;
-    if (key < 0 || key > 0xFFFF) throw MonitorError("key must fit in 16 bits (Parameter 'key')");
+    if (key < 0 || key > 0xFFFF) throw MonitorError("key must fit in 16 bits");
 
     std::string why;
     const auto at = storage::WorkStationConfiguration::findRecord(m_.diskBackend(), name, &why);
@@ -1623,8 +1621,8 @@ void MonitorCli::cptcState(const std::vector<std::string>& a)
 
     fmt::print("#CPTC state for task {:04X} (id {:04X})\n", tb, taskId);
     if (taskId != 0x0109) fmt::print("  warning: task id is not #CPTC's expected 0109\n");
-    fmt::print("  B work base       {:06X}  (tb+69; queue-header-38 value when dispatched)\n", b);
-    fmt::print("  C task base       {:06X}  (task block; queue-header-37 value when dispatched)\n", c);
+    fmt::print("  B work base       {:06X}  (tb+69; QH38)\n", b);
+    fmt::print("  C task base       {:06X}  (task block; QH37)\n", c);
     fmt::print("  QH50 chain head   {:06X}  (guest 0BCB)\n", chainHead);
 
     if (!canReadGuest(b, 0x30)) {
@@ -1644,12 +1642,12 @@ void MonitorCli::cptcState(const std::vector<std::string>& a)
     fmt::print("  chain cursor      {:06X}  (operand B+03; storage B+01..03)\n", cursor);
     fmt::print("  display block     {:06X}  (operand B+0C; storage B+0A..0C)\n", displayBlock);
     fmt::print("  request word      {:04X}    (operand B+11; storage B+10..11)\n", request);
-    fmt::print("  display latch     {:02X}      (C+55; bit 08 is {})\n", latch, (latch & 0x08) != 0 ? "ARMED" : "clear");
+    fmt::print("  display latch     {:02X}      (C+55; bit 08 is {})\n", latch, (latch & 0x08) != 0 ? "armed" : "clear");
     // Parked tasks resume at 16C7, after this guard.  This is the branch
     // the saved bytes would select when execution next reaches 1652; it is
     // not by itself proof that the current 0x2B wake has pending work.
-    fmt::print("  guard if reached  {}\n", idleSkip ? "IDLE/SKIP (request high byte A1 and latch clear)"
-                                                    : "BUILD/POST (non-idle request or latch armed)");
+    fmt::print("  guard if reached  {}\n", idleSkip ? "idle/skip"
+                                                    : "build/post");
 
     int selected = 0, scanned = 0;
     std::string selectedDetail;
@@ -1669,7 +1667,7 @@ void MonitorCli::cptcState(const std::vector<std::string>& a)
     }
     fmt::print("  selected node     {}\n", selected == 0 ? std::string("none") : fmt::format("{:06X}", selected));
     fmt::print("  active predicate  {}{}\n", selected != 0 ? "true" : "false",
-               selected != 0 ? " (" + selectedDetail + ")" : fmt::format(" (scanned {} QH50 nodes; no active SU/TU)", scanned));
+               selected != 0 ? " (" + selectedDetail + ")" : fmt::format(" ({} QH50 nodes scanned)", scanned));
 
     if (a.size() == 3) cptcClassifierTrace(chainHead);
 }
@@ -1680,7 +1678,7 @@ void MonitorCli::cptcState(const std::vector<std::string>& a)
 void MonitorCli::cptcClassifierTrace(int chainHead)
 {
     auto& st = m_.state;
-    fmt::print("  classifier 110C..12D2 (physical offsets; '--' means no readable target)\n");
+    fmt::print("  classifier 110C..12D2, physical offsets, -- = unreadable\n");
     std::set<int> seen;
     int node = chainHead;
     for (int ordinal = 0; node != 0 && ordinal < 4096 && seen.insert(node).second; ordinal++) {
@@ -1726,13 +1724,13 @@ std::string MonitorCli::cptcClassifierRoute(int node, uint16_t eye, int oc, int 
     const uint8_t f7a = st.readByte(node + 0x7A);
     const uint8_t f7b = st.readByte(node + 0x7B);
     const uint8_t f81 = st.readByte(node + 0x81);
-    if (eye == kTu && fn == 0xFC && f99 != 0) return "111B special FC/nonzero-9A path (global-dependent; may post/17C9)";
+    if (eye == kTu && fn == 0xFC && f99 != 0) return "111B special FC/nonzero-9A path";
 
     if (eye == kSu) {
         if ((f7a & 0x02) != 0) return "11A1 -> 12D6 advance (SU +7A.02 set)";
     } else {
         if (!canReadGuest(oc, 0x0F)) return "11AA -> 12D6 advance (TU OC null/invalid)";
-        if ((st.readByte(oc + 0x0C) & 0x80) != 0) return "11B6 -> 12D6 advance (TU OC active already set)";
+        if ((st.readByte(oc + 0x0C) & 0x80) != 0) return "11B6 -> 12D6 advance (TU OC active)";
         if (st.readByte(node + 0x2C) == 0xFE) return "11C8 -> 1700 request $190D -> 1750";
     }
 
@@ -1742,7 +1740,7 @@ std::string MonitorCli::cptcClassifierRoute(int node, uint16_t eye, int oc, int 
             return eye == kSu ? "1212 -> 1700 request $1916 -> 1750" : "1212 -> 1700 request $1913 -> 1750";
     }
 
-    if (eye != kTu) return "122F -> 12D6 advance (SU has no TU tail)";
+    if (eye != kTu) return "122F -> 12D6 advance (SU)";
     if ((st.readByte(oc + 0x0E) & 0x0C) != 0) return "1247 -> 16D9 clear/wake; resume classifier tail at 1251";
     if (fn == 0xF0 || (f7b & 0x80) != 0) return "1264 -> handler 1876";
     if (fn == 0xF7) return "1275 -> 1700 request $1904 -> 1750";
@@ -1928,11 +1926,10 @@ void MonitorCli::observeWorkstationControllerBoundary(const std::string& kind, i
         const std::string identity = exactTub == 0 ? "no QH50 match"
                                      : configuredTub == 0 ? "no configured TU/OC association"
                                      : exactTub == configuredTub ? "same as configured TU"
-                                     : fmt::format("SPLIT from configured TU {:06X}", configuredTub);
+                                     : fmt::format("differs from configured TU {:06X}", configuredTub);
         addWorkstationTraceEvent(*trace, "lifecycle",
                                  kind == "configure-f7-target"
-                                     ? fmt::format("configure success tail targets submitted command-81 IOB {:06X}, unit={:02X}; {}; "
-                                                   "writes +8E=F7 then the internal-condition post", exactTub, unit, identity)
+                                     ? fmt::format("configure success tail: command-81 IOB {:06X}, unit={:02X}; {}", exactTub, unit, identity)
                                      : fmt::format("controller scan first QH50 match for unit {:02X} is {:06X}; {}", unit,
                                                    exactTub, identity));
     }
@@ -1945,8 +1942,8 @@ void MonitorCli::recordWorkstationNativeState(const char* boundary)
         VirtualWorkstation* station = findDisplayStation(trace->stationId);
         if (station == nullptr) continue;
         const std::string state = fmt::format(
-            "attached={} ready={} attention={} invite={} input-wire={} input-device={} TU={:06X} wire={}/{} guest-output={}/{}B "
-            "controller-invite={} retained-a7={} action0-status={}",
+            "attached={} ready={} attn={} invite={} wire-in={} dev-in={} TU={:06X} wire={}/{} "
+            "out={}/{}B invites={} a7={} action0={}",
             boolText(station->attached()), boolText(station->ready()), boolText(station->attentionPending()),
             boolText(station->inviteOutstanding()), station->pendingWireInput(), boolText(station->retainedDeviceInput()),
             station->tubAddress, station->backend().recordsSent(), station->backend().recordsReceived(),
@@ -2440,14 +2437,13 @@ void MonitorCli::wsContractSnapshot(const std::string& stationId, const char* bo
                boolText(station->attached()), boolText(station->ready()), boolText(station->attentionPending()),
                boolText(station->inviteOutstanding()), station->pendingWireInput(), boolText(station->retainedDeviceInput()),
                station->tubAddress);
-    fmt::print("  native controller: legacy guest unit-FF IOB(s)={}; retained A7 Put/Get(s)={}; unconsumed action-0 BA.20 "
-               "activation status(es)={}\n", m_.devices().pendingControllerInviteCount(),
+    fmt::print("  native controller: unit-FF IOBs={}; retained A7 Put/Gets={}; unconsumed action-0 BA.20 statuses={}\n", m_.devices().pendingControllerInviteCount(),
                m_.devices().countPendingPutWithInvitesForUnit(unit), m_.devices().pendingAction0ActivationCount());
     fmt::print("  guest QH50={:06X}; published console={:06X}; configured TU={:06X}\n", q50, published, configuredTub);
     fmt::print("  controller scan first unit-{:02X} match={:06X}{}\n", unit, scanTub,
-               scanTub != 0 && configuredTub != 0 && scanTub != configuredTub ? "  SPLIT from configured TU" : "");
+               scanTub != 0 && configuredTub != 0 && scanTub != configuredTub ? "  differs from configured TU" : "");
     fmt::print("  guest QH112 workstation-activation head={:06X}{}\n", activation,
-               activation == 0 ? "  EMPTY - CPTC activate_chain has no station/session work" : "");
+               activation == 0 ? "  empty" : "");
 
     int node = activation, ordinal = 0;
     std::set<int> seen;
@@ -2598,8 +2594,8 @@ void MonitorCli::drainWorkStationScanQueue(As36ControlStorageProcessor& csp, con
         // here; SIM/36 does not carry that experiment.
         ok = csp.postConsoleSignOnRequest(tub, "scan queue exact autosignon request") && ok;
         ok = csp.postConsoleSignOnStatement(tub, "scan queue exact autosignon statement") && ok;
-        if (ok) fmt::print("WSQUEUE AUTOSIGNON posted via controller-selected TU {:06X}; run to observe #CPON/#SVAT/QH112\n", tub);
-        else fmt::print("WSQUEUE AUTOSIGNON could not post the complete experiment\n");
+        if (ok) fmt::print("WSQUEUE AUTOSIGNON posted via controller-selected TU {:06X}\n", tub);
+        else fmt::print("WSQUEUE AUTOSIGNON: post failed\n");
         return;
     }
 
@@ -2648,7 +2644,7 @@ void MonitorCli::tuTopology(const std::vector<std::string>& a)
     }
     auto& st = m_.state;
     const int published = st.readAddr24(GuestLowStorage::kSystemConsoleUnitBlockPointer);
-    fmt::print("Workstation TU topology (read-only)\n");
+    fmt::print("Workstation TU topology\n");
     fmt::print("  SCADMTUB 092A..092C = {:06X}{}\n", published,
                published != 0 && canReadGuest(published, 2) && st.readHalf(published) == WorkStationIob::kUnitBlockEyecatcher
                    ? " (valid TU)" : published == 0 ? " (null)" : " (not a readable TU)");
@@ -2839,10 +2835,10 @@ void MonitorCli::workstationSessionState(bool arm)
     if (unitZeroNodes.size() > 1)
         fmt::print("  identity warning: {} QH50 TUs claim unit 00: {}\n", unitZeroNodes.size(), hexJoin(unitZeroNodes));
     if (!f7WithoutOc.empty())
-        fmt::print("  classifier warning: F7 is already on {}, but its OC association is null; #CPTC advances at +11AA before the F7 handler\n",
+        fmt::print("  classifier warning: F7 set with a null OC: {}\n",
                    hexJoin(f7WithoutOc));
     else if (!f7Nodes.empty())
-        fmt::print("  classifier: F7 node(s) with a non-null OC: {}\n", hexJoin(f7Nodes));
+        fmt::print("  classifier: F7 nodes with a non-null OC: {}\n", hexJoin(f7Nodes));
     if (arm)
         fmt::print("symbolic TU association/OC active-byte watches armed ({} derived, {} total); `watch off` clears\n",
                    st.watchCount() - watchCountBefore, st.watchCount());
@@ -2903,14 +2899,13 @@ void MonitorCli::svtubDecisionState(const std::vector<std::string>& a)
     fmt::print("  exact clone gates: +20.01={} [1573], +3=C0={} [157A], +0.01={} [1581], +13.02={} [159D], +13.01 clear={} [15AF]\n",
                rebuild ? "yes" : "no", terminal ? "yes" : "no", cloneKind ? "yes" : "no", cloneRequested ? "yes" : "no",
                !cloneSuppressed ? "yes" : "no");
-    const char* decision = !rebuild ? "first failure +20.01 clear: 1576 exits the rebuild tail (1054 takes the ordinary build path)"
+    const char* decision = !rebuild ? "first failure +20.01 clear: 1576 exits the rebuild tail"
                            : !terminal ? "first failure +3 != C0: printer path exits before cloning"
                            : !cloneKind ? "first failure +0.01 clear: 1581 rejects the clone"
                            : !cloneRequested ? "first failure +13.02 clear: 15A3 exits before cloning"
                            : cloneSuppressed ? "first failure +13.01 set: 15B2 diverts around the clone body"
                                              : "all five pass: clone body at 15B6 is eligible";
     fmt::print("  clone decision: {}\n", decision);
-    fmt::print("  cfg+13.02 is also tested by the #MSIPL 12BE caller before its second #SVTUB call\n");
 }
 
 }  // namespace sim36::monitor

@@ -183,8 +183,8 @@ check "tb  no longer waiting               " "$task1l  e3 c2 00 02 00 00 00 fc"
 check "31  the task work area runs out     " 'no 2042 sectors of task work area'
 check "31  ...with the assign's own code 4000" 'block freed, code 804000'
 check "31  Q bit 7 takes ATASK to the wait  " 'no swap area, Q bit 7 set; ATASK waits with mask 4000'
-check "31  the general wait sets tb+4 0C   " 'the general wait - tb+4 |= 0C and TB_WMASK at tb+8..9 is now 4000'
-check "31  the wait code is the general 20 " 'SVC 31: the task wait - task block 0F00 waits on TB_STAT2 (tb+5) = 20'
+check "31  the general wait sets tb+4 0C   " 'general wait: tb+4 |= 0C, TB_WMASK at tb+8..9 is now 4000'
+check "31  the wait code is the general 20 " 'SVC 31: task block 0F00 waits on TB_STAT2 (tb+5) = 20'
 check "31  ...and dispatching is enabled   " 'task dispatching was disabled and is now enabled'
 # The IPL task's own bytes: tb+4 = 8C (waiting | the event wait's 0C), tb+5 = 20 the
 # general wait, tb+8..9 = 4000 - "task work area allocate failure", SA21-9436 3-69.

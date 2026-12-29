@@ -1134,7 +1134,7 @@ TEST_CASE("svc44: operator messages are printed on a change and summarised once 
     CHECK(out.size() == 1);
     log.report("down", "link down", 61 * kSecond);
     REQUIRE(out.size() == 2);
-    CHECK(out[1] == "link down (repeated 6 time(s) in the last minute or more)");
+    CHECK(out[1] == "link down; repeated 6 times");
     log.report("up", "link up", 62 * kSecond);
     CHECK(out.back() == "link up");
 }

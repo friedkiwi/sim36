@@ -224,7 +224,7 @@ void MonitorCli::stopExecution(const std::vector<std::string>& a)
     }
     fmt::print("execution: stopped after {} instructions; {}\n", liveInstructions_,
                m_.msp().stopped() ? (m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason())
-                                  : "machine remains runnable ('start' resumes)");
+                                  : "'start' resumes");
 }
 
 void MonitorCli::joinLiveThread()
@@ -361,7 +361,7 @@ long long MonitorCli::driveMachine(long long cap, int pollSeconds)
         if (As36ControlStorageProcessor* native = cp.nativeModel())
             return driveNativeMachine(native, cap, pollSeconds);
         throw std::runtime_error(fmt::format(
-            "the {} control storage processor is virtual but has no run loop", cp.modelName()));
+            "the {} control storage processor has no run loop", cp.modelName()));
     case CspKind::Microcode:
         return driveMicrocodeMachine(cap, pollSeconds);
     }
@@ -381,8 +381,7 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
     using clock = std::chrono::steady_clock;
     auto* cp = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor());
     if (cp == nullptr)
-        throw std::logic_error(fmt::format("the {} control storage processor is of the microcode kind but is not "
-                                           "the microcode control processor",
+        throw std::logic_error(fmt::format("the {} control storage processor is not a microcode processor",
                                            m_.controlProcessor().modelName()));
     // Small enough that a live command or a stop is taken within a few
     // milliseconds of guest work.
@@ -391,7 +390,15 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
     const clock::time_point deadline =
         hasDeadline ? clock::now() + std::chrono::seconds(pollSeconds) : clock::time_point::max();
     long long total = 0;
-    pacer_.reset();
+    // Terminals on a TWX1 cable run in real time, so each message to them
+    // goes out in real time too.  The rest of the guest waits only for a
+    // partner on the communications line.
+    struct Pace {
+        machine::Machine& m;
+        ~Pace() { m.paceTwinaxLines(nullptr); }
+    } pace{m_};
+    m_.paceTwinaxLines(&liveStopRequested_);
+    machine::RealTimePacer linkPacer;
     while (total < cap) {
         if (livePending_.load() != 0) pumpLiveWork();
         if (liveStopRequested_.load()) break;
@@ -399,12 +406,13 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         const long long slice = std::min(kSlice, cap - total);
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
         total += ran;
-        // Terminals on a TWX1 cable and a partner on the communications line
-        // run in real time, so the guest does too while there are any.
+        m_.watchTwinaxClients(cp->state().clockTime);
+        // A partner on the communications line runs in real time, so the
+        // whole guest does too while there is one.
         if (m_.runsInRealTime())
-            std::this_thread::sleep_for(pacer_.lead(cp->state().clockTime, clock::now()));
+            std::this_thread::sleep_for(linkPacer.lead(cp->state().clockTime, clock::now()));
         else
-            pacer_.reset();
+            linkPacer.reset();
         if (cp->powerOffRequested()) break;
         if (ran < slice || cp->state().stop != processors::microcode::CspStop::None) {
             fmt::print("{}\n", cp->statusText());
@@ -951,7 +959,7 @@ void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devic
         "",
         fmt::format("Work station {} is not configured in SSP.", s.id()),
         "",
-        fmt::format("SSP has no display station at unit {:02X}, so nothing will be shown here.", unit),
+        fmt::format("SSP has no display station at unit {:02X}.", unit),
         fmt::format("Display stations SSP has configured: {}", configured),
         "",
         "Disconnect and choose one of those, or add this station with CNFIGSSP",
