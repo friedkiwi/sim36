@@ -328,7 +328,7 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
                    "sectors at {} and {}{}",
                    kUdtSector, oldId, oldPersonality, emulatorTable ? "refreshed" : "synthesized",
                    rec[11], written, 2 * kUdtPersistedSectors, kUdtSector, kUdtMirrorSector,
-                   written == 0 ? " (attachment is read-only)" : "");
+                   written == 0 ? "; attachment is read-only" : "");
     } else {
         // A table this emulator did not write is the volume's own hardware
         // description and is otherwise walked as it stands.  The machine's
@@ -352,7 +352,7 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
                            "{}/{} sectors at {} and {}{}",
                            fmt::join(declared, " "), fmt::join(configuredLines, " "), written,
                            2 * kUdtPersistedSectors, kUdtSector, kUdtMirrorSector,
-                           written == 0 ? " (attachment is read-only)" : "");
+                           written == 0 ? "; attachment is read-only" : "");
             }
         }
     }
@@ -376,12 +376,11 @@ void As36ControlStorageProcessor::buildFromUnitDefinitionTable()
 
     if (cfg_.iplRequestsReload()) {
         m_.writeByte(0x8B2, static_cast<uint8_t>(m_.readByte(0x8B2) | kB2ParameterBit));
-        trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 SET -> a reload is requested -> 08B2 |= {:02X} "
-                   "(the IPL)",
+        trace_.csp("UDT: IPL source '{}': IPL parameter byte bit 01 set, reload requested; 08B2 |= {:02X}",
                    cfg_.iplSourceName, kB2ParameterBit);
     } else {
-        trace_.csp("UDT: IPL source '{}' -> IPL parameter byte bit 01 CLEAR -> no reload requested, the IPL skips the "
-                   "08B1/08B2 writes",
+        trace_.csp("UDT: IPL source '{}': IPL parameter byte bit 01 clear, no reload requested; 08B1/08B2 not "
+                   "written",
                    cfg_.iplSourceName);
     }
 
@@ -458,7 +457,7 @@ void As36ControlStorageProcessor::prepareMicrocodeArea()
     for (uint8_t s : GuestLowStorage::diskRecordSelectors(diskRecords_))
         if (std::find(selectors.begin(), selectors.end(), s) == selectors.end()) selectors.push_back(s);
     for (uint8_t s : selectors) m_.writeByte(kAttachmentMap + s, 0xFF);
-    trace_.csp("microcode: attachment map {:04X}: FF at selector(s) [{:02X}] (model {}, identity {:02X})",
+    trace_.csp("microcode: attachment map {:04X}: FF at selectors [{:02X}] (model {}, identity {:02X})",
                kAttachmentMap, fmt::join(selectors, " "), cfg_.machineModel().name, identity);
 
     if (!directory) return;
@@ -501,7 +500,7 @@ std::optional<std::vector<MicrocodeEntry>> As36ControlStorageProcessor::ensureMi
     trace_.csp("microcode: identity {:02X} and no load-module directory at sector {} -> wrote the baseline over "
                "{}/{} sectors{}",
                identity, MicrocodeDirectory::kFirstSector, written, MicrocodeDirectory::kSectors,
-               written == 0 ? " (attachment is read-only)" : "");
+               written == 0 ? "; attachment is read-only" : "");
     trace_.csp("microcode: baseline 8080 image base {}, C104 sector {} length {}, FEFE limit {} control record {}",
                MicrocodeDirectory::kBaselineImageBase, MicrocodeDirectory::kBaselineUdtSector,
                MicrocodeDirectory::kBaselineUdtLength, MicrocodeDirectory::kBaselineLimit,
@@ -703,7 +702,7 @@ void As36ControlStorageProcessor::loadPhase1FromTape(uint8_t* buf, int bytes)
     }
 
     if (!found)
-        fail(fmt::format("ipl_source = tape, but {} carries no {} data set, so it is not an IPL volume",
+        fail(fmt::format("ipl_source = tape, but {} carries no {} data set",
                          tape->path(), kIplDataSet));
     if (!atData)
         fail(fmt::format("{} on {} has no tape mark between its header labels and data", kIplDataSet, tape->path()));
@@ -814,7 +813,7 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     lastRefusal_.clear();
 
     if (!isImplemented(req.r)) {
-        refuse("SVC {:02X} is not an implemented R-byte (SvcTable): error stop 6", req.r);
+        refuse("SVC {:02X} is not an implemented R-byte: error stop 6", req.r);
         return false;
     }
 
@@ -831,11 +830,11 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     if (liveOwner_.state != LiveOwnerState::Running &&
         !(liveOwner_.state == LiveOwnerState::Idle && monitorCallAtPark_)) {
         ownershipCheck(fmt::format("SVC {:02X} issued while no task's registers are live", req.r), "the SVC entry");
-        return refuse("SVC {:02X}: machine check - the MSP issued a supervisor call with register owner {}", req.r,
+        return refuse("SVC {:02X}: machine check: supervisor call with register owner {}", req.r,
                       describeLiveOwner());
     }
     if (!enterSupervisorContext(fmt::format("SVC {:02X} entry", req.r)))
-        return refuse("SVC {:02X}: machine check - register ownership at the entry spill", req.r);
+        return refuse("SVC {:02X}: machine check: register ownership at the entry spill", req.r);
     // ... and the CALL itself, which is stamped into the same block: rb+22
     // the R-byte, rb+21 the Q-byte, rb+16..18 the inline parameters.
     stampRequest(currentRequestBlock_, req);
@@ -885,7 +884,7 @@ bool As36ControlStorageProcessor::svc(SvcRequest& req)
     if (!leaveSupervisorContext(fmt::format("SVC {:02X} exit", req.r))) {
         std::string check;
         check.swap(pendingMachineCheck_);
-        ok = refuseText(check.empty() ? fmt::format("SVC {:02X}: machine check - register ownership at the exit", req.r)
+        ok = refuseText(check.empty() ? fmt::format("SVC {:02X}: machine check: register ownership at the exit", req.r)
                                       : check);
     }
     return ok;
@@ -932,7 +931,7 @@ bool As36ControlStorageProcessor::extendedControlStore(uint8_t q, uint8_t r, uin
 {
     lastRefusal_.clear();
     if (!enterSupervisorContext("XFER entry"))
-        return refuse("XFER {:02X},{:02X} at {:04X}: machine check - register ownership at the entry spill", q, r,
+        return refuse("XFER {:02X},{:02X} at {:04X}: machine check: register ownership at the entry spill", q, r,
                       sourceIar);
     if (currentRequestBlock_ != 0) {
         m_.writeByte(currentRequestBlock_ + RequestBlock::kOffOpcode, 0xF5);
@@ -1023,7 +1022,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
         case 0x4C: {   // Action Control Element Build and Queue
             int ace = aces_.buildAndQueue(req.requestBlock, req.taskBlock, req.q, req.inline1);
             if (ace == 0)
-                return refuse("SVC 4C: the element builder could not build and queue an action control element (queue header {})",
+                return refuse("SVC 4C: cannot build and queue an action control element (queue header {})",
                               req.inline1);
             return true;
         }
@@ -1100,7 +1099,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
         case SvcTable::kSpoolWriterSvc: return releaseTwoSpoolWriterCall(req);
 
         default:
-            return refuse("SVC {:02X} ({}) is dispatched but not yet implemented - there is no handler for this R-byte",
+            return refuse("SVC {:02X} ({}) is not implemented",
                           req.r, svcClassName(classify(req.r)));
     }
 }
@@ -1156,7 +1155,7 @@ bool As36ControlStorageProcessor::systemControlBlockAccess(SvcRequest& req)
         // control storage word, and nothing outside the direct area is
         // modelled here, so the call stops rather than answer a guess.
         if (microcodeIdentity())
-            return refuse("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside the modelled {}..{}",
+            return refuse("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside {}..{}",
                           word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
         trace_.csp("SVC 0F: direct area word {} (area {}, displacement {:02X}) is outside {}..{}; error stop 79",
                    word, word >> 8, word & 0xFF, DirectArea::kFirstWord, DirectArea::kLastWord);
@@ -1420,7 +1419,7 @@ bool As36ControlStorageProcessor::assign(SvcRequest& req)
 
     int at = heap_.allocate(length);
     if (at == 0 && (req.q & kWaitForSpace) != 0) {
-        trace_.csp("SVC 06: no space for {} bytes and Q bit 7 asks to wait; there is no dispatcher to wait on", length);
+        trace_.csp("SVC 06: no space for {} bytes; Q bit 7 wait not supported", length);
         return false;
     }
 
@@ -1474,8 +1473,7 @@ bool As36ControlStorageProcessor::deviceSvcThenWait(SvcRequest& req, int ace)
 
     if (bool ok = deviceSvc(req, ace); !ok || (req.q & kWaitOnThisEvent) == 0) return ok;
     std::string call = fmt::format("SVC {:02X} Q bit 7", req.r);
-    trace_.csp("{}: wait on this event - the SVC handler enters the event wait with the request's Q byte {:02X} and XR1 "
-               "{:06X}",
+    trace_.csp("{}: wait on this event, Q byte {:02X}, XR1 {:06X}",
                call, req.q, RequestBlock::readXr1Field(m_, req.requestBlock));
     return eventWait(req, call);
 }
@@ -1501,8 +1499,7 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
         return ok;
     }
     if (!ok)
-        refuse("SVC {:02X}: the device set refused the request (DeviceSvc returned false; IOB {:06X}, command {:02X}, ace "
-               "{:04X})",
+        refuse("SVC {:02X}: device request refused (IOB {:06X}, command {:02X}, ace {:04X})",
                req.r, submittedBlock, submittedCommand, ace);
     if (ace != 0 && submittedBlock != 0 && devices_.isPending(submittedBlock)) {
         pendingDeviceAces_[submittedBlock] = ace;
@@ -1573,8 +1570,8 @@ bool As36ControlStorageProcessor::deviceSvc(SvcRequest& req, int ace)
                 // the next all-tasks-waiting boundary is a deterministic
                 // stand-in for that latency, with no host clock.
                 pendingConfigurePowerOnTub_ = tub;
-                trace_.csp("SVC 43 Configure success tail: power-on AID for TU {:06X} deferred to the next idle boundary "
-                           "(device-latency experiment)",
+                trace_.csp("SVC 43 Configure success tail: power-on AID for TU {:06X} deferred to the next idle "
+                           "boundary",
                            tub);
             } else {
                 deliverWorkStationControllerFunction(tub, 0xF7, true, true, "SVC 43 Configure success tail", false);
@@ -1608,7 +1605,7 @@ void As36ControlStorageProcessor::createTranslationFile(int rb, const std::strin
 {
     const AtrFile* p = atrFiles_.allocate(rb);
     m_.writeAddr24(rb + RequestBlock::kOffTranslationHandle, p->handle());
-    trace_.csp("{}: request block {:04X} owns ATR file {:04X} (rb+56..58; request block build, IPL)", call, rb,
+    trace_.csp("{}: request block {:04X} owns ATR file {:04X}", call, rb,
                p->handle());
 }
 
@@ -1616,7 +1613,7 @@ void As36ControlStorageProcessor::releaseTranslationFile(int rb, const std::stri
 {
     int handle = m_.readAddr24(rb + RequestBlock::kOffTranslationHandle);
     if (atrFiles_.free(handle, rb))
-        trace_.csp("{}: ATR file {:04X} released by request block {:04X} (request block free)", call, handle, rb);
+        trace_.csp("{}: ATR file {:04X} released by request block {:04X}", call, handle, rb);
     else
         trace_.csp("{}: request block {:04X} has no ATR file of its own (rb+56..58 = {:04X}); nothing freed",
                    call, rb, handle);

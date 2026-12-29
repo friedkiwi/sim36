@@ -123,7 +123,7 @@ void AssistContext::setTaskAddress(int offset, int value) { machine_.writeAddr24
 void AssistContext::failedStorage(const char* operation, int address, int length)
 {
     if (!storageFailure_.empty()) return;
-    storageFailure_ = fmt::format("{} of {} byte(s) at guest {:06X} failed", operation, length,
+    storageFailure_ = fmt::format("{} of {} bytes at guest {:06X} failed", operation, length,
                                   address & 0xFFFFFF);
     if (machine_.faulted()) storageFailure_ += ": " + machine_.faultMessage();
     trace_.csp("extended-control-storage assist: {}", storageFailure_);

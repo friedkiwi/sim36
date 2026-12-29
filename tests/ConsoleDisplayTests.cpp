@@ -622,10 +622,10 @@ TEST_CASE("console display: text under a nondisplay attribute is not shown")
 
         const std::vector<std::string>& log = display.log();
         auto logged = [&](const std::string& line) { return std::find(log.begin(), log.end(), line) != log.end(); };
-        CHECK(logged("PUT 5,3 (nondisplay, 6 byte(s))"));
+        CHECK(logged("PUT 5,3 (nondisplay, 6 bytes)"));
         CHECK(logged("PUT 5,10 'SHOWN'"));
         CHECK(logged("PUT 6,2 'STILL'"));
-        CHECK(logged("PUT 8,2 (nondisplay, 8 byte(s))"));
+        CHECK(logged("PUT 8,2 (nondisplay, 8 bytes)"));
         for (const std::string& line : log) {
             CHECK(line.find("SECRET") == std::string::npos);
             CHECK(line.find("PASSWORD") == std::string::npos);

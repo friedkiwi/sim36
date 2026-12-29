@@ -202,7 +202,7 @@ void FixedDiskDrive::writeSector(long long linear, const uint8_t* data)
 
 std::string FixedDiskDrive::describe(uint64_t now) const
 {
-    return fmt::format("drive ({} MB): {}, start latch {}, cylinder {}{}, control {:02X}{}, {} sector(s) written",
+    return fmt::format("drive ({} MB): {}, start latch {}, cylinder {}{}, control {:02X}{}, {} sectors written",
                        capacity_.megabytes, ready(now) ? "ready" : "coming up to speed", started_ ? "on" : "off", cylinder_,
                        seeking(now) ? " (seeking)" : "", control_, fault_ ? ", fault" : "", store_->written.size());
 }

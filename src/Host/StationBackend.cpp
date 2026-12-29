@@ -85,7 +85,7 @@ void StationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>& ses
 {
     if (!session->readySignalled()) return;
     powerOffPending_ = true;
-    trace_->ws("{}: session gone after being present - display powered off", label_);
+    trace_->ws("{}: session gone; display powered off", label_);
     signalMachine();
 }
 
@@ -743,7 +743,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
     }
     trace_->ws("{}: record in  {}", label(), r.toString());
     if (stale) {
-        trace_->ws("{}: {} discarded - typed on a screen whose session has ended; nothing has been written since",
+        trace_->ws("{}: {} discarded; session ended",
                    label(), r.toString());
         return;
     }
@@ -753,15 +753,15 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             // sense, class/type/code.  The output it rejects is already
             // gone; the record is evidence, not input.
             const std::string sense = size >= 4 ? hexDash(r.data.data(), 4) : hexDash(r.data.data(), size);
-            trace_->ws("{}: client NEGATIVE RESPONSE to the last output, sense {} - not input, not queued", label(),
+            trace_->ws("{}: client negative response to the last output, sense {}", label(),
                        sense.empty() ? std::string("(none)") : sense);
             return;
         }
         case InboundClass::TestRequest:
-            trace_->ws("{}: Test Request key - handled at the display, nothing is reported to the guest", label());
+            trace_->ws("{}: Test Request key handled at the display", label());
             return;
         case InboundClass::HelpInError:
-            trace_->ws("{}: Help pressed in an operator-error state (error code {}) - not input, not queued", label(),
+            trace_->ws("{}: Help pressed in an operator-error state (error code {}); not queued", label(),
                        size > 0 ? hexDash(r.data.data(), std::min(size, 2)) : std::string("(none)"));
             return;
         case InboundClass::Acknowledgement:
@@ -772,8 +772,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             return;
         case InboundClass::SaveResponse:
             if (!queued) {
-                trace_->ws("{}: unsolicited Save Screen response dropped - the console answers Save Screen from its own "
-                           "display state",
+                trace_->ws("{}: unsolicited Save Screen response dropped",
                            label());
                 return;
             }
@@ -784,7 +783,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
     if (overran && kind == InboundClass::Control)
         trace_->ws("{}: unsolicited control slot overwritten by newer {}", label(), flagsName(r.flags));
     else if (overran && kind == InboundClass::Input)
-        trace_->ws("{}: park slot overwritten: a newer response arrived before the guest read the last one",
+        trace_->ws("{}: park slot overwritten by a newer response",
                    label());
     // Publish the queued record/control before raising its latch.  The guest
     // thread may poll immediately at a preemption point; exposing the latch
@@ -1558,7 +1557,7 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
                    label(), length, records.size());
     for (const std::vector<uint8_t>& record : records) {
         const int payload = static_cast<int>(record.size()) - kPrintRecordHeaderBytes;
-        if (!sendRecord(record, payload, fmt::format("print record, {} byte(s) of data stream", payload))) return false;
+        if (!sendRecord(record, payload, fmt::format("print record, {} bytes of data stream", payload))) return false;
     }
     return true;
 }
@@ -1648,7 +1647,7 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
     if (jobBytes_.empty()) return true;
     const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
     if (text.empty()) {
-        trace_->ws("{}: end of job, but its {} bytes of data stream print nothing - no job file", label(),
+        trace_->ws("{}: end of job, {} bytes of data stream print nothing; no job file", label(),
                    jobBytes_.size());
         jobBytes_.clear();
         return true;
@@ -1750,12 +1749,12 @@ bool PrinterBackend::endJob()
         return true;
     }
     if (!streamPrinted_) {
-        trace_->ws("{}: end of job, but nothing has printed since the last one - no null print record", label());
+        trace_->ws("{}: end of job, nothing printed; no null print record", label());
         return true;
     }
     const uint8_t nul[] = {0x00};
     std::vector<uint8_t> record = printRecord(nul, 0, 1, kFlagLastOfChain);
-    bool sent = sendRecord(record, 0, "null print record - end of job");
+    bool sent = sendRecord(record, 0, "null print record, end of job");
     if (sent) {
         jobsEnded_++;
         recordsSent_--;
@@ -1805,8 +1804,7 @@ void PrinterBackend::onRecord(const WorkstationRecord& r)
         return;
     }
     if (op == kOpcodeClear) {
-        trace_->ws("{}: client sent Clear Print Buffers - recorded, not acted on: nothing on the guest path takes a "
-                   "printer-originated clear",
+        trace_->ws("{}: client sent Clear Print Buffers; ignored",
                    label());
         return;
     }

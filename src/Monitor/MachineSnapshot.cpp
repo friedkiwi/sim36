@@ -442,9 +442,9 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         if (machine->scheduler.pending() != 0)
             throw std::runtime_error("save snapshot requires an empty scheduler queue; run to a device boundary first");
         if (machine->devices().pendingScreenSaveCount() != 0)
-            throw std::runtime_error("save snapshot cannot cross an outstanding terminal Save Screen round trip");
+            throw std::runtime_error("save snapshot must wait: a terminal Save Screen is outstanding");
         if (machine->devices().pendingScreenReadCount() != 0)
-            throw std::runtime_error("save snapshot cannot cross an outstanding terminal Read Screen round trip");
+            throw std::runtime_error("save snapshot must wait: a terminal Read Screen is outstanding");
         // An outstanding PUT-with-invite is carried: the device set saves
         // each one's IOB, unit and unit block, the station its read mode,
         // and the console its screen and read command, so the operator's
@@ -579,10 +579,9 @@ MachineSnapshot::Index MachineSnapshot::readIndex(Reader& r)
     index.version = r.i32();
     if (index.version != kVersion) {
         if (index.version > 0 && index.version < kFirstIndexedVersion)
-            invalid(fmt::format("checkpoint version {} predates the section index (version {}); this build reads version {} only",
-                                index.version, kFirstIndexedVersion, kVersion));
-        invalid(fmt::format("unsupported checkpoint version {}: this build reads version {} only, and checkpoints "
-                            "do not migrate",
+            invalid(fmt::format("checkpoint version {} predates the section index; this build reads version {} only",
+                                index.version, kVersion));
+        invalid(fmt::format("unsupported checkpoint version {}; this build reads version {} only",
                             index.version, kVersion));
     }
     const int count = boundedInt(r.i32(), 0, 1024, "checkpoint section count");
@@ -930,7 +929,7 @@ EmulatorConfig MachineSnapshot::readConfig(Reader& r)
     const int32_t origin = r.i32();
     if (origin < static_cast<int32_t>(configuration::ModelOrigin::Explicit) ||
         origin > static_cast<int32_t>(configuration::ModelOrigin::Default))
-        invalid(fmt::format("model origin {} is not one this build knows", origin));
+        invalid(fmt::format("unknown model origin {}", origin));
     c.modelOrigin = static_cast<configuration::ModelOrigin>(origin);
     c.modelEvidence = r.string();
     c.cspType = r.string();

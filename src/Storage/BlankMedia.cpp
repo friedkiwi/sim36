@@ -79,7 +79,7 @@ bool allDigits(const std::string& s)
 [[noreturn]] void badSize(const std::string& text, const std::string& why)
 {
     throw std::invalid_argument(fmt::format(
-        "disk size '{}': {}; give a multiple of 5M (such as 200M) or a byte count, a multiple of {}",
+        "disk size '{}': {}; give a multiple of 5M (such as 200M) or of {} bytes",
         text, why, BlankMedia::kBlockBytes));
 }
 
@@ -96,8 +96,7 @@ void checkRange(const std::string& text, long long bytes)
         badSize(text, fmt::format("{} sectors leave no room past the {}-sector IPL region", sectors,
                                   BlankMedia::kIplRegionSectors));
     if (sectors > BlankMedia::kMaxDiskSectors)
-        badSize(text, fmt::format("{} sectors is more than the {} the guest can address (low storage holds "
-                                  "the disk end in 24 bits; the largest size in M is {}M)",
+        badSize(text, fmt::format("{} sectors is more than the maximum of {} ({}M)",
                                   sectors, BlankMedia::kMaxDiskSectors,
                                   (BlankMedia::kMaxDiskSectors * BlankMedia::kSectorBytes / BlankMedia::kMegabyte) / 5 * 5));
 }
@@ -119,9 +118,8 @@ long long BlankMedia::parseDiskBytes(const std::string& raw)
         if (m % 5 != 0) {
             const long long down = m / 5 * 5, up = down + 5;
             badSize(text, fmt::format(
-                "{}M is {} sectors, which is not a whole number of {}-sector blocks, and SSP refuses such a "
-                "disk (SYS-2848, number of blocks on drive is not a multiple of 10); the nearest sizes are {}{}M",
-                m, bytes / kSectorBytes, kBlockSectors, down > 0 ? fmt::format("{}M and ", down) : "", up));
+                "{}M is not a whole number of {}-sector blocks (SYS-2848); the nearest sizes are {}{}M", m,
+                kBlockSectors, down > 0 ? fmt::format("{}M and ", down) : "", up));
         }
         return bytes;
     }
@@ -135,9 +133,9 @@ long long BlankMedia::parseDiskBytes(const std::string& raw)
     checkRange(text, bytes);
     if (bytes % kBlockBytes != 0) {
         const long long down = bytes / kBlockBytes * kBlockBytes;
-        badSize(text, fmt::format("{} bytes is not a whole number of {}-sector blocks ({} bytes each), and SSP "
-                                  "refuses such a disk (SYS-2848); the nearest sizes are {} and {} bytes",
-                                  bytes, kBlockSectors, kBlockBytes, down, down + kBlockBytes));
+        badSize(text, fmt::format("{} bytes is not a whole number of {}-byte blocks (SYS-2848); the "
+                                  "nearest sizes are {} and {} bytes",
+                                  bytes, kBlockBytes, down, down + kBlockBytes));
     }
     return bytes;
 }
@@ -172,7 +170,7 @@ std::string BlankMedia::DisketteFormat::typeName() const
 
 std::string BlankMedia::DisketteFormat::describe() const
 {
-    return fmt::format("{}-inch {}, {} cylinders x {} head(s) x {} x {} B data, {} bytes",
+    return fmt::format("{}-inch {}, {} cylinders x {} heads x {} x {} B data, {} bytes",
                        eightInch ? "8" : "5.25", diskette1 ? "Diskette 1" : "two-sided (2D)", kCylinders, heads(),
                        sectorsPerTrack(), dataSectorBytes, totalBytes());
 }

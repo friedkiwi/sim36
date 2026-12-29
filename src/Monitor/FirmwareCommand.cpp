@@ -100,11 +100,10 @@ void SimulatorSession::setFirmware(const Args& a)
         // Only an optional file can be left out: the panel program (the
         // panel's functions are then modelled).  A ROS cannot.
         if (r.role != firmware::FirmwareRole::PanelProgram)
-            throw MonitorError(fmt::format("the {} cannot be left out; 'none' is for an optional file such as "
-                                           "5362-panel",
+            throw MonitorError(fmt::format("the {} is required; 'none' is only for an optional file",
                                            firmware::firmwareNoun(r)));
         definition_.firmwarePaths[r.item] = "none";
-        fmt::print("firmware {}: not used; the panel's functions are modelled\n", r.item);
+        fmt::print("firmware {}: not used\n", r.item);
         return;
     }
     if (eq(a[3], "default")) {
@@ -169,7 +168,7 @@ void SimulatorSession::firmwareCommand(const Args& a)
                 if (&r != &sel && !(model && r.model == sel.model)) continue;
             }
             if (firmwarePath(r.item) == "none") {
-                fmt::print("{}  {:<11}  not used ('set firmware {} none'); the panel is modelled\n", r.item,
+                fmt::print("{}  {:<11}  not used ('set firmware {} none')\n", r.item,
                            r.fileName, r.item);
                 continue;
             }

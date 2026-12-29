@@ -91,7 +91,7 @@ check "24  B is queued on 39 and on 40     " 'SVC 0E: block 0C00 queued FIFO'
 check "24  ...at the priority it asked for " 'SVC 24: task block 0C00 priority 40 + 4*0 -> tb+7 = 40'
 
 # --- SVC 1E, the wait itself -------------------------------------------------
-check "1E  TB_STAT2 is tb+5, and takes 02  " 'SVC 1E: the task wait - task block 0F00 waits on TB_STAT2 (tb+5) = 02'
+check "1E  TB_STAT2 is tb+5, and takes 02  " 'SVC 1E: task block 0F00 waits on TB_STAT2 (tb+5) = 02'
 check "1E  the waiter leaves the ready list" 'block 0F00 dequeued'
 check "1E  enables dispatching             " 'task dispatching was disabled and is now enabled'
 check "1E  the dispatcher picks B          " 'SVC 1E: dispatch 0F00 -> 0C00'
@@ -124,19 +124,19 @@ check "17  suspend check refuses tb+14..15 " 'SVC 17: the suspend check refuses 
 check "17  refused -> PSR High             " 'PSR 04'
 check "17  the wait is deferred to tb+6    " 'wait deferred into tb+6 = 02'
 check "17  D now shows tb+6 = 02           " '000d80  e3 c2 00 04 80 20 02 30 00 02'
-check "17  accepted for B                  " 'SVC 17: the task wait - task block 0C00 waits on TB_STAT2 (tb+5) = 02'
+check "17  accepted for B                  " 'SVC 17: task block 0C00 waits on TB_STAT2 (tb+5) = 02'
 check "17  accepted -> PSR Equal           " 'PSR 01'
 check "17  B shows waiting, TB_STAT2 = 02  " '000c00  e3 c2 00 02 80 02 00 40 00 00'
 
 # --- SVC 00 ------------------------------------------------------------------
 check "00  TB_WMASK is tb+8..9, ORed in    " 'SVC 00: general wait on 0080 - TB_WMASK at tb+8..9 is now 0080'
-check "00  the wait code is 20             " 'SVC 00: the task wait - task block 0F00 waits on TB_STAT2 (tb+5) = 20'
+check "00  the wait code is 20             " 'SVC 00: task block 0F00 waits on TB_STAT2 (tb+5) = 20'
 check "00  A shows waiting, mask 0080      " '000f00  e3 c2 00 09 80 20 00 fc 00 80'
 check "00  the processor goes to C at 1200 " 'SVC 00: dispatch 0F00 -> 0CC0'
 
 # --- the no-task exit --------------------------------------------------------
 check "--  everything waits -> the MSP halts" 'no task is ready'
-check "--  and it names the no-task exit    " "the dispatcher's no-task exit"
+check "--  and it names the no-task exit    " 'the ready list (system queue 40) is empty; no-task exit'
 
 # --- a privileged operation in a program that is not privileged ---------------
 # LA q=A1 loads a PACT register, which SA21-9436 3-32 reserves for privileged

@@ -880,7 +880,7 @@ TEST_CASE("csp debug: with no attachments on the channel there is no cs:c0")
     mm.cli = std::make_unique<MonitorCli>(*mm.machine);
     CHECK(mm.csp().busCouplers().empty());
     CHECK(refusal([&] { mm.cli->executeTokens({"dis", "cs:c0"}); }) ==
-          "no controller processor at c0 on this machine's channel (it has none)");
+          "no controller processor at c0 on this machine's channel; it has none");
 }
 
 TEST_CASE("csp debug: csp-attachments and trace csp:c0 parse")

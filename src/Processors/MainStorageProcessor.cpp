@@ -230,7 +230,7 @@ bool MainStorageProcessor::stopOnServiceFault(const std::string& call, bool serv
         const std::string why = csp_.lastRefusal();
         refusal = why.empty() ? std::string("; the call was also refused") : "; the call was also refused:\n  " + why;
     }
-    m_.reportCheck("machine check - storage fault in the control storage processor", 0x1000,
+    m_.reportCheck("machine check: storage fault in the control storage processor", 0x1000,
                    fmt::format("{} ({}): {}{}", call, csp_.modelName(), message, refusal));
     stop(fmt::format("{}: the {} control storage processor faulted while servicing it: {}{}", call, csp_.modelName(),
                      message, refusal));
@@ -240,9 +240,7 @@ bool MainStorageProcessor::stopOnServiceFault(const std::string& call, bool serv
 std::string MainStorageProcessor::protectionStop() const
 {
     return fmt::format(
-        "{}; PMR {:02X}, PACT iar {:02X}. This is a level 5 interrupt to the control "
-        "processor (SA21-9436 1-30); it abnormally terminated the offending task, but "
-        "no other task was ready to dispatch, so the machine cannot continue.",
+        "{}; PMR {:02X}, PACT iar {:02X}; task terminated, no other task ready",
         protectionFault_.message(), m_.msp.pmr(), m_.msp.pactIar);
 }
 
@@ -297,9 +295,7 @@ bool MainStorageProcessor::refuseUnprivileged(const Instruction& insn)
     }
     if (outcome == MspEventOutcome::Level5Pending)
         return deferredWithoutSurfaces(fmt::format("{} at {:04X} while not privileged", insn.mnemonic, at));
-    stop(fmt::format("{} q={:02X} at {:04X} while not privileged - storage exception check. This is a level 5 "
-                     "interrupt to the control processor; no other task was ready to dispatch, so the machine "
-                     "cannot continue.",
+    stop(fmt::format("{} q={:02X} at {:04X} while not privileged; task terminated, no other task ready",
                      insn.mnemonic, insn.q, at));
     return false;
 }
@@ -324,7 +320,7 @@ bool MainStorageProcessor::invalidOpcode(const Instruction& insn, int fetch, con
     if (outcome == MspEventOutcome::Resume) {
         ++instructions_;
         atPreemptionPoint_ = true;
-        trace_.msp(iar, "{} is a burst exit to the A/36 host; resume at {:04X}", what, resumeIar);
+        trace_.msp(iar, "{}: burst exit; resume at {:04X}", what, resumeIar);
         return true;
     }
     m_.reportCheck("program check - unassigned opcode", 0x0000,
@@ -802,7 +798,7 @@ bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
     // step that actually refused is named, not merely the R-byte.
     if (!serviced) {
         const std::string why = csp_.lastRefusal();
-        const std::string tail = why.empty() ? std::string(" - the control storage processor gave no reason")
+        const std::string tail = why.empty() ? std::string("; no reason given")
                                              : ":\n  " + why;
         m_.reportCheck("SVC not serviced", 0x1000,
                        fmt::format("SVC {:02X} at {:04X} ({}){}", r, insn.address, csp_.modelName(), tail));
@@ -1215,7 +1211,7 @@ bool MainStorageProcessor::transfer(const Instruction& insn)
         return hardwareStop(MspStopCause::ExtendedControlStore,
                             static_cast<uint16_t>((insn.address + insn.length) & 0xFFFF), r, true);
     }
-    trace_.msp(insn.address, "XFER q={:02X} r={:02X} - transfer to emulated control storage", insn.q, r);
+    trace_.msp(insn.address, "XFER q={:02X} r={:02X} to emulated control storage", insn.q, r);
     m_.msp.iar = static_cast<uint16_t>((insn.address + insn.length) & 0xFFFF);
     ++instructions_;
     atPreemptionPoint_ = true;
@@ -1226,7 +1222,7 @@ bool MainStorageProcessor::transfer(const Instruction& insn)
     if (outcome == MspEventOutcome::Level5Pending)
         return deferredWithoutSurfaces(fmt::format("XFER {:02X},{:02X} at {:04X}", insn.q, r, insn.address));
     const std::string why = csp_.lastRefusal();
-    const std::string tail = why.empty() ? std::string(" - the control storage processor gave no reason")
+    const std::string tail = why.empty() ? std::string("; no reason given")
                                          : ":\n  " + why;
     m_.reportCheck("XFER not serviced", 0x1000,
                    fmt::format("XFER {:02X},{:02X} at {:04X} ({}){}", insn.q, r, insn.address,

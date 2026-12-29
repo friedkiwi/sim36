@@ -261,14 +261,14 @@ bool ActionControlElementQueue::post(int ace, int completionCode)
 {
     int ecm = 0;
     if (!ecmAddress(ace, ecm)) {
-        trace_.ace("posted {:04X} with missing translated-ECM provenance - request rejected", ace);
+        trace_.ace("posted {:04X} with missing translated-ECM provenance; request rejected", ace);
         return false;
     }
     if (ecm != 0) {
         Ecm::post(m_, ecm, completionCode);
         trace_.ace("posted {:04X} -> ecm {:06X}+6 = {:02X}", ace, ecm, 0x40 | (completionCode & 0x0F));
     } else {
-        trace_.ace("posted {:04X} with no event control mask - request ignored", ace);
+        trace_.ace("posted {:04X} with no event control mask; request ignored", ace);
     }
     return true;
 }
@@ -277,7 +277,7 @@ void ActionControlElementQueue::dump(std::FILE* out, int ace)
 {
     fmt::print(out, "ACE {:04X}\n", ace);
     fmt::print(out, "  +00 eyecatcher   {:04X} {}\n", m_.readHalf(ace),
-               m_.readHalf(ace) == ActionControlElement::kEyecatcher ? "(AC)" : "(NOT AC - not an ACE?)");
+               m_.readHalf(ace) == ActionControlElement::kEyecatcher ? "(AC)" : "(not AC)");
     fmt::print(out, "  +02 chain link   {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffChainLink));
     fmt::print(out, "  +05 tb byte 7    {:02X}\n", m_.readByte(ace + ActionControlElement::kOffTbByte7));
     fmt::print(out, "  +06 rb counter   {:04X}\n", m_.readHalf(ace + ActionControlElement::kOffRbCounter));

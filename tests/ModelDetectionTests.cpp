@@ -149,7 +149,7 @@ TEST_CASE("model detection: save config writes only an explicit model, and auto 
     CHECK_FALSE(s.definition().modelExplicit());
     CHECK(ConfigurationRenderer::renderReplay(s.definition()).find("set machine model") == std::string::npos);
     CHECK(ConfigurationRenderer::renderMachine(s.definition()).find(
-              "  chosen by              nothing yet: no model is set, so the next IPL detects it from the media\n") !=
+              "  chosen by              not set; the next IPL detects it from the media\n") !=
           std::string::npos);
 
     s.execute("set machine model 5364");

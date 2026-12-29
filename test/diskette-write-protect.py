@@ -182,7 +182,7 @@ def gate(floppy):
 
         out = monitor("create diskette0 %s 8 1024 --yes" % sim36env.monitor_path(floppy))
         out += monitor("show diskette0")
-        check("the monitor made a writable diskette", "(read-only" not in out and "diskette drive:" in out, out)
+        check("the monitor made a writable diskette", "access      read-write" in out and "diskette drive:" in out, out)
         message, screen = run("FROMLIBR %s,PROC,%s,I1,1,%s,%s" % (gate_content.PROCEDURE, SAVED, VOLID,
                                                                gate_content.LIBRARY))
         check("FROMLIBR to the writable diskette ends without a message", message is None, screen)
@@ -194,7 +194,7 @@ def gate(floppy):
         out = monitor("attach diskette0 %s" % sim36env.monitor_path(floppy))
         out += monitor("show diskette0")
         check("the diskette is attached read-only, shown as write-protected",
-              "write-protected diskette" in out, out)
+              "access      read-only" in out, out)
         before = digest(floppy)
         mark = len(transcript)
 

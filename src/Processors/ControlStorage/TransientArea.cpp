@@ -12,7 +12,7 @@ bool TransientArea::schedule(uint8_t id, uint8_t p2, uint8_t p3, int xr1, int xr
     // Identifiers above 40 are error 55.  The error itself is not modelled,
     // so the call cannot be reported as serviced.
     if (id > kMaxId)
-        return fail(fmt::format("transient {:02X}: above {:02X}, which is error 55; the error is not modelled", id, kMaxId));
+        return fail(fmt::format("transient {:02X}: above {:02X}; error 55 not supported", id, kMaxId));
     Request r{id, p2, p3, xr1, xr2, taskBlock, requestBlock};
     if (busy_) {
         queue_.push_back(r);
@@ -47,7 +47,8 @@ bool TransientArea::run(const Request& r)
     if (!host_.runTransient(r.id, r.p2, r.p3, r.xr1, r.xr2, r.taskBlock, r.requestBlock)) {
         busy_ = false;
         if (!hasEmulatedBody(r.id))
-            return fail(fmt::format("transient {:02X} ({}): no body here, inline {:02X} {:02X}, XR1 = {:06X}, XR2 = {:06X}",
+            return fail(fmt::format("transient {:02X} ({}): not supported, inline {:02X} {:02X}, XR1 = {:06X}, XR2 "
+                                    "= {:06X}",
                                     r.id, name(r.id), r.p2, r.p3, r.xr1, r.xr2));
         return fail(fmt::format("transient {:02X} ({}): body failed, inline {:02X} {:02X}, XR1 = {:06X}, XR2 = {:06X}",
                                 r.id, name(r.id), r.p2, r.p3, r.xr1, r.xr2));

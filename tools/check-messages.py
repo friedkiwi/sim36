@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Check SIM/36's message strings against docs/messages.md.
 
-The script reads every src/**/*.cpp and *.h, finds the string literals that
-are passed to a message call (an error, a printed result, a trace channel),
-and checks each against the rules:
+The script reads every string literal in src/**/*.cpp and *.h, and in the
+Python tools in tools/ (as "text"; docstrings and this script excepted).  The call a
+literal is passed to decides its kind (an error or printed result, a trace
+line).  Every other literal that reads as words is checked too, as "text": a
+fill-in value, a returned or appended string, a table entry.  Nothing is
+skipped because of where it stands.  The rules:
 
-  length     messages at most 100 characters, trace lines at most 120,
-             counted per output line on the format string before fill-in
+  length     messages at most 100 characters, trace lines and text at most
+             120, counted per output line on the format string before fill-in
   reasoning  words that explain the emulator's reasoning (rule 3)
   citation   manual numbers, RFCs, "section n", "chapter n" (rule 4)
   caps       all-caps verdict words such as REFUSED or NOT (rule 5)
-  plural     "(s)" plurals after a placeholder (rule 6)
+  plural     "(s)" plurals (rule 6)
+  aside      an explanation in parentheses or after a dash (rule 3)
 
 The check fails on any violation.
 
@@ -20,6 +24,7 @@ usage: check-messages.py [--root DIR]            check (the ctest)
 """
 
 import argparse
+import ast
 import hashlib
 import os
 import re
@@ -45,7 +50,7 @@ TRACE_CALLS = {"refuse", "refuseText", "refuseWithoutNativeSvc", "event", "note"
 EXEMPT_FUNCTION = re.compile(r"^(show|dump|describe|help|usage|render|list|status)([A-Z_]|$)", re.I)
 # A message whose text is an indented dump line or a usage line is exempt too:
 # "  field  value", "usage: ...", "break <hexaddr> [report] ...".
-EXEMPT_TEXT = re.compile(r"^(usage:|  +\S|\s*$|[a-z][\w-]*( [a-z][\w-]*)*:? ?[\[<])")
+EXEMPT_TEXT = re.compile(r"^(usage:|  +\S|\s*$|[a-z][\w-]*( [a-z][\w-]*)*(:? ?[\[<]|\|[a-z]))")
 
 
 def trace_call(name):
@@ -183,6 +188,7 @@ def extract(path, text):
     match = {}       # index of ')' -> index of '('
     paren_stack = []
     results = []
+    literals = []    # every literal, adjacent ones joined: (line, function, text)
     i = 0
     while i < len(toks):
         k, v, ln = toks[i]
@@ -192,6 +198,7 @@ def extract(path, text):
             while j < len(toks) and toks[j][0] == "str":
                 s += toks[j][1]
                 j += 1
+            literals.append((ln, next((x for x in reversed(funcs) if x), ""), s))
             if frames:
                 f = frames[-1]
                 f[3].append([ln, s, f[2], f[4]])
@@ -239,7 +246,20 @@ def extract(path, text):
                 if f[4] != "split":
                     f[4] = True
         i += 1
+    # What no message call was seen to take: checked as text.
+    checked = {}
+    for _, _, _, s in results:
+        checked.setdefault(s, True)
+    joined = "\0".join(checked)
+    for ln, fn, s in literals:
+        if s not in joined and is_prose(s):
+            results.append((ln, "text", fn, s))
     return results
+
+
+def is_prose(s):
+    """Text for a reader: a word next to something else.  Regular expressions and guest program lines are not."""
+    return "(?:" not in s and not re.match(r"\d{4} [A-Z]", s) and re.search(r"[\s(]", s.strip()) is not None and re.search(r"[A-Za-z]{3,}", s) is not None
 
 
 def emit(results, f, frames, funcs):
@@ -269,18 +289,29 @@ def emit(results, f, frames, funcs):
 
 
 # --- rules -------------------------------------------------------------------
-PLACEHOLDER = r"(\{[^{}]*\}|%[-+ #0-9.]*[a-zA-Z])"
 REASONING = re.compile(
     r"\b(because|so that|which is why|rather than|faithful(ly)?|unfaithful|verbatim|"
     r"the A/36 host would|this emulator does not model|emulator decision)\b", re.I)
 CITATION = re.compile(
-    r"\b(S[ACY]21-\d|GA21-\d|SY21-\d|RFC ?\d+|section \d|chapter \d|§ ?\d)", re.I)
+    r"\b(S[ACY]21-\d|GA21-\d|SY21-\d|RFC[ -]?\d+|section \d|chapter \d|§ ?\d)", re.I)
 CAPS = re.compile(
     r"\b(REFUSED|UNFAITHFUL|EXPERIMENTAL|DIVERGES|PENDING|VERBATIM|FAITHFUL|NEVER|"
     r"EMULATOR DECISION)\b")
 # NOT is also a mnemonic ("Boolean NOT", "(NOT TB)"): a verdict only next to a lowercase word.
 CAPS_NOT = re.compile(r"\b[a-z]+[ -]+NOT\b|\bNOT[ -]+[a-z]+\b|\bNOT [A-Z]{4,}\b(?=.*\b[a-z]{3,} [a-z]{3,})")
-PLURAL = re.compile(PLACEHOLDER + r"(?:[ -]+[\w'-]+){0,2}[ -]+[\w-]+\((s|es)\)")
+# Ordinary words in capitals.  Names, mnemonics and IBM's own terms are not listed.
+CAPS_WORDS = re.compile(
+    r"\b(EMPTY|UNFORMATTED|MOVED|ONLY|WARNING|ERROR|FAILED|INFERRED|UNKNOWN|MISSING|ALWAYS|MUST|"
+    r"ABSENT|IGNORED|DROPPED|STOPPED|UNRESOLVED|INCOMPLETE|DISAGREE|MISMATCH|LOST|WRONG|BROKEN|DEAD|"
+    r"EXPERIMENT|COUNTERFACTUAL|TRUNCATED|INVALID|UNOWNED|UNCHANGED|WHOLE|SPLIT|HELD|RUNNING|COMPLETE|RESIDENT|"
+    r"PSEUDO|DECISION|FOUND|HIT|EQUAL|ISSUING|RELATIVE)\b")
+# An aside explains: five words or more, or three with a verb or a break in it.
+ASIDE = re.compile(r"\(((?:[^()]|\([^()]*\))*)\)")
+ASIDE_CLAUSE = re.compile(
+    r"\b(is|are|was|were|has|have|had|does|do|did|cannot|can|will|would|never|until|since|when|already|"
+    r"always|its|their)\b|[:;] | - | -- ", re.I)
+DASH = re.compile(r"\S (?:-|--|\u2013|\u2014) (?=[a-z][\w']*(?: +[\w'`]+){2,})")
+PLURAL = re.compile(r"[A-Za-z]\((s|es)\)")
 
 
 def violations(kind, text, exempt=False):
@@ -293,11 +324,33 @@ def violations(kind, text, exempt=False):
         found.append("reasoning")
     if CITATION.search(text):
         found.append("citation")
-    if CAPS.search(text) or CAPS_NOT.search(text):
+    if CAPS.search(text) or CAPS_WORDS.search(text) or CAPS_NOT.search(text):
         found.append("caps")
     if PLURAL.search(text):
         found.append("plural")
+    if has_aside(text):
+        found.append("aside")
     return found
+
+
+def has_aside(text):
+    if DASH.search(text):
+        return True
+    for m in ASIDE.finditer(text):
+        words = re.findall(r"(?<![\w{%])[A-Za-z][a-z'-]*[a-z](?![\w}])", m.group(1))
+        if len(words) >= 5 or (len(words) >= 3 and ASIDE_CLAUSE.search(m.group(1))):
+            return True
+    return False
+
+
+def python_strings(source):
+    """The strings of a Python program that read as words: (line, text)."""
+    tree = ast.parse(source)
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body and
+            isinstance(n.body[0], ast.Expr)}
+    return [(n.lineno, n.value) for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and is_prose(n.value)]
 
 
 def digest(text):
@@ -318,8 +371,14 @@ def scan(root):
                 text = fh.read()
             for ln, kind, func, s in extract(rel, text):
                 exempt = bool(EXEMPT_FUNCTION.search(func.split("::")[-1] if func else "")) or \
-                    (kind == "message" and EXEMPT_TEXT.match(s) is not None)
+                    (kind in ("message", "text") and EXEMPT_TEXT.match(s) is not None)
                 out.append((rel, ln, kind, func, s, exempt))
+    tools = os.path.join(root, "tools")
+    for fn in sorted(os.listdir(tools)):
+        if fn.endswith(".py") and fn != os.path.basename(__file__):
+            with open(os.path.join(tools, fn), encoding="utf-8") as fh:
+                for ln, s in python_strings(fh.read()):
+                    out.append(("tools/" + fn, ln, "text", "", s, EXEMPT_TEXT.match(s) is not None))
     return out
 
 

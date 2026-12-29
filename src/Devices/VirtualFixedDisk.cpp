@@ -92,7 +92,7 @@ bool VirtualFixedDisk::execute(int iob, uint8_t qByte)
     }
 
     if (command != kCommandRead && command != kCommandWrite && command != kCommandScan) {
-        trace_.diskIo("  command {:02X} (unknown) is not implemented.", command);
+        trace_.diskIo("  command {:02X} is not implemented", command);
         finish(iob, 4);
         return false;
     }
@@ -190,8 +190,7 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
     const int step = keyLength + gap;
 
     if (relation >= IoBlock::kScanId) {
-        trace_.diskIo("  scan relation {:02X} is not implemented - 00 equal, 01 low "
-                      "or equal and 02 high or equal are.", relation);
+        trace_.diskIo("  scan relation {:02X} is not implemented", relation);
         finish(iob, 4);
         return false;
     }
@@ -257,9 +256,9 @@ bool VirtualFixedDisk::scan(int iob, int sector, int sectors, int relation, int 
             // 0x44 when the hit was EXACTLY equal, 0x40 otherwise: the
             // hardware's own SCAN HIT and SCAN EQUAL status bits.
             const int code = cmp == 0 ? 4 : 0;
-            trace_.diskIo("  scan HIT in sector {} at +{} (key ends +{}) -> buffer {:06X}, completion {:02X} - {}",
+            trace_.diskIo("  scan hit in sector {} at +{} (key ends +{}) -> buffer {:06X}, completion {:02X} - {}",
                           sector + s, p, p + keyLength - 1, buffer, 0x40 | code,
-                          cmp == 0 ? "EQUAL" : "not equal, the relation was satisfied");
+                          cmp == 0 ? "equal" : "relation satisfied");
             finish(iob, code);
             return true;
         }

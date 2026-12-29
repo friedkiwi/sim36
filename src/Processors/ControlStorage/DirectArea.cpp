@@ -36,11 +36,8 @@ std::string DirectArea::describe(int w)
 {
     if (w == kTransferControlTable) return "the system transfer control table base";
     if (w == kIplSource)
-        return "the RELOAD SOURCE - its low byte becomes guest 0x08A9, and phase 1 "
-               "reads bits 0x1C of that at 0x146A: zero means DISKETTE (SVC 41), "
-               "any bit set means TAPE (SVC 46). Only read when a reload was asked "
-               "for; a disk IPL never gets here";
-    return "not identified with a field of the emulator layer";
+        return "the reload source";
+    return "unidentified";
 }
 
 }  // namespace sim36::processors::controlstorage

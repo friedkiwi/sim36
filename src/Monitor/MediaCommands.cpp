@@ -161,17 +161,15 @@ void MonitorCli::showDiskette(const std::vector<std::string>& a)
     }
 
     if (!drive.hasMedium()) {
-        fmt::print("diskette drive: EMPTY (a normal machine state - a disk IPL never needs one)\n");
+        fmt::print("diskette drive: empty\n");
         return;
     }
     const auto& g = drive.medium()->geometry();
-    fmt::print("diskette drive: {}{}{}\n", drive.medium()->path(),
-               drive.medium()->isCapture() ? (drive.medium()->readOnly() ? " (an ImageDisk capture, mounted from memory)"
-                                                                     : " (an ImageDisk capture, mounted from memory: writes are not kept)")
-                                            : "",
-               drive.medium()->readOnly() ? " (read-only: the guest sees a write-protected diskette)" : "");
+    fmt::print("diskette drive: {}\n", drive.medium()->path());
+    fmt::print("  image type  {}\n", drive.medium()->isCapture() ? "ImageDisk" : "raw");
+    fmt::print("  access      {}\n", drive.medium()->readOnly() ? "read-only" : "read-write");
     if (!drive.medium()->formatted())
-        fmt::print("  volume      UNFORMATTED (every record reads 'not found' until SSP's INIT ...,FORMAT formats it)\n");
+        fmt::print("  volume      unformatted\n");
     else
         fmt::print("  volume      {}   owner {}\n", g.volumeId(), g.ownerId());
     fmt::print("  media       {}-inch (label track {} x {} B)\n", g.isEightInch() ? "8" : "5.25",
@@ -179,7 +177,7 @@ void MonitorCli::showDiskette(const std::vector<std::string>& a)
     fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
     fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
     if (const std::string unsaved = media::unsavedOn(*drive.medium()); !unsaved.empty())
-        fmt::print("  unsaved     {} (in memory only; 'export diskette0' keeps them)\n", unsaved);
+        fmt::print("  unsaved     {}; use 'export diskette0' to keep them\n", unsaved);
     const auto& device = m_.devices().diskette;
     if (device.protectedWrites() > 0)
         fmt::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
@@ -296,8 +294,7 @@ void MonitorCli::setTapeWrap(const std::vector<std::string>& a)
     if (on != "on" && on != "off") throw MonitorError("set tape0 wrap on|off");
     auto& drive = m_.media().tape;
     drive.setWrapPlugged(on == "on");
-    fmt::print("tape wrap connector: {}\n", drive.wrapPlugged() ? "plugged in at the adapter (the drive's cable is out)"
-                                                                : "out (the drive's cable is in)");
+    fmt::print("tape wrap connector: {}\n", drive.wrapPlugged() ? "on" : "off");
 }
 
 // `rewind tape0`, `space tape0 block|file <count>`, `mark tape0 [count]`.
@@ -358,7 +355,7 @@ void MonitorCli::tapeStatus()
         const auto* med = drive.medium();
         fmt::print("tape drive: {}{}\n", med->path(), med->readOnly() ? " (read-only)" : "");
         fmt::print("  volume      {}\n", med->volumeId().empty() ? std::string("(unlabeled)") : med->volumeId());
-        fmt::print("  state       loaded (spun up at load point)\n");
+        fmt::print("  state       loaded\n");
     }
     fmt::print("  reads {}   writes {}   control {}   unmapped {}\n", drive.readsIssued(), drive.writesIssued(),
                drive.controlOps(), drive.unmappedCommands());
@@ -587,7 +584,7 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                 back->rewind();
                 int c = issue(TapeIob::kCommandReadData, 0, 0x100);
                 if (c < 0) {
-                    fmt::print("  not booted - the CSP has no request block\n");
+                    fmt::print("  the CSP has no request block; use 'ipl' first\n");
                 } else {
                     c = issue(TapeIob::kCommandActivate, 0, 0x370);
                     report("native command 01 activates the loaded tape", (c & 0x0F) == TapeIob::kCompletionOk, sc);
@@ -674,7 +671,7 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                     bool same = (c & Ecm::kComplete) != 0 && (c & 0x0F) == TapeIob::kCompletionOk;
                     for (std::size_t i = 0; i < payload.size() && same; i++)
                         if (st.readByte(buffer + static_cast<int>(i)) != payload[i]) same = false;
-                    report("SVC 46 read back returns the written record verbatim", same, sc);
+                    report("SVC 46 read back returns the written record", same, sc);
 
                     back->rewind();
                     back->spaceFiles(1, spaced);

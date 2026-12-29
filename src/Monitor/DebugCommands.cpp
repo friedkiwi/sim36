@@ -203,7 +203,7 @@ void MonitorCli::showCspHistory(const CspProcessorView& cp, const std::vector<st
     const std::string what = toLower(a[2]);
     const CspDebug* d = cp.core->debugState();
     if (d == nullptr || d->historyCount() == 0) {
-        fmt::print("no {} history: `trace history` keeps it from the next instruction on\n", cp.space);
+        fmt::print("no {} history; `trace history` starts it\n", cp.space);
         return;
     }
     if (what == "hot") {
@@ -219,7 +219,7 @@ void MonitorCli::showCspHistory(const CspProcessorView& cp, const std::vector<st
     }
     const std::size_t n = countArgument(a, 3, kDefaultHistoryLines, "instruction count");
     const std::vector<CspTraceRecord> records = d->history(n);
-    fmt::print("last {} {} instructions, oldest first (count level address word word2 src):\n", records.size(),
+    fmt::print("last {} {} instructions, oldest first: count level address word word2 src\n", records.size(),
                cp.space);
     fmt::print("{}", cspreport::historyRows(cp, n));
 }
@@ -230,7 +230,7 @@ void MonitorCli::showMspHistory(const std::vector<std::string>& a)
     const std::string what = toLower(a[2]);
     const processors::MainStorageProcessor& msp = m_.msp();
     if (msp.historyCount() == 0) {
-        fmt::print("no MSP history: `trace history` keeps it from the next instruction on\n");
+        fmt::print("no MSP history; `trace history` starts it\n");
         return;
     }
     if (what == "hot") {
@@ -251,7 +251,7 @@ void MonitorCli::showMspHistory(const std::vector<std::string>& a)
     }
     const std::size_t n = countArgument(a, 3, kDefaultHistoryLines, "instruction count");
     const auto entries = msp.history(n);
-    fmt::print("last {} MSP instructions, oldest first (count IAR bytes):\n", entries.size());
+    fmt::print("last {} MSP instructions, oldest first: count IAR bytes\n", entries.size());
     for (const auto& e : entries) {
         const processors::Instruction insn = processors::MainStorageProcessor::decodeHistory(e);
         std::string hex;

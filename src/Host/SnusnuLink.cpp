@@ -65,7 +65,7 @@ std::string validateSnusnuUrl(const std::string& url)
     const std::size_t schemeEnd = url.find("://");
     const std::string scheme = schemeEnd == std::string::npos ? std::string() : lower(url.substr(0, schemeEnd));
     if (scheme != "wss" && scheme != "ws")
-        return "the URL must start with wss:// (or ws:// to a loopback address)";
+        return "the URL must start with wss://, or ws:// to a loopback address";
     const bool secure = scheme == "wss";
     const std::string rest = url.substr(schemeEnd + 3);
     const std::size_t slash = rest.find('/');
@@ -233,7 +233,7 @@ void SnusnuLink::frame(bool outbound, const std::string& message)
         sink = frameSink_;
     }
     if (sink)
-        sink(fmt::format("{}: {} {}, {} byte(s)", settings_.name, outbound ? "->" : "<-", snusnuEnvelopeName(message),
+        sink(fmt::format("{}: {} {}, {} bytes", settings_.name, outbound ? "->" : "<-", snusnuEnvelopeName(message),
                          message.size()));
 }
 

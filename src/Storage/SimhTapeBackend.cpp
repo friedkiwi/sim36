@@ -106,7 +106,7 @@ std::unique_ptr<SimhTapeBackend> SimhTapeBackend::open(const std::string& path, 
         // rather than have its writes fail half-way.
         std::fstream probe(path, std::ios::binary | std::ios::in | std::ios::out);
         if (!probe) {
-            note = fmt::format("{} is not writable by the host ({}); mounted read-only (write-protected)", path,
+            note = fmt::format("{} is not writable ({}); mounted read-only", path,
                                hostError());
             readOnly = true;
         }
@@ -203,7 +203,7 @@ bool SimhTapeBackend::indexSimh(bool padded, std::string& reason)
         const std::uint32_t length = marker & kLengthMask;
         const std::uint64_t pad = padded ? (length & 1U) : 0;
         if (length == 0 || 4 + static_cast<std::uint64_t>(length) + pad + 4 > size - pos) {
-            reason = fmt::format("truncated SIMH record of {} byte(s) at byte {}", length, pos);
+            reason = fmt::format("truncated SIMH record of {} bytes at byte {}", length, pos);
             return false;
         }
         const std::uint64_t trailerAt = pos + 4 + length + pad;
@@ -240,7 +240,7 @@ bool SimhTapeBackend::indexAws(std::string& reason)
     while (pos < size) {
         unsigned char h[kAwsHeader];
         if (size - pos < static_cast<std::uint64_t>(kAwsHeader) || !readAt(file_, pos, h, kAwsHeader)) {
-            reason = fmt::format("{} stray byte(s) after the last AWSTAPE chunk at byte {}", size - pos, pos);
+            reason = fmt::format("{} stray bytes after the last AWSTAPE chunk at byte {}", size - pos, pos);
             return false;
         }
         const std::uint32_t length = static_cast<std::uint32_t>(h[0]) | (static_cast<std::uint32_t>(h[1]) << 8);
@@ -261,7 +261,7 @@ bool SimhTapeBackend::indexAws(std::string& reason)
                 return false;
             }
             if (length != 0) {
-                reason = fmt::format("an AWSTAPE tape mark at byte {} carries {} byte(s)", pos, length);
+                reason = fmt::format("an AWSTAPE tape mark at byte {} carries {} bytes", pos, length);
                 return false;
             }
             Item mark;

@@ -86,8 +86,8 @@ def read_imd(path):
         size = SECTOR_SIZES[code]
         maps = 1 + (1 if head & 0x80 else 0) + (1 if head & 0x40 else 0)
         if p + maps * nsec > len(data):
-            raise BadCapture('cylinder %d head %d: truncated sector map at %d (%d sector(s) declared, '
-                             '%d byte(s) left)' % (cyl, head & 0x3f, p, nsec, len(data) - p))
+            raise BadCapture('cylinder %d head %d: truncated sector map at %d (%d sectors declared, '
+                             '%d bytes left)' % (cyl, head & 0x3f, p, nsec, len(data) - p))
         ids = list(data[p:p + nsec])
         p += nsec
         if head & 0x80:
@@ -145,8 +145,8 @@ def check_layout(tracks):
     for cyl in cylinders:
         for head in heads:
             if (cyl, head) not in seen:
-                raise BadCapture('cylinder %d head %d is missing (other cylinders have head %d)'
-                                 % (cyl, head, head))
+                raise BadCapture('cylinder %d head %d is missing'
+                                 % (cyl, head))
 
 
 def flatten(tracks, allow_bad=False):
@@ -169,16 +169,16 @@ def flatten(tracks, allow_bad=False):
                 if not allow_bad:
                     raise BadCapture('cylinder %d head %d sector %d is unreadable'
                                      % (cyl, head, sid))
-                complaints.append('%d/%d/%d unreadable - zero filled' % (cyl, head, sid))
+                complaints.append('%d/%d/%d unreadable, zero filled' % (cyl, head, sid))
                 body = bytes(size)
             elif sector.data_error:
                 if not allow_bad:
                     raise BadCapture('cylinder %d head %d sector %d was read with a data error '
                                      '(record type %d); --allow-bad keeps the bytes read'
                                      % (cyl, head, sid, sector.kind))
-                complaints.append('%d/%d/%d data error - kept as read' % (cyl, head, sid))
+                complaints.append('%d/%d/%d data error, kept as read' % (cyl, head, sid))
             if sector.deleted:
-                complaints.append('%d/%d/%d has a deleted-data mark - converted as data, the mark is lost'
+                complaints.append('%d/%d/%d has a deleted-data mark; converted as data'
                                   % (cyl, head, sid))
             if len(body) != size:
                 raise BadCapture('cylinder %d head %d sector %d is %d bytes, not %d'
@@ -210,7 +210,7 @@ def main():
         with open(target, 'wb') as f:
             f.write(image)
         first = comment.replace('\r\n', ' | ').replace('\n', ' | ').strip()
-        print('%s -> %s  %d bytes, %d track(s)  [%s]' % (path, target, len(image), len(tracks), first))
+        print('%s -> %s  %d bytes, %d tracks  [%s]' % (path, target, len(image), len(tracks), first))
         for c in complaints:
             print('%s: warning: %s' % (path, c), file=sys.stderr)
     return status

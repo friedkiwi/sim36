@@ -840,7 +840,7 @@ TEST_CASE("folder tape manifests are bounded and confined to the folder")
         tape.manifest(m);
         std::string reason;
         CHECK(tape.open(reason) == nullptr);
-        CHECK(reason.find("declares 2000000000 block(s) in a 0-byte blob") != std::string::npos);
+        CHECK(reason.find("declares 2000000000 blocks in a 0-byte blob") != std::string::npos);
     }
 
     SUBCASE("a colon in a blob path is refused")

@@ -202,13 +202,13 @@ TEST_CASE("ImageDisk: unreadable and data-error sectors are refused unless allow
                          ImageDiskError);
     const FlatDiskette flat = ImageDisk::toFlat(capture(tracks), true);
     REQUIRE(flat.badSectors.size() == 1);
-    CHECK(flat.badSectors[0] == "1/0/1 unreadable - zero filled");
+    CHECK(flat.badSectors[0] == "1/0/1 unreadable, zero filled");
     CHECK(flat.image[256 + 512] == 0x00);
 
     tracks = smallDiskette();
     tracks[3].sectors[1].kind = 5;   // data error, full record
     CHECK_THROWS_AS(ImageDisk::toFlat(capture(tracks), false), ImageDiskError);
-    CHECK(ImageDisk::toFlat(capture(tracks), true).badSectors.at(0) == "1/1/1 data error - kept as read");
+    CHECK(ImageDisk::toFlat(capture(tracks), true).badSectors.at(0) == "1/1/1 data error, kept as read");
 
     tracks = smallDiskette();
     tracks[0].sectors[0].kind = 3;   // deleted-data mark: converted
@@ -234,7 +234,7 @@ TEST_CASE("ImageDisk: a damaged layout is refused")
     tracks = smallDiskette();
     tracks.erase(tracks.begin() + 3);   // cylinder 1 head 1 missing
     CHECK_THROWS_WITH_AS(ImageDisk::toFlat(capture(tracks), true),
-                         "cylinder 1 head 1 is missing (other cylinders have head 1)", ImageDiskError);
+                         "cylinder 1 head 1 is missing", ImageDiskError);
 
     tracks = smallDiskette();
     tracks[2].cylinder = tracks[3].cylinder = 2;   // cylinder 1 missing

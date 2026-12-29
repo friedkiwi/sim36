@@ -281,7 +281,7 @@ std::string renderSystemQueue(machine::Machine& m)
         totals[1] += e.length;
         totals[2] += e.requested;
     }
-    s += "\nowner summary (fragments, carved bytes, requested bytes):\n";
+    s += "\nowner summary: fragments, carved bytes, requested bytes\n";
     for (const auto& owner : owners)
         s += fmt::format("{}\t{}\t{}\t{}\n", owner.first, owner.second[0], owner.second[1], owner.second[2]);
 
@@ -317,7 +317,7 @@ std::string renderTasks(machine::Machine& m)
     }
     if (at != 0 && count >= 4096) s += "queue-39 walk stopped at 4096 nodes\n";
     else if (at != 0 && seen.count(at) != 0) s += fmt::format("queue-39 loop returns to {:06X}\n", at);
-    s += fmt::format("{} valid task(s) captured\n", count);
+    s += fmt::format("{} valid tasks captured\n", count);
     return s;
 }
 
@@ -348,7 +348,7 @@ std::string renderDevices(machine::Machine& m)
                                 d.unmodelledRequests(), d.dataStorageControllerRequests(), d.pendingControllerInviteCount(),
                                 d.pendingPutWithInviteCount(), d.pendingScreenSaveCount(), d.pendingAction0ActivationCount());
     s += renderPendingFields(d.capturePendingCheckpoint());
-    s += fmt::format("\nfixed disk counters (no sectors included): reads={} sectors-read={} writes={} sectors-written={} "
+    s += fmt::format("\nfixed disk counters: reads={} sectors-read={} writes={} sectors-written={} "
                      "last-read-sector={}\n",
                      d.disk.readsIssued(), d.disk.sectorsRead(), d.disk.writesIssued(), d.disk.sectorsWritten(),
                      d.disk.lastReadSector());
@@ -463,8 +463,8 @@ void writeChassisStations(Archive& archive, const std::vector<host::StationBacke
 {
     std::string s;
     for (const host::StationBackend* b : backends)
-        s += fmt::format("kind={} endpoint={} listening={} attached={} ready={} terminal-type={} device-name={} user-name={} "
-                         "attention={} accepted={} refused={} rejected={} sent={}/{} received={}/{} dropped={}\n",
+        s += fmt::format("kind={} endpoint={} listening={} attached={} ready={} terminal-type={} device-name={} user-name={}\n"
+                         "  attention={} accepted={} refused={} rejected={} sent={}/{} received={}/{} dropped={}\n",
                          kindName(b->kind()), b->endpoint(), boolText(b->listening()), boolText(b->attached()),
                          boolText(b->ready()), b->terminalType(), b->deviceName(), b->userName(),
                          boolText(b->attentionPending()), b->sessionsAccepted(), b->sessionsRefused(), b->sessionsRejected(),
@@ -551,10 +551,10 @@ std::string PanicDump::create(const std::string& description, const std::string&
             archive.text("README.txt",
                          "SIM/36 panic dump format " + std::to_string(kFormatVersion) + "\n" + "Created UTC: " +
                              utcNowRoundTrip() + "\n" +
-                             "Mounted media images, tape files and overlay sectors are NOT included.\n"
-                             "The bounded last-read I/O buffers are included as operation evidence.\n"
-                             "SENSITIVE: memory, screens, input and traces may contain credentials or user data.\n"
-                             "runtime.bin is the versioned volatile-state record used by MachineSnapshot.\n");
+                             "Mounted media images, tape files and overlay sectors are not included.\n"
+                             "The last I/O buffers are included.\n"
+                             "Memory, screens, input and traces may contain credentials or user data.\n"
+                             "runtime.bin is the runtime section of a checkpoint.\n");
             archive.text("operator/what-happened.txt", description);
             archive.text("operator/how-to-reproduce.txt", reproduction);
             trySection(errors, "config replay",

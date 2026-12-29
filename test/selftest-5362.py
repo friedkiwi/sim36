@@ -137,12 +137,12 @@ WHOLE_CHUNK = 10
 TAPE_STEPS = WHOLE_SETUP[:-1] + [('2', 40), ('@wrap-on', 30), ('@scratch', 100), ('@protect', 100),
                                  ('!Attn', 30), ('3', 40)]
 # The fixed disk and the tape drive, as `show csp` reports them.
-WRITTEN_LINE = re.compile(r'drive \(\d+ MB\):.*, (\d+) sector\(s\) written')
-MOTION_LINE = re.compile(r'QIC-02 drive:.*, (\d+) motion\(s\), (\d+) block\(s\) moved')
+WRITTEN_LINE = re.compile(r'drive \(\d+ MB\):.*, (\d+) sectors written')
+MOTION_LINE = re.compile(r'QIC-02 drive:.*, (\d+) motions, (\d+) blocks moved')
 CSP_LINE = re.compile(r'^CSP: (\d+) instructions, level \S+, SRC ([0-9A-F]{4}), (.*)$')
 CSP_I_LINE = re.compile(r'^CSP/I C0: (\d+) instructions')
 STATION_LINE = re.compile(r'cursor (\d+),(\d+)')
-DELIVERED_LINE = re.compile(r'(\d+) key\(s\) delivered')
+DELIVERED_LINE = re.compile(r'(\d+) keys delivered')
 ROW_LINE = re.compile(r'^ ?(\d+) \|(.*)\|$')
 SIZE_LINE = re.compile(r'screen (\d+)x(\d+)')
 

@@ -346,13 +346,13 @@ TEST_CASE("media: diskette modules lists the directory and shows one module with
     auto d = m.open(m.diskette);
     const std::string list = monitor::media::disketteModules(*d, "");
     CHECK(contains(list, "microcode modules on TEST01: TEST01    1.00  TEST IDENTIFICATION"));
-    CHECK(contains(list, "2 module(s)"));
+    CHECK(contains(list, "2 modules"));
     CHECK(contains(list, "TEST01ID  ----  --   -"));
     CHECK(contains(list, "PROGA     8123  8F   N    01   4C00       8  01/0/03-01/0/03  TEST PROGRAM A"));
     const std::string one = monitor::media::disketteModules(*d, "8123");
     CHECK(contains(one, "module PROGA on TEST01"));
     CHECK(contains(one, "origin          4C00 (control storage page 4C, the transient area)"));
-    CHECK(contains(one, "symbols         2 (1 entry, 1 reference(s))"));
+    CHECK(contains(one, "symbols         2; entries 1, references 1"));
     CHECK(contains(one, "40  ENTRYA    4C01  entry"));
     CHECK(contains(one, "81  OTHER     4C03  refers"));
     CHECK(contains(refusal([&] { monitor::media::disketteModules(*d, "NOPE"); }), "no module NOPE"));
@@ -410,8 +410,8 @@ TEST_CASE("media: diskette map of a flat image and of a capture changed in memor
     {
         auto d = m.open(m.diskette);
         const std::string flat = monitor::media::disketteMap(*d);
-        CHECK(contains(flat, "8-inch, 77 cylinders x 2 head(s), 1177344 bytes"));
-        CHECK(contains(flat, "flat image: it keeps no deleted-data marks"));
+        CHECK(contains(flat, "8-inch, 77 cylinders x 2 heads, 1177344 bytes"));
+        CHECK(contains(flat, "  image type      raw\n"));
     }
     auto d = m.open(m.imd, false);
     REQUIRE(d->isCapture());
@@ -423,7 +423,7 @@ TEST_CASE("media: diskette map of a flat image and of a capture changed in memor
     std::string why;
     REQUIRE(d->writeRecord(5, 1, 7, rec.data(), 512, why));
     const std::string after = monitor::media::disketteMap(*d);
-    CHECK(contains(after, "changed records 1 (in memory, since the capture was mounted)\n    05/1/07"));
+    CHECK(contains(after, "changed records 1\n    05/1/07"));
     // The capture file is never written.
     CHECK(Media::read(m.imd) == capture(microcodeDiskette()));
 }
@@ -476,7 +476,7 @@ TEST_CASE("media: sector map and sector show the 21ED drives' writes, the ones h
     store.sectors[444 * cylinder] = std::vector<uint8_t>(256, 0xA5);
     store.badCheck = {444 * cylinder};
     const std::string map = monitor::media::fixedDiskWrites(stores);
-    CHECK(contains(map, "21ED 30 MB drive, card B0 device 1: 4 sector(s) written, 2 held outside the volume, 1 with a bad check field"));
+    CHECK(contains(map, "21ED 30 MB drive, card B0 device 1: 4 sectors written, 2 held outside the volume, 1 with a bad check field"));
     CHECK(contains(map, "  0/0/10 - 0/0/12" + std::string(19, ' ') + "3  data            10-12                   1    0"));
     CHECK(contains(map, "444/0/0                           1  CE cylinder     -                       1    1"));
     CHECK(contains(monitor::media::sectorCommand(disk, {"show", "disk0", "map"}, &stores), "0/0/10 - 0/0/12"));
@@ -538,6 +538,9 @@ TEST_CASE("diskette0: attach, eject, reset and quit warn about changes that are 
         output([&] { session->execute("export diskette0 " + imd.string()); });
         output([&] { session->execute("attach diskette0 " + imd.string()); });
         output([&] { session->execute("ipl pause"); });
+        // The drive's table names the image type and the access.
+        CHECK(contains(output([&] { session->execute("show diskette0"); }),
+                       "diskette drive: " + imd.string() + "\n  image type  ImageDisk\n  access      read-write\n"));
         // A write reaches the capture in memory, never its file.
         const auto change = [&] { output([&] { session->execute("write diskette0 2 0 1 C1C2C3"); }); };
         change();
@@ -545,6 +548,7 @@ TEST_CASE("diskette0: attach, eject, reset and quit warn about changes that are 
         // A refused image leaves the diskette in the drive: nothing is lost yet.
         CHECK(!contains(output([&] { CHECK_THROWS(session->execute("attach diskette0 " + (m.dir / "none.img").string())); }), "lost"));
         CHECK(contains(output([&] { session->execute("attach diskette0 " + other.string()); }), lost));
+        CHECK(contains(output([&] { session->execute("show diskette0"); }), "  image type  raw\n"));
         CHECK(!contains(output([&] { session->execute("attach diskette0 " + imd.string()); }), "lost"));
         change();
         CHECK(contains(output([&] { session->execute("eject diskette0"); }), lost));
@@ -620,7 +624,7 @@ TEST_CASE("snapshot inspection: info, show and dump read a microcode machine's c
     CHECK(contains(info, "runtime.microcode"));
     CHECK(contains(info, "machine  model 5362, csp type microcode"));
     CHECK(contains(info, "constructed: microcode CSP (5362)"));
-    CHECK(contains(info, "3 instruction(s)"));
+    CHECK(contains(info, "3 instructions"));
     // The registers read from the file are those `show csp` showed live.
     const std::string shown = output([&] { session.execute("show snapshot " + ckpt.string() + " csp"); });
     const auto line = live.find("\nlevel ");

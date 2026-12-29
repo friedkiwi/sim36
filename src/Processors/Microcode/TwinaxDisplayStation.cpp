@@ -786,8 +786,8 @@ std::string TwinaxDisplayStation::statusText() const
     long long messages = 0;
     for (const auto& [code, n] : commandCounts_) messages += n;
     return fmt::format("twinax display station {}: {} mode {:02X} exception {} cursor {},{}{} screen {}x{} "
-                       "control {:02X} indicators {:02X}; {} message(s), {} poll(s), {} key(s) delivered, {} queued, "
-                       "{} unmodelled command(s), {} quiet reset(s)",
+                       "control {:02X} indicators {:02X}; {} messages, {} polls, {} keys delivered, {} queued, "
+                       "{} unmodelled commands, {} quiet resets",
                        address_, powered_ ? "on" : "off", mode_, exception_, cursorRow() + 1, cursorCol() + 1,
                        cursorHidden() ? " (hidden)" : "", screenRows(), rowLength(), control_, indicators_, messages, polls_, keysDelivered_,
                        pendingKeys(), unmodelled, quietResets_);
