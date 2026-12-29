@@ -266,7 +266,7 @@ TEST_CASE("config: each model offers the main storage sizes it was sold with")
     CHECK_FALSE(ModelTable::isStorageSize("5363", 1537));
     CHECK_FALSE(ModelTable::isStorageSize("5363", 126));
     CHECK_FALSE(ModelTable::isStorageSize("5363", 8194));
-    CHECK(ModelTable::storageSizesText("5363").find("unknown: no source found") != std::string::npos);
+    CHECK(ModelTable::storageSizesText("5363") == "any multiple of 2K from 128K to 8192K");
 }
 
 TEST_CASE("config: set machine storage takes a size the model was sold with")
@@ -308,7 +308,7 @@ TEST_CASE("config: set machine storage takes a size the model was sold with")
     session.execute("set machine storage 1538K");
     CHECK(session.definition().installedStorageKb() == 1538);
     CHECK_THROWS_WITH(session.execute("set machine storage 9000K"),
-                      doctest::Contains("unknown: no source found"));
+                      doctest::Contains("it takes any multiple of 2K from 128K to 8192K"));
     session.execute("set machine storage default");
     CHECK(session.definition().installedStorageKb() == 8192);
     session.execute("set machine storage default");

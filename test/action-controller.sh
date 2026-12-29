@@ -63,11 +63,11 @@ checknot "0B  ...and none returns false            " 'handler returned false'
 
 # --- the modelled arms, traced as before ------------------------------------
 check "79  guest 08B4 bit 5                      " 'SVC 0B: mask 79 -> guest 08B4 |= 04'
-check "11  posts the dispatcher                " 'SVC 0B: mask 11 posts the dispatcher; the post-SVC dispatch check honours it'
-check "65  posts the dispatcher                " 'SVC 0B: mask 65 posts the dispatcher; the post-SVC dispatch check honours it'
-check "2D  device-status survey                 " 'SVC 0B: mask 2D schedules the work-station device-status survey through a set-action request'
+check "11  posts the dispatcher                " 'SVC 0B: mask 11 posts the dispatcher'
+check "65  posts the dispatcher                " 'SVC 0B: mask 65 posts the dispatcher'
+check "2D  device-status survey                 " 'SVC 0B: mask 2D schedules the work-station device-status survey'
 check "2D  ...survey runs                        " 'SVC 0B mask 2D: work-station entry scan survey'
-check "2D  display check finds nothing staged     " "SVC 0B mask 2D: the exit's display check finds no display unit block on QH50 with a staged message-waiting command"
+check "2D  display check finds nothing staged     " "SVC 0B mask 2D: no display unit block on QH50 has a staged message-waiting command"
 check "2D  task-status post posts 2000            " 'SVC 0B mask 2D display check -> controller send -> task-status post: guest 08B2'
 
 # --- set action: the queue, then the drain ----------------------------------
@@ -75,22 +75,22 @@ check "11  queues a set-action request           " 'SVC 0B: mask 11 -> bit set i
 check "65  ...in the high word for mask >= 40    " 'SVC 0B: mask 65 -> bit set in action status word 1, set-action request (65) queued for'
 
 # --- R3's 29 is 2D ----------------------------------------------------------
-check "29  dispatched as 2D                      " "SVC 0B: mask 29 is SSP R3's equate of 7.5's 2D"
-check "29  ...and is run as 2D                  " '(work-station device status); dispatched as 2D'
+check "29  dispatched as 2D                      " 'SVC 0B: mask 29 (SSP R3 equate)'
+check "29  ...and is run as 2D                  " '(SSP R3 equate) dispatched as 2D, work-station device status'
 
 # --- the unmodelled arms are recorded, not run ------------------------------
-check "01  timer handler undischarged           " 'SVC 0B: mask 01 names the timer interrupt handler, not supported; undischarged (IAR 1014'
+check "01  timer handler undischarged           " 'SVC 0B: mask 01 names the timer interrupt handler, not supported; IAR 1014'
 check "17  work-station entry undischarged     " 'SVC 0B: mask 17 names the work-station entry,'
 check "19  work-station entry undischarged     " 'SVC 0B: mask 19 names the work-station entry,'
 check "1B  error stop (4F) undischarged      " 'SVC 0B: mask 1B names the error stop (code 4F),'
 check "6B  program load undischarged             " 'SVC 0B: mask 6B names the deferred program load,'
-check "33  default arm undischarged              " "SVC 0B: mask 33 names the error stop (the set-action executor's default arm),"
+check "33  default arm undischarged              " "SVC 0B: mask 33 names the error stop,"
 # 0x01 is posted twice; the second post is a new set-action request because the drain
 # ran (and cleared the bit) inside the first SVC.  Counted, not coalesced.
 check "01  second post counted                   " 'task 0F00, SVC 0B; 2 seen, 2 undischarged'
 
 # --- the report after twelve posts -------------------------------------------
-check "--  status words are clear after drain    " 'word 0 (mask < 40) = 0000000000000000, word 1 (mask >= 40) = 0000000000000000; 0 set-action request(s) queued'
+check "--  status words are clear after drain    " 'action status words: 0000000000000000 (mask < 40), 0000000000000000 (mask >= 40); 0 set-action requests queued'
 check "--  79 is a guest bit, discharged         " '79      1         0          1            0     1000      0F00'
 check "--  2D discharged                         " '2D      1         0          1            0     100C      0F00  the work-station device-status survey'
 check "--  29 reported as the R3 equate          " '29      1         0          1            0     1010      0F00  2D (R3 equate) the work-station device-status survey'
@@ -98,15 +98,15 @@ check "--  01 seen twice, undischarged twice     " '01      2         0         
 check "--  6B undischarged, high word            " '6B      1         0          0            1     1024      0F00  the deferred program load'
 
 # --- the stop: only at the no-task exit, and it names the posts --------------
-check "1E  the wait reaches the no-task exit     " "SVC 1E: task block 0F00 waits on TB_STAT2 02 and no task is ready - the dispatcher's no-task exit; undischarged SVC 0B action posts:"
+check "1E  the wait reaches the no-task exit     " "SVC 1E: task block 0F00 waits on TB_STAT2 02 and no task is ready; undischarged SVC 0B action posts:"
 check "1E  ...listing 01 with count and IAR      " ' 01 the timer interrupt handler x2 (last IAR 102C'
 check "1E  ...and 17                             " ' 17 the work-station entry x1 (last IAR 1018'
 check "1E  ...and 6B                             " ' 6B the deferred program load x1 (last IAR 1024'
-check "1E  ...and the default arm                " " 33 the error stop (the set-action executor's default arm) x1 (last IAR 1028"
-check "1E  the trace carries the coverage too    " 'SVC 1E: no task is ready; SVC 0B action-controller coverage at the no-task exit:'
+check "1E  ...and the default arm                " " 33 the error stop x1 (last IAR 1028"
+check "1E  the trace carries the coverage too    " 'SVC 1E: no task is ready; SVC 0B posts:'
 # The MSP is parked past the SVC 1E, where the IPL task would resume if posted.
 check "1E  the machine stopped past the SVC 1E   " "IAR $end"
-check "--  79 is not a set-action executor arm   " '79      1         0          1            0     1000      0F00  guest 0x08B4 bit 5 (inline in the SVC handler, no set-action request)'
+check "--  79 is not a set-action executor arm   " '79      1         0          1            0     1000      0F00  guest 0x08B4 bit 5; guest bit'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

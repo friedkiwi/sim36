@@ -139,8 +139,8 @@ check "26  ideographic direct is refused      " \
       'ideographic 2-byte data with the output direct (not spooled)'
 
 # SVC 36: the Q-byte's only defined bit, and the IOB it was given.
-check "36  Q bit 2 on is a receive error    " 'SMFC: RECEIVE error'
-check "36  Q bit 2 off is a transmit error  " 'SMFC: TRANSMIT error'
+check "36  Q bit 2 on is a receive error    " 'SMFC: receive error'
+check "36  Q bit 2 off is a transmit error  " 'SMFC: transmit error'
 check "36  and it names the IOB from XR1    " 'IOB XR1 = 004540'
 
 echo "$pass passed, $fail failed"

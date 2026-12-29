@@ -95,7 +95,7 @@ b0=0
 echo "$out" | grep -qF '08B0 |= 04 before the walk' && b0=$((b0 | 4))
 echo "$out" | grep -qF '08B0 &= ~04' && b0=$((b0 & ~4))
 echo "$out" | grep -qF '08B0 |= 08' && b0=$((b0 | 8))
-echo "$out" | grep -qF '08B0 bit 40 SET' && b0=$((b0 | 64))
+echo "$out" | grep -qF '08B0 bit 40 set' && b0=$((b0 | 64))
 check "class arms: 08B0 08B1 08B2            " "$(printf '0008b0  %02x 30 c0' "$b0")"
 check "comm: 0870..0879, units 1 and 2       " '000870  01 4a ec 00 15 01 4a ec 00 15'
 checkre "disk: 0851 = 1 unit                   " 'UDT: record [0-9]+ at \+[0-9]+, id A7 class [0-9A-F]{2} unit [0-9A-F]{2}, [0-9]+ bytes -> disk[^:]*: 0851 -> 1;'

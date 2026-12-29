@@ -101,7 +101,7 @@ std::vector<std::pair<int, std::string>> labelSlots(DisketteBackend& d, std::vec
         if (!d.readRecord(0, 0, r, rec)) break;
         const std::string s = labelText(rec, 0, 128);
         if (d.deletedMark(0, 0, r)) {
-            slots.emplace_back(r, "(deleted: recorded with a deleted-data mark)");
+            slots.emplace_back(r, "(deleted)");
             continue;
         }
         if (s.compare(0, 4, "HDR1") != 0) {
@@ -177,7 +177,7 @@ Directory requireDirectory(DisketteBackend& d)
         throw MonitorError(d.geometry().volumeId().empty()
                                ? std::string("the diskette has no microcode module directory")
                                : "diskette " + d.geometry().volumeId() +
-                                     " has no microcode module directory (it is not a microcode or diagnostic diskette)");
+                                     " has no microcode module directory");
     return dir;
 }
 
@@ -233,14 +233,14 @@ std::string describeTapeLabel(const nlohmann::ordered_json& value)
 
 std::string disketteVtoc(DisketteBackend& d)
 {
-    if (!d.formatted()) return "the diskette is UNFORMATTED: it has no label track to list\n";
+    if (!d.formatted()) return "the diskette is unformatted\n";
     std::string out;
     std::vector<uint8_t> vol;
     d.readRecord(0, 0, storage::DisketteGeometry::kVolumeLabelSector, vol);
     const std::string v = labelText(vol, 0, 128);
     out += "-- diskette volume label (VOL1, label track record 7) --\n";
     if (v.compare(0, 4, "VOL1") != 0) {
-        out += "  (no VOL1 label: the volume label has not been written)\n";
+        out += "  (no VOL1 label)\n";
     } else {
         auto field = [&](std::size_t at, std::size_t len) {
             std::string f = v.size() > at ? v.substr(at, std::min(len, v.size() - at)) : std::string();
@@ -273,7 +273,7 @@ std::string disketteVtoc(DisketteBackend& d)
 
 std::string disketteFiles(DisketteBackend& d)
 {
-    if (!d.formatted()) return "the diskette is UNFORMATTED: it has no data sets\n";
+    if (!d.formatted()) return "the diskette is unformatted\n";
     std::vector<Hdr1> labels;
     labelSlots(d, labels);
     if (labels.empty()) return fmt::format("diskette {} has no data sets\n", d.geometry().volumeId());
@@ -305,7 +305,7 @@ std::string disketteMap(DisketteBackend& d)
 {
     const auto& g = d.geometry();
     std::string out = fmt::format("-- diskette map: {} --\n", d.path());
-    out += fmt::format("  medium          {}-inch, {} cylinders x {} head(s), {} bytes\n", g.isEightInch() ? "8" : "5.25",
+    out += fmt::format("  medium          {}-inch, {} cylinders x {} heads, {} bytes\n", g.isEightInch() ? "8" : "5.25",
                        g.cylinders(), g.heads(), g.totalBytes());
     out += fmt::format("  label track     cylinder 0 head 0: {} x {} B", storage::DisketteGeometry::kLabelSectorsPerTrack,
                        g.labelSectorBytes());
@@ -313,16 +313,16 @@ std::string disketteMap(DisketteBackend& d)
         out += fmt::format("; head 1: {} x {} B", storage::DisketteGeometry::kLabelSectorsPerTrack,
                            storage::DisketteGeometry::kBackLabelTrackSectorBytes);
     out += "\n";
-    out += fmt::format("  data tracks     cylinders 1-{}: {} x {} B (sequential addressing ends at cylinder {}, sector {})\n",
+    out += fmt::format("  data tracks     cylinders 1-{}: {} x {} B; sequential end cylinder {} sector {}\n",
                        g.cylinders() - 1, g.dataSectorsPerTrack(), g.dataSectorBytes(), g.lastSequentialCylinder(),
                        g.lastSequentialSector());
     if (!d.formatted()) {
-        out += "  UNFORMATTED: no record has an ID until the diskette is formatted\n";
+        out += "  unformatted\n";
         return out;
     }
 
     if (d.heldTracks() > 0)
-        out += fmt::format("  held tracks     {} (formatted in another layout, in memory only)\n", d.heldTracks());
+        out += fmt::format("  held tracks     {}\n", d.heldTracks());
 
     // Deleted-data marks: a capture brings them, a flat image has only the
     // ones written since it was inserted.
@@ -332,12 +332,12 @@ std::string disketteMap(DisketteBackend& d)
             for (int r = 1; r <= g.trackSectors(c, h); ++r)
                 if (d.deletedMark(c, h, r)) deleted.push_back(DisketteAddress{c, h, r}.toString());
     if (!d.isCapture()) {
-        out += "  container       flat image: it keeps no deleted-data marks, and the guest's writes reach the file\n";
-        if (!deleted.empty()) out += fmt::format("  deleted marks   {} written, kept until eject\n", deleted.size());
+        out += "  image type      raw\n";
+        if (!deleted.empty()) out += fmt::format("  deleted marks   {}\n", deleted.size());
         return out;
     }
-    out += "  container       ImageDisk capture, mounted from memory";
-    out += d.readOnly() ? " (read-only)\n" : " (write-enabled: writes change only the copy in memory)\n";
+    out += "  image type      ImageDisk\n";
+    out += fmt::format("  access          {}\n", d.readOnly() ? "read-only" : "read-write");
     out += fmt::format("  deleted marks   {}", deleted.size());
     for (std::size_t i = 0; i < deleted.size(); ++i) out += (i % 8 == 0 ? "\n    " : "  ") + deleted[i];
     out += "\n";
@@ -348,14 +348,14 @@ std::string disketteMap(DisketteBackend& d)
     try {
         fresh = install::ImageDisk::toFlat(readFile(d.path()), true);
     } catch (const std::exception& e) {
-        out += fmt::format("  (the capture file cannot be read again: {})\n", e.what());
+        out += fmt::format("  cannot read the capture file: {}\n", e.what());
         return out;
     }
     out += fmt::format("  capture faults  {}", fresh.badSectors.size());
     for (const auto& b : fresh.badSectors) out += "\n    " + b;
     out += "\n";
     if (static_cast<long long>(fresh.image.size()) != g.totalBytes()) {
-        out += "  changed records all (formatted in another layout since the capture was mounted)\n";
+        out += "  changed records all\n";
         return out;
     }
     std::vector<std::string> changed;
@@ -369,7 +369,7 @@ std::string disketteMap(DisketteBackend& d)
                     !std::equal(now.begin(), now.end(), fresh.image.begin() + at))
                     changed.push_back(DisketteAddress{c, h, r}.toString());
             }
-    out += fmt::format("  changed records {} (in memory, since the capture was mounted)", changed.size());
+    out += fmt::format("  changed records {}", changed.size());
     for (std::size_t i = 0; i < changed.size(); ++i) out += (i % 8 == 0 ? "\n    " : "  ") + changed[i];
     out += "\n";
     return out;
@@ -381,7 +381,7 @@ std::string disketteModules(DisketteBackend& d, const std::string& key)
     std::string out;
     if (key.empty()) {
         out += fmt::format("-- microcode modules on {}: {} --\n", d.geometry().volumeId(), dir.id.text);
-        out += fmt::format("  directory {}-{}, {} module(s)\n", dir.id.directoryFirst.toString(),
+        out += fmt::format("  directory {}-{}, {} modules\n", dir.id.directoryFirst.toString(),
                            dir.id.directoryLast.toString(), dir.modules.size());
         out += "  name      id    sel  link cls  origin   text  extent               description\n";
         for (const auto& m : dir.modules) {
@@ -404,17 +404,15 @@ std::string disketteModules(DisketteBackend& d, const std::string& key)
     out += fmt::format("  description     {}\n", m->description);
     out += fmt::format("  module id       {:04X}\n", m->id);
     out += fmt::format("  link type       {:02X} ({})\n", m->linkType,
-                       m->functional() ? "functional microcode: SSP's generation links it onto the disk"
-                                       : "loaded from the diskette by the diskette's own loader");
-    out += fmt::format("  selector        {:02X} (linked when the attachment map byte at this selector is FF)\n",
-                       m->selector);
+                       m->functional() ? "functional microcode" : "diskette loader");
+    out += fmt::format("  selector        {:02X}\n", m->selector);
     out += fmt::format("  class           {:02X}{}\n", m->moduleClass,
-                       (m->moduleClass & 0x08) ? " (a data area: allocated, not loaded)" : "");
+                       (m->moduleClass & 0x08) ? " (data area)" : "");
     out += fmt::format("  origin          {:04X} (control storage page {:02X}{})\n", m->origin, m->origin >> 8,
                        (m->origin >> 8) == 0x4C ? ", the transient area" : m->origin == 0 ? ", placed at IPL" : "");
-    out += fmt::format("  size            {} page(s); text {} bytes in {} sector(s) of 256\n", m->pages, m->textBytes(),
+    out += fmt::format("  size            {} pages; text {} bytes in {} sectors of 256\n", m->pages, m->textBytes(),
                        m->textSectors);
-    if (m->allocation != 0) out += fmt::format("  allocation      {} sector(s)\n", m->allocation);
+    if (m->allocation != 0) out += fmt::format("  allocation      {} sectors\n", m->allocation);
     out += fmt::format("  extent          {} - {}\n", m->first.toString(), m->last.toString());
     out += fmt::format("  flags           {:02X}{}{}   attribute {:04X}   +2A {:02X}\n", m->flags,
                        m->byteAddressed() ? " byte-addressed symbols" : "", (m->flags & 0x08) ? " link table" : "",
@@ -422,8 +420,8 @@ std::string disketteModules(DisketteBackend& d, const std::string& key)
     const auto syms = MicrocodeDiskette::symbols(d, *m);
     int entries = 0;
     for (const auto& s : syms) entries += s.isEntry() ? 1 : 0;
-    out += fmt::format("  symbols         {} ({} entr{}, {} reference(s))\n", syms.size(), entries,
-                       entries == 1 ? "y" : "ies", syms.size() - static_cast<std::size_t>(entries));
+    out += fmt::format("  symbols         {}; entries {}, references {}\n", syms.size(), entries,
+                       syms.size() - static_cast<std::size_t>(entries));
     for (const auto& s : syms)
         out += fmt::format("    {:02X}  {:<8}  {:04X}  {}\n", s.flag, s.name, s.address, s.isEntry() ? "entry" : "refers");
     return out;
@@ -448,7 +446,7 @@ std::string controlStorageLibrary(const DiskBackend& disk, DisketteBackend* name
 {
     auto entries = diskDirectory(disk);
     if (!entries)
-        return fmt::format("{} holds no load-module directory at sector {} (blank, or other data)\n", disk.path(),
+        return fmt::format("{} holds no load-module directory at sector {}\n", disk.path(),
                            MicrocodeDirectory::kFirstSector);
     std::map<uint16_t, std::string> named;
     if (names != nullptr) {
@@ -583,7 +581,7 @@ std::string tapeVtoc(storage::ITapeBackend& tape)
             out += fmt::format("    {:<4} {}\n", k, describeTapeLabel(it.value()));
         }
     }
-    if (!any) out += "  (no HDR/EOF label groups - a freshly initialised tape carries only VOL1)\n";
+    if (!any) out += "  (no HDR/EOF label groups)\n";
     return out;
 }
 
@@ -797,7 +795,7 @@ std::string fixedDiskWrites(const FixedDiskStores& stores)
         any = true;
         const FixedDiskCapacity& c = capacityOf(where);
         const long long first = firstSectorOf(where);
-        out += fmt::format("-- 21ED {} MB drive, card {:02X} device {}: {} sector(s) written, {} held outside the "
+        out += fmt::format("-- 21ED {} MB drive, card {:02X} device {}: {} sectors written, {} held outside the "
                            "volume, {} with a bad check field --\n",
                            c.megabytes, where.first, where.second, store.written.size(), store.sectors.size(),
                            store.badCheck.size());
@@ -823,8 +821,7 @@ std::string fixedDiskWrites(const FixedDiskStores& stores)
         }
     }
     if (!any) return "no 21ED drive has written a sector since power-on\n";
-    out += "Data-area writes go to the volume when it takes them (a read-write file or an overlay); the type and\n"
-           "CE cylinders, and what a read-only volume refuses, stay with the drive: `show disk0 sector <n>` shows them.\n";
+    out += "sectors held outside the volume: use `show disk0 sector <n>`\n";
     return out;
 }
 

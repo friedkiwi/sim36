@@ -132,7 +132,7 @@ const std::vector<MachineModel>& models()
          "8E: R3 MSPID asks for DSKT24; R4 and R5 MSPID keep the assembled DSKT21/22/24",
          {0x0F, 0x41, 0x51}},
         {"5360-s3", {}, "IBM 5360 System Unit, Stage 3",
-         "the Stage 3 5360 processor (DIAG41-44 microcode line, SY31-9035)",
+         "the Stage 3 5360 processor (DIAG41-44 microcode line)",
          0x8C, false, "", 0, "",
          7168, "DSKT41, DSKT42, DSKT44 (R4: DSKT41-43)", "8-inch",
          "8C: R5 MSPID asks for DSKT41/42/44; R4 maps it to DSKT41-43; R3 predates it",
@@ -292,7 +292,7 @@ bool ModelTable::isStorageSize(const std::string& model, int kb)
 std::string ModelTable::storageSizesText(const std::string& model)
 {
     if (!storageSizesKnown(model))
-        return fmt::format("any multiple of 2K from {}K to {}K (sizes unknown: no source found)",
+        return fmt::format("any multiple of 2K from {}K to {}K",
                            kUnknownStorageMinKb, kUnknownStorageMaxKb);
     const std::vector<int>& sizes = storageSizesKb(model);
     std::string text;

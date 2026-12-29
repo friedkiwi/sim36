@@ -133,7 +133,7 @@ void MonitorCli::whereIs(const std::vector<std::string>& a)
     }
     std::string where = csp.describeActiveMember(task, iar);
     if (where.empty())
-        fmt::print("task {:04X} at IAR {:04X}: no member attributed (no recorded transfer, or pre-SVC-10 state)\n", task, iar);
+        fmt::print("task {:04X} at IAR {:04X}: no member attributed\n", task, iar);
     else
         fmt::print("task {:04X} at IAR {:04X}: {}\n", task, iar, where);
 }
@@ -226,7 +226,7 @@ void MonitorCli::taskDetail(int tb, int current)
     fmt::print("  +69 work base   {:06X}\n", st.readAddr24(tb + TaskBlock::kOffWorkBase));
     int rb = st.readAddr24(tb + TaskBlock::kOffRequestBlock);
     if (rb != 0) {
-        fmt::print("  rb+24 resume IAR {:04X}  (where it runs when dispatched)\n", st.readHalf(rb + 24));
+        fmt::print("  rb+24 resume IAR {:04X}\n", st.readHalf(rb + 24));
         fmt::print("  rb+36 saved WR6 {:04X}  (event-type wait filter)\n", st.readHalf(rb + 36));
     }
     fmt::print("  request-block chain (0 = active frame):\n");
@@ -298,7 +298,7 @@ void MonitorCli::mapState(const std::vector<std::string>& a)
         uint16_t eye = canReadGuest(block, 2) ? st.readHalf(block) : static_cast<uint16_t>(0);
         const char* kind = eye == GuestLowStorage::kEyeSystemBlock ? "SB" : eye == GuestLowStorage::kEyeProgramBlock ? "PB" : "??";
         std::string detail = eye == GuestLowStorage::kEyeSystemBlock && canReadGuest(block, StorageBlock::kOffSizePages + 2)
-                                 ? fmt::format(" type {:02X}, {} page(s)", st.readByte(block + StorageBlock::kOffType),
+                                 ? fmt::format(" type {:02X}, {} pages", st.readByte(block + StorageBlock::kOffType),
                                                st.readHalf(block + StorageBlock::kOffSizePages))
                                  : std::string();
         fmt::print("  [{}] {:06X}: logical pages {}..{} -> {} {:06X} from object page {}{}\n", i, entry, first,
@@ -307,7 +307,7 @@ void MonitorCli::mapState(const std::vector<std::string>& a)
 
     fmt::print("  live ATR 08..0B:");
     for (int page = 8; page <= 11; page++) fmt::print(" {:04X}", st.atr[machine::MachineState::kAtrTaskGroup0 + page]);
-    fmt::print("{}\n", tb == current ? "" : "  (current task, not selected task)");
+    fmt::print("{}\n", tb == current ? "" : "  (current task)");
 }
 
 // Read-only ownership view over the system queue space: the allocator's
@@ -327,8 +327,8 @@ void MonitorCli::systemQueueSpaceState(const std::vector<std::string>& a)
     fmt::print("system queue {:04X}..{:04X}: {}/{} used, {} free; {} fragments, {} free extents, op {}; {}\n",
                heap.low(), heap.high(), heap.used(), heap.capacity(), heap.available(), allocated.size(), free.size(),
                heap.operationSequence(), valid ? std::string("invariants OK") : fmt::format("{} invariant failures", failures.size()));
-    for (const auto& failure : failures) fmt::print("  INVALID: {}\n", failure);
-    for (const auto& failure : heap.invariantFailures()) fmt::print("  HISTORY: {}\n", failure);
+    for (const auto& failure : failures) fmt::print("  invalid: {}\n", failure);
+    for (const auto& failure : heap.invariantFailures()) fmt::print("  history: {}\n", failure);
 
     bool all = a.size() == 2 && equalsIgnoreCase(a[1], "all");
     int address = -1;
@@ -466,13 +466,13 @@ void MonitorCli::residency(const std::vector<std::string>& a)
             return;
         }
         if (id > TransientArea::kMaxId) {
-            fmt::print("transient {:02X}: OUT OF RANGE (SVC 50 error 55); not an SSP program and has no program block\n", id);
+            fmt::print("transient {:02X}: out of range (SVC 50 error 55)\n", id);
             return;
         }
         const char* body = TransientArea::isErrorStub(static_cast<uint8_t>(id)) ? "host error-table entry"
                            : TransientArea::hasEmulatedBody(static_cast<uint8_t>(id)) ? "implemented"
                                                                                        : "missing";
-        fmt::print("transient {:02X} ({}): native control-storage ID; not an SSP program and has no program block\n", id,
+        fmt::print("transient {:02X} ({}): native control storage ID, no program block\n", id,
                    TransientArea::name(static_cast<uint8_t>(id)));
         fmt::print("  emulator body {}; transient area busy {}; queue depth {}\n", body, csp.transients().busy() ? "yes" : "no",
                    csp.transients().queueDepth());
@@ -500,7 +500,7 @@ void MonitorCli::residency(const std::vector<std::string>& a)
                    p.extentSector, p.logicalBase, p.physicalBase, p.pagesReady, p.pageCount, p.ready ? "yes" : "no", p.attribute);
         auto owners = moduleOwnerRows(p.programBlock);
         if (owners.empty())
-            fmt::print("    owners: none (resident but no queue-39 RB frame refers to it)\n");
+            fmt::print("    owners: none\n");
         else
             for (const auto& owner : owners) fmt::print("    owner {}\n", owner);
     }
@@ -547,9 +547,9 @@ void MonitorCli::printSystemMeasurementStatus(int selector)
     auto& csp = m_.nativeControlStorage();
     auto& st = m_.state;
     uint8_t action = st.readByte(0x08B4);
-    fmt::print("system measurement state (read-only)\n");
-    fmt::print("  guest 08B4={:02X}; 08B4.80={} (SSP-owned input to SMF start and stop)\n", action, (action & 0x80) != 0 ? "set" : "clear");
-    fmt::print("  emulator measurement bit={} (native task-creation allocation gate)\n",
+    fmt::print("system measurement state\n");
+    fmt::print("  guest 08B4={:02X}; 08B4.80={}\n", action, (action & 0x80) != 0 ? "set" : "clear");
+    fmt::print("  emulator measurement bit={}\n",
                csp.systemMeasurementEnabled() ? "set" : "clear");
     fmt::print("  tb     id    tb+49   base    eye  length result\n");
 
@@ -774,7 +774,7 @@ void MonitorCli::transferById(const std::vector<std::string>& a)
     int id = hexArgument(a[1], "transfer id", 0xFF);
     auto& csp = m_.nativeControlStorage();
     if (csp.currentRequestBlock() == 0) {
-        fmt::print("no current request block - `boot` the machine first\n");
+        fmt::print("no current request block; `boot` the machine first\n");
         return;
     }
     SvcRequest req;
@@ -795,11 +795,11 @@ void MonitorCli::transferTerminationContinuation(const std::vector<std::string>&
     }
     auto& csp = m_.nativeControlStorage();
     if (csp.currentRequestBlock() == 0) {
-        fmt::print("no current request block - `boot` the machine first\n");
+        fmt::print("no current request block; `boot` the machine first\n");
         return;
     }
     bool ok = csp.enterTerminationContinuationExperiment();
-    fmt::print("EXPERIMENT xferterm: task termination continuation -> {}; no CTE request object was synthesized\n",
+    fmt::print("xferterm: task termination continuation -> {}\n",
                ok ? "transferred" : "rejected");
 }
 
@@ -811,13 +811,13 @@ void MonitorCli::terminationDependencyScan(const std::vector<std::string>& a)
     }
     auto& csp = m_.nativeControlStorage();
     if (csp.currentTaskBlock() == 0) {
-        fmt::print("no current task block - `boot` the machine first\n");
+        fmt::print("no current task block; `boot` the machine first\n");
         return;
     }
     int dying = csp.currentTaskBlock();
     int immediate = 0;
     int selected = csp.scanTerminationDependentsExperiment(immediate);
-    fmt::print("EXPERIMENT termscan: dying task {:04X}; selected {}, immediate {}, deferred {}\n", dying, selected, immediate,
+    fmt::print("termscan: dying task {:04X}; selected {}, immediate {}, deferred {}\n", dying, selected, immediate,
                selected - immediate);
 }
 

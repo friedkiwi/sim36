@@ -132,7 +132,7 @@ check "2F  action 4 map entry               " '000e40  0a 01 00 00 00 00 0d 00'
 
 # The control-block deactivation: releasing a block that has no references
 # leaves +27 at FF and raises error stop 111 unless flags bit 0x80 says not to.
-check "32  underflow is reported, not hidden" 'was already at zero references - error stop 111'
+check "32  underflow is reported, not hidden" 'was already at zero references; error stop 111'
 check "32  and the block is NOT deleted     " '000c1b  ff'
 
 echo "$pass passed, $fail failed"

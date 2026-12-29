@@ -159,7 +159,7 @@ check "07  plain free rounds only to 16 bytes     " 'SVC 07: free 100 -> 112 byt
 check "06  600 bytes is carved as 768             " 'assign 600 -> 768 bytes at guest F870 from class 1024'
 
 # 40000 > 32768, so the free-list search starts past its own limit of 11 and never looks.
-check "06  40000 bytes is above the largest class " 'sqs: the system queue space cannot assign 40000 byte(s): that is above the 32768-byte largest size class'
+check "06  40000 bytes is above the largest class " 'sqs: no system queue space for 40000 bytes: the largest size class is 32768 bytes'
 check "06  ...and the architected answer is zero  " 'SVC 06: assign 40000 bytes -> XR1 = 000000'
 
 # The system queue free's alignment and range checks.
@@ -168,7 +168,7 @@ check "07  a free below 8192 is abend 52          " 'free of 1000 is below 8192 
 
 # The heap's deallocation: the block still carries FQ and the free-element
 # check finds it on a list.
-check "07  a double free is heap error 514        " 'FF70 is already free - heap error 514'
+check "07  a double free is heap error 514        " 'FF70 is already free; heap error 514'
 
 # The emulator heap's allocation-failure hook invokes its extension override.
 # The extension clears [old-limit, old-limit+64K), reserves its first 16 bytes,

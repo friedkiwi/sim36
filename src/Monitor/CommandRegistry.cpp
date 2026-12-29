@@ -79,7 +79,7 @@ const std::vector<Command>& table()
 
         {"trace", L::Any, "inspection", "trace <classes|assist [basic|fortran]|off>", "show or change tracing", {}},
         {"vtoc", L::Machine, "inspection", "vtoc [disk0] [system|user] | vtoc diskette0|tape0",
-         "list a volume's table of contents (before IPL: of the attached medium)", {}},
+         "list a volume's table of contents", {}},
         {"dump", L::Machine, "inspection", "dump [cs[:c0]] <address> [length] | dump snapshot <file> [cs[:c0]] <address> [length]",
          "dump guest storage, or a checkpoint's", {}},
         {"findmem", L::Machine, "inspection", "findmem [cs[:c0]] <hex>", "search guest storage", {}},
@@ -89,7 +89,7 @@ const std::vector<Command>& table()
 
         {"watch", L::Machine, "debug", "watch [cs[:c0]] <address> [length]|wsstate|wscontract [station]|off|list", "watch guest writes", {}},
         {"break", L::Machine, "debug", "break [cs[:c0]] <address> [report]|csp[:c0] src|level|io ...|cpu svc|stop ...|list|clear",
-         "manage MSP and CSP breakpoints (cs: control storage, csp: the CSP's events, cpu: the MSP's)", {"b"}},
+         "manage MSP and CSP breakpoints", {"b"}},
         {"breakm", L::Machine, "debug", "breakm <member> <offset>|list|clear", "manage member-relative breakpoints", {}},
         {"poke", L::Machine, "debug", "poke [cs[:c0]] <address> <bytes|words>", "write guest storage", {}},
         {"patch", L::Machine, "debug", "patch ...", "manage research patches", {}},
@@ -723,9 +723,9 @@ void CommandRegistry::printLexerRules()
         "  # at the start of a line, or ; anywhere outside quotes, starts a comment.\n"
         "  'single' or \"double\" quotes group words with spaces; '' is an empty argument.\n"
         "  Outside quotes a backslash escapes only \\ ' \" ; or a space; before any\n"
-        "  other character it is kept, so C:\\Users\\op\\a.snap needs no quoting.\n"
+        "  other character it is kept, as in C:\\Users\\op\\a.snap.\n"
         "  Inside double quotes a backslash escapes only \\ and \"; inside single\n"
-        "  quotes nothing is special: quote UNC paths as '\\\\server\\share\\a.img'.\n"
+        "  quotes nothing is special. A UNC path: '\\\\server\\share\\a.img'.\n"
         "\n");
 }
 
@@ -763,7 +763,7 @@ std::string CommandRegistry::redactCommandLine(const std::string& line)
     try {
         a = CommandLine::tokenize(line);
     } catch (const std::exception&) {
-        return "(a line carrying a router credential, not shown)";
+        return "(router credential not shown)";
     }
     return a[0] + " " + a[1] + " " + a[2] + " ********";
 }

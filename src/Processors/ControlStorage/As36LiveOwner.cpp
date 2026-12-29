@@ -58,7 +58,7 @@ bool As36ControlStorageProcessor::ownershipCheck(const std::string& what, const 
         fmt::format("machine check: register ownership: {} at {} (owner {}, current task {:06X} rb {:06X})", what, site,
                     describeLiveOwner(), currentTaskBlock_, currentRequestBlock_);
     trace_.csp("{}", reason);
-    m_.reportCheck("machine check - register ownership", 0x1000, reason);
+    m_.reportCheck("machine check: register ownership", 0x1000, reason);
     if (inSupervisorCall_) {
         if (pendingMachineCheck_.empty()) pendingMachineCheck_ = reason;
     } else {

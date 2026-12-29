@@ -110,7 +110,7 @@ std::string OperatorPanel::pressEnter(PanelAccess& bus)
             latched_ = true;
             awaitingData_ = true;
             entry_.clear();
-            return showLsr(bus) + "  (key a value to alter, Enter to leave it)";
+            return showLsr(bus) + "; key a value to alter, Enter to leave";
         }
         if (ok) {
             if (!bus.cspStopped()) return "the CSP is running; press Stop first";
@@ -126,7 +126,7 @@ std::string OperatorPanel::pressEnter(PanelAccess& bus)
             latched_ = true;
             awaitingData_ = true;
             entry_.clear();
-            return showControlStore(bus) + "  (key a value to alter, Enter to step on)";
+            return showControlStore(bus) + "; key a value to alter, Enter to step on";
         }
         if (ok) {
             if (!bus.cspStopped()) return "the CSP is running; press Stop first";
@@ -206,7 +206,7 @@ std::string OperatorPanel::describe(PanelAccess& bus) const
                        bus.programCheckLight() ? "on" : "off", bus.systemInUseLight() ? "on" : "off",
                        bus.consoleCheckLight() ? "on" : "off", bus.powerOffRequested() ? "on" : "off");
     if (isRunFunction(function_))
-        out += fmt::format("run function: press load resets the machine and IPLs with it, in place (source {}, "
+        out += fmt::format("run function: press load resets the machine and IPLs (source {}, "
                            "option {:04X})\n",
                            bus.iplSourceText(), bus.iplOption());
     out += "keys: load start stop enter   set function/key/entry with `set panel function|key|data`";

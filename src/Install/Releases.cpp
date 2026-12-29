@@ -675,8 +675,7 @@ std::vector<ReleaseDefinition> build()
         d.volumes = {
             {"1", "S36_R01.zip", "S36_R01/S36_063.IMD", ""},
             {"2", "S36_R01.zip", "S36_R01/S36_064.IMD",
-             "the only surviving capture of SS1R1M0 volume 2 has 21 unreadable sectors (cylinders 1-3, head 0) "
-             "inside SSPMRI; they are zero-filled, which damages some message texts but not the installation"},
+             "S36_064 has 21 unreadable sectors in SSPMRI, zero-filled; some message texts are lost"},
             {"6", "S36_R01.zip", "S36_R01/S36_068.IMD", ""},
             {"7", "S36_R01.zip", "S36_R01/S36_069.IMD", ""},
             {"DIAG24", "S36_R01.zip", "S36_R01/S36_061.IMD", ""},
@@ -790,7 +789,7 @@ std::vector<ReleaseDefinition> build()
             program("Communications, X.25 and extended communications (feature 6001)",
                     {"Communications feature", "X.25", "Extended communications"}, {}),
             skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 2 diskettes on bitsavers"),
-            skipped("SSP-ICF (S36_090)", "Release 2's CNFIGSSP panels offer no SSP-ICF item to install it with"),
+            skipped("SSP-ICF (S36_090)", "Release 2's CNFIGSSP panels offer no SSP-ICF item"),
         };
         // As on Release 1, SSP returns to the MAIN menu after "IPL from disk"
         // instead of stopping.
@@ -930,8 +929,7 @@ std::vector<ReleaseDefinition> build()
             program("RPG II (5727-RG1)", {"RPG II"}, {}),
             program("PC Support/36 (5727-WS1)", {"PC Support/36  ."}, {}),
             skipped("Communications (feature 6001)",
-                    "it needs online problem determination for communications (PD3.COMM) from SSP volume 13 "
-                    "(S36_121), whose only capture has unreadable sectors inside #ONLPD and PD3.COMM"),
+                    "needs PD3.COMM from SSP volume 13 (S36_121), which has unreadable sectors"),
             skipped("COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36",
                     "no Release 4 diskettes on bitsavers"),
             skipped("Additional SSP support and tape support (features 6101, 6102)",
@@ -1059,7 +1057,7 @@ std::vector<ReleaseDefinition> build()
     {
         ReleaseDefinition d;
         d.id = "r5.1";
-        d.title = "System/36 SSP Release 5.1 (R5 M1, with every 5.1 licensed program bitsavers has)";
+        d.title = "System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch)";
         d.release = "5";
         d.modification = "1";
         // 5.1's MSPID refuses any identity but 5363 (8B) or 5364 (8D).
@@ -1161,24 +1159,19 @@ std::vector<ReleaseDefinition> build()
             substituted(program("Display station pass-through (feature 6090)", {"Display Station Pass-Through"}, {}),
                         m0 + " (feature 6079, owner 6079SS1R590): no 5.25-inch copy exists"),
             skipped("Additional SSP support and the multinational character set help (feature 6101)",
-                    "no 5.25-inch copy; for the 8-inch R5 M0 one (5360_stage_3/ssp_r5/ADDSSP.IMD) SSP 5.1 on the "
-                    "5364 takes the + on CNFIGSSP's programming support menu but asks for no diskette and installs "
-                    "nothing"),
+                    "no 5.25-inch copy; SSP 5.1 does not install the 8-inch R5 M0 one (5360_stage_3/ssp_r5/ADDSSP.IMD)"),
             skipped("3270 device emulation (feature 6003)",
                     "no 5.25-inch copy, and the only 8-inch capture (5360_stage_3/ssp_r5/3270EM.IMD) has an "
                     "unreadable sector inside EMBSC"),
             skipped("FORTRAN, Assembler, DSU", "bitsavers has them only at Release 7.5, for SSP 7.5"),
             skipped("Business Graphics Utilities/36 (5727-BG1)",
-                    "bitsavers has only the 1984 PRPQ 5799-BNW, an 8-inch set: on the 8-inch R5 M1 CNFIGSSP "
-                    "takes it for 5727-BG1 and builds #BGULIB, but MENU BGU (office products option 7) then "
-                    "stops with SYS-2704 'Requested menu not found'"),
+                    "bitsavers has only the 1984 8-inch PRPQ 5799-BNW; its MENU BGU fails with SYS-2704"),
             skipped("Personal Services/36", "no bitsavers set holds it"),
             skipped("SSP-ICF (features 6268, 6270, 6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
             skipped("C&SM, DDM, LAN, PC Support token-ring, Software Distribution Support",
                     "no bitsavers set holds them"),
-            skipped("Programmer and Operator Productivity Aid (5799-BRJ), VASP (feature 6095), 5250 emulation "
-                    "(EEMUL), DW/36 Getting Acquainted",
-                    "not installed through CNFIGSSP: they have their own install procedures, or no product label"),
+            skipped("POP (5799-BRJ), VASP (feature 6095), 5250 emulation (EEMUL), DW/36 Getting Acquainted",
+                    "not installed through CNFIGSSP, or no product label to install from"),
         };
         d.iplVolume = "01";
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};

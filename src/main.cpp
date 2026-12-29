@@ -26,8 +26,8 @@ void usage()
                "  -s, --script FILE   run monitor commands from FILE and exit\n"
                "  -t, --trace LIST    msp,svc,csp,disk,ws,ace,sched,src,flow,isn,output,\n"
                "                      assist [basic|fortran],all[,defer]\n"
-               "      --check FILE... report unknown commands in each FILE (and the files it\n"
-               "                      includes with 'do') without executing anything\n"
+               "      --check FILE... report unknown commands in each FILE and its 'do' files\n"
+               "                      without executing anything\n"
                "      --version       print the SIM/36 version and exit\n");
 }
 

@@ -30,16 +30,14 @@ std::optional<long long> WorkStationConfiguration::configurationRecordSector(con
     const long long oneBased = be24(pointers.data() + kOffConfigurationRecord);
     std::vector<uint8_t> record(DiskBackend::kSectorBytes);
     if (oneBased < 1 || !v.readSector(oneBased - 1, record.data())) {
-        setWhy(why, fmt::format("the pointer record at sector {} names configuration record sector {:06X}, which the "
-                                "volume does not have",
+        setWhy(why, fmt::format("the pointer record at sector {} names sector {:06X}, outside the volume",
                                 kPointerRecordSector, oneBased));
         return std::nullopt;
     }
     const std::vector<uint8_t> library = Ebcdic::fromAscii("#CNFGLIB");
     if (!std::equal(library.begin(), library.end(), record.begin() + kOffLibraryName)) {
-        setWhy(why, fmt::format("sector {} (from the pointer record at sector {}) is not a system configuration record: "
-                                "no #CNFGLIB at +{:02X}",
-                                oneBased - 1, kPointerRecordSector, kOffLibraryName));
+        setWhy(why, fmt::format("sector {} is not a system configuration record: no #CNFGLIB at +{:02X}",
+                                oneBased - 1, kOffLibraryName));
         return std::nullopt;
     }
     return oneBased - 1;
@@ -62,9 +60,7 @@ std::optional<long long> WorkStationConfiguration::tableSector(const DiskBackend
         return std::nullopt;
     }
     if (!std::all_of(slot0.begin(), slot0.begin() + kRecordBytes, [](uint8_t b) { return b == 0x40; })) {
-        setWhy(why, fmt::format("sector {} (configuration record sector {} + {}) does not open with the WSC table's blank "
-                                "slot",
-                                table, *record, relative));
+        setWhy(why, fmt::format("sector {} does not open with the WSC table's blank slot", table));
         return std::nullopt;
     }
     return table;

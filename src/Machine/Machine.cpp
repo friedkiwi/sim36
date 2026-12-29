@@ -362,7 +362,7 @@ void Machine::startListeners()
         // TWX1 has no stations of ours, so nothing on it listens either way.
         for (auto& s : stations_)
             if (!s->isConsole() && s->backend().port() != 0 && !config.twx1Bus(s->port()))
-                fmt::print("station {}: per-station listener disabled (terminal multiplex is on)\n", s->id());
+                fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
         // Printers are untouched: a different 5250 family with different
         // record framing, and multiplexed printer attachment is not
         // implemented.
@@ -509,8 +509,7 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
     // can take it back.
     auto* native = csp_->nativeModel();
     if (native == nullptr) {
-        failure = fmt::format("checkpoint restore needs the native control storage model; the {} control storage "
-                              "processor cannot restore one",
+        failure = fmt::format("checkpoint restore needs the native control storage model; this machine has the {} CSP",
                               csp_->modelName());
         return false;
     }

@@ -65,9 +65,9 @@ RosLookup FirmwareLocator::locate(const RosImage& image, const std::string& conf
     const bool exists = fs::is_regular_file(path, ec);
     if (!exists) {
         if (configured)
-            r.problem = fmt::format("the {} configured at {} is not there (it should be {}, {} bytes); fix the "
-                                    "path, or 'set firmware {} default' to look in the current folder",
-                                    firmwareNoun(image), r.path, image.fileName, image.fileBytes, itemName(image));
+            r.problem = fmt::format("the {} configured at {} is not there; fix the path or use "
+                                    "'set firmware {} default'",
+                                    firmwareNoun(image), r.path, itemName(image));
         r.source = configured ? RosSource::Configured : RosSource::Missing;
         return r;
     }
@@ -78,7 +78,7 @@ RosLookup FirmwareLocator::locate(const RosImage& image, const std::string& conf
         return r;
     }
     if (r.bytes != image.fileBytes) {
-        r.problem = fmt::format("{} holds {} bytes; the {} file {} is {} bytes, so it is not used", r.path,
+        r.problem = fmt::format("{} holds {} bytes; the {} file {} is {} bytes", r.path,
                                 r.bytes, firmwareNoun(image), image.fileName, image.fileBytes);
         return r;
     }
@@ -116,7 +116,7 @@ std::string FirmwareLocator::missingMessage(const RosImage& image) const
     const std::string where = (fs::u8path(folder_) / fs::u8path(image.fileName)).u8string();
     std::string from = image.zipMember.empty()
                            ? image.download.url
-                           : fmt::format("{} (the file {} on the diskette {} inside it)", image.download.url,
+                           : fmt::format("{}, file {} on diskette {}", image.download.url,
                                          image.disketteFile, image.zipMember);
     return fmt::format("firmware {}: {} ({} bytes) is not at {}; 'fetch firmware {}' downloads it from {}",
                        itemName(image), image.fileName, image.fileBytes, where, itemName(image), from);
@@ -140,8 +140,7 @@ std::string FirmwareLocator::place(const RosImage& image, const std::vector<uint
             say(fmt::format("{} is already in place", target.u8string()));
             return target.u8string();
         }
-        throw FirmwareError(fmt::format("{} exists and is not the bitsavers copy; it is left alone. Move it away "
-                                        "first to replace it",
+        throw FirmwareError(fmt::format("{} exists and is not the bitsavers copy; move it away to replace it",
                                         target.u8string()));
     }
     fs::create_directories(fs::u8path(folder_), ec);
@@ -191,9 +190,8 @@ RosLoad FirmwareLocator::require(const RosImage& image, const std::string& confi
     if (!found.found() && !found.problem.empty()) throw FirmwareError(found.problem);
     if (found.source == RosSource::Missing) {
         const std::string question =
-            fmt::format("The {} {} is not in {}. Download {} ({} bytes) from bitsavers and put {} there?",
-                        firmwareNoun(image), image.fileName, folder_, image.download.url, image.download.bytes,
-                        image.fileName);
+            fmt::format("the {} {} is not in {}; download {} ({} bytes)?", firmwareNoun(image),
+                        image.fileName, folder_, image.download.url, image.download.bytes);
         if (!ask || !ask(question)) throw FirmwareError(missingMessage(image));
         fetch(image, cache, progress);
         found = locate(image, configuredPath);

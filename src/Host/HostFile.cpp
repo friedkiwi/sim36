@@ -221,17 +221,17 @@ std::filesystem::path HostFile::userCacheDirectory()
     };
 #ifdef _WIN32
     const std::string local = variable("LOCALAPPDATA");
-    if (local.empty()) throw std::runtime_error("LOCALAPPDATA is not set, so there is no per-user cache folder");
+    if (local.empty()) throw std::runtime_error("LOCALAPPDATA is not set; no per-user cache folder");
     return std::filesystem::u8path(local) / "SIM36" / "cache";
 #elif defined(__APPLE__)
     const std::string home = variable("HOME");
-    if (home.empty()) throw std::runtime_error("HOME is not set, so there is no per-user cache folder");
+    if (home.empty()) throw std::runtime_error("HOME is not set; no per-user cache folder");
     return std::filesystem::u8path(home) / "Library" / "Caches" / "SIM36";
 #else
     const std::string xdg = variable("XDG_CACHE_HOME");
     if (!xdg.empty() && std::filesystem::u8path(xdg).is_absolute()) return std::filesystem::u8path(xdg) / "sim36";
     const std::string home = variable("HOME");
-    if (home.empty()) throw std::runtime_error("HOME is not set, so there is no per-user cache folder");
+    if (home.empty()) throw std::runtime_error("HOME is not set; no per-user cache folder");
     return std::filesystem::u8path(home) / ".cache" / "sim36";
 #endif
 }

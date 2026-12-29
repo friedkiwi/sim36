@@ -232,7 +232,7 @@ bool hasSection(const MachineSnapshot::Index& index, const std::string& name)
 std::string info(const std::string& path)
 {
     const auto index = MachineSnapshot::readIndex(path);
-    std::string out = fmt::format("-- checkpoint {}: version {}, {} section(s) --\n", path, index.version,
+    std::string out = fmt::format("-- checkpoint {}: version {}, {} sections --\n", path, index.version,
                                   index.sections.size());
     // A media section holding more than its "no medium" flag can be written
     // out with `extract snapshot`.
@@ -254,9 +254,9 @@ std::string info(const std::string& path)
         CspRegisterFile regs(p.state, p.family);
         out += fmt::format("constructed: microcode CSP ({}), main storage {}, control storage {} words\n", v.model,
                            sizeText(static_cast<long long>(v.main.size())), p.installed);
-        out += fmt::format("  CSP     level {}  MAR {:04X}  {} instruction(s)\n", CspTraceFile::levelChar(p.state.level),
+        out += fmt::format("  CSP     level {}  MAR {:04X}  {} instructions\n", CspTraceFile::levelChar(p.state.level),
                            regs.marValue(), p.state.instructions);
-        out += fmt::format("  MSP     IAR {:04X}  {}  {} instruction(s)\n", v.iar,
+        out += fmt::format("  MSP     IAR {:04X}  {}  {} instructions\n", v.iar,
                            v.mspStopped ? "stopped" : "running", v.mspInstructions);
         for (std::size_t look = 0;;) {
             auto at = rec.find("bus coupler", look);
@@ -266,17 +266,17 @@ std::string info(const std::string& path)
             a.io(address);
             ProcessorView c = readProcessor(rec, v.model, fmt::format("{:02x}", address));
             CspRegisterFile cr(c.state, c.family);
-            out += fmt::format("  csp:{:02x}  level {}  MAR {:04X}  {} instruction(s)\n", address,
+            out += fmt::format("  csp:{:02x}  level {}  MAR {:04X}  {} instructions\n", address,
                                CspTraceFile::levelChar(c.state.level), cr.marValue(), c.state.instructions);
             look = *at + 1;
         }
     } else if (hasSection(index, MachineSnapshot::kSectionNative)) {
         const auto r = MachineSnapshot::readNativeRuntime(path);
         out += fmt::format("constructed: native CSP, main storage {}\n", sizeText(static_cast<long long>(r.main.size())));
-        out += fmt::format("  MSP     IAR {:04X}  {}  {} instruction(s)\n", r.iar, r.stopped ? "stopped" : "running",
+        out += fmt::format("  MSP     IAR {:04X}  {}  {} instructions\n", r.iar, r.stopped ? "stopped" : "running",
                            r.instructions);
     } else {
-        out += "not constructed: the checkpoint holds the definition and the media only\n";
+        out += "not constructed: definition and media only\n";
     }
     return out;
 }
@@ -298,7 +298,7 @@ std::string dump(const std::string& path, const std::vector<std::string>& a)
         ++at;
         if (a.size() <= at) throw MonitorError("dump snapshot <file> cs[:<address>] <address> [length]");
         if (!hasSection(index, MachineSnapshot::kSectionMicrocode))
-            throw MonitorError("the checkpoint holds no microcode CSP: control storage belongs to the microcode CSP");
+            throw MonitorError("the checkpoint holds no microcode CSP");
         const MicrocodeRecord rec(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode));
         const MicrocodeView v = readMicrocode(rec);
         const ProcessorView p = readProcessor(rec, v.model, selector);
@@ -323,7 +323,7 @@ std::string dump(const std::string& path, const std::vector<std::string>& a)
     else if (hasSection(index, MachineSnapshot::kSectionNative))
         main = MachineSnapshot::readNativeRuntime(path).main;
     else
-        throw MonitorError("the checkpoint holds no constructed machine: it has no main storage");
+        throw MonitorError("the checkpoint holds no constructed machine");
     const int addr = hexArgument(a[at], "dump address");
     const int len = a.size() > at + 1 ? hexArgument(a[at + 1], "dump length") : 64;
     if (len < 0 || static_cast<long long>(addr) + len > static_cast<long long>(main.size()))
@@ -378,15 +378,15 @@ std::string show(const std::string& path, const std::vector<std::string>& a)
         return out;
     }
     if (what == "csp" || what.rfind("csp:", 0) == 0) {
-        if (!micro) throw MonitorError("the checkpoint holds no microcode CSP: the CSP registers belong to the microcode CSP");
+        if (!micro) throw MonitorError("the checkpoint holds no microcode CSP");
         const MicrocodeRecord rec(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode));
         const MicrocodeView v = readMicrocode(rec);
         ProcessorView p = readProcessor(rec, v.model, selectorOf(what, "csp:"));
-        return fmt::format("{} of a {}, from {}: {} instruction(s)\n", p.name, v.model, path, p.state.instructions) +
+        return fmt::format("{} of a {}, from {}: {} instructions\n", p.name, v.model, path, p.state.instructions) +
                cspRegisters(p.state, p.family);
     }
     if (what == "disk") {
-        if (!micro) throw MonitorError("the checkpoint holds no microcode CSP: its fixed disks keep nothing outside the volume");
+        if (!micro) throw MonitorError("the checkpoint holds no microcode CSP");
         const MicrocodeRecord rec(MachineSnapshot::readSection(path, MachineSnapshot::kSectionMicrocode));
         return fixedDisks(rec);
     }

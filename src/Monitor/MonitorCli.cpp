@@ -513,7 +513,7 @@ void MonitorCli::ipl(const std::vector<std::string>& a)
     if (a.size() > 2) throw MonitorError("usage: ipl [pause]");
     const bool pause = a.size() == 2 && equalsIgnoreCase(a[1], "pause");
     if (a.size() == 2 && !pause)
-        throw MonitorError("usage: ipl [pause] (IPL is non-blocking; use 'wait idle [seconds]' to synchronize)");
+        throw MonitorError("usage: ipl [pause]; 'wait idle [seconds]' waits for the IPL");
     m_.reset();
     resetHostEventState();
     if (!m_.vtocsRead()) m_.readVtocs();
@@ -548,7 +548,7 @@ void MonitorCli::boot()
     fmt::print("{}", hexDump(rec, 128, 0));
     const storage::VtocEntry* lib = m_.find("LIBRARY");
     if (lib != nullptr) fmt::print("#LIBRARY extent {}, {} sectors\n", lib->extentSector, lib->allocatedSectors);
-    fmt::print("(phase 1 execution is not implemented)\n");
+    fmt::print("phase 1 not run\n");
 }
 
 // Load a type-O member at its link address.  Member sectors in a library
@@ -683,7 +683,7 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
         fmt::print("break [cs[:<address>]] <hexaddr> [report] [name] | break csp[:<address>] src|level|io ... [report] | "
                    "break cpu svc|stop ... [report] | break list | break clear [cs[:<address>] [hexaddr] | "
                    "csp[:<address>] | cpu]\n"
-                   "  cs names control storage (an address space), csp the CSP's events, cpu the MSP's events\n");
+                   "  cs: control storage; csp: CSP events; cpu: MSP events\n");
         return;
     }
     if (auto cp = controlStorageForm(a)) { breakControlStorage(*cp, a); return; }
@@ -838,7 +838,7 @@ void MonitorCli::installWatchReporter()
         if (wsContractAutoWatch_) {
             const int added = refreshWsContractWatches();
             if (added != 0)
-                fmt::print("WS-CONTRACT auto-watch derived {} new predicate watches from live QH50/QH112 topology\n", added);
+                fmt::print("WS-CONTRACT: {} watches added from QH50/QH112\n", added);
         }
     };
 }
@@ -1043,7 +1043,7 @@ processors::microcode::CspProcessorView MonitorCli::cspProcessor(const std::stri
     for (const auto& p : cp->processors())
         if (!p.selector.empty()) known += (known.empty() ? "" : ", ") + p.selector;
     throw MonitorError(fmt::format("no controller processor at {} on this machine's channel{}", selector,
-                                   known.empty() ? std::string(" (it has none)") : "; it has " + known));
+                                   known.empty() ? std::string("; it has none") : "; it has " + known));
 }
 
 // Hex words, as parseHexBytes takes bytes: the arguments from `from` on,
@@ -1374,8 +1374,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         const auto v = static_cast<int>(hexArgument(a[3], "panel function", 0xF));
         if (!card.selectFunction(v))
             throw MonitorError(fmt::format("the panel did not reach function {:X}{}; it shows {}", v,
-                                           card.serviceSwitch() ? "" : " (at Normal it keeps function 1: "
-                                                                       "'set panel key service' first)",
+                                           card.serviceSwitch() ? "" : "; use 'set panel key service' first",
                                            shown()));
         fmt::print("{}\n", shown());
     } else if (sub == "key") {
@@ -1395,7 +1394,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         for (std::size_t i = 3; i < a.size(); ++i) digits += a[i];
         if (digits.empty() || digits.size() > 8 ||
             digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
-            throw MonitorError("set panel data <hex>: up to four digits are keyed on the Input keys");
+            throw MonitorError("set panel data <hex>: up to four digits");
         if (digits.size() > 4) digits = digits.substr(digits.size() - 4);
         if (!card.keyDigits(static_cast<uint16_t>(std::stoul(digits, nullptr, 16))))
             throw MonitorError(fmt::format("the panel did not take {}; it shows {}", digits, shown()));
@@ -1502,7 +1501,7 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "stop") press = P::Stop;
         else if (k == "enter") press = P::Enter;
         else if (k == "display")
-            throw MonitorError("press panel: Display is a key of the panel card program (2462239.bin); use enter");
+            throw MonitorError("press panel: Display needs the panel program (2462239.bin); use enter");
         else throw MonitorError("press panel: the key must be load, start, stop or enter");
         fmt::print("{}\n", panel.press(press, bus));
     } else {

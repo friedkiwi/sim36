@@ -109,7 +109,7 @@ CspTraceComparison compareCspTraces(std::istream& a, std::istream& b, std::size_
             if (!names.empty()) names += ", ";
             names += i < std::size(kFields) ? std::string(kFields[i]) : fmt::format("field {}", i + 1);
         }
-        r += fmt::format("differing field(s): {}\n", names);
+        r += fmt::format("differing fields: {}\n", names);
     }
     // Before the difference both sides are the same lines.
     r += "--- context (both)\n";

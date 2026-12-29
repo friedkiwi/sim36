@@ -117,7 +117,7 @@ std::string hexDash(const uint8_t* data, int length)
 
 std::string WorkstationRecord::toString() const
 {
-    return fmt::format("{} flags={} {} byte(s)", opcodeName(opcode), flagsName(flags), data.size());
+    return fmt::format("{} flags={} {} bytes", opcodeName(opcode), flagsName(flags), data.size());
 }
 
 std::atomic<int> Telnet5250Session::negotiationTimeoutMs_{Telnet5250Session::kDefaultNegotiationTimeoutMilliseconds};
@@ -282,7 +282,7 @@ bool Telnet5250Session::writeRaw(const uint8_t* b, int len)
     }
     // Closed outside the send gate: close runs the owner's callback, which
     // must not wait on a writer that is itself waiting for this gate.
-    close(timedOut ? fmt::format("write timed out after {} ms - the client stopped reading; session closed",
+    close(timedOut ? fmt::format("write timed out after {} ms; session closed",
                                  kSendTimeoutMilliseconds)
                    : std::string("write failed"));
     return false;
@@ -386,8 +386,7 @@ void Telnet5250Session::readLoop()
             }
         }
         if (overflow) {
-            why = fmt::format("client sent a record longer than {} bytes or a sub-negotiation longer than {} bytes "
-                              "without ending it - session closed",
+            why = fmt::format("client sent a record over {} bytes or a sub-negotiation over {} bytes; session closed",
                               kMaxRecordBytes, kMaxSubnegotiationBytes);
             break;
         }

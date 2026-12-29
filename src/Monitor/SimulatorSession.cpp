@@ -496,8 +496,7 @@ void SimulatorSession::constructMachine(bool detectModel)
         try {
             definition_.validateStorage("machine definition");
         } catch (const configuration::ConfigError& e) {
-            throw MonitorError(std::string(e.what()) + " (the model was detected from the media; set the model or "
-                               "the storage)");
+            throw MonitorError(std::string(e.what()) + "; set the model or the storage");
         }
     }
     std::unique_ptr<machine::Machine> candidate;
@@ -575,7 +574,7 @@ void SimulatorSession::resetMachine(const Args& a)
     }
     const bool running = monitor_ && monitor_->executionActive();
     if (running && a.size() == 1 &&
-        !confirm("The emulation is running; reset will discard its volatile state. Continue?",
+        !confirm("reset discards the running machine. Continue?",
                  "reset would discard a running emulation; use 'reset --yes' in non-interactive input")) {
         fmt::print("reset cancelled\n");
         return;
@@ -843,7 +842,7 @@ void SimulatorSession::setLine(const Args& a)
             return;
         }
         if (!configuration::CommLineConfig::isProtocol(a[2]))
-            throw MonitorError("line protocol must be 'sdlc' (or 'none' to remove the line)");
+            throw MonitorError("line protocol must be 'sdlc', or 'none' to remove the line");
         configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
         line.protocol = normal(a[2]);
         fmt::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
@@ -1015,7 +1014,7 @@ void SimulatorSession::setMultiplex(const Args& a)
         if (alreadyRunning) reportMultiplexer();
         for (const StationConfig& s : definition_.stations)
             if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0 && !definition_.twx1Bus(s.port))
-                fmt::print("station {}: per-station listener disabled (terminal multiplex is on)\n", s.id());
+                fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s.id());
     } else {
         stopMultiplexer();
     }
@@ -1025,7 +1024,7 @@ void SimulatorSession::setMultiplex(const Args& a)
 void SimulatorSession::showConfigurableStations()
 {
     if (definition_.stationMultiplex)
-        fmt::print("  station multiplexer on {}:{}: one listener serves every display station\n",
+        fmt::print("  station multiplexer on {}:{}\n",
                    definition_.multiplexHost, definition_.multiplexPort);
     for (const StationConfig& s : definition_.stations) {
         auto it = stationBackends_.find(s.id());
@@ -1064,7 +1063,7 @@ void SimulatorSession::getTerminalConfiguration()
                 ? "output " + s.printerOutput + " " + s.printerOutputPath
             : s.listenPort == 0 ? "listen off"
             : "listen " + s.listenHost + ":" + std::to_string(s.listenPort) +
-              (definition_.stationMultiplex && !s.isPrinter() ? " (inactive while multiplex is on)" : "");
+              (definition_.stationMultiplex && !s.isPrinter() ? " (multiplex on)" : "");
         fmt::print("terminal {} {} {}\n", s.id(),
                    s.isConsole() ? "console" : s.isPrinter() ? "printer" : "display", transport);
     }
@@ -1501,7 +1500,7 @@ void SimulatorSession::createMedia(const Args& a)
     if (tape) {
         const std::string owner = words.size() > 3 ? words[3] : "S36REFEMU";
         if (!storage::initializeTape(path, words[2], owner, why)) throw MonitorError("create tape0: " + path + ": " + why);
-        fmt::print("initialised tape {}: volume {}, owner {} (one VOL1 label, then two tape marks)\n", path,
+        fmt::print("initialised tape {}: volume {}, owner {}\n", path,
                    storage::TapeLabel::normaliseVolumeId(words[2]), owner);
         executeTokens({"attach", target, path, "rw"});
         return;

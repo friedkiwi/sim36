@@ -18,12 +18,11 @@ void dumpJobAssociation(std::FILE* w, machine::MachineState& m, int block)
     fmt::print(w, "  +65 JCB          {:06X}  {}\n", jcb, jcb == 0 ? "none" : "job control block");
     const char* verdict;
     if (jobTask != 0)
-        verdict = "yes - an interactive job owns this station (Cmd1 Resume-job legal)";
+        verdict = "yes";
     else if (jcb != 0)
-        verdict = "NO - JCB retained but owning task cleared: the job terminated. Cmd1 Resume-job would be refused (SYS-7212)";
+        verdict = "no; JCB set, no owning job task";
     else
-        verdict = "NO - no owning job task and no JCB: no interactive job was initiated for this station. Cmd1 Resume-job "
-                  "would be refused (SYS-7212)";
+        verdict = "no; no owning job task, no JCB";
     fmt::print(w, "  resumable job    {}\n", verdict);
 }
 
@@ -39,20 +38,20 @@ void dumpCpetTable(std::FILE* w, machine::MachineState& m, int block)
     for (int slot = 0; slot <= UnitBlock::kCpetMaximumEntries; slot++) {
         long long start = static_cast<long long>(table) + static_cast<long long>(slot) * UnitBlock::kCpetEntrySize;
         if (start < 0 || start >= m.backingBytes()) {
-            fmt::print(w, "  CPET table       TRUNCATED before slot {} (+{:04X})\n", slot, slot * UnitBlock::kCpetEntrySize);
+            fmt::print(w, "  CPET table       truncated before slot {} (+{:04X})\n", slot, slot * UnitBlock::kCpetEntrySize);
             return;
         }
         if (m.readByte(static_cast<int>(start)) == 0xFF) {
-            fmt::print(w, "  CPET table       {} x 16-byte entries; FF terminator at slot {} (+{:04X}); VALID\n", slot, slot,
+            fmt::print(w, "  CPET table       {} x 16-byte entries; FF terminator at slot {} (+{:04X}); valid\n", slot, slot,
                        slot * UnitBlock::kCpetEntrySize);
             return;
         }
         if (start + UnitBlock::kCpetEntrySize > m.backingBytes()) {
-            fmt::print(w, "  CPET table       TRUNCATED in entry {} (+{:04X})\n", slot, slot * UnitBlock::kCpetEntrySize);
+            fmt::print(w, "  CPET table       truncated in entry {} (+{:04X})\n", slot, slot * UnitBlock::kCpetEntrySize);
             return;
         }
     }
-    fmt::print(w, "  CPET table       INVALID: no FF terminator in 21 16-byte slots\n");
+    fmt::print(w, "  CPET table       invalid: no FF terminator in 21 16-byte slots\n");
 }
 
 void dumpPointer(std::FILE* w, machine::MachineState& m, int block, int leftmost, int rightmost, const char* role)
@@ -72,7 +71,7 @@ void dumpPointer(std::FILE* w, machine::MachineState& m, int block, int leftmost
 
 void UnitBlock::dump(std::FILE* w, machine::MachineState& m, int block)
 {
-    fmt::print(w, "unit block {:06X}{}\n", block, isWellFormed(m, block) ? " (TU)" : " - NO \"TU\" EYECATCHER");
+    fmt::print(w, "unit block {:06X}{}\n", block, isWellFormed(m, block) ? " (TU)" : ", no \"TU\" eyecatcher");
     fmt::print(w, "  +07 flags        {:02X} {}\n", m.readByte(block + kOffFlags),
                isSignedOn(m, block) ? "(signed on)" : "(not signed on)");
     fmt::print(w, "  +0A class        {:02X}\n", m.readByte(block + kOffClass));

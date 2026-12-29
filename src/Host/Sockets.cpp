@@ -72,8 +72,7 @@ std::string bindError(int code)
     std::string text = errorText(code);
 #ifdef _WIN32
     if (code == WSAEACCES || code == WSAEADDRINUSE)
-        text += " (the port may be in a range Windows has reserved; list the reserved ranges with "
-                "`netsh int ipv4 show excludedportrange protocol=tcp` and choose a port outside them)";
+        text += "; choose a free port outside `netsh int ipv4 show excludedportrange protocol=tcp`";
 #endif
     return text;
 }

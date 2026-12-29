@@ -34,11 +34,11 @@ terminal multiplex on
 terminal multiplex listen 127.0.0.1:2390
 terminal 0.0 console operator
 terminal 0.1 printer output console
-terminal 0.2 display listen 127.0.0.1:2302 (inactive while multiplex is on)
-terminal 0.3 display listen 127.0.0.1:2303 (inactive while multiplex is on)
-terminal 0.4 display listen 127.0.0.1:2304 (inactive while multiplex is on)
-terminal 0.5 display listen 127.0.0.1:2305 (inactive while multiplex is on)
-terminal 0.6 display listen 127.0.0.1:2306 (inactive while multiplex is on)
+terminal 0.2 display listen 127.0.0.1:2302 (multiplex on)
+terminal 0.3 display listen 127.0.0.1:2303 (multiplex on)
+terminal 0.4 display listen 127.0.0.1:2304 (multiplex on)
+terminal 0.5 display listen 127.0.0.1:2305 (multiplex on)
+terminal 0.6 display listen 127.0.0.1:2306 (multiplex on)
 sim36> show terminal
 machine configurable (not constructed)
 terminal transport multiplex 127.0.0.1:2390
@@ -52,7 +52,7 @@ terminal transport multiplex 127.0.0.1:2390
 sim36> show status
 machine configurable (not constructed)
 sim36> show stations
-  station multiplexer on 127.0.0.1:2390: one listener serves every display station
+  station multiplexer on 127.0.0.1:2390
   0.0  device 11  127.0.0.1:0          attached  (console)
   0.1  device PB  console output       attached
   0.2  device 11  mux 127.0.0.1:2390   idle
@@ -71,7 +71,7 @@ trace = None (applies at next IPL)
 sim36> show machine
 machine model advanced36: AS/400 Advanced/36 (M36)
   the Advanced/36 machine hosted by an AS/400; SIM/36's default
-  chosen by              nothing yet: no model is set, so the next IPL detects it from the media
+  chosen by              not set; the next IPL detects it from the media
   system identity        89 (0850 and 08BD, UDT system entry customize[0])
   hosted M36             yes (08E0 bit 80 set)
   host processor         model 150, feature 2270, 440 (08E2, 08E6, 0A88)

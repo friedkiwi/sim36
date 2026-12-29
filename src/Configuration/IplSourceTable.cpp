@@ -89,8 +89,8 @@ int IplSourceTable::encode(const std::string& source, const std::string& iplType
                 known += src.name;
             }
             throw ConfigError("ipl_source", 0, fmt::format(
-                "unknown ipl_source '{}'; known are {}, or a raw 0xNN byte. "
-                "See RUNNING.md", s, known));
+                "unknown ipl_source '{}'; known are {}, or a raw 0xNN byte",
+                s, known));
         }
     }
     std::string type;
@@ -104,7 +104,7 @@ int IplSourceTable::encode(const std::string& source, const std::string& iplType
 std::string IplSourceTable::describe(const std::string& source, int word)
 {
     if (!requestsReload(source))
-        return "no reload requested - the source bits are not read on this path";
+        return "no reload requested";
     const int b = word & 0xFF;
     std::string src = (b & kSourceMask) == 0
         ? std::string("DISKETTE (SVC 41)")

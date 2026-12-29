@@ -171,7 +171,7 @@ int WorkStationController::readCurrentConfiguration(std::vector<uint8_t>& buffer
             written++;
         }
     } else {
-        trace_.ws("  auto-configuration is disabled - the read-configuration command emits the terminator alone");
+        trace_.ws("  auto-configuration is disabled; terminator only");
     }
 
     buffer[static_cast<std::size_t>(written * WorkStationSlot::kConfigurationRecordBytes)] = 0xFF;
@@ -207,7 +207,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         // applied to the record alone, a NARROWER test than the machine's.
         int unit = rec[0];
         if ((unit & 0x88) != 0) {
-            trace_.ws("  record {}: {} - byte 0 = {:02X} has the 0x88 bits the controller reserves, configuration error reason 3",
+            trace_.ws("  record {}: {} - byte 0 = {:02X} has reserved bits 0x88 on; configuration error reason 3",
                       i, hex(rec), unit);
             return 3;
         }
@@ -234,7 +234,7 @@ int WorkStationController::configureNewWorkStations(const std::vector<uint8_t>& 
         slot->configure(rec);
         if (unit == 0) lastConfigureIncludedZeroAddress_ = true;
         trace_.ws("  record {}: unit {:02X} configured, {}; {}", i, unit, hex(rec),
-                  slot->isPrinter ? "printer device" : "null-transfer action 0 -> internal 5250 display renderer");
+                  slot->isPrinter ? "printer device" : "display device");
     }
     return 0;
 }
