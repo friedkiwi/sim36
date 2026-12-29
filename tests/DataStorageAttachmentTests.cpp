@@ -18,11 +18,14 @@
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/FakeCommLink.h"
 #include "Devices/MediaSet.h"
+#include "Devices/SdlcLineStation.h"
 #include "Machine/Machine.h"
 #include "Processors/Microcode/Attachments/DataStorageAttachment.h"
 #include "Processors/Microcode/Attachments/Dlc6Diskette.h"
 #include "Processors/Microcode/Attachments/FloppyController.h"
+#include "Processors/Microcode/Attachments/LineCard.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/DisketteBackend.h"
@@ -943,6 +946,38 @@ TEST_CASE("diskette: read data meets a deleted mark: the sector moves, ST2 contr
     CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x00, 0x02, 0x00, 0x01, 0x02});
 }
 
+TEST_CASE("diskette: the skip flag passes over sectors with the other mark, and ST2 says so")
+{
+    TestDiskette d;
+    const fs::path imd = d.dir / "test.imd";
+    {
+        auto flat = d.open(true);
+        const std::vector<uint8_t> bytes = imageDiskOf(*flat, {{1, 0, 3}, {1, 0, 4}, {1, 0, 15}});
+        std::ofstream out(imd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string why;
+    Bench b;
+    b.drive.insert(storage::DisketteBackend::open(imd.string(), true, why));
+    REQUIRE(b.drive.hasMedium());
+    b.ready();
+    b.seek(1);
+    // Room for two sectors from R2: R2 and R5 move.
+    b.toControlStorage(0x1000, 8, 128);
+    b.command({0x66, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x00, 0x00, 0x40, 0x01, 0x00, 0x06, 0x02});
+    CHECK(b.channel.cs[0x1000] == static_cast<uint16_t>(pattern(1, 0, 2, 0) << 8 | pattern(1, 0, 2, 1)));
+    CHECK(b.channel.cs[0x1100] == static_cast<uint16_t>(pattern(1, 0, 5, 0) << 8 | pattern(1, 0, 5, 1)));
+
+    // The track's last sector is skipped: the end of the cylinder, nothing moved.
+    b.toControlStorage(0x2000, 4, 128);
+    b.command({0x66, 0x00, 0x01, 0x00, 0x0F, 0x02, 0x0F, 0x1B, 0xFF});
+    b.wait(FloppyController::kRevolutionTenthNanos);
+    CHECK(b.result() == std::vector<uint8_t>{0x40, 0x80, 0x40, 0x01, 0x00, 0x0F, 0x02});
+    CHECK(b.channel.lsrs[0x34] == 0x2000);
+}
+
 TEST_CASE("diskette: a transfer started again without IOL 0 continues from the block counter")
 {
     TestDiskette d;
@@ -1462,6 +1497,20 @@ TEST_CASE("dsa machine: csp-attachments none empties the channel; by default the
         REQUIRE(mm.csp().channel().attachments().size() == 3);
         CHECK(mm.csp().channel().attachments()[2]->answers(0x40));
         CHECK(mm.csp().channel().attachments()[2]->ioSense(0x40, 1) == 0x30);
+        // Real time only with a link behind the open line.
+        auto* card = dynamic_cast<LineCard*>(mm.csp().channel().attachments()[2].get());
+        REQUIRE(card != nullptr);
+        CHECK_FALSE(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x80);   // data terminal ready
+        CHECK_FALSE(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x00);
+        card->line()->setFarEnd(
+            std::make_unique<devices::SdlcLineStation>(std::make_unique<devices::FakeCommLink>("test link")));
+        CHECK_FALSE(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x80);
+        CHECK(mm.machine->runsInRealTime());
+        card->ioControlLoad(0x40, 0xB, 0x00);
+        CHECK_FALSE(mm.machine->runsInRealTime());
     }
     TestDiskette d;
     MicrocodeMachine mm(kReadPhases, d.path.string(), true);

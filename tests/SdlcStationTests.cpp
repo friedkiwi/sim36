@@ -4,12 +4,14 @@
 // covered by CommLinesMlcaTests.cpp.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "Devices/FakeCommLink.h"
 #include "Devices/SdlcLineStation.h"
+#include "Processors/Microcode/CspArchive.h"
 
 using namespace sim36::devices;
 using Bytes = std::vector<uint8_t>;
@@ -26,10 +28,12 @@ struct Rig {
     {
         auto fake = std::make_unique<FakeCommLink>("test link");
         link = fake.get();
-        station = std::make_unique<SdlcLineStation>(std::move(fake), guestPrimary);
+        station = std::make_unique<SdlcLineStation>(std::move(fake));
         station->lineOpened();
         station->guestAddress(kStation);
         next();
+        // A guest that has listened this long is the secondary at a call.
+        if (!guestPrimary) now += SdlcLineStation::kListenNs;
         link->clearSent();
     }
     void guest(Bytes frame)
@@ -337,4 +341,217 @@ TEST_CASE("sdlc station, secondary guest: frames of another station are not its 
     r.next();
     r.station->frameFromGuest({0xC2, 0xBF, 0x02}, r.now);
     CHECK(r.count(Op::Xid) == 0);
+}
+
+// ---- the guest's role, the link and a restore ------------------------------------
+
+using Role = SdlcLineStation::Role;
+
+TEST_CASE("sdlc station: the guest's role comes from what it does")
+{
+    {
+        Rig r(true);
+        CHECK(r.station->role() == Role::Unknown);
+        CHECK(r.ask({0x11}).empty());   // a poll from before the line opened decides nothing
+        CHECK(r.station->role() == Role::Unknown);
+        r.guest({0x93});
+        CHECK(r.station->role() == Role::Primary);
+    }
+    {
+        // The partner calls first, but the guest has only just loaded an
+        // address: its own frame follows, and it is the primary.
+        Rig r(true);
+        r.event(Kind::XidReceived, {0x02}, false);
+        CHECK(r.next().empty());
+        CHECK(r.station->role() == Role::Unknown);
+        r.guest({0xBF, 0x01});
+        CHECK(r.station->role() == Role::Primary);
+        CHECK(r.count(Op::Xid) == 1);
+        r.event(Kind::XidReceived, {0x02}, true);
+        CHECK(r.next() == Bytes{0xBF, 0x02});
+    }
+    {
+        // A call waits until the guest listens.
+        Rig r(false);
+        r.station->guestAddress(-1);
+        r.event(Kind::XidReceived, {0x01}, false);
+        r.now += 5000 * kMs;
+        CHECK(r.next().empty());
+        r.station->guestAddress(0x00);
+        r.now += 5000 * kMs;
+        CHECK(r.next().empty());
+        r.station->guestAddress(kStation);
+        CHECK(r.next().empty());
+        r.now += SdlcLineStation::kListenNs;
+        CHECK(r.next() == Bytes{0xBF, 0x01});
+        CHECK(r.station->role() == Role::Secondary);
+        // SNRM comes only from a primary.
+        r.guest({0x93});
+        CHECK(r.station->role() == Role::Primary);
+        CHECK(r.count(Op::Contact) == 1);
+    }
+    {
+        // A call that is gone before then leaves nothing.
+        Rig r(true);
+        r.event(Kind::XidReceived, {0x01}, false);
+        r.event(Kind::Disconnected);
+        r.next();
+        r.now += SdlcLineStation::kListenNs * 2;
+        CHECK(r.next().empty());
+        CHECK(r.station->role() == Role::Unknown);
+    }
+}
+
+TEST_CASE("sdlc station: the link counts as live while the line is open and the link is not down")
+{
+    auto fake = std::make_unique<FakeCommLink>("test link");
+    FakeCommLink* link = fake.get();
+    SdlcLine line;
+    CHECK_FALSE(line.live());
+    line.setFarEnd(std::make_unique<SdlcLineStation>(std::move(fake)));
+    long long now = 0;
+    const auto event = [&](Kind kind) {
+        link->inject(CommLinkEvent{kind, {}, false, false, "test"});
+        line.idle(now += 2 * kMs);
+    };
+    CHECK_FALSE(line.live());
+    line.setDataTerminalReady(true);
+    CHECK(line.live());   // the first connection is under way
+    event(Kind::LineUnusable);
+    CHECK_FALSE(line.live());
+    event(Kind::LineReady);
+    CHECK(line.live());
+    event(Kind::PermanentError);
+    CHECK_FALSE(line.live());
+    event(Kind::LineReady);
+    line.setDataTerminalReady(false);
+    CHECK_FALSE(line.live());
+    // Opened again: the link is enabled again.
+    link->clearSent();
+    line.setDataTerminalReady(true);
+    CHECK(line.live());
+    REQUIRE(link->sent().size() == 1);
+    CHECK(link->sent()[0].op == Op::Enable);
+    // Nothing connected: a machine at its own speed.
+    SdlcLine alone;
+    alone.setDataTerminalReady(true);
+    CHECK_FALSE(alone.live());
+}
+
+TEST_CASE("sdlc station: a restored line has no call, and the guest may call again")
+{
+    Rig r(true);
+    contactPrimary(r);
+    r.event(Kind::PiuReceived, {0x55});
+    r.next();
+    std::vector<std::string> said;
+    r.station->setAnnounce([&](const std::string& state, const std::string&) { said.push_back(state); });
+    r.link->clearSent();
+    r.station->lineRestored();
+    CHECK(said == std::vector<std::string>{"restored"});
+    CHECK(r.count(Op::Terminate) == 1);
+    CHECK(r.count(Op::Enable) == 1);
+    CHECK(r.station->live());
+    // The guest polls on and hears nothing, as on a line that dropped.
+    CHECK(r.ask({0x11}).empty());
+    CHECK(r.ask({0x11}).empty());
+    r.link->clearSent();
+    contactPrimary(r);
+    CHECK(r.count(Op::Xid) == 1);
+    CHECK(r.ask({0x11}) == Bytes{0x11});
+}
+
+TEST_CASE("sdlc station: a line that closes ends the call, and one that opens again starts afresh")
+{
+    for (const bool primary : {true, false}) {
+        CAPTURE(primary);
+        Rig r(primary);
+        if (primary) contactPrimary(r);
+        else contactSecondary(r);
+        r.link->clearSent();
+        r.station->lineClosed();
+        CHECK(r.count(Op::Terminate) == 1);
+        CHECK_FALSE(r.station->live());
+        CHECK(r.next().empty());
+        r.station->lineOpened();
+        CHECK(r.station->role() == Role::Unknown);
+        r.next();
+        r.now += SdlcLineStation::kListenNs;
+        r.link->clearSent();
+        if (primary) contactPrimary(r);
+        else contactSecondary(r);
+        CHECK(r.count(Op::Contact) == 1);
+    }
+}
+
+TEST_CASE("sdlc line: a checkpoint keeps the line open and drops the call")
+{
+    // The card's record through SdlcLine::checkpoint, both ways.
+    const auto make = [](FakeCommLink*& link) {
+        auto fake = std::make_unique<FakeCommLink>("test link");
+        link = fake.get();
+        auto line = std::make_unique<SdlcLine>();
+        line->setFarEnd(std::make_unique<SdlcLineStation>(std::move(fake)));
+        return line;
+    };
+    FakeCommLink *before = nullptr, *after = nullptr;
+    auto line = make(before);
+    line->setDataTerminalReady(true);
+    line->setGuestAddress(kStation);
+    sim36::processors::microcode::CspArchive save;
+    line->checkpoint(save);
+    auto restored = make(after);
+    sim36::processors::microcode::CspArchive load(save.bytes());
+    restored->checkpoint(load);
+    CHECK(load.atEnd());
+    CHECK(restored->live());
+    const auto calls = after->sent();
+    REQUIRE_FALSE(calls.empty());
+    CHECK(calls.back().op == Op::Enable);
+    // The restored guest listens, so a new call reaches it.
+    long long now = 0;
+    for (int i = 0; i < 3; i++) restored->idle(now += SdlcLineStation::kListenNs);
+    after->inject(CommLinkEvent{Kind::XidReceived, {0x01}, false, true, "test"});
+    restored->idle(now += 2 * kMs);
+    CHECK(static_cast<SdlcLineStation*>(restored->farEnd())->role() == Role::Secondary);
+}
+
+TEST_CASE("sdlc line: only flags between the frames of one transmission, idle before the next one")
+{
+    // I-frames without and with the poll bit, then an answer to a new poll.
+    struct Script : SdlcFarEnd {
+        std::vector<Bytes> frames{{kStation, 0x00, 1}, {kStation, 0x02, 2}, {kStation, 0x14, 3}, {kStation, 0x11}};
+        std::size_t at = 0;
+        void frameFromGuest(const Bytes&, long long) override {}
+        bool nextFrame(Bytes& frame, long long) override
+        {
+            if (at == frames.size()) return false;
+            frame = frames[at++];
+            return true;
+        }
+    };
+    SdlcLine line;
+    line.setFarEnd(std::make_unique<Script>());
+    line.setDataTerminalReady(true);
+    SdlcDecoder guest;
+    SdlcDecoder::Frame frame;
+    std::vector<uint8_t> controls;
+    std::vector<int> idleBefore;   // the longest run of ones before each frame's end
+    int ones = 0, longest = 0;
+    for (int i = 0; i < 1000; i++) {
+        const bool bit = line.exchange(false, true, false, 0);
+        ones = bit ? ones + 1 : 0;
+        longest = std::max(longest, ones);
+        if (!guest.take(bit, false, frame)) continue;
+        CHECK(frame.good);
+        controls.push_back(frame.bytes[1]);
+        idleBefore.push_back(longest);
+        longest = 0;
+    }
+    CHECK(controls == std::vector<uint8_t>{0x00, 0x02, 0x14, 0x11});
+    REQUIRE(idleBefore.size() == 4);
+    CHECK(idleBefore[0] >= 15);
+    CHECK(idleBefore[1] == 6);   // a flag's own
+    CHECK(idleBefore[2] == 6);
+    CHECK(idleBefore[3] >= 15);
 }

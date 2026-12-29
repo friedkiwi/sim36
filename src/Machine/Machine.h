@@ -135,6 +135,9 @@ public:
     TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;
+    // Guest time is held to real time: the 5362's line card has a link that
+    // is up (SdlcLineStation::live).  Terminals pace their own messages.
+    bool runsInRealTime() const;
     // From here on each message to a TWX1 client waits for its guest time on
     // the host's clock, or until `*stop`; nullptr: messages do not wait.
     // Only the microcode CSP's messages; the native model has its own thread.

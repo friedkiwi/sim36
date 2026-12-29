@@ -876,10 +876,10 @@ TEST_CASE("21ED: a scan started with IOL 8 20 walks the buffer in step with each
     b.command(0x10, 0x80 | (1 << 2), 0x03, 0xFC, 10);
     CHECK((b.ios(0x8) & 0x02) == 0x00);
     CHECK(b.get(0x05) == 13);
-    CHECK(b.get(0x04) == 0x00);
+    CHECK(b.get(0x04) == 0xFF);
 }
 
-TEST_CASE("21ED: a scan's 24 counts the sectors that did not satisfy it, so a hit in the last sector is told from a miss")
+TEST_CASE("21ED: a scan's 24 counts on by one less than the sectors read, and 00 scans 256 sectors")
 {
     // Our own data: sectors 20-23 of cylinder 5 head 0 hold 11 in every
     // byte, sector 24 holds 22.  The argument is one byte, compared in step
@@ -911,18 +911,30 @@ TEST_CASE("21ED: a scan's 24 counts the sectors that did not satisfy it, so a hi
     CHECK((b.ios(0x8) & 0x07) == 0x06);
     CHECK(b.get(0x05) == 24);
     CHECK(b.get(0x04) == 0xFF);
-    // The same five with no hit: all five counted, FB -> 00, 25 again 24.
+    // The same five with no hit: FF as well, 25 again 24; IOS 8 tells them
+    // apart.
     scan(0x33, 0xFB, 20);
     CHECK((b.ios(0x8) & 0x02) == 0x00);
     CHECK(b.get(0x05) == 24);
-    CHECK(b.get(0x04) == 0x00);
-    // One sector (24 = 00): a hit leaves 00, a miss counts it, 01.
+    CHECK(b.get(0x04) == 0xFF);
+    // One sector is FF, which stays.
+    scan(0x22, 0xFF, 23);
+    CHECK((b.ios(0x8) & 0x02) == 0x00);
+    CHECK(b.get(0x05) == 23);
+    CHECK(b.get(0x04) == 0xFF);
+    // 00 is 256 sectors: a hit in the first leaves 00, one in the fifth 04.
     scan(0x22, 0x00, 24);
     CHECK((b.ios(0x8) & 0x02) == 0x02);
     CHECK(b.get(0x04) == 0x00);
-    scan(0x22, 0x00, 23);
+    scan(0x22, 0x00, 20);
+    CHECK((b.ios(0x8) & 0x02) == 0x02);
+    CHECK(b.get(0x05) == 24);
+    CHECK(b.get(0x04) == 0x04);
+    // All 256 without a hit: FF, and 25 names the last.
+    scan(0x33, 0x00, 20);
     CHECK((b.ios(0x8) & 0x02) == 0x00);
-    CHECK(b.get(0x04) == 0x01);
+    CHECK(b.get(0x04) == 0xFF);
+    CHECK(b.get(0x05) == (20 + 255) % 68);
 }
 
 TEST_CASE("21ED: a read without a scan moves one transfer's sectors whatever 24 holds")

@@ -10,12 +10,15 @@ bool SdlcFrameCheck::good(const std::vector<uint8_t>& f)
     return check.value() == (f[f.size() - 2] | (f[f.size() - 1] << 8));
 }
 
+void SdlcEncoder::sendFlags(int count)
+{
+    for (int i = 0; i < count; i++)
+        for (const uint8_t b : kSdlcFlagBits) bits_.push_back(b);
+}
+
 void SdlcEncoder::send(const std::vector<uint8_t>& frame, int gap, bool badCheck)
 {
     for (int i = 0; i < gap; i++) bits_.push_back(1);
-    auto flag = [this] {
-        for (const uint8_t b : kSdlcFlagBits) bits_.push_back(b);
-    };
     int ones = 0;
     auto byte = [&](uint8_t v) {
         for (int i = 0; i < 8; i++) {
@@ -29,7 +32,7 @@ void SdlcEncoder::send(const std::vector<uint8_t>& frame, int gap, bool badCheck
         }
     };
     SdlcFrameCheck check;
-    flag();
+    sendFlags(1);
     for (const uint8_t v : frame) {
         byte(v);
         check.add(v);
@@ -37,7 +40,7 @@ void SdlcEncoder::send(const std::vector<uint8_t>& frame, int gap, bool badCheck
     const auto fcs = static_cast<uint16_t>(check.value() ^ (badCheck ? 0x0100 : 0));
     byte(static_cast<uint8_t>(fcs & 0xFF));
     byte(static_cast<uint8_t>(fcs >> 8));
-    flag();
+    sendFlags(1);
 }
 
 void SdlcEncoder::clear()

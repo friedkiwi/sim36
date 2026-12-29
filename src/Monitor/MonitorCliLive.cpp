@@ -391,12 +391,14 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         hasDeadline ? clock::now() + std::chrono::seconds(pollSeconds) : clock::time_point::max();
     long long total = 0;
     // Terminals on a TWX1 cable run in real time, so each message to them
-    // goes out in real time too.  The rest of the guest does not wait.
+    // goes out in real time too.  The rest of the guest waits only for a
+    // partner on the communications line.
     struct Pace {
         machine::Machine& m;
         ~Pace() { m.paceTwinaxLines(nullptr); }
     } pace{m_};
     m_.paceTwinaxLines(&liveStopRequested_);
+    machine::RealTimePacer linkPacer;
     while (total < cap) {
         if (livePending_.load() != 0) pumpLiveWork();
         if (liveStopRequested_.load()) break;
@@ -405,6 +407,12 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
         total += ran;
         m_.watchTwinaxClients(cp->state().clockTime);
+        // A partner on the communications line runs in real time, so the
+        // whole guest does too while there is one.
+        if (m_.runsInRealTime())
+            std::this_thread::sleep_for(linkPacer.lead(cp->state().clockTime, clock::now()));
+        else
+            linkPacer.reset();
         if (cp->powerOffRequested()) break;
         if (ran < slice || cp->state().stop != processors::microcode::CspStop::None) {
             fmt::print("{}\n", cp->statusText());

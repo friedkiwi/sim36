@@ -33,6 +33,13 @@ constexpr KeyCode kKeys[] = {
     {' ', 0x0F},
 };
 
+// The characters in upper shift, as IBM's controller code echoes them for
+// keyboard 02 (the US keyboard); Shift goes around the key.
+constexpr KeyCode kShiftedKeys[] = {
+    {'!', 0x31}, {'@', 0x32}, {'#', 0x33}, {'$', 0x34}, {'%', 0x35}, {'&', 0x37}, {'*', 0x38},
+    {'(', 0x39}, {')', 0x3A}, {'_', 0x3B}, {'+', 0x3C}, {':', 0x1A}, {'"', 0x1B}, {'?', 0x0A},
+};
+
 // The named keys: what each sends, and the 5250 AID a TN5250 client reports
 // for it (0: none, the client keeps the key to itself).  A key the keyboard
 // reaches in upper shift is sent with Shift around it, as the terminal
@@ -674,6 +681,11 @@ bool TwinaxDisplayStation::scanCodesForChar(char ch, std::vector<uint8_t>& codes
     for (const KeyCode& k : kKeys)
         if (k.ch == c) {
             codes.push_back(k.code);
+            return true;
+        }
+    for (const KeyCode& k : kShiftedKeys)
+        if (k.ch == c) {
+            codes = {kShiftMake, k.code, kShiftBreak};
             return true;
         }
     return false;

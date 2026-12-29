@@ -555,6 +555,13 @@ if(Python3_Interpreter_FOUND)
     sim36_add_test(NAME ssp_install_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ssp-install-5362.py)
     set_tests_properties(ssp_install_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_TWX1_TERMINAL=${SIM36_TWX1_TERMINAL_FILE}")
+    # SSP on the microcode 5362 over its communications line card and a local
+    # QA concentrator, as primary and as secondary.  Needs the ROS, a disk
+    # image prepared for it (SIM36_SLCA_DISK) and SNUSNU_QA_CONCENTRATOR; some
+    # seven minutes, partly in real time.
+    sim36_add_test(NAME slca_link_5362 BINDS_PORTS COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/slca-link-5362.py)
+    set_tests_properties(slca_link_5362 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_SNUSNU_PROBE=$<TARGET_FILE:sim36_snusnu_probe>")
     add_test(NAME startrek_media COMMAND sh ${CMAKE_SOURCE_DIR}/test/startrek-media.sh)
     set_tests_properties(startrek_media PROPERTIES SKIP_RETURN_CODE 77 LABELS media
         ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")

@@ -22,6 +22,7 @@
 #include "Processors/Microcode/CspArchive.h"
 #include "Processors/MspServiceHost.h"
 #include "Processors/Microcode/Attachments/FixedDisk21ed.h"
+#include "Processors/Microcode/Attachments/LineCard.h"
 #include "Processors/Microcode/BusCoupler.h"
 #include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/ControlStore.h"
@@ -165,6 +166,11 @@ public:
     // plugs its stations in (the console at port 0, address 0), and the
     // twinax adapter looks them up here.
     TwinaxCabling& twinaxCabling() { return cabling_; }
+    // What is at the far end of the line card's line (line 1), made anew at
+    // each power-on; null for nothing connected.
+    void setLineFarEnd(std::function<std::unique_ptr<devices::SdlcFarEnd>()> make);
+    // The communications line card, or null when the machine has none.
+    const LineCard* lineCard() const { return lineCard_; }
     // The CSP/S first, then each controller processor.
     std::vector<CspProcessorView> processors();
     // The processor a selector names ("" the CSP/S, "c0"), or false.
@@ -248,6 +254,8 @@ private:
     };
     ControllerTracerSink controllerSink_{trace_};
     TwinaxCabling cabling_;
+    std::function<std::unique_ptr<devices::SdlcFarEnd>()> lineFarEnd_;
+    LineCard* lineCard_ = nullptr;        // owned by the channel
     std::vector<BusCoupler*> couplers_;   // owned by the channel
     // Each fixed disk's store, by card address and device: it outlives the
     // attachments, which each power-on builds again (section 18.6).

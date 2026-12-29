@@ -556,6 +556,7 @@ bool SdlcStation::primaryEvent(const CommLinkEvent& e)
         if (state_ != State::Idle) state_ = State::DiscSent;
         await_ = Await::None;
         dropPius();
+        if (line()) toGuest_.clear();
         return false;
     case CommLinkEventKind::Writable: writeBlocked_ = false; return true;
     default: return false;
