@@ -23,6 +23,7 @@ constexpr uint8_t kFormatTrack = 0x0D;
 constexpr uint8_t kSeek = 0x0F;
 constexpr uint8_t kDensityFlag = 0x40;
 constexpr uint8_t kMultitrackFlag = 0x80;
+constexpr uint8_t kSkipFlag = 0x20;
 
 // Bytes in each command, the first included; 0 for a command the chip does
 // not have.
@@ -214,7 +215,19 @@ uint64_t FloppyController::executionTime(const std::vector<uint8_t>& c)
     const uint64_t phase = bus_.clockTime() % kRevolutionTenthNanos;
     const uint64_t start = static_cast<uint64_t>(index) * sector;
     const uint64_t wait = (start + kRevolutionTenthNanos - phase) % kRevolutionTenthNanos;
-    return wait + sectorPassing(sector);
+    // With the skip flag the sectors it passes over take their time too.
+    uint64_t skippedSectors = 0;
+    if ((c[0] & kSkipFlag) != 0 && (op == kReadData || op == kReadDeleted)) {
+        DisketteMedium::SectorId at = id;
+        std::vector<uint8_t> field;
+        bool deleted = false;
+        while (at.r < c[6] && medium_.read(head_, (c[1] >> 2) & 1, at, field, deleted) &&
+               deleted != (op == kReadDeleted)) {
+            ++skippedSectors;
+            ++at.r;
+        }
+    }
+    return wait + skippedSectors * sector + sectorPassing(sector);
 }
 
 // A track recorded in the other density holds no ID the chip can read:
@@ -332,6 +345,8 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         result(st0 | kSt0Abnormal, kSt1MissingAddressMark, 0, id.c, id.h, id.r, id.n);
         return;
     }
+    const bool skip = !write && (c[0] & kSkipFlag) != 0;
+    uint8_t skipped = 0;   // ST2: control mark once a sector was skipped
     std::vector<uint8_t> field;
     // The records moved, for the drive's traffic count, however the
     // command ends.
@@ -345,9 +360,10 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
     for (;;) {
         bool deleted = false;
         if (!medium_.read(head_, head, id, field, deleted)) {
-            result(st0 | kSt0Abnormal, kSt1NoData, 0, id.c, id.h, id.r, id.n);
+            result(st0 | kSt0Abnormal, kSt1NoData, skipped, id.c, id.h, id.r, id.n);
             return;
         }
+        const bool otherMark = (op == kReadData || op == kReadDeleted) && deleted != (op == kReadDeleted);
         const std::size_t left = bus_.transferLeft();
         if (left == 0) break;
         const std::size_t k = std::min(field.size(), left);
@@ -365,6 +381,10 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
                 return;
             }
             ++moved;
+        } else if (skip && otherMark) {
+            // The skip flag: the sector does not move and the read goes on
+            // with the next one.
+            skipped = kSt2ControlMark;
         } else {
             bus_.deliver(field.data(), k);
             ++moved;
@@ -374,10 +394,9 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
             // diagnostic diskette's supervisor reads the label track's
             // deleted HDR1 slots with READ DATA and takes an abnormal ST0
             // without an error bit for an unknown error (INFERRED; the
-            // uPD765 behaves so with skip off).  The skip flag is not
-            // modelled: no S/36 code we know of sets it.  On a flat image
-            // every mark is normal data.
-            if ((op == kReadData || op == kReadDeleted) && deleted != (op == kReadDeleted)) {
+            // uPD765 behaves so with skip off).  On a flat image every mark
+            // is normal data.
+            if (otherMark) {
                 result(st0, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
                 return;
             }
@@ -391,7 +410,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
                 st0 = static_cast<uint8_t>(st0 | 0x04);
                 continue;
             }
-            result(st0 | kSt0Abnormal, kSt1EndOfCylinder, 0, id.c, id.h, id.r, id.n);
+            result(st0 | kSt0Abnormal, kSt1EndOfCylinder, skipped, id.c, id.h, id.r, id.n);
             return;
         }
         ++id.r;
@@ -404,11 +423,11 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
         return;
     }
     if (id.r < endOfTrack)
-        result(st0, 0, 0, id.c, id.h, static_cast<uint8_t>(id.r + 1), id.n);
+        result(st0, 0, skipped, id.c, id.h, static_cast<uint8_t>(id.r + 1), id.n);
     else if (multitrack && head == 0)
-        result(st0, 0, 0, id.c, static_cast<uint8_t>(id.h | 1), 1, id.n);
+        result(st0, 0, skipped, id.c, static_cast<uint8_t>(id.h | 1), 1, id.n);
     else
-        result(st0, 0, 0, static_cast<uint8_t>(id.c + 1), multitrack ? static_cast<uint8_t>(id.h & ~1) : id.h, 1,
+        result(st0, 0, skipped, static_cast<uint8_t>(id.c + 1), multitrack ? static_cast<uint8_t>(id.h & ~1) : id.h, 1,
                id.n);
 }
 
