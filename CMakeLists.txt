@@ -186,6 +186,7 @@ add_library(sim36core STATIC
     src/Monitor/WorkStationCommands.cpp
     src/Monitor/MonitorCliLive.cpp
     src/Monitor/SelfTest.cpp
+    src/Monitor/SessionController.cpp
     src/Monitor/SimulatorSession.cpp
     src/Monitor/SnapshotInspection.cpp
     src/Monitor/CspReport.cpp
@@ -341,6 +342,7 @@ add_executable(sim36_tests
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
     tests/SaveConfigTests.cpp
+    tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp
     tests/CommLineTests.cpp

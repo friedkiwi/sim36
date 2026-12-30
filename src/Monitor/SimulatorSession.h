@@ -43,6 +43,20 @@ public:
         : std::runtime_error(file + ":" + std::to_string(line) + ": " + message) {}
 };
 
+// What a program shows about the session, readable from any thread.
+struct SessionStatus {
+    bool constructed = false;
+    bool running = false;
+    std::string model;
+    std::string cspType;
+    bool microcodeCsp = false;
+    std::string volume;                // paths; empty when nothing is attached
+    std::string diskette;
+    std::string tape;
+    std::string multiplexerEndpoint;   // empty when it is not running
+    std::vector<std::string> mediaLines;
+};
+
 // The multiplexer asks the CHASSIS, not the machine, because it has to
 // paint a correct screen with no machine at all: every field on it has a
 // defined value before construction, rendered from the definition when the
@@ -60,6 +74,14 @@ public:
     SimulatorSession& operator=(const SimulatorSession&) = delete;
 
     void activateConfiguredServices();
+
+    // The session a program starts with: from a command file, a legacy INI
+    // definition, or (empty) the built-in machine.  Throws when the file is
+    // missing or stops at an error.
+    static std::unique_ptr<SimulatorSession> open(const std::string& file);
+    // The same, but a command file that stops leaves the session as far as
+    // it came, and `error` says where.
+    static std::unique_ptr<SimulatorSession> open(const std::string& file, std::string& error);
 
     // The prompt, which also marks each command an executed file echoes.
     static constexpr const char* kPrompt = "sim36> ";
@@ -87,7 +109,11 @@ public:
     // to get it and where to put it.
     firmware::RosLoad requireRos(const std::string& model, bool yes);
 
-    // ---- IStationMultiplexerHost
+    // Any thread.
+    SessionStatus status();
+
+    // ---- IStationMultiplexerHost, called from the multiplexer's client
+    // threads: they read the published view, never the machine.
     std::vector<host::MultiplexStationView> multiplexStations() override;
     std::string machineStatusText() override;
     std::vector<std::string> mediaLines() override;
@@ -96,6 +122,8 @@ private:
     using Args = std::vector<std::string>;
 
     void executeTokensCore(const Args& a);
+    void executeAndPublish(const Args& a);
+    bool guestOwnsMachine() const;
     // Detects the machine model from the attached media first, unless one
     // was set or (restoring a checkpoint) detectModel is false.
     void constructMachine(bool detectModel = true);
@@ -158,6 +186,12 @@ private:
     configuration::StationConfig* findStation(const std::string& id);
     void requireConfigurable() const;
     bool machineConstructed() const { return machine_ != nullptr; }
+    // Publish what other threads may read.  Called where the definition or
+    // the machine changed, on the thread that owns them at that moment.
+    void publishView();
+    std::vector<host::MultiplexStationView> currentStations() const;
+    std::vector<std::string> currentMediaLines() const;
+    void bindStatusMonitor(const MonitorCli* monitor);
     std::vector<std::string> resolveRuntimePaths(const Args& a) const;
     bool inputRedirected() const;
     // A listener that cannot bind is an error in a command file or piped
@@ -176,6 +210,15 @@ private:
     std::mutex signalGate_;
     machine::Machine* signalTarget_ = nullptr;
     std::unique_ptr<MonitorCli> monitor_;
+    // The view other threads read.  The station backends it points to are
+    // this session's and outlive the machine.
+    struct View {
+        std::vector<host::MultiplexStationView> stations;
+        SessionStatus status;
+    };
+    std::mutex viewGate_;
+    View view_;
+    const MonitorCli* statusMonitor_ = nullptr;   // null while there is no machine
     bool quitRequested_ = false;
     std::vector<std::filesystem::path> sourceDirectories_;
     std::set<std::string> activeFiles_;

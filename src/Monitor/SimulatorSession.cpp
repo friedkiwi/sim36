@@ -166,9 +166,48 @@ std::string fileName(const std::string& path)
     return std::filesystem::path(path).filename().string();
 }
 
+// A startup file whose first meaningful line begins with '[' is a legacy INI
+// definition; everything else is a monitor command file.
+bool looksLikeLegacyConfig(const std::string& path)
+{
+    std::ifstream in(path);
+    if (!in) throw storage::FileNotFoundError::forPath(path);
+    std::string raw;
+    while (std::getline(in, raw)) {
+        std::size_t b = 0;
+        while (b < raw.size() && std::isspace(static_cast<unsigned char>(raw[b]))) ++b;
+        if (b == raw.size() || raw[b] == '#' || raw[b] == ';') continue;
+        return raw[b] == '[';
+    }
+    return false;
+}
+
 }  // namespace
 
 SimulatorSession::SimulatorSession() = default;
+
+std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file)
+{
+    if (!file.empty() && looksLikeLegacyConfig(file))
+        return std::make_unique<SimulatorSession>(EmulatorConfig::load(file));
+    auto session = std::make_unique<SimulatorSession>();
+    if (!file.empty()) session->executeFile(file, false);
+    session->activateConfiguredServices();
+    return session;
+}
+
+std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file, std::string& error)
+{
+    if (!file.empty() && looksLikeLegacyConfig(file)) return open(file);
+    auto session = std::make_unique<SimulatorSession>();
+    try {
+        if (!file.empty()) session->executeFile(file, false);
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    session->activateConfiguredServices();
+    return session;
+}
 
 SimulatorSession::SimulatorSession(EmulatorConfig definition) : definition_(std::move(definition))
 {
@@ -249,11 +288,26 @@ void SimulatorSession::executeTokens(std::vector<std::string> a)
     // thread.
     if (monitor_ && monitor_->shouldMarshal() && !CommandRegistry::isHostControl(a)) {
         const Args copy = a;
-        monitor_->runOnGuestThread([this, &copy] { executeTokensCore(copy); });
+        monitor_->runOnGuestThread([this, &copy] { executeAndPublish(copy); });
         return;
     }
-    executeTokensCore(a);
+    executeAndPublish(a);
 }
+
+void SimulatorSession::executeAndPublish(const Args& a)
+{
+    try {
+        executeTokensCore(a);
+    } catch (...) {
+        // A refused command may have changed part of what it names.
+        publishView();
+        throw;
+    }
+    publishView();
+}
+
+// A guest thread owns the machine, and this is not that thread.
+bool SimulatorSession::guestOwnsMachine() const { return monitor_ && monitor_->shouldMarshal(); }
 
 void SimulatorSession::executeTokensCore(const Args& a)
 {
@@ -498,6 +552,8 @@ void SimulatorSession::constructMachine(bool detectModel)
         signalTarget_ = machine_.get();
     }
     monitor_ = std::make_unique<MonitorCli>(*machine_);
+    bindStatusMonitor(monitor_.get());
+    publishView();
     for (auto& kv : stationBackends_) kv.second->resetForMachine();
     // Put every client the multiplexer already placed into this new
     // machine's backends, before anything is IPLed: a client that selected
@@ -536,8 +592,10 @@ void SimulatorSession::releaseMachine()
         std::lock_guard<std::mutex> lock(signalGate_);
         signalTarget_ = nullptr;
     }
+    bindStatusMonitor(nullptr);
     monitor_.reset();
     machine_.reset();
+    publishView();
 }
 
 void SimulatorSession::resetMachine(const Args& a)
@@ -1148,7 +1206,14 @@ void SimulatorSession::reconcileListeners()
     if (!bindFailure.empty()) throw MonitorError(bindFailure);
 }
 
-void SimulatorSession::disposeStationBackends() { stationBackends_.clear(); }
+void SimulatorSession::disposeStationBackends()
+{
+    {
+        std::lock_guard<std::mutex> lock(viewGate_);
+        view_.stations.clear();
+    }
+    stationBackends_.clear();
+}
 
 // The doorbell a listener rings: a machine, if one is latched, wakes its
 // parked driver loop.
@@ -1161,9 +1226,61 @@ void SimulatorSession::signalConstructedMachine()
 
 bool SimulatorSession::bindFailureIsFatal() const { return !sourceDirectories_.empty() || inputRedirected(); }
 
-// ---- IStationMultiplexerHost
+// ---- the view for other threads
+
+void SimulatorSession::publishView()
+{
+    View next;
+    next.stations = currentStations();
+    SessionStatus& now = next.status;
+    now.constructed = machineConstructed();
+    now.model = definition_.model;
+    now.cspType = definition_.cspType;
+    now.microcodeCsp = definition_.cspKind() != configuration::CspKind::Virtual;
+    now.volume = definition_.volumePath;
+    now.diskette = definition_.diskettePath;
+    if (definition_.tape) now.tape = definition_.tape->path;
+    now.multiplexerEndpoint = multiplexerEndpoint();
+    // The drives are the guest thread's while it runs; a command that changes
+    // a medium runs, and publishes, on that thread.
+    const bool media = !guestOwnsMachine();
+    if (media) now.mediaLines = currentMediaLines();
+    std::lock_guard<std::mutex> lock(viewGate_);
+    if (!media) now.mediaLines = std::move(view_.status.mediaLines);
+    view_ = std::move(next);
+}
+
+void SimulatorSession::bindStatusMonitor(const MonitorCli* monitor)
+{
+    std::lock_guard<std::mutex> lock(viewGate_);
+    statusMonitor_ = monitor;
+}
+
+SessionStatus SimulatorSession::status()
+{
+    std::lock_guard<std::mutex> lock(viewGate_);
+    SessionStatus now = view_.status;
+    now.running = statusMonitor_ != nullptr && statusMonitor_->executionActive();
+    return now;
+}
 
 std::vector<host::MultiplexStationView> SimulatorSession::multiplexStations()
+{
+    std::lock_guard<std::mutex> lock(viewGate_);
+    std::vector<host::MultiplexStationView> now = view_.stations;
+    // Who is attached changes without a command.
+    for (host::MultiplexStationView& v : now)
+        if (v.backend != nullptr)
+            v.available = v.isConsole ? !static_cast<host::WorkstationBackend*>(v.backend)->consoleClientAttached()
+                                      : !v.backend->attached();
+    return now;
+}
+
+std::string SimulatorSession::machineStatusText() { return status().running ? "running" : "stopped"; }
+
+std::vector<std::string> SimulatorSession::mediaLines() { return status().mediaLines; }
+
+std::vector<host::MultiplexStationView> SimulatorSession::currentStations() const
 {
     if (machine_) return machine_->multiplexStations();
 
@@ -1188,13 +1305,7 @@ std::vector<host::MultiplexStationView> SimulatorSession::multiplexStations()
     return view;
 }
 
-std::string SimulatorSession::machineStatusText()
-{
-    if (!machine_) return "stopped";
-    return monitor_ && monitor_->executionActive() ? "running" : "stopped";
-}
-
-std::vector<std::string> SimulatorSession::mediaLines()
+std::vector<std::string> SimulatorSession::currentMediaLines() const
 {
     if (machine_) return machine_->mediaLines();
 
@@ -1251,6 +1362,7 @@ std::string SimulatorSession::multiplexerEndpoint() const
 void SimulatorSession::startMultiplexer()
 {
     if (multiplexer_) return;
+    publishView();
     auto mux = std::make_unique<host::StationMultiplexer>(definition_.multiplexHost,
                                                           definition_.multiplexPort, &multiplexerTrace_, this);
     // A port that is already taken is not fatal: the session comes up
@@ -1263,6 +1375,7 @@ void SimulatorSession::startMultiplexer()
         return;
     }
     multiplexer_ = std::move(mux);
+    publishView();
     reportMultiplexer();
 }
 

@@ -1,0 +1,183 @@
+// The session thread a program with a user interface drives.
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "Host/HostFile.h"
+#include "Host/OperatorIo.h"
+#include "Monitor/SessionController.h"
+
+using namespace sim36;
+using monitor::SessionController;
+
+namespace {
+
+class CapturedIo final : public host::OperatorIo {
+public:
+    CapturedIo() { use(this); }
+    ~CapturedIo() override { use(nullptr); }
+    void write(std::string_view text) override
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        text_ += text;
+    }
+    bool interactive() const override { return true; }
+    std::optional<std::string> ask(const std::string&) override { return std::nullopt; }
+    bool confirm(const std::string&) override { return true; }
+    std::string text()
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        return text_;
+    }
+
+private:
+    std::mutex gate_;
+    std::string text_;
+};
+
+class Events final : public SessionController::Listener {
+public:
+    void sessionStarted(const std::string&, const std::string& error) override
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        ++started;
+        startError = error;
+    }
+    void finished(long long item, const std::string& error) override
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        done_[item] = error;
+        changed_.notify_all();
+    }
+    void sessionEnded() override
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        ++ended;
+        changed_.notify_all();
+    }
+    // The item's error, or "(timeout)".
+    std::string wait(long long item)
+    {
+        std::unique_lock<std::mutex> lock(gate_);
+        if (!changed_.wait_for(lock, std::chrono::seconds(20), [&] { return done_.count(item) != 0; }))
+            return "(timeout)";
+        return done_[item];
+    }
+    bool waitEnded()
+    {
+        std::unique_lock<std::mutex> lock(gate_);
+        return changed_.wait_for(lock, std::chrono::seconds(20), [&] { return ended > 0; });
+    }
+    int started = 0;
+    int ended = 0;
+    std::string startError;
+
+private:
+    std::mutex gate_;
+    std::condition_variable changed_;
+    std::map<long long, std::string> done_;
+};
+
+// A command file in a folder of its own, removed afterwards.
+class CommandFile {
+public:
+    explicit CommandFile(const std::string& text)
+        : folder_(host::HostFile::temporaryDirectory() / ("sim36-controller-" + host::HostFile::randomHex(12)))
+    {
+        std::filesystem::create_directory(folder_);
+        std::ofstream(path()) << text;
+    }
+    ~CommandFile()
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(folder_, ec);
+    }
+    std::string path() const { return (folder_ / "machine.sim").string(); }
+
+private:
+    std::filesystem::path folder_;
+};
+
+}  // namespace
+
+TEST_CASE("the controller opens a file and runs commands in order")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\nset machine model 5362\n");
+    SessionController controller(events);
+    CHECK(events.wait(controller.submit("show status")) == "no session is open");
+    CHECK(events.wait(controller.open(file.path())).empty());
+    CHECK(events.started == 1);
+    CHECK(events.startError.empty());
+    CHECK(controller.status().model == "5362");
+    CHECK_FALSE(controller.status().constructed);
+    controller.submit("set machine model 5360");
+    CHECK(events.wait(controller.submit("set machine storage 512")).empty());
+    CHECK(controller.status().model == "5360");
+    const std::string error = events.wait(controller.submit("nonsense"));
+    CHECK_FALSE(error.empty());
+    CHECK(io.text().find("error: " + error) != std::string::npos);
+}
+
+TEST_CASE("a file that stops still gives a session")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\nset machine model 5362\nnonsense\n");
+    SessionController controller(events);
+    CHECK(events.wait(controller.open(file.path())).empty());
+    CHECK(events.startError.find("machine.sim:3:") != std::string::npos);
+    CHECK(controller.status().model == "5362");
+    CHECK(events.wait(controller.open(file.path() + ".missing")).empty());
+    CHECK_FALSE(events.startError.empty());
+    CHECK(controller.status().model == "advanced36");
+}
+
+TEST_CASE("quit ends the session and another can be opened")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\n");
+    SessionController controller(events);
+    controller.open(file.path());
+    CHECK(events.wait(controller.submit("quit")).empty());
+    CHECK(events.waitEnded());
+    CHECK(events.wait(controller.submit("show status")) == "no session is open");
+    CHECK(events.wait(controller.open(file.path())).empty());
+    CHECK(events.started == 2);
+}
+
+TEST_CASE("status is readable while commands change the session")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\n");
+    SessionController controller(events);
+    controller.open(file.path());
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop) {
+            const std::string model = controller.status().model;
+            if (!model.empty() && model != "advanced36" && model != "5360" && model != "5362") stop = true;
+        }
+    });
+    long long last = 0;
+    for (int i = 0; i < 50; ++i) {
+        controller.submit("set machine model 5360");
+        last = controller.submit("set machine model 5362");
+        if (i % 10 == 9) controller.open(file.path());
+    }
+    CHECK(events.wait(last).empty());
+    CHECK_FALSE(stop);
+    stop = true;
+    reader.join();
+}

@@ -1,0 +1,119 @@
+#include "Monitor/SessionController.h"
+
+#include <exception>
+#include <utility>
+
+#include "Host/OperatorIo.h"
+
+namespace sim36::monitor {
+
+SessionController::SessionController(Listener& listener) : listener_(listener), thread_([this] { loop(); }) {}
+
+SessionController::~SessionController()
+{
+    {
+        std::lock_guard<std::mutex> lock(queueGate_);
+        stopping_ = true;
+        queue_.clear();
+    }
+    wake_.notify_all();
+    thread_.join();
+}
+
+long long SessionController::queue(std::function<void()> run)
+{
+    long long number = 0;
+    {
+        std::lock_guard<std::mutex> lock(queueGate_);
+        number = ++lastNumber_;
+        if (!stopping_) queue_.push_back({number, std::move(run)});
+    }
+    wake_.notify_all();
+    return number;
+}
+
+long long SessionController::open(const std::string& file)
+{
+    return queue([this, file] { start(file); });
+}
+
+long long SessionController::submit(const std::string& command)
+{
+    return post([command](SimulatorSession& session) { session.execute(command); });
+}
+
+long long SessionController::post(Work work)
+{
+    return queue([this, work = std::move(work)] {
+        if (!session_) throw MonitorError("no session is open");
+        work(*session_);
+    });
+}
+
+bool SessionController::busy() const
+{
+    std::lock_guard<std::mutex> lock(queueGate_);
+    return running_ || !queue_.empty();
+}
+
+SessionStatus SessionController::status() const
+{
+    std::lock_guard<std::mutex> lock(sessionGate_);
+    return session_ ? session_->status() : SessionStatus();
+}
+
+void SessionController::replaceSession(std::unique_ptr<SimulatorSession> next)
+{
+    {
+        std::lock_guard<std::mutex> lock(sessionGate_);
+        session_.swap(next);
+    }
+    // The old session, now `next`, ends outside the lock.
+}
+
+void SessionController::start(const std::string& file)
+{
+    // The old session goes first: its ports and image locks are wanted.
+    replaceSession(nullptr);
+    std::string error;
+    std::unique_ptr<SimulatorSession> next;
+    try {
+        next = SimulatorSession::open(file, error);
+    } catch (const std::exception& e) {
+        error = e.what();
+        next = SimulatorSession::open("");
+    }
+    if (!error.empty()) host::print("error: {}\n", error);
+    replaceSession(std::move(next));
+    listener_.sessionStarted(file, error);
+}
+
+void SessionController::loop()
+{
+    for (;;) {
+        Item item;
+        {
+            std::unique_lock<std::mutex> lock(queueGate_);
+            running_ = false;
+            wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+            if (stopping_) break;
+            item = std::move(queue_.front());
+            queue_.pop_front();
+            running_ = true;
+        }
+        std::string error;
+        try {
+            item.run();
+        } catch (const std::exception& e) {
+            error = e.what();
+            host::print("error: {}\n", error);
+        }
+        const bool ended = session_ && session_->quitRequested();
+        if (ended) replaceSession(nullptr);
+        listener_.finished(item.number, error);
+        if (ended) listener_.sessionEnded();
+    }
+    replaceSession(nullptr);
+}
+
+}  // namespace sim36::monitor
