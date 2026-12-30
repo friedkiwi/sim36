@@ -330,6 +330,33 @@ target_link_libraries(sim36 PRIVATE sim36cli cxxopts::cxxopts)
 target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
+# The Windows GUI, over the same core (docs/gui.md).
+# ---------------------------------------------------------------------------
+if(WIN32)
+    enable_language(RC)
+    add_executable(sim36w WIN32
+        src/Gui/GuiIo.cpp
+        src/Gui/MainWindow.cpp
+        src/Gui/MonitorPage.cpp
+        src/Gui/Win32.cpp
+        src/Gui/main.cpp
+        src/Gui/sim36w.rc
+    )
+    # The manifest is a resource of ours; the linker must not add another.
+    if(MSVC)
+        target_link_options(sim36w PRIVATE /MANIFEST:NO)
+    else()
+        target_link_options(sim36w PRIVATE -municode)
+    endif()
+    target_link_libraries(sim36w PRIVATE sim36core comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
+    target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
+    set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
+        COMPILE_DEFINITIONS "SIM36_VERSION_COMMAS=${sim36_version_commas},0;SIM36_VERSION_TEXT=\"${PROJECT_VERSION}\""
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/Gui/sim36w.manifest;${CMAKE_SOURCE_DIR}/src/Gui/resource.h")
+endif()
+
+# ---------------------------------------------------------------------------
 # Unit tests (doctest).
 # ---------------------------------------------------------------------------
 add_executable(sim36_tests

@@ -1,0 +1,180 @@
+// Everything the Windows GUI shows that is not drawn: menus, dialogs,
+// shortcuts, strings and icons.  Texts follow docs/messages.md.
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+
+#pragma code_page(65001)
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "sim36w.manifest"
+
+IDI_APP      ICON "res/sim36.ico"
+IDI_IPL      ICON "res/ipl.ico"
+IDI_START    ICON "res/start.ico"
+IDI_STOP     ICON "res/stop.ico"
+IDI_RESET    ICON "res/reset.ico"
+IDI_DISKETTE ICON "res/diskette.ico"
+IDI_TAPE     ICON "res/tape.ico"
+IDI_PANIC    ICON "res/panic.ico"
+
+IDR_MENU_MAIN MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N", IDM_FILE_NEW
+        MENUITEM "&Open...\tCtrl+O", IDM_FILE_OPEN
+        MENUITEM "&Save\tCtrl+S", IDM_FILE_SAVE
+        MENUITEM "Save &As...", IDM_FILE_SAVE_AS
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", IDM_FILE_EXIT
+    END
+    POPUP "&Machine"
+    BEGIN
+        MENUITEM "&IPL", IDM_MACHINE_IPL
+        MENUITEM "IPL &Paused", IDM_MACHINE_IPL_PAUSE
+        MENUITEM "&Start", IDM_MACHINE_START
+        MENUITEM "S&top", IDM_MACHINE_STOP
+        MENUITEM "&Reset", IDM_MACHINE_RESET
+        MENUITEM SEPARATOR
+        MENUITEM "Pa&nic...", IDM_MACHINE_PANIC
+    END
+    POPUP "Me&dia"
+    BEGIN
+        MENUITEM "&Insert Diskette...", IDM_DISKETTE_INSERT
+        MENUITEM "&Eject Diskette", IDM_DISKETTE_EJECT
+        MENUITEM SEPARATOR
+        MENUITEM "&Mount Tape...", IDM_TAPE_MOUNT
+        MENUITEM "&Unload Tape", IDM_TAPE_UNLOAD
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About SIM/36", IDM_HELP_ABOUT
+    END
+END
+
+IDR_MENU_IPL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&IPL", IDM_MACHINE_IPL
+        MENUITEM "IPL &Paused", IDM_MACHINE_IPL_PAUSE
+    END
+END
+
+IDR_MENU_DISKETTE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&Insert...", IDM_DISKETTE_INSERT
+        MENUITEM "&Eject", IDM_DISKETTE_EJECT
+    END
+END
+
+IDR_MENU_TAPE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&Mount...", IDM_TAPE_MOUNT
+        MENUITEM "&Unload", IDM_TAPE_UNLOAD
+    END
+END
+
+// Function keys are the terminal's: none is used here.
+IDR_ACCELERATORS ACCELERATORS
+BEGIN
+    "N", IDM_FILE_NEW, VIRTKEY, CONTROL
+    "O", IDM_FILE_OPEN, VIRTKEY, CONTROL
+    "S", IDM_FILE_SAVE, VIRTKEY, CONTROL
+    "1", 1100, VIRTKEY, CONTROL
+    "2", 1101, VIRTKEY, CONTROL
+    "3", 1102, VIRTKEY, CONTROL
+    "4", 1103, VIRTKEY, CONTROL
+    "5", 1104, VIRTKEY, CONTROL
+    "6", 1105, VIRTKEY, CONTROL
+    "7", 1106, VIRTKEY, CONTROL
+    "8", 1107, VIRTKEY, CONTROL
+    "9", 1108, VIRTKEY, CONTROL
+END
+
+IDD_ASK DIALOGEX 0, 0, 260, 72
+STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "SIM/36"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT "", IDC_ASK_QUESTION, 7, 7, 246, 10
+    EDITTEXT IDC_ASK_ANSWER, 7, 20, 246, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 149, 51, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 203, 51, 50, 14
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 200, 80
+STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About SIM/36"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    ICON IDI_APP, IDC_STATIC, 10, 10, 21, 20
+    LTEXT "", IDC_ABOUT_VERSION, 44, 10, 149, 10
+    LTEXT "A portable System/36 emulator", IDC_STATIC, 44, 23, 149, 10
+    LTEXT "MIT License", IDC_STATIC, 44, 36, 149, 10
+    DEFPUSHBUTTON "OK", IDOK, 143, 59, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE "SIM/36"
+    IDS_TITLE_FILE "%1 - SIM/36"
+    IDS_UNTITLED "Untitled"
+    IDS_TAB_MONITOR "Monitor"
+    IDS_STATE_NONE "No session"
+    IDS_STATE_CONFIGURABLE "Not started"
+    IDS_STATE_STOPPED "Stopped"
+    IDS_STATE_RUNNING "Running"
+    IDS_STATE_BUSY "Working..."
+    IDS_NO_MULTIPLEXER "Multiplexer off"
+    IDS_MULTIPLEXER "Multiplexer %1"
+    IDS_EXIT_RUNNING "The machine is running. Stop it and exit?"
+    IDS_NEW_SESSION "The session has ended. Start a new one?"
+    IDS_FILE_STOPPED "The file was not read to its end:\n\n%1"
+    IDS_PANIC_CONFIRM "Write a panic dump and end the session?"
+    IDS_FILTER_CONFIG "SIM/36 machines (*.sim)|*.sim|All files|*.*|"
+    IDS_FILTER_DISKETTE "Diskette images|*.img;*.imd;*.ima|All files|*.*|"
+    IDS_FILTER_TAPE "Tape images|*.tap|All files|*.*|"
+    IDS_VERSION "SIM/36 %1"
+    3110 "IPL"
+    3112 "Start"
+    3113 "Stop"
+    3114 "Reset"
+    3115 "Panic"
+    3120 "Diskette"
+    3122 "Tape"
+END
+
+#ifndef SIM36_VERSION_COMMAS
+#define SIM36_VERSION_COMMAS 0,0,0,0
+#define SIM36_VERSION_TEXT "dev"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION SIM36_VERSION_COMMAS
+PRODUCTVERSION SIM36_VERSION_COMMAS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "SIM/36"
+            VALUE "FileVersion", SIM36_VERSION_TEXT
+            VALUE "InternalName", "sim36w"
+            VALUE "OriginalFilename", "sim36w.exe"
+            VALUE "ProductName", "SIM/36"
+            VALUE "ProductVersion", SIM36_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

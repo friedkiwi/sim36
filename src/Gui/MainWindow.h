@@ -1,0 +1,78 @@
+// The program's one window: menu, toolbar, tabs and status bar.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Gui/GuiIo.h"
+#include "Gui/Page.h"
+#include "Gui/Win32.h"
+#include "Monitor/SessionController.h"
+
+namespace sim36::gui {
+
+class MainWindow final : public Shell, private monitor::SessionController::Listener {
+public:
+    explicit MainWindow(GuiIo& io) : io_(io) {}
+    ~MainWindow() override;
+
+    // Creates the window and opens `file`, or the built-in machine.
+    bool create(int show, const std::wstring& file);
+    int run();
+
+    HWND window() const override { return window_; }
+    monitor::SessionController& controller() override { return *controller_; }
+    void command(const std::string& line) override;
+    void run(monitor::SessionController::Work work, std::function<void(const std::string&)> done) override;
+    void definitionChanged() override {}
+    void selectPage(Page& page) override;
+
+private:
+    using Done = std::function<void(const std::string& error)>;
+
+    // Session thread; each posts to the window.
+    void sessionStarted(const std::string& file, const std::string& error) override;
+    void finished(long long item, const std::string& error) override;
+    void sessionEnded() override;
+
+    static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp);
+    LRESULT handle(UINT message, WPARAM wp, LPARAM lp);
+    bool translate(MSG& message);
+    void createToolbar();
+    void loadToolbarImages();
+    void toolbarMenu(const NMTOOLBARW& info);
+    void createPages();
+    void addPage(std::unique_ptr<Page> page);
+    void showPage(int index);
+    int shownPage() const { return TabCtrl_GetCurSel(tabs_); }
+    void layout();
+    void dpiChanged(int dpi, const RECT* suggested);
+    void menuCommand(int id);
+    void refresh();
+    void updateTitle();
+    void track(long long item, Done done);
+    void onFinished(long long item, const std::string& error);
+    void onStarted(const std::string& file, const std::string& error);
+    void onEnded();
+    void open(const std::wstring& file);
+    void save(bool as);
+    void attach(const char* device, UINT filter);
+    bool mayClose();
+
+    GuiIo& io_;
+    std::unique_ptr<monitor::SessionController> controller_;
+    HWND window_ = nullptr, toolbar_ = nullptr, tabs_ = nullptr, status_ = nullptr;
+    HMENU menu_ = nullptr;
+    HACCEL accelerators_ = nullptr;
+    HIMAGELIST images_ = nullptr;
+    HFONT font_ = nullptr;
+    std::vector<std::unique_ptr<Page>> pages_;
+    std::map<long long, Done> waiting_;
+    std::wstring file_;
+    bool sessionOpen_ = false;
+    monitor::SessionStatus shown_;
+};
+
+}  // namespace sim36::gui

@@ -1,0 +1,58 @@
+// One tab of the main window.
+#pragma once
+
+#include <functional>
+#include <string>
+
+#include "Gui/GuiIo.h"
+#include "Gui/Win32.h"
+#include "Monitor/SessionController.h"
+
+namespace sim36::gui {
+
+// What a page may use of the program around it.  Window thread only.
+class Shell {
+public:
+    virtual ~Shell() = default;
+    virtual HWND window() const = 0;
+    virtual monitor::SessionController& controller() = 0;
+    // Run a monitor command; an error is also shown in a message box.
+    virtual void command(const std::string& line) = 0;
+    // The same for work that is not a command.  `done` runs on the window
+    // thread afterwards with the error, or empty; it replaces the message box.
+    virtual void run(monitor::SessionController::Work work,
+                     std::function<void(const std::string& error)> done = nullptr) = 0;
+    // The definition was changed by something other than a command.
+    virtual void definitionChanged() = 0;
+    virtual void selectPage(class Page& page) = 0;
+};
+
+class Page {
+public:
+    explicit Page(Shell& shell) : shell_(shell) {}
+    virtual ~Page() = default;
+    Page(const Page&) = delete;
+    Page& operator=(const Page&) = delete;
+
+    virtual std::wstring title() const = 0;
+    // A child of the main window; the main window sizes and shows it.
+    virtual HWND window() const = 0;
+    virtual void focus() { SetFocus(window()); }
+    // Before accelerators and dialog keys.  True when the page used it.
+    virtual bool translate(MSG&) { return false; }
+    // The pages' own accelerators are off while this one is shown, except
+    // those with Ctrl; a terminal says true.
+    virtual bool wantsAllKeys() const { return false; }
+    virtual void dpiChanged(int /*dpi*/) {}
+    virtual void sessionStarted() {}
+    virtual void sessionEnded() {}
+    // Text for the operator, as it is written.
+    virtual void output(const std::string&) {}
+    // Four times a second, and after each command.
+    virtual void refresh(const monitor::SessionStatus&) {}
+
+protected:
+    Shell& shell_;
+};
+
+}  // namespace sim36::gui

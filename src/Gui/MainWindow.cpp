@@ -1,0 +1,506 @@
+#include "Gui/MainWindow.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "Gui/MonitorPage.h"
+#include "Monitor/ConfigurationRenderer.h"
+
+#ifndef SIM36_VERSION
+#define SIM36_VERSION "dev"
+#endif
+
+namespace sim36::gui {
+
+namespace {
+
+constexpr wchar_t kClass[] = L"Sim36Main";
+constexpr UINT WM_APP_STARTED = WM_APP + 3;
+constexpr UINT WM_APP_FINISHED = WM_APP + 4;
+constexpr UINT WM_APP_ENDED = WM_APP + 5;
+constexpr UINT_PTR kRefreshTimer = 1;
+constexpr int kIconSize = 24;
+
+// What the session thread posts; the window deletes it.
+struct Event {
+    long long item = 0;
+    std::string file;
+    std::string error;
+};
+
+struct Button {
+    int command;
+    int icon;
+    bool dropDown;
+};
+constexpr Button kButtons[] = {
+    {IDM_MACHINE_IPL, IDI_IPL, true},       {IDM_MACHINE_START, IDI_START, false},
+    {IDM_MACHINE_STOP, IDI_STOP, false},    {IDM_MACHINE_RESET, IDI_RESET, false},
+    {0, 0, false},                          {IDM_DISKETTE_INSERT, IDI_DISKETTE, true},
+    {IDM_TAPE_MOUNT, IDI_TAPE, true},       {0, 0, false},
+    {IDM_MACHINE_PANIC, IDI_PANIC, false},
+};
+
+INT_PTR CALLBACK aboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM)
+{
+    if (message == WM_INITDIALOG) {
+        SetDlgItemTextW(dialog, IDC_ABOUT_VERSION, text(IDS_VERSION, widen(SIM36_VERSION)).c_str());
+        return TRUE;
+    }
+    if (message == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL)) {
+        EndDialog(dialog, LOWORD(wp));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+std::string quotedPath(const std::wstring& path)
+{
+    return monitor::ConfigurationRenderer::quoteArgument(narrow(path));
+}
+
+}  // namespace
+
+MainWindow::~MainWindow()
+{
+    io_.close();
+    controller_.reset();
+    // The session thread has ended; events it left would leak.
+    MSG m{};
+    while (PeekMessageW(&m, nullptr, WM_APP_STARTED, WM_APP_ENDED, PM_REMOVE)) delete reinterpret_cast<Event*>(m.lParam);
+    pages_.clear();
+    if (images_ != nullptr) ImageList_Destroy(images_);
+    if (font_ != nullptr) DeleteObject(font_);
+}
+
+bool MainWindow::create(int show, const std::wstring& file)
+{
+    WNDCLASSEXW c{};
+    c.cbSize = sizeof c;
+    c.lpfnWndProc = proc;
+    c.hInstance = instance();
+    c.hIcon = LoadIconW(instance(), MAKEINTRESOURCEW(IDI_APP));
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    c.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    c.lpszClassName = kClass;
+    RegisterClassExW(&c);
+    menu_ = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_MAIN));
+    accelerators_ = LoadAcceleratorsW(instance(), MAKEINTRESOURCEW(IDR_ACCELERATORS));
+    window_ = CreateWindowExW(0, kClass, text(IDS_APP_TITLE).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                              CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, menu_, instance(), this);
+    if (window_ == nullptr) return false;
+    SetWindowPos(window_, nullptr, 0, 0, scaled(window_, 1000), scaled(window_, 740), SWP_NOMOVE | SWP_NOZORDER);
+    createToolbar();
+    tabs_ = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP, 0, 0, 0, 0,
+                            window_, reinterpret_cast<HMENU>(IDC_TABS), instance(), nullptr);
+    status_ = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, window_,
+                              reinterpret_cast<HMENU>(IDC_STATUS), instance(), nullptr);
+    controller_ = std::make_unique<monitor::SessionController>(*this);
+    createPages();
+    dpiChanged(dpiOf(window_), nullptr);
+    io_.attach(window_);
+    showPage(0);
+    ShowWindow(window_, show);
+    open(file);
+    SetTimer(window_, kRefreshTimer, 250, nullptr);
+    return true;
+}
+
+int MainWindow::run()
+{
+    MSG m{};
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (translate(m)) continue;
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    return static_cast<int>(m.wParam);
+}
+
+bool MainWindow::translate(MSG& m)
+{
+    if (m.message < WM_KEYFIRST || m.message > WM_KEYLAST) return false;
+    if (GetAncestor(m.hwnd, GA_ROOT) != window_) return false;
+    const int shown = shownPage();
+    Page* page = shown >= 0 && shown < static_cast<int>(pages_.size()) ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
+    if (page != nullptr && page->translate(m)) return true;
+    if (TranslateAcceleratorW(window_, accelerators_, &m) != 0) return true;
+    return (page == nullptr || !page->wantsAllKeys()) && IsDialogMessageW(window_, &m) != 0;
+}
+
+// ---- the session thread ------------------------------------------------------
+
+void MainWindow::sessionStarted(const std::string& file, const std::string& error)
+{
+    auto* e = new Event{0, file, error};
+    if (PostMessageW(window_, WM_APP_STARTED, 0, reinterpret_cast<LPARAM>(e)) == 0) delete e;
+}
+
+void MainWindow::finished(long long item, const std::string& error)
+{
+    auto* e = new Event{item, {}, error};
+    if (PostMessageW(window_, WM_APP_FINISHED, 0, reinterpret_cast<LPARAM>(e)) == 0) delete e;
+}
+
+void MainWindow::sessionEnded() { PostMessageW(window_, WM_APP_ENDED, 0, 0); }
+
+// ---- the window --------------------------------------------------------------
+
+LRESULT CALLBACK MainWindow::proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_NCCREATE) {
+        auto* self = static_cast<MainWindow*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        self->window_ = window;
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    auto* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    return self != nullptr ? self->handle(message, wp, lp) : DefWindowProcW(window, message, wp, lp);
+}
+
+LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
+{
+    switch (message) {
+    case WM_SIZE: layout(); return 0;
+    case WM_DPICHANGED: dpiChanged(HIWORD(wp), reinterpret_cast<const RECT*>(lp)); return 0;
+    case WM_TIMER: refresh(); return 0;
+    case WM_SETFOCUS: {
+        const int shown = shownPage();
+        if (shown >= 0 && shown < static_cast<int>(pages_.size())) pages_[static_cast<std::size_t>(shown)]->focus();
+        return 0;
+    }
+    case WM_COMMAND: menuCommand(LOWORD(wp)); return 0;
+    case WM_NOTIFY: {
+        const auto* n = reinterpret_cast<const NMHDR*>(lp);
+        if (n->hwndFrom == tabs_ && n->code == TCN_SELCHANGE) showPage(shownPage());
+        if (n->hwndFrom == toolbar_ && n->code == TBN_DROPDOWN) {
+            toolbarMenu(*reinterpret_cast<const NMTOOLBARW*>(lp));
+            return TBDDRET_DEFAULT;
+        }
+        return 0;
+    }
+    case WM_APP_OUTPUT: {
+        const std::string text = io_.takeOutput();
+        for (auto& page : pages_) page->output(text);
+        return 0;
+    }
+    case WM_APP_QUESTION: io_.answerQuestion(window_); return 0;
+    case WM_APP_STARTED:
+    case WM_APP_FINISHED: {
+        const std::unique_ptr<Event> e(reinterpret_cast<Event*>(lp));
+        if (message == WM_APP_STARTED) onStarted(e->file, e->error);
+        else onFinished(e->item, e->error);
+        return 0;
+    }
+    case WM_APP_ENDED: onEnded(); return 0;
+    case WM_CLOSE:
+        if (mayClose()) DestroyWindow(window_);
+        return 0;
+    case WM_QUERYENDSESSION: return TRUE;
+    case WM_DESTROY:
+        KillTimer(window_, kRefreshTimer);
+        PostQuitMessage(0);
+        return 0;
+    default: return DefWindowProcW(window_, message, wp, lp);
+    }
+}
+
+void MainWindow::createToolbar()
+{
+    toolbar_ = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"",
+                               WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TOOLTIPS | CCS_NODIVIDER, 0, 0,
+                               0, 0, window_, reinterpret_cast<HMENU>(IDC_TOOLBAR), instance(), nullptr);
+    SendMessageW(toolbar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    SendMessageW(toolbar_, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_DRAWDDARROWS);
+    loadToolbarImages();
+    int image = 0;
+    for (const Button& b : kButtons) {
+        TBBUTTON t{};
+        std::wstring label;
+        if (b.command == 0) {
+            t.fsStyle = BTNS_SEP;
+        } else {
+            label = text(static_cast<UINT>(IDS_TOOLBAR_BASE + b.command - IDM_FILE_NEW));
+            t.iBitmap = image++;
+            t.idCommand = b.command;
+            t.fsState = TBSTATE_ENABLED;
+            t.fsStyle = static_cast<BYTE>(BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT | (b.dropDown ? BTNS_DROPDOWN : 0));
+            t.iString = reinterpret_cast<INT_PTR>(label.c_str());
+        }
+        SendMessageW(toolbar_, TB_ADDBUTTONSW, 1, reinterpret_cast<LPARAM>(&t));
+    }
+}
+
+void MainWindow::loadToolbarImages()
+{
+    const int size = scaled(window_, kIconSize);
+    HIMAGELIST fresh = ImageList_Create(size, size, ILC_COLOR32, 8, 1);
+    for (const Button& b : kButtons) {
+        if (b.command == 0) continue;
+        auto icon = static_cast<HICON>(LoadImageW(instance(), MAKEINTRESOURCEW(b.icon), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+        ImageList_AddIcon(fresh, icon);
+        DestroyIcon(icon);
+    }
+    SendMessageW(toolbar_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(fresh));
+    if (images_ != nullptr) ImageList_Destroy(images_);
+    images_ = fresh;
+}
+
+void MainWindow::toolbarMenu(const NMTOOLBARW& info)
+{
+    const int id = info.iItem == IDM_MACHINE_IPL ? IDR_MENU_IPL
+                   : info.iItem == IDM_TAPE_MOUNT ? IDR_MENU_TAPE : IDR_MENU_DISKETTE;
+    HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(id));
+    HMENU popup = GetSubMenu(menu, 0);
+    for (int i = 0; i < GetMenuItemCount(popup); ++i) {
+        const UINT command = GetMenuItemID(popup, i);
+        const UINT state = GetMenuState(menu_, command, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED);
+        EnableMenuItem(popup, command, MF_BYCOMMAND | state);
+    }
+    RECT r = info.rcButton;
+    MapWindowPoints(toolbar_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+    TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom, 0, window_, nullptr);
+    DestroyMenu(menu);
+}
+
+void MainWindow::createPages()
+{
+    addPage(std::make_unique<MonitorPage>(*this, window_));
+}
+
+void MainWindow::addPage(std::unique_ptr<Page> page)
+{
+    const std::wstring title = page->title();
+    TCITEMW item{};
+    item.mask = TCIF_TEXT;
+    item.pszText = const_cast<wchar_t*>(title.c_str());
+    TabCtrl_InsertItem(tabs_, static_cast<int>(pages_.size()), &item);
+    pages_.push_back(std::move(page));
+}
+
+void MainWindow::showPage(int index)
+{
+    if (index < 0 || index >= static_cast<int>(pages_.size())) return;
+    TabCtrl_SetCurSel(tabs_, index);
+    layout();
+    for (int i = 0; i < static_cast<int>(pages_.size()); ++i)
+        ShowWindow(pages_[static_cast<std::size_t>(i)]->window(), i == index ? SW_SHOW : SW_HIDE);
+    Page& page = *pages_[static_cast<std::size_t>(index)];
+    page.refresh(shown_);
+    page.focus();
+}
+
+void MainWindow::selectPage(Page& page)
+{
+    for (std::size_t i = 0; i < pages_.size(); ++i)
+        if (pages_[i].get() == &page) showPage(static_cast<int>(i));
+}
+
+void MainWindow::layout()
+{
+    if (status_ == nullptr || tabs_ == nullptr) return;
+    RECT r{}, bar{}, foot{};
+    GetClientRect(window_, &r);
+    SendMessageW(toolbar_, TB_AUTOSIZE, 0, 0);
+    SendMessageW(status_, WM_SIZE, 0, 0);
+    GetWindowRect(toolbar_, &bar);
+    GetWindowRect(status_, &foot);
+    const int top = static_cast<int>(bar.bottom - bar.top);
+    const int height = std::max(0, static_cast<int>(r.bottom - (foot.bottom - foot.top)) - top);
+    SetWindowPos(tabs_, HWND_BOTTOM, 0, top, r.right, height, 0);
+    const int parts[] = {scaled(window_, 120), static_cast<int>(r.right) - scaled(window_, 220), -1};
+    SendMessageW(status_, SB_SETPARTS, 3, reinterpret_cast<LPARAM>(parts));
+    RECT page{0, 0, r.right, height};
+    TabCtrl_AdjustRect(tabs_, FALSE, &page);
+    const int shown = shownPage();
+    if (shown >= 0 && shown < static_cast<int>(pages_.size()))
+        SetWindowPos(pages_[static_cast<std::size_t>(shown)]->window(), HWND_TOP, page.left, page.top + top,
+                     page.right - page.left, page.bottom - page.top, 0);
+}
+
+void MainWindow::dpiChanged(int dpi, const RECT* suggested)
+{
+    HFONT old = font_;
+    font_ = messageFont(dpi);
+    for (HWND w : {toolbar_, tabs_, status_}) SendMessageW(w, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    if (old != nullptr) DeleteObject(old);
+    loadToolbarImages();
+    for (auto& page : pages_) page->dpiChanged(dpi);
+    if (suggested != nullptr)
+        SetWindowPos(window_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+                     suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    layout();
+}
+
+// ---- commands ----------------------------------------------------------------
+
+void MainWindow::track(long long item, Done done) { waiting_[item] = std::move(done); }
+
+void MainWindow::command(const std::string& line)
+{
+    track(controller_->submit(line), [this](const std::string& error) {
+        if (!error.empty()) showError(window_, widen(error));
+    });
+}
+
+void MainWindow::run(monitor::SessionController::Work work, std::function<void(const std::string&)> done)
+{
+    if (!done)
+        done = [this](const std::string& error) {
+            if (!error.empty()) showError(window_, widen(error));
+        };
+    track(controller_->post(std::move(work)), std::move(done));
+}
+
+void MainWindow::onFinished(long long item, const std::string& error)
+{
+    const auto it = waiting_.find(item);
+    if (it != waiting_.end()) {
+        const Done done = std::move(it->second);
+        waiting_.erase(it);
+        if (done) done(error);
+    }
+    refresh();
+}
+
+void MainWindow::onStarted(const std::string& file, const std::string& error)
+{
+    sessionOpen_ = true;
+    file_ = widen(file);
+    updateTitle();
+    for (auto& page : pages_) page->sessionStarted();
+    refresh();
+    if (!error.empty()) showError(window_, text(IDS_FILE_STOPPED, widen(error)));
+}
+
+void MainWindow::onEnded()
+{
+    sessionOpen_ = false;
+    for (auto& page : pages_) page->sessionEnded();
+    refresh();
+    if (askYesNo(window_, text(IDS_NEW_SESSION), true)) open(file_);
+    else DestroyWindow(window_);
+}
+
+void MainWindow::updateTitle()
+{
+    const std::size_t slash = file_.find_last_of(L"\\/");
+    const std::wstring name = file_.empty() ? text(IDS_UNTITLED)
+                              : slash == std::wstring::npos ? file_ : file_.substr(slash + 1);
+    SetWindowTextW(window_, text(IDS_TITLE_FILE, name).c_str());
+}
+
+void MainWindow::open(const std::wstring& file) { controller_->open(narrow(file)); }
+
+void MainWindow::save(bool as)
+{
+    std::wstring file = file_;
+    if (as || file.empty()) file = chooseFile(window_, true, IDS_FILTER_CONFIG, file_, L"sim");
+    if (file.empty()) return;
+    track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file](const std::string& error) {
+        if (!error.empty()) {
+            showError(window_, widen(error));
+            return;
+        }
+        file_ = file;
+        updateTitle();
+    });
+}
+
+void MainWindow::attach(const char* device, UINT filter)
+{
+    const std::wstring path = chooseFile(window_, false, filter);
+    if (!path.empty()) command(std::string("attach ") + device + " " + quotedPath(path));
+}
+
+bool MainWindow::mayClose()
+{
+    return !controller_->status().running || askYesNo(window_, text(IDS_EXIT_RUNNING));
+}
+
+void MainWindow::menuCommand(int id)
+{
+    if (id >= IDM_TAB_FIRST && id <= IDM_TAB_LAST) {
+        showPage(id - IDM_TAB_FIRST);
+        return;
+    }
+    switch (id) {
+    case IDM_FILE_NEW:
+        if (mayClose()) open(L"");
+        break;
+    case IDM_FILE_OPEN: {
+        const std::wstring file = chooseFile(window_, false, IDS_FILTER_CONFIG);
+        if (!file.empty() && mayClose()) open(file);
+        break;
+    }
+    case IDM_FILE_SAVE: save(false); break;
+    case IDM_FILE_SAVE_AS: save(true); break;
+    case IDM_FILE_EXIT: SendMessageW(window_, WM_CLOSE, 0, 0); break;
+    case IDM_MACHINE_IPL: command("ipl"); break;
+    case IDM_MACHINE_IPL_PAUSE: command("ipl pause"); break;
+    case IDM_MACHINE_START: command("start"); break;
+    case IDM_MACHINE_STOP: command("stop"); break;
+    case IDM_MACHINE_RESET: command("reset"); break;
+    case IDM_MACHINE_PANIC:
+        if (askYesNo(window_, text(IDS_PANIC_CONFIRM))) command("panic");
+        break;
+    case IDM_DISKETTE_INSERT: attach("diskette0", IDS_FILTER_DISKETTE); break;
+    case IDM_DISKETTE_EJECT: command("eject diskette0"); break;
+    case IDM_TAPE_MOUNT: attach("tape0", IDS_FILTER_TAPE); break;
+    case IDM_TAPE_UNLOAD: command("eject tape0"); break;
+    case IDM_HELP_ABOUT: DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_ABOUT), window_, aboutProc, 0); break;
+    default: break;
+    }
+}
+
+void MainWindow::refresh()
+{
+    if (!controller_) return;
+    shown_ = controller_->status();
+    const bool busy = controller_->busy();
+    const bool idle = sessionOpen_ && !busy;
+    const struct {
+        int id;
+        bool on;
+    } states[] = {
+        {IDM_FILE_NEW, !busy},
+        {IDM_FILE_OPEN, !busy},
+        {IDM_FILE_SAVE, idle},
+        {IDM_FILE_SAVE_AS, idle},
+        {IDM_MACHINE_IPL, idle && !shown_.running},
+        {IDM_MACHINE_IPL_PAUSE, idle && !shown_.running},
+        {IDM_MACHINE_START, idle && shown_.constructed && !shown_.running},
+        {IDM_MACHINE_STOP, idle && shown_.running},
+        {IDM_MACHINE_RESET, idle && shown_.constructed},
+        {IDM_MACHINE_PANIC, idle},
+        {IDM_DISKETTE_INSERT, idle},
+        {IDM_DISKETTE_EJECT, idle && !shown_.diskette.empty()},
+        {IDM_TAPE_MOUNT, idle},
+        {IDM_TAPE_UNLOAD, idle && !shown_.tape.empty()},
+    };
+    for (const auto& s : states) {
+        EnableMenuItem(menu_, static_cast<UINT>(s.id), MF_BYCOMMAND | (s.on ? MF_ENABLED : MF_GRAYED));
+        SendMessageW(toolbar_, TB_ENABLEBUTTON, static_cast<WPARAM>(s.id), MAKELPARAM(s.on, 0));
+    }
+    const UINT state = !sessionOpen_          ? IDS_STATE_NONE
+                       : busy                 ? IDS_STATE_BUSY
+                       : shown_.running       ? IDS_STATE_RUNNING
+                       : shown_.constructed   ? IDS_STATE_STOPPED
+                                              : IDS_STATE_CONFIGURABLE;
+    std::string media;
+    for (const std::string& line : shown_.mediaLines) media += (media.empty() ? "" : "    ") + line;
+    const std::wstring parts[] = {text(state), widen(media),
+                                  shown_.multiplexerEndpoint.empty()
+                                      ? text(IDS_NO_MULTIPLEXER)
+                                      : text(IDS_MULTIPLEXER, widen(shown_.multiplexerEndpoint))};
+    for (WPARAM i = 0; i < 3; ++i) {
+        // Unchanged text is not set again: the bar would flicker.
+        std::wstring now(static_cast<std::size_t>(LOWORD(SendMessageW(status_, SB_GETTEXTLENGTHW, i, 0))) + 1, L'\0');
+        SendMessageW(status_, SB_GETTEXTW, i, reinterpret_cast<LPARAM>(now.data()));
+        now.resize(now.size() - 1);
+        if (now != parts[i]) SendMessageW(status_, SB_SETTEXTW, i, reinterpret_cast<LPARAM>(parts[i].c_str()));
+    }
+    const int shown = shownPage();
+    if (shown >= 0 && shown < static_cast<int>(pages_.size())) pages_[static_cast<std::size_t>(shown)]->refresh(shown_);
+}
+
+}  // namespace sim36::gui
