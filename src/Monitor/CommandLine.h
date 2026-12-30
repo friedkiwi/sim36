@@ -32,6 +32,8 @@ public:
     //      - inside single quotes, nothing is special (use them for UNC
     //        paths such as '\\server\share\a.img').
     static std::vector<std::string> tokenize(const std::string& line);
+    // The same, and whether the line has a comment.
+    static std::vector<std::string> tokenize(const std::string& line, bool& comment);
 };
 
 }  // namespace sim36::monitor

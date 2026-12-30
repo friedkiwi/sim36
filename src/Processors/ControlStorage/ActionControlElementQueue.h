@@ -117,7 +117,7 @@ public:
     // then unlink.  The mask's 7th byte becomes hex 4n.
     bool post(int ace, int completionCode);
 
-    void dump(std::FILE* out, int ace);
+    void dump(int ace);
 
 private:
     machine::MachineState& m_;

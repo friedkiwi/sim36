@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "Host/OperatorIo.h"
 #include "Install/ReleaseDefinition.h"
 
 namespace sim36::install {
@@ -73,10 +74,16 @@ public:
     virtual double now() = 0;
     virtual void pause(int milliseconds) = 0;
     virtual void progress(const std::string& line) = 0;
+    // Step `number` of `count` starts.  `text` is its progress line; empty
+    // when the step belongs to the one before it.
+    virtual void step(int /*number*/, int /*count*/, const std::string& /*text*/) {}
 };
 
 struct InstallFailure {
     bool failed = false;
+    // The cancellation token was set: `failed` is false and only `step` is
+    // filled in.  The machine is as the step left it.
+    bool cancelled = false;
     std::string step;      // "step 7 of 15: wait for 'IPL SIGN ON'"
     std::string reason;
     std::string screen;    // W1's visible text when it failed
@@ -106,6 +113,9 @@ public:
     // The declared damage the installation went past, one line each.
     const std::vector<std::string>& workarounds() const { return workarounds_; }
     void setCheckPrograms(bool on) { checkPrograms_ = on; }
+
+    // Checked at every step and, while waiting, every kPollMilliseconds.
+    void setCancellation(const host::CancellationToken* token) { cancel_ = token; }
 
     // How long a screen must stay unchanged before a step acts on it.
     static constexpr int kSettleMilliseconds = 1500;
@@ -142,6 +152,9 @@ private:
                             bool verifyInstalled);
     void runStep(const Step& s);
     void waitFor(const Step& s);
+    // Every wait of the engine: throws host::Cancelled once cancelled.
+    void pause(int milliseconds);
+    void checkCancelled() const;
     // One poll while waiting: false when nothing was done.  Throws Abort.
     bool service(const ScreenSnapshot& snap, bool expectRunning);
     void send(const std::string& key);
@@ -166,6 +179,7 @@ private:
     int checkBaseline_ = 0;
     std::string currentStep_;
     bool verbose_ = false;
+    const host::CancellationToken* cancel_ = nullptr;
     std::string endOfVolumeAnswered_;
     // The licensed-program volume last asked for, and how often it was
     // answered in a row: SSP refusing the diskette must not loop forever.

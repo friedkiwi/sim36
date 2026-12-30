@@ -63,7 +63,7 @@ public:
     static bool isWellFormed(machine::MachineState& m, int block) { return block != 0 && m.readHalf(block) == kEyecatcher; }
     static bool isSignedOn(machine::MachineState& m, int tub) { return (m.readByte(tub + kOffFlags) & kFlagSignedOn) != 0; }
 
-    static void dump(std::FILE* out, machine::MachineState& m, int block);
+    static void dump(machine::MachineState& m, int block);
 };
 
 }  // namespace sim36::devices

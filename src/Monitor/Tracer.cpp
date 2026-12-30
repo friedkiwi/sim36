@@ -5,6 +5,7 @@
 #include <system_error>
 #include <utility>
 
+#include "Host/OperatorIo.h"
 #include "Monitor/CommandRegistry.h"
 
 namespace sim36::monitor {
@@ -124,7 +125,8 @@ template <typename... Args>
 void Tracer::print(fmt::format_string<Args...> format, Args&&... args)
 {
     try {
-        fmt::print(out_, format, std::forward<Args>(args)...);
+        if (out_ != nullptr) fmt::print(out_, format, std::forward<Args>(args)...);
+        else host::print(format, std::forward<Args>(args)...);
     } catch (const std::system_error&) {
         ++lost_;
     }

@@ -14,6 +14,7 @@
 //
 // This file also carries the driver loop itself and the host-event chain it
 // folds in: station attentions, input statuses, and display power-off.
+#include "Host/OperatorIo.h"
 #include "Monitor/MonitorCli.h"
 
 #include <algorithm>
@@ -105,12 +106,12 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
 {
     if (a.size() != 1) throw MonitorError("usage: start");
     if (liveRunning_.load()) {
-        fmt::print("execution: already running\n");
+        host::print("execution: already running\n");
         return;
     }
     processors::IControlProcessor& csp = m_.controlProcessor();
     if (csp.powerOffRequested()) {
-        fmt::print("execution: system is powered off; use 'ipl' to power it on again\n");
+        host::print("execution: system is powered off; use 'ipl' to power it on again\n");
         return;
     }
     // On the microcode CSP only the microcode starts the MSP, as for
@@ -128,7 +129,7 @@ void MonitorCli::startExecution(const std::vector<std::string>& a)
 void MonitorCli::startExecution(processors::IControlProcessor* csp, const std::string& what)
 {
     if (liveRunning_.load()) {
-        fmt::print("execution: already running; 'stop' to pause it\n");
+        host::print("execution: already running; 'stop' to pause it\n");
         return;
     }
     liveStopRequested_.store(false);
@@ -142,7 +143,7 @@ void MonitorCli::startExecution(processors::IControlProcessor* csp, const std::s
         liveThread_ = std::thread([this, csp] { liveBody(csp); });
         liveThreadId_ = liveThread_.get_id();
     }
-    fmt::print("execution: {}\n", what);
+    host::print("execution: {}\n", what);
 }
 
 void MonitorCli::liveBody(processors::IControlProcessor* csp)
@@ -173,7 +174,7 @@ void MonitorCli::liveBody(processors::IControlProcessor* csp)
     }
     liveIdle_.store(false);
     if (csp != nullptr && csp->powerOffRequested())
-        fmt::print("execution: system powered off by SSP after {} instructions\n",
+        host::print("execution: system powered off by SSP after {} instructions\n",
                    m_.msp().instructionsExecuted());
 }
 
@@ -200,11 +201,11 @@ void MonitorCli::stopExecution(const std::vector<std::string>& a)
         running = liveRunning_.load();
     }
     if (!running) {
-        fmt::print("execution: already stopped\n");
+        host::print("execution: already stopped\n");
         return;
     }
     if (owner == std::this_thread::get_id()) {
-        fmt::print("execution: 'stop' runs on the monitor thread, not the guest thread\n");
+        host::print("execution: 'stop' runs on the monitor thread, not the guest thread\n");
         return;
     }
     liveStopRequested_.store(true);
@@ -212,17 +213,17 @@ void MonitorCli::stopExecution(const std::vector<std::string>& a)
     joinLiveThread();
     liveStopRequested_.store(false);
     if (liveFault_) {
-        fmt::print("execution: guest thread ended with an error: {}\n", exceptionMessage(liveFault_));
+        host::print("execution: guest thread ended with an error: {}\n", exceptionMessage(liveFault_));
         liveFault_ = nullptr;
         return;
     }
     // On the microcode CSP the count is CSP instructions and the state that
     // matters is the CSP's.
     if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&m_.controlProcessor())) {
-        fmt::print("execution: stopped after {} CSP instructions; {}\n", liveInstructions_, microcode->statusText());
+        host::print("execution: stopped after {} CSP instructions; {}\n", liveInstructions_, microcode->statusText());
         return;
     }
-    fmt::print("execution: stopped after {} instructions; {}\n", liveInstructions_,
+    host::print("execution: stopped after {} instructions; {}\n", liveInstructions_,
                m_.msp().stopped() ? (m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason())
                                   : "'start' resumes");
 }
@@ -292,8 +293,9 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
         const auto deadline = std::chrono::steady_clock::now() +
                               std::chrono::microseconds(static_cast<long long>(seconds * 1e6));
         while (std::chrono::steady_clock::now() < deadline) {
+            host::OperatorIo::current().cancellation().check();
             if (!liveRunning_.load()) {
-                fmt::print("wait: no execution in progress\n");
+                host::print("wait: no execution in progress\n");
                 return;
             }
             // Parked is not idle while the doorbell is ringing: a station
@@ -301,22 +303,27 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
             // the guest is about to wake and run.  Answering then would let a
             // command file read the screen from before the key.
             if (liveIdle_.load() && livePending_.load() == 0 && !m_.nativeEventPending()) {
-                fmt::print("wait: guest is idle after {} instructions\n", liveIdleInstructions_.load());
+                host::print("wait: guest is idle after {} instructions\n", liveIdleInstructions_.load());
                 return;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        fmt::print("wait: guest did not reach its idle wait within {}s\n", seconds);
+        host::print("wait: guest did not reach its idle wait within {}s\n", seconds);
         return;
     }
     if (a.size() > 1) {
         const double seconds = parseSeconds(a[1]);
         const double ms = std::max(0.0, std::min(2147483647.0, seconds * 1000));
-        std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long long>(ms)));
-        fmt::print("wait: {}s elapsed\n", seconds);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(ms));
+        for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now()) {
+            host::OperatorIo::current().cancellation().check();
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(deadline - now,
+                                                                                      std::chrono::milliseconds(20)));
+        }
+        host::print("wait: {}s elapsed\n", seconds);
         return;
     }
-    fmt::print("usage: wait idle [seconds] | wait <seconds>\n");
+    host::print("usage: wait idle [seconds] | wait <seconds>\n");
 }
 
 // Nesting the driver loop inside itself would be a genuine bug, so the run
@@ -324,7 +331,7 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
 bool MonitorCli::refuseWhileRunning(const char* verb)
 {
     if (!liveRunning_.load()) return false;
-    fmt::print("'{}' is not available while the machine is running; 'stop' first\n", verb);
+    host::print("'{}' is not available while the machine is running; 'stop' first\n", verb);
     return true;
 }
 
@@ -335,7 +342,7 @@ bool MonitorCli::refuseWithoutNativeSvc(const char* verb)
 {
     processors::IControlProcessor& csp = m_.controlProcessor();
     if (csp.nativeModel() != nullptr) return false;
-    fmt::print("'{}' needs the native control storage model, not the {} control storage processor ({})\n",
+    host::print("'{}' needs the native control storage model, not the {} control storage processor ({})\n",
                verb, csp.modelName(), configuration::cspKindName(csp.kind()));
     return true;
 }
@@ -415,7 +422,7 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
             linkPacer.reset();
         if (cp->powerOffRequested()) break;
         if (ran < slice || cp->state().stop != processors::microcode::CspStop::None) {
-            fmt::print("{}\n", cp->statusText());
+            host::print("{}\n", cp->statusText());
             break;
         }
     }
@@ -621,7 +628,13 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
         // latched below - is a fresh power-on and gets its own action-0 bind
         // and sign-on rather than inheriting a session whose display no
         // longer exists.
-        if (s.takePowerOffPending()) any = powerOffStation(csp, s) || any;
+        if (s.takePowerOffPending()) {
+            const bool cycled = s.powerCyclePending();
+            any = powerOffStation(csp, s) || any;
+            // A reset display is present again at once.  The guest first ends
+            // the old session; the next pass presents the display.
+            if (cycled) continue;
+        }
         // Attention and System Request are out-of-band RFC 1205 controls,
         // not AID/field responses and not device-present edges.  The guest's
         // #CPTC classifier consumes F2 as request 8202 (#CPT2 Attention-key
@@ -643,7 +656,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             bool postedGuestWork = false;
             const bool delivered = csp.deliverWorkStationControllerFunction(
                 requestTub, function, true, true, "station " + s.id() + " " + name, false, &postedGuestWork);
-            fmt::print("station {}: {} key -> TU {:06X} function {:02X} ({})\n", s.id(), name, requestTub,
+            host::print("station {}: {} key -> TU {:06X} function {:02X} ({})\n", s.id(), name, requestTub,
                        function, delivered ? "delivered" : "not delivered");
             // completeToTask readies task 0009 when it was waiting, and its
             // dispatch follows at the next host boundary.  When it was
@@ -670,6 +683,11 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             const int unit = (s.port() << 4) | s.address();
             const int configuredTub = csp.resolveConfiguredTubByUnit(unit);
             const bool autoSignOn = m_.config.listenerAutoSignOn;
+
+            // SSP is ending the session of a display that was switched off:
+            // its unit block is out of the configuration until that is done.
+            // The display that came on meanwhile waits for it.
+            if (configuredTub == 0 && s.tubAddress != 0 && !s.isConsole() && !m_.config.wsInteractive) continue;
 
             // Signon-at-IPL=Y is consumed while the physical HRI is acquired,
             // before SSP configuration.  A socket becoming ready later is a
@@ -707,7 +725,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                                                     "station " + s.id() + " negotiated-session bind", bindPending)) {
                     boundThisPass = !bindPending;
                     if (bindPending) {
-                        fmt::print("station {}: session waiting for workstation controller ({} requests ahead)\n",
+                        host::print("station {}: session waiting for workstation controller ({} requests ahead)\n",
                                    s.id(), pendingScanUnits_.size());
                         continue;
                     }
@@ -718,7 +736,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 if (nativeSlot != nullptr) nativeSlot->bindTransferRenderer();
                 s.tubAddress = configuredTub;
                 boundThisPass = true;
-                fmt::print("station {}: session bound to TU {:06X}\n", s.id(), configuredTub);
+                host::print("station {}: session bound to TU {:06X}\n", s.id(), configuredTub);
             }
 
             // The action-0 response can run the dispatcher immediately and
@@ -740,7 +758,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 // owns its latch and retries it on the next pass.
                 if (s.inputStatusPending()) continue;
                 s.takeAttentionPending();
-                fmt::print("station {}: bind/power-on complete for TU {:06X}\n", s.id(), configuredTub);
+                host::print("station {}: bind/power-on complete for TU {:06X}\n", s.id(), configuredTub);
                 // Binding alone is not a guest attention.  But action 0's
                 // response may just have consumed BA.20 and readied a task.
                 // In that case real SSP work is runnable and the driver must
@@ -795,7 +813,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 // configuration; connection readiness alone still creates no
                 // SSP element, OC, TU or session object.
                 consoleSignOnStage_ = 1;
-                fmt::print("station {}: bind/power-on complete for TU {:06X}\n", s.id(), s.tubAddress);
+                host::print("station {}: bind/power-on complete for TU {:06X}\n", s.id(), s.tubAddress);
                 // FAITHFUL appliance sign-on (signon_statement): front-load
                 // the auto-signon STATEMENT (the stand-in that builds the
                 // real sign-on JCB) and the request-state stamp at the SAME
@@ -812,9 +830,9 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                     csp.postConsoleSignOnStatement(s.tubAddress, "station " + s.id() + " sign-on statement");
                     consoleSignOnStatementPosted_ = true;
                     consoleSignOnStage_ = 2;
-                    fmt::print("station {}: sign-on request, mapgate and auto-signon statement posted before class init\n", s.id());
+                    host::print("station {}: sign-on request, mapgate and auto-signon statement posted before class init\n", s.id());
                 } else {
-                    fmt::print("station {}: prompt session ready on TU {:06X}\n", s.id(), s.tubAddress);
+                    host::print("station {}: prompt session ready on TU {:06X}\n", s.id(), s.tubAddress);
                 }
             } else if (consoleSignOnStage_ == 1 && automaticTransfer && m_.config.consoleSignOnStatement &&
                        !consoleSignOnStatementPosted_) {
@@ -832,7 +850,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                     csp.postConsoleSignOnRequest(s.tubAddress, "station " + s.id() + " sign-on request");
                 csp.postConsoleSignOnStatement(s.tubAddress, "station " + s.id() + " sign-on statement");
                 consoleSignOnStatementPosted_ = true;
-                fmt::print("station {}: console sign-on statement posted to task 0F00, #MSSC key = TUB {:04X}\n", s.id(), s.tubAddress);
+                host::print("station {}: console sign-on statement posted to task 0F00, #MSSC key = TUB {:04X}\n", s.id(), s.tubAddress);
                 any = true;
             }
         } else if (m_.config.wsInteractive && !s.isConsole()) {
@@ -857,14 +875,14 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             const int unit = (s.port() << 4) | s.address();
             const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit(unit);
             if (tub == 0) {
-                fmt::print("station {}: attention, but unit {:02X} has no #SVTUB unit block yet; not presented\n", s.id(), unit);
+                host::print("station {}: attention, but unit {:02X} has no #SVTUB unit block yet; not presented\n", s.id(), unit);
                 continue;
             }
             s.tubAddress = tub;
             csp.raiseDeviceAttention(tub, processors::controlstorage::GuestLowStorage::kTaskBlock,
                                      "station " + s.id() + " present (ws_interactive)");
             wsPresented_.insert(s.id());
-            fmt::print("station {}: device-present posted, TUB {:06X} (unit {:02X}) to router task {:04X}\n", s.id(), tub, unit,
+            host::print("station {}: device-present posted, TUB {:06X} (unit {:02X}) to router task {:04X}\n", s.id(), tub, unit,
                        processors::controlstorage::GuestLowStorage::kTaskBlock);
             any = true;
         } else if (s.inputStatusPending()) {
@@ -873,7 +891,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             // strand it; the status path retries it on the next pass.
             continue;
         } else if (attention && s.takeAttentionPending()) {
-            fmt::print("station {}: attention ignored: no unreported input, no owner task (ws_interactive is off)\n", s.id());
+            host::print("station {}: attention ignored: no unreported input, no owner task (ws_interactive is off)\n", s.id());
         }
     }
     return any;
@@ -910,13 +928,14 @@ bool MonitorCli::powerOffStation(As36ControlStorageProcessor& csp, devices::Virt
         failed++;
         posted = true;
     }
+    const bool cycled = s.powerCyclePending();
     s.powerOff();
     csp.deactivateWorkStationUnit(unit);
     const bool released = csp.endM36WorkStationTransfer(tub, call);
     wsPresented_.erase(s.id());
     unconfiguredNoticed_.erase(s.id());
-    fmt::print("station {}: client gone, display powered off; {} retained operations failed with 22/80{}\n", s.id(), failed,
-               released ? fmt::format("; TU {:06X} transfer released", tub) : "");
+    host::print("station {}: {}, display powered off; {} retained operations failed with 22/80{}\n", s.id(),
+               cycled ? "reset" : "client gone", failed, released ? fmt::format("; TU {:06X} transfer released", tub) : "");
     return posted;
 }
 
@@ -965,7 +984,7 @@ void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devic
         "Disconnect and choose one of those, or add this station with CNFIGSSP",
         "and IPL again.",
     });
-    fmt::print("station {}: client attached, but SSP has no display at unit {:02X} (configured: {}); {}\n",
+    host::print("station {}: client attached, but SSP has no display at unit {:02X} (configured: {}); {}\n",
                s.id(), unit, configured, told ? "the client was told" : "the client could not be told");
 }
 

@@ -125,10 +125,50 @@ struct Transfer {
     }
 };
 
+struct Outcome {
+    CURLcode code = CURLE_OK;
+    std::string multiError;   // the transfer loop itself failed
+    bool cancelled = false;
+};
+
+// curl_easy_perform() looks at its caller only once a second while nothing
+// arrives; this loop looks every kPollMilliseconds.
+constexpr int kPollMilliseconds = 100;
+
+Outcome perform(CURL* handle, const CancellationToken* cancel)
+{
+    Outcome out;
+    std::unique_ptr<CURLM, void (*)(CURLM*)> multi(curl_multi_init(), [](CURLM* m) { curl_multi_cleanup(m); });
+    if (!multi) {
+        out.multiError = "cannot start a libcurl transfer";
+        return out;
+    }
+    CURLMcode rc = curl_multi_add_handle(multi.get(), handle);
+    int running = 1;
+    while (rc == CURLM_OK && running != 0) {
+        if (cancel != nullptr && cancel->cancelled()) {
+            out.cancelled = true;
+            // Do not wait for a name lookup that is still under way.
+            curl_easy_setopt(handle, CURLOPT_QUICK_EXIT, 1L);
+            break;
+        }
+        rc = curl_multi_perform(multi.get(), &running);
+        if (rc == CURLM_OK && running != 0)
+            rc = curl_multi_poll(multi.get(), nullptr, 0, kPollMilliseconds, nullptr);
+    }
+    if (rc != CURLM_OK) out.multiError = curl_multi_strerror(rc);
+    int left = 0;
+    while (const CURLMsg* m = curl_multi_info_read(multi.get(), &left))
+        if (m->msg == CURLMSG_DONE) out.code = m->data.result;
+    curl_multi_remove_handle(multi.get(), handle);
+    return out;
+}
+
 }  // namespace
 
 void HttpDownload::fetch(const DownloadRequest& request)
 {
+    if (request.cancel != nullptr) request.cancel->check();
     globalInit();
     std::error_code ec;
     long long have = 0;
@@ -150,10 +190,11 @@ void HttpDownload::fetch(const DownloadRequest& request)
     t.handle = handle.get();
     char errorBuffer[CURL_ERROR_SIZE] = {0};
     CURL* h = handle.get();
+    const char* protocol = request.plainHttp ? "http" : "https";
     curl_easy_setopt(h, CURLOPT_ERRORBUFFER, errorBuffer);
     curl_easy_setopt(h, CURLOPT_URL, request.url.c_str());
-    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, protocol);
+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, protocol);
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(h, CURLOPT_USERAGENT, request.userAgent.c_str());
@@ -171,10 +212,14 @@ void HttpDownload::fetch(const DownloadRequest& request)
     if (have > 0) curl_easy_setopt(h, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(have));
     applyTrust(h, request.caFile);
 
-    const CURLcode rc = curl_easy_perform(h);
+    const Outcome outcome = perform(h, request.cancel);
+    const CURLcode rc = outcome.code;
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     const bool closed = t.file == nullptr || std::fclose(t.file) == 0;
+    if (outcome.cancelled) throw Cancelled();
+    if (!outcome.multiError.empty())
+        throw DownloadError(request.url + ": " + outcome.multiError, outcome.multiError);
     // 416: the partial file is already whole; the caller's hash decides.
     if (rc == CURLE_HTTP_RETURNED_ERROR && status == 416 && have > 0) return;
     if (t.writeFailed || !closed) throw DownloadError("cannot write " + request.path);
@@ -182,8 +227,8 @@ void HttpDownload::fetch(const DownloadRequest& request)
         std::string why = errorBuffer[0] != 0 ? errorBuffer : curl_easy_strerror(rc);
         if (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE || rc == CURLE_SSL_CERTPROBLEM)
             why += "; the host's certificate store did not verify the server";
-        throw DownloadError(fmt::format("{}: {}{}", request.url, why,
-                                        status >= 400 ? fmt::format(" (HTTP {})", status) : std::string()));
+        if (status >= 400) why += fmt::format(" (HTTP {})", status);
+        throw DownloadError(request.url + ": " + why, why);
     }
 }
 

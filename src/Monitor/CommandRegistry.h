@@ -52,7 +52,7 @@ public:
 
     static bool isMachineShowTarget(const std::string& target);
     static bool isShowTarget(const std::string& target);
-    // Renders the grouped help listing to stdout.
+    // Renders the grouped help listing to the operator.
     static void printHelp();
     // The quoting and backslash rules of the command line, printed after the
     // command list.
@@ -72,6 +72,11 @@ public:
     // Commands which must run on the shell thread because they control or
     // join execution, recurse through command files, or may prompt.
     static bool isHostControl(const std::vector<std::string>& a);
+
+    // True for a command whose effect `save config` writes: `set` of the
+    // definition, `attach` and `detach` of a medium, `remove station`.
+    // Takes canonical names (canonicalize).
+    static bool isSetting(const std::vector<std::string>& a);
 
     // 1..8 for "line1".."line8" (any case), else 0.
     static int commLineNumber(const std::string& word);

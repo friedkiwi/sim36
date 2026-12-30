@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "Host/PrinterPages.h"
+
 namespace sim36::host {
 
 // Render decoded line-printer text on classic fanfold paper. The output is
@@ -18,12 +20,8 @@ bool writePrinterPdf(const std::string& path, const std::string& text,
 bool writePrinterPdf(const std::string& path, const std::string& text,
                      const std::string& paper, std::string& error, int& truncatedLines);
 
-// The printable width of the form, in columns.
-constexpr int kPrinterPdfColumns = 132;
-
-// The first `columns` UTF-8 code points of line; truncated says whether
-// anything was left out.  A malformed byte counts as one column.
-std::string printerColumns(const std::string& line, int columns, bool& truncated);
+// The same from a laid out document.
+bool writePrinterPdf(const std::string& path, const PrinterDocument& laidOut, std::string& error);
 
 // The bundled font the PDF renderer needs.  It is looked for beside the
 // executable (the build tree and the installed package both put it in

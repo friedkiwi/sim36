@@ -15,6 +15,7 @@ struct CspEntry {
     CspKind kind;
     const char* variant;
     const char* defaultModel;
+    const char* description;
 };
 
 // The machine types and the identity each presents to SSP.
@@ -162,12 +163,8 @@ const std::vector<MachineModel>& models()
 
 struct StorageEntry {
     const char* model;
-    std::vector<int> sizesKb;   // empty: unknown, see kUnknownStorage*
+    std::vector<int> sizesKb;   // empty: unknown, see ModelTable::kUnknownStorage*
 };
-
-// The range a model with unknown sizes accepts.
-constexpr int kUnknownStorageMinKb = 128;
-constexpr int kUnknownStorageMaxKb = 8192;
 
 // Indexed by canonical model name; the comment above models() cites them.
 const std::vector<StorageEntry>& storageSizes()
@@ -188,10 +185,10 @@ const std::vector<StorageEntry>& storageSizes()
 const std::vector<CspEntry>& cspTypes()
 {
     static const std::vector<CspEntry> table = {
-        {"advanced36", CspKind::Virtual, "virtual", "advanced36"},
+        {"advanced36", CspKind::Virtual, "virtual", "advanced36", "the Advanced/36 control processor"},
         // Runs IBM's own CSP microcode, starting with the model's IPL ROS,
         // on the models the microcode CSP's family switch carries.
-        {"microcode", CspKind::Microcode, "microcode", "5362"},
+        {"microcode", CspKind::Microcode, "microcode", "5362", "runs the model's own microcode"},
     };
     return table;
 }
@@ -284,7 +281,7 @@ bool ModelTable::storageSizesKnown(const std::string& model) { return !storageSi
 bool ModelTable::isStorageSize(const std::string& model, int kb)
 {
     if (!storageSizesKnown(model))
-        return kb % 2 == 0 && kb >= kUnknownStorageMinKb && kb <= kUnknownStorageMaxKb;
+        return kb % kUnknownStorageStepKb == 0 && kb >= kUnknownStorageMinKb && kb <= kUnknownStorageMaxKb;
     for (int size : storageSizesKb(model))
         if (size == kb) return true;
     return false;
@@ -293,8 +290,8 @@ bool ModelTable::isStorageSize(const std::string& model, int kb)
 std::string ModelTable::storageSizesText(const std::string& model)
 {
     if (!storageSizesKnown(model))
-        return fmt::format("any multiple of 2K from {}K to {}K",
-                           kUnknownStorageMinKb, kUnknownStorageMaxKb);
+        return fmt::format("any multiple of {}K from {}K to {}K",
+                           kUnknownStorageStepKb, kUnknownStorageMinKb, kUnknownStorageMaxKb);
     const std::vector<int>& sizes = storageSizesKb(model);
     std::string text;
     for (std::size_t i = 0; i < sizes.size(); i++) {
@@ -345,6 +342,31 @@ std::vector<std::string> CspTypeTable::known()
 CspKind CspTypeTable::kindOf(const std::string& type) { return getCsp(type).kind; }
 std::string CspTypeTable::variantOf(const std::string& type) { return getCsp(type).variant; }
 std::string CspTypeTable::defaultModel(const std::string& type) { return getCsp(type).defaultModel; }
+std::string CspTypeTable::describe(const std::string& type) { return getCsp(type).description; }
+
+const std::vector<CspAttachments>& CspAttachmentTable::all()
+{
+    static const std::vector<CspAttachments> table = {
+        {"default", "the model's standard attachments", true, false},
+        {"slca-e", "the standard attachments and the communications line card", true, true},
+        {"none", "nothing", false, false},
+    };
+    return table;
+}
+
+const CspAttachments* CspAttachmentTable::find(const std::string& name)
+{
+    for (const CspAttachments& a : all())
+        if (monitor::equalsIgnoreCase(name, a.name)) return &a;
+    return nullptr;
+}
+
+std::vector<std::string> CspAttachmentTable::known()
+{
+    std::vector<std::string> names;
+    for (const CspAttachments& a : all()) names.emplace_back(a.name);
+    return names;
+}
 
 // The virtual CSP implements the architected contract, which is the same on
 // every machine type; only the identity it presents differs.  The microcode

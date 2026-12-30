@@ -14,6 +14,7 @@ VirtualPrinter::VirtualPrinter(const configuration::StationConfig& cfg, host::Pr
     // Nothing on the volume names a printer, so it is derived from the
     // station's address, which is the one identity that is not invented.
     backend_->objectName = fmt::format("PRT{}{}", cfg.port, cfg.address);
+    backend_->stationId = cfg.id();
 }
 
 VirtualPrinter::~VirtualPrinter() = default;

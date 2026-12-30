@@ -459,7 +459,34 @@ set terminal multiplex listen 127.0.0.1:2400   # move the multiplexer
 set station 0.3 listen 127.0.0.1:2403          # a per-station listener
 remove station 0.6                             # drop a station
 set station default                            # back to the built-in seven stations
+set station 0.3 access listener                # this station on its own port, whatever the rest use
 ```
+
+`set station <port.address> access gui|multiplex|listener|default` chooses for
+one display station, and `set terminal gui on|off|default` for all that are
+left on `default`. This program has no GUI terminals: it serves `gui`
+stations through the multiplexer, says so once, and keeps `gui` in the
+definition.
+
+`show terminal` ends with the connected clients. Two commands act on the
+client of a station, also while the guest runs:
+
+```
+disconnect station 0.2                         # hang up: SSP sees the display switched off
+reset station 0.2                              # switch the display off and on; the client stays
+```
+
+On the microcode CSP a display that was switched off answers nothing for about
+6 seconds of guest time, its power-on test, and its client is blank and locked
+until then. SSP then decides what happens. A display at its sign-on panel gets
+the panel again. For a signed-on display SSP asks the system console: `SYS-7300
+Display stn W2 not communicating with system`, options 1 and 3. Until the
+reply the display stays blank. On W1 press Sys Req and Enter for the console
+display, then type the message's number and the option: `01,3` ends the session
+and brings a new sign-on panel, `01,1` brings the old screen back.
+
+The console is never switched off: `disconnect station 0.0` closes its client,
+and `reset station 0.0` sends the screen again.
 
 A command file that declares any station defines the whole station set;
 one that declares none gets the built-in seven.
@@ -583,6 +610,7 @@ set station 0.4 output console
 set station 0.4 output file spool/printer-04.bin
 set station 0.4 output txtout spool/printer-04
 set station 0.4 output pdfout spool/printer-04-pdf
+set station 0.4 output tray spool/tray
 set station 0.4 paper green
 ```
 
@@ -630,7 +658,19 @@ them. The AVPP comes once, after the last one.
 font is bundled under OFL-1.1; an IBM 1403 imitation font is not bundled
 because the referenced distribution does not state a redistribution license.
 
-Selecting console, file, txtout, or pdfout output clears the listener; assigning a listener is
+`tray` keeps each job for later: a folder `job-000001`, `job-000002`, ...
+with the guest's data stream in `data.scs`, unchanged, and a description in
+`job.json`. The job boundaries are the same. The folder is there from the
+first printed character on; a job that was cut short, for example by a
+crash, keeps what had been printed. Several printers can share a tray.
+
+`job.json` holds `format` (1), `station`, `sequence`, `state` (`printing` or
+`finished`), `started` and `ended` (UTC), `title`, `pages`, `paper` and
+`read`. The data stream has no title of its own: `title` is the first
+printed line of page 1 that has a letter in it, and is left out when there
+is none. Deleting a job's folder deletes the job.
+
+Selecting console, file, txtout, pdfout, or tray output clears the listener; assigning a listener is
 refused until output is switched back to `tn5250`. Printer slots are never
 offered by the display multiplexer. A 5250 printer client such as `lp5250d`
 receives RFC 2877 print records. A `tn5250` printer without a client is not

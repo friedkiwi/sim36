@@ -5,6 +5,7 @@
 
 #include <fmt/format.h>
 
+#include "Host/OperatorIo.h"
 #include "Storage/Ebcdic.h"
 
 namespace sim36::host {
@@ -126,7 +127,7 @@ void ConsoleDisplay::emit(const std::string& line)
 {
     log_.push_back(line);
     while (static_cast<int>(log_.size()) > limit_) log_.erase(log_.begin());
-    if (writeLog_) fmt::print("console: {}\n", line);
+    if (writeLog_) host::print("console: {}\n", line);
 }
 
 void ConsoleDisplay::setMessageWaiting(bool on)

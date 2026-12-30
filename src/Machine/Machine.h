@@ -104,8 +104,13 @@ public:
     // multiplexer on, the per-station display listeners stay closed.
     void startListeners();
     // What the station multiplexer asks of a machine: every display station
-    // in W order.
+    // it serves, in W order.
     std::vector<host::MultiplexStationView> multiplexStations();
+    // The same for the program's own terminals.
+    std::vector<host::MultiplexStationView> guiStations();
+    // The program has GUI terminals.  Set before startListeners.
+    void setGuiTerminals(bool has) { guiTerminals_ = has; }
+    bool guiTerminals() const { return guiTerminals_; }
 
     // The native-event doorbell: socket and session threads ring it, and the
     // driver loop parked in its idle wait wakes to consume their latched
@@ -188,6 +193,8 @@ private:
     std::unique_ptr<processors::IControlProcessor> csp_;
     std::vector<storage::VtocEntry> systemVtoc_, userVtoc_;
     bool vtocsRead_ = false;
+    std::vector<host::MultiplexStationView> stationViews(configuration::StationRoute route);
+    bool guiTerminals_ = false;
     std::vector<std::unique_ptr<devices::VirtualWorkstation>> stations_;
     std::vector<std::unique_ptr<devices::VirtualPrinter>> printers_;
     // The twinax displays and their hosts (microcode CSP only).  A host

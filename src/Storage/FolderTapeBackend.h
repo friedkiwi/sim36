@@ -57,7 +57,7 @@ public:
     static std::unique_ptr<FolderTapeBackend> open(const std::string& folder, bool readOnly, std::string& reason);
 
     // Pending writes are flushed at destruction; a failure there is
-    // reported on stderr, never thrown.
+    // reported to the operator, never thrown.
     ~FolderTapeBackend() override;
     FolderTapeBackend(const FolderTapeBackend&) = delete;
     FolderTapeBackend& operator=(const FolderTapeBackend&) = delete;

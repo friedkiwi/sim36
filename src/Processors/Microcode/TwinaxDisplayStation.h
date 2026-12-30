@@ -187,7 +187,12 @@ public:
     static constexpr int kQuietChecks = 12;
     // Checks a display stays silent after a reset: 9 s.
     static constexpr int kSilentChecks = 45;
-    // True while the display recovers from a reset and answers nothing.
+    // Checks a display stays silent after it is switched on, while it runs
+    // its power-on test: 6.2 s.  Its first answer then is power-on status.
+    // A new station is one switched on well before the machine was.
+    static constexpr int kPowerOnSilentChecks = 31;
+    // True while the display recovers from a reset, or tests itself after it
+    // was switched on, and answers nothing.
     bool silent() const { return silentChecks_ > 0; }
 
     void setObserver(Observer* observer) { observer_ = observer; }

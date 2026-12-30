@@ -13,6 +13,8 @@
 #include "Storage/Ebcdic.h"
 #include "Host/PrinterPdf.h"
 #include "Host/DataStream5250.h"
+#include "Host/OperatorIo.h"
+#include "Host/Telnet5250Session.h"
 #include "Host/TerminalTypes.h"
 
 namespace sim36::host {
@@ -33,7 +35,7 @@ StationBackend::StationBackend(StationKind kind, const std::string& host, int po
 
 StationBackend::~StationBackend() { dispose(); }
 
-std::shared_ptr<Telnet5250Session> StationBackend::session() const
+std::shared_ptr<TerminalSession> StationBackend::session() const
 {
     std::lock_guard<std::mutex> lock(sessionGate_);
     return session_;
@@ -77,17 +79,37 @@ bool StationBackend::takePowerOffPending()
     return powerOffPending_.compare_exchange_strong(expected, false);
 }
 
+bool StationBackend::disconnectClient()
+{
+    auto s = session();
+    if (s == nullptr || !s->connected()) return false;
+    s->dispose();
+    return true;
+}
+
+std::optional<TerminalSessionInfo> StationBackend::clientInfo(const std::string& station) const
+{
+    auto s = session();
+    if (s == nullptr || !s->connected()) return std::nullopt;
+    return TerminalSessionInfo::of(*s, station, kind_, TerminalSessionInfo::State::Attached);
+}
+
 bool StationBackend::takeAttentionPending()
 {
     bool expected = true;
     return attentionPending_.compare_exchange_strong(expected, false);
 }
 
-void StationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>& session)
+void StationBackend::onSessionGone(const std::shared_ptr<TerminalSession>& session)
 {
     if (!session->readySignalled()) return;
-    powerOffPending_ = true;
     trace_->ws("{}: session gone; display powered off", label_);
+    latchPowerOff();
+}
+
+void StationBackend::latchPowerOff()
+{
+    powerOffPending_ = true;
     signalMachine();
 }
 
@@ -204,7 +226,7 @@ void StationBackend::acceptLoop()
             client, peer, label_, kind_, trace_.get(), [this](const WorkstationRecord& r) { onRecord(r); },
             [this]() { sessionReady(); },
             [this](const std::string& type, StationKind announced) { onKindMismatch(type, announced); });
-        std::weak_ptr<Telnet5250Session> weak = session;
+        std::weak_ptr<TerminalSession> weak = session;
         session->setClosed([this, weak]() {
             if (auto s = weak.lock()) onSessionGone(s);
         });
@@ -216,9 +238,9 @@ void StationBackend::acceptLoop()
 
 // The previous session, if any, has dropped its connection but still owns a
 // socket handle; it is released before it is forgotten.
-void StationBackend::installSession(std::shared_ptr<Telnet5250Session> session)
+void StationBackend::installSession(std::shared_ptr<TerminalSession> session)
 {
-    std::shared_ptr<Telnet5250Session> stale;
+    std::shared_ptr<TerminalSession> stale;
     {
         std::lock_guard<std::mutex> lock(sessionGate_);
         stale = session_;
@@ -249,7 +271,7 @@ void StationBackend::sessionReady()
     onReady();
 }
 
-bool StationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
+bool StationBackend::adoptSession(std::shared_ptr<TerminalSession> session)
 {
     if (session == nullptr) throw std::invalid_argument("session");
     // attached() can also mean an intrinsic attachment (the system
@@ -259,13 +281,13 @@ bool StationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
 
     session->retarget([this](const WorkstationRecord& r) { onRecord(r); }, [this]() { sessionReady(); },
                       [this](const std::string& type, StationKind announced) { onKindMismatch(type, announced); }, label_);
-    std::weak_ptr<Telnet5250Session> weak = session;
+    std::weak_ptr<TerminalSession> weak = session;
     session->setClosed([this, weak]() {
         if (auto s = weak.lock()) onSessionGone(s);
     });
     installSession(session);
     sessionsAccepted_++;
-    trace_->ws("{}: session adopted from the station multiplexer", label_);
+    trace_->ws("{}: session adopted from {}", label_, session->keeper());
     sessionAdopted();
     return true;
 }
@@ -300,9 +322,9 @@ bool StationBackend::sendRecord(const std::vector<uint8_t>& record, int payloadB
     return true;
 }
 
-std::shared_ptr<Telnet5250Session> StationBackend::releaseSession()
+std::shared_ptr<TerminalSession> StationBackend::releaseSession()
 {
-    std::shared_ptr<Telnet5250Session> s;
+    std::shared_ptr<TerminalSession> s;
     {
         std::lock_guard<std::mutex> lock(sessionGate_);
         s = session_;
@@ -313,16 +335,17 @@ std::shared_ptr<Telnet5250Session> StationBackend::releaseSession()
         s->dispose();
         return nullptr;
     }
-    // The socket outlives this backend's ownership: whoever adopts it next
-    // installs its own close handler.
+    // The connection outlives this backend's ownership, and may outlive the
+    // backend: whoever adopts it next installs its own handlers.
     s->setClosed(nullptr);
-    trace_->ws("{}: session released to the station multiplexer", label_);
+    s->retarget(nullptr, nullptr, nullptr, std::string());
+    trace_->ws("{}: session released to {}", label_, s->keeper());
     return s;
 }
 
 void StationBackend::detach()
 {
-    std::shared_ptr<Telnet5250Session> s;
+    std::shared_ptr<TerminalSession> s;
     {
         std::lock_guard<std::mutex> lock(sessionGate_);
         s = session_;
@@ -371,7 +394,7 @@ WorkstationBackend::~WorkstationBackend()
     if (s != nullptr) s->waitForReader();
 }
 
-void WorkstationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>& session)
+void WorkstationBackend::onSessionGone(const std::shared_ptr<TerminalSession>& session)
 {
     // A mirror client leaving the intrinsic console does not power the
     // console off: the console is present from power-on and the IPL cannot
@@ -383,14 +406,46 @@ void WorkstationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>&
 
 void WorkstationBackend::clearForPowerOff()
 {
-    std::lock_guard<std::mutex> lock(gate_);
-    inbound_.clear();
-    saveResponses_.clear();
-    readScreensOutstanding_ = 0;
-    readScreenResponses_.clear();
-    unsolicitedRequest_ = WorkstationRecordFlags::None;
-    headStatusTaken_ = false;
-    inputEnabled_ = false;
+    const bool cycled = powerCycle_.exchange(false);
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        inbound_.clear();
+        saveResponses_.clear();
+        readScreensOutstanding_ = 0;
+        readScreenResponses_.clear();
+        unsolicitedRequest_ = WorkstationRecordFlags::None;
+        headStatusTaken_ = false;
+        inputEnabled_ = false;
+        if (cycled) staleScreen_ = cycledScreen_ = true;
+    }
+    if (!cycled) return;
+    // A client that hung up meanwhile is off; its successor raised its own
+    // present edge.
+    auto s = session();
+    if (s == nullptr || !s->connected() || !s->ready()) return;
+    const uint8_t clear[] = {0x04, 0x40};
+    s->send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, clear, 0, 2);
+    trace_->ws("{}: display powered on again", label());
+    raiseAttention();
+}
+
+bool WorkstationBackend::powerCycle()
+{
+    if (isConsoleAttachment() || !StationBackend::attached() || !StationBackend::ready()) return false;
+    trace_->ws("{}: display power cycled", label());
+    powerCycle_ = true;
+    latchPowerOff();
+    return true;
+}
+
+bool WorkstationBackend::repaintConsole()
+{
+    if (!isConsoleAttachment()) return false;
+    std::lock_guard<std::mutex> lock(consoleGate_);
+    auto s = session();
+    if (s == nullptr || !s->connected() || !s->ready()) return false;
+    presentConsoleLocked(*s, "the client again");
+    return true;
 }
 
 void WorkstationBackend::endSession(const std::string& why)
@@ -483,7 +538,7 @@ void WorkstationBackend::sessionAdopted()
     if (!isConsoleAttachment()) StationBackend::sessionAdopted();
 }
 
-bool WorkstationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
+bool WorkstationBackend::adoptSession(std::shared_ptr<TerminalSession> session)
 {
     if (!isConsoleAttachment()) return StationBackend::adoptSession(session);
 
@@ -500,7 +555,7 @@ bool WorkstationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session
     return true;
 }
 
-void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const char* why)
+void WorkstationBackend::presentConsoleLocked(TerminalSession& session, const char* why)
 {
     const bool reading = inputEnabled_;
     std::vector<uint8_t> image = consoleImageLocked(reading);
@@ -545,9 +600,9 @@ void WorkstationBackend::restoreConsoleCheckpoint(const ConsoleCheckpoint& state
     if (s != nullptr && s->connected() && s->ready()) presentConsoleLocked(*s, "the client after a checkpoint restore");
 }
 
-std::shared_ptr<Telnet5250Session> WorkstationBackend::releaseSession()
+std::shared_ptr<TerminalSession> WorkstationBackend::releaseSession()
 {
-    std::shared_ptr<Telnet5250Session> session = StationBackend::releaseSession();
+    std::shared_ptr<TerminalSession> session = StationBackend::releaseSession();
     if (isConsoleAttachment()) console_->setWriteLog(true);
     return session;
 }
@@ -624,7 +679,10 @@ void WorkstationBackend::resetForMachine()
         inputEnabled_ = false;
         // Whatever the client still shows belongs to the previous machine.
         staleScreen_ = true;
+        cycledScreen_ = false;
     }
+    // A power cycle the previous machine never got to is over with it.
+    if (powerCycle_.exchange(false)) takePowerOffPending();
     // The indicator belonged to the previous machine's active station.
     if (messageWaiting_) setMessageWaiting(false);
     {
@@ -736,7 +794,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             readScreenResponses_.push_back(r.data);
             appendDiagnosticLocked("in", "accepted-read-screen", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
-        } else if (kind == InboundClass::SaveResponse && !isConsoleAttachment()) {
+        } else if (kind == InboundClass::SaveResponse && !isConsoleAttachment() && !cycledScreen_) {
             while (static_cast<int>(saveResponses_.size()) >= kSaveResponseLimit) {
                 saveResponses_.pop_front();
                 recordsDropped_++;
@@ -1067,7 +1125,7 @@ std::string WorkstationBackend::terminalDescription() const
     return type + " (" + TerminalTypes::describe(TerminalTypes::displayScreen(type)) + ")";
 }
 
-void WorkstationBackend::noteScreenSize(const std::shared_ptr<Telnet5250Session>& session, const uint8_t* data,
+void WorkstationBackend::noteScreenSize(const std::shared_ptr<TerminalSession>& session, const uint8_t* data,
                                         int offset, int length)
 {
     if (!requestsWideScreen(data, offset, length)) return;
@@ -1086,9 +1144,9 @@ void WorkstationBackend::noteScreenSize(const std::shared_ptr<Telnet5250Session>
         if (wideWarned_.lock() == session) return;
         wideWarned_ = session;
     }
-    fmt::print("{}: SSP set 27x132, but {} is a {} display; connect as IBM-3477-FC or use a 24x80 device code\n",
+    host::print("{}: SSP set 27x132, but {} is a {} display; connect as IBM-3477-FC or use a 24x80 device code\n",
                label(), type, TerminalTypes::describe(screen));
-    std::fflush(stdout);
+    host::OperatorIo::current().flush();
 }
 
 // The guest has written to the display: whatever the client types from now
@@ -1102,6 +1160,7 @@ void WorkstationBackend::noteOutput(WorkstationOpcode opcode)
         answered_ = false;
         std::lock_guard<std::mutex> lock(gate_);
         staleScreen_ = false;
+        cycledScreen_ = false;
     }
 }
 
@@ -1463,10 +1522,10 @@ PrinterBackend::~PrinterBackend()
     // and the session is still closed and its reader joined below.
     try {
         bool published = false;
-        if ((output_ == "txtout" || output_ == "pdfout") && !jobBytes_.empty()) finishDirectoryJob(published);
+        if (jobOutput() && !jobBytes_.empty()) finishDirectoryJob(published);
         outputFile_.reset();
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "%s: pending print job could not be saved: %s\n", label().c_str(), e.what());
+        printError("{}: pending print job could not be saved: {}\n", label(), e.what());
     }
     auto s = session();
     dispose();
@@ -1477,7 +1536,7 @@ PrinterBackend::~PrinterBackend()
 // client its answer (RFC 2877 section 9).
 void PrinterBackend::onReady()
 {
-    const std::shared_ptr<Telnet5250Session> client = session();
+    const std::shared_ptr<TerminalSession> client = session();
     std::vector<uint8_t> record = startupResponse(kResponseSessionStarted, systemName, objectName);
     if (sendRecord(record, 0, std::string("startup response ") + kResponseSessionStarted)) {
         startupResponsesSent_++;
@@ -1489,7 +1548,7 @@ void PrinterBackend::onReady()
 
 bool PrinterBackend::greeted() const
 {
-    const std::shared_ptr<Telnet5250Session> client = session();
+    const std::shared_ptr<TerminalSession> client = session();
     std::lock_guard<std::mutex> lock(greetedGate_);
     return client != nullptr && greeted_.lock() == client;
 }
@@ -1529,7 +1588,7 @@ std::vector<uint8_t> PrinterBackend::startupResponse(const std::string& code, co
 
 bool PrinterBackend::jobHasOutput() const
 {
-    if (output_ == "txtout" || output_ == "pdfout")
+    if (jobOutput())
         return !renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size())).empty();
     return streamPrinted_;
 }
@@ -1569,17 +1628,17 @@ bool PrinterBackend::writeOutputFile(const uint8_t* data, std::size_t length)
     refusedStream_.assign(data, data + length);
     refusedWritten_ = written;
     trace_->ws("{}: write to printer output file {} failed: {}", label(), outputPath_, reason);
-    if (!outputFailed_.exchange(true)) fmt::print("{}: cannot write {}: {}\n", label(), outputPath_, reason);
+    if (!outputFailed_.exchange(true)) host::print("{}: cannot write {}: {}\n", label(), outputPath_, reason);
     return false;
 }
 
 bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
 {
-    if (output_ != "txtout" && output_ != "pdfout" && length > 0 && !streamPrinted_)
+    if (!jobOutput() && length > 0 && !streamPrinted_)
         streamPrinted_ = !renderTextBytes(data + offset, length).empty();
     if (output_ == "console") {
         for (const std::string& line : renderConsoleBytes(data, offset, length, console_, false))
-            fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
+            host::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
         recordsSent_++;
         bytesSent_ += length;
         return true;
@@ -1590,8 +1649,11 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
         bytesSent_ += length;
         return true;
     }
-    if (output_ == "txtout" || output_ == "pdfout") {
-        if (length > 0) jobBytes_.insert(jobBytes_.end(), data + offset, data + offset + length);
+    if (jobOutput()) {
+        if (length > 0) {
+            jobBytes_.insert(jobBytes_.end(), data + offset, data + offset + length);
+            if (output_ == "tray") continueTrayJob(data + offset, static_cast<std::size_t>(length));
+        }
         recordsSent_++;
         bytesSent_ += length;
         return true;
@@ -1644,7 +1706,7 @@ std::string PrinterBackend::renderTextDataStream(const uint8_t* data, int offset
 // printer: the raw data stream is kept beside the output, named after the
 // job number it would have had, and the buffer is emptied so the next job
 // is a job of its own.
-void PrinterBackend::preserveFailedJob(const std::string& reason, const std::string& preferredName)
+bool PrinterBackend::preserveFailedJob(const std::string& reason, const std::string& preferredName)
 {
     namespace fs = std::filesystem;
     auto firstFree = [](const fs::path& directory, const std::string& stem) {
@@ -1684,6 +1746,7 @@ void PrinterBackend::preserveFailedJob(const std::string& reason, const std::str
         trace_->ws("{}: printer job failed ({}); its {} raw bytes could not be saved, the job is lost",
                    label(), reason, jobBytes_.size());
     jobBytes_.clear();
+    return !saved.empty();
 }
 
 bool PrinterBackend::finishDirectoryJob(bool& published)
@@ -1691,6 +1754,7 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
     published = false;
     if (jobBytes_.empty()) return true;
     const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
+    if (output_ == "tray" && (tray_.open() || !text.empty())) return published = finishTrayJob(text);
     if (text.empty()) {
         trace_->ws("{}: end of job, {} bytes of data stream print nothing; no job file", label(),
                    jobBytes_.size());
@@ -1769,8 +1833,66 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
     return true;
 }
 
+// Start the tray job with everything the guest has sent for it.
+bool PrinterBackend::startTrayJob(std::string& error)
+{
+    return tray_.begin(outputPath_, stationId, paper_, error) &&
+           tray_.append(jobBytes_.data(), jobBytes_.size(), error);
+}
+
+// jobBytes_ already has the new data.  A tray that cannot be written is
+// tried once more when the job ends, and reported then.
+void PrinterBackend::continueTrayJob(const uint8_t* data, std::size_t length)
+{
+    if (trayFailed_) return;
+    std::string error;
+    if (tray_.open()) trayFailed_ = !tray_.append(data, length, error);
+    else if (jobHasOutput()) trayFailed_ = !startTrayJob(error);
+    if (trayFailed_) trace_->ws("{}: {}; the job is written when it ends", label(), error);
+}
+
+bool PrinterBackend::finishTrayJob(const std::string& text)
+{
+    std::string error;
+    std::filesystem::path done;
+    if (!trayFailed_ && tray_.open() && tray_.finish(text, error)) done = tray_.path();
+    bool kept = !done.empty();
+    if (!kept) {
+        // Write it whole, as a job of its own.
+        PrintTrayWriter whole;
+        if (whole.begin(outputPath_, stationId, paper_, error) &&
+            whole.append(jobBytes_.data(), jobBytes_.size(), error) && whole.finish(text, error)) {
+            done = whole.path();
+            kept = true;
+        } else {
+            recordsDropped_++;
+            kept = preserveFailedJob(error, "");
+        }
+        // What is left of an attempt goes only when the job is safe elsewhere.
+        for (PrintTrayWriter* attempt : {&tray_, &whole}) {
+            if (!attempt->open()) continue;
+            attempt->abandon();
+            if (kept) attempt->discard();
+        }
+    }
+    if (!done.empty()) trace_->ws("{}: completed printer job {}", label(), done.string());
+    trayFailed_ = false;
+    jobBytes_.clear();
+    return !done.empty();
+}
+
+void PrinterBackend::endMachineJob()
+{
+    if (jobOutput() && !jobBytes_.empty()) endJob();
+}
+
 void PrinterBackend::dropJob()
 {
+    if (tray_.open()) {
+        tray_.abandon();
+        tray_.discard();
+    }
+    trayFailed_ = false;
     jobBytes_.clear();
 }
 
@@ -1778,11 +1900,11 @@ bool PrinterBackend::endJob()
 {
     if (output_ == "console") {
         for (const std::string& line : renderConsoleBytes(nullptr, 0, 0, console_, true))
-            fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
+            host::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
         console_.ideographic = false;
         if (!streamPrinted_) return true;
         streamPrinted_ = false;
-        fmt::print("{}: [end of job]\n", label());
+        host::print("{}: [end of job]\n", label());
         jobsEnded_++;
         return true;
     }
@@ -1792,7 +1914,7 @@ bool PrinterBackend::endJob()
         jobsEnded_++;
         return true;
     }
-    if (output_ == "txtout" || output_ == "pdfout") {
+    if (jobOutput()) {
         bool published = false;
         if (!finishDirectoryJob(published)) return false;
         if (published) jobsEnded_++;

@@ -6,6 +6,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,21 @@
 #include "Configuration/Secret.h"
 
 namespace sim36::configuration {
+
+// How `set station <id> access` says a display station is reached.
+enum class StationAccess { Default, Gui, Multiplex, Listener };
+const char* stationAccessName(StationAccess access);
+// False, and nothing stored, for a word that is none of the four.
+bool parseStationAccess(const std::string& text, StationAccess& access);
+
+// What serves a station once the settings and the program are taken together.
+enum class StationRoute {
+    Cable,       // a TWX1 bus: the cable has its terminals
+    NotPlugged,  // a port the work station controller does not scan
+    Gui,         // a terminal inside this program
+    Multiplex,   // the station multiplexer
+    Listener     // its own TN5250 port, if it has one; every printer
+};
 
 struct StationConfig {
     int port = 0;
@@ -27,16 +43,26 @@ struct StationConfig {
     // "file" appends the guest's byte stream verbatim to printerOutputPath;
     // "txtout" and "pdfout" create one numbered, decoded file per print
     // job in the configured directory. PDF uses printerPaper for its form.
+    // "tray" keeps each job there as a folder of its own (Host/PrintTray.h).
     std::string printerOutput = "tn5250";
     std::string printerOutputPath;
     std::string printerPaper = "green";
     // Work-station configuration record +0A: host ownership policy, not
     // AUTOSIGNON and not a bit copied into a guest block.
     bool signOnAtIpl = false;
+    // Displays only; a printer's is always Default.
+    StationAccess access = StationAccess::Default;
 
     std::string id() const { return std::to_string(port) + "." + std::to_string(address); }
     bool isPrinter() const;
     bool isConsole() const { return port == 0 && address == 0; }
+
+    // Change the role as `set station <id> role` does: a printer is a PB, a
+    // display that was a printer a 3180, and a display has no output.
+    void changeRole(const std::string& newRole);
+    // Change a printer's output as `set station <id> output` does: only a
+    // file output keeps a path, and only tn5250 keeps the listener.
+    void changeOutput(const std::string& output, const std::string& path);
 
     // The three roles a slot can have, a closed set.  The role decides the
     // device class in the six-byte configuration record and which kind of
@@ -112,6 +138,8 @@ struct CommLineConfig {
     std::string snusnuPartner;
 
     static bool isProtocol(const std::string& value);
+    // Whether the text is "env:..." or "file:...", and so no credential.
+    static bool isTokenReference(const std::string& value);
     // The lines of a machine nobody has configured lines for.
     static std::vector<CommLineConfig> defaults();
 
@@ -198,6 +226,10 @@ public:
     // The default display transport: one listener serves every display
     // station.
     bool stationMultiplex = true;
+    // `set terminal gui`: displays are terminals of the program itself.  Not
+    // set, a program that has such terminals uses them and one that has none
+    // does not.
+    std::optional<bool> terminalGui;
     std::string multiplexHost = "127.0.0.1";
     int multiplexPort = 2300;
     // The twinax buses (ports) of the work station controller, by number.
@@ -233,13 +265,13 @@ public:
     // `none`, an empty channel.  The native CSP has no channel and ignores
     // it.
     std::string cspAttachments = "default";
-    // Whether the text is one of the three (any case); normalises it
+    // Whether CspAttachmentTable has the text (any case); normalises it
     // into `out`.
     static bool parseCspAttachments(const std::string& text, std::string& out);
     // Whether the channel carries the model's standard attachments.
-    bool standardCspAttachments() const { return cspAttachments != "none"; }
+    bool standardCspAttachments() const;
     // Whether the communications line card is on it too.
-    bool cspLineCard() const { return cspAttachments == "slca-e"; }
+    bool cspLineCard() const;
     // The main storage installed, in K; 0 presents the model's largest size.
     // A chosen size must be one the model was sold with
     // (ModelTable::storageSizesKb); `set machine model` drops a size the new
@@ -252,6 +284,18 @@ public:
     // What the detection read, for `show machine`; empty unless detected.
     std::string modelEvidence;
     bool modelExplicit() const { return modelOrigin == ModelOrigin::Explicit; }
+
+    // What serves a station in a program with, or without, GUI terminals.
+    // Everything that asks how a station is reached asks here.
+    StationRoute routeOf(const StationConfig& station, bool guiTerminals) const;
+    // The same for a display whose access is `default`.
+    StationRoute defaultRoute(bool guiTerminals) const;
+    // The station takes its access from `set terminal multiplex`.
+    bool followsMultiplexSwitch(const StationConfig& station) const;
+    // The multiplexer has a station to serve, or nothing else would serve one.
+    bool multiplexerNeeded(bool guiTerminals) const;
+    // The settings ask for GUI terminals this program does not have.
+    bool guiFallback(bool guiTerminals) const;
 
     std::vector<StationConfig> stations;
     std::unique_ptr<TapeConfig> tape;
@@ -289,6 +333,14 @@ public:
     // model without a host keeps the fields; nothing writes them to guest
     // storage on such a machine.
     void applyModelHostDefaults();
+    // Choose the model as `set machine model` does, with its host defaults.
+    // The storage size is left alone: see dropStorageTheModelLacks.
+    void chooseModel(const std::string& name);
+    // `set machine model auto`: the next IPL detects the model.
+    void chooseModelAutomatically();
+    // Go back to the model's largest storage when it was not sold with the
+    // chosen size.  Returns the size dropped, or 0.
+    int dropStorageTheModelLacks();
 
     CommLineConfig* findCommLine(int line);
     const CommLineConfig* findCommLine(int line) const;
@@ -300,6 +352,10 @@ public:
     bool removeCommLine(int line);
 
     const StationConfig* console() const;
+    // Whether the station has a TCP listener of its own: a TN5250 printer,
+    // or a display routed to its listener; never the console, nor a
+    // station on a TWX1 bus.
+    bool stationListens(const StationConfig& s, bool guiTerminals = false) const;
     StationConfig* findStation(int port, int address);
     const StationConfig* findStation(int port, int address) const;
 
@@ -317,8 +373,12 @@ public:
     static EmulatorConfig load(const std::string& path);
 
     // Validate a complete machine definition before any host resources are
-    // opened.  Throws ConfigError.
+    // opened.  Throws ConfigError with the first problem checkDefinition
+    // (ConfigCheck.h) finds.
     void validate(const std::string& path);
+    // Bring accepted values into the form the commands store them in: the
+    // IPL type, a printer's device code, names in upper case.
+    void normalize();
 };
 
 }  // namespace sim36::configuration

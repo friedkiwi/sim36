@@ -17,6 +17,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Host/HostClock.h"
 #include "Host/HostFile.h"
+#include "Host/OperatorIo.h"
 #include "Install/ImageDisk.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/NumberArgument.h"
@@ -625,7 +626,7 @@ std::string unsavedOn(const DisketteBackend& d)
 void warnUnsaved(const DisketteBackend* d)
 {
     const std::string what = d == nullptr ? std::string() : unsavedOn(*d);
-    if (!what.empty()) fmt::print("diskette0: {} lost; use 'export diskette0' before eject\n", what);
+    if (!what.empty()) host::print("diskette0: {} lost; use 'export diskette0' before eject\n", what);
 }
 
 std::string disketteExport(DisketteBackend& d, const std::string& path, bool replace)
@@ -959,14 +960,14 @@ bool inspectAttached(const configuration::EmulatorConfig& config, const std::vec
     const std::string view = a.size() > 2 ? lower(a[2]) : "";
     if (what == "diskette0" && (verb == "vtoc" || verb == "extract" || (verb == "show" && !view.empty()))) {
         auto d = openAttachedDiskette(config, true);
-        fmt::print("{}", verb == "vtoc"   ? disketteVtoc(*d)
+        host::print("{}", verb == "vtoc"   ? disketteVtoc(*d)
                          : verb == "show" ? disketteShowCommand(*d, a)
                                           : disketteExtractCommand(*d, a));
         return true;
     }
     if (verb == "export" && what == "diskette0") {
         auto d = openAttachedDiskette(config, true);
-        fmt::print("{}", exportCommand(*d, a));
+        host::print("{}", exportCommand(*d, a));
         return true;
     }
     if (what == "tape0" && (verb == "vtoc" || (verb == "show" && view == "files"))) {
@@ -975,19 +976,19 @@ bool inspectAttached(const configuration::EmulatorConfig& config, const std::vec
         std::string why;
         auto t = storage::openTapeBackend(config.tape->path, true, why);
         if (!t) throw MonitorError("tape: " + config.tape->path + ": " + why);
-        fmt::print("{}", verb == "vtoc" ? tapeVtoc(*t) : tapeFiles(*t));
+        host::print("{}", verb == "vtoc" ? tapeVtoc(*t) : tapeFiles(*t));
         return true;
     }
     if (verb == "vtoc") {
-        fmt::print("{}", vtocCommand(*openAttachedDisk(config, true), a));
+        host::print("{}", vtocCommand(*openAttachedDisk(config, true), a));
         return true;
     }
     if (verb == "show" && what == "disk0" && !view.empty()) {
-        fmt::print("{}", sectorCommand(*openAttachedDisk(config, true), a));
+        host::print("{}", sectorCommand(*openAttachedDisk(config, true), a));
         return true;
     }
     if (verb == "extract" && what == "lib") {
-        fmt::print("{}", libraryExtractCommand(*openAttachedDisk(config, true), a));
+        host::print("{}", libraryExtractCommand(*openAttachedDisk(config, true), a));
         return true;
     }
     if (verb == "show" && what == "lib") {
@@ -1000,13 +1001,13 @@ bool inspectAttached(const configuration::EmulatorConfig& config, const std::vec
                 names.reset();   // the names are a courtesy; a bad diskette does not stop the listing
             }
         }
-        fmt::print("{}", libraryCommand(*disk, names.get(), a));
+        host::print("{}", libraryCommand(*disk, names.get(), a));
         return true;
     }
     if (isModuleDisassembly(a)) {
         auto d = openAttachedDiskette(config, false);
         auto disk = openAttachedDisk(config, false);
-        fmt::print("{}", disassembleCommand(d.get(), disk.get(), a, conventionForModel(config.model)));
+        host::print("{}", disassembleCommand(d.get(), disk.get(), a, conventionForModel(config.model)));
         return true;
     }
     return false;

@@ -213,26 +213,52 @@ std::filesystem::path HostFile::temporaryDirectory()
     return std::filesystem::temp_directory_path();
 }
 
+namespace {
+
+std::string variable(const char* name)
+{
+    const char* value = std::getenv(name);
+    return value != nullptr ? std::string(value) : std::string();
+}
+
+// The folder a variable names, or std::runtime_error saying it is not set.
+std::filesystem::path required(const char* name, const char* folder)
+{
+    const std::string value = variable(name);
+    if (value.empty()) throw std::runtime_error(fmt::format("{} is not set; no per-user {} folder", name, folder));
+    return std::filesystem::u8path(value);
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+// An XDG base directory, else its default below the home folder.
+std::filesystem::path xdg(const char* name, const std::filesystem::path& fallback, const char* folder)
+{
+    const std::filesystem::path chosen = std::filesystem::u8path(variable(name));
+    return (chosen.is_absolute() ? chosen : required("HOME", folder) / fallback) / "sim36";
+}
+#endif
+
+}  // namespace
+
 std::filesystem::path HostFile::userCacheDirectory()
 {
-    auto variable = [](const char* name) -> std::string {
-        const char* value = std::getenv(name);
-        return value != nullptr ? std::string(value) : std::string();
-    };
 #ifdef _WIN32
-    const std::string local = variable("LOCALAPPDATA");
-    if (local.empty()) throw std::runtime_error("LOCALAPPDATA is not set; no per-user cache folder");
-    return std::filesystem::u8path(local) / "SIM36" / "cache";
+    return required("LOCALAPPDATA", "cache") / "SIM36" / "cache";
 #elif defined(__APPLE__)
-    const std::string home = variable("HOME");
-    if (home.empty()) throw std::runtime_error("HOME is not set; no per-user cache folder");
-    return std::filesystem::u8path(home) / "Library" / "Caches" / "SIM36";
+    return required("HOME", "cache") / "Library" / "Caches" / "SIM36";
 #else
-    const std::string xdg = variable("XDG_CACHE_HOME");
-    if (!xdg.empty() && std::filesystem::u8path(xdg).is_absolute()) return std::filesystem::u8path(xdg) / "sim36";
-    const std::string home = variable("HOME");
-    if (home.empty()) throw std::runtime_error("HOME is not set; no per-user cache folder");
-    return std::filesystem::u8path(home) / ".cache" / "sim36";
+    return xdg("XDG_CACHE_HOME", ".cache", "cache");
+#endif
+}
+
+std::filesystem::path HostFile::userDataDirectory()
+{
+#ifdef _WIN32
+    return required("LOCALAPPDATA", "data") / "SIM36";
+#elif defined(__APPLE__)
+    return required("HOME", "data") / "Library" / "Application Support" / "SIM36";
+#else
+    return xdg("XDG_DATA_HOME", std::filesystem::path(".local") / "share", "data");
 #endif
 }
 

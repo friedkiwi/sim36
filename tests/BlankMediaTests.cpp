@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "Host/Console.h"
+#include "Cli/Console.h"
 #include "Host/HostFile.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
@@ -85,9 +85,9 @@ void runFromFile(SimulatorSession& session, const ScratchDir& dir, const std::st
 
 std::vector<std::string> complete(const std::string& input)
 {
-    return sim36::host::Console::candidates(input, [](const std::vector<std::string>& preceding) {
+    return sim36::cli::Console::candidates(input, [](const std::vector<std::string>& preceding) {
         sim36::monitor::CommandRegistry::Completion c = sim36::monitor::CommandRegistry::complete(preceding);
-        return sim36::host::Console::Completion{c.words, c.paths};
+        return sim36::cli::Console::Completion{c.words, c.paths};
     });
 }
 
