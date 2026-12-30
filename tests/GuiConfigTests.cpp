@@ -122,6 +122,8 @@ TEST_CASE("the model decides the storage sizes, the CSP types and the firmware")
     CHECK(d.firmwareItems().empty());
     d.set(Field::machine("model"), "5362");
     CHECK(offers(d, Field::machine("storage"), "512K"));
+    d.set(Field::machine("storage"), "300K");
+    CHECK(problemAt(d, Field::machine("storage")).rfind("it takes 128K", 0) == 0);
     d.set(Field::machine("storage"), "512K");
     CHECK(d.config().mainStorageKb == 512);
     REQUIRE(offers(d, Field::machine("csp-type"), "microcode"));
@@ -139,6 +141,17 @@ TEST_CASE("the model decides the storage sizes, the CSP types and the firmware")
     d.set(Field::machine("model"), "advanced36");
     CHECK(d.value(Field::machine("csp-type")) == "advanced36");
     CHECK(d.value(Field::machine("storage")) == "default");
+    CHECK(problemAt(d, Field::machine("csp-type")).empty());
+}
+
+TEST_CASE("the CSP type brings its model while none is chosen")
+{
+    ConfigDraft d = draftOf(builtIn());
+    REQUIRE(offers(d, Field::machine("csp-type"), "microcode"));
+    d.set(Field::machine("csp-type"), "microcode");
+    CHECK(d.value(Field::machine("model")) == "auto");
+    CHECK(d.config().model != "advanced36");
+    CHECK_FALSE(d.firmwareItems().empty());
     CHECK(problemAt(d, Field::machine("csp-type")).empty());
 }
 

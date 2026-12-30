@@ -321,7 +321,7 @@ std::vector<ConfigDraft::Choice> ConfigDraft::choices(const Field& f) const
         for (int kb : choices_::storage(draft_.model).sizesKb) out.push_back({std::to_string(kb) + "K", {}});
         return out;
     }
-    if (f.field == "csp-type") return choices_::cspTypes(draft_.model);
+    if (f.field == "csp-type") return choices_::cspTypes(draft_);
     if (f.field == "csp-attachments") return choices_::cspAttachments(draft_.cspType, draft_.model);
     if (f.field == "ipl-source") return choices_::iplSources();
     if (f.field == "ipl-type") return choices_::iplTypes();
@@ -417,14 +417,16 @@ void ConfigDraft::setMachine(const std::string& field, const std::string& value)
     } else if (const Switch* s = find(kSwitches, field)) {
         draft_.*s->member = value == "on";
     } else if (field == "csp-type") {
-        draft_.cspType = value;
+        // A model nobody chose becomes the type's.
+        draft_.selectCspType(value);
+        draft_.dropStorageTheModelLacks();
     } else if (field == "model") {
         if (value == "auto") draft_.chooseModelAutomatically();
         else draft_.chooseModel(value);
         // Keep only what the new model can have.
         draft_.dropStorageTheModelLacks();
         if (draft_.mainStorageKb == 0) unreadable_.erase(Field::machine("storage").id());
-        const std::vector<Choice> types = choices_::cspTypes(draft_.model);
+        const std::vector<Choice> types = choices_::cspTypes(draft_);
         const bool known = std::any_of(types.begin(), types.end(), [&](const Choice& c) { return c.value == draft_.cspType; });
         if (!known && !types.empty()) draft_.cspType = types.front().value;
         // The host's settings now have the model's values.
@@ -531,6 +533,13 @@ void ConfigDraft::setLine(const std::string& object, const std::string& field, c
 std::vector<ConfigDraft::Problem> ConfigDraft::problems() const
 {
     std::vector<Problem> all = configuration::checkDraft(draft_, true);
+    // The check knows no rule for some numbers.
+    for (const Number& n : kNumbers) {
+        const Field f = std::string(n.field) == "ipl-option" ? Field::machine(n.field) : Field::advanced(n.field);
+        const bool there = std::any_of(all.begin(), all.end(), [&](const Problem& p) { return p.field == f; });
+        if (!there && unreadable_.count(f.id()) != 0)
+            all.push_back({f, n.base == 16 ? "needs a hex number" : "needs a number", false});
+    }
     for (const Problem& p : reported_) {
         const bool there = std::any_of(all.begin(), all.end(), [&](const Problem& q) { return q.field == p.field; });
         if (!there) all.push_back(p);
@@ -549,6 +558,11 @@ std::string ConfigDraft::shortMessage(const Problem& p)
     if (p.field.page == "stations") {
         drop("station " + p.field.object + ": ");
         drop("station " + p.field.object + " ");
+    }
+    if (p.field == Field::machine("storage")) {
+        // The field shows the model and the size.
+        const std::size_t sizes = text.find("; ");
+        if (sizes != std::string::npos) text.erase(0, sizes + 2);
     }
     if (p.field.page == "communications") drop(p.field.object + ": ");
     if (p.field.page == "network") {
