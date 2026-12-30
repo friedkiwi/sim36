@@ -133,6 +133,7 @@ The jobs SSP has printed, not SSP's own spool queue.
   configured paper.
 - Actions: print, save as PDF, text or raw data, mark read, delete, clear all,
   end job. Nothing is deleted automatically.
+- Not on the microcode CSP: its printers do not use the output setting yet.
 - Machines created in the GUI print to the tray. Existing files keep their
   output.
 
@@ -160,7 +161,7 @@ install wizard asks for the release, then the disk, then shows what will be
 downloaded, erased or reset. That page is the only confirmation.
 
 The installation runs on the Console tab under a progress bar, with the
-keyboard locked and only Cancel and Panic active. It ends with a summary, or
+keyboard locked and only Cancel active. It ends with a summary, or
 with the failed step, the reason and a hint. A cancelled installation leaves
 an incomplete disk and keeps its downloads.
 
