@@ -8,7 +8,9 @@
   stations through the multiplexer.
 - `disconnect station <port.address>` hangs up on a station's client, and
   `reset station <port.address>` switches a display off and on with its client
-  connected.
+  connected. On the microcode CSP the display is then silent for 6 seconds, as a real one
+  testing itself, and SSP asks the system console about a signed-on display
+  (SYS-7300): 3 brings a new sign-on panel, 1 the old screen.
 - `show terminal` lists the connected TN5250 clients, including those on the
   multiplexer's menu.
 

@@ -117,7 +117,7 @@ connected since, traffic. Clients still on the station menu have a row.
 | Action | Command | Effect |
 | --- | --- | --- |
 | Disconnect | `disconnect station <port.address>` | The client is closed. SSP sees the display switched off; a display on the microcode CSP stays on. |
-| Reset | `reset station <port.address>` | The display is switched off and on; the client stays connected. |
+| Reset | `reset station <port.address>` | The display is switched off and on; the client stays connected. On the microcode CSP a signed-on display stays blank until SYS-7300 is answered on the system console (RUNNING.md). |
 
 Both ask first. The console is never switched off: Disconnect closes only its
 client, and Reset repaints it. GUI terminals have Reset in their context menu.
