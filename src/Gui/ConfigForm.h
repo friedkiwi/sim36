@@ -1,0 +1,82 @@
+// One page of the Configuration tab: a dialog whose controls are bound to
+// fields of the draft by a table.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Gui/Model/ConfigDraft.h"
+#include "Gui/Win32.h"
+
+namespace sim36::gui {
+
+enum class FieldKind {
+    Edit,
+    List,       // a drop-down list
+    EditList,   // a list that also takes text
+    Switch,     // a check box: "on" and "off"
+    Option,     // a radio button: sets `value`
+};
+
+struct FieldBinding {
+    int control;
+    FieldKind kind;
+    const char* object;   // nullptr: the one chosen with select()
+    const char* field;
+    const char* value = nullptr;   // Option only
+};
+
+class ConfigForm {
+public:
+    struct Events {
+        // The operator changed the draft here.
+        std::function<void()> changed;
+        // Any control the table does not name.
+        std::function<void(int id, int notification)> command;
+        std::function<void(const NMHDR&)> notify;
+    };
+
+    ConfigForm(HWND parent, UINT dialog, const char* page, std::vector<FieldBinding> bindings, ConfigDraft& draft,
+               Events events);
+    ~ConfigForm();
+    ConfigForm(const ConfigForm&) = delete;
+    ConfigForm& operator=(const ConfigForm&) = delete;
+
+    HWND window() const { return window_; }
+    HWND control(int id) const { return GetDlgItem(window_, id); }
+    // The station or line the bindings without an object show.
+    void select(const std::string& object) { object_ = object; }
+    // Give a control another field of the same object.
+    void bind(int control, const std::string& field) { fields_[control] = field; }
+    configuration::ConfigField field(int control) const;
+
+    // Show the draft.  An edit control being typed in keeps its text unless
+    // `all`.
+    void show(bool all, bool readOnly);
+    void enable(int id, bool on) { EnableWindow(control(id), on); }
+
+private:
+    static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp);
+    configuration::ConfigField field(const FieldBinding& b) const;
+    const FieldBinding* binding(int control) const;
+    bool command(int id, int notification);
+    void createMessages();
+    void showList(const FieldBinding& b, const std::string& value);
+
+    const char* page_;
+    std::vector<FieldBinding> bindings_;
+    ConfigDraft& draft_;
+    Events events_;
+    HWND window_ = nullptr;
+    std::string object_;
+    std::map<int, std::string> fields_;
+    // What each list offers now.
+    std::map<int, std::vector<ConfigDraft::Choice>> offered_;
+    // The line for a problem under each control, by control.
+    std::map<int, HWND> messages_;
+    bool showing_ = false;
+};
+
+}  // namespace sim36::gui

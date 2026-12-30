@@ -7,7 +7,9 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "Gui/Model/TaskFeed.h"
 #include "Gui/Win32.h"
 #include "Host/OperatorIo.h"
 
@@ -16,6 +18,8 @@ namespace sim36::gui {
 // Posted to the main window; it then calls takeOutput or answerQuestion.
 constexpr UINT WM_APP_OUTPUT = WM_APP + 1;
 constexpr UINT WM_APP_QUESTION = WM_APP + 2;
+// The window calls takeTasks.
+constexpr UINT WM_APP_TASK = WM_APP + 6;
 
 class GuiIo final : public host::OperatorIo {
 public:
@@ -32,10 +36,15 @@ public:
     bool interactive() const override { return true; }
     std::optional<std::string> ask(const std::string& question) override;
     bool confirm(const std::string& question) override;
+    void taskBegan(host::TaskKind kind, const std::string& label) override;
+    void taskAdvanced(const host::TaskProgress& progress) override;
+    // The failure comes with the command's result.
+    void taskEnded(host::TaskEnd end, const host::TaskFailure& failure) override;
 
     // ---- the window thread
     std::string takeOutput();
     void answerQuestion(HWND owner);
+    std::vector<TaskEvent> takeTasks();
 
 private:
     struct Question {
@@ -47,6 +56,7 @@ private:
     };
 
     std::optional<std::string> put(Question& question);
+    void put(TaskEvent event);
 
     std::mutex gate_;
     std::condition_variable answered_;
@@ -55,6 +65,7 @@ private:
     bool outputPosted_ = false;
     bool closed_ = false;
     std::deque<Question*> questions_;
+    TaskFeed tasks_;
 };
 
 }  // namespace sim36::gui

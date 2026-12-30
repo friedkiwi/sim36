@@ -3,8 +3,12 @@
 #include <algorithm>
 #include <utility>
 
+#include "Gui/ConfigPage.h"
+#include "Gui/Model/MachineFile.h"
 #include "Gui/MonitorPage.h"
 #include "Gui/PanelPage.h"
+#include "Host/HostFile.h"
+#include "Monitor/CommandFileReview.h"
 #include "Monitor/ConfigurationRenderer.h"
 
 #ifndef SIM36_VERSION
@@ -61,6 +65,9 @@ std::string quotedPath(const std::wstring& path)
 {
     return monitor::ConfigurationRenderer::quoteArgument(narrow(path));
 }
+
+// Where the printers of a machine made here print.
+std::string outputFolder() { return (host::HostFile::userDataDirectory() / "output").u8string(); }
 
 }  // namespace
 
@@ -130,6 +137,7 @@ int MainWindow::run()
 
 bool MainWindow::translate(MSG& m)
 {
+    if (download_ && download_->translate(m)) return true;
     if (m.message < WM_KEYFIRST || m.message > WM_KEYLAST) return false;
     if (GetAncestor(m.hwnd, GA_ROOT) != window_) return false;
     const int shown = shownPage();
@@ -195,6 +203,7 @@ LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_APP_QUESTION: io_.answerQuestion(window_); return 0;
+    case WM_APP_TASK: onTasks(); return 0;
     case WM_APP_STARTED:
     case WM_APP_FINISHED: {
         const std::unique_ptr<Event> e(reinterpret_cast<Event*>(lp));
@@ -280,6 +289,7 @@ void MainWindow::toolbarMenu(const NMTOOLBARW& info)
 void MainWindow::createPages()
 {
     addPage(std::make_unique<MonitorPage>(*this, window_));
+    addPage(std::make_unique<ConfigPage>(*this, window_));
     addPage(std::make_unique<PanelPage>(*this, window_));
 }
 
@@ -320,7 +330,11 @@ void MainWindow::layout()
     SendMessageW(status_, WM_SIZE, 0, 0);
     GetWindowRect(toolbar_, &bar);
     GetWindowRect(status_, &foot);
-    const int top = static_cast<int>(bar.bottom - bar.top);
+    int top = static_cast<int>(bar.bottom - bar.top);
+    if (bar_) {
+        bar_->place(0, top, r.right);
+        top += bar_->height();
+    }
     const int height = std::max(0, static_cast<int>(r.bottom - (foot.bottom - foot.top)) - top);
     SetWindowPos(tabs_, HWND_BOTTOM, 0, top, r.right, height, 0);
     const int parts[] = {scaled(window_, 120), static_cast<int>(r.right) - scaled(window_, 220), -1};
@@ -342,6 +356,7 @@ void MainWindow::dpiChanged(int dpi, const RECT* suggested)
     for (HWND w : {toolbar_, tabs_, status_}) SendMessageW(w, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     if (old != nullptr) DeleteObject(old);
     loadToolbarImages();
+    if (bar_) bar_->dpiChanged();
     for (auto& page : pages_) page->dpiChanged(dpi);
     if (suggested != nullptr)
         SetWindowPos(window_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
@@ -402,6 +417,8 @@ void MainWindow::onStarted(const std::string& file, const std::string& error)
     updateTitle();
     for (auto& page : pages_) page->sessionStarted();
     refresh();
+    // The new session may have brought pages.
+    if (installing_) setInstalling(true);
     if (!error.empty()) showError(window_, text(IDS_FILE_STOPPED, widen(error)));
 }
 
@@ -428,6 +445,7 @@ void MainWindow::save(bool as)
 {
     std::wstring file = file_;
     if (as || file.empty()) file = chooseFile(window_, true, IDS_FILTER_CONFIG, file_, L"sim");
+    else if (!maySaveOver(file)) return;
     if (file.empty()) return;
     track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file](const Result& result) {
         if (!result.ok()) {
@@ -445,8 +463,33 @@ void MainWindow::attach(const char* device, UINT filter)
     if (!path.empty()) command(std::string("attach ") + device + " " + quotedPath(path));
 }
 
+bool MainWindow::maySaveOver(const std::wstring& file)
+{
+    FileLoss loss;
+    try {
+        loss = fileLoss(monitor::CommandFileReview::unsavedLines(narrow(file)));
+    } catch (const std::exception& e) {
+        showError(window_, widen(e.what()));
+        return false;
+    }
+    if (!loss.any()) return true;
+    std::wstring what;
+    const auto add = [&what](const std::wstring& part) { what += (what.empty() ? L"" : L", ") + part; };
+    if (loss.comments) add(text(IDS_LOSS_COMMENTS));
+    if (loss.credential) add(text(IDS_LOSS_CREDENTIAL));
+    for (const std::string& verb : loss.commands) add(widen(verb));
+    return askYesNo(window_, text(IDS_SAVE_LOSS, what));
+}
+
+bool MainWindow::pagesMayClose()
+{
+    return std::all_of(pages_.begin(), pages_.end(), [](const auto& page) { return page->mayClose(); });
+}
+
 bool MainWindow::mayClose()
 {
+    if (!pagesMayClose()) return false;
+    if (installing_) return askYesNo(window_, text(IDS_INSTALL_CANCEL));
     return !controller_->status().running || askYesNo(window_, text(IDS_EXIT_RUNNING));
 }
 
@@ -457,9 +500,7 @@ void MainWindow::menuCommand(int id)
         return;
     }
     switch (id) {
-    case IDM_FILE_NEW:
-        if (mayClose()) open(L"");
-        break;
+    case IDM_FILE_NEW: newMachine(); break;
     case IDM_FILE_OPEN: {
         const std::wstring file = chooseFile(window_, false, IDS_FILTER_CONFIG);
         if (!file.empty() && mayClose()) open(file);
@@ -483,6 +524,119 @@ void MainWindow::menuCommand(int id)
     case IDM_HELP_ABOUT: DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_ABOUT), window_, aboutProc, 0); break;
     default: break;
     }
+}
+
+// ---- tasks and installations ---------------------------------------------------
+
+void MainWindow::onTasks()
+{
+    const std::vector<TaskEvent> events = io_.takeTasks();
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const TaskEvent& e = events[i];
+        if (e.what == TaskEvent::What::Began) {
+            barTask_ = installing_ || e.kind == host::TaskKind::Install;
+            if (barTask_) {
+                installStarted_ = e.kind == host::TaskKind::Install;
+                showBar(installStarted_ ? widen(e.label) : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
+                continue;
+            }
+            // One that is over already needs no dialog.
+            const bool over = std::any_of(events.begin() + static_cast<std::ptrdiff_t>(i), events.end(),
+                                          [](const TaskEvent& n) { return n.what == TaskEvent::What::Ended; });
+            if (over) continue;
+            download_ = std::make_unique<TaskWindow>(window_, TaskWindow::Form::Dialog, [this] { controller_->cancel(); });
+            download_->begin(widen(e.label));
+        } else if (e.what == TaskEvent::What::Advanced) {
+            TaskWindow* shown = barTask_ ? bar_.get() : download_.get();
+            if (shown != nullptr) shown->advance(e.progress);
+        } else {
+            download_.reset();
+            if (barTask_ && !installing_) hideBar();
+        }
+    }
+}
+
+void MainWindow::showBar(const std::wstring& label)
+{
+    const bool fresh = !bar_;
+    if (fresh) bar_ = std::make_unique<TaskWindow>(window_, TaskWindow::Form::Bar, [this] { controller_->cancel(); });
+    bar_->begin(label);
+    if (fresh) layout();
+}
+
+void MainWindow::hideBar()
+{
+    bar_.reset();
+    layout();
+}
+
+void MainWindow::newMachine()
+{
+    if (!pagesMayClose()) return;
+    const std::optional<NewMachineWizard::Choice> choice = NewMachineWizard(*this).run();
+    if (!choice) return;
+    open(L"");
+    if (choice->kind == NewMachineWizard::Kind::Install) {
+        install(*choice);
+        return;
+    }
+    run([disk = choice->disk](monitor::SimulatorSession& session) {
+            session.applyConfiguration(sim36::gui::newMachine(disk, outputFolder()));
+        }, nullptr);
+}
+
+void MainWindow::install(const NewMachineWizard::Choice& choice)
+{
+    installStarted_ = false;
+    showBar(text(IDS_INSTALL_PREPARING));
+    setInstalling(true);
+    auto done = std::make_shared<monitor::AutoInstallResult>();
+    run(
+        [request = choice.install, done](monitor::SimulatorSession& session) {
+            session.applyConfiguration(sim36::gui::newMachine({}, outputFolder()));
+            *done = session.autoInstall(request);
+        },
+        [this, choice, done](const Result& result) { installEnded(choice, result, *done); });
+}
+
+void MainWindow::setInstalling(bool on)
+{
+    installing_ = on;
+    for (auto& page : pages_) page->setLocked(on);
+    // The console is the first tab.
+    if (on) showPage(0);
+}
+
+void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Result& result,
+                              const monitor::AutoInstallResult& done)
+{
+    setInstalling(false);
+    hideBar();
+    refresh();
+    std::wstring details = text(IDS_END_DISK, widen(choice.install.disk)) + L"\r\n";
+    if (result.cancelled) {
+        showInstallEnd(window_, text(installStarted_ ? IDS_INSTALL_INCOMPLETE : IDS_INSTALL_CANCELLED), details);
+        return;
+    }
+    const auto line = [&details](UINT id, const std::string& value) {
+        if (!value.empty()) details += L"\r\n" + text(id, widen(value)) + L"\r\n";
+    };
+    const auto list = [&details](UINT id, const std::vector<std::string>& names) {
+        if (names.empty()) return;
+        details += L"\r\n" + text(id) + L"\r\n";
+        for (const std::string& n : names) details += L"    " + widen(n) + L"\r\n";
+    };
+    if (!result.ok()) {
+        line(IDS_END_STEP, result.failure.step);
+        line(IDS_END_REASON, result.failure.reason.empty() ? result.error : result.failure.reason);
+        line(IDS_END_HINT, result.failure.hint);
+        showInstallEnd(window_, text(IDS_INSTALL_FAILED), details);
+        return;
+    }
+    list(IDS_END_INSTALLED, done.installed);
+    list(IDS_END_SKIPPED, done.skipped);
+    list(IDS_END_WORKAROUNDS, done.workarounds);
+    showInstallEnd(window_, text(IDS_INSTALL_DONE, choice.title), details);
 }
 
 void MainWindow::refresh()

@@ -89,6 +89,44 @@ bool GuiIo::confirm(const std::string& question)
     return put(q).has_value();
 }
 
+void GuiIo::put(TaskEvent event)
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    if (closed_ || window_ == nullptr) return;
+    if (tasks_.put(std::move(event))) PostMessageW(window_, WM_APP_TASK, 0, 0);
+}
+
+void GuiIo::taskBegan(host::TaskKind kind, const std::string& label)
+{
+    TaskEvent e;
+    e.what = TaskEvent::What::Began;
+    e.kind = kind;
+    e.label = label;
+    put(std::move(e));
+}
+
+void GuiIo::taskAdvanced(const host::TaskProgress& progress)
+{
+    TaskEvent e;
+    e.what = TaskEvent::What::Advanced;
+    e.progress = progress;
+    put(std::move(e));
+}
+
+void GuiIo::taskEnded(host::TaskEnd end, const host::TaskFailure& /*failure*/)
+{
+    TaskEvent e;
+    e.what = TaskEvent::What::Ended;
+    e.end = end;
+    put(std::move(e));
+}
+
+std::vector<TaskEvent> GuiIo::takeTasks()
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    return tasks_.take();
+}
+
 void GuiIo::answerQuestion(HWND owner)
 {
     Question* q = nullptr;

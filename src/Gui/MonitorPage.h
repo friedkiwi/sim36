@@ -15,6 +15,7 @@ public:
 
     std::wstring title() const override { return text(IDS_TAB_MONITOR); }
     HWND window() const override { return window_; }
+    void setLocked(bool locked) override { EnableWindow(input_, !locked); }
     void focus() override { SetFocus(input_); }
     bool translate(MSG& message) override;
     void dpiChanged(int dpi) override;

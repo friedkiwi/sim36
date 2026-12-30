@@ -1,0 +1,228 @@
+#include "Gui/ConfigForm.h"
+
+#include <algorithm>
+
+namespace sim36::gui {
+
+namespace {
+
+constexpr COLORREF kProblem = RGB(196, 43, 28);
+
+std::wstring itemText(const FieldBinding& b, const ConfigDraft::Choice& c)
+{
+    // The text of a list that takes typing is the value itself.
+    if (b.kind == FieldKind::EditList || c.description.empty()) return widen(c.value);
+    return widen(c.value + "  " + c.description);
+}
+
+bool sameChoices(const std::vector<ConfigDraft::Choice>& a, const std::vector<ConfigDraft::Choice>& b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
+        return x.value == y.value && x.description == y.description;
+    });
+}
+
+// The list opens as wide as its longest line.
+void widenList(HWND list, int least)
+{
+    HDC dc = GetDC(list);
+    HGDIOBJ before = SelectObject(dc, GetWindowFont(list));
+    int width = least;
+    for (int i = 0; i < ComboBox_GetCount(list); ++i) {
+        std::wstring item(static_cast<std::size_t>(std::max(0, ComboBox_GetLBTextLen(list, i))) + 1, L'\0');
+        ComboBox_GetLBText(list, i, item.data());
+        SIZE size{};
+        GetTextExtentPoint32W(dc, item.c_str(), static_cast<int>(item.size()) - 1, &size);
+        width = std::max(width, static_cast<int>(size.cx) + scaled(list, 28));
+    }
+    SelectObject(dc, before);
+    ReleaseDC(list, dc);
+    SendMessageW(list, CB_SETDROPPEDWIDTH, static_cast<WPARAM>(width), 0);
+}
+
+}  // namespace
+
+ConfigForm::ConfigForm(HWND parent, UINT dialog, const char* page, std::vector<FieldBinding> bindings, ConfigDraft& draft,
+                       Events events)
+    : page_(page), bindings_(std::move(bindings)), draft_(draft), events_(std::move(events))
+{
+    CreateDialogParamW(instance(), MAKEINTRESOURCEW(dialog), parent, proc, reinterpret_cast<LPARAM>(this));
+    createMessages();
+}
+
+ConfigForm::~ConfigForm()
+{
+    SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
+    DestroyWindow(window_);
+}
+
+void ConfigForm::createMessages()
+{
+    RECT page{};
+    GetClientRect(window_, &page);
+    RECT line{0, 0, 0, 8};
+    MapDialogRect(window_, &line);
+    const auto place = [this](int id) {
+        RECT r{};
+        GetWindowRect(control(id), &r);
+        MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&r), 2);
+        return r;
+    };
+    for (const FieldBinding& b : bindings_) {
+        if (b.kind == FieldKind::Switch || b.kind == FieldKind::Option) continue;
+        const RECT at = place(b.control);
+        LONG right = page.right;
+        for (const FieldBinding& other : bindings_) {
+            const RECT r = place(other.control);
+            if (r.top == at.top && r.left > at.left) right = std::min(right, r.left - scaled(window_, 8));
+        }
+        HWND message = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, at.left,
+                                       at.bottom, right - at.left, line.bottom, window_, nullptr, instance(), nullptr);
+        SendMessageW(message, WM_SETFONT, reinterpret_cast<WPARAM>(GetWindowFont(window_)), FALSE);
+        messages_[b.control] = message;
+    }
+}
+
+INT_PTR CALLBACK ConfigForm::proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_INITDIALOG) {
+        SetWindowLongPtrW(dialog, GWLP_USERDATA, lp);
+        reinterpret_cast<ConfigForm*>(lp)->window_ = dialog;
+        return FALSE;
+    }
+    auto* self = reinterpret_cast<ConfigForm*>(GetWindowLongPtrW(dialog, GWLP_USERDATA));
+    if (self == nullptr) return FALSE;
+    switch (message) {
+    case WM_COMMAND: return self->command(LOWORD(wp), HIWORD(wp)) ? TRUE : FALSE;
+    case WM_NOTIFY:
+        if (self->events_.notify) self->events_.notify(*reinterpret_cast<const NMHDR*>(lp));
+        return FALSE;
+    case WM_CTLCOLORSTATIC:
+        for (const auto& [id, window] : self->messages_)
+            if (window == reinterpret_cast<HWND>(lp)) {
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetTextColor(dc, kProblem);
+                SetBkMode(dc, TRANSPARENT);
+                return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+            }
+        return FALSE;
+    default: return FALSE;
+    }
+}
+
+const FieldBinding* ConfigForm::binding(int id) const
+{
+    const auto at = std::find_if(bindings_.begin(), bindings_.end(), [id](const FieldBinding& b) { return b.control == id; });
+    return at == bindings_.end() ? nullptr : &*at;
+}
+
+configuration::ConfigField ConfigForm::field(const FieldBinding& b) const
+{
+    const auto at = fields_.find(b.control);
+    return {page_, b.object != nullptr ? b.object : object_, at != fields_.end() ? at->second : b.field};
+}
+
+configuration::ConfigField ConfigForm::field(int id) const { return field(*binding(id)); }
+
+bool ConfigForm::command(int id, int notification)
+{
+    const FieldBinding* b = binding(id);
+    if (b == nullptr) {
+        if (!showing_ && events_.command) events_.command(id, notification);
+        return true;
+    }
+    if (showing_) return true;
+    HWND c = control(id);
+    const configuration::ConfigField f = field(*b);
+    std::optional<std::string> value;
+    switch (b->kind) {
+    case FieldKind::Edit:
+        if (notification == EN_CHANGE) value = narrow(windowText(c));
+        else if (notification == EN_KILLFOCUS) events_.changed();   // shown as it is stored
+        break;
+    case FieldKind::EditList:
+        if (notification == CBN_EDITCHANGE) value = narrow(windowText(c));
+        else if (notification == CBN_KILLFOCUS) events_.changed();
+        [[fallthrough]];
+    case FieldKind::List:
+        if (notification == CBN_SELCHANGE) {
+            const auto& all = offered_[id];
+            const int chosen = ComboBox_GetCurSel(c);
+            if (chosen >= 0 && chosen < static_cast<int>(all.size())) value = all[static_cast<std::size_t>(chosen)].value;
+        }
+        break;
+    case FieldKind::Switch:
+        if (notification == BN_CLICKED) value = Button_GetCheck(c) == BST_CHECKED ? "on" : "off";
+        break;
+    case FieldKind::Option:
+        // A radio button that only gets the focus reports a click too.
+        if (notification == BN_CLICKED) value = b->value;
+        break;
+    }
+    if (value && *value != draft_.value(f)) {
+        draft_.set(f, *value);
+        events_.changed();
+    }
+    return true;
+}
+
+void ConfigForm::showList(const FieldBinding& b, const std::string& value)
+{
+    HWND list = control(b.control);
+    std::vector<ConfigDraft::Choice> choices = draft_.choices(field(b));
+    auto& offered = offered_[b.control];
+    if (!sameChoices(offered, choices)) {
+        ComboBox_ResetContent(list);
+        for (const ConfigDraft::Choice& c : choices) ComboBox_AddString(list, itemText(b, c).c_str());
+        offered = std::move(choices);
+        RECT r{};
+        GetClientRect(list, &r);
+        widenList(list, r.right);
+    }
+    const auto at = std::find_if(offered.begin(), offered.end(), [&](const auto& c) { return c.value == value; });
+    const int index = at == offered.end() ? -1 : static_cast<int>(at - offered.begin());
+    if (ComboBox_GetCurSel(list) != index) ComboBox_SetCurSel(list, index);
+    if (b.kind == FieldKind::EditList && windowText(list) != widen(value)) SetWindowTextW(list, widen(value).c_str());
+}
+
+void ConfigForm::show(bool all, bool readOnly)
+{
+    showing_ = true;
+    const HWND focus = GetFocus();
+    const std::vector<ConfigDraft::Problem> problems = draft_.problems();
+    for (const FieldBinding& b : bindings_) {
+        HWND c = control(b.control);
+        const configuration::ConfigField f = field(b);
+        const std::string value = draft_.value(f);
+        const bool typing = !all && (focus == c || (b.kind == FieldKind::EditList && IsChild(c, focus)));
+        switch (b.kind) {
+        case FieldKind::Edit:
+            if (!typing && windowText(c) != widen(value)) SetWindowTextW(c, widen(value).c_str());
+            break;
+        case FieldKind::EditList:
+            if (!typing) showList(b, value);
+            break;
+        case FieldKind::List: showList(b, value); break;
+        case FieldKind::Switch: Button_SetCheck(c, value == "on" ? BST_CHECKED : BST_UNCHECKED); break;
+        case FieldKind::Option: Button_SetCheck(c, value == b.value ? BST_CHECKED : BST_UNCHECKED); break;
+        }
+        const bool on = draft_.applies(f);
+        if (b.kind == FieldKind::Edit) {
+            Edit_SetReadOnly(c, readOnly);
+            EnableWindow(c, on);
+        } else {
+            EnableWindow(c, on && !readOnly);
+        }
+        const auto message = messages_.find(b.control);
+        if (message == messages_.end()) continue;
+        std::wstring text;
+        for (const ConfigDraft::Problem& p : problems)
+            if (p.field == f && text.empty())
+                text = p.onlyStopsIpl ? gui::text(IDS_CONFIG_NO_DISK) : widen(ConfigDraft::shortMessage(p));
+        if (windowText(message->second) != text) SetWindowTextW(message->second, text.c_str());
+        ShowWindow(message->second, text.empty() ? SW_HIDE : SW_SHOWNA);
+    }
+    showing_ = false;
+}
+
+}  // namespace sim36::gui

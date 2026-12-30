@@ -32,6 +32,12 @@ public:
     virtual void selectPage(class Page& page) = 0;
 };
 
+// An error's words for a dialog.
+inline std::wstring failureText(const Shell::Result& result)
+{
+    return widen(result.failure.reason.empty() ? result.error : result.failure.reason);
+}
+
 class Page {
 public:
     explicit Page(Shell& shell) : shell_(shell) {}
@@ -55,6 +61,11 @@ public:
     virtual void output(const std::string&) {}
     // Four times a second, and after each command.
     virtual void refresh(const monitor::SessionStatus&) {}
+    // The session is about to be replaced or the program to end.  A page
+    // with work that would be lost asks, and says whether to go on.
+    virtual bool mayClose() { return true; }
+    // An installation has the machine: show it, but take no input.
+    virtual void setLocked(bool /*locked*/) {}
 
 protected:
     Shell& shell_;
