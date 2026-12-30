@@ -200,6 +200,7 @@ void TwinaxDisplayStation::lineCheck()
 void TwinaxDisplayStation::lineTime(uint64_t now)
 {
     if (now > lineNow_) lineNow_ = now;
+    if (observer_ != nullptr) observer_->lineTold(*this);
     if (nextCheck_ == 0) nextCheck_ = (lineNow_ / kLineCheckPeriod + 1) * kLineCheckPeriod;
     while (lineNow_ >= nextCheck_) {
         nextCheck_ += kLineCheckPeriod;

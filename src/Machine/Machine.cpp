@@ -1,6 +1,6 @@
 #include "Machine/Machine.h"
 
-#include "Machine/TwinaxConsoleHost.h"
+#include "Machine/TwinaxDisplayHost.h"
 #include "Storage/TapeBackendFactory.h"
 #include "Storage/DisketteBackend.h"
 #include "Configuration/ConfigError.h"
@@ -295,59 +295,94 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         if (cfg.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
             twinaxCables_.push_back(std::make_unique<PacedCable>(*this, *cables[bus], static_cast<int>(bus)));
 
-    // On the microcode CSP the console is a twinax display station that the
-    // work station controller's own code drives; what it shows reaches the
-    // same console attachment, through its host.  The native path above is
-    // unchanged: on this CSP nothing calls the station model's SVC side.
-    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get())) {
-        std::size_t next = 0;
-        for (std::size_t bus = 0; bus < cables.size(); bus++)
-            if (cfg.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
-                microcode->twinaxCabling().plugCable(static_cast<int>(bus), twinaxCables_[next++].get());
-        for (auto& ws : stations_) {
-            // A bus given to TWX1 has no station of ours, the console included.
-            if (cfg.twx1Bus(ws->port())) continue;
-            if (!ws->isConsole() || !ws->backend().isConsoleAttachment()) continue;
-            twinaxConsole_ = std::make_unique<processors::microcode::TwinaxDisplayStation>(0);
-            twinaxConsoleHost_ = std::make_unique<TwinaxConsoleHost>(*twinaxConsole_, ws->backend());
-            // A reset builds the bus couplers anew: look the first one up each time.
-            twinaxConsoleHost_->setControllerStorage([microcode](uint16_t address) -> uint16_t {
-                const auto& couplers = microcode->busCouplers();
-                return couplers.empty() ? uint16_t{0} : couplers.front()->controller().controlStore().word(address);
-            });
-            microcode->twinaxCabling().plug(0, 0, twinaxConsole_.get());
-            // `trace ws`: each message the controller sends the console.
-            twinaxConsole_->setMessageLog([this] { return trace.on(monitor::TraceWs); },
-                                          [this, microcode](const std::vector<uint8_t>& sent,
-                                                 const std::vector<processors::microcode::TwinaxFrame>& answer) {
-                                              trace.ws("twinax 0 0: {} [{}]",
-                                                       processors::microcode::TwinaxDisplayStation::messageText(sent, answer),
-                                                       microcode->state().instructions);
-                                          });
-            break;
-        }
-        plugTwinaxPrinters(*microcode);
-    }
+    if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get()))
+        plugTwinaxStations(*microcode, cables);
 }
 
-// On the microcode CSP the configured printers are twinax printer stations,
-// except on a bus that is a TWX1 cable: that one has no station of ours.
-void Machine::plugTwinaxPrinters(processors::microcode::MicrocodeControlProcessor& microcode)
+// On the microcode CSP every configured station is a twinax station that the
+// work station controller's own code drives; what it shows reaches the same
+// host end as on the native CSP, through its host.  On this CSP nothing calls
+// the native station models' SVC side.
+void Machine::plugTwinaxStations(processors::microcode::MicrocodeControlProcessor& microcode, const TwinaxCables& cables)
+{
+    std::size_t next = 0;
+    for (std::size_t bus = 0; bus < cables.size(); bus++)
+        if (config.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
+            microcode.twinaxCabling().plugCable(static_cast<int>(bus), twinaxCables_[next++].get());
+    // A bus given to TWX1 has no station of ours, the console included.
+    for (auto& ws : stations_)
+        if (!config.twx1Bus(ws->port())) plugTwinaxDisplay(microcode, *ws);
+    for (auto& p : printers_)
+        if (!config.twx1Bus(p->port())) plugTwinaxPrinter(microcode, *p);
+}
+
+void Machine::plugTwinaxDisplay(processors::microcode::MicrocodeControlProcessor& microcode, devices::VirtualWorkstation& ws)
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    const int port = ws.port();
+    const int address = ws.address();
+    auto station = std::make_unique<Station>(static_cast<uint8_t>(address));
+    auto host = std::make_unique<TwinaxDisplayHost>(*station, ws.backend());
+    host->setCablePosition(static_cast<uint8_t>(port << 4 | address));
+    // A reset builds the bus couplers anew: look the first one up each time.
+    host->setControllerStorage([&microcode](uint16_t at) -> uint16_t {
+        const auto& couplers = microcode.busCouplers();
+        return couplers.empty() ? uint16_t{0} : couplers.front()->controller().controlStore().word(at);
+    });
+    // `trace ws`: each message the controller sends the station.
+    station->setMessageLog([this] { return trace.on(monitor::TraceWs); },
+                           [this, &microcode, port, address](const std::vector<uint8_t>& sent,
+                                                             const std::vector<processors::microcode::TwinaxFrame>& answer) {
+                               trace.ws("twinax {} {}: {} [{}]", port, address, Station::messageText(sent, answer),
+                                        microcode.state().instructions);
+                           });
+    microcode.twinaxCabling().plug(port, address, station.get());
+    twinaxDisplays_.push_back({&ws, std::move(station), std::move(host)});
+}
+
+const Machine::TwinaxDisplay* Machine::twinaxDisplay(const devices::VirtualWorkstation& ws) const
+{
+    for (const TwinaxDisplay& d : twinaxDisplays_)
+        if (d.workstation == &ws) return &d;
+    return nullptr;
+}
+
+const Machine::TwinaxDisplay* Machine::twinaxConsoleDisplay() const
+{
+    for (const TwinaxDisplay& d : twinaxDisplays_)
+        if (d.workstation->isConsole() && d.workstation->backend().isConsoleAttachment()) return &d;
+    return nullptr;
+}
+
+processors::microcode::TwinaxDisplayStation* Machine::twinaxConsole() const
+{
+    const TwinaxDisplay* d = twinaxConsoleDisplay();
+    return d != nullptr ? d->station.get() : nullptr;
+}
+
+TwinaxDisplayHost* Machine::twinaxConsoleHost() const
+{
+    const TwinaxDisplay* d = twinaxConsoleDisplay();
+    return d != nullptr ? d->host.get() : nullptr;
+}
+
+// A printer is on the cable and switched on whatever its output, so the
+// controller finds it.
+void Machine::plugTwinaxPrinter(processors::microcode::MicrocodeControlProcessor& microcode, devices::VirtualPrinter& printer)
 {
     using Station = processors::microcode::TwinaxPrinterStation;
-    for (auto& p : printers_) {
-        if (config.twx1Bus(p->port())) continue;
-        twinaxPrinters_.push_back(std::make_unique<TwinaxPrinterHost>(*p, TwinaxPrinterHost::deviceIdFor(p->deviceCode())));
-        Station& station = twinaxPrinters_.back()->station();
-        microcode.twinaxCabling().plug(p->port(), p->address(), &station);
-        station.setMessageLog([this] { return trace.on(monitor::TraceWs); },
-                              [this, &microcode, port = p->port(), address = p->address()](
-                                  const std::vector<uint8_t>& sent,
-                                  const std::vector<processors::microcode::TwinaxFrame>& answer) {
-                                  trace.ws("twinax {} {}: {} [{}]", port, address, Station::messageText(sent, answer),
-                                           microcode.state().instructions);
-                              });
-    }
+    const int port = printer.port();
+    const int address = printer.address();
+    auto host = std::make_unique<TwinaxPrinterHost>(printer, TwinaxPrinterHost::deviceIdFor(printer.deviceCode()));
+    Station& station = host->station();
+    station.setMessageLog([this] { return trace.on(monitor::TraceWs); },
+                          [this, &microcode, port, address](const std::vector<uint8_t>& sent,
+                                                            const std::vector<processors::microcode::TwinaxFrame>& answer) {
+                              trace.ws("twinax {} {}: {} [{}]", port, address, Station::messageText(sent, answer),
+                                       microcode.state().instructions);
+                          });
+    microcode.twinaxCabling().plug(port, address, &station);
+    twinaxPrinters_.push_back(std::move(host));
 }
 
 const TwinaxPrinterHost* Machine::twinaxPrinter(const devices::VirtualPrinter& printer) const
@@ -401,8 +436,7 @@ Machine::~Machine()
     // is gone.  A session-owned backend is merely let go.
     if (auto* microcode = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(csp_.get()))
         microcode->twinaxCabling() = {};
-    twinaxConsoleHost_.reset();
-    twinaxConsole_.reset();
+    twinaxDisplays_.clear();
     twinaxPrinters_.clear();
     stations_.clear();
     printers_.clear();
@@ -564,9 +598,9 @@ void Machine::reset()
 {
     // An IPL ends whatever session the attached displays were showing.
     endDisplaySessions("IPL");
-    // That cleared the console attachment's screen; a twinax console's host
-    // paints the whole station screen again at the next poll.
-    if (twinaxConsoleHost_) twinaxConsoleHost_->forgetShown();
+    // That cleared the screens; a twinax display's host paints the whole
+    // station screen again at the next poll.
+    for (TwinaxDisplay& d : twinaxDisplays_) d.host->forgetShown();
     // Then the processors' own power-on sequence, whose order is the control
     // processor's.
     csp_->powerOnReset([this] { scheduler.clear(); });

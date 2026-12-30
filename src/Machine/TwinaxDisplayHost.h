@@ -1,15 +1,23 @@
-// Shows a twinax display station through SIM/36's console attachment, and
-// turns what the operator does there into the station's keys.
+// Shows a twinax display station through its SIM/36 host end, and turns what
+// the operator does there into the station's keys.  The host end is the
+// console attachment for the console, and a TN5250 client's session for
+// every other display.
 //
 // This is the opposite direction of the native path.  There, SSP's 5250
-// data stream passes through the console attachment to the operator
-// interface and to a TN5250 mirror client.  Here the work station
-// controller's own code drives a display station model below the twinax
-// adapter, and the station's regeneration buffer is what the operator sees:
-// this host renders the buffer as a 5250 data stream (the changed rows, the
-// cursor) and sends that to the same console attachment, so `show
-// console`, `show console screen` and a TN5250 client all show it.  An Enter or PF
-// key from either comes back as the station's key codes.
+// data stream passes through the host end to the operator interface and to
+// a TN5250 client.  Here the work station controller's own code drives a
+// display station model below the twinax adapter, and the station's
+// regeneration buffer is what the operator sees: this host renders the
+// buffer as a 5250 data stream (the changed rows, the cursor) and sends that
+// to the same host end, so `show console`, `show console screen` and a TN5250
+// client all show it.  An Enter or PF key from either comes back as the
+// station's key codes.
+//
+// The station is a terminal that is always switched on, like the console: a
+// TN5250 client that attaches is given the whole screen as it stands, and one
+// that leaves changes nothing on the cable.  The sockets' threads only set
+// the host end's latches; a new client is noticed here, on the guest thread,
+// when the adapter tells the line's time.
 //
 // The station's screen is 24 x 80 or, when the controller selects it,
 // 27 x 132.  The wide screen goes out as the native path's wide displays
@@ -35,10 +43,11 @@
 // message line and takes no key but Reset.  The client gets the code as an
 // operator error, and its next input goes to the station after a Reset.
 //
-// The host runs on the guest thread: the station calls it each time the
-// controller polls, and the monitor calls `refresh` before showing the
-// screen.  The native path is untouched; the machine builds this host only
-// when its CSP is the microcode CSP.
+// The host runs on the guest thread: the station calls it when it is told the
+// line's time and each time the controller polls, and the monitor calls
+// `refresh` before showing the screen.  The native path is untouched; the
+// machine builds these hosts, one a display, only when its CSP is the
+// microcode CSP.
 #pragma once
 
 #include <array>
@@ -52,17 +61,20 @@
 
 namespace sim36::machine {
 
-class TwinaxConsoleHost final : public processors::microcode::TwinaxDisplayStation::Observer {
+class TwinaxDisplayHost final : public processors::microcode::TwinaxDisplayStation::Observer {
 public:
     using Station = processors::microcode::TwinaxDisplayStation;
 
-    TwinaxConsoleHost(Station& station, host::WorkstationBackend& backend);
-    ~TwinaxConsoleHost() override;
-    TwinaxConsoleHost(const TwinaxConsoleHost&) = delete;
-    TwinaxConsoleHost& operator=(const TwinaxConsoleHost&) = delete;
+    TwinaxDisplayHost(Station& station, host::WorkstationBackend& backend);
+    ~TwinaxDisplayHost() override;
+    TwinaxDisplayHost(const TwinaxDisplayHost&) = delete;
+    TwinaxDisplayHost& operator=(const TwinaxDisplayHost&) = delete;
 
     // TwinaxDisplayStation::Observer: take host input, repaint if changed.
     void polled(Station& station) override;
+    // Look whether a new client has attached.
+    void lineTold(Station& station) override;
+    void followClient();
 
     // Repaint now if the screen changed since the last repaint.
     void refresh();
@@ -77,6 +89,9 @@ public:
     // How to read the controller's storage, a word at a time.  Without it a
     // client gets only the field the cursor stands in.
     void setControllerStorage(std::function<uint16_t(uint16_t)> word) { controllerWord_ = std::move(word); }
+    // The station's port and address on the cabling, as the controller's
+    // storage has them: port in the high hex digit.
+    void setCablePosition(uint8_t portAddress) { cablePosition_ = portAddress; }
 
     Station& station() { return station_; }
     long long repaints() const { return repaints_; }
@@ -124,7 +139,14 @@ public:
     // The format table at `address` of the controller's storage: every
     // field in it, or none when there is no table there or the screen's
     // attribute bytes are not where its fields begin and end.
-    static Fields formatTable(const Station& station, const std::function<uint16_t(uint16_t)>& word, uint16_t address);
+    // `end` receives where the word that ends the table is.
+    static Fields formatTable(const Station& station, const std::function<uint16_t(uint16_t)>& word, uint16_t address,
+                              uint16_t* end = nullptr);
+    // The format table of the station at `portAddress`, by the block the
+    // controller keeps for each station; none when no block names one that
+    // fits the screen.
+    static Fields stationTable(const Station& station, const std::function<uint16_t(uint16_t)>& word,
+                               uint8_t portAddress);
     static std::vector<uint8_t> dataStream(const Station& station, const Rows& rows, bool clear, const Fields& fields);
 
     // A field a client sent back: where its contents start, and the bytes.
@@ -143,6 +165,8 @@ public:
 
 private:
     void paint(bool all);
+    // Somebody to paint for: the console always, else a negotiated client.
+    bool clientReady() const;
     // The input fields of the screen as it stands, protected ones left out.
     Fields currentFields();
 
@@ -151,6 +175,8 @@ private:
     std::array<uint8_t, Station::kWideCells> shown_{};
     uint64_t shownGeneration_ = 0;
     bool painted_ = false;
+    // The backend's count of sessions at the last client painted for.
+    long long clientSeen_ = 0;
     // An AID key came in and nothing has been painted since.
     bool clientLocked_ = false;
     // The screen size last painted, and the attachment's count of images
@@ -159,7 +185,8 @@ private:
     long long imagesSeen_ = 0;
     Fields shownFields_;
     std::function<uint16_t(uint16_t)> controllerWord_;
-    // Where the last format table was.
+    uint8_t cablePosition_ = 0;
+    // Where the last format table found by its fit to the screen was.
     uint16_t tableAddress_ = 0;
     long long repaints_ = 0;
     long long inputRecords_ = 0;

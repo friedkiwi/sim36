@@ -464,6 +464,19 @@ set station default                            # back to the built-in seven stat
 A command file that declares any station defines the whole station set;
 one that declares none gets the built-in seven.
 
+### Displays on the microcode CSP
+
+With `set machine csp-type microcode` each configured display is a twinax
+terminal that is switched on from power-on, whether or not a client is
+connected. The work station controller finds it at its `port.address`, on
+ports 0 to 3, the four ports of a 5362. Clients connect as above. A client
+that leaves does not switch the terminal off: the next one sees the screen
+as it stands, a signed-on session included, so sign off first. To have fewer
+terminals, use `remove station`. SSP looks for its displays at IPL: a
+checkpoint saved before the terminals were there needs an IPL before SSP uses
+them. The 5362 customer setup shows what it found in its checkout program,
+option 1.
+
 ### Twinax terminals over TCP (TWX1)
 
 A terminal emulator that runs a real terminal's firmware, such as em34xx,
@@ -548,9 +561,9 @@ SSP configures each station from its own record: with `device-code 25` on
 0.1 of the r5 volume, SSP still configures 0.1 as a 3180 Model 2 and still
 sends it Clear Unit Alternate.
 
-On the microcode CSP (`set machine csp-type microcode`) the console is a
-twinax display station, an InfoWindow 3477, which offers both sizes; the
-work station controller's code switches it.  Its 27x132 screen reaches
+On the microcode CSP (`set machine csp-type microcode`) the console and every
+other display are twinax display stations, InfoWindow 3477s, which offer both
+sizes; the work station controller's code switches them.  Its 27x132 screen reaches
 `show console screen` as 27 numbered rows of 132 and a console client the same
 way as above: Clear Unit Alternate and the wide screen, so connect with a
 27x132 terminal type.

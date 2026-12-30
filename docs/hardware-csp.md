@@ -1923,15 +1923,30 @@ without the card, and before it touches C0.
 
 ### 18.3 Twinax display station
 
-On the microcode CSP the console is a 5250 display station model,
-`processors::microcode::TwinaxDisplayStation`, below the work station
-controller's twinax adapter. The adapter reaches it through the station
+On the microcode CSP the console and every other configured display are 5250
+display station models, one `processors::microcode::TwinaxDisplayStation`
+each, below the work station controller's twinax adapter. The adapter reaches it through the station
 interface in `TwinaxStation.h`. That interface works one message at a time:
 the frames of one controller transmission go in, command first, and the
 station's answer frames come back. Presence and power belong to the
 station; time-outs belong to the adapter. `TwinaxCabling` maps port and
-address to a station. The machine builds the console station and plugs it in
-at port 0, address 0 of `MicrocodeControlProcessor::twinaxCabling()`.
+address to a station. The machine (`Machine::plugTwinaxStations`) builds a
+station for each display in the definition and plugs it in at its
+`port.address` of `MicrocodeControlProcessor::twinaxCabling()`.
+
+**Which addresses are found.** A 5362 has four work station ports. DSKT01's
+controller code looks at ports 0 to 3, all seven addresses, and finds a
+display at any of them, also on a port with nothing at address 0; it never
+addresses ports 4 to 7. The setup's configuration screen says the same: 28
+work stations supported. Its checkout program (option 1, Work station) draws
+the diagram of ports 0 to 3 and addresses 0 to 6, with a D at each display.
+A display that answers is identified (0C, 2C, 8C, 88), has its mode set, and is then polled all the time.
+
+**Power.** Every display is switched on from power-on, with or without a
+client, as the console is. A TN5250 client only watches and types: one that
+attaches is sent the whole screen at the adapter's next timer tick, and one
+that leaves changes nothing on the cable. `remove station` takes a terminal
+off the cable.
 
 A port can be a cable instead (`TwinaxCabling::plugCable`): the adapter
 then gives every message for the port, whatever its address, to a
@@ -1957,19 +1972,23 @@ way round; the controller then finds a station that has just been powered
 on. SSP sets it up again; the customer setup program does not (RUNNING.md,
 "Twinax terminals over TCP (TWX1)").
 
-`machine::TwinaxConsoleHost` shows the station through the existing console
-attachment. Each time the controller polls the station, the host does two
-things:
+`machine::TwinaxDisplayHost`, one a display, shows the station through its
+host end: the console attachment for the console, the TN5250 client's
+session (multiplexer or the station's own listener) for the others. Each
+time the controller polls the station, the host does two things:
 
-- it takes the operator's records off the attachment and turns them into
+- it takes the operator's records off the host end and turns them into
   keys;
 - it repaints the rows that changed, as a 5250 Write to Display stream
   through `WorkstationBackend::sendPut`.
 
 So the console log, `show console screen` and a TN5250 mirror client show the
-station's buffer. `trace ws` logs each message the controller sends the
-console: the bytes, command first, the command's name, the answer frames
-as data@address, and the CSP instruction count. On the native CSP none of this is built.
+console station's buffer, and only that one's; `show stations` has a status
+line for each display. A checkpoint carries every display. One saved before
+a display was there leaves it as it powered on. `trace ws` logs each message
+the controller sends a station, `twinax <port> <address>`: the bytes, command
+first, the command's name, the answer frames as data@address, and the CSP
+instruction count. On the native CSP none of this is built.
 
 | What the operator does | What it does |
 |---|---|
@@ -2030,7 +2049,7 @@ described here in our own words.
 | The command keys: PF1-PF12 are the CMD code 6F followed by the digit-row key's code (31-3C); PF13-PF24 the same in upper shift, with Shift around them; Clear is CMD and 3D in upper shift | observed in the terminal firmware (em34xx) (PF1-PF12, and Shift around PF13) / documented in em34xx's notes (Clear) | the 3477 sent 6F 31 for F1 and 6F 3C for F12 |
 | The terminal's key buffer took six keys pressed at once and answered the next poll with FF (keyboard overrun). SIM/36 does not model the overrun: host keys wait in an unbounded queue and reach the station one an answer, as fast as the controller takes them | observed in the terminal firmware (em34xx) (six, then FF; em34xx's own keyboard model may play a part) / own design (no overrun) | a monitor or TN5250 client types faster than a hand; dropping its keys would only lose input |
 | After a reset (Reset command or quiet line) the address counter, the cursor and the reference counter are 0 | observed in the terminal firmware (em34xx) | Read Registers after the 3477's recovery returned all zero, though the counters had been loaded before the Reset |
-| A TN5250 client is given the input fields of the format table the controller's code keeps in its storage: an entry is the attribute byte's position, the length and the field format word, then any field control words, and a word FFxx ends the table. Each program keeps it in a place of its own, so SIM/36 looks for the first table whose fields start after an attribute byte on the screen, run to the next one, and include the cursor. Protected fields are left out. Without a table the client gets the field the cursor stands in, from the attribute byte before the cursor to the next one or the end of the row. When an AID key comes back, each field the client changed goes to the station as Tabs (or Backtab) to it, its characters and, where it got shorter or needs one, Field Exit; then the AID key's codes. Attn and Sys Req arrive out of band and become the station's keys | own design / observed (the table's layout, in the storage of SSP 5.1's, the reload's and the setup's controller code) | a 5250 client sends no keystrokes, only AID keys and fields. With the tn5250 client, OPER, four Tabs, the date, the time and Enter on the IPL sign-on panel reach the main menu |
+| A TN5250 client is given the input fields of the format table the controller's code keeps in its storage: an entry is the attribute byte's position, the length and the field format word, then any field control words, and a word FFxx ends the table. The controller keeps a block for each station with its port and address in the first byte, the table's address at word 17 and that of its last word at word 19; SIM/36 takes the table of the station's own block. Where no block names a table that fits the screen, it looks for the first table whose fields start after an attribute byte on the screen, run to the next one, and include the cursor. Protected fields are left out. Without a table the client gets the field the cursor stands in, from the attribute byte before the cursor to the next one or the end of the row. When an AID key comes back, each field the client changed goes to the station as Tabs (or Backtab) to it, its characters and, where it got shorter or needs one, Field Exit; then the AID key's codes. Attn and Sys Req arrive out of band and become the station's keys | own design / observed (the table's layout, in the storage of SSP 5.1's, the reload's and the setup's controller code) | a 5250 client sends no keystrokes, only AID keys and fields. With the tn5250 client, OPER, four Tabs, the date, the time and Enter on the IPL sign-on panel reach the main menu |
 | A key the controller refuses (the cursor blinks and the input inhibited indicator is on) shows its code on the message line. The client gets the code as a Write Error Code, and its next input goes to the station after a Reset key | own design | a client keeps its Reset key to itself, and the controller takes no other key until Reset. Enter with the sign-on panel's time blank shows 0007 |
 | The console host paints whole changed rows; cells holding a 5250 order code are written with Repeat to Address; Write to Display unlocks the keyboard (second control byte 08) and the stream ends with Read MDT Fields, so a TN5250 client can type and sends its AID keys; keys that change nothing on the screen get a repaint of no rows, for the unlock | own design | the attachment's screen then holds exactly the station's bytes |
 
@@ -2061,6 +2080,12 @@ file, txtout, pdfout, tn5250) through `devices::VirtualPrinter`.
 | Invalid activate 04, invalid command 08, overrun 0A; Write Control Data 04 resets them, Set Mode only power-on | DOCUMENTED (3.5.1.1.1.5) |
 | A block prints at once, and one poll sees the printer busy with it | ASSUMED (no print speed is modelled) |
 | No reset of its own when polling stops, and no silence after Reset | ASSUMED (the display's rule is not documented for printers) |
+
+What the controller code does with the second status frame (VERIFIED live
+with SSP 5.1's spool writer): 20 is flow control, no data is sent while it is
+on and none is lost; with 00 data goes on, but a page end and a job end wait
+for 10; 04, 08 and 80 stop the job until SSP's operator acts. The station
+therefore never raises those three for an output that only has to wait.
 
 A tn5250 output without a client is a printer that is switched on and not
 ready: bit 20 of the first frame is on. It takes two blocks, reports its
