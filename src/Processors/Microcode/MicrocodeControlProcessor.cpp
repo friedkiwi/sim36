@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <utility>
 #include <system_error>
 
 #include <fmt/format.h>
@@ -332,7 +333,8 @@ uint8_t MicrocodeControlProcessor::iplStatusFor(uint8_t panelFunction)
 void MicrocodeControlProcessor::configurePanel()
 {
     panel_->setIplStatusByte(iplStatusFor(operatorPanel_.function()));
-    panel_->setIplOption(static_cast<uint16_t>(cfg_.iplOption));
+    // The option keyed for this Load, else the machine's.
+    panel_->setIplOption(std::exchange(loadOption_, std::nullopt).value_or(static_cast<uint16_t>(cfg_.iplOption)));
 }
 
 std::string MicrocodeControlProcessor::modelName() const { return "microcode"; }
@@ -379,7 +381,7 @@ void MicrocodeControlProcessor::bringUpControlProcessor()
 
 // The 5362's panel card, when the user has its program (2462239.bin): it
 // powers on with the machine and runs its self test, which resets the CSP
-// and exercises the service interface.  Then the configured IPL is done
+// and exercises the service interface.  Then the IPL is done
 // as an operator does it: the switch at Service, the IPL function selected
 // (1, or 3 for the diagnostic diskette), the IPL option keyed on the Input
 // keys, Start Function.  The card's program loads the ROS into control
@@ -418,13 +420,13 @@ void MicrocodeControlProcessor::powerOnPanelCard(const std::vector<uint16_t>& ro
     const int selected = operatorPanel_.function();
     const int function = selected >= 0x1 && selected <= 0x3 ? selected : 0x1;
     card_->selectFunction(function);
-    card_->keyDigits(static_cast<uint16_t>(cfg_.iplOption));
+    card_->keyDigits(panel_->iplOption());
     card_->press(PanelCard::StartFunction);
     // At Normal the card's program clears the Input digits, and with them
     // the option the ROS reads (senses 5 and 9 then answer 00).  So the
     // switch goes to Normal only when that loses nothing; an IPL with an
     // option leaves it at Service, as an operator keying one would.
-    if (operatorPanel_.key() == OperatorPanel::Key::Normal && cfg_.iplOption == 0) card_->setServiceSwitch(false);
+    if (operatorPanel_.key() == OperatorPanel::Key::Normal && panel_->iplOption() == 0) card_->setServiceSwitch(false);
     else operatorPanel_.setKey(OperatorPanel::Key::Service);
     operatorPanel_.setFunction(static_cast<uint8_t>(function));
     panel_->attachCard(card_.get());

@@ -1376,6 +1376,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
             throw MonitorError(fmt::format("the panel did not reach function {:X}{}; it shows {}", v,
                                            card.serviceSwitch() ? "" : "; use 'set panel key service' first",
                                            shown()));
+        mc.operatorPanel().setFunction(static_cast<uint8_t>(v));
         fmt::print("{}\n", shown());
     } else if (sub == "key") {
         if (a.size() != 4) throw MonitorError("set panel key normal|service|manual");
@@ -1398,9 +1399,12 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         if (digits.size() > 4) digits = digits.substr(digits.size() - 4);
         if (!card.keyDigits(static_cast<uint16_t>(std::stoul(digits, nullptr, 16))))
             throw MonitorError(fmt::format("the panel did not take {}; it shows {}", digits, shown()));
+        mc.operatorPanel().clearEntry();
+        mc.operatorPanel().enterHex(digits);
         fmt::print("{}\n", shown());
     } else if (sub == "clear") {
         if (!card.keyDigits(0)) throw MonitorError(fmt::format("the panel did not clear; it shows {}", shown()));
+        mc.operatorPanel().clearEntry();
         fmt::print("{}\n", shown());
     } else if (sub == "press") {
         if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter|display");
@@ -1415,7 +1419,9 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");
     }
     // Kept in step, so the IPL path and `show` read the function the card shows.
-    if (card.function() > 0) mc.operatorPanel().setFunction(static_cast<uint8_t>(card.function()));
+    // Setting it clears the keyed digits, so only a change does.
+    if (card.function() > 0 && card.function() != mc.operatorPanel().function())
+        mc.operatorPanel().setFunction(static_cast<uint8_t>(card.function()));
 }
 
 }  // namespace
@@ -1439,15 +1445,15 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
             if (card == nullptr && fn == 0x3 && panel.key() != processors::microcode::OperatorPanel::Key::Service)
                 throw MonitorError("function 3 (IPL diagnostic diskette) needs the security key in Service");
             if (refuseWhileRunning("press panel load")) return;
-            // Digits keyed on the modelled panel (after `set panel function`,
-            // which clears them) are the option the ROS reads (senses 5
-            // and 9), as on the real panel's Input keys; with none keyed it
-            // stays the machine's `ipl-option`.
-            const bool keyed = card == nullptr && !panel.entry().empty();
+            // Digits keyed after `set panel function`, which clears them, are
+            // the option the ROS reads (senses 5 and 9), as on the real
+            // panel's Input keys; with none keyed it stays the machine's
+            // `ipl-option`.
+            const bool keyed = !panel.entry().empty();
             const uint32_t option = keyed ? static_cast<uint32_t>(std::stoul(panel.entry(), nullptr, 16)) : 0;
             panel.setFunction(static_cast<uint8_t>(fn));
-            m_.reset();   // the card, if any, powers on again inside and IPLs with this function
-            if (keyed) mc->panel().setIplOption(static_cast<uint16_t>(option & 0xFFFF));
+            if (keyed) mc->setLoadOption(static_cast<uint16_t>(option & 0xFFFF));
+            m_.reset();   // the card, if any, powers on again inside and IPLs with this function and option
             resetHostEventState();
             if (!m_.vtocsRead()) m_.readVtocs();
             fmt::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place{}\n", fn,

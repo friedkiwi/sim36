@@ -14,6 +14,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -185,6 +186,8 @@ public:
     // the panel's run function (section 18.8).
     static uint8_t iplStatusFor(uint8_t panelFunction);
     OperatorPanel& operatorPanel() { return operatorPanel_; }
+    // The IPL option of the next reset only, in place of the machine's.
+    void setLoadOption(uint16_t option) { loadOption_ = option; }
     // The control-panel interface card running its own program (section
     // 18.10), when the panel program file was found at power-on; null
     // otherwise, and the panel's functions are then modelled (OperatorPanel).
@@ -228,6 +231,7 @@ private:
     std::unique_ptr<MspBridge> bridge_;
     std::unique_ptr<PanelServiceProcessor> panel_;
     OperatorPanel operatorPanel_;
+    std::optional<uint16_t> loadOption_;
     std::unique_ptr<PanelCardHost> cardHost_;
     std::unique_ptr<PanelCard> card_;
     std::unique_ptr<Channel> channel_;
