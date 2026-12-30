@@ -51,9 +51,10 @@ HFONT messageFont(int dpi);
 HFONT fixedFont(int dpi, int points);
 
 // Open or save; empty when cancelled.  `filter` is a string resource with |
-// for its separators.  Save asks before an existing file is chosen.
+// for its separators.  Save asks before an existing file is chosen.  `type`
+// is the filter's entry, from 1: the one to start with, then the one chosen.
 std::wstring chooseFile(HWND owner, bool save, UINT filter, const std::wstring& start = {},
-                        const wchar_t* extension = nullptr, bool askReplace = true);
+                        const wchar_t* extension = nullptr, bool askReplace = true, int* type = nullptr);
 std::wstring chooseFolder(HWND owner, const std::wstring& start = {});
 
 // Message boxes with the program's name as the title.

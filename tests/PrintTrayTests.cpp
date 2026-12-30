@@ -445,6 +445,35 @@ TEST_CASE("print tray: a restored job continues in a folder of its own")
     CHECK(text == "SAVED\nAGAIN\n");
 }
 
+TEST_CASE("print tray: a job ends with its machine, and a dropped one leaves nothing")
+{
+    Folder folder("machine");
+    PrintTray tray(folder.path);
+    {
+        TrayPrinter p(folder.path);
+        p.backend->endMachineJob();
+        CHECK(jobsIn(tray).empty());
+        REQUIRE(p.put(line("FIRST MACHINE")));
+        p.backend->endMachineJob();
+        REQUIRE(p.put(line("SECOND MACHINE")));
+        REQUIRE(jobsIn(tray).size() == 2);
+        CHECK(tray.find("job-000001")->state == State::Finished);
+        CHECK(tray.find("job-000001")->title == "FIRST MACHINE");
+        p.backend->dropJob();
+    }
+    REQUIRE(jobsIn(tray).size() == 1);
+    // One restored for a trial and dropped is not published either.
+    {
+        TrayPrinter p(folder.path);
+        REQUIRE(p.put(line("SAVED")));
+        const PrinterBackend::HostState state = p.backend->captureHostState();
+        p.backend->dropJob();
+        p.backend->restoreHostState(state);
+        p.backend->dropJob();
+    }
+    CHECK(jobsIn(tray).size() == 1);
+}
+
 TEST_CASE("print tray: read, mark and delete while two printers print")
 {
     Folder folder("threads");

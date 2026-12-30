@@ -349,6 +349,7 @@ void MachineState::postM36Src(int code, const std::string& reason)
     if (code == m36Src_) return;
     const int old = m36Src_;
     m36Src_ = code;
+    displaySrc(code);
     if (srcTrace_ != nullptr) {
         if (code == 0)
             srcTrace_->line("src", "SRC posted: {:04X}  {}", code, monitor::SrcCode::describe(code));

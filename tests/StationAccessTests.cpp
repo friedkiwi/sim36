@@ -2,8 +2,15 @@
 // program, and hanging up on or power cycling a station's client.
 #include <doctest/doctest.h>
 
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -15,6 +22,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Host/LocalTerminals.h"
 #include "Host/OperatorIo.h"
+#include "Host/Sockets.h"
 #include "Host/StationBackend.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
@@ -134,7 +142,8 @@ TEST_CASE("station access: what the commands refuse")
     CHECK(refusal(s, "set station 0.0 access listener").find("has no listener") != std::string::npos);
     CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 has no client");
     CHECK(refusal(s, "disconnect station 1.2") == "no station 1.2");
-    CHECK(refusal(s, "disconnect 0.2") == "disconnect station <port.address>");
+    CHECK(refusal(s, "disconnect 0.2") == "disconnect station <port.address> | disconnect client <address:port>");
+    CHECK(refusal(s, "disconnect client 127.0.0.1:1") == "disconnect client: no client 127.0.0.1:1 on the station menu");
     CHECK(refusal(s, "reset station 0.2").find("requires a constructed machine") != std::string::npos);
     CHECK(refusal(s, "reset station 0.1") == "reset station: station 0.1 is a printer");
     // A station made a printer has no access of its own.
@@ -143,7 +152,7 @@ TEST_CASE("station access: what the commands refuse")
     s.execute("set station 0.2 role display");
     CHECK(s.definition().findStation(0, 2)->access == StationAccess::Default);
     CHECK(monitor::CommandRegistry::isHostControl({"disconnect", "station", "0.2"}));
-    CHECK(monitor::CommandRegistry::isHostControl({"reset", "station", "0.2"}));
+    CHECK_FALSE(monitor::CommandRegistry::isHostControl({"reset", "station", "0.2"}));
 }
 
 TEST_CASE("station access: without GUI terminals their stations are on the multiplexer, said once")
@@ -206,6 +215,76 @@ TEST_CASE("station access: without GUI terminals their stations are on the multi
         CHECK(s.multiplexerEndpoint().empty());
         CHECK(s.localTerminals().session("0.3") != nullptr);
     }
+}
+
+#ifndef _WIN32
+TEST_CASE("station access: hanging up on a client that has no station")
+{
+    Capture io;
+    SimulatorSession s;
+    quiet(s);
+    s.execute("set terminal multiplex listen 127.0.0.1:2597");
+    s.activateConfiguredServices();
+    REQUIRE(s.multiplexerEndpoint() == "127.0.0.1:2597");
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_port = htons(2597);
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int clients[2];
+    for (int& c : clients) {
+        c = ::socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(::connect(c, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
+    }
+    for (int i = 0; i < 400 && s.terminalSessions().size() < 2; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    auto list = s.terminalSessions();
+    REQUIRE(list.size() == 2);
+    CHECK(list[0].station.empty());
+    CHECK_FALSE(list[0].local);
+    sockaddr_in mine{};
+    socklen_t length = sizeof mine;
+    REQUIRE(::getsockname(clients[0], reinterpret_cast<sockaddr*>(&mine), &length) == 0);
+    const std::string peer = "127.0.0.1:" + std::to_string(ntohs(mine.sin_port));
+
+    s.execute("disconnect client " + peer);
+    CHECK(io.count("client " + peer + ": disconnected\n") == 1);
+    list = s.terminalSessions();
+    REQUIRE(list.size() == 1);
+    CHECK(list[0].peer != peer);
+    // Closed at the client's end too, after what was sent before.
+    uint8_t b[64];
+    int got = 1;
+    while (got > 0 && host::Sockets::waitReadable(clients[0], 3000)) got = host::Sockets::recv(clients[0], b, sizeof b);
+    CHECK(got <= 0);
+    CHECK(refusal(s, "disconnect client " + peer).find("no client") != std::string::npos);
+    for (int c : clients) host::Sockets::close(c);
+}
+#endif
+
+TEST_CASE("terminal listeners: the stations with a port of their own, then the TWX1 buses")
+{
+    Capture io;
+    SimulatorSession s;
+    quiet(s);
+    CHECK(s.terminalListeners().empty());
+    s.execute("set terminal multiplex listen 127.0.0.1:2597");
+    s.execute("set station 0.4 access listener");
+    s.execute("set station 0.4 listen 127.0.0.1:2598");
+    s.execute("set station 0.2 access listener");
+    s.execute("set station 0.2 listen 127.0.0.1:2599");
+    s.execute("set terminal twx1 1 listen 127.0.0.1:2596");
+    s.activateConfiguredServices();
+    const auto list = s.terminalListeners();
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].station == "0.2");
+    CHECK(list[0].endpoint == "127.0.0.1:2599");
+    CHECK(list[0].listening);
+    CHECK(list[0].client.empty());
+    CHECK(list[0].twx1Bus == -1);
+    CHECK(list[1].station == "0.4");
+    CHECK(list[2].twx1Bus == 1);
+    CHECK(list[2].endpoint == "127.0.0.1:2596");
+    CHECK(list[2].listening);
 }
 
 TEST_CASE("local terminal: a client in 5250 mode, with what it missed while no terminal was attached")

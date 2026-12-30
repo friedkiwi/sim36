@@ -82,18 +82,41 @@ loaded. The definition keeps `gui`, so saving loses nothing.
 A GUI terminal is a 5250 session inside the process. It joins the station
 where the multiplexer hands over its clients, not as a twinax cable: a cable
 takes the whole bus, and with it the console commands, `autoinstall`'s
-console and the declared printers. `TwinaxScreen` supplies the screen, field
-and keyboard rules. It was written as the controller's side of a display;
-using it as a client is worked out in the second pull request.
+console and the declared printers. `DisplayTerminal` is that session's
+client; `TwinaxScreen` gives it the screen, field and keyboard rules a TWX1
+display has.
 
 `SimulatorSession::localTerminals` has the sessions of the `gui` stations. A
 tab attaches two callbacks to one and hands it the operator's records. The
 console's tab gets the current screen when it attaches; another station's
 gets what was written while it had no tab.
 
+### Keys
+
+Built.
+
+| Key | 5250 key |
+| --- | --- |
+| Enter | Enter |
+| Right Ctrl, Ctrl+Enter | Field Exit |
+| Keypad + and - | Field+ and Field- |
+| F1 to F12, with Shift | PF1 to PF12, PF13 to PF24 |
+| Page Up, Page Down | Roll Down, Roll Up |
+| Esc, Shift+Esc | Attn, Sys Req |
+| Left Ctrl, Ctrl+R | Error Reset |
+| Tab, Shift+Tab, Shift+Enter | next field, previous field, New Line |
+| Home, End | Home, end of the text in the field |
+| Alt+F1, Ctrl+P, Pause | Help, Print, Clear |
+| Alt+Insert, Alt+End | Dup, Erase Input |
+
+A Ctrl key counts when it is released with no other key in between. A click
+moves the cursor; dragging selects a rectangle for Ctrl+C. Ctrl+V types into
+the input fields from the cursor on.
+
 ## Window
 
-One window, a toolbar and tabs.
+One window, a toolbar and tabs. The toolbar shows the system reference code at
+its right end, in red digits like the panel's; it is dark without a machine.
 
 | Tab | Shows |
 | --- | --- |
@@ -117,6 +140,7 @@ connected since, traffic. Clients still on the station menu have a row.
 | Action | Command | Effect |
 | --- | --- | --- |
 | Disconnect | `disconnect station <port.address>` | The client is closed; SSP sees the display switched off. |
+| Disconnect, on the station menu | `disconnect client <address:port>` | The client is closed. |
 | Reset | `reset station <port.address>` | The display is switched off and on; the client stays connected. |
 
 Both ask first. The console is never switched off: Disconnect closes only its
@@ -196,6 +220,8 @@ an incomplete disk and keeps its downloads.
 
 - Plain Win32. `sim36w.rc` holds the menus, dialogs, tab pages, shortcuts,
   strings, icons and version. Code maps their IDs to commands.
+- The program icon follows the covers of the System/36 manuals: a diagonal 36
+  and a red rule. `tools/make-gui-icons.py` draws the icons.
 - `sim36w.manifest` selects Common Controls 6, per-monitor DPI awareness and
   UTF-8.
 - x64, Windows 8 and later. Newer DPI functions are looked up at run time.

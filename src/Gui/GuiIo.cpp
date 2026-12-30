@@ -35,6 +35,21 @@ void GuiIo::write(std::string_view text)
     if (window_ != nullptr && !outputPosted_) outputPosted_ = PostMessageW(window_, WM_APP_OUTPUT, 0, 0) != 0;
 }
 
+void GuiIo::writeError(std::string_view text) noexcept
+{
+    try {
+        bool closed = false;
+        {
+            std::lock_guard<std::mutex> lock(gate_);
+            closed = closed_;
+        }
+        if (closed) showError(nullptr, widen(std::string(text)));
+        else write(text);
+    } catch (const std::exception&) {
+        // Out of memory: nothing can be shown.
+    }
+}
+
 std::string GuiIo::takeOutput()
 {
     std::lock_guard<std::mutex> lock(gate_);

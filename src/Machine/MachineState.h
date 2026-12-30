@@ -12,6 +12,7 @@
 // them in the reference's words.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -196,12 +197,16 @@ public:
     // The value the host reads as the machine's reference code: 0000 while
     // the guest runs normally.  It starts unposted (-1) so the first post is
     // itself logged.
-    void attachSrcTracer(monitor::Tracer* t) { srcTrace_ = t; m36Src_ = -1; }
+    void attachSrcTracer(monitor::Tracer* t) { srcTrace_ = t; restoreM36Src(-1); }
     int m36Src() const { return m36Src_; }
     // Post a new SRC.  Always surfaced on a real change; under `trace src`
     // also dumps the task and register state.  Never fabricate a code.
     void postM36Src(int code, const std::string& reason);
-    void restoreM36Src(int code) { m36Src_ = code; }
+    void restoreM36Src(int code) { m36Src_ = code; displaySrc(code); }
+    // What the panel shows, for any thread to read: the posted code, or the
+    // microcode CSP's own; -1 is dark.
+    int displayedSrc() const { return displayedSrc_.load(std::memory_order_relaxed); }
+    void displaySrc(int code) { displayedSrc_.store(code, std::memory_order_relaxed); }
     // Surface a check condition without inventing the four-digit value.
     void reportCheck(const std::string& kind, int classCode, const std::string& detail);
     std::vector<std::string> copyCheckHistory() const { return checkHistory_; }
@@ -234,6 +239,7 @@ private:
     bool pendingWatch_ = false;
     monitor::Tracer* srcTrace_ = nullptr;
     int m36Src_ = -1;
+    std::atomic<int> displayedSrc_{-1};
     std::vector<std::string> checkHistory_;
     static constexpr int kCheckHistoryLimit = 16;
 };

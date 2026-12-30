@@ -7,6 +7,8 @@
 #include "Gui/Model/MachineFile.h"
 #include "Gui/MonitorPage.h"
 #include "Gui/PanelPage.h"
+#include "Gui/PrintersPage.h"
+#include "Gui/TerminalsPage.h"
 #include "Host/HostFile.h"
 #include "Monitor/CommandFileReview.h"
 #include "Monitor/ConfigurationRenderer.h"
@@ -101,6 +103,7 @@ bool MainWindow::create(int show, const std::wstring& file)
     if (window_ == nullptr) return false;
     SetWindowPos(window_, nullptr, 0, 0, scaled(window_, 1000), scaled(window_, 740), SWP_NOMOVE | SWP_NOZORDER);
     createToolbar();
+    src_ = std::make_unique<SrcDisplay>(toolbar_);
     tabs_ = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP, 0, 0, 0, 0,
                             window_, reinterpret_cast<HMENU>(IDC_TABS), instance(), nullptr);
     status_ = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, window_,
@@ -293,17 +296,52 @@ void MainWindow::createPages()
 {
     addPage(std::make_unique<MonitorPage>(*this, window_));
     addPage(std::make_unique<ConfigPage>(*this, window_));
+    addPage(std::make_unique<TerminalsPage>(*this, window_));
+    addPage(std::make_unique<PrintersPage>(*this, window_));
     addPage(std::make_unique<PanelPage>(*this, window_));
 }
 
-void MainWindow::addPage(std::unique_ptr<Page> page)
+void MainWindow::insertPage(std::size_t at, std::unique_ptr<Page> page)
 {
     const std::wstring title = page->title();
     TCITEMW item{};
     item.mask = TCIF_TEXT;
     item.pszText = const_cast<wchar_t*>(title.c_str());
-    TabCtrl_InsertItem(tabs_, static_cast<int>(pages_.size()), &item);
-    pages_.push_back(std::move(page));
+    TabCtrl_InsertItem(tabs_, static_cast<int>(at), &item);
+    pages_.insert(pages_.begin() + static_cast<std::ptrdiff_t>(at), std::move(page));
+}
+
+void MainWindow::removePage(std::size_t at)
+{
+    TabCtrl_DeleteItem(tabs_, static_cast<int>(at));
+    pages_.erase(pages_.begin() + static_cast<std::ptrdiff_t>(at));
+}
+
+void MainWindow::syncTerminals(const std::vector<std::string>& stations)
+{
+    const auto same = [](const TerminalPage* t, const std::string& id) { return t->station() == id; };
+    if (std::equal(terminals_.begin(), terminals_.end(), stations.begin(), stations.end(), same)) return;
+    const int shown = shownPage();
+    const Page* stay = shown >= 0 && !terminals_.empty() ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
+    for (std::size_t i = terminals_.size(); i-- > 0;)
+        if (std::find(stations.begin(), stations.end(), terminals_[i]->station()) == stations.end()) {
+            terminals_.erase(terminals_.begin() + static_cast<std::ptrdiff_t>(i));
+            removePage(i);
+        }
+    for (std::size_t i = 0; i < stations.size(); ++i) {
+        if (i < terminals_.size() && same(terminals_[i], stations[i])) continue;
+        auto page = std::make_unique<TerminalPage>(*this, window_, stations[i]);
+        terminals_.insert(terminals_.begin() + static_cast<std::ptrdiff_t>(i), page.get());
+        insertPage(i, std::move(page));
+    }
+    // The first terminals bring the console to the front.
+    const auto at = std::find_if(pages_.begin(), pages_.end(), [&](const auto& p) { return p.get() == stay; });
+    showPage(at == pages_.end() ? 0 : static_cast<int>(at - pages_.begin()));
+}
+
+TerminalPage* MainWindow::consolePage() const
+{
+    return !terminals_.empty() && terminals_.front()->isConsole() ? terminals_.front() : nullptr;
 }
 
 void MainWindow::showPage(int index)
@@ -324,6 +362,18 @@ void MainWindow::selectPage(Page& page)
         if (pages_[i].get() == &page) showPage(static_cast<int>(i));
 }
 
+void MainWindow::titleChanged(Page& page)
+{
+    for (std::size_t i = 0; i < pages_.size(); ++i) {
+        if (pages_[i].get() != &page) continue;
+        std::wstring title = page.title();
+        TCITEMW item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = title.data();
+        TabCtrl_SetItem(tabs_, static_cast<int>(i), &item);
+    }
+}
+
 void MainWindow::layout()
 {
     if (status_ == nullptr || tabs_ == nullptr) return;
@@ -334,6 +384,13 @@ void MainWindow::layout()
     GetWindowRect(toolbar_, &bar);
     GetWindowRect(status_, &foot);
     int top = static_cast<int>(bar.bottom - bar.top);
+    RECT last{};
+    SendMessageW(toolbar_, TB_GETITEMRECT, static_cast<WPARAM>(SendMessageW(toolbar_, TB_BUTTONCOUNT, 0, 0)) - 1,
+                 reinterpret_cast<LPARAM>(&last));
+    const SIZE digits = src_->size();
+    const int left = static_cast<int>(r.right - digits.cx) - scaled(window_, 8);
+    SetWindowPos(src_->window(), HWND_TOP, left, (top - static_cast<int>(digits.cy)) / 2, digits.cx, digits.cy,
+                 SWP_NOACTIVATE | (left > last.right ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     if (bar_) {
         bar_->place(0, top, r.right);
         top += bar_->height();
@@ -354,6 +411,8 @@ void MainWindow::dpiChanged(int dpi, const RECT* suggested)
 {
     HFONT old = font_;
     font_ = messageFont(dpi);
+    // The control does not scale its default padding; the font change applies it.
+    TabCtrl_SetPadding(tabs_, MulDiv(10, dpi, 96), MulDiv(4, dpi, 96));
     for (HWND w : {toolbar_, tabs_, status_}) SendMessageW(w, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     if (old != nullptr) DeleteObject(old);
     loadToolbarImages();
@@ -645,6 +704,8 @@ void MainWindow::refresh()
 {
     if (!controller_) return;
     shown_ = controller_->status();
+    if (shown_.open) syncTerminals(shown_.guiStations);
+    src_->show(shown_.src);
     const bool busy = controller_->busy();
     const bool idle = sessionOpen_ && !busy;
     const struct {

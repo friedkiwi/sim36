@@ -9,7 +9,9 @@
 #include "Gui/GuiIo.h"
 #include "Gui/NewMachineWizard.h"
 #include "Gui/Page.h"
+#include "Gui/SrcDisplay.h"
 #include "Gui/TaskWindow.h"
+#include "Gui/TerminalPage.h"
 #include "Gui/Win32.h"
 #include "Monitor/SessionController.h"
 
@@ -31,6 +33,7 @@ public:
     void poll(monitor::SessionController::Work work, Done done) override;
     void definitionChanged() override {}
     void selectPage(Page& page) override;
+    void titleChanged(Page& page) override;
 
 private:
     // Session thread; each posts to the window.
@@ -45,7 +48,13 @@ private:
     void loadToolbarImages();
     void toolbarMenu(const NMTOOLBARW& info);
     void createPages();
-    void addPage(std::unique_ptr<Page> page);
+    void addPage(std::unique_ptr<Page> page) { insertPage(pages_.size(), std::move(page)); }
+    void insertPage(std::size_t at, std::unique_ptr<Page> page);
+    void removePage(std::size_t at);
+    // Have a tab for each of these stations, before all others.
+    void syncTerminals(const std::vector<std::string>& stations);
+    // nullptr when the console is not reached through the GUI.
+    TerminalPage* consolePage() const;
     void showPage(int index);
     int shownPage() const { return TabCtrl_GetCurSel(tabs_); }
     void layout();
@@ -82,8 +91,10 @@ private:
     HMENU menu_ = nullptr;
     HACCEL accelerators_ = nullptr;
     HIMAGELIST images_ = nullptr;
+    std::unique_ptr<SrcDisplay> src_;   // on the toolbar, at its right end
     HFONT font_ = nullptr;
     std::vector<std::unique_ptr<Page>> pages_;
+    std::vector<TerminalPage*> terminals_;   // the first of pages_
     std::map<long long, Done> waiting_;
     std::wstring file_;
     bool sessionOpen_ = false;

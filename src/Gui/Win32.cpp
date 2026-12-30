@@ -104,7 +104,7 @@ HFONT fixedFont(int dpi, int points)
 }
 
 std::wstring chooseFile(HWND owner, bool save, UINT filterId, const std::wstring& start, const wchar_t* extension,
-                        bool askReplace)
+                        bool askReplace, int* type)
 {
     std::wstring filter = text(filterId);
     std::replace(filter.begin(), filter.end(), L'|', L'\0');
@@ -121,7 +121,10 @@ std::wstring chooseFile(HWND owner, bool save, UINT filterId, const std::wstring
     // NOCHANGEDIR: files the machine names stay relative to where it started.
     o.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
               (!save ? OFN_FILEMUSTEXIST : askReplace ? OFN_OVERWRITEPROMPT : 0);
-    return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? std::wstring(path.data()) : std::wstring();
+    if (type != nullptr) o.nFilterIndex = static_cast<DWORD>(*type);
+    if (!(save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o))) return {};
+    if (type != nullptr) *type = static_cast<int>(o.nFilterIndex);
+    return path.data();
 }
 
 std::wstring chooseFolder(HWND owner, const std::wstring& start)

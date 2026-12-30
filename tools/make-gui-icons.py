@@ -5,7 +5,7 @@ The .ico files are committed; run this only to change them.
 """
 import math
 import os
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 SIZES = [16, 20, 24, 32, 40, 48, 64]
 S = 512   # drawn large, then scaled down
@@ -23,15 +23,42 @@ def save(name, im, sizes=SIZES):
     frames[-1].save(os.path.join(OUT, name + ".ico"), sizes=[(n, n) for n in sizes], append_images=frames[:-1])
 
 
+def digits(colour):
+    """A heavy 36 lying flat, drawn from rings."""
+    im = Image.new("RGBA", (1000, 700), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    # 3: two bowls open to the left.
+    d.arc((60, 60, 420, 370), -160, 90, fill=colour, width=112)
+    d.arc((40, 260, 460, 640), -90, 160, fill=colour, width=124)
+    d.rectangle((200, 262, 290, 372), fill=colour)
+    # 6: a ring, and a stem curving up from its left side.
+    d.ellipse((500, 240, 920, 640), fill=colour)
+    d.arc((500, 60, 1060, 780), 180, 262, fill=colour, width=128)
+    d.ellipse((630, 360, 790, 520), fill=(0, 0, 0, 0))
+    return im.crop(im.getbbox())
+
+
 def app():
-    im, d = canvas()
-    d.rounded_rectangle((16, 48, 496, 400), 48, fill="#2b3036")
-    d.rounded_rectangle((52, 84, 460, 364), 24, fill="#07210f")
-    d.rectangle((176, 400, 336, 440), fill="#2b3036")
-    d.rounded_rectangle((112, 436, 400, 476), 16, fill="#2b3036")
-    font = ImageFont.load_default(size=230)
-    d.text((256, 218), "36", font=font, fill="#4be06a", anchor="mm", stroke_width=8, stroke_fill="#4be06a")
-    save("sim36", im, SIZES + [128, 256])
+    # After the covers of the System/36 manuals: a diagonal 36 and a red rule.
+    def draw(small):
+        im = Image.new("RGBA", (S, S), "#dfe2c8")
+        d = ImageDraw.Draw(im)
+        if not small:
+            d.rectangle((0, 0, S, 118), fill="#a9ae8c")
+            d.rectangle((0, 112, S, 128), fill="#c8202f")
+        number = digits("#4c5836")
+        width = 590 if small else 560
+        number = number.resize((width, round(number.height * width / number.width * 1.12)), Image.LANCZOS)
+        number = number.rotate(36, resample=Image.BICUBIC, expand=True)
+        im.paste(number, ((S - number.width) // 2, (S - number.height) // 2), number)
+        mask = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), 64, fill=255)
+        im.putalpha(mask)
+        return im
+    sizes = SIZES + [128, 256]
+    large, small = draw(False), draw(True)
+    frames = [(small if n < 32 else large).resize((n, n), Image.LANCZOS) for n in sizes]
+    frames[-1].save(os.path.join(OUT, "sim36.ico"), sizes=[(n, n) for n in sizes], append_images=frames[:-1])
 
 
 def ipl():

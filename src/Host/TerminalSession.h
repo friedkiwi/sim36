@@ -182,6 +182,7 @@ struct TerminalSessionInfo {
     };
     std::string station;   // port.address; empty before one is chosen
     StationKind kind = StationKind::Display;
+    bool local = false;    // a GUI terminal, not a client on the network
     State state = State::Attached;
     std::string peer;
     std::string terminalType;   // empty until the client has said

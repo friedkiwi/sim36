@@ -50,7 +50,7 @@ std::string bare(std::string w)
 
 // What the second word of a command may name.
 const std::set<std::string> kObjects = {
-    "disk0", "diskette0", "tape0", "panel", "console", "terminal", "station", "machine", "line<n>", "csp", "<register>",
+    "disk0", "diskette0", "tape0", "panel", "console", "client", "terminal", "station", "machine", "line<n>", "csp", "<register>",
     "snapshot", "firmware", "config", "main", "cs", "lib", "member", "tu", "timers", "svc", "ssp",
     "<station>", "<printer>", "<object>", "<file>", "...",
 };

@@ -1836,6 +1836,21 @@ bool PrinterBackend::finishTrayJob(const std::string& text)
     return !done.empty();
 }
 
+void PrinterBackend::endMachineJob()
+{
+    if (jobOutput() && !jobBytes_.empty()) endJob();
+}
+
+void PrinterBackend::dropJob()
+{
+    if (tray_.open()) {
+        tray_.abandon();
+        tray_.discard();
+    }
+    trayFailed_ = false;
+    jobBytes_.clear();
+}
+
 bool PrinterBackend::endJob()
 {
     if (output_ == "console") {
