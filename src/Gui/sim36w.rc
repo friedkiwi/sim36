@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "resource.h"
+#include "sim36w-version.h"
 
 #pragma code_page(65001)
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
@@ -189,11 +190,6 @@ BEGIN
     3120 "Diskette"
     3122 "Tape"
 END
-
-#ifndef SIM36_VERSION_COMMAS
-#define SIM36_VERSION_COMMAS 0,0,0,0
-#define SIM36_VERSION_TEXT "dev"
-#endif
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION SIM36_VERSION_COMMAS
