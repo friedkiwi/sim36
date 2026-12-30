@@ -1799,6 +1799,8 @@ void SimulatorSession::snapshot(const Args& a)
         try {
             machine::Machine trial(saved.config);
             fits = trial.restoreCheckpoint(*saved.runtime, failure);
+            // The open print jobs belong to the machine restored below.
+            for (auto& printer : trial.printers()) printer->backend().dropJob();
         } catch (const std::exception& e) {
             failure = e.what();
         }

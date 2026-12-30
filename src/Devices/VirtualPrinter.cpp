@@ -37,12 +37,13 @@ bool VirtualPrinter::writerQueueEmpty(const std::vector<uint8_t>& previous, bool
 bool VirtualPrinter::outputData(const uint8_t* dataStream, int offset, int length)
 {
     const bool queueEmpty = writerQueueEmpty(lastOutputDataStream_, hasLastOutput_, dataStream + offset, length);
+    trace_.ws("printer {}: output data, {} bytes", id(), length);
+    // A stream that did not print can come again: it is not the previous one.
+    if (!backend_->sendDataStream(dataStream, offset, length)) return false;
     outputDataStreams_++;
     outputDataBytes_ += length;
     lastOutputDataStream_.assign(dataStream + offset, dataStream + offset + length);
     hasLastOutput_ = true;
-    trace_.ws("printer {}: output data, {} bytes", id(), length);
-    if (!backend_->sendDataStream(dataStream, offset, length)) return false;
     // The positioning is part of the job it follows: the form feed left the
     // paper at line 1 already, so it prints nothing, and the job is over
     // the moment the writer has nothing more for this printer.  The guest's

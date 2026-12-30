@@ -932,7 +932,7 @@ A loader passes over a section it does not know.
 | `tape0.file` | a one-file tape image (SIMH `.tap`, AWSTAPE `.aws`) | the file name's extension, then presence byte, length and the file as it is on the host. The loader restores it as `tape0<ext>` beside the other media, so the extension keeps the framing. Since version 51; older builds pass over it |
 | `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
 | `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
-| `runtime.printers` | constructed, microcode CSP | each printer's output so far: its counters, the carriage and the job not yet ended. Older checkpoints have none, and older builds pass over it |
+| `runtime.printers` | constructed, microcode CSP | each printer's output so far: its counters, the carriage and the job not yet ended. Older checkpoints have none. A build from before it refuses the whole checkpoint: `runtime.microcode` has the printer stations too |
 
 `disk0`, `diskette0`, `tape0` and `tape0.file` are the media sections:
 `extract snapshot <file> <section> <out>` (10.2) writes any of them that

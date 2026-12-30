@@ -14,6 +14,14 @@
 
 ### Fixes
 - `show stations` works on the microcode CSP.
+- A printer's `file` output works again after a failed write, such as a full
+  disk that has space again, and a stream sent again writes only what is
+  missing. The monitor names the failure once, and `show stations` shows
+  `cannot write`. This and the next three hold for both CSP types.
+- `load snapshot` of a machine in the middle of a `txtout` or `pdfout` job no
+  longer writes a job file with the unfinished output.
+- A TN5250 printer client always gets its startup response before print data.
+- A print job ends also when the stream that ends it was refused at first.
 
 ### Changes
 - On the microcode CSP `save snapshot` no longer asks to detach the clients of

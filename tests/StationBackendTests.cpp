@@ -1,9 +1,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <thread>
@@ -1157,6 +1159,118 @@ TEST_CASE("snapshot: a microcode display's client may stay attached, its waiting
         CHECK(save() == refused);
         WorkstationRecordFlags flags;
         REQUIRE(backend.tryTakeUnsolicitedRequest(flags));
+        CHECK(save() == "");
+        session->dispose();
+        session->waitForReader();
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("twinax printer: a TN5250 client gets its startup response before the print data that waited")
+{
+    using Station = processors::microcode::TwinaxPrinterStation;
+    monitor::Tracer trace;
+    // The reader thread rings the machine between the end of the negotiation
+    // and the startup response: the printer is offered its block just there.
+    std::function<void()> bell;
+    host::PrinterBackend backend("127.0.0.1", 0, "printer 0.1", &trace, [&bell] { if (bell) bell(); });
+    configuration::StationConfig cfg;
+    cfg.address = 1;
+    cfg.role = "printer";
+    cfg.deviceCode = "PB";
+    devices::VirtualPrinter printer(cfg, backend, trace);
+    machine::TwinaxPrinterHost host(printer, 0x20);
+    Station& station = host.station();
+    station.receive({0x13, 0x00});
+    station.receive({Station::kWriteData});
+    station.receive({0x01, 0xC1, 0x15});
+    const std::vector<uint8_t> direct = {0xC2, 0x15};
+
+    Pair p;
+    auto session = std::make_shared<host::Telnet5250Session>(
+        p.server, "test peer", "test session", host::StationKind::Printer, &trace, [](const WorkstationRecord&) {},
+        [] {}, [](const std::string&, host::StationKind) {});
+    REQUIRE(backend.adoptSession(session));   // installed first, as the listener does
+    std::atomic<int> gap{0};
+    uint64_t now = 0;
+    bell = [&] {
+        if (!session->ready()) return;
+        gap++;
+        CHECK_FALSE(host.ready());
+        CHECK_FALSE(backend.sendDataStream(direct.data(), 0, 2));
+        station.lineTime(now += Station::kRetryPeriod);
+    };
+    session->start();
+    negotiate(p, "IBM-3812-1");
+    REQUIRE(waitFor([&] { return backend.startupResponsesSent() == 1 && host.ready(); }));
+    CHECK(gap == 1);
+    station.lineTime(now += Station::kRetryPeriod);
+    CHECK(station.bytesPrinted() == 2);
+    Records r;
+    r.feed(p);
+    REQUIRE(r.records.size() == 2);
+    const std::vector<uint8_t> started = {0xC9, 0xF9, 0xF0, 0xF2};   // I902
+    CHECK(std::search(r.records[0].begin(), r.records[0].end(), started.begin(), started.end()) != r.records[0].end());
+    CHECK(std::vector<uint8_t>(r.records[1].end() - 2, r.records[1].end()) == std::vector<uint8_t>{0xC1, 0x15});
+    session->dispose();
+    session->waitForReader();
+}
+
+TEST_CASE("snapshot: a microcode printer's TN5250 client may stay attached, its job in progress may not")
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("sim36-printer-snapshot-" + test::processTag());
+    fs::create_directories(dir);
+    const auto fill = [&dir](const char* name, int words, uint16_t word) {
+        std::ofstream out(dir / name, std::ios::binary);
+        for (int i = 0; i < words; i++) out.put(static_cast<char>(word >> 8)).put(static_cast<char>(word & 0xFF));
+        return (dir / name).string();
+    };
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = fill("volume.img", 64 * 128, 0);
+    cfg.volumeOverlay = true;
+    cfg.volumeReadOnly = true;
+    cfg.stationMultiplex = false;
+    cfg.model = "5362";
+    cfg.cspType = "microcode";
+    cfg.firmwarePaths["5362"] = fill("ros.bin", 4096, 0x10FE);
+    configuration::StationConfig console, printer;
+    console.role = "console";
+    printer.role = "printer";
+    printer.address = 1;
+    printer.deviceCode = "PB";
+    cfg.stations = {console, printer};
+    {
+        machine::Machine m(cfg);
+        devices::VirtualPrinter* p01 = m.findPrinter("0.1");
+        REQUIRE(p01 != nullptr);
+        const std::string file = (dir / "point.s36").string();
+        const auto save = [&]() -> std::string {
+            std::error_code ec;
+            fs::remove(file, ec);
+            try {
+                monitor::MachineSnapshot::save(file, cfg, &m, 0);
+            } catch (const std::runtime_error& e) {
+                CHECK_FALSE(fs::exists(file));
+                return e.what();
+            }
+            CHECK(fs::exists(file));
+            return "";
+        };
+        Pair p;
+        auto session = std::make_shared<host::Telnet5250Session>(
+            p.server, "test peer", "test session", host::StationKind::Printer, &m.trace, [](const WorkstationRecord&) {},
+            [] {}, [](const std::string&, host::StationKind) {});
+        session->start();
+        negotiate(p, "IBM-3812-1");
+        REQUIRE(waitFor([&] { return session->ready(); }));
+        REQUIRE(p01->backend().adoptSession(session));
+        CHECK(save() == "");
+        const std::vector<uint8_t> line = {0xC1, 0x15};
+        REQUIRE(p01->outputData(line.data(), 0, 2));
+        CHECK(save() == "save snapshot must wait: printer 0.1 has a job with its client; run the machine until it ends");
+        REQUIRE(p01->endJob());
         CHECK(save() == "");
         session->dispose();
         session->waitForReader();

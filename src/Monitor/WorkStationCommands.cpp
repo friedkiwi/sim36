@@ -342,7 +342,9 @@ void MonitorCli::stations()
                    b.listening() ? b.endpoint()
                    : !m_.config.servesPort(p.port()) ? std::string("(not plugged in)")
                                                      : std::string("(no listener)"),
-                   b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle");
+                   b.outputFailed() ? "cannot write"
+                   : b.attached()   ? (b.ready() ? "attached" : "attached, negotiating")
+                                    : "idle");
         if (native != nullptr)
             fmt::print("        role printer   pub {:<10} object name {}\n",
                        p.pubAddress == 0 ? std::string("not built") : fmt::format("{:06X}", p.pubAddress), b.objectName);

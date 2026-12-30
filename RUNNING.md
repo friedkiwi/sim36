@@ -633,7 +633,12 @@ because the referenced distribution does not state a redistribution license.
 Selecting console, file, txtout, or pdfout output clears the listener; assigning a listener is
 refused until output is switched back to `tn5250`. Printer slots are never
 offered by the display multiplexer. A 5250 printer client such as `lp5250d`
-receives RFC 2877 print records.
+receives RFC 2877 print records. A `tn5250` printer without a client is not
+ready: the job waits, and prints when a client connects. When a `file` output
+cannot be written, the monitor says so once and `show stations` shows
+`cannot write`.
+On the microcode CSP the printer tries again every second and goes on where
+the file stopped.
 `write <printer>` and `end <printer>` drive a printer from the monitor. `end` reports
 "nothing printed since the last job" when there is nothing to end.
 
@@ -664,6 +669,8 @@ the microcode CSP they can stay connected: the checkpoint carries each
 display's screen and the keys it holds, not the client.  There the save is
 refused while a client's input (an Enter, a command key, Attn or Sys Req) has
 not reached its terminal yet; let the machine run a moment and save again.
+It is also refused while a TN5250 printer client is in the middle of a job; let
+the machine run until the job ends.
 
 `show snapshot <file>` lists a checkpoint's sections and marks the media
 ones `(extractable)`; `extract snapshot <file> disk0|diskette0|tape0|tape0.file

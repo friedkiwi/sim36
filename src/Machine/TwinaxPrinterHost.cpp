@@ -21,6 +21,10 @@ bool TwinaxPrinterHost::print(const std::vector<uint8_t>& block)
     return printer_.outputData(block.data(), 0, static_cast<int>(block.size()));
 }
 
-void TwinaxPrinterHost::cleared() { printer_.endJob("the controller's Clear"); }
+void TwinaxPrinterHost::cleared()
+{
+    printer_.backend().forgetRefusedStream();
+    printer_.endJob("the controller's Clear");
+}
 
 }  // namespace sim36::machine

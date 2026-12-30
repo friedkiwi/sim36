@@ -25,6 +25,8 @@
 #define SIM36_CLOSE _close
 #define SIM36_FILENO _fileno
 #else
+#include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 #define SIM36_DUP dup
 #define SIM36_DUP2 dup2
@@ -748,6 +750,128 @@ TEST_CASE("snapshot: print data that waits for a TN5250 printer client is kept")
     fs::remove_all(loaded.mediaDirectory, ec);
     CHECK(contains(stationOf(second)->statusText(), "0 blocks printed, 0 bytes, 1 blocks waiting"));
 }
+
+TEST_CASE("snapshot: whether a printer's job has printed anything is kept")
+{
+    using sim36::monitor::MachineSnapshot;
+    const auto withPrinters = [](MicrocodeMachine& mm) {
+        for (const int address : {1, 2}) {
+            configuration::StationConfig s;
+            s.address = address;
+            s.role = "printer";
+            s.deviceCode = "PB";
+            s.printerOutput = "file";
+            s.printerOutputPath = (mm.dir / ("out" + std::to_string(address))).string();
+            mm.cfg.stations.push_back(s);
+        }
+    };
+    MicrocodeMachine first({kLiHigh12, branchTo(0x000)}, withPrinters);
+    const std::vector<uint8_t> line = {0xC1, 0x15};
+    REQUIRE(first.machine->findPrinter("0.1")->outputData(line.data(), 0, 2));
+    const std::string checkpoint = (first.dir / "machine.s36").string();
+    MachineSnapshot::save(checkpoint, first.cfg, first.machine.get(), 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(checkpoint);
+    REQUIRE(loaded.runtime != nullptr);
+    MicrocodeMachine second({kLiHigh12, branchTo(0x000)}, withPrinters);
+    std::string failure;
+    REQUIRE_MESSAGE(second.machine->restoreCheckpoint(*loaded.runtime, failure), failure);
+    std::error_code ec;
+    fs::remove_all(loaded.mediaDirectory, ec);
+    CHECK(second.machine->findPrinter("0.1")->backend().jobHasOutput());
+    CHECK_FALSE(second.machine->findPrinter("0.2")->backend().jobHasOutput());
+}
+
+#ifndef _WIN32
+TEST_CASE("twinax printer: a full disk stops a file output, and it goes on with what is missing")
+{
+    using sim36::processors::microcode::TwinaxPrinterStation;
+    // The host's own limit on a file's size fails the write part way, as a
+    // full disk does.  The file starts large, so that no other file this
+    // process writes meets the limit.
+    constexpr rlim_t kStart = rlim_t{1} << 30;
+    MicrocodeMachine mm({kLiHigh12, branchTo(0x000)}, [](MicrocodeMachine& m) {
+        configuration::StationConfig s;
+        s.address = 1;
+        s.role = "printer";
+        s.deviceCode = "PB";
+        s.printerOutput = "file";
+        s.printerOutputPath = (m.dir / "out.scs").string();
+        m.cfg.stations.push_back(s);
+    });
+    const fs::path path = mm.dir / "out.scs";
+    std::ofstream(path, std::ios::binary).put('\0');
+    fs::resize_file(path, kStart);
+    struct Limit {
+        rlimit old{};
+        void (*handler)(int) = std::signal(SIGXFSZ, SIG_IGN);
+        Limit() { REQUIRE(getrlimit(RLIMIT_FSIZE, &old) == 0); }
+        ~Limit()
+        {
+            clear();
+            std::signal(SIGXFSZ, handler);
+        }
+        void set(rlim_t bytes) const
+        {
+            rlimit r = old;
+            r.rlim_cur = bytes;
+            REQUIRE(setrlimit(RLIMIT_FSIZE, &r) == 0);
+        }
+        void clear() const { setrlimit(RLIMIT_FSIZE, &old); }
+    } limit;
+    auto* station = dynamic_cast<TwinaxPrinterStation*>(mm.csp().twinaxCabling().at(0, 1));
+    REQUIRE(station != nullptr);
+    const auto block = [&](uint8_t c) {
+        std::vector<uint8_t> frames(257, c);
+        frames[0] = 0x01;
+        station->receive({TwinaxPrinterStation::kWriteData});
+        station->receive(frames);
+        station->receive({0x10});
+    };
+    uint64_t now = 0;
+    const auto seconds = [&](int n) {
+        for (int i = 0; i < n; i++) station->lineTime(now += TwinaxPrinterStation::kRetryPeriod);
+    };
+    const auto written = [&] {
+        std::ifstream in(path, std::ios::binary);
+        in.seekg(static_cast<std::streamoff>(kStart));
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const std::string a(256, '\xC1'), b(256, '\xC2'), c(256, '\xC3');
+    station->receive({0x13, 0x00});
+
+    limit.set(kStart + 300);
+    const std::string said = output([&] {
+        block(0xC1);
+        block(0xC2);
+        seconds(3);
+    });
+    CAPTURE(said);
+    CHECK(contains(said, "cannot write"));
+    CHECK(std::count(said.begin(), said.end(), '\n') == 1);
+    CHECK(written() == a + b.substr(0, 44));
+    CHECK((station->pollStatus() & TwinaxPrinterStation::kStatusNotAvailable) != 0);
+    std::string stations = mm.run({"show", "stations"});
+    CAPTURE(stations);
+    CHECK(contains(stations, "id 20 not ready"));
+    CHECK(contains(stations, "cannot write"));
+
+    limit.clear();
+    seconds(1);
+    CHECK(written() == a + b);
+    CHECK((station->pollStatus() & TwinaxPrinterStation::kStatusNotAvailable) == 0);
+    stations = mm.run({"show", "stations"});
+    CHECK(contains(stations, "id 20 ready"));
+    CHECK_FALSE(contains(stations, "cannot write"));
+
+    // Clear drops the rest of a block: the same data after it is new.
+    limit.set(kStart + 600);
+    CHECK(contains(output([&] { block(0xC3); }), "cannot write"));
+    station->receive({0x12});
+    limit.clear();
+    block(0xC3);
+    CHECK(written() == a + b + c.substr(0, 88) + c);
+}
+#endif
 
 TEST_CASE("snapshot: a restore keeps the fixed disk stores where the drives look for them")
 {

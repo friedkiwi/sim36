@@ -201,7 +201,7 @@ std::string TwinaxPrinterStation::statusText() const
     for (const auto& [code, n] : commandCounts_) messages += n;
     return fmt::format("twinax printer station {}: {} id {:02X} {} {} exception {} status {:02X}; {} messages, {} polls, "
                        "{} blocks printed, {} bytes, {} blocks waiting",
-                       address_, powered_ ? "on" : "off", deviceId_, output_.ready() ? "ready" : "not ready",
+                       address_, powered_ ? "on" : "off", deviceId_, output_.ready() && waiting_.empty() ? "ready" : "not ready",
                        modeSet_ ? "mode set" : "no mode", exception_,
                        printerStatus(), messages, polls_, blocks_, bytes_, waiting_.size());
 }
