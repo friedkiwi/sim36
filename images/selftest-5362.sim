@@ -18,7 +18,6 @@
 
 do ../etc/sim36.sim
 
-set machine model 5362
 set machine csp-type microcode
 set machine ipl-source diskette
 # The setup guide's checkout: security key in Service, panel function 3,

@@ -372,7 +372,7 @@ void EmulatorConfig::chooseModel(const std::string& name)
 
 void EmulatorConfig::chooseModelAutomatically()
 {
-    model = EmulatorConfig().model;
+    model = CspTypeTable::defaultModel(cspType);
     modelOrigin = ModelOrigin::Default;
     modelEvidence.clear();
 }
@@ -463,6 +463,17 @@ std::vector<StationConfig> EmulatorConfig::defaultStations()
 void EmulatorConfig::applyDefaultStationsIfNoneDeclared()
 {
     if (stations.empty()) stations = defaultStations();
+}
+
+void EmulatorConfig::selectCspType(const std::string& type)
+{
+    const CspKind from = cspKind();
+    const CspKind to = CspTypeTable::kindOf(type);
+    cspType = type;
+    if (from == to || modelExplicit()) return;
+    model = CspTypeTable::defaultModel(type);
+    modelOrigin = ModelOrigin::Default;
+    modelEvidence.clear();
 }
 
 EmulatorConfig EmulatorConfig::load(const std::string& path)
@@ -617,7 +628,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                     throw ConfigError(path, lineNo, fmt::format(
                         "unknown CSP type '{}'; known types are {}", v, names));
                 }
-                c.cspType = v;
+                c.selectCspType(v);
             } else if (k == "csp_attachments") {
                 if (!parseCspAttachments(v, c.cspAttachments))
                     throw ConfigError(path, lineNo, fmt::format(

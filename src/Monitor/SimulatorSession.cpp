@@ -641,6 +641,13 @@ void SimulatorSession::setTerminal(const Args& a)
                            "set terminal twx1 <bus> listen <host>:<port>|off");
 }
 
+void SimulatorSession::dropStorageTheModelLacks()
+{
+    if (const int dropped = definition_.dropStorageTheModelLacks())
+        host::print("main storage {}K is not a {} size; using its largest, {}K\n", dropped, definition_.model,
+                   definition_.maxMainStorageKb());
+}
+
 void SimulatorSession::setMachine(const Args& a)
 {
     need(a, 4, "set machine <property> <value>");
@@ -666,14 +673,13 @@ void SimulatorSession::setMachine(const Args& a)
         }
         definition_.chooseModel(a[3]);
         // A chosen storage size is kept only when the new model was sold with it.
-        if (const int dropped = definition_.dropStorageTheModelLacks())
-            host::print("main storage {}K is not a {} size; using its largest, {}K\n", dropped, definition_.model,
-                       definition_.maxMainStorageKb());
+        dropStorageTheModelLacks();
     } else if (key == "storage") {
         setStorage(a[3]);
     } else if (key == "csp-type") {
         refuse(settings::cspTypeRefusal(a[3]));
-        definition_.cspType = a[3];
+        definition_.selectCspType(a[3]);
+        dropStorageTheModelLacks();
     } else if (key == "csp-attachments") {
         refuse(settings::cspAttachmentsRefusal(a[3]));
         EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments);

@@ -52,7 +52,11 @@ With no model set, `ipl` takes the first of these that applies:
    identity byte they match byte for byte, and IBM's never does. On a diskette
    IPL the diskette outranks this table, so installing a release onto a disk
    another release used is judged by the release being installed.
-4. **Otherwise `advanced36`.**
+4. **Otherwise the CSP type's default:** `advanced36`, or `5362` with
+   `set machine csp-type microcode`.
+
+The microcode CSP runs only a `5362`, so with it a detected model of any other
+type is ignored and the machine is a `5362`.
 
 An identity byte no model presents (8A, or 00 on a blank disk) is no evidence.
 

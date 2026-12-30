@@ -131,6 +131,14 @@ TEST_CASE("model detection: an explicit model wins, then IBM's table, then SIM/3
     CHECK(d.origin == ModelOrigin::UnitDefinitionTable);
     CHECK(d.evidence == "system identity 89 in the table at sector 26");
 
+    // The microcode CSP does not run that model, so its own default stands.
+    EmulatorConfig microcode = c;
+    microcode.selectCspType("microcode");
+    d = detectMachineModel(microcode);
+    CHECK(d.model == "5362");
+    CHECK(d.origin == ModelOrigin::Default);
+    CHECK(d.evidence == "the media say advanced36, which csp type microcode does not run");
+
     c.model = "5362";
     c.modelOrigin = ModelOrigin::Explicit;
     d = detectMachineModel(c);

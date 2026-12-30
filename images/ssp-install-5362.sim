@@ -38,7 +38,6 @@
 
 do ../etc/sim36.sim
 
-set machine model 5362
 set machine csp-type microcode
 set machine ipl-source diskette
 set machine ipl-option 1000

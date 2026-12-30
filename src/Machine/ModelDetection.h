@@ -16,7 +16,8 @@
 //   4. the UDT SIM/36 wrote on the disk at its last IPL: its customize[0]
 //      is the model that IPL chose, as the CE's customization is on a real
 //      machine;
-//   5. advanced36.
+//   5. the CSP type's default: advanced36, or 5362 on the microcode CSP.
+// A model the CSP type does not run gives way to that default too.
 // The diskette outranks SIM/36's own table so that installing a release
 // over a disk another release used is judged by the release being
 // installed.
