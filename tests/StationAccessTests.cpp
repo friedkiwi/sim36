@@ -555,6 +555,15 @@ TEST_CASE("power cycle: the display is present again only after the guest took t
     REQUIRE(station.takePowerOffPending());
     station.clearForPowerOff();
     CHECK_FALSE(station.attentionPending());
+
+    // A new machine never saw a display that went off before.
+    session = std::make_shared<LocalTerminalSession>("station 0.2", &trace);
+    REQUIRE(station.adoptSession(session));
+    session->dispose();
+    REQUIRE(station.powerOffPending());
+    station.resetForMachine();
+    CHECK_FALSE(station.powerOffPending());
+    CHECK_FALSE(station.attentionPending());
 }
 
 TEST_CASE("power cycle: the console is repainted, never switched off")

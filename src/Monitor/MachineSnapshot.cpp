@@ -464,8 +464,9 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
             // The guest must have seen a display go off: restored, it would
-            // believe the display is on.
-            if (!s->isConsole() && !s->attached() && s->backend().powerOffPending())
+            // believe the display is on.  One that powered off never looks.
+            if (!s->isConsole() && !s->attached() && s->backend().powerOffPending() &&
+                !machine->controlProcessor().powerOffRequested())
                 throw std::runtime_error("save snapshot must wait: station " + s->id() +
                                          " was just switched off; run the machine until it is seen");
             if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))

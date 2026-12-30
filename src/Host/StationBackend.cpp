@@ -162,7 +162,12 @@ void StationBackend::bindMachine(monitor::Tracer* trace, std::function<void()> s
     if (auto s = session()) s->setTracer(trace);
 }
 
-void StationBackend::resetForMachine() { resetAttention(attached()); }
+void StationBackend::resetForMachine()
+{
+    // The new guest never saw a display that went off before.
+    takePowerOffPending();
+    resetAttention(attached());
+}
 
 void StationBackend::listen()
 {

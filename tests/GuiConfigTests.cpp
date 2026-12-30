@@ -133,6 +133,15 @@ TEST_CASE("an edited CSP type or storage size stands while other settings change
     CHECK(problemAt(d, Field::machine("csp-type")).empty());
     CHECK(problemAt(d, Field::machine("model")).empty());
 
+    // The IPL detected the model the edit brings, and it is let go again.
+    session.model = model;
+    session.modelOrigin = configuration::ModelOrigin::UnitDefinitionTable;
+    d.reset(session);
+    d.set(Field::machine("csp-type"), "microcode");
+    session.chooseModelAutomatically();
+    d.follow(session);
+    CHECK(problemAt(d, Field::machine("csp-type")).empty());
+
     session.chooseModel("5362");
     session.selectCspType("microcode");
     d.reset(session);
@@ -425,19 +434,15 @@ TEST_CASE("the open file: unsaved settings, a file read in part, and one another
     f.saved(path, "b");
     CHECK(f.overwrite(path) == Overwrite::Safe);
     CHECK_FALSE(f.unsaved("b"));
-    // `save config` typed at the monitor.
-    f.commandSaving(path);
-    f.commandSaved(path, "c");   // answered no
-    CHECK(f.unsaved("c"));
-    f.commandSaving(path);
+    // `save config` typed at the monitor, or in a file it ran.
     std::ofstream(path) << "set machine ipl-type attend\nset machine model 5364\nset machine ipl-source disk\n";
+    CHECK(f.overwrite(path) == Overwrite::Changed);
+    f.commandSaved(other, "d");
+    CHECK(f.unsaved("d"));
+    CHECK(f.overwrite(path) == Overwrite::Changed);
     f.commandSaved(path, "c");
     CHECK_FALSE(f.unsaved("c"));
     CHECK(f.overwrite(path) == Overwrite::Safe);
-    f.commandSaving(other);
-    std::ofstream(other) << "yyy\n";
-    f.commandSaved(other, "d");
-    CHECK(f.unsaved("d"));
     f.opening(path);
     f.opened(false, "a");
     CHECK(f.overwrite(path) == Overwrite::Unread);
@@ -445,10 +450,6 @@ TEST_CASE("the open file: unsaved settings, a file read in part, and one another
     CHECK(f.overwrite(path) == Overwrite::Safe);
     std::filesystem::remove_all(folder);
 
-    CHECK(gui::savedFile("SAVE config 'my file.sim' --force") == "my file.sim");
-    CHECK(gui::savedFile("save config stdout").empty());
-    CHECK(gui::savedFile("save snapshot a.s36").empty());
-    CHECK(gui::savedFile("save config").empty());
     CHECK(gui::endsSession(" QUIT"));
     CHECK(gui::endsSession("exit"));
     CHECK(gui::endsSession("panic"));

@@ -1435,6 +1435,19 @@ bool SimulatorSession::bindFailureIsFatal() const { return !sourceDirectories_.e
 
 // ---- the view for other threads
 
+std::string SimulatorSession::currentSettings() const
+{
+    try {
+        configuration::EmulatorConfig settings = definition_;
+        settings.diskettePath.clear();
+        settings.disketteReadOnly = false;
+        settings.tape.reset();
+        return ConfigurationRenderer::renderReplay(settings);
+    } catch (const std::invalid_argument&) {
+        return {};
+    }
+}
+
 void SimulatorSession::publishView()
 {
     View next;
@@ -1449,15 +1462,7 @@ void SimulatorSession::publishView()
     now.volume = definition_.volumePath;
     now.diskette = definition_.diskettePath;
     if (definition_.tape) now.tape = definition_.tape->path;
-    try {
-        configuration::EmulatorConfig settings = definition_;
-        settings.diskettePath.clear();
-        settings.disketteReadOnly = false;
-        settings.tape.reset();
-        now.settings = ConfigurationRenderer::renderReplay(settings);
-    } catch (const std::invalid_argument&) {
-        // A value `save config` refuses.
-    }
+    now.settings = currentSettings();
     now.multiplexerEndpoint = multiplexerEndpoint();
     // The drives are the guest thread's while it runs; a command that changes
     // a medium runs, and publishes, on that thread.
@@ -1886,6 +1891,7 @@ void SimulatorSession::saveConfig(const Args& a)
         std::filesystem::remove(temporary);
         throw MonitorError("cannot replace " + path + ": " + ec.message());
     }
+    saved_.push_back({path, currentSettings()});
     host::print("configuration saved to {}\n", path);
 }
 

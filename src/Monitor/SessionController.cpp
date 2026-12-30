@@ -139,6 +139,7 @@ void SessionController::loop()
             result.error = e.what();
         }
         if (!result.error.empty() && !item.quiet) host::print("error: {}\n", result.error);
+        if (session_) result.saved = session_->takeSaved();
         const bool ended = session_ && session_->quitRequested();
         if (ended) replaceSession(nullptr);
         if (!item.quiet) {

@@ -55,6 +55,7 @@ public:
     void finished(long long item, const SessionController::Result& result) override
     {
         std::lock_guard<std::mutex> lock(gate_);
+        for (const monitor::SavedConfig& c : result.saved) saved.push_back(c);
         done_[item] = result.cancelled ? "(cancelled)" : result.error;
         changed_.notify_all();
     }
@@ -80,6 +81,7 @@ public:
     int started = 0;
     int ended = 0;
     std::string startError, startSettings;
+    std::vector<monitor::SavedConfig> saved;
 
 private:
     std::mutex gate_;
@@ -169,6 +171,13 @@ TEST_CASE("cancel ends the running item only")
     CHECK(events.wait(change).empty());
     CHECK_FALSE(events.startSettings.empty());
     CHECK(events.startSettings != controller.status().settings);
+    // Files saved by a command file that fails afterwards, as they were.
+    CommandFile target(""), inner("save config '" + target.path() + "' --force\nset machine ipl-type unattend\nnonsense\n");
+    CHECK_FALSE(events.wait(controller.submit("do '" + inner.path() + "'")).empty());
+    REQUIRE(events.saved.size() == 1);
+    CHECK(std::filesystem::equivalent(events.saved[0].path, target.path()));
+    CHECK(events.saved[0].settings.find("ipl-type attend") != std::string::npos);
+    CHECK(events.saved[0].settings != controller.status().settings);
     const long long waiting = controller.post([&](monitor::SimulatorSession&) {
         controller.cancel();
         host::OperatorIo::current().cancellation().check();

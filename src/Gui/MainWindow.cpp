@@ -481,14 +481,7 @@ void MainWindow::typed(const std::string& line)
         leave(false, [this, line] { controller_->submit(line); });
         return;
     }
-    const long long item = controller_->submit(line);
-    const std::string file = savedFile(line);
-    if (file.empty()) return;
-    // It may be the open file.
-    onDisk_.commandSaving(file);
-    track(item, [this, file](const Result& result) {
-        if (result.ok()) onDisk_.commandSaved(file, controller_->status().settings);
-    });
+    controller_->submit(line);
 }
 
 void MainWindow::ipl(const std::string& line)
@@ -557,6 +550,8 @@ void MainWindow::poll(monitor::SessionController::Work work, Done done)
 
 void MainWindow::onFinished(long long item, const Result& result)
 {
+    if (!controller_) return;   // Windows is logging off
+    for (const monitor::SavedConfig& s : result.saved) onDisk_.commandSaved(s.path, s.settings);
     const auto it = waiting_.find(item);
     if (it != waiting_.end()) {
         const Done done = std::move(it->second);
@@ -615,7 +610,7 @@ void MainWindow::save(bool as, std::function<void()> saved)
             return;
         }
         file_ = file;
-        onDisk_.saved(narrow(file), controller_->status().settings);
+        if (!result.saved.empty()) onDisk_.saved(narrow(file), result.saved.back().settings);
         updateTitle();
         if (saved) saved();
     });

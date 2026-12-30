@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Configuration/ConfigCheck.h"
@@ -98,6 +99,12 @@ struct SessionStatus {
     std::vector<std::string> guiStations;   // port.address, the console first
     // What `save config` would write, less the diskette and tape drives,
     // whose media change while a machine runs.  To compare, not to show.
+    std::string settings;
+};
+
+// A file `save config` wrote, with SessionStatus::settings as they were then.
+struct SavedConfig {
+    std::string path;
     std::string settings;
 };
 
@@ -211,6 +218,8 @@ public:
 
     // Any thread.
     SessionStatus status();
+    // Session thread: the files saved since the last call, in order.
+    std::vector<SavedConfig> takeSaved() { return std::exchange(saved_, {}); }
 
     // ---- IStationMultiplexerHost, called from the multiplexer's client
     // threads: they read the published view, never the machine.
@@ -355,6 +364,9 @@ private:
     View view_;
     const MonitorCli* statusMonitor_ = nullptr;   // null while there is no machine
     bool quitRequested_ = false;
+    std::vector<SavedConfig> saved_;
+    // SessionStatus::settings; empty when `save config` refuses a value.
+    std::string currentSettings() const;
     std::vector<std::filesystem::path> sourceDirectories_;
     std::set<std::string> activeFiles_;
     std::map<std::string, std::unique_ptr<host::StationBackend>> stationBackends_;

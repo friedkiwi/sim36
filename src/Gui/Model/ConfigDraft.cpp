@@ -268,7 +268,8 @@ bool ConfigDraft::follow(const Config& session)
         return true;
     }
     mergeSession(draft_, base_, session);
-    if (!session.modelExplicit() && !draft_.modelExplicit() && draft_.model == base_.model) {
+    if (!session.modelExplicit() && !draft_.modelExplicit() && draft_.model == base_.model &&
+        draft_.cspType == base_.cspType) {
         // The IPL detects the model; nobody chose it, nor a CSP that brings one.
         draft_.model = session.model;
         draft_.modelOrigin = session.modelOrigin;

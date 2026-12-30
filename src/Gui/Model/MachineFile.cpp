@@ -69,12 +69,9 @@ bool OpenFile::isOpen(const std::string& path) const
     return path == path_ || std::filesystem::equivalent(std::filesystem::u8path(path), std::filesystem::u8path(path_), ec);
 }
 
-void OpenFile::commandSaving(const std::string& path) { before_ = stampOf(path); }
-
 void OpenFile::commandSaved(const std::string& path, const std::string& settings)
 {
-    // The command also ends well when its question was answered no.
-    if (isOpen(path) && !(stampOf(path) == before_)) saved(path_, settings);
+    if (isOpen(path)) saved(path_, settings);
 }
 
 OpenFile::Overwrite OpenFile::overwrite(const std::string& path) const
@@ -84,18 +81,6 @@ OpenFile::Overwrite OpenFile::overwrite(const std::string& path) const
     if (!now) return Overwrite::Safe;   // gone: nothing to lose
     if (!complete_) return Overwrite::Unread;
     return now == stamp_ ? Overwrite::Safe : Overwrite::Changed;
-}
-
-std::string savedFile(const std::string& line)
-{
-    try {
-        const std::vector<std::string> words = monitor::CommandRegistry::canonicalize(monitor::CommandLine::tokenize(line));
-        const bool saves = words.size() >= 3 && monitor::equalsIgnoreCase(words[0], "save") &&
-                           monitor::equalsIgnoreCase(words[1], "config") && !monitor::equalsIgnoreCase(words[2], "stdout");
-        return saves ? words[2] : std::string();
-    } catch (const std::exception&) {
-        return {};
-    }
 }
 
 bool endsSession(const std::string& line)

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "Monitor/SimulatorSession.h"
 
@@ -22,6 +23,7 @@ public:
         std::string error;       // empty when it worked; as the command line shows it
         host::TaskFailure failure;   // the same for a dialog, when it was a task
         bool cancelled = false;
+        std::vector<SavedConfig> saved;   // also when the item failed later
         bool ok() const { return error.empty() && !cancelled; }
     };
 
