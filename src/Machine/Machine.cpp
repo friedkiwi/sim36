@@ -326,7 +326,35 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
                                           });
             break;
         }
+        plugTwinaxPrinters(*microcode);
     }
+}
+
+// On the microcode CSP the configured printers are twinax printer stations,
+// except on a bus that is a TWX1 cable: that one has no station of ours.
+void Machine::plugTwinaxPrinters(processors::microcode::MicrocodeControlProcessor& microcode)
+{
+    using Station = processors::microcode::TwinaxPrinterStation;
+    for (auto& p : printers_) {
+        if (config.twx1Bus(p->port())) continue;
+        twinaxPrinters_.push_back(std::make_unique<TwinaxPrinterHost>(*p, TwinaxPrinterHost::deviceIdFor(p->deviceCode())));
+        Station& station = twinaxPrinters_.back()->station();
+        microcode.twinaxCabling().plug(p->port(), p->address(), &station);
+        station.setMessageLog([this] { return trace.on(monitor::TraceWs); },
+                              [this, &microcode, port = p->port(), address = p->address()](
+                                  const std::vector<uint8_t>& sent,
+                                  const std::vector<processors::microcode::TwinaxFrame>& answer) {
+                                  trace.ws("twinax {} {}: {} [{}]", port, address, Station::messageText(sent, answer),
+                                           microcode.state().instructions);
+                              });
+    }
+}
+
+const TwinaxPrinterHost* Machine::twinaxPrinter(const devices::VirtualPrinter& printer) const
+{
+    for (const auto& host : twinaxPrinters_)
+        if (&host->printer() == &printer) return host.get();
+    return nullptr;
 }
 
 // A TWX1 bus on the native control storage model: any of its addresses may
@@ -375,6 +403,7 @@ Machine::~Machine()
         microcode->twinaxCabling() = {};
     twinaxConsoleHost_.reset();
     twinaxConsole_.reset();
+    twinaxPrinters_.clear();
     stations_.clear();
     printers_.clear();
     twinaxAddresses_.clear();
@@ -547,6 +576,28 @@ void Machine::reset()
 
 namespace sim36::machine {
 
+bool Machine::restorePrinters(const monitor::MachineSnapshot::RuntimeState& s, std::string& failure)
+{
+    for (const auto& saved : s.printers) {
+        devices::VirtualPrinter* printer = findPrinter(saved.id);
+        if (printer == nullptr) {
+            failure = "checkpoint printer " + saved.id + " is absent";
+            return false;
+        }
+        printer->restoreCheckpoint(saved.pubAddress, saved.outputStreams, saved.outputBytes,
+                                   saved.hasLastOutput ? &saved.lastOutput : nullptr);
+        host::PrinterBackend::HostState host;
+        host.console.cells = saved.carriageCells;
+        host.console.column = saved.carriageColumn;
+        host.console.line = saved.carriageLine;
+        host.console.ideographic = saved.carriageIdeographic;
+        host.console.pending = saved.carriagePending;
+        host.job = saved.job;
+        printer->backend().restoreHostState(host);
+    }
+    return true;
+}
+
 bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s, std::string& failure)
 {
     // A microcode CSP machine's record goes back whole into its control
@@ -565,7 +616,7 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
             failure = e.what();
             return false;
         }
-        return true;
+        return restorePrinters(s, failure);
     }
     if (s.main.size() != static_cast<std::size_t>(state.backingBytes())) {
         failure = "checkpoint main-storage size does not match its machine definition";
@@ -626,23 +677,7 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
         if (saved.hasConsole && ws->backend().isConsoleAttachment()) ws->backend().restoreConsoleCheckpoint(saved.console);
         ws->repaintFromImage();
     }
-    for (const auto& saved : s.printers) {
-        devices::VirtualPrinter* printer = findPrinter(saved.id);
-        if (printer == nullptr) {
-            failure = "checkpoint printer " + saved.id + " is absent";
-            return false;
-        }
-        printer->restoreCheckpoint(saved.pubAddress, saved.outputStreams, saved.outputBytes,
-                                   saved.hasLastOutput ? &saved.lastOutput : nullptr);
-        host::PrinterBackend::HostState host;
-        host.console.cells = saved.carriageCells;
-        host.console.column = saved.carriageColumn;
-        host.console.line = saved.carriageLine;
-        host.console.ideographic = saved.carriageIdeographic;
-        host.console.pending = saved.carriagePending;
-        host.job = saved.job;
-        printer->backend().restoreHostState(host);
-    }
+    if (!restorePrinters(s, failure)) return false;
 
     if (s.hasTapePosition) {
         storage::ITapeBackend* tape = media_->tape.medium();

@@ -336,6 +336,8 @@ void MonitorCli::stations()
                    b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle");
         fmt::print("        role printer   pub {:<10} object name {}\n",
                    p.pubAddress == 0 ? std::string("not built") : fmt::format("{:06X}", p.pubAddress), b.objectName);
+        if (const machine::TwinaxPrinterHost* twinax = m_.twinaxPrinter(p))
+            fmt::print("        {}\n", twinax->station().statusText());
         if (!b.terminalType().empty() || !b.deviceName().empty())
             fmt::print("        terminal {}  devname {}\n", b.terminalType().empty() ? "-" : b.terminalType(),
                        b.deviceName().empty() ? "-" : b.deviceName());

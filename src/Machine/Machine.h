@@ -25,12 +25,17 @@
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
 #include "Processors/IControlProcessor.h"
+#include "Machine/TwinaxPrinterHost.h"
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Storage/DiskBackend.h"
 #include "Storage/Vtoc.h"
 #include "Monitor/MachineSnapshot.h"
 
 namespace sim36::monitor { class MachineSnapshot; }
+
+namespace sim36::processors::microcode {
+class MicrocodeControlProcessor;
+}
 
 namespace sim36::machine {
 
@@ -133,6 +138,9 @@ public:
     // in `role console`.
     processors::microcode::TwinaxDisplayStation* twinaxConsole() { return twinaxConsole_.get(); }
     TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
+    // A configured printer's twinax station on the microcode CSP; nullptr on
+    // the native CSP and for a printer on a TWX1 bus.
+    const TwinaxPrinterHost* twinaxPrinter(const devices::VirtualPrinter& printer) const;
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;
     // Guest time is held to real time: the 5362's line card has a link that
@@ -183,6 +191,12 @@ private:
     // lets it go first.
     std::unique_ptr<processors::microcode::TwinaxDisplayStation> twinaxConsole_;
     std::unique_ptr<TwinaxConsoleHost> twinaxConsoleHost_;
+    // The printers as twinax stations (microcode CSP only), which borrow
+    // from printers_.
+    std::vector<std::unique_ptr<TwinaxPrinterHost>> twinaxPrinters_;
+    void plugTwinaxPrinters(processors::microcode::MicrocodeControlProcessor& microcode);
+    // The printers' part of restoreCheckpoint.
+    bool restorePrinters(const monitor::MachineSnapshot::RuntimeState& s, std::string& failure);
     // The TWX1 cables plugged into the controller, traced.
     class PacedCable;
     void holdTwinaxLine(uint64_t guest, const host::TwinaxCable& cable);

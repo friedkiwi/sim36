@@ -516,10 +516,11 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
                     w.file(tape);
                 });
             if (machine != nullptr) {
-                if (microcodeOf(*machine) != nullptr)
+                if (microcodeOf(*machine) != nullptr) {
                     parts.emplace_back(kSectionMicrocode,
                                        [&](Writer& w) { w.raw(microcodeRecord.data(), microcodeRecord.size()); });
-                else
+                    parts.emplace_back(kSectionPrinters, [&](Writer& w) { writePrinters(w, *machine); });
+                } else
                     parts.emplace_back(kSectionNative, [&](Writer& w) { writeRuntime(w, *machine); });
             }
             std::vector<long long> lengths;
@@ -791,6 +792,8 @@ MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
                     r.raw(answer.runtime->microcodeRecord.data(), answer.runtime->microcodeRecord.size(),
                           "microcode CSP record");
                 haveRuntime = true;
+            } else if (n == kSectionPrinters && answer.runtime != nullptr && answer.runtime->microcode) {
+                readPrinters(r, *answer.runtime);
             } else {
                 r.skip(section.length);
             }
@@ -1226,6 +1229,13 @@ void MachineSnapshot::writeRuntime(Writer& w, machine::Machine& m)
             w.bytes(state.readCommand);
         }
     }
+    writePrinters(w, m);
+}
+
+// What the printers were printing: in the native record, and a section of
+// its own beside the microcode CSP's.
+void MachineSnapshot::writePrinters(Writer& w, machine::Machine& m)
+{
     w.i32(static_cast<int32_t>(m.printers().size()));
     for (auto& p : m.printers()) {
         w.string(p->id());
@@ -1375,6 +1385,12 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
         }
         s.stations.push_back(std::move(x));
     }
+    readPrinters(r, s);
+    return s;
+}
+
+void MachineSnapshot::readPrinters(Reader& r, RuntimeState& s)
+{
     int printers = boundedInt(r.i32(), 0, 1024, "printer-state count");
     for (int i = 0; i < printers; i++) {
         PrinterState x;
@@ -1392,7 +1408,6 @@ MachineSnapshot::RuntimeState MachineSnapshot::readRuntime(Reader& r)
         if (!r.bytes(x.job, 256 * 1024 * 1024, "printer job")) invalid("printer job is absent");
         s.printers.push_back(std::move(x));
     }
-    return s;
 }
 
 }  // namespace sim36::monitor

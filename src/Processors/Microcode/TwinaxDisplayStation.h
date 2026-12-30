@@ -202,6 +202,9 @@ public:
     // One message as a log line: "10 -> 00@0" style, hex bytes, the
     // answer's frames as data@address.
     static std::string messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer);
+    // The same with the command's name given (a printer has its own).
+    static std::string messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer,
+                                   const char* name);
 
     // ---- the screen -----------------------------------------------------
     // The first 1920 positions: the whole 24 x 80 screen.

@@ -196,6 +196,7 @@ add_library(sim36core STATIC
     src/Machine/MspRegisters.cpp
     src/Machine/Scheduler.cpp
     src/Machine/TwinaxConsoleHost.cpp
+    src/Machine/TwinaxPrinterHost.cpp
     src/Processors/InstructionSet.cpp
     src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp
@@ -228,6 +229,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/Attachments/Tape6157.cpp
     src/Processors/Microcode/Attachments/LineCard.cpp
     src/Processors/Microcode/TwinaxDisplayStation.cpp
+    src/Processors/Microcode/TwinaxPrinterStation.cpp
     src/Processors/Microcode/CspCheckpoint.cpp
     src/Processors/ControlStorage/SvcTable.cpp
     src/Processors/ControlStorage/ActionControlElement.cpp
@@ -369,6 +371,7 @@ add_executable(sim36_tests
     tests/LineCardModuleTests.cpp
     tests/TwinaxStationTests.cpp
     tests/TwinaxControllerTests.cpp
+    tests/TwinaxPrinterStationTests.cpp
     tests/TwinaxScreenTests.cpp
     tests/Twx1Tests.cpp
     tests/TracerTests.cpp

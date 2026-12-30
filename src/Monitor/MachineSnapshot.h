@@ -96,6 +96,9 @@ public:
     static constexpr const char* kSectionTapeFile = "tape0.file";
     static constexpr const char* kSectionNative = "runtime.native";
     static constexpr const char* kSectionMicrocode = "runtime.microcode";
+    // After the microcode CSP's record; a checkpoint without it has printers
+    // that were printing nothing.
+    static constexpr const char* kSectionPrinters = "runtime.printers";
 
     // One section of a checkpoint: its name, where its bytes start in the
     // decompressed stream, and how many there are.
@@ -239,7 +242,9 @@ private:
     static void writeConfig(Writer& w, const configuration::EmulatorConfig& c);
     static configuration::EmulatorConfig readConfig(Reader& r);
     static void writeRuntime(Writer& w, machine::Machine& m);
+    static void writePrinters(Writer& w, machine::Machine& m);
     static RuntimeState readRuntime(Reader& r);
+    static void readPrinters(Reader& r, RuntimeState& s);
     static Index readIndex(Reader& r);
     static void writeDisplay(Writer& w, const host::ConsoleDisplay::RetainedState& d);
     static host::ConsoleDisplay::RetainedState readDisplay(Reader& r);
