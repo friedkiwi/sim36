@@ -92,6 +92,15 @@ bool IplSourceTable::tryNormalizeType(const std::string& value, std::string& nor
     return false;
 }
 
+bool IplSourceTable::isKnown(const std::string& source)
+{
+    const std::string s = trim(source.empty() ? "disk" : source);
+    if (startsWith0x(s)) return true;
+    for (const Source& known : sources())
+        if (monitor::equalsIgnoreCase(s, known.name)) return true;
+    return false;
+}
+
 int IplSourceTable::encode(const std::string& source, const std::string& iplType)
 {
     int v = 0;

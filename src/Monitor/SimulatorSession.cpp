@@ -188,15 +188,16 @@ std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file
     return session;
 }
 
-std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file, bool guiTerminals, std::string& error)
+std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file, bool guiTerminals,
+                                                         std::exception_ptr& stopped)
 {
     if (!file.empty() && looksLikeLegacyConfig(file)) return open(file, guiTerminals);
     auto session = std::make_unique<SimulatorSession>();
     session->setGuiTerminals(guiTerminals);
     try {
         if (!file.empty()) session->executeFile(file, false);
-    } catch (const std::exception& e) {
-        error = e.what();
+    } catch (const std::exception&) {
+        stopped = std::current_exception();
     }
     session->activateConfiguredServices();
     return session;
@@ -256,6 +257,10 @@ void SimulatorSession::executeFile(const std::string& path, bool echo)
                 execute(line);
             } catch (const CommandFileError&) {
                 throw;
+            } catch (const host::Cancelled& e) {
+                throw host::Cancelled(fmt::format("{}:{}: {}", key, lineNo, e.what()));
+            } catch (const host::TaskError& e) {
+                throw CommandFileError(key, lineNo, e.what(), e.failure());
             } catch (const std::exception& e) {
                 throw CommandFileError(key, lineNo, e.what());
             }

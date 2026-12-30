@@ -84,6 +84,10 @@ int main(int argc, char** argv)
         }
         if (result.count("config") != 0) {
             cfgPath = result["config"].as<std::string>();
+            if (cfgPath.empty()) {
+                fmt::print(stderr, "not found: \n");
+                return 2;
+            }
         }
         if (result.count("script") != 0) script = result["script"].as<std::string>();
         if (result.count("trace") != 0) trace = result["trace"].as<std::string>();
