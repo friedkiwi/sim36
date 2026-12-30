@@ -192,7 +192,7 @@ TEST_CASE("display terminal: colours, and what is not to be seen")
     CHECK(DisplayTerminal::look(0x32).separators);
     CHECK(DisplayTerminal::look(0x38).color == Color::Pink);
     CHECK(DisplayTerminal::look(0x3A).color == Color::Blue);
-    for (const uint8_t hidden : {0x27, 0x2F, 0x37, 0x3F}) CHECK(DisplayTerminal::look(hidden).hidden);
+    for (const uint8_t hidden : Bytes{0x27, 0x2F, 0x37, 0x3F}) CHECK(DisplayTerminal::look(hidden).hidden);
 
     Display d;
     // A password field, then text on the next line.
