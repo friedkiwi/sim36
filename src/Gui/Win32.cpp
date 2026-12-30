@@ -154,6 +154,15 @@ std::wstring chooseFolder(HWND owner, const std::wstring& start)
     return chosen;
 }
 
+std::wstring documentsFolder()
+{
+    std::wstring folder;
+    PWSTR path = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &path))) folder = path;
+    CoTaskMemFree(path);
+    return folder;
+}
+
 void showError(HWND owner, const std::wstring& message)
 {
     MessageBoxW(owner, message.c_str(), text(IDS_APP_TITLE).c_str(), MB_OK | MB_ICONERROR);

@@ -1,4 +1,4 @@
-// The rows of the Network Terminals tab, and the commands for one.
+// The rows of the Network Terminals window, and the commands for one.
 #pragma once
 
 #include <string>

@@ -7,7 +7,7 @@
 #include "Gui/Model/MachineFile.h"
 #include "Gui/PanelPage.h"
 #include "Gui/PrintersPage.h"
-#include "Gui/TerminalsPage.h"
+#include "Gui/NewMediumDialog.h"
 #include "Host/HostFile.h"
 #include "Monitor/CommandFileReview.h"
 #include "Monitor/ConfigurationRenderer.h"
@@ -94,6 +94,7 @@ MainWindow::~MainWindow()
     // The session thread has ended; events it left would leak.
     MSG m{};
     while (PeekMessageW(&m, nullptr, WM_APP_STARTED, WM_APP_ENDED, PM_REMOVE)) delete reinterpret_cast<Event*>(m.lParam);
+    networkTerminals_.reset();
     pages_.clear();
     if (images_ != nullptr) ImageList_Destroy(images_);
     if (font_ != nullptr) DeleteObject(font_);
@@ -124,6 +125,7 @@ bool MainWindow::create(int show, const std::wstring& file)
                               reinterpret_cast<HMENU>(IDC_STATUS), instance(), nullptr);
     controller_ = std::make_unique<monitor::SessionController>(*this, true);
     createPages();
+    networkTerminals_ = std::make_unique<TerminalsWindow>(*this);
     dpiChanged(dpiOf(window_), nullptr);
     io_.attach(window_);
     showPage(0);
@@ -155,6 +157,7 @@ int MainWindow::run()
 bool MainWindow::translate(MSG& m)
 {
     if (download_ && download_->translate(m)) return true;
+    if (networkTerminals_ && networkTerminals_->translate(m)) return true;
     if (m.message < WM_KEYFIRST || m.message > WM_KEYLAST) return false;
     if (GetAncestor(m.hwnd, GA_ROOT) != window_) return false;
     const int shown = shownPage();
@@ -312,7 +315,6 @@ void MainWindow::createPages()
     addPage(std::make_unique<PanelPage>(*this, window_));
     addPage(std::make_unique<ConfigPage>(*this, window_));
     addPage(std::make_unique<PrintersPage>(*this, window_));
-    addPage(std::make_unique<TerminalsPage>(*this, window_));
 }
 
 void MainWindow::insertPage(std::size_t at, std::unique_ptr<Page> page)
@@ -505,6 +507,7 @@ void MainWindow::onStarted(const std::string& file, const std::string& error)
     file_ = widen(file);
     updateTitle();
     for (auto& page : pages_) page->sessionStarted();
+    networkTerminals_->sessionStarted();
     refresh();
     // The new session may have brought pages.
     if (installing_) setInstalling(true);
@@ -515,6 +518,7 @@ void MainWindow::onEnded()
 {
     sessionOpen_ = false;
     for (auto& page : pages_) page->sessionEnded();
+    networkTerminals_->sessionEnded();
     refresh();
     if (askYesNo(window_, text(IDS_NEW_SESSION), true)) open(file_);
     else DestroyWindow(window_);
@@ -606,6 +610,13 @@ void MainWindow::menuCommand(int id)
     case IDM_MACHINE_PANIC:
         if (askYesNo(window_, text(IDS_PANIC_CONFIRM))) command("panic");
         break;
+    case IDM_DISKETTE_NEW:
+    case IDM_TAPE_NEW: {
+        const std::string line = NewMediumDialog(id == IDM_TAPE_NEW).run(window_);
+        if (!line.empty()) command(line);
+        break;
+    }
+    case IDM_MACHINE_TERMINALS: networkTerminals_->show(); break;
     case IDM_MACHINE_CONFIG:
         for (std::size_t i = 0; i < pages_.size(); ++i)
             if (dynamic_cast<ConfigPage*>(pages_[i].get()) != nullptr) showPage(static_cast<int>(i));
@@ -754,8 +765,10 @@ void MainWindow::refresh()
         {IDM_MACHINE_STOP, idle && shown_.running},
         {IDM_MACHINE_RESET, idle && shown_.constructed},
         {IDM_MACHINE_PANIC, idle},
+        {IDM_DISKETTE_NEW, idle},
         {IDM_DISKETTE_INSERT, idle},
         {IDM_DISKETTE_EJECT, idle && !shown_.diskette.empty()},
+        {IDM_TAPE_NEW, idle},
         {IDM_TAPE_MOUNT, idle},
         {IDM_TAPE_UNLOAD, idle && !shown_.tape.empty()},
     };
@@ -783,6 +796,7 @@ void MainWindow::refresh()
     }
     const int shown = shownPage();
     if (shown >= 0 && shown < static_cast<int>(pages_.size())) pages_[static_cast<std::size_t>(shown)]->refresh(shown_);
+    if (networkTerminals_) networkTerminals_->refresh(shown_);
 }
 
 }  // namespace sim36::gui

@@ -1,14 +1,17 @@
-// The Network Terminals and Printers tabs without their windows.
+// The Network Terminals window, the Printers tab and Media > New without their windows.
 #include <doctest/doctest.h>
 
 #include <chrono>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "Gui/Model/NewMedium.h"
 #include "Gui/Model/PrinterJobs.h"
 #include "Gui/Model/RowSync.h"
 #include "Gui/Model/TerminalRows.h"
+#include "Monitor/SimulatorSession.h"
 #include "TempPath.h"
 
 using namespace sim36;
@@ -225,4 +228,45 @@ TEST_CASE("printer form: its shapes stay on the page, in the paper's colours")
         CHECK(labels == 140);
         CHECK(holes == 44);
     }
+}
+
+namespace {
+
+// Not there yet; with a space, as a user's folders have.
+std::filesystem::path mediumFile(const std::string& name)
+{
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / (test::processTag() + " " + name);
+    std::filesystem::remove(path);
+    return path;
+}
+
+}  // namespace
+
+TEST_CASE("new medium: every diskette type offered can be created, and no two look the same")
+{
+    std::set<std::string> labels;
+    const auto formats = storage::BlankMedia::disketteFormats();
+    REQUIRE(!formats.empty());
+    CHECK(disketteKilobytes(formats.front()) == 1225);
+    for (const auto& f : formats) {
+        CHECK(labels.insert(f.typeName() + " " + std::to_string(disketteKilobytes(f))).second);
+        const std::filesystem::path path = mediumFile("new diskette.img");
+        monitor::SimulatorSession session;
+        session.execute(createDisketteCommand(path.u8string(), f));
+        CHECK(std::filesystem::file_size(path) == static_cast<std::uintmax_t>(f.totalBytes()));
+        CHECK(session.definition().diskettePath == path.u8string());
+        // Again over the same file: the operator has agreed.
+        session.execute(createDisketteCommand(path.u8string(), f));
+        CHECK(session.definition().diskettePath == path.u8string());
+    }
+}
+
+TEST_CASE("new medium: a tape is labelled and mounted")
+{
+    const std::filesystem::path path = mediumFile("new tape.tap");
+    monitor::SimulatorSession session;
+    session.execute(createTapeCommand(path.u8string(), "TAPE01"));
+    CHECK(std::filesystem::file_size(path) > 80);
+    REQUIRE(session.definition().tape);
+    CHECK(session.definition().tape->path == path.u8string());
 }

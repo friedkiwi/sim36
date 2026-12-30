@@ -41,10 +41,13 @@ UINT stateId(JobState state)
     return 0;
 }
 
-int barWidth(HWND bar)
+// In the middle of a row; returns the bar's width.
+int placeBar(HWND bar, int x, int y, int row)
 {
     SIZE s{};
     SendMessageW(bar, TB_GETMAXSIZE, 0, reinterpret_cast<LPARAM>(&s));
+    const int height = std::min(row, static_cast<int>(s.cy));
+    MoveWindow(bar, x, y + (row - height) / 2, s.cx, height, TRUE);
     return s.cx;
 }
 
@@ -91,11 +94,11 @@ PrintersPage::PrintersPage(Shell& shell, HWND parent) : Page(shell), wanted_(std
                                             {0, 0},
                                             {IDM_JOB_END, IDS_JOB_END}});
     list_ = std::make_unique<RowList>(window_, IDC_PRINTERS_JOBS,
-                                      std::vector<RowList::Column>{{IDS_COLUMN_TIME, 115},
-                                                                   {IDS_COLUMN_PRINTER, 55},
-                                                                   {IDS_COLUMN_TITLE, 150},
-                                                                   {IDS_COLUMN_PAGES, 50, true},
-                                                                   {IDS_COLUMN_STATE, 75}},
+                                      std::vector<RowList::Column>{{IDS_COLUMN_TIME, 110},
+                                                                   {IDS_COLUMN_PRINTER, 50},
+                                                                   {IDS_COLUMN_TITLE, 140},
+                                                                   {IDS_COLUMN_PAGES, 45, true},
+                                                                   {IDS_COLUMN_STATE, 70}},
                                       true, true, IDS_JOBS_NONE);
     list_->showSort(static_cast<int>(sort_), ascending_);
     pageBar_ = createBar(IDC_PRINTERS_PAGES, {{IDM_PAGE_PREVIOUS, IDS_PAGE_PREVIOUS},
@@ -254,14 +257,13 @@ void PrintersPage::layout()
     const int height = static_cast<int>(r.bottom);
     const int gap = scaled(window_, 6);
     const int row = scaled(window_, 28);
-    MoveWindow(bar_, 0, 0, width, row, TRUE);
+    placeBar(bar_, 0, 0, row);
     const int splitter = scaled(window_, kSplitter);
     const int least = std::min(scaled(window_, kMinimumPane), width / 2);
     const int left = std::clamp(static_cast<int>(width * split_), least, std::max(least, width - splitter - least));
     const int right = left + splitter;
     MoveWindow(list_->window(), 0, row, left, std::max(0, height - row), TRUE);
-    const int pages = barWidth(pageBar_);
-    MoveWindow(pageBar_, right, row, pages, row, TRUE);
+    const int pages = placeBar(pageBar_, right, row, row);
     MoveWindow(pageLabel_, right + pages + gap, row, std::max(0, width - right - pages - gap), row, TRUE);
     MoveWindow(preview_->window(), right, 2 * row, std::max(0, width - right), std::max(0, height - 2 * row), TRUE);
     const int button = std::min(width, scaled(window_, 200));
@@ -671,7 +673,7 @@ void PrintersPage::print()
     d.nStartPage = START_PAGE_GENERAL;
     // The default printer's settings, for the paper's direction.  Without a
     // default printer the dialog starts from its own.
-    d.Flags = PD_RETURNDEFAULT;
+    d.Flags = PD_RETURNDEFAULT | PD_NOWARNING | PD_NOPAGENUMS;
     if (SUCCEEDED(PrintDlgExW(&d))) turnPaper(d.hDevMode, document->form.width > document->form.height);
     d.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION;
     d.nPageRanges = 1;

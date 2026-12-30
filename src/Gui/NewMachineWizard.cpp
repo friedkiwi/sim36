@@ -1,7 +1,5 @@
 #include "Gui/NewMachineWizard.h"
 
-#include <shlobj.h>
-
 #include <filesystem>
 
 #include "Install/ReleaseDefinition.h"
@@ -24,15 +22,6 @@ std::vector<const install::ReleaseDefinition*> offered()
 std::wstring releaseName(const install::ReleaseDefinition& d)
 {
     return text(IDS_WIZARD_RELEASE, widen(d.id.substr(1)));   // "r5.1"
-}
-
-std::wstring documents()
-{
-    std::wstring folder;
-    PWSTR path = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &path))) folder = path;
-    CoTaskMemFree(path);
-    return folder;
 }
 
 bool exists(const std::wstring& path)
@@ -231,7 +220,7 @@ void NewMachineWizard::suggestDisk()
 {
     const std::wstring now = diskText();
     if (!now.empty() && now != suggested_) return;
-    const std::wstring folder = documents();
+    const std::wstring folder = documentsFolder();
     if (folder.empty()) return;
     suggested_ = folder + L"\\" + text(IDS_WIZARD_DISK_NAME, widen(choice_.install.release));
     SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK), suggested_.c_str());
