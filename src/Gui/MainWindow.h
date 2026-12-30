@@ -9,6 +9,7 @@
 #include "Gui/GuiIo.h"
 #include "Gui/NewMachineWizard.h"
 #include "Gui/Page.h"
+#include "Gui/SrcDisplay.h"
 #include "Gui/TaskWindow.h"
 #include "Gui/TerminalPage.h"
 #include "Gui/Win32.h"
@@ -32,6 +33,7 @@ public:
     void poll(monitor::SessionController::Work work, Done done) override;
     void definitionChanged() override {}
     void selectPage(Page& page) override;
+    void titleChanged(Page& page) override;
 
 private:
     // Session thread; each posts to the window.
@@ -89,6 +91,7 @@ private:
     HMENU menu_ = nullptr;
     HACCEL accelerators_ = nullptr;
     HIMAGELIST images_ = nullptr;
+    std::unique_ptr<SrcDisplay> src_;   // on the toolbar, at its right end
     HFONT font_ = nullptr;
     std::vector<std::unique_ptr<Page>> pages_;
     std::vector<TerminalPage*> terminals_;   // the first of pages_

@@ -55,6 +55,8 @@ public:
     // ---- the live monitor: a guest thread owns the machine while it runs
     // True while a guest thread owns the machine.
     bool executionActive() const { return liveRunning_.load(); }
+    // The system reference code on the panel, -1 when dark.  Any thread.
+    int displayedSrc() const { return m_.state.displayedSrc(); }
     // True when a caller on some other thread must marshal its command onto
     // the guest thread instead of running it itself.
     bool shouldMarshal() const;

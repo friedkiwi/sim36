@@ -70,7 +70,8 @@ const std::vector<Command>& table()
         {"export", L::Machine, "session", "export diskette0 <file.imd> [--yes]", "write the diskette to an ImageDisk file", {}},
         {"fetch", L::Any, "session", "fetch firmware <model>|all [--offline]", "download the IPL ROS files of the hardware CSP", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
-        {"disconnect", L::Any, "session", "disconnect station <id>", "hang up on a station's client", {}},
+        {"disconnect", L::Any, "session", "disconnect station <id> | disconnect client <address:port>",
+         "hang up on a station's client, or on one on the station menu", {}},
         {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
          "release the constructed machine, or switch a display off and on", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
@@ -607,8 +608,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 3) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
-    } else if ((verb == "remove" || verb == "disconnect") && pos == 1) {
+    } else if (verb == "remove" && pos == 1) {
         words({"station"});
+    } else if (verb == "disconnect" && pos == 1) {
+        words({"client", "station"});
     } else if (verb == "autoinstall") {
         if (pos == 1) {
             words({"list", "media", "check"});

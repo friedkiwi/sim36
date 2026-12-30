@@ -86,6 +86,7 @@ struct SessionStatus {
     bool open = false;                 // false: there is no session
     bool constructed = false;
     bool running = false;
+    int src = -1;                      // the system reference code; -1 when dark
     std::string model;
     std::string cspType;
     bool microcodeCsp = false;
@@ -95,6 +96,15 @@ struct SessionStatus {
     std::string multiplexerEndpoint;   // empty when it is not running
     std::vector<std::string> mediaLines;
     std::vector<std::string> guiStations;   // port.address, the console first
+};
+
+// One place a terminal can connect to besides the station multiplexer.
+struct TerminalListener {
+    int twx1Bus = -1;       // the bus of a TWX1 cable, or -1
+    std::string station;    // port.address of a station with its own listener
+    std::string endpoint;
+    bool listening = false;
+    std::string client;     // address:port; empty when none is connected
 };
 
 // The multiplexer asks the CHASSIS, not the machine, because it has to
@@ -127,6 +137,9 @@ public:
     // Nothing without a machine or on a CSP without a panel.  From the thread
     // that runs the commands.
     std::optional<PanelState> panelState();
+    // The stations' own listeners in station order, then the TWX1 buses, as
+    // the definition has them.  From the thread that runs the commands.
+    std::vector<TerminalListener> terminalListeners() const;
 
     void activateConfiguredServices();
 
@@ -236,7 +249,9 @@ private:
     void reconcileAccess();
     // Say once that `gui` stations are on the multiplexer in this program.
     void reportGuiFallback(bool loading);
-    // disconnect|reset station <port.address>
+    // disconnect station <port.address>, disconnect client <address:port>,
+    // reset station <port.address>
+    void disconnect(const Args& a);
     void disconnectStation(const Args& a);
     void resetStation(const Args& a);
     const configuration::StationConfig& connectableStation(const std::string& id, const std::string& command);

@@ -350,6 +350,9 @@ add_library(sim36gui_model STATIC
     src/Gui/Model/ConfigDraft.cpp
     src/Gui/Model/MachineFile.cpp
     src/Gui/Model/TaskFeed.cpp
+    src/Gui/Model/PrinterJobs.cpp
+    src/Gui/Model/RowSync.cpp
+    src/Gui/Model/TerminalRows.cpp
 )
 target_link_libraries(sim36gui_model PUBLIC sim36core)
 
@@ -363,8 +366,15 @@ if(WIN32)
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
+        src/Gui/PagePainter.cpp
         src/Gui/PanelPage.cpp
+        src/Gui/PrintPreview.cpp
+        src/Gui/PrintersPage.cpp
+        src/Gui/RowList.cpp
+        src/Gui/SrcDisplay.cpp
         src/Gui/TerminalPage.cpp
+        src/Gui/TerminalsPage.cpp
+        src/Gui/Worker.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp
         src/Gui/sim36w.rc
@@ -398,6 +408,7 @@ add_executable(sim36_tests
     tests/AutoInstallTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
+    tests/GuiListTests.cpp
     tests/CommandLineTests.cpp
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp

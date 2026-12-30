@@ -333,7 +333,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     }
     if (verb == "reset" && a.size() > 1 && eq(a[1], "station")) { resetStation(a); return; }
     if (verb == "reset") { resetMachine(a); return; }
-    if (verb == "disconnect") { disconnectStation(a); return; }
+    if (verb == "disconnect") { disconnect(a); return; }
     const std::string object = a.size() > 1 ? toLower(a[1]) : "";
     if (object == "snapshot" && (verb == "show" || verb == "dump" || verb == "save" || verb == "load" || verb == "extract")) {
         snapshot(a);
@@ -1090,9 +1090,21 @@ const StationConfig& SimulatorSession::connectableStation(const std::string& id,
     return *s;
 }
 
+void SimulatorSession::disconnect(const Args& a)
+{
+    if (a.size() == 3 && eq(a[1], "station")) {
+        disconnectStation(a);
+        return;
+    }
+    if (a.size() != 3 || !eq(a[1], "client"))
+        throw MonitorError("disconnect station <port.address> | disconnect client <address:port>");
+    if (!multiplexer_ || !multiplexer_->disconnectMenuClient(a[2]))
+        throw MonitorError(fmt::format("disconnect client: no client {} on the station menu", a[2]));
+    host::print("client {}: disconnected\n", a[2]);
+}
+
 void SimulatorSession::disconnectStation(const Args& a)
 {
-    if (a.size() != 3 || !eq(a[1], "station")) throw MonitorError("disconnect station <port.address>");
     const StationConfig& s = connectableStation(a[2], "disconnect station");
     if (routeOf(s) == StationRoute::Gui)
         throw MonitorError(fmt::format("disconnect station: station {} is a GUI terminal; use 'reset station {}'", s.id(), s.id()));
@@ -1153,6 +1165,36 @@ std::optional<PanelState> SimulatorSession::panelState()
     std::optional<PanelState> state;
     if (monitor_) monitor_->runOnGuestThread([&] { state = monitor_->panelState(); });
     return state;
+}
+
+std::vector<TerminalListener> SimulatorSession::terminalListeners() const
+{
+    std::vector<TerminalListener> list;
+    for (const StationConfig& s : definition_.stations) {
+        if (routeOf(s) != StationRoute::Listener || s.listenPort == 0) continue;
+        TerminalListener entry;
+        entry.station = s.id();
+        entry.endpoint = s.listenHost + ":" + std::to_string(s.listenPort);
+        if (auto it = stationBackends_.find(s.id()); it != stationBackends_.end()) {
+            entry.listening = it->second->listening();
+            if (const auto client = it->second->clientInfo(s.id())) entry.client = client->peer;
+        }
+        list.push_back(std::move(entry));
+    }
+    std::stable_sort(list.begin(), list.end(),
+                     [](const TerminalListener& x, const TerminalListener& y) { return x.station < y.station; });
+    for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++) {
+        if (!definition_.twx1Bus(bus)) continue;
+        TerminalListener entry;
+        entry.twx1Bus = bus;
+        entry.endpoint = definition_.twx1[static_cast<std::size_t>(bus)].endpoint();
+        if (const auto& cable = twx1_[static_cast<std::size_t>(bus)]) {
+            entry.listening = true;
+            entry.client = cable->peer();
+        }
+        list.push_back(std::move(entry));
+    }
+    return list;
 }
 
 void SimulatorSession::showConfigurableStations()
@@ -1394,6 +1436,7 @@ SessionStatus SimulatorSession::status()
     std::lock_guard<std::mutex> lock(viewGate_);
     SessionStatus now = view_.status;
     now.running = statusMonitor_ != nullptr && statusMonitor_->executionActive();
+    now.src = statusMonitor_ != nullptr ? statusMonitor_->displayedSrc() : -1;
     return now;
 }
 

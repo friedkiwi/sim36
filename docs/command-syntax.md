@@ -212,7 +212,7 @@ These already followed the rule, or have no object to name.
 
 | Command | Why it stays |
 |---|---|
-| `show`, `set`, `get terminal`, `save config`, `remove station`, `disconnect station`, `create`, `attach`, `detach`, `export` | a verb and its object |
+| `show`, `set`, `get terminal`, `save config`, `remove station`, `disconnect station`, `disconnect client`, `create`, `attach`, `detach`, `export` | a verb and its object |
 | `do <file>` | the file is the object |
 | `help`, `quit`, `panic` | the emulator itself |
 | `ipl`, `start`, `stop`, `step`, `wait`, `reset`, `boot` | the machine is the only object; `reset station` names one display instead |

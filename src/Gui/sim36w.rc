@@ -537,6 +537,93 @@ BEGIN
     IDS_TERMINAL_RESET "Reset station %1? Its SSP session ends."
 END
 
+// The Network Terminals and Printers tabs.
+IDR_MENU_TERMINAL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&Disconnect...\tDel", IDM_TERMINAL_DISCONNECT
+        MENUITEM "&Reset...", IDM_TERMINAL_RESET
+    END
+END
+
+IDR_MENU_JOB MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&Print...\tCtrl+P", IDM_JOB_PRINT
+        MENUITEM "&Save As...", IDM_JOB_SAVE_AS
+        MENUITEM SEPARATOR
+        MENUITEM "Mark &Read", IDM_JOB_MARK_READ
+        MENUITEM "Mark &Unread", IDM_JOB_MARK_UNREAD
+        MENUITEM "&Delete\tDel", IDM_JOB_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "&End Job", IDM_JOB_END
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TAB_TERMINALS "Network Terminals"
+    IDS_TERMINALS_NONE "No terminals connected"
+    IDS_MULTIPLEXER_LISTENING "Multiplexer: listening on %1"
+    IDS_MULTIPLEXER_DOWN "Multiplexer: cannot listen on %1"
+    IDS_MULTIPLEXER_NOT_USED "Multiplexer: off"
+    IDS_COLUMN_STATION "Station"
+    IDS_COLUMN_STATE "State"
+    IDS_COLUMN_CLIENT "Client"
+    IDS_COLUMN_TERMINAL "Terminal Type"
+    IDS_COLUMN_CONNECTED "Connected Since"
+    IDS_COLUMN_RECORDS_IN "Records In"
+    IDS_COLUMN_RECORDS_OUT "Records Out"
+    IDS_COLUMN_LISTENER "Listener"
+    IDS_COLUMN_ADDRESS "Address"
+    IDS_TERMINAL_NEGOTIATING "Connecting"
+    IDS_TERMINAL_MENU "Station menu"
+    IDS_TERMINAL_PARKED "Waiting for IPL"
+    IDS_TERMINAL_ATTACHED "Connected"
+    IDS_LISTENERS "Direct Listeners and TWX1 Buses"
+    IDS_LISTENER_STATION "Station %1"
+    IDS_LISTENER_BUS "TWX1 bus %1"
+    IDS_LISTENER_CONNECTED "Connected"
+    IDS_LISTENER_LISTENING "Listening"
+    IDS_LISTENER_DOWN "Not listening"
+    IDS_TERMINAL_DISCONNECT "&Disconnect"
+    IDS_TERMINAL_RESET "&Reset"
+    IDS_DISCONNECT_STATION "Disconnect the client of station %1?"
+    IDS_DISCONNECT_CLIENT "Disconnect client %1?"
+    IDS_RESET_STATION "Reset station %1?"
+    IDS_TAB_PRINTERS "Printers"
+    IDS_TAB_PRINTERS_UNREAD "Printers (%1)"
+    IDS_JOBS_NONE "No print jobs"
+    IDS_COLUMN_TIME "Time"
+    IDS_COLUMN_PRINTER "Printer"
+    IDS_COLUMN_TITLE "Title"
+    IDS_COLUMN_PAGES "Pages"
+    IDS_JOB_PRINTING "Printing"
+    IDS_JOB_FINISHED "Finished"
+    IDS_JOB_INCOMPLETE "Incomplete"
+    IDS_JOB_SELECT "Select a job to see its pages"
+    IDS_JOB_CLEAR_CONFIRM "Delete all finished print jobs?"
+    IDS_JOB_NOT_PRINTED "The job could not be printed."
+    IDS_NO_PRINT_DIALOG "The print dialog could not be opened."
+    IDS_FILTER_JOB "PDF documents (*.pdf)|*.pdf|Text files (*.txt)|*.txt|Printer data (*.scs)|*.scs|"
+    IDS_PAGE_OF "Page %1 of %2"
+    IDS_JOB_PRINT "Print..."
+    IDS_JOB_SAVE_AS "Save As..."
+    IDS_JOB_MARK_READ "Mark Read"
+    IDS_JOB_MARK_UNREAD "Mark Unread"
+    IDS_JOB_DELETE "Delete"
+    IDS_JOB_CLEAR_ALL "Clear All..."
+    IDS_JOB_END "End Job"
+    IDS_PAGE_PREVIOUS "Previous Page"
+    IDS_PAGE_NEXT "Next Page"
+    IDS_PAGE_FIT_WIDTH "Fit Width"
+    IDS_NO_TRAY "No printer keeps its jobs here."
+    IDS_NO_TRAY_RESET "No printer keeps its jobs here. Reset the machine to change this."
+    IDS_USE_TRAY "Keep Jobs of Printer %1"
+END
+
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION SIM36_VERSION_COMMAS
 PRODUCTVERSION SIM36_VERSION_COMMAS

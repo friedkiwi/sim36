@@ -89,9 +89,11 @@ std::vector<TerminalSessionInfo> LocalTerminals::sessions(bool attached) const
     std::lock_guard<std::mutex> lock(gate_);
     std::vector<TerminalSessionInfo> list;
     for (const auto& pair : entries_)
-        if (pair.second.session->connected())
+        if (pair.second.session->connected()) {
             list.push_back(TerminalSessionInfo::of(*pair.second.session, pair.first, StationKind::Display,
                                                    attached ? State::Attached : State::Parked));
+            list.back().local = true;
+        }
     return list;
 }
 
