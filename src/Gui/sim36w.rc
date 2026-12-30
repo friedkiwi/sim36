@@ -746,7 +746,9 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
+            VALUE "CompanyName", "The SIM/36 project"
             VALUE "FileDescription", "SIM/36"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Yvan Janssens"
             VALUE "FileVersion", SIM36_VERSION_TEXT
             VALUE "InternalName", "sim36w"
             VALUE "OriginalFilename", "sim36w.exe"

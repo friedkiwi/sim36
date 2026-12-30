@@ -192,7 +192,8 @@ TEST_CASE("a typed router credential is an edit and is never in the commands")
     CHECK_FALSE(d.applies(lineField("snusnu")));
     d.set(lineField("snusnu-link"), "on");
     d.set(lineField("snusnu-token"), "hunter2");
-    CHECK(problemAt(d, lineField("snusnu-token")).empty());
+    // Without a disk only an IPL is refused.
+    for (const auto& p : d.problems()) CHECK_MESSAGE(p.onlyStopsIpl, p.message);
     CHECK(d.edited());
     for (const std::string& line : monitor::ConfigurationRenderer::renderCommands(d.config()))
         CHECK(line.find("hunter2") == std::string::npos);
