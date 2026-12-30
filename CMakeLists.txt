@@ -143,6 +143,7 @@ add_library(sim36core STATIC
     src/Devices/WorkStationIob.cpp
     src/Devices/UnitBlock.cpp
     src/Devices/VirtualFixedDisk.cpp
+    src/Firmware/FirmwareDownload.cpp
     src/Firmware/FirmwareExtract.cpp
     src/Firmware/FirmwareLocator.cpp
     src/Firmware/FirmwareTable.cpp
@@ -166,6 +167,7 @@ add_library(sim36core STATIC
     src/Install/ImageDisk.cpp
     src/Install/InstallEngine.cpp
     src/Install/MediaCache.cpp
+    src/Install/MediaFetcher.cpp
     src/Install/Releases.cpp
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
@@ -386,6 +388,7 @@ add_executable(sim36_tests
     tests/TracerTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
+    tests/ProgressTests.cpp
     tests/PrinterJobTests.cpp
     tests/CommLinesTests.cpp
     tests/CommLinesMlcaTests.cpp

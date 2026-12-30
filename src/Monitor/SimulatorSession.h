@@ -14,15 +14,22 @@
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Host/OperatorIo.h"
 #include "Host/StationBackend.h"
 #include "Host/StationMultiplexer.h"
 #include "Host/Twx1Listener.h"
 #include "Machine/Machine.h"
+#include "Monitor/AutoInstall.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 
 namespace sim36::firmware {
+struct FirmwareStatus;
 struct RosLoad;
+}
+
+namespace sim36::install {
+struct ReleaseDefinition;
 }
 
 namespace sim36::monitor {
@@ -30,9 +37,9 @@ namespace sim36::monitor {
 // An operator error: bad arguments, unknown command, refused operation.
 // Reported as "error: <message>" interactively and as "<file>:<line>:
 // <message>" from a command file.
-class MonitorError : public std::runtime_error {
+class MonitorError : public host::TaskError {
 public:
-    using std::runtime_error::runtime_error;
+    using host::TaskError::TaskError;
 };
 
 // A command file stopped at a line.  The message already carries the file
@@ -42,6 +49,8 @@ public:
     CommandFileError(const std::string& file, int line, const std::string& message)
         : std::runtime_error(file + ":" + std::to_string(line) + ": " + message) {}
 };
+
+class AutoInstallTarget;
 
 // The multiplexer asks the CHASSIS, not the machine, because it has to
 // paint a correct screen with no machine at all: every field on it has a
@@ -86,6 +95,20 @@ public:
     // into the current folder.  Throws MonitorError naming the file, where
     // to get it and where to put it.
     firmware::RosLoad requireRos(const std::string& model, bool yes);
+
+    // For a GUI (the commands `show firmware` and `fetch firmware`): the
+    // state of one item (5362, 5362-panel, ...) for the path configured now,
+    // and its download into `folder`, which returns the file's path.  The
+    // configuration is not changed.  Throws MonitorError or host::Cancelled.
+    firmware::FirmwareStatus firmwareStatus(const std::string& item) const;
+    std::string downloadFirmware(const std::string& item, const std::string& folder);
+
+    // `autoinstall` without questions: what it would do on `disk` (empty: the
+    // attached one), and the installation, which returns when it is done.
+    // Throws MonitorError when refused or failed, its failure() naming the
+    // step, or host::Cancelled.
+    AutoInstallPlan planAutoInstall(const std::string& release, const std::string& disk = {}) const;
+    AutoInstallResult autoInstall(const AutoInstallRequest& request);
 
     // ---- IStationMultiplexerHost
     std::vector<host::MultiplexStationView> multiplexStations() override;
@@ -140,6 +163,11 @@ private:
     // (AutoInstallCommand.cpp)
     void autoinstall(const Args& a);
     void checkInstalled(const std::string& id, bool verbose);
+    void checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk, bool force) const;
+    AutoInstallResult installRelease(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
+    AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
+                                       AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
+    std::string autoInstallDisk(const std::string& named) const;
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
     // show|fetch|extract|load firmware, set firmware <model> <path>|default
