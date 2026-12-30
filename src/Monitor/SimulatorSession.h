@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Host/LocalTerminals.h"
 #include "Host/StationBackend.h"
 #include "Host/StationMultiplexer.h"
 #include "Host/Twx1Listener.h"
@@ -68,20 +69,31 @@ public:
     // complete definition is known.
     SimulatorSession();
     // A session from a legacy INI definition: listeners come up at once.
-    explicit SimulatorSession(configuration::EmulatorConfig definition);
+    explicit SimulatorSession(configuration::EmulatorConfig definition, bool guiTerminals = false);
     ~SimulatorSession();
     SimulatorSession(const SimulatorSession&) = delete;
     SimulatorSession& operator=(const SimulatorSession&) = delete;
+
+    // This program has GUI terminals (docs/gui.md, "Terminals").  Say so
+    // before the first command file; a program that never does has none.
+    void setGuiTerminals(bool has) { guiTerminals_ = has; }
+    // The GUI's terminals, one for each station it reaches: there from
+    // activateConfiguredServices on.  Safe from any thread.
+    host::LocalTerminals& localTerminals() { return localTerminals_; }
+    // Every connected TN5250 client and GUI terminal, in station order, then
+    // the clients on the multiplexer's menu.  From the thread that runs the
+    // commands.
+    std::vector<host::TerminalSessionInfo> terminalSessions();
 
     void activateConfiguredServices();
 
     // The session a program starts with: from a command file, a legacy INI
     // definition, or (empty) the built-in machine.  Throws when the file is
     // missing or stops at an error.
-    static std::unique_ptr<SimulatorSession> open(const std::string& file);
+    static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals = false);
     // The same, but a command file that stops leaves the session as far as
     // it came, and `error` says where.
-    static std::unique_ptr<SimulatorSession> open(const std::string& file, std::string& error);
+    static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals, std::string& error);
 
     // The prompt, which also marks each command an executed file echoes.
     static constexpr const char* kPrompt = "sim36> ";
@@ -142,6 +154,20 @@ private:
     void setDevice(const Args& a);
     void setStation(const Args& a);
     void setMultiplex(const Args& a);
+    void setTerminalGui(const Args& a);
+    configuration::StationRoute routeOf(const configuration::StationConfig& s) const
+    {
+        return definition_.routeOf(s, guiTerminals_);
+    }
+    // Bring the multiplexer and the GUI's terminals in line with the
+    // definition after a change to how stations are reached.
+    void reconcileAccess();
+    // Say once that `gui` stations are on the multiplexer in this program.
+    void reportGuiFallback(bool loading);
+    // disconnect|reset station <port.address>
+    void disconnectStation(const Args& a);
+    void resetStation(const Args& a);
+    const configuration::StationConfig& connectableStation(const std::string& id, const std::string& command);
     void setTwx1(const Args& a);
     // Bring the TWX1 listeners in line with the definition.
     void reconcileTwx1();
@@ -226,6 +252,16 @@ private:
     Tracer listenerTrace_;
     Tracer multiplexerTrace_;
     std::unique_ptr<host::StationMultiplexer> multiplexer_;
+    host::LocalTerminals localTerminals_{&multiplexerTrace_};
+    bool guiTerminals_ = false;
+    // activateConfiguredServices has run: changes take effect at once.
+    bool activated_ = false;
+    // Whether the multiplexer was needed at the last look.  It is started
+    // and stopped on a change, not retried after a port it could not bind.
+    bool multiplexerNeeded_ = false;
+    // A setting asked for GUI terminals and the operator has not heard that
+    // this program has none.
+    bool guiFallbackDue_ = false;
     // The TWX1 listeners by bus.  Outlive every machine, as the terminals
     // plugged into them do.
     std::array<std::unique_ptr<host::Twx1Listener>, configuration::EmulatorConfig::kTwinaxBuses> twx1_;

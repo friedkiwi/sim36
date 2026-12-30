@@ -63,6 +63,7 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
     w += renderDevices(c);
 
     line("terminal:");
+    if (c.terminalGui) line(fmt::format("  gui                    {}", onOff(*c.terminalGui)));
     line(fmt::format("  multiplex              {}", onOff(c.stationMultiplex)));
     line(fmt::format("  multiplex listen       {}:{}", c.multiplexHost, c.multiplexPort));
     for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
@@ -85,9 +86,13 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
                 ? s.printerOutput + " " + s.printerOutputPath : s.printerOutput;
             if (s.printerOutput == "pdfout" || s.printerOutput == "tray") description += " paper=" + s.printerPaper;
         }
+        if (s.access != configuration::StationAccess::Default)
+            description += fmt::format(" access={}", configuration::stationAccessName(s.access));
         // The multiplexer replaces only display listeners.  Printer TN5250
         // endpoints remain active and should still be reported.
-        if (!s.isConsole() && s.listenPort != 0 && (s.isPrinter() || !c.stationMultiplex))
+        const bool listens = s.access == configuration::StationAccess::Listener ||
+                             (c.followsMultiplexSwitch(s) && !c.stationMultiplex);
+        if (!s.isConsole() && s.listenPort != 0 && (s.isPrinter() || listens))
             description += fmt::format(" listen={}:{}", s.listenHost, s.listenPort);
         line(description);
     }
@@ -188,6 +193,7 @@ void renderStationChanges(StationConfig from, const StationConfig& to, bool crea
         if (from.isPrinter()) {
             from.deviceCode = "PB";
             from.deviceCodeGiven = false;
+            from.access = configuration::StationAccess::Default;
         } else {
             if (wasPrinter) {
                 from.deviceCode = "11";
@@ -237,6 +243,8 @@ void renderStationChanges(StationConfig from, const StationConfig& to, bool crea
                                   ConfigurationRenderer::quoteArgument(to.deviceCode)));
     if (to.signOnAtIpl != from.signOnAtIpl)
         out.push_back(fmt::format("set station {} signon-at-ipl {}", id, onOff(to.signOnAtIpl)));
+    if (to.access != from.access)
+        out.push_back(fmt::format("set station {} access {}", id, configuration::stationAccessName(to.access)));
     if (create && out.size() == before)
         out.push_back(fmt::format("set station {} role {}", id, ConfigurationRenderer::quoteArgument(to.role)));
 }
@@ -347,6 +355,9 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     if (c.multiplexHost != fresh.multiplexHost || c.multiplexPort != fresh.multiplexPort)
         line(fmt::format("set terminal multiplex listen {}",
                          quoteArgument(c.multiplexHost + ":" + std::to_string(c.multiplexPort))));
+    // Before the multiplexer's switch, which would otherwise open listeners
+    // that this closes again.
+    if (c.terminalGui) line(fmt::format("set terminal gui {}", onOff(*c.terminalGui)));
     if (c.stationMultiplex != fresh.stationMultiplex)
         line(fmt::format("set terminal multiplex {}", onOff(c.stationMultiplex)));
     for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)

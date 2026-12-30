@@ -22,7 +22,7 @@
 
 #include "Host/Sockets.h"
 #include "Host/StationBackend.h"
-#include "Host/Telnet5250Session.h"
+#include "Host/TerminalSession.h"
 #include "Monitor/Tracer.h"
 
 namespace sim36::host {
@@ -81,7 +81,14 @@ public:
 
     // Is this station free of a multiplexer-placed client?
     bool isFree(const std::string& stationId);
-    void disconnectStation(const std::string& stationId);
+    // The station is no longer the multiplexer's: `reason` completes
+    // "station 0.2 ..." in the trace.
+    void disconnectStation(const std::string& stationId, const std::string& reason = "is no longer a display");
+    // Hang up on the client of a station, placed or parked.  False when it
+    // has none.
+    bool disconnectClient(const std::string& stationId);
+    // Every connected client: on the menu, parked or placed.
+    std::vector<TerminalSessionInfo> sessions();
 
     // IPL construction: put every client the multiplexer placed into the
     // newly constructed machine's backends, without reconnecting.
@@ -108,7 +115,7 @@ private:
 
     void acceptLoop();
     void stopListening();
-    void bind(const std::string& stationId, std::shared_ptr<Telnet5250Session> session);
+    void bind(const std::string& stationId, std::shared_ptr<TerminalSession> session);
     void forget(Conversation* conversation);
     static const MultiplexStationView* lookup(const std::vector<MultiplexStationView>& stations,
                                               const std::string& stationId);
@@ -128,7 +135,7 @@ private:
     // back before the machine is disposed and rebind puts them into the
     // replacement machine's backends.
     std::mutex bindGate_;
-    std::map<std::string, std::shared_ptr<Telnet5250Session>> bound_;
+    std::map<std::string, std::shared_ptr<TerminalSession>> bound_;
     // Clients still on the menu (or parked), each owning its conversation.
     std::mutex conversationGate_;
     std::map<Conversation*, std::shared_ptr<Conversation>> conversations_;

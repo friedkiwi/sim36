@@ -34,7 +34,8 @@ public:
     // Runs on the session thread with the session as it is then.
     using Work = std::function<void(SimulatorSession&)>;
 
-    explicit SessionController(Listener& listener);
+    // `guiTerminals`: the program shows display stations itself.
+    SessionController(Listener& listener, bool guiTerminals);
     // Ends the session: a running machine is stopped and released.
     ~SessionController();
     SessionController(const SessionController&) = delete;
@@ -66,6 +67,7 @@ private:
     void replaceSession(std::unique_ptr<SimulatorSession> next);
 
     Listener& listener_;
+    const bool guiTerminals_;
     mutable std::mutex queueGate_;
     std::condition_variable wake_;
     std::deque<Item> queue_;

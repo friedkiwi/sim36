@@ -103,7 +103,82 @@ bool operator==(const StationConfig& a, const StationConfig& b)
            a.listenPort == b.listenPort &&
            a.listenHost == b.listenHost && a.printerOutput == b.printerOutput &&
            a.printerOutputPath == b.printerOutputPath && a.printerPaper == b.printerPaper &&
-           a.signOnAtIpl == b.signOnAtIpl;
+           a.signOnAtIpl == b.signOnAtIpl && a.access == b.access;
+}
+
+const char* stationAccessName(StationAccess access)
+{
+    switch (access) {
+        case StationAccess::Gui: return "gui";
+        case StationAccess::Multiplex: return "multiplex";
+        case StationAccess::Listener: return "listener";
+        case StationAccess::Default: break;
+    }
+    return "default";
+}
+
+bool parseStationAccess(const std::string& text, StationAccess& access)
+{
+    for (StationAccess a : {StationAccess::Default, StationAccess::Gui, StationAccess::Multiplex, StationAccess::Listener})
+        if (equalsIgnoreCase(text, stationAccessName(a))) {
+            access = a;
+            return true;
+        }
+    return false;
+}
+
+namespace {
+
+// GUI terminals where the program has them, else the multiplexer.
+StationRoute guiRoute(bool guiTerminals) { return guiTerminals ? StationRoute::Gui : StationRoute::Multiplex; }
+
+}  // namespace
+
+StationRoute EmulatorConfig::defaultRoute(bool guiTerminals) const
+{
+    if (terminalGui.value_or(false)) return guiRoute(guiTerminals);
+    if (!stationMultiplex) return StationRoute::Listener;
+    // Nothing chosen: the program's own way.
+    return terminalGui ? StationRoute::Multiplex : guiRoute(guiTerminals);
+}
+
+StationRoute EmulatorConfig::routeOf(const StationConfig& station, bool guiTerminals) const
+{
+    if (twx1Bus(station.port)) return StationRoute::Cable;
+    if (station.isPrinter()) return StationRoute::Listener;
+    switch (station.access) {
+        case StationAccess::Gui: return guiRoute(guiTerminals);
+        case StationAccess::Multiplex: return StationRoute::Multiplex;
+        case StationAccess::Listener: return StationRoute::Listener;
+        case StationAccess::Default: break;
+    }
+    return defaultRoute(guiTerminals);
+}
+
+bool EmulatorConfig::followsMultiplexSwitch(const StationConfig& station) const
+{
+    return !station.isPrinter() && station.access == StationAccess::Default && !terminalGui.value_or(false);
+}
+
+bool EmulatorConfig::multiplexerNeeded(bool guiTerminals) const
+{
+    // The default display transport runs even with no station to offer.
+    if (defaultRoute(guiTerminals) == StationRoute::Multiplex) return true;
+    for (const StationConfig& s : stations)
+        if (routeOf(s, guiTerminals) == StationRoute::Multiplex) return true;
+    return false;
+}
+
+bool EmulatorConfig::guiFallback(bool guiTerminals) const
+{
+    if (guiTerminals) return false;
+    for (const StationConfig& s : stations) {
+        if (s.isPrinter() || twx1Bus(s.port)) continue;
+        if (s.access == StationAccess::Gui ||
+            (s.access == StationAccess::Default && terminalGui.value_or(false)))
+            return true;
+    }
+    return false;
 }
 
 const std::vector<std::string>& StationConfig::roles()
@@ -152,6 +227,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     consoleSignOnRequest = other.consoleSignOnRequest;
     wsInteractive = other.wsInteractive;
     stationMultiplex = other.stationMultiplex;
+    terminalGui = other.terminalGui;
     multiplexHost = other.multiplexHost;
     multiplexPort = other.multiplexPort;
     twx1 = other.twx1;

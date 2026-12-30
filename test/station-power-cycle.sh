@@ -54,5 +54,21 @@ check "the next client is not dropped into the old session" \
 check "it gets a sign-on: the session ended with the display" \
       "phase 3 second client SIGN ON: yes"
 
+# --- reset station, disconnect station ---------------------------------------
+check "a display is signed on" "phase 4 client signed on to MAIN: yes"
+for n in 1 2; do
+    check "reset station $n powers the display off" "phase 4 reset $n reached the guest: yes"
+    check "  ... and on: a fresh sign-on, the client still connected" \
+          "phase 4 reset $n SIGN ON on the same connection: yes"
+    check "  ... on a live session" "phase 4 reset $n signed on again: yes"
+done
+check "disconnect station powers the display off" \
+      "phase 4 disconnect powered the display off: yes"
+check "the next client gets a fresh sign-on" "phase 4 second client SIGN ON: yes"
+check "reset station repaints the console" "phase 4 console repainted: yes"
+check "disconnect station closes the console's client" \
+      "phase 4 console client disconnected: yes"
+check "  ... and leaves the console on" "phase 4 console powered off: no"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

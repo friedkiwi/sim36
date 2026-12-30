@@ -12,6 +12,7 @@
 #include "Host/PrinterPdf.h"
 #include "Host/DataStream5250.h"
 #include "Host/OperatorIo.h"
+#include "Host/Telnet5250Session.h"
 #include "Host/TerminalTypes.h"
 
 namespace sim36::host {
@@ -32,7 +33,7 @@ StationBackend::StationBackend(StationKind kind, const std::string& host, int po
 
 StationBackend::~StationBackend() { dispose(); }
 
-std::shared_ptr<Telnet5250Session> StationBackend::session() const
+std::shared_ptr<TerminalSession> StationBackend::session() const
 {
     std::lock_guard<std::mutex> lock(sessionGate_);
     return session_;
@@ -76,17 +77,37 @@ bool StationBackend::takePowerOffPending()
     return powerOffPending_.compare_exchange_strong(expected, false);
 }
 
+bool StationBackend::disconnectClient()
+{
+    auto s = session();
+    if (s == nullptr || !s->connected()) return false;
+    s->dispose();
+    return true;
+}
+
+std::optional<TerminalSessionInfo> StationBackend::clientInfo(const std::string& station) const
+{
+    auto s = session();
+    if (s == nullptr || !s->connected()) return std::nullopt;
+    return TerminalSessionInfo::of(*s, station, kind_, TerminalSessionInfo::State::Attached);
+}
+
 bool StationBackend::takeAttentionPending()
 {
     bool expected = true;
     return attentionPending_.compare_exchange_strong(expected, false);
 }
 
-void StationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>& session)
+void StationBackend::onSessionGone(const std::shared_ptr<TerminalSession>& session)
 {
     if (!session->readySignalled()) return;
-    powerOffPending_ = true;
     trace_->ws("{}: session gone; display powered off", label_);
+    latchPowerOff();
+}
+
+void StationBackend::latchPowerOff()
+{
+    powerOffPending_ = true;
     signalMachine();
 }
 
@@ -203,7 +224,7 @@ void StationBackend::acceptLoop()
             client, peer, label_, kind_, trace_.get(), [this](const WorkstationRecord& r) { onRecord(r); },
             [this]() { sessionReady(); },
             [this](const std::string& type, StationKind announced) { onKindMismatch(type, announced); });
-        std::weak_ptr<Telnet5250Session> weak = session;
+        std::weak_ptr<TerminalSession> weak = session;
         session->setClosed([this, weak]() {
             if (auto s = weak.lock()) onSessionGone(s);
         });
@@ -215,9 +236,9 @@ void StationBackend::acceptLoop()
 
 // The previous session, if any, has dropped its connection but still owns a
 // socket handle; it is released before it is forgotten.
-void StationBackend::installSession(std::shared_ptr<Telnet5250Session> session)
+void StationBackend::installSession(std::shared_ptr<TerminalSession> session)
 {
-    std::shared_ptr<Telnet5250Session> stale;
+    std::shared_ptr<TerminalSession> stale;
     {
         std::lock_guard<std::mutex> lock(sessionGate_);
         stale = session_;
@@ -248,7 +269,7 @@ void StationBackend::sessionReady()
     onReady();
 }
 
-bool StationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
+bool StationBackend::adoptSession(std::shared_ptr<TerminalSession> session)
 {
     if (session == nullptr) throw std::invalid_argument("session");
     // attached() can also mean an intrinsic attachment (the system
@@ -258,13 +279,13 @@ bool StationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
 
     session->retarget([this](const WorkstationRecord& r) { onRecord(r); }, [this]() { sessionReady(); },
                       [this](const std::string& type, StationKind announced) { onKindMismatch(type, announced); }, label_);
-    std::weak_ptr<Telnet5250Session> weak = session;
+    std::weak_ptr<TerminalSession> weak = session;
     session->setClosed([this, weak]() {
         if (auto s = weak.lock()) onSessionGone(s);
     });
     installSession(session);
     sessionsAccepted_++;
-    trace_->ws("{}: session adopted from the station multiplexer", label_);
+    trace_->ws("{}: session adopted from {}", label_, session->keeper());
     sessionAdopted();
     return true;
 }
@@ -299,9 +320,9 @@ bool StationBackend::sendRecord(const std::vector<uint8_t>& record, int payloadB
     return true;
 }
 
-std::shared_ptr<Telnet5250Session> StationBackend::releaseSession()
+std::shared_ptr<TerminalSession> StationBackend::releaseSession()
 {
-    std::shared_ptr<Telnet5250Session> s;
+    std::shared_ptr<TerminalSession> s;
     {
         std::lock_guard<std::mutex> lock(sessionGate_);
         s = session_;
@@ -312,16 +333,17 @@ std::shared_ptr<Telnet5250Session> StationBackend::releaseSession()
         s->dispose();
         return nullptr;
     }
-    // The socket outlives this backend's ownership: whoever adopts it next
-    // installs its own close handler.
+    // The connection outlives this backend's ownership, and may outlive the
+    // backend: whoever adopts it next installs its own handlers.
     s->setClosed(nullptr);
-    trace_->ws("{}: session released to the station multiplexer", label_);
+    s->retarget(nullptr, nullptr, nullptr, std::string());
+    trace_->ws("{}: session released to {}", label_, s->keeper());
     return s;
 }
 
 void StationBackend::detach()
 {
-    std::shared_ptr<Telnet5250Session> s;
+    std::shared_ptr<TerminalSession> s;
     {
         std::lock_guard<std::mutex> lock(sessionGate_);
         s = session_;
@@ -370,7 +392,7 @@ WorkstationBackend::~WorkstationBackend()
     if (s != nullptr) s->waitForReader();
 }
 
-void WorkstationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>& session)
+void WorkstationBackend::onSessionGone(const std::shared_ptr<TerminalSession>& session)
 {
     // A mirror client leaving the intrinsic console does not power the
     // console off: the console is present from power-on and the IPL cannot
@@ -382,14 +404,46 @@ void WorkstationBackend::onSessionGone(const std::shared_ptr<Telnet5250Session>&
 
 void WorkstationBackend::clearForPowerOff()
 {
-    std::lock_guard<std::mutex> lock(gate_);
-    inbound_.clear();
-    saveResponses_.clear();
-    readScreensOutstanding_ = 0;
-    readScreenResponses_.clear();
-    unsolicitedRequest_ = WorkstationRecordFlags::None;
-    headStatusTaken_ = false;
-    inputEnabled_ = false;
+    const bool cycled = powerCycle_.exchange(false);
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        inbound_.clear();
+        saveResponses_.clear();
+        readScreensOutstanding_ = 0;
+        readScreenResponses_.clear();
+        unsolicitedRequest_ = WorkstationRecordFlags::None;
+        headStatusTaken_ = false;
+        inputEnabled_ = false;
+        if (cycled) staleScreen_ = cycledScreen_ = true;
+    }
+    if (!cycled) return;
+    // A client that hung up meanwhile is off; its successor raised its own
+    // present edge.
+    auto s = session();
+    if (s == nullptr || !s->connected() || !s->ready()) return;
+    const uint8_t clear[] = {0x04, 0x40};
+    s->send(WorkstationOpcode::OutputOnly, WorkstationRecordFlags::None, clear, 0, 2);
+    trace_->ws("{}: display powered on again", label());
+    raiseAttention();
+}
+
+bool WorkstationBackend::powerCycle()
+{
+    if (isConsoleAttachment() || !StationBackend::attached() || !StationBackend::ready()) return false;
+    trace_->ws("{}: display power cycled", label());
+    powerCycle_ = true;
+    latchPowerOff();
+    return true;
+}
+
+bool WorkstationBackend::repaintConsole()
+{
+    if (!isConsoleAttachment()) return false;
+    std::lock_guard<std::mutex> lock(consoleGate_);
+    auto s = session();
+    if (s == nullptr || !s->connected() || !s->ready()) return false;
+    presentConsoleLocked(*s, "the client again");
+    return true;
 }
 
 void WorkstationBackend::endSession(const std::string& why)
@@ -482,7 +536,7 @@ void WorkstationBackend::sessionAdopted()
     if (!isConsoleAttachment()) StationBackend::sessionAdopted();
 }
 
-bool WorkstationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session)
+bool WorkstationBackend::adoptSession(std::shared_ptr<TerminalSession> session)
 {
     if (!isConsoleAttachment()) return StationBackend::adoptSession(session);
 
@@ -499,7 +553,7 @@ bool WorkstationBackend::adoptSession(std::shared_ptr<Telnet5250Session> session
     return true;
 }
 
-void WorkstationBackend::presentConsoleLocked(Telnet5250Session& session, const char* why)
+void WorkstationBackend::presentConsoleLocked(TerminalSession& session, const char* why)
 {
     const bool reading = inputEnabled_;
     std::vector<uint8_t> image = consoleImageLocked(reading);
@@ -544,9 +598,9 @@ void WorkstationBackend::restoreConsoleCheckpoint(const ConsoleCheckpoint& state
     if (s != nullptr && s->connected() && s->ready()) presentConsoleLocked(*s, "the client after a checkpoint restore");
 }
 
-std::shared_ptr<Telnet5250Session> WorkstationBackend::releaseSession()
+std::shared_ptr<TerminalSession> WorkstationBackend::releaseSession()
 {
-    std::shared_ptr<Telnet5250Session> session = StationBackend::releaseSession();
+    std::shared_ptr<TerminalSession> session = StationBackend::releaseSession();
     if (isConsoleAttachment()) console_->setWriteLog(true);
     return session;
 }
@@ -617,7 +671,10 @@ void WorkstationBackend::resetForMachine()
         inputEnabled_ = false;
         // Whatever the client still shows belongs to the previous machine.
         staleScreen_ = true;
+        cycledScreen_ = false;
     }
+    // A power cycle the previous machine never got to is over with it.
+    if (powerCycle_.exchange(false)) takePowerOffPending();
     // The indicator belonged to the previous machine's active station.
     if (messageWaiting_) setMessageWaiting(false);
     {
@@ -729,7 +786,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             readScreenResponses_.push_back(r.data);
             appendDiagnosticLocked("in", "accepted-read-screen", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
-        } else if (kind == InboundClass::SaveResponse && !isConsoleAttachment()) {
+        } else if (kind == InboundClass::SaveResponse && !isConsoleAttachment() && !cycledScreen_) {
             while (static_cast<int>(saveResponses_.size()) >= kSaveResponseLimit) {
                 saveResponses_.pop_front();
                 recordsDropped_++;
@@ -1060,7 +1117,7 @@ std::string WorkstationBackend::terminalDescription() const
     return type + " (" + TerminalTypes::describe(TerminalTypes::displayScreen(type)) + ")";
 }
 
-void WorkstationBackend::noteScreenSize(const std::shared_ptr<Telnet5250Session>& session, const uint8_t* data,
+void WorkstationBackend::noteScreenSize(const std::shared_ptr<TerminalSession>& session, const uint8_t* data,
                                         int offset, int length)
 {
     if (!requestsWideScreen(data, offset, length)) return;
@@ -1095,6 +1152,7 @@ void WorkstationBackend::noteOutput(WorkstationOpcode opcode)
         answered_ = false;
         std::lock_guard<std::mutex> lock(gate_);
         staleScreen_ = false;
+        cycledScreen_ = false;
     }
 }
 

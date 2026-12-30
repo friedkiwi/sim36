@@ -419,31 +419,35 @@ devices::VirtualPrinter* Machine::findPrinter(const std::string& id)
 void Machine::startListeners()
 {
     for (auto& c : twinaxControllers_) c->start();
-    if (config.stationMultiplex) {
-        // The multiplexer itself is owned by the monitor chassis and outlives
-        // the machine, so a client can attach before power-on and still be
-        // present when the guest IPLs.  What belongs to the machine is only
-        // this: with one port serving every display station, the per-station
-        // listeners are NOT opened, and a station that also declares a
-        // `listen` says so rather than quietly not existing.  A bus given to
-        // TWX1 has no stations of ours, so nothing on it listens either way.
-        for (auto& s : stations_)
-            if (!s->isConsole() && s->backend().port() != 0 && !config.twx1Bus(s->port()))
-                host::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
-        // Printers are untouched: a different 5250 family with different
-        // record framing, and multiplexed printer attachment is not
-        // implemented.
-        for (auto& p : printers_)
-            if (!config.twx1Bus(p->port())) p->start();
-        return;
+    // The multiplexer and the GUI's terminals are owned by the monitor
+    // chassis and outlive the machine, so a client can attach before power-on
+    // and still be present when the guest IPLs.  What belongs to the machine
+    // is only this: a station one of them serves does NOT open its own
+    // listener, and one that `terminal multiplex` took it from says so rather
+    // than quietly not existing.  A bus given to TWX1 has no stations of
+    // ours, so nothing on it listens either way.
+    for (auto& s : stations_) {
+        const configuration::StationRoute route = config.routeOf(s->configuration(), guiTerminals_);
+        if (route == configuration::StationRoute::Listener)
+            s->start();
+        else if (route == configuration::StationRoute::Multiplex && config.followsMultiplexSwitch(s->configuration()) &&
+                 !s->isConsole() && s->backend().port() != 0)
+            host::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
     }
-    for (auto& s : stations_)
-        if (!config.twx1Bus(s->port())) s->start();
+    // Printers are untouched: a different 5250 family with different record
+    // framing, and multiplexed printer attachment is not implemented.
     for (auto& p : printers_)
         if (!config.twx1Bus(p->port())) p->start();
 }
 
 std::vector<host::MultiplexStationView> Machine::multiplexStations()
+{
+    return stationViews(configuration::StationRoute::Multiplex);
+}
+
+std::vector<host::MultiplexStationView> Machine::guiStations() { return stationViews(configuration::StationRoute::Gui); }
+
+std::vector<host::MultiplexStationView> Machine::stationViews(configuration::StationRoute route)
 {
     std::vector<devices::VirtualWorkstation*> ordered;
     for (auto& s : stations_) ordered.push_back(s.get());
@@ -452,7 +456,7 @@ std::vector<host::MultiplexStationView> Machine::multiplexStations()
     });
     std::vector<host::MultiplexStationView> view;
     for (auto* s : ordered) {
-        if (config.twx1Bus(s->port())) continue;
+        if (config.routeOf(s->configuration(), guiTerminals_) != route) continue;
         host::MultiplexStationView v;
         v.id = s->id();
         v.isConsole = s->isConsole();

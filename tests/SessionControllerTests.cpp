@@ -113,7 +113,7 @@ TEST_CASE("the controller opens a file and runs commands in order")
     CapturedIo io;
     Events events;
     CommandFile file("set terminal multiplex off\nset machine model 5362\n");
-    SessionController controller(events);
+    SessionController controller(events, false);
     CHECK(events.wait(controller.submit("show status")) == "no session is open");
     CHECK(events.wait(controller.open(file.path())).empty());
     CHECK(events.started == 1);
@@ -133,7 +133,7 @@ TEST_CASE("a file that stops still gives a session")
     CapturedIo io;
     Events events;
     CommandFile file("set terminal multiplex off\nset machine model 5362\nnonsense\n");
-    SessionController controller(events);
+    SessionController controller(events, false);
     CHECK(events.wait(controller.open(file.path())).empty());
     CHECK(events.startError.find("machine.sim:3:") != std::string::npos);
     CHECK(controller.status().model == "5362");
@@ -147,7 +147,7 @@ TEST_CASE("quit ends the session and another can be opened")
     CapturedIo io;
     Events events;
     CommandFile file("set terminal multiplex off\n");
-    SessionController controller(events);
+    SessionController controller(events, false);
     controller.open(file.path());
     CHECK(events.wait(controller.submit("quit")).empty());
     CHECK(events.waitEnded());
@@ -161,7 +161,7 @@ TEST_CASE("status is readable while commands change the session")
     CapturedIo io;
     Events events;
     CommandFile file("set terminal multiplex off\n");
-    SessionController controller(events);
+    SessionController controller(events, false);
     controller.open(file.path());
     std::atomic<bool> stop{false};
     std::thread reader([&] {

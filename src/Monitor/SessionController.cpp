@@ -7,7 +7,10 @@
 
 namespace sim36::monitor {
 
-SessionController::SessionController(Listener& listener) : listener_(listener), thread_([this] { loop(); }) {}
+SessionController::SessionController(Listener& listener, bool guiTerminals)
+    : listener_(listener), guiTerminals_(guiTerminals), thread_([this] { loop(); })
+{
+}
 
 SessionController::~SessionController()
 {
@@ -81,10 +84,10 @@ void SessionController::start(const std::string& file)
     std::string error;
     std::unique_ptr<SimulatorSession> next;
     try {
-        next = SimulatorSession::open(file, error);
+        next = SimulatorSession::open(file, guiTerminals_, error);
     } catch (const std::exception& e) {
         error = e.what();
-        next = SimulatorSession::open("");
+        next = SimulatorSession::open("", guiTerminals_);
     }
     if (!error.empty()) host::print("error: {}\n", error);
     replaceSession(std::move(next));
