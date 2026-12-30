@@ -1529,6 +1529,14 @@ TEST_CASE("panel: with the panel card's program too, digits keyed before Load ar
     mm.run({"press", "panel", "load"});
     mm.run({"stop"});
     CHECK(mm.csp().panel().displayHigh() == 0x10);
+    // Nor when the switch was in Normal since, where the panel drops them.
+    mm.run({"set", "panel", "data", "1234"});
+    mm.run({"set", "panel", "key", "normal"});
+    mm.run({"set", "panel", "key", "service"});
+    CHECK(mm.csp().panelCard()->display() != "1234");
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place\n"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x10);
 }
 
 TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")

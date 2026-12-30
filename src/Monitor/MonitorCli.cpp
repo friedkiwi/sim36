@@ -1390,6 +1390,8 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         // The 5362's switch has two positions: Manual is Service there.
         card.setServiceSwitch(k != "normal");
         card.settle(50);
+        // The program drops the keyed digits in Normal.
+        if (k == "normal") mc.operatorPanel().clearEntry();
         host::print("panel: security switch {}\n{}\n", k == "normal" ? "Normal" : "Service", shown());
     } else if (sub == "data") {
         std::string digits;
