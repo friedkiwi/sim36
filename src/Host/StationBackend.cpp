@@ -556,6 +556,12 @@ int WorkstationBackend::pendingInput() const
     return static_cast<int>(inbound_.size());
 }
 
+bool WorkstationBackend::unsolicitedRequestPending() const
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    return unsolicitedRequest_ != WorkstationRecordFlags::None;
+}
+
 int WorkstationBackend::pendingSaveScreens() const
 {
     std::lock_guard<std::mutex> lock(gate_);

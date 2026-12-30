@@ -292,6 +292,7 @@ void MonitorCli::stations()
         if (tub == 0 && native != nullptr) tub = native->resolveTubByUnit((s.port() << 4) | s.address());
         fmt::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode(),
                    b.listening() ? b.endpoint()
+                   : !m_.config.servesPort(s.port()) ? "(not plugged in)"
                    : m_.config.stationMultiplex && !s.isConsole()
                        ? "mux " + m_.config.multiplexHost + ":" + std::to_string(m_.config.multiplexPort)
                        : "(no listener)",

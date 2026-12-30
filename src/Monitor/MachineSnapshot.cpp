@@ -449,17 +449,24 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         // each one's IOB, unit and unit block, the station its read mode,
         // and the console its screen and read command, so the operator's
         // answer completes it after a restore.
-        for (auto& s : machine->stations())
+        for (auto& s : machine->stations()) {
+            // On the microcode CSP the display itself is in the record and a
+            // client only watches it, but the keys of an input record that
+            // no poll has fetched yet are in neither.
+            if (machine->twinaxDisplay(*s) != nullptr) {
+                if (s->pendingInput() != 0 || s->backend().unsolicitedRequestPending())
+                    throw std::runtime_error("save snapshot must wait: station " + s->id() +
+                                             " has input waiting; run the machine until it is taken");
+                continue;
+            }
             // The operator console is an in-process attachment that is
             // reconstructed with every machine, not a live TN5250
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
-            // On the microcode CSP the display itself is in the record and a
-            // client only watches it.
-            if (!s->isConsole() && machine->twinaxDisplay(*s) == nullptr &&
-                (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
+            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("save snapshot cannot capture a live TN5250 transport; detach station " +
                                          s->id() + " first");
+        }
         for (auto& a : machine->twinaxAddresses())
             if (a.printer->attached())
                 throw std::runtime_error("save snapshot cannot capture a live twinax printer; unplug printer " +

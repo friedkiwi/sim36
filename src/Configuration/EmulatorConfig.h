@@ -204,6 +204,13 @@ public:
     static constexpr int kTwinaxBuses = 8;
     std::array<Twx1Config, kTwinaxBuses> twx1;
     bool twx1Bus(int bus) const { return bus >= 0 && bus < kTwinaxBuses && twx1[static_cast<std::size_t>(bus)].enabled(); }
+    // The 5362's work station controller code, which the microcode CSP runs,
+    // scans ports 0 to 3: nothing on a higher port is ever addressed.
+    static constexpr int kMicrocodeStationPorts = 4;
+    bool portScanned(int port) const { return cspKind() != CspKind::Microcode || port < kMicrocodeStationPorts; }
+    // A configured station on this port is one of ours to serve: the port is
+    // not a TWX1 cable and the controller scans it.
+    bool servesPort(int port) const { return !twx1Bus(port) && portScanned(port); }
 
     // The front panel's IPL-source selection.  It selects both where the
     // control processor obtains phase 1 and where phase 1 continues loading.

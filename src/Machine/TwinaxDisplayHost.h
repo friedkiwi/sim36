@@ -92,6 +92,7 @@ public:
     // The station's port and address on the cabling, as the controller's
     // storage has them: port in the high hex digit.
     void setCablePosition(uint8_t portAddress) { cablePosition_ = portAddress; }
+    uint8_t cablePosition() const { return cablePosition_; }
 
     Station& station() { return station_; }
     long long repaints() const { return repaints_; }

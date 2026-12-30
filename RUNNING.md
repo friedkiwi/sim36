@@ -469,7 +469,8 @@ one that declares none gets the built-in seven.
 With `set machine csp-type microcode` each configured display is a twinax
 terminal that is switched on from power-on, whether or not a client is
 connected. The work station controller finds it at its `port.address`, on
-ports 0 to 3, the four ports of a 5362. Clients connect as above. A client
+ports 0 to 3, the four ports of a 5362. A station on port 4 to 7 is not
+plugged in: the IPL says so, and no client is offered it. Clients connect as above. A client
 that leaves does not switch the terminal off: the next one sees the screen
 as it stands, a signed-on session included, so sign off first. To have fewer
 terminals, use `remove station`. SSP looks for its displays at IPL: a
@@ -657,8 +658,12 @@ does the attended form through the console.  Both run on the `r5` volume
 control processor, scheduler, devices, stations, tape position) as a
 `S36CKPT` archive; `load snapshot <file>` restores it into a machine with
 the same configuration.  Live TN5250 sessions and pending host callbacks
-are not serialisable: detach the client at the boundary you want, save,
-then reconnect after loading.
+are not serialisable.  On the Advanced/36 CSP, detach the clients of the
+displays at the boundary you want, save, then reconnect after loading.  On
+the microcode CSP they can stay connected: the checkpoint carries each
+display's screen and the keys it holds, not the client.  There the save is
+refused while a client's input (an Enter, a command key, Attn or Sys Req) has
+not reached its terminal yet; let the machine run a moment and save again.
 
 `show snapshot <file>` lists a checkpoint's sections and marks the media
 ones `(extractable)`; `extract snapshot <file> disk0|diskette0|tape0|tape0.file

@@ -267,6 +267,8 @@ public:
     void resetForMachine() override;
 
     int pendingInput() const;
+    // An Attention or System Request nothing has taken yet.
+    bool unsolicitedRequestPending() const;
     int pendingSaveScreens() const;
     int pendingReadScreens() const;
     // A bounded, non-consuming record of the wire-level terminal exchange.

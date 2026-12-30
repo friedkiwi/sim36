@@ -1481,6 +1481,8 @@ TEST_CASE("twinax displays: a microcode machine plugs in every configured displa
         const auto* d = mm.machine->twinaxDisplay(*ws);
         REQUIRE(d != nullptr);
         CHECK(cabling.at(ws->port(), ws->address()) == d->station.get());
+        // Its host asks the controller for this station's format table.
+        CHECK(d->host->cablePosition() == (ws->port() << 4 | ws->address()));
         // On from the start, with nobody at it, and at its own address.
         CHECK(d->station->present());
         ready(*d->station);
@@ -1505,6 +1507,32 @@ TEST_CASE("twinax displays: a microcode machine plugs in every configured displa
     CAPTURE(list);
     CHECK(list.find("twinax display station 6: on") != std::string::npos);
     CHECK(list.find("tub") == std::string::npos);
+}
+
+TEST_CASE("twinax displays: a station on a port the controller does not scan is named, not plugged in")
+{
+    std::unique_ptr<ConsoleMachine> mm;
+    const std::string said =
+        output([&] { mm = std::make_unique<ConsoleMachine>("microcode", std::vector<std::pair<int, int>>{{3, 6}, {4, 0}, {7, 6}}); });
+    CHECK(said.find("station 4.0: not plugged in; the work station controller serves ports 0 to 3\n") != std::string::npos);
+    CHECK(said.find("station 7.6: not plugged in") != std::string::npos);
+    CHECK(said.find("station 3.6") == std::string::npos);
+    auto& csp = dynamic_cast<sim36::processors::microcode::MicrocodeControlProcessor&>(mm->machine->controlProcessor());
+    CHECK(csp.twinaxCabling().at(3, 6) != nullptr);
+    CHECK(csp.twinaxCabling().at(4, 0) == nullptr);
+    CHECK(csp.twinaxCabling().at(7, 6) == nullptr);
+    CHECK(mm->machine->twinaxDisplay(*mm->machine->findStation("4.0")) == nullptr);
+    const auto offered = [](ConsoleMachine& m) {
+        std::string ids;
+        for (const auto& v : m.machine->multiplexStations()) ids += v.id + " ";
+        return ids;
+    };
+    CHECK(offered(*mm) == "0.0 3.6 ");
+    CHECK(mm->run({"show", "stations"}).find("(not plugged in)") != std::string::npos);
+
+    // The Advanced/36 CSP serves every port.
+    ConsoleMachine native("advanced36", {{3, 6}, {4, 0}});
+    CHECK(offered(native) == "0.0 3.6 4.0 ");
 }
 
 TEST_CASE("twinax displays: a checkpoint carries every display; one without them leaves them as powered on")

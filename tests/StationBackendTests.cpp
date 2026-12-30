@@ -1032,15 +1032,135 @@ TEST_CASE("twinax display host: a client that attaches gets the whole screen, an
         REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
         CHECK(station.receive({Station::kAcknowledge})[1].data == 0x68);
 
+        // An Enter no poll fetched goes with the client.
+        p.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+        REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
         session->dispose();
         session->waitForReader();
-        REQUIRE(waitFor([&] { return !backend.attached(); }));
+        REQUIRE(waitFor([&] { return !backend.attached() && backend.powerOffPending(); }));
         station.lineTime((static_cast<uint64_t>(client) * 10 + 2) * kTick);
+        CHECK(backend.pendingInput() == 0);
         CHECK(station.present());
         CHECK(station.exceptionStatus() == 0);
         CHECK(station.screenCell(80) == 0xC1);
         CHECK_FALSE(backend.powerOffPending());
     }
+}
+
+TEST_CASE("twinax display host: a client that follows another keeps its own input only")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    constexpr uint64_t kTick = 10000000;   // 1 ms
+    // The end of a session as the reader thread reports it, at a time the
+    // test chooses.
+    struct Backend : WorkstationBackend {
+        using WorkstationBackend::WorkstationBackend;
+        void gone(const std::shared_ptr<host::Telnet5250Session>& s) { onSessionGone(s); }
+    };
+    monitor::Tracer trace;
+    Backend backend("127.0.0.1", 0, "test station", &trace, [] {});
+    Station station(2);
+    machine::TwinaxDisplayHost host(station, backend);
+    station.receive({Station::kSetMode, 0x00});
+    station.receive({Station::kPoll});
+
+    Pair a;
+    auto first = readySession(a, trace);
+    REQUIRE(backend.adoptSession(first));
+    station.lineTime(kTick);
+    a.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+    REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+    first->dispose();
+    first->waitForReader();
+    REQUIRE(waitFor([&] { return !backend.attached() && backend.powerOffPending(); }));
+    // The latch is late: the second client is there before it is seen.
+    REQUIRE(backend.takePowerOffPending());
+
+    Pair b;
+    auto second = readySession(b, trace);
+    REQUIRE(backend.adoptSession(second));
+    station.lineTime(2 * kTick);
+    CHECK(backend.pendingInput() == 0);
+    CHECK(backend.inputEnabled());
+    b.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+    REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+    backend.gone(first);
+    REQUIRE(backend.powerOffPending());
+    station.lineTime(3 * kTick);
+    CHECK_FALSE(backend.powerOffPending());
+    CHECK(backend.pendingInput() == 1);
+    CHECK(backend.inputEnabled());
+    second->dispose();
+    second->waitForReader();
+}
+
+TEST_CASE("snapshot: a microcode display's client may stay attached, its waiting input may not")
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("sim36-display-snapshot-" + test::processTag());
+    fs::create_directories(dir);
+    const auto fill = [&dir](const char* name, int words, uint16_t word) {
+        std::ofstream out(dir / name, std::ios::binary);
+        for (int i = 0; i < words; i++) out.put(static_cast<char>(word >> 8)).put(static_cast<char>(word & 0xFF));
+        return (dir / name).string();
+    };
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = fill("volume.img", 64 * 128, 0);
+    cfg.volumeOverlay = true;
+    cfg.volumeReadOnly = true;
+    cfg.stationMultiplex = false;
+    cfg.model = "5362";
+    cfg.cspType = "microcode";
+    cfg.firmwarePaths["5362"] = fill("ros.bin", 4096, 0x10FE);
+    configuration::StationConfig console, display;
+    console.role = "console";
+    display.role = "display";
+    display.address = 2;
+    cfg.stations = {console, display};
+    {
+        machine::Machine m(cfg);
+        WorkstationBackend& backend = m.findStation("0.2")->backend();
+        const std::string file = (dir / "point.s36").string();
+        const auto save = [&]() -> std::string {
+            std::error_code ec;
+            fs::remove(file, ec);
+            try {
+                monitor::MachineSnapshot::save(file, cfg, &m, 0);
+            } catch (const std::runtime_error& e) {
+                CHECK_FALSE(fs::exists(file));
+                return e.what();
+            }
+            CHECK(fs::exists(file));
+            return "";
+        };
+        const std::string refused =
+            "save snapshot must wait: station 0.2 has input waiting; run the machine until it is taken";
+        Pair p;
+        auto session = readySession(p, m.trace);
+        REQUIRE(backend.adoptSession(session));
+        CHECK(save() == "");
+
+        // The client answers only once something was written to it.
+        const std::vector<uint8_t> clear = {0x04, 0x40};
+        REQUIRE(backend.sendDataStream(clear.data(), 0, 2));
+        p.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+        REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+        CHECK(save() == refused);
+        WorkstationRecord taken;
+        REQUIRE(backend.tryReceive(taken));
+        CHECK(save() == "");
+
+        backend.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::Attention, {}));
+        REQUIRE(backend.unsolicitedRequestPending());
+        CHECK(save() == refused);
+        WorkstationRecordFlags flags;
+        REQUIRE(backend.tryTakeUnsolicitedRequest(flags));
+        CHECK(save() == "");
+        session->dispose();
+        session->waitForReader();
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 #endif
