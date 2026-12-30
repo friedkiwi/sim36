@@ -89,6 +89,9 @@ public:
     // How to read the controller's storage, a word at a time.  Without it a
     // client gets only the field the cursor stands in.
     void setControllerStorage(std::function<uint16_t(uint16_t)> word) { controllerWord_ = std::move(word); }
+    // The station's port and address on the cabling, as the controller's
+    // storage has them: port in the high hex digit.
+    void setCablePosition(uint8_t portAddress) { cablePosition_ = portAddress; }
 
     Station& station() { return station_; }
     long long repaints() const { return repaints_; }
@@ -136,7 +139,14 @@ public:
     // The format table at `address` of the controller's storage: every
     // field in it, or none when there is no table there or the screen's
     // attribute bytes are not where its fields begin and end.
-    static Fields formatTable(const Station& station, const std::function<uint16_t(uint16_t)>& word, uint16_t address);
+    // `end` receives where the word that ends the table is.
+    static Fields formatTable(const Station& station, const std::function<uint16_t(uint16_t)>& word, uint16_t address,
+                              uint16_t* end = nullptr);
+    // The format table of the station at `portAddress`, by the block the
+    // controller keeps for each station; none when no block names one that
+    // fits the screen.
+    static Fields stationTable(const Station& station, const std::function<uint16_t(uint16_t)>& word,
+                               uint8_t portAddress);
     static std::vector<uint8_t> dataStream(const Station& station, const Rows& rows, bool clear, const Fields& fields);
 
     // A field a client sent back: where its contents start, and the bytes.
@@ -175,7 +185,8 @@ private:
     long long imagesSeen_ = 0;
     Fields shownFields_;
     std::function<uint16_t(uint16_t)> controllerWord_;
-    // Where the last format table was.
+    uint8_t cablePosition_ = 0;
+    // Where the last format table found by its fit to the screen was.
     uint16_t tableAddress_ = 0;
     long long repaints_ = 0;
     long long inputRecords_ = 0;

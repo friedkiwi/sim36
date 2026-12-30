@@ -106,7 +106,8 @@ bool TwinaxDisplayHost::operatorError(const Station& station)
 }
 
 TwinaxDisplayHost::Fields TwinaxDisplayHost::formatTable(const Station& station,
-                                                         const std::function<uint16_t(uint16_t)>& word, uint16_t address)
+                                                         const std::function<uint16_t(uint16_t)>& word, uint16_t address,
+                                                         uint16_t* tableEnd)
 {
     // An entry is the attribute byte's position, the field's length and its
     // field format word (01 in its first two bits), then any field control
@@ -117,7 +118,10 @@ TwinaxDisplayHost::Fields TwinaxDisplayHost::formatTable(const Station& station,
     uint32_t at = address;
     while (at + 3 <= 0xFFFF) {
         const int attribute = word(static_cast<uint16_t>(at));
-        if ((attribute >> 8) == 0xFF) return fields;
+        if ((attribute >> 8) == 0xFF) {
+            if (tableEnd != nullptr) *tableEnd = static_cast<uint16_t>(at);
+            return fields;
+        }
         const int length = word(static_cast<uint16_t>(at + 1));
         const uint16_t format = word(static_cast<uint16_t>(at + 2));
         const int end = attribute + length + 1;
@@ -136,6 +140,26 @@ TwinaxDisplayHost::Fields TwinaxDisplayHost::formatTable(const Station& station,
     return {};
 }
 
+TwinaxDisplayHost::Fields TwinaxDisplayHost::stationTable(const Station& station,
+                                                          const std::function<uint16_t(uint16_t)>& word,
+                                                          uint8_t portAddress)
+{
+    // The block's first byte is the port and address; further on it has the
+    // address of the station's table and that of the word that ends it.
+    constexpr uint32_t kTable = 17;
+    constexpr uint32_t kTableEnd = 19;
+    for (uint32_t a = 0; a + kTableEnd <= 0xFFFF; a++) {
+        if ((word(static_cast<uint16_t>(a)) >> 8) != portAddress) continue;
+        const uint16_t table = word(static_cast<uint16_t>(a + kTable));
+        const uint16_t last = word(static_cast<uint16_t>(a + kTableEnd));
+        if (last <= table) continue;
+        uint16_t end = 0;
+        Fields fields = formatTable(station, word, table, &end);
+        if (!fields.empty() && end == last) return fields;
+    }
+    return {};
+}
+
 TwinaxDisplayHost::Fields TwinaxDisplayHost::currentFields()
 {
     const int cursor = station_.cursor();
@@ -149,9 +173,13 @@ TwinaxDisplayHost::Fields TwinaxDisplayHost::currentFields()
         return std::any_of(fields.begin(), fields.end(), [cursor](const InputField& f) { return f.holds(cursor); });
     };
     if (controllerWord_ && !station_.cursorHidden()) {
+        // Two stations can show screens of the same shape: the station's own
+        // block says which table is its own.
+        const Fields own = stationTable(station_, controllerWord_, cablePosition_);
+        if (!own.empty()) return input(own);
         Fields fields = input(formatTable(station_, controllerWord_, tableAddress_));
         if (cursorIn(fields)) return fields;
-        // Each controller program keeps its table in a place of its own.
+        // No such block: look for the table itself.
         // The first table that fits the screen and has the cursor in a field
         // is the one: a later one is the same table from its middle.
         for (uint32_t a = 0; a <= 0xFFFF; a++) {

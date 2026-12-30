@@ -321,6 +321,7 @@ void Machine::plugTwinaxDisplay(processors::microcode::MicrocodeControlProcessor
     const int address = ws.address();
     auto station = std::make_unique<Station>(static_cast<uint8_t>(address));
     auto host = std::make_unique<TwinaxDisplayHost>(*station, ws.backend());
+    host->setCablePosition(static_cast<uint8_t>(port << 4 | address));
     // A reset builds the bus couplers anew: look the first one up each time.
     host->setControllerStorage([&microcode](uint16_t at) -> uint16_t {
         const auto& couplers = microcode.busCouplers();

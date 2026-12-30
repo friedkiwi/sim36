@@ -1192,6 +1192,40 @@ TEST_CASE("twinax console host: the controller's format table gives a client eve
     CHECK(Host::formatTable(f.station, [](uint16_t) { return uint16_t{0}; }, 0).empty());
 }
 
+TEST_CASE("twinax display host: a station gets its own format table, not one of the same shape")
+{
+    using Host = sim36::machine::TwinaxDisplayHost;
+    FieldsFixture f;
+    // Another station shows the same shape with every field but the first
+    // protected; its table and its block come first in storage.
+    constexpr uint16_t kOther = 0x1000;
+    std::copy_n(f.storage.begin() + FieldsFixture::kTable, 14, f.storage.begin() + kOther);
+    f.storage[kOther + 9] = 0x6000;
+    f.storage[kOther + 12] = 0x6000;
+    const auto block = [&f](uint16_t at, uint8_t portAddress, uint16_t table) {
+        f.storage[at] = static_cast<uint16_t>(portAddress << 8 | 0xC2);
+        f.storage[at + 17] = f.storage[at + 18] = table;
+        f.storage[at + 19] = static_cast<uint16_t>(table + 13);
+    };
+    block(0x3000, 0x12, kOther);
+    block(0x3048, 0x13, FieldsFixture::kTable);
+    CHECK((Host::stationTable(f.station, f.reader(), 0x12)[2].format & Host::InputField::kBypass) != 0);
+    CHECK((Host::stationTable(f.station, f.reader(), 0x13)[2].format & Host::InputField::kBypass) == 0);
+    CHECK(Host::stationTable(f.station, f.reader(), 0x14).empty());
+    // A block whose end is not the table's names no table.
+    f.storage[0x3048 + 19]++;
+    CHECK(Host::stationTable(f.station, f.reader(), 0x13).empty());
+    f.storage[0x3048 + 19]--;
+
+    Host host(f.station, f.backend);
+    host.setControllerStorage(f.reader());
+    host.setCablePosition(0x13);
+    host.refresh();
+    int inputs = 0;
+    for (const auto& shown : f.backend.console()->fields()) inputs += shown.isInput() && !shown.bypass() ? 1 : 0;
+    CHECK(inputs == 3);
+}
+
 TEST_CASE("twinax console host: a client's fields become Tabs and typing, field by field")
 {
     using Host = sim36::machine::TwinaxDisplayHost;
