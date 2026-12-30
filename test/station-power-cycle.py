@@ -2,11 +2,14 @@
 """A TN5250 client hanging up is the display being switched off, and the next
 client on that station is the display being switched on again.
 
-Three phases, one emulator each:
+Four phases, one emulator each:
   1  per-station listener: SIGN ON, hang up, reconnect -> a fresh SIGN ON
   2  station multiplexer:  the same through the menu
   3  signed-on session:    sign on to MAIN, hang up, reconnect -> SIGN ON
                            (the session was terminated, not resumed)
+  4  the monitor's own:    `reset station` switches a signed-on display off
+                           and on under its client -> SIGN ON on the same
+                           connection; `disconnect station` hangs up on it
 
 On a volume fresh from autoinstall the system console's IPL sign-on is
 answered first (test/s36signon.py): until it is, the other displays show
@@ -155,8 +158,64 @@ def power_cycle(phase, mux_port, station_port, sign_on_first):
     finish(proc, lines, phase)
 
 
-phases = os.environ.get("S36_POWER_PHASES", "123")
+def sign_on(client):
+    try:
+        client.type_into("User ID", "YVANJ")
+    except LookupError:
+        return False
+    client.press("Enter")
+    return soft(client, "MAIN", 90)
+
+
+def monitor_commands(phase, mux_port, station_port):
+    def report(what, ok):
+        log("phase %d %s: %s" % (phase, what, "yes" if ok else "no"))
+        if not ok: log(c.screen.render())
+    proc, lines = machine(mux_port, station_port)
+    c = connect("phase%d-first" % phase, mux_port, station_port)
+    report("client SIGN ON", soft(c, "SIGN ON", 60))
+    report("client signed on to MAIN", sign_on(c))
+    send(proc, "show terminal", 1.0)
+    # Twice: the second display power-on must find nothing left of the first.
+    for n in (1, 2):
+        mark = len(lines)
+        send(proc, "reset station 0.1", 0)
+        report("reset %d reached the guest" % n, wait_for(lines, "station 0.1: reset, display powered off", 20, after=mark))
+        report("reset %d SIGN ON on the same connection" % n, soft(c, "SIGN ON", 60))
+        report("reset %d signed on again" % n, sign_on(c))
+    mark = len(lines)
+    send(proc, "disconnect station 0.1", 0)
+    report("disconnect powered the display off", wait_for(lines, "client gone, display powered off", 20, after=mark))
+    c.close()
+    send(proc, "wait idle 30")
+    wait_for(lines, "guest is idle after", 40, after=mark)
+    c = connect("phase%d-second" % phase, mux_port, station_port)
+    report("second client SIGN ON", soft(c, "SIGN ON", 60))
+    c.close()
+    # The console is repainted, and loses only its client.
+    c = tn.Session(mux_port, name="phase%d-console" % phase).connect(timeout=25)
+    c.wait_for_invite(20)
+    c.type_into("Connect to workstation", "0.0")
+    c.press("Enter")
+    c.wait_for_change(timeout=20)
+    seen = len(c.records)
+    send(proc, "reset station 0.0", 0)
+    try:
+        c.wait_for_change(timeout=20)
+    except TimeoutError:
+        pass
+    report("console repainted", len(c.records) > seen)
+    mark = len(lines)
+    send(proc, "disconnect station 0.0", 1.0)
+    report("console client disconnected", wait_for(lines, "station 0.0: client disconnected", 10, after=mark))
+    report("console powered off", any("powered off" in x for x in lines[mark:]))
+    c.close()
+    finish(proc, lines, phase)
+
+
+phases = os.environ.get("S36_POWER_PHASES", "1234")
 if "1" in phases: power_cycle(1, 0, BASE, False)
 if "2" in phases: power_cycle(2, BASE + 10, BASE + 10, False)
 if "3" in phases: power_cycle(3, 0, BASE + 5, True)
+if "4" in phases: monitor_commands(4, BASE + 15, BASE + 15)
 print("\n".join(out))

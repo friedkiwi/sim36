@@ -67,59 +67,6 @@ bool equalsIgnoreCase(const std::string& a, const std::string& b)
 
 }  // namespace
 
-std::string opcodeName(WorkstationOpcode opcode)
-{
-    switch (opcode) {
-        case WorkstationOpcode::NoOperation: return "NoOperation";
-        case WorkstationOpcode::Invite: return "Invite";
-        case WorkstationOpcode::OutputOnly: return "OutputOnly";
-        case WorkstationOpcode::PutGet: return "PutGet";
-        case WorkstationOpcode::SaveScreen: return "SaveScreen";
-        case WorkstationOpcode::RestoreScreen: return "RestoreScreen";
-        case WorkstationOpcode::ReadImmediate: return "ReadImmediate";
-        case WorkstationOpcode::ReadScreen: return "ReadScreen";
-        case WorkstationOpcode::CancelInvite: return "CancelInvite";
-        case WorkstationOpcode::TurnOnMessageLight: return "TurnOnMessageLight";
-        case WorkstationOpcode::TurnOffMessageLight: return "TurnOffMessageLight";
-    }
-    return std::to_string(static_cast<int>(opcode));
-}
-
-std::string flagsName(WorkstationRecordFlags flags)
-{
-    uint8_t f = flagsByte(flags);
-    if (f == 0) return "None";
-    struct Named { uint8_t bit; const char* name; };
-    // Ascending value order, as a flags enumeration renders its members.
-    static const Named named[] = {{0x01, "HelpInErrorState"}, {0x02, "TestRequest"}, {0x04, "SystemRequest"},
-                                  {0x40, "Attention"}, {0x80, "DataStreamOutputError"}};
-    std::string s;
-    uint8_t covered = 0;
-    for (const Named& n : named)
-        if ((f & n.bit) != 0) {
-            if (!s.empty()) s += ", ";
-            s += n.name;
-            covered = static_cast<uint8_t>(covered | n.bit);
-        }
-    if (covered != f) return std::to_string(static_cast<int>(f));
-    return s;
-}
-
-std::string hexDash(const uint8_t* data, int length)
-{
-    std::string s;
-    for (int i = 0; i < length; i++) {
-        if (i != 0) s += '-';
-        s += fmt::format("{:02X}", data[i]);
-    }
-    return s;
-}
-
-std::string WorkstationRecord::toString() const
-{
-    return fmt::format("{} flags={} {} bytes", opcodeName(opcode), flagsName(flags), data.size());
-}
-
 std::atomic<int> Telnet5250Session::negotiationTimeoutMs_{Telnet5250Session::kDefaultNegotiationTimeoutMilliseconds};
 
 Telnet5250Session::Telnet5250Session(SocketHandle client, std::string peer, std::string label, StationKind kind,
@@ -249,7 +196,9 @@ bool Telnet5250Session::send(WorkstationOpcode opcode, WorkstationRecordFlags fl
 
     trace_->ws("{}: SEND record opcode={} flags={} {} data bytes: header={} body={}", label(), opcodeName(opcode),
                flagsName(flags), length, hexDash(head, kHeaderLength), length == 0 ? std::string() : hexDash(data + offset, length));
-    return writeRaw(wire);
+    if (!writeRaw(wire)) return false;
+    countOut(static_cast<std::size_t>(length));
+    return true;
 }
 
 bool Telnet5250Session::sendFramed(const std::vector<uint8_t>& record)
@@ -259,7 +208,9 @@ bool Telnet5250Session::sendFramed(const std::vector<uint8_t>& record)
     appendEscaped(wire, record.data(), 0, static_cast<int>(record.size()));
     wire.push_back(kInterpretAsCommand);
     wire.push_back(kEndOfRecordCommand);
-    return writeRaw(wire);
+    if (!writeRaw(wire)) return false;
+    countOut(record.size());
+    return true;
 }
 
 // RFC 854: "IAC IAC" is how a data octet of 255 is sent.
@@ -412,6 +363,7 @@ void Telnet5250Session::deliver(const std::vector<uint8_t>& record)
         std::lock_guard<std::mutex> lock(stateGate_);
         deliverFn = deliver_;
     }
+    countIn(data.size());
     if (deliverFn) deliverFn(WorkstationRecord(opcode, flags, std::move(data)));
 }
 

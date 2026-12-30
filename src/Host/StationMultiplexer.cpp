@@ -6,6 +6,7 @@
 
 #include <fmt/format.h>
 
+#include "Host/Telnet5250Session.h"
 #include "Storage/Ebcdic.h"
 
 namespace sim36::host {
@@ -108,17 +109,25 @@ public:
 
     void start()
     {
-        session_ = std::make_shared<Telnet5250Session>(
+        auto session = std::make_shared<Telnet5250Session>(
             client_, peer_, label(), StationKind::Display, mux_.trace_, [this](const WorkstationRecord& r) { onRecord(r); },
             [this]() { onReady(); }, [this](const std::string& type, StationKind announced) { onMismatch(type, announced); });
-        session_->setClosed([this]() {
+        session->setClosed([this]() {
             if (!handedOver_) mux_.forget(this);
         });
-        session_->start();
+        {
+            std::lock_guard<std::mutex> lock(sessionGate_);
+            session_ = session;
+        }
+        session->start();
     }
 
     bool handedOver() const { return handedOver_; }
-    std::shared_ptr<Telnet5250Session> session() const { return session_; }
+    std::shared_ptr<Telnet5250Session> session() const
+    {
+        std::lock_guard<std::mutex> lock(sessionGate_);
+        return session_;
+    }
 
 private:
     void onMismatch(const std::string& terminalType, StationKind)
@@ -340,6 +349,8 @@ private:
     StationMultiplexer& mux_;
     SocketHandle client_;
     std::string peer_;
+    // Set once, before its reader starts; the gate is for other threads.
+    mutable std::mutex sessionGate_;
     std::shared_ptr<Telnet5250Session> session_;
     std::atomic<bool> handedOver_{false};
     std::string message_;
@@ -367,9 +378,51 @@ bool StationMultiplexer::isFree(const std::string& stationId)
     return true;
 }
 
-void StationMultiplexer::disconnectStation(const std::string& stationId)
+bool StationMultiplexer::disconnectClient(const std::string& stationId)
 {
-    std::shared_ptr<Telnet5250Session> session;
+    std::shared_ptr<TerminalSession> session;
+    {
+        std::lock_guard<std::mutex> lock(bindGate_);
+        auto it = bound_.find(stationId);
+        if (it == bound_.end()) return false;
+        session = std::move(it->second);
+        bound_.erase(it);
+    }
+    if (session == nullptr || !session->connected()) return false;
+    // The station's own handler sees the hang-up, as when the client leaves.
+    session->dispose();
+    trace_->ws("multiplexer: station {}'s client is disconnected", stationId);
+    return true;
+}
+
+std::vector<TerminalSessionInfo> StationMultiplexer::sessions()
+{
+    using State = TerminalSessionInfo::State;
+    const std::vector<MultiplexStationView> stations =
+        machine_ != nullptr ? machine_->multiplexStations() : std::vector<MultiplexStationView>();
+    std::vector<TerminalSessionInfo> list;
+    {
+        std::lock_guard<std::mutex> lock(bindGate_);
+        for (const auto& pair : bound_) {
+            if (pair.second == nullptr || !pair.second->connected()) continue;
+            const MultiplexStationView* v = lookup(stations, pair.first);
+            const State state = v != nullptr && v->backend != nullptr ? State::Attached : State::Parked;
+            list.push_back(TerminalSessionInfo::of(*pair.second, pair.first, StationKind::Display, state));
+        }
+    }
+    std::lock_guard<std::mutex> lock(conversationGate_);
+    for (const auto& pair : conversations_) {
+        if (pair.second->handedOver()) continue;
+        const auto session = pair.second->session();
+        if (session != nullptr && session->connected())
+            list.push_back(TerminalSessionInfo::of(*session, std::string(), StationKind::Display, State::Menu));
+    }
+    return list;
+}
+
+void StationMultiplexer::disconnectStation(const std::string& stationId, const std::string& reason)
+{
+    std::shared_ptr<TerminalSession> session;
     {
         std::lock_guard<std::mutex> lock(bindGate_);
         auto it = bound_.find(stationId);
@@ -378,10 +431,10 @@ void StationMultiplexer::disconnectStation(const std::string& stationId)
         bound_.erase(it);
     }
     if (session != nullptr) session->dispose();
-    trace_->ws("multiplexer: station {} is no longer a display; its client is disconnected", stationId);
+    trace_->ws("multiplexer: station {} {}; its client is disconnected", stationId, reason);
 }
 
-void StationMultiplexer::bind(const std::string& stationId, std::shared_ptr<Telnet5250Session> session)
+void StationMultiplexer::bind(const std::string& stationId, std::shared_ptr<TerminalSession> session)
 {
     std::lock_guard<std::mutex> lock(bindGate_);
     bound_[stationId] = std::move(session);
@@ -409,7 +462,7 @@ void StationMultiplexer::rebind()
     std::lock_guard<std::mutex> lock(bindGate_);
     std::vector<std::string> gone;
     for (auto& pair : bound_) {
-        std::shared_ptr<Telnet5250Session> session = pair.second;
+        std::shared_ptr<TerminalSession> session = pair.second;
         if (session == nullptr || !session->connected()) {
             gone.push_back(pair.first);
             continue;
@@ -559,7 +612,7 @@ void StationMultiplexer::stopListening()
 void StationMultiplexer::dispose()
 {
     stopListening();
-    std::map<std::string, std::shared_ptr<Telnet5250Session>> bound;
+    std::map<std::string, std::shared_ptr<TerminalSession>> bound;
     {
         std::lock_guard<std::mutex> lock(bindGate_);
         bound.swap(bound_);

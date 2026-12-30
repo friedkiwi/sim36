@@ -33,69 +33,21 @@ void errorHandler(HPDF_STATUS code, HPDF_STATUS detail, void* data)
     }
 }
 
-struct Color {
-    int r;
-    int g;
-    int b;
-};
-
-struct Palette {
-    Color dark;
-    Color light;
-};
-
-Palette paletteFor(const std::string& paper)
-{
-    if (paper == "blue") return {{65, 182, 255}, {214, 239, 255}};
-    if (paper == "gray") return {{200, 200, 200}, {230, 230, 230}};
-    if (paper == "orange") return {{219, 182, 99}, {255, 221, 146}};
-    if (paper == "white") return {{220, 220, 220}, {255, 255, 255}};
-    return {{99, 182, 99}, {219, 250, 219}};
-}
-
 HPDF_REAL pdfColorChannel(int value)
 {
     return static_cast<HPDF_REAL>(value) / static_cast<HPDF_REAL>(255);
 }
 
-void rgbFill(HPDF_Page page, Color color)
+void rgbFill(HPDF_Page page, PrinterColor color)
 {
     HPDF_Page_SetRGBFill(page, pdfColorChannel(color.r), pdfColorChannel(color.g),
                          pdfColorChannel(color.b));
 }
 
-void rgbStroke(HPDF_Page page, Color color)
+void rgbStroke(HPDF_Page page, PrinterColor color)
 {
     HPDF_Page_SetRGBStroke(page, pdfColorChannel(color.r), pdfColorChannel(color.g),
                            pdfColorChannel(color.b));
-}
-
-std::vector<std::vector<std::string>> pagesOf(const std::string& text)
-{
-    std::vector<std::vector<std::string>> pages(1);
-    std::string line;
-    bool afterFormFeed = false;
-    auto finishLine = [&] {
-        pages.back().push_back(line);
-        line.clear();
-        if (pages.back().size() == 66) pages.emplace_back();
-    };
-    for (char ch : text) {
-        if (ch == '\f') {
-            if (!line.empty()) finishLine();
-            if (!pages.back().empty()) pages.emplace_back();
-            afterFormFeed = true;
-        } else if (ch == '\n') {
-            if (afterFormFeed) afterFormFeed = false;
-            else finishLine();
-        } else if (ch != '\r') {
-            afterFormFeed = false;
-            line += ch;
-        }
-    }
-    if (!line.empty()) finishLine();
-    if (pages.size() > 1 && pages.back().empty()) pages.pop_back();
-    return pages;
 }
 
 std::filesystem::path executableDirectory()
@@ -120,15 +72,6 @@ std::filesystem::path executableDirectory()
     return {};
 }
 
-std::size_t utf8Length(unsigned char lead)
-{
-    if (lead < 0x80) return 1;
-    if ((lead & 0xE0) == 0xC0) return 2;
-    if ((lead & 0xF0) == 0xE0) return 3;
-    if ((lead & 0xF8) == 0xF0) return 4;
-    return 1; // a stray continuation or invalid byte is one column
-}
-
 void centeredText(HPDF_Page page, HPDF_Font font, const std::string& text,
                   HPDF_REAL centerX, HPDF_REAL baseline)
 {
@@ -137,7 +80,7 @@ void centeredText(HPDF_Page page, HPDF_Font font, const std::string& text,
     HPDF_Page_TextOut(page, centerX - width / 2, baseline, text.c_str());
 }
 
-void drawForm(HPDF_Page page, HPDF_Font formFont, const Palette& colors)
+void drawForm(HPDF_Page page, HPDF_Font formFont, const PrinterPalette& colors)
 {
     constexpr float width = 1044.0F;
     constexpr float height = 792.0F;
@@ -207,26 +150,6 @@ void drawForm(HPDF_Page page, HPDF_Font formFont, const Palette& colors)
 
 }  // namespace
 
-std::string printerColumns(const std::string& line, int columns, bool& truncated)
-{
-    truncated = false;
-    std::size_t at = 0;
-    for (int column = 0; at < line.size(); ++column) {
-        if (column == columns) {
-            truncated = true;
-            return line.substr(0, at);
-        }
-        std::size_t length = utf8Length(static_cast<unsigned char>(line[at]));
-        for (std::size_t n = 1; n < length; ++n)
-            if (at + n >= line.size() || (static_cast<unsigned char>(line[at + n]) & 0xC0) != 0x80) {
-                length = n;
-                break;
-            }
-        at += length;
-    }
-    return line;
-}
-
 std::string findPrinterFont(std::string& searched)
 {
     namespace fs = std::filesystem;
@@ -260,7 +183,13 @@ bool writePrinterPdf(const std::string& path, const std::string& text,
 bool writePrinterPdf(const std::string& path, const std::string& text,
                      const std::string& paper, std::string& error, int& truncatedLines)
 {
-    truncatedLines = 0;
+    const PrinterDocument laidOut = layoutPrinterText(text, paper);
+    truncatedLines = laidOut.truncatedLines;
+    return writePrinterPdf(path, laidOut, error);
+}
+
+bool writePrinterPdf(const std::string& path, const PrinterDocument& laidOut, std::string& error)
+{
     PdfError pdfError;
     HPDF_Doc document = HPDF_New(errorHandler, &pdfError);
     if (document == nullptr) {
@@ -286,21 +215,17 @@ bool writePrinterPdf(const std::string& path, const std::string& text,
         return false;
     }
 
-    const Palette palette = paletteFor(paper);
-    for (const auto& lines : pagesOf(text)) {
+    const PrinterForm& form = laidOut.form;
+    for (const PrinterPage& laidOutPage : laidOut.pages) {
         HPDF_Page page = HPDF_AddPage(document);
-        HPDF_Page_SetWidth(page, 1044);
-        HPDF_Page_SetHeight(page, 792);
-        drawForm(page, formFont, palette);
+        HPDF_Page_SetWidth(page, form.width);
+        HPDF_Page_SetHeight(page, form.height);
+        drawForm(page, formFont, laidOut.palette);
         HPDF_Page_SetRGBFill(page, 0, 0, 0);
         HPDF_Page_BeginText(page);
-        HPDF_Page_SetFontAndSize(page, pdfFont, 10);
-        for (std::size_t row = 0; row < lines.size() && row < 66; ++row) {
-            bool truncated = false;
-            std::string line = printerColumns(lines[row], kPrinterPdfColumns, truncated);
-            if (truncated) ++truncatedLines;
-            HPDF_Page_TextOut(page, 43, 780.0F - static_cast<float>(row) * 12.0F, line.c_str());
-        }
+        HPDF_Page_SetFontAndSize(page, pdfFont, form.fontSize);
+        for (const PrinterLine& line : laidOutPage.lines)
+            HPDF_Page_TextOut(page, line.x, form.height - line.baseline, line.text.c_str());
         HPDF_Page_EndText(page);
     }
 

@@ -172,6 +172,7 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
         for (const Step& s : d_.programChecks)
             all.push_back({&s, fmt::format("step {} of {} (licensed program check)", ++index, total)});
     for (const Step& s : d_.shutdown) all.push_back({&s, fmt::format("step {} of {} (shutdown)", ++index, total)});
+    int number = 0;
     const Step* firstShutdown = d_.shutdown.empty() || !verifyInstalled ? nullptr : &d_.shutdown.front();
     for (const auto& entry : all) {
         if (entry.first == firstShutdown) {
@@ -190,9 +191,15 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
             }
         }
         currentStep_ = entry.second + ": " + describe(*entry.first);
+        t_.step(++number, static_cast<int>(total), entry.first->what);
         try {
+            checkCancelled();
             if (!entry.first->what.empty()) t_.progress(entry.first->what);
             runStep(*entry.first);
+        } catch (const host::Cancelled&) {
+            failure.cancelled = true;
+            failure.step = currentStep_;
+            return failure;
         } catch (const Abort& a) {
             failure.failed = true;
             failure.step = currentStep_;
@@ -207,6 +214,18 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
         }
     }
     return failure;
+}
+
+void InstallEngine::checkCancelled() const
+{
+    if (cancel_ != nullptr) cancel_->check();
+}
+
+void InstallEngine::pause(int milliseconds)
+{
+    checkCancelled();
+    t_.pause(milliseconds);
+    checkCancelled();
 }
 
 void InstallEngine::runStep(const Step& s)
@@ -350,7 +369,7 @@ ScreenSnapshot InstallEngine::settledScreen()
     double since = t_.now();
     const double deadline = since + 30;
     for (;;) {
-        t_.pause(kPollMilliseconds);
+        pause(kPollMilliseconds);
         ScreenSnapshot next = t_.screen();
         if (next.all != last.all || next.visible != last.visible || next.cursorRow != last.cursorRow ||
             next.cursorCol != last.cursorCol) {
@@ -391,7 +410,7 @@ void InstallEngine::send(const std::string& key)
     // on the panel the key was meant for.
     const double deadline = t_.now() + 10;
     while (t_.now() < deadline) {
-        t_.pause(kPollMilliseconds);
+        pause(kPollMilliseconds);
         if (t_.screen().visibleText() != before) return;
         if (!t_.condition().running) return;
     }
@@ -577,7 +596,7 @@ void InstallEngine::waitFor(const Step& s)
                         s.kind == StepKind::WaitStopped
                             ? "SSP kept running; W1 may be waiting for an answer"
                             : "W1 never showed the text; it may be waiting for an answer"};
-        if (!acted) t_.pause(kPollMilliseconds);
+        if (!acted) pause(kPollMilliseconds);
     }
 }
 

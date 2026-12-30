@@ -66,7 +66,9 @@ const std::vector<Command>& table()
         {"export", L::Machine, "session", "export diskette0 <file.imd> [--yes]", "write the diskette to an ImageDisk file", {}},
         {"fetch", L::Any, "session", "fetch firmware <model>|all [--offline]", "download the IPL ROS files of the hardware CSP", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
-        {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
+        {"disconnect", L::Any, "session", "disconnect station <id>", "hang up on a station's client", {}},
+        {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
+         "release the constructed machine, or switch a display off and on", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
 
@@ -492,7 +494,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 2) {
             words({"default"});
         } else if (at(1, "station") && pos == 3) {
-            words({"role", "device-code", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
+            words({"role", "device-code", "access", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
+        } else if (at(1, "station") && pos == 4 && at(3, "access")) {
+            words({"gui", "multiplex", "listener", "default"});
         } else if (at(1, "station") && pos == 4 && at(3, "role")) {
             words({"console", "display", "printer"});
         } else if (at(1, "station") && pos == 4 && at(3, "render")) {
@@ -502,11 +506,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 4 && at(3, "signon-at-ipl")) {
             words({"on", "off"});
         } else if (at(1, "station") && pos == 4 && at(3, "output")) {
-            words({"console", "file", "pdfout", "tn5250", "txtout"});
+            words({"console", "file", "pdfout", "tn5250", "tray", "txtout"});
         } else if (at(1, "station") && pos == 4 && at(3, "paper")) {
             words({"blue", "gray", "green", "orange", "white"});
         } else if (at(1, "station") && pos == 5 && at(3, "output") &&
-                   (at(4, "file") || at(4, "pdfout") || at(4, "txtout"))) {
+                   (at(4, "file") || at(4, "pdfout") || at(4, "tray") || at(4, "txtout"))) {
             out.paths = true;
         } else if (pos == 2 && preceding.size() > 1 && commLineNumber(preceding[1]) != 0) {
             words({"sdlc", "none", "snusnu", "snusnu-token", "snusnu-ca-file", "snusnu-cp", "snusnu-partner"});
@@ -531,7 +535,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"default"});
             out.paths = true;
         } else if (at(1, "terminal") && pos == 2) {
-            words({"multiplex", "twx1"});
+            words({"gui", "multiplex", "twx1"});
+        } else if (at(1, "terminal") && at(2, "gui") && pos == 3) {
+            words({"on", "off", "default"});
         } else if (at(1, "terminal") && at(2, "twx1") && pos == 3) {
             words({"0", "1", "2", "3", "4", "5", "6", "7"});
         } else if (at(1, "terminal") && at(2, "twx1") && pos == 4) {
@@ -590,7 +596,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 3) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
-    } else if (verb == "remove" && pos == 1) {
+    } else if ((verb == "remove" || verb == "disconnect") && pos == 1) {
         words({"station"});
     } else if (verb == "autoinstall") {
         if (pos == 1) {
@@ -603,7 +609,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
         }
     } else if (verb == "reset" && pos == 1) {
-        words({"--yes"});
+        words({"--yes", "station"});
     } else if (verb == "ipl" && pos == 1) {
         words({"pause"});
     } else if (verb == "wait" && pos == 1) {
@@ -776,7 +782,7 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     const std::string object = a.size() > 1 ? toLower(a[1]) : "";
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" || verb == "reset" || verb == "start" ||
         verb == "stop" || verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
-        verb == "autoinstall" || verb == "fetch")
+        verb == "autoinstall" || verb == "fetch" || verb == "disconnect")
         return true;
     if (verb == "save") return object == "config" || object == "snapshot";
     // `extract snapshot` reads only the file, and may ask before replacing

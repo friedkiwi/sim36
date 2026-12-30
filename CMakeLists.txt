@@ -143,6 +143,7 @@ add_library(sim36core STATIC
     src/Devices/WorkStationIob.cpp
     src/Devices/UnitBlock.cpp
     src/Devices/VirtualFixedDisk.cpp
+    src/Firmware/FirmwareDownload.cpp
     src/Firmware/FirmwareExtract.cpp
     src/Firmware/FirmwareLocator.cpp
     src/Firmware/FirmwareTable.cpp
@@ -152,20 +153,26 @@ add_library(sim36core STATIC
     src/Host/HostFile.cpp
     src/Host/HttpDownload.cpp
     src/Host/HostTerminal.cpp
+    src/Host/LocalTerminalSession.cpp
+    src/Host/LocalTerminals.cpp
     src/Host/OperatorIo.cpp
+    src/Host/PrinterPages.cpp
     src/Host/PrinterPdf.cpp
+    src/Host/PrintTray.cpp
     src/Host/SnusnuLink.cpp
     src/Host/SnusnuProtocol.cpp
     src/Host/Sockets.cpp
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
+    src/Host/TerminalSession.cpp
     src/Host/TerminalTypes.cpp
     src/Host/Twx1Listener.cpp
     src/Host/Twx1Protocol.cpp
     src/Install/ImageDisk.cpp
     src/Install/InstallEngine.cpp
     src/Install/MediaCache.cpp
+    src/Install/MediaFetcher.cpp
     src/Install/Releases.cpp
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
@@ -415,11 +422,14 @@ add_executable(sim36_tests
     tests/TracerTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
+    tests/ProgressTests.cpp
     tests/PrinterJobTests.cpp
+    tests/PrintTrayTests.cpp
     tests/CommLinesTests.cpp
     tests/CommLinesMlcaTests.cpp
     tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
+    tests/StationAccessTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/WorkSpaceTests.cpp

@@ -7,7 +7,10 @@
 
 namespace sim36::monitor {
 
-SessionController::SessionController(Listener& listener) : listener_(listener), thread_([this] { loop(); }) {}
+SessionController::SessionController(Listener& listener, bool guiTerminals)
+    : listener_(listener), guiTerminals_(guiTerminals), thread_([this] { loop(); })
+{
+}
 
 SessionController::~SessionController()
 {
@@ -16,17 +19,21 @@ SessionController::~SessionController()
         stopping_ = true;
         queue_.clear();
     }
+    cancel();
     wake_.notify_all();
     thread_.join();
 }
 
-long long SessionController::queue(std::function<void()> run)
+long long SessionController::queue(std::function<void()> run, bool quiet)
 {
     long long number = 0;
     {
         std::lock_guard<std::mutex> lock(queueGate_);
         number = ++lastNumber_;
-        if (!stopping_) queue_.push_back({number, std::move(run)});
+        if (!stopping_) {
+            queue_.push_back({number, std::move(run), quiet});
+            if (!quiet) ++loud_;
+        }
     }
     wake_.notify_all();
     return number;
@@ -42,18 +49,20 @@ long long SessionController::submit(const std::string& command)
     return post([command](SimulatorSession& session) { session.execute(command); });
 }
 
-long long SessionController::post(Work work)
+long long SessionController::post(Work work, bool quiet)
 {
     return queue([this, work = std::move(work)] {
         if (!session_) throw MonitorError("no session is open");
         work(*session_);
-    });
+    }, quiet);
 }
+
+void SessionController::cancel() { host::OperatorIo::current().cancellation().cancel(); }
 
 bool SessionController::busy() const
 {
     std::lock_guard<std::mutex> lock(queueGate_);
-    return running_ || !queue_.empty();
+    return loud_ > 0;
 }
 
 SessionStatus SessionController::status() const
@@ -78,10 +87,10 @@ void SessionController::start(const std::string& file)
     std::string error;
     std::unique_ptr<SimulatorSession> next;
     try {
-        next = SimulatorSession::open(file, error);
+        next = SimulatorSession::open(file, guiTerminals_, error);
     } catch (const std::exception& e) {
         error = e.what();
-        next = SimulatorSession::open("");
+        next = SimulatorSession::open("", guiTerminals_);
     }
     if (!error.empty()) host::print("error: {}\n", error);
     replaceSession(std::move(next));
@@ -94,23 +103,33 @@ void SessionController::loop()
         Item item;
         {
             std::unique_lock<std::mutex> lock(queueGate_);
-            running_ = false;
             wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
             if (stopping_) break;
             item = std::move(queue_.front());
             queue_.pop_front();
-            running_ = true;
+            // Under the gate, so that ending the program is not undone.
+            if (!item.quiet) host::OperatorIo::current().cancellation().reset();
         }
-        std::string error;
+        Result result;
         try {
             item.run();
+        } catch (const host::Cancelled& e) {
+            result.cancelled = true;
+            host::print("{}\n", e.what());
+        } catch (const host::TaskError& e) {
+            result.error = e.what();
+            result.failure = e.failure();
         } catch (const std::exception& e) {
-            error = e.what();
-            host::print("error: {}\n", error);
+            result.error = e.what();
         }
+        if (!result.error.empty()) host::print("error: {}\n", result.error);
         const bool ended = session_ && session_->quitRequested();
         if (ended) replaceSession(nullptr);
-        listener_.finished(item.number, error);
+        if (!item.quiet) {
+            std::lock_guard<std::mutex> lock(queueGate_);
+            --loud_;
+        }
+        listener_.finished(item.number, result);
         if (ended) listener_.sessionEnded();
     }
     replaceSession(nullptr);

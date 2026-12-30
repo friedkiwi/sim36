@@ -25,6 +25,22 @@ sim36 (CLI)          sim36w (Win32)
 
 The CLI's output does not change: the gate scripts assert it.
 
+### Progress and cancellation
+
+Built. `OperatorIo` reports long work as one task at a time: begun, advanced, ended.
+
+- A download is a task per file. An installation is its downloads, then one
+  install task with a step number, step count and text.
+- Nothing is reported for a file that is already in the cache.
+- Cancel sets `OperatorIo::cancellation()` from any thread. The core throws
+  `host::Cancelled`, which is not a failure. The program resets the token
+  before the next operation.
+- An error carries the command line's text and a short reason for a dialog.
+- `planAutoInstall` fills the review page; `autoInstall` starts the
+  installation and asks nothing.
+- Cancelling an installation stops and releases the machine. A failed one
+  leaves the machine as it was, for inspection.
+
 ## Configuration files
 
 Both programs open and save the same command files (`save config`).
@@ -41,7 +57,7 @@ Both programs open and save the same command files (`save config`).
 A display station is reached in one of three ways, chosen per station:
 
 ```
-set terminal gui on|off
+set terminal gui on|off|default
 set station <port.address> access gui|multiplex|listener|default
 ```
 
@@ -54,7 +70,8 @@ set station <port.address> access gui|multiplex|listener|default
 
 - A station has one owner. The multiplexer offers only its own stations.
 - With nothing chosen, the GUI uses tabs and the CLI the multiplexer. The
-  file is not changed by opening it.
+  file is not changed by opening it. `set terminal gui default` goes back to
+  nothing chosen.
 - `set terminal multiplex off` still means direct listeners.
 - A bus on TWX1 keeps its cable.
 
@@ -68,6 +85,11 @@ takes the whole bus, and with it the console commands, `autoinstall`'s
 console and the declared printers. `TwinaxScreen` supplies the screen, field
 and keyboard rules. It was written as the controller's side of a display;
 using it as a client is worked out in the second pull request.
+
+`SimulatorSession::localTerminals` has the sessions of the `gui` stations. A
+tab attaches two callbacks to one and hands it the operator's records. The
+console's tab gets the current screen when it attaches; another station's
+gets what was written while it had no tab.
 
 ## Window
 
