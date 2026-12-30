@@ -3406,7 +3406,7 @@ the adapter's ninth count bit on transmit (18.3).
 before saved: the setup to its menu, Configure-Customize and the Reload to
 the sign-on panel, the Reload through every volume to generation complete,
 the disk IPL to the IPL sign-on panel, and the session: the first sign-on to
-the main menu, `STATUS`, then `CATALOG` and Enter at its prompt. It checks machine state only: SRC and run
+the main menu, `STATUS`, then `SYSLIST CRT`, `CATALOG` and Enter at its prompt (with a printer on the cable SSP lists to the spool file by default). It checks machine state only: SRC and run
 state, the cursor, how full the screen is, whether each step changed it,
 the volume requests' common layout, the diskette traffic, that the IPL
 sign-on panel waits with the cursor in a field while SSP runs on the MSP,
