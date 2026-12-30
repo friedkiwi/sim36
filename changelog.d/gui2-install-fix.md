@@ -1,4 +1,7 @@
 ### Fixes
+- On Windows, `autoinstall` can be run again after it failed or was stopped
+  midway. It ended with "cannot rename ...: Permission denied" while the
+  machine of the first try still held a diskette.
 - A Windows program built with MinGW creates new disk and diskette images and
   exports print jobs again; both ended with "Invalid argument".
 

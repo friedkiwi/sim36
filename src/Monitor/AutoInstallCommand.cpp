@@ -580,6 +580,12 @@ AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinit
         std::map<std::string, std::string> volumes;
         mediaStep(d, [&] {
             target.prepare("converting the diskettes");
+            // The machine of an installation that failed still has a converted
+            // diskette open, and Windows does not replace an open file.
+            if (machineConstructed()) {
+                if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
+                executeTokens({"reset", "--yes"});
+            }
             volumes = media.convert(d, files);
         });
         result = installFromMedia(d, request, target, volumes);
@@ -598,10 +604,6 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
     bool erased = false;
     try {
         target.prepare("preparing the disk");
-        if (machineConstructed()) {
-            if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
-            executeTokens({"reset", "--yes"});
-        }
         std::error_code ec;
         if (!request.disk.empty()) {
             if (fs::exists(fs::u8path(disk), ec)) {
