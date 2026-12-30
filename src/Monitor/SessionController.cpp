@@ -20,13 +20,16 @@ SessionController::~SessionController()
     thread_.join();
 }
 
-long long SessionController::queue(std::function<void()> run)
+long long SessionController::queue(std::function<void()> run, bool quiet)
 {
     long long number = 0;
     {
         std::lock_guard<std::mutex> lock(queueGate_);
         number = ++lastNumber_;
-        if (!stopping_) queue_.push_back({number, std::move(run)});
+        if (!stopping_) {
+            queue_.push_back({number, std::move(run), quiet});
+            if (!quiet) ++loud_;
+        }
     }
     wake_.notify_all();
     return number;
@@ -42,18 +45,18 @@ long long SessionController::submit(const std::string& command)
     return post([command](SimulatorSession& session) { session.execute(command); });
 }
 
-long long SessionController::post(Work work)
+long long SessionController::post(Work work, bool quiet)
 {
     return queue([this, work = std::move(work)] {
         if (!session_) throw MonitorError("no session is open");
         work(*session_);
-    });
+    }, quiet);
 }
 
 bool SessionController::busy() const
 {
     std::lock_guard<std::mutex> lock(queueGate_);
-    return running_ || !queue_.empty();
+    return loud_ > 0;
 }
 
 SessionStatus SessionController::status() const
@@ -94,12 +97,10 @@ void SessionController::loop()
         Item item;
         {
             std::unique_lock<std::mutex> lock(queueGate_);
-            running_ = false;
             wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
             if (stopping_) break;
             item = std::move(queue_.front());
             queue_.pop_front();
-            running_ = true;
         }
         std::string error;
         try {
@@ -110,6 +111,10 @@ void SessionController::loop()
         }
         const bool ended = session_ && session_->quitRequested();
         if (ended) replaceSession(nullptr);
+        if (!item.quiet) {
+            std::lock_guard<std::mutex> lock(queueGate_);
+            --loud_;
+        }
         listener_.finished(item.number, error);
         if (ended) listener_.sessionEnded();
     }

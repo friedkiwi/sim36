@@ -45,7 +45,8 @@ public:
     long long open(const std::string& file);
     // Run one monitor command.
     long long submit(const std::string& command);
-    long long post(Work work);
+    // `quiet` is for what a display polls: busy() does not count it.
+    long long post(Work work, bool quiet = false);
 
     // Something is running or queued.
     bool busy() const;
@@ -56,9 +57,10 @@ private:
     struct Item {
         long long number = 0;
         std::function<void()> run;
+        bool quiet = false;
     };
 
-    long long queue(std::function<void()> run);
+    long long queue(std::function<void()> run, bool quiet = false);
     void loop();
     void start(const std::string& file);
     void replaceSession(std::unique_ptr<SimulatorSession> next);
@@ -68,7 +70,7 @@ private:
     std::condition_variable wake_;
     std::deque<Item> queue_;
     long long lastNumber_ = 0;
-    bool running_ = false;
+    int loud_ = 0;            // items queued or running that are not quiet
     bool stopping_ = false;
 
     // Guards the pointer: the session thread changes it, status() reads it.
