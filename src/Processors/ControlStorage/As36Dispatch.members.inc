@@ -47,34 +47,7 @@
     // 0x2D; dispatched as 0x2D by emulator decision.
     static constexpr uint8_t kR3WorkStationDeviceStatusMask = 0x29;
 
-    // The pending redispatch request lives in the header (redispatch_).
-    // Async children built by a transfer but not yet readied.
-    std::vector<int> pendingAsyncChildren_;
-    // Console sign-on phase ordering: the phase-2 job task captured when an
-    // asynchronous transfer enters the sign-on job entry member, and whether
-    // it has been dispatched at least once.
-    int phase2SvatJobTask_ = 0;
-    bool phase2SvatDispatched_ = false;
-
     // ---- the action controller as SVC 0B sees it ------------------------------
-    struct PendingSetAction {
-        uint8_t mask;
-        uint16_t iar;
-        int taskBlock;
-        std::string member;
-    };
-    struct ActionMaskCoverage {
-        uint8_t mask = 0;
-        int seen = 0, coalesced = 0, discharged = 0, undischarged = 0;
-        uint16_t lastIar = 0;
-        int lastTaskBlock = 0;
-        std::string lastMember;
-    };
-    // The two status words: masks below 0x40 and at or above it.
-    uint64_t actionStatusLow_ = 0;
-    uint64_t actionStatusHigh_ = 0;
-    std::deque<PendingSetAction> actionQueue_;
-    std::map<uint8_t, ActionMaskCoverage> actionCoverage_;
     static bool isMaskAboveWordSplit(uint8_t mask) { return mask >= 0x40; }
     static uint64_t actionStatusBit(uint8_t mask);
     ActionMaskCoverage& coverage(uint8_t mask);

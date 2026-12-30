@@ -62,14 +62,6 @@
     static constexpr uint8_t kRldSkip = 0x80;
     static constexpr uint8_t kRldEnd = 0xFF;
 
-public:
-    // A native caller of the transfer routine that stays suspended while
-    // guest code runs: the machine keeps this call stack outside guest
-    // storage, so a per-task stack is the equivalent identity.
-    enum class NativeTransferContinuation { TaskTermination, AbnormalEnd };
-
-private:
-    std::map<int, std::vector<NativeTransferContinuation>> nativeTransferContinuations_;
     void pushNativeTransferContinuation(int tb, NativeTransferContinuation kind);
 
     bool transferControlByAddress(SvcRequest& req);

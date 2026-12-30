@@ -27,7 +27,22 @@
 
 namespace sim36::devices {
 
-class VirtualPrinter {
+// What the printer device knows of the guest.  A power-on assigns a new one.
+class PrinterDeviceState {
+public:
+    // Guest address of this printer's unit block, once SSP has built one.
+    // Zero until then.  SA21-9436 5-50: the PUB is 96 bytes and IPL phase 2
+    // builds it; the emulator reads it, it does not write it.
+    int pubAddress = 0;
+
+protected:
+    long long outputDataStreams_ = 0;
+    long long outputDataBytes_ = 0;
+    bool hasLastOutput_ = false;
+    std::vector<uint8_t> lastOutputDataStream_;
+};
+
+class VirtualPrinter : public PrinterDeviceState {
 public:
     // The backend is borrowed and outlives this printer: the session owns
     // it, or the machine's media set does.
@@ -41,11 +56,6 @@ public:
     int address() const { return cfg_.address; }
     const std::string& role() const { return cfg_.role; }
     const std::string& deviceCode() const { return cfg_.deviceCode; }
-
-    // Guest address of this printer's unit block, once SSP has built one.
-    // Zero until then.  SA21-9436 5-50: the PUB is 96 bytes and IPL phase 2
-    // builds it; the emulator reads it, it does not write it.
-    int pubAddress = 0;
 
     host::PrinterBackend& backend() { return *backend_; }
     const host::PrinterBackend& backend() const { return *backend_; }
@@ -81,16 +91,15 @@ public:
     static bool writerQueueEmpty(const std::vector<uint8_t>& previous, bool hasPrevious, const uint8_t* stream,
                                  int length);
     void detach();
+    // As a new machine has it.  An open job ends with the machine that
+    // printed it; the client and the output settings stay.
+    void powerOn();
     void restoreCheckpoint(int pub, long long outputStreams, long long outputBytes, const std::vector<uint8_t>* lastOutput);
 
 private:
     configuration::StationConfig cfg_;
     host::PrinterBackend* backend_;
     monitor::Tracer& trace_;
-    long long outputDataStreams_ = 0;
-    long long outputDataBytes_ = 0;
-    bool hasLastOutput_ = false;
-    std::vector<uint8_t> lastOutputDataStream_;
 };
 
 }  // namespace sim36::devices

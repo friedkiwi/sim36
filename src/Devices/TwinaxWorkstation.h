@@ -73,6 +73,7 @@ public:
     bool takePowerOffPending() override;
     bool powerOffPending() const override;
     void powerOff() override;
+    void powerOn() override;
     int listenPort() const override { return 0; }
     void start() override {}
     bool outputData(const uint8_t* data, int offset, int length) override { return output(data, offset, length, false); }
