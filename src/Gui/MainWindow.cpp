@@ -641,7 +641,7 @@ void MainWindow::onTasks()
             barTask_ = installing_ || e.kind == host::TaskKind::Install;
             if (barTask_) {
                 installStarted_ = e.kind == host::TaskKind::Install;
-                showBar(installStarted_ ? widen(e.label) : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
+                showBar(installStarted_ ? installTitle_ : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
                 continue;
             }
             // One that is over already needs no dialog.
@@ -692,6 +692,7 @@ void MainWindow::newMachine()
 void MainWindow::install(const NewMachineWizard::Choice& choice)
 {
     installStarted_ = false;
+    installTitle_ = choice.title;
     showBar(text(IDS_INSTALL_PREPARING));
     setInstalling(true);
     auto done = std::make_shared<monitor::AutoInstallResult>();
