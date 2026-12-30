@@ -463,9 +463,12 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             // reconstructed with every machine, not a live TN5250
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
-            // The present edge of a display that went off again does not count.
-            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 ||
-                                    (s->attentionPending() && !s->backend().powerOffPending())))
+            // The guest must have seen a display go off: restored, it would
+            // believe the display is on.
+            if (!s->isConsole() && !s->attached() && s->backend().powerOffPending())
+                throw std::runtime_error("save snapshot must wait: station " + s->id() +
+                                         " was just switched off; run the machine until it is seen");
+            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("save snapshot cannot capture a connected display; use 'disconnect station " +
                                          s->id() + "' first");
         }

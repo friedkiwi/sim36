@@ -35,6 +35,7 @@ struct Event {
     long long item = 0;
     std::string file;
     std::string error;
+    std::string settings;
     monitor::SessionController::Result result;
 };
 
@@ -173,15 +174,15 @@ bool MainWindow::translate(MSG& m)
 
 // ---- the session thread ------------------------------------------------------
 
-void MainWindow::sessionStarted(const std::string& file, const std::string& error)
+void MainWindow::sessionStarted(const std::string& file, const std::string& error, const monitor::SessionStatus& status)
 {
-    auto* e = new Event{0, file, error, {}};
+    auto* e = new Event{0, file, error, status.settings, {}};
     if (PostMessageW(window_, WM_APP_STARTED, 0, reinterpret_cast<LPARAM>(e)) == 0) delete e;
 }
 
 void MainWindow::finished(long long item, const Result& result)
 {
-    auto* e = new Event{item, {}, {}, result};
+    auto* e = new Event{item, {}, {}, {}, result};
     if (PostMessageW(window_, WM_APP_FINISHED, 0, reinterpret_cast<LPARAM>(e)) == 0) delete e;
 }
 
@@ -231,7 +232,7 @@ LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
     case WM_APP_STARTED:
     case WM_APP_FINISHED: {
         const std::unique_ptr<Event> e(reinterpret_cast<Event*>(lp));
-        if (message == WM_APP_STARTED) onStarted(e->file, e->error);
+        if (message == WM_APP_STARTED) onStarted(e->file, e->error, e->settings);
         else onFinished(e->item, e->result);
         return 0;
     }
@@ -476,8 +477,18 @@ void MainWindow::command(const std::string& line)
 
 void MainWindow::typed(const std::string& line)
 {
-    if (endsSession(line)) leave(false, [this, line] { controller_->submit(line); });
-    else controller_->submit(line);
+    if (endsSession(line)) {
+        leave(false, [this, line] { controller_->submit(line); });
+        return;
+    }
+    const long long item = controller_->submit(line);
+    const std::string file = savedFile(line);
+    if (file.empty()) return;
+    // It may be the open file.
+    onDisk_.commandSaving(file);
+    track(item, [this, file](const Result& result) {
+        if (result.ok()) onDisk_.commandSaved(file, controller_->status().settings);
+    });
 }
 
 void MainWindow::ipl(const std::string& line)
@@ -555,11 +566,11 @@ void MainWindow::onFinished(long long item, const Result& result)
     refresh();
 }
 
-void MainWindow::onStarted(const std::string& file, const std::string& error)
+void MainWindow::onStarted(const std::string& file, const std::string& error, const std::string& settings)
 {
     sessionOpen_ = true;
     file_ = widen(file);
-    onDisk_.opened(error.empty(), controller_->status().settings);
+    onDisk_.opened(error.empty(), settings);
     updateTitle();
     for (auto& page : pages_) page->sessionStarted();
     networkTerminals_->sessionStarted();
@@ -680,6 +691,8 @@ void MainWindow::endNow()
     place.length = sizeof place;
     if (GetWindowPlacement(window_, &place)) writeSetting(kPlacement, &place, sizeof place);
     KillTimer(window_, kRefreshTimer);
+    // A question on the screen will get no answer.
+    io_.close(true);
     // Stops the machine and closes its media.  Windows ends the program when
     // this returns.
     controller_.reset();

@@ -255,6 +255,8 @@ private:
     // disconnect station <port.address>, disconnect client <address:port>,
     // reset station <port.address>
     void disconnect(const Args& a);
+    // Its display is the microcode CSP's own; a terminal only shows it.
+    bool onTwinax(const configuration::StationConfig& s) const;
     void disconnectStation(const Args& a);
     void resetStation(const Args& a);
     const configuration::StationConfig& connectableStation(const std::string& id, const std::string& command);

@@ -40,6 +40,10 @@ public:
     // `complete`: it was read to its end.
     void opened(bool complete, const std::string& settings);
     void saved(const std::string& path, const std::string& settings);
+    // Around a `save config <path>` typed at the monitor, which may write the
+    // open file, another one, or none.
+    void commandSaving(const std::string& path);
+    void commandSaved(const std::string& path, const std::string& settings);
     // For saving to `path`.  Safe for any file but the open one.
     Overwrite overwrite(const std::string& path) const;
     // Leaving now loses settings.
@@ -52,13 +56,16 @@ private:
         bool operator==(const Stamp& o) const { return size == o.size && written == o.written; }
     };
     static std::optional<Stamp> stampOf(const std::string& path);
+    bool isOpen(const std::string& path) const;
 
     std::string path_, settings_;
-    std::optional<Stamp> stamp_;
+    std::optional<Stamp> stamp_, before_;
     bool complete_ = true;
 };
 
 // The command line ends the session: `quit` or `panic`, in any spelling.
 bool endsSession(const std::string& line);
+// The file a `save config` line writes; empty for any other line.
+std::string savedFile(const std::string& line);
 
 }  // namespace sim36::gui

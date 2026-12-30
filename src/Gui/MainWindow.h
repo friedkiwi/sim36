@@ -42,7 +42,7 @@ public:
 
 private:
     // Session thread; each posts to the window.
-    void sessionStarted(const std::string& file, const std::string& error) override;
+    void sessionStarted(const std::string& file, const std::string& error, const monitor::SessionStatus& status) override;
     void finished(long long item, const Result& result) override;
     void sessionEnded() override;
 
@@ -73,7 +73,7 @@ private:
     // `ipl` or `ipl pause`, after offering a download of the IPL ROS that the
     // machine needs and does not have.
     void ipl(const std::string& line);
-    void onStarted(const std::string& file, const std::string& error);
+    void onStarted(const std::string& file, const std::string& error, const std::string& settings);
     void onEnded();
     void open(const std::wstring& file);
     // Then `saved`, when the file was written.

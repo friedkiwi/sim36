@@ -172,7 +172,9 @@ connected since, traffic. Clients still on the station menu have a row.
 Both ask first. The console is never switched off: Disconnect closes only its
 client, and Reset repaints it. GUI terminals have Reset in their context menu.
 `disconnect station` switches a GUI terminal's display off, which `save
-snapshot` needs on the advanced36 CSP; Reset switches it on.
+snapshot` needs on the advanced36 CSP, with the machine running so that SSP
+sees it; Reset switches it on. A display on the microcode CSP stays on: only its
+terminal is disconnected, and Reset connects it.
 
 ### Printers
 

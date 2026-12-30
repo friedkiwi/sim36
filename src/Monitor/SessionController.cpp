@@ -102,13 +102,13 @@ void SessionController::start(const std::string& file)
     }
     replaceSession(std::move(next));
     if (!stopped) {
-        listener_.sessionStarted(file, {});
+        listener_.sessionStarted(file, {}, session_->status());
         return;
     }
     try {
         std::rethrow_exception(stopped);
     } catch (const std::exception& e) {
-        listener_.sessionStarted(file, e.what());
+        listener_.sessionStarted(file, e.what(), session_->status());
         throw;   // the item ends as the file did
     }
 }

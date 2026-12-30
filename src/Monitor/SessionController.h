@@ -30,8 +30,9 @@ public:
     public:
         virtual ~Listener() = default;
         // A new session is up.  `error` says why its file stopped, or is
-        // empty; the session exists either way.
-        virtual void sessionStarted(const std::string& file, const std::string& error) = 0;
+        // empty; the session exists either way.  `status` is from before
+        // anything queued after it.
+        virtual void sessionStarted(const std::string& file, const std::string& error, const SessionStatus& status) = 0;
         // The queued item with this number has ended.  Its error, if any,
         // was also written to the operator output.
         virtual void finished(long long item, const Result& result) = 0;

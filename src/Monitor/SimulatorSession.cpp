@@ -1109,6 +1109,12 @@ void SimulatorSession::disconnect(const Args& a)
     host::print("client {}: disconnected\n", a[2]);
 }
 
+bool SimulatorSession::onTwinax(const StationConfig& s) const
+{
+    const auto* ws = machine_ ? machine_->findStation(s.id()) : nullptr;
+    return ws != nullptr && machine_->twinaxDisplay(*ws) != nullptr;
+}
+
 void SimulatorSession::disconnectStation(const Args& a)
 {
     const StationConfig& s = connectableStation(a[2], "disconnect station");
@@ -1116,7 +1122,11 @@ void SimulatorSession::disconnectStation(const Args& a)
         if (s.isConsole()) throw MonitorError("disconnect station: the console stays on in this program");
         if (!machine_ || !localTerminals_.switchOff(s.id()))
             throw MonitorError(fmt::format("disconnect station: station {} is not switched on", s.id()));
-        host::print("station {}: display switched off; 'reset station {}' switches it on\n", s.id(), s.id());
+        if (onTwinax(s))
+            host::print("station {}: terminal disconnected, the display stays on; 'reset station {}' connects it\n", s.id(),
+                        s.id());
+        else
+            host::print("station {}: display switched off; 'reset station {}' switches it on\n", s.id(), s.id());
         return;
     }
     bool closed = multiplexer_ && multiplexer_->disconnectClient(s.id());
@@ -1145,6 +1155,10 @@ void SimulatorSession::resetStation(const Args& a)
     }
     if (routeOf(s) == StationRoute::Gui && localTerminals_.renew(s.id())) {
         localTerminals_.rebind(machine_->guiStations());
+        if (onTwinax(s)) {
+            host::print("station {}: terminal connected\n", s.id());
+            return;
+        }
         // One the guest has not seen go off yet goes off first.
         if (display->powerOffPending()) display->powerCycle();
         host::print("station {}: display switched on\n", s.id());
@@ -1152,8 +1166,7 @@ void SimulatorSession::resetStation(const Args& a)
     }
     if (!display->powerCycle())
         throw MonitorError(fmt::format("reset station: station {} has no client", s.id()));
-    const auto* ws = machine_->findStation(s.id());
-    if (ws != nullptr && machine_->twinaxDisplay(*ws) != nullptr)
+    if (onTwinax(s))
         host::print("station {}: display switched off and on; if signed on, reply to SYS-7300 on the console\n", s.id());
     else
         host::print("station {}: display switched off and on\n", s.id());

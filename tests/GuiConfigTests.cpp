@@ -118,6 +118,32 @@ TEST_CASE("a draft with edits takes what else the session changed")
     CHECK(d.config().findStation(0, 3)->listenPort == 5251);
 }
 
+TEST_CASE("an edited CSP type or storage size stands while other settings change")
+{
+    ConfigDraft d = draftOf(builtIn());
+    d.set(Field::machine("csp-type"), "microcode");
+    REQUIRE(problemAt(d, Field::machine("csp-type")).empty());
+    const std::string model = d.config().model;
+    EmulatorConfig session = builtIn();
+    session.iplType = "attend";
+    d.follow(session);
+    CHECK(d.config().iplType == "attend");
+    CHECK(d.config().cspType == "microcode");
+    CHECK(d.config().model == model);
+    CHECK(problemAt(d, Field::machine("csp-type")).empty());
+    CHECK(problemAt(d, Field::machine("model")).empty());
+
+    session.chooseModel("5362");
+    session.selectCspType("microcode");
+    d.reset(session);
+    d.set(Field::machine("storage"), "256K");
+    REQUIRE(d.edited());
+    session.cspAttachments = "none";
+    d.follow(session);
+    CHECK(d.config().cspAttachments == "none");
+    CHECK(d.config().mainStorageKb == 256);
+}
+
 TEST_CASE("a model the IPL detects reaches a draft with edits")
 {
     ConfigDraft d = draftOf(builtIn());
@@ -399,6 +425,19 @@ TEST_CASE("the open file: unsaved settings, a file read in part, and one another
     f.saved(path, "b");
     CHECK(f.overwrite(path) == Overwrite::Safe);
     CHECK_FALSE(f.unsaved("b"));
+    // `save config` typed at the monitor.
+    f.commandSaving(path);
+    f.commandSaved(path, "c");   // answered no
+    CHECK(f.unsaved("c"));
+    f.commandSaving(path);
+    std::ofstream(path) << "set machine ipl-type attend\nset machine model 5364\nset machine ipl-source disk\n";
+    f.commandSaved(path, "c");
+    CHECK_FALSE(f.unsaved("c"));
+    CHECK(f.overwrite(path) == Overwrite::Safe);
+    f.commandSaving(other);
+    std::ofstream(other) << "yyy\n";
+    f.commandSaved(other, "d");
+    CHECK(f.unsaved("d"));
     f.opening(path);
     f.opened(false, "a");
     CHECK(f.overwrite(path) == Overwrite::Unread);
@@ -406,6 +445,10 @@ TEST_CASE("the open file: unsaved settings, a file read in part, and one another
     CHECK(f.overwrite(path) == Overwrite::Safe);
     std::filesystem::remove_all(folder);
 
+    CHECK(gui::savedFile("SAVE config 'my file.sim' --force") == "my file.sim");
+    CHECK(gui::savedFile("save config stdout").empty());
+    CHECK(gui::savedFile("save snapshot a.s36").empty());
+    CHECK(gui::savedFile("save config").empty());
     CHECK(gui::endsSession(" QUIT"));
     CHECK(gui::endsSession("exit"));
     CHECK(gui::endsSession("panic"));

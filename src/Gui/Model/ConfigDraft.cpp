@@ -192,6 +192,15 @@ void mergeSession(EmulatorConfig& draft, const EmulatorConfig& base, const Emula
     // A model brings its CSP, storage and host identity.
     take(&C::model, &C::modelOrigin, &C::modelEvidence, &C::cspType, &C::cspAttachments, &C::mainStorageKb, &C::hostModel,
          &C::hostProcessorFeature, &C::hostProcessorModel);
+    // With the same model and CSP the rest stands alone.
+    if (draft.model == session.model && draft.cspType == session.cspType && base.model == session.model &&
+        base.cspType == session.cspType) {
+        take(&C::cspAttachments);
+        take(&C::mainStorageKb);
+        take(&C::hostModel);
+        take(&C::hostProcessorFeature);
+        take(&C::hostProcessorModel);
+    }
     for (std::size_t bus = 0; bus < draft.twx1.size(); ++bus)
         if (draft.twx1[bus] == base.twx1[bus]) draft.twx1[bus] = session.twx1[bus];
     for (const auto* list : {&base.firmwarePaths, &session.firmwarePaths})
@@ -259,8 +268,8 @@ bool ConfigDraft::follow(const Config& session)
         return true;
     }
     mergeSession(draft_, base_, session);
-    if (!session.modelExplicit() && !draft_.modelExplicit()) {
-        // The IPL detects the model; nobody chose it.
+    if (!session.modelExplicit() && !draft_.modelExplicit() && draft_.model == base_.model) {
+        // The IPL detects the model; nobody chose it, nor a CSP that brings one.
         draft_.model = session.model;
         draft_.modelOrigin = session.modelOrigin;
         draft_.modelEvidence = session.modelEvidence;

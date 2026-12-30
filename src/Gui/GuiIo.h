@@ -3,6 +3,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -26,8 +27,8 @@ public:
     // The window the messages go to.  Output before it is kept.
     void attach(HWND window);
     // The program is ending: every question, now and later, gets no answer,
-    // so the session thread can finish.
-    void close();
+    // so the session thread can finish.  At a `logoff` nothing more is shown.
+    void close(bool logoff = false);
 
     // ---- any thread
     void write(std::string_view text) override;
@@ -50,12 +51,11 @@ private:
     struct Question {
         std::string text;
         bool yesNo = false;
-        bool asking = false;
         bool answered = false;
         std::optional<std::string> answer;
     };
 
-    std::optional<std::string> put(Question& question);
+    std::optional<std::string> put(Question question);
     void put(TaskEvent event);
 
     std::mutex gate_;
@@ -64,7 +64,9 @@ private:
     std::string output_;
     bool outputPosted_ = false;
     bool closed_ = false;
-    std::deque<Question*> questions_;
+    bool logoff_ = false;
+    // Shared: the session thread may give up one that is on the screen.
+    std::deque<std::shared_ptr<Question>> questions_;
     TaskFeed tasks_;
 };
 

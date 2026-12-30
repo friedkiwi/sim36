@@ -297,7 +297,9 @@ TEST_CASE("station access: a GUI terminal is switched off for a snapshot and on 
     s.execute("disconnect station 0.2");
     CHECK(closed == 1);
     CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 is not switched on");
-    CHECK(refusal(s, "save snapshot '" + file + "'").empty());
+    // This machine has no guest that could see it.
+    CHECK(refusal(s, "save snapshot '" + file + "'") ==
+          "save snapshot must wait: station 0.2 was just switched off; run the machine until it is seen");
     // The tab stays, and finds a session once the display is on.
     CHECK(s.status().guiStations == std::vector<std::string>{"0.0", "0.2"});
     CHECK_FALSE(s.localTerminals().attach("0.2", {}));
@@ -307,8 +309,45 @@ TEST_CASE("station access: a GUI terminal is switched off for a snapshot and on 
     s.localTerminals().detach("0.2");
 
     // A new machine starts with every display on.
+    {
+        SimulatorSession other;
+        quiet(other);
+        other.execute("set terminal multiplex off");
+        other.execute("attach disk0 '" + disk + "' overlay");
+        other.execute("ipl pause");
+        other.execute("save snapshot '" + file + "'");
+    }
     s.execute("disconnect station 0.2");
     s.execute("load snapshot '" + file + "'");
+    CHECK(s.localTerminals().attach("0.2", {}));
+    s.localTerminals().detach("0.2");
+}
+
+TEST_CASE("station access: on the microcode CSP a display stays on without its GUI terminal")
+{
+    Capture io;
+    const Folder folder;
+    const std::string disk = (folder.dir / "disk.img").string();
+    std::ofstream(disk, std::ios::binary) << std::string(9000 * 256, '\0');
+    const std::string ros = (folder.dir / "ros.bin").string();
+    std::ofstream(ros, std::ios::binary) << std::string(8192, '\0');
+    SimulatorSession s;
+    s.setGuiTerminals(true);
+    s.execute("set terminal gui on");
+    s.execute("set machine model 5362");
+    s.execute("set machine csp-type microcode");
+    s.execute("set firmware 5362 '" + ros + "'");
+    s.execute("set station 0.0 role console");
+    s.execute("set station 0.2 role display");
+    s.execute("attach disk0 '" + disk + "' overlay");
+    s.activateConfiguredServices();
+    s.execute("ipl pause");
+    s.execute("disconnect station 0.2");
+    CHECK(io.count("station 0.2: terminal disconnected, the display stays on; 'reset station 0.2' connects it\n") == 1);
+    CHECK_FALSE(s.localTerminals().attach("0.2", {}));
+    s.execute("reset station 0.2");
+    CHECK(io.count("station 0.2: terminal connected\n") == 1);
+    CHECK(io.count("switched") == 0);
     CHECK(s.localTerminals().attach("0.2", {}));
     s.localTerminals().detach("0.2");
 }

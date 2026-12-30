@@ -45,9 +45,10 @@ private:
 
 class Events final : public SessionController::Listener {
 public:
-    void sessionStarted(const std::string&, const std::string& error) override
+    void sessionStarted(const std::string&, const std::string& error, const monitor::SessionStatus& status) override
     {
         std::lock_guard<std::mutex> lock(gate_);
+        startSettings = status.settings;
         ++started;
         startError = error;
     }
@@ -78,7 +79,7 @@ public:
     }
     int started = 0;
     int ended = 0;
-    std::string startError;
+    std::string startError, startSettings;
 
 private:
     std::mutex gate_;
@@ -163,6 +164,11 @@ TEST_CASE("cancel ends the running item only")
     CommandFile file("set terminal multiplex off\n");
     SessionController controller(events, false);
     controller.open(file.path());
+    // What is queued behind it does not show in the status it started with.
+    const long long change = controller.submit("set machine ipl-type attend");
+    CHECK(events.wait(change).empty());
+    CHECK_FALSE(events.startSettings.empty());
+    CHECK(events.startSettings != controller.status().settings);
     const long long waiting = controller.post([&](monitor::SimulatorSession&) {
         controller.cancel();
         host::OperatorIo::current().cancellation().check();
