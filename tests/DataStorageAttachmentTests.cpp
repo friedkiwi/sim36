@@ -1271,10 +1271,11 @@ TEST_CASE("diskette: a write in step after one-block moves repeats the moved byt
         REQUIRE(b.drive.medium()->readRecord(1, 0, r, rec));
         for (int i = 0; i < 512; ++i) REQUIRE(rec[static_cast<std::size_t>(i)] == ((i / 128) % 2 == 0 ? 0x11 : 0x22));
     }
-    // The next write takes its data from storage again.
+    // An ordinary write (IOL 9 06, IOL 8 00) takes its data from storage.
     b.toControlStorage(0x3000, 4, 128);
     b.iocl(0xC, 0x06);
-    b.iol(0x8, 0x20);
+    b.iol(0x9, 0x06);
+    b.iol(0x8, 0x00);
     b.put(0x6, 0x80);
     b.command({0x45, 0x00, 0x01, 0x00, 0x07, 0x02, 0x07, 0x1B, 0xFF});
     b.wait(2 * FloppyController::kRevolutionTenthNanos);

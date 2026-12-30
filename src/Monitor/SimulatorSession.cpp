@@ -1087,6 +1087,8 @@ const StationConfig& SimulatorSession::connectableStation(const std::string& id,
     if (s == nullptr) throw MonitorError("no station " + id);
     if (routeOf(*s) == StationRoute::Cable)
         throw MonitorError(fmt::format("{}: station {} is on a TWX1 bus; switch its terminal off instead", command, s->id()));
+    if (routeOf(*s) == StationRoute::NotPlugged)
+        throw MonitorError(fmt::format("{}: station {} is not plugged in", command, s->id()));
     return *s;
 }
 
@@ -1132,8 +1134,6 @@ void SimulatorSession::resetStation(const Args& a)
         host::print("station {}: console repainted\n", s.id());
         return;
     }
-    if (machine_->controlProcessor().nativeModel() == nullptr)
-        throw MonitorError(fmt::format("reset station: station {} is not on the hardware CSP's controller", s.id()));
     if (!display->powerCycle())
         throw MonitorError(fmt::format("reset station: station {} has no client", s.id()));
     host::print("station {}: display switched off and on\n", s.id());
@@ -1213,6 +1213,7 @@ void SimulatorSession::showConfigurableStations()
         std::string endpoint = s.isPrinter() && s.printerOutput == "console" ? "console output"
             : s.isPrinter() && settings::outputTakesPath(s.printerOutput)
                 ? s.printerOutput + " " + s.printerOutputPath
+            : route == StationRoute::NotPlugged ? "(not plugged in)"
             : route == StationRoute::Gui ? "GUI terminal"
             : multiplexed
             ? "mux " + definition_.multiplexHost + ":" + std::to_string(definition_.multiplexPort)

@@ -295,7 +295,8 @@ MSP's own instructions select registers by Q byte. These are two namespaces
 (R-11, VERIFIED): CSP 65:64 is the IAR, 69:68 XR1, 6B:6A XR2, 6D:6C ARR,
 71:70-77:76 WR4-WR7, 40 the PSR, 3F the PMR, A0-A7 the PACT bytes. A 2-byte
 access at *a* is the pair (*a*, *a*−1), high byte at the odd address (R-03,
-VERIFIED).
+VERIFIED); the ATRs, the PACTs, the CMR and the PMR are one register per
+address (§18.4).
 
 ### 4.1 PSR loads
 
@@ -860,7 +861,7 @@ add the station model below the twinax adapter.
   `CommLinkBackend` and the link host are reusable below a channel-level
   model.
 - **Printer**: the 3262 attachment (E0) is 5360 only; elsewhere printers are
-  twinax stations.
+  twinax stations (as built: section 18.3).
 - **Tape**: 5362 6157 on DSA device 2; 5360 8809; 5363/5364 through the IOP or
   the PC.
 - **Timer**: not an attachment. On the P3 families the 8-ms timer and I/O
@@ -932,6 +933,7 @@ A loader passes over a section it does not know.
 | `tape0.file` | a one-file tape image (SIMH `.tap`, AWSTAPE `.aws`) | the file name's extension, then presence byte, length and the file as it is on the host. The loader restores it as `tape0<ext>` beside the other media, so the extension keeps the framing. Since version 51; older builds pass over it |
 | `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
 | `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
+| `runtime.printers` | constructed, microcode CSP | each printer's output so far: its counters, the carriage and the job not yet ended. Older checkpoints have none. A build from before it refuses the whole checkpoint: `runtime.microcode` has the printer stations too |
 
 `disk0`, `diskette0`, `tape0` and `tape0.file` are the media sections:
 `extract snapshot <file> <section> <out>` (10.2) writes any of them that
@@ -977,6 +979,9 @@ part tags (strings) between the parts. The parts, in order:
    volume, by card and device.
 6. `twinax stations`: the display stations by port and address, each with
    its buffer, counters, cursor, indicators, read queue and typed keys.
+7. `twinax printers`: the printer stations by port and address, each with its
+   mode, status and the data it holds. A record that ends before this part is
+   older and still loads.
 
 The diskette's part carries every record of an ImageDisk diskette that was
 attached writable. SIM/36 keeps an ImageDisk's writes in memory, so the
@@ -1227,7 +1232,7 @@ Comments that state wrong hardware facts (no behaviour change):
 | The 5360 pre-Stage 3 ROS; the 5363's storage sizes | a panel ROS dump; 5363 manuals | 11 |
 | B1 and B2: how often SSP depends on them on As36 | a volume gate run with each fixed, and a trace of host-posted switches | 13 |
 | Station rules not yet modelled: exception 0C for a counter loaded at or past the presentation space (seen in em34xx; a Move Data already refuses one), Write Immediate Data keeping the address counter (seen in em34xx; needs a checkpoint field), 1A with the reference counter behind the address counter, and the 16-byte queue limit (exception 08) | an SSP or setup run that depends on them, checked in em34xx | 18.3 |
-| The DSA repeated write's two limits (IOL 9 0E, IOL 0 short of FF), both ASSUMED | a microcode trace of a fill under another mode or count, or the CSP's own routine for it read in full | 18.5 |
+| The DSA repeated write's limit to moves under IOL 9 0E, ASSUMED | a microcode trace of a fill under another mode, or the CSP's own routine for it read in full | 18.5 |
 
 ## 15. Running the cross-check
 
@@ -1891,7 +1896,7 @@ re-expressed in `tests/BusCouplerTests.cpp`.
 | The CSP/S's IOCL 7 raises the CSP/I's conditions in reverse bit order: 01 sets 10, 02 sets 08, 04 sets 04, 08 sets 02. For 01, 02 and 04 that is the condition the same bit of the CSP/I's IOCL 6 resets. 02 is "a new command for the controller" | INFERRED for 01 and 02 (the controller code's idle loop tests its IOS 2 for 08 and 10, handles 08 as the new command the setup posts with IOCL 7 02, and resets it with its IOCL 6 02; 10 answers IOCL 7 01 and is reset by IOCL 6 01); ASSUMED for 04 and 08 |
 | A block the CSP/I starts: the direction is count-high bit 40, the target is tag bit 08, and its address register is LSR 14 + count-high bits 30 | ASSUMED (generalised from the research's cases) |
 | A block the CSP/S starts moves LSR 14 when it goes to the CSP/I or to main storage | INFERRED |
-| The op end of a CSP/S-started block follows the pacer (IOL 4). A CSP/I-started block's op end is at once. It reaches the CSP/S (IOS 2 bit 80) only when the block moves data into the CSP/S's control storage (count high bit 40 and tag bit 08); a block the CSP/I starts to fetch from the CSP/S's storage, or to write into its main storage, ends on the CSP/I's side alone | INFERRED (the main storage rule: after Enter on the Reload's sign-on panel the CSP/I answers a TU in two blocks into main storage. With op end on the first, the coupler task found the latch already cleared and its status word still FF, drove the same TU again, and the CSP/I took the pending attention at its second block as a failure: SRC 1C01 at 526.6 million instructions. An answer into control storage, which writes that status word, keeps the op end. The fetch rule: the Reload's work station code, function 2. The CSP/S points a work register at its command area; the CSP/I fetches the 7-byte command, then writes its answer, whose status byte lands just past the command. The CSP/S's coupler task drives the next TU whenever it sees op end and that status byte reads FF. With op end on the fetch too it saw the previous answer's FF, drove the same TU a second time and posted a second attention 01, which the CSP/I found pending at its next block's op end and took as a failure: SRC 1C01 at 508.97 million instructions. The IPL ROS's coupler test, a CSP/I block written to the CSP/S, still wants the CSP/S's op end; the research's verified cases of op end in both directions are a CSP/S-started block and a CSP/I write) |
+| The op end of a CSP/S-started block follows the pacer (IOL 4). A CSP/I-started block's op end is at once. It reaches the CSP/S (IOS 2 bit 80) only with tag bit 02 on, whatever the direction and the target; with bit 02 off the block ends on the CSP/I's side alone, and the CSP/I raises condition B (its IOCL 5 08) when the CSP/S is to look | INFERRED (no manual names the bit; it fits every CSP/I-started block found in the 5362's R5.1 controller programs. The running work station controller uses tags 45, 49, 59 and C9: bit 01 on, bit 02 off. It then waits for its own op end, and raises condition B after an answer. The coupler tests use 3A and 3E: bit 02 on, and the CSP/S waits for op end. The coupler's interrupt test uses 39 and wants the CSP/S's IOS 2 without op end. The communications controller's storage dump, read but not run, has both in one routine: 35 for a block it waits for itself, 36 for the last one of a request, 37 for the only one; the CSP/S's side waits for one op end a request, though these blocks go to main storage. The work station controller's own storage dump uses 44, neither bit, and neither side looks at op end: both watch their address registers. So bit 01 may be the CSP/I's own op end in the same way; that half is not modelled, the CSP/I always sees op end. Two other rules were tried. Op end for every block into control storage failed: it woke the CSP/S for a tag 59 answer before the CSP/I raised condition B. When the CSP/I's interrupts held it up for longer than the CSP/S needs, one answer gave two attentions, and the CSP/I took the second as a failure: SRC 1C01. "No op end with bit 01 on" fits all but tag 37. Op end on the controller's command fetch or on its blocks into main storage gives the same SRC 1C01, at 508.97 and 526.6 million instructions of the Reload) |
 | Transparent mode (IOCL 5 10) sends every command to the card DB1 named. For C8 that is the adapter. For any other value every command but IOCL F gives CEB 40 and a machine check; IOCS gives CEB 20. IOL E leaves the mode | INFERRED |
 | SILSB answers 80 >> (IOCL 3 bits 07) while the line is up; in transparent mode the line is the adapter's requests | ASSUMED (transparent part) |
 | The master enable (IOL 6/7 bit 01) gates the line that sets the CSP/S's level request, not the request itself. Masking it on the request's level does not end the level: the level ends when the request latch goes (IOL 3, IOCL 0, IOCL 6 02), so a handler that masks and then issues IOL 3 runs to its IOL 3, and a request reset there does not come back when the enables are turned on again | INFERRED (the work station controller's coupler test on DSKT01 masks before IOL 3 and fails with a stale request otherwise; the research's T6103 rule that a masked request does not interrupt still holds) |
@@ -1919,15 +1924,32 @@ without the card, and before it touches C0.
 
 ### 18.3 Twinax display station
 
-On the microcode CSP the console is a 5250 display station model,
-`processors::microcode::TwinaxDisplayStation`, below the work station
-controller's twinax adapter. The adapter reaches it through the station
+On the microcode CSP the console and every other configured display are 5250
+display station models, one `processors::microcode::TwinaxDisplayStation`
+each, below the work station controller's twinax adapter. The adapter reaches it through the station
 interface in `TwinaxStation.h`. That interface works one message at a time:
 the frames of one controller transmission go in, command first, and the
 station's answer frames come back. Presence and power belong to the
 station; time-outs belong to the adapter. `TwinaxCabling` maps port and
-address to a station. The machine builds the console station and plugs it in
-at port 0, address 0 of `MicrocodeControlProcessor::twinaxCabling()`.
+address to a station. The machine (`Machine::plugTwinaxStations`) builds a
+station for each display in the definition and plugs it in at its
+`port.address` of `MicrocodeControlProcessor::twinaxCabling()`.
+
+**Which addresses are found.** A 5362 has four work station ports. DSKT01's
+controller code looks at ports 0 to 3, all seven addresses, and finds a
+display at any of them, also on a port with nothing at address 0; it never
+addresses ports 4 to 7, so a station configured there is not plugged in
+(`EmulatorConfig::servesPort`); the IPL names it, and neither the multiplexer
+nor a listener offers it. The setup's configuration screen says the same: 28
+work stations supported. Its checkout program (option 1, Work station) draws
+the diagram of ports 0 to 3 and addresses 0 to 6, with a D at each display.
+A display that answers is identified (0C, 2C, 8C, 88), has its mode set, and is then polled all the time.
+
+**Power.** Every display is switched on from power-on, with or without a
+client, as the console is. A TN5250 client only watches and types: one that
+attaches is sent the whole screen at the adapter's next timer tick, and one
+that leaves changes nothing on the cable. `remove station` takes a terminal
+off the cable.
 
 A port can be a cable instead (`TwinaxCabling::plugCable`): the adapter
 then gives every message for the port, whatever its address, to a
@@ -1953,19 +1975,24 @@ way round; the controller then finds a station that has just been powered
 on. SSP sets it up again; the customer setup program does not (RUNNING.md,
 "Twinax terminals over TCP (TWX1)").
 
-`machine::TwinaxConsoleHost` shows the station through the existing console
-attachment. Each time the controller polls the station, the host does two
-things:
+`machine::TwinaxDisplayHost`, one a display, shows the station through its
+host end: the console attachment for the console, the TN5250 client's
+session (multiplexer or the station's own listener) for the others. Each
+time the controller polls the station, the host does two things:
 
-- it takes the operator's records off the attachment and turns them into
+- it takes the operator's records off the host end and turns them into
   keys;
 - it repaints the rows that changed, as a 5250 Write to Display stream
   through `WorkstationBackend::sendPut`.
 
 So the console log, `show console screen` and a TN5250 mirror client show the
-station's buffer. `trace ws` logs each message the controller sends the
-console: the bytes, command first, the command's name, the answer frames
-as data@address, and the CSP instruction count. On the native CSP none of this is built.
+console station's buffer, and only that one's; `show stations` has a status
+line for each display. A checkpoint carries every display, but not a client's input that no poll has
+fetched: `save snapshot` refuses while there is any. One saved before
+a display was there leaves it as it powered on. `trace ws` logs each message
+the controller sends a station, `twinax <port> <address>`: the bytes, command
+first, the command's name, the answer frames as data@address, and the CSP
+instruction count. On the native CSP none of this is built.
 
 | What the operator does | What it does |
 |---|---|
@@ -2026,7 +2053,7 @@ described here in our own words.
 | The command keys: PF1-PF12 are the CMD code 6F followed by the digit-row key's code (31-3C); PF13-PF24 the same in upper shift, with Shift around them; Clear is CMD and 3D in upper shift | observed in the terminal firmware (em34xx) (PF1-PF12, and Shift around PF13) / documented in em34xx's notes (Clear) | the 3477 sent 6F 31 for F1 and 6F 3C for F12 |
 | The terminal's key buffer took six keys pressed at once and answered the next poll with FF (keyboard overrun). SIM/36 does not model the overrun: host keys wait in an unbounded queue and reach the station one an answer, as fast as the controller takes them | observed in the terminal firmware (em34xx) (six, then FF; em34xx's own keyboard model may play a part) / own design (no overrun) | a monitor or TN5250 client types faster than a hand; dropping its keys would only lose input |
 | After a reset (Reset command or quiet line) the address counter, the cursor and the reference counter are 0 | observed in the terminal firmware (em34xx) | Read Registers after the 3477's recovery returned all zero, though the counters had been loaded before the Reset |
-| A TN5250 client is given the input fields of the format table the controller's code keeps in its storage: an entry is the attribute byte's position, the length and the field format word, then any field control words, and a word FFxx ends the table. Each program keeps it in a place of its own, so SIM/36 looks for the first table whose fields start after an attribute byte on the screen, run to the next one, and include the cursor. Protected fields are left out. Without a table the client gets the field the cursor stands in, from the attribute byte before the cursor to the next one or the end of the row. When an AID key comes back, each field the client changed goes to the station as Tabs (or Backtab) to it, its characters and, where it got shorter or needs one, Field Exit; then the AID key's codes. Attn and Sys Req arrive out of band and become the station's keys | own design / observed (the table's layout, in the storage of SSP 5.1's, the reload's and the setup's controller code) | a 5250 client sends no keystrokes, only AID keys and fields. With the tn5250 client, OPER, four Tabs, the date, the time and Enter on the IPL sign-on panel reach the main menu |
+| A TN5250 client is given the input fields of the format table the controller's code keeps in its storage: an entry is the attribute byte's position, the length and the field format word, then any field control words, and a word FFxx ends the table. The controller keeps a block for each station with its port and address in the first byte, the table's address at word 17 and that of its last word at word 19; SIM/36 takes the table of the station's own block. Where no block names a table that fits the screen, it looks for the first table whose fields start after an attribute byte on the screen, run to the next one, and include the cursor. Protected fields are left out. Without a table the client gets the field the cursor stands in, from the attribute byte before the cursor to the next one or the end of the row. When an AID key comes back, each field the client changed goes to the station as Tabs (or Backtab) to it, its characters and, where it got shorter or needs one, Field Exit; then the AID key's codes. Attn and Sys Req arrive out of band and become the station's keys | own design / observed (the table's layout, in the storage of SSP 5.1's, the reload's and the setup's controller code) | a 5250 client sends no keystrokes, only AID keys and fields. With the tn5250 client, OPER, four Tabs, the date, the time and Enter on the IPL sign-on panel reach the main menu |
 | A key the controller refuses (the cursor blinks and the input inhibited indicator is on) shows its code on the message line. The client gets the code as a Write Error Code, and its next input goes to the station after a Reset key | own design | a client keeps its Reset key to itself, and the controller takes no other key until Reset. Enter with the sign-on panel's time blank shows 0007 |
 | The console host paints whole changed rows; cells holding a 5250 order code are written with Repeat to Address; Write to Display unlocks the keyboard (second control byte 08) and the stream ends with Read MDT Fields, so a TN5250 client can type and sends its AID keys; keys that change nothing on the screen get a repaint of no rows, for the unlock | own design | the attachment's screen then holds exactly the station's bytes |
 
@@ -2037,6 +2064,58 @@ screen named by `SIM36_TWINAX_SCREEN`. Without those variables it prints
 SKIP. Log lines have the form `... twinax <port> <address> <hex bytes>`;
 only port 0, address 0 is replayed. Such logs come from IBM's controller
 code, so they stay in private scratch and never go in either repository.
+
+#### The twinax printer station
+
+A configured printer (`set station <port.address> role printer`) is a
+`processors::microcode::TwinaxPrinterStation` on the same cabling, unless its
+bus is a TWX1 cable or a port from 4 up, which the controller's code never
+scans (the IPL names it, as it does a display or a TWX1 cable there). It is powered on from the machine's power-on, so the
+controller's scan of the cable finds and identifies it whatever its output.
+`machine::TwinaxPrinterHost` joins it to the printer's output (console,
+file, txtout, pdfout, tn5250) through `devices::VirtualPrinter`.
+
+| Rule | Grade |
+|---|---|
+| Poll answer: one frame (0E, power-on) before Set Mode, then two, the second the printer's status as it is now | DOCUMENTED (5250 product attachment information, 3.5.1.1), VERIFIED with IBM's controller code |
+| Status frame: 80 invalid SCS control, 40 invalid parameter, 20 buffers full, 10 print complete, 08 cancel, 04 not ready, 02 end of forms, 01 graphic check. The station uses 20 and 10 | DOCUMENTED (3.5.1.1.2) |
+| First frame bit 20: unit not available (the Ready light is out) | DOCUMENTED (3.5.1.1.1.3) |
+| Read Device ID answers the family byte of the configured device code in SSP's own device table (PB 20, PG 2C, PD 2D) | VERIFIED (SSP's table; bits 30 = 20 are "printer" in the controller code) |
+| Write Data 1E, a free poll, then Write Activate with up to 256 bytes; two receive buffers; print complete goes off until the block is printed | DOCUMENTED (3.5.3, 3.5.5) |
+| Invalid activate 04, invalid command 08, overrun 0A; Write Control Data 04 resets them, Set Mode only power-on | DOCUMENTED (3.5.1.1.1.5) |
+| A block prints at once, and one poll sees the printer busy with it | ASSUMED (no print speed is modelled) |
+| No reset of its own when polling stops, and no silence after Reset | ASSUMED (the display's rule is not documented for printers) |
+
+What the controller code does with the second status frame (VERIFIED live
+with SSP 5.1's spool writer): 20 is flow control, no data is sent while it is
+on and none is lost; with 00 data goes on, but a page end and a job end wait
+for 10; 04, 08 and 80 stop the job until SSP's operator acts. The station
+therefore never raises those three for an output that only has to wait.
+
+Without a client (tn5250) the first block of a job waits in the station,
+frame 1 has 20 on and frame 2 is 00. SSP keeps the job, and it goes on by
+itself when a client connects, also when the client left in mid-job
+(VERIFIED live with SSP 5.1). A snapshot carries the blocks that wait.
+
+The setup's work station checkout (option 1 of the checkout menu) lists the
+printer, and Enter on the list writes each station's address on it. A 2-byte
+CSP write at the CMR must leave the PMR alone for that (section 18.4): the
+program checks the high byte of its print buffer's address, which its
+`LA q=A1` takes from PACT DIR.
+
+A tn5250 output without a client is a printer that is switched on and not
+ready: bit 20 of the first frame is on. It takes two blocks, reports its
+buffers full, and prints them when a client connects. An output that
+refuses a block (a file that cannot be written) does the same, and is tried
+again every second of guest time.
+
+The station does not look into the SCS data, so it reports no invalid
+control or parameter. A job ends where it does on the native CSP: at the
+controller's Clear, and at the spool writer's end-of-queue stream after a
+form feed. `end <printer>` ends one by hand.
+
+`show stations` has the station's status line, and `trace ws` logs its
+messages as it does the console's (`twinax <bus> <address>: ...`).
 
 ### 18.4 MSP tests on the microcode CSP
 
@@ -2052,7 +2131,7 @@ the suite. The test is named by the code the driver expects it to post.
 | A CSP load of the PSR (MSP register 40) takes 20/10/08 as given and makes the condition from the loaded 04 and 01 only: 01 on gives 01; 04 on gives 04; neither gives 02. 80/40 read 0. The native model's own PSR load (`loadPsr`) is unchanged | `MspRegisters::loadCspPsr`, used by `MspHardware` | VERIFIED | SY31-9035 10-650; the suite's PSR test (00 / FF / 3C read back 02 / 39 / 3C). SIM/36 had 00 → 04 |
 | WMPRB/WMPR2 with R1 = R2 write R1 as it is after the R2 decrement | `CspCore::executeOp4` | INFERRED | the suite's register-write test; the read form already decremented the value read |
 | An MSP register access whose address register has a byte with bad parity is an MSP check, PEB 01 alone, and the access does not happen. A main storage address with bad parity stays PEB 1C | `CspCore::executeOp4` | INFERRED (PEB 01: the suite's test; no access: ASSUMED) | the test senses a bad-parity byte in forced even parity mode and expects PEB 01 |
-| A 2-byte access (RMPR2/WMPR2) outside the ATRs and PACTs names the aligned pair whichever byte's address it uses: high byte at the odd address, low byte at the even one. At an odd address a this is the pair (a, a-1); at an even address it is (a+1, a). This refines the research's R-03 (03-msp-bridge.md), whose evidence is odd addresses only | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | in 60-7F: the suite's ARR test reads 6D:6C back through address 6C, and the research read the IAR at 64. Outside 60-7F: DSKT01's I/O code sets its translate mode with a 2-byte write at 3E, the CMR, whose low byte is 01 and whose high byte is left over from a main storage address. It then loads the ATRs of group C0 with a second-64K frame map, which only makes sense with CMR 01. Under (a, a-1) the CMR got the high byte, 0C, so translation went off; Configure-Customize then read a diskette label from the wrong 64K and stopped with SRC 2455 (18.8) |
+| A 2-byte access (RMPR2/WMPR2) outside the ATRs, the PACTs, the CMR and the PMR names the aligned pair whichever byte's address it uses: high byte at the odd address, low byte at the even one. At an odd address a this is the pair (a, a-1); at an even address it is (a+1, a). This refines the research's R-03 (03-msp-bridge.md), whose evidence is odd addresses only | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED in 60-7F, ASSUMED elsewhere | the suite's ARR test reads 6D:6C back through address 6C, and the research read the IAR at 64 |
 | A CSP write to SB6 (46) keeps every bit but 20 (check reset, which acts at once) and 02; both read 0 | `MspHardware::writeRegister` | INFERRED | the suite's status-byte test writes FE and expects DC |
 | The CMR (3E) holds 07 only: the CSP's ATR bank and translate. The other bits read 0 | `MspHardware::writeRegister` | VERIFIED (layout, SA21-9436 1-30) | the suite's PMR/CMR test writes FF and expects 07 |
 | Register 37 reads ACR1 (3A) with bits 07 off | `MspHardware::readRegister` | INFERRED | the suite writes FF, AA, 55, 00 to 3A and reads each back through 37 without bits 07. What 37 is called and what else it holds is open (the research's B-O3) |
@@ -2060,7 +2139,7 @@ the suite. The test is named by the code the driver expects it to post.
 | On the microcode CSP an ATR holds nine bits: a write keeps 1FF of the value, so FFFF becomes 1FF, which protects the page. The machine's ATR format is set to nine bits when the bridge is built; the native model keeps the extended format | `MspBridge` constructor, `MspHardware::atrValue` | VERIFIED (SA21-9436-5 1-30) | the suite writes A5A5 and 5A5A to ATRs and reads back 01A5 and 005A |
 | A machine with more than 1 MB holds one ATR bit more, 0200 (width 3FF; all held bits on protects) | `MspBridge` constructor, `MachineState::setAtrFormat` | INFERRED | the suite's storage sizing test writes 0200 to an ATR and takes the 2 MB path only if it reads back; with nine bits a 2 MB machine sizes as 1 MB and the bank test then fails. How a 10-bit ATR protects is ASSUMED |
 | A CSP access beyond installed storage sets SB4 02 as well as 10 | `MspBridge::resolveMain` | INFERRED | the suite's bank test counts a bank beyond storage as missing only with SB4 02 (below 1 MB) or 01 |
-| A 2-byte access to a PACT register (A0-A7) addresses that one register, as at an ATR address: a write takes the low byte, a read gives 00 and the register | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | the suite's walking-bit test over 80-FF writes each address with WMPR2 stepping by one and reads the PACT registers back whole |
+| A 2-byte access to a PACT register (A0-A7), the CMR (3E) or the PMR (3F) addresses that one register, as at an ATR address: a write takes the low byte, a read gives 00 and the register | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | PACTs: the suite's walking-bit test over 80-FF writes each address with WMPR2 stepping by one and reads the PACT registers back whole. CMR: DSKT01's I/O code sets its translate mode with a 2-byte write at 3E or 13E whose low byte is 01 and whose high byte is left over (0C from a main storage address, or 00), and starts the MSP again without setting the PMR. The low byte has to reach the CMR: with 0C there translation goes off, and Configure-Customize stops with SRC 2455 (18.8). The high byte must not reach the PMR: with it PACT DIR and PACT IAR lose their 80 in mid-program, and the setup's work station checkout then refuses its own print buffer (CSU-5200, 18.3). SA21-9436 1-29 and 1-30 give the PMR and the CMR as two 8-bit registers. No IBM code was seen to use a 2-byte access at 3F, or a 2-byte read at 3E (ASSUMED alike) |
 | A CSP main storage load or store (LM, STM, LMH, STMH) takes one CSP cycle more than a control storage instruction: guest time (timer, I/O clocks) moves on by 0.75 us more, the instruction count and trace do not change | `kCspMainStorageExtraTenthNanos`, `CspCore::executeOp4` | INFERRED lower bound, ASSUMED value | the suite's storage timing test runs 256 x (store, decrement, branch) against the I/O clock and needs at least 45 (or 47) ticks of 16 us, so a store takes at least about 1.3-1.4 us; one extra cycle (1.5 us) gives 48 ticks and passes. No upper bound seen. Track A's 5362 ROS reference with the same rule is unchanged over its whole run |
 | Under a main storage prefix the word at EA (register 3) is the aligned halfword holding EA: bytes EA and EA + 1 for an even EA, EA - 1 and EA for an odd one; halfword loads and stores through EA use the same halfword | `CspCore::executePrefix`, `alignedHalfword` | INFERRED | replaces the old EA - 1, EA reading (I-49). The suite's storage test stores a halfword through EA 0001 and reads it back through EA 0000 and must see the same value; with EA - 1 the second read reaches FFFF and faults |
 | Under a main storage prefix a byte operation on register 3's low byte works on the byte at EA itself (for an even EA, the halfword's high byte); the high byte selector is swapped to match | `CspCore::evenMainStorageWord` | INFERRED (low), ASSUMED (high) | the same test sets and clears bits in the low byte through EA 0000 and 0001 and then expects the halfword at 0000 to be both bytes it built |
@@ -2128,7 +2207,7 @@ of a 60 MB or larger machine, which section 18.6 adds.
 | 31 <- 01 sends 32 out on the tag lines: 3B ~32, 3A 14 with 32's odd parity. Its request comes up at the next write of 28 (corrected in section 18.6; it was "at once") | INFERRED | the parity adapter test sends 04 and wants 3B FB, 3A 14 or 15, and after it writes 28 waits for the request |
 | Command 01 with 22 bit 80 seeks to the head and cylinder in 22 and 23; without the bit it does nothing | INFERRED (the seek) / ASSUMED (no bit) | an adapter test seeks with 01 and then reads IDs of that cylinder; after a reset 22 and 23 hold 06 and 80, which would be a cylinder the arm cannot reach |
 | Commands 10 (read) and 20 (write) move sectors by cycle steal: as many as 24 counts (negative as for a verify, 00 one), or fewer if the attachment's length holds fewer, and only those bytes. With 22 bit 80 the arm seeks first. Without it the arm must already be on the cylinder. Off it, or beyond cylinder 445, the command is rejected with 26 40. The arm stays on the last sector | INFERRED | an adapter test reads cylinder 444 without the bit while the arm is on 443 and wants 26 40; others write without the bit after a verify with it and want success |
-| A 10 or 20 moves no more sectors than 24 counts, however long the attachment's transfer | INFERRED | SSP's install writes the first part of its system area one sector at a time, 24 = 00, from a long buffer whose address runs on between commands. With the transfer's whole length per command, each write ran far past its sector, later sectors took data from too far on, and the arm ended on another cylinder, so the next write without 22 bit 80 was refused. With the count every sector holds the next part of the buffer and the refusals stop. A scan's 24 = 00 counts 256 (below); that a read or write takes it for one is what this install showed, and where the two differ is open. Still open: a transfer that runs past the end of a cylinder, which SSP retries a sector later |
+| A 10 or 20 moves no more sectors than 24 counts, however long the attachment's transfer | INFERRED | SSP's install clears its library space one sector at a time, 24 = 00, with IOL 0 FF. With the transfer's whole length per command, each write ran far past its sector, later sectors took data from too far on, and the arm ended on another cylinder, so the next write without 22 bit 80 was refused. With the count each command writes its one sector and the refusals stop. A scan's 24 = 00 counts 256 (below); that a read or write takes it for one is what this install showed, and where the two differ is open. Still open: a transfer that runs past the end of a cylinder, which SSP retries a sector later |
 | After a 10 or 20 the registers name the last sector moved: 22 and 23 its head and cylinder (22 keeping bit 80), 25 its sector, and 24 has counted up by one less than the sectors moved (00 stays 00 for one sector; E0 becomes FF after 32) | INFERRED | SSP's disk code works out how many sectors a command moved from 24 read back against 24 written, plus one, and the next sector from 25 read back plus one, stepping heads at 68 and cylinders at four heads. With the registers left as written each 32-sector write started one sector after the last and overwrote it; counting up by the sectors moved left a one-sector gap; one less makes the writes follow on. A scan's 24 follows the same rule (below) |
 | Command 11 verifies: sectors read without moving data, 24 counting them as a negative number (FF one, FE two). The arm stays on the last one | INFERRED | an adapter test verifies the last sector of a cylinder with FE and then wants the next cylinder's IDs under head 0 |
 | Command 12 reads at the arm's cylinder and head; 22 and 23 are not an address | ASSUMED | an adapter test sends 12 with 22 01-03 and 23 00 after a seek and takes the first read that works |
@@ -2137,7 +2216,7 @@ of a 60 MB or larger machine, which section 18.6 adds.
 | A write with 25 bit 80 leaves sectors whose check field does not match their data. A read with the bit gets them; a read or verify without it is rejected with 26 80 (data check). A plain write makes the sector good again | ASSUMED (the meaning) / INFERRED (the outcomes) | the same adapter test writes three sectors that way, reads one back with the bit, verifies it without and wants the data check, then writes it plainly and verifies it cleanly |
 | Bad parity on a register read of device 1 does not occur: the DPC check stays for device numbers with nothing behind them (18.1) | INFERRED | the supervisor reads 20 right after the reset and halted on the check when device 1 was empty |
 | Storage-to-buffer moves (IOL 8 40 with IOCL C 04) fill the selected buffer one after another: each starts where the last ended, and IOL 8 60 sets the position back to the buffer's start. The buffer keeps its bytes across IOL 8 60 | INFERRED (one program) | the load module directory search (Reload, function 2) resets the buffer once, then makes eight 1024-byte moves while its storage address walks through its argument area, and its scan then needs the argument's first 256 bytes at buffer offsets 0-FF. The setup's scan segment makes one move after a reset, which this leaves as it was. A buffer-to-storage move still starts at the buffer's start (ASSUMED) |
-| Under IOL 9 0E a storage-to-buffer move carries one block (the first IOL 1 + 1 bytes, then 128), not the whole transfer. A 21ED write started in step (IOL 8 20) after such moves, with IOL 0 short of FF, takes its bytes from the buffer, the moved bytes over and over, with no cycle steal and the address left as it was; IOL 8 60 between the moves and the write keeps the bytes. The diskette card asks for them a sector at a time, and each sector goes on where the one before stopped, until the last block or the next IOL 8 (INIT writes its label track this way). The moved count is in the checkpoint (version 54) | `DataStorageAttachment::bufferTransfer`, `fromStorage` | INFERRED (the rule, from the microcode's own fill routine) / ASSUMED (the two limits, mode 0E and IOL 0 short of FF: each the narrowest that separates the runs seen) | the generation fills the VTOC's unused slots and the history file with one 256-byte pattern: eight one-block moves with the address set back every second, then one in-step write of 20 sectors (IOL 0 27, and F3 for the history file). Copying the whole transfer from storage put control-storage data in 18 VTOC sectors, and SSP's IPL procedure stopped on them (SYS-1966); with the rule the VTOC and the history file match a natively installed 5.1 disk. Applied to IOL 0 FF writes too, it caught ordinary single-sector writes after the same routine and put the library one sector late; applied to any IOL 9 with bit 08, it broke the IPL's two 0C moves of a whole 1024 bytes (SRC CFD2) |
+| Under IOL 9 0E a storage-to-buffer move carries one block (the first IOL 1 + 1 bytes, then 128), not the whole transfer. A 21ED write started in step (IOL 8 20) after such moves, under IOL 9 bit 40, takes its bytes from the buffer, the moved bytes over and over, with no cycle steal and the address left as it was; IOL 8 60 between the moves and the write keeps the bytes. The diskette card asks for them a sector at a time, and each sector goes on where the one before stopped, until the next IOL 8 (INIT writes its label track this way). The moved bytes stay for the next writes in step, each from their first byte, until new moves or another device transfer through the buffer (ASSUMED). The moved count is in the checkpoint (version 54) | `DataStorageAttachment::bufferTransfer`, `fromStorage` | INFERRED (the rule, from the microcode's own fill routine) / INFERRED (IOL 9 bit 40: in a traced Reload every write in step had IOL 9 44 and followed such moves, every other write IOL 8 00 and IOL 9 04) / ASSUMED (mode 0E, the narrowest that separates the runs seen) | the generation fills the VTOC's unused slots and the history file with one 256-byte pattern: eight one-block moves with the address set back every second, then one in-step write of 20 sectors (IOL 0 27, and F3 for the history file). Copying the whole transfer from storage put control-storage data in 18 VTOC sectors, and SSP's IPL procedure stopped on them (SYS-1966); with the rule the VTOC and the history file match a natively installed 5.1 disk. The Reload clears its library space the same way, with IOL 0 FF: the moves once, then about 55000 single-sector writes in step whose address is never set back. An earlier version left out IOL 0 FF and dropped the moved bytes after one write, so that space got control-storage data, and CNFIGSSP read them as stations in the configuration member; applied to any IOL 9 with bit 08, it broke the IPL's two 0C moves of a whole 1024 bytes (SRC CFD2) |
 | A scan started with IOL 8 20 (the byte serializer) walks the buffer in step with the data: buffer byte k against data byte k. Delimiter bytes (IOL A) compare nothing; each run of other bytes is one argument, judged in turn, and the first whose compare satisfies IOL 9's condition is the hit. IOS 8 shows that argument's compare and the hit; IOS A is the buffer offset of the delimiter after it. With no hit IOS 8 shows the last argument's compare without the hit, and IOS A the data's length (ASSUMED) | INFERRED (one program) | the directory search fills the buffer with one 8-byte pattern per directory entry (the 2-byte module ID, six FF delimiters), scans with IOL 9 30 and IOL 8 20, posts completion 44 on IOS 8 equal and hit, and takes IOS A - 1, halved, as the word offset of the hit entry, whose next words it reads as the module's sector and length from the sector the scan left in storage. Without it the search found no module and the Reload halted with SRC 0001 at 479 million instructions |
 | A device's scan that hits passes its data through the buffer: afterwards the buffer holds the data from its system origin, and a buffer -> storage move (IOL 8 40) gives them, not the arguments. A scan fed by the wrap keeps its arguments (18.11 W-7) | INFERRED (one program) | right after the directory search's hit the Reload moves the buffer to control storage where the scan's storage address was left, and soon after tests a word in that area (two bits of it send the Reload down its dump path, SRC 0041 and the System Termination Utility). With the arguments (the module ID and FF delimiters) left in the buffer the word read FFFF and the Reload took the dump path; with the sector's data it goes on (SRC 2031-2036). The setup's diskette scan and the wrap tests are unchanged |
 | A device's scan in step with the serializer (IOL 8 20) stores nothing in main storage: its data go only through the buffer, the storage address stays where it was and no block is counted. The CSP's buffer -> storage move after a hit puts the hit sector at the request's buffer. This reverses, for in-step scans only, the earlier assumption that a scan's data always go to storage; a scan started with IOL 8 00 (the setup's scan segment) still stores them, and with the reversal applied to it too the setup's checkout halted with SRC CFD2 | INFERRED (one program; the reversal) / ASSUMED (IOL 8 00 still storing, kept because the setup passes with it) | SSP's library directory search starts each sector's scan without loading the storage address again. With each scanned sector stored and the address running on, some 34 KB of directory data overwrote the request's own block in main storage, the completion matched no request and the MSP was never resumed. With scans kept out of storage the hit sector lands at the request's buffer, SSP reads the phase 1 program from the library and writes it to the IPL region, as the native install does |
@@ -3312,7 +3391,7 @@ disk's written sectors; `extract snapshot` writes a checkpoint's disk to a
 host file for the volume tools.
 
 The route needed these attachment rules, each graded in §18: the LM byte
-order (18.4), the coupler's op end for control storage (18.2), the DSA's
+order (18.4), the coupler's op end by tag bit (18.2), the DSA's
 continuation without IOL 0 (18.1), the 21ED's sector count and its
 registers after a transfer (18.5), the scan that misses keeping its
 arguments and the in-step scan storing nothing (18.5), the in-step write
@@ -3329,7 +3408,7 @@ the adapter's ninth count bit on transmit (18.3).
 before saved: the setup to its menu, Configure-Customize and the Reload to
 the sign-on panel, the Reload through every volume to generation complete,
 the disk IPL to the IPL sign-on panel, and the session: the first sign-on to
-the main menu, `STATUS`, then `CATALOG` and Enter at its prompt. It checks machine state only: SRC and run
+the main menu, `STATUS`, then `SYSLIST CRT`, `CATALOG` and Enter at its prompt (with a printer on the cable SSP lists to the spool file by default). It checks machine state only: SRC and run
 state, the cursor, how full the screen is, whether each step changed it,
 the volume requests' common layout, the diskette traffic, that the IPL
 sign-on panel waits with the cursor in a field while SSP runs on the MSP,

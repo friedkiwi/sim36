@@ -33,6 +33,7 @@
 #include "Processors/Microcode/ServiceProcessor.h"
 #include "Processors/Microcode/TwinaxAdapter.h"
 #include "Processors/Microcode/TwinaxDisplayStation.h"
+#include "Processors/Microcode/TwinaxPrinterStation.h"
 #include "Processors/MspHardware.h"
 #include "Storage/DisketteBackend.h"
 #include "Storage/TapeBackend.h"
@@ -584,6 +585,25 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     if (a.loading()) touch();
 }
 
+void TwinaxPrinterStation::checkpoint(CspArchive& a)
+{
+    a.section("twinax printer station");
+    a.expect(address_, "the station's address");
+    a.io(powered_);
+    a.io(mode_);
+    a.io(modeSet_);
+    a.io(exception_);
+    a.io(responseLevel_);
+    a.io(busyNext_);
+    a.io(armed_);
+    a.io(waiting_);
+    a.io(lineNow_);
+    a.io(nextTry_);
+    a.io(commandCounts_);
+    a.io(polls_);
+    a.io(blocks_);
+    a.io(bytes_);
+}
 
 // ---- the whole machine ---------------------------------------------------------------
 
@@ -711,6 +731,30 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
     for (const auto& [port, address] : saved) {
         TwinaxDisplayStation gone(static_cast<uint8_t>(address & 7));
         auto* station = dynamic_cast<TwinaxDisplayStation*>(cabling_.at(port, address));
+        (station != nullptr ? *station : gone).checkpoint(a);
+    }
+
+    // The printers.  A record without this part is older: its machine had
+    // none, and the ones here stay as they powered on.
+    if (a.loading() && a.atEnd()) return;
+    a.section("twinax printers");
+    where.clear();
+    const auto printerAt = [this](int port, int address) {
+        return dynamic_cast<TwinaxPrinterStation*>(cabling_.at(port, address));
+    };
+    for (int port = 0; port < TwinaxCabling::kPorts; ++port)
+        for (int address = 0; address < TwinaxCabling::kAddresses; ++address)
+            if (printerAt(port, address) != nullptr) where.emplace_back(port, address);
+    saved = where;
+    a.io(saved);
+    struct NoOutput final : TwinaxPrinterStation::Output {
+        bool ready() override { return false; }
+        bool print(const std::vector<uint8_t>&) override { return false; }
+        void cleared() override {}
+    } none;
+    for (const auto& [port, address] : saved) {
+        TwinaxPrinterStation gone(static_cast<uint8_t>(address & 7), 0, none);
+        TwinaxPrinterStation* station = printerAt(port, address);
         (station != nullptr ? *station : gone).checkpoint(a);
     }
 }

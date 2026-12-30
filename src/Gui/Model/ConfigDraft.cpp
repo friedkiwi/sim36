@@ -151,6 +151,7 @@ const char* routeName(StationRoute route)
 {
     switch (route) {
     case StationRoute::Cable: return "twx1";
+    case StationRoute::NotPlugged: return "not-plugged";
     case StationRoute::Gui: return "gui";
     case StationRoute::Multiplex: return "multiplex";
     case StationRoute::Listener: return "listener";

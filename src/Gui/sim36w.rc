@@ -513,6 +513,7 @@ BEGIN
     IDS_CHOICE_MULTIPLEXER "Multiplexer"
     IDS_CHOICE_LISTENER "Listener"
     IDS_CHOICE_TWX1 "TWX1"
+    IDS_CHOICE_NOT_PLUGGED "Not plugged in"
     IDS_CHOICE_TN5250 "TN5250 printer"
     IDS_CHOICE_RAW_FILE "Raw data file"
     IDS_CHOICE_TEXT_FILES "Text files"

@@ -1,6 +1,6 @@
-// A 5250 display station on the twinax cable: the console, work station 0
-// on port 0, when the work station controller runs its own code
-// (docs/hardware-csp.md section 9.4, option C).
+// A 5250 display station on the twinax cable: the console (work station 0 on
+// port 0) or any other display, when the work station controller runs its own
+// code (docs/hardware-csp.md section 9.4, option C).
 //
 // What a display station holds, as the controller drives it: a
 // regeneration buffer of one byte a screen position (EBCDIC characters, and
@@ -161,6 +161,8 @@ public:
         virtual ~Observer() = default;
         // The controller is about to poll the station.
         virtual void polled(TwinaxDisplayStation& station) = 0;
+        // The line's time was told, polled or not.
+        virtual void lineTold(TwinaxDisplayStation& station) { (void)station; }
     };
 
     explicit TwinaxDisplayStation(uint8_t address = 0);
@@ -202,6 +204,9 @@ public:
     // One message as a log line: "10 -> 00@0" style, hex bytes, the
     // answer's frames as data@address.
     static std::string messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer);
+    // The same with the command's name given (a printer has its own).
+    static std::string messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer,
+                                   const char* name);
 
     // ---- the screen -----------------------------------------------------
     // The first 1920 positions: the whole 24 x 80 screen.

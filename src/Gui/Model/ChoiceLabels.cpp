@@ -41,6 +41,7 @@ constexpr struct {
     {"access", "multiplex", IDS_CHOICE_MULTIPLEXER},
     {"access", "listener", IDS_CHOICE_LISTENER},
     {"access", "twx1", IDS_CHOICE_TWX1},
+    {"access", "not-plugged", IDS_CHOICE_NOT_PLUGGED},
     {"output", "tn5250", IDS_CHOICE_TN5250},
     {"output", "console", IDS_CHOICE_CONSOLE},
     {"output", "file", IDS_CHOICE_RAW_FILE},

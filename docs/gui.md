@@ -163,7 +163,7 @@ connected since, traffic. Clients still on the station menu have a row.
 
 | Action | Command | Effect |
 | --- | --- | --- |
-| Disconnect | `disconnect station <port.address>` | The client is closed; SSP sees the display switched off. |
+| Disconnect | `disconnect station <port.address>` | The client is closed. SSP sees the display switched off; a display on the microcode CSP stays on. |
 | Disconnect, on the station menu | `disconnect client <address:port>` | The client is closed. |
 | Reset | `reset station <port.address>` | The display is switched off and on; the client stays connected. |
 
@@ -181,7 +181,6 @@ The jobs SSP has printed, not SSP's own spool queue.
   configured paper.
 - Actions: print, save as PDF, text or raw data, mark read, delete, clear all,
   end job. Nothing is deleted automatically.
-- Not on the microcode CSP: its printers do not use the output setting yet.
 - Machines created in the GUI print to the tray. Existing files keep their
   output.
 

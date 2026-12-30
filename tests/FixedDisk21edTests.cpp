@@ -1097,7 +1097,7 @@ TEST_CASE("21ED: a write in step after one-block moves under IOL 9 0E repeats th
     CHECK(b.channel.lsrs[0x34] == 0x1000);
 }
 
-TEST_CASE("21ED: after such moves a write with IOL 0 FF still takes its bytes from storage, and a move under 0C a whole transfer")
+TEST_CASE("21ED: moved bytes serve one single-sector write in step after another, and a move under 0C a whole transfer")
 {
     Bench b;
     b.wait(2 * kMs);
@@ -1107,14 +1107,30 @@ TEST_CASE("21ED: after such moves a write with IOL 0 FF still takes its bytes fr
     b.fromStorage(0x1000, 2, 128);
     b.iol(0x9, 0x0E);
     b.iol(0x8, 0x40);
-    // The ordinary single-sector write: IOL 0 FF, in step.
+    b.iol(0x8, 0x40);
+    // SSP's generation clears its library space so: IOL 0 FF, IOL 9 44, one
+    // sector a command, and the moves not repeated.
+    b.channel.lsrs[0x34] = 0x3000;
+    std::vector<uint8_t> got(FixedDiskDrive::kSectorBytes);
+    for (uint8_t s = 5; s < 8; ++s) {
+        CAPTURE(s);
+        b.iol(0x8, 0x60);
+        b.iol(0x0, 0xFF);
+        b.iol(0x9, 0x44);
+        b.iol(0x8, 0x20);
+        b.command(0x20, 0x80, 0x02, 0x00, s);
+        b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, s), got.data());
+        CHECK(got[0] == 0x11);
+        CHECK(got[255] == 0x11);
+        CHECK(b.channel.lsrs[0x34] == 0x3000);
+    }
+    // An ordinary write: IOL 9 04, IOL 8 00, from storage.
     b.iol(0x8, 0x60);
     b.fromStorage(0x3000, 2, 128);
-    b.iol(0x0, 0xFF);
-    b.iol(0x8, 0x20);
-    b.command(0x20, 0x80, 0x02, 0x00, 0x05);
-    std::vector<uint8_t> got(FixedDiskDrive::kSectorBytes);
-    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 5), got.data());
+    b.iol(0x9, 0x04);
+    b.iol(0x8, 0x00);
+    b.command(0x20, 0x80, 0x02, 0x00, 0x08);
+    b.disk->drive().readSector(FixedDiskDrive::linear(2, 0, 8), got.data());
     CHECK(got[0] == 0x00);
     CHECK(got[255] == 0x3F);
     CHECK(b.channel.lsrs[0x34] == 0x3100);
