@@ -339,12 +339,26 @@ target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 # ---------------------------------------------------------------------------
 # The Windows GUI, over the same core (docs/gui.md).
 # ---------------------------------------------------------------------------
+# What its windows show, without Windows: tested on every platform.
+add_library(sim36gui_model STATIC
+    src/Gui/Model/PrinterJobs.cpp
+    src/Gui/Model/RowSync.cpp
+    src/Gui/Model/TerminalRows.cpp
+)
+target_link_libraries(sim36gui_model PUBLIC sim36core)
+
 if(WIN32)
     enable_language(RC)
     add_executable(sim36w WIN32
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
+        src/Gui/PagePainter.cpp
+        src/Gui/PrintPreview.cpp
+        src/Gui/PrintersPage.cpp
+        src/Gui/RowList.cpp
+        src/Gui/TerminalsPage.cpp
+        src/Gui/Worker.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp
         src/Gui/sim36w.rc
@@ -355,7 +369,7 @@ if(WIN32)
     else()
         target_link_options(sim36w PRIVATE -municode)
     endif()
-    target_link_libraries(sim36w PRIVATE sim36core comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(sim36w PRIVATE sim36gui_model sim36core comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
     set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
@@ -372,6 +386,7 @@ add_executable(sim36_tests
     tests/AutoInstallTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
+    tests/GuiListTests.cpp
     tests/CommandLineTests.cpp
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
@@ -438,7 +453,7 @@ add_executable(sim36_tests
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36cli sim36_snusnu_wire doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36cli sim36gui_model sim36_snusnu_wire doctest::doctest)
 
 # Test tooling for the snusnu link: drives a link against a live concentrator
 # (test/snusnu-qa.sh runs it against a local QA concentrator).

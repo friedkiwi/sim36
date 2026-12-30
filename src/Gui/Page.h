@@ -30,6 +30,8 @@ public:
     // The definition was changed by something other than a command.
     virtual void definitionChanged() = 0;
     virtual void selectPage(class Page& page) = 0;
+    // The page's title() has changed.
+    virtual void titleChanged(class Page& page) = 0;
 };
 
 class Page {

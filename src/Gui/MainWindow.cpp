@@ -4,6 +4,8 @@
 #include <utility>
 
 #include "Gui/MonitorPage.h"
+#include "Gui/PrintersPage.h"
+#include "Gui/TerminalsPage.h"
 #include "Monitor/ConfigurationRenderer.h"
 
 #ifndef SIM36_VERSION
@@ -266,6 +268,8 @@ void MainWindow::toolbarMenu(const NMTOOLBARW& info)
 void MainWindow::createPages()
 {
     addPage(std::make_unique<MonitorPage>(*this, window_));
+    addPage(std::make_unique<TerminalsPage>(*this, window_));
+    addPage(std::make_unique<PrintersPage>(*this, window_));
 }
 
 void MainWindow::addPage(std::unique_ptr<Page> page)
@@ -294,6 +298,18 @@ void MainWindow::selectPage(Page& page)
 {
     for (std::size_t i = 0; i < pages_.size(); ++i)
         if (pages_[i].get() == &page) showPage(static_cast<int>(i));
+}
+
+void MainWindow::titleChanged(Page& page)
+{
+    for (std::size_t i = 0; i < pages_.size(); ++i) {
+        if (pages_[i].get() != &page) continue;
+        std::wstring title = page.title();
+        TCITEMW item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = title.data();
+        TabCtrl_SetItem(tabs_, static_cast<int>(i), &item);
+    }
 }
 
 void MainWindow::layout()

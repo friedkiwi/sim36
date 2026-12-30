@@ -29,6 +29,7 @@ public:
     void poll(monitor::SessionController::Work work, Done done) override;
     void definitionChanged() override {}
     void selectPage(Page& page) override;
+    void titleChanged(Page& page) override;
 
 private:
     // Session thread; each posts to the window.
