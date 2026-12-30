@@ -1256,6 +1256,22 @@ TEST_CASE("panel: digits keyed before Load are the IPL option the ROS reads; non
     CHECK(mm.csp().panel().iplOption() == 0x0000);
 }
 
+TEST_CASE("panel: the panel's own keys select the next function and raise a digit")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"set", "panel", "function", "d"});
+    CHECK(contains(mm.run({"press", "panel", "select"}), "function E"));
+    CHECK(contains(mm.run({"press", "panel", "select"}), "function 1"));
+    CHECK(contains(mm.run({"press", "panel", "input", "1"}), "entry 1000"));
+    CHECK(contains(mm.run({"press", "panel", "input", "4"}), "entry 1001"));
+    // A digit goes from F to 0 and carries nothing.
+    mm.run({"clear", "panel"});
+    mm.run({"set", "panel", "data", "00F0"});
+    CHECK(contains(mm.run({"press", "panel", "input", "3"}), "entry 0000"));
+    CHECK_THROWS_WITH(mm.run({"press", "panel", "input", "5"}), "press panel input <1-4>");
+    CHECK_THROWS_WITH(mm.run({"press", "panel", "input"}), "press panel input <1-4>");
+}
+
 TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")
 {
     MicrocodeMachine mm(storeProgram());

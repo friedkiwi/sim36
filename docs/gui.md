@@ -118,19 +118,38 @@ the input fields from the cursor on.
 One window, a toolbar and tabs. The toolbar shows the system reference code at
 its right end, in red digits like the panel's; it is dark without a machine.
 
-| Tab | Shows |
+| Tab, in this order | Shows |
 | --- | --- |
-| Console, then one per GUI station | the terminal; not closable, connected from start-up and across `reset` and `ipl` |
-| Monitor | the command line |
-| Network Terminals | multiplexer sessions, direct listeners, TWX1 buses |
-| Printers | the spool manager |
+| Operator Panel | the 5362 panel, and under it the monitor |
 | Configuration | the machine definition |
-| Operator Panel | the 5362 panel; microcode CSP only |
+| Console | the console; not closable, connected from start-up and across `reset` and `ipl` |
+| Printers | the spool manager |
+| One per GUI station | the terminal, like the console |
+
+Machine > Network Terminals opens a window with the multiplexer sessions,
+direct listeners and TWX1 buses.
 
 Toolbar: IPL (with IPL paused), Start, Stop, Reset, Diskette, Tape and, set
 apart, Panic. A button is off when its command would be refused. After a
 panic dump the GUI offers a new session. Function keys go to the terminal
 that has the focus.
+
+### Operator Panel
+
+Laid out like the panel of a 5362, with its diskette slot beside it.
+
+| Control | Does |
+| --- | --- |
+| Power | IPL without a machine, `reset` with one |
+| Mode switch | `set panel key normal` or `service` |
+| Select Function, Input Keys, Display | `press panel select`, `input <1-4>`, `display` |
+| Start Function | `press panel load` in functions 1 to 3, else `start`; `enter` in C to E without the panel's own program |
+| Diskette slot | insert or eject |
+
+The switch and keys need the microcode CSP; without it they are off and the
+display shows the system reference code. Power On is lit while there is a
+machine. Temp, Voltage, Current and Diskette in Use stay dark: SIM/36 does not
+model them.
 
 ### Network Terminals
 
