@@ -228,7 +228,7 @@ Built: `Gui/ConfigPage` with a `Gui/ConfigForm` per page, over
 path, Browse, Download, and `Found`, `Missing` or `Invalid file`. The optional
 panel program also has "Don't use". Download is offered when the firmware
 table has a URL, asks first, saves to the per-user folder and puts the full
-path in the draft.
+path in the draft. An IPL without its IPL ROS offers the same download.
 
 ### Autoinstall
 

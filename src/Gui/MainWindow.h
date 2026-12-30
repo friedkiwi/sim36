@@ -66,6 +66,9 @@ private:
     void track(long long item, Done done);
     void onFinished(long long item, const Result& result);
     void report(const Result& result);
+    // `ipl` or `ipl pause`, after offering a download of the IPL ROS that the
+    // machine needs and does not have.
+    void ipl(const std::string& line);
     void onStarted(const std::string& file, const std::string& error);
     void onEnded();
     void open(const std::wstring& file);

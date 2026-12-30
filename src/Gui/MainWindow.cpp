@@ -8,6 +8,7 @@
 #include "Gui/NewMediumDialog.h"
 #include "Gui/PanelPage.h"
 #include "Gui/PrintersPage.h"
+#include "Firmware/FirmwareDownload.h"
 #include "Host/HostFile.h"
 #include "Monitor/CommandFileReview.h"
 #include "Monitor/ConfigurationRenderer.h"
@@ -470,6 +471,48 @@ void MainWindow::command(const std::string& line)
     track(controller_->submit(line), [this](const Result& result) { report(result); });
 }
 
+void MainWindow::ipl(const std::string& line)
+{
+    if (shown_.constructed) {
+        command(line);
+        return;
+    }
+    auto missing = std::make_shared<const firmware::RosImage*>(nullptr);
+    run([missing](monitor::SimulatorSession& session) {
+            const configuration::EmulatorConfig& c = session.definition();
+            const firmware::RosImage* ros =
+                c.cspKind() == configuration::CspKind::Microcode ? firmware::findRosImage(c.model) : nullptr;
+            // A path the user chose is not replaced; the IPL says what is wrong with it.
+            if (ros == nullptr || c.firmwarePaths.count(ros->item) != 0) return;
+            const firmware::FirmwareStatus s = session.firmwareStatus(ros->item);
+            if (s.state == firmware::FirmwareState::Missing && s.downloadable) *missing = ros;
+        },
+        [this, missing, line](const Result& result) {
+            if (!result.ok()) {
+                report(result);
+                return;
+            }
+            if (*missing == nullptr) {
+                command(line);
+                return;
+            }
+            const std::string item = (*missing)->item;
+            if (!askYesNo(window_, text(IDS_FIRMWARE_DOWNLOAD, widen(firmware::firmwareLabel(**missing))), true)) return;
+            auto path = std::make_shared<std::string>();
+            run([path, item](monitor::SimulatorSession& session) {
+                    *path = session.downloadFirmware(item, firmware::userFirmwareFolder());
+                },
+                [this, path, item, line](const Result& result) {
+                    if (!result.ok()) {
+                        report(result);
+                        return;
+                    }
+                    command("set firmware " + item + " " + monitor::ConfigurationRenderer::quoteArgument(*path));
+                    command(line);
+                });
+        });
+}
+
 void MainWindow::run(monitor::SessionController::Work work, Done done)
 {
     if (!done) done = [this](const Result& result) { report(result); };
@@ -602,8 +645,8 @@ void MainWindow::menuCommand(int id)
     case IDM_FILE_SAVE: save(false); break;
     case IDM_FILE_SAVE_AS: save(true); break;
     case IDM_FILE_EXIT: SendMessageW(window_, WM_CLOSE, 0, 0); break;
-    case IDM_MACHINE_IPL: command("ipl"); break;
-    case IDM_MACHINE_IPL_PAUSE: command("ipl pause"); break;
+    case IDM_MACHINE_IPL: ipl("ipl"); break;
+    case IDM_MACHINE_IPL_PAUSE: ipl("ipl pause"); break;
     case IDM_MACHINE_START: command("start"); break;
     case IDM_MACHINE_STOP: command("stop"); break;
     case IDM_MACHINE_RESET: command("reset"); break;
