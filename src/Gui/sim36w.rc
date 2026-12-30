@@ -35,16 +35,20 @@ BEGIN
         MENUITEM "&IPL", IDM_MACHINE_IPL
         MENUITEM "IPL &Paused", IDM_MACHINE_IPL_PAUSE
         MENUITEM "&Start", IDM_MACHINE_START
-        MENUITEM "S&top", IDM_MACHINE_STOP
+        MENUITEM "St&op", IDM_MACHINE_STOP
         MENUITEM "&Reset", IDM_MACHINE_RESET
+        MENUITEM SEPARATOR
+        MENUITEM "Network &Terminals...", IDM_MACHINE_TERMINALS
         MENUITEM SEPARATOR
         MENUITEM "Pa&nic...", IDM_MACHINE_PANIC
     END
     POPUP "Me&dia"
     BEGIN
+        MENUITEM "&New Diskette...", IDM_DISKETTE_NEW
         MENUITEM "&Insert Diskette...", IDM_DISKETTE_INSERT
         MENUITEM "&Eject Diskette", IDM_DISKETTE_EJECT
         MENUITEM SEPARATOR
+        MENUITEM "New &Tape...", IDM_TAPE_NEW
         MENUITEM "&Mount Tape...", IDM_TAPE_MOUNT
         MENUITEM "&Unload Tape", IDM_TAPE_UNLOAD
     END
@@ -67,6 +71,7 @@ IDR_MENU_DISKETTE MENU
 BEGIN
     POPUP ""
     BEGIN
+        MENUITEM "&New...", IDM_DISKETTE_NEW
         MENUITEM "&Insert...", IDM_DISKETTE_INSERT
         MENUITEM "&Eject", IDM_DISKETTE_EJECT
     END
@@ -76,6 +81,7 @@ IDR_MENU_TAPE MENU
 BEGIN
     POPUP ""
     BEGIN
+        MENUITEM "&New...", IDM_TAPE_NEW
         MENUITEM "&Mount...", IDM_TAPE_MOUNT
         MENUITEM "&Unload", IDM_TAPE_UNLOAD
     END
@@ -547,6 +553,34 @@ BEGIN
     END
 END
 
+IDD_NEW_DISKETTE DIALOGEX 0, 0, 290, 72
+STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "New Diskette"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT "&File", IDC_STATIC, 7, 9, 45, 9
+    EDITTEXT IDC_NEW_FILE, 55, 7, 174, 13, ES_AUTOHSCROLL
+    PUSHBUTTON "&Browse...", IDC_NEW_BROWSE, 233, 6, 50, 14
+    LTEXT "&Type", IDC_STATIC, 7, 29, 45, 9
+    COMBOBOX IDC_NEW_TYPE, 55, 27, 130, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "Create", IDOK, 179, 51, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 233, 51, 50, 14
+END
+
+IDD_NEW_TAPE DIALOGEX 0, 0, 290, 72
+STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "New Tape"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT "&File", IDC_STATIC, 7, 9, 45, 9
+    EDITTEXT IDC_NEW_FILE, 55, 7, 174, 13, ES_AUTOHSCROLL
+    PUSHBUTTON "&Browse...", IDC_NEW_BROWSE, 233, 6, 50, 14
+    LTEXT "&Volume ID", IDC_STATIC, 7, 29, 45, 9
+    EDITTEXT IDC_NEW_VOLUME, 55, 27, 60, 13, ES_AUTOHSCROLL | ES_UPPERCASE
+    DEFPUSHBUTTON "Create", IDOK, 179, 51, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 233, 51, 50, 14
+END
+
 IDR_MENU_JOB MENU
 BEGIN
     POPUP ""
@@ -564,7 +598,7 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_TAB_TERMINALS "Network Terminals"
+    IDS_TERMINALS_TITLE "Network Terminals"
     IDS_TERMINALS_NONE "No terminals connected"
     IDS_MULTIPLEXER_LISTENING "Multiplexer: listening on %1"
     IDS_MULTIPLEXER_DOWN "Multiplexer: cannot listen on %1"
@@ -622,6 +656,14 @@ BEGIN
     IDS_NO_TRAY "No printer keeps its jobs here."
     IDS_NO_TRAY_RESET "No printer keeps its jobs here. Reset the machine to change this."
     IDS_USE_TRAY "Keep Jobs of Printer %1"
+    IDS_NEW_DISKETTE_FILE "diskette.img"
+    IDS_NEW_TAPE_FILE "tape.tap"
+    IDS_NEW_TAPE_VOLUME "TAPE01"
+    IDS_REPLACE_FILE "Replace %1?"
+    IDS_DISKETTE_8 "8-inch, %1K"
+    IDS_DISKETTE_8_SINGLE "8-inch single-sided, %1K"
+    IDS_DISKETTE_525 "5.25-inch, %1K"
+    IDS_IS_FOLDER "%1 is a folder."
 END
 
 VS_VERSION_INFO VERSIONINFO

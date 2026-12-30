@@ -12,6 +12,7 @@
 #include "Gui/SrcDisplay.h"
 #include "Gui/TaskWindow.h"
 #include "Gui/TerminalPage.h"
+#include "Gui/TerminalsWindow.h"
 #include "Gui/Win32.h"
 #include "Monitor/SessionController.h"
 
@@ -94,6 +95,7 @@ private:
     std::unique_ptr<SrcDisplay> src_;   // on the toolbar, at its right end
     HFONT font_ = nullptr;
     std::vector<std::unique_ptr<Page>> pages_;
+    std::unique_ptr<TerminalsWindow> networkTerminals_;   // hidden while closed
     std::vector<TerminalPage*> terminals_;   // the first of pages_
     std::map<long long, Done> waiting_;
     std::wstring file_;

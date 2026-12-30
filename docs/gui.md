@@ -122,7 +122,6 @@ its right end, in red digits like the panel's; it is dark without a machine.
 | --- | --- |
 | Console, then one per GUI station | the terminal; not closable, connected from start-up and across `reset` and `ipl` |
 | Monitor | the command line |
-| Network Terminals | multiplexer sessions, direct listeners, TWX1 buses |
 | Printers | the spool manager |
 | Configuration | the machine definition |
 | Operator Panel | the 5362 panel; microcode CSP only |
@@ -132,7 +131,15 @@ apart, Panic. A button is off when its command would be refused. After a
 panic dump the GUI offers a new session. Function keys go to the terminal
 that has the focus.
 
+Diskette and Tape, in the toolbar and in the Media menu, have New: a file and
+a diskette type or a volume ID. It writes the blank medium with `create` and
+puts it in the drive. It asks before it replaces a file.
+
 ### Network Terminals
+
+Machine > Network Terminals opens a window of its own, which keeps its place
+and can stay open: the multiplexer's address, its sessions, direct listeners
+and TWX1 buses.
 
 One row per multiplexer session: state, client address, terminal type,
 connected since, traffic. Clients still on the station menu have a row.
@@ -228,7 +235,7 @@ an incomplete disk and keeps its downloads.
    access and the CLI fallback; session list, disconnect and reset; the tray
    output; the configuration draft and structured progress.
 2. GUI: target, resources, manifest, packaging; window, toolbar, terminal and
-   Monitor tabs; Network Terminals and Printers; Configuration, downloads and
+   Monitor tabs; Network Terminals; Printers; Configuration, downloads and
    the wizard; the Operator Panel.
 
 Not included: other platforms, 32-bit Windows, dark mode, SSP's spool queue,

@@ -1,4 +1,4 @@
-#include "Gui/TerminalsPage.h"
+#include "Gui/TerminalsWindow.h"
 
 #include <algorithm>
 #include <utility>
@@ -12,6 +12,7 @@ namespace {
 
 constexpr wchar_t kClass[] = L"Sim36Terminals";
 constexpr ULONGLONG kPollMilliseconds = 1000;
+constexpr wchar_t kPlacement[] = L"TerminalsPlacement";
 
 UINT stateId(host::TerminalSessionInfo::State state)
 {
@@ -27,7 +28,7 @@ UINT stateId(host::TerminalSessionInfo::State state)
 
 }  // namespace
 
-struct TerminalsPage::Snapshot {
+struct TerminalsWindow::Snapshot {
     bool filled = false;
     std::string configured;    // the multiplexer's address in the definition
     bool needed = false;
@@ -36,18 +37,20 @@ struct TerminalsPage::Snapshot {
     std::vector<monitor::TerminalListener> listeners;
 };
 
-TerminalsPage::TerminalsPage(Shell& shell, HWND parent) : Page(shell)
+TerminalsWindow::TerminalsWindow(Shell& shell) : shell_(shell)
 {
     WNDCLASSEXW c{};
     c.cbSize = sizeof c;
     c.lpfnWndProc = proc;
     c.hInstance = instance();
+    c.hIcon = LoadIconW(instance(), MAKEINTRESOURCEW(IDI_APP));
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     c.lpszClassName = kClass;
     RegisterClassExW(&c);
-    window_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClass, L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, parent, nullptr,
-                              instance(), this);
+    window_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClass, text(IDS_TERMINALS_TITLE).c_str(),
+                              (WS_OVERLAPPEDWINDOW & ~WS_MINIMIZEBOX) | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                              CW_USEDEFAULT, CW_USEDEFAULT, shell_.window(), nullptr, instance(), this);
     auto child = [this](const wchar_t* type, UINT title, DWORD style, int id) {
         return CreateWindowExW(0, type, text(title).c_str(), WS_CHILD | style, 0, 0, 0, 0, window_,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance(), nullptr);
@@ -72,31 +75,68 @@ TerminalsPage::TerminalsPage(Shell& shell, HWND parent) : Page(shell)
                                                                         {IDS_COLUMN_CLIENT, 170}},
                                            false, false);
     ShowWindow(listeners_->window(), SW_HIDE);
-    dpiChanged(dpiOf(parent));
+    focus_ = sessions_->window();
+    RECT over{};
+    GetWindowRect(shell_.window(), &over);
+    SetWindowPos(window_, nullptr, over.left + scaled(window_, 40), over.top + scaled(window_, 60), scaled(window_, 840),
+                 scaled(window_, 420), SWP_NOZORDER | SWP_NOACTIVATE);
+    WINDOWPLACEMENT place{};
+    if (readSetting(kPlacement, &place, sizeof place) && place.length == sizeof place) {
+        maximized_ = place.showCmd == SW_SHOWMAXIMIZED;
+        place.showCmd = SW_HIDE;
+        // Windows moves it onto a monitor that is there.
+        SetWindowPlacement(window_, &place);
+    }
+    dpiChanged(dpiOf(window_));
 }
 
-TerminalsPage::~TerminalsPage()
+TerminalsWindow::~TerminalsWindow()
 {
-    SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
-    DestroyWindow(window_);
+    if (window_ != nullptr) {
+        SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
+        DestroyWindow(window_);
+    }
     DeleteObject(font_);
 }
 
-LRESULT CALLBACK TerminalsPage::proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+LRESULT CALLBACK TerminalsWindow::proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
     if (message == WM_NCCREATE)
         SetWindowLongPtrW(window, GWLP_USERDATA,
                           reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
-    auto* self = reinterpret_cast<TerminalsPage*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    auto* self = reinterpret_cast<TerminalsWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     // The lists notify while they are being made.
     return self != nullptr && self->listeners_ ? self->handle(message, wp, lp) : DefWindowProcW(window, message, wp, lp);
 }
 
-LRESULT TerminalsPage::handle(UINT message, WPARAM wp, LPARAM lp)
+LRESULT TerminalsWindow::handle(UINT message, WPARAM wp, LPARAM lp)
 {
     switch (message) {
     case WM_SIZE: layout(); return 0;
+    case WM_DPICHANGED: {
+        const auto* r = reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(window_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        dpiChanged(HIWORD(wp));
+        return 0;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* limits = reinterpret_cast<MINMAXINFO*>(lp);
+        limits->ptMinTrackSize = {scaled(window_, 480), scaled(window_, 240)};
+        return 0;
+    }
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE && GetFocus() != nullptr) focus_ = GetFocus();
+        return DefWindowProcW(window_, message, wp, lp);
+    case WM_SETFOCUS: SetFocus(IsWindowEnabled(focus_) ? focus_ : sessions_->window()); return 0;
+    case WM_CLOSE: close(); return 0;
+    case WM_DESTROY:
+        // With the main window; this object lives a little longer.
+        if (IsWindowVisible(window_)) savePlace();
+        SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
+        window_ = nullptr;
+        return 0;
     case WM_COMMAND:
+        if (LOWORD(wp) == IDCANCEL) close();
         if (LOWORD(wp) == IDM_TERMINAL_DISCONNECT) disconnect();
         if (LOWORD(wp) == IDM_SESSION_RESET) reset();
         return 0;
@@ -114,7 +154,33 @@ LRESULT TerminalsPage::handle(UINT message, WPARAM wp, LPARAM lp)
     }
 }
 
-void TerminalsPage::layout()
+void TerminalsWindow::show()
+{
+    if (!IsWindowVisible(window_)) {
+        polled_ = 0;
+        ShowWindow(window_, maximized_ ? SW_SHOWMAXIMIZED : SW_SHOW);
+        maximized_ = false;
+        refresh(shell_.controller().status());
+    }
+    SetForegroundWindow(window_);
+}
+
+void TerminalsWindow::close()
+{
+    savePlace();
+    // The main window first: else Windows may activate another program.
+    if (GetActiveWindow() == window_) SetActiveWindow(shell_.window());
+    ShowWindow(window_, SW_HIDE);
+}
+
+void TerminalsWindow::savePlace()
+{
+    WINDOWPLACEMENT place{};
+    place.length = sizeof place;
+    if (GetWindowPlacement(window_, &place)) writeSetting(kPlacement, &place, sizeof place);
+}
+
+void TerminalsWindow::layout()
 {
     RECT r{};
     GetClientRect(window_, &r);
@@ -136,7 +202,7 @@ void TerminalsPage::layout()
     MoveWindow(listeners_->window(), 0, top + upper + row, width, lower, TRUE);
 }
 
-void TerminalsPage::dpiChanged(int dpi)
+void TerminalsWindow::dpiChanged(int dpi)
 {
     HFONT old = font_;
     font_ = messageFont(dpi);
@@ -148,23 +214,29 @@ void TerminalsPage::dpiChanged(int dpi)
     layout();
 }
 
-bool TerminalsPage::translate(MSG& message)
+bool TerminalsWindow::translate(MSG& message)
 {
-    if (message.message != WM_KEYDOWN || message.wParam != VK_DELETE || message.hwnd != sessions_->window()) return false;
-    disconnect();
-    return true;
+    if (message.message < WM_KEYFIRST || message.message > WM_KEYLAST) return false;
+    if (window_ == nullptr || GetAncestor(message.hwnd, GA_ROOT) != window_) return false;
+    if (message.message == WM_KEYDOWN && message.wParam == VK_DELETE && message.hwnd == sessions_->window()) {
+        disconnect();
+        return true;
+    }
+    return IsDialogMessageW(window_, &message) != FALSE;
 }
 
-void TerminalsPage::sessionEnded()
+void TerminalsWindow::sessionEnded()
 {
     sessionOpen_ = false;
+    if (window_ == nullptr) return;
     Snapshot none;
     none.filled = true;
     take(none);
 }
 
-void TerminalsPage::refresh(const monitor::SessionStatus& status)
+void TerminalsWindow::refresh(const monitor::SessionStatus& status)
 {
+    if (window_ == nullptr || !IsWindowVisible(window_)) return;
     constructed_ = status.constructed;
     microcodeCsp_ = status.microcodeCsp;
     updateActions();
@@ -172,7 +244,7 @@ void TerminalsPage::refresh(const monitor::SessionStatus& status)
     if (!polling_ && (polled_ == 0 || GetTickCount64() - polled_ >= kPollMilliseconds)) poll();
 }
 
-void TerminalsPage::poll()
+void TerminalsWindow::poll()
 {
     polling_ = true;
     polled_ = GetTickCount64();
@@ -189,13 +261,13 @@ void TerminalsPage::poll()
         },
         [this, found](const Shell::Result&) {
             polling_ = false;
-            if (!found->filled) return;
+            if (!found->filled || window_ == nullptr) return;
             sessionOpen_ = true;
             take(*found);
         });
 }
 
-void TerminalsPage::take(const Snapshot& s)
+void TerminalsWindow::take(const Snapshot& s)
 {
     std::wstring line = text(IDS_MULTIPLEXER_NOT_USED);
     if (!s.listening.empty()) line = text(IDS_MULTIPLEXER_LISTENING, widen(s.listening));
@@ -233,7 +305,7 @@ void TerminalsPage::take(const Snapshot& s)
     updateActions();
 }
 
-const host::TerminalSessionInfo* TerminalsPage::selected() const
+const host::TerminalSessionInfo* TerminalsWindow::selected() const
 {
     const std::vector<std::string> keys = sessions_->selected();
     if (keys.empty()) return nullptr;
@@ -243,7 +315,7 @@ const host::TerminalSessionInfo* TerminalsPage::selected() const
     return it == shown_.end() ? nullptr : &*it;
 }
 
-void TerminalsPage::updateActions()
+void TerminalsWindow::updateActions()
 {
     const host::TerminalSessionInfo* t = selected();
     const bool idle = sessionOpen_ && !shell_.controller().busy();
@@ -255,7 +327,7 @@ void TerminalsPage::updateActions()
     if ((IsWindowEnabled(reset_) != FALSE) != reset) EnableWindow(reset_, reset);
 }
 
-void TerminalsPage::disconnect()
+void TerminalsWindow::disconnect()
 {
     const host::TerminalSessionInfo* t = selected();
     if (t == nullptr || !IsWindowEnabled(disconnect_)) return;
@@ -263,22 +335,22 @@ void TerminalsPage::disconnect()
     const std::string command = disconnectCommand(*t);
     const std::wstring question = t->station.empty() ? text(IDS_DISCONNECT_CLIENT, widen(t->peer))
                                                      : text(IDS_DISCONNECT_STATION, widen(t->station));
-    if (!askYesNo(shell_.window(), question)) return;
+    if (!askYesNo(window_, question)) return;
     polled_ = 0;
     shell_.command(command);
 }
 
-void TerminalsPage::reset()
+void TerminalsWindow::reset()
 {
     const host::TerminalSessionInfo* t = selected();
     if (t == nullptr || !IsWindowEnabled(reset_)) return;
     const std::string command = resetCommand(*t);
-    if (!askYesNo(shell_.window(), text(IDS_RESET_STATION, widen(t->station)))) return;
+    if (!askYesNo(window_, text(IDS_RESET_STATION, widen(t->station)))) return;
     polled_ = 0;
     shell_.command(command);
 }
 
-void TerminalsPage::contextMenu(LPARAM lp)
+void TerminalsWindow::contextMenu(LPARAM lp)
 {
     if (selected() == nullptr) return;
     HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_SESSION));
