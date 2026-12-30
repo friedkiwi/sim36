@@ -102,6 +102,7 @@ private:
     bool sessionOpen_ = false;
     monitor::SessionStatus shown_;
     std::unique_ptr<TaskWindow> download_;   // the dialog of a download
+    std::wstring installTitle_;              // what the bar calls it
     std::unique_ptr<TaskWindow> bar_;        // an installation, above the tabs
     bool barTask_ = false;                   // the running task is shown in the bar
     bool installing_ = false;                // the wizard's installation has the machine

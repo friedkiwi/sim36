@@ -1489,8 +1489,11 @@ std::vector<std::string> SimulatorSession::currentMediaLines() const
     // enough.  The image is measured off the file rather than guessed at,
     // and a path that does not exist says so instead of inventing a size.
     std::vector<std::string> lines;
-    lines.push_back("Drive 1: " + mediaName(definition_.volumePath) + "  " + fileSize(definition_.volumePath) +
-                    (definition_.volumeOverlay ? " overlay" : definition_.volumeReadOnly ? " readonly" : ""));
+    if (definition_.volumePath.empty())
+        lines.push_back("Drive 1: none");
+    else
+        lines.push_back("Drive 1: " + mediaName(definition_.volumePath) + "  " + fileSize(definition_.volumePath) +
+                        (definition_.volumeOverlay ? " overlay" : definition_.volumeReadOnly ? " readonly" : ""));
     if (!definition_.diskettePath.empty())
         lines.push_back("Diskette: " + mediaName(definition_.diskettePath) + "  " + disketteSize(definition_.diskettePath) +
                         (definition_.disketteReadOnly ? " readonly" : ""));

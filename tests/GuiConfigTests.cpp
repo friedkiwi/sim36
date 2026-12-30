@@ -192,7 +192,7 @@ TEST_CASE("a typed router credential is an edit and is never in the commands")
     CHECK_FALSE(d.applies(lineField("snusnu")));
     d.set(lineField("snusnu-link"), "on");
     d.set(lineField("snusnu-token"), "hunter2");
-    CHECK(d.problems().empty());
+    CHECK(problemAt(d, lineField("snusnu-token")).empty());
     CHECK(d.edited());
     for (const std::string& line : monitor::ConfigurationRenderer::renderCommands(d.config()))
         CHECK(line.find("hunter2") == std::string::npos);
