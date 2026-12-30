@@ -295,7 +295,8 @@ MSP's own instructions select registers by Q byte. These are two namespaces
 (R-11, VERIFIED): CSP 65:64 is the IAR, 69:68 XR1, 6B:6A XR2, 6D:6C ARR,
 71:70-77:76 WR4-WR7, 40 the PSR, 3F the PMR, A0-A7 the PACT bytes. A 2-byte
 access at *a* is the pair (*a*, *a*−1), high byte at the odd address (R-03,
-VERIFIED).
+VERIFIED); the ATRs, the PACTs, the CMR and the PMR are one register per
+address (§18.4).
 
 ### 4.1 PSR loads
 
@@ -2096,12 +2097,11 @@ frame 1 has 20 on and frame 2 is 00. SSP keeps the job, and it goes on by
 itself when a client connects, also when the client left in mid-job
 (VERIFIED live with SSP 5.1). A snapshot carries the blocks that wait.
 
-OPEN: the setup's work station checkout lists the printer, but Enter on that
-list, which writes each station's address on it, ends in CSU-5200 for a
-printer. Nothing is sent to the printer: the program refuses its own buffer
-address, whose high byte is 00 where it expects 80. The byte comes from a
-Load Address of a direct operand with PACT DIR 00. With that byte set to 80 by
-hand the displays show their addresses and the printer prints its own.
+The setup's work station checkout (option 1 of the checkout menu) lists the
+printer, and Enter on the list writes each station's address on it. A 2-byte
+CSP write at the CMR must leave the PMR alone for that (section 18.4): the
+program checks the high byte of its print buffer's address, which its
+`LA q=A1` takes from PACT DIR.
 
 A tn5250 output without a client is a printer that is switched on and not
 ready: bit 20 of the first frame is on. It takes two blocks, reports its
@@ -2131,7 +2131,7 @@ the suite. The test is named by the code the driver expects it to post.
 | A CSP load of the PSR (MSP register 40) takes 20/10/08 as given and makes the condition from the loaded 04 and 01 only: 01 on gives 01; 04 on gives 04; neither gives 02. 80/40 read 0. The native model's own PSR load (`loadPsr`) is unchanged | `MspRegisters::loadCspPsr`, used by `MspHardware` | VERIFIED | SY31-9035 10-650; the suite's PSR test (00 / FF / 3C read back 02 / 39 / 3C). SIM/36 had 00 → 04 |
 | WMPRB/WMPR2 with R1 = R2 write R1 as it is after the R2 decrement | `CspCore::executeOp4` | INFERRED | the suite's register-write test; the read form already decremented the value read |
 | An MSP register access whose address register has a byte with bad parity is an MSP check, PEB 01 alone, and the access does not happen. A main storage address with bad parity stays PEB 1C | `CspCore::executeOp4` | INFERRED (PEB 01: the suite's test; no access: ASSUMED) | the test senses a bad-parity byte in forced even parity mode and expects PEB 01 |
-| A 2-byte access (RMPR2/WMPR2) outside the ATRs and PACTs names the aligned pair whichever byte's address it uses: high byte at the odd address, low byte at the even one. At an odd address a this is the pair (a, a-1); at an even address it is (a+1, a). This refines the research's R-03 (03-msp-bridge.md), whose evidence is odd addresses only | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | in 60-7F: the suite's ARR test reads 6D:6C back through address 6C, and the research read the IAR at 64. Outside 60-7F: DSKT01's I/O code sets its translate mode with a 2-byte write at 3E, the CMR, whose low byte is 01 and whose high byte is left over from a main storage address. It then loads the ATRs of group C0 with a second-64K frame map, which only makes sense with CMR 01. Under (a, a-1) the CMR got the high byte, 0C, so translation went off; Configure-Customize then read a diskette label from the wrong 64K and stopped with SRC 2455 (18.8) |
+| A 2-byte access (RMPR2/WMPR2) outside the ATRs, the PACTs, the CMR and the PMR names the aligned pair whichever byte's address it uses: high byte at the odd address, low byte at the even one. At an odd address a this is the pair (a, a-1); at an even address it is (a+1, a). This refines the research's R-03 (03-msp-bridge.md), whose evidence is odd addresses only | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED in 60-7F, ASSUMED elsewhere | the suite's ARR test reads 6D:6C back through address 6C, and the research read the IAR at 64 |
 | A CSP write to SB6 (46) keeps every bit but 20 (check reset, which acts at once) and 02; both read 0 | `MspHardware::writeRegister` | INFERRED | the suite's status-byte test writes FE and expects DC |
 | The CMR (3E) holds 07 only: the CSP's ATR bank and translate. The other bits read 0 | `MspHardware::writeRegister` | VERIFIED (layout, SA21-9436 1-30) | the suite's PMR/CMR test writes FF and expects 07 |
 | Register 37 reads ACR1 (3A) with bits 07 off | `MspHardware::readRegister` | INFERRED | the suite writes FF, AA, 55, 00 to 3A and reads each back through 37 without bits 07. What 37 is called and what else it holds is open (the research's B-O3) |
@@ -2139,7 +2139,7 @@ the suite. The test is named by the code the driver expects it to post.
 | On the microcode CSP an ATR holds nine bits: a write keeps 1FF of the value, so FFFF becomes 1FF, which protects the page. The machine's ATR format is set to nine bits when the bridge is built; the native model keeps the extended format | `MspBridge` constructor, `MspHardware::atrValue` | VERIFIED (SA21-9436-5 1-30) | the suite writes A5A5 and 5A5A to ATRs and reads back 01A5 and 005A |
 | A machine with more than 1 MB holds one ATR bit more, 0200 (width 3FF; all held bits on protects) | `MspBridge` constructor, `MachineState::setAtrFormat` | INFERRED | the suite's storage sizing test writes 0200 to an ATR and takes the 2 MB path only if it reads back; with nine bits a 2 MB machine sizes as 1 MB and the bank test then fails. How a 10-bit ATR protects is ASSUMED |
 | A CSP access beyond installed storage sets SB4 02 as well as 10 | `MspBridge::resolveMain` | INFERRED | the suite's bank test counts a bank beyond storage as missing only with SB4 02 (below 1 MB) or 01 |
-| A 2-byte access to a PACT register (A0-A7) addresses that one register, as at an ATR address: a write takes the low byte, a read gives 00 and the register | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | the suite's walking-bit test over 80-FF writes each address with WMPR2 stepping by one and reads the PACT registers back whole |
+| A 2-byte access to a PACT register (A0-A7), the CMR (3E) or the PMR (3F) addresses that one register, as at an ATR address: a write takes the low byte, a read gives 00 and the register | `MspHardware::readRegisterPair` / `writeRegisterPair` | INFERRED | PACTs: the suite's walking-bit test over 80-FF writes each address with WMPR2 stepping by one and reads the PACT registers back whole. CMR: DSKT01's I/O code sets its translate mode with a 2-byte write at 3E or 13E whose low byte is 01 and whose high byte is left over (0C from a main storage address, or 00), and starts the MSP again without setting the PMR. The low byte has to reach the CMR: with 0C there translation goes off, and Configure-Customize stops with SRC 2455 (18.8). The high byte must not reach the PMR: with it PACT DIR and PACT IAR lose their 80 in mid-program, and the setup's work station checkout then refuses its own print buffer (CSU-5200, 18.3). SA21-9436 1-29 and 1-30 give the PMR and the CMR as two 8-bit registers. No IBM code was seen to use a 2-byte access at 3F, or a 2-byte read at 3E (ASSUMED alike) |
 | A CSP main storage load or store (LM, STM, LMH, STMH) takes one CSP cycle more than a control storage instruction: guest time (timer, I/O clocks) moves on by 0.75 us more, the instruction count and trace do not change | `kCspMainStorageExtraTenthNanos`, `CspCore::executeOp4` | INFERRED lower bound, ASSUMED value | the suite's storage timing test runs 256 x (store, decrement, branch) against the I/O clock and needs at least 45 (or 47) ticks of 16 us, so a store takes at least about 1.3-1.4 us; one extra cycle (1.5 us) gives 48 ticks and passes. No upper bound seen. Track A's 5362 ROS reference with the same rule is unchanged over its whole run |
 | Under a main storage prefix the word at EA (register 3) is the aligned halfword holding EA: bytes EA and EA + 1 for an even EA, EA - 1 and EA for an odd one; halfword loads and stores through EA use the same halfword | `CspCore::executePrefix`, `alignedHalfword` | INFERRED | replaces the old EA - 1, EA reading (I-49). The suite's storage test stores a halfword through EA 0001 and reads it back through EA 0000 and must see the same value; with EA - 1 the second read reaches FFFF and faults |
 | Under a main storage prefix a byte operation on register 3's low byte works on the byte at EA itself (for an even EA, the halfword's high byte); the high byte selector is swapped to match | `CspCore::evenMainStorageWord` | INFERRED (low), ASSUMED (high) | the same test sets and clears bits in the low byte through EA 0000 and 0001 and then expects the halfword at 0000 to be both bytes it built |

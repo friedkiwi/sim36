@@ -518,15 +518,19 @@ void MspHardware::writeRegister(uint16_t address, uint8_t value)
 
 namespace {
 
-// The high byte's address of a 2-byte access outside the ATRs and PACTs:
+// The high byte's address of a 2-byte access outside the single registers:
 // registers pair as 2-byte registers with the high byte at the odd address,
 // and either byte's address names the whole pair (section 18.4 for 60-7F,
 // section 18.8 elsewhere, INFERRED).  At an odd address this is the
 // research's pair (a, a-1); at an even one it is (a+1, a).
 uint16_t pairHigh(uint16_t a) { return static_cast<uint16_t>(a | 1); }
-// The PACT registers sit among the ATRs, and like an ATR each address is one
-// register to a 2-byte access: the low byte is the register (18.4, INFERRED).
-bool isPactAddress(uint16_t a) { return a >= 0xA0 && a <= 0xA7; }
+// The PACT registers, the CMR and the PMR are single 8-bit registers that
+// share bits (R-07, R-08).  To a 2-byte access each address is one register,
+// as at an ATR address: the low byte is the register (18.4, INFERRED).
+bool isSingleRegister(uint16_t a)
+{
+    return (a >= 0xA0 && a <= 0xA7) || a == MspHardwareControl::kRegCmr || a == MspHardwareControl::kRegPmr;
+}
 
 }  // namespace
 
@@ -534,7 +538,7 @@ uint16_t MspHardware::readRegisterPair(uint16_t address)
 {
     const uint16_t named = fold(address);
     if (isAtrAddress(named)) return atrAt(named);
-    if (isPactAddress(named)) return readRegister(named);   // one register, high byte 00 (18.4)
+    if (isSingleRegister(named)) return readRegister(named);   // one register, high byte 00 (18.4)
     const uint16_t a = pairHigh(named);
     const uint8_t hi = readRegister(a);
     const uint8_t lo = readRegister(static_cast<uint16_t>((a - 1) & 0x1FF));
@@ -549,7 +553,7 @@ void MspHardware::writeRegisterPair(uint16_t address, uint16_t value)
         atrAt(named) = atrValue(value);
         return;
     }
-    if (isPactAddress(named)) { writeRegister(named, static_cast<uint8_t>(value)); return; }
+    if (isSingleRegister(named)) { writeRegister(named, static_cast<uint8_t>(value)); return; }
     const uint16_t a = pairHigh(named);
     writeRegister(a, static_cast<uint8_t>(value >> 8));
     writeRegister(static_cast<uint16_t>((a - 1) & 0x1FF), static_cast<uint8_t>(value));
