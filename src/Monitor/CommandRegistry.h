@@ -73,6 +73,11 @@ public:
     // join execution, recurse through command files, or may prompt.
     static bool isHostControl(const std::vector<std::string>& a);
 
+    // True for a command whose effect `save config` writes: `set` of the
+    // definition, `attach` and `detach` of a medium, `remove station`.
+    // Takes canonical names (canonicalize).
+    static bool isSetting(const std::vector<std::string>& a);
+
     // 1..8 for "line1".."line8" (any case), else 0.
     static int commLineNumber(const std::string& word);
     // True for `set line<n> snusnu-token <credential>` with a credential

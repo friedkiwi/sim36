@@ -124,6 +124,20 @@ Pages: Machine, Storage, Stations, Network, Communications, Advanced.
 - With a machine constructed, Apply is "Reset and Apply" and asks first.
 - Show Commands lists the draft as `save config` writes it.
 - A typed router credential is marked as not saved.
+- Apply leaves the diskette and tape drives alone; they have their own
+  commands. A listener that cannot open does not undo it: the draft is applied
+  and the field gets a warning, as at the prompt.
+
+Built in the core:
+
+| Part | Where |
+| --- | --- |
+| Tables and rules, shared with the `set` commands | `Configuration/SettingRules` |
+| Check, each problem with its field | `Configuration/ConfigCheck` |
+| Choices | `Configuration/ConfigChoices` |
+| Check and apply on a session | `SimulatorSession::checkConfiguration`, `applyConfiguration` |
+| Show Commands | `ConfigurationRenderer::renderCommands` |
+| What replacing a file would lose | `Monitor/CommandFileReview` |
 
 **Firmware** appears with `csp-type microcode`, a row per file of the model:
 path, Browse, Download, and `Found`, `Missing` or `Invalid file`. The optional
