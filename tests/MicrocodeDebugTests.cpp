@@ -729,7 +729,7 @@ TEST_CASE("snapshot: print data that waits for a TN5250 printer client is kept")
     MicrocodeMachine first({kLiHigh12, branchTo(0x000)}, withPrinters);
     // The controller never looks at port 4: that printer is not on the cable.
     CHECK(first.csp().twinaxCabling().at(4, 1) == nullptr);
-    CHECK(contains(first.run({"show", "stations"}), "not connected: this machine has work station ports 0 to 3"));
+    CHECK(contains(first.run({"show", "stations"}), "(not plugged in)"));
 
     TwinaxPrinterStation* station = stationOf(first);
     REQUIRE(station != nullptr);

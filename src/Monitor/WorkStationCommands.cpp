@@ -292,6 +292,7 @@ void MonitorCli::stations()
         if (tub == 0 && native != nullptr) tub = native->resolveTubByUnit((s.port() << 4) | s.address());
         fmt::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode(),
                    b.listening() ? b.endpoint()
+                   : !m_.config.servesPort(s.port()) ? "(not plugged in)"
                    : m_.config.stationMultiplex && !s.isConsole()
                        ? "mux " + m_.config.multiplexHost + ":" + std::to_string(m_.config.multiplexPort)
                        : "(no listener)",
@@ -338,15 +339,15 @@ void MonitorCli::stations()
         VirtualPrinter& p = *pp;
         host::PrinterBackend& b = p.backend();
         fmt::print("  {}  device {}  {:<20} {}\n", p.id(), p.deviceCode(),
-                   b.listening() ? b.endpoint() : std::string("(no listener)"),
+                   b.listening() ? b.endpoint()
+                   : !m_.config.servesPort(p.port()) ? std::string("(not plugged in)")
+                                                     : std::string("(no listener)"),
                    b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle");
         if (native != nullptr)
             fmt::print("        role printer   pub {:<10} object name {}\n",
                        p.pubAddress == 0 ? std::string("not built") : fmt::format("{:06X}", p.pubAddress), b.objectName);
         if (const machine::TwinaxPrinterHost* twinax = m_.twinaxPrinter(p))
             fmt::print("        {}\n", twinax->station().statusText());
-        else if (native == nullptr && !m_.config.twx1Bus(p.port()))
-            fmt::print("        not connected: this machine has work station ports 0 to 3\n");
         if (!b.terminalType().empty() || !b.deviceName().empty())
             fmt::print("        terminal {}  devname {}\n", b.terminalType().empty() ? "-" : b.terminalType(),
                        b.deviceName().empty() ? "-" : b.deviceName());

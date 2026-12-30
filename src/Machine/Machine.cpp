@@ -307,14 +307,23 @@ void Machine::plugTwinaxStations(processors::microcode::MicrocodeControlProcesso
 {
     std::size_t next = 0;
     for (std::size_t bus = 0; bus < cables.size(); bus++)
-        if (config.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr)
-            microcode.twinaxCabling().plugCable(static_cast<int>(bus), twinaxCables_[next++].get());
+        if (config.twx1Bus(static_cast<int>(bus)) && cables[bus] != nullptr) {
+            host::TwinaxCable* cable = twinaxCables_[next++].get();
+            if (config.portScanned(static_cast<int>(bus))) microcode.twinaxCabling().plugCable(static_cast<int>(bus), cable);
+        }
+    for (int bus = 0; bus < configuration::EmulatorConfig::kTwinaxBuses; bus++)
+        if (config.twx1Bus(bus) && !config.portScanned(bus))
+            fmt::print("twx1 {}: not plugged in; the work station controller serves ports 0 to {}\n", bus,
+                       configuration::EmulatorConfig::kMicrocodeStationPorts - 1);
+    for (const auto& s : config.stations)
+        if (!config.twx1Bus(s.port) && !config.portScanned(s.port))
+            fmt::print("station {}: not plugged in; the work station controller serves ports 0 to {}\n", s.id(),
+                       configuration::EmulatorConfig::kMicrocodeStationPorts - 1);
     // A bus given to TWX1 has no station of ours, the console included.
     for (auto& ws : stations_)
-        if (!config.twx1Bus(ws->port())) plugTwinaxDisplay(microcode, *ws);
+        if (config.servesPort(ws->port())) plugTwinaxDisplay(microcode, *ws);
     for (auto& p : printers_)
-        if (!config.twx1Bus(p->port()) && p->port() < processors::microcode::TwinaxCabling::kScannedPorts)
-            plugTwinaxPrinter(microcode, *p);
+        if (config.servesPort(p->port())) plugTwinaxPrinter(microcode, *p);
 }
 
 void Machine::plugTwinaxDisplay(processors::microcode::MicrocodeControlProcessor& microcode, devices::VirtualWorkstation& ws)
@@ -491,19 +500,19 @@ void Machine::startListeners()
         // `listen` says so rather than quietly not existing.  A bus given to
         // TWX1 has no stations of ours, so nothing on it listens either way.
         for (auto& s : stations_)
-            if (!s->isConsole() && s->backend().port() != 0 && !config.twx1Bus(s->port()))
+            if (!s->isConsole() && s->backend().port() != 0 && config.servesPort(s->port()))
                 fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
         // Printers are untouched: a different 5250 family with different
         // record framing, and multiplexed printer attachment is not
         // implemented.
         for (auto& p : printers_)
-            if (!config.twx1Bus(p->port())) p->start();
+            if (config.servesPort(p->port())) p->start();
         return;
     }
     for (auto& s : stations_)
-        if (!config.twx1Bus(s->port())) s->start();
+        if (config.servesPort(s->port())) s->start();
     for (auto& p : printers_)
-        if (!config.twx1Bus(p->port())) p->start();
+        if (config.servesPort(p->port())) p->start();
 }
 
 std::vector<host::MultiplexStationView> Machine::multiplexStations()
@@ -515,7 +524,7 @@ std::vector<host::MultiplexStationView> Machine::multiplexStations()
     });
     std::vector<host::MultiplexStationView> view;
     for (auto* s : ordered) {
-        if (config.twx1Bus(s->port())) continue;
+        if (!config.servesPort(s->port())) continue;
         host::MultiplexStationView v;
         v.id = s->id();
         v.isConsole = s->isConsole();
@@ -628,6 +637,7 @@ bool Machine::restorePrinters(const monitor::MachineSnapshot::RuntimeState& s, s
         host.console.ideographic = saved.carriageIdeographic;
         host.console.pending = saved.carriagePending;
         host.job = saved.job;
+        host.printed = saved.printed;
         printer->backend().restoreHostState(host);
     }
     return true;

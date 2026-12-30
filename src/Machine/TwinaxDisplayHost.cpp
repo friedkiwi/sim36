@@ -30,10 +30,17 @@ void TwinaxDisplayHost::followClient()
     if (backend_.isConsoleAttachment()) return;
     // The latch a client's records raise serves the native controller.
     if (backend_.attentionPending()) backend_.takeAttentionPending();
-    // What a client that has gone left behind is nobody's.
-    if (backend_.powerOffPending() && backend_.takePowerOffPending()) backend_.clearForPowerOff();
-    if (!clientReady() || backend_.sessionsAccepted() == clientSeen_) return;
+    // What a client that has gone left behind is nobody's.  Its latch can
+    // come after the next client is there: that one's input stays, for its
+    // arrival cleared the old one's.
+    const bool left = backend_.powerOffPending() && backend_.takePowerOffPending();
+    if (!clientReady()) {
+        if (left) backend_.clearForPowerOff();
+        return;
+    }
+    if (backend_.sessionsAccepted() == clientSeen_) return;
     clientSeen_ = backend_.sessionsAccepted();
+    backend_.clearForPowerOff();
     paint(true);
 }
 

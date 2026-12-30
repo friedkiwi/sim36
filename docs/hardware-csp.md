@@ -1937,7 +1937,9 @@ station for each display in the definition and plugs it in at its
 **Which addresses are found.** A 5362 has four work station ports. DSKT01's
 controller code looks at ports 0 to 3, all seven addresses, and finds a
 display at any of them, also on a port with nothing at address 0; it never
-addresses ports 4 to 7. The setup's configuration screen says the same: 28
+addresses ports 4 to 7, so a station configured there is not plugged in
+(`EmulatorConfig::servesPort`); the IPL names it, and neither the multiplexer
+nor a listener offers it. The setup's configuration screen says the same: 28
 work stations supported. Its checkout program (option 1, Work station) draws
 the diagram of ports 0 to 3 and addresses 0 to 6, with a D at each display.
 A display that answers is identified (0C, 2C, 8C, 88), has its mode set, and is then polled all the time.
@@ -1984,7 +1986,8 @@ time the controller polls the station, the host does two things:
 
 So the console log, `show console screen` and a TN5250 mirror client show the
 console station's buffer, and only that one's; `show stations` has a status
-line for each display. A checkpoint carries every display. One saved before
+line for each display. A checkpoint carries every display, but not a client's input that no poll has
+fetched: `save snapshot` refuses while there is any. One saved before
 a display was there leaves it as it powered on. `trace ws` logs each message
 the controller sends a station, `twinax <port> <address>`: the bytes, command
 first, the command's name, the answer frames as data@address, and the CSP
@@ -2066,7 +2069,7 @@ code, so they stay in private scratch and never go in either repository.
 A configured printer (`set station <port.address> role printer`) is a
 `processors::microcode::TwinaxPrinterStation` on the same cabling, unless its
 bus is a TWX1 cable or a port from 4 up, which the controller's code never
-looks at (`show stations` says it is not connected). It is powered on from the machine's power-on, so the
+scans (the IPL names it, as it does a display or a TWX1 cable there). It is powered on from the machine's power-on, so the
 controller's scan of the cable finds and identifies it whatever its output.
 `machine::TwinaxPrinterHost` joins it to the printer's output (console,
 file, txtout, pdfout, tn5250) through `devices::VirtualPrinter`.

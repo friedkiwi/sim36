@@ -449,17 +449,24 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         // each one's IOB, unit and unit block, the station its read mode,
         // and the console its screen and read command, so the operator's
         // answer completes it after a restore.
-        for (auto& s : machine->stations())
+        for (auto& s : machine->stations()) {
+            // On the microcode CSP the display itself is in the record and a
+            // client only watches it, but the keys of an input record that
+            // no poll has fetched yet are in neither.
+            if (machine->twinaxDisplay(*s) != nullptr) {
+                if (s->pendingInput() != 0 || s->backend().unsolicitedRequestPending())
+                    throw std::runtime_error("save snapshot must wait: station " + s->id() +
+                                             " has input waiting; run the machine until it is taken");
+                continue;
+            }
             // The operator console is an in-process attachment that is
             // reconstructed with every machine, not a live TN5250
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
-            // On the microcode CSP the display itself is in the record and a
-            // client only watches it.
-            if (!s->isConsole() && machine->twinaxDisplay(*s) == nullptr &&
-                (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
+            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("save snapshot cannot capture a live TN5250 transport; detach station " +
                                          s->id() + " first");
+        }
         for (auto& a : machine->twinaxAddresses())
             if (a.printer->attached())
                 throw std::runtime_error("save snapshot cannot capture a live twinax printer; unplug printer " +
@@ -467,8 +474,15 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
         // A printer writing to the console, a file or a job directory is
         // local state the checkpoint carries; only a TN5250 printer client
         // that is actually connected cannot be.
+        // On the microcode CSP the printer itself is in the record, and its
+        // client has all that was printed: only a job begun there would be
+        // cut in two.
         for (auto& p : machine->printers())
-            if (p->backend().liveSession())
+            if (p->backend().liveSession() && machine->twinaxPrinter(*p) != nullptr) {
+                if (p->backend().jobHasOutput())
+                    throw std::runtime_error("save snapshot must wait: printer " + p->id() +
+                                             " has a job with its client; run the machine until it ends");
+            } else if (p->backend().liveSession())
                 throw std::runtime_error("save snapshot cannot capture a live TN5250 printer transport; detach printer " +
                                          p->id() + " first");
         // The archive copies the tape medium from disk: what the guest wrote
@@ -523,7 +537,10 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
                     parts.emplace_back(kSectionMicrocode,
                                        [&](Writer& w) { w.raw(microcodeRecord.data(), microcodeRecord.size()); });
                     if (!machine->printers().empty())
-                        parts.emplace_back(kSectionPrinters, [&](Writer& w) { writePrinters(w, *machine); });
+                        parts.emplace_back(kSectionPrinters, [&](Writer& w) {
+                            writePrinters(w, *machine);
+                            for (auto& p : machine->printers()) w.boolean(p->backend().captureHostState().printed);
+                        });
                 } else
                     parts.emplace_back(kSectionNative, [&](Writer& w) { writeRuntime(w, *machine); });
             }
@@ -798,6 +815,7 @@ MachineSnapshot::Loaded MachineSnapshot::load(const std::string& path)
                 haveRuntime = true;
             } else if (n == kSectionPrinters && answer.runtime != nullptr && answer.runtime->microcode) {
                 readPrinters(r, *answer.runtime);
+                for (PrinterState& p : answer.runtime->printers) p.printed = r.boolean();
             } else {
                 r.skip(section.length);
             }

@@ -267,6 +267,8 @@ public:
     void resetForMachine() override;
 
     int pendingInput() const;
+    // An Attention or System Request nothing has taken yet.
+    bool unsolicitedRequestPending() const;
     int pendingSaveScreens() const;
     int pendingReadScreens() const;
     // A bounded, non-consuming record of the wire-level terminal exchange.
@@ -514,15 +516,16 @@ public:
     struct HostState {
         ScsRenderState console;
         std::vector<uint8_t> job;
+        // Whether a console or client job had printed.  A checkpoint that
+        // does not say has it true, which costs at most one end of job.
+        bool printed = true;
     };
-    HostState captureHostState() const { return HostState{console_, jobBytes_}; }
+    HostState captureHostState() const { return HostState{console_, jobBytes_, streamPrinted_}; }
     void restoreHostState(const HostState& state)
     {
         console_ = state.console;
         jobBytes_ = state.job;
-        // The checkpoint does not say whether a console or client job had
-        // printed; assuming it had costs at most one extra end of job.
-        streamPrinted_ = true;
+        streamPrinted_ = state.printed;
     }
     // A live client session: the one printer state a checkpoint cannot
     // carry, because the client is on the other end of a socket.

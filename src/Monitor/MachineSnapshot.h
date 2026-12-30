@@ -172,6 +172,7 @@ public:
         bool carriageIdeographic = false;
         std::vector<uint8_t> carriagePending;
         std::vector<uint8_t> job;
+        bool printed = true;   // the native record does not say
     };
 
     struct RuntimeState {
