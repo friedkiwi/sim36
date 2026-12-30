@@ -538,12 +538,12 @@ BEGIN
 END
 
 // The Network Terminals and Printers tabs.
-IDR_MENU_TERMINAL MENU
+IDR_MENU_SESSION MENU
 BEGIN
     POPUP ""
     BEGIN
         MENUITEM "&Disconnect...\tDel", IDM_TERMINAL_DISCONNECT
-        MENUITEM "&Reset...", IDM_TERMINAL_RESET
+        MENUITEM "&Reset...", IDM_SESSION_RESET
     END
 END
 
@@ -569,7 +569,7 @@ BEGIN
     IDS_MULTIPLEXER_LISTENING "Multiplexer: listening on %1"
     IDS_MULTIPLEXER_DOWN "Multiplexer: cannot listen on %1"
     IDS_MULTIPLEXER_NOT_USED "Multiplexer: off"
-    IDS_COLUMN_STATION "Station"
+    IDS_SESSION_STATION "Station"
     IDS_COLUMN_STATE "State"
     IDS_COLUMN_CLIENT "Client"
     IDS_COLUMN_TERMINAL "Terminal Type"
@@ -589,7 +589,7 @@ BEGIN
     IDS_LISTENER_LISTENING "Listening"
     IDS_LISTENER_DOWN "Not listening"
     IDS_TERMINAL_DISCONNECT "&Disconnect"
-    IDS_TERMINAL_RESET "&Reset"
+    IDS_SESSION_RESET "&Reset"
     IDS_DISCONNECT_STATION "Disconnect the client of station %1?"
     IDS_DISCONNECT_CLIENT "Disconnect client %1?"
     IDS_RESET_STATION "Reset station %1?"

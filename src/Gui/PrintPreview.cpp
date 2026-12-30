@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 #include "Gui/PagePainter.h"
@@ -15,6 +16,38 @@ constexpr int kMargin = 8;
 // Pages up to this many pixels wide are drawn twice as large and reduced,
 // which smooths the small print and the round holes.
 constexpr int kSmoothWidth = 2000;
+
+// A bitmap whose pixels can be read, top row first.
+HBITMAP pixels(HDC like, int width, int height, std::uint32_t*& bits)
+{
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* found = nullptr;
+    HBITMAP bitmap = CreateDIBSection(like, &info, DIB_RGB_COLORS, &found, nullptr, 0);
+    bits = static_cast<std::uint32_t*>(found);
+    return bitmap;
+}
+
+// Each pixel of `to` is the mean of four of `from`.
+void halve(const std::uint32_t* from, std::uint32_t* to, int width, int height)
+{
+    const std::size_t stride = static_cast<std::size_t>(width) * 2;
+    for (int y = 0; y < height; ++y, from += stride)
+        for (int x = 0; x < width; ++x, from += 2) {
+            // Two channels at a time, with room for the sums between them.
+            std::uint32_t even = 0, odd = 0;
+            for (std::uint32_t p : {from[0], from[1], from[stride], from[stride + 1]}) {
+                even += p & 0x00FF00FFU;
+                odd += (p >> 8) & 0x00FF00FFU;
+            }
+            *to++ = (((even + 0x00020002U) >> 2) & 0x00FF00FFU) | ((((odd + 0x00020002U) >> 2) & 0x00FF00FFU) << 8);
+        }
+}
 
 }  // namespace
 
@@ -218,29 +251,25 @@ void PrintPreview::render(HDC like)
 {
     if (image_ != nullptr || width_ <= 0 || height_ <= 0) return;
     const int factor = width_ <= kSmoothWidth ? 2 : 1;
-    HDC large = CreateCompatibleDC(like);
-    HBITMAP drawing = CreateCompatibleBitmap(like, width_ * factor, height_ * factor);
-    HGDIOBJ blank = SelectObject(large, drawing);
+    std::uint32_t* from = nullptr;
+    HBITMAP drawing = pixels(like, width_ * factor, height_ * factor, from);
+    if (drawing == nullptr) return;
+    HDC memory = CreateCompatibleDC(like);
+    HGDIOBJ before = SelectObject(memory, drawing);
     PagePlacement at;
     at.scaleX = static_cast<double>(width_) * factor / document_->form.width;
     at.scaleY = static_cast<double>(height_) * factor / document_->form.height;
-    paintPrinterPage(large, at, *document_, static_cast<std::size_t>(page_));
+    paintPrinterPage(memory, at, *document_, static_cast<std::size_t>(page_));
+    SelectObject(memory, before);
+    DeleteDC(memory);
     if (factor == 1) {
-        SelectObject(large, blank);
-        DeleteDC(large);
         image_ = drawing;
         return;
     }
-    HDC small = CreateCompatibleDC(like);
-    image_ = CreateCompatibleBitmap(like, width_, height_);
-    HGDIOBJ before = SelectObject(small, image_);
-    SetStretchBltMode(small, HALFTONE);
-    SetBrushOrgEx(small, 0, 0, nullptr);
-    StretchBlt(small, 0, 0, width_, height_, large, 0, 0, width_ * factor, height_ * factor, SRCCOPY);
-    SelectObject(small, before);
-    DeleteDC(small);
-    SelectObject(large, blank);
-    DeleteDC(large);
+    std::uint32_t* to = nullptr;
+    image_ = pixels(like, width_, height_, to);
+    GdiFlush();
+    if (image_ != nullptr) halve(from, to, width_, height_);
     DeleteObject(drawing);
 }
 
@@ -269,9 +298,9 @@ void PrintPreview::paint()
     const int x = std::max(margin, (static_cast<int>(r.right) - width_) / 2) - left_;
     const int y = margin - top_;
     HDC memory = CreateCompatibleDC(dc);
-    HGDIOBJ before = SelectObject(memory, image_);
+    HGDIOBJ before = image_ != nullptr ? SelectObject(memory, image_) : nullptr;
     BitBlt(dc, x, y, width_, height_, memory, 0, 0, SRCCOPY);
-    SelectObject(memory, before);
+    if (before != nullptr) SelectObject(memory, before);
     DeleteDC(memory);
     // Around the page, not under it: nothing is drawn twice.
     ExcludeClipRect(dc, x, y, x + width_, y + height_);

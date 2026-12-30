@@ -42,8 +42,10 @@ void fill(HDC dc, double x, double y, double width, double height, host::Printer
 {
     // Edges are rounded, not sizes: neighbours meet.
     const RECT r{round(x), round(y), round(x + width), round(y + height)};
-    SetDCBrushColor(dc, colour(c));
-    FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    // Not the DC brush: a printer's spool file can lose its colour.
+    HBRUSH brush = CreateSolidBrush(colour(c));
+    FillRect(dc, &r, brush);
+    DeleteObject(brush);
 }
 
 void drawShape(HDC dc, const PagePlacement& at, const host::PrinterFormShape& s)
@@ -69,14 +71,16 @@ void drawShape(HDC dc, const PagePlacement& at, const host::PrinterFormShape& s)
     }
     case Kind::Hole: {
         HPEN pen = CreatePen(PS_SOLID, std::max(1, round(s.lineWidth * at.scaleX)), colour(s.stroke));
-        HGDIOBJ before = SelectObject(dc, pen);
-        SetDCBrushColor(dc, colour(s.fill));
-        SelectObject(dc, GetStockObject(DC_BRUSH));
+        HBRUSH brush = CreateSolidBrush(colour(s.fill));
+        HGDIOBJ penBefore = SelectObject(dc, pen);
+        HGDIOBJ brushBefore = SelectObject(dc, brush);
         const double rx = s.radius * at.scaleX;
         const double ry = s.radius * at.scaleY;
         Ellipse(dc, round(x - rx), round(y - ry), round(x + rx) + 1, round(y + ry) + 1);
-        SelectObject(dc, before);
+        SelectObject(dc, penBefore);
+        SelectObject(dc, brushBefore);
         DeleteObject(pen);
+        DeleteObject(brush);
         break;
     }
     }

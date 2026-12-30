@@ -54,9 +54,9 @@ TerminalsPage::TerminalsPage(Shell& shell, HWND parent) : Page(shell)
     };
     multiplexer_ = child(WC_STATICW, 0, WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX | SS_CENTERIMAGE, IDC_TERMINALS_MULTIPLEXER);
     disconnect_ = child(WC_BUTTONW, IDS_TERMINAL_DISCONNECT, WS_VISIBLE | WS_TABSTOP | WS_DISABLED, IDM_TERMINAL_DISCONNECT);
-    reset_ = child(WC_BUTTONW, IDS_TERMINAL_RESET, WS_VISIBLE | WS_TABSTOP | WS_DISABLED, IDM_TERMINAL_RESET);
+    reset_ = child(WC_BUTTONW, IDS_SESSION_RESET, WS_VISIBLE | WS_TABSTOP | WS_DISABLED, IDM_SESSION_RESET);
     sessions_ = std::make_unique<RowList>(window_, IDC_TERMINALS_SESSIONS,
-                                          std::vector<RowList::Column>{{IDS_COLUMN_STATION, 70},
+                                          std::vector<RowList::Column>{{IDS_SESSION_STATION, 70},
                                                                        {IDS_COLUMN_STATE, 100},
                                                                        {IDS_COLUMN_CLIENT, 170},
                                                                        {IDS_COLUMN_TERMINAL, 130},
@@ -98,7 +98,7 @@ LRESULT TerminalsPage::handle(UINT message, WPARAM wp, LPARAM lp)
     case WM_SIZE: layout(); return 0;
     case WM_COMMAND:
         if (LOWORD(wp) == IDM_TERMINAL_DISCONNECT) disconnect();
-        if (LOWORD(wp) == IDM_TERMINAL_RESET) reset();
+        if (LOWORD(wp) == IDM_SESSION_RESET) reset();
         return 0;
     case WM_NOTIFY: {
         const auto* n = reinterpret_cast<const NMHDR*>(lp);
@@ -281,13 +281,13 @@ void TerminalsPage::reset()
 void TerminalsPage::contextMenu(LPARAM lp)
 {
     if (selected() == nullptr) return;
-    HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_TERMINAL));
+    HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_SESSION));
     HMENU popup = GetSubMenu(menu, 0);
     auto enable = [popup](UINT id, HWND as) {
         EnableMenuItem(popup, id, MF_BYCOMMAND | (IsWindowEnabled(as) ? MF_ENABLED : MF_GRAYED));
     };
     enable(IDM_TERMINAL_DISCONNECT, disconnect_);
-    enable(IDM_TERMINAL_RESET, reset_);
+    enable(IDM_SESSION_RESET, reset_);
     const POINT p = sessions_->menuPoint(lp);
     TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_RIGHTBUTTON, p.x, p.y, 0, window_, nullptr);
     DestroyMenu(menu);
