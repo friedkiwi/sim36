@@ -473,6 +473,7 @@ client of a station, also while the guest runs:
 
 ```
 disconnect station 0.2                         # hang up: SSP sees the display switched off
+disconnect client 127.0.0.1:50312              # the same for one still on the station menu
 reset station 0.2                              # switch the display off and on; the client stays
 ```
 

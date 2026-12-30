@@ -117,6 +117,7 @@ connected since, traffic. Clients still on the station menu have a row.
 | Action | Command | Effect |
 | --- | --- | --- |
 | Disconnect | `disconnect station <port.address>` | The client is closed; SSP sees the display switched off. |
+| Disconnect, on the station menu | `disconnect client <address:port>` | The client is closed. |
 | Reset | `reset station <port.address>` | The display is switched off and on; the client stays connected. |
 
 Both ask first. The console is never switched off: Disconnect closes only its
