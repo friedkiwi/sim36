@@ -124,13 +124,12 @@ TEST_CASE("terminal rows: what the commands apply to")
     CHECK(disconnectCommand(menu) == "disconnect client 127.0.0.1:50000");
     CHECK(resetCommand(display) == "reset station 0.2");
 
-    CHECK(canReset(display, true, false));
-    CHECK_FALSE(canReset(display, false, false));
-    CHECK_FALSE(canReset(display, true, true));
-    CHECK(canReset(console, true, true));
-    CHECK_FALSE(canReset(menu, true, false));
-    CHECK_FALSE(canReset(parked, true, false));
-    CHECK_FALSE(canReset(printer, true, false));
+    CHECK(canReset(display, true));
+    CHECK_FALSE(canReset(display, false));
+    CHECK(canReset(console, true));
+    CHECK_FALSE(canReset(menu, true));
+    CHECK_FALSE(canReset(parked, true));
+    CHECK_FALSE(canReset(printer, true));
 
     // The same connection on the menu and on a station is one row.
     CHECK(terminalKey(menu) == terminalKey(display));

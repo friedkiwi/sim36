@@ -90,6 +90,7 @@ private:
     int pressedAt_ = -1;       // the cell the mouse button went down on
     int selectedFrom_ = -1, selectedTo_ = -1;
     bool constructed_ = false;
+    bool microcodeCsp_ = false;
     ULONGLONG attachedAt_ = 0;   // when it was last tried
 };
 

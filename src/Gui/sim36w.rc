@@ -612,6 +612,7 @@ BEGIN
     IDS_TERMINAL_INSERT "Insert"
     IDS_TERMINAL_MESSAGE "Message"
     IDS_DISPLAY_RESET "Reset station %1?"
+    IDS_DISPLAY_RESET_ASKS "Reset station %1? If signed on, reply to SYS-7300 on the console."
 END
 
 // The Network Terminals and Printers tabs.

@@ -499,6 +499,15 @@ disconnect client 127.0.0.1:50312              # the same for one still on the s
 reset station 0.2                              # switch the display off and on; the client stays
 ```
 
+On the microcode CSP a display that was switched off answers nothing for about
+6 seconds of guest time, its power-on test, and its client is blank and locked
+until then. SSP then decides what happens. A display at its sign-on panel gets
+the panel again. For a signed-on display SSP asks the system console: `SYS-7300
+Display stn W2 not communicating with system`, options 1 and 3. Until the
+reply the display stays blank. On W1 press Sys Req and Enter for the console
+display, then type the message's number and the option: `01,3` ends the session
+and brings a new sign-on panel, `01,1` brings the old screen back.
+
 The console is never switched off: `disconnect station 0.0` closes its client,
 and `reset station 0.0` sends the screen again.
 

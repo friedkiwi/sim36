@@ -16,7 +16,7 @@ std::vector<host::TerminalSessionInfo> networkSessions(std::vector<host::Termina
 std::string terminalKey(const host::TerminalSessionInfo& session);
 
 // Whether `reset station` works on the station of this session.
-bool canReset(const host::TerminalSessionInfo& session, bool constructed, bool microcodeCsp);
+bool canReset(const host::TerminalSessionInfo& session, bool constructed);
 
 std::string disconnectCommand(const host::TerminalSessionInfo& session);
 std::string resetCommand(const host::TerminalSessionInfo& session);

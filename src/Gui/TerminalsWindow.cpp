@@ -323,7 +323,7 @@ void TerminalsWindow::updateActions()
     const host::TerminalSessionInfo* t = selected();
     const bool idle = sessionOpen_ && !shell_.controller().busy();
     const bool disconnect = t != nullptr && idle;
-    const bool reset = disconnect && canReset(*t, constructed_, microcodeCsp_);
+    const bool reset = disconnect && canReset(*t, constructed_);
     // A button that loses the focus by being disabled would keep the keys.
     if ((!disconnect && GetFocus() == disconnect_) || (!reset && GetFocus() == reset_)) SetFocus(sessions_->window());
     if ((IsWindowEnabled(disconnect_) != FALSE) != disconnect) EnableWindow(disconnect_, disconnect);
@@ -348,7 +348,9 @@ void TerminalsWindow::reset()
     const host::TerminalSessionInfo* t = selected();
     if (t == nullptr || !IsWindowEnabled(reset_)) return;
     const std::string command = resetCommand(*t);
-    if (!askYesNo(window_, text(IDS_RESET_STATION, widen(t->station)))) return;
+    // SSP asks the console about a display of the microcode CSP; W1 itself is only repainted.
+    const bool asks = microcodeCsp_ && t->station != "0.0";
+    if (!askYesNo(window_, text(asks ? IDS_DISPLAY_RESET_ASKS : IDS_RESET_STATION, widen(t->station)))) return;
     polled_ = 0;
     shell_.command(command);
 }

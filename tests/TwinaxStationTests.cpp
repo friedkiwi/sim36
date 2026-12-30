@@ -766,8 +766,26 @@ TEST_CASE("twinax station: switched off it answers nothing; switched on it start
     CHECK(s.exceptionStatus() == Station::kExceptionPowerOn);
     CHECK(rtrim(s.renderRow(0)) == "");
 
-    // Switched on, it keeps no reset or silence from before.
+    // While it tests itself it answers nothing; then power-on status.
+    uint64_t now = 0;
+    s.lineTime(now);
+    for (int i = 0; i < Station::kPowerOnSilentChecks; i++) {
+        CHECK(s.silent());
+        CHECK(s.receive(msg({Station::kPoll})).empty());
+        now += Station::kLineCheckPeriod;
+        s.lineTime(now);
+    }
     CHECK_FALSE(s.silent());
+    const std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
+    REQUIRE(a.size() == 1);
+    CHECK((a[0].data & Station::kStatusExceptionMask) == (Station::kExceptionPowerOn << 1));
+    CHECK(a[0].address == 7);
+    // Switched on already, it does not start over; off and on, it does.
+    s.setPower(true);
+    CHECK_FALSE(s.silent());
+    s.setPower(false);
+    s.setPower(true);
+    CHECK(s.silent());
 }
 
 namespace {
@@ -1562,6 +1580,18 @@ TEST_CASE("twinax displays: a checkpoint carries every display; one without them
     csp(more).restoreCheckpoint(csp(consoleOnly).saveCheckpoint());
     CHECK(display(more).present());
     CHECK(display(more).exceptionStatus() == Station::kExceptionPowerOn);
+
+    // Saved while the display tests itself, it is silent for the rest of it.
+    constexpr int kGone = 10;
+    uint64_t now = 0;
+    display(saved).lineTime(now);
+    display(saved).setPower(false);
+    display(saved).setPower(true);
+    for (int i = 0; i < kGone; i++) display(saved).lineTime(now += Station::kLineCheckPeriod);
+    csp(same).restoreCheckpoint(csp(saved).saveCheckpoint());
+    int left = 0;
+    for (; display(same).silent(); left++) display(same).lineTime(now += Station::kLineCheckPeriod);
+    CHECK(left == Station::kPowerOnSilentChecks - kGone);
 }
 
 TEST_CASE("twinax console: the native CSP has no twinax console, and console screen shows the attachment")

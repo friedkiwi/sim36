@@ -17,13 +17,11 @@ std::string terminalKey(const host::TerminalSessionInfo& session)
     return session.peer + " " + std::to_string(session.connectedSince.time_since_epoch().count());
 }
 
-bool canReset(const host::TerminalSessionInfo& session, bool constructed, bool microcodeCsp)
+bool canReset(const host::TerminalSessionInfo& session, bool constructed)
 {
     using State = host::TerminalSessionInfo::State;
     if (!constructed || session.station.empty() || session.state != State::Attached) return false;
-    if (session.kind != host::StationKind::Display) return false;
-    // The console is only repainted, which either CSP can do.
-    return session.station == "0.0" || !microcodeCsp;
+    return session.kind == host::StationKind::Display;
 }
 
 std::string disconnectCommand(const host::TerminalSessionInfo& session)

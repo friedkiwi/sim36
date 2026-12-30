@@ -1136,7 +1136,11 @@ void SimulatorSession::resetStation(const Args& a)
     }
     if (!display->powerCycle())
         throw MonitorError(fmt::format("reset station: station {} has no client", s.id()));
-    host::print("station {}: display switched off and on\n", s.id());
+    const auto* ws = machine_->findStation(s.id());
+    if (ws != nullptr && machine_->twinaxDisplay(*ws) != nullptr)
+        host::print("station {}: display switched off and on; if signed on, reply to SYS-7300 on the console\n", s.id());
+    else
+        host::print("station {}: display switched off and on\n", s.id());
 }
 
 std::vector<host::TerminalSessionInfo> SimulatorSession::terminalSessions()

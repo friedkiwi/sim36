@@ -1081,11 +1081,44 @@ TEST_CASE("twinax display host: reset station switches the display off and on, i
     CHECK(backend.attached());
     CHECK_FALSE(backend.powerCyclePending());
     CHECK_FALSE(backend.powerOffPending());
-    CHECK(host.repaints() == before + 1);
-    station.lineTime(3 * kTick);
-    CHECK(host.repaints() == before + 1);
+    // Off, and then testing itself: the client is blank and locked, and what
+    // it sends goes nowhere.
+    CHECK(station.silent());
+    CHECK_FALSE(backend.inputEnabled());
+    CHECK(host.repaints() == before);
+    const std::vector<uint8_t> enter = {0x01, 0x01, 0xF1};
+    p.write(clientRecord(WorkstationOpcode::PutGet, enter));
+
+    // Reset again meanwhile, it starts over.
+    uint64_t now = 2 * kTick;
+    const auto check = [&] { station.lineTime(now += Station::kLineCheckPeriod); };
+    for (int i = 0; i < 20; i++) check();
+    CHECK(backend.powerCycle());
+    for (int i = 0; i < Station::kPowerOnSilentChecks - 1; i++) check();
+    CHECK(station.silent());
+
+    // A client that comes in the off time gets the blank screen; what it
+    // types before the display answers goes nowhere too.
     session->dispose();
     session->waitForReader();
+    REQUIRE(waitFor([&] { return !backend.attached() && backend.powerOffPending(); }));
+    Pair q;
+    auto next = readySession(q, trace);
+    REQUIRE(backend.adoptSession(next));
+    station.lineTime(now += kTick);
+    CHECK(host.repaints() == before + 1);
+    q.write(clientRecord(WorkstationOpcode::PutGet, enter));
+    REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+    while (station.silent()) check();
+
+    // The first poll it answers shows its screen, unlocked, with no key.
+    REQUIRE(station.receive({Station::kAcknowledge}).size() == 1);
+    CHECK(host.repaints() == before + 2);
+    CHECK(backend.inputEnabled());
+    CHECK(backend.pendingInput() == 0);
+    CHECK(station.pendingKeys() == 0);
+    next->dispose();
+    next->waitForReader();
 }
 
 TEST_CASE("twinax display host: a client that follows another keeps its own input only")

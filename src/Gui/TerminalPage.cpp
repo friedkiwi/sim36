@@ -99,6 +99,7 @@ void TerminalPage::attach()
 void TerminalPage::refresh(const monitor::SessionStatus& status)
 {
     constructed_ = status.constructed;
+    microcodeCsp_ = status.microcodeCsp;
     // The station's session was replaced.
     if (status.open && !picture_.connected && GetTickCount64() - attachedAt_ >= 500) attach();
 }
@@ -327,7 +328,7 @@ void TerminalPage::contextMenu(LPARAM at)
 void TerminalPage::resetDisplay()
 {
     // The console is only repainted.
-    if (isConsole() || askYesNo(shell_.window(), text(IDS_DISPLAY_RESET, widen(station_))))
+    if (isConsole() || askYesNo(shell_.window(), text(microcodeCsp_ ? IDS_DISPLAY_RESET_ASKS : IDS_DISPLAY_RESET, widen(station_))))
         shell_.command("reset station " + station_);
 }
 
