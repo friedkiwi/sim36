@@ -25,16 +25,15 @@ public:
     HWND window() const override { return window_; }
     monitor::SessionController& controller() override { return *controller_; }
     void command(const std::string& line) override;
-    void run(monitor::SessionController::Work work, std::function<void(const std::string&)> done) override;
+    void run(monitor::SessionController::Work work, Done done) override;
+    void poll(monitor::SessionController::Work work, Done done) override;
     void definitionChanged() override {}
     void selectPage(Page& page) override;
 
 private:
-    using Done = std::function<void(const std::string& error)>;
-
     // Session thread; each posts to the window.
     void sessionStarted(const std::string& file, const std::string& error) override;
-    void finished(long long item, const std::string& error) override;
+    void finished(long long item, const Result& result) override;
     void sessionEnded() override;
 
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp);
@@ -53,7 +52,8 @@ private:
     void refresh();
     void updateTitle();
     void track(long long item, Done done);
-    void onFinished(long long item, const std::string& error);
+    void onFinished(long long item, const Result& result);
+    void report(const Result& result);
     void onStarted(const std::string& file, const std::string& error);
     void onEnded();
     void open(const std::wstring& file);

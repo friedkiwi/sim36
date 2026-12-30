@@ -13,15 +13,20 @@ namespace sim36::gui {
 // What a page may use of the program around it.  Window thread only.
 class Shell {
 public:
+    using Result = monitor::SessionController::Result;
+    using Done = std::function<void(const Result&)>;
+
     virtual ~Shell() = default;
     virtual HWND window() const = 0;
     virtual monitor::SessionController& controller() = 0;
     // Run a monitor command; an error is also shown in a message box.
     virtual void command(const std::string& line) = 0;
     // The same for work that is not a command.  `done` runs on the window
-    // thread afterwards with the error, or empty; it replaces the message box.
+    // thread afterwards; it replaces the message box.
     virtual void run(monitor::SessionController::Work work,
-                     std::function<void(const std::string& error)> done = nullptr) = 0;
+                     Done done = nullptr) = 0;
+    // For what a page polls: never counted as busy, its errors are dropped.
+    virtual void poll(monitor::SessionController::Work work, Done done) = 0;
     // The definition was changed by something other than a command.
     virtual void definitionChanged() = 0;
     virtual void selectPage(class Page& page) = 0;

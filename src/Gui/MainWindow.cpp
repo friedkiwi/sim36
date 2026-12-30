@@ -26,6 +26,7 @@ struct Event {
     long long item = 0;
     std::string file;
     std::string error;
+    monitor::SessionController::Result result;
 };
 
 struct Button {
@@ -95,7 +96,7 @@ bool MainWindow::create(int show, const std::wstring& file)
                             window_, reinterpret_cast<HMENU>(IDC_TABS), instance(), nullptr);
     status_ = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, window_,
                               reinterpret_cast<HMENU>(IDC_STATUS), instance(), nullptr);
-    controller_ = std::make_unique<monitor::SessionController>(*this);
+    controller_ = std::make_unique<monitor::SessionController>(*this, true);
     createPages();
     dpiChanged(dpiOf(window_), nullptr);
     io_.attach(window_);
@@ -132,13 +133,13 @@ bool MainWindow::translate(MSG& m)
 
 void MainWindow::sessionStarted(const std::string& file, const std::string& error)
 {
-    auto* e = new Event{0, file, error};
+    auto* e = new Event{0, file, error, {}};
     if (PostMessageW(window_, WM_APP_STARTED, 0, reinterpret_cast<LPARAM>(e)) == 0) delete e;
 }
 
-void MainWindow::finished(long long item, const std::string& error)
+void MainWindow::finished(long long item, const Result& result)
 {
-    auto* e = new Event{item, {}, error};
+    auto* e = new Event{item, {}, {}, result};
     if (PostMessageW(window_, WM_APP_FINISHED, 0, reinterpret_cast<LPARAM>(e)) == 0) delete e;
 }
 
@@ -188,7 +189,7 @@ LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
     case WM_APP_FINISHED: {
         const std::unique_ptr<Event> e(reinterpret_cast<Event*>(lp));
         if (message == WM_APP_STARTED) onStarted(e->file, e->error);
-        else onFinished(e->item, e->error);
+        else onFinished(e->item, e->result);
         return 0;
     }
     case WM_APP_ENDED: onEnded(); return 0;
@@ -335,29 +336,44 @@ void MainWindow::dpiChanged(int dpi, const RECT* suggested)
 
 void MainWindow::track(long long item, Done done) { waiting_[item] = std::move(done); }
 
-void MainWindow::command(const std::string& line)
+void MainWindow::report(const Result& result)
 {
-    track(controller_->submit(line), [this](const std::string& error) {
-        if (!error.empty()) showError(window_, widen(error));
-    });
+    if (result.error.empty()) return;
+    showError(window_, widen(result.failure.reason.empty() ? result.error : result.failure.reason));
 }
 
-void MainWindow::run(monitor::SessionController::Work work, std::function<void(const std::string&)> done)
+void MainWindow::command(const std::string& line)
 {
-    if (!done)
-        done = [this](const std::string& error) {
-            if (!error.empty()) showError(window_, widen(error));
-        };
+    track(controller_->submit(line), [this](const Result& result) { report(result); });
+}
+
+void MainWindow::run(monitor::SessionController::Work work, Done done)
+{
+    if (!done) done = [this](const Result& result) { report(result); };
     track(controller_->post(std::move(work)), std::move(done));
 }
 
-void MainWindow::onFinished(long long item, const std::string& error)
+void MainWindow::poll(monitor::SessionController::Work work, Done done)
+{
+    track(controller_->post(
+              [work = std::move(work)](monitor::SimulatorSession& session) {
+                  try {
+                      work(session);
+                  } catch (const std::exception&) {
+                      // Shown again at the next poll, if it lasts.
+                  }
+              },
+              true),
+          std::move(done));
+}
+
+void MainWindow::onFinished(long long item, const Result& result)
 {
     const auto it = waiting_.find(item);
     if (it != waiting_.end()) {
         const Done done = std::move(it->second);
         waiting_.erase(it);
-        if (done) done(error);
+        if (done) done(result);
     }
     refresh();
 }
@@ -396,9 +412,9 @@ void MainWindow::save(bool as)
     std::wstring file = file_;
     if (as || file.empty()) file = chooseFile(window_, true, IDS_FILTER_CONFIG, file_, L"sim");
     if (file.empty()) return;
-    track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file](const std::string& error) {
-        if (!error.empty()) {
-            showError(window_, widen(error));
+    track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file](const Result& result) {
+        if (!result.ok()) {
+            report(result);
             return;
         }
         file_ = file;
