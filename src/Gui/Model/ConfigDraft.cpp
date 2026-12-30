@@ -169,8 +169,9 @@ void mergeItems(std::vector<Item>& draft, const std::vector<Item>& base, const s
 // edited setting keeps the edit.
 void mergeSession(EmulatorConfig& draft, const EmulatorConfig& base, const EmulatorConfig& session)
 {
+    const auto unedited = [&](auto member) { return draft.*member == base.*member; };
     const auto take = [&](auto... members) {
-        if (((draft.*members == base.*members) && ...)) ((draft.*members = session.*members), ...);
+        if ((unedited(members) && ...)) ((draft.*members = session.*members), ...);
     };
     using C = EmulatorConfig;
     take(&C::volumePath, &C::volumeReadOnly, &C::volumeOverlay);
