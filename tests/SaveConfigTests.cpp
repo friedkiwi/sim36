@@ -226,6 +226,15 @@ TEST_CASE("save config: csp-type keeps what the operator chose")
     checkReplays(s, folder.path);
 }
 
+TEST_CASE("save config: a panel program left out stays left out")
+{
+    ScratchFolder folder;
+    SimulatorSession s;
+    s.execute("set firmware 5362-panel none");
+    CHECK(replayOf(s) == "set firmware 5362-panel none\n");
+    checkReplays(s, folder.path);
+}
+
 TEST_CASE("save config: machine settings are written only when changed")
 {
     SimulatorSession s;
