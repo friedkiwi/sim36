@@ -85,6 +85,10 @@ public:
     void setKey(Key key);
     std::string enterHex(const std::string& digits);
     void clearEntry();
+    // The panel's own keys: Select Function goes to the next function, an
+    // Input key (1, the leftmost, to 4) raises its digit of a 4-digit entry.
+    void selectNext() { setFunction(static_cast<uint8_t>(function_ >= 0xE ? 1 : function_ + 1)); }
+    void raiseDigit(int key);
 
     std::string press(Press key, PanelAccess& bus);
     std::string describe(PanelAccess& bus) const;

@@ -2707,6 +2707,8 @@ program is refused, with the command that configures it.
 | `key` | turns the two-position switch (Manual is Service) |
 | `press load`, `start`, `enter` | Start Function |
 | `press display` | the Display key |
+| `press select` | Select Function, once |
+| `press input <1-4>` | an Input key, once; 1 is the leftmost |
 | `press stop` | explains that the 5362 panel has no Stop key |
 
 The answer is the panel as it then shows: digits, function, lights and

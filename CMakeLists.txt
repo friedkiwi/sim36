@@ -373,6 +373,7 @@ if(WIN32)
         src/Gui/PrintPreview.cpp
         src/Gui/PrintersPage.cpp
         src/Gui/RowList.cpp
+        src/Gui/Segments.cpp
         src/Gui/SrcDisplay.cpp
         src/Gui/TerminalPage.cpp
         src/Gui/TerminalsPage.cpp

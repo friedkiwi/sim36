@@ -1,4 +1,5 @@
-// The command line as a tab: the output, and a line to type commands.
+// The command line, under the operator panel: the output, and a line to type
+// commands.
 #pragma once
 
 #include <string>
@@ -13,7 +14,7 @@ public:
     MonitorPage(Shell& shell, HWND parent);
     ~MonitorPage() override;
 
-    std::wstring title() const override { return text(IDS_TAB_MONITOR); }
+    std::wstring title() const override { return {}; }
     HWND window() const override { return window_; }
     void setLocked(bool locked) override { EnableWindow(input_, !locked); }
     void focus() override { SetFocus(input_); }

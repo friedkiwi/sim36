@@ -5,7 +5,6 @@
 
 #include "Gui/ConfigPage.h"
 #include "Gui/Model/MachineFile.h"
-#include "Gui/MonitorPage.h"
 #include "Gui/PanelPage.h"
 #include "Gui/PrintersPage.h"
 #include "Gui/TerminalsPage.h"
@@ -27,6 +26,7 @@ constexpr UINT WM_APP_FINISHED = WM_APP + 4;
 constexpr UINT WM_APP_ENDED = WM_APP + 5;
 constexpr UINT_PTR kRefreshTimer = 1;
 constexpr int kIconSize = 24;
+constexpr std::size_t kConsoleTab = 2;   // after the panel and Configuration
 constexpr wchar_t kPlacement[] = L"WindowPlacement";
 
 // What the session thread posts; the window deletes it.
@@ -294,11 +294,11 @@ void MainWindow::toolbarMenu(const NMTOOLBARW& info)
 
 void MainWindow::createPages()
 {
-    addPage(std::make_unique<MonitorPage>(*this, window_));
-    addPage(std::make_unique<ConfigPage>(*this, window_));
-    addPage(std::make_unique<TerminalsPage>(*this, window_));
-    addPage(std::make_unique<PrintersPage>(*this, window_));
+    // The console goes before Printers, the other terminals after it.
     addPage(std::make_unique<PanelPage>(*this, window_));
+    addPage(std::make_unique<ConfigPage>(*this, window_));
+    addPage(std::make_unique<PrintersPage>(*this, window_));
+    addPage(std::make_unique<TerminalsPage>(*this, window_));
 }
 
 void MainWindow::insertPage(std::size_t at, std::unique_ptr<Page> page)
@@ -322,22 +322,36 @@ void MainWindow::syncTerminals(const std::vector<std::string>& stations)
 {
     const auto same = [](const TerminalPage* t, const std::string& id) { return t->station() == id; };
     if (std::equal(terminals_.begin(), terminals_.end(), stations.begin(), stations.end(), same)) return;
+    const auto indexOf = [this](const Page* page) {
+        const auto at = std::find_if(pages_.begin(), pages_.end(), [&](const auto& p) { return p.get() == page; });
+        return at == pages_.end() ? -1 : static_cast<int>(at - pages_.begin());
+    };
     const int shown = shownPage();
-    const Page* stay = shown >= 0 && !terminals_.empty() ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
+    const Page* stay = shown >= 0 ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
     for (std::size_t i = terminals_.size(); i-- > 0;)
         if (std::find(stations.begin(), stations.end(), terminals_[i]->station()) == stations.end()) {
+            const int at = indexOf(terminals_[i]);
             terminals_.erase(terminals_.begin() + static_cast<std::ptrdiff_t>(i));
-            removePage(i);
+            removePage(static_cast<std::size_t>(at));
         }
-    for (std::size_t i = 0; i < stations.size(); ++i) {
-        if (i < terminals_.size() && same(terminals_[i], stations[i])) continue;
+    std::size_t last = pages_.size();   // where the next station goes
+    for (std::size_t i = stations.size(); i-- > 0;) {
+        const auto have = std::find_if(terminals_.begin(), terminals_.end(),
+                                       [&](const TerminalPage* t) { return t->station() == stations[i]; });
+        if (have != terminals_.end()) {
+            if (!(*have)->isConsole()) last = static_cast<std::size_t>(indexOf(*have));
+            continue;
+        }
         auto page = std::make_unique<TerminalPage>(*this, window_, stations[i]);
-        terminals_.insert(terminals_.begin() + static_cast<std::ptrdiff_t>(i), page.get());
-        insertPage(i, std::move(page));
+        terminals_.push_back(page.get());
+        // The console is the first station, so nothing is placed after it here.
+        insertPage(stations[i] == "0.0" ? kConsoleTab : last, std::move(page));
     }
-    // The first terminals bring the console to the front.
-    const auto at = std::find_if(pages_.begin(), pages_.end(), [&](const auto& p) { return p.get() == stay; });
-    showPage(at == pages_.end() ? 0 : static_cast<int>(at - pages_.begin()));
+    std::sort(terminals_.begin(), terminals_.end(), [&](const TerminalPage* x, const TerminalPage* y) {
+        return std::find(stations.begin(), stations.end(), x->station()) <
+               std::find(stations.begin(), stations.end(), y->station());
+    });
+    showPage(std::max(0, indexOf(stay)));
 }
 
 TerminalPage* MainWindow::consolePage() const
@@ -668,10 +682,7 @@ void MainWindow::setInstalling(bool on)
 {
     installing_ = on;
     for (auto& page : pages_) page->setLocked(on);
-    if (!on) return;
-    // No console before the session runs.
-    if (TerminalPage* console = consolePage()) selectPage(*console);
-    else showPage(0);
+    if (on && consolePage() != nullptr) selectPage(*consolePage());
 }
 
 void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Result& result,
