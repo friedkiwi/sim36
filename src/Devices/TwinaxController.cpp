@@ -6,16 +6,16 @@
 #include <fmt/format.h>
 
 #include "Processors/Microcode/TwinaxDisplayStation.h"
+#include "Processors/Microcode/TwinaxPrinterStation.h"
 
 namespace sim36::devices {
 
 namespace {
 
 using Command = processors::microcode::TwinaxDisplayStation;
+using PrinterCommand = processors::microcode::TwinaxPrinterStation;
 
-constexpr uint8_t kWriteData = 0x1E;
 constexpr uint8_t kPollResetsParity = 0x40;
-constexpr uint8_t kPrinterBuffersFull = 0x20;
 constexpr uint8_t kLightMessageWaiting = 0x80, kLightInsert = 0x08, kLightInputInhibited = 0x02;
 
 uint8_t high(int v) { return static_cast<uint8_t>(v >> 8); }
@@ -388,8 +388,8 @@ bool TwinaxController::print(int address)
     if (s.printed) s.models.printer->blockSent();
     s.printed = false;
     std::vector<uint8_t> block;
-    if ((s.printerStatus & kPrinterBuffersFull) != 0 || !s.models.printer->nextBlock(block)) return false;
-    send(address, {kWriteData});
+    if ((s.printerStatus & PrinterCommand::kBuffersFull) != 0 || !s.models.printer->nextBlock(block)) return false;
+    send(address, {PrinterCommand::kWriteData});
     s.activate = {Command::kWriteActivate};
     s.activate.insert(s.activate.end(), block.begin(), block.end());
     return true;

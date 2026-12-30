@@ -1,4 +1,4 @@
-#include "Machine/TwinaxConsoleHost.h"
+#include "Machine/TwinaxDisplayHost.h"
 
 #include <algorithm>
 
@@ -9,21 +9,52 @@ namespace sim36::machine {
 
 namespace ds = host::ds5250;
 
-TwinaxConsoleHost::TwinaxConsoleHost(Station& station, host::WorkstationBackend& backend)
+TwinaxDisplayHost::TwinaxDisplayHost(Station& station, host::WorkstationBackend& backend)
     : station_(station), backend_(backend)
 {
     station_.setObserver(this);
 }
 
-TwinaxConsoleHost::~TwinaxConsoleHost() { station_.setObserver(nullptr); }
+TwinaxDisplayHost::~TwinaxDisplayHost() { station_.setObserver(nullptr); }
 
-void TwinaxConsoleHost::polled(Station&)
+void TwinaxDisplayHost::polled(Station&)
 {
     takeInput();
     refresh();
 }
 
-void TwinaxConsoleHost::takeInput()
+void TwinaxDisplayHost::lineTold(Station&) { followClient(); }
+
+void TwinaxDisplayHost::followClient()
+{
+    if (backend_.isConsoleAttachment()) return;
+    // The latch a client's records raise serves the native controller.
+    if (backend_.attentionPending()) backend_.takeAttentionPending();
+    // `reset station`: the display goes off and on, its client stays.
+    if (backend_.powerCyclePending() && backend_.takePowerOffPending()) {
+        station_.setPower(false);
+        station_.setPower(true);
+        backend_.clearForPowerOff();
+        if (clientReady()) paint(true);
+        return;
+    }
+    // What a client that has gone left behind is nobody's.  Its latch can
+    // come after the next client is there: that one's input stays, for its
+    // arrival cleared the old one's.
+    const bool left = backend_.powerOffPending() && backend_.takePowerOffPending();
+    if (!clientReady()) {
+        if (left) backend_.clearForPowerOff();
+        return;
+    }
+    if (backend_.sessionsAccepted() == clientSeen_) return;
+    clientSeen_ = backend_.sessionsAccepted();
+    backend_.clearForPowerOff();
+    paint(true);
+}
+
+bool TwinaxDisplayHost::clientReady() const { return backend_.attached() && backend_.ready(); }
+
+void TwinaxDisplayHost::takeInput()
 {
     host::WorkstationRecord r;
     // Which keys a record needs depends on where the cursor is: the keys
@@ -60,7 +91,7 @@ void TwinaxConsoleHost::takeInput()
     }
 }
 
-TwinaxConsoleHost::InputField TwinaxConsoleHost::inputField(const Station& station)
+TwinaxDisplayHost::InputField TwinaxDisplayHost::inputField(const Station& station)
 {
     InputField f;
     if (station.cursorHidden()) return f;
@@ -80,7 +111,7 @@ TwinaxConsoleHost::InputField TwinaxConsoleHost::inputField(const Station& stati
     return f;
 }
 
-bool TwinaxConsoleHost::operatorError(const Station& station)
+bool TwinaxDisplayHost::operatorError(const Station& station)
 {
     // Write Control Data's cursor blink with the input inhibited indicator:
     // how the controller marks the place of an error.
@@ -89,8 +120,9 @@ bool TwinaxConsoleHost::operatorError(const Station& station)
     return (station.controlByte() & kBlinkCursor) != 0 && (station.indicators() & kInputInhibited) != 0;
 }
 
-TwinaxConsoleHost::Fields TwinaxConsoleHost::formatTable(const Station& station,
-                                                         const std::function<uint16_t(uint16_t)>& word, uint16_t address)
+TwinaxDisplayHost::Fields TwinaxDisplayHost::formatTable(const Station& station,
+                                                         const std::function<uint16_t(uint16_t)>& word, uint16_t address,
+                                                         uint16_t* tableEnd)
 {
     // An entry is the attribute byte's position, the field's length and its
     // field format word (01 in its first two bits), then any field control
@@ -101,7 +133,10 @@ TwinaxConsoleHost::Fields TwinaxConsoleHost::formatTable(const Station& station,
     uint32_t at = address;
     while (at + 3 <= 0xFFFF) {
         const int attribute = word(static_cast<uint16_t>(at));
-        if ((attribute >> 8) == 0xFF) return fields;
+        if ((attribute >> 8) == 0xFF) {
+            if (tableEnd != nullptr) *tableEnd = static_cast<uint16_t>(at);
+            return fields;
+        }
         const int length = word(static_cast<uint16_t>(at + 1));
         const uint16_t format = word(static_cast<uint16_t>(at + 2));
         const int end = attribute + length + 1;
@@ -120,7 +155,27 @@ TwinaxConsoleHost::Fields TwinaxConsoleHost::formatTable(const Station& station,
     return {};
 }
 
-TwinaxConsoleHost::Fields TwinaxConsoleHost::currentFields()
+TwinaxDisplayHost::Fields TwinaxDisplayHost::stationTable(const Station& station,
+                                                          const std::function<uint16_t(uint16_t)>& word,
+                                                          uint8_t portAddress)
+{
+    // The block's first byte is the port and address; further on it has the
+    // address of the station's table and that of the word that ends it.
+    constexpr uint32_t kTable = 17;
+    constexpr uint32_t kTableEnd = 19;
+    for (uint32_t a = 0; a + kTableEnd <= 0xFFFF; a++) {
+        if ((word(static_cast<uint16_t>(a)) >> 8) != portAddress) continue;
+        const uint16_t table = word(static_cast<uint16_t>(a + kTable));
+        const uint16_t last = word(static_cast<uint16_t>(a + kTableEnd));
+        if (last <= table) continue;
+        uint16_t end = 0;
+        Fields fields = formatTable(station, word, table, &end);
+        if (!fields.empty() && end == last) return fields;
+    }
+    return {};
+}
+
+TwinaxDisplayHost::Fields TwinaxDisplayHost::currentFields()
 {
     const int cursor = station_.cursor();
     const auto input = [](Fields fields) {
@@ -133,9 +188,13 @@ TwinaxConsoleHost::Fields TwinaxConsoleHost::currentFields()
         return std::any_of(fields.begin(), fields.end(), [cursor](const InputField& f) { return f.holds(cursor); });
     };
     if (controllerWord_ && !station_.cursorHidden()) {
+        // Two stations can show screens of the same shape: the station's own
+        // block says which table is its own.
+        const Fields own = stationTable(station_, controllerWord_, cablePosition_);
+        if (!own.empty()) return input(own);
         Fields fields = input(formatTable(station_, controllerWord_, tableAddress_));
         if (cursorIn(fields)) return fields;
-        // Each controller program keeps its table in a place of its own.
+        // No such block: look for the table itself.
         // The first table that fits the screen and has the cursor in a field
         // is the one: a later one is the same table from its middle.
         for (uint32_t a = 0; a <= 0xFFFF; a++) {
@@ -151,7 +210,7 @@ TwinaxConsoleHost::Fields TwinaxConsoleHost::currentFields()
     return field.length > 0 ? Fields{field} : Fields{};
 }
 
-std::vector<TwinaxConsoleHost::Content> TwinaxConsoleHost::contents(const Station& station, const std::vector<uint8_t>& record)
+std::vector<TwinaxDisplayHost::Content> TwinaxDisplayHost::contents(const Station& station, const std::vector<uint8_t>& record)
 {
     std::vector<Content> out;
     std::size_t i = 3;
@@ -165,7 +224,7 @@ std::vector<TwinaxConsoleHost::Content> TwinaxConsoleHost::contents(const Statio
     return out;
 }
 
-std::vector<uint8_t> TwinaxConsoleHost::keysForInput(const Station& station, const Fields& fields,
+std::vector<uint8_t> TwinaxDisplayHost::keysForInput(const Station& station, const Fields& fields,
                                                      const std::vector<Content>& contents, uint8_t aid)
 {
     std::vector<uint8_t> keys;
@@ -256,10 +315,15 @@ std::vector<uint8_t> TwinaxConsoleHost::keysForInput(const Station& station, con
     return keys;
 }
 
-void TwinaxConsoleHost::refresh()
+void TwinaxDisplayHost::refresh()
 {
-    // A client that attached was given the attachment's decoded image,
+    // A client that attached to the console was given the attachment's decoded image,
     // which is 24 x 80: a wide screen goes to it again, whole.
+    if (!clientReady()) {
+        // Nobody watches this display: the next client gets it whole.
+        painted_ = false;
+        return;
+    }
     const long long images = backend_.consoleImagesPresented();
     const bool imageSent = images != imagesSeen_;
     imagesSeen_ = images;
@@ -272,9 +336,9 @@ void TwinaxConsoleHost::refresh()
     if (station_.screenGeneration() != shownGeneration_ || (clientLocked_ && station_.pendingKeys() == 0)) paint(false);
 }
 
-void TwinaxConsoleHost::repaintAll() { paint(true); }
+void TwinaxDisplayHost::repaintAll() { paint(true); }
 
-void TwinaxConsoleHost::paint(bool all)
+void TwinaxDisplayHost::paint(bool all)
 {
     // New input fields need a fresh format table: everything is painted.
     Fields fields = currentFields();
@@ -302,7 +366,7 @@ void TwinaxConsoleHost::paint(bool all)
     repaints_++;
 }
 
-std::vector<uint8_t> TwinaxConsoleHost::dataStream(const Station& station, const Rows& rows, bool clear, const Fields& fields)
+std::vector<uint8_t> TwinaxDisplayHost::dataStream(const Station& station, const Rows& rows, bool clear, const Fields& fields)
 {
     std::vector<uint8_t> s;
     if (clear) s.insert(s.end(), {ds::kEsc, station.wide() ? ds::kClearUnitAlternate : ds::kClearUnit});

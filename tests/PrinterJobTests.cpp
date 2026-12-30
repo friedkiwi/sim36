@@ -218,3 +218,28 @@ TEST_CASE("printer job: a TN5250 printer sends no null print record for a job th
     CHECK(printer.jobHasOutput());
     CHECK_FALSE(printer.endJob());
 }
+
+TEST_CASE("printer job: a refused end-of-queue stream still ends the job when it is sent again, and counts once")
+{
+    LocalPrinter p("file");
+    REQUIRE(p.put({0xC1, 0x15, 0x0C}));
+    REQUIRE(p.backend->endJob());   // the file is closed
+    const fs::path aside = p.directory.string() + ".aside";
+    // A folder in the place of the output file: it cannot be opened.
+    fs::rename(p.directory, aside);
+    fs::create_directories(p.directory);
+    const long long ended = p.backend->jobsEnded();
+    CHECK_FALSE(p.put(kAvppLine1));
+    CHECK_FALSE(p.put(kAvppLine1));
+    CHECK(p.backend->outputFailed());
+    CHECK(p.backend->jobsEnded() == ended);
+    CHECK(p.printer->outputDataStreams() == 1);
+    fs::remove(p.directory);
+    fs::rename(aside, p.directory);
+    CHECK(p.put(kAvppLine1));
+    CHECK_FALSE(p.backend->outputFailed());
+    CHECK(p.backend->jobsEnded() == ended + 1);
+    CHECK(p.printer->outputDataStreams() == 2);
+    CHECK(p.printer->outputDataBytes() == 6);
+    CHECK(slurp(p.directory) == std::string("\xC1\x15\x0C\x34\xC4\x01"));
+}

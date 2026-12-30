@@ -28,6 +28,7 @@
 
 #include "Host/ConsoleDisplay.h"
 #include "Host/GuardedTracer.h"
+#include "Host/HostFile.h"
 #include "Host/PrintTray.h"
 #include "Host/Sockets.h"
 #include "Host/TerminalSession.h"
@@ -286,6 +287,8 @@ public:
     void resetForMachine() override;
 
     int pendingInput() const;
+    // An Attention or System Request nothing has taken yet.
+    bool unsolicitedRequestPending() const;
     int pendingSaveScreens() const;
     int pendingReadScreens() const;
     // A bounded, non-consuming record of the wire-level terminal exchange.
@@ -486,7 +489,11 @@ public:
     bool networkOutput() const { return output_ == "tn5250"; }
     bool listening() const override { return networkOutput() && StationBackend::listening(); }
     bool attached() const override { return networkOutput() ? StationBackend::attached() : true; }
-    bool ready() const override { return networkOutput() ? StationBackend::ready() : true; }
+    // A client is ready once it has its startup response: no print record
+    // may go before that.
+    bool ready() const override { return networkOutput() ? StationBackend::ready() && greeted() : true; }
+    // The last data stream could not be written to the output file.
+    bool outputFailed() const { return outputFailed_; }
     void listen() override { if (networkOutput()) StationBackend::listen(); }
 
     // RFC 2877 section 9's startup response record, built from figure 1
@@ -514,7 +521,11 @@ public:
     // One print record (RFC 2877 section 10 figure 4), first and last of
     // chain because one Output Data command is one complete data stream.
     // A stream too long for one record's 16-bit length is sent as a chain.
+    // False when it was not printed whole.  A file output keeps what it did
+    // write of the stream, and the same stream sent again writes the rest.
     bool sendDataStream(const uint8_t* data, int offset, int length);
+    // The refused stream will not be sent again.
+    void forgetRefusedStream() { refusedStream_.clear(); }
     // The most print data one record can carry: its length field is 16
     // bits and counts the header too.
     static constexpr int kMaxPrintDataPerRecord = 0xFFFF - kPrintRecordHeaderBytes;
@@ -545,8 +556,11 @@ public:
     struct HostState {
         ScsRenderState console;
         std::vector<uint8_t> job;
+        // Whether a console or client job had printed.  A checkpoint that
+        // does not say has it true, which costs at most one end of job.
+        bool printed = true;
     };
-    HostState captureHostState() const { return HostState{console_, jobBytes_}; }
+    HostState captureHostState() const { return HostState{console_, jobBytes_, streamPrinted_}; }
     void restoreHostState(const HostState& state)
     {
         console_ = state.console;
@@ -555,9 +569,7 @@ public:
         tray_.abandon();
         trayFailed_ = false;
         jobBytes_ = state.job;
-        // The checkpoint does not say whether a console or client job had
-        // printed; assuming it had costs at most one extra end of job.
-        streamPrinted_ = true;
+        streamPrinted_ = state.printed;
     }
     // A live client session: the one printer state a checkpoint cannot
     // carry, because the client is on the other end of a socket.
@@ -575,7 +587,17 @@ private:
     std::string output_;
     std::string outputPath_;
     std::string paper_;
-    std::ofstream outputFile_;
+    bool sendPrintRecord(const std::vector<uint8_t>& record, int payload, const std::string& what);
+    bool writeOutputFile(const uint8_t* data, std::size_t length);
+    // Unbuffered, so what a failed write did put in the file is known.
+    UniqueFile outputFile_;
+    std::vector<uint8_t> refusedStream_;
+    std::size_t refusedWritten_ = 0;   // how much of it is in the file
+    std::atomic<bool> outputFailed_{false};
+    // The client that has had this printer's startup response.
+    bool greeted() const;
+    mutable std::mutex greetedGate_;
+    std::weak_ptr<TerminalSession> greeted_;
     // txtout, pdfout and tray gather a job here and publish it when it ends.
     bool jobOutput() const { return output_ == "txtout" || output_ == "pdfout" || output_ == "tray"; }
     std::vector<uint8_t> jobBytes_;

@@ -14,7 +14,7 @@
 #include "Devices/IoBlock.h"
 #include "Devices/UnitBlock.h"
 #include "Devices/VirtualFixedDisk.h"
-#include "Machine/TwinaxConsoleHost.h"
+#include "Machine/TwinaxDisplayHost.h"
 #include "Devices/WorkStationIob.h"
 #include "Host/OperatorIo.h"
 #include "Monitor/CommandRegistry.h"
@@ -273,7 +273,8 @@ bool MonitorCli::CaseInsensitiveLess::operator()(const std::string& a, const std
 
 void MonitorCli::stations()
 {
-    auto& csp = m_.nativeControlStorage();
+    // The guest's own station blocks, which only the native model reads.
+    As36ControlStorageProcessor* native = m_.controlProcessor().nativeModel();
     // With the multiplexer on, no station has a listener of its own - one
     // port serves them all - so say so rather than letting seven "(no
     // listener)" lines read as a broken configuration.
@@ -289,19 +290,23 @@ void MonitorCli::stations()
         // `show stations` reports each station's own block even before it has
         // issued an SVC 43.  Learned, not chosen.
         int tub = s.tubAddress;
-        if (tub == 0) tub = csp.resolveTubByUnit((s.port() << 4) | s.address());
+        if (tub == 0 && native != nullptr) tub = native->resolveTubByUnit((s.port() << 4) | s.address());
         const configuration::StationRoute route = m_.config.routeOf(s.configuration(), m_.guiTerminals());
         host::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode(),
                    b.listening() ? b.endpoint()
+                   : route == configuration::StationRoute::NotPlugged ? "(not plugged in)"
                    : route == configuration::StationRoute::Gui ? "GUI terminal"
                    : route == configuration::StationRoute::Multiplex
                        ? "mux " + m_.config.multiplexHost + ":" + std::to_string(m_.config.multiplexPort)
                        : "(no listener)",
                    b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle",
                    s.isConsole() ? "  (console)" : "");
-        host::print("        role {:<8} tub {:<10} invite {}\n", s.role(),
-                   tub == 0 ? std::string("not built") : fmt::format("{:06X}", tub),
-                   s.inviteOutstanding() ? "outstanding" : "none");
+        if (native != nullptr)
+            host::print("        role {:<8} tub {:<10} invite {}\n", s.role(),
+                       tub == 0 ? std::string("not built") : fmt::format("{:06X}", tub),
+                       s.inviteOutstanding() ? "outstanding" : "none");
+        if (const machine::Machine::TwinaxDisplay* d = m_.twinaxDisplay(s))
+            host::print("        {}\n", d->station->statusText());
         if (!b.terminalType().empty() || !b.deviceName().empty() || !b.userName().empty())
             host::print("        terminal {}  devname {}  user {}\n",
                        b.terminalType().empty() ? "-" : b.terminalDescription(),
@@ -322,7 +327,9 @@ void MonitorCli::stations()
         VirtualWorkstation& s = *a.display;
         const bool printer = a.printer->attached();
         if (!printer && !a.display->answering() && !s.declared()) continue;
-        const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit((s.port() << 4) | s.address());
+        const int tub = s.tubAddress != 0 || native == nullptr
+                            ? s.tubAddress
+                            : native->resolveTubByUnit((s.port() << 4) | s.address());
         host::print("  {}  twinax  {}{}\n", s.id(), printer ? a.printer->statusText() : a.display->statusText(),
                    s.isConsole() ? "  (console)" : "");
         host::print("        tub {:<10} invite {:<12} out {} streams, {} bytes; in {} records, {} waiting\n",
@@ -335,10 +342,17 @@ void MonitorCli::stations()
         VirtualPrinter& p = *pp;
         host::PrinterBackend& b = p.backend();
         host::print("  {}  device {}  {:<20} {}\n", p.id(), p.deviceCode(),
-                   b.listening() ? b.endpoint() : std::string("(no listener)"),
-                   b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle");
-        host::print("        role printer   pub {:<10} object name {}\n",
-                   p.pubAddress == 0 ? std::string("not built") : fmt::format("{:06X}", p.pubAddress), b.objectName);
+                   b.listening() ? b.endpoint()
+                   : !m_.config.servesPort(p.port()) ? std::string("(not plugged in)")
+                                                     : std::string("(no listener)"),
+                   b.outputFailed() ? "cannot write"
+                   : b.attached()   ? (b.ready() ? "attached" : "attached, negotiating")
+                                    : "idle");
+        if (native != nullptr)
+            host::print("        role printer   pub {:<10} object name {}\n",
+                       p.pubAddress == 0 ? std::string("not built") : fmt::format("{:06X}", p.pubAddress), b.objectName);
+        if (const machine::TwinaxPrinterHost* twinax = m_.twinaxPrinter(p))
+            host::print("        {}\n", twinax->station().statusText());
         if (!b.terminalType().empty() || !b.deviceName().empty())
             host::print("        terminal {}  devname {}\n", b.terminalType().empty() ? "-" : b.terminalType(),
                        b.deviceName().empty() ? "-" : b.deviceName());

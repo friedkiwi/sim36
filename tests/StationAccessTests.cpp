@@ -120,6 +120,14 @@ TEST_CASE("station access: the route of a station from the settings and the prog
     c.twx1[0].port = 5251;
     CHECK(route(true) == StationRoute::Cable);
     c.twx1[0].port = 0;
+    // The microcode CSP's controller scans ports 0 to 3 only.
+    s.port = 4;
+    CHECK(route(true) == StationRoute::Multiplex);
+    c.cspType = "microcode";
+    CHECK(route(true) == StationRoute::NotPlugged);
+    s.port = 3;
+    CHECK(route(true) == StationRoute::Multiplex);
+    s.port = 0;
     s.role = "printer";
     s.access = StationAccess::Default;
     CHECK(route(true) == StationRoute::Listener);

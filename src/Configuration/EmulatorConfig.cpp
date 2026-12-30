@@ -170,6 +170,7 @@ StationRoute EmulatorConfig::defaultRoute(bool guiTerminals) const
 StationRoute EmulatorConfig::routeOf(const StationConfig& station, bool guiTerminals) const
 {
     if (twx1Bus(station.port)) return StationRoute::Cable;
+    if (!portScanned(station.port)) return StationRoute::NotPlugged;
     if (station.isPrinter()) return StationRoute::Listener;
     switch (station.access) {
         case StationAccess::Gui: return guiRoute(guiTerminals);
@@ -198,7 +199,7 @@ bool EmulatorConfig::guiFallback(bool guiTerminals) const
 {
     if (guiTerminals) return false;
     for (const StationConfig& s : stations) {
-        if (s.isPrinter() || twx1Bus(s.port)) continue;
+        if (s.isPrinter() || !servesPort(s.port)) continue;
         if (s.access == StationAccess::Gui ||
             (s.access == StationAccess::Default && terminalGui.value_or(false)))
             return true;

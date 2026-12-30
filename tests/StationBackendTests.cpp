@@ -1,19 +1,24 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/VirtualPrinter.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
 #include "Host/TerminalTypes.h"
 #include "Machine/Machine.h"
+#include "Machine/TwinaxDisplayHost.h"
+#include "Machine/TwinaxPrinterHost.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Storage/DiskBackend.h"
 #include "Host/Telnet5250Session.h"
@@ -986,6 +991,378 @@ TEST_CASE("telnet session: a 27x132 display type on a printer endpoint is a cont
     CHECK(announced == host::StationKind::Display);
     session->dispose();
     session->waitForReader();
+}
+
+TEST_CASE("twinax display host: a client that attaches gets the whole screen, and one that leaves changes nothing")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    constexpr uint64_t kTick = 10000000;   // 1 ms
+    monitor::Tracer trace;
+    WorkstationBackend backend("127.0.0.1", 0, "test station", &trace, [] {});
+    Station station(2);
+    machine::TwinaxDisplayHost host(station, backend);
+    // On with nobody there, and nothing is sent to nobody.
+    CHECK(station.present());
+    station.receive({Station::kSetMode, 0x00});
+    station.receive({Station::kLoadAddressCounter, 0x00, 0x50});
+    station.receive({Station::kWriteDataLoadCursor, 0x03, 0xC1, 0xC2, 0xC3});
+    station.receive({Station::kPoll});
+    station.lineTime(kTick);
+    CHECK(host.repaints() == 0);
+    CHECK(backend.recordsDropped() == 0);
+
+    const std::vector<uint8_t> text = {0xC1, 0xC2, 0xC3};
+    const auto shows = [&text](const std::vector<uint8_t>& r) {
+        return r.size() > 12 && r[10] == 0x04 && r[11] == 0x40 && std::search(r.begin(), r.end(), text.begin(), text.end()) != r.end();
+    };
+    for (int client = 1; client <= 2; client++) {
+        CAPTURE(client);
+        Pair p;
+        auto session = readySession(p, trace);
+        Records r;
+        r.feed(p, 100);
+        r.records.clear();
+        REQUIRE(backend.adoptSession(session));
+        // The line's time is enough: the station need not be polled.
+        station.lineTime((static_cast<uint64_t>(client) * 10 + 1) * kTick);
+        r.feed(p, 300);
+        REQUIRE(r.records.size() == 1);
+        CHECK(shows(r.records[0]));
+        CHECK(host.repaints() == client);
+        CHECK_FALSE(backend.attentionPending());
+
+        // Its Enter is the station's.
+        p.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+        REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+        CHECK(station.receive({Station::kAcknowledge})[1].data == 0x68);
+
+        // An Enter no poll fetched goes with the client.
+        p.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+        REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+        session->dispose();
+        session->waitForReader();
+        REQUIRE(waitFor([&] { return !backend.attached() && backend.powerOffPending(); }));
+        station.lineTime((static_cast<uint64_t>(client) * 10 + 2) * kTick);
+        CHECK(backend.pendingInput() == 0);
+        CHECK(station.present());
+        CHECK(station.exceptionStatus() == 0);
+        CHECK(station.screenCell(80) == 0xC1);
+        CHECK_FALSE(backend.powerOffPending());
+    }
+}
+
+TEST_CASE("twinax display host: reset station switches the display off and on, its client stays")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    constexpr uint64_t kTick = 10000000;   // 1 ms
+    monitor::Tracer trace;
+    WorkstationBackend backend("127.0.0.1", 0, "test station", &trace, [] {});
+    Station station(2);
+    machine::TwinaxDisplayHost host(station, backend);
+    CHECK_FALSE(backend.powerCycle());   // nobody there
+    const auto text = [&] { return station.screenCell(0x50); };
+    Pair p;
+    auto session = readySession(p, trace);
+    REQUIRE(backend.adoptSession(session));
+    station.receive({Station::kSetMode, 0x00});
+    station.receive({Station::kLoadAddressCounter, 0x00, 0x50});
+    station.receive({Station::kWriteDataLoadCursor, 0x03, 0xC1, 0xC2, 0xC3});
+    station.receive({Station::kPoll});
+    station.lineTime(kTick);
+    REQUIRE(text() == 0xC1);
+    const long long before = host.repaints();
+
+    CHECK(backend.powerCycle());
+    // Not before the guest's thread gets to it.
+    CHECK(text() == 0xC1);
+    station.lineTime(2 * kTick);
+    CHECK(text() == 0x00);
+    CHECK(station.present());
+    CHECK(backend.attached());
+    CHECK_FALSE(backend.powerCyclePending());
+    CHECK_FALSE(backend.powerOffPending());
+    CHECK(host.repaints() == before + 1);
+    station.lineTime(3 * kTick);
+    CHECK(host.repaints() == before + 1);
+    session->dispose();
+    session->waitForReader();
+}
+
+TEST_CASE("twinax display host: a client that follows another keeps its own input only")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    constexpr uint64_t kTick = 10000000;   // 1 ms
+    // The end of a session as the reader thread reports it, at a time the
+    // test chooses.
+    struct Backend : WorkstationBackend {
+        using WorkstationBackend::WorkstationBackend;
+        void gone(const std::shared_ptr<host::TerminalSession>& s) { onSessionGone(s); }
+    };
+    monitor::Tracer trace;
+    Backend backend("127.0.0.1", 0, "test station", &trace, [] {});
+    Station station(2);
+    machine::TwinaxDisplayHost host(station, backend);
+    station.receive({Station::kSetMode, 0x00});
+    station.receive({Station::kPoll});
+
+    Pair a;
+    auto first = readySession(a, trace);
+    REQUIRE(backend.adoptSession(first));
+    station.lineTime(kTick);
+    a.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+    REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+    first->dispose();
+    first->waitForReader();
+    REQUIRE(waitFor([&] { return !backend.attached() && backend.powerOffPending(); }));
+    // The latch is late: the second client is there before it is seen.
+    REQUIRE(backend.takePowerOffPending());
+
+    Pair b;
+    auto second = readySession(b, trace);
+    REQUIRE(backend.adoptSession(second));
+    station.lineTime(2 * kTick);
+    CHECK(backend.pendingInput() == 0);
+    CHECK(backend.inputEnabled());
+    b.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+    REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+    backend.gone(first);
+    REQUIRE(backend.powerOffPending());
+    station.lineTime(3 * kTick);
+    CHECK_FALSE(backend.powerOffPending());
+    CHECK(backend.pendingInput() == 1);
+    CHECK(backend.inputEnabled());
+    second->dispose();
+    second->waitForReader();
+}
+
+TEST_CASE("snapshot: a microcode display's client may stay attached, its waiting input may not")
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("sim36-display-snapshot-" + test::processTag());
+    fs::create_directories(dir);
+    const auto fill = [&dir](const char* name, int words, uint16_t word) {
+        std::ofstream out(dir / name, std::ios::binary);
+        for (int i = 0; i < words; i++) out.put(static_cast<char>(word >> 8)).put(static_cast<char>(word & 0xFF));
+        return (dir / name).string();
+    };
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = fill("volume.img", 64 * 128, 0);
+    cfg.volumeOverlay = true;
+    cfg.volumeReadOnly = true;
+    cfg.stationMultiplex = false;
+    cfg.model = "5362";
+    cfg.cspType = "microcode";
+    cfg.firmwarePaths["5362"] = fill("ros.bin", 4096, 0x10FE);
+    configuration::StationConfig console, display;
+    console.role = "console";
+    display.role = "display";
+    display.address = 2;
+    cfg.stations = {console, display};
+    {
+        machine::Machine m(cfg);
+        WorkstationBackend& backend = m.findStation("0.2")->backend();
+        const std::string file = (dir / "point.s36").string();
+        const auto save = [&]() -> std::string {
+            std::error_code ec;
+            fs::remove(file, ec);
+            try {
+                monitor::MachineSnapshot::save(file, cfg, &m, 0);
+            } catch (const std::runtime_error& e) {
+                CHECK_FALSE(fs::exists(file));
+                return e.what();
+            }
+            CHECK(fs::exists(file));
+            return "";
+        };
+        const std::string refused =
+            "save snapshot must wait: station 0.2 has input waiting; run the machine until it is taken";
+        Pair p;
+        auto session = readySession(p, m.trace);
+        REQUIRE(backend.adoptSession(session));
+        CHECK(save() == "");
+
+        // The client answers only once something was written to it.
+        const std::vector<uint8_t> clear = {0x04, 0x40};
+        REQUIRE(backend.sendDataStream(clear.data(), 0, 2));
+        p.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+        REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+        CHECK(save() == refused);
+        WorkstationRecord taken;
+        REQUIRE(backend.tryReceive(taken));
+        CHECK(save() == "");
+
+        backend.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::Attention, {}));
+        REQUIRE(backend.unsolicitedRequestPending());
+        CHECK(save() == refused);
+        WorkstationRecordFlags flags;
+        REQUIRE(backend.tryTakeUnsolicitedRequest(flags));
+        CHECK(save() == "");
+        session->dispose();
+        session->waitForReader();
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("twinax printer: a TN5250 client gets its startup response before the print data that waited")
+{
+    using Station = processors::microcode::TwinaxPrinterStation;
+    monitor::Tracer trace;
+    // The reader thread rings the machine between the end of the negotiation
+    // and the startup response: the printer is offered its block just there.
+    std::function<void()> bell;
+    host::PrinterBackend backend("127.0.0.1", 0, "printer 0.1", &trace, [&bell] { if (bell) bell(); });
+    configuration::StationConfig cfg;
+    cfg.address = 1;
+    cfg.role = "printer";
+    cfg.deviceCode = "PB";
+    devices::VirtualPrinter printer(cfg, backend, trace);
+    machine::TwinaxPrinterHost host(printer, 0x20);
+    Station& station = host.station();
+    station.receive({0x13, 0x00});
+    station.receive({Station::kWriteData});
+    station.receive({0x01, 0xC1, 0x15});
+    const std::vector<uint8_t> direct = {0xC2, 0x15};
+
+    Pair p;
+    auto session = std::make_shared<host::Telnet5250Session>(
+        p.server, "test peer", "test session", host::StationKind::Printer, &trace, [](const WorkstationRecord&) {},
+        [] {}, [](const std::string&, host::StationKind) {});
+    REQUIRE(backend.adoptSession(session));   // installed first, as the listener does
+    std::atomic<int> gap{0};
+    uint64_t now = 0;
+    bell = [&] {
+        if (!session->ready()) return;
+        gap++;
+        CHECK_FALSE(host.ready());
+        CHECK_FALSE(backend.sendDataStream(direct.data(), 0, 2));
+        station.lineTime(now += Station::kRetryPeriod);
+    };
+    session->start();
+    negotiate(p, "IBM-3812-1");
+    REQUIRE(waitFor([&] { return backend.startupResponsesSent() == 1 && host.ready(); }));
+    CHECK(gap == 1);
+    station.lineTime(now += Station::kRetryPeriod);
+    CHECK(station.bytesPrinted() == 2);
+    Records r;
+    r.feed(p);
+    REQUIRE(r.records.size() == 2);
+    const std::vector<uint8_t> started = {0xC9, 0xF9, 0xF0, 0xF2};   // I902
+    CHECK(std::search(r.records[0].begin(), r.records[0].end(), started.begin(), started.end()) != r.records[0].end());
+    CHECK(std::vector<uint8_t>(r.records[1].end() - 2, r.records[1].end()) == std::vector<uint8_t>{0xC1, 0x15});
+    session->dispose();
+    session->waitForReader();
+}
+
+TEST_CASE("snapshot: a microcode printer's TN5250 client may stay attached, its job in progress may not")
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("sim36-printer-snapshot-" + test::processTag());
+    fs::create_directories(dir);
+    const auto fill = [&dir](const char* name, int words, uint16_t word) {
+        std::ofstream out(dir / name, std::ios::binary);
+        for (int i = 0; i < words; i++) out.put(static_cast<char>(word >> 8)).put(static_cast<char>(word & 0xFF));
+        return (dir / name).string();
+    };
+    configuration::EmulatorConfig cfg;
+    cfg.volumePath = fill("volume.img", 64 * 128, 0);
+    cfg.volumeOverlay = true;
+    cfg.volumeReadOnly = true;
+    cfg.stationMultiplex = false;
+    cfg.model = "5362";
+    cfg.cspType = "microcode";
+    cfg.firmwarePaths["5362"] = fill("ros.bin", 4096, 0x10FE);
+    configuration::StationConfig console, printer;
+    console.role = "console";
+    printer.role = "printer";
+    printer.address = 1;
+    printer.deviceCode = "PB";
+    cfg.stations = {console, printer};
+    {
+        machine::Machine m(cfg);
+        devices::VirtualPrinter* p01 = m.findPrinter("0.1");
+        REQUIRE(p01 != nullptr);
+        const std::string file = (dir / "point.s36").string();
+        const auto save = [&]() -> std::string {
+            std::error_code ec;
+            fs::remove(file, ec);
+            try {
+                monitor::MachineSnapshot::save(file, cfg, &m, 0);
+            } catch (const std::runtime_error& e) {
+                CHECK_FALSE(fs::exists(file));
+                return e.what();
+            }
+            CHECK(fs::exists(file));
+            return "";
+        };
+        Pair p;
+        auto session = std::make_shared<host::Telnet5250Session>(
+            p.server, "test peer", "test session", host::StationKind::Printer, &m.trace, [](const WorkstationRecord&) {},
+            [] {}, [](const std::string&, host::StationKind) {});
+        session->start();
+        negotiate(p, "IBM-3812-1");
+        REQUIRE(waitFor([&] { return session->ready(); }));
+        REQUIRE(p01->backend().adoptSession(session));
+        CHECK(save() == "");
+        const std::vector<uint8_t> line = {0xC1, 0x15};
+        REQUIRE(p01->outputData(line.data(), 0, 2));
+        CHECK(save() == "save snapshot must wait: printer 0.1 has a job with its client; run the machine until it ends");
+        REQUIRE(p01->endJob());
+        CHECK(save() == "");
+        session->dispose();
+        session->waitForReader();
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("twinax printer: a TN5250 client that leaves in mid-job leaves the printer not ready, and the next one gets the rest")
+{
+    using Station = processors::microcode::TwinaxPrinterStation;
+    monitor::Tracer trace;
+    host::PrinterBackend backend("127.0.0.1", 0, "printer 0.1", &trace, [] {});
+    configuration::StationConfig cfg;
+    cfg.address = 1;
+    cfg.role = "printer";
+    cfg.deviceCode = "PB";
+    devices::VirtualPrinter printer(cfg, backend, trace);
+    machine::TwinaxPrinterHost host(printer, 0x20);
+    Station& station = host.station();
+    const auto join = [&](const Pair& p) {
+        auto session = std::make_shared<host::Telnet5250Session>(
+            p.server, "test peer", "test session", host::StationKind::Printer, &trace, [](const WorkstationRecord&) {},
+            [] {}, [](const std::string&, host::StationKind) {});
+        session->start();
+        negotiate(p, "IBM-3812-1");
+        REQUIRE(waitFor([&] { return session->ready(); }));
+        REQUIRE(backend.adoptSession(session));
+    };
+    const auto block = [&](uint8_t character) {
+        station.receive({Station::kWriteData});
+        station.receive({0x01, character, 0x15});
+    };
+    // Frame 1, 20: not available.
+    const auto away = [&] { return (station.receive({0x10}).at(0).data & 0x20) != 0; };
+    station.receive({0x13, 0x00});
+    CHECK(away());
+    {
+        Pair p;
+        join(p);
+        CHECK_FALSE(away());
+        block(0xC1);
+        CHECK(station.bytesPrinted() == 2);
+        ::close(p.client);
+        p.client = -1;
+        CHECK(waitFor(away));
+    }
+    block(0xC2);
+    CHECK(station.bytesPrinted() == 2);
+    Pair second;
+    join(second);
+    CHECK(host.ready());
+    station.lineTime(10'000'000'000ULL);
+    CHECK(station.bytesPrinted() == 4);
+    CHECK_FALSE(away());
 }
 
 #endif

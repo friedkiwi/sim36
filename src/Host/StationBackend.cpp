@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
+#include <system_error>
 
 #include <fmt/format.h>
 
@@ -609,6 +611,12 @@ int WorkstationBackend::pendingInput() const
 {
     std::lock_guard<std::mutex> lock(gate_);
     return static_cast<int>(inbound_.size());
+}
+
+bool WorkstationBackend::unsolicitedRequestPending() const
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    return unsolicitedRequest_ != WorkstationRecordFlags::None;
 }
 
 int WorkstationBackend::pendingSaveScreens() const
@@ -1515,7 +1523,7 @@ PrinterBackend::~PrinterBackend()
     try {
         bool published = false;
         if (jobOutput() && !jobBytes_.empty()) finishDirectoryJob(published);
-        outputFile_.close();
+        outputFile_.reset();
     } catch (const std::exception& e) {
         printError("{}: pending print job could not be saved: {}\n", label(), e.what());
     }
@@ -1528,11 +1536,21 @@ PrinterBackend::~PrinterBackend()
 // client its answer (RFC 2877 section 9).
 void PrinterBackend::onReady()
 {
+    const std::shared_ptr<TerminalSession> client = session();
     std::vector<uint8_t> record = startupResponse(kResponseSessionStarted, systemName, objectName);
     if (sendRecord(record, 0, std::string("startup response ") + kResponseSessionStarted)) {
         startupResponsesSent_++;
         recordsSent_--;   // the handshake is not print traffic; do not inflate the count
+        std::lock_guard<std::mutex> lock(greetedGate_);
+        greeted_ = client;
     }
+}
+
+bool PrinterBackend::greeted() const
+{
+    const std::shared_ptr<TerminalSession> client = session();
+    std::lock_guard<std::mutex> lock(greetedGate_);
+    return client != nullptr && greeted_.lock() == client;
 }
 
 // The record is 73 bytes (0049), which is what the length field in both of
@@ -1575,6 +1593,45 @@ bool PrinterBackend::jobHasOutput() const
     return streamPrinted_;
 }
 
+bool PrinterBackend::sendPrintRecord(const std::vector<uint8_t>& record, int payload, const std::string& what)
+{
+    if (StationBackend::ready() && !greeted()) {
+        recordsDropped_++;
+        trace_->ws("{}: {} dropped, the client has no startup response yet", label(), what);
+        return false;
+    }
+    return sendRecord(record, payload, what);
+}
+
+bool PrinterBackend::writeOutputFile(const uint8_t* data, std::size_t length)
+{
+    const bool again = !refusedStream_.empty() && refusedStream_.size() == length &&
+                       std::equal(refusedStream_.begin(), refusedStream_.end(), data);
+    std::size_t written = again ? refusedWritten_ : 0;
+    errno = 0;
+    if (outputFile_ == nullptr) {
+        outputFile_.reset(std::fopen(outputPath_.c_str(), "ab"));
+        if (outputFile_ != nullptr) std::setvbuf(outputFile_.get(), nullptr, _IONBF, 0);
+    }
+    if (outputFile_ != nullptr) {
+        written += std::fwrite(data + written, 1, length - written, outputFile_.get());
+        if (written == length) {
+            refusedStream_.clear();
+            outputFailed_ = false;
+            return true;
+        }
+    }
+    const std::string reason = std::generic_category().message(errno);
+    // Closed, so the next stream tries the path again.
+    outputFile_.reset();
+    recordsDropped_++;
+    refusedStream_.assign(data, data + length);
+    refusedWritten_ = written;
+    trace_->ws("{}: write to printer output file {} failed: {}", label(), outputPath_, reason);
+    if (!outputFailed_.exchange(true)) host::print("{}: cannot write {}: {}\n", label(), outputPath_, reason);
+    return false;
+}
+
 bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
 {
     if (!jobOutput() && length > 0 && !streamPrinted_)
@@ -1587,19 +1644,7 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
         return true;
     }
     if (output_ == "file") {
-        if (!outputFile_.is_open()) outputFile_.open(outputPath_, std::ios::binary | std::ios::app);
-        if (!outputFile_) {
-            recordsDropped_++;
-            trace_->ws("{}: cannot open printer output file {}", label(), outputPath_);
-            return false;
-        }
-        outputFile_.write(reinterpret_cast<const char*>(data + offset), length);
-        outputFile_.flush();
-        if (!outputFile_) {
-            recordsDropped_++;
-            trace_->ws("{}: write to printer output file {} failed", label(), outputPath_);
-            return false;
-        }
+        if (!writeOutputFile(data + offset, static_cast<std::size_t>(length))) return false;
         recordsSent_++;
         bytesSent_ += length;
         return true;
@@ -1619,7 +1664,7 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
                    label(), length, records.size());
     for (const std::vector<uint8_t>& record : records) {
         const int payload = static_cast<int>(record.size()) - kPrintRecordHeaderBytes;
-        if (!sendRecord(record, payload, fmt::format("print record, {} bytes of data stream", payload))) return false;
+        if (!sendPrintRecord(record, payload, fmt::format("print record, {} bytes of data stream", payload))) return false;
     }
     return true;
 }
@@ -1864,7 +1909,7 @@ bool PrinterBackend::endJob()
         return true;
     }
     if (output_ == "file") {
-        if (outputFile_.is_open()) outputFile_.close();
+        outputFile_.reset();
         streamPrinted_ = false;
         jobsEnded_++;
         return true;
@@ -1881,7 +1926,7 @@ bool PrinterBackend::endJob()
     }
     const uint8_t nul[] = {0x00};
     std::vector<uint8_t> record = printRecord(nul, 0, 1, kFlagLastOfChain);
-    bool sent = sendRecord(record, 0, "null print record, end of job");
+    bool sent = sendPrintRecord(record, 0, "null print record, end of job");
     if (sent) {
         jobsEnded_++;
         recordsSent_--;
