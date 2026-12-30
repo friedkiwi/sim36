@@ -15,22 +15,18 @@
 // at the interactive prompt.  From a command file or piped input it never
 // asks: it fails with the file, where to get it and where to put it, unless
 // --yes says to download.  See docs/firmware.md.
-#include <chrono>
 #include <filesystem>
 
 #include <fmt/format.h>
 
+#include "Firmware/FirmwareDownload.h"
 #include "Firmware/FirmwareLocator.h"
 #include "Host/HostFile.h"
-#include "Host/HttpDownload.h"
 #include "Host/OperatorIo.h"
 #include "Install/MediaCache.h"
+#include "Install/MediaFetcher.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
-
-#ifndef SIM36_VERSION
-#define SIM36_VERSION "dev"
-#endif
 
 namespace sim36::monitor {
 
@@ -62,28 +58,7 @@ const firmware::RosImage& rosFor(const std::string& model)
 
 void say(const std::string& line) { host::print("{}\n", line); }
 
-install::MediaCache::Fetcher networkFetcher()
-{
-    return [](const std::string& url, const std::string& part) {
-        host::DownloadRequest request;
-        request.url = url;
-        request.path = part;
-        request.userAgent = std::string("SIM36/") + SIM36_VERSION;
-        auto last = std::chrono::steady_clock::now();
-        request.progress = [&last](long long have, long long total) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now - last < std::chrono::seconds(5)) return;
-            last = now;
-            say(total > 0 ? fmt::format("  {} of {} bytes ({}%)", have, total, have * 100 / total)
-                          : fmt::format("  {} bytes", have));
-        };
-        try {
-            host::HttpDownload::fetch(request);
-        } catch (const host::DownloadError& e) {
-            throw install::MediaError(e.what());
-        }
-    };
-}
+const host::CancellationToken& cancellation() { return host::OperatorIo::current().cancellation(); }
 
 }  // namespace
 
@@ -117,11 +92,30 @@ void SimulatorSession::setFirmware(const Args& a)
     host::print("firmware {}: {}\n", r.item, found.describe());
 }
 
+firmware::FirmwareStatus SimulatorSession::firmwareStatus(const std::string& item) const
+{
+    const firmware::RosImage& r = rosFor(item);
+    return firmware::firmwareStatus(r, firmwarePath(r.item), currentFolder());
+}
+
+std::string SimulatorSession::downloadFirmware(const std::string& item, const std::string& folder)
+{
+    const firmware::RosImage& r = rosFor(item);
+    install::MediaCache cache(autoinstallCacheFolder(), install::networkFetcher(say, cancellation()), say,
+                              &cancellation());
+    try {
+        return firmware::downloadFirmware(r, folder, cache, say);
+    } catch (const firmware::FirmwareError& e) {
+        throw MonitorError(e.what(), e.failure());
+    }
+}
+
 firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool yes)
 {
     const firmware::RosImage& r = rosFor(model);
     const firmware::FirmwareLocator locator(currentFolder());
-    install::MediaCache cache(autoinstallCacheFolder(), networkFetcher(), say);
+    install::MediaCache cache(autoinstallCacheFolder(), install::networkFetcher(say, cancellation()), say,
+                              &cancellation());
     auto ask = [&](const std::string& question) {
         if (yes) {
             say(question + " yes (--yes)");
@@ -136,7 +130,7 @@ firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool ye
     try {
         return locator.require(r, firmwarePath(r.item), ask, cache, say);
     } catch (const firmware::FirmwareError& e) {
-        throw MonitorError(e.what());
+        throw MonitorError(e.what(), e.failure());
     }
 }
 
@@ -193,7 +187,9 @@ void SimulatorSession::firmwareCommand(const Args& a)
             for (const firmware::RosImage& r : firmware::rosImages()) which.push_back(&r);
         else
             which.push_back(&rosFor(words[0]));
-        install::MediaCache cache(autoinstallCacheFolder(), offline ? nullptr : networkFetcher(), say);
+        install::MediaCache cache(autoinstallCacheFolder(),
+                                  offline ? nullptr : install::networkFetcher(say, cancellation()), say,
+                                  &cancellation());
         for (const firmware::RosImage* r : which) {
             const firmware::RosLookup found = locator.locate(*r, "");
             if (found.found()) {
@@ -203,7 +199,7 @@ void SimulatorSession::firmwareCommand(const Args& a)
             try {
                 locator.fetch(*r, cache, say);
             } catch (const firmware::FirmwareError& e) {
-                throw MonitorError(fmt::format("fetch firmware {}: {}", r->item, e.what()));
+                throw MonitorError(fmt::format("fetch firmware {}: {}", r->item, e.what()), e.failure());
             }
             const std::string configured = firmwarePath(r->item);
             if (!configured.empty())

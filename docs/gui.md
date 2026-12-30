@@ -25,6 +25,22 @@ sim36 (CLI)          sim36w (Win32)
 
 The CLI's output does not change: the gate scripts assert it.
 
+### Progress and cancellation
+
+Built. `OperatorIo` reports long work as one task at a time: begun, advanced, ended.
+
+- A download is a task per file. An installation is its downloads, then one
+  install task with a step number, step count and text.
+- Nothing is reported for a file that is already in the cache.
+- Cancel sets `OperatorIo::cancellation()` from any thread. The core throws
+  `host::Cancelled`, which is not a failure. The program resets the token
+  before the next operation.
+- An error carries the command line's text and a short reason for a dialog.
+- `planAutoInstall` fills the review page; `autoInstall` starts the
+  installation and asks nothing.
+- Cancelling an installation stops and releases the machine. A failed one
+  leaves the machine as it was, for inspection.
+
 ## Configuration files
 
 Both programs open and save the same command files (`save config`).

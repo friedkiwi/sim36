@@ -23,21 +23,18 @@
 #include "Configuration/ModelTable.h"
 #include "Host/ConsoleDisplay.h"
 #include "Host/HostFile.h"
-#include "Host/HttpDownload.h"
 #include "Host/OperatorIo.h"
 #include "Host/StationBackend.h"
 #include "Install/InstallEngine.h"
 #include "Install/MediaCache.h"
+#include "Install/MediaFetcher.h"
 #include "Install/ReleaseDefinition.h"
+#include "Monitor/AutoInstall.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/SimulatorSession.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/Ebcdic.h"
-
-#ifndef SIM36_VERSION
-#define SIM36_VERSION "dev"
-#endif
 
 namespace sim36::monitor {
 
@@ -86,6 +83,20 @@ std::string quotedScreen(const std::string& text)
 std::string megabytes(long long bytes)
 {
     return fmt::format("{}M", (bytes + 1024 * 1024 - 1) / (1024 * 1024));
+}
+
+// "step 7 of 15" of a failure's "step 7 of 15: wait for ...".
+std::string stepNumber(const std::string& step) { return step.substr(0, step.find(": ")); }
+
+const host::CancellationToken& cancellation() { return host::OperatorIo::current().cancellation(); }
+
+const install::ReleaseDefinition& releaseFor(const std::string& id)
+{
+    if (const install::ReleaseDefinition* d = install::findRelease(id)) return *d;
+    std::string ids;
+    for (const install::ReleaseDefinition& r : install::releases()) ids += (ids.empty() ? "" : ", ") + r.id;
+    throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them: " + ids,
+                       "unknown release '" + id + "'");
 }
 
 }  // namespace
@@ -204,6 +215,14 @@ public:
         s_.executeTokens({"ipl"});
     }
 
+    // Cancelled: stop and release the machine and empty the drive.
+    void release()
+    {
+        if (s_.monitor_ && s_.monitor_->executionActive()) s_.executeTokens({"stop"});
+        if (s_.machine_) s_.executeTokens({"reset", "--yes"});
+        if (!s_.definition_.diskettePath.empty()) s_.executeTokens({"detach", "diskette0"});
+    }
+
     void powerOff() override
     {
         // Power off: the machine stops, the drive is emptied and the
@@ -262,7 +281,30 @@ public:
         host::OperatorIo::current().flush();
     }
 
+    void step(int number, int count, const std::string& text) override
+    {
+        if (!text.empty()) stepText_ = text;
+        advance(number, count);
+    }
+
+    // The preparation, before the first numbered step.
+    void prepare(const std::string& text)
+    {
+        cancellation().check();
+        stepText_ = text;
+        advance(0, 0);
+    }
+
 private:
+    void advance(int number, int count)
+    {
+        host::TaskProgress p;
+        p.step = number;
+        p.steps = count;
+        p.text = stepText_;
+        host::OperatorIo::current().taskAdvanced(p);
+    }
+
     template <class F>
     void onGuest(F work)
     {
@@ -278,7 +320,36 @@ private:
     }
 
     SimulatorSession& s_;
+    std::string stepText_;
 };
+
+namespace {
+
+install::MediaCache autoInstallMedia(AutoInstallTarget& target, const install::ReleaseDefinition& d,
+                                     const std::string& cache, bool offline)
+{
+    target.progress(fmt::format("{}; media cache {}", d.title, cache));
+    const auto say = [&target](const std::string& line) { target.progress(line); };
+    return install::MediaCache(cache, offline ? nullptr : install::networkFetcher(say, cancellation()), say,
+                               &cancellation());
+}
+
+// Media work with autoinstall's name on what goes wrong.
+template <class F>
+void mediaStep(const install::ReleaseDefinition& d, F work)
+{
+    try {
+        work();
+    } catch (const host::Cancelled&) {
+        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started", d.id));
+    } catch (const host::TaskError& e) {
+        throw MonitorError(std::string("autoinstall: ") + e.what(), e.failure());
+    } catch (const std::exception& e) {
+        throw MonitorError(std::string("autoinstall: ") + e.what(), std::string(e.what()));
+    }
+}
+
+}  // namespace
 
 std::string SimulatorSession::autoinstallCacheFolder() const
 {
@@ -362,79 +433,87 @@ void SimulatorSession::autoinstall(const Args& a)
         return;
     }
 
-    const install::ReleaseDefinition* d = install::findRelease(words[0]);
-    if (d == nullptr) {
-        std::string ids;
-        for (const install::ReleaseDefinition& r : install::releases()) ids += (ids.empty() ? "" : ", ") + r.id;
-        throw MonitorError("unknown release '" + words[0] + "'; 'autoinstall list' shows them: " + ids);
-    }
-    // ---- media: download (one file at a time), verify, convert
+    const install::ReleaseDefinition& d = releaseFor(words[0]);
     AutoInstallTarget target(*this);
-    auto prepareMedia = [&]() {
-    const std::string cache = autoinstallCacheFolder();
-    target.progress(fmt::format("{}; media cache {}", d->title, cache));
-    install::MediaCache::Fetcher fetcher;
-    if (!offline) {
-        fetcher = [&target](const std::string& url, const std::string& part) {
-            host::DownloadRequest request;
-            request.url = url;
-            request.path = part;
-            request.userAgent = std::string("SIM36/") + SIM36_VERSION;
-            auto last = std::chrono::steady_clock::now();
-            request.progress = [&target, &last](long long have, long long total) {
-                const auto now = std::chrono::steady_clock::now();
-                if (now - last < std::chrono::seconds(5)) return;
-                last = now;
-                target.progress(total > 0 ? fmt::format("  {} of {} bytes ({}%)", have, total, have * 100 / total)
-                                          : fmt::format("  {} bytes", have));
-            };
-            try {
-                host::HttpDownload::fetch(request);
-            } catch (const host::DownloadError& e) {
-                throw install::MediaError(e.what());
-            }
-        };
-    }
-    install::MediaCache media(cache, fetcher, [&target](const std::string& line) { target.progress(line); });
-    std::map<std::string, std::string> volumes;
-    try {
-        volumes = media.prepare(*d);
-    } catch (const std::exception& e) {
-        throw MonitorError(std::string("autoinstall: ") + e.what());
-    }
-    return volumes;
-    };
     if (downloadOnly) {
-        prepareMedia();
-        target.progress(fmt::format("{}: the media are in the cache", d->title));
+        install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), offline);
+        mediaStep(d, [&] { media.prepare(d); });
+        target.progress(fmt::format("{}: the media are in the cache", d.title));
         return;
     }
+    checkInstallable(d, "", force);
 
-    if (d->status == install::ReleaseStatus::Blocked && !force)
-        throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d->title,
-                                       d->blockedBy, d->id));
-    if (!configuration::ModelTable::isKnown(d->model) ||
-        !configuration::CspTypeTable::supportsModel(definition_.cspType, d->model))
-        throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d->title, d->model));
+    // ---- confirmation, as `create` asks it
+    AutoInstallRequest request;
+    request.release = d.id;
+    request.offline = offline;
+    request.force = force;
+    request.verbose = verbose;
+    request.checkPrograms = check;
+    const std::string disk = definition_.volumePath;
+    request.eraseDisk = holdsData(disk);
+    request.resetMachine = machineConstructed();
+    std::vector<std::string> consequences;
+    if (request.eraseDisk) consequences.push_back("disk0 (" + disk + ") holds data, which will be erased");
+    if (request.resetMachine)
+        consequences.push_back(std::string("the machine is ") +
+                               (monitor_ && monitor_->executionActive() ? "running" : "constructed") +
+                               " and will be reset");
+    if (!consequences.empty() && !yes) {
+        std::string what;
+        for (std::size_t i = 0; i < consequences.size(); ++i) what += (i ? "; " : "") + consequences[i];
+        if (!confirm(what + ". Continue?",
+                     what + ": not done; use 'autoinstall " + d.id +
+                         " --yes' to confirm from a command file or piped input")) {
+            host::print("autoinstall cancelled\n");
+            return;
+        }
+    }
+    installRelease(d, request);
+}
+
+// The full path of the disk to install on; empty when there is none.
+std::string SimulatorSession::autoInstallDisk(const std::string& named) const
+{
+    if (named.empty()) return definition_.volumePath;
+    return fs::absolute(fs::u8path(resolvePath(named))).lexically_normal().u8string();
+}
+
+// Throws MonitorError when the release cannot be installed on this machine
+// and disk.  A named disk may be missing: the installation creates it.
+void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk,
+                                        bool force) const
+{
+    if (d.status == install::ReleaseStatus::Blocked && !force)
+        throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d.title,
+                                       d.blockedBy, d.id),
+                           fmt::format("{} does not install yet: {}", d.title, d.blockedBy));
+    if (!configuration::ModelTable::isKnown(d.model) ||
+        !configuration::CspTypeTable::supportsModel(definition_.cspType, d.model))
+        throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d.title, d.model));
 
     // ---- the fixed disk
-    const std::string disk = definition_.volumePath;
+    const std::string disk = autoInstallDisk(namedDisk);
     if (disk.empty())
         throw MonitorError(fmt::format("autoinstall: no fixed disk is attached; create one: create disk0 {}.img {}",
-                                       d->id == "r5.1" ? std::string("ssp51") : "ssp-" + d->id,
-                                       megabytes(d->minimumDiskBytes)));
-    if (definition_.volumeOverlay || definition_.volumeReadOnly)
+                                       d.id == "r5.1" ? std::string("ssp51") : "ssp-" + d.id,
+                                       megabytes(d.minimumDiskBytes)),
+                           "no fixed disk is attached");
+    if (namedDisk.empty() && (definition_.volumeOverlay || definition_.volumeReadOnly))
         throw MonitorError(fmt::format("disk0 ({}) is attached {} and would not keep the install; attach disk0 {} rw",
                                        disk, definition_.volumeOverlay ? "as an overlay" : "read-only", disk));
     std::error_code ec;
-    const long long diskBytes = static_cast<long long>(fs::file_size(fs::u8path(disk), ec));
-    if (ec) throw MonitorError("cannot read disk0 (" + disk + "): " + ec.message());
-    if (diskBytes < d->minimumDiskBytes)
-        throw MonitorError(fmt::format("disk0 ({}) holds {} bytes; {} needs at least {} ({}); create a larger one: "
-                                       "create disk0 {} {} --yes",
-                                       disk, diskBytes, d->title, d->minimumDiskBytes, megabytes(d->minimumDiskBytes),
-                                       disk, megabytes(d->minimumDiskBytes)));
-    for (const install::StationRequirement& need : d->stations) {
+    if (namedDisk.empty() || fs::exists(fs::u8path(disk), ec)) {
+        const long long diskBytes = static_cast<long long>(fs::file_size(fs::u8path(disk), ec));
+        if (ec) throw MonitorError("cannot read disk0 (" + disk + "): " + ec.message());
+        if (diskBytes < d.minimumDiskBytes)
+            throw MonitorError(fmt::format("disk0 ({}) holds {} bytes; {} needs at least {} ({}); create a larger one: "
+                                           "create disk0 {} {} --yes",
+                                           disk, diskBytes, d.title, d.minimumDiskBytes, megabytes(d.minimumDiskBytes),
+                                           disk, megabytes(d.minimumDiskBytes)),
+                               "the disk is too small for this release; create a new one");
+    }
+    for (const install::StationRequirement& need : d.stations) {
         configuration::EmulatorConfig probe;
         probe.stations = definition_.stations;
         probe.applyDefaultStationsIfNoneDeclared();
@@ -442,87 +521,165 @@ void SimulatorSession::autoinstall(const Args& a)
         for (const configuration::StationConfig& s : probe.stations)
             if (s.id() == need.id && eq(s.role, need.role.c_str())) found = true;
         if (!found)
-            throw MonitorError(fmt::format("{} needs a {} station at {} ({}); add it: set station {} role {}", d->title,
-                                           need.role, need.id, need.why, need.id, need.role));
+            throw MonitorError(fmt::format("{} needs a {} station at {} ({}); add it: set station {} role {}", d.title,
+                                           need.role, need.id, need.why, need.id, need.role),
+                               fmt::format("{} needs a {} station at {}", d.title, need.role, need.id));
     }
+}
 
-    // ---- confirmation, as `create` asks it
-    const bool constructed = machineConstructed();
-    const bool running = monitor_ && monitor_->executionActive();
-    const bool data = holdsData(disk);
-    std::vector<std::string> consequences;
-    if (data) consequences.push_back("disk0 (" + disk + ") holds data, which will be erased");
-    if (constructed)
-        consequences.push_back(std::string("the machine is ") + (running ? "running" : "constructed") +
-                               " and will be reset");
-    if (!consequences.empty() && !yes) {
-        std::string what;
-        for (std::size_t i = 0; i < consequences.size(); ++i) what += (i ? "; " : "") + consequences[i];
-        if (!confirm(what + ". Continue?",
-                     what + ": not done; use 'autoinstall " + d->id +
-                         " --yes' to confirm from a command file or piped input")) {
-            host::print("autoinstall cancelled\n");
-            return;
+AutoInstallPlan SimulatorSession::planAutoInstall(const std::string& release, const std::string& disk) const
+{
+    const install::ReleaseDefinition& d = releaseFor(release);
+    AutoInstallPlan plan;
+    const std::string cache = autoinstallCacheFolder();
+    for (const install::MediaFile& f : d.files) plan.files.push_back({f.name, install::MediaCache::holds(cache, f)});
+    plan.machineReset = machineConstructed();
+    plan.machineRunning = monitor_ && monitor_->executionActive();
+    plan.disk = autoInstallDisk(disk);
+    std::error_code ec;
+    plan.diskExists = !plan.disk.empty() && fs::exists(fs::u8path(plan.disk), ec);
+    try {
+        checkInstallable(d, disk, false);
+        if (plan.diskExists) {
+            plan.diskErased = holdsData(plan.disk);
+            // This session's own machine holds its disk too, until the reset.
+            std::string why;
+            if (!machineConstructed() && storage::BlankMedia::inUse(plan.disk, why))
+                plan.problem = "the disk is in use by another emulator (" + why + ")";
         }
+    } catch (const MonitorError& e) {
+        plan.problem = e.failure().reason;
     }
+    return plan;
+}
 
-    const std::map<std::string, std::string> volumes = prepareMedia();
+AutoInstallResult SimulatorSession::autoInstall(const AutoInstallRequest& request)
+{
+    const install::ReleaseDefinition& d = releaseFor(request.release);
+    checkInstallable(d, request.disk, request.force);
+    const std::string disk = autoInstallDisk(request.disk);
+    std::error_code ec;
+    if (!request.eraseDisk && fs::exists(fs::u8path(disk), ec) && holdsData(disk))
+        throw MonitorError("disk0 (" + disk + ") holds data; it was not erased");
+    if (!request.resetMachine && machineConstructed())
+        throw MonitorError("a machine is constructed; it was not reset");
+    return installRelease(d, request);
+}
 
-    // ---- the machine
-    if (constructed) {
-        if (running) executeTokens({"stop"});
-        executeTokens({"reset", "--yes"});
-    }
-    if (data) {
-        // As `create` does it: never under another emulator, and replaced
-        // in one step by a blank image of the same size.
-        std::string why;
-        if (storage::BlankMedia::inUse(disk, why))
-            throw MonitorError("disk0 (" + disk + ") is in use by another emulator (" + why + "); it was not erased");
-        try {
-            storage::BlankMedia::writeDisk(disk, diskBytes, true);
-        } catch (const std::exception& e) {
-            throw MonitorError("cannot erase disk0 (" + disk + "): " + e.what());
+// The installation, once everything it needs was agreed to.
+AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinition& d,
+                                                   const AutoInstallRequest& request)
+{
+    // ---- media: download (one file at a time) and verify, then convert
+    AutoInstallTarget target(*this);
+    install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), request.offline);
+    std::map<std::string, std::string> files;
+    mediaStep(d, [&] { files = media.download(d); });
+    AutoInstallResult result;
+    host::runTask(host::TaskKind::Install, d.title, [&] {
+        std::map<std::string, std::string> volumes;
+        mediaStep(d, [&] {
+            target.prepare("converting the diskettes");
+            volumes = media.convert(d, files);
+        });
+        result = installFromMedia(d, request, target, volumes);
+    });
+    return result;
+}
+
+AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefinition& d,
+                                                     const AutoInstallRequest& request, AutoInstallTarget& target,
+                                                     const std::map<std::string, std::string>& volumes)
+{
+    // ---- the machine and its disk
+    AutoInstallResult result;
+    result.disk = autoInstallDisk(request.disk);
+    const std::string& disk = result.disk;
+    try {
+        target.prepare("preparing the disk");
+        if (machineConstructed()) {
+            if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
+            executeTokens({"reset", "--yes"});
         }
-        target.progress(fmt::format("erased disk0 ({}, {} bytes)", disk, diskBytes));
+        std::error_code ec;
+        if (!request.disk.empty()) {
+            if (fs::exists(fs::u8path(disk), ec)) {
+                executeTokens({"attach", "disk0", disk, "rw"});
+            } else {
+                // With the slot empty `create` has nothing to ask.
+                if (!definition_.volumePath.empty()) executeTokens({"detach", "disk0"});
+                executeTokens({"create", "disk0", disk, megabytes(d.minimumDiskBytes)});
+            }
+        }
+        if (request.eraseDisk && holdsData(disk)) {
+            // As `create` does it: never under another emulator, and replaced
+            // in one step by a blank image of the same size.
+            const long long diskBytes = static_cast<long long>(fs::file_size(fs::u8path(disk), ec));
+            if (ec) throw MonitorError("cannot read disk0 (" + disk + "): " + ec.message());
+            std::string why;
+            if (storage::BlankMedia::inUse(disk, why))
+                throw MonitorError("disk0 (" + disk + ") is in use by another emulator (" + why +
+                                   "); it was not erased");
+            try {
+                storage::BlankMedia::writeDisk(disk, diskBytes, true);
+            } catch (const std::exception& e) {
+                throw MonitorError("cannot erase disk0 (" + disk + "): " + e.what());
+            }
+            target.progress(fmt::format("erased disk0 ({}, {} bytes)", disk, diskBytes));
+        }
+        target.prepare("starting the installation");
+    } catch (const host::Cancelled&) {
+        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started", d.id));
     }
-    executeTokens({"set", "machine", "model", d->model});
+    executeTokens({"set", "machine", "model", d.model});
     executeTokens({"set", "machine", "ipl-source", "diskette"});
     executeTokens({"set", "machine", "ipl-type", "attend"});
-    executeTokens({"attach", "diskette0", volumes.at(d->volume(d->iplVolume)->key), "ro"});
-    target.progress(fmt::format("IPL from volume {} (model {})", d->iplVolume, d->model));
+    executeTokens({"attach", "diskette0", volumes.at(d.volume(d.iplVolume)->key), "ro"});
+    target.progress(fmt::format("IPL from volume {} (model {})", d.iplVolume, d.model));
     executeTokens({"ipl"});
 
     const auto started = std::chrono::steady_clock::now();
-    install::InstallEngine engine(*d, target, volumes);
-    engine.setVerbose(verbose);
-    engine.setCheckPrograms(check);
+    install::InstallEngine engine(d, target, volumes);
+    engine.setVerbose(request.verbose);
+    engine.setCheckPrograms(request.checkPrograms);
+    engine.setCancellation(&cancellation());
     const install::InstallFailure failure = engine.run();
-    const auto minutes =
+    result.minutes =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count() / 60.0;
+    if (failure.cancelled) {
+        target.release();
+        throw host::Cancelled(fmt::format("autoinstall {}: cancelled at {}; the disk is incomplete", d.id,
+                                          stepNumber(failure.step)));
+    }
     if (failure.failed) {
         const std::string screen = quotedScreen(failure.screen);
         throw MonitorError(fmt::format("autoinstall {} stopped after {:.1f} minutes at {}\n  {}\n  W1:\n{}  hint: {}",
-                                       d->id, minutes, failure.step, failure.reason, screen, failure.hint));
+                                       d.id, result.minutes, failure.step, failure.reason, screen, failure.hint),
+                           host::TaskFailure{failure.reason, failure.step, failure.hint});
     }
-    target.progress(fmt::format("{} installed on {} in {:.1f} minutes: {}", d->title, disk, minutes,
-                                d->successDescription));
-    if (d->shutdown.empty()) {
+    result.installed = engine.installedPrograms();
+    for (const install::VolumeSource& v : d.volumes)
+        if (!v.allowBadReason.empty())
+            result.workarounds.push_back("volume " + v.key + " used with damaged sectors: " + v.allowBadReason);
+    for (const std::string& w : engine.workarounds()) result.workarounds.push_back(w);
+    for (const install::LicensedProgram& p : d.programs)
+        if (!p.skipped.empty()) result.skipped.push_back(p.name + " (" + p.skipped + ")");
+
+    target.progress(fmt::format("{} installed on {} in {:.1f} minutes: {}", d.title, disk, result.minutes,
+                                d.successDescription));
+    if (d.shutdown.empty()) {
         target.progress("the machine is running and W1 is signed on; 'save config <file>' keeps this setup");
-        return;
+        return result;
     }
-    for (const install::VolumeSource& v : d->volumes)
-        if (!v.allowBadReason.empty()) target.progress("workaround: volume " + v.key + " used with damaged sectors: " + v.allowBadReason);
-    for (const std::string& w : engine.workarounds()) target.progress("workaround: " + w);
-    const std::vector<std::string> installed = engine.installedPrograms();
-    for (const std::string& name : installed) target.progress("installed: " + name);
-    for (const install::LicensedProgram& p : d->programs)
+    for (const std::string& w : result.workarounds) target.progress("workaround: " + w);
+    for (const std::string& name : result.installed) target.progress("installed: " + name);
+    for (const install::LicensedProgram& p : d.programs)
         if (p.skipped.empty() && !p.substitution.empty())
             target.progress("substitution: " + p.name + ": " + p.substitution);
-    for (const install::LicensedProgram& p : d->programs)
-        if (!p.skipped.empty()) target.progress("skipped: " + p.name + " (" + p.skipped + ")");
+    for (const std::string& name : result.skipped) target.progress("skipped: " + name);
     target.progress(fmt::format("done: {} licensed programs installed and the system powered off; 'ipl' starts it",
-                                installed.size()));
+                                result.installed.size()));
+    return result;
 }
 
 // `autoinstall check <release>`: the licensed-program checks of
@@ -546,20 +703,28 @@ void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
     executeTokens({"set", "machine", "ipl-source", "disk"});
     executeTokens({"set", "machine", "ipl-type", "attend"});
     target.progress(fmt::format("checking the licensed programs of {} on {}", d->title, definition_.volumePath));
-    executeTokens({"ipl"});
-    const auto started = std::chrono::steady_clock::now();
-    install::InstallEngine engine(*d, target, {});
-    engine.setVerbose(verbose);
-    const install::InstallFailure failure = engine.runChecks();
-    const auto seconds =
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
-    if (failure.failed) {
-        const std::string screen = quotedScreen(failure.screen);
-        throw MonitorError(fmt::format("autoinstall check {} failed after {} s at {}\n  {}\n  W1:\n{}  hint: {}", d->id,
-                                       seconds, failure.step, failure.reason, screen, failure.hint));
-    }
-    target.progress(fmt::format("check passed: {} in {} s; the system is powered off",
-                                d->successDescription, seconds));
+    host::runTask(host::TaskKind::Install, d->title, [&] {
+        executeTokens({"ipl"});
+        const auto started = std::chrono::steady_clock::now();
+        install::InstallEngine engine(*d, target, {});
+        engine.setVerbose(verbose);
+        engine.setCancellation(&cancellation());
+        const install::InstallFailure failure = engine.runChecks();
+        const auto seconds =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+        if (failure.cancelled) {
+            target.release();
+            throw host::Cancelled(fmt::format("autoinstall check {}: cancelled at {}", d->id, stepNumber(failure.step)));
+        }
+        if (failure.failed) {
+            const std::string screen = quotedScreen(failure.screen);
+            throw MonitorError(fmt::format("autoinstall check {} failed after {} s at {}\n  {}\n  W1:\n{}  hint: {}", d->id,
+                                           seconds, failure.step, failure.reason, screen, failure.hint),
+                               host::TaskFailure{failure.reason, failure.step, failure.hint});
+        }
+        target.progress(fmt::format("check passed: {} in {} s; the system is powered off",
+                                    d->successDescription, seconds));
+    });
 }
 
 }  // namespace sim36::monitor

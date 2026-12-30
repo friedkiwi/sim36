@@ -19,6 +19,7 @@ SessionController::~SessionController()
         stopping_ = true;
         queue_.clear();
     }
+    cancel();
     wake_.notify_all();
     thread_.join();
 }
@@ -55,6 +56,8 @@ long long SessionController::post(Work work, bool quiet)
         work(*session_);
     }, quiet);
 }
+
+void SessionController::cancel() { host::OperatorIo::current().cancellation().cancel(); }
 
 bool SessionController::busy() const
 {
@@ -104,21 +107,29 @@ void SessionController::loop()
             if (stopping_) break;
             item = std::move(queue_.front());
             queue_.pop_front();
+            // Under the gate, so that ending the program is not undone.
+            if (!item.quiet) host::OperatorIo::current().cancellation().reset();
         }
-        std::string error;
+        Result result;
         try {
             item.run();
+        } catch (const host::Cancelled& e) {
+            result.cancelled = true;
+            host::print("{}\n", e.what());
+        } catch (const host::TaskError& e) {
+            result.error = e.what();
+            result.failure = e.failure();
         } catch (const std::exception& e) {
-            error = e.what();
-            host::print("error: {}\n", error);
+            result.error = e.what();
         }
+        if (!result.error.empty()) host::print("error: {}\n", result.error);
         const bool ended = session_ && session_->quitRequested();
         if (ended) replaceSession(nullptr);
         if (!item.quiet) {
             std::lock_guard<std::mutex> lock(queueGate_);
             --loud_;
         }
-        listener_.finished(item.number, error);
+        listener_.finished(item.number, result);
         if (ended) listener_.sessionEnded();
     }
     replaceSession(nullptr);

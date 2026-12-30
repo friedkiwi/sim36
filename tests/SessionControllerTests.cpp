@@ -51,10 +51,10 @@ public:
         ++started;
         startError = error;
     }
-    void finished(long long item, const std::string& error) override
+    void finished(long long item, const SessionController::Result& result) override
     {
         std::lock_guard<std::mutex> lock(gate_);
-        done_[item] = error;
+        done_[item] = result.cancelled ? "(cancelled)" : result.error;
         changed_.notify_all();
     }
     void sessionEnded() override
@@ -154,6 +154,22 @@ TEST_CASE("quit ends the session and another can be opened")
     CHECK(events.wait(controller.submit("show status")) == "no session is open");
     CHECK(events.wait(controller.open(file.path())).empty());
     CHECK(events.started == 2);
+}
+
+TEST_CASE("cancel ends the running item only")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\n");
+    SessionController controller(events, false);
+    controller.open(file.path());
+    const long long waiting = controller.post([&](monitor::SimulatorSession&) {
+        controller.cancel();
+        host::OperatorIo::current().cancellation().check();
+    });
+    CHECK(events.wait(waiting) == "(cancelled)");
+    CHECK(events.wait(controller.post([](monitor::SimulatorSession&) { host::OperatorIo::current().cancellation().check(); })).empty());
+    CHECK_FALSE(controller.busy());
 }
 
 TEST_CASE("status is readable while commands change the session")

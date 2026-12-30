@@ -60,13 +60,19 @@ void writeReplacing(const fs::path& target, const std::vector<uint8_t>& bytes)
 
 }  // namespace
 
-MediaCache::MediaCache(std::string folder, Fetcher fetcher, Progress progress)
-    : folder_(std::move(folder)), fetcher_(std::move(fetcher)), progress_(std::move(progress))
+MediaCache::MediaCache(std::string folder, Fetcher fetcher, Progress progress, const host::CancellationToken* cancel)
+    : folder_(std::move(folder)), fetcher_(std::move(fetcher)), progress_(std::move(progress)), cancel_(cancel)
 {
 }
 
-std::string MediaCache::file(const MediaFile& f)
+bool MediaCache::holds(const std::string& folder, const MediaFile& f)
 {
+    return sizeOf(fs::u8path(folder) / "downloads" / fs::u8path(f.name)) == f.bytes;
+}
+
+std::string MediaCache::file(const MediaFile& f, const std::string& label)
+{
+    if (cancel_ != nullptr) cancel_->check();
     const fs::path downloads = fs::u8path(folder_) / "downloads";
     std::error_code ec;
     fs::create_directories(downloads, ec);
@@ -81,37 +87,57 @@ std::string MediaCache::file(const MediaFile& f)
     }
     if (!fetcher_)
         throw MediaError(fmt::format("{} is not in the cache {} and downloads are off; put a copy of {} there",
-                                     f.name, downloads.u8string(), f.url));
+                                     f.name, downloads.u8string(), f.url),
+                         f.name + " is not in the cache and downloads are off");
     // A partial file longer than the whole cannot be continued.
     if (sizeOf(part) > f.bytes) fs::remove(part, ec);
     const long long have = std::max(0LL, sizeOf(part));
     progress_(have > 0 ? fmt::format("continuing {} at {} of {} bytes from {}", f.name, have, f.bytes, f.url)
                        : fmt::format("downloading {} ({} bytes) from {}", f.name, f.bytes, f.url));
-    fetcher_(f.url, part.u8string());
-    const long long got = sizeOf(part);
-    if (got != f.bytes) {
-        if (got > f.bytes) fs::remove(part, ec);
-        throw MediaError(fmt::format("{}: received {} bytes, expected {}; {}", f.url, got, f.bytes,
-                                     got < f.bytes ? "run autoinstall again to continue the download"
-                                                   : "the file on the server has changed"));
-    }
-    const std::string sha = Sha256::fileHex(part.u8string());
-    if (sha != f.sha256) {
-        fs::remove(part, ec);
-        throw MediaError(fmt::format("{}: SHA-256 mismatch: got {}, expected {}; the download was discarded",
-                                     f.url, sha, f.sha256));
-    }
-    host::HostFile::replace(part, target, ec);
-    if (ec) throw MediaError("cannot rename " + part.u8string() + ": " + ec.message());
+    host::runTask(host::TaskKind::Download, label.empty() ? f.name : label, [&] {
+        host::TaskProgress progress;
+        progress.done = have;
+        progress.total = f.bytes;
+        host::OperatorIo::current().taskAdvanced(progress);
+        fetcher_(f.url, part.u8string());
+        const long long got = sizeOf(part);
+        if (got != f.bytes) {
+            if (got > f.bytes) fs::remove(part, ec);
+            const bool partial = got < f.bytes;
+            throw MediaError(fmt::format("{}: received {} bytes, expected {}; {}", f.url, got, f.bytes,
+                                         partial ? "run autoinstall again to continue the download"
+                                                 : "the file on the server has changed"),
+                             partial ? "the download is incomplete; try again to continue it"
+                                     : "the file on the server has changed");
+        }
+        const std::string sha = Sha256::fileHex(part.u8string());
+        if (sha != f.sha256) {
+            fs::remove(part, ec);
+            throw MediaError(fmt::format("{}: SHA-256 mismatch: got {}, expected {}; the download was discarded",
+                                         f.url, sha, f.sha256),
+                             "the downloaded file is damaged and was discarded; try again");
+        }
+        host::HostFile::replace(part, target, ec);
+        if (ec) throw MediaError("cannot rename " + part.u8string() + ": " + ec.message());
+        progress.done = f.bytes;
+        host::OperatorIo::current().taskAdvanced(progress);
+    });
     progress_(fmt::format("{} verified (SHA-256 {})", f.name, f.sha256));
     return target.u8string();
 }
 
-std::map<std::string, std::string> MediaCache::prepare(const ReleaseDefinition& d)
+std::map<std::string, std::string> MediaCache::prepare(const ReleaseDefinition& d) { return convert(d, download(d)); }
+
+std::map<std::string, std::string> MediaCache::download(const ReleaseDefinition& d)
 {
     std::map<std::string, std::string> paths;
     for (const MediaFile& f : d.files) paths[f.name] = file(f);
+    return paths;
+}
 
+std::map<std::string, std::string> MediaCache::convert(const ReleaseDefinition& d,
+                                                       const std::map<std::string, std::string>& paths)
+{
     const fs::path media = fs::u8path(folder_) / "media" / fs::u8path(d.id);
     std::error_code ec;
     fs::create_directories(media, ec);
@@ -120,6 +146,7 @@ std::map<std::string, std::string> MediaCache::prepare(const ReleaseDefinition& 
     std::map<std::string, std::string> volumes;
     std::map<std::string, std::unique_ptr<ZipArchive>> archives;
     for (const VolumeSource& v : d.volumes) {
+        if (cancel_ != nullptr) cancel_->check();
         const MediaFile* f = d.file(v.file);
         if (f == nullptr) throw MediaError(d.id + ": volume " + v.key + " names an unknown file " + v.file);
         std::vector<uint8_t> capture;
