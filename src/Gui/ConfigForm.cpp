@@ -8,17 +8,10 @@ namespace {
 
 constexpr COLORREF kProblem = RGB(196, 43, 28);
 
-std::wstring itemText(const FieldBinding& b, const ConfigDraft::Choice& c)
-{
-    // The text of a list that takes typing is the value itself.
-    if (b.kind == FieldKind::EditList || c.description.empty()) return widen(c.value);
-    return widen(c.value + "  " + c.description);
-}
-
 bool sameChoices(const std::vector<ConfigDraft::Choice>& a, const std::vector<ConfigDraft::Choice>& b)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto& x, const auto& y) {
-        return x.value == y.value && x.description == y.description;
+        return x.value == y.value;
     });
 }
 
@@ -42,6 +35,12 @@ void widenList(HWND list, int least)
 
 }  // namespace
 
+std::wstring labelText(const std::string& field, const std::string& value)
+{
+    const ChoiceLabel l = choiceLabel(field, value);
+    return l.id != 0 ? text(l.id) : widen(l.text);
+}
+
 ConfigForm::ConfigForm(HWND parent, UINT dialog, const char* page, std::vector<FieldBinding> bindings, ConfigDraft& draft,
                        Events events)
     : page_(page), bindings_(std::move(bindings)), draft_(draft), events_(std::move(events))
@@ -60,8 +59,10 @@ void ConfigForm::createMessages()
 {
     RECT page{};
     GetClientRect(window_, &page);
-    RECT line{0, 0, 0, 8};
+    // Clear of the border of a group box, which ends 7 units from the edge.
+    RECT line{0, 0, 10, 8};
     MapDialogRect(window_, &line);
+    page.right -= line.right;
     const auto place = [this](int id) {
         RECT r{};
         GetWindowRect(control(id), &r);
@@ -141,7 +142,12 @@ bool ConfigForm::command(int id, int notification)
         else if (notification == EN_KILLFOCUS) events_.changed();   // shown as it is stored
         break;
     case FieldKind::EditList:
-        if (notification == CBN_EDITCHANGE) value = narrow(windowText(c));
+        if (notification == CBN_EDITCHANGE) {
+            const std::wstring typed = windowText(c);
+            value = narrow(typed);
+            for (const ConfigDraft::Choice& o : offered_[id])
+                if (lstrcmpiW(labelText(b->field, o.value).c_str(), typed.c_str()) == 0) value = o.value;
+        }
         else if (notification == CBN_KILLFOCUS) events_.changed();
         [[fallthrough]];
     case FieldKind::List:
@@ -173,7 +179,7 @@ void ConfigForm::showList(const FieldBinding& b, const std::string& value)
     auto& offered = offered_[b.control];
     if (!sameChoices(offered, choices)) {
         ComboBox_ResetContent(list);
-        for (const ConfigDraft::Choice& c : choices) ComboBox_AddString(list, itemText(b, c).c_str());
+        for (const ConfigDraft::Choice& c : choices) ComboBox_AddString(list, labelText(b.field, c.value).c_str());
         offered = std::move(choices);
         RECT r{};
         GetClientRect(list, &r);
@@ -182,7 +188,8 @@ void ConfigForm::showList(const FieldBinding& b, const std::string& value)
     const auto at = std::find_if(offered.begin(), offered.end(), [&](const auto& c) { return c.value == value; });
     const int index = at == offered.end() ? -1 : static_cast<int>(at - offered.begin());
     if (ComboBox_GetCurSel(list) != index) ComboBox_SetCurSel(list, index);
-    if (b.kind == FieldKind::EditList && windowText(list) != widen(value)) SetWindowTextW(list, widen(value).c_str());
+    const std::wstring label = labelText(b.field, value);
+    if (b.kind == FieldKind::EditList && windowText(list) != label) SetWindowTextW(list, label.c_str());
 }
 
 void ConfigForm::show(bool all, bool readOnly)

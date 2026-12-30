@@ -163,7 +163,7 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDM_TERMINAL_COPY: copy(); break;
         case IDM_TERMINAL_PASTE: paste(); break;
-        case IDM_TERMINAL_RESET: resetDisplay(); break;
+        case IDM_DISPLAY_RESET: resetDisplay(); break;
         default: break;
         }
         return 0;
@@ -314,11 +314,11 @@ void TerminalPage::contextMenu(LPARAM at)
         p = {left_ + picture_.cursor % cols * cellWidth_, top_ + (picture_.cursor / cols + 1) * cellHeight_};
         ClientToScreen(window_, &p);
     }
-    HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_TERMINAL));
+    HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_DISPLAY));
     const auto enable = [&](UINT id, bool on) { EnableMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); };
     enable(IDM_TERMINAL_COPY, hasSelection());
     enable(IDM_TERMINAL_PASTE, IsClipboardFormatAvailable(CF_UNICODETEXT) && !picture_.locked && !picture_.inhibited);
-    enable(IDM_TERMINAL_RESET, constructed_ && !picture_.locked);
+    enable(IDM_DISPLAY_RESET, constructed_ && !picture_.locked);
     TrackPopupMenu(GetSubMenu(menu, 0), TPM_RIGHTBUTTON, p.x, p.y, 0, window_, nullptr);
     DestroyMenu(menu);
 }
@@ -326,7 +326,7 @@ void TerminalPage::contextMenu(LPARAM at)
 void TerminalPage::resetDisplay()
 {
     // The console is only repainted.
-    if (isConsole() || askYesNo(shell_.window(), text(IDS_TERMINAL_RESET, widen(station_))))
+    if (isConsole() || askYesNo(shell_.window(), text(IDS_DISPLAY_RESET, widen(station_))))
         shell_.command("reset station " + station_);
 }
 

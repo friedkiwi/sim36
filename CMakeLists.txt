@@ -347,6 +347,7 @@ target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 # ---------------------------------------------------------------------------
 add_library(sim36gui_model STATIC
     src/Gui/DisplayTerminal.cpp
+    src/Gui/Model/ChoiceLabels.cpp
     src/Gui/Model/ConfigDraft.cpp
     src/Gui/Model/MachineFile.cpp
     src/Gui/Model/NewMedium.cpp
@@ -362,6 +363,7 @@ if(WIN32)
     add_executable(sim36w WIN32
         src/Gui/ConfigForm.cpp
         src/Gui/ConfigPage.cpp
+        src/Gui/LineSettings.cpp
         src/Gui/NewMachineWizard.cpp
         src/Gui/NewMediumDialog.cpp
         src/Gui/TaskWindow.cpp

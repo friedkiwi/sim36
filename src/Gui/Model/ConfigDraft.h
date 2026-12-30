@@ -8,7 +8,8 @@
 //   network/terminal/gui               default, on, off
 //   network/terminal/multiplex
 //   communications/line<n>/installed, snusnu-link
-//   communications/line<n>/token-from  none, env, file, typed
+//   communications/line<n>/token-source  env:NAME or file:PATH; read only.
+//                    snusnu-token is a typed token, which replaces it
 //   advanced/machine/host-model, host-processor-model, signon-use-router,
 //                    signon-statement, signon-request, listener-auto-signon,
 //                    ws-interactive
@@ -47,7 +48,7 @@ public:
 
     std::string value(const Field& field) const;
     void set(const Field& field, const std::string& value);
-    // What a list offers; empty for free text.
+    // What a list offers, and the value it has; empty for free text.
     std::vector<Choice> choices(const Field& field) const;
     // The setting has a meaning with the others as they are.
     bool applies(const Field& field) const;
@@ -71,6 +72,7 @@ public:
     static std::string shortMessage(const Problem& problem);
 
 private:
+    std::vector<Choice> offered(const Field& field) const;
     void setMachine(const std::string& field, const std::string& value);
     void setStation(const std::string& id, const std::string& field, const std::string& value);
     void setLine(const std::string& object, const std::string& field, const std::string& value);

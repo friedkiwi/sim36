@@ -1,12 +1,16 @@
 #include "Gui/ConfigPage.h"
 
+#include <shellapi.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <optional>
 
 #include "Configuration/SettingRules.h"
 #include "Firmware/FirmwareDownload.h"
+#include "Gui/LineSettings.h"
 #include "Monitor/ConfigurationRenderer.h"
+#include "Storage/BlankMedia.h"
 
 namespace sim36::gui {
 
@@ -59,17 +63,8 @@ const std::vector<FieldBinding>& bindings(int form)
          {IDC_CFG_TWX1_0 + 5, K::Edit, "twx1-5", "listen"},
          {IDC_CFG_TWX1_0 + 6, K::Edit, "twx1-6", "listen"},
          {IDC_CFG_TWX1_0 + 7, K::Edit, "twx1-7", "listen"}},
-        {{IDC_CFG_LINE_INSTALLED, K::Switch, nullptr, "installed"},
-         {IDC_CFG_LINE_SNUSNU, K::Switch, nullptr, "snusnu-link"},
-         {IDC_CFG_LINE_URL, K::Edit, nullptr, "snusnu"},
-         {IDC_CFG_LINE_TOKEN_NONE, K::Option, nullptr, "token-from", "none"},
-         {IDC_CFG_LINE_TOKEN_ENV, K::Option, nullptr, "token-from", "env"},
-         {IDC_CFG_LINE_TOKEN_FILE, K::Option, nullptr, "token-from", "file"},
-         {IDC_CFG_LINE_TOKEN_TYPED, K::Option, nullptr, "token-from", "typed"},
-         {IDC_CFG_LINE_TOKEN, K::Edit, nullptr, "snusnu-token"},
-         {IDC_CFG_LINE_CA, K::Edit, nullptr, "snusnu-ca-file"},
-         {IDC_CFG_LINE_CP, K::Edit, nullptr, "snusnu-cp"},
-         {IDC_CFG_LINE_PARTNER, K::Edit, nullptr, "snusnu-partner"}},
+        {{IDC_CFG_LINE_SNUSNU, K::Switch, nullptr, "snusnu-link"},
+         {IDC_CFG_LINE_TOKEN, K::Edit, nullptr, "snusnu-token"}},
         {{IDC_CFG_WORK_AREA, K::Edit, "machine", "task-work-area-sectors"},
          {IDC_CFG_ROUTER_KEY, K::Edit, "machine", "signon-router-key"},
          {IDC_CFG_USE_ROUTER, K::Switch, "machine", "signon-use-router"},
@@ -233,7 +228,7 @@ void ConfigPage::create()
     const int width = r.right - GetSystemMetrics(SM_CXVSCROLL);
     const int shares[] = {20, 27, 23, 30};
     for (int i = 0; i < 4; ++i)
-        addColumn(stations, i, text(static_cast<UINT>(IDS_COLUMN_STATION + i)), width * shares[i] / 100);
+        addColumn(stations, i, text(static_cast<UINT>(IDS_CONFIG_COLUMN_STATION + i)), width * shares[i] / 100);
     HWND lines = forms_[Lines]->control(IDC_CFG_LINES);
     ListView_SetExtendedListViewStyle(lines, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     GetClientRect(lines, &r);
@@ -246,8 +241,7 @@ void ConfigPage::create()
     Edit_SetCueBannerText(forms_[Network]->control(IDC_CFG_MULTIPLEX_LISTEN), endpoint.c_str());
     for (int id = IDC_CFG_TWX1_0; id <= IDC_CFG_TWX1_7; ++id)
         Edit_SetCueBannerText(forms_[Network]->control(id), endpoint.c_str());
-    Edit_SetCueBannerText(forms_[Lines]->control(IDC_CFG_LINE_URL),
-                          widen(configuration::CommLineConfig::kDefaultSnusnuUrl).c_str());
+    SetWindowTextW(forms_[Lines]->control(IDC_CFG_LINE_JOIN), text(IDS_SNUSNU_JOIN).c_str());
 
     showing_ = false;
     selectForm(form_);
@@ -289,6 +283,14 @@ INT_PTR CALLBACK ConfigPage::frameProc(HWND dialog, UINT message, WPARAM wp, LPA
         self->clicked(LOWORD(wp), HIWORD(wp));
         return TRUE;
     }
+    if (message == WM_CTLCOLORSTATIC) {
+        const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+        if (id != IDC_CONFIG_NOTE && id != IDC_CONFIG_STRIP) return FALSE;
+        const auto dc = reinterpret_cast<HDC>(wp);
+        SetTextColor(dc, GetSysColor(COLOR_INFOTEXT));
+        SetBkColor(dc, GetSysColor(COLOR_INFOBK));
+        return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_INFOBK));
+    }
     if (message == WM_NOTIFY) self->listChanged(*reinterpret_cast<const NMHDR*>(lp));
     return FALSE;
 }
@@ -305,9 +307,28 @@ void ConfigPage::layout()
     const int margin = unit.left, row = unit.bottom;
     const int bottom = std::max(static_cast<int>(r.bottom) - margin - row, 0);
     const auto move = [](HWND w, int x, int y, int width, int height) {
-        SetWindowPos(w, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(w, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
     };
-    move(GetDlgItem(frame_, IDC_CONFIG_PAGES), margin, unit.top, unit.right, std::max(bottom - margin - static_cast<int>(unit.top), 0));
+    int top = unit.top;
+    RECT strip{104, 20, 76, 3};   // where the pages start, the strip's height, its button's width, the space around that
+    MapDialogRect(frame_, &strip);
+    const bool shown = stripShown();
+    if (shown) {
+        const int width = std::max(static_cast<int>(r.right) - 2 * margin, 0);
+        const int button = r.right - margin - static_cast<int>(strip.bottom + strip.right);
+        move(GetDlgItem(frame_, IDC_CONFIG_STRIP), margin, top, width, strip.top);
+        move(GetDlgItem(frame_, IDC_CONFIG_RESET), button, top + strip.bottom, strip.right, row);
+        const int note = 2 * margin;
+        move(GetDlgItem(frame_, IDC_CONFIG_NOTE), note, top + 2 * strip.bottom, std::max(button - margin - note, 0), row - strip.bottom);
+        top += strip.top + margin;
+    }
+    for (int id : {IDC_CONFIG_STRIP, IDC_CONFIG_RESET, IDC_CONFIG_NOTE})
+        ShowWindow(GetDlgItem(frame_, id), shown ? SW_SHOWNA : SW_HIDE);
+    for (const auto& form : forms_)
+        if (form)
+            SetWindowPos(form->window(), nullptr, strip.left, top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    move(GetDlgItem(frame_, IDC_CONFIG_PAGES), margin, top, unit.right, std::max(bottom - margin - top, 0));
     int x = r.right - margin;
     for (int id : {IDC_CONFIG_REVERT, IDC_CONFIG_APPLY, IDC_CONFIG_COMMANDS}) {
         HWND button = GetDlgItem(frame_, id);
@@ -317,7 +338,6 @@ void ConfigPage::layout()
         move(button, x, bottom, b.right, row);
         x -= margin;
     }
-    move(GetDlgItem(frame_, IDC_CONFIG_NOTE), margin, bottom + scaled(window_, 4), std::max(x - margin, 0), row);
 }
 
 // ---- showing the draft ---------------------------------------------------------
@@ -352,15 +372,15 @@ void ConfigPage::show(bool all)
     showFirmware();
     showStations();
     showLines();
-    const bool change = !readOnly();
-    for (int id : {IDC_CFG_DISK_BROWSE, IDC_CFG_CACHE_BROWSE}) forms_[Storage]->enable(id, change);
+    showDrives();
     showPages();
     showing_ = false;
 }
 
 void ConfigPage::showPages()
 {
-    const std::vector<ConfigDraft::Problem> problems = draft_.problems();
+    std::vector<ConfigDraft::Problem> problems;
+    if (loaded_) problems = draft_.problems();
     HWND pages = GetDlgItem(frame_, IDC_CONFIG_PAGES);
     bool blocked = false;
     for (int i = 0; i < FormCount; ++i) {
@@ -381,9 +401,9 @@ void ConfigPage::showPages()
     EnableWindow(GetDlgItem(frame_, IDC_CONFIG_APPLY), edited && !blocked);
     EnableWindow(GetDlgItem(frame_, IDC_CONFIG_REVERT), edited);
     EnableWindow(GetDlgItem(frame_, IDC_CONFIG_COMMANDS), loaded_ && !draft_.hasUnreadableText());
-    const std::wstring note = constructed_ && !locked_ ? text(IDS_CONFIG_RESET_FIRST) : std::wstring();
-    HWND line = GetDlgItem(frame_, IDC_CONFIG_NOTE);
-    if (windowText(line) != note) SetWindowTextW(line, note.c_str());
+    const bool strip = (GetWindowLongPtrW(GetDlgItem(frame_, IDC_CONFIG_RESET), GWL_STYLE) & WS_VISIBLE) != 0;
+    if (strip != stripShown()) layout();
+    EnableWindow(GetDlgItem(frame_, IDC_CONFIG_RESET), !applying_);
 }
 
 void ConfigPage::showFirmware()
@@ -431,8 +451,10 @@ void ConfigPage::showStations()
     int selected = -1;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const ConfigDraft::StationRow& s = rows[static_cast<std::size_t>(i)];
-        const std::string* cells[] = {&s.id, &s.role, &s.device, &s.reach};
-        for (int c = 0; c < 4; ++c) setCell(list, i, c, widen(*cells[c]));
+        setCell(list, i, 0, widen(s.id));
+        setCell(list, i, 1, labelText("role", s.role));
+        setCell(list, i, 2, labelText("device-code", s.device));
+        setCell(list, i, 3, labelText(s.role == "printer" ? "output" : "access", s.reach));
         if (s.id == station_) selected = i;
     }
     selectRow(list, selected);
@@ -454,19 +476,57 @@ void ConfigPage::showLines()
         setCell(list, i, 1, text(!installed ? IDS_LINE_NOT_INSTALLED : linked ? IDS_LINE_SNUSNU : IDS_LINE_NOT_CONNECTED));
         if (object == line_) selectRow(list, i);
     }
-    const std::string from = draft_.value({"communications", line_, "token-from"});
-    HWND token = form.control(IDC_CFG_LINE_TOKEN);
-    const wchar_t mask = from == "typed" ? L'*' : L'\0';
-    if (Edit_GetPasswordChar(token) != mask) {
-        Edit_SetPasswordChar(token, mask);
-        InvalidateRect(token, nullptr, TRUE);
-    }
-    ShowWindow(form.control(IDC_CFG_LINE_TOKEN_NOTE), from == "typed" ? SW_SHOWNA : SW_HIDE);
-    form.enable(IDC_CFG_LINE_CA_BROWSE, !readOnly() && draft_.applies(form.field(IDC_CFG_LINE_CA)));
+    // Where the token comes from until one is typed.
+    const std::string source = draft_.value({"communications", line_, "token-source"});
+    const std::size_t colon = source.find(':');
+    const std::wstring cue = source.empty() ? std::wstring()
+                                            : text(source.rfind("env:", 0) == 0 ? IDS_TOKEN_VARIABLE : IDS_TOKEN_FILE,
+                                                   widen(source.substr(colon + 1)));
+    if (cue != tokenCue_) Edit_SetCueBannerText(form.control(IDC_CFG_LINE_TOKEN), cue.c_str());
+    tokenCue_ = cue;
+    const bool typed = !draft_.value({"communications", line_, "snusnu-token"}).empty();
+    ShowWindow(form.control(IDC_CFG_LINE_TOKEN_NOTE), typed ? SW_SHOWNA : SW_HIDE);
+    // A problem in the dialog behind the button.
+    std::wstring problem;
+    for (const ConfigDraft::Problem& p : draft_.problems())
+        if (problem.empty() && p.field.page == "communications" && p.field.object == line_ &&
+            std::find(std::begin(kLineSettings), std::end(kLineSettings), p.field.field) != std::end(kLineSettings))
+            problem = widen(ConfigDraft::shortMessage(p));
+    if (windowText(form.control(IDC_CFG_LINE_PROBLEM)) != problem)
+        SetWindowTextW(form.control(IDC_CFG_LINE_PROBLEM), problem.c_str());
+    form.enable(IDC_CFG_LINE_ADVANCED, draft_.applies({"communications", line_, kLineSettings[0]}));
+    const bool here = draft_.value({"communications", line_, "installed"}) == "on";
+    bool room = false;
+    for (int i = 1; i <= kLines; ++i)
+        room = room || draft_.value({"communications", "line" + std::to_string(i), "installed"}) != "on";
+    form.enable(IDC_CFG_LINE_ADD, !readOnly() && room);
+    form.enable(IDC_CFG_LINE_REMOVE, !readOnly() && here);
+}
+
+void ConfigPage::showDrives()
+{
+    ConfigForm& form = *forms_[Storage];
+    const bool change = !readOnly();
+    for (int id : {IDC_CFG_DISK_BROWSE, IDC_CFG_DISK_CREATE, IDC_CFG_CACHE_BROWSE}) form.enable(id, change);
+    form.enable(IDC_CFG_DISK_REMOVE, change && !draft_.value(form.field(IDC_CFG_DISK)).empty());
+    // The drives are no part of the draft: their buttons work at once.
+    const bool drives = loaded_ && !locked_;
+    const auto drive = [&](int name, int insert, int eject, const std::string& holds) {
+        const std::wstring shown = holds.empty() ? text(IDS_DRIVE_EMPTY) : widen(holds);
+        if (windowText(form.control(name)) != shown) SetWindowTextW(form.control(name), shown.c_str());
+        form.enable(insert, drives);
+        form.enable(eject, drives && !holds.empty());
+    };
+    drive(IDC_CFG_DISKETTE, IDC_CFG_DISKETTE_INSERT, IDC_CFG_DISKETTE_EJECT, diskette_);
+    drive(IDC_CFG_TAPE, IDC_CFG_TAPE_MOUNT, IDC_CFG_TAPE_UNLOAD, tape_);
 }
 
 void ConfigPage::listChanged(const NMHDR& n)
 {
+    if (n.idFrom == IDC_CFG_LINE_JOIN && (n.code == NM_CLICK || n.code == NM_RETURN)) {
+        ShellExecuteW(shell_.window(), L"open", reinterpret_cast<const NMLINK&>(n).item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     if (showing_ || n.code != LVN_ITEMCHANGED) return;
     const auto& change = reinterpret_cast<const NMLISTVIEW&>(n);
     if ((change.uNewState & LVIS_SELECTED) == 0 || (change.uOldState & LVIS_SELECTED) != 0) return;
@@ -518,8 +578,10 @@ void ConfigPage::take(const ConfigDraft::Config& definition)
 
 void ConfigPage::refresh(const monitor::SessionStatus& status)
 {
-    if (constructed_ != status.constructed) {
+    if (constructed_ != status.constructed || diskette_ != status.diskette || tape_ != status.tape) {
         constructed_ = status.constructed;
+        diskette_ = status.diskette;
+        tape_ = status.tape;
         show(false);
     }
     // Every finished poll refreshes the page again, so the clock decides.
@@ -594,6 +656,14 @@ void ConfigPage::clicked(int id, int notification)
         show(true);
         break;
     case IDC_CONFIG_COMMANDS: showCommands(); break;
+    case IDC_CONFIG_RESET:
+        if (askYesNo(shell_.window(), text(IDS_CONFIG_RESET_ASK))) shell_.command("reset");
+        break;
+    // As in the Media menu.
+    case IDC_CFG_DISKETTE_INSERT: SendMessageW(shell_.window(), WM_COMMAND, IDM_DISKETTE_INSERT, 0); break;
+    case IDC_CFG_DISKETTE_EJECT: SendMessageW(shell_.window(), WM_COMMAND, IDM_DISKETTE_EJECT, 0); break;
+    case IDC_CFG_TAPE_MOUNT: SendMessageW(shell_.window(), WM_COMMAND, IDM_TAPE_MOUNT, 0); break;
+    case IDC_CFG_TAPE_UNLOAD: SendMessageW(shell_.window(), WM_COMMAND, IDM_TAPE_UNLOAD, 0); break;
     case IDC_CFG_ROS_BROWSE:
     case IDC_CFG_ROS2_BROWSE: browse(id - IDC_CFG_ROS_BROWSE + IDC_CFG_ROS_PATH, IDS_FILTER_FIRMWARE); break;
     case IDC_CFG_ROS_DOWNLOAD:
@@ -608,6 +678,17 @@ void ConfigPage::clicked(int id, int notification)
         break;
     }
     case IDC_CFG_DISK_BROWSE: browse(IDC_CFG_DISK, IDS_FILTER_DISK); break;
+    case IDC_CFG_DISK_CREATE: createDisk(); break;
+    case IDC_CFG_DISK_REMOVE: put(IDC_CFG_DISK, {}); break;
+    case IDC_CFG_LINE_REMOVE: setLine(line_, false); break;
+    case IDC_CFG_LINE_ADD: {
+        // The selected line, or else the first there is room for.
+        std::string line = line_;
+        for (int i = 1; i <= kLines && draft_.value({"communications", line, "installed"}) == "on"; ++i)
+            line = "line" + std::to_string(i);
+        setLine(line, true);
+        break;
+    }
     case IDC_CFG_CACHE_BROWSE: browseFolder(IDC_CFG_CACHE); break;
     case IDC_CFG_STATION_BROWSE: {
         const std::string output = draft_.value(forms_[Stations]->field(IDC_CFG_STATION_OUTPUT));
@@ -619,7 +700,18 @@ void ConfigPage::clicked(int id, int notification)
         }
         break;
     }
-    case IDC_CFG_LINE_CA_BROWSE: browse(IDC_CFG_LINE_CA, IDS_FILTER_ANY); break;
+    case IDC_CFG_LINE_ADVANCED: {
+        const int session = session_;
+        const std::string line = line_;
+        ConfigDraft draft = draft_;
+        if (!editLineSettings(shell_.window(), draft, line, readOnly()) || session != session_ || readOnly()) break;
+        for (const char* field : kLineSettings) {
+            const configuration::ConfigField f{"communications", line, field};
+            if (draft_.value(f) != draft.value(f)) draft_.set(f, draft.value(f));
+        }
+        show(true);
+        break;
+    }
     case IDC_CFG_STATION_ADD: {
         const std::string added = draft_.addStation();
         if (!added.empty()) station_ = added;
@@ -633,6 +725,53 @@ void ConfigPage::clicked(int id, int notification)
         break;
     default: break;
     }
+}
+
+void ConfigPage::setLine(const std::string& line, bool installed)
+{
+    draft_.set({"communications", line, "installed"}, installed ? "on" : "off");
+    line_ = line;
+    show(true);
+    SetFocus(forms_[Lines]->control(IDC_CFG_LINES));
+}
+
+// The button opens a menu of sizes.  The new image goes into the draft.
+void ConfigPage::createDisk()
+{
+    const std::vector<ConfigDraft::Choice> sizes = configuration::choices::blankDisks();
+    HMENU menu = CreatePopupMenu();
+    for (std::size_t i = 0; i < sizes.size(); ++i)
+        AppendMenuW(menu, MF_STRING, IDM_CFG_DISK_SIZE_FIRST + i, widen(sizes[i].value).c_str());
+    RECT at{};
+    GetWindowRect(forms_[Storage]->control(IDC_CFG_DISK_CREATE), &at);
+    const int picked = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, at.left, at.bottom, 0,
+                                      shell_.window(), nullptr);
+    DestroyMenu(menu);
+    if (picked == 0) return;
+    const std::string size = sizes[static_cast<std::size_t>(picked - IDM_CFG_DISK_SIZE_FIRST)].value;
+    // It asks before an old file is replaced.
+    const std::wstring path = chooseFile(shell_.window(), true, IDS_FILTER_DISK, {}, L"img");
+    if (path.empty()) return;
+    auto used = std::make_shared<bool>(false);
+    shell_.run(
+        [used, size, file = narrow(path)](monitor::SimulatorSession& session) {
+            std::string why;
+            std::error_code ec;
+            const std::filesystem::path image = std::filesystem::u8path(file);
+            *used = std::filesystem::exists(image, ec) &&
+                    (std::filesystem::equivalent(image, std::filesystem::u8path(session.definition().volumePath), ec) ||
+                     storage::BlankMedia::inUse(file, why));
+            if (!*used) storage::BlankMedia::writeDisk(file, storage::BlankMedia::parseDiskBytes(size), true);
+        },
+        [this, used, path, session = session_](const Shell::Result& result) {
+            if (session != session_ || result.cancelled) return;
+            if (!result.ok() || *used) {
+                showError(shell_.window(), *used ? text(IDS_DISK_IN_USE, path) : failureText(result));
+                return;
+            }
+            draft_.set(forms_[Storage]->field(IDC_CFG_DISK), narrow(path));
+            show(true);
+        });
 }
 
 // The path goes in through the draft: a read-only control still shows it.
