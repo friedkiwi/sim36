@@ -1,0 +1,3 @@
+// Not compiled (hence .txt): even src/Host may not use the "x" mode of fopen.
+std::FILE* bad(const char* path) { return std::fopen(path, "wbx"); }
+std::FILE* good(const char* path) { return std::fopen(path, "wb"); }
