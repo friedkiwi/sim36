@@ -346,13 +346,14 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $dumpbin = Get-ChildItem -Path "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
-          $out = & $dumpbin.FullName /dependents .\build\windows-static\Release\sim36.exe
+          $out = foreach ($exe in 'sim36.exe', 'sim36w.exe') { & $dumpbin.FullName /dependents ".\build\windows-static\Release\$exe" }
           Write-Output $out
           $dlls = $out | Select-String -Pattern '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.ToLower() }
           # crypt32, secur32 and iphlpapi: libcurl's Schannel TLS and the Windows
           # certificate store (the snusnu link).  dbghelp: abseil's symbolizer,
-          # linked in through protobuf.  All ship with Windows.
-          $allowed = @('kernel32.dll', 'user32.dll', 'advapi32.dll', 'ws2_32.dll', 'shell32.dll', 'ole32.dll', 'oleaut32.dll', 'bcrypt.dll', 'crypt32.dll', 'secur32.dll', 'iphlpapi.dll', 'dbghelp.dll')
+          # linked in through protobuf.  comctl32, comdlg32 and gdi32: the GUI.
+          # All ship with Windows.
+          $allowed = @('kernel32.dll', 'user32.dll', 'advapi32.dll', 'ws2_32.dll', 'shell32.dll', 'ole32.dll', 'oleaut32.dll', 'bcrypt.dll', 'crypt32.dll', 'secur32.dll', 'iphlpapi.dll', 'dbghelp.dll', 'comctl32.dll', 'comdlg32.dll', 'gdi32.dll')
           foreach ($d in $dlls) { if ($allowed -notcontains $d) { throw "unexpected dependency $d" } }
       - name: Package
         shell: pwsh

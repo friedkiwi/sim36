@@ -52,6 +52,14 @@ class PythonTools(unittest.TestCase):
         self.assertEqual([(2, '%d file(s) read')], found)
 
 
+class Resources(unittest.TestCase):
+    def test_shown_text_only(self):
+        source = ('#include "resource.h"\nIDI_APP ICON "res/a b.ico"\n'
+                  'MENUITEM "Save &As...\\tCtrl+S", 1\nIDS_X "%1 file(s) read"\n')
+        self.assertEqual([(3, 'Save As...'), (4, '{} file(s) read')], check.resource_strings(source))
+        self.assertIn('plural', check.violations('message', '{} file(s) read'))
+
+
 class Rules(unittest.TestCase):
     def broken(self, text):
         return check.violations('message', text)

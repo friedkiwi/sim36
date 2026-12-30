@@ -1,7 +1,9 @@
 #!/bin/sh
 # Host-boundary gate: operating-system specifics live in src/Host only.
+# src/Gui is left out: it is the Windows user interface and holds no emulator
+# code.
 #
-# Outside src/Host this fails on
+# Outside src/Host and src/Gui this fails on
 #   - a preprocessor conditional on a platform macro (_WIN32, __APPLE__,
 #     __linux__, _MSC_VER, ...);
 #   - an include of an operating-system header (windows.h, winsock2.h,
@@ -65,7 +67,7 @@ hits=$(cd "$root" && {
                -e 's/std::(rename|tmpnam)/ \1/g' \
                -e "s/(\\.|->|[A-Za-z0-9_]::)(${calls})[[:space:]]*\\(/\\1member_(/g" |
         grep -E "$call"
-} | tr -d '\r' | grep -vE '^src/Host/' | cut -d: -f1,2 | sort -t: -k1,1 -k2,2n -u)
+} | tr -d '\r' | grep -vE '^src/(Host|Gui)/' | cut -d: -f1,2 | sort -t: -k1,1 -k2,2n -u)
 
 if [ -f "$allowlist" ]; then
     allowed=$(tr -d '\r' < "$allowlist" | sed -e 's/#.*//' -e 's/[[:space:]]*$//' | grep -v '^$')

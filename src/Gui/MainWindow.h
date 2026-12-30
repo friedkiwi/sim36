@@ -13,7 +13,7 @@
 
 namespace sim36::gui {
 
-class MainWindow final : public Shell, private monitor::SessionController::Listener {
+class MainWindow final : public Shell, public monitor::SessionController::Listener {
 public:
     explicit MainWindow(GuiIo& io) : io_(io) {}
     ~MainWindow() override;

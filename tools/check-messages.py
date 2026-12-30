@@ -353,6 +353,20 @@ def python_strings(source):
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and is_prose(n.value)]
 
 
+def resource_strings(source):
+    """What a Windows resource script shows: (line, text)."""
+    out = []
+    for number, line in enumerate(source.splitlines(), 1):
+        if re.match(r"\s*(#|//|VALUE\b|BLOCK\b|FONT\b|CONTROL\s+\"\")", line) or re.search(r"\b(ICON|RT_MANIFEST)\s+\"", line):
+            continue
+        for m in re.finditer(r'"((?:[^"]|"")*)"', line):
+            text = unescape(m.group(1).replace('""', '"')).split("\t")[0]
+            text = re.sub(r"%\d", "{}", text.replace("&&", "\0").replace("&", "").replace("\0", "&"))
+            if is_prose(text):
+                out.append((number, text))
+    return out
+
+
 def digest(text):
     return hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
@@ -363,6 +377,12 @@ def scan(root):
     for dirpath, dirnames, filenames in os.walk(src):
         dirnames.sort()
         for fn in sorted(filenames):
+            if fn.endswith(".rc"):
+                p = os.path.join(dirpath, fn)
+                rel = os.path.relpath(p, root).replace(os.sep, "/")
+                with open(p, encoding="utf-8") as fh:
+                    out.extend((rel, ln, "message", "", s, False) for ln, s in resource_strings(fh.read()))
+                continue
             if not fn.endswith((".cpp", ".h")):
                 continue
             p = os.path.join(dirpath, fn)
