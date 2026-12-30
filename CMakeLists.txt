@@ -195,7 +195,7 @@ add_library(sim36core STATIC
     src/Machine/MachineState.cpp
     src/Machine/MspRegisters.cpp
     src/Machine/Scheduler.cpp
-    src/Machine/TwinaxConsoleHost.cpp
+    src/Machine/TwinaxDisplayHost.cpp
     src/Processors/InstructionSet.cpp
     src/Processors/IControlProcessor.cpp
     src/Processors/MainStorageProcessor.cpp

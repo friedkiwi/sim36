@@ -454,7 +454,10 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             // reconstructed with every machine, not a live TN5250
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
-            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
+            // On the microcode CSP the display itself is in the record and a
+            // client only watches it.
+            if (!s->isConsole() && machine->twinaxDisplay(*s) == nullptr &&
+                (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
                 throw std::runtime_error("save snapshot cannot capture a live TN5250 transport; detach station " +
                                          s->id() + " first");
         for (auto& a : machine->twinaxAddresses())

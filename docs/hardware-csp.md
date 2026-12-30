@@ -1953,7 +1953,7 @@ way round; the controller then finds a station that has just been powered
 on. SSP sets it up again; the customer setup program does not (RUNNING.md,
 "Twinax terminals over TCP (TWX1)").
 
-`machine::TwinaxConsoleHost` shows the station through the existing console
+`machine::TwinaxDisplayHost` shows the station through the existing console
 attachment. Each time the controller polls the station, the host does two
 things:
 

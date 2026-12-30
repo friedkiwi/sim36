@@ -31,10 +31,11 @@
 #include "Monitor/MachineSnapshot.h"
 
 namespace sim36::monitor { class MachineSnapshot; }
+namespace sim36::processors::microcode { class MicrocodeControlProcessor; }
 
 namespace sim36::machine {
 
-class TwinaxConsoleHost;
+class TwinaxDisplayHost;
 
 class Machine {
 public:
@@ -126,13 +127,22 @@ public:
     // included, is cleared with a Clear Unit, left keyboard-locked and has
     // its stale input discarded.  Connections stay open.  Printers are not
     // displays and are left alone.
-    // The console as a twinax display station, on a machine whose CSP is the
-    // microcode CSP: the work station controller's own code drives it below
-    // the twinax adapter (port 0, address 0), and its host shows it through
-    // the console attachment.  nullptr on the native CSP, or with no station
-    // in `role console`.
-    processors::microcode::TwinaxDisplayStation* twinaxConsole() { return twinaxConsole_.get(); }
-    TwinaxConsoleHost* twinaxConsoleHost() { return twinaxConsoleHost_.get(); }
+    void endDisplaySessions(const std::string& why);
+
+    // The displays as twinax stations, on a machine whose CSP is the
+    // microcode CSP: the work station controller's own code drives each below
+    // the twinax adapter, at the station's port and address, and its host
+    // shows it through the station's host end.  None on the native CSP.
+    struct TwinaxDisplay {
+        devices::VirtualWorkstation* workstation;
+        std::unique_ptr<processors::microcode::TwinaxDisplayStation> station;
+        std::unique_ptr<TwinaxDisplayHost> host;
+    };
+    // The twinax side of a station, or nullptr.
+    const TwinaxDisplay* twinaxDisplay(const devices::VirtualWorkstation& ws) const;
+    // The console's: nullptr too with no station in `role console`.
+    processors::microcode::TwinaxDisplayStation* twinaxConsole() const;
+    TwinaxDisplayHost* twinaxConsoleHost() const;
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;
     // Guest time is held to real time: the 5362's line card has a link that
@@ -152,8 +162,6 @@ public:
         std::unique_ptr<devices::TwinaxPrinter> printer;
     };
     const std::vector<TwinaxAddress>& twinaxAddresses() const { return twinaxAddresses_; }
-
-    void endDisplaySessions(const std::string& why);
 
     // Restore the volatile state a checkpoint carries into this freshly
     // constructed machine.  False with the reason when the record does not
@@ -178,11 +186,13 @@ private:
     bool vtocsRead_ = false;
     std::vector<std::unique_ptr<devices::VirtualWorkstation>> stations_;
     std::vector<std::unique_ptr<devices::VirtualPrinter>> printers_;
-    // The twinax console and its host (microcode CSP only).  The host
-    // borrows the console attachment's backend, so the destructor's body
-    // lets it go first.
-    std::unique_ptr<processors::microcode::TwinaxDisplayStation> twinaxConsole_;
-    std::unique_ptr<TwinaxConsoleHost> twinaxConsoleHost_;
+    // The twinax displays and their hosts (microcode CSP only).  A host
+    // borrows its station's backend, so the destructor's body lets them go
+    // first; within one, the host goes before the station it watches.
+    std::vector<TwinaxDisplay> twinaxDisplays_;
+    const TwinaxDisplay* twinaxConsoleDisplay() const;
+    void plugTwinaxStations(processors::microcode::MicrocodeControlProcessor& microcode, const TwinaxCables& cables);
+    void plugTwinaxDisplay(processors::microcode::MicrocodeControlProcessor& microcode, devices::VirtualWorkstation& ws);
     // The TWX1 cables plugged into the controller, traced.
     class PacedCable;
     void holdTwinaxLine(uint64_t guest, const host::TwinaxCable& cable);
