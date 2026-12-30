@@ -344,9 +344,21 @@ target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 # ---------------------------------------------------------------------------
 # The Windows GUI, over the same core (docs/gui.md).
 # ---------------------------------------------------------------------------
+# What does not need Windows, built and tested on every platform.
+add_library(sim36gui_model STATIC
+    src/Gui/Model/ConfigDraft.cpp
+    src/Gui/Model/MachineFile.cpp
+    src/Gui/Model/TaskFeed.cpp
+)
+target_link_libraries(sim36gui_model PUBLIC sim36core)
+
 if(WIN32)
     enable_language(RC)
     add_executable(sim36w WIN32
+        src/Gui/ConfigForm.cpp
+        src/Gui/ConfigPage.cpp
+        src/Gui/NewMachineWizard.cpp
+        src/Gui/TaskWindow.cpp
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
@@ -359,9 +371,9 @@ if(WIN32)
     if(MSVC)
         target_link_options(sim36w PRIVATE /MANIFEST:NO)
     else()
-        target_link_options(sim36w PRIVATE -municode)
+        target_link_options(sim36w PRIVATE -municode -static)
     endif()
-    target_link_libraries(sim36w PRIVATE sim36core advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(sim36w PRIVATE sim36gui_model sim36core advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
     # In a header: windres loses the quotes of a definition on its command line.
@@ -389,6 +401,7 @@ add_executable(sim36_tests
     tests/SaveConfigTests.cpp
     tests/SettingMessageTests.cpp
     tests/ConfigDraftTests.cpp
+    tests/GuiConfigTests.cpp
     tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp
@@ -451,7 +464,7 @@ add_executable(sim36_tests
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36cli sim36_snusnu_wire doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36cli sim36gui_model sim36_snusnu_wire doctest::doctest)
 
 # Test tooling for the snusnu link: drives a link against a live concentrator
 # (test/snusnu-qa.sh runs it against a local QA concentrator).

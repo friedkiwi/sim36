@@ -103,7 +103,8 @@ HFONT fixedFont(int dpi, int points)
     return CreateFontIndirectW(&f);
 }
 
-std::wstring chooseFile(HWND owner, bool save, UINT filterId, const std::wstring& start, const wchar_t* extension)
+std::wstring chooseFile(HWND owner, bool save, UINT filterId, const std::wstring& start, const wchar_t* extension,
+                        bool askReplace)
 {
     std::wstring filter = text(filterId);
     std::replace(filter.begin(), filter.end(), L'|', L'\0');
@@ -119,7 +120,7 @@ std::wstring chooseFile(HWND owner, bool save, UINT filterId, const std::wstring
     o.lpstrDefExt = extension;
     // NOCHANGEDIR: files the machine names stay relative to where it started.
     o.Flags = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
-              (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+              (!save ? OFN_FILEMUSTEXIST : askReplace ? OFN_OVERWRITEPROMPT : 0);
     return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? std::wstring(path.data()) : std::wstring();
 }
 

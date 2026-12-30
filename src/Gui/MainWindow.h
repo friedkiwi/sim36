@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "Gui/GuiIo.h"
+#include "Gui/NewMachineWizard.h"
 #include "Gui/Page.h"
+#include "Gui/TaskWindow.h"
 #include "Gui/Win32.h"
 #include "Monitor/SessionController.h"
 
@@ -60,6 +62,19 @@ private:
     void save(bool as);
     void attach(const char* device, UINT filter);
     bool mayClose();
+    // Ask before saving over a file loses what is not a setting.
+    bool maySaveOver(const std::wstring& file);
+    // Every page lets go of unfinished work.
+    bool pagesMayClose();
+
+    // ---- tasks and installations
+    void onTasks();
+    void showBar(const std::wstring& label);
+    void hideBar();
+    void newMachine();
+    void install(const NewMachineWizard::Choice& choice);
+    void setInstalling(bool on);
+    void installEnded(const NewMachineWizard::Choice& choice, const Result& result, const monitor::AutoInstallResult& done);
 
     GuiIo& io_;
     std::unique_ptr<monitor::SessionController> controller_;
@@ -73,6 +88,11 @@ private:
     std::wstring file_;
     bool sessionOpen_ = false;
     monitor::SessionStatus shown_;
+    std::unique_ptr<TaskWindow> download_;   // the dialog of a download
+    std::unique_ptr<TaskWindow> bar_;        // an installation, above the tabs
+    bool barTask_ = false;                   // the running task is shown in the bar
+    bool installing_ = false;                // the wizard's installation has the machine
+    bool installStarted_ = false;            // its disk is being written
 };
 
 }  // namespace sim36::gui
