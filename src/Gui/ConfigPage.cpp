@@ -305,7 +305,7 @@ void ConfigPage::layout()
     const int margin = unit.left, row = unit.bottom;
     const int bottom = std::max(static_cast<int>(r.bottom) - margin - row, 0);
     const auto move = [](HWND w, int x, int y, int width, int height) {
-        SetWindowPos(w, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(w, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
     };
     move(GetDlgItem(frame_, IDC_CONFIG_PAGES), margin, unit.top, unit.right, std::max(bottom - margin - static_cast<int>(unit.top), 0));
     int x = r.right - margin;
@@ -360,7 +360,8 @@ void ConfigPage::show(bool all)
 
 void ConfigPage::showPages()
 {
-    const std::vector<ConfigDraft::Problem> problems = draft_.problems();
+    std::vector<ConfigDraft::Problem> problems;
+    if (loaded_) problems = draft_.problems();
     HWND pages = GetDlgItem(frame_, IDC_CONFIG_PAGES);
     bool blocked = false;
     for (int i = 0; i < FormCount; ++i) {

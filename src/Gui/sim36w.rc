@@ -163,7 +163,7 @@ END
 
 // No mnemonics on this tab: a letter typed beside a field would press them.
 IDD_CONFIG DIALOGEX 0, 0, 520, 290
-STYLE DS_CONTROL | DS_SHELLFONT | WS_CHILD | WS_CLIPSIBLINGS
+STYLE DS_CONTROL | DS_SHELLFONT | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
@@ -460,7 +460,6 @@ BEGIN
     IDS_INSTALL_CANCEL "An installation is running. Cancel it?"
     IDS_INSTALL_DONE "%1 is installed."
     IDS_INSTALL_FAILED "The installation failed."
-    IDS_INSTALL_CANCELLED "The installation was cancelled."
     IDS_INSTALL_INCOMPLETE "The installation was cancelled. The disk is incomplete."
     IDS_END_DISK "Disk: %1"
     IDS_END_INSTALLED "Installed programs:"

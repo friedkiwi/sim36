@@ -142,9 +142,12 @@ bool MainWindow::translate(MSG& m)
     if (GetAncestor(m.hwnd, GA_ROOT) != window_) return false;
     const int shown = shownPage();
     Page* page = shown >= 0 && shown < static_cast<int>(pages_.size()) ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
+    // A page with a dialog takes every key it is offered.
+    const bool pageFirst = page != nullptr && page->wantsAllKeys();
+    if (!pageFirst && TranslateAcceleratorW(window_, accelerators_, &m) != 0) return true;
     if (page != nullptr && page->translate(m)) return true;
-    if (TranslateAcceleratorW(window_, accelerators_, &m) != 0) return true;
-    return (page == nullptr || !page->wantsAllKeys()) && IsDialogMessageW(window_, &m) != 0;
+    if (pageFirst) return TranslateAcceleratorW(window_, accelerators_, &m) != 0;
+    return IsDialogMessageW(window_, &m) != 0;
 }
 
 // ---- the session thread ------------------------------------------------------
@@ -613,7 +616,8 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     refresh();
     std::wstring details = text(IDS_END_DISK, widen(choice.install.disk)) + L"\r\n";
     if (result.cancelled) {
-        showInstallEnd(window_, text(installStarted_ ? IDS_INSTALL_INCOMPLETE : IDS_INSTALL_CANCELLED), details);
+        // Nothing to say when nothing was written.
+        if (installStarted_) showInstallEnd(window_, text(IDS_INSTALL_INCOMPLETE), details);
         return;
     }
     const auto line = [&details](UINT id, const std::string& value) {
