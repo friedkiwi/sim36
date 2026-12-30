@@ -395,7 +395,7 @@ std::vector<uint16_t> controllerProgram()
         li(0, false, 0xF0),   // 00 WR0 = F0, the coupler's controller side
         li(1, false, 0xAA),   // 01
         iol(0x1, 1),          // 02 DB1 = AA
-        li(1, false, 0x18),   // 03 tag 18: control storage, WR4 + 1
+        li(1, false, 0x1A),   // 03 tag 1A: control storage, WR4 + 1, op end to the CSP/S
         iol(0x0, 1),          // 04
         li(1, false, 0x50),   // 05 count high 50: to the CSP/S, from LSR 15
         iol(0x5, 1),          // 06
@@ -930,8 +930,8 @@ TEST_CASE("work station controller: a block the CSP/I starts to fetch from the C
     Rig r;
     ControllerProcessor& c = r.cspi();
     // Our own program: a one-byte block with count high 80 (bit 40 off), a
-    // move from the CSP/S's control storage into the CSP/I.
-    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x3E), iol(0x0, 1), li(1, false, 0x80),
+    // move from the CSP/S's control storage into the CSP/I; tag bit 02 off.
+    c.controlStore().load(0, {li(0, false, 0xF0), li(1, false, 0x39), iol(0x0, 1), li(1, false, 0x80),
                               iol(0x5, 1), li(1, false, 0x01), iocl(0x2, 1), kWait});
     r.cl(0x1, 0x80);
     r.cl(0x1, 0x00);
@@ -960,6 +960,71 @@ TEST_CASE("work station controller: a block the CSP/I starts into the CSP/S's ma
     CHECK(r.main.bytes[0x0401] == 0x34);
     CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x80);
     CHECK((r.sense(0x2) & 0x80) == 0x00);
+}
+
+TEST_CASE("work station controller: tag bit 02 of a block the CSP/I starts gives the CSP/S its op end")
+{
+    struct Case {
+        uint8_t tag;
+        uint8_t countHigh;
+        bool hostOpEnd;
+    };
+    // The tags IBM's controller programs use: the answers and data blocks of
+    // the running controller (39, 45, 49, 59) have bit 02 off; the coupler
+    // tests (3A, 3E) and the storage dump's last block (36, 37), which goes
+    // to main storage, have it on, and there the CSP/S waits for op end.
+    for (const Case& t : {Case{0x39, 0xF0, false}, Case{0x59, 0xF0, false}, Case{0x49, 0xF0, false},
+                          Case{0x49, 0xB0, false}, Case{0x45, 0xF0, false}, Case{0x44, 0xF0, false},
+                          Case{0x35, 0xF0, false}, Case{0x3E, 0xC0, true}, Case{0x3A, 0xE0, true},
+                          Case{0x36, 0xF0, true}, Case{0x37, 0xF0, true}}) {
+        CAPTURE(t.tag);
+        CAPTURE(t.countHigh);
+        Rig r;
+        r.cspi().controlStore().load(0, {li(0, false, 0xF0), li(1, false, t.tag), iol(0x0, 1),
+                                         li(1, false, t.countHigh), iol(0x5, 1), li(1, false, 0x02), iocl(0x2, 1),
+                                         kWait});
+        r.cl(0x1, 0x80);
+        r.cl(0x1, 0x00);
+        r.cl(0x1, 0x20);
+        CHECK((r.cspi().channel().ioSense(0xF0, 0x2) & 0x80) == 0x80);
+        CHECK(((r.sense(0x2) & 0x80) != 0) == t.hostOpEnd);
+    }
+}
+
+TEST_CASE("work station controller: one answer of the CSP/I wakes the CSP/S once, however late the CSP/I looks")
+{
+    Rig r;
+    ControllerProcessor& c = r.cspi();
+    c.controlStore().load(0, {branchTo(0x0000)});
+    r.cl(0x1, 0x80);
+    r.cl(0x1, 0x00);
+    r.cl(0x1, 0x20);
+    // The CSP/I sends a 14-byte answer into the CSP/S's control storage, is
+    // kept busy (its interrupts), senses its side, then raises condition B.
+    std::vector<uint16_t> program = {li(0, false, 0xF0), li(1, false, 0x59), iol(0x0, 1), li(1, false, 0xF0),
+                                     iol(0x5, 1),        li(1, false, 0x0E), iocl(0x2, 1)};
+    for (int i = 0; i < 8; ++i) program.push_back(li(3, false, 0x00));
+    program.push_back(ios(0x2, 2));
+    program.push_back(li(1, false, 0x08));
+    program.push_back(iocl(0x5, 1));
+    program.push_back(branchTo(static_cast<uint16_t>(program.size())));
+    c.controlStore().load(0, program);
+    // The CSP/S at once resets op end and condition B, then sends its
+    // attention, on every request.
+    r.l(0x6, 0x1F);
+    int attentions = 0;
+    for (int i = 0; i < 40; ++i) {
+        c.step();
+        if ((r.sense(0x2) & 0x02) == 0) continue;
+        ++attentions;
+        r.cl(0x6, 0x88);
+        r.l(0x3, 0x01);
+        r.cl(0x7, 0x01);
+    }
+    CHECK(attentions == 1);
+    // What the CSP/I sensed: its op end, and no attention yet.
+    const uint8_t wr2 = CspRegisterFile(c.state(), r.family).workRegister(c.state().level, 2);
+    CHECK((c.state().lsr[wr2] & 0x90) == 0x80);
 }
 
 TEST_CASE("work station controller: in diagnostic mode a chain's own bytes come back to its receive block")
