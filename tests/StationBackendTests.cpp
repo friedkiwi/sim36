@@ -1279,8 +1279,6 @@ TEST_CASE("snapshot: a microcode printer's TN5250 client may stay attached, its 
     fs::remove_all(dir, ec);
 }
 
-#endif
-
 TEST_CASE("twinax printer: a TN5250 client that leaves in mid-job leaves the printer not ready, and the next one gets the rest")
 {
     using Station = processors::microcode::TwinaxPrinterStation;
@@ -1329,3 +1327,5 @@ TEST_CASE("twinax printer: a TN5250 client that leaves in mid-job leaves the pri
     CHECK(station.bytesPrinted() == 4);
     CHECK_FALSE(away());
 }
+
+#endif
