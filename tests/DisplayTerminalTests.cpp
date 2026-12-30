@@ -127,6 +127,11 @@ TEST_CASE("display terminal: a key waits for its read, and a withdrawn read lock
     CHECK(d.terminal.picture().inhibited);
     d.terminal.aid(0xF1);
     CHECK(d.sent.size() == 1);
+
+    // The end of a session: the screen cleared, whatever was being read.
+    d.panel();
+    d.receive(Opcode::OutputOnly, {0x04, 0x40});
+    CHECK(d.terminal.picture().inhibited);
 }
 
 TEST_CASE("display terminal: Attn and Sys Req go out whatever the keyboard's state")

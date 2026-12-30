@@ -134,7 +134,11 @@ void DisplayTerminal::receive(const Record& record)
             noteRead(record.data);
             screen_.beginRead();
             break;
-        default: apply(record.data); break;
+        default:
+            apply(record.data);
+            // Alone it ends the session: a read still outstanding goes too.
+            if (record.data == std::vector<uint8_t>{ds::kEsc, ds::kClearUnit}) screen_.cancelRead();
+            break;
         }
         collect();
     });
