@@ -464,8 +464,8 @@ void Disk21edAdapter::transfer(bool write, bool here)
     }
     // At most as many sectors as 24 counts (negative, but 00 one where the
     // scan has 256), and no more than the attachment's length holds; only
-    // those bytes move (INFERRED, section 18.5: SSP writes runs of single
-    // sectors with 24 = 00 from a 32 KB buffer whose address runs on).
+    // those bytes move (INFERRED, section 18.5: SSP clears its
+    // library space a sector at a time, with 24 = 00 and IOL 0 FF).
     const std::size_t counted = reg_[kRegCount] == 0 ? 1 : 0x100u - reg_[kRegCount];
     const std::size_t room = path_.transferLength();
     const std::size_t fit = std::max<std::size_t>(1, (room + FixedDiskDrive::kSectorBytes - 1) / FixedDiskDrive::kSectorBytes);
