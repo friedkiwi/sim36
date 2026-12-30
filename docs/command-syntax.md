@@ -95,7 +95,7 @@ new form: `diskette eject: use 'eject diskette0'`.
 | `panel key` | `set panel key normal\|service\|manual` |
 | `panel enter` | `set panel data <hex>` |
 | `panel clear` | `clear panel` |
-| `panel press` | `press panel load\|start\|stop\|enter` |
+| `panel press` | `press panel load\|start\|stop\|enter\|select\|input <1-4>` |
 | `console` | `show console` |
 | `console screen` | `show console screen [blocks]` |
 | `console fields` | `show console fields` |

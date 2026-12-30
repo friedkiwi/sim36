@@ -96,7 +96,7 @@ private:
     HFONT font_ = nullptr;
     std::vector<std::unique_ptr<Page>> pages_;
     std::unique_ptr<TerminalsWindow> networkTerminals_;   // hidden while closed
-    std::vector<TerminalPage*> terminals_;   // the first of pages_
+    std::vector<TerminalPage*> terminals_;   // in pages_ too
     std::map<long long, Done> waiting_;
     std::wstring file_;
     bool sessionOpen_ = false;

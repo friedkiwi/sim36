@@ -47,6 +47,14 @@ void OperatorPanel::setKey(Key key) { key_ = key; }
 
 void OperatorPanel::clearEntry() { entry_.clear(); }
 
+void OperatorPanel::raiseDigit(int key)
+{
+    const unsigned long value = entry_.empty() ? 0 : std::stoul(entry_, nullptr, 16) & 0xFFFF;
+    const int shift = 4 * (4 - key);
+    const unsigned long digit = ((value >> shift) + 1) & 0xF;
+    entry_ = fmt::format("{:04X}", (value & ~(0xFUL << shift)) | (digit << shift));
+}
+
 std::string OperatorPanel::enterHex(const std::string& digits)
 {
     std::string add;

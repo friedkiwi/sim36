@@ -136,7 +136,6 @@ LRESULT TerminalsWindow::handle(UINT message, WPARAM wp, LPARAM lp)
         window_ = nullptr;
         return 0;
     case WM_COMMAND:
-        if (LOWORD(wp) == IDCANCEL) close();
         if (LOWORD(wp) == IDM_TERMINAL_DISCONNECT) disconnect();
         if (LOWORD(wp) == IDM_SESSION_RESET) reset();
         return 0;
@@ -220,6 +219,10 @@ bool TerminalsWindow::translate(MSG& message)
     if (window_ == nullptr || GetAncestor(message.hwnd, GA_ROOT) != window_) return false;
     if (message.message == WM_KEYDOWN && message.wParam == VK_DELETE && message.hwnd == sessions_->window()) {
         disconnect();
+        return true;
+    }
+    if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE) {
+        close();
         return true;
     }
     return IsDialogMessageW(window_, &message) != FALSE;

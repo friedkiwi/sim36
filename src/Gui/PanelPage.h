@@ -1,9 +1,11 @@
-// The microcode CSP's operator panel: the `panel` commands as controls.
+// The first tab: the 5362's operator panel, and under it the monitor.
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 
+#include "Gui/MonitorPage.h"
 #include "Gui/Page.h"
 
 namespace sim36::gui {
@@ -15,24 +17,41 @@ public:
 
     std::wstring title() const override { return text(IDS_TAB_PANEL); }
     HWND window() const override { return window_; }
-    void focus() override;
-    bool translate(MSG& message) override;
+    void focus() override { monitor_->focus(); }
+    bool translate(MSG& message) override { return monitor_->translate(message); }
     void dpiChanged(int dpi) override;
-    void sessionEnded() override { show(std::nullopt); }
+    void sessionEnded() override;
+    void output(const std::string& text) override { monitor_->output(text); }
     void refresh(const monitor::SessionStatus& status) override;
+    void setLocked(bool locked) override;
 
 private:
-    static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp);
-    static INT_PTR CALLBACK dialogProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp);
-    void createDialog();
-    void clicked(int id, int notification);
-    void draw(const DRAWITEMSTRUCT& item);
-    void show(const std::optional<monitor::PanelState>& state);
+    static constexpr int kButtons = 10;
 
-    HWND window_ = nullptr, dialog_ = nullptr;
-    HFONT digits_ = nullptr;
+    static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp);
+    LRESULT handle(UINT message, WPARAM wp, LPARAM lp);
+    // From the panel's own units to the window's pixels.
+    int at(int units) const { return MulDiv(units, scale_, 1000); }
+    RECT place(int x, int y, int width, int height) const;
+    void layout();
+    void makeFonts();
+    void paint();
+    void drawPanel(HDC dc) const;
+    void drawButton(const DRAWITEMSTRUCT& item) const;
+    void label(HDC dc, UINT id, int x, int y, int width) const;
+    void clicked(int id);
+    void show(const std::optional<monitor::PanelState>& state);
+    void update();
+
+    HWND window_ = nullptr, tips_ = nullptr;
+    std::array<HWND, kButtons> buttons_{};
+    std::unique_ptr<MonitorPage> monitor_;
+    HFONT labels_ = nullptr, words_ = nullptr;
+    int scale_ = 1000;   // pixels for 1000 units
+    int left_ = 0, height_ = 0;
     std::optional<monitor::PanelState> state_;
-    bool running_ = false;
+    monitor::SessionStatus status_;
+    bool locked_ = false;
     bool polling_ = false;
 };
 

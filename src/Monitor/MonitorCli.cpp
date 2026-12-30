@@ -1358,6 +1358,14 @@ std::string panelWord(const std::vector<std::string>& a)
 // step in C and D, set the compare in E, IPL in 1-3); Display is the
 // Display key, which flips C, D and E between the address and the value.
 // The answer is what the panel shows afterwards.
+// `press panel input <1-4>`: the key, 1 the leftmost.
+int panelInputKey(const std::vector<std::string>& a)
+{
+    if (a.size() != 4 || a[3].size() != 1 || a[3][0] < '1' || a[3][0] > '4')
+        throw MonitorError("press panel input <1-4>");
+    return a[3][0] - '0';
+}
+
 void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::PanelCard& card,
                       const std::vector<std::string>& a)
 {
@@ -1404,14 +1412,20 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         if (!card.keyDigits(0)) throw MonitorError(fmt::format("the panel did not clear; it shows {}", shown()));
         host::print("{}\n", shown());
     } else if (sub == "press") {
-        if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter|display");
-        const std::string k = toLower(a[2]);
-        if (k == "load" || k == "start" || k == "enter") card.press(PanelCard::StartFunction);
+        const std::string k = a.size() > 2 ? toLower(a[2]) : std::string();
+        if (k != "input" && a.size() != 3)
+            throw MonitorError("press panel load|start|stop|enter|display|select|input <1-4>");
+        if (k == "input") card.press(static_cast<PanelCard::Key>(PanelCard::Input0 + 4 - panelInputKey(a)));
+        else if (k == "select") card.press(PanelCard::SelectFunction);
+        else if (k == "load" || k == "start" || k == "enter") card.press(PanelCard::StartFunction);
         else if (k == "display") card.press(PanelCard::Display);
         else if (k == "stop")
             throw MonitorError("the 5362 panel has no Stop key; functions B-E stop the CSP, or use `stop`");
-        else throw MonitorError("press panel: the key must be load, start, stop, enter or display");
-        host::print("{}\n", shown());
+        else throw MonitorError("press panel: the key must be load, start, stop, enter, display, select or input");
+        if (k == "input" || k == "select")
+            host::print("panel: function {}, display [{}]\n", card.functionDigit(), card.display());
+        else
+            host::print("{}\n", shown());
     } else {
         throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");
     }
@@ -1517,8 +1531,19 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         panel.clearEntry();
         host::print("panel: entry cleared\n");
     } else if (sub == "press") {
-        if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter");
-        const std::string k = toLower(a[2]);
+        const std::string k = a.size() > 2 ? toLower(a[2]) : std::string();
+        if (k == "input") {
+            panel.raiseDigit(panelInputKey(a));
+            host::print("panel: entry {}\n", panel.entry());
+            return;
+        }
+        if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter|select|input <1-4>");
+        if (k == "select") {
+            panel.selectNext();
+            host::print("panel: function {:X} ({})\n", panel.function(),
+                        processors::microcode::OperatorPanel::functionName(panel.function()));
+            return;
+        }
         using P = processors::microcode::OperatorPanel::Press;
         P press{};
         if (k == "load") press = P::Load;
@@ -1527,7 +1552,7 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "enter") press = P::Enter;
         else if (k == "display")
             throw MonitorError("press panel: Display needs the panel program (2462239.bin); use enter");
-        else throw MonitorError("press panel: the key must be load, start, stop or enter");
+        else throw MonitorError("press panel: the key must be load, start, stop, enter, select or input");
         host::print("{}\n", panel.press(press, bus));
     } else {
         throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");

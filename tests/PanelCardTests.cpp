@@ -204,6 +204,22 @@ TEST_CASE("panel card: display/alter control storage and LSR agree with the mode
     CHECK(op.press(OperatorPanel::Press::Enter, access).find("LSR 05 = BEEF") != std::string::npos);
 }
 
+TEST_CASE("panel card: the leftmost Input key raises the leftmost digit")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    Machine card(f, true);
+    PanelCard& p = *card.csp->panelCard();
+    p.setServiceSwitch(true);
+    p.settle(50);
+    REQUIRE(p.selectFunction(0xD));
+    REQUIRE(p.keyDigits(0));
+    p.press(PanelCard::Input3);
+    CHECK(p.display() == "1000");
+    p.press(PanelCard::Input0);
+    CHECK(p.display() == "1001");
+}
+
 TEST_CASE("panel card: a checkpoint mid-run holds the card, and the run goes on the same")
 {
     const Files f = files();
