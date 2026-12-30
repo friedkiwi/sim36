@@ -144,7 +144,8 @@ public:
     // The console's: nullptr too with no station in `role console`.
     processors::microcode::TwinaxDisplayStation* twinaxConsole() const;
     TwinaxDisplayHost* twinaxConsoleHost() const;
-    // A printer's twinax side, or nullptr.
+    // A printer's twinax side, or nullptr: none on a TWX1 bus or on a port
+    // the controller does not look at.
     const TwinaxPrinterHost* twinaxPrinter(const devices::VirtualPrinter& printer) const;
     // A TWX1 client is connected to one of the buses.
     bool twinaxClientConnected() const;

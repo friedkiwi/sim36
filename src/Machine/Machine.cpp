@@ -313,7 +313,8 @@ void Machine::plugTwinaxStations(processors::microcode::MicrocodeControlProcesso
     for (auto& ws : stations_)
         if (!config.twx1Bus(ws->port())) plugTwinaxDisplay(microcode, *ws);
     for (auto& p : printers_)
-        if (!config.twx1Bus(p->port())) plugTwinaxPrinter(microcode, *p);
+        if (!config.twx1Bus(p->port()) && p->port() < processors::microcode::TwinaxCabling::kScannedPorts)
+            plugTwinaxPrinter(microcode, *p);
 }
 
 void Machine::plugTwinaxDisplay(processors::microcode::MicrocodeControlProcessor& microcode, devices::VirtualWorkstation& ws)

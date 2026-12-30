@@ -78,6 +78,8 @@ public:
 class TwinaxCabling {
 public:
     static constexpr int kPorts = 8;
+    // IBM's controller code looks for stations on ports 0 to 3 only.
+    static constexpr int kScannedPorts = 4;
     static constexpr int kAddresses = 7;
 
     // Plug a station into port `port` at the station's own address;

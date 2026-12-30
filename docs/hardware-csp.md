@@ -2065,7 +2065,8 @@ code, so they stay in private scratch and never go in either repository.
 
 A configured printer (`set station <port.address> role printer`) is a
 `processors::microcode::TwinaxPrinterStation` on the same cabling, unless its
-bus is a TWX1 cable. It is powered on from the machine's power-on, so the
+bus is a TWX1 cable or a port from 4 up, which the controller's code never
+looks at (`show stations` says it is not connected). It is powered on from the machine's power-on, so the
 controller's scan of the cable finds and identifies it whatever its output.
 `machine::TwinaxPrinterHost` joins it to the printer's output (console,
 file, txtout, pdfout, tn5250) through `devices::VirtualPrinter`.

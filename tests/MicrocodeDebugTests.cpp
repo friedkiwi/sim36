@@ -707,6 +707,48 @@ TEST_CASE("snapshot: a microcode CSP machine's twinax printer goes on with its j
     CHECK_FALSE(stationOf(third)->modeSet());
 }
 
+TEST_CASE("snapshot: print data that waits for a TN5250 printer client is kept")
+{
+    using sim36::monitor::MachineSnapshot;
+    using sim36::processors::microcode::TwinaxPrinterStation;
+    const auto withPrinters = [](MicrocodeMachine& mm) {
+        for (const int port : {0, 4}) {
+            configuration::StationConfig s;
+            s.port = port;
+            s.address = 1;
+            s.role = "printer";
+            s.deviceCode = "PB";
+            s.printerOutput = "tn5250";
+            s.listenPort = 0;
+            mm.cfg.stations.push_back(s);
+        }
+    };
+    const auto stationOf = [](MicrocodeMachine& mm) {
+        return dynamic_cast<TwinaxPrinterStation*>(mm.csp().twinaxCabling().at(0, 1));
+    };
+    MicrocodeMachine first({kLiHigh12, branchTo(0x000)}, withPrinters);
+    // The controller never looks at port 4: that printer is not on the cable.
+    CHECK(first.csp().twinaxCabling().at(4, 1) == nullptr);
+    CHECK(contains(first.run({"show", "stations"}), "not connected: this machine has work station ports 0 to 3"));
+
+    TwinaxPrinterStation* station = stationOf(first);
+    REQUIRE(station != nullptr);
+    station->receive({0x13, 0x00});
+    station->receive({TwinaxPrinterStation::kWriteData});
+    station->receive({0x01, 0xC1, 0xC2, 0x15});
+    CHECK(contains(station->statusText(), "1 blocks waiting"));
+    const std::string checkpoint = (first.dir / "machine.s36").string();
+    MachineSnapshot::save(checkpoint, first.cfg, first.machine.get(), 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(checkpoint);
+    REQUIRE(loaded.runtime != nullptr);
+    MicrocodeMachine second({kLiHigh12, branchTo(0x000)}, withPrinters);
+    std::string failure;
+    REQUIRE_MESSAGE(second.machine->restoreCheckpoint(*loaded.runtime, failure), failure);
+    std::error_code ec;
+    fs::remove_all(loaded.mediaDirectory, ec);
+    CHECK(contains(stationOf(second)->statusText(), "0 blocks printed, 0 bytes, 1 blocks waiting"));
+}
+
 TEST_CASE("snapshot: a restore keeps the fixed disk stores where the drives look for them")
 {
     // The drives were built with pointers to their stores, so a restore may
