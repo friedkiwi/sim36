@@ -210,6 +210,16 @@ TEST_CASE("a command file keeps the reason a dialog shows")
     CHECK(error.failure().reason == "short");
 }
 
+TEST_CASE("a new session has its status before any command")
+{
+    CapturedIo io;
+    Events events;
+    SessionController controller(events, true);
+    CHECK(events.wait(controller.open("")).empty());
+    CHECK(controller.status().model == "advanced36");
+    CHECK_FALSE(controller.status().constructed);
+}
+
 TEST_CASE("status is readable while commands change the session")
 {
     CapturedIo io;

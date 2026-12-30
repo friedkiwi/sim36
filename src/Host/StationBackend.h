@@ -520,6 +520,11 @@ public:
     static constexpr int kMaxPrintDataPerRecord = 0xFFFF - kPrintRecordHeaderBytes;
     // The chain of print records sendDataStream puts on the wire.
     static std::vector<std::vector<uint8_t>> printRecords(const uint8_t* data, int offset, int length);
+    // The machine that printed is going: an open txtout, pdfout or tray job
+    // is finished, so the next machine starts one of its own.
+    void endMachineJob();
+    // Forget the open job without publishing it.
+    void dropJob();
     // End the job: RFC 2877 section 10.3's null print record, "the last
     // print command the server sends to the client for a print job", or
     // the txtout/pdfout job file or the finished tray job.  A job that printed nothing is not a job:
