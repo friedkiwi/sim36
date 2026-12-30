@@ -372,8 +372,13 @@ if(WIN32)
     target_link_libraries(sim36w PRIVATE sim36gui_model sim36core comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
+    # In a header: windres loses the quotes of a definition on its command line.
+    file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/gui/sim36w-version.h CONTENT
+"#define SIM36_VERSION_COMMAS @sim36_version_commas@,0
+#define SIM36_VERSION_TEXT \"@PROJECT_VERSION@\"
+" @ONLY)
     set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
-        COMPILE_DEFINITIONS "SIM36_VERSION_COMMAS=${sim36_version_commas},0;SIM36_VERSION_TEXT=\"${PROJECT_VERSION}\""
+        INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/generated/gui
         OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/Gui/sim36w.manifest;${CMAKE_SOURCE_DIR}/src/Gui/resource.h")
 endif()
 
