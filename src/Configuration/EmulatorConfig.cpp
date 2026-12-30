@@ -560,15 +560,13 @@ void EmulatorConfig::validate(const std::string& path)
     // the station unmatched.
     for (const StationConfig& s : stations) {
         const bool validOutput = s.printerOutput == "tn5250" || s.printerOutput == "console" ||
-                                 s.printerOutput == "file" || s.printerOutput == "txtout" ||
-                                 s.printerOutput == "pdfout";
+                                 StationConfig::isPathOutput(s.printerOutput);
         if (!validOutput)
             throw ConfigError(path, 0, "station " + s.id() +
-                " printer output must be tn5250, console, file, txtout, or pdfout");
+                " printer output must be tn5250, console, file, txtout, pdfout, or tray");
         if (!s.isPrinter() && (s.printerOutput != "tn5250" || !s.printerOutputPath.empty()))
             throw ConfigError(path, 0, "station " + s.id() + " is not a printer but has printer output configured");
-        const bool pathOutput = s.printerOutput == "file" || s.printerOutput == "txtout" ||
-                                s.printerOutput == "pdfout";
+        const bool pathOutput = StationConfig::isPathOutput(s.printerOutput);
         if (s.isPrinter() && pathOutput && s.printerOutputPath.empty())
             throw ConfigError(path, 0, "station " + s.id() + " " + s.printerOutput + " output needs a path");
         if (s.isPrinter() && s.printerOutput == "pdfout") {

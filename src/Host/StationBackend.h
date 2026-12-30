@@ -27,6 +27,7 @@
 
 #include "Host/ConsoleDisplay.h"
 #include "Host/GuardedTracer.h"
+#include "Host/PrintTray.h"
 #include "Host/Sockets.h"
 #include "Host/Telnet5250Session.h"
 #include "Monitor/Tracer.h"
@@ -450,6 +451,9 @@ public:
     // The ten-character object name: the device this session is.  Set from
     // the station's identity by the device model above.
     std::string objectName = "PRT       ";
+    // The station's port.address, for a tray job's description.  Set by the
+    // device model above.
+    std::string stationId;
 
     long long startupResponsesSent() const { return startupResponsesSent_; }
     long long printCompletesReceived() const { return printCompletesReceived_; }
@@ -496,7 +500,7 @@ public:
     static std::vector<std::vector<uint8_t>> printRecords(const uint8_t* data, int offset, int length);
     // End the job: RFC 2877 section 10.3's null print record, "the last
     // print command the server sends to the client for a print job", or
-    // the txtout/pdfout job file.  A job that printed nothing is not a job:
+    // the txtout/pdfout job file or the finished tray job.  A job that printed nothing is not a job:
     // no file, no null record, no "[end of job]", and false is not returned
     // for it - there was nothing to fail.  The bytes such a job held (SCS
     // positioning, say) are dropped for a local output and, for a client,
@@ -507,8 +511,8 @@ public:
     std::string name() const { return label(); }
 
     // What a local (non-network) output holds between two Output Data
-    // records: the console lister's carriage, and the txtout/pdfout job not
-    // yet ended.  A file output appends each record as it arrives and holds
+    // records: the console lister's carriage, and the txtout/pdfout/tray job
+    // not yet ended.  A file output appends each record as it arrives and holds
     // nothing.  The checkpoint carries this so a restored machine continues
     // the job it was printing.
     struct HostState {
@@ -519,6 +523,10 @@ public:
     void restoreHostState(const HostState& state)
     {
         console_ = state.console;
+        // The tray job that was printing stops here; the restored one gets a
+        // folder of its own.
+        tray_.abandon();
+        trayFailed_ = false;
         jobBytes_ = state.job;
         // The checkpoint does not say whether a console or client job had
         // printed; assuming it had costs at most one extra end of job.
@@ -541,10 +549,19 @@ private:
     std::string outputPath_;
     std::string paper_;
     std::ofstream outputFile_;
+    // txtout, pdfout and tray gather a job here and publish it when it ends.
+    bool jobOutput() const { return output_ == "txtout" || output_ == "pdfout" || output_ == "tray"; }
     std::vector<uint8_t> jobBytes_;
-    // Publish the txtout/pdfout job.  `published` says whether a file was
+    // Publish the txtout/pdfout/tray job.  `published` says whether one was
     // made: a job whose text is empty makes none.
     bool finishDirectoryJob(bool& published);
+    // A tray job is on disk from its first printed character on, so that it
+    // can be seen while it prints and survives a crash.
+    PrintTrayWriter tray_;
+    bool trayFailed_ = false;   // written whole at its end instead
+    bool startTrayJob(std::string& error);
+    void continueTrayJob(const uint8_t* data, std::size_t length);
+    bool finishTrayJob(const std::string& text);
     // For console, file and TN5250 output, whose bytes are not kept: did a stream
     // since the last end of job render any text?  A stream is judged on its
     // own, so a control sequence split across two streams can only make
@@ -552,7 +569,8 @@ private:
     bool streamPrinted_ = false;
     // A job that could not be written is kept, raw, as job-N.failed beside
     // the output, and the buffer is emptied so the next job starts clean.
-    void preserveFailedJob(const std::string& reason, const std::string& preferredName);
+    // False when it could not be kept either.
+    bool preserveFailedJob(const std::string& reason, const std::string& preferredName);
     // Console output is a stream: guest Output Data records can end in the
     // middle of either a word or an SCS control sequence.
     ScsRenderState console_;

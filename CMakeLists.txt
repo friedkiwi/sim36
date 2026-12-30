@@ -153,7 +153,9 @@ add_library(sim36core STATIC
     src/Host/HttpDownload.cpp
     src/Host/HostTerminal.cpp
     src/Host/OperatorIo.cpp
+    src/Host/PrinterPages.cpp
     src/Host/PrinterPdf.cpp
+    src/Host/PrintTray.cpp
     src/Host/SnusnuLink.cpp
     src/Host/SnusnuProtocol.cpp
     src/Host/Sockets.cpp
@@ -389,6 +391,7 @@ add_executable(sim36_tests
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
     tests/PrinterJobTests.cpp
+    tests/PrintTrayTests.cpp
     tests/CommLinesTests.cpp
     tests/CommLinesMlcaTests.cpp
     tests/SnusnuTests.cpp
