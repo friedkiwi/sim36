@@ -2096,6 +2096,13 @@ frame 1 has 20 on and frame 2 is 00. SSP keeps the job, and it goes on by
 itself when a client connects, also when the client left in mid-job
 (VERIFIED live with SSP 5.1). A snapshot carries the blocks that wait.
 
+OPEN: the setup's work station checkout lists the printer, but Enter on that
+list, which writes each station's address on it, ends in CSU-5200 for a
+printer. Nothing is sent to the printer: the program refuses its own buffer
+address, whose high byte is 00 where it expects 80. The byte comes from a
+Load Address of a direct operand with PACT DIR 00. With that byte set to 80 by
+hand the displays show their addresses and the printer prints its own.
+
 A tn5250 output without a client is a printer that is switched on and not
 ready: bit 20 of the first frame is on. It takes two blocks, reports its
 buffers full, and prints them when a client connects. An output that
