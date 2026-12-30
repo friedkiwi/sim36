@@ -369,9 +369,10 @@ if(WIN32)
 "#define SIM36_VERSION_COMMAS @sim36_version_commas@,0
 #define SIM36_VERSION_TEXT \"@PROJECT_VERSION@\"
 " @ONLY)
+    file(GLOB SIM36W_ICONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/Gui/res/*.ico)
     set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
         INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/generated/gui
-        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/Gui/sim36w.manifest;${CMAKE_SOURCE_DIR}/src/Gui/resource.h")
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/Gui/sim36w.manifest;${CMAKE_SOURCE_DIR}/src/Gui/resource.h;${SIM36W_ICONS}")
 endif()
 
 # ---------------------------------------------------------------------------

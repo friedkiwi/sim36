@@ -190,6 +190,8 @@ an incomplete disk and keeps its downloads.
 
 - Plain Win32. `sim36w.rc` holds the menus, dialogs, tab pages, shortcuts,
   strings, icons and version. Code maps their IDs to commands.
+- The program icon follows the covers of the System/36 manuals: a diagonal 36
+  and a red rule. `tools/make-gui-icons.py` draws the icons.
 - `sim36w.manifest` selects Common Controls 6, per-monitor DPI awareness and
   UTF-8.
 - x64, Windows 8 and later. Newer DPI functions are looked up at run time.

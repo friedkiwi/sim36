@@ -337,6 +337,8 @@ void MainWindow::dpiChanged(int dpi, const RECT* suggested)
 {
     HFONT old = font_;
     font_ = messageFont(dpi);
+    // The control does not scale its default padding; the font change applies it.
+    TabCtrl_SetPadding(tabs_, MulDiv(10, dpi, 96), MulDiv(4, dpi, 96));
     for (HWND w : {toolbar_, tabs_, status_}) SendMessageW(w, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     if (old != nullptr) DeleteObject(old);
     loadToolbarImages();
