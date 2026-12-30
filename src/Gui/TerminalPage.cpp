@@ -179,8 +179,7 @@ bool TerminalPage::translate(MSG& m)
     if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) return keyDown(m.wParam, m.lParam);
     if ((m.message == WM_KEYUP || m.message == WM_SYSKEYUP) && m.wParam == VK_CONTROL) {
         const Control was = std::exchange(control_, Control::None);
-        const Control now = (HIWORD(m.lParam) & KF_EXTENDED) != 0 ? Control::Right : Control::Left;
-        if (was == now) terminal_->key(now == Control::Right ? Key::FieldExit : Key::Reset);
+        if (was != Control::None) terminal_->key(was == Control::Right ? Key::FieldExit : Key::Reset);
     }
     return false;
 }
@@ -189,7 +188,7 @@ bool TerminalPage::keyDown(WPARAM key, LPARAM lp)
 {
     if (key == VK_CONTROL) {
         if ((HIWORD(lp) & KF_REPEAT) == 0)
-            control_ = (HIWORD(lp) & KF_EXTENDED) != 0 ? Control::Right : Control::Left;
+            control_ = (HIWORD(lp) & KF_EXTENDED) != 0 || down(VK_RCONTROL) ? Control::Right : Control::Left;
         return false;
     }
     control_ = Control::None;
