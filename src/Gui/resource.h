@@ -88,5 +88,25 @@
 #define IDS_FILTER_DISKETTE 3031
 #define IDS_FILTER_TAPE 3032
 #define IDS_VERSION 3033
+// The operator panel: dialog 440, controls 2300, strings 3400.
+#define IDD_PANEL 440
+#define IDC_PANEL_FUNCTION 2300
+#define IDC_PANEL_KEY_NORMAL 2301
+#define IDC_PANEL_KEY_SERVICE 2302
+#define IDC_PANEL_KEY_MANUAL 2303
+#define IDC_PANEL_DISPLAY 2304
+#define IDC_PANEL_DATA 2305
+#define IDC_PANEL_DATA_SET 2306
+#define IDC_PANEL_CLEAR 2307
+#define IDC_PANEL_LOAD 2308
+#define IDC_PANEL_START 2309
+#define IDC_PANEL_STOP 2310
+#define IDC_PANEL_ENTER 2311
+#define IDC_PANEL_FLIP 2312
+#define IDC_PANEL_LIGHT_FIRST 2320
+#define IDC_PANEL_LIGHT_LAST 2323
+#define IDS_TAB_PANEL 3400
+// Four with the panel card, then four without.
+#define IDS_PANEL_LIGHT_FIRST 3401
 // Toolbar texts: 3100 + (command - 1000).
 #define IDS_TOOLBAR_BASE 3100

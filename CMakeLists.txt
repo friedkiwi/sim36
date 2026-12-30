@@ -116,8 +116,11 @@ target_link_libraries(sim36_snusnu_wire PUBLIC protobuf::libprotobuf)
 # terminal and no user interface; it prints and asks through host::OperatorIo.
 # ---------------------------------------------------------------------------
 add_library(sim36core STATIC
+    src/Configuration/ConfigCheck.cpp
+    src/Configuration/ConfigChoices.cpp
     src/Configuration/EmulatorConfig.cpp
     src/Configuration/IplSourceTable.cpp
+    src/Configuration/SettingRules.cpp
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
     src/Devices/CommLines.cpp
@@ -186,6 +189,8 @@ add_library(sim36core STATIC
     src/Monitor/MediaInspection.cpp
     src/Monitor/MediaCommands.cpp
     src/Monitor/PanicDump.cpp
+    src/Monitor/CommandFileReview.cpp
+    src/Monitor/ConfigurationDraft.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
     src/Monitor/DebugCommands.cpp
@@ -351,6 +356,7 @@ if(WIN32)
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
+        src/Gui/PanelPage.cpp
         src/Gui/TerminalPage.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp
@@ -362,11 +368,16 @@ if(WIN32)
     else()
         target_link_options(sim36w PRIVATE -municode)
     endif()
-    target_link_libraries(sim36w PRIVATE sim36gui_model comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(sim36w PRIVATE sim36gui_model advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
+    # In a header: windres loses the quotes of a definition on its command line.
+    file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/gui/sim36w-version.h CONTENT
+"#define SIM36_VERSION_COMMAS @sim36_version_commas@,0
+#define SIM36_VERSION_TEXT \"@PROJECT_VERSION@\"
+" @ONLY)
     set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
-        COMPILE_DEFINITIONS "SIM36_VERSION_COMMAS=${sim36_version_commas},0;SIM36_VERSION_TEXT=\"${PROJECT_VERSION}\""
+        INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/generated/gui
         OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/Gui/sim36w.manifest;${CMAKE_SOURCE_DIR}/src/Gui/resource.h")
 endif()
 
@@ -383,6 +394,8 @@ add_executable(sim36_tests
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
     tests/SaveConfigTests.cpp
+    tests/SettingMessageTests.cpp
+    tests/ConfigDraftTests.cpp
     tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp

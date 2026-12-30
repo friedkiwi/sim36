@@ -6,6 +6,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "Configuration/EmulatorConfig.h"
 
@@ -19,6 +20,12 @@ public:
     // the same definition.  A definition entirely at its defaults renders as
     // the single line kAllDefaultsComment.
     static std::string renderReplay(const configuration::EmulatorConfig& config);
+    // The same, one line each, comments included.  Both throw
+    // std::invalid_argument for a value with a newline in it.  A credential
+    // is never written; a comment stands for one that was typed.
+    static std::vector<std::string> renderCommands(const configuration::EmulatorConfig& config);
+    // Whether the line is one of the comments renderCommands writes.
+    static bool isOwnComment(const std::string& line);
     static constexpr const char* kAllDefaultsComment = "# all settings are at their defaults";
     // The machine's devices only: media and communications lines.
     static std::string renderDevices(const configuration::EmulatorConfig& config);

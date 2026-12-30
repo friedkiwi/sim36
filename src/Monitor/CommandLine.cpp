@@ -17,9 +17,20 @@ bool escapableUnquoted(char c) { return c == '\\' || c == '\'' || c == '"' || c 
 
 std::vector<std::string> CommandLine::tokenize(const std::string& line)
 {
+    bool comment = false;
+    return tokenize(line, comment);
+}
+
+std::vector<std::string> CommandLine::tokenize(const std::string& line, bool& comment)
+{
+    comment = false;
     std::size_t first = 0;
     while (first < line.size() && isSpace(line[first])) ++first;
-    if (first == line.size() || line[first] == '#' || line[first] == ';') return {};
+    if (first == line.size()) return {};
+    if (line[first] == '#' || line[first] == ';') {
+        comment = true;
+        return {};
+    }
 
     std::vector<std::string> words;
     std::string word;
@@ -65,7 +76,10 @@ std::vector<std::string> CommandLine::tokenize(const std::string& line)
             quote = c;
             continue;
         }
-        if (c == ';') break;
+        if (c == ';') {
+            comment = true;
+            break;
+        }
         if (isSpace(c)) {
             if (wordStarted) {
                 words.push_back(word);

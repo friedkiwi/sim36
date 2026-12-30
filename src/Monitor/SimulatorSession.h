@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "Configuration/ConfigCheck.h"
 #include "Configuration/EmulatorConfig.h"
 #include "Host/LocalTerminals.h"
 #include "Host/OperatorIo.h"
@@ -43,6 +44,18 @@ public:
     using host::TaskError::TaskError;
 };
 
+// applyConfiguration refused a draft: every problem, with its field.  The
+// message is the first problem's.
+class ConfigurationError : public MonitorError {
+public:
+    explicit ConfigurationError(std::vector<configuration::ConfigProblem> problems)
+        : MonitorError(problems.empty() ? std::string() : problems.front().message), problems_(std::move(problems)) {}
+    const std::vector<configuration::ConfigProblem>& problems() const { return problems_; }
+
+private:
+    std::vector<configuration::ConfigProblem> problems_;
+};
+
 // A command file stopped at a line.  The message already carries the file
 // name and line number.
 class CommandFileError : public std::runtime_error {
@@ -52,6 +65,17 @@ public:
 };
 
 class AutoInstallTarget;
+
+// The operator panel as it stands.
+struct PanelState {
+    bool card = false;       // the panel's own program runs it
+    int function = 0;        // 1 to E, 0 when the display shows none
+    std::string key;         // normal, service or manual
+    std::string display;
+    // With the card: console, program, processor, output display; without
+    // it: program check, system in use, console check, power off.
+    std::array<bool, 4> lights{};
+};
 
 // What a program shows about the session, readable from any thread.
 struct SessionStatus {
@@ -96,6 +120,10 @@ public:
     // commands.
     std::vector<host::TerminalSessionInfo> terminalSessions();
 
+    // Nothing without a machine or on a CSP without a panel.  From the thread
+    // that runs the commands.
+    std::optional<PanelState> panelState();
+
     void activateConfiguredServices();
 
     // The session a program starts with: from a command file, a legacy INI
@@ -123,6 +151,21 @@ public:
     // one line per problem and returns false when there was one.
     static bool checkFile(const std::string& path);
     const configuration::EmulatorConfig& definition() const { return definition_; }
+    // Everything wrong with a draft of the definition, field by field:
+    // checkDraft(), and whether a disk image other than the current one can
+    // be opened.  Changes nothing and can be called with a machine running.
+    std::vector<configuration::ConfigProblem> checkConfiguration(const configuration::EmulatorConfig& draft) const;
+    // Replaces the definition with the draft in one step and brings the
+    // listeners in line with it; what did not change keeps its clients.
+    //  * Refused while a machine is constructed: reset first.
+    //  * Throws ConfigurationError, changing nothing, unless every problem
+    //    is one that only stops an IPL.
+    //  * The diskette and tape drives stay as the session has them: they
+    //    change while a machine runs, through `attach`, `detach` and `set`.
+    //  * A listener that cannot open leaves its station (or the
+    //    multiplexer, or the TWX1 bus) without one, as at the prompt: the
+    //    draft is applied, a warning is printed, and the problem returned.
+    std::vector<configuration::ConfigProblem> applyConfiguration(configuration::EmulatorConfig draft);
     // Where the terminal multiplexer listens; empty when it is not running.
     std::string multiplexerEndpoint() const;
     // The IPL ROS words a hardware CSP of `model` loads at power-on: the
@@ -174,8 +217,8 @@ private:
     void setDefinition(const Args& a);
     void setTerminal(const Args& a);
     void setMachine(const Args& a);
-    void setStorage(const std::string& value);
     void dropStorageTheModelLacks();
+    void setStorage(const std::string& value);
     void setDevice(const Args& a);
     void setStation(const Args& a);
     void setMultiplex(const Args& a);
@@ -196,6 +239,7 @@ private:
     void setTwx1(const Args& a);
     // Bring the TWX1 listeners in line with the definition.
     void reconcileTwx1();
+    void closeMovedTwx1();
     void setLine(const Args& a);
     void showConfigurableStations();
     void showStatus();
@@ -203,6 +247,15 @@ private:
     void showTerminals();
     void signalConstructedMachine();
     void reconcileListeners();
+    // Whether the backend is what the definition asks of the station.
+    bool backendFits(const configuration::StationConfig& s, host::StationBackend* backend) const;
+    // Close a station's backend, with a warning when a client is on it.
+    void closeStationBackend(const std::string& id, bool defined);
+    // Bring the multiplexer in line with a definition that replaced `old`.
+    void reconcileMultiplexer(const configuration::EmulatorConfig& old);
+    // A listener that cannot bind: collected while a draft is applied, else
+    // an error or a warning (bindFailureIsFatal).
+    void listenerFailed(configuration::ConfigField field, const std::string& message);
     void disposeStationBackends();
     void startMultiplexer();
     void reportMultiplexer();
@@ -255,6 +308,8 @@ private:
     bool bindFailureIsFatal() const;
 
     configuration::EmulatorConfig definition_;
+    // Where listenerFailed collects while applyConfiguration runs.
+    std::vector<configuration::ConfigProblem>* applyWarnings_ = nullptr;
     // The mode `set diskette0` and `set tape0` chose for a medium attached
     // without one.
     std::optional<bool> disketteTab_;
