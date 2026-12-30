@@ -349,6 +349,7 @@ add_library(sim36gui_model STATIC
     src/Gui/DisplayTerminal.cpp
     src/Gui/Model/ConfigDraft.cpp
     src/Gui/Model/MachineFile.cpp
+    src/Gui/Model/NewMedium.cpp
     src/Gui/Model/TaskFeed.cpp
     src/Gui/Model/PrinterJobs.cpp
     src/Gui/Model/RowSync.cpp
@@ -362,6 +363,7 @@ if(WIN32)
         src/Gui/ConfigForm.cpp
         src/Gui/ConfigPage.cpp
         src/Gui/NewMachineWizard.cpp
+        src/Gui/NewMediumDialog.cpp
         src/Gui/TaskWindow.cpp
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
@@ -374,7 +376,7 @@ if(WIN32)
         src/Gui/Segments.cpp
         src/Gui/SrcDisplay.cpp
         src/Gui/TerminalPage.cpp
-        src/Gui/TerminalsPage.cpp
+        src/Gui/TerminalsWindow.cpp
         src/Gui/Worker.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp

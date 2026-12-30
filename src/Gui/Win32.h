@@ -56,6 +56,8 @@ HFONT fixedFont(int dpi, int points);
 std::wstring chooseFile(HWND owner, bool save, UINT filter, const std::wstring& start = {},
                         const wchar_t* extension = nullptr, bool askReplace = true, int* type = nullptr);
 std::wstring chooseFolder(HWND owner, const std::wstring& start = {});
+// The user's Documents folder; empty when there is none.
+std::wstring documentsFolder();
 
 // Message boxes with the program's name as the title.
 void showError(HWND owner, const std::wstring& message);

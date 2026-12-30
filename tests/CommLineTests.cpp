@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -166,39 +167,39 @@ TEST_CASE("comm line: the walk's interface-code arms and its unit-bit table")
 {
     monitor::Tracer trace;
     auto walk = [&trace](std::vector<uint8_t> udt) {
-        machine::MachineState m(1024 * 1024);
+        auto m = std::make_unique<machine::MachineState>(1024 * 1024);
         udt.resize(4096, 0);
-        GuestLowStorage::walkUnitDefinitionTable(m, trace, udt.data(), static_cast<int>(udt.size()));
+        GuestLowStorage::walkUnitDefinitionTable(*m, trace, udt.data(), static_cast<int>(udt.size()));
         return m;
     };
 
     // Unit 5 is the high nibble of 086E: 08 shifted left four.
-    machine::MachineState u5 = walk(walkRecord(0x80, 5, {0x00, 0x00, 0xEC, 0x00, 0x00}));
-    CHECK(u5.readByte(0x0820) == 0x08);
-    CHECK(u5.readByte(0x086E) == 0x80);
-    CHECK(u5.readByte(0x086F) == 0x00);
+    const auto u5 = walk(walkRecord(0x80, 5, {0x00, 0x00, 0xEC, 0x00, 0x00}));
+    CHECK(u5->readByte(0x0820) == 0x08);
+    CHECK(u5->readByte(0x086E) == 0x80);
+    CHECK(u5->readByte(0x086F) == 0x00);
 
     // Interface 21 files the bit and the bit shifted right four, and with
     // configure[0] bit 02 sets 08AF bit 02.
-    machine::MachineState x21 = walk(walkRecord(0x81, 2, {0x02, 0x00, 0x21, 0x00, 0x00}));
-    CHECK(x21.readByte(0x086F) == 0x44);
-    CHECK(x21.readByte(0x08AF) == 0x02);
+    const auto x21 = walk(walkRecord(0x81, 2, {0x02, 0x00, 0x21, 0x00, 0x00}));
+    CHECK(x21->readByte(0x086F) == 0x44);
+    CHECK(x21->readByte(0x08AF) == 0x02);
 
     // Interface AC files only the shifted bit; an unknown code files none.
-    machine::MachineState ac = walk(walkRecord(0x82, 1, {0x00, 0x00, 0xAC, 0x00, 0x00}));
-    CHECK(ac.readByte(0x086F) == 0x08);
-    machine::MachineState other = walk(walkRecord(0x82, 1, {0x00, 0x00, 0x99, 0x00, 0x00}));
-    CHECK(other.readByte(0x086F) == 0x00);
-    CHECK(other.readByte(0x0820) == 0x80);
+    const auto ac = walk(walkRecord(0x82, 1, {0x00, 0x00, 0xAC, 0x00, 0x00}));
+    CHECK(ac->readByte(0x086F) == 0x08);
+    const auto other = walk(walkRecord(0x82, 1, {0x00, 0x00, 0x99, 0x00, 0x00}));
+    CHECK(other->readByte(0x086F) == 0x00);
+    CHECK(other->readByte(0x0820) == 0x80);
 
     // A unit with no entry in the table (0, or above 8) has no bit.
-    machine::MachineState u9 = walk(walkRecord(0x82, 9, {0x00, 0x00, 0xEC, 0x00, 0x00}));
-    CHECK(u9.readByte(0x0820) == 0x00);
+    const auto u9 = walk(walkRecord(0x82, 9, {0x00, 0x00, 0xEC, 0x00, 0x00}));
+    CHECK(u9->readByte(0x0820) == 0x00);
 
     // The LAN arm uses the same table for its units 1 and 2.
-    machine::MachineState lan = walk(walkRecord(0x75, 1, {0x01, 0x00, 0x75, 0x00, 0x00}));
-    CHECK(lan.readByte(0x086B) == 0x80);
-    CHECK(lan.readByte(0x08B0) == (0x04 | 0x08));
+    const auto lan = walk(walkRecord(0x75, 1, {0x01, 0x00, 0x75, 0x00, 0x00}));
+    CHECK(lan->readByte(0x086B) == 0x80);
+    CHECK(lan->readByte(0x08B0) == (0x04 | 0x08));
 }
 
 TEST_CASE("comm line: replacing a volume table's lines keeps every other record")
