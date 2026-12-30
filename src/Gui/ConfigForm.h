@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "Gui/Model/ChoiceLabels.h"
 #include "Gui/Model/ConfigDraft.h"
 #include "Gui/Win32.h"
 
@@ -27,6 +28,9 @@ struct FieldBinding {
     const char* field;
     const char* value = nullptr;   // Option only
 };
+
+// What the lists show for a value of a field.
+std::wstring labelText(const std::string& field, const std::string& value);
 
 class ConfigForm {
 public:

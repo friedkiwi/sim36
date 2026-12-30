@@ -195,14 +195,18 @@ Pages: Machine, Storage, Stations, Network, Communications, Advanced.
 - Choices come from the core's tables, so only valid ones are offered.
 - Edits go to a draft. Apply checks the whole draft and commits it in one
   step; an error is shown beside its field.
-- With a machine constructed, Apply is "Reset and Apply" and asks first.
+- With a machine constructed the fields are read-only, and a line says to reset
+  the machine first.
+- The draft follows the session's definition until it is edited. Open, New and
+  Exit ask before edits are lost.
 - Show Commands lists the draft as `save config` writes it.
 - A typed router credential is marked as not saved.
 - Apply leaves the diskette and tape drives alone; they have their own
   commands. A listener that cannot open does not undo it: the draft is applied
   and the field gets a warning, as at the prompt.
 
-Built in the core:
+Built: `Gui/ConfigPage` with a `Gui/ConfigForm` per page, over
+`Gui/Model/ConfigDraft`, which has no Windows in it. In the core:
 
 | Part | Where |
 | --- | --- |
@@ -220,6 +224,8 @@ table has a URL, asks first, saves to the per-user folder and puts the full
 path in the draft.
 
 ### Autoinstall
+
+Built: `Gui/NewMachineWizard`, and `Gui/TaskWindow` for progress.
 
 File > New Machine: install SSP, use an existing disk, or start empty. The
 install wizard asks for the release, then the disk, then shows what will be

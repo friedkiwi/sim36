@@ -3,7 +3,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <set>
 
+#include "Gui/Model/ChoiceLabels.h"
 #include "Gui/Model/ConfigDraft.h"
 #include "Gui/Model/MachineFile.h"
 #include "Gui/Model/TaskFeed.h"
@@ -89,7 +91,7 @@ TEST_CASE("a model the IPL detects reaches a draft with edits")
     session.modelOrigin = configuration::ModelOrigin::IplDiskette;
     d.follow(session);
     CHECK(d.value(Field::machine("model")) == "auto");
-    CHECK(d.choices(Field::machine("model")).front().description == "5362");
+    CHECK(d.config().model == "5362");
     CHECK(d.value(Field::advanced("task-work-area-sectors")) == "90");
 }
 
@@ -189,20 +191,71 @@ TEST_CASE("a typed router credential is an edit and is never in the commands")
     ConfigDraft d = draftOf(builtIn());
     CHECK_FALSE(d.applies(lineField("snusnu")));
     d.set(lineField("snusnu-link"), "on");
-    d.set(lineField("token-from"), "env");
-    CHECK_FALSE(problemAt(d, lineField("snusnu-token")).empty());
-    d.set(lineField("snusnu-token"), "TOKEN");
-    CHECK(problemAt(d, lineField("snusnu-token")).empty());
-    CHECK(d.config().commLines.front().snusnuTokenSource == "env:TOKEN");
-    const EmulatorConfig applied = d.config();
-    d.reset(applied);
-    d.set(lineField("token-from"), "typed");
     d.set(lineField("snusnu-token"), "hunter2");
+    CHECK(d.problems().empty());
     CHECK(d.edited());
     for (const std::string& line : monitor::ConfigurationRenderer::renderCommands(d.config()))
         CHECK(line.find("hunter2") == std::string::npos);
     d.set(lineField("installed"), "off");
     CHECK(contains(monitor::ConfigurationRenderer::renderCommands(d.config()), "set line1 none"));
+}
+
+TEST_CASE("a router credential from a variable or file stays until one is typed")
+{
+    EmulatorConfig session = builtIn();
+    session.commLines.front().snusnu = true;
+    session.commLines.front().snusnuTokenSource = "env:TOKEN";
+    ConfigDraft d = draftOf(session);
+    CHECK(d.value(lineField("token-source")) == "env:TOKEN");
+    CHECK(d.value(lineField("snusnu-token")).empty());
+    d.set(lineField("snusnu-partner"), "NET.PEER");
+    CHECK(d.config().commLines.front().snusnuTokenSource == "env:TOKEN");
+    d.set(lineField("snusnu-token"), "hunter2");
+    CHECK(d.config().commLines.front().snusnuTokenSource.empty());
+    CHECK(d.value(lineField("token-source")).empty());
+    d.set(lineField("snusnu-token"), "");
+    CHECK(d.config().commLines.front().snusnuTokenSource == "env:TOKEN");
+}
+
+TEST_CASE("each choice has one label, and none shows a device code")
+{
+    ConfigDraft d = draftOf(builtIn());
+    const std::string printer = d.addStation();
+    d.set(stationField(printer, "role"), "printer");
+    std::vector<Field> lists;
+    for (const char* f : {"model", "storage", "csp-type", "csp-attachments", "ipl-source", "ipl-type"})
+        lists.push_back(Field::machine(f));
+    for (const char* f : {"role", "device-code", "access"}) lists.push_back(stationField("0.0", f));
+    for (const char* f : {"device-code", "output", "paper"}) lists.push_back(stationField(printer, f));
+    d.set(Field::machine("csp-type"), "microcode");
+    for (const Field& f : lists) {
+        std::set<std::pair<unsigned, std::string>> seen;
+        CHECK_FALSE(d.choices(f).empty());
+        for (const ConfigDraft::Choice& c : d.choices(f)) {
+            const gui::ChoiceLabel l = gui::choiceLabel(f.field, c.value);
+            CAPTURE(c.value);
+            CHECK((l.id != 0) != !l.text.empty());
+            CHECK(seen.insert({l.id, l.text}).second);
+            if (f.field == "device-code") CHECK(l.text != c.value);
+        }
+    }
+    CHECK(gui::choiceLabel("device-code", "11").text == "3180 Model 2");
+    CHECK(gui::choiceLabel("csp-type", "advanced36").text == "advanced36");
+    CHECK(gui::choiceLabel("csp-type", "microcode").text == "microcode");
+}
+
+TEST_CASE("a DBCS display is not offered, but a file that has one keeps it")
+{
+    EmulatorConfig session = builtIn();
+    ConfigDraft d = draftOf(session);
+    CHECK_FALSE(offers(d, stationField("0.0", "device-code"), "31"));
+    session.stations.front().deviceCode = "31";
+    session.stations.front().deviceCodeGiven = true;
+    d = draftOf(session);
+    CHECK(offers(d, stationField("0.0", "device-code"), "31"));
+    CHECK(d.value(stationField("0.0", "device-code")) == "31");
+    CHECK(gui::choiceLabel("device-code", "31").id != 0);
+    CHECK_FALSE(d.edited());
 }
 
 TEST_CASE("what applying said stays at the field until it changes")

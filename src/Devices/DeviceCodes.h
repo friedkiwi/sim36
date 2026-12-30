@@ -44,6 +44,7 @@ public:
     // virtual printer implementation, and its role implies this identity.
     static constexpr const char* kPrinterRoleCode = "PB";
     static bool isPrinterRoleCode(const std::string& code);   // any case
+    static bool isDbcsDisplay(const std::string& code);
 };
 
 }  // namespace sim36::devices

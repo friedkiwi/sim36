@@ -28,7 +28,7 @@ public:
     const std::string& station() const { return station_; }
     bool isConsole() const { return station_ == "0.0"; }
     // Shows the display but takes no keys, while an installation uses it.
-    void setLocked(bool locked) { terminal_->setLocked(locked); }
+    void setLocked(bool locked) override { terminal_->setLocked(locked); }
 
     std::wstring title() const override;
     HWND window() const override { return window_; }

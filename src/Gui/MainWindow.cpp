@@ -148,9 +148,12 @@ bool MainWindow::translate(MSG& m)
     if (GetAncestor(m.hwnd, GA_ROOT) != window_) return false;
     const int shown = shownPage();
     Page* page = shown >= 0 && shown < static_cast<int>(pages_.size()) ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
+    // A page with a dialog takes every key it is offered.
+    const bool pageFirst = page != nullptr && page->wantsAllKeys();
+    if (!pageFirst && TranslateAcceleratorW(window_, accelerators_, &m) != 0) return true;
     if (page != nullptr && page->translate(m)) return true;
-    if (TranslateAcceleratorW(window_, accelerators_, &m) != 0) return true;
-    return (page == nullptr || !page->wantsAllKeys()) && IsDialogMessageW(window_, &m) != 0;
+    if (pageFirst) return TranslateAcceleratorW(window_, accelerators_, &m) != 0;
+    return IsDialogMessageW(window_, &m) != 0;
 }
 
 // ---- the session thread ------------------------------------------------------
@@ -307,6 +310,7 @@ void MainWindow::insertPage(std::size_t at, std::unique_ptr<Page> page)
     item.mask = TCIF_TEXT;
     item.pszText = const_cast<wchar_t*>(title.c_str());
     TabCtrl_InsertItem(tabs_, static_cast<int>(at), &item);
+    if (installing_) page->setLocked(true);
     pages_.insert(pages_.begin() + static_cast<std::ptrdiff_t>(at), std::move(page));
 }
 
@@ -599,6 +603,10 @@ void MainWindow::menuCommand(int id)
         break;
     }
     case IDM_MACHINE_TERMINALS: networkTerminals_->show(); break;
+    case IDM_MACHINE_CONFIG:
+        for (std::size_t i = 0; i < pages_.size(); ++i)
+            if (dynamic_cast<ConfigPage*>(pages_[i].get()) != nullptr) showPage(static_cast<int>(i));
+        break;
     case IDM_DISKETTE_INSERT: attach("diskette0", IDS_FILTER_DISKETTE); break;
     case IDM_DISKETTE_EJECT: command("eject diskette0"); break;
     case IDM_TAPE_MOUNT: attach("tape0", IDS_FILTER_TAPE); break;
@@ -696,7 +704,8 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     refresh();
     std::wstring details = text(IDS_END_DISK, widen(choice.install.disk)) + L"\r\n";
     if (result.cancelled) {
-        showInstallEnd(window_, text(installStarted_ ? IDS_INSTALL_INCOMPLETE : IDS_INSTALL_CANCELLED), details);
+        // Nothing to say when nothing was written.
+        if (installStarted_) showInstallEnd(window_, text(IDS_INSTALL_INCOMPLETE), details);
         return;
     }
     const auto line = [&details](UINT id, const std::string& value) {
@@ -705,7 +714,8 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     const auto list = [&details](UINT id, const std::vector<std::string>& names) {
         if (names.empty()) return;
         details += L"\r\n" + text(id) + L"\r\n";
-        for (const std::string& n : names) details += L"    " + widen(n) + L"\r\n";
+        // Without the part numbers and reasons, which the transcript has.
+        for (const std::string& n : names) details += L"    " + widen(n.substr(0, n.find(" ("))) + L"\r\n";
     };
     if (!result.ok()) {
         line(IDS_END_STEP, result.failure.step);

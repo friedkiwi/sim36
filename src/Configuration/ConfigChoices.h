@@ -47,7 +47,8 @@ std::vector<Choice> iplTypes();
 // The roles a station at this id can have: 0.0 is never a printer.
 std::vector<Choice> stationRoles(int port, int address);
 // The codes a station can have.  For a printer that is only PB, whatever
-// SSP's own table lists (devices::DeviceCodes::list).
+// SSP's own table lists (devices::DeviceCodes::list).  DBCS displays are
+// taken by the commands but not offered: the terminals have no DBCS.
 std::vector<Choice> deviceCodes(bool printer);
 // `takesPath` for a value: settings::outputTakesPath.
 std::vector<Choice> printerOutputs();
