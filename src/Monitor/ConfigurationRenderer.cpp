@@ -81,9 +81,9 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
                                               s.id(), s.role, s.deviceCode);
         if (s.isPrinter()) {
             description += " output=";
-            description += (s.printerOutput == "file" || s.printerOutput == "txtout" || s.printerOutput == "pdfout")
+            description += StationConfig::isPathOutput(s.printerOutput)
                 ? s.printerOutput + " " + s.printerOutputPath : s.printerOutput;
-            if (s.printerOutput == "pdfout") description += " paper=" + s.printerPaper;
+            if (s.printerOutput == "pdfout" || s.printerOutput == "tray") description += " paper=" + s.printerPaper;
         }
         // The multiplexer replaces only display listeners.  Printer TN5250
         // endpoints remain active and should still be reported.
@@ -172,11 +172,6 @@ std::string ConfigurationRenderer::renderMachine(const EmulatorConfig& c)
 
 namespace {
 
-bool pathOutput(const std::string& output)
-{
-    return output == "file" || output == "txtout" || output == "pdfout";
-}
-
 // The `set station` lines that turn `from` into `to`, applying each line's
 // effect to `from` as SimulatorSession::setStation does, so that a later
 // line is chosen against what the earlier ones left behind.
@@ -203,13 +198,13 @@ void renderStationChanges(StationConfig from, const StationConfig& to, bool crea
         }
     };
     auto setOutput = [&](const std::string& output, const std::string& path) {
-        if (pathOutput(output))
+        if (StationConfig::isPathOutput(output))
             out.push_back(fmt::format("set station {} output {} {}", id, output,
                                       ConfigurationRenderer::quoteArgument(absolutePath(path))));
         else
             out.push_back(fmt::format("set station {} output {}", id, output));
         from.printerOutput = output;
-        from.printerOutputPath = pathOutput(output) ? path : std::string();
+        from.printerOutputPath = StationConfig::isPathOutput(output) ? path : std::string();
         if (output != "tn5250") from.listenPort = 0;
     };
 

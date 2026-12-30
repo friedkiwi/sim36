@@ -1456,7 +1456,7 @@ PrinterBackend::~PrinterBackend()
     // and the session is still closed and its reader joined below.
     try {
         bool published = false;
-        if ((output_ == "txtout" || output_ == "pdfout") && !jobBytes_.empty()) finishDirectoryJob(published);
+        if (jobOutput() && !jobBytes_.empty()) finishDirectoryJob(published);
         outputFile_.close();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s: pending print job could not be saved: %s\n", label().c_str(), e.what());
@@ -1512,14 +1512,14 @@ std::vector<uint8_t> PrinterBackend::startupResponse(const std::string& code, co
 
 bool PrinterBackend::jobHasOutput() const
 {
-    if (output_ == "txtout" || output_ == "pdfout")
+    if (jobOutput())
         return !renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size())).empty();
     return streamPrinted_;
 }
 
 bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
 {
-    if (output_ != "txtout" && output_ != "pdfout" && length > 0 && !streamPrinted_)
+    if (!jobOutput() && length > 0 && !streamPrinted_)
         streamPrinted_ = !renderTextBytes(data + offset, length).empty();
     if (output_ == "console") {
         for (const std::string& line : renderConsoleBytes(data, offset, length, console_, false))
@@ -1546,8 +1546,11 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
         bytesSent_ += length;
         return true;
     }
-    if (output_ == "txtout" || output_ == "pdfout") {
-        if (length > 0) jobBytes_.insert(jobBytes_.end(), data + offset, data + offset + length);
+    if (jobOutput()) {
+        if (length > 0) {
+            jobBytes_.insert(jobBytes_.end(), data + offset, data + offset + length);
+            if (output_ == "tray") continueTrayJob(data + offset, static_cast<std::size_t>(length));
+        }
         recordsSent_++;
         bytesSent_ += length;
         return true;
@@ -1600,7 +1603,7 @@ std::string PrinterBackend::renderTextDataStream(const uint8_t* data, int offset
 // printer: the raw data stream is kept beside the output, named after the
 // job number it would have had, and the buffer is emptied so the next job
 // is a job of its own.
-void PrinterBackend::preserveFailedJob(const std::string& reason, const std::string& preferredName)
+bool PrinterBackend::preserveFailedJob(const std::string& reason, const std::string& preferredName)
 {
     namespace fs = std::filesystem;
     auto firstFree = [](const fs::path& directory, const std::string& stem) {
@@ -1640,6 +1643,7 @@ void PrinterBackend::preserveFailedJob(const std::string& reason, const std::str
         trace_->ws("{}: printer job failed ({}); its {} raw bytes could not be saved, the job is lost",
                    label(), reason, jobBytes_.size());
     jobBytes_.clear();
+    return !saved.empty();
 }
 
 bool PrinterBackend::finishDirectoryJob(bool& published)
@@ -1647,6 +1651,7 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
     published = false;
     if (jobBytes_.empty()) return true;
     const std::string text = renderTextBytes(jobBytes_.data(), static_cast<int>(jobBytes_.size()));
+    if (output_ == "tray" && (tray_.open() || !text.empty())) return published = finishTrayJob(text);
     if (text.empty()) {
         trace_->ws("{}: end of job, {} bytes of data stream print nothing; no job file", label(),
                    jobBytes_.size());
@@ -1725,6 +1730,54 @@ bool PrinterBackend::finishDirectoryJob(bool& published)
     return true;
 }
 
+// Start the tray job with everything the guest has sent for it.
+bool PrinterBackend::startTrayJob(std::string& error)
+{
+    return tray_.begin(outputPath_, stationId, paper_, error) &&
+           tray_.append(jobBytes_.data(), jobBytes_.size(), error);
+}
+
+// jobBytes_ already has the new data.  A tray that cannot be written is
+// tried once more when the job ends, and reported then.
+void PrinterBackend::continueTrayJob(const uint8_t* data, std::size_t length)
+{
+    if (trayFailed_) return;
+    std::string error;
+    if (tray_.open()) trayFailed_ = !tray_.append(data, length, error);
+    else if (jobHasOutput()) trayFailed_ = !startTrayJob(error);
+    if (trayFailed_) trace_->ws("{}: {}; the job is written when it ends", label(), error);
+}
+
+bool PrinterBackend::finishTrayJob(const std::string& text)
+{
+    std::string error;
+    std::filesystem::path done;
+    if (!trayFailed_ && tray_.open() && tray_.finish(text, error)) done = tray_.path();
+    bool kept = !done.empty();
+    if (!kept) {
+        // Write it whole, as a job of its own.
+        PrintTrayWriter whole;
+        if (whole.begin(outputPath_, stationId, paper_, error) &&
+            whole.append(jobBytes_.data(), jobBytes_.size(), error) && whole.finish(text, error)) {
+            done = whole.path();
+            kept = true;
+        } else {
+            recordsDropped_++;
+            kept = preserveFailedJob(error, "");
+        }
+        // What is left of an attempt goes only when the job is safe elsewhere.
+        for (PrintTrayWriter* attempt : {&tray_, &whole}) {
+            if (!attempt->open()) continue;
+            attempt->abandon();
+            if (kept) attempt->discard();
+        }
+    }
+    if (!done.empty()) trace_->ws("{}: completed printer job {}", label(), done.string());
+    trayFailed_ = false;
+    jobBytes_.clear();
+    return !done.empty();
+}
+
 bool PrinterBackend::endJob()
 {
     if (output_ == "console") {
@@ -1743,7 +1796,7 @@ bool PrinterBackend::endJob()
         jobsEnded_++;
         return true;
     }
-    if (output_ == "txtout" || output_ == "pdfout") {
+    if (jobOutput()) {
         bool published = false;
         if (!finishDirectoryJob(published)) return false;
         if (published) jobsEnded_++;

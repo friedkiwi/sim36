@@ -27,6 +27,7 @@ struct StationConfig {
     // "file" appends the guest's byte stream verbatim to printerOutputPath;
     // "txtout" and "pdfout" create one numbered, decoded file per print
     // job in the configured directory. PDF uses printerPaper for its form.
+    // "tray" keeps each job there as a folder of its own (Host/PrintTray.h).
     std::string printerOutput = "tn5250";
     std::string printerOutputPath;
     std::string printerPaper = "green";
@@ -36,6 +37,11 @@ struct StationConfig {
 
     std::string id() const { return std::to_string(port) + "." + std::to_string(address); }
     bool isPrinter() const;
+    // Does this printer output go to printerOutputPath?
+    static bool isPathOutput(const std::string& output)
+    {
+        return output == "file" || output == "txtout" || output == "pdfout" || output == "tray";
+    }
     bool isConsole() const { return port == 0 && address == 0; }
 
     // The three roles a slot can have, a closed set.  The role decides the

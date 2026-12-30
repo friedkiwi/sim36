@@ -502,11 +502,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 4 && at(3, "signon-at-ipl")) {
             words({"on", "off"});
         } else if (at(1, "station") && pos == 4 && at(3, "output")) {
-            words({"console", "file", "pdfout", "tn5250", "txtout"});
+            words({"console", "file", "pdfout", "tn5250", "tray", "txtout"});
         } else if (at(1, "station") && pos == 4 && at(3, "paper")) {
             words({"blue", "gray", "green", "orange", "white"});
         } else if (at(1, "station") && pos == 5 && at(3, "output") &&
-                   (at(4, "file") || at(4, "pdfout") || at(4, "txtout"))) {
+                   (at(4, "file") || at(4, "pdfout") || at(4, "tray") || at(4, "txtout"))) {
             out.paths = true;
         } else if (pos == 2 && preceding.size() > 1 && commLineNumber(preceding[1]) != 0) {
             words({"sdlc", "none", "snusnu", "snusnu-token", "snusnu-ca-file", "snusnu-cp", "snusnu-partner"});

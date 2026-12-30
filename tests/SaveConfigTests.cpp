@@ -463,6 +463,7 @@ TEST_CASE("save config: random definitions replay to the same definition")
         "role display", "role printer", "role console", "role Display", "device-code 11", "device-code 05",
         "device-code PB", "listen 127.0.0.1:47310", "listen 0.0.0.0:47311", "listen off", "listen 127.0.0.1:0",
         "output console", "output tn5250", "output file " + file, "output txtout " + folder.path.string(),
+        "output tray " + folder.path.string(),
         "paper blue", "paper green", "signon-at-ipl on", "signon-at-ipl off",
     };
 
