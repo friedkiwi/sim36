@@ -73,6 +73,24 @@ public:
     void setKeyboard(uint8_t id);
     void key(uint8_t scanCode);
 
+    // The same keys for a terminal with a key map of its own: what a key
+    // means, without a scan code or shift state.
+    enum class Key {
+        None, Character, Aid, Attention, SystemRequest, Reset, FieldExit, FieldPlus, FieldMinus, Tab, Backtab, Backspace,
+        NewLine, Home, Up, Down, Left, Right, Insert, Delete, EraseInput, Dup, Overrun, Undefined,
+    };
+    static constexpr uint8_t kAidEnter = 0xF1, kAidHelp = 0xF3, kAidRollDown = 0xF4, kAidRollUp = 0xF5, kAidPrint = 0xF6,
+                             kAidRecordBackspace = 0xF8, kAidClear = 0xBD, kAidAutoEnter = 0x3F;
+    // The AID of PF1 to PF24.
+    static uint8_t functionAid(int n) { return static_cast<uint8_t>(n <= 12 ? 0x30 + n : 0xB0 + n - 12); }
+    // `value` is Character's EBCDIC byte or Aid's AID.
+    void operate(Key key, uint8_t value = 0) { press({key, value}); }
+    // Put the cursor on a cell, as the cursor keys would.
+    void pointTo(int position)
+    {
+        if (!inhibited()) move(position);
+    }
+
     // ---- what the station is to show -------------------------------------
     bool wide() const { return wide_; }
     int rows() const { return wide_ ? kWideRows : kRows; }
@@ -80,6 +98,8 @@ public:
     int size() const { return rows() * cols(); }
     // A cell, with the error line over the screen while there is an error.
     uint8_t shown(int position) const;
+    // The row the error line covers, from 0, or -1.
+    int errorLine() const { return !inError() ? -1 : (errorRow_ >= 1 && errorRow_ <= rows() ? errorRow_ : rows()) - 1; }
     int cursor() const { return cursor_; }
     bool inhibited() const { return locked_ || inError(); }
     bool inserting() const { return inserting_; }
@@ -112,8 +132,10 @@ public:
     const std::vector<Field>& fields() const { return fields_; }
 
 private:
-    enum class Key;
-    struct KeyMeaning;
+    struct KeyMeaning {
+        Key key = Key::None;
+        uint8_t value = 0;   // Character: the EBCDIC byte; Aid: the AID
+    };
 
     // The data stream.
     void clearUnit(bool wide);

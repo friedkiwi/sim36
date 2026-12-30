@@ -83,6 +83,7 @@ struct PanelState {
 
 // What a program shows about the session, readable from any thread.
 struct SessionStatus {
+    bool open = false;                 // false: there is no session
     bool constructed = false;
     bool running = false;
     std::string model;
@@ -93,6 +94,7 @@ struct SessionStatus {
     std::string tape;
     std::string multiplexerEndpoint;   // empty when it is not running
     std::vector<std::string> mediaLines;
+    std::vector<std::string> guiStations;   // port.address, the console first
 };
 
 // The multiplexer asks the CHASSIS, not the machine, because it has to

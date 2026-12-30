@@ -342,10 +342,11 @@ target_link_libraries(sim36 PRIVATE sim36cli cxxopts::cxxopts)
 target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
-# The Windows GUI, over the same core (docs/gui.md).
+# The Windows GUI, over the same core (docs/gui.md).  What does not need
+# Windows is built and tested everywhere.
 # ---------------------------------------------------------------------------
-# What does not need Windows, built and tested on every platform.
 add_library(sim36gui_model STATIC
+    src/Gui/DisplayTerminal.cpp
     src/Gui/Model/ConfigDraft.cpp
     src/Gui/Model/MachineFile.cpp
     src/Gui/Model/TaskFeed.cpp
@@ -363,6 +364,7 @@ if(WIN32)
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
         src/Gui/PanelPage.cpp
+        src/Gui/TerminalPage.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp
         src/Gui/sim36w.rc
@@ -373,7 +375,7 @@ if(WIN32)
     else()
         target_link_options(sim36w PRIVATE -municode -static)
     endif()
-    target_link_libraries(sim36w PRIVATE sim36gui_model sim36core advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(sim36w PRIVATE sim36gui_model advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
     # In a header: windres loses the quotes of a definition on its command line.
@@ -409,6 +411,7 @@ add_executable(sim36_tests
     tests/CommLineTests.cpp
     tests/CspTests.cpp
     tests/DecodeTests.cpp
+    tests/DisplayTerminalTests.cpp
     tests/DeviceSetTests.cpp
     tests/MediaSetTests.cpp
     tests/DisketteCompressionTests.cpp
