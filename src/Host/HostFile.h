@@ -85,6 +85,12 @@ public:
     // std::runtime_error when the host names no home or profile folder.
     static std::filesystem::path userCacheDirectory();
 
+    // The per-user folder for files SIM/36 keeps for the user:
+    // %LOCALAPPDATA%\SIM36 on Windows, ~/Library/Application Support/SIM36 on
+    // macOS, and $XDG_DATA_HOME/sim36 (~/.local/share/sim36) elsewhere.  Not
+    // created; throws as userCacheDirectory() does.
+    static std::filesystem::path userDataDirectory();
+
     // Rename `temporary` over `target` in one step, so a reader sees either
     // the old file or the new one, never a mixture.  The first form reports
     // failure through `ec`; the second throws filesystem_error.

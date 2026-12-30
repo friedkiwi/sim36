@@ -98,7 +98,8 @@ public:
     // media cache: https only, a .part file continued, size and SHA-256
     // checked before it is kept -- then extract the intact file into the
     // folder.  A cache that already holds the verified download needs no
-    // network.  Returns the file's path.  Throws FirmwareError.
+    // network.  Returns the file's path.  Throws FirmwareError, or
+    // host::Cancelled.
     std::string fetch(const RosImage& image, install::MediaCache& cache, const Progress& progress) const;
 
     // The same from a file the user holds: the ROS file itself, its ZIP, the

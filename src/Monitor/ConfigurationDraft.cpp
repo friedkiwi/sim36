@@ -32,7 +32,7 @@ private:
 
 std::vector<ConfigProblem> SimulatorSession::checkConfiguration(const EmulatorConfig& draft) const
 {
-    std::vector<ConfigProblem> problems = configuration::checkDraft(draft);
+    std::vector<ConfigProblem> problems = configuration::checkDraft(draft, guiTerminals_);
     // As `attach disk0` does; a running machine holds the current image.
     if (!draft.volumePath.empty() && draft.volumePath != definition_.volumePath) {
         try {
@@ -66,6 +66,7 @@ std::vector<ConfigProblem> SimulatorSession::applyConfiguration(EmulatorConfig d
     std::vector<ConfigProblem> warnings;
     const CollectWarnings collecting(applyWarnings_, warnings);
     std::swap(definition_, draft);   // `draft` is now the old definition
+    activated_ = true;               // a draft is a whole definition
 
     // Every listener that moves or goes is closed before one is opened, so
     // an endpoint can change hands.
@@ -79,34 +80,32 @@ std::vector<ConfigProblem> SimulatorSession::applyConfiguration(EmulatorConfig d
     reconcileMultiplexer(draft);
     reconcileTwx1();
     reconcileListeners();
+    publishView();
     return warnings;
 }
 
 void SimulatorSession::reconcileMultiplexer(const EmulatorConfig& old)
 {
-    if (!definition_.stationMultiplex) {
-        stopMultiplexer();
-        return;
+    // One that failed to start is tried again.
+    if (!multiplexer_) multiplexerNeeded_ = false;
+    if (multiplexer_) {
+        for (const StationConfig& s : old.stations)
+            if (definition_.findStation(s.port, s.address) == nullptr) multiplexer_->disconnectStation(s.id());
+        const bool moved = old.multiplexHost != definition_.multiplexHost || old.multiplexPort != definition_.multiplexPort;
+        if (moved && definition_.multiplexerNeeded(guiTerminals_)) {
+            try {
+                multiplexer_->rebind(definition_.multiplexHost, definition_.multiplexPort);
+                host::print("station multiplexer: now listening on {}\n", multiplexer_->endpoint());
+            } catch (const std::runtime_error& e) {
+                // Without a listener there is no multiplexer; `set terminal
+                // multiplex on` tries again.
+                stopMultiplexer();
+                listenerFailed(ConfigField::multiplex(), e.what());
+            }
+        }
     }
-    if (!multiplexer_) {
-        startMultiplexer();
-        return;
-    }
-    // Clients stay on the stations that are still displays of its own.
-    for (const StationConfig& s : old.stations) {
-        const StationConfig* now = definition_.findStation(s.port, s.address);
-        if (now == nullptr || now->isPrinter() || definition_.twx1Bus(s.port)) multiplexer_->disconnectStation(s.id());
-    }
-    if (old.multiplexHost == definition_.multiplexHost && old.multiplexPort == definition_.multiplexPort) return;
-    try {
-        multiplexer_->rebind(definition_.multiplexHost, definition_.multiplexPort);
-        host::print("station multiplexer: now listening on {}\n", multiplexer_->endpoint());
-    } catch (const std::runtime_error& e) {
-        // Without a listener there is no multiplexer; `set terminal
-        // multiplex on` tries again.
-        stopMultiplexer();
-        listenerFailed(ConfigField::multiplex(), e.what());
-    }
+    // Starts or stops it, and drops clients from stations it no longer serves.
+    reconcileAccess();
 }
 
 void SimulatorSession::listenerFailed(ConfigField field, const std::string& message)

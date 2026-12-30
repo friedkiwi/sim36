@@ -1,7 +1,5 @@
 // sim36 - the SIM/36 System/36 emulator, command-line entry point.
-#include <cctype>
 #include <cstdio>
-#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <filesystem>
@@ -12,7 +10,6 @@
 #include <fmt/format.h>
 
 #include "Cli/Prompt.h"
-#include "Configuration/EmulatorConfig.h"
 #include "Host/HostFile.h"
 #include "Storage/FileNotFoundError.h"
 #include "Monitor/SimulatorSession.h"
@@ -30,22 +27,6 @@ void usage()
                "      --check FILE... report unknown commands in each FILE and its 'do' files\n"
                "                      without executing anything\n"
                "      --version       print the SIM/36 version and exit\n");
-}
-
-// A startup file whose first meaningful line begins with '[' is a legacy INI
-// definition; everything else is a monitor command file.
-bool looksLikeLegacyConfig(const std::string& path)
-{
-    std::ifstream in(path);
-    if (!in) throw sim36::storage::FileNotFoundError::forPath(path);
-    std::string raw;
-    while (std::getline(in, raw)) {
-        std::size_t b = 0;
-        while (b < raw.size() && std::isspace(static_cast<unsigned char>(raw[b]))) ++b;
-        if (b == raw.size() || raw[b] == '#' || raw[b] == ';') continue;
-        return raw[b] == '[';
-    }
-    return false;
 }
 
 // The default startup file is used only when it exists, so a fresh checkout
@@ -72,7 +53,6 @@ int main(int argc, char** argv)
     std::string cfgPath = defaultStartupFile();
     std::string script;
     std::string trace;
-    bool cfgGiven = false;
 
     try {
         cxxopts::Options options("sim36", "SIM/36 - System/36 emulator");
@@ -104,7 +84,6 @@ int main(int argc, char** argv)
         }
         if (result.count("config") != 0) {
             cfgPath = result["config"].as<std::string>();
-            cfgGiven = true;
         }
         if (result.count("script") != 0) script = result["script"].as<std::string>();
         if (result.count("trace") != 0) trace = result["trace"].as<std::string>();
@@ -125,16 +104,7 @@ int main(int argc, char** argv)
     }
 
     try {
-        std::unique_ptr<sim36::monitor::SimulatorSession> session;
-        const bool haveStartup = cfgGiven || !cfgPath.empty();
-        if (haveStartup && looksLikeLegacyConfig(cfgPath)) {
-            session = std::make_unique<sim36::monitor::SimulatorSession>(
-                sim36::configuration::EmulatorConfig::load(cfgPath));
-        } else {
-            session = std::make_unique<sim36::monitor::SimulatorSession>();
-            if (haveStartup) session->executeFile(cfgPath, false);
-            session->activateConfiguredServices();
-        }
+        std::unique_ptr<sim36::monitor::SimulatorSession> session = sim36::monitor::SimulatorSession::open(cfgPath);
         // Kept as a compatibility option while configuration lives in the
         // monitor language.  New command files use `trace`.
         if (!trace.empty()) session->execute("trace " + trace);

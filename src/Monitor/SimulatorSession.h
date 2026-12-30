@@ -15,15 +15,23 @@
 
 #include "Configuration/ConfigCheck.h"
 #include "Configuration/EmulatorConfig.h"
+#include "Host/LocalTerminals.h"
+#include "Host/OperatorIo.h"
 #include "Host/StationBackend.h"
 #include "Host/StationMultiplexer.h"
 #include "Host/Twx1Listener.h"
 #include "Machine/Machine.h"
+#include "Monitor/AutoInstall.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 
 namespace sim36::firmware {
+struct FirmwareStatus;
 struct RosLoad;
+}
+
+namespace sim36::install {
+struct ReleaseDefinition;
 }
 
 namespace sim36::monitor {
@@ -31,9 +39,9 @@ namespace sim36::monitor {
 // An operator error: bad arguments, unknown command, refused operation.
 // Reported as "error: <message>" interactively and as "<file>:<line>:
 // <message>" from a command file.
-class MonitorError : public std::runtime_error {
+class MonitorError : public host::TaskError {
 public:
-    using std::runtime_error::runtime_error;
+    using host::TaskError::TaskError;
 };
 
 // applyConfiguration refused a draft: every problem, with its field.  The
@@ -56,6 +64,22 @@ public:
         : std::runtime_error(file + ":" + std::to_string(line) + ": " + message) {}
 };
 
+class AutoInstallTarget;
+
+// What a program shows about the session, readable from any thread.
+struct SessionStatus {
+    bool constructed = false;
+    bool running = false;
+    std::string model;
+    std::string cspType;
+    bool microcodeCsp = false;
+    std::string volume;                // paths; empty when nothing is attached
+    std::string diskette;
+    std::string tape;
+    std::string multiplexerEndpoint;   // empty when it is not running
+    std::vector<std::string> mediaLines;
+};
+
 // The multiplexer asks the CHASSIS, not the machine, because it has to
 // paint a correct screen with no machine at all: every field on it has a
 // defined value before construction, rendered from the definition when the
@@ -67,12 +91,31 @@ public:
     // complete definition is known.
     SimulatorSession();
     // A session from a legacy INI definition: listeners come up at once.
-    explicit SimulatorSession(configuration::EmulatorConfig definition);
+    explicit SimulatorSession(configuration::EmulatorConfig definition, bool guiTerminals = false);
     ~SimulatorSession();
     SimulatorSession(const SimulatorSession&) = delete;
     SimulatorSession& operator=(const SimulatorSession&) = delete;
 
+    // This program has GUI terminals (docs/gui.md, "Terminals").  Say so
+    // before the first command file; a program that never does has none.
+    void setGuiTerminals(bool has) { guiTerminals_ = has; }
+    // The GUI's terminals, one for each station it reaches: there from
+    // activateConfiguredServices on.  Safe from any thread.
+    host::LocalTerminals& localTerminals() { return localTerminals_; }
+    // Every connected TN5250 client and GUI terminal, in station order, then
+    // the clients on the multiplexer's menu.  From the thread that runs the
+    // commands.
+    std::vector<host::TerminalSessionInfo> terminalSessions();
+
     void activateConfiguredServices();
+
+    // The session a program starts with: from a command file, a legacy INI
+    // definition, or (empty) the built-in machine.  Throws when the file is
+    // missing or stops at an error.
+    static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals = false);
+    // The same, but a command file that stops leaves the session as far as
+    // it came, and `error` says where.
+    static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals, std::string& error);
 
     // The prompt, which also marks each command an executed file echoes.
     static constexpr const char* kPrompt = "sim36> ";
@@ -115,7 +158,25 @@ public:
     // to get it and where to put it.
     firmware::RosLoad requireRos(const std::string& model, bool yes);
 
-    // ---- IStationMultiplexerHost
+    // For a GUI (the commands `show firmware` and `fetch firmware`): the
+    // state of one item (5362, 5362-panel, ...) for the path configured now,
+    // and its download into `folder`, which returns the file's path.  The
+    // configuration is not changed.  Throws MonitorError or host::Cancelled.
+    firmware::FirmwareStatus firmwareStatus(const std::string& item) const;
+    std::string downloadFirmware(const std::string& item, const std::string& folder);
+
+    // `autoinstall` without questions: what it would do on `disk` (empty: the
+    // attached one), and the installation, which returns when it is done.
+    // Throws MonitorError when refused or failed, its failure() naming the
+    // step, or host::Cancelled.
+    AutoInstallPlan planAutoInstall(const std::string& release, const std::string& disk = {}) const;
+    AutoInstallResult autoInstall(const AutoInstallRequest& request);
+
+    // Any thread.
+    SessionStatus status();
+
+    // ---- IStationMultiplexerHost, called from the multiplexer's client
+    // threads: they read the published view, never the machine.
     std::vector<host::MultiplexStationView> multiplexStations() override;
     std::string machineStatusText() override;
     std::vector<std::string> mediaLines() override;
@@ -124,6 +185,8 @@ private:
     using Args = std::vector<std::string>;
 
     void executeTokensCore(const Args& a);
+    void executeAndPublish(const Args& a);
+    bool guestOwnsMachine() const;
     // Detects the machine model from the attached media first, unless one
     // was set or (restoring a checkpoint) detectModel is false.
     void constructMachine(bool detectModel = true);
@@ -141,6 +204,20 @@ private:
     void setDevice(const Args& a);
     void setStation(const Args& a);
     void setMultiplex(const Args& a);
+    void setTerminalGui(const Args& a);
+    configuration::StationRoute routeOf(const configuration::StationConfig& s) const
+    {
+        return definition_.routeOf(s, guiTerminals_);
+    }
+    // Bring the multiplexer and the GUI's terminals in line with the
+    // definition after a change to how stations are reached.
+    void reconcileAccess();
+    // Say once that `gui` stations are on the multiplexer in this program.
+    void reportGuiFallback(bool loading);
+    // disconnect|reset station <port.address>
+    void disconnectStation(const Args& a);
+    void resetStation(const Args& a);
+    const configuration::StationConfig& connectableStation(const std::string& id, const std::string& command);
     void setTwx1(const Args& a);
     // Bring the TWX1 listeners in line with the definition.
     void reconcileTwx1();
@@ -177,6 +254,11 @@ private:
     // (AutoInstallCommand.cpp)
     void autoinstall(const Args& a);
     void checkInstalled(const std::string& id, bool verbose);
+    void checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk, bool force) const;
+    AutoInstallResult installRelease(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
+    AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
+                                       AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
+    std::string autoInstallDisk(const std::string& named) const;
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
     // show|fetch|extract|load firmware, set firmware <model> <path>|default
@@ -195,6 +277,12 @@ private:
     configuration::StationConfig* findStation(const std::string& id);
     void requireConfigurable() const;
     bool machineConstructed() const { return machine_ != nullptr; }
+    // Publish what other threads may read.  Called where the definition or
+    // the machine changed, on the thread that owns them at that moment.
+    void publishView();
+    std::vector<host::MultiplexStationView> currentStations() const;
+    std::vector<std::string> currentMediaLines() const;
+    void bindStatusMonitor(const MonitorCli* monitor);
     std::vector<std::string> resolveRuntimePaths(const Args& a) const;
     bool inputRedirected() const;
     // A listener that cannot bind is an error in a command file or piped
@@ -215,6 +303,15 @@ private:
     std::mutex signalGate_;
     machine::Machine* signalTarget_ = nullptr;
     std::unique_ptr<MonitorCli> monitor_;
+    // The view other threads read.  The station backends it points to are
+    // this session's and outlive the machine.
+    struct View {
+        std::vector<host::MultiplexStationView> stations;
+        SessionStatus status;
+    };
+    std::mutex viewGate_;
+    View view_;
+    const MonitorCli* statusMonitor_ = nullptr;   // null while there is no machine
     bool quitRequested_ = false;
     std::vector<std::filesystem::path> sourceDirectories_;
     std::set<std::string> activeFiles_;
@@ -222,6 +319,16 @@ private:
     Tracer listenerTrace_;
     Tracer multiplexerTrace_;
     std::unique_ptr<host::StationMultiplexer> multiplexer_;
+    host::LocalTerminals localTerminals_{&multiplexerTrace_};
+    bool guiTerminals_ = false;
+    // activateConfiguredServices has run: changes take effect at once.
+    bool activated_ = false;
+    // Whether the multiplexer was needed at the last look.  It is started
+    // and stopped on a change, not retried after a port it could not bind.
+    bool multiplexerNeeded_ = false;
+    // A setting asked for GUI terminals and the operator has not heard that
+    // this program has none.
+    bool guiFallbackDue_ = false;
     // The TWX1 listeners by bus.  Outlive every machine, as the terminals
     // plugged into them do.
     std::array<std::unique_ptr<host::Twx1Listener>, configuration::EmulatorConfig::kTwinaxBuses> twx1_;

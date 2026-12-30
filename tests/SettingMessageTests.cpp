@@ -92,14 +92,14 @@ TEST_CASE("settings: every refused value keeps its message")
          "printer 0.2 uses console output; set its output to tn5250 before assigning a listener"},
         {{}, "set station 0.2 output console", "station 0.2 is not a printer"},
         {{"set station 0.2 role printer"}, "set station 0.2 output lpt1",
-         "printer output is tn5250, console, file <path>, txtout <folder>, or pdfout <folder>"},
+         "printer output is tn5250, console, file <path>, txtout <folder>, pdfout <folder>, or tray <folder>"},
         {{"set station 0.2 role printer"}, "set station 0.2 output txtout",
-         "set station <port.address> output <file|txtout|pdfout> <path>"},
+         "set station <port.address> output <file|txtout|pdfout|tray> <path>"},
         {{}, "set station 0.2 paper blue", "station 0.2 is not a printer"},
         {{"set station 0.2 role printer"}, "set station 0.2 paper purple",
          "printer paper is green, blue, gray, orange, or white"},
         {{}, "set station 0.2 colour red",
-         "station property is role, device-code, listen, output, paper, or signon-at-ipl"},
+         "station property is role, device-code, access, listen, output, paper, or signon-at-ipl"},
         {{}, "set terminal multiplex listen 127.0.0.1:0", "set terminal multiplex listen needs host:port"},
         {{}, "set terminal multiplex listen 2300", "set terminal multiplex listen needs host:port"},
         {{}, "set terminal twx1 8 off", "twx1: bus must be 0-7"},
@@ -172,7 +172,7 @@ TEST_CASE("validate: every problem keeps its message, and the first one is repor
     c.stations[1].deviceCode = "PB";
     c.stations[1].printerOutput = "lpt1";
     CHECK(validateMessage(c) ==
-          "t: station 0.1 printer output must be tn5250, console, file, txtout, or pdfout");
+          "t: station 0.1 printer output must be tn5250, console, file, txtout, pdfout, or tray");
     c.stations[2].role = "printer";
     c.stations[2].deviceCode = "11";
     c.stations[2].deviceCodeGiven = true;

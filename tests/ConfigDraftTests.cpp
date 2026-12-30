@@ -523,3 +523,33 @@ TEST_CASE("file review: only what save config would drop is listed")
     CHECK(review(saved).empty());
     CHECK(review(ConfigurationRenderer::renderReplay(EmulatorConfig())).empty());
 }
+
+TEST_CASE("apply: a station's access moves it between listener, multiplexer and tab")
+{
+    using sim36::configuration::StationAccess;
+    SimulatorSession s;
+    s.setGuiTerminals(true);
+    s.execute("set station 0.0 role console");
+    s.execute("set station 0.2 role display");
+    s.execute("set station 0.2 listen 127.0.0.1:24891");
+    s.execute("set terminal multiplex listen 127.0.0.1:24892");
+    s.activateConfiguredServices();
+    CHECK(canBind(24891));
+    CHECK(canBind(24892));   // both displays are tabs
+    CHECK(s.localTerminals().stations() == std::vector<std::string>{"0.0", "0.2"});
+
+    EmulatorConfig c = s.definition();
+    c.findStation(0, 2)->access = StationAccess::Listener;
+    CHECK(s.applyConfiguration(c).empty());
+    CHECK_FALSE(canBind(24891));
+    CHECK(s.localTerminals().stations() == std::vector<std::string>{"0.0"});
+
+    c.findStation(0, 2)->access = StationAccess::Multiplex;
+    CHECK(s.applyConfiguration(c).empty());
+    CHECK(canBind(24891));
+    CHECK_FALSE(canBind(24892));
+
+    c.findStation(0, 0)->access = StationAccess::Listener;
+    REQUIRE(s.checkConfiguration(c).size() == 2);   // and no disk
+    CHECK(s.checkConfiguration(c)[1].field.id() == "stations/0.0/access");
+}

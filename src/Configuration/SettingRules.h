@@ -32,7 +32,7 @@ const std::vector<PrinterOutput>& printerOutputs();
 const PrinterOutput* findPrinterOutput(const std::string& name);   // nullptr when unknown
 bool outputTakesPath(const std::string& name);
 std::vector<std::string> printerOutputNames();
-// "file|txtout|pdfout", the outputs that take a path, for a usage line.
+// "file|txtout|pdfout|tray", the outputs that take a path, for a usage line.
 std::string pathOutputUsage();
 // "tn5250, console, file <path>, ...", as the command describes them.
 std::string printerOutputForms();
@@ -67,6 +67,7 @@ std::string iplTypeRefusal(const std::string& type);
 std::string iplSourceRefusal(const std::string& source);
 std::string iplOptionRefusal(int option);
 std::string stationIdRefusal(int port, int address);
+std::string stationAccessRefusal(const StationConfig& s, StationAccess access);
 std::string stationRoleRefusal(const std::string& role);
 // The words for text that is no endpoint, too.
 std::string stationListenRefusal(const std::string& host, int port);

@@ -6,6 +6,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,20 @@
 #include "Configuration/Secret.h"
 
 namespace sim36::configuration {
+
+// How `set station <id> access` says a display station is reached.
+enum class StationAccess { Default, Gui, Multiplex, Listener };
+const char* stationAccessName(StationAccess access);
+// False, and nothing stored, for a word that is none of the four.
+bool parseStationAccess(const std::string& text, StationAccess& access);
+
+// What serves a station once the settings and the program are taken together.
+enum class StationRoute {
+    Cable,       // a TWX1 bus: the cable has its terminals
+    Gui,         // a terminal inside this program
+    Multiplex,   // the station multiplexer
+    Listener     // its own TN5250 port, if it has one; every printer
+};
 
 struct StationConfig {
     int port = 0;
@@ -27,12 +42,15 @@ struct StationConfig {
     // "file" appends the guest's byte stream verbatim to printerOutputPath;
     // "txtout" and "pdfout" create one numbered, decoded file per print
     // job in the configured directory. PDF uses printerPaper for its form.
+    // "tray" keeps each job there as a folder of its own (Host/PrintTray.h).
     std::string printerOutput = "tn5250";
     std::string printerOutputPath;
     std::string printerPaper = "green";
     // Work-station configuration record +0A: host ownership policy, not
     // AUTOSIGNON and not a bit copied into a guest block.
     bool signOnAtIpl = false;
+    // Displays only; a printer's is always Default.
+    StationAccess access = StationAccess::Default;
 
     std::string id() const { return std::to_string(port) + "." + std::to_string(address); }
     bool isPrinter() const;
@@ -207,6 +225,10 @@ public:
     // The default display transport: one listener serves every display
     // station.
     bool stationMultiplex = true;
+    // `set terminal gui`: displays are terminals of the program itself.  Not
+    // set, a program that has such terminals uses them and one that has none
+    // does not.
+    std::optional<bool> terminalGui;
     std::string multiplexHost = "127.0.0.1";
     int multiplexPort = 2300;
     // The twinax buses (ports) of the work station controller, by number.
@@ -254,6 +276,18 @@ public:
     // What the detection read, for `show machine`; empty unless detected.
     std::string modelEvidence;
     bool modelExplicit() const { return modelOrigin == ModelOrigin::Explicit; }
+
+    // What serves a station in a program with, or without, GUI terminals.
+    // Everything that asks how a station is reached asks here.
+    StationRoute routeOf(const StationConfig& station, bool guiTerminals) const;
+    // The same for a display whose access is `default`.
+    StationRoute defaultRoute(bool guiTerminals) const;
+    // The station takes its access from `set terminal multiplex`.
+    bool followsMultiplexSwitch(const StationConfig& station) const;
+    // The multiplexer has a station to serve, or nothing else would serve one.
+    bool multiplexerNeeded(bool guiTerminals) const;
+    // The settings ask for GUI terminals this program does not have.
+    bool guiFallback(bool guiTerminals) const;
 
     std::vector<StationConfig> stations;
     std::unique_ptr<TapeConfig> tape;
@@ -311,9 +345,9 @@ public:
 
     const StationConfig* console() const;
     // Whether the station has a TCP listener of its own: a TN5250 printer,
-    // or a display while the multiplexer is off; never the console, nor a
+    // or a display routed to its listener; never the console, nor a
     // station on a TWX1 bus.
-    bool stationListens(const StationConfig& s) const;
+    bool stationListens(const StationConfig& s, bool guiTerminals = false) const;
     StationConfig* findStation(int port, int address);
     const StationConfig* findStation(int port, int address) const;
 

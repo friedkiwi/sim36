@@ -167,10 +167,11 @@ void checkStationSettings(const StationConfig& s, Problems& out)
 {
     refuse(out, ConfigField::station(s, "id"), settings::stationIdRefusal(s.port, s.address));
     refuse(out, ConfigField::station(s, "role"), settings::stationRoleRefusal(s.role));
+    refuse(out, ConfigField::station(s, "access"), settings::stationAccessRefusal(s, s.access));
     refuse(out, ConfigField::station(s, "listen"), settings::stationListenRefusal(s.listenHost, s.listenPort));
 }
 
-void checkNetworkSettings(const EmulatorConfig& c, Problems& out)
+void checkNetworkSettings(const EmulatorConfig& c, bool guiTerminals, Problems& out)
 {
     if (!settings::isEndpoint(c.multiplexHost, c.multiplexPort, 1))
         report(out, ConfigField::multiplex(), "set terminal multiplex listen needs host:port");
@@ -182,7 +183,8 @@ void checkNetworkSettings(const EmulatorConfig& c, Problems& out)
     // Two listeners cannot have one endpoint.  Stations among themselves are
     // checked above.
     std::map<std::string, std::string> owners;
-    if (c.stationMultiplex) owners[c.multiplexHost + ":" + std::to_string(c.multiplexPort)] = "terminal multiplex";
+    if (c.multiplexerNeeded(guiTerminals))
+        owners[c.multiplexHost + ":" + std::to_string(c.multiplexPort)] = "terminal multiplex";
     auto claim = [&](const ConfigField& field, const std::string& name, const std::string& endpoint) {
         const auto [at, fresh] = owners.emplace(endpoint, name);
         if (!fresh) report(out, field, fmt::format("{} and {} share {}", name, at->second, endpoint));
@@ -194,7 +196,7 @@ void checkNetworkSettings(const EmulatorConfig& c, Problems& out)
     for (const StationConfig& s : c.stations) {
         const std::string endpoint = s.listenHost + ":" + std::to_string(s.listenPort);
         const auto at = shared.find(endpoint);
-        if (c.stationListens(s) && at != shared.end())
+        if (c.stationListens(s, guiTerminals) && at != shared.end())
             report(out, ConfigField::station(s, "listen"),
                    fmt::format("station {} and {} share {}", s.id(), at->second, endpoint));
     }
@@ -233,12 +235,12 @@ std::vector<ConfigProblem> checkDefinition(const EmulatorConfig& c)
     return out;
 }
 
-std::vector<ConfigProblem> checkDraft(const EmulatorConfig& c)
+std::vector<ConfigProblem> checkDraft(const EmulatorConfig& c, bool guiTerminals)
 {
     Problems out = checkDefinition(c);
     checkMachineSettings(c, out);
     for (const StationConfig& s : c.stations) checkStationSettings(s, out);
-    checkNetworkSettings(c, out);
+    checkNetworkSettings(c, guiTerminals, out);
     std::set<int> lines;
     for (const CommLineConfig& l : c.commLines) {
         checkLineSettings(l, out);

@@ -551,6 +551,13 @@ TEST_CASE("config: a printer has exactly one host output attachment")
     CHECK(p->printerOutput == "pdfout");
     CHECK(p->printerPaper == "blue");
     CHECK_THROWS(session.execute("set station 1.0 paper purple"));
+    CHECK_THROWS(session.execute("set station 1.0 output tray"));
+    session.execute("set station 1.0 output tray printer-tray");
+    p = session.definition().findStation(1, 0);
+    REQUIRE(p != nullptr);
+    CHECK(p->printerOutput == "tray");
+    CHECK(p->printerOutputPath == "printer-tray");
+    CHECK(p->printerPaper == "blue");
 }
 
 TEST_CASE("the display multiplexer uses only port.address station ids")

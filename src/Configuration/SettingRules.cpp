@@ -36,6 +36,7 @@ const std::vector<PrinterOutput>& printerOutputs()
         {"file", "<path>", "one file with the raw data stream"},
         {"txtout", "<folder>", "a text file for each job"},
         {"pdfout", "<folder>", "a PDF file for each job"},
+        {"tray", "<folder>", "every job kept, for viewing and printing"},
     };
     return table;
 }
@@ -168,6 +169,15 @@ std::string stationIdRefusal(int port, int address)
 std::string stationRoleRefusal(const std::string& role)
 {
     return isStationRole(role) ? std::string() : "station role is " + joinChoices(StationConfig::roles());
+}
+
+std::string stationAccessRefusal(const StationConfig& s, StationAccess access)
+{
+    if (access == StationAccess::Default) return {};
+    if (s.isPrinter()) return "station " + s.id() + " is a printer; access is for displays";
+    if (s.isConsole() && access == StationAccess::Listener)
+        return "station " + s.id() + " is the console and has no listener; use gui, multiplex or default";
+    return {};
 }
 
 std::string stationListenRefusal(const std::string& host, int port)

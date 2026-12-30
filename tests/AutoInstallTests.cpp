@@ -1122,3 +1122,76 @@ TEST_CASE("step engine: a question in the rolling display is answered once, whil
     CHECK(std::count(c.log.begin(), c.log.end(), "type Y") == 1);
     CHECK(c.current == "rolled");
 }
+
+TEST_CASE("step engine: cancelled in every kind of wait, it ends at once and is no failure")
+{
+    // Cancel when the engine first pauses while the named panel shows.
+    struct Cancelling : FakeConsole {
+        host::CancellationToken token;
+        std::string at;
+        double cancelledAt = -1;
+        std::vector<std::string> steps;
+        void pause(int milliseconds) override
+        {
+            if (cancelledAt < 0 && current == at) {
+                cancelledAt = clock;
+                token.cancel();
+            }
+            FakeConsole::pause(milliseconds);
+        }
+        void step(int number, int count, const std::string& text) override
+        {
+            steps.push_back(std::to_string(number) + "/" + std::to_string(count) + " " + text);
+        }
+    };
+    ReleaseDefinition d = engineRelease();
+    d.steps[0].what = "generation";
+    auto run = [&d](Cancelling& c) {
+        InstallEngine engine(d, c, kVolumes);
+        engine.setCancellation(&c.token);
+        const InstallFailure f = engine.run();
+        CHECK(f.cancelled);
+        CHECK_FALSE(f.failed);
+        CHECK(f.reason.empty());
+        CHECK(c.clock - c.cancelledAt <= InstallEngine::kPollMilliseconds / 1000.0);
+        return f;
+    };
+    for (const char* panel : {"gen", "messages", "ask02", "ask05", "signon", "warning", "main", "status"}) {
+        CAPTURE(panel);
+        Cancelling c;
+        scriptInstallation(c);
+        c.at = panel;
+        run(c);
+        CHECK(c.current == panel);   // no key after the cancellation
+    }
+    {
+        // WaitStopped, with SSP running on for ever.
+        Cancelling c;
+        scriptInstallation(c);
+        c.panels["ask05"].enter = [](FakeConsole& f) { f.show("done"); };
+        c.at = "done";
+        CHECK(run(c).step.find("step 6 of 16") == 0);
+        CHECK(c.steps.front() == "1/16 generation");
+        CHECK(c.steps.back() == "6/16 ");
+    }
+    {
+        // Waiting for W1 to invite input.
+        Cancelling c;
+        scriptInstallation(c);
+        c.busyUntil = 1e9;
+        c.at = "gen";
+        run(c);
+    }
+    {
+        // Set before the first step: nothing is pressed or inserted.
+        FakeConsole c;
+        scriptInstallation(c);
+        host::CancellationToken token;
+        token.cancel();
+        InstallEngine engine(d, c, kVolumes);
+        engine.setCancellation(&token);
+        const InstallFailure f = engine.run();
+        CHECK(f.cancelled);
+        CHECK(c.log.empty());
+    }
+}

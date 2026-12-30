@@ -68,6 +68,7 @@ public:
     const std::string& role() const { return cfg_.role; }
     const std::string& deviceCode() const { return cfg_.deviceCode; }
     bool signOnAtIpl() const { return cfg_.signOnAtIpl; }
+    const configuration::StationConfig& configuration() const { return cfg_; }
     // SC21-9052 page 2-16: "The system console must be placed at work
     // station address 0."
     bool isConsole() const { return cfg_.port == 0 && cfg_.address == 0; }
@@ -103,6 +104,8 @@ public:
     virtual bool attentionPending() const;
     virtual bool takePowerOffPending();
     virtual bool powerOffPending() const;
+    // The pending power-off is a reset's: the client is still there.
+    virtual bool powerCyclePending() const;
     // The device-model half of a display power-off: every piece of state
     // that belonged to the switched-off terminal dies; the transport is not
     // touched because a new client may already own the socket.

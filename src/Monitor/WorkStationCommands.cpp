@@ -277,7 +277,7 @@ void MonitorCli::stations()
     // With the multiplexer on, no station has a listener of its own - one
     // port serves them all - so say so rather than letting seven "(no
     // listener)" lines read as a broken configuration.
-    if (m_.config.stationMultiplex)
+    if (m_.config.multiplexerNeeded(m_.guiTerminals()))
         host::print("  station multiplexer on {}:{}\n",
                    m_.config.multiplexHost, m_.config.multiplexPort);
     for (auto& sp : m_.stations()) {
@@ -290,9 +290,11 @@ void MonitorCli::stations()
         // issued an SVC 43.  Learned, not chosen.
         int tub = s.tubAddress;
         if (tub == 0) tub = csp.resolveTubByUnit((s.port() << 4) | s.address());
+        const configuration::StationRoute route = m_.config.routeOf(s.configuration(), m_.guiTerminals());
         host::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode(),
                    b.listening() ? b.endpoint()
-                   : m_.config.stationMultiplex && !s.isConsole()
+                   : route == configuration::StationRoute::Gui ? "GUI terminal"
+                   : route == configuration::StationRoute::Multiplex
                        ? "mux " + m_.config.multiplexHost + ":" + std::to_string(m_.config.multiplexPort)
                        : "(no listener)",
                    b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle",

@@ -9,18 +9,19 @@
 //
 // Redirects are followed (https only).  A transfer continues a partial file
 // left by an earlier, interrupted one when the server honours the range;
-// otherwise it starts over.
+// otherwise it starts over.  A cancelled transfer keeps its partial file.
 #pragma once
 
 #include <functional>
-#include <stdexcept>
 #include <string>
+
+#include "Host/OperatorIo.h"
 
 namespace sim36::host {
 
-class DownloadError : public std::runtime_error {
+class DownloadError : public TaskError {
 public:
-    using std::runtime_error::runtime_error;
+    using TaskError::TaskError;
 };
 
 struct DownloadRequest {
@@ -31,11 +32,15 @@ struct DownloadRequest {
     // Called now and then with the bytes the file holds and the total
     // expected (0 when unknown).
     std::function<void(long long have, long long total)> progress;
+    // Checked several times a second, while connecting and stalled as well.
+    const CancellationToken* cancel = nullptr;
+    // Plain http, for the unit tests' local server only.
+    bool plainHttp = false;
 };
 
 class HttpDownload {
 public:
-    // Throws DownloadError naming the URL and the failure.
+    // Throws DownloadError naming the URL and the failure, or Cancelled.
     static void fetch(const DownloadRequest& request);
 };
 

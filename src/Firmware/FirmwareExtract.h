@@ -10,17 +10,17 @@
 #pragma once
 
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "Firmware/FirmwareTable.h"
+#include "Host/OperatorIo.h"
 
 namespace sim36::firmware {
 
-class FirmwareError : public std::runtime_error {
+class FirmwareError : public host::TaskError {
 public:
-    using std::runtime_error::runtime_error;
+    using host::TaskError::TaskError;
 };
 
 // A FAT12 volume held in memory: the boot sector's BIOS parameter block,

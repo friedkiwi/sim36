@@ -25,7 +25,7 @@ namespace sim36::configuration {
 //                   ipl-source, ipl-option
 //   machine/firmware/<item>
 //   storage/disk0/path
-//   stations/<port.address>/id, role, device-code, listen, output, paper
+//   stations/<port.address>/id, role, device-code, access, listen, output, paper
 //   network/multiplex/listen
 //   network/twx1-<bus>/listen
 //   communications/line<n>/line, protocol, snusnu, snusnu-token,
@@ -64,6 +64,6 @@ struct ConfigProblem {
 // What stops an IPL, in the order validate() looks.
 std::vector<ConfigProblem> checkDefinition(const EmulatorConfig& c);
 // checkDefinition(), then what the `set` commands would have refused.
-std::vector<ConfigProblem> checkDraft(const EmulatorConfig& c);
+std::vector<ConfigProblem> checkDraft(const EmulatorConfig& c, bool guiTerminals = false);
 
 }  // namespace sim36::configuration
