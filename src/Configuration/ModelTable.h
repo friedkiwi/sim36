@@ -107,6 +107,8 @@ public:
     static std::string variantOf(const std::string& type);
     static std::string describe(const std::string& type);
     static bool supportsModel(const std::string& type, const std::string& model);
+    // The model a machine with this CSP has when nothing chose one.
+    static std::string defaultModel(const std::string& type);
 };
 
 // What is on the microcode CSP's channel (`set machine csp-attachments`).
