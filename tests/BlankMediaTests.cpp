@@ -4,7 +4,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <filesystem>
 #include <fstream>
@@ -208,10 +210,36 @@ TEST_CASE("create: every blank diskette mounts with the geometry it was made wit
     CHECK(medium->geometry().lastSequentialSector() == 1184);
 }
 
+TEST_CASE("host file: createNew makes a binary file and leaves an existing one alone")
+{
+    ScratchDir dir;
+    const fs::path path = dir.path / fs::u8path(u8"disk \u00e9\u65e5.img");
+    const std::string bytes("a\r\n\n\x1a\0b", 7);
+    {
+        const sim36::host::UniqueFile f = sim36::host::HostFile::createNew(path);
+        REQUIRE(f != nullptr);
+        CHECK(std::fwrite(bytes.data(), 1, bytes.size(), f.get()) == bytes.size());
+    }
+    const auto contents = [&path] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    CHECK(contents() == bytes);
+    errno = 0;
+    CHECK(sim36::host::HostFile::createNew(path) == nullptr);
+    CHECK(errno == EEXIST);
+    CHECK(contents() == bytes);
+    errno = 0;
+    CHECK(sim36::host::HostFile::createNew(dir.path / "missing" / "disk.img") == nullptr);
+    CHECK(errno == ENOENT);
+}
+
 TEST_CASE("create: a new image never truncates an existing file; a replacement is whole")
 {
     ScratchDir dir;
     const std::string path = dir / "disk.img";
+    BlankMedia::writeDisk(path, 20LL * 1048576, false);
+    CHECK(fs::file_size(path) == 20ULL * 1048576);
     writeText(path, "keep");
     CHECK(message([&] { BlankMedia::writeDisk(path, 20LL * 1048576, false); }).find("already exists") !=
           std::string::npos);
