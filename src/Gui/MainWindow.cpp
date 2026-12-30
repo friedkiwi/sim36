@@ -71,6 +71,20 @@ std::string quotedPath(const std::wstring& path)
 // Where the printers of a machine made here print.
 std::string outputFolder() { return (host::HostFile::userDataDirectory() / "output").u8string(); }
 
+// "RPG II (5727-RG6)" is "RPG II": the transcript has the part numbers and
+// reasons.
+std::string withoutAsides(const std::string& name)
+{
+    std::string out;
+    int depth = 0;
+    for (char c : name) {
+        if (c == '(' && depth++ == 0 && !out.empty() && out.back() == ' ') out.pop_back();
+        if (depth == 0) out += c;
+        if (c == ')' && depth > 0) --depth;
+    }
+    return out;
+}
+
 }  // namespace
 
 MainWindow::~MainWindow()
@@ -714,8 +728,7 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     const auto list = [&details](UINT id, const std::vector<std::string>& names) {
         if (names.empty()) return;
         details += L"\r\n" + text(id) + L"\r\n";
-        // Without the part numbers and reasons, which the transcript has.
-        for (const std::string& n : names) details += L"    " + widen(n.substr(0, n.find(" ("))) + L"\r\n";
+        for (const std::string& n : names) details += L"    " + widen(withoutAsides(n)) + L"\r\n";
     };
     if (!result.ok()) {
         line(IDS_END_STEP, result.failure.step);
