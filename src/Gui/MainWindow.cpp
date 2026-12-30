@@ -21,6 +21,7 @@ constexpr UINT WM_APP_FINISHED = WM_APP + 4;
 constexpr UINT WM_APP_ENDED = WM_APP + 5;
 constexpr UINT_PTR kRefreshTimer = 1;
 constexpr int kIconSize = 24;
+constexpr wchar_t kPlacement[] = L"WindowPlacement";
 
 // What the session thread posts; the window deletes it.
 struct Event {
@@ -102,6 +103,14 @@ bool MainWindow::create(int show, const std::wstring& file)
     dpiChanged(dpiOf(window_), nullptr);
     io_.attach(window_);
     showPage(0);
+    WINDOWPLACEMENT place{};
+    if (readSetting(kPlacement, &place, sizeof place) && place.length == sizeof place) {
+        if (show == SW_SHOWNORMAL || show == SW_SHOWDEFAULT)
+            show = place.showCmd == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+        place.showCmd = SW_HIDE;
+        // Windows moves it onto a monitor that is there.
+        SetWindowPlacement(window_, &place);
+    }
     ShowWindow(window_, show);
     open(file);
     SetTimer(window_, kRefreshTimer, 250, nullptr);
@@ -198,10 +207,14 @@ LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
         if (mayClose()) DestroyWindow(window_);
         return 0;
     case WM_QUERYENDSESSION: return TRUE;
-    case WM_DESTROY:
+    case WM_DESTROY: {
+        WINDOWPLACEMENT place{};
+        place.length = sizeof place;
+        if (GetWindowPlacement(window_, &place)) writeSetting(kPlacement, &place, sizeof place);
         KillTimer(window_, kRefreshTimer);
         PostQuitMessage(0);
         return 0;
+    }
     default: return DefWindowProcW(window_, message, wp, lp);
     }
 }

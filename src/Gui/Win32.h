@@ -63,6 +63,11 @@ bool askYesNo(HWND owner, const std::wstring& question, bool defaultYes = false)
 // The question with a line for the answer; nullopt when cancelled.
 std::optional<std::wstring> askText(HWND owner, const std::wstring& question);
 
+// Per-user settings, in HKEY_CURRENT_USER\\Software\\SIM36.  Reading is false
+// unless the value has exactly this size.
+bool readSetting(const wchar_t* name, void* value, DWORD size);
+void writeSetting(const wchar_t* name, const void* value, DWORD size);
+
 HINSTANCE instance();
 
 }  // namespace sim36::gui

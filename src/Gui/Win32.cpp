@@ -195,4 +195,17 @@ std::optional<std::wstring> askText(HWND owner, const std::wstring& question)
     return asked.answer;
 }
 
+bool readSetting(const wchar_t* name, void* value, DWORD size)
+{
+    DWORD found = size;
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\SIM36", name, RRF_RT_REG_BINARY, nullptr, value, &found) ==
+               ERROR_SUCCESS &&
+           found == size;
+}
+
+void writeSetting(const wchar_t* name, const void* value, DWORD size)
+{
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\SIM36", name, REG_BINARY, value, size);
+}
+
 }  // namespace sim36::gui

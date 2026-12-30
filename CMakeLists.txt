@@ -356,7 +356,7 @@ if(WIN32)
     else()
         target_link_options(sim36w PRIVATE -municode)
     endif()
-    target_link_libraries(sim36w PRIVATE sim36core comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(sim36w PRIVATE sim36core advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
     set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
