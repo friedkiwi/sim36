@@ -90,9 +90,10 @@ std::wstring TerminalPage::title() const
 void TerminalPage::attach()
 {
     attachedAt_ = GetTickCount64();
-    shell_.poll([terminal = terminal_, station = station_](monitor::SimulatorSession& session) {
-        DisplayTerminal::attach(terminal, session.localTerminals(), station);
-    }, nullptr);
+    // Not queued: an installation is one long command.
+    shell_.withTerminals([this](host::LocalTerminals& stations) {
+        DisplayTerminal::attach(terminal_, stations, station_);
+    });
 }
 
 void TerminalPage::refresh(const monitor::SessionStatus& status)

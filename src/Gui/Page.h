@@ -27,6 +27,8 @@ public:
                      Done done = nullptr) = 0;
     // For what a page polls: never counted as busy, its errors are dropped.
     virtual void poll(monitor::SessionController::Work work, Done done) = 0;
+    // The session's terminals, at once, also while a command runs.
+    virtual void withTerminals(const std::function<void(host::LocalTerminals&)>& use) = 0;
     // The definition was changed by something other than a command.
     virtual void definitionChanged() = 0;
     virtual void selectPage(class Page& page) = 0;

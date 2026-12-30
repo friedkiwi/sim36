@@ -71,6 +71,14 @@ SessionStatus SessionController::status() const
     return session_ ? session_->status() : SessionStatus();
 }
 
+bool SessionController::withTerminals(const std::function<void(host::LocalTerminals&)>& use)
+{
+    std::lock_guard<std::mutex> lock(sessionGate_);
+    if (!session_) return false;
+    use(session_->localTerminals());
+    return true;
+}
+
 void SessionController::replaceSession(std::unique_ptr<SimulatorSession> next)
 {
     {

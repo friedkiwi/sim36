@@ -65,6 +65,9 @@ public:
     bool busy() const;
     // Any thread, also while a command runs.
     SessionStatus status() const;
+    // Any thread, also while a command runs: `use` gets the session's
+    // terminals and must not call this class.  False without a session.
+    bool withTerminals(const std::function<void(host::LocalTerminals&)>& use);
 
 private:
     struct Item {
@@ -87,7 +90,8 @@ private:
     int loud_ = 0;            // items queued or running that are not quiet
     bool stopping_ = false;
 
-    // Guards the pointer: the session thread changes it, status() reads it.
+    // Guards the pointer: the session thread changes it, status() and
+    // withTerminals() read it.
     mutable std::mutex sessionGate_;
     std::unique_ptr<SimulatorSession> session_;
     std::thread thread_;

@@ -32,6 +32,7 @@ public:
     void command(const std::string& line) override;
     void run(monitor::SessionController::Work work, Done done) override;
     void poll(monitor::SessionController::Work work, Done done) override;
+    void withTerminals(const std::function<void(host::LocalTerminals&)>& use) override { controller_->withTerminals(use); }
     void definitionChanged() override {}
     void selectPage(Page& page) override;
     void titleChanged(Page& page) override;

@@ -245,3 +245,25 @@ TEST_CASE("status is readable while commands change the session")
     stop = true;
     reader.join();
 }
+
+TEST_CASE("a terminal attaches while a command runs")
+{
+    CapturedIo io;
+    Events events;
+    SessionController controller(events, true);
+    CHECK_FALSE(controller.withTerminals([](host::LocalTerminals&) {}));
+    CHECK(events.wait(controller.open("")) == "");
+    std::atomic<bool> running{false}, attached{false}, seen{false};
+    const long long item = controller.post([&](monitor::SimulatorSession&) {
+        running = true;
+        for (int i = 0; i < 1000 && !attached; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        seen = attached.load();
+    });
+    for (int i = 0; i < 1000 && !running; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE(running);
+    CHECK(controller.withTerminals([&](host::LocalTerminals& stations) {
+        attached = stations.attach("0.0", {[](const host::WorkstationRecord&) {}, [] {}});
+    }));
+    CHECK(events.wait(item) == "");
+    CHECK(seen);
+}
