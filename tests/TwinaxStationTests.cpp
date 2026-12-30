@@ -37,7 +37,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Host/StationBackend.h"
 #include "Machine/Machine.h"
-#include "Machine/TwinaxConsoleHost.h"
+#include "Machine/TwinaxDisplayHost.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 #include "Processors/Microcode/ControlStore.h"
@@ -149,7 +149,9 @@ struct ConsoleMachine {
     std::unique_ptr<sim36::machine::Machine> machine;
     std::unique_ptr<sim36::monitor::MonitorCli> cli;
 
-    explicit ConsoleMachine(const std::string& cspType)
+    // `displays`: more display stations, by port and address.
+    explicit ConsoleMachine(const std::string& cspType, const std::vector<std::pair<int, int>>& displays = {},
+                            int twx1Bus = -1)
     {
         dir = fs::temp_directory_path() / ("sim36-twinax-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
@@ -176,6 +178,14 @@ struct ConsoleMachine {
         sim36::configuration::StationConfig console;
         console.role = "console";
         cfg.stations = {console};
+        if (twx1Bus >= 0) cfg.twx1[static_cast<std::size_t>(twx1Bus)].port = 1;   // nothing listens here
+        for (const auto& [port, address] : displays) {
+            sim36::configuration::StationConfig display;
+            display.role = "display";
+            display.port = port;
+            display.address = address;
+            cfg.stations.push_back(display);
+        }
         machine = std::make_unique<sim36::machine::Machine>(cfg);
         cli = std::make_unique<sim36::monitor::MonitorCli>(*machine);
     }
@@ -989,7 +999,7 @@ TEST_CASE("twinax cabling: stations by port and address")
 TEST_CASE("twinax console host: the console attachment shows the station's screen")
 {
     ConsoleFixture f;
-    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
     ready(f.station);
     writeText(f.station, 0, 0, "SELF TEST");
     writeText(f.station, 11, 30, "3 - 2 - 1");
@@ -1016,7 +1026,7 @@ TEST_CASE("twinax console host: the console attachment shows the station's scree
 TEST_CASE("twinax console host: every buffer byte reaches the console, order codes and attributes too")
 {
     ConsoleFixture f;
-    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
     ready(f.station);
     f.station.receive(loadAddress(1, 0));
     std::vector<uint8_t> odd = {0x21, 0x40, 0x40, 0x20, 0x01, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12,
@@ -1034,7 +1044,7 @@ TEST_CASE("twinax console host: every buffer byte reaches the console, order cod
 TEST_CASE("twinax console host: an Enter from the console becomes the station's Enter key")
 {
     ConsoleFixture f;
-    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
     ready(f.station);
     // The first poll paints the screen with a read command, then the
     // operator presses Enter (as `send console Enter` does).
@@ -1057,7 +1067,7 @@ TEST_CASE("twinax console host: an Enter from the console becomes the station's 
 TEST_CASE("twinax console host: Attn and Sys Req from the console become the station's keys")
 {
     ConsoleFixture f;
-    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
     ready(f.station);
     f.station.receive(msg({Station::kPoll}));
     // One out-of-band key at a time, as a client sends them.
@@ -1073,7 +1083,7 @@ TEST_CASE("twinax console host: Attn and Sys Req from the console become the sta
 
 TEST_CASE("twinax console host: without a format table a client gets the field the cursor is in")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     Station s;
     ready(s);
     // "OPTION:" then an attribute byte, the field's cells, and an attribute
@@ -1091,7 +1101,7 @@ TEST_CASE("twinax console host: without a format table a client gets the field t
     CHECK(field.start == 19 * 80 + 9);
     CHECK(field.length == 3);
     // The field's attribute byte goes out as a Start of Field.
-    sim36::machine::TwinaxConsoleHost::Rows rows{};
+    sim36::machine::TwinaxDisplayHost::Rows rows{};
     rows[19] = true;
     const std::vector<uint8_t> d = Host::dataStream(s, rows, true, {field});
     const std::vector<uint8_t> sf = {0x1D, 0x40, 0x00, 0x24, 0x00, 0x03};
@@ -1113,7 +1123,7 @@ namespace {
 // A screen of three input fields and a protected one, and the format table
 // a controller keeps for it.
 struct FieldsFixture : ConsoleFixture {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     std::vector<uint16_t> storage = std::vector<uint16_t>(0x10000, 0x10FE);
     static constexpr uint16_t kTable = 0x2345;
     static constexpr int kUser = 5 * 80 + 10, kDate = 7 * 80 + 10, kTime = 9 * 80 + 10;
@@ -1155,7 +1165,7 @@ struct FieldsFixture : ConsoleFixture {
 
 TEST_CASE("twinax console host: the controller's format table gives a client every input field")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     FieldsFixture f;
     const Host::Fields all = Host::formatTable(f.station, f.reader(), FieldsFixture::kTable);
     REQUIRE(all.size() == 4);
@@ -1184,9 +1194,43 @@ TEST_CASE("twinax console host: the controller's format table gives a client eve
     CHECK(Host::formatTable(f.station, [](uint16_t) { return uint16_t{0}; }, 0).empty());
 }
 
+TEST_CASE("twinax display host: a station gets its own format table, not one of the same shape")
+{
+    using Host = sim36::machine::TwinaxDisplayHost;
+    FieldsFixture f;
+    // Another station shows the same shape with every field but the first
+    // protected; its table and its block come first in storage.
+    constexpr uint16_t kOther = 0x1000;
+    std::copy_n(f.storage.begin() + FieldsFixture::kTable, 14, f.storage.begin() + kOther);
+    f.storage[kOther + 9] = 0x6000;
+    f.storage[kOther + 12] = 0x6000;
+    const auto block = [&f](uint16_t at, uint8_t portAddress, uint16_t table) {
+        f.storage[at] = static_cast<uint16_t>(portAddress << 8 | 0xC2);
+        f.storage[at + 17] = f.storage[at + 18] = table;
+        f.storage[at + 19] = static_cast<uint16_t>(table + 13);
+    };
+    block(0x3000, 0x12, kOther);
+    block(0x3048, 0x13, FieldsFixture::kTable);
+    CHECK((Host::stationTable(f.station, f.reader(), 0x12)[2].format & Host::InputField::kBypass) != 0);
+    CHECK((Host::stationTable(f.station, f.reader(), 0x13)[2].format & Host::InputField::kBypass) == 0);
+    CHECK(Host::stationTable(f.station, f.reader(), 0x14).empty());
+    // A block whose end is not the table's names no table.
+    f.storage[0x3048 + 19]++;
+    CHECK(Host::stationTable(f.station, f.reader(), 0x13).empty());
+    f.storage[0x3048 + 19]--;
+
+    Host host(f.station, f.backend);
+    host.setControllerStorage(f.reader());
+    host.setCablePosition(0x13);
+    host.refresh();
+    int inputs = 0;
+    for (const auto& shown : f.backend.console()->fields()) inputs += shown.isInput() && !shown.bypass() ? 1 : 0;
+    CHECK(inputs == 3);
+}
+
 TEST_CASE("twinax console host: a client's fields become Tabs and typing, field by field")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     FieldsFixture f;
     const Host::Fields fields = f.fields();
     REQUIRE(fields.size() == 3);
@@ -1213,7 +1257,7 @@ TEST_CASE("twinax console host: a client's fields become Tabs and typing, field 
 
 TEST_CASE("twinax console host: fields that need Field Exit, and fields that send Enter themselves")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     using Keys = std::vector<uint8_t>;
     const int time = FieldsFixture::kTime;
     {
@@ -1238,7 +1282,7 @@ TEST_CASE("twinax console host: fields that need Field Exit, and fields that sen
 
 TEST_CASE("twinax console host: an input record's fields by address")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     Station s;
     ready(s);
     const auto c = Host::contents(s, {1, 1, 0xF1, 0x11, 6, 11, 0xD6, 0xD7, 0x11, 8, 11, 0xF1});
@@ -1251,7 +1295,7 @@ TEST_CASE("twinax console host: an input record's fields by address")
 
 TEST_CASE("twinax console host: a refused key shows its code, and the next input starts with Reset")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     FieldsFixture f;
     Host host(f.station, f.backend);
     host.setControllerStorage(f.reader());
@@ -1279,7 +1323,7 @@ TEST_CASE("twinax console host: a refused key shows its code, and the next input
 TEST_CASE("twinax console host: Enter with the field as the station shows it is Enter alone")
 {
     ConsoleFixture f;
-    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
     ready(f.station);
     f.station.receive(loadAddress(5, 0));
     std::vector<uint8_t> row = {Station::kWriteImmediateData, 0x01, 0x90, 0x24, 0xF1, 0x00, 0x20};
@@ -1306,9 +1350,9 @@ TEST_CASE("twinax console host: the data stream for a row")
     Station s;
     ready(s);
     writeText(s, 0, 0, "A");
-    sim36::machine::TwinaxConsoleHost::Rows rows{};
+    sim36::machine::TwinaxDisplayHost::Rows rows{};
     rows[0] = true;
-    const std::vector<uint8_t> d = sim36::machine::TwinaxConsoleHost::dataStream(s, rows, true, {});
+    const std::vector<uint8_t> d = sim36::machine::TwinaxDisplayHost::dataStream(s, rows, true, {});
     // Clear Unit, Write to Display, SBA 1,1, the row, IC, Read MDT Fields.
     REQUIRE(d.size() == 2 + 4 + 3 + 80 + 3 + 4);
     CHECK(d[0] == 0x04);
@@ -1422,6 +1466,101 @@ TEST_CASE("twinax console: a microcode machine plugs its console into the twinax
     console->receive(msg({Station::kPoll}));
     CHECK(trimmedLines(mm.machine->stations()[0]->backend().console()->renderText()) ==
           trimmedLines(console->renderText()));
+}
+
+TEST_CASE("twinax displays: a microcode machine plugs in every configured display, each a station of its own")
+{
+    ConsoleMachine mm("microcode", {{0, 2}, {0, 6}, {3, 2}});
+    auto& csp = dynamic_cast<sim36::processors::microcode::MicrocodeControlProcessor&>(mm.machine->controlProcessor());
+    TwinaxCabling& cabling = csp.twinaxCabling();
+    int plugged = 0;
+    for (int port = 0; port < TwinaxCabling::kPorts; port++)
+        for (int address = 0; address < TwinaxCabling::kAddresses; address++)
+            if (cabling.at(port, address) != nullptr) plugged++;
+    CHECK(plugged == 4);
+    for (const auto& ws : mm.machine->stations()) {
+        CAPTURE(ws->id());
+        const auto* d = mm.machine->twinaxDisplay(*ws);
+        REQUIRE(d != nullptr);
+        CHECK(cabling.at(ws->port(), ws->address()) == d->station.get());
+        // Its host asks the controller for this station's format table.
+        CHECK(d->host->cablePosition() == (ws->port() << 4 | ws->address()));
+        // On from the start, with nobody at it, and at its own address.
+        CHECK(d->station->present());
+        ready(*d->station);
+        CHECK(d->station->receive(msg({Station::kAcknowledge}))[0].address == ws->address());
+    }
+    CHECK(mm.machine->twinaxDisplay(*mm.machine->stations()[0])->station.get() == mm.machine->twinaxConsole());
+
+    // What another display shows is not on the console, and the console's
+    // keys do not reach it.
+    Station& other = *mm.machine->twinaxDisplay(*mm.machine->findStation("0.2"))->station;
+    Station& far = *mm.machine->twinaxDisplay(*mm.machine->findStation("3.2"))->station;
+    writeText(other, 3, 0, "ELSEWHERE");
+    other.receive(msg({Station::kPoll}));
+    CHECK(mm.run({"show", "console", "screen"}).find("ELSEWHERE") == std::string::npos);
+    CHECK(mm.run({"show", "console"}).find("ELSEWHERE") == std::string::npos);
+    CHECK(trimmedLines(far.renderText()).empty());
+    mm.run({"type", "console", "1"});
+    CHECK(mm.machine->twinaxConsole()->pendingKeys() == 1);
+    CHECK(other.pendingKeys() == 0);
+
+    const std::string list = mm.run({"show", "stations"});
+    CAPTURE(list);
+    CHECK(list.find("twinax display station 6: on") != std::string::npos);
+    CHECK(list.find("tub") == std::string::npos);
+}
+
+TEST_CASE("twinax displays: a station on a port the controller does not scan is named, not plugged in")
+{
+    std::unique_ptr<ConsoleMachine> mm;
+    const std::string said =
+        output([&] { mm = std::make_unique<ConsoleMachine>("microcode", std::vector<std::pair<int, int>>{{3, 6}, {4, 0}, {7, 6}}, 5); });
+    CHECK(said.find("station 4.0: not plugged in; the work station controller serves ports 0 to 3\n") != std::string::npos);
+    CHECK(said.find("station 7.6: not plugged in") != std::string::npos);
+    CHECK(said.find("twx1 5: not plugged in; the work station controller serves ports 0 to 3\n") != std::string::npos);
+    CHECK(said.find("station 3.6") == std::string::npos);
+    auto& csp = dynamic_cast<sim36::processors::microcode::MicrocodeControlProcessor&>(mm->machine->controlProcessor());
+    CHECK(csp.twinaxCabling().at(3, 6) != nullptr);
+    CHECK(csp.twinaxCabling().at(4, 0) == nullptr);
+    CHECK(csp.twinaxCabling().at(7, 6) == nullptr);
+    CHECK(mm->machine->twinaxDisplay(*mm->machine->findStation("4.0")) == nullptr);
+    const auto offered = [](ConsoleMachine& m) {
+        std::string ids;
+        for (const auto& v : m.machine->multiplexStations()) ids += v.id + " ";
+        return ids;
+    };
+    CHECK(offered(*mm) == "0.0 3.6 ");
+    CHECK(mm->run({"show", "stations"}).find("(not plugged in)") != std::string::npos);
+
+    // The Advanced/36 CSP serves every port.
+    ConsoleMachine native("advanced36", {{3, 6}, {4, 0}});
+    CHECK(offered(native) == "0.0 3.6 4.0 ");
+}
+
+TEST_CASE("twinax displays: a checkpoint carries every display; one without them leaves them as powered on")
+{
+    auto csp = [](ConsoleMachine& m) -> sim36::processors::microcode::MicrocodeControlProcessor& {
+        return dynamic_cast<sim36::processors::microcode::MicrocodeControlProcessor&>(m.machine->controlProcessor());
+    };
+    auto display = [](ConsoleMachine& m) -> Station& {
+        return *m.machine->twinaxDisplay(*m.machine->findStation("1.3"))->station;
+    };
+    ConsoleMachine saved("microcode", {{1, 3}});
+    ready(display(saved));
+    writeText(display(saved), 5, 7, "KEPT");
+    csp(saved).restoreCheckpoint(csp(saved).saveCheckpoint());
+
+    ConsoleMachine same("microcode", {{1, 3}});
+    csp(same).restoreCheckpoint(csp(saved).saveCheckpoint());
+    CHECK(display(same).buffer() == display(saved).buffer());
+    CHECK(display(same).exceptionStatus() == 0);
+
+    ConsoleMachine consoleOnly("microcode");
+    ConsoleMachine more("microcode", {{1, 3}});
+    csp(more).restoreCheckpoint(csp(consoleOnly).saveCheckpoint());
+    CHECK(display(more).present());
+    CHECK(display(more).exceptionStatus() == Station::kExceptionPowerOn);
 }
 
 TEST_CASE("twinax console: the native CSP has no twinax console, and console screen shows the attachment")
@@ -1612,7 +1751,7 @@ TEST_CASE("twinax station: the 27 x 132 screen is what the station shows in the 
 
 TEST_CASE("twinax console host: a wide screen goes out with Clear Unit Alternate, 27 rows of 132")
 {
-    using Host = sim36::machine::TwinaxConsoleHost;
+    using Host = sim36::machine::TwinaxDisplayHost;
     Station s;
     ready(s);
     widen(s, true);
@@ -1642,7 +1781,7 @@ TEST_CASE("twinax console host: a wide screen goes out with Clear Unit Alternate
 TEST_CASE("twinax console host: a change of screen size repaints the whole screen")
 {
     ConsoleFixture f;
-    sim36::machine::TwinaxConsoleHost host(f.station, f.backend);
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
     ready(f.station);
     writeText(f.station, 0, 0, "NARROW");
     host.refresh();

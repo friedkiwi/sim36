@@ -1014,7 +1014,7 @@ void SimulatorSession::setMultiplex(const Args& a)
         startMultiplexer();
         if (alreadyRunning) reportMultiplexer();
         for (const StationConfig& s : definition_.stations)
-            if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0 && !definition_.twx1Bus(s.port))
+            if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0 && definition_.servesPort(s.port))
                 fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s.id());
     } else {
         stopMultiplexer();
@@ -1086,7 +1086,7 @@ void SimulatorSession::showTerminals()
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
         bool console = s.isConsole();
-        bool multiplexed = definition_.stationMultiplex && !s.isPrinter() && !console && !definition_.twx1Bus(s.port);
+        bool multiplexed = definition_.stationMultiplex && !s.isPrinter() && !console && definition_.servesPort(s.port);
         bool attached = multiplexed && multiplexer_ ? !multiplexer_->isFree(s.id())
                                                     : backend != nullptr && backend->attached();
         std::string endpoint = console ? "operator console"
@@ -1119,7 +1119,7 @@ void SimulatorSession::reconcileListeners()
         bool console = s.isConsole() && !printer;
         bool shouldListen = !console && (!printer || s.printerOutput == "tn5250") &&
                             (printer || !definition_.stationMultiplex) && s.listenPort != 0 &&
-                            !definition_.twx1Bus(s.port);
+                            definition_.servesPort(s.port);
         std::string endpoint = s.listenHost + ":" + std::to_string(s.listenPort);
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
@@ -1199,7 +1199,7 @@ std::vector<host::MultiplexStationView> SimulatorSession::multiplexStations()
     });
     std::vector<host::MultiplexStationView> view;
     for (const StationConfig* s : ordered) {
-        if (s->isPrinter() || definition_.twx1Bus(s->port)) continue;
+        if (s->isPrinter() || !definition_.servesPort(s->port)) continue;
         host::MultiplexStationView v;
         v.id = s->id();
         v.isConsole = s->port == 0 && s->address == 0;
@@ -1295,7 +1295,7 @@ int SimulatorSession::multiplexDisplayStations() const
 {
     int n = 0;
     for (const StationConfig& s : definition_.stations)
-        if (!s.isPrinter() && !s.isConsole() && !definition_.twx1Bus(s.port)) ++n;
+        if (!s.isPrinter() && !s.isConsole() && definition_.servesPort(s.port)) ++n;
     return n;
 }
 
@@ -1799,6 +1799,8 @@ void SimulatorSession::snapshot(const Args& a)
         try {
             machine::Machine trial(saved.config);
             fits = trial.restoreCheckpoint(*saved.runtime, failure);
+            // The open print jobs belong to the machine restored below.
+            for (auto& printer : trial.printers()) printer->backend().dropJob();
         } catch (const std::exception& e) {
             failure = e.what();
         }

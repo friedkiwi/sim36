@@ -200,6 +200,7 @@ void TwinaxDisplayStation::lineCheck()
 void TwinaxDisplayStation::lineTime(uint64_t now)
 {
     if (now > lineNow_) lineNow_ = now;
+    if (observer_ != nullptr) observer_->lineTold(*this);
     if (nextCheck_ == 0) nextCheck_ = (lineNow_ / kLineCheckPeriod + 1) * kLineCheckPeriod;
     while (lineNow_ >= nextCheck_) {
         nextCheck_ += kLineCheckPeriod;
@@ -321,9 +322,15 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::receive(const std::vector<uint8_t
 
 std::string TwinaxDisplayStation::messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer)
 {
+    return messageText(sent, answer, sent.empty() ? "" : commandName(sent[0]));
+}
+
+std::string TwinaxDisplayStation::messageText(const std::vector<uint8_t>& sent, const std::vector<TwinaxFrame>& answer,
+                                              const char* name)
+{
     std::string text;
     for (uint8_t b : sent) text += fmt::format("{}{:02X}", text.empty() ? "" : " ", b);
-    if (!sent.empty()) text += fmt::format(" ({})", commandName(sent[0]));
+    if (!sent.empty()) text += fmt::format(" ({})", name);
     if (!answer.empty()) {
         text += " ->";
         for (const TwinaxFrame& f : answer) text += fmt::format(" {:02X}@{}", f.data, f.address);

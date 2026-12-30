@@ -464,6 +464,20 @@ set station default                            # back to the built-in seven stat
 A command file that declares any station defines the whole station set;
 one that declares none gets the built-in seven.
 
+### Displays on the microcode CSP
+
+With `set machine csp-type microcode` each configured display is a twinax
+terminal that is switched on from power-on, whether or not a client is
+connected. The work station controller finds it at its `port.address`, on
+ports 0 to 3, the four ports of a 5362. A station on port 4 to 7 is not
+plugged in: the IPL says so, and no client is offered it. Clients connect as above. A client
+that leaves does not switch the terminal off: the next one sees the screen
+as it stands, a signed-on session included, so sign off first. To have fewer
+terminals, use `remove station`. SSP looks for its displays at IPL: a
+checkpoint saved before the terminals were there needs an IPL before SSP uses
+them. The 5362 customer setup shows what it found in its checkout program,
+option 1.
+
 ### Twinax terminals over TCP (TWX1)
 
 A terminal emulator that runs a real terminal's firmware, such as em34xx,
@@ -548,9 +562,9 @@ SSP configures each station from its own record: with `device-code 25` on
 0.1 of the r5 volume, SSP still configures 0.1 as a 3180 Model 2 and still
 sends it Clear Unit Alternate.
 
-On the microcode CSP (`set machine csp-type microcode`) the console is a
-twinax display station, an InfoWindow 3477, which offers both sizes; the
-work station controller's code switches it.  Its 27x132 screen reaches
+On the microcode CSP (`set machine csp-type microcode`) the console and every
+other display are twinax display stations, InfoWindow 3477s, which offer both
+sizes; the work station controller's code switches them.  Its 27x132 screen reaches
 `show console screen` as 27 numbered rows of 132 and a console client the same
 way as above: Clear Unit Alternate and the wide screen, so connect with a
 27x132 terminal type.
@@ -619,7 +633,12 @@ because the referenced distribution does not state a redistribution license.
 Selecting console, file, txtout, or pdfout output clears the listener; assigning a listener is
 refused until output is switched back to `tn5250`. Printer slots are never
 offered by the display multiplexer. A 5250 printer client such as `lp5250d`
-receives RFC 2877 print records.
+receives RFC 2877 print records. A `tn5250` printer without a client is not
+ready: the job waits, and prints when a client connects. When a `file` output
+cannot be written, the monitor says so once and `show stations` shows
+`cannot write`.
+On the microcode CSP the printer tries again every second and goes on where
+the file stopped.
 `write <printer>` and `end <printer>` drive a printer from the monitor. `end` reports
 "nothing printed since the last job" when there is nothing to end.
 
@@ -644,8 +663,14 @@ does the attended form through the console.  Both run on the `r5` volume
 control processor, scheduler, devices, stations, tape position) as a
 `S36CKPT` archive; `load snapshot <file>` restores it into a machine with
 the same configuration.  Live TN5250 sessions and pending host callbacks
-are not serialisable: detach the client at the boundary you want, save,
-then reconnect after loading.
+are not serialisable.  On the Advanced/36 CSP, detach the clients of the
+displays at the boundary you want, save, then reconnect after loading.  On
+the microcode CSP they can stay connected: the checkpoint carries each
+display's screen and the keys it holds, not the client.  There the save is
+refused while a client's input (an Enter, a command key, Attn or Sys Req) has
+not reached its terminal yet; let the machine run a moment and save again.
+It is also refused while a TN5250 printer client is in the middle of a job; let
+the machine run until the job ends.
 
 `show snapshot <file>` lists a checkpoint's sections and marks the media
 ones `(extractable)`; `extract snapshot <file> disk0|diskette0|tape0|tape0.file

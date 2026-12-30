@@ -24,7 +24,7 @@ starts from the checkpoint the stage before saved:
              native machine (user OPER, date 121687, time 120000), through
              SSP's IPL procedure to its main menu, then one harmless command
              (STATUS), whose display waits for the next command.  After the
-             checkpoint, CATALOG: SSP lists the disk on a 27 x 132 screen,
+             checkpoint, SYSLIST CRT and CATALOG: SSP lists the disk on a 27 x 132 screen,
              and Enter at its prompt brings back the 24 x 80 menu.
              Its heading rows hold no stray pieces of other headings.  Then
              BLDLIBR TESTLIB,40 twice: the first builds the library (the
@@ -492,6 +492,10 @@ def main():
                 'type console STATUS\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
                 'send console Enter\n' + wait(COMMAND) +
                 'show cpu\nsave snapshot "%s"\n' % point('session') +
+                # The system has a printer (0.1), so SSP lists to the spool
+                # file unless the session asks for the display.
+                'type console SYSLIST CRT\nstep %d\n' % (TYPE_FIELDS * 1000000) +
+                'send console Enter\n' + wait(COMMAND) +
                 'type console CATALOG\nstep %d\nshow console screen\n' % (TYPE_FIELDS * 1000000) +
                 'send console Enter\n' + wait(LISTING) +
                 'send console Enter\n' + wait(COMMAND) +
@@ -502,7 +506,7 @@ def main():
         csp = st.last_csp(text)
         menu_at = 2 + SIGNON_TO_MENU // CHUNK
         command_at = menu_at + 1 + COMMAND // CHUNK
-        listing_at = command_at + 1 + LISTING // CHUNK
+        listing_at = command_at + COMMAND // CHUNK + 1 + LISTING // CHUNK
         back_at = listing_at + COMMAND // CHUNK
         built_at = back_at + BUILD // CHUNK
         refused_at = built_at + BUILD // CHUNK

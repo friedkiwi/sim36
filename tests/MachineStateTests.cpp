@@ -705,6 +705,37 @@ TEST_CASE("snapshot: local printers are saved with their unfinished output and r
     CHECK(second.findPrinter("0.2")->outputDataBytes() == 5);
 }
 
+TEST_CASE("snapshot: a load in the middle of a print job writes no job file")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    sim36::configuration::StationConfig console;
+    console.role = "console";
+    sim36::configuration::StationConfig jobs;
+    jobs.address = 2;
+    jobs.role = "printer";
+    jobs.printerOutput = "txtout";
+    jobs.printerOutputPath = (scratch.dir / "jobs").string();
+    config.stations = {console, jobs};
+    const std::vector<uint8_t> half = {0xC8, 0xC1, 0xD3, 0xC6};
+    const auto files = [&] {
+        return std::distance(std::filesystem::directory_iterator(scratch.dir / "jobs"), std::filesystem::directory_iterator());
+    };
+    {
+        Machine m(config);
+        REQUIRE(m.findPrinter("0.2")->outputData(half.data(), 0, static_cast<int>(half.size())));
+        MachineSnapshot::save(scratch.checkpoint.string(), config, &m, 0);
+    }
+    REQUIRE(files() == 1);   // that machine ended with its job
+    {
+        sim36::monitor::SimulatorSession session(config);
+        session.execute("load snapshot " + scratch.checkpoint.string());
+        CHECK(files() == 1);
+    }
+    CHECK(files() == 2);   // the restored machine still had the job
+}
+
 TEST_CASE("snapshot: a load keeps the session's listeners, not the saving session's")
 {
     using sim36::monitor::MachineSnapshot;

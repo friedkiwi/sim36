@@ -148,6 +148,27 @@ TEST_CASE("msp hardware: a 2-byte write at the CMR's even address sets the CMR f
     CHECK((r.hw->readRegisterPair(HW::kRegCmr) & 0xFF) == 0x01);
 }
 
+TEST_CASE("msp hardware: a 2-byte write at the CMR or the PMR leaves the other one alone (18.4)")
+{
+    // DSKT01's I/O code sets the CMR with a WMPR2 whose high byte is a left
+    // over address byte, and starts the MSP again without setting the PMR.
+    // The MSP program's PDIR must still be 80: its LA q=A1 of a direct
+    // operand takes the high address byte from there (SA21-9436 3-31).
+    Rig r;
+    r.hw->writeRegister(HW::kRegPmr, 0x1E);
+    for (const uint16_t address : {uint16_t{0x3E}, uint16_t{0x13E}}) {
+        for (const uint16_t value : {uint16_t{0x0C01}, uint16_t{0x0001}}) {
+            r.hw->writeRegisterPair(address, value);
+            CHECK(r.hw->readRegister(HW::kRegCmr) == 0x01);
+            CHECK(r.hw->readRegister(HW::kRegPmr) == 0x1E);
+            CHECK(r.hw->readRegister(0xA0) == 0x80);
+        }
+    }
+    r.hw->writeRegisterPair(HW::kRegPmr, 0x0402);
+    CHECK(r.hw->readRegister(HW::kRegPmr) == 0x02);
+    CHECK(r.hw->readRegister(HW::kRegCmr) == 0x01);
+}
+
 TEST_CASE("msp hardware: the register space (R-03, R-04, R-07, R-08, R-09, R-10, R-12)")
 {
     Rig r;
