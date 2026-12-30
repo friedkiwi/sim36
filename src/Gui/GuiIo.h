@@ -27,6 +27,8 @@ public:
 
     // ---- any thread
     void write(std::string_view text) override;
+    // After close() there is no output left to show it in: a message box.
+    void writeError(std::string_view text) noexcept override;
     bool interactive() const override { return true; }
     std::optional<std::string> ask(const std::string& question) override;
     bool confirm(const std::string& question) override;
