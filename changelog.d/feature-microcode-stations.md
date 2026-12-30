@@ -22,6 +22,9 @@
   longer writes a job file with the unfinished output.
 - A TN5250 printer client always gets its startup response before print data.
 - A print job ends also when the stream that ends it was refused at first.
+- On the microcode CSP the customer setup's work station checkout prints each
+  printer's address instead of ending in CSU-5200: a 2-byte write to the
+  control mode register no longer changes the program mode register.
 
 ### Changes
 - On the microcode CSP `save snapshot` no longer asks to detach the clients of
