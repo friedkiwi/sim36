@@ -272,7 +272,13 @@ bool MonitorCli::CaseInsensitiveLess::operator()(const std::string& a, const std
 
 void MonitorCli::stations()
 {
-    auto& csp = m_.nativeControlStorage();
+    // Only the native model can look a station's block up by its address.
+    auto* const native = m_.controlProcessor().nativeModel();
+    const auto blockText = [native](int known, int port, int address) {
+        if (known == 0 && native == nullptr) return std::string("-");
+        const int block = known != 0 ? known : native->resolveTubByUnit((port << 4) | address);
+        return block == 0 ? std::string("not built") : fmt::format("{:06X}", block);
+    };
     // With the multiplexer on, no station has a listener of its own - one
     // port serves them all - so say so rather than letting seven "(no
     // listener)" lines read as a broken configuration.
@@ -287,8 +293,7 @@ void MonitorCli::stations()
         // TUB+12 unit field (the IPL built one per configured station), so
         // `show stations` reports each station's own block even before it has
         // issued an SVC 43.  Learned, not chosen.
-        int tub = s.tubAddress;
-        if (tub == 0) tub = csp.resolveTubByUnit((s.port() << 4) | s.address());
+        const std::string tub = blockText(s.tubAddress, s.port(), s.address());
         fmt::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode(),
                    b.listening() ? b.endpoint()
                    : m_.config.stationMultiplex && !s.isConsole()
@@ -297,7 +302,7 @@ void MonitorCli::stations()
                    b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle",
                    s.isConsole() ? "  (console)" : "");
         fmt::print("        role {:<8} tub {:<10} invite {}\n", s.role(),
-                   tub == 0 ? std::string("not built") : fmt::format("{:06X}", tub),
+                   tub,
                    s.inviteOutstanding() ? "outstanding" : "none");
         if (!b.terminalType().empty() || !b.deviceName().empty() || !b.userName().empty())
             fmt::print("        terminal {}  devname {}  user {}\n",
@@ -319,11 +324,11 @@ void MonitorCli::stations()
         VirtualWorkstation& s = *a.display;
         const bool printer = a.printer->attached();
         if (!printer && !a.display->answering() && !s.declared()) continue;
-        const int tub = s.tubAddress != 0 ? s.tubAddress : csp.resolveTubByUnit((s.port() << 4) | s.address());
+        const std::string tub = blockText(s.tubAddress, s.port(), s.address());
         fmt::print("  {}  twinax  {}{}\n", s.id(), printer ? a.printer->statusText() : a.display->statusText(),
                    s.isConsole() ? "  (console)" : "");
         fmt::print("        tub {:<10} invite {:<12} out {} streams, {} bytes; in {} records, {} waiting\n",
-                   tub == 0 ? std::string("not built") : fmt::format("{:06X}", tub),
+                   tub,
                    s.inviteOutstanding() ? "outstanding" : "none", s.outputDataStreams(), s.outputDataBytes(),
                    s.inputRecords(), s.pendingInput());
     }
@@ -335,7 +340,10 @@ void MonitorCli::stations()
                    b.listening() ? b.endpoint() : std::string("(no listener)"),
                    b.attached() ? (b.ready() ? "attached" : "attached, negotiating") : "idle");
         fmt::print("        role printer   pub {:<10} object name {}\n",
-                   p.pubAddress == 0 ? std::string("not built") : fmt::format("{:06X}", p.pubAddress), b.objectName);
+                   p.pubAddress != 0      ? fmt::format("{:06X}", p.pubAddress)
+                   : native == nullptr ? std::string("-")
+                                       : std::string("not built"),
+                   b.objectName);
         if (const machine::TwinaxPrinterHost* twinax = m_.twinaxPrinter(p))
             fmt::print("        {}\n", twinax->station().statusText());
         if (!b.terminalType().empty() || !b.deviceName().empty())

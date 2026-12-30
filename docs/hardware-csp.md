@@ -860,7 +860,7 @@ add the station model below the twinax adapter.
   `CommLinkBackend` and the link host are reusable below a channel-level
   model.
 - **Printer**: the 3262 attachment (E0) is 5360 only; elsewhere printers are
-  twinax stations.
+  twinax stations (as built: section 18.3).
 - **Tape**: 5362 6157 on DSA device 2; 5360 8809; 5363/5364 through the IOP or
   the PC.
 - **Timer**: not an attachment. On the P3 families the 8-ms timer and I/O
@@ -932,6 +932,7 @@ A loader passes over a section it does not know.
 | `tape0.file` | a one-file tape image (SIMH `.tap`, AWSTAPE `.aws`) | the file name's extension, then presence byte, length and the file as it is on the host. The loader restores it as `tape0<ext>` beside the other media, so the extension keeps the framing. Since version 51; older builds pass over it |
 | `runtime.native` | constructed, native CSP | the native model's record (`writeRuntime`) |
 | `runtime.microcode` | constructed, microcode CSP | the microcode CSP's record, below |
+| `runtime.printers` | constructed, microcode CSP | each printer's output so far: its counters, the carriage and the job not yet ended. Older checkpoints have none, and older builds pass over it |
 
 `disk0`, `diskette0`, `tape0` and `tape0.file` are the media sections:
 `extract snapshot <file> <section> <out>` (10.2) writes any of them that
@@ -977,6 +978,9 @@ part tags (strings) between the parts. The parts, in order:
    volume, by card and device.
 6. `twinax stations`: the display stations by port and address, each with
    its buffer, counters, cursor, indicators, read queue and typed keys.
+7. `twinax printers`: the printer stations by port and address, each with its
+   mode, status and the data it holds. A record that ends before this part is
+   older and still loads.
 
 The diskette's part carries every record of an ImageDisk diskette that was
 attached writable. SIM/36 keeps an ImageDisk's writes in memory, so the
@@ -2037,6 +2041,40 @@ screen named by `SIM36_TWINAX_SCREEN`. Without those variables it prints
 SKIP. Log lines have the form `... twinax <port> <address> <hex bytes>`;
 only port 0, address 0 is replayed. Such logs come from IBM's controller
 code, so they stay in private scratch and never go in either repository.
+
+#### The twinax printer station
+
+A configured printer (`set station <port.address> role printer`) is a
+`processors::microcode::TwinaxPrinterStation` on the same cabling, unless its
+bus is a TWX1 cable. It is powered on from the machine's power-on, so the
+controller's scan of the cable finds and identifies it whatever its output.
+`machine::TwinaxPrinterHost` joins it to the printer's output (console,
+file, txtout, pdfout, tn5250) through `devices::VirtualPrinter`.
+
+| Rule | Grade |
+|---|---|
+| Poll answer: one frame (0E, power-on) before Set Mode, then two, the second the printer's status as it is now | DOCUMENTED (5250 product attachment information, 3.5.1.1), VERIFIED with IBM's controller code |
+| Status frame: 80 invalid SCS control, 40 invalid parameter, 20 buffers full, 10 print complete, 08 cancel, 04 not ready, 02 end of forms, 01 graphic check. The station uses 20 and 10 | DOCUMENTED (3.5.1.1.2) |
+| First frame bit 20: unit not available (the Ready light is out) | DOCUMENTED (3.5.1.1.1.3) |
+| Read Device ID answers the family byte of the configured device code in SSP's own device table (PB 20, PG 2C, PD 2D) | VERIFIED (SSP's table; bits 30 = 20 are "printer" in the controller code) |
+| Write Data 1E, a free poll, then Write Activate with up to 256 bytes; two receive buffers; print complete goes off until the block is printed | DOCUMENTED (3.5.3, 3.5.5) |
+| Invalid activate 04, invalid command 08, overrun 0A; Write Control Data 04 resets them, Set Mode only power-on | DOCUMENTED (3.5.1.1.1.5) |
+| A block prints at once, and one poll sees the printer busy with it | ASSUMED (no print speed is modelled) |
+| No reset of its own when polling stops, and no silence after Reset | ASSUMED (the display's rule is not documented for printers) |
+
+A tn5250 output without a client is a printer that is switched on and not
+ready: bit 20 of the first frame is on. It takes two blocks, reports its
+buffers full, and prints them when a client connects. An output that
+refuses a block (a file that cannot be written) does the same, and is tried
+again every second of guest time.
+
+The station does not look into the SCS data, so it reports no invalid
+control or parameter. A job ends where it does on the native CSP: at the
+controller's Clear, and at the spool writer's end-of-queue stream after a
+form feed. `end <printer>` ends one by hand.
+
+`show stations` has the station's status line, and `trace ws` logs its
+messages as it does the console's (`twinax <bus> <address>: ...`).
 
 ### 18.4 MSP tests on the microcode CSP
 

@@ -519,7 +519,8 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
                 if (microcodeOf(*machine) != nullptr) {
                     parts.emplace_back(kSectionMicrocode,
                                        [&](Writer& w) { w.raw(microcodeRecord.data(), microcodeRecord.size()); });
-                    parts.emplace_back(kSectionPrinters, [&](Writer& w) { writePrinters(w, *machine); });
+                    if (!machine->printers().empty())
+                        parts.emplace_back(kSectionPrinters, [&](Writer& w) { writePrinters(w, *machine); });
                 } else
                     parts.emplace_back(kSectionNative, [&](Writer& w) { writeRuntime(w, *machine); });
             }

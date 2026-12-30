@@ -40,6 +40,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Machine/Machine.h"
+#include "Machine/TwinaxPrinterHost.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Monitor/MonitorCli.h"
@@ -129,7 +130,8 @@ struct MicrocodeMachine {
     std::unique_ptr<machine::Machine> machine;
     std::unique_ptr<MonitorCli> cli;
 
-    explicit MicrocodeMachine(const std::vector<uint16_t>& program)
+    explicit MicrocodeMachine(const std::vector<uint16_t>& program,
+                              const std::function<void(MicrocodeMachine&)>& setUp = {})
     {
         dir = fs::temp_directory_path() /
               ("sim36-csp-debug-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
@@ -156,6 +158,7 @@ struct MicrocodeMachine {
         cfg.cspType = "microcode";
         cfg.firmwarePaths["5362"] = ros.string();
         cfg.firmwarePaths["5362-panel"] = "none";   // the modelled panel, whatever files are around
+        if (setUp) setUp(*this);
         machine = std::make_unique<machine::Machine>(cfg);
         machine->reset();
         cli = std::make_unique<MonitorCli>(*machine);
@@ -636,6 +639,72 @@ TEST_CASE("snapshot: a microcode CSP machine at a point it cannot be written dow
     }
     CHECK(contains(message, "the MSP is stopped at a breakpoint; step past it and save again"));
     CHECK_FALSE(fs::exists(checkpoint));
+}
+
+TEST_CASE("snapshot: a microcode CSP machine's twinax printer goes on with its job")
+{
+    using sim36::monitor::MachineSnapshot;
+    using sim36::machine::TwinaxPrinterHost;
+    using sim36::processors::microcode::TwinaxPrinterStation;
+    const auto withPrinters = [](MicrocodeMachine& mm) {
+        mm.cfg.twx1[1].port = 1;   // given to a cable; nothing listens here
+        for (const int port : {0, 1}) {
+            configuration::StationConfig s;
+            s.port = port;
+            s.address = 1;
+            s.role = "printer";
+            s.deviceCode = "PB";
+            s.printerOutput = "txtout";
+            s.printerOutputPath = (mm.dir / "spool").string();
+            mm.cfg.stations.push_back(s);
+        }
+    };
+    MicrocodeMachine first({kLiHigh12, branchTo(0x000)}, withPrinters);
+    // The printer on the TWX1 bus is not one of ours.
+    CHECK(first.csp().twinaxCabling().at(1, 1) == nullptr);
+    CHECK(first.machine->twinaxPrinter(*first.machine->findPrinter("1.1")) == nullptr);
+    const auto stationOf = [](MicrocodeMachine& mm) {
+        return dynamic_cast<TwinaxPrinterStation*>(mm.csp().twinaxCabling().at(0, 1));
+    };
+    TwinaxPrinterStation* station = stationOf(first);
+    REQUIRE(station != nullptr);
+    CHECK(station->present());
+    const std::string stations = first.run({"show", "stations"});
+    CAPTURE(stations);
+    CHECK(contains(stations, "twinax printer station 1: on id 20 ready no mode"));
+
+    station->receive({0x13, 0x00});
+    station->receive({TwinaxPrinterStation::kWriteData});
+    station->receive({0x01, 0xC1, 0xC2, 0x15});
+    const std::string checkpoint = (first.dir / "machine.s36").string();
+    MachineSnapshot::save(checkpoint, first.cfg, first.machine.get(), 0);
+    MachineSnapshot::Loaded loaded = MachineSnapshot::load(checkpoint);
+    REQUIRE(loaded.runtime != nullptr);
+    MicrocodeMachine second({kLiHigh12, branchTo(0x000)}, withPrinters);
+    std::string failure;
+    REQUIRE_MESSAGE(second.machine->restoreCheckpoint(*loaded.runtime, failure), failure);
+    std::error_code ec;
+    fs::remove_all(loaded.mediaDirectory, ec);
+    station = stationOf(second);
+    CHECK(station->modeSet());
+    CHECK(station->bytesPrinted() == 3);
+    station->receive({TwinaxPrinterStation::kWriteData});
+    station->receive({0x01, 0xC3, 0x15});
+    station->receive({0x12});   // Clear ends the job
+    std::ifstream in(second.dir / "spool" / "job-000001.txt", std::ios::binary);
+    const std::string printed{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(printed.substr(0, 5) == "AB\nC\n");
+
+    // A record from before the printers were stations ends without them.
+    std::vector<uint8_t> old = first.csp().saveCheckpoint();
+    const std::string tag = "twinax printers";
+    const auto part = std::search(old.begin(), old.end(), tag.begin(), tag.end());
+    REQUIRE(part != old.end());
+    old.erase(part - 8, old.end());   // the tag's length goes before it
+    MicrocodeMachine third({kLiHigh12, branchTo(0x000)}, withPrinters);
+    third.csp().restoreCheckpoint(old);
+    CHECK(stationOf(third)->present());
+    CHECK_FALSE(stationOf(third)->modeSet());
 }
 
 TEST_CASE("snapshot: a restore keeps the fixed disk stores where the drives look for them")
