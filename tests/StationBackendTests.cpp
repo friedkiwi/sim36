@@ -14,6 +14,7 @@
 #include "Host/StationBackend.h"
 #include "Host/TerminalTypes.h"
 #include "Machine/Machine.h"
+#include "Machine/TwinaxDisplayHost.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Storage/DiskBackend.h"
 #include "Host/Telnet5250Session.h"
@@ -986,6 +987,60 @@ TEST_CASE("telnet session: a 27x132 display type on a printer endpoint is a cont
     CHECK(announced == host::StationKind::Display);
     session->dispose();
     session->waitForReader();
+}
+
+TEST_CASE("twinax display host: a client that attaches gets the whole screen, and one that leaves changes nothing")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    constexpr uint64_t kTick = 10000000;   // 1 ms
+    monitor::Tracer trace;
+    WorkstationBackend backend("127.0.0.1", 0, "test station", &trace, [] {});
+    Station station(2);
+    machine::TwinaxDisplayHost host(station, backend);
+    // On with nobody there, and nothing is sent to nobody.
+    CHECK(station.present());
+    station.receive({Station::kSetMode, 0x00});
+    station.receive({Station::kLoadAddressCounter, 0x00, 0x50});
+    station.receive({Station::kWriteDataLoadCursor, 0x03, 0xC1, 0xC2, 0xC3});
+    station.receive({Station::kPoll});
+    station.lineTime(kTick);
+    CHECK(host.repaints() == 0);
+    CHECK(backend.recordsDropped() == 0);
+
+    const std::vector<uint8_t> text = {0xC1, 0xC2, 0xC3};
+    const auto shows = [&text](const std::vector<uint8_t>& r) {
+        return r.size() > 12 && r[10] == 0x04 && r[11] == 0x40 && std::search(r.begin(), r.end(), text.begin(), text.end()) != r.end();
+    };
+    for (int client = 1; client <= 2; client++) {
+        CAPTURE(client);
+        Pair p;
+        auto session = readySession(p, trace);
+        Records r;
+        r.feed(p, 100);
+        r.records.clear();
+        REQUIRE(backend.adoptSession(session));
+        // The line's time is enough: the station need not be polled.
+        station.lineTime((static_cast<uint64_t>(client) * 10 + 1) * kTick);
+        r.feed(p, 300);
+        REQUIRE(r.records.size() == 1);
+        CHECK(shows(r.records[0]));
+        CHECK(host.repaints() == client);
+        CHECK_FALSE(backend.attentionPending());
+
+        // Its Enter is the station's.
+        p.write(clientRecord(WorkstationOpcode::PutGet, {0x02, 0x04, 0xF1}));
+        REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+        CHECK(station.receive({Station::kAcknowledge})[1].data == 0x68);
+
+        session->dispose();
+        session->waitForReader();
+        REQUIRE(waitFor([&] { return !backend.attached(); }));
+        station.lineTime((static_cast<uint64_t>(client) * 10 + 2) * kTick);
+        CHECK(station.present());
+        CHECK(station.exceptionStatus() == 0);
+        CHECK(station.screenCell(80) == 0xC1);
+        CHECK_FALSE(backend.powerOffPending());
+    }
 }
 
 #endif

@@ -149,7 +149,8 @@ struct ConsoleMachine {
     std::unique_ptr<sim36::machine::Machine> machine;
     std::unique_ptr<sim36::monitor::MonitorCli> cli;
 
-    explicit ConsoleMachine(const std::string& cspType)
+    // `displays`: more display stations, by port and address.
+    explicit ConsoleMachine(const std::string& cspType, const std::vector<std::pair<int, int>>& displays = {})
     {
         dir = fs::temp_directory_path() / ("sim36-twinax-" + sim36::test::processTag() + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
         fs::create_directories(dir);
@@ -176,6 +177,13 @@ struct ConsoleMachine {
         sim36::configuration::StationConfig console;
         console.role = "console";
         cfg.stations = {console};
+        for (const auto& [port, address] : displays) {
+            sim36::configuration::StationConfig display;
+            display.role = "display";
+            display.port = port;
+            display.address = address;
+            cfg.stations.push_back(display);
+        }
         machine = std::make_unique<sim36::machine::Machine>(cfg);
         cli = std::make_unique<sim36::monitor::MonitorCli>(*machine);
     }
@@ -1422,6 +1430,72 @@ TEST_CASE("twinax console: a microcode machine plugs its console into the twinax
     console->receive(msg({Station::kPoll}));
     CHECK(trimmedLines(mm.machine->stations()[0]->backend().console()->renderText()) ==
           trimmedLines(console->renderText()));
+}
+
+TEST_CASE("twinax displays: a microcode machine plugs in every configured display, each a station of its own")
+{
+    ConsoleMachine mm("microcode", {{0, 2}, {0, 6}, {3, 2}});
+    auto& csp = dynamic_cast<sim36::processors::microcode::MicrocodeControlProcessor&>(mm.machine->controlProcessor());
+    TwinaxCabling& cabling = csp.twinaxCabling();
+    int plugged = 0;
+    for (int port = 0; port < TwinaxCabling::kPorts; port++)
+        for (int address = 0; address < TwinaxCabling::kAddresses; address++)
+            if (cabling.at(port, address) != nullptr) plugged++;
+    CHECK(plugged == 4);
+    for (const auto& ws : mm.machine->stations()) {
+        CAPTURE(ws->id());
+        const auto* d = mm.machine->twinaxDisplay(*ws);
+        REQUIRE(d != nullptr);
+        CHECK(cabling.at(ws->port(), ws->address()) == d->station.get());
+        // On from the start, with nobody at it, and at its own address.
+        CHECK(d->station->present());
+        ready(*d->station);
+        CHECK(d->station->receive(msg({Station::kAcknowledge}))[0].address == ws->address());
+    }
+    CHECK(mm.machine->twinaxDisplay(*mm.machine->stations()[0])->station.get() == mm.machine->twinaxConsole());
+
+    // What another display shows is not on the console, and the console's
+    // keys do not reach it.
+    Station& other = *mm.machine->twinaxDisplay(*mm.machine->findStation("0.2"))->station;
+    Station& far = *mm.machine->twinaxDisplay(*mm.machine->findStation("3.2"))->station;
+    writeText(other, 3, 0, "ELSEWHERE");
+    other.receive(msg({Station::kPoll}));
+    CHECK(mm.run({"show", "console", "screen"}).find("ELSEWHERE") == std::string::npos);
+    CHECK(mm.run({"show", "console"}).find("ELSEWHERE") == std::string::npos);
+    CHECK(trimmedLines(far.renderText()).empty());
+    mm.run({"type", "console", "1"});
+    CHECK(mm.machine->twinaxConsole()->pendingKeys() == 1);
+    CHECK(other.pendingKeys() == 0);
+
+    const std::string list = mm.run({"show", "stations"});
+    CAPTURE(list);
+    CHECK(list.find("twinax display station 6: on") != std::string::npos);
+    CHECK(list.find("tub") == std::string::npos);
+}
+
+TEST_CASE("twinax displays: a checkpoint carries every display; one without them leaves them as powered on")
+{
+    auto csp = [](ConsoleMachine& m) -> sim36::processors::microcode::MicrocodeControlProcessor& {
+        return dynamic_cast<sim36::processors::microcode::MicrocodeControlProcessor&>(m.machine->controlProcessor());
+    };
+    auto display = [](ConsoleMachine& m) -> Station& {
+        return *m.machine->twinaxDisplay(*m.machine->findStation("1.3"))->station;
+    };
+    ConsoleMachine saved("microcode", {{1, 3}});
+    ready(display(saved));
+    writeText(display(saved), 5, 7, "KEPT");
+    csp(saved).restoreCheckpoint(csp(saved).saveCheckpoint());
+
+    ConsoleMachine same("microcode", {{1, 3}});
+    csp(same).restoreCheckpoint(csp(saved).saveCheckpoint());
+    CHECK(display(same).buffer() == display(saved).buffer());
+    CHECK(display(same).exceptionStatus() == 0);
+
+    ConsoleMachine consoleOnly("microcode");
+    ConsoleMachine more("microcode", {{1, 3}});
+    csp(more).restoreCheckpoint(csp(consoleOnly).saveCheckpoint());
+    CHECK(display(more).present());
+    CHECK(display(more).exceptionStatus() == Station::kExceptionPowerOn);
 }
 
 TEST_CASE("twinax console: the native CSP has no twinax console, and console screen shows the attachment")

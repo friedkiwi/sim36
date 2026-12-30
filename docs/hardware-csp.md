@@ -1919,15 +1919,29 @@ without the card, and before it touches C0.
 
 ### 18.3 Twinax display station
 
-On the microcode CSP the console is a 5250 display station model,
-`processors::microcode::TwinaxDisplayStation`, below the work station
-controller's twinax adapter. The adapter reaches it through the station
+On the microcode CSP the console and every other configured display are 5250
+display station models, one `processors::microcode::TwinaxDisplayStation`
+each, below the work station controller's twinax adapter. The adapter reaches it through the station
 interface in `TwinaxStation.h`. That interface works one message at a time:
 the frames of one controller transmission go in, command first, and the
 station's answer frames come back. Presence and power belong to the
 station; time-outs belong to the adapter. `TwinaxCabling` maps port and
-address to a station. The machine builds the console station and plugs it in
-at port 0, address 0 of `MicrocodeControlProcessor::twinaxCabling()`.
+address to a station. The machine (`Machine::plugTwinaxStations`) builds a
+station for each display in the definition and plugs it in at its
+`port.address` of `MicrocodeControlProcessor::twinaxCabling()`.
+
+**Which addresses are found.** A 5362 has four work station ports. DSKT01's
+controller code looks at ports 0 to 3, all seven addresses, and finds a
+display at any of them, also on a port with nothing at address 0; it never
+addresses ports 4 to 7. The setup's configuration screen says the same: 28
+work stations supported. A display that answers is identified (0C, 2C, 8C,
+88), has its mode set, and is then polled all the time.
+
+**Power.** Every display is switched on from power-on, with or without a
+client, as the console is. A TN5250 client only watches and types: one that
+attaches is sent the whole screen at the adapter's next timer tick, and one
+that leaves changes nothing on the cable. `remove station` takes a terminal
+off the cable.
 
 A port can be a cable instead (`TwinaxCabling::plugCable`): the adapter
 then gives every message for the port, whatever its address, to a
@@ -1953,19 +1967,23 @@ way round; the controller then finds a station that has just been powered
 on. SSP sets it up again; the customer setup program does not (RUNNING.md,
 "Twinax terminals over TCP (TWX1)").
 
-`machine::TwinaxDisplayHost` shows the station through the existing console
-attachment. Each time the controller polls the station, the host does two
-things:
+`machine::TwinaxDisplayHost`, one a display, shows the station through its
+host end: the console attachment for the console, the TN5250 client's
+session (multiplexer or the station's own listener) for the others. Each
+time the controller polls the station, the host does two things:
 
-- it takes the operator's records off the attachment and turns them into
+- it takes the operator's records off the host end and turns them into
   keys;
 - it repaints the rows that changed, as a 5250 Write to Display stream
   through `WorkstationBackend::sendPut`.
 
 So the console log, `show console screen` and a TN5250 mirror client show the
-station's buffer. `trace ws` logs each message the controller sends the
-console: the bytes, command first, the command's name, the answer frames
-as data@address, and the CSP instruction count. On the native CSP none of this is built.
+console station's buffer, and only that one's; `show stations` has a status
+line for each display. A checkpoint carries every display. One saved before
+a display was there leaves it as it powered on. `trace ws` logs each message
+the controller sends a station, `twinax <port> <address>`: the bytes, command
+first, the command's name, the answer frames as data@address, and the CSP
+instruction count. On the native CSP none of this is built.
 
 | What the operator does | What it does |
 |---|---|
