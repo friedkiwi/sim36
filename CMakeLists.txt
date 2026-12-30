@@ -337,14 +337,21 @@ target_link_libraries(sim36 PRIVATE sim36cli cxxopts::cxxopts)
 target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
-# The Windows GUI, over the same core (docs/gui.md).
+# The Windows GUI, over the same core (docs/gui.md).  What does not need
+# Windows is built and tested everywhere.
 # ---------------------------------------------------------------------------
+add_library(sim36gui_model STATIC
+    src/Gui/DisplayTerminal.cpp
+)
+target_link_libraries(sim36gui_model PUBLIC sim36core)
+
 if(WIN32)
     enable_language(RC)
     add_executable(sim36w WIN32
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
+        src/Gui/TerminalPage.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp
         src/Gui/sim36w.rc
@@ -355,7 +362,7 @@ if(WIN32)
     else()
         target_link_options(sim36w PRIVATE -municode)
     endif()
-    target_link_libraries(sim36w PRIVATE sim36core comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(sim36w PRIVATE sim36gui_model comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
     string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
     target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
     set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
@@ -382,6 +389,7 @@ add_executable(sim36_tests
     tests/CommLineTests.cpp
     tests/CspTests.cpp
     tests/DecodeTests.cpp
+    tests/DisplayTerminalTests.cpp
     tests/DeviceSetTests.cpp
     tests/MediaSetTests.cpp
     tests/DisketteCompressionTests.cpp
@@ -438,7 +446,7 @@ add_executable(sim36_tests
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36cli sim36_snusnu_wire doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36cli sim36gui_model sim36_snusnu_wire doctest::doctest)
 
 # Test tooling for the snusnu link: drives a link against a live concentrator
 # (test/snusnu-qa.sh runs it against a local QA concentrator).

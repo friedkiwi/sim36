@@ -80,6 +80,17 @@ BEGIN
     END
 END
 
+IDR_MENU_TERMINAL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&Copy\tCtrl+C", IDM_TERMINAL_COPY
+        MENUITEM "&Paste\tCtrl+V", IDM_TERMINAL_PASTE
+        MENUITEM SEPARATOR
+        MENUITEM "&Reset Display", IDM_TERMINAL_RESET
+    END
+END
+
 // Function keys are the terminal's: none is used here.
 IDR_ACCELERATORS ACCELERATORS
 BEGIN
@@ -148,6 +159,16 @@ BEGIN
     3115 "Panic"
     3120 "Diskette"
     3122 "Tape"
+    IDS_TAB_CONSOLE "Console"
+    IDS_TAB_STATION "Station %1"
+    IDS_TERMINAL_READY "Ready"
+    IDS_TERMINAL_SYSTEM "X System"
+    IDS_TERMINAL_ERROR "X Error"
+    IDS_TERMINAL_OFFLINE "Offline"
+    IDS_TERMINAL_LOCKED "Locked"
+    IDS_TERMINAL_INSERT "Insert"
+    IDS_TERMINAL_MESSAGE "Message"
+    IDS_TERMINAL_RESET "Reset station %1? Its SSP session ends."
 END
 
 #ifndef SIM36_VERSION_COMMAS

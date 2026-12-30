@@ -222,6 +222,7 @@ SimulatorSession::SimulatorSession(EmulatorConfig definition, bool guiTerminals)
     reconcileListeners();
     reconcileAccess();
     reconcileTwx1();
+    publishView();
 }
 
 SimulatorSession::~SimulatorSession()
@@ -244,6 +245,7 @@ void SimulatorSession::activateConfiguredServices()
     reconcileAccess();
     reconcileTwx1();
     reportGuiFallback(false);
+    publishView();
 }
 
 bool SimulatorSession::inputRedirected() const { return !host::OperatorIo::current().interactive(); }
@@ -1406,6 +1408,8 @@ void SimulatorSession::publishView()
     View next;
     next.stations = currentStations();
     SessionStatus& now = next.status;
+    now.open = true;
+    now.guiStations = localTerminals_.stations();
     now.constructed = machineConstructed();
     now.model = definition_.model;
     now.cspType = definition_.cspType;

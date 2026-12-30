@@ -268,14 +268,47 @@ void MainWindow::createPages()
     addPage(std::make_unique<MonitorPage>(*this, window_));
 }
 
-void MainWindow::addPage(std::unique_ptr<Page> page)
+void MainWindow::insertPage(std::size_t at, std::unique_ptr<Page> page)
 {
     const std::wstring title = page->title();
     TCITEMW item{};
     item.mask = TCIF_TEXT;
     item.pszText = const_cast<wchar_t*>(title.c_str());
-    TabCtrl_InsertItem(tabs_, static_cast<int>(pages_.size()), &item);
-    pages_.push_back(std::move(page));
+    TabCtrl_InsertItem(tabs_, static_cast<int>(at), &item);
+    pages_.insert(pages_.begin() + static_cast<std::ptrdiff_t>(at), std::move(page));
+}
+
+void MainWindow::removePage(std::size_t at)
+{
+    TabCtrl_DeleteItem(tabs_, static_cast<int>(at));
+    pages_.erase(pages_.begin() + static_cast<std::ptrdiff_t>(at));
+}
+
+void MainWindow::syncTerminals(const std::vector<std::string>& stations)
+{
+    const auto same = [](const TerminalPage* t, const std::string& id) { return t->station() == id; };
+    if (std::equal(terminals_.begin(), terminals_.end(), stations.begin(), stations.end(), same)) return;
+    const int shown = shownPage();
+    const Page* stay = shown >= 0 && !terminals_.empty() ? pages_[static_cast<std::size_t>(shown)].get() : nullptr;
+    for (std::size_t i = terminals_.size(); i-- > 0;)
+        if (std::find(stations.begin(), stations.end(), terminals_[i]->station()) == stations.end()) {
+            terminals_.erase(terminals_.begin() + static_cast<std::ptrdiff_t>(i));
+            removePage(i);
+        }
+    for (std::size_t i = 0; i < stations.size(); ++i) {
+        if (i < terminals_.size() && same(terminals_[i], stations[i])) continue;
+        auto page = std::make_unique<TerminalPage>(*this, window_, stations[i]);
+        terminals_.insert(terminals_.begin() + static_cast<std::ptrdiff_t>(i), page.get());
+        insertPage(i, std::move(page));
+    }
+    // The first terminals bring the console to the front.
+    const auto at = std::find_if(pages_.begin(), pages_.end(), [&](const auto& p) { return p.get() == stay; });
+    showPage(at == pages_.end() ? 0 : static_cast<int>(at - pages_.begin()));
+}
+
+TerminalPage* MainWindow::consolePage() const
+{
+    return !terminals_.empty() && terminals_.front()->isConsole() ? terminals_.front() : nullptr;
 }
 
 void MainWindow::showPage(int index)
@@ -472,6 +505,7 @@ void MainWindow::refresh()
 {
     if (!controller_) return;
     shown_ = controller_->status();
+    if (shown_.open) syncTerminals(shown_.guiStations);
     const bool busy = controller_->busy();
     const bool idle = sessionOpen_ && !busy;
     const struct {

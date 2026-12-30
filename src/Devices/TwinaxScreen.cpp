@@ -17,9 +17,6 @@ namespace {
 constexpr uint8_t kBlank = 0x40, kMinus = 0x60, kDup = 0x1C, kZero = 0xF0;
 constexpr uint8_t kNormalAttribute = 0x20, kHighIntensity = 0x22;
 
-constexpr uint8_t kAidEnter = 0xF1, kAidHelp = 0xF3, kAidRollDown = 0xF4, kAidRollUp = 0xF5, kAidPrint = 0xF6,
-                  kAidRecordBackspace = 0xF8, kAidClear = 0xBD, kAidAutoEnter = 0x3F;
-
 uint8_t ebcdic(char c)
 {
     const std::vector<uint8_t> b = storage::Ebcdic::fromAscii(std::string(1, c));
@@ -41,8 +38,6 @@ int functionKey(uint8_t aid)
     if (aid >= 0xB1 && aid <= 0xBC) return aid - 0xB0 + 12;
     return 0;
 }
-
-uint8_t functionAid(int n) { return static_cast<uint8_t>(n <= 12 ? 0x30 + n : 0xB0 + n - 12); }
 
 }  // namespace
 
@@ -556,8 +551,7 @@ bool TwinaxScreen::restore(const uint8_t* data, int length)
 uint8_t TwinaxScreen::shown(int position) const
 {
     if (inError()) {
-        const int row = errorRow_ >= 1 && errorRow_ <= rows() ? errorRow_ : rows();
-        const int col = position - (row - 1) * cols();
+        const int col = position - errorLine() * cols();
         if (col >= 0 && col < cols())
             return col < static_cast<int>(errorText_.size()) ? errorText_[static_cast<std::size_t>(col)] : 0x00;
     }
@@ -574,16 +568,6 @@ void TwinaxScreen::operatorError(int number)
 void TwinaxScreen::clearError() { errorText_.clear(); }
 
 // ---- the keyboard: what a key is --------------------------------------------------
-
-enum class TwinaxScreen::Key {
-    None, Character, Aid, Attention, SystemRequest, Reset, FieldExit, FieldPlus, FieldMinus, Tab, Backtab, Backspace,
-    NewLine, Home, Up, Down, Left, Right, Insert, Delete, EraseInput, Dup, Overrun, Undefined,
-};
-
-struct TwinaxScreen::KeyMeaning {
-    Key key = Key::None;
-    uint8_t value = 0;   // Character: the EBCDIC byte; Aid: the AID
-};
 
 namespace {
 
