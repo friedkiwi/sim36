@@ -24,6 +24,8 @@ constexpr uint8_t kSerializerStart = 0x20;
 constexpr uint8_t kTransferStart = 0x00;
 // IOCL C bits.
 constexpr uint8_t kStorageToDevice = 0x04;
+// IOL 9: a write in step takes the bytes moved into the buffer (section 18.5).
+constexpr uint8_t kModeRepeatBuffer = 0x40;
 // IOL 9: the buffer gives its bytes to the device (section 18.11).
 constexpr uint8_t kModeToDevice = 0x04;
 
@@ -128,7 +130,8 @@ void DataStorageAttachment::ioLoad(uint8_t, uint8_t m, uint8_t value)
         break;
     case 0x8:
         bank().serializer.running = false;
-        if (bank().repeated > 0) bank().preload = bank().repeated = 0;
+        // The next write in step begins with the first of the moved bytes again.
+        bank().repeated = 0;
         scan_ = Scan{};
         if (value == kBufferReset) {
             ios8_ = kIos8AfterReset;
@@ -381,12 +384,13 @@ std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t 
     // and no block is counted, so the buffer -> storage move after a hit
     // puts the hit sector where the request's buffer starts.  A scan
     // started with IOL 8 00 still stores its data (section 18.5).
-    const Counters& c = banks_[selectedBuffer()];
+    Counters& c = bank();
     const bool inStep = c.serializer.running && !c.serializer.withStorage;
     if (scanning()) {
         scan_.data.insert(scan_.data.end(), data, data + length);
         if (inStep) return length;
     }
+    c.preload = 0;   // the data replace the moved bytes (ASSUMED)
     // Any other transfer in step stores nothing either: the microcode reads a
     // track back this way after it formats it, only for the read's status, with
     // the storage address still at the end of its ID table.  The blocks are
@@ -403,13 +407,15 @@ std::size_t DataStorageAttachment::intoStorage(const uint8_t* data, std::size_t 
 
 std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length)
 {
-    // A write in step (IOL 8 20, the serializer without storage) after
-    // one-block moves into the buffer, and with IOL 0 short of FF, takes
-    // its bytes from the buffer, the moved bytes over and over; there is no
-    // cycle steal and the address stays (INFERRED / ASSUMED, section 18.5).
-    // The microcode fills a run of sectors with one pattern this way.
+    // A write in step (IOL 8 20, the serializer without storage) under
+    // IOL 9 bit 40, after one-block moves into the buffer, takes its bytes
+    // from the buffer, the moved bytes over and over; there is no cycle
+    // steal and the address stays (INFERRED, section 18.5).  The moved bytes
+    // stay for the writes after it: SSP's generation moves a pattern in once
+    // and then clears its library space with one single-sector write after
+    // another, the address never set back.
     Counters& c = bank();
-    if (c.serializer.running && !c.serializer.withStorage && c.preload > 0 && c.load[0] != 0xFF) {
+    if (c.serializer.running && !c.serializer.withStorage && c.preload > 0 && (c.mode & kModeRepeatBuffer) != 0) {
         const std::vector<uint8_t>& buffer = buffers_[selectedBuffer()];
         const std::size_t origin = systemOrigin(c);
         for (std::size_t i = 0; i < length; ++i) {
@@ -419,10 +425,11 @@ std::size_t DataStorageAttachment::fromStorage(uint8_t* data, std::size_t length
         if (eventsOn()) event(fmt::format("write repeats the {} bytes moved into the buffer, {} bytes", c.preload, length));
         c.repeated += length;
         countBlocks(length);
-        // The bytes serve one write: up to its last block, or the next IOL 8.
-        if (c.exhausted) c.preload = c.repeated = 0;
         return length;
     }
+    // Any other device transfer through the buffer replaces the moved bytes
+    // (ASSUMED).
+    c.preload = 0;
     const std::size_t moved = moveFromStorage(data, length);
     countBlocks(moved);
     return moved;
